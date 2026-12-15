@@ -3605,6 +3605,25 @@
           }
         },
         {
+          "name": "copyAttributesFrom",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "source",
+                  "type": "BufferGeometry",
+                  "optional": false
+                }
+              ],
+              "returns": "void"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
           "name": "setDrawRange",
           "async": false,
           "overloads": [

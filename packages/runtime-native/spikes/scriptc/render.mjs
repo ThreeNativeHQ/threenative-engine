@@ -44,6 +44,8 @@ export function buildRenderer(out, hud=false, audio=false) {
     }
     const fn=(name,params,returns="void")=>sound.push({name,symbol:name,params,returns});
     fn("playerAudioDecode",["bytes"],"u32");
+    fn("playerAudioCreate",["f64","u32","u32"],"u32");
+    fn("playerAudioFill",["u32","u32","bytes"]);
     fn("playerAudioBus",[],"u32");
     fn("playerAudioPlay",["u32","u32","bool","f64","f64","f64","bool","f64","bool","f64","f64"],"u32");
     fn("playerAudioTime",[],"f64");

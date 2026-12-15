@@ -96,7 +96,7 @@ export function wgslFn(source:string):(...args:TslArg[])=>TslNode {
   ${wgslBindings(entry)}
   throw new Error("TN_TSL_WGSL_DECLARATION: expected a static function signature");
 }
-import { InstancedBufferAttribute, type Camera, type Scene, type DirectionalLightShadow } from "./bindings.js";
+import { FogExp2, InstancedBufferAttribute, type Camera, type Scene, type DirectionalLightShadow } from "./bindings.js";
 declare function scriptTslPush(kind:number, value:number, text:Uint8Array):number;
 declare function scriptTslCall(name:Uint8Array, receiver:number):number;
 declare function scriptTslSet(object:number, path:Uint8Array, node:number):number;
@@ -394,14 +394,21 @@ export function pass(scene:Scene, camera:Camera):PassNode { return new PassNode(
 // The native backend refuses both of these by name in three-native/tsl-extras.ts.
 export function context():TslNode { throw new Error("TN_NATIVE_UNSUPPORTED_CONTEXT"); }
 export function velocity():TslNode { throw new Error("TN_NATIVE_UNSUPPORTED_VELOCITY"); }
+interface IReferenceTarget { readonly bias?: number; readonly density?: number; }
+type ReferenceTarget = FogExp2 | IReferenceTarget;
+function referenceValue(target:ReferenceTarget, property:string):number {
+  if (target instanceof FogExp2) return target.density;
+  return property === "bias" ? (target.bias as number) : (target.density as number);
+}
 class BiasReference {
-  constructor(readonly shadow:DirectionalLightShadow, readonly node:UniformNode<string,number>) {}
+  constructor(readonly target:ReferenceTarget, readonly property:string, readonly node:UniformNode<string,number>) {}
 }
 const references:BiasReference[] = [];
-export function reference(property:string, type:string, shadow:DirectionalLightShadow):TslNode {
-  if (property !== "bias" || type !== "float") throw new Error("TN_TSL_REFERENCE_TYPE " + property);
-  const node = uniform(shadow.bias);
-  references.push(new BiasReference(shadow, node));
+export function reference(property:string, type:string, target:ReferenceTarget):TslNode {
+  if ((property !== "bias" && property !== "density") || type !== "float") throw new Error("TN_TSL_REFERENCE_TYPE " + property);
+  const initial = referenceValue(target, property);
+  const node = uniform(initial);
+  references.push(new BiasReference(target, property, node));
   return node;
 }
 export function tslUpdateReferences(camera:Camera | null = null, scene:Scene | null = null, frameId:number = 0, renderer:IQuadRenderer | null = null):void {
@@ -417,7 +424,7 @@ export function tslUpdateReferences(camera:Camera | null = null, scene:Scene | n
     flushBeforeQuad = previous;
   }
   for (const update of uniformUpdates) update(frame);
-  for (const item of references) item.node.value = item.shadow.bias;
+  for (const item of references) item.node.value = referenceValue(item.target, item.property);
 }
 export function struct(layout:Record<string,string>, name:string = "NativeStruct"):(...args:TslArg[])=>TslNode {
   const fields:TslArg[] = [name];

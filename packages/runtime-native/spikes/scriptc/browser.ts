@@ -11,6 +11,9 @@ declare global {
   }
   var requestAnimationFrame: (callback: (time: number) => void) => number;
   var cancelAnimationFrame: (id: number) => void;
+  var addEventListener: (type: string, listener: EventListener) => void;
+  var removeEventListener: (type: string, listener: EventListener) => void;
+  var dispatchEvent: (event: Event) => boolean;
   /** Called by the lifecycle after each presented frame, as a page runs its frame callbacks. */
   var flushAnimationFrames: (time: number) => void;
   /** Scene loads present no frame. Frame callbacks then run on the next host turn. */
@@ -64,6 +67,9 @@ globalThis.requestAnimationFrame = (callback) => {
 globalThis.cancelAnimationFrame = (id) => {
   frameCallbacks.delete(id);
 };
+globalThis.addEventListener = (_type: string, _listener: EventListener) => {};
+globalThis.removeEventListener = (_type: string, _listener: EventListener) => {};
+globalThis.dispatchEvent = (_event: Event) => true;
 globalThis.flushAnimationFrames = flush;
 globalThis.sceneLoading = (value) => {
   loading = value;

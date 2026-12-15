@@ -3282,6 +3282,19 @@ void registerAnimationClip(ClassBinding& b) {
         for (auto& track : as<AnimationClip>(self)->tracks) tracks.push_back(store.adoptAlias(trackClass(track.type), &track, self));
         return Value::array(std::move(tracks));
     };
+    b.setters["tracks"] = [](void* self, const Value& v, Store& store) {
+        std::vector<KeyframeTrack> tracks;
+        if (v.kind != Value::Kind::Undefined && v.kind != Value::Kind::Null) {
+            for (const Value& ref : refsOf(v)) {
+                Object* found = store.find(ref);
+                if (found == nullptr || (found->cls != "QuaternionKeyframeTrack" && found->cls != "VectorKeyframeTrack" &&
+                                         found->cls != "NumberKeyframeTrack"))
+                    throw Unsupported{"an AnimationClip's tracks must be keyframe tracks"};
+                tracks.push_back(*static_cast<KeyframeTrack*>(found->ptr.get()));
+            }
+        }
+        as<AnimationClip>(self)->tracks = std::move(tracks);
+    };
     // three's clip.toJSON: KeyframeTrack.toJSON per track, the interpolation only where it is not the default.
     // ponytail: no uuid or userData; the engine clip carries neither.
     b.methods["toJSON"] = [](void* self, const Args&, Store&) {

@@ -186,7 +186,7 @@ interface IConfig {
   physics?: PhysicsPlugin;
   physicsInterpolation?: boolean;
   input: IAction[];
-  probe: IProbe | undefined;
+  probe?: IProbe | undefined;
   initialState: GameState;
   seed?: number;
   maxSteps?: number;
@@ -255,7 +255,7 @@ class Game {
   readonly ui = new IntentChannel();
   readonly state: State;
   readonly scenes: IConfig["scenes"];
-  readonly start: string;
+  readonly startScene: string;
   readonly physics: PhysicsPlugin | undefined;
   readonly probe: IProbe | undefined;
   checkpointEvents = false;
@@ -278,13 +278,19 @@ class Game {
     // Setup precedes the first draw from createRandom, whose initial state is seed >>> 0.
     config.recorder?.setup(config.seed, config.physics !== undefined);
     this.scenes = config.scenes;
-    this.start = config.start;
+    this.startScene = config.start;
     this.physics = config.physics;
     this.state = new State(config.initialState);
     this.probe = config.probe;
   }
   randomState(): number {
     return this.randomStateValue;
+  }
+  start(): Promise<void> {
+    return Promise.resolve();
+  }
+  stop(): void {
+    this.clearEntities();
   }
   clearEntities(): void {
     if (this.ctx) {
@@ -1221,7 +1227,7 @@ export class KitRenderer {
     setRenderTarget: (target: RenderTarget | null): void => {
       this.quadTarget = target;
     },
-    render: (mesh: Mesh<BufferGeometry, Material>, camera: Camera): void => {
+    render: (mesh: Mesh, camera: Camera): void => {
       if (!this.quadTarget) throw new Error("TN_NATIVE_QUAD_TARGET");
       this.renderTarget(this.quadTarget, mesh, camera);
     },

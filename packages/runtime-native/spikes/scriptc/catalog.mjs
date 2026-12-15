@@ -41,6 +41,11 @@ export function scriptwCatalog(out, three) {
   for (const name of ["map", "normalMap", "roughnessMap", "metalnessMap", "aoMap", "emissiveMap"])
     if (!entry("Material").fields.some((field) => field.name === name))
       entry("Material").fields.push({ name, type: "Texture | null", mutable: true, lifetime: "owned", status: { kind: "supported" } });
+  for (const name of ["metalness", "roughness", "normalScale", "envMap", "envMapIntensity", "emissiveIntensity", "aoMapIntensity"]) {
+    const field = entry("MeshStandardMaterial").fields.find((item) => item.name === name);
+    if (field && !entry("Material").fields.some((item) => item.name === name))
+      entry("Material").fields.push(field);
+  }
   // three tags each instanced attribute; finishCatalog answers it from the class, not the engine.
   entry("BufferAttribute").fields.push({ name: "isInstancedBufferAttribute", type: "boolean", mutable: false });
   const arg = (name, type = "number", optional = true) => ({ name, type, optional });
@@ -515,5 +520,69 @@ export function finishCatalog(gen) {
     "get normalScale(): Vector2 {",
     "set normalScale(value: Vector2) { this.normalScale.copy(value); }\n  get normalScale(): Vector2 {",
   );
-  writeFileSync(path, `import { pushBones, pushMaterials, pushTracks } from "./support.js";\n${source}`);
+  // The native binding stores geometry groups as JSON text; web code reads an array.
+  section("export class BufferGeometry extends EventDispatcher {", "\n}\n", (block) =>
+    block.replace(
+      /  get groups\(\): string \{ get\(this\.handle, (\d+)\); return resultText\(\); \}\n  set groups\(value: string\) \{ pushText\(value\); set\(this\.handle, \d+\); \}/,
+      (_match, slot) => `  get groups(): { start: number; count: number; materialIndex: number }[] {
+    get(this.handle, ${slot});
+    const text = resultText();
+    const groups: { start: number; count: number; materialIndex: number }[] = [];
+    let start = 0, count = 0, materialIndex = 0, at = 0;
+    while (at < text.length) {
+      const ch = text.charAt(at);
+      if (ch === "{") { start = 0; count = 0; materialIndex = 0; at += 1; }
+      else if (ch === "}") { groups.push({ start, count, materialIndex }); at += 1; }
+      else if (ch === '"') {
+        const keyEnd = text.indexOf('"', at + 1);
+        const key = text.slice(at + 1, keyEnd);
+        const colon = text.indexOf(":", keyEnd + 1);
+        let end = colon + 1;
+        while (end < text.length) {
+          const digit = text.charAt(end);
+          if (digit >= "0" && digit <= "9" || digit === "-" || digit === ".") end += 1;
+          else break;
+        }
+        const value = Number(text.slice(colon + 1, end));
+        if (key === "start") start = value;
+        else if (key === "count") count = value;
+        else if (key === "materialIndex") materialIndex = value;
+        at = end;
+      } else at += 1;
+    }
+    return groups;
+  }
+  set groups(value: readonly { readonly start: number; readonly count: number; readonly materialIndex?: number }[]) {
+    let text = "[";
+    for (let i = 0; i < value.length; i += 1) {
+      if (i > 0) text += ",";
+      const group = value[i]!;
+      text += '{"count":' + group.count + ',"materialIndex":' + (group.materialIndex ?? 0) + ',"start":' + group.start + "}";
+    }
+    text += "]";
+    pushText(text);
+    set(this.handle, ${slot});
+  }`,
+    ),
+  );
+  writeFileSync(path, `import { pushBones, pushMaterials } from "./support.js";\n${source}`);
+  // three's Vector3 methods accept any Vector3Like structurally; the generated JS bodies
+  // already read x/y/z, so widen the parameter contract to match the web build.
+  for (const supportPath of [join(gen, "support.ts"), join(gen, "..", "support.ts")]) {
+    if (!existsSync(supportPath)) continue;
+    let support = readFileSync(supportPath, "utf8").replace(/\bMesh\s*<[^<>]*>/g, "Mesh");
+    if (!support.includes("type Vector3Like ="))
+      support = "type Vector3Like = Vector3 | { readonly x: number; readonly y: number; readonly z: number };\n" + support;
+    const start = support.indexOf("export class Vector3 extends SmallValue {");
+    const end = support.indexOf("export class Vector4", start);
+    if (start >= 0 && end > start) {
+      const block = support.slice(start, end);
+      const patched = block.replace(/\b(v|a|b|v1|v2|axis|normal|min|max|point): Vector3\b/g, "$1: Vector3Like")
+        .replace("projectOnVector(v: Vector3Like)", "projectOnVector(v: Vector3)")
+        .replace("angleTo(v: Vector3Like)", "angleTo(v: Vector3)");
+      support = support.slice(0, start) + patched + support.slice(end);
+    }
+    support = support.replace("setFromAxisAngle(axis: Vector3, angle: number)", "setFromAxisAngle(axis: Vector3Like, angle: number)");
+    writeFileSync(supportPath, support);
+  }
 }

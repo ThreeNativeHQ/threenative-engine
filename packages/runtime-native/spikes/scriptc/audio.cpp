@@ -1,4 +1,6 @@
 #include "mystral/audio/audio_context.h"
+#include <algorithm>
+#include <cstring>
 #include <memory>
 #include <unordered_map>
 
@@ -66,6 +68,21 @@ extern "C" uint32_t playerAudioDecode(const uint8_t* bytes, size_t size) {
     if (!buffer) return 0;
     m.buffers.emplace(++m.next, std::move(buffer));
     return m.next;
+}
+extern "C" uint32_t playerAudioCreate(double sampleRate, uint32_t channels, uint32_t length) {
+    auto& m = mixer();
+    auto buffer = std::make_shared<AudioBuffer>(static_cast<float>(sampleRate), static_cast<int>(channels), static_cast<size_t>(length));
+    m.buffers.emplace(++m.next, std::move(buffer));
+    return m.next;
+}
+extern "C" void playerAudioFill(uint32_t buffer, uint32_t channel, const uint8_t* bytes, size_t size) {
+    auto& m = mixer();
+    auto found = m.buffers.find(buffer);
+    if (found == m.buffers.end() || static_cast<int>(channel) >= found->second->numberOfChannels()) return;
+    float* data = found->second->getChannelData(static_cast<int>(channel));
+    if (data == nullptr) return;
+    const size_t count = std::min(size / sizeof(float), found->second->length());
+    std::memcpy(data, bytes, count * sizeof(float));
 }
 extern "C" uint32_t playerAudioPlay(uint32_t bus, uint32_t buffer, bool loop, double volume, double rate, double lowpass, bool paused,
                                     double fade, bool positional, double refDistance, double rolloff) {

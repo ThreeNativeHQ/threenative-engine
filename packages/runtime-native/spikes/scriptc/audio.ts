@@ -1,6 +1,8 @@
 import { Object3D, Quaternion, Vector3 } from "three";
 
 declare function playerAudioDecode(bytes: Uint8Array): number;
+declare function playerAudioCreate(sampleRate: number, channels: number, length: number): number;
+declare function playerAudioFill(buffer: number, channel: number, bytes: Uint8Array): void;
 declare function playerAudioBus(): number;
 declare function playerAudioPlay(
   bus: number,
@@ -48,12 +50,56 @@ export declare function playerAudioPaused(paused: boolean): void;
 export declare function playerAudioClose(): void;
 
 declare function playerAudioDuration(buffer: number): number;
+export interface IAudioBufferOptions {
+  readonly length: number;
+  readonly sampleRate: number;
+  readonly numberOfChannels?: number;
+}
 export class AudioBuffer {
+  readonly id: number;
   readonly duration: number;
-  constructor(readonly id: number) {
-    const seconds = playerAudioDuration(id);
-    if (!(seconds >= 0)) throw new Error("TN_PLAYER_AUDIO_BUFFER");
-    this.duration = seconds;
+  readonly sampleRate: number;
+  readonly numberOfChannels: number;
+  readonly length: number;
+  readonly channels: Float32Array[];
+  constructor(source: number | IAudioBufferOptions) {
+    if (typeof source === "number") {
+      const seconds = playerAudioDuration(source);
+      if (!(seconds >= 0)) throw new Error("TN_PLAYER_AUDIO_BUFFER");
+      this.id = source;
+      this.duration = seconds;
+      this.sampleRate = 0;
+      this.numberOfChannels = 0;
+      this.length = 0;
+      this.channels = [];
+      return;
+    }
+    const rate = source.sampleRate;
+    const numberOfChannels = source.numberOfChannels ?? 1;
+    const length = source.length;
+    if (!(length > 0) || !(rate > 0) || !(numberOfChannels > 0))
+      throw new RangeError("TN_PLAYER_AUDIO_BUFFER_OPTIONS");
+    const id = playerAudioCreate(rate, numberOfChannels, length);
+    if (!id) throw new Error("TN_PLAYER_AUDIO_BUFFER_CREATE");
+    this.id = id;
+    this.duration = length / rate;
+    this.sampleRate = rate;
+    this.numberOfChannels = numberOfChannels;
+    this.length = length;
+    this.channels = [];
+    for (let channel = 0; channel < numberOfChannels; channel += 1)
+      this.channels.push(new Float32Array(length));
+  }
+  getChannelData(channel: number): Float32Array {
+    const data = this.channels[channel];
+    if (data === undefined) throw new RangeError("TN_PLAYER_AUDIO_CHANNEL");
+    return data;
+  }
+  upload(): void {
+    for (let channel = 0; channel < this.channels.length; channel += 1) {
+      const samples = this.channels[channel] as Float32Array;
+      playerAudioFill(this.id, channel, new Uint8Array(samples.buffer as ArrayBuffer));
+    }
   }
 }
 export function decodeAudio(bytes: Uint8Array, path: string): AudioBuffer {
@@ -110,6 +156,9 @@ export class Audio {
   /** World anchor: an Object3D the voice rides, or the object a fixed point is local to. */
   anchor: Object3D | undefined = undefined;
   readonly offset = new Vector3();
+  get position(): Vector3 {
+    return this.offset;
+  }
   cutoffSeconds = 0;
   startedAt = 0;
   constructor(
@@ -354,6 +403,7 @@ export class AudioBus {
     if (!Number.isFinite(cutoffSeconds) || cutoffSeconds < 0)
       throw new RangeError("cutoffSeconds must be finite and non-negative.");
     const loop = options.loop ?? false;
+    buffer.upload();
     const id = playerAudioPlay(
       this.id,
       buffer.id,

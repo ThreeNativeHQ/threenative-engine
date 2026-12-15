@@ -2,7 +2,7 @@ import {stageControls} from "./starter.mjs";
 import {stagePost} from "./post.mjs";
 // Specialize the typed scene hierarchy before LLVM lowering. Scriptw 0.5.1
 // cannot extend generic classes or vary the return type of an override.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import ts from "typescript";
 import {stageSnowSurface} from "./world.mjs";
@@ -755,11 +755,311 @@ export function nativeKit(out, entry, packages, lifecycle) {
     // A style import is Vite's, not the player's: the native shell has no CSS pipeline.
     code=code.replace(/^\s*import\s+["'][^"']+\.css["'];?\s*$/gm,"");
     // Vite build flags are baked into the bundle; the native player has no import.meta.env.
-    code=code.replace(/\bimport\.meta\.env\.[A-Za-z_$][\w$]*/g, "false")
+    code=code.replace(/\bimport\.meta\.env\.DEV\b/g, "(false as boolean)")
+      .replace(/\bimport\.meta\.env\.[A-Za-z_$][\w$]*/g, "false")
       .replace(/\bimport\.meta\.env\b/g, "({})");
-    // The native GLTF loader reads prepared assets; configuring optional decoders is a no-op.
-    code=code.replace(/\.set(?:MeshoptDecoder|DRACOLoader|KTX2Loader)\([^()]*\)/g,
-      (match) => "." + match.slice(4).split("(")[0] + "()");
+    // Scriptw passes object records to native calls poorly. Geometry attribute maps are
+    // copied by the engine instead of rebuilding a JS map.
+    code=code.replace(/([A-Za-z_$][\w$]*)\.attributes\s*=\s*\{\s*\.\.\.([A-Za-z_$][\w$.]*)\.attributes\s*\}/g,
+      "$1.copyAttributesFrom($2)");
+    // Destructuring Math loses its lowered-call shape; keep each helper a direct Math call.
+    const mathArity = { atan2: 2, pow: 2, min: 2, max: 2, hypot: 2, random: 0,
+      sin: 1, cos: 1, tan: 1, asin: 1, acos: 1, atan: 1, sqrt: 1, cbrt: 1,
+      abs: 1, floor: 1, ceil: 1, round: 1, trunc: 1, sign: 1, exp: 1, log: 1 };
+    code = code.replace(/\b(const|let|var)\s*\{([^{}]*)\}\s*=\s*Math\s*;?/g, (whole, keyword, names) => {
+      const parts = [];
+      for (const raw of names.split(",")) {
+        const item = raw.trim();
+        if (!item) continue;
+        const [local, alias] = item.split(":").map((s) => s.trim());
+        const name = alias || local;
+        if (!/^[A-Za-z_$][\w$]*$/.test(local) || !/^[A-Za-z_$][\w$]*$/.test(name)) return whole;
+        const argc = mathArity[name];
+        if (argc === undefined) return whole;
+        const names = Array.from({ length: argc }, (_, i) => (argc === 1 ? "x" : String.fromCharCode(97 + i)));
+        const params = names.map((n) => n + ": number").join(", ");
+        const call = names.join(", ");
+        parts.push(`${keyword} ${local} = (${params}): number => Math.${name}(${call});`);
+      }
+      return parts.join(" ");
+    });
+    // A bare window reference is outside the module's declared globals on the native shell.
+    code = code.replace(/\bwindow\b/g, "globalThis");
+    // Geometry.index is nullable in the generated three surface; game code that already knows
+    // the mesh is indexed can index it directly.
+    code = code.replace(/\.geometry\.index\??\./g, ".geometry.index!.");
+    // Mesh.material narrows to MeshStandardMaterial; compare two materials by identity.
+    code = code.replace(/(\b[A-Za-z_$][\w$]*)\s*!==\s*shadowMat\b/g, "$1.uuid !== shadowMat.uuid");
+    // Generated node-material wrappers extend Material, not MeshStandardMaterial.
+    code = code.replace(/\bconst source=mesh\.material;/g, "const source: Material = mesh.material;");
+    // Static Mesh has one concrete representation; explicit generic spellings instantiate
+    // separate classes that cannot flow into each other.
+    code = code.replace(/\bMesh\s*<[^<>]*>/g, "Mesh");
+    // The JS route table is untyped; state the record fields the campaign map reads.
+    code = code.replace("title:route[start][2],coord:route[start].slice(0,2)",
+      "title:(route[start][2] as string),coord:(route[start].slice(0,2) as number[])");
+    // A promise catch binding only supports String()/Error fields; match the launch code text.
+    code = code.replace(/error\?\.code\s*===\s*'TN_NO_RENDERER'/g, "String(error).includes('TN_NO_RENDERER')");
+    code = code.replace(/console\.debug\('Renderer fallback failed',\s*error\.cause\)/g, "console.debug(String(error))");
+    code = code.replace(/\b([A-Za-z_$][\w$]*)\?\.exit\(\)/g, "if ($1 !== undefined) $1.exit()");
+    // Optional tuple elements have no static representation.
+    code = code.replace("type RoadChip = [x: number, z: number, angle?: number]",
+      "type RoadChip = [number, number, number | undefined]");
+    // An Object.assign result is an intersection type, which the static surface cannot hold.
+    code = code.replace(/Object\.assign\(new T\.Mesh\(geo, water\), \{ surfWindow: surfWindow\(geo\) \}\)/,
+      "new T.Mesh(geo, water)");
+    if (file.fileName.endsWith('/cast.ts')) {
+      if (code.includes("const feet = boots.map(() => Object.assign(new T.Vector3(), { knee: new T.Vector3(), hip: new T.Vector3() }))")) {
+        code = code.replace("export function createCast(", `export class Foot extends T.Vector3 {
+  knee = new T.Vector3();
+  hip = new T.Vector3();
+}
+export function createCast(`)
+          .replace("const feet = boots.map(() => Object.assign(new T.Vector3(), { knee: new T.Vector3(), hip: new T.Vector3() }))",
+            "const feet = boots.map(() => new Foot())");
+      }
+      code = code.replace("soldier: Battle['troops'][number]",
+        "soldier: { readonly rushing: boolean; readonly action: string; readonly elapsed: number; readonly phase: number; readonly prone: number }");
+    }
+    if (file.fileName.endsWith('/coast.ts')) {
+      code = code.replace("import { createCast } from './cast.js'", "import { createCast, type Foot } from './cast.js'")
+        .replace("foot: T.Vector3 & { knee: T.Vector3; hip: T.Vector3 }", "foot: Foot")
+        .replace("incoming: (event: Battle['fresh'][number]) => void",
+          "incoming: (event: { readonly incoming: boolean; readonly actor: number }) => void");
+    }
+    if (file.fileName.endsWith('/main.ts')) {
+      code = code.replace("type ICtx } from '@threenative/core'", "type ICtx, type SceneFrame } from '@threenative/core'")
+        .replace("  override enter() {", "  override enter(_ctx?: ICtx): SceneFrame | undefined | void {")
+        .replace("  exit() {", "  exit(_ctx: ICtx): void {")
+        .replace("if (pending !== undefined) pending.exit()",
+          "if (pending !== undefined) pending.exit(undefined as unknown as ICtx)")
+        .replace("r.battle.events.push({kind:'rifle',x:r.x+offset,z:-80,time:r.battle.time,\n            ...{tracer:true,incoming:true,tx:r.x+offset*.4,tz:18,yaw:0}})", "r.battle.events.push({kind:'rifle',x:r.x+offset,z:-80,time:r.battle.time,\n            tracer:true,incoming:true,tx:r.x+offset*.4,tz:18,yaw:0})");
+    }
+    // `Pick<ICtx, ...>` is a record to scriptw; games pass the KitContext instance.
+    code = code.replace(/Pick<ICtx,\s*[^>]*>/g, "ICtx");
+    if (file.fileName.endsWith('/battle.js')) {
+      code = code.replace("/** @type {{kind:string,x:number,y?:number,z:number,time:number}[]} */",
+        "/** @type {{kind:string,x:number,y?:number,z:number,time:number,surface?:string,yaw?:number,tracer?:boolean,tx?:number,ty?:number,tz?:number,incoming?:boolean,actor?:number,post?:number,index?:number,miss?:object}[]} */");
+    }
+    // Promise catch bindings only support String(); keep console output portable.
+    code = code.replace(/\.catch\(console\.error\)/g, ".catch(error => console.error(String(error)))");
+    code = code.replace(/console\.(warn|error|log|debug)\(([^()\n]*?),\s*error\)/g, "console.$1($2, String(error))");
+    code = code.replace(/\bthrow Error\(/g, "throw new Error(");
+    if (file.fileName.endsWith('/ragdoll.ts')) {
+      code = code.replace("const links: [Vector3, Vector3, number, boolean, Vector3?][] = []",
+          "const links: [Vector3, Vector3, number, boolean, Vector3 | undefined][] = []")
+        .replace("const elbows = []", "const elbows: { p: Vector3; last: Vector3; radius: number }[] = []")
+        .replace("links.push([pelvis.p, elbow.p, 0.36, true])", "links.push([pelvis.p, elbow.p, 0.36, true, undefined])")
+        .replace("links.push([head.p, knee.p, 0.89, true])", "links.push([head.p, knee.p, 0.89, true, undefined])")
+        .replace("links.push([pelvis.p, hand.p, 0.29, true])", "links.push([pelvis.p, hand.p, 0.29, true, undefined])")
+        .replace("links.push([points[2].p, points[5].p, 0.23, true], [points[4].p, points[7].p, 0.16, true])",
+          "links.push([points[2].p, points[5].p, 0.23, true, undefined], [points[4].p, points[7].p, 0.16, true, undefined])")
+        .replace("  function fall(dt: number) {",
+          "  const fall = {\n    center: pelvis.p,\n    step: (dt: number): boolean => {")
+        .replace("    return settled\n  }\n  /** The pelvis in world space, for culling and the contact shadow. */\n  fall.center = pelvis.p\n  fall.reset = () => {",
+          "    return settled\n    },\n    reset: () => {")
+        .replace("    rifle?.lay.removeFromParent()\n  }\n  return fall",
+          "    if (rifle) rifle.lay.removeFromParent()\n    }\n  };\n  return fall");
+    }
+    if (file.fileName.endsWith('/coast.ts')) {
+      code = code.replace("for (const site of obstacleSites)",
+          "for (const site of obstacleSites as ([number, number] | null)[])")
+        .replace("const sites = debrisSites(ground)",
+          "const sites = debrisSites(ground) as { name: string; x: number; y: number; z: number; dx: number; dz: number; yaw: number; r: number }[]")
+        .replace("const [rocks, kit, barrier] = await Promise.all([scans, props, works, houses])",
+          "const rocks = await scans\n  const kit = await props\n  const barrier = await works\n  await houses")
+        .replace("actor.settled = actor.fall(dt)", "actor.settled = actor.fall.step(dt)")
+        .replace("const center = actor.fall?.center", "const center = actor.fall ? actor.fall.center : undefined");
+    }
+    if (file.fileName.endsWith('/terrain.ts')) {
+      const oldTerrain = `  const [beachN, grassN, rockN, shingleN, beach, tracks, road, roadN] = await Promise.all([
+    ...['coast_sand_01', 'aerial_grass_rock', 'coast_sand_rocks_02', 'dry_river_pebbles'].map((id) =>
+      loader.loadAsync('/' + id + '_nor_gl_1k.jpg'),
+    ),
+    false ? loader.loadAsync('/coast_sand_01.jpg') : sand,
+    loader.loadAsync('/tide-tracks.png'),
+    loader.loadAsync('/village/gravel_road.jpg'),
+    loader.loadAsync('/village/gravel_road_nor_gl.jpg'),
+  ])`;
+      const newTerrain = `  const beachN = await loader.loadAsync('/coast_sand_01_nor_gl_1k.jpg')
+  const grassN = await loader.loadAsync('/aerial_grass_rock_nor_gl_1k.jpg')
+  const rockN = await loader.loadAsync('/coast_sand_rocks_02_nor_gl_1k.jpg')
+  const shingleN = await loader.loadAsync('/dry_river_pebbles_nor_gl_1k.jpg')
+  const beach = sand
+  const tracks = await loader.loadAsync('/tide-tracks.png')
+  const road = await loader.loadAsync('/village/gravel_road.jpg')
+  const roadN = await loader.loadAsync('/village/gravel_road_nor_gl.jpg')`;
+      if (code.includes(oldTerrain)) code = code.replace(oldTerrain, newTerrain);
+    }
+    if (file.fileName.endsWith('/stream.ts')) {
+      const oldAssets = `export function loadInlandAssets(assets: Assets) {
+  const tile = (path: string) => assets.texture(path, {
+    wrap: RepeatWrapping, anisotropy: 4, data: path.endsWith('_nor_gl.jpg'),
+  })
+  return Promise.all([
+    tile(surfaces[0]), tile(surfaces[1]), tile(surfaces[2]), tile(surfaces[3]),
+    tile(surfaces[4]), tile(concrete),
+    assets.model<GLTF>(bush, { priority: 'soon' }),
+    assets.model<GLTF>(oak, { priority: 'soon' }),
+    // A later LOD swap would miss the geometry copied from the props.
+    assets.model<GLTF>(props, { priority: 'soon', whole: true }),
+    assets.model<GLTF>(fern, { priority: 'soon' }),
+    assets.model<GLTF>(gorse, { priority: 'soon' }),
+    loadHouses(assets),
+    assets.model<GLTF>(yard, { priority: 'soon', whole: true }),
+  ])
+}`;
+      const newAssets = `export async function loadInlandAssets(assets: Assets) {
+  const tile = (path: string) => assets.texture(path, {
+    wrap: RepeatWrapping, anisotropy: 4, data: path.endsWith('_nor_gl.jpg'),
+  })
+  const housesPromise = loadHouses(assets)
+  const textures = await Promise.all([
+    tile(surfaces[0]), tile(surfaces[1]), tile(surfaces[2]), tile(surfaces[3]),
+    tile(surfaces[4]), tile(concrete),
+  ])
+  const models = await Promise.all([
+    assets.model<GLTF>(bush, { priority: 'soon' }),
+    assets.model<GLTF>(oak, { priority: 'soon' }),
+    // A later LOD swap would miss the geometry copied from the props.
+    assets.model<GLTF>(props, { priority: 'soon', whole: true }),
+    assets.model<GLTF>(fern, { priority: 'soon' }),
+    assets.model<GLTF>(gorse, { priority: 'soon' }),
+    assets.model<GLTF>(yard, { priority: 'soon', whole: true }),
+  ])
+  const residences = await housesPromise
+  return {
+    render: textures[0], stone: textures[1], stoneN: textures[2], wood: textures[3],
+    woodN: textures[4], concrete: textures[5],
+    bush: models[0], oak: models[1], props: models[2], fern: models[3], gorse: models[4], yard: models[5],
+    residences,
+  }
+}`;
+      if (code.includes(oldAssets)) code = code.replace(oldAssets, newAssets);
+      code = code.replace("update({ y, z }: Pick<Vector3, 'y' | 'z'>) {",
+        "update(point: Vector3) {\n      const y = point.y, z = point.z");
+    }
+    if (file.fileName.endsWith('/inland.ts')) {
+      code = code.replace("  { camera, assets }: ICtx,", "  ctx: ICtx,")
+        .replace("  pace: () => Promise<void>,\n) {", "  pace: () => Promise<void>,\n) {\n  const camera = ctx.camera, assets = ctx.assets")
+        .replace("const [render, stone, stoneN, wood, woodN, concrete, bush, oak, props, fern, gorse, residences, yard] =\n    await loadInlandAssets(ctx.assets)",
+          "const { render, stone, stoneN, wood, woodN, concrete, bush, oak, props, fern, gorse, residences, yard } =\n    await loadInlandAssets(ctx.assets)")
+        .replace("  const runs = []", "  const runs: { asset: string; count: number; offset: number }[] = []")
+        .replace("    follow: { get position() { return camera.position.y > 100 ? center : camera.position } },\n", "")
+        .replace("group.add(ctx.add(await hedgeCells(ctx, bush.scene, oak.scene, ground, masonry, pace)))",
+          "group.add(await hedgeCells(ctx, bush.scene, oak.scene, ground, masonry, pace))");
+    }
+    if (file.fileName.endsWith('/sea.ts')) {
+      code = code.replace("export function transportBounds(bounds: T.Vector4, { x, z }: { x: number; z: number }) {",
+        "export function transportBounds(bounds: T.Vector4, at: T.Vector3) {\n  const x = at.x, z = at.z");
+    }
+    if (file.fileName.endsWith('/effects.ts')) {
+      code = code.replace("      const { x, z } = battle.tanks[i]\n      return (x - camera.position.x) ** 2 + (z - camera.position.z) ** 2",
+          "      const info = battle.tanks[i]\n      const x = info.x as number, z = info.z as number\n      return (x - camera.position.x) ** 2 + (z - camera.position.z) ** 2")
+        .replace("      const { x, z, yaw, hp, destroyedAt } = battle.tanks[i],\n        y = ground(x, z),\n        { body, paint } = models[i]",
+          "      const info = battle.tanks[i]\n      const x = info.x as number, z = info.z as number, yaw = info.yaw as number,\n        hp = info.hp as number, destroyedAt = info.destroyedAt as number\n      const y = ground(x, z)\n      const { body, paint } = models[i]")
+        .replace("    for (const e of battle.fresh.splice(0)) if (!e.incoming) impact(e.x, e.z, e.kind)",
+          "    const fresh = (battle.fresh as { incoming: boolean; x: number; z: number; kind: string }[]).splice(0)\n    for (const e of fresh) if (!e.incoming) impact(e.x, e.z, e.kind)")
+        .replace("        const r = e as typeof e & { yaw: number, tracer: boolean, tx: number, ty?: number, tz: number }",
+          "        const r = e as unknown as { yaw: number; tracer: boolean; tx: number; ty?: number; tz: number }");
+    }
+    if (file.fileName.endsWith('/cast.ts')) {
+      code = code.replace("const sole = []", "const sole: T.Vector3[] = []")
+        .replace("const indices = []", "const indices: number[] = []");
+    }
+    if (file.fileName.endsWith('/fallen.ts')) {
+      code = code.replace("const stains = []", "const stains: T.BufferGeometry[] = []");
+    }
+    if (file.fileName.endsWith('/trauma.ts')) {
+      code = code.replace("stain?.removeFromParent()", "if (stain) stain.removeFromParent()")
+        .replace("stain?.geometry.dispose()", "if (stain) stain.geometry.dispose()");
+    }
+    if (file.fileName.endsWith('/viewmodel.ts')) {
+      code = code.replace("    for (const k in part.material) (lit as any)[k] = (part.material as any)[k] // same copy three's renderer uses",
+        "    const source = part.material\n    lit.name = source.name\n    lit.color.copy(source.color)\n    lit.map = source.map\n    lit.normalMap = source.normalMap\n    lit.normalScale.copy(source.normalScale)\n    lit.roughness = source.roughness\n    lit.metalness = source.metalness\n    lit.envMap = source.envMap\n    lit.envMapIntensity = source.envMapIntensity\n    lit.emissive.copy(source.emissive)\n    lit.emissiveIntensity = source.emissiveIntensity\n    lit.transparent = source.transparent\n    lit.opacity = source.opacity\n    lit.alphaTest = source.alphaTest\n    lit.side = source.side\n    lit.vertexColors = source.vertexColors\n    lit.depthWrite = source.depthWrite\n    lit.depthTest = source.depthTest\n    lit.aoMap = source.aoMap\n    lit.aoMapIntensity = source.aoMapIntensity");
+    }
+    if (file.fileName.endsWith('/village-props.ts')) {
+      code = code.replace("if (Array.isArray(mesh.material) || !mesh.material.transparent) return false",
+        "const material = mesh.material\n        if (Array.isArray(material) || !material.transparent) return false");
+    }
+    if (file.fileName.endsWith('/hud-mission.ts')) {
+      code = code.replace("bindPanel(panel,globalThis,", "bindPanel(panel,panel,");
+    }
+    if (file.fileName.endsWith('/sound.ts')) {
+      const oldSoundLoads = `  const [waves,impact,wind,fire,paper,gravel,wood,grass,sand,water,campaign,fx,local,mp40] = await Promise.all([
+    load('surf'),load('boom'),load('audio/wind'),load('audio/fire'),load('audio/paper'),
+    steps('gravel'),steps('wood'),steps('grass'),steps('sand','abcd'),steps('water','abcd'),
+    Promise.all(clips.map(id=>load(false ? 'local/campaign/'+id : 'audio/campaign/'+id))),
+    Promise.all(combat.map(id=>load('audio/campaign/'+id))),
+    false ? Promise.all(['distant','wireless'].map(name=>load('local/'+name))) : [],
+    load('audio/mp40'),
+  ])
+  const [distant,radio] = local`;
+      const newSoundLoads = `  const basicPromise = Promise.all([
+    load('surf'),load('boom'),load('audio/wind'),load('audio/fire'),load('audio/paper'),load('audio/mp40'),
+  ])
+  const stepsPromise = Promise.all([
+    steps('gravel'),steps('wood'),steps('grass'),steps('sand','abcd'),steps('water','abcd'),
+  ])
+  const campaignPromise = Promise.all(clips.map(id=>load(false ? 'local/campaign/'+id : 'audio/campaign/'+id)))
+  const fxPromise = Promise.all(combat.map(id=>load('audio/campaign/'+id)))
+  const [waves,impact,wind,fire,paper,mp40] = await basicPromise
+  const [gravel,wood,grass,sand,water] = await stepsPromise
+  const campaign = await campaignPromise
+  const fx = await fxPromise
+  const local: (AudioBuffer | undefined)[] = []
+  const [distant,radio] = local`;
+      if (code.includes(oldSoundLoads)) code = code.replace(oldSoundLoads, newSoundLoads);
+      code = code.replace("import { MathUtils, type PositionalAudio, Vector3 } from \"three\";",
+          "import { MathUtils, Vector3 } from \"three\";")
+        .replace("beds:{voice:PositionalAudio,volume:number}[]", "beds:{voice:Audio,volume:number}[]");
+    }
+    // Eager Vite asset globs are a build-time directory listing. Expand them here so
+    // the native player receives the same URL table the web build embeds.
+    if (code.includes("import.meta.glob")) {
+      const projectRoot = dirname(source);
+      const escapeRe = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const globRe = (pattern) => new RegExp("^" + escapeRe(pattern).replaceAll("\\*\\*", ".*").replaceAll("\\*", "[^/]*") + "$");
+      code = code.replace(/import\.meta\.glob(?:<[^>]*>)?\(([\s\S]*?)\)/g, (_call, args) => {
+        const array = args.match(/^\s*\[([\s\S]*?)\]/);
+        if (!array) return "({})";
+        const patterns = [];
+        for (const match of array[1].matchAll(/(['"])(.*?)\1/g)) patterns.push(match[2]);
+        const files = new Set();
+        const base = dirname(file.fileName);
+        for (const raw of patterns) {
+          if (raw.startsWith("!")) continue;
+          const absolute = resolve(base, raw);
+          if (raw.includes("*")) {
+            const directory = dirname(absolute);
+            if (!existsSync(directory)) continue;
+            const matcher = globRe(raw.replace(/^.*\//, ""));
+            const walk = (dir) => {
+              for (const entry of readdirSync(dir, { withFileTypes: true })) {
+                const child = join(dir, entry.name);
+                if (entry.isDirectory()) walk(child);
+                else if (matcher.test(relative(directory, child).replaceAll("\\", "/"))) files.add(child);
+              }
+            };
+            walk(directory);
+          } else if (existsSync(absolute) && statSync(absolute).isFile()) files.add(absolute);
+        }
+        for (const raw of patterns) {
+          if (!raw.startsWith("!")) continue;
+          const absolute = resolve(base, raw.slice(1));
+          const matcher = globRe(relative(projectRoot, absolute).replaceAll("\\", "/"));
+          for (const file of [...files]) {
+            const rel = relative(projectRoot, file).replaceAll("\\", "/");
+            if (matcher.test(rel)) files.delete(file);
+          }
+        }
+        const entries = [...files].sort().map((path) => {
+          const url = "/" + relative(projectRoot, path).replaceAll("\\", "/");
+          return JSON.stringify(url) + ": " + JSON.stringify(url);
+        });
+        return "({" + entries.join(", ") + "})";
+      });
+    }
     // Native player facades for Three exports the engine does not put in the scriptw catalog.
     const nativeExtras = new Set(["TextureLoader", "AudioLoader", "MeshLambertNodeMaterial"]);
     if ([...nativeExtras].some((name) => code.includes(name))) {
@@ -844,14 +1144,17 @@ export function nativeKit(out, entry, packages, lifecycle) {
         const rest=names.filter(i=>i.name.text!=="Audio").map(i=>i.getText());
         imports.push([item.getStart(),item.end,rest.length?'import type {'+rest.join(",")+'} from "three";':""]);
       }
-      code='import type {Audio,AudioBuffer} from "player-audio";\n'+edit(code,imports);
+      code='import { AudioBuffer } from "player-audio";\nimport type { Audio } from "player-audio";\n'+edit(code,imports);
     }
     // Web Audio's ambient AudioBuffer and AudioParam types name the player's audio classes.
     const ambient=["AudioBuffer","AudioParam"].filter(name=>new RegExp(`\\b${name}\\b`).test(code) &&
       !new RegExp(`(?:import[^;]*[{,\\s]${name}\\b[^;]*from|(?:class|interface|type)\\s+${name}\\b)`).test(code));
     if(ambient.length){
       audio=true;
-      code=`import type {${ambient.join(",")}} from "player-audio";\n`+code;
+      const values=ambient.filter(name=>name==="AudioBuffer" && /\bnew\s+AudioBuffer\b/.test(code));
+      const types=ambient.filter(name=>!values.includes(name));
+      code=(values.length?`import { ${values.join(", ")} } from "player-audio";\n`:"")+
+        (types.length?`import type { ${types.join(", ")} } from "player-audio";\n`:"")+code;
     }
     if(/\.(?:after|tween)\s*\(/u.test(code))timers=true;
     if (file === game && !/\bexport\s+default\b/.test(code) &&
@@ -925,7 +1228,7 @@ ${audio ? `export class AudioLoader {
     return decodeAudio(bytes, url);
   }
 }
-` : ""}export class MeshLambertNodeMaterial extends MeshStandardNodeMaterial {}
+` : ""}export { MeshStandardNodeMaterial as MeshLambertNodeMaterial };
 `);
   if (midwayUserDataUsed()) writeFileSync(join(dest, "midway-user-data.ts"), MIDWAY_USER_DATA);
   const scriptw = parse(join(packages, "core/src/scriptw.ts"));
@@ -949,7 +1252,7 @@ ${audio ? `export class AudioLoader {
   ` : "";
   const imports='import {decodeModel} from "./gen/bindings.js";\n'+
     (audio ? 'import {AudioBuffer,decodeAudio} from "player-audio";\n' : "");
-  writeFileSync(context, imports + scriptw.text.replace("class Assets {", "export class Assets {\n"+sound+"async model<T>(path:string):Promise<T>{return decodeModel(await this.load(path),path) as T;}\n" + [...assets.builders.values()].join("\n")));
+  writeFileSync(context, imports + scriptw.text.replace("class Assets {", "export class Assets {\n"+sound+"async model<T>(path:string,_options?:{ readonly priority?: string; readonly whole?: boolean }):Promise<T>{return decodeModel(await this.load(path),path) as T;}\n" + [...assets.builders.values()].join("\n")));
   const scene = scriptw.statements.find((s) => s.name?.text === "Scene");
   const loop = parse(lifecycle);
   // Reuse core's portable transform history. The linked player has no JS
@@ -1146,13 +1449,13 @@ ${observations.getText()}
 `;
     writeFileSync(core,definitions+readFileSync(core,"utf8")
       .replace("interface IConfig {","interface IConfig { hooks:IGamePluginHooks[];")
-      .replace("ctx.goto(game.start);",`const pluginRuntime={observations:createRuntimeObservations()};
+      .replace("ctx.goto(game.startScene);",`const pluginRuntime={observations:createRuntimeObservations()};
  const cleanup:(()=>void)[]=[];
  for(const plugin of game.config.hooks){
     const disposer=plugin.setup?.(ctx,pluginRuntime);
     if(disposer)cleanup.push(disposer);
  }
-  ctx.goto(game.start);`)
+  ctx.goto(game.startScene);`)
       .replace("game.config.recorder?.beforeUpdate(ctx);","game.config.recorder?.beforeUpdate(ctx);for(const hook of game.config.hooks)hook.beforeUpdate?.(ctx,dt);")
       .replace("game.physics?.update(dt);","game.physics?.update(dt);for(const hook of game.config.hooks)hook.update?.(ctx,dt);")
       .replaceAll("active.exit(ctx);","active.exit(ctx);for(const hook of game.config.hooks)hook.sceneExit?.(ctx);")

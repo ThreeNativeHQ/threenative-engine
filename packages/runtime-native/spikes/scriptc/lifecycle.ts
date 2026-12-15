@@ -7,7 +7,7 @@ export { afterPhysics } from "player-loop";
 export { ICtx, Scene, type SceneFrame, playtest } from "../../../core/src/scriptw.js";
 export type { IThreeNativeConfig } from "../../../core/src/config.js";
 interface IGame {
-  start: string;
+  startScene: string;
   config?: { maxSteps?: number; seed?: number };
   scenes: Scene[];
   physics: PhysicsPlugin;
@@ -44,7 +44,7 @@ async function enterScene(
   let transitions = 0;
   if (active !== null && active === held.scene) {
     held.scene = null;
-    active.frame = active.enter(ctx);
+    active.frame = active.enter(ctx) as SceneFrame | undefined;
     if (!ctx.next) {
       ctx.sceneLoad.progress = 1;
       // Native computeAsync dispatches the kernels at transition and again at startup.
@@ -78,7 +78,7 @@ async function enterScene(
       held.scene = active;
       return active;
     }
-    active.frame = active.enter(ctx);
+    active.frame = active.enter(ctx) as SceneFrame | undefined;
     // Game.#enterTransitionScene clears sceneEntered while compute pipelines warm.
     // The registered afterPhysics hooks run throughout this hold, including on a counted settle.
     held.warming = transitions > 1 && (game.hasWarmupNodes?.() ?? false);
@@ -183,7 +183,7 @@ export async function runGame(
   let lastClock = -1;
   let active: Scene | null = null;
   const held: { scene: Scene | null; warming: boolean } = { scene: null, warming: false };
-  ctx.goto(game.start);
+  ctx.goto(game.startScene);
   for (let frame = 1; frame <= frames; frame++) {
     if (!playerBeginFrame(frame)) throw new Error("TN_PLAYER_METRICS");
     if (settle === 0) ctx.beginDraw();

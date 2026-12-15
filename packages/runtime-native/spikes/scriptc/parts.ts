@@ -1,5 +1,46 @@
 // Members by hand, copied from the scriptw fork (tests/link-engine/parts.ts, Apache-2.0): the hierarchy, whose edges the wrappers hold.
 // (Only the classes' members are read. This file is never compiled.)
+class BufferGeometry {
+  copyAttributesFrom(source: BufferGeometry): void {
+    pushObject(source);
+    invoke(this.handle, "copyAttributesFrom", 1);
+  }
+  get groups(): { start: number; count: number; materialIndex: number }[] {
+    get(this.handle, "groups");
+    const text = resultText();
+    const groups: { start: number; count: number; materialIndex: number }[] = [];
+    let start = 0, count = 0, materialIndex = 0, i = 0;
+    while (i < text.length) {
+      const ch = text.charAt(i);
+      if (ch === "{") {
+        start = 0;
+        count = 0;
+        materialIndex = 0;
+      } else if (ch === "}") {
+        groups.push({ start, count, materialIndex });
+      } else if (ch === '"') {
+        const keyEnd = text.indexOf('"', i + 1);
+        const key = text.slice(i + 1, keyEnd);
+        const colon = text.indexOf(":", keyEnd + 1);
+        let end = colon + 1;
+        while (end < text.length) {
+          const digit = text.charAt(end);
+          if (digit >= "0" && digit <= "9" || digit === "-" || digit === ".") end++;
+          else break;
+        }
+        const value = Number(text.slice(colon + 1, end));
+        if (key === "start") start = value;
+        else if (key === "count") count = value;
+        else if (key === "materialIndex") materialIndex = value;
+        i = end;
+        continue;
+      }
+      i++;
+    }
+    return groups;
+  }
+}
+
 class Camera {
   // Vector3.project and unproject use these live matrix views on EngineObject.
   override viewMatrix(which: number): Matrix4["numbers"] {
@@ -313,7 +354,8 @@ class Texture {
     | HTMLCanvasElement
     | OffscreenCanvas
     | { width: number; height: number; data: TexturePixels } {
-    return this.$canvas ?? this.pixelImage();
+    if (this.$canvas !== null) return this.$canvas;
+    return this.pixelImage();
   }
   protected pixelImage(): { width: number; height: number; data: TexturePixels } {
     // Keep image identity across reads, including when a render target resizes.
@@ -635,6 +677,11 @@ class AnimationClip {
     this._tracks = tracks;
     return tracks;
   }
+  set tracks(value: (NumberKeyframeTrack | VectorKeyframeTrack | QuaternionKeyframeTrack)[]) {
+    pushTracks(value);
+    set(this.handle, "tracks");
+    this._tracks = undefined;
+  }
 }
 
 class Skeleton {
@@ -665,6 +712,10 @@ class Skeleton {
   }
 }
 
+class OffscreenCanvas {
+  data: Uint8Array | null = null;
+}
+
 class HTMLCanvasElement {
   className = "";
   hidden = false;
@@ -672,12 +723,13 @@ class HTMLCanvasElement {
   innerHTML = "";
   type = "";
   name = "";
-  value = "";
+  value: string | number = "";
+  data: Uint8Array | null = null;
   checked = false;
   disabled = false;
   style: { [key: string]: string } = {};
   dataset: { [key: string]: string } = {};
-  classList = { add(_name: string): void {}, remove(_name: string): void {}, toggle(_name: string): void {}, contains(_name: string): boolean { return false; } };
+  classList = { add(_name: string): void {}, remove(_name: string): void {}, toggle(_name: string, _force?: boolean): boolean { return _force ?? true; }, contains(_name: string): boolean { return false; } };
   offsetWidth = 0;
   offsetHeight = 0;
   clientWidth = 0;
@@ -685,12 +737,12 @@ class HTMLCanvasElement {
   lastChild: HTMLCanvasElement | null = null;
   children: HTMLCanvasElement[] = [];
   onclick: (() => void) | undefined = undefined;
-  onchange: (() => void) | undefined = undefined;
+  onchange: ((event: Event) => void) | undefined = undefined;
   append(..._nodes: (HTMLCanvasElement | string)[]): void {}
   before(..._nodes: (HTMLCanvasElement | string)[]): void {}
   after(..._nodes: (HTMLCanvasElement | string)[]): void {}
   replaceChildren(..._nodes: (HTMLCanvasElement | string)[]): void {}
-  animate(..._args: (HTMLCanvasElement | string | number)[]): unknown { return undefined; }
+  animate(_frames: { readonly [key: string]: number }[], _options?: { readonly [key: string]: number }): void {}
   scrollIntoView(_options?: boolean): void {}
   getBoundingClientRect(): { left: number; top: number; width: number; height: number } { return { left: 0, top: 0, width: 0, height: 0 }; }
   setAttribute(_name: string, _value: string): void {}
@@ -703,6 +755,7 @@ class HTMLCanvasElement {
   querySelectorAll(_selector: string): HTMLCanvasElement[] { return []; }
   addEventListener(_type: string, _listener: EventListener): void {}
   removeEventListener(_type: string, _listener: EventListener): void {}
+  dispatchEvent(_event: Event): boolean { return true; }
   requestPointerLock(): Promise<void> | void {}
 }
 

@@ -31,6 +31,121 @@ function coreEntry(out,packages,typed,spells,tileFields) {
  };
  writeFileSync(join(out,"ui-layer.ts"),source("ui-bridge").find(s=>s.declarationList?.declarations[0].name.text==="UI_READY_INTENT").getText());
  stagePose(out,source);
+ writeFileSync(join(out,"animation-composer.ts"),`import { AnimationAction, AnimationClip, LoopRepeat, Object3D, Vector3 } from "three";
+import { AnimationPlayer } from "./pose.js";
+export interface IAnimationComposerOptions {
+  readonly root: Object3D;
+  readonly clips: readonly AnimationClip[];
+  readonly samples: readonly string[];
+  readonly layers?: readonly unknown[];
+  readonly rootMotion?: unknown;
+}
+interface IComposerSample { readonly clip: AnimationClip; readonly duration: number; readonly action: AnimationAction; }
+export class AnimationComposer {
+  readonly #player: AnimationPlayer;
+  readonly #samples: IComposerSample[] = [];
+  readonly #weights: number[];
+  readonly #targets: number[];
+  readonly #starts: number[];
+  #clock = 0;
+  #speed = 1;
+  #duration = 0;
+  #elapsed = 0;
+  #pending = false;
+  #tickDt = 0;
+  paused = false;
+  constructor(options: IAnimationComposerOptions) {
+    const sources: AnimationClip[] = [];
+    for (const name of options.samples) {
+      let found: AnimationClip | undefined = undefined;
+      for (const clip of options.clips) if (clip.name === name) found = clip;
+      if (found === undefined) throw new Error("AnimationComposer: missing clip '" + name + "'.");
+      sources.push(found);
+    }
+    if (options.rootMotion !== undefined) throw new Error("TN_NATIVE_ANIMATION_ROOT_MOTION_UNSUPPORTED");
+    if (options.layers !== undefined && options.layers.length > 0) throw new Error("TN_NATIVE_ANIMATION_LAYERS_UNSUPPORTED");
+    this.#player = new AnimationPlayer({ root: options.root, clips: sources, strideSync: false });
+    for (const clip of sources) {
+      const action = this.#player.mixer.clipAction(clip);
+      action.reset().setLoop(LoopRepeat, Number.POSITIVE_INFINITY).setEffectiveTimeScale(0).setEffectiveWeight(0).play();
+      this.#samples.push({ clip, duration: clip.duration, action });
+    }
+    this.#weights = new Array<number>(this.#samples.length).fill(0);
+    this.#targets = new Array<number>(this.#samples.length).fill(0);
+    this.#starts = new Array<number>(this.#samples.length).fill(0);
+    if (this.#weights.length > 0) { this.#weights[0] = 1; this.#targets[0] = 1; }
+  }
+  get mixer() { return this.#player.mixer; }
+  get root() { return this.#player.root; }
+  get phase(): number { return this.#clock % 1; }
+  get speed(): number { return this.#speed; }
+  set speed(value: number) {
+    if (!Number.isFinite(value) || value < 0) throw new Error("AnimationComposer: speed must be nonnegative.");
+    this.#speed = value;
+  }
+  get weights(): readonly number[] { return this.#weights.slice(); }
+  get sampleTimes(): readonly number[] { return this.#samples.map((sample) => sample.action.time); }
+  get resources() {
+    return { actions: this.#samples.length, bindings: 0, scratchBytes: this.#weights.length * 24, clipBuffers: 0, clipBufferBytes: 0, rootBuffers: 0, rootBufferBytes: 0 };
+  }
+  get motion() {
+    return { authority: "phase", requested: new Vector3(), requestedYaw: 0, accepted: new Vector3(), acceptedYaw: 0, blocked: false };
+  }
+  get blocked(): boolean { return false; }
+  setWeights(weights: ArrayLike<number>, transition = 0): void {
+    if (weights.length !== this.#weights.length) throw new Error("AnimationComposer: weight count differs from samples.");
+    if (!Number.isFinite(transition) || transition < 0) throw new Error("AnimationComposer: transition must be nonnegative.");
+    let sum = 0;
+    for (let i = 0; i < weights.length; i += 1) {
+      const weight = weights[i] as number;
+      if (!Number.isFinite(weight) || weight < 0) throw new Error("AnimationComposer: weights must be nonnegative.");
+      sum += weight;
+    }
+    if (!(sum > 0) || !Number.isFinite(sum)) throw new Error("AnimationComposer: weights must have a finite positive sum.");
+    for (let i = 0; i < weights.length; i += 1) this.#starts[i] = this.#weights[i] as number;
+    for (let i = 0; i < weights.length; i += 1) this.#targets[i] = (weights[i] as number) / sum;
+    this.#duration = transition;
+    this.#elapsed = 0;
+    if (transition === 0) for (let i = 0; i < weights.length; i += 1) this.#weights[i] = this.#targets[i] as number;
+  }
+  setLayerWeight(_name: string, _weight: number): void { throw new Error("TN_NATIVE_ANIMATION_LAYERS_UNSUPPORTED"); }
+  restartLayer(_name: string): void { throw new Error("TN_NATIVE_ANIMATION_LAYERS_UNSUPPORTED"); }
+  update(dt: number): void { this.advance(dt); this.finish(); }
+  advance(dt: number): { readonly translation: Vector3; readonly yaw: number } {
+    if (!Number.isFinite(dt) || dt < 0) throw new Error("AnimationComposer: dt must be nonnegative.");
+    if (this.#pending) throw new Error("AnimationComposer: finish the previous fixed tick before advance.");
+    const elapsed = this.paused ? 0 : dt;
+    this.#elapsed = Math.min(this.#duration, this.#elapsed + elapsed);
+    const progress = this.#duration > 0 ? this.#elapsed / this.#duration : 1;
+    let frequency = 0;
+    for (let i = 0; i < this.#samples.length; i += 1) {
+      this.#weights[i] = (this.#starts[i] as number) + ((this.#targets[i] as number) - (this.#starts[i] as number)) * progress;
+      const duration = (this.#samples[i] as IComposerSample).duration;
+      if (duration > 0) frequency += (this.#weights[i] as number) / duration;
+    }
+    const previous = this.#clock;
+    this.#clock = this.#clock + elapsed * this.#speed * frequency;
+    const rounded = Math.round(this.#clock);
+    if (Math.abs(this.#clock - rounded) < 1e-12) this.#clock = rounded;
+    this.#pending = true;
+    this.#tickDt = elapsed;
+    return { translation: new Vector3(), yaw: 0 };
+  }
+  finish(): void {
+    if (!this.#pending) throw new Error("AnimationComposer: advance must precede finish.");
+    for (let i = 0; i < this.#samples.length; i += 1) {
+      const sample = this.#samples[i] as IComposerSample;
+      sample.action.time = this.phase * sample.duration;
+      sample.action.setEffectiveWeight(this.#weights[i] as number);
+    }
+    this.#pending = false;
+    this.mixer.update(this.#tickDt);
+  }
+  dispose(): void {
+    for (const sample of this.#samples) sample.action.stop();
+  }
+}
+`);
  if(spells) stageSpells(out,source);
  // Scriptw cannot spread a record with unknown values. Copy each field explicitly.
  writeFileSync(join(out,"entity-snapshot.ts"),source("entity-snapshot").map(s=>s.getText()).join("\n")
@@ -51,7 +166,8 @@ function coreEntry(out,packages,typed,spells,tileFields) {
    'interface IEntityBounds {x:number;y:number;width:number;height:number}',
    'export '+bounds,
  ].join("\n"));
- writeFileSync(join(out,"world.ts"),stageWorld(source)+'\nexport * from "./world-warm.js";');
+ writeFileSync(join(out,"world-cells.ts"),readFileSync(new URL("world-cells.ts",import.meta.url),"utf8"));
+ writeFileSync(join(out,"world.ts"),stageWorld(source)+'\nexport * from "./world-warm.js";\nexport * from "./world-cells.js";');
  for(const module of ["world-warm",...(tileFields?["grass-field","scatter-field","tile-ring"]:[])])
    writeFileSync(join(out,module+".ts"),source(module).map(s=>s.getText()).join("\n")
      .replace(/\bNode<"\w+">/g,'import("three").TslNode')
@@ -144,6 +260,27 @@ function coreEntry(out,packages,typed,spells,tileFields) {
  writeFileSync(join(out,"instances.ts"),[
   mergeVertices,
   'import {BufferAttribute,BufferGeometry,Color,type ColorRepresentation,InstancedMesh,Material,Matrix4,Mesh,Mesh as MeshBase,Object3D,Quaternion,SkinnedMesh,Vector3} from "three";',
+  `export function mergeAttributes(attributes:readonly BufferAttribute[]):BufferAttribute|null {
+    if (attributes.length === 0) return null;
+    let itemSize = 0;
+    let normalized = false;
+    let total = 0;
+    for (const attribute of attributes) {
+      if (itemSize === 0) { itemSize = attribute.itemSize; normalized = attribute.normalized; }
+      else if (itemSize !== attribute.itemSize || normalized !== attribute.normalized) return null;
+      total += attribute.count;
+    }
+    if (itemSize === 0) return null;
+    const values = new Float32Array(total * itemSize);
+    let offset = 0;
+    for (const attribute of attributes) {
+      for (let i = 0; i < attribute.count; i += 1)
+        for (let component = 0; component < itemSize; component += 1)
+          values[offset + i * itemSize + component] = attribute.getComponent(i, component);
+      offset += attribute.count * itemSize;
+    }
+    return new BufferAttribute(values, itemSize, normalized);
+  }`,
   "function copyMatrixWorld(_object:Object3D,_target:Matrix4):boolean{return false}",
   // Use the portable snapshot path until Scriptw can pass arrays of Object3D handles.
   "const worldSilenced=new Set<Object3D>(), composeSilenced=new Set<Object3D>();",
@@ -182,13 +319,10 @@ function coreEntry(out,packages,typed,spells,tileFields) {
   ...batch.filter(s=>!ts.isImportDeclaration(s)).map(s=>s.getText()),
   ...merge.filter(s=>ts.isVariableStatement(s) || ["IMergePart","IMergePartsOptions","writeColour","IMergeByMaterialOptions","IMergeGroup","verticesOf","trianglesOf","mergeByMaterial"].includes(s.name?.text)).map(s=>s.getText()
    // A batch can include all native generic mesh specializations. Keep the common base.
-   .replace("sources: readonly Mesh[]",`sources: readonly MeshBase[]`)
-   .replace("readonly sources: Mesh[]",`readonly sources: MeshBase[]`)
-   .replace("source: Mesh,",`source: MeshBase,`)
    .replace("interface IMergeByMaterialOptions {",`interface IMergeByMaterialOptions { readonly batchMembers?: Set<MeshBase>;`)
    .replace("root.traverse((object) => {",`root.traverse((object) => {
     if (options.batchMembers !== undefined) {
-      if (!(object instanceof MeshBase) || !options.batchMembers.has(object)) return;
+      if (!(object instanceof Mesh) || !options.batchMembers.has(object)) return;
       const material=object.material;
       if(Array.isArray(material))throw new Error("TN_AUTO_BATCH_MATERIAL");
       const geometry=object.geometry;
@@ -203,6 +337,8 @@ function coreEntry(out,packages,typed,spells,tileFields) {
    .replace(/^(\s*)instanced,$/m, "$1renderable,")
    .replace("renderable as InstancedMesh","object as InstancedMesh")
    .replace("renderable.isInstancedMesh !== true","!(object instanceof InstancedMesh)")
+   .replace("if (Array.isArray(renderable.material) || options.skip?.(renderable) === true) return;",
+     "const renderableMaterial = renderable.material;\n    if (Array.isArray(renderableMaterial) || options.skip?.(renderable) === true) return;")
    .replace("piece.geometry.getAttribute(channel) !== undefined","piece.geometry.hasAttribute(channel)")),
   merge.find(s=>s.name?.text==="floatCopy").getText().replace("BufferAttribute | InterleavedBufferAttribute","BufferAttribute"),
   `declare function playerMerge(target:number,parts:Uint8Array,indexed:number,normal:number,uv:number,color:number):number;
@@ -286,6 +422,74 @@ function coreEntry(out,packages,typed,spells,tileFields) {
     }
   }`,
  ].join("\n"));
+ writeFileSync(join(out,"instanced-model.ts"),readFileSync(join(packages,"core/src/instanced-model.ts"),"utf8")
+  .replace('import {\n  type BufferGeometry,\n  type InstancedMesh,\n  type Material,\n  Matrix4,\n  type Mesh,\n  Object3D,\n} from "three";\n', 'import { BufferGeometry, InstancedMesh, Material, Matrix4, Mesh, Object3D, SkinnedMesh } from "three";\n')
+  .replace('import {\n  ancestorAssetProvenance,\n  readAssetProvenance,\n  writeAssetProvenance,\n} from "./asset-provenance.js";\n', 'import { ancestorAssetProvenance, readAssetProvenance, writeAssetProvenance } from "player-instances";\n')
+  .replace('import type { IInstancedLodOptions } from "./instanced-batch-lod.js";\n', 'import type { IInstancedLodOptions } from "player-instances";\n')
+  .replace('import { type IInstancedPlacement, InstancedBatch, composePlacement } from "./instanced-batch.js";\n', 'import { type IInstancedPlacement, InstancedBatch, composePlacement } from "player-instances";\n')
+  .replace('import { baseGeometryOf } from "./model-lod.js";\nimport { meshSections } from "./world-model-sections.js";\n', `function baseGeometryOf(mesh: Mesh): BufferGeometry { return mesh.geometry; }
+interface IMeshSection { readonly material: Material | undefined; readonly group?: { readonly start: number; readonly count: number }; }
+function meshSections(mesh: Mesh): IMeshSection[] {
+  const materials = mesh.material;
+  return Array.isArray(materials)
+    ? mesh.geometry.groups.map((group: { readonly start: number; readonly count: number; readonly materialIndex?: number }) => ({ material: materials[group.materialIndex ?? 0] as Material | undefined, group }))
+    : [{ material: materials }];
+}
+`)
+  .replace(`function extractLocalMatrices(
+  mesh: Mesh & { isInstancedMesh?: boolean },
+  toRoot: Matrix4,
+): Matrix4[] {
+  const baseMatrix = new Matrix4().multiplyMatrices(toRoot, mesh.matrixWorld);
+  if (mesh.isInstancedMesh !== true) return [baseMatrix];
+  const instanced = mesh as InstancedMesh;`, `function extractLocalMatrices(mesh: Mesh, toRoot: Matrix4): Matrix4[] {
+  const baseMatrix = new Matrix4().multiplyMatrices(toRoot, mesh.matrixWorld);
+  if (!(mesh instanceof InstancedMesh)) return [baseMatrix];
+  const instanced = mesh;`)
+  .replace(`function isStaticMesh(
+  mesh: Mesh & { isMesh?: boolean; isSkinnedMesh?: boolean },
+  skip: ((mesh: Mesh) => boolean) | undefined,
+): boolean {
+  return mesh.isMesh === true && mesh.isSkinnedMesh !== true && skip?.(mesh) !== true;
+}
+
+`, "")
+  .replace("    slice.userData = { ...slice.userData };", "    slice.userData = {};")
+  .replace(`  source.traverse((object) => {
+    const renderable = object as Mesh & {
+      isMesh?: boolean;
+      isSkinnedMesh?: boolean;
+      isInstancedMesh?: boolean;
+    };
+    if (!isStaticMesh(renderable, skip)) return;`, `  source.traverse((object) => {
+    if (!(object instanceof Mesh) || object instanceof SkinnedMesh) return;
+    if (skip !== undefined && skip(object)) return;
+    const renderable = object;`)
+  .replace(`      registerPart(
+        geometry,
+        section.material,
+        renderable.name || section.material.name,
+        localMatrices,
+        provenance,
+      );`, `      const material = section.material;
+      registerPart(geometry, material, renderable.name || material.name, localMatrices, provenance);`)
+  .replace(`  for (const target of [mesh, ...mesh.children]) {
+    writeAssetProvenance(target.userData, [...readAssetProvenance(target.userData), ...provenance]);
+  }`, `  writeAssetProvenance(mesh.userData, [...readAssetProvenance(mesh.userData), ...provenance]);
+  for (const child of mesh.children) {
+    writeAssetProvenance(child.userData, [...readAssetProvenance(child.userData), ...provenance]);
+  }`)
+  .replace(`        const batch = new InstancedBatch({
+          geometry: part.geometry,
+          material: part.material,
+          ...(this.#autoLod !== undefined ? { autoLod: this.#autoLod } : {}),
+        });`, `        const batchOptions: { geometry: BufferGeometry; material: Material; autoLod?: IInstancedLodOptions["autoLod"] } = {
+          geometry: part.geometry,
+          material: part.material,
+        };
+        if (this.#autoLod !== undefined) batchOptions.autoLod = this.#autoLod;
+        const batch = new InstancedBatch(batchOptions);`)
+  .replace("    return [...built];", "    return built.slice();"));
  const platform=source("platform").filter(s=>["IPlatformInfo","PlatformRuntime","PlatformOS","PlatformFormFactor","isWeb","isMobile","isConsole","isTouchscreenAvailable"].includes(s.name?.text));
  const settings=source("look/exposure-settings").filter(s=>!ts.isImportDeclaration(s) && !ts.isFunctionDeclaration(s));
  if(typed) {
@@ -394,6 +598,10 @@ function coreEntry(out,packages,typed,spells,tileFields) {
   'export * from "player-path";',
   'export * from "player-shake";',
   'export * from "./pose.js";',
+  'export { InstancedModel, INSTANCED_MODEL_DEFAULT_CELL_SIZE, type IInstancedModelOptions, type IInstancedModelBuildOptions } from "./instanced-model.js";',
+  'export { AnimationComposer, type IAnimationComposerOptions } from "./animation-composer.js";',
+  'export interface ILodChain { readonly levels: readonly import("three").BufferGeometry[]; }',
+  'export function lodChainOf(_geometry: import("three").BufferGeometry): ILodChain | undefined { return undefined; }',
   'export { WaveField } from "./wave-field.js";',
   'export { RippleField, type IRippleFieldFlow, type IRippleFieldOptions } from "player-ripple";',
   'export { onLaunchFailure, type ILaunchFailure } from "player-launch";',
@@ -430,7 +638,7 @@ function coreEntry(out,packages,typed,spells,tileFields) {
 }
 
 // A kit with plugin hooks stages the start after its hook loop, at another indent.
-export const nativeStart="ctx.goto(game.start);";
+export const nativeStart="ctx.goto(game.startScene);";
 
 export function playerEntry(out,sourceGame,ffi,frames,hud){
  const packages=fileURLToPath(new URL("../../../",import.meta.url));

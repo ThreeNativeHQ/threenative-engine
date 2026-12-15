@@ -408,7 +408,7 @@ export class Scene {
   constructor(readonly name: string) {}
   async load(_ctx: ICtx): Promise<void> {}
   // Scriptw 0.5.1 requires overrides to spell the same return type, including undefined.
-  enter(_ctx: ICtx): SceneFrame | undefined {
+  enter(_ctx?: ICtx): SceneFrame | undefined | void {
     return undefined;
   }
   exit(_ctx: ICtx): void {}

@@ -98,10 +98,10 @@ function generate(out,entry,fast,{churn,paths,link}) {
       let globals = readFileSync(globalsFile, "utf8")
         .replace(/class EngineDocument \{[^\n]*\}/,
           `class EngineDocument {
-  createElement(_name: string): EngineHTMLCanvasElement { return new EngineHTMLCanvasElement(); }
-  querySelector(_selector: string): EngineHTMLCanvasElement | null { return new EngineHTMLCanvasElement(); }
-  querySelectorAll(_selector: string): EngineHTMLCanvasElement[] { return []; }
-  getElementById(_id: string): EngineHTMLCanvasElement | null { return new EngineHTMLCanvasElement(); }
+  createElement<T = EngineHTMLCanvasElement>(_name: string): T { return new EngineHTMLCanvasElement() as unknown as T; }
+  querySelector<T = EngineHTMLCanvasElement>(_selector: string): T | null { return new EngineHTMLCanvasElement() as unknown as T; }
+  querySelectorAll<T = EngineHTMLCanvasElement>(_selector: string): T[] { return []; }
+  getElementById<T = EngineHTMLCanvasElement>(_id: string): T | null { return new EngineHTMLCanvasElement() as unknown as T; }
   pointerLockElement: HTMLElement | null = null;
   body: EngineHTMLCanvasElement = new EngineHTMLCanvasElement();
   hidden = false;
@@ -112,6 +112,7 @@ function generate(out,entry,fast,{churn,paths,link}) {
 }`)
         .replace("declare global {", `declare global {
   interface MouseEvent { readonly movementX: number; readonly movementY: number; }
+  interface KeyboardEvent extends Event { readonly key: string; readonly code: string; readonly repeat?: boolean; }
   type HTMLElement = EngineHTMLCanvasElement;
   type HTMLButtonElement = EngineHTMLCanvasElement;
   type HTMLInputElement = EngineHTMLCanvasElement;
@@ -127,6 +128,15 @@ function generate(out,entry,fast,{churn,paths,link}) {
     const bindingsFile = join(gen, "bindings.ts");
     if (existsSync(bindingsFile)) {
       let bindings = readFileSync(bindingsFile, "utf8");
+      // Three's own `instanceof Mesh` narrows to a mesh whose material is untyped; Scriptw's
+      // generated generic uses the union default, rejecting ordinary single-material access.
+      bindings = bindings.replace(
+        "get material(): TMaterial { return this.meshMaterial as TMaterial; }",
+        "get material(): MeshStandardMaterial { return this.meshMaterial as unknown as MeshStandardMaterial; }",
+      ).replace(
+        "set material(value: TMaterial) { this.meshMaterial = value; }",
+        "set material(value: Material | Material[] | undefined) { if (value !== undefined) this.meshMaterial = value; }",
+      );
       const anchor = `  constructor(made?: Handle) {
     super(made ?? construct(809, 0));
   }`;
@@ -224,9 +234,9 @@ declare function playerLoad(path: Uint8Array): bigint;
 declare function playerPoll(asset: bigint): number;
 declare function playerCopy(asset: bigint, out: Uint8Array): boolean;
 export class GLTFLoader {
-  setMeshoptDecoder(): this { return this; }
-  setDRACOLoader(): this { return this; }
-  setKTX2Loader(): this { return this; }
+  setMeshoptDecoder(_decoder?: unknown): this { return this; }
+  setDRACOLoader(_decoder?: unknown): this { return this; }
+  setKTX2Loader(_decoder?: unknown): this { return this; }
   async loadAsync(path:string):Promise<GLTF> {
     const assetPath=path.startsWith("/") ? path.slice(1) : path;
     const asset=playerLoad(new TextEncoder().encode(assetPath));
