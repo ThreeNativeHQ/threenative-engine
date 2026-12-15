@@ -1193,22 +1193,28 @@ describe("createRenderer", () => {
       host.dispose();
       const fresh = Object.assign(testCanvas(), { getContext: () => ({}) });
       canvas.cloneNode = () => fresh;
-      const fallback = await createRenderer({
-        canvas,
-        webgpuFactory: () => ({ ...raw, backend: { isWebGPUBackend: true }, getContext, dispose }),
-        webgl2Factory: (surface) => ({ ...raw, domElement: surface }),
+      const webgl2Factory = vi.fn((surface: HTMLCanvasElement) => ({ ...raw, domElement: surface }));
+      // WebGPU is present and its surface failed: a clear error, never a switch to WebGL2 (PRD-984).
+      await expect(
+        createRenderer({
+          canvas,
+          webgpuFactory: () => ({ ...raw, backend: { isWebGPUBackend: true }, getContext, dispose }),
+          webgl2Factory,
+        }),
+      ).rejects.toMatchObject({
+        code: "TN_NO_RENDERER",
+        message: expect.stringContaining("WebGPU failed: configure failed"),
       });
       expect(getContext).toHaveBeenCalledOnce();
       expect(dispose).toHaveBeenCalledOnce();
-      expect(fallback.domElement).toBe(fresh);
-      fallback.dispose();
+      expect(webgl2Factory).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();
     }
   });
 
   it.each(["factory", "init", "dispose", "facts"])(
-    "bounds a pending %s and fences late completion",
+    "bounds a pending %s, fences late completion and never switches to WebGL2",
     async (stage) => {
       vi.useFakeTimers();
       vi.stubGlobal("navigator", { gpu: {} });
@@ -1235,27 +1241,44 @@ describe("createRenderer", () => {
         backend: { gpu: { requestAdapter: () => gate } },
       };
       try {
-        let ready = false;
-        const pending = createRenderer({
+        let outcome: unknown;
+        const webgl2Factory = vi.fn((surface: HTMLCanvasElement) => ({
+          domElement: surface,
+          render: vi.fn(),
+          setSize: vi.fn(),
+        }));
+        void createRenderer({
           canvas,
           webgpuFactory: async () => {
             if (stage === "factory") await gate;
             return raw;
           },
-          webgl2Factory: (surface) => ({ domElement: surface, render: vi.fn(), setSize: vi.fn() }),
-        }).then((r) => {
-          ready = true;
-          return r;
-        });
+          webgl2Factory,
+        }).then(
+          (r) => {
+            outcome = r;
+          },
+          (error: unknown) => {
+            outcome = error;
+          },
+        );
         await vi.advanceTimersByTimeAsync(12_000);
-        expect(ready).toBe(true);
-        const renderer = await pending;
-        expect(renderer.kind).toBe(stage === "facts" ? "webgpu" : "webgl2");
-        if (stage === "init" || stage === "factory") expect(renderer.domElement).toBe(fresh);
+        expect(outcome).toBeDefined();
+        expect(webgl2Factory).not.toHaveBeenCalled();
+        if (stage === "facts") {
+          expect((outcome as { kind: string }).kind).toBe("webgpu");
+          (outcome as { dispose(): void }).dispose();
+        } else {
+          expect(outcome).toMatchObject({
+            code: "TN_NO_RENDERER",
+            message: expect.stringContaining(
+              stage === "dispose" ? "WebGPU failed: refused" : "TN_RENDERER_TIMEOUT",
+            ),
+          });
+        }
         release();
         await vi.advanceTimersByTimeAsync(1);
         if (stage === "factory") expect(init).not.toHaveBeenCalled();
-        renderer.dispose();
         expect(dispose).toHaveBeenCalledTimes(1);
       } finally {
         release();
@@ -1282,6 +1305,55 @@ describe("createRenderer", () => {
       });
       expect(getContext).toHaveBeenCalledTimes(2);
       expect(fresh.getContext).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps Three on WebGPU when the device fails on a present adapter: TN_NO_RENDERER, never WebGL2 (PRD-984)", async () => {
+    const getContext = vi.fn(() => ({}));
+    const canvas = Object.assign(testCanvas(), { getContext, setAttribute: vi.fn() });
+    vi.stubGlobal("navigator", {
+      gpu: {
+        getPreferredCanvasFormat: () => "bgra8unorm",
+        requestAdapter: async () => ({
+          features: new Set(),
+          limits: {},
+          requestDevice: async () => {
+            throw new Error("device refused");
+          },
+        }),
+      },
+    });
+    try {
+      await expect(createRenderer({ canvas })).rejects.toMatchObject({
+        code: "TN_NO_RENDERER",
+        message: expect.stringContaining("WebGPU is available but did not start"),
+      });
+      expect(getContext.mock.calls.some(([type]) => type === "webgl2")).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("refuses WebGL2 with renderer.webglFallback: false on a browser without WebGPU, and says so (PRD-984)", async () => {
+    const canvas = testCanvas();
+    const lines: string[] = [];
+    const webgl2Factory = vi.fn(() => ({ domElement: canvas, render: () => undefined, setSize: () => {} }));
+    vi.stubGlobal("navigator", {});
+    try {
+      await expect(
+        createRenderer({ canvas, report: (line) => lines.push(line), webglFallback: false, webgl2Factory }),
+      ).rejects.toMatchObject({
+        code: "TN_NO_RENDERER",
+        message: expect.stringContaining("This game requires WebGPU"),
+      });
+      expect(webgl2Factory).not.toHaveBeenCalled();
+      expect(lines).toContain("TN_WEBGL_FALLBACK: off (renderer.webglFallback: false)");
+      // The default keeps a browser without WebGPU playable.
+      const renderer = await createRenderer({ canvas, report: () => undefined, webgl2Factory });
+      expect(renderer.kind).toBe("webgl2");
+      renderer.dispose();
     } finally {
       vi.unstubAllGlobals();
     }
@@ -1339,7 +1411,7 @@ describe("createRenderer", () => {
         canvas,
         webgpuFactory: () => ({
           init: async () => {
-            throw new Error("adapter refused");
+            throw new Error("THREE.WebGPUBackend: Unable to create WebGPU adapter.");
           },
           dispose: async () => {
             await Promise.resolve();
@@ -1377,7 +1449,7 @@ describe("createRenderer", () => {
         webgpuFactory: (surface) => ({
           init: async () => {
             surface.getContext("webgpu");
-            throw new Error("WebGPU init failed");
+            throw new Error("THREE.WebGPUBackend: Unable to create WebGPU adapter.");
           },
         }),
         webgl2Factory: (surface) => {
@@ -1411,15 +1483,12 @@ describe("createRenderer", () => {
     }
   });
 
-  it("forces WebGPURenderer's WebGL2 backend and reports TN_RENDERER_FALLBACK when web-engine fallback ran", async () => {
+  it("runs the Three.js engine on WebGPU after a web-engine fallback when WebGPU is present (PRD-984)", async () => {
     const canvas = testCanvas();
     const lines: string[] = [];
     const seenOptions: Array<Readonly<{ antialias: boolean; forceWebGL?: boolean }>> = [];
     vi.stubGlobal("navigator", { gpu: {} });
-    vi.stubGlobal(
-      "__tnWebEngineFallback",
-      "WebGPU not available on this browser (requestAdapter returned null)",
-    );
+    vi.stubGlobal("__tnWebEngineFallback", "TN_WASM_BOOT_STALLED: no startup progress for 45 s");
     try {
       const renderer = await createRenderer({
         canvas,
@@ -1427,7 +1496,7 @@ describe("createRenderer", () => {
         webgpuFactory: (_c, options) => {
           seenOptions.push(options);
           return {
-            backend: { isWebGLBackend: true },
+            backend: { isWebGPUBackend: true },
             domElement: canvas,
             init: async () => undefined,
             render: () => undefined,
@@ -1435,11 +1504,12 @@ describe("createRenderer", () => {
           };
         },
       });
-      expect(seenOptions[0]?.forceWebGL).toBe(true);
+      expect(seenOptions[0]?.forceWebGL).toBeUndefined();
       expect(renderer.kind).toBe("webgpu");
       expect(lines).toContain(
-        "TN_RENDERER_FALLBACK: webgl2 after WebGPU failed: WebGPU not available on this browser (requestAdapter returned null)",
+        "TN_ENGINE_FALLBACK: the Three.js engine runs on WebGPU after: TN_WASM_BOOT_STALLED: no startup progress for 45 s",
       );
+      expect(lines.some((line) => line.startsWith("TN_RENDERER_FALLBACK:"))).toBe(false);
       renderer.dispose();
     } finally {
       vi.unstubAllGlobals();
@@ -1646,7 +1716,7 @@ describe("createRenderer", () => {
     }
   });
 
-  it("retries a start that ran out of GPU memory once, then falls back to WebGL2 and says so", async () => {
+  it("retries a start that ran out of GPU memory once, then ends in TN_NO_RENDERER, never WebGL2", async () => {
     // A dev server's reload storm left the closed pages' devices on an 8 GB GPU; the next start read
     // TN_WASM_DEVICE_ERROR as a content fault and failed with TN_START_FAILED instead of waiting.
     const descriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
@@ -1657,19 +1727,21 @@ describe("createRenderer", () => {
     const canvas = testCanvas();
     const lines: string[] = [];
     try {
-      const renderer = await createRenderer({
-        canvas,
-        preferWebGPU: true,
-        report: (line) => lines.push(line),
-        webgl2Factory: () => ({ domElement: canvas, render: () => undefined, setSize: () => {} }),
-        webgpuFactory: webgpu,
-      });
-      expect(renderer.kind).toBe("webgl2");
+      const webgl2Factory = vi.fn(() => ({ domElement: canvas, render: () => undefined, setSize: () => {} }));
+      await expect(
+        createRenderer({
+          canvas,
+          preferWebGPU: true,
+          report: (line) => lines.push(line),
+          webgl2Factory,
+          webgpuFactory: webgpu,
+        }),
+      ).rejects.toMatchObject({ code: "TN_NO_RENDERER", message: expect.stringContaining(oom) });
       expect(webgpu).toHaveBeenCalledTimes(2);
       expect(disposed).toHaveBeenCalledTimes(2);
+      expect(webgl2Factory).not.toHaveBeenCalled();
       expect(lines.filter((line) => line.startsWith("TN_RENDERER_RETRY:"))).toHaveLength(1);
-      expect(lines).toContain(`TN_RENDERER_FALLBACK: webgl2 after WebGPU failed: ${oom}`);
-      renderer.dispose();
+      expect(lines.some((line) => line.startsWith("TN_RENDERER_FALLBACK:"))).toBe(false);
     } finally {
       if (descriptor === undefined) Reflect.deleteProperty(globalThis, "navigator");
       else Object.defineProperty(globalThis, "navigator", descriptor);
@@ -1685,19 +1757,20 @@ describe("createRenderer", () => {
     const canvas = testCanvas();
     const lines: string[] = [];
     try {
-      const renderer = await createRenderer({
-        canvas,
-        preferWebGPU: true,
-        report: (line) => lines.push(line),
-        webgl2Factory: () => ({ domElement: canvas, render: () => undefined, setSize: () => {} }),
-        webgpuFactory: webgpu,
+      await expect(
+        createRenderer({
+          canvas,
+          preferWebGPU: true,
+          report: (line) => lines.push(line),
+          webgl2Factory: () => ({ domElement: canvas, render: () => undefined, setSize: () => {} }),
+          webgpuFactory: webgpu,
+        }),
+      ).rejects.toMatchObject({
+        code: "TN_NO_RENDERER",
+        message: expect.stringContaining("WebGPU failed: TN_WASM_ADAPTER: the GPU is blocklisted"),
       });
       expect(webgpu).toHaveBeenCalledTimes(1);
       expect(lines.some((line) => line.startsWith("TN_RENDERER_RETRY:"))).toBe(false);
-      expect(lines).toContain(
-        "TN_RENDERER_FALLBACK: webgl2 after WebGPU failed: TN_WASM_ADAPTER: the GPU is blocklisted",
-      );
-      renderer.dispose();
     } finally {
       if (descriptor === undefined) Reflect.deleteProperty(globalThis, "navigator");
       else Object.defineProperty(globalThis, "navigator", descriptor);
@@ -1706,6 +1779,7 @@ describe("createRenderer", () => {
 
   it("keeps the Wasm engine's own recoveries ahead of the Three.js engine, the final attempt", async () => {
     // A page on the Wasm engine: the facade refuses WebGLRenderer, and a reload is the way to Three.js.
+    vi.stubGlobal("__TN_ENGINE__", "threenative");
     const stored = new Map<string, string>();
     const reload = vi.fn();
     vi.stubGlobal("location", { reload });
@@ -1768,6 +1842,7 @@ describe("createRenderer", () => {
 
   it("bounds a Wasm renderer start that never settles: the Three.js engine is the final attempt, the late renderer is discarded", async () => {
     vi.useFakeTimers();
+    vi.stubGlobal("__TN_ENGINE__", "threenative");
     const stored = new Map<string, string>();
     const reload = vi.fn();
     vi.stubGlobal("location", { reload });
@@ -1842,6 +1917,7 @@ describe("createRenderer", () => {
     const oom = "TN_WASM_DEVICE_ERROR: vkAllocateMemory failed with VK_ERROR_OUT_OF_DEVICE_MEMORY";
     launch.routeGpuMemoryReload(async () => "this tab already reloaded once for GPU memory");
     launch.routeWebglFallbackReload(async () => "the page has no sessionStorage");
+    vi.stubGlobal("__TN_ENGINE__", "threenative");
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     try {
       const outcome = await Promise.race([
@@ -1871,6 +1947,7 @@ describe("createRenderer", () => {
       launch.routeWebglFallbackReload(undefined);
       launch.resetLaunchFailures();
       vi.restoreAllMocks();
+      vi.unstubAllGlobals();
       if (descriptor === undefined) Reflect.deleteProperty(globalThis, "navigator");
       else Object.defineProperty(globalThis, "navigator", descriptor);
     }
@@ -1883,6 +1960,7 @@ describe("createRenderer", () => {
     const descriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
     Object.defineProperty(globalThis, "navigator", { configurable: true, value: { gpu: {} } });
     const routed: string[] = [];
+    vi.stubGlobal("__TN_ENGINE__", "threenative");
     routeWebglFallbackReload((reason) => {
       routed.push(reason);
       return undefined;
@@ -1909,6 +1987,7 @@ describe("createRenderer", () => {
       expect(reloadIntoWebglFallback("off", false)).toBe(false);
     } finally {
       routeWebglFallbackReload(undefined);
+      vi.unstubAllGlobals();
       if (descriptor === undefined) Reflect.deleteProperty(globalThis, "navigator");
       else Object.defineProperty(globalThis, "navigator", descriptor);
     }

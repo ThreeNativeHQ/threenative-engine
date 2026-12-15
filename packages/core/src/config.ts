@@ -500,6 +500,11 @@ export interface IThreeNativeConfig {
   readonly renderer?: {
     readonly preferWebGPU?: boolean;
     /**
+     * WebGL2 runs only on a browser without WebGPU. Defaults to true; `false` refuses WebGL2 there
+     * too, with `TN_NO_RENDERER`, for a game too heavy to play on it (PRD-984).
+     */
+    readonly webglFallback?: boolean;
+    /**
      * Portable drawing-buffer scale. CSS and UI layout dimensions are unchanged.
      *
      * `"auto"` — the default a template ships — lets the engine hold the `display.maxFps` budget
