@@ -728,6 +728,48 @@ int main() {
         }
     }
 
+    // `onended` runs on the JS thread with the node as `this`, and a sound started inside it plays:
+    // three.js and @pixi/sound replay a one-shot this way (MystralNative issue #27). The callback
+    // also creates sources, which grows the binding's node table while delivery walks it.
+    {
+        auto engine = mystral::js::createEngine();
+        mystral::audio::initializeAudioBindings(engine.get());
+        engine->evalWithResult(
+            "globalThis.__endedText = '';"
+            "globalThis.__ended = (name) => { __endedText += (__endedText ? ',' : '') + name; };"
+            "globalThis.__ctx = new AudioContext();"
+            "globalThis.__clip = __ctx.createBuffer(1, 4, 44100);"
+            "globalThis.__first = __ctx.createBufferSource();"
+            "__first.buffer = __clip;"
+            "__first.onended = function () {"
+            "  __ended(this === __first ? 'first' : 'wrong-this');"
+            "  globalThis.__burst = [];"
+            "  for (let i = 0; i < 256; i++) __burst.push(__ctx.createBufferSource());"
+            "  globalThis.__replay = __ctx.createBufferSource();"
+            "  __replay.buffer = __clip;"
+            "  __replay.onended = function () { __ended('replay'); };"
+            "  __replay.start();"
+            "};"
+            "__first.start();",
+            "audio_graph_onended.js");
+        auto nodeOf = [&](const char* name) {
+            return static_cast<mystral::audio::AudioBufferSourceNode*>(static_cast<mystral::audio::AudioNode*>(
+                engine->getPrivateData(engine->getGlobalProperty(name))));
+        };
+        float out[10] = {};
+        nodeOf("__first")->process(out, 5, 2);
+        mystral::audio::processAudioEvents();
+        auto* replay = nodeOf("__replay");
+        if (replay != nullptr) replay->process(out, 5, 2);
+        mystral::audio::processAudioEvents();
+        const std::string log = engine->toString(engine->getGlobalProperty("__endedText"));
+        mystral::audio::cleanupAudioBindings();
+        if (log != "first,replay") {
+            std::cerr << "onended delivery failed: log '" << log << "', want 'first,replay'\n";
+            return 1;
+        }
+    }
+
     std::cout << "audio graph ok: ramp-mid=0.5 gain=0.5 right=0.1 flipped-left=0.1 ended=1"
               << " absolute-start=1 scheduled-ahead=0"
               << " lowpass=attenuated postmix=1 reduction=" << compressor->reduction()
