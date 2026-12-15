@@ -3717,7 +3717,11 @@ describe("CI pipeline structure", () => {
     expect(parity).toContain('TMPDIR="$RUNNER_TEMP/engine-parity-$template"');
     expect(parity).toMatch(/engine-parity\.ts[\s\S]*&\n/u);
     expect(parity).toContain('pids+=("$!")');
-    expect(parity).toMatch(/wait "\$\{pids\[\$i\]\}"/u);
+    expect(parity).toContain("PARALLEL_PARITY=2");
+    expect(parity).toMatch(
+      /while \[ "\$\{#pids\[@\]\}" -ge "\$PARALLEL_PARITY" \]; do wait_one; done/u,
+    );
+    expect(parity).toContain("wait -n -p finished");
     expect(parity).toContain("status=1");
     expect(parity).toContain('exit "$status"');
   });

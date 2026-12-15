@@ -1108,11 +1108,34 @@ jobs:
         run: |
           set -euo pipefail
           # PRD-987: parity was a serial 3-4 minute tail after the scenarios. Each kit owns its
-          # project and free port, so run a bucket's kits concurrently with their own temp root
-          # (separate capture locks and private Xvfb displays; the short stagger lets the first
-          # display come up before the next X server starts) and collect every exit status.
+          # project and free port, and each run gets its own temp root (separate capture locks and
+          # a private Xvfb display), so kits can overlap. Two at a time: five concurrent SwiftShader
+          # WebGPU browsers on a four-core runner lost the device in run 49657889784
+          # (`TN_DEVICE_LOST: A valid external Instance reference no longer exists`).
+          PARALLEL_PARITY=2
           pids=()
           templates=()
+          status=0
+          wait_one() {
+            local finished=""
+            if ! wait -n -p finished; then
+              for i in "${!pids[@]}"; do
+                if [ "${pids[$i]}" = "$finished" ]; then
+                  echo "TN_ENGINE_PARITY_CAPTURE: ${templates[$i]} failed" >&2
+                  break
+                fi
+              done
+              status=1
+            fi
+            for i in "${!pids[@]}"; do
+              if [ "${pids[$i]}" = "$finished" ]; then
+                unset 'pids[i]' 'templates[i]'
+                break
+              fi
+            done
+            pids=("${pids[@]}")
+            templates=("${templates[@]}")
+          }
           for template in $TN_TEMPLATES; do
             if [ "$template" = starter ] && [ "${{ github.event_name }}" != schedule ]; then continue; fi
             mkdir -p "$RUNNER_TEMP/engine-parity-$template"
@@ -1123,14 +1146,9 @@ jobs:
             pids+=("$!")
             templates+=("$template")
             sleep 2
+            while [ "${#pids[@]}" -ge "$PARALLEL_PARITY" ]; do wait_one; done
           done
-          status=0
-          for i in "${!pids[@]}"; do
-            if ! wait "${pids[$i]}"; then
-              echo "TN_ENGINE_PARITY_CAPTURE: ${templates[$i]} failed" >&2
-              status=1
-            fi
-          done
+          while [ "${#pids[@]}" -gt 0 ]; do wait_one; done
           exit "$status"
       - name: Retain the engine parity frames
         if: always()
