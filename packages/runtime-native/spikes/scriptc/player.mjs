@@ -398,6 +398,7 @@ function coreEntry(out,packages,typed,spells,tileFields) {
   'const platform:Readonly<IPlatformInfo>={runtime:"native",os:"linux",formFactor:"desktop",maxTouchPoints:0};',
   'export function getPlatform():Readonly<IPlatformInfo>{ return platform; }',
   `export interface IWorldEnvironmentOptions { ${fields.join("\n")} }`,
+  `export interface IWorldEnvironmentStageContext { readonly depthNode: import("three/webgpu").TslNode; readonly tier: ChainTier; readonly camera: import("three").Camera; }`,
   typed ? 'export type { ChainStage } from "core-types";' : 'export type { OutputRenderer, ChainStage } from "core-types";',
   ...[...platform,...types,...settings,...quality].map(s=>s.getText()),
  ].join("\n"));

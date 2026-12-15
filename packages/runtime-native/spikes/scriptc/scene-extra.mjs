@@ -32,13 +32,37 @@ export function stageSceneExtras(file,edits) {
     for (const m of file.text.matchAll(/\.add\(\{\s*x:\s*([^,{}]+),\s*y:\s*([^,{}]+),\s*z:\s*([^,{}]+)\s*\}\)/g))
       edits.push([m.index,m.index+m[0].length,`.add(new TnVectorLiteral(${m[1]},${m[2]},${m[3]}))`]);
   }
+  if (file.fileName.endsWith("/render/wind.ts"))
+    swap("base.positionNode || base.castShadowPositionNode || base.normalNode || base.displacementMap",
+      "base.positionNode || base.castShadowPositionNode || base.normalNode");
   if (file.fileName.endsWith("/render/postprocessing.ts")) {
+    if (file.text.includes("authoredStageNames: painterlyStageNames(settings)") && file.text.includes("authoredStages: painterlyStages(settings)")) {
+      swap('import { painterlyStageNames, painterlyStages } from "./painterly.js";\n', '');
+      swap("    authoredStageNames: painterlyStageNames(settings),\n    authoredStages: painterlyStages(settings),\n", "");
+    }
     const type = /type OutputRenderer = \{[\s\S]*?\n\};/.exec(file.text);
     if (type) edits.push([type.index, type.index + type[0].length, 'type OutputRenderer = import("@threenative/core").OutputRenderer;']);
   }
   if (file.fileName.endsWith("/entities/Player.ts") && file.text.includes('const move = script ?? ctx.input.vector("move");')) {
     edits.push([0,0,'import { Vector2 as TnVector2 } from "three";\n']);
     swap('const move = script ?? ctx.input.vector("move");', 'const move = script === undefined ? ctx.input.vector("move") : new TnVector2(script.x, script.y);');
+  }
+  // The generated template copies core's newer render chain locally; Scriptw's native
+  // WorldEnvironment implements the supported subset under the same name.
+  for (const m of file.text.matchAll(/from "(\.[^"]*\/)?worldEnvironment\.js"/g))
+    edits.push([m.index, m.index + m[0].length, 'from "@threenative/core"']);
+  // A mutable uniform holds the Vector object, not a shader node, so .value.set stays live.
+  const uniformVec2 = /\.?uniform\(vec2\(([^()]*)\)\)/g;
+  const vec2Matches=[...file.text.matchAll(uniformVec2)];
+  if (vec2Matches.length) {
+    edits.push([0,0,'import { Vector2 as TnUniformVec2 } from "three";\n']);
+    for (const m of vec2Matches) edits.push([m.index,m.index+m[0].length,`uniform(new TnUniformVec2(${m[1]}))`]);
+  }
+  const uniformVec3 = /\.?uniform\(vec3\(([^()]*)\)\)/g;
+  const vec3Matches=[...file.text.matchAll(uniformVec3)];
+  if (vec3Matches.length) {
+    edits.push([0,0,'import { Vector3 as TnUniformVec3 } from "three";\n']);
+    for (const m of vec3Matches) edits.push([m.index,m.index+m[0].length,`uniform(new TnUniformVec3(${m[1]}))`]);
   }
   // Scriptw records snapshot accessors and reject a data-property getter; keep the live value as a method.
   if(file.fileName.endsWith("/world.ts")) swap("readonly autopilot: boolean;", "autopilot(): boolean;");

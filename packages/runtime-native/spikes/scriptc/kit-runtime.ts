@@ -446,7 +446,7 @@ export class WorldEnvironment {
     renderer: KitRenderer,
     _scene: import("three").Scene,
     _camera: Camera,
-    _target: { godraysLight?: DirectionalLight } = {},
+    _target: { godraysLight?: DirectionalLight; baseColour?: (scenePass: TslNode) => TslNode; atmosphere?: unknown } = {},
   ) {
     const o = this.options;
     const preset = qualityPreset(
