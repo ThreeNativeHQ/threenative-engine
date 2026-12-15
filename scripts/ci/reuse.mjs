@@ -30,7 +30,6 @@ export const FULL_JOBS = [
   "strata",
   "golden-path-template",
   "template-nonvisual",
-  "template-engine-cost",
   "golden-path",
   "benchmark",
   "build",
@@ -281,7 +280,6 @@ const UNPROVEN_REUSE_BOARDS = new Set([
   "test-unit",
   "golden-path-template",
   "template-nonvisual",
-  "template-engine-cost",
   "native-platforms",
 ]);
 
@@ -477,7 +475,6 @@ export const SHA = /^[0-9a-f]{40}$/u;
 const MATRIX_BOARDS = [
   ["test-unit", "unitMatrix", "shard"],
   ["template-nonvisual", "templateMatrix", "template"],
-  ["template-engine-cost", "templateMatrix", "template"],
   ["golden-path-template", "goldenMatrix", "template"],
 ];
 
