@@ -28,6 +28,10 @@ export function stageSceneExtras(file,edits) {
         edits.push([m.index,m.index+m[0].length,`${key}Owners.get(hit.object)`]);
     }
   }
+  for (const m of file.text.matchAll(/globalThis\.performance\?\.now\(\)(?:\s*\?\?\s*0)?/g))
+    edits.push([m.index, m.index + m[0].length, "Date.now()"]);
+  for (const m of file.text.matchAll(/globalThis\.performance\.now\(\)/g))
+    edits.push([m.index, m.index + m[0].length, "Date.now()"]);
   // The page URL query is empty on the native player; avoid reading the stored global object.
   for (const m of file.text.matchAll(/globalThis\.location\?\.search(?:\s*\?\?\s*"")?/g))
     edits.push([m.index, m.index + m[0].length, '""']);
@@ -85,6 +89,12 @@ export function stageSceneExtras(file,edits) {
   }
   // Scriptw does not narrow a union private field after an undefined guard into structural
   // parameter conversion; cast the local once so the guard remains at runtime.
+  if (file.fileName.endsWith("/scenes/Play.ts") && file.text.includes("// DIAGNOSTIC (temporary):")) {
+    const start = file.text.indexOf("    ctx.after(6, () => {");
+    const endMark = file.text.indexOf("\n    });\n    const clock", start);
+    if (start >= 0 && endMark > start)
+      edits.push([start, endMark + "\n    });\n".length, ""]);
+  }
   if (file.fileName.endsWith("/scenes/Play.ts") && file.text.includes("const fox = this.#fox;"))
     swap("const fox = this.#fox;", "const fox = this.#fox as Fox;");
   if (file.fileName.endsWith("/level/Checkpoints.ts") && file.text.includes("type RespawnTarget = {")) {
