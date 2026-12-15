@@ -55,7 +55,7 @@ import { CaptureGuardError, collectRegionalTone } from "../capture.js";
 import { captureWithRetry } from "./capture-retry.js";
 import { chromium, type Browser, type BrowserContext, type CDPSession, type Page } from "playwright";
 
-import { connectPlaytestBridge, PlaytestBridgeError, type IPlaytestBridgeClient } from "./bridgeClient.js";
+import { connectPlaytestBridge, PlaytestBridgeError, softwareAdvanceTimeoutMs, type IPlaytestBridgeClient } from "./bridgeClient.js";
 import { waitForStartupReady } from "./startupReady.js";
 import { recordStartupCover } from "./startupCover.js";
 import {
@@ -854,7 +854,7 @@ async function runStandalonePlaytestOnce(
           }
           return;
         }
-        await waitFrames(page, 1);
+        await waitFrames(page, 1, activeConfig.allowSoftwareAdapter === true ? softwareAdvanceTimeoutMs(1) : undefined);
       }
     };
     const pathEntity = scenario.assert?.movement?.pathLength === undefined
@@ -1025,7 +1025,12 @@ async function runStandalonePlaytestOnce(
     }
     timings.stepsMs = Math.round(globalThis.performance.now() - stepsStartedAt);
     timings.simulationMs = Math.round(bridge?.simulationMs?.() ?? 0);
-    const afterSnapshot = await sampleAfterTransition(page, bridge, sampleRequest);
+    const afterSnapshot = await sampleAfterTransition(
+      page,
+      bridge,
+      sampleRequest,
+      activeConfig.allowSoftwareAdapter === true,
+    );
     if (afterSnapshot !== undefined && pathEntity !== undefined) {
       const position = entityPosition(afterSnapshot, pathEntity);
       if (position !== undefined) pathPositions.push(position);

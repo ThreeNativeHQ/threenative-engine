@@ -1030,11 +1030,13 @@ export async function sampleAfterTransition(
   page: Page,
   bridge: IPlaytestBridgeClient | undefined,
   request: IPlaytestSampleRequest,
+  software = false,
 ): Promise<IPlaytestObservationSnapshot | undefined> {
   if (bridge === undefined) return undefined;
   // UI intents cross a message boundary before the game performs its scene goto. Give that
   // boundary one rendered frame to settle before recording the terminal resources snapshot.
-  await waitFrames(page, 1);
+  // PRD-987: on a declared software adapter one rendered frame can take well over 20 s.
+  await waitFrames(page, 1, software ? softwareAdvanceTimeoutMs(1) : undefined);
   return bridge.sample(request);
 }
 
