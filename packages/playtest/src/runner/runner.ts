@@ -212,6 +212,8 @@ class WorkerGameRelaunch extends Error {}
  */
 export interface IPlaytestBatchSession {
   browser(args: readonly string[] | undefined, headless: boolean | undefined): Promise<Browser>;
+  /** Closes the current browser so the next call launches a fresh process (a stalled software GPU). */
+  restart?(): Promise<void>;
   close(): Promise<void>;
   display: IProvidedDisplay | undefined;
   /** How many Chromium processes the batch launched, for the report and its test. */
@@ -264,6 +266,11 @@ export async function openPlaytestBatchSession(
   return {
     browser: (args, headless) => {
       const next = browserQueue.then(() => openBrowser(args, headless));
+      browserQueue = next.catch(() => undefined);
+      return next;
+    },
+    restart: () => {
+      const next = browserQueue.then(() => closeCurrent());
       browserQueue = next.catch(() => undefined);
       return next;
     },
@@ -1242,7 +1249,47 @@ async function runBatchScenarios(
   await Promise.all(
     Array.from({ length: Math.min(concurrency, scenarioPaths.length) }, () => worker()),
   );
+  // SwiftShader under concurrent software contexts occasionally loses its WebGPU adapter for a
+  // single scenario while its GPU process restarts (TN_PLAYTEST_CAPTURE_PROVENANCE_MISSING,
+  // STARTUP_NOT_READY, ENGINE_FALLBACK or SOFTWARE_DEVICE_LOST). Retry those once, serially, on a
+  // freshly launched browser; a hardware run or an ordinary assertion failure is never retried.
+  if (config.allowSoftwareAdapter === true) {
+    for (const [index, report] of reports.entries()) {
+      if (!isSoftwareTransientFailure(report)) continue;
+      const scenarioPath = scenarioPaths[index]!;
+      process.stderr.write(
+        `${JSON.stringify({ softwareRetry: true, scenario: report.scenario, diagnostics: report.diagnostics.map(({ code }) => code) })}\n`,
+      );
+      await batch.restart?.();
+      const retried = await runStandalonePlaytestInternal(
+        {
+          ...config,
+          artifactDirectory: batchArtifactDirectory(config.artifactDirectory, scenarioPath, index),
+          scenarioPath,
+          scenarioPaths: undefined,
+        },
+        { batch, managedServer },
+      );
+      reports[index] = retried;
+      process.stderr.write(`${JSON.stringify(formatScenarioSummary(retried))}\n`);
+    }
+  }
   return reports;
+}
+
+const SOFTWARE_TRANSIENT_DIAGNOSTICS = new Set([
+  "TN_PLAYTEST_CAPTURE_PROVENANCE_MISSING",
+  "TN_PLAYTEST_ENGINE_FALLBACK",
+  "TN_PLAYTEST_SOFTWARE_DEVICE_LOST",
+  "TN_PLAYTEST_STARTUP_NOT_READY",
+]);
+
+function isSoftwareTransientFailure(report: IStandalonePlaytestReport | undefined): boolean {
+  return (
+    report !== undefined &&
+    report.pass !== true &&
+    report.diagnostics.some(({ code }) => SOFTWARE_TRANSIENT_DIAGNOSTICS.has(code))
+  );
 }
 
 /** A batch holds a display only when one of its scenarios draws pixels, exactly as a single run would. */

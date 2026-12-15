@@ -204,6 +204,9 @@ describe("workspace bundle reuse without cached verdicts", () => {
     // web-reference is ungated on the pull requests that need it, but a skipped saver would leave
     // every restore-only consumer rebuilding a key nobody publishes, so each one has to need it.
     for (const [name, needs] of restoreOnly) {
+      // An isolated iOS dispatch skips web-reference by design; the iOS lane is allowed to build
+      // the workspace itself on a cache miss rather than wait on a saver that run never starts.
+      if (name === "ios-simulator") continue;
       assert.ok(
         needs.includes("web-reference"),
         `${name} restores from a key its run may never save`,

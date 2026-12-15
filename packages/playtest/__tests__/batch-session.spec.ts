@@ -28,6 +28,24 @@ describe("multi-scenario batch session (PRD-958)", () => {
     expect(launched.every((browser) => !browser.isConnected())).toBe(true);
   });
 
+  it("launches a fresh browser after restart for a stalled software GPU", async () => {
+    const launched: Array<{ close: ReturnType<typeof vi.fn>; isConnected: () => boolean }> = [];
+    const launch = vi.fn(async () => {
+      let connected = true;
+      const browser = { close: vi.fn(async () => { connected = false; }), isConnected: () => connected };
+      launched.push(browser);
+      return browser as never;
+    });
+    const batch = await openPlaytestBatchSession(false, launch);
+    const first = await batch.browser(["--a"], false);
+    await batch.restart?.();
+    expect(launched[0]!.close).toHaveBeenCalledOnce();
+    const second = await batch.browser(["--a"], false);
+    expect(second).not.toBe(first);
+    expect(batch.launches).toBe(2);
+    await batch.close();
+  });
+
   // PRD-987: parallel scenarios ask for the shared browser at the same moment. Serializing the
   // calls is what keeps that one launch instead of one per caller.
   it("launches one browser for concurrent callers with equal flags", async () => {

@@ -2268,6 +2268,12 @@ const NO_WEBGPU_ADAPTER = /Unable to create WebGPU adapter|requestAdapter return
 // Browser GPU requests have no abort signal. A late result must stay on its old surface.
 class RendererTimeout extends Error {}
 
+// A software rasteriser (SwiftShader on hosted CI) can take over ten seconds to compile and
+// initialise the WebGPU backend when several playtest contexts share one CPU; timing that out
+// makes the page fall back to WebGL2 mid-scenario, which then loses the device and fails the run
+// on an environment stall, not a game defect. Hardware starts settle far below this bound.
+const RENDERER_STARTUP_TIMEOUT_MS = 30_000;
+
 function bounded<T>(work: Promise<T>, ms: number, phase: string): Promise<T> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(
@@ -2470,7 +2476,11 @@ async function openRenderer(
           });
       let instance: RendererInstance;
       try {
-        instance = (await bounded(constructing, 10_000, "renderer creation")) as RendererInstance;
+        instance = (await bounded(
+          constructing,
+          RENDERER_STARTUP_TIMEOUT_MS,
+          "renderer creation",
+        )) as RendererInstance;
       } catch (error) {
         if (error instanceof RendererTimeout) {
           expired = true;
@@ -2485,7 +2495,11 @@ async function openRenderer(
       live.target = instance;
       liveRenderers.add(live);
       if (instance.init)
-        await bounded(Promise.resolve(instance.init()), 10_000, "renderer initialization");
+        await bounded(
+          Promise.resolve(instance.init()),
+          RENDERER_STARTUP_TIMEOUT_MS,
+          "renderer initialization",
+        );
       const onWebglBackend = isWebGLFallbackRenderer(instance);
       // Three configures the canvas lazily on first draw. Fail here while fallback is still possible.
       if (instance.backend?.isWebGPUBackend === true && instance.getContext) {

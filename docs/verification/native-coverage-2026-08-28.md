@@ -17,17 +17,17 @@ targets could not be built and are named below.
 | `src/js/` | 2838 | 2230 | 78.58% |
 | `src/platform/` | 1639 | 1115 | 68.03% |
 | `src/raytracing/` | 643 | 543 | 84.45% |
-| `src/runtime.cpp` | 2542 | 1943 | 76.44% |
+| `src/runtime.cpp` | 2578 | 1959 | 75.99% |
 | `src/screenshot_gate.cpp` | 27 | 24 | 88.89% |
 | `src/storage/` | 370 | 329 | 88.92% |
 | `src/utils/` | 0 | 0 | 0.00% |
 | `src/vfs/` | 267 | 223 | 83.52% |
-| `src/webgpu/` | 10064 | 7742 | 76.93% |
-| `src/webtransport/` | 1391 | 1088 | 78.22% |
+| `src/webgpu/` | 10064 | 7732 | 76.83% |
+| `src/webtransport/` | 1391 | 1078 | 77.50% |
 | `src/workers/` | 615 | 527 | 85.69% |
-| **TOTAL** | **81514** | **66517** | **81.60%** |
+| **TOTAL** | **81550** | **66513** | **81.56%** |
 
-Source digest: `sha256:6b5456afe3bf01c6d01e7e1483aa11cbe82555b1b77a005c83f623fe63355ec6`
+Source digest: `sha256:35f25cabdd0d3ec4b62ed57136e8d42ad56d6ff2b4610c5e85f1bee8d3ffa5de`
 
 The default `pnpm budgets` gate reads this committed measurement without configuring or compiling
 the native host. Any native source, native C++ test, CTest registration, or coverage aggregation

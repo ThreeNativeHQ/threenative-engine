@@ -1446,7 +1446,7 @@ test("native workflow runs the complete checksum-locked Android emulator parity 
 
 test("parity lanes restore workspace imports before conformance bundling", () => {
   const workflow = readFileSync(join(root, "../../.github/workflows/native-platforms.yml"), "utf8");
-  for (const name of ["android-emulator-parity", "desktop-parity"]) {
+  for (const name of ["android-parity-shards", "desktop-parity-shards"]) {
     const start = workflow.indexOf(`  ${name}:\n`);
     assert.ok(start >= 0, `missing parity lane: ${name}`);
     const tail = workflow.slice(start + `  ${name}:\n`.length);

@@ -182,8 +182,13 @@ export function createDecalFixture(hideDecals = false, atlasFade = false, hideDu
           geometries: info.memory.geometries,
           textures: info.memory.textures,
           bytes: info.memory.total,
+          // The hidden-decal negative control suppresses the material's draw, so its
+          // draw-call count is receiver and floor only; wait for a settled visible frame instead
+          // of the visible field's full draw count.
           ready:
-            lodHit && left.geometry.index?.count === 6 && info.render.drawCalls >= field.capacity,
+            lodHit &&
+            left.geometry.index?.count === 6 &&
+            info.render.drawCalls >= (hideDecals ? 1 : field.capacity),
         };
       };
       const base = baseGeometryOf(left);

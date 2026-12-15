@@ -299,7 +299,7 @@ describe("the walk over recent runs", () => {
 
   const greenJobs = (plan: ReturnType<typeof fullPlan>, except: string[] = []) =>
     [
-      ...new Set(
+      ...(new Set(
         legsOf(plan)
           .filter((leg: { job: string }) => leg.job !== "native-platforms")
           .map((leg: { job: string; leg: string; value?: string }) =>
@@ -307,8 +307,8 @@ describe("the walk over recent runs", () => {
               ? templateBucketJobName(leg.value)
               : leg.leg,
           ),
-      ),
-      ...Object.values(integrationJobNamesByLane(realIntegration)).flat(),
+      ) as Set<string>),
+      ...(Object.values(integrationJobNamesByLane(realIntegration)).flat() as string[]),
       "native-platforms / one",
     ]
       .filter((name) => !except.includes(name))
