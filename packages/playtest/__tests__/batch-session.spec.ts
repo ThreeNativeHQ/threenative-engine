@@ -1,4 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
+
+const host = vi.hoisted(() => ({ cpus: 4 }));
+vi.mock("node:os", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:os")>()),
+  availableParallelism: () => host.cpus,
+}));
 import type { IPlaytestScenario } from "../src/index.js";
 import { openPlaytestBatchSession, standaloneBatchConcurrency } from "../src/runner/runner.js";
 
@@ -96,6 +102,28 @@ describe("parallel --no-screenshots batches (PRD-987)", () => {
     }
     // Never more workers than scenarios.
     expect(standaloneBatchConcurrency(config(false), [scenario(), scenario()])).toBe(2);
+  });
+
+  it("gives a software adapter one scenario per two CPUs", () => {
+    // Four unthrottled SwiftShader windows on a 4-vCPU hosted runner starved the shared GPU
+    // process until Chromium disabled it (shooter, run 49657889784: TN_NO_RENDERER).
+    const scenarios = Array.from({ length: 9 }, () => scenario());
+    const software = { ...(config(false) as object), allowSoftwareAdapter: true } as never;
+    const at = (cpus: number, run: Parameters<typeof standaloneBatchConcurrency>[0]) => {
+      host.cpus = cpus;
+      return standaloneBatchConcurrency(run, scenarios);
+    };
+    expect(at(4, software)).toBe(2);
+    expect(at(2, software)).toBe(1);
+    expect(at(16, software)).toBe(4);
+    expect(at(4, config(false))).toBe(4);
+    process.env.TN_PLAYTEST_BATCH_CONCURRENCY = "3";
+    try {
+      expect(at(4, software)).toBe(3);
+    } finally {
+      Reflect.deleteProperty(process.env, "TN_PLAYTEST_BATCH_CONCURRENCY");
+      host.cpus = 4;
+    }
   });
 
   it("stays serial when any scenario measures a performance ceiling", () => {

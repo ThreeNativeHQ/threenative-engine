@@ -4,7 +4,7 @@ import type { IPlaytestToneCaptureObservation } from "../tone.js";
 import { advanceFixedStep, completionWindowEnvironment, completionWindowLabel, measureCompletionWindow, sampleFootSlip, samplePathPosition, sampleSightLine, setPointerButtons, setBrowserPointers, type ICompletionWindow, waitFrames, waitWarmupFrames, captureVisualSurface, assertBrowserCaptureNotBlank, runStep, sampleVisualElementBounds, screenshotObservations, sampleAfterTransition } from "./steps.js";
 import type { StepInputState } from "./steps.js";
 import { withPerformanceBudget } from "./buildReport.js";
-import { alignScenarioStartTick, preflightDisplay, acquireRunnerCaptureLock, provideRunDisplay, buildReport, addNonFiniteTransformFailure, addPreflightDiagnostic, isJudgeMarkerRequestFailure } from "./runner-support.js";
+import { alignScenarioStartTick, preflightDisplay, acquireRunnerCaptureLock, provideRunDisplay, buildReport, addNonFiniteTransformFailure, addPreflightDiagnostic, isJudgeMarkerRequestFailure, isSoftwareDeviceLossError } from "./runner-support.js";
 import type { IPageLifecycle } from "./server.js";
 import { stopManagedServer, boundedTeardownStep, settledTeardownValue, assertManagedUrlAvailable, startManagedServer, waitForUrl, openPageAndConnectBridge, pageLifecycleDiagnostic, findFreePort, withPort } from "./server.js";
 import { sampleHud, sampleHudAudit } from "./sampling.js";
@@ -32,6 +32,7 @@ import type {
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { availableParallelism } from "node:os";
 import { PNG } from "pngjs";
 import {
   evaluateRichPlaytestAssertions,
@@ -1199,7 +1200,10 @@ export async function runStandalonePlaytests(
  * one dev server and one browser, so a bounded pool of scenarios is fresh contexts against the
  * same processes (`shooter` took 26m serial). A scenario that measures its own process tree,
  * asserts a performance ceiling, or captures frames stays serial: its numbers or its artifact
- * would race a sibling's. `TN_PLAYTEST_BATCH_CONCURRENCY` bounds the pool.
+ * would race a sibling's. `TN_PLAYTEST_BATCH_CONCURRENCY` bounds the pool. A software adapter
+ * renders every window on the CPU through one GPU process, so its default is one scenario per two
+ * CPUs: four SwiftShader windows on a 4-vCPU runner starved that process until Chromium disabled
+ * the GPU for the rest of the batch (shooter, run 49657889784).
  */
 export function standaloneBatchConcurrency(
   config: IStandalonePlaytestConfig,
@@ -1216,7 +1220,8 @@ export function standaloneBatchConcurrency(
   )
     return 1;
   const raw = Number(process.env.TN_PLAYTEST_BATCH_CONCURRENCY);
-  const requested = Number.isFinite(raw) && raw >= 1 ? Math.floor(raw) : 4;
+  const fallback = config.allowSoftwareAdapter === true ? Math.min(4, Math.max(1, Math.floor(availableParallelism() / 2))) : 4;
+  const requested = Number.isFinite(raw) && raw >= 1 ? Math.floor(raw) : fallback;
   return Math.max(1, Math.min(requested, scenarios.length));
 }
 
@@ -1248,17 +1253,31 @@ async function runBatchScenarios(
   }));
   const parallel = work.filter((entry) => !entry.pointerLook);
   const serial = work.filter((entry) => entry.pointerLook);
-  const runOne = async (next: { index: number; scenarioPath: string }): Promise<void> => {
-    const report = await runStandalonePlaytestInternal({
+  const runScenario = async (index: number, scenarioPath: string): Promise<IStandalonePlaytestReport> => {
+    const scenarioConfig = {
       ...config,
-      artifactDirectory: batchArtifactDirectory(
-        config.artifactDirectory,
-        next.scenarioPath,
-        next.index,
-      ),
-      scenarioPath: next.scenarioPath,
+      artifactDirectory: batchArtifactDirectory(config.artifactDirectory, scenarioPath, index),
+      scenarioPath,
       scenarioPaths: undefined,
-    }, { batch, managedServer });
+    };
+    try {
+      return await runStandalonePlaytestInternal(scenarioConfig, { batch, managedServer });
+    } catch (error) {
+      // A software adapter's lost device can surface as an uncaught page error inside a bridge
+      // call (shooter, run 49657889784). It ended the whole batch before its retries; record it on
+      // this scenario instead, so the serial retry below takes it and the others keep their verdict.
+      const message = error instanceof Error ? error.message : String(error);
+      if (config.allowSoftwareAdapter !== true || !isSoftwareDeviceLossError(message)) throw error;
+      return failureReport(scenarioConfig, scenarios[index]!, {
+        code: "TN_PLAYTEST_SOFTWARE_DEVICE_LOST",
+        fix: { instruction: "Expected on a CPU rasteriser under load; rerun on a hardware adapter before reading any pixels." },
+        message: `The software adapter lost its WebGPU device while the scenario ran: ${message}`,
+        severity: "error",
+      });
+    }
+  };
+  const runOne = async (next: { index: number; scenarioPath: string }): Promise<void> => {
+    const report = await runScenario(next.index, next.scenarioPath);
     reports[next.index] = report;
     // A batch prints one JSON document at the end, and a CI log viewer truncates it — a run of
     // sixteen scenarios reported `"pass": false` with only the first scenario's report readable,
@@ -1293,15 +1312,7 @@ async function runBatchScenarios(
         `${JSON.stringify({ softwareRetry: true, scenario: report.scenario, diagnostics: report.diagnostics.map(({ code }) => code) })}\n`,
       );
       await batch.restart?.();
-      const retried = await runStandalonePlaytestInternal(
-        {
-          ...config,
-          artifactDirectory: batchArtifactDirectory(config.artifactDirectory, scenarioPath, index),
-          scenarioPath,
-          scenarioPaths: undefined,
-        },
-        { batch, managedServer },
-      );
+      const retried = await runScenario(index, scenarioPath);
       reports[index] = retried;
       process.stderr.write(`${JSON.stringify(formatScenarioSummary(retried))}\n`);
     }
