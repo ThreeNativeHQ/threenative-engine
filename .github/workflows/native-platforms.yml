@@ -1127,16 +1127,18 @@ jobs:
           path: "*/provenance.json"
           if-no-files-found: error
 
-  desktop-parity:
-    name: Desktop web/native parity
-    needs: [scope, web-reference]
+  desktop-parity-host:
+    name: Desktop web/native parity host
+    # PRD-987: the native host builds in parallel with the browser reference capture; the two
+    # conformance shards and the merge job consume this artifact instead of rebuilding it.
+    needs: [scope]
     # Full selection means full native coverage, including promotion PRs. Previously a label
     # could suppress this leg independently of the caller's decision. Inert develop changes now
     # avoid the whole native family instead of paying for a partial native qualification.
     if: >-
       needs.scope.outputs.selection == 'full' &&
       inputs.ios_only != true
-    runs-on: ${{ (github.event.pull_request.head.repo.fork || !vars.TN_RUNNER || !contains(fromJSON(needs.scope.outputs.runner_admission || '[]'), 'native:desktop-parity')) && 'ubuntu-24.04' || vars.TN_RUNNER }}
+    runs-on: ${{ (github.event.pull_request.head.repo.fork || !vars.TN_RUNNER || !contains(fromJSON(needs.scope.outputs.runner_admission || '[]'), 'native:desktop-parity-host')) && 'ubuntu-24.04' || vars.TN_RUNNER }}
     timeout-minutes: 75
     env:
       TN_CI_SHA: ${{ needs.scope.outputs.candidate_sha }}
@@ -1192,25 +1194,12 @@ jobs:
           python-version: "3.12"
       - run: pnpm install --frozen-lockfile
       # Restore source-keyed JS bundles; every native build and conformance assertion still runs.
-      # Restore-only, and it needs web-reference: on a standalone dispatch that job takes the one
-      # reservation this key allows instead of racing for it. `inputs.ios_only` does not create a
-      # second saver either — it skips this job and web-reference together, and no `ios_only`-only
-      # job restores these bundles at all.
       - name: Build browser reference workspace imports
         uses: ./.github/actions/workspace-dist
         with:
           shared-artifact: ${{ inputs.workspace_artifact }}
           save-bundles: "false"
       - uses: ./.github/actions/playwright-chromium
-      - name: Capture browser references from the commit-keyed artifact
-        uses: actions/download-artifact@v7
-        with:
-          name: native-web-reference-${{ needs.scope.outputs.candidate_sha }}
-          path: packages/runtime-native/artifacts/conformance/web
-      - name: Verify the downloaded browser reference
-        run: |
-          node packages/runtime-native/conformance/check-lane-blocks.mjs \
-            packages/runtime-native/artifacts/conformance/web "downloaded web reference"
       - name: Use the Ubuntu archive mirror for native build dependencies
         shell: bash
         run: |
@@ -1269,61 +1258,6 @@ jobs:
         if: always() && env.CCACHE_UNAVAILABLE != '1'
         shell: bash
         run: ccache --show-stats
-      - name: Compare the desktop host with browser references
-        # Same hosted-software declaration as the ui-frame gate below: this runner binds Mesa
-        # llvmpipe, so the desktop host reports a software adapter it cannot avoid.
-        env:
-          TN_PLAYTEST_ALLOW_SOFTWARE: "1"
-        run: |
-          set +e
-          sh scripts/xvfb.sh \
-            node packages/runtime-native/conformance/run-conformance.mjs \
-            --target desktop --reference artifacts/conformance/web --out artifacts/conformance/desktop
-          status=$?
-          set -e
-          test "$status" -eq 0 -o "$status" -eq 2
-      - name: Verify captured desktop parity ledger
-        if: always()
-        run: |
-          node --input-type=module - <<'NODE'
-          import { readFile, writeFile } from "node:fs/promises";
-
-          const reportPath = "packages/runtime-native/artifacts/conformance/desktop/report.json";
-          const report = await readFile(reportPath, "utf8").then(JSON.parse, (error) => {
-            if (error?.code !== "ENOENT") throw error;
-            throw new Error(
-              `TN_PARITY_DESKTOP_REPORT_MISSING: ${reportPath} was never written, so the desktop ` +
-                "lane did not run. Read the first failing step in this job, not this one.",
-            );
-          });
-          const summary = report.summary;
-          for (const key of ["pass", "fail", "blocked"]) {
-            if (!Number.isInteger(summary?.[key])) throw new Error(`Missing integer summary.${key}`);
-          }
-          // The runner's own rule, imported rather than restated. The copy that used to
-          // live here knew only `fail` and `blocked`, so a report whose Android multitouch
-          // proof had failed was written down as exit 2 while the runner emits 1 — and
-          // `parity:ledger`, which exists precisely to recompute this cell, then reported
-          // the contradiction as a second failure stacked on top of the real one.
-          const { reportExitCode } = await import(
-            "./packages/runtime-native/conformance/run-conformance.mjs"
-          );
-          const exit = reportExitCode(report);
-          const ledger = [
-            "# PRD-303 desktop parity ledger",
-            "",
-            "## Target results",
-            "",
-            "| Target | Command | Pass | Fail | Blocked | Exit | Outcome |",
-            "| --- | --- | ---: | ---: | ---: | ---: | --- |",
-            `| Desktop | \`node packages/runtime-native/conformance/run-conformance.mjs --target desktop --reference artifacts/conformance/web --out artifacts/conformance/desktop\` | ${summary.pass} | ${summary.fail} | ${summary.blocked} | ${exit} | captured report |`,
-            "",
-          ].join("\n");
-          await writeFile(`${process.env.RUNNER_TEMP}/prd-303-desktop-parity-ledger.md`, ledger);
-          NODE
-          pnpm parity:ledger "$RUNNER_TEMP/prd-303-desktop-parity-ledger.md"
-          node packages/runtime-native/conformance/check-lane-blocks.mjs \
-            packages/runtime-native/artifacts/conformance/desktop "desktop parity"
       # The one platform whose UI path differs: on Linux the page is a texture inside the game's
       # own frame, so this gate asserts the composite's counter and size, the page's own colour in
       # the captured frame, and the routing table, all from one run. Windows and macOS run the same
@@ -1360,6 +1294,190 @@ jobs:
             > packages/runtime-native/artifacts/performance-contract/desktop-parity/collector-status.json
           node packages/runtime-native/scripts/production-evidence.mjs \
             > packages/runtime-native/artifacts/performance-contract/desktop-parity/collector-contract.json
+      - name: Archive the native host for the conformance shards
+        run: |
+          tar -C packages/runtime-native/build -czf "$RUNNER_TEMP/tn-linux-host.tar.gz" tn-linux
+          test -x packages/runtime-native/build/tn-linux/mystral
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-desktop-parity-host
+          path: ${{ runner.temp }}/tn-linux-host.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: native-desktop-parity-performance
+          path: packages/runtime-native/artifacts/performance-contract/
+          if-no-files-found: error
+
+  desktop-parity-shards:
+    name: Desktop web/native parity shard ${{ matrix.platform }}
+    needs: [scope, web-reference, desktop-parity-host]
+    if: >-
+      needs.scope.outputs.selection == 'full' &&
+      inputs.ios_only != true
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ["0", "1"]
+    runs-on: ${{ (github.event.pull_request.head.repo.fork || !vars.TN_RUNNER || !contains(fromJSON(needs.scope.outputs.runner_admission || '[]'), format('native:desktop-parity-shards:{0}', matrix.platform))) && 'ubuntu-24.04' || vars.TN_RUNNER }}
+    timeout-minutes: 45
+    env:
+      TN_CI_SHA: ${{ needs.scope.outputs.candidate_sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.scope.outputs.candidate_sha }}
+      - uses: ./.github/actions/pnpm
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build browser reference workspace imports
+        uses: ./.github/actions/workspace-dist
+        with:
+          shared-artifact: ${{ inputs.workspace_artifact }}
+          save-bundles: "false"
+      - name: Capture browser references from the commit-keyed artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: native-web-reference-${{ needs.scope.outputs.candidate_sha }}
+          path: packages/runtime-native/artifacts/conformance/web
+      - name: Download the native host from its producer
+        uses: actions/download-artifact@v7
+        with:
+          name: native-desktop-parity-host
+          path: ${{ runner.temp }}/native-desktop-parity-host
+      - name: Unpack the native host
+        run: |
+          mkdir -p packages/runtime-native/build
+          tar -C packages/runtime-native/build -xzf "$RUNNER_TEMP/native-desktop-parity-host/tn-linux-host.tar.gz"
+          test -x packages/runtime-native/build/tn-linux/mystral
+      - name: Compare this half of the desktop host with browser references
+        env:
+          SHARD: ${{ matrix.platform }}
+          TN_PLAYTEST_ALLOW_SOFTWARE: "1"
+        run: |
+          set -euo pipefail
+          ids=$(node --input-type=module - <<'NODE'
+          import { readFileSync } from "node:fs";
+          const registry = JSON.parse(readFileSync("packages/runtime-native/conformance/registry.json", "utf8"));
+          const shard = Number(process.env.SHARD);
+          const ids = registry.tests.filter((_, index) => index % 2 === shard).map((test) => test.id);
+          if (ids.length === 0) throw new Error("empty conformance shard");
+          process.stdout.write(ids.join(","));
+          NODE
+          )
+          set +e
+          sh scripts/xvfb.sh \
+            node packages/runtime-native/conformance/run-conformance.mjs \
+            --target desktop --reference artifacts/conformance/web \
+            --out "artifacts/conformance/desktop-shard-${{ matrix.platform }}" --only-tests "$ids"
+          status=$?
+          set -e
+          test "$status" -eq 0 -o "$status" -eq 2
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: native-desktop-parity-shard-${{ matrix.platform }}
+          path: packages/runtime-native/artifacts/conformance/desktop-shard-${{ matrix.platform }}/
+          if-no-files-found: error
+
+  desktop-parity:
+    name: Desktop web/native parity
+    needs: [scope, web-reference, desktop-parity-host, desktop-parity-shards]
+    if: >-
+      needs.scope.outputs.selection == 'full' &&
+      inputs.ios_only != true
+    runs-on: ${{ (github.event.pull_request.head.repo.fork || !vars.TN_RUNNER || !contains(fromJSON(needs.scope.outputs.runner_admission || '[]'), 'native:desktop-parity')) && 'ubuntu-24.04' || vars.TN_RUNNER }}
+    timeout-minutes: 75
+    env:
+      TN_CI_SHA: ${{ needs.scope.outputs.candidate_sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.scope.outputs.candidate_sha }}
+      - uses: ./.github/actions/pnpm
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Capture browser references from the commit-keyed artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: native-web-reference-${{ needs.scope.outputs.candidate_sha }}
+          path: packages/runtime-native/artifacts/conformance/web
+      - name: Verify the downloaded browser reference
+        run: |
+          node packages/runtime-native/conformance/check-lane-blocks.mjs \
+            packages/runtime-native/artifacts/conformance/web "downloaded web reference"
+      - name: Download the native host from its producer
+        uses: actions/download-artifact@v7
+        with:
+          name: native-desktop-parity-host
+          path: ${{ runner.temp }}/native-desktop-parity-host
+      - name: Unpack the native host for the receipt writer
+        run: |
+          mkdir -p packages/runtime-native/build
+          tar -C packages/runtime-native/build -xzf "$RUNNER_TEMP/native-desktop-parity-host/tn-linux-host.tar.gz"
+          test -x packages/runtime-native/build/tn-linux/mystral
+      - name: Download the desktop conformance shard reports
+        uses: actions/download-artifact@v7
+        with:
+          pattern: native-desktop-parity-shard-*
+          path: ${{ runner.temp }}/desktop-parity-shards
+      - name: Download the desktop performance evidence
+        uses: actions/download-artifact@v7
+        with:
+          name: native-desktop-parity-performance
+          path: packages/runtime-native/artifacts/performance-contract
+      - name: Merge desktop conformance shard reports
+        run: |
+          mkdir -p packages/runtime-native/artifacts/conformance/desktop
+          node packages/runtime-native/conformance/merge-reports.mjs \
+            --registry packages/runtime-native/conformance/registry.json \
+            --out packages/runtime-native/artifacts/conformance/desktop/report.json \
+            "$RUNNER_TEMP/desktop-parity-shards/native-desktop-parity-shard-0/report.json" \
+            "$RUNNER_TEMP/desktop-parity-shards/native-desktop-parity-shard-1/report.json"
+      - name: Verify captured desktop parity ledger
+        if: always()
+        run: |
+          node --input-type=module - <<'NODE'
+          import { readFile, writeFile } from "node:fs/promises";
+
+          const reportPath = "packages/runtime-native/artifacts/conformance/desktop/report.json";
+          const report = await readFile(reportPath, "utf8").then(JSON.parse, (error) => {
+            if (error?.code !== "ENOENT") throw error;
+            throw new Error(
+              `TN_PARITY_DESKTOP_REPORT_MISSING: ${reportPath} was never written, so the desktop ` +
+                "lane did not run. Read the first failing step in this job, not this one.",
+            );
+          });
+          const summary = report.summary;
+          for (const key of ["pass", "fail", "blocked"]) {
+            if (!Number.isInteger(summary?.[key])) throw new Error(`Missing integer summary.${key}`);
+          }
+          const { reportExitCode } = await import(
+            "./packages/runtime-native/conformance/run-conformance.mjs"
+          );
+          const exit = reportExitCode(report);
+          const ledger = [
+            "# PRD-303 desktop parity ledger",
+            "",
+            "## Target results",
+            "",
+            "| Target | Command | Pass | Fail | Blocked | Exit | Outcome |",
+            "| --- | --- | ---: | ---: | ---: | ---: | --- |",
+            `| Desktop | \`node packages/runtime-native/conformance/run-conformance.mjs --target desktop --reference artifacts/conformance/web --out artifacts/conformance/desktop\` | ${summary.pass} | ${summary.fail} | ${summary.blocked} | ${exit} | captured report |`,
+            "",
+          ].join("\n");
+          await writeFile(`${process.env.RUNNER_TEMP}/prd-303-desktop-parity-ledger.md`, ledger);
+          NODE
+          pnpm parity:ledger "$RUNNER_TEMP/prd-303-desktop-parity-ledger.md"
+          node packages/runtime-native/conformance/check-lane-blocks.mjs \
+            packages/runtime-native/artifacts/conformance/desktop "desktop parity"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -1368,7 +1486,6 @@ jobs:
             packages/runtime-native/artifacts/conformance/
             packages/runtime-native/artifacts/performance-contract/
           if-no-files-found: error
-
       - name: Bind the exact supported native build to this attempt
         if: always()
         shell: bash
@@ -2906,7 +3023,7 @@ jobs:
 
   completion:
     name: Native required coverage receipt
-    needs: [scope, web-reference, android-v8-source, android-emulator-parity, desktop-parity, release-reports, performance-coverage, networking-matrix, desktop, starter-linux, ios-simulator, publish-android-v8, linux-arm64-v8-source, publish-linux-arm64-v8]
+    needs: [scope, web-reference, android-v8-source, android-emulator-parity, desktop-parity, desktop-parity-host, desktop-parity-shards, release-reports, performance-coverage, networking-matrix, desktop, starter-linux, ios-simulator, publish-android-v8, linux-arm64-v8-source, publish-linux-arm64-v8]
     # Isolated iOS dispatch remains advisory and emits no full qualification receipt.
     if: ${{ always() && inputs.ios_only != true }}
     runs-on: ${{ (github.event.pull_request.head.repo.fork || !vars.TN_RUNNER_LIGHT) && 'ubuntu-24.04' || vars.TN_RUNNER_LIGHT }}

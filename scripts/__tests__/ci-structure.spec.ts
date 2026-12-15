@@ -1663,6 +1663,11 @@ describe("CI pipeline structure", () => {
     ["native-platforms.yml:web-reference", heavy("native:web-reference")],
     ["native-platforms.yml:android-v8-source", heavy("native:android-v8-source")],
     ["native-platforms.yml:desktop-parity", heavy("native:desktop-parity")],
+    ["native-platforms.yml:desktop-parity-host", heavy("native:desktop-parity-host")],
+    [
+      "native-platforms.yml:desktop-parity-shards",
+      heavyMatrix("native:desktop-parity-shards:{0}", "matrix.platform"),
+    ],
     ["native-platforms.yml:starter-linux/linux-x64", heavyStep("native:starter-linux:linux-x64")],
   ]);
   const expectedHeavy = (relative: string, name: string): string | undefined =>
@@ -2503,21 +2508,27 @@ describe("CI pipeline structure", () => {
       "utf8",
     );
     const desktop = requiredJob(native, "desktop-parity");
+    const host = requiredJob(native, "desktop-parity-host");
+    const shards = requiredJob(native, "desktop-parity-shards");
     const producer = requiredJob(native, "web-reference");
+    // PRD-987: the host builds once, two shards compare disjoint halves and the merge job joins
+    // their reports before the existing ledger and receipt run on the full report.
+    expect(host).toContain("timeout-minutes: 75");
+    expect(shards).toContain("timeout-minutes: 45");
     expect(desktop).toContain("timeout-minutes: 75");
     const capture = producer.indexOf("--target web --out artifacts/conformance/web");
-    const comparison = desktop.indexOf(
-      "--target desktop --reference artifacts/conformance/web --out artifacts/conformance/desktop",
-    );
+    const comparison = shards.indexOf("--target desktop --reference artifacts/conformance/web");
     expect(capture).toBeGreaterThanOrEqual(0);
     expect(producer.indexOf("actions/upload-artifact")).toBeGreaterThan(capture);
-    expect(desktop.indexOf("actions/download-artifact")).toBeLessThan(comparison);
+    expect(shards.indexOf("actions/download-artifact")).toBeLessThan(comparison);
+    expect(shards).toContain("--only-tests");
     expect(desktop).not.toContain("--target web --out artifacts/conformance/web");
-    expect(desktop).toMatch(
+    expect(shards).toMatch(
       /sh scripts\/xvfb\.sh \\\n\s+node packages\/runtime-native\/conformance\/run-conformance\.mjs \\\n\s+--target desktop/u,
     );
-    expect(occurrences(desktop, /test "\$status" -eq 0 -o "\$status" -eq 2/gu)).toBe(1);
+    expect(occurrences(shards, /test "\$status" -eq 0 -o "\$status" -eq 2/gu)).toBe(1);
     expect(occurrences(desktop, /check-lane-blocks\.mjs/gu)).toBe(2);
+    expect(desktop).toContain("merge-reports.mjs");
     expect(desktop).toContain("TN_PARITY_DESKTOP_REPORT_MISSING");
     expect(desktop).toContain('"## Target results"');
     expect(desktop).toContain("pnpm parity:ledger");
@@ -2776,7 +2787,7 @@ describe("CI pipeline structure", () => {
     const native = workflow("native-platforms.yml");
     const jobs = [
       ["ci test-native", ci.job("test-native")],
-      ["native desktop parity", native.job("desktop-parity")],
+      ["native desktop parity host", native.job("desktop-parity-host")],
       ["native desktop matrix", native.job("desktop")],
       ["native starter linux", native.job("starter-linux")],
     ] as const;
@@ -2847,7 +2858,7 @@ describe("CI pipeline structure", () => {
     const native = workflow("native-platforms.yml");
     const jobs = [
       ["ci test-native", ci.job("test-native")],
-      ["native desktop parity", native.job("desktop-parity")],
+      ["native desktop parity host", native.job("desktop-parity-host")],
       ["native desktop matrix", native.job("desktop")],
       ["native starter linux", native.job("starter-linux")],
     ] as const;
