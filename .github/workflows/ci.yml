@@ -331,6 +331,10 @@ jobs:
       # The orphan gate waits for Playwright's asynchronous profile cleanup; its 30s default is a
       # quiet-machine number and this job drives real browsers.
       TN_ORPHAN_SETTLE_SECONDS: 120
+      # Four glTF bake workers on a four-core hosted runner, beside three concurrent Vitest files
+      # and the terrain bake, exhausted the runner's memory and the OOM killer took both children
+      # (run 49646963767 shard 2/4). Two workers keep the dynamic queue fast without the spike.
+      TN_GLTF_VALID_WORKERS: "2"
     steps:
       - uses: actions/checkout@v7
         with:
