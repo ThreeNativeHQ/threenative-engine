@@ -134,13 +134,15 @@ export function nativeInventory(plan, prefix = "native-platforms / ") {
         ? plan.nativeTier === "full"
           ? ["Windows", "macOS"]
           : []
-        : job === "desktop-parity-shards" || job === "android-parity-shards"
+        : job === "desktop-parity-shards"
           ? ["0", "1"]
-          : job === "starter-linux"
-            ? plan.nativeTier === "full"
-              ? ["linux-x64", "linux-arm64"]
-              : ["linux-x64"]
-            : [""];
+          : job === "android-parity-shards"
+            ? ["0", "1", "2"]
+            : job === "starter-linux"
+              ? plan.nativeTier === "full"
+                ? ["linux-x64", "linux-arm64"]
+                : ["linux-x64"]
+              : [""];
     return platforms.map((platform) => ({
       job,
       platform,

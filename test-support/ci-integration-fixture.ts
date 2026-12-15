@@ -129,6 +129,7 @@ export function nativeEvidence(
       ["android-parity-host", "Android emulator parity APK producer"],
       ["android-parity-shards", "Android emulator visual parity shard 0"],
       ["android-parity-shards", "Android emulator visual parity shard 1"],
+      ["android-parity-shards", "Android emulator visual parity shard 2"],
       ["desktop-parity", "Desktop web/native parity"],
       ["desktop-parity-host", "Desktop web/native parity host"],
       ["desktop-parity-shards", "Desktop web/native parity shard 0"],
