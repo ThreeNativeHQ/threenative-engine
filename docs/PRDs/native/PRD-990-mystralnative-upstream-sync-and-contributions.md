@@ -1,6 +1,6 @@
 # PRD-990 — Sync with MystralNative upstream and send our best fixes back
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS (Phases 2 and 3 done; Phase 1 open)
 **Priority:** P3 — no product defect depends on it; the open boxes add two small fork fixes and send six upstream PRs that fix open MystralNative issues.
 **Complexity:** 3 → LOW — 2 fork files, 6 small upstream PRs prepared in a scratch clone; no new module.
 **Owner:** João
@@ -67,7 +67,7 @@ Each row was checked against upstream `bafab09` source.
 ## Acceptance Criteria
 
 - [ ] AC-1: The fork has the two Phase 1 fixes with green red-green tests. proof: `pnpm --filter @threenative/runtime-native test`
-- [ ] AC-2: The six ranked upstream PRs are open, each with a passing local `bun test` run in its body. proof: `gh pr list -R mystralengine/mystralnative --author @me`
+- [x] AC-2: The six ranked upstream PRs are open, each with a passing local `bun test` run in its body. proof: `gh pr list -R mystralengine/mystralnative --author @me` lists #28, #29, #31, #32, #33, #34 (plus #30, the Android build fix #31 needed); each body records red on `main` and green on the branch (2026-12-15).
 
 ## Blocked on
 
@@ -78,6 +78,9 @@ Each row was checked against upstream `bafab09` source.
 
 - 2026-12-15 (agent, survey): upstream `main` has no commits after `bafab09`, so `NOTICE` keeps its baseline.
 - 2026-12-15 (agent, survey): PR #21 ANGLE WebGL2 is skipped; a second renderer is closed by the charter.
+- 2026-12-15 (agent): upstream `main` does not build or start on Android (Dawn-only type, duplicate Rust symbols, desktop Skia, missing `libSDL3.so`). Fixed in a seventh PR, [#30](https://github.com/mystralengine/mystralnative/pull/30), because #31 could not be proven without it.
+- 2026-12-15 (agent): #27 is a mixer self-deadlock (`unregisterSource` called under `sourcesMutex_` from the audio callback, gdb backtrace), not only the missing `onended`. #28 fixes both.
+- 2026-12-15 (agent, fork coverage): checking our fork for each of the six found two gaps, fixed red-green on `develop`. `adapter.features`/`device.features` were arrays with only `has()` (`[...features]` empty, adapter `size` hard-coded 1): fixed in `2ff237f034`. The V8 timestamp-query contract flaked 1 to 2 runs in 10 (a 54 us compute pass inside one 65 536 ns Dawn tick): 16x the loop, 20/20 green, same commit. JS `onended` + replay had no behaviour test: added in `78d59a599f`. After both commits `verify-native-contracts.mjs` passed 57 of 57 targets (Linux, V8 + Dawn, RTX 2080). The QuickJS variant of the timestamp test was not run: `build/tn-linux-quickjs` does not exist here.
 
 ## Execution Phases
 
@@ -90,17 +93,17 @@ Each row was checked against upstream `bafab09` source.
 - [ ] Every `GPUTextureFormat` string three r185 can request maps both ways in `bindings_resources.cpp`. proof: a unit test that diffs three's format list against the map.
 
 #### Phase 2: Send the three most useful fixes upstream
-**Status:** NOT STARTED
+**Status:** DONE
 **Files:** scratch clone of `mystralengine/mystralnative` only
 
-- [ ] PR "audio: fire onended on the JS thread and make `source.buffer` a setter" (fixes #27). proof: upstream `bun test` case plays one buffer twice and sees two `onended` calls.
-- [ ] PR "audio: make `AudioContext` constructible on JSC, QuickJS and V8" (fixes #26). proof: upstream `bun test` case runs `new AudioContext()` and `Reflect.construct(AudioContext, [])`.
-- [ ] PR "android: 16 KB page-size alignment for the runtime library". proof: `llvm-readelf -l libmystral.so` shows every `LOAD` segment `Align 0x4000`.
+- [x] PR "audio: fire onended on the JS thread and make `source.buffer` a setter" (fixes #27). proof: [#28](https://github.com/mystralengine/mystralnative/pull/28); `tests/gpu/audio-replay.test.ts` red on `main` (`AUDIO_TIMEOUT ended=0`), green on QuickJS 4/4 and V8 2/2.
+- [x] PR "audio: make `AudioContext` constructible on JSC, QuickJS and V8" (fixes #26). proof: [#29](https://github.com/mystralengine/mystralnative/pull/29); `tests/gpu/audio-constructor.test.ts` red on `main` (4/5 checks throw `not a constructor` on QuickJS), green on QuickJS and V8. JSC not run.
+- [x] PR "android: 16 KB page-size alignment for the runtime library". proof: [#31](https://github.com/mystralengine/mystralnative/pull/31); `tests/ci/android-16kb-pages.test.ts` 2 fail before (`align 4096`, stored at a 4 KB offset), 2 pass after; installs and starts on the 16 KB AVD, where `main` fails with `INSTALL_FAILED_INVALID_APK`.
 
 #### Phase 3: Send the second wave upstream
-**Status:** NOT STARTED
+**Status:** DONE
 **Files:** scratch clone of `mystralengine/mystralnative` only
 
-- [ ] PR "webgpu: request the optional features three uses when the adapter has them". proof: upstream `bun test` case reads `device.features` for `float32-filterable` and a texture-compression feature on a capable adapter.
-- [ ] PR "webgpu: timestamp-query". proof: upstream `bun test` case resolves two timestamps with `end >= begin`.
-- [ ] PR "audio: decode Ogg Vorbis in decodeAudioData". proof: upstream `bun test` case decodes a short `.ogg` to the expected length and sample rate.
+- [x] PR "webgpu: request the optional features three uses when the adapter has them". proof: [#32](https://github.com/mystralengine/mystralnative/pull/32); `tests/gpu/device-features.test.ts` red on `main` (iteration empty), green on RTX 2080 with a `bc1-rgba-unorm` texture created; `threejs-gltf` render unchanged by eye.
+- [x] PR "webgpu: timestamp-query". proof: [#33](https://github.com/mystralengine/mystralnative/pull/33), stacked on #32; `tests/gpu/timestamp-query.test.ts` red on `main` (feature absent), green with 4 non-zero ordered timestamps.
+- [x] PR "audio: decode Ogg Vorbis in decodeAudioData". proof: [#34](https://github.com/mystralengine/mystralnative/pull/34); `tests/gpu/audio-ogg.test.ts` red on `main` (`not a Waveform file`), green: 22050 frames, 2 channels, 44100 Hz.
