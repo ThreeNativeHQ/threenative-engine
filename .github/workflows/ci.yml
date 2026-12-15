@@ -1095,7 +1095,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: template-nonvisual-${{ replace(matrix.bucket, '/', '-') }}-failure
+          name: template-nonvisual-${{ matrix.artifact }}-failure
           path: artifacts/template-nonvisual/
       # Engine parity guard: the same pose on engine "threejs" and on "threenative", compared by
       # 4x4 tile means (scripts/engine-parity.ts). Both arms share this runner's adapter, so a
@@ -1114,7 +1114,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: engine-parity-${{ replace(matrix.bucket, '/', '-') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: engine-parity-${{ matrix.artifact }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/engine-parity/
           if-no-files-found: warn
           retention-days: 7

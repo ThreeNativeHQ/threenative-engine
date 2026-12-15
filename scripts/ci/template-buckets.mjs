@@ -131,6 +131,8 @@ export function templateBucketsFor(templates) {
   const include = section()
     .include.map((entry) => ({
       bucket: entry.bucket,
+      // Artifact names reject `/`; keep the job-name bucket id and give uploads a safe sibling.
+      artifact: entry.bucket.replace("/", "-"),
       templates: entry.templates.filter((template) => owed.has(template)),
     }))
     .filter((entry) => entry.templates.length > 0);
