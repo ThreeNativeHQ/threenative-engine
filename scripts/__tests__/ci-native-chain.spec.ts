@@ -253,7 +253,7 @@ describe("actual native receipt writer, collector and protected verdict", () => 
           TN_CI_HEAD_SHA: f.sha,
         });
       expect(verdict().status, verdict().stderr).toBe(0);
-      const compiler = f.listing.find((row) => row.name === "template-nonvisual (starter)");
+      const compiler = f.listing.find((row) => String(row.name).startsWith("template-nonvisual ("));
       if (!compiler || !("steps" in compiler)) throw new Error("missing fixture compiler step");
       const successfulSteps = compiler.steps;
       compiler.steps = [];
@@ -398,6 +398,7 @@ describe("actual native receipt writer, collector and protected verdict", () => 
         "ci-attempt-receipts.mjs",
         "ci-change-scope.mjs",
         "ci/classify.mjs",
+        "ci/template-buckets.mjs",
         "ci/reuse.mjs",
         "lib/gh.mjs",
       ]) {

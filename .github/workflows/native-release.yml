@@ -46,7 +46,11 @@ concurrency:
   # Only a run that will prove joins the shared group. Every ordinary PR push still starts this
   # workflow (its `gates` job then refuses it), and in one shared group those no-op runs would queue
   # behind a real proof and replace a pending one, since a group keeps a single pending run.
-  group: ${{ github.ref_type == 'tag' && 'native-release-tag' || (github.event_name != 'pull_request' || github.event.pull_request.base.ref == 'main' || contains(github.event.pull_request.labels.*.name, 'release-proof')) && 'native-release-proof' || format('native-release-skip-{0}', github.run_id) }}
+  # PRD-987: every pull-request proof run needs the explicit `release-proof` label, including a
+  # develop -> main promotion, so a long-lived promotion PR no longer restarts the multi-OS proof
+  # on every develop merge (14 cancelled runs on PR #921). Label the promotion PR when the cohort
+  # is ready to prove.
+  group: ${{ github.ref_type == 'tag' && 'native-release-tag' || (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'release-proof')) && 'native-release-proof' || format('native-release-skip-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
 
 jobs:
@@ -146,13 +150,13 @@ jobs:
   gates:
     needs: validate-tag
     # The pull_request trigger fires on every push now (the label needs `labeled`), so this
-    # job is where an ordinary PR is refused: PRD-373 retired the `promotion/<sha>` ref, so a PR
-    # targeting main is the promotion, and `release-proof` is the owner's manual route for any
-    # other PR. Every proof job below needs `gates`, so refusing here spends nothing.
+    # job is where an ordinary PR is refused: PRD-987 requires the explicit `release-proof` label
+    # on every pull-request proof (including a develop -> main promotion) so a promotion PR does
+    # not restart the multi-OS proof on every develop merge. Every proof job below needs `gates`,
+    # so refusing here spends nothing.
     if: >-
       ${{ !cancelled() &&
       (github.event_name != 'pull_request' ||
-      github.event.pull_request.base.ref == 'main' ||
       contains(github.event.pull_request.labels.*.name, 'release-proof')) &&
       github.ref_type != 'tag' }}
     runs-on: ubuntu-24.04
@@ -189,8 +193,93 @@ jobs:
           path: ${{ runner.temp }}/native-release-prerequisites/
           if-no-files-found: error
 
-  build:
+  # PRD-987: every job below used to install and build all workspace packages for itself — 8
+  # separate builds and packs per run (~25 machine-min). One job compiles and packs once; the
+  # native builds, consumers and the dry run download those exact bytes.
+  pack-workspace:
     needs: [validate-tag, gates]
+    if: >-
+      ${{ !cancelled() && needs.validate-tag.outputs.proof_run == '' &&
+      ((github.ref_type != 'tag' && needs.gates.result == 'success') ||
+      (github.ref_type == 'tag' && needs.validate-tag.outputs.candidate_sha == github.sha)) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # runtime-native lists the web engine in `files`, and `pnpm pack` drops a missing entry.
+      - uses: ./.github/actions/native-engine-wasm
+      - uses: ./.github/actions/workspace-dist
+      - name: Publish the packed workspace
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-workspace-packages
+          path: |
+            artifacts/workspace-packages
+            packages/*/dist
+            packages/runtime-native/build/web
+          retention-days: 1
+          if-no-files-found: error
+
+  # PRD-987: the hardware gate receipts `npm-release.yml` resolves before any setup step. This is
+  # the promotion proof's one GPU job: the same packed tarball the release will publish feeds both
+  # gates, so the receipt names its exact source tree and the release re-validates the bytes.
+  gate-receipts:
+    needs: [validate-tag, gates, pack-workspace]
+    if: >-
+      ${{ !cancelled() && github.event_name == 'pull_request' && vars.TN_RUNNER_GPU != '' &&
+      needs.gates.result == 'success' &&
+      contains(github.event.pull_request.labels.*.name, 'release-proof') }}
+    runs-on: ${{ vars.TN_RUNNER_GPU }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/playwright-chromium
+      - uses: actions/download-artifact@v8
+        with:
+          name: native-workspace-packages
+          path: .
+      - name: Name the receipt artifact for this source tree
+        id: tree
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD^{tree})" >> "$GITHUB_OUTPUT"
+      - name: Qualify the packed Zero Build and engine folder on the hardware adapter
+        shell: bash
+        run: |
+          set -euo pipefail
+          tarball="$(ls artifacts/workspace-packages/threenative-[0-9]*.tgz | head -1)"
+          test -s "$tarball"
+          mkdir -p "$RUNNER_TEMP/zero-build" "$RUNNER_TEMP/engine-page" artifacts/release-gate-receipts
+          tar -xzf "$tarball" -C "$RUNNER_TEMP/zero-build" package/dist
+          tar -xzf "$tarball" -C "$RUNNER_TEMP/engine-page" package/dist/engine
+          sh scripts/xvfb.sh pnpm exec tsx scripts/zero-build-gate.mjs \
+            --artifact-dir "$RUNNER_TEMP/zero-build/package/dist" \
+            --out "$RUNNER_TEMP/zero-build-gate"
+          cp "$RUNNER_TEMP/zero-build-gate/report.json" artifacts/release-gate-receipts/zero-build-report.json
+          pnpm exec tsx scripts/engine-page-gate.ts \
+            --engine "$RUNNER_TEMP/engine-page/package/dist/engine" \
+            --out "$RUNNER_TEMP/engine-page-gate"
+          cp "$RUNNER_TEMP/engine-page-gate/engine-page-gate.json" artifacts/release-gate-receipts/engine-page-report.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-gate-receipts-${{ steps.tree.outputs.sha }}
+          path: artifacts/release-gate-receipts/*.json
+          retention-days: 14
+          if-no-files-found: error
+
+  build:
+    needs: [validate-tag, gates, pack-workspace]
     if: >-
       ${{ !cancelled() && needs.validate-tag.outputs.proof_run == '' &&
       ((github.ref_type != 'tag' && needs.gates.result == 'success') ||
@@ -242,16 +331,10 @@ jobs:
         with:
           python-version: "3.12"
       - run: pnpm install --frozen-lockfile
-      - name: Build native-smoke workspace dependencies
-        shell: bash
-        run: |
-          filters=()
-          while IFS=$'\t' read -r package_name _; do
-            [ -n "$package_name" ] || continue
-            filters+=(--filter "$package_name")
-          done < <(pnpm tsx scripts/workspace-packages.ts --archives)
-          [ "${#filters[@]}" -gt 0 ] || { echo "TN_WORKSPACE_PACKAGE_FILTERS_EMPTY" >&2; exit 1; }
-          pnpm -r "${filters[@]}" --if-present run build
+      - uses: actions/download-artifact@v8
+        with:
+          name: native-workspace-packages
+          path: .
       - run: pnpm --filter threenative-native-smoke build
       - name: Install Linux desktop build dependencies
         if: runner.os == 'Linux'
@@ -403,7 +486,7 @@ jobs:
           if-no-files-found: error
 
   build-android:
-    needs: [validate-tag, gates]
+    needs: [validate-tag, gates, pack-workspace]
     if: >-
       ${{ !cancelled() && needs.validate-tag.outputs.proof_run == '' &&
       ((github.ref_type != 'tag' && needs.gates.result == 'success') ||
@@ -434,15 +517,10 @@ jobs:
           echo "ANDROID_NDK_HOME=${ANDROID_SDK_ROOT:-$ANDROID_HOME}/ndk/28.2.13676358" >> "$GITHUB_ENV"
       - run: rustup target add aarch64-linux-android x86_64-linux-android
       - run: pnpm install --frozen-lockfile
-      - name: Build Android proof workspace dependencies
-        run: |
-          filters=()
-          while IFS=$'\t' read -r package_name _; do
-            [ -n "$package_name" ] || continue
-            filters+=(--filter "$package_name")
-          done < <(pnpm tsx scripts/workspace-packages.ts --archives)
-          [ "${#filters[@]}" -gt 0 ] || { echo "TN_WORKSPACE_PACKAGE_FILTERS_EMPTY" >&2; exit 1; }
-          pnpm -r "${filters[@]}" --if-present run build
+      - uses: actions/download-artifact@v8
+        with:
+          name: native-workspace-packages
+          path: .
       - uses: ./.github/actions/android-v8-source
       - run: node packages/runtime-native/scripts/download-deps.mjs --android
       - run: node packages/runtime-native/scripts/download-deps.mjs --only stb
@@ -523,7 +601,7 @@ jobs:
     # PRD-629: the published matrix includes this asset, so a proof run builds it too. The lock the
     # rehearsal `publish` generates is then the lock the tag run generates. It runs beside the
     # Windows build, which is the longer job, so it adds no wall time.
-    needs: [validate-tag, gates]
+    needs: [validate-tag, gates, pack-workspace]
     if: >-
       ${{ !cancelled() && needs.validate-tag.outputs.proof_run == '' &&
       ((github.ref_type != 'tag' && needs.gates.result == 'success') ||
@@ -542,18 +620,10 @@ jobs:
           node-version: 20
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # One recursive run: pnpm builds the selected packages topologically and in parallel, instead
-      # of the 17 sequential builds that took 25.5 minutes here and 4 on a warm attempt (run
-      # 46504632654).
-      - name: Build iOS proof workspace dependencies
-        run: |
-          filters=()
-          while IFS=$'\t' read -r package_name _; do
-            [ -n "$package_name" ] || continue
-            filters+=(--filter "$package_name")
-          done < <(pnpm tsx scripts/workspace-packages.ts --archives)
-          [ "${#filters[@]}" -gt 0 ] || { echo "TN_WORKSPACE_PACKAGE_FILTERS_EMPTY" >&2; exit 1; }
-          pnpm -r "${filters[@]}" --if-present run build
+      - uses: actions/download-artifact@v8
+        with:
+          name: native-workspace-packages
+          path: .
       - run: rustup target add aarch64-apple-ios-sim
       # A step timeout fails the step and lets the `!cancelled()` evidence upload below run; the
       # job's own limit is reported as cancelled, which skipped that upload and kept no log at all.
@@ -741,7 +811,7 @@ jobs:
           NODE
 
   clean-consumer:
-    needs: [validate-tag, gates, build, build-android, publish]
+    needs: [validate-tag, gates, build, build-android, publish, pack-workspace]
     if: >-
       ${{ !cancelled() && needs.validate-tag.outputs.proof_run == '' && needs.validate-tag.outputs.override != 'true' &&
       (needs.gates.result == 'success' || github.ref_type == 'tag') &&
@@ -826,16 +896,15 @@ jobs:
           # A real Linux consumer needs it too, so it belongs inside the proof, not around it.
           sh scripts/retry-download.sh sudo apt-get install -y mesa-vulkan-drivers libwebkit2gtk-4.1-0
       - run: pnpm install --frozen-lockfile
-      - uses: ./.github/actions/native-engine-wasm
-      - name: Pack the exact scaffold consumer packages
+      - uses: actions/download-artifact@v8
+        with:
+          name: native-workspace-packages
+          path: .
+      - name: Stage the packed consumer packages
         run: |
           mkdir -p "$RUNNER_TEMP/packages"
-          pnpm tsx scripts/workspace-packages.ts --archives > "$RUNNER_TEMP/threenative-package-specs"
-          while IFS=$'\t' read -r package_name archive_prefix; do
-            [ -n "$package_name" ] || continue
-            pnpm --filter "$package_name" --if-present run build
-            pnpm --filter "$package_name" pack --pack-destination "$RUNNER_TEMP/packages"
-          done < "$RUNNER_TEMP/threenative-package-specs"
+          cp artifacts/workspace-packages/*.tgz "$RUNNER_TEMP/packages/"
+          cp artifacts/workspace-packages/specs "$RUNNER_TEMP/threenative-package-specs"
       - name: Verify packed default-engine desktop and web consumer
         run: nice -n 19 pnpm tsx scripts/verify-one-template-desktop.ts platformer --archives "$RUNNER_TEMP/packages"
       - name: Scaffold from local tarballs
@@ -1184,7 +1253,7 @@ jobs:
           if-no-files-found: warn
 
   clean-consumer-ios:
-    needs: [validate-tag, publish]
+    needs: [validate-tag, publish, pack-workspace]
     # `!cancelled()`: the skipped `gates` of a tag run would otherwise skip this job too.
     if: >-
       ${{ !cancelled() && needs.publish.result == 'success' && needs.validate-tag.outputs.candidate_sha == github.sha &&
@@ -1199,15 +1268,15 @@ jobs:
           node-version: 20
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Pack the exact iOS consumer packages
+      - uses: actions/download-artifact@v8
+        with:
+          name: native-workspace-packages
+          path: .
+      - name: Stage the packed iOS consumer packages
         run: |
           mkdir -p "$RUNNER_TEMP/ios-packages"
-          pnpm tsx scripts/workspace-packages.ts --archives > "$RUNNER_TEMP/threenative-package-specs"
-          while IFS=$'\t' read -r package_name archive_prefix; do
-            [ -n "$package_name" ] || continue
-            pnpm --filter "$package_name" --if-present run build
-            pnpm --filter "$package_name" pack --pack-destination "$RUNNER_TEMP/ios-packages"
-          done < "$RUNNER_TEMP/threenative-package-specs"
+          cp artifacts/workspace-packages/*.tgz "$RUNNER_TEMP/ios-packages/"
+          cp artifacts/workspace-packages/specs "$RUNNER_TEMP/threenative-package-specs"
       - name: Scaffold the iOS release consumer from local tarballs
         uses: ./.github/actions/scaffold-from-tarballs
         with:
@@ -1337,7 +1406,7 @@ jobs:
           if-no-files-found: warn
 
   clean-consumer-windows:
-    needs: [validate-tag, gates, build, publish]
+    needs: [validate-tag, gates, build, publish, pack-workspace]
     if: >-
       ${{ !cancelled() && needs.validate-tag.outputs.proof_run == '' && needs.validate-tag.outputs.override != 'true' &&
       (needs.gates.result == 'success' || github.ref_type == 'tag') &&
@@ -1417,15 +1486,15 @@ jobs:
           echo "THREENATIVE_PREBUILT_MANIFEST=$RUNNER_TEMP/proof-prebuilt-lock.json" >> "$GITHUB_ENV"
           echo "THREENATIVE_ALLOW_INSECURE_PREBUILT=1" >> "$GITHUB_ENV"
       - run: pnpm install --frozen-lockfile
-      - name: Pack the exact scaffold consumer packages
+      - uses: actions/download-artifact@v8
+        with:
+          name: native-workspace-packages
+          path: .
+      - name: Stage the packed consumer packages
         run: |
           mkdir -p "$RUNNER_TEMP/packages"
-          pnpm tsx scripts/workspace-packages.ts --archives > "$RUNNER_TEMP/threenative-package-specs"
-          while IFS=$'\t' read -r package_name archive_prefix; do
-            [ -n "$package_name" ] || continue
-            pnpm --filter "$package_name" --if-present run build
-            pnpm --filter "$package_name" pack --pack-destination "$RUNNER_TEMP/packages"
-          done < "$RUNNER_TEMP/threenative-package-specs"
+          cp artifacts/workspace-packages/*.tgz "$RUNNER_TEMP/packages/"
+          cp artifacts/workspace-packages/specs "$RUNNER_TEMP/threenative-package-specs"
       - name: Scaffold from local tarballs
         uses: ./.github/actions/scaffold-from-tarballs
         with:
@@ -1601,6 +1670,9 @@ jobs:
           cp "$backup" "$entry"
           pnpm --dir "$CONSUMER_TARGET" build --target desktop
       - name: Prove a removed helper is re-fetched, never source-built, then restore it
+        # PRD-987: a helper refetch build wedged silently for 26+ minutes on Windows (run
+        # 49459767205). Bound the step so a wedge fails visibly with its log and process table.
+        timeout-minutes: 10
         run: |
           # Phase 1 observed-red (b), corrected by measurement: deleting the installed helper does
           # NOT fail the build. Run 34745227091 showed the build instead re-installing it
@@ -1618,6 +1690,14 @@ jobs:
           test -s "$helper"
           cmp -s "$backup" "$helper"
           test ! -e "$TN_TOOLCHAIN_LOG"
+      - name: Report a wedged helper refetch and release its processes
+        if: ${{ failure() }}
+        run: |
+          echo "TN_HELPER_REFETCH_FAILED: the removed-helper build failed or exceeded its 10-minute bound."
+          tail -n 80 "$RUNNER_TEMP/missing-helper.log" 2>/dev/null || true
+          tasklist //FI "IMAGENAME eq node.exe" || true
+          tasklist //FI "IMAGENAME eq pnpm.exe" || true
+          taskkill //F //IM node.exe || true
       - name: Stop the proof asset server
         if: ${{ always() && github.ref_type != 'tag' }}
         run: |
@@ -1684,7 +1764,7 @@ jobs:
   # The npm half of the tag-day path. `pnpm release --dry-run` packs the whole npm cohort against
   # the lock the rehearsal release holds, and publishes nothing (PRD-629).
   npm-dry-run:
-    needs: [publish]
+    needs: [publish, pack-workspace]
     if: ${{ !cancelled() && github.ref_type != 'tag' && needs.publish.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -1702,11 +1782,13 @@ jobs:
           node-version: 20.19.0
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - uses: ./.github/actions/native-engine-wasm
       - run: node packages/runtime-native/scripts/download-deps.mjs --only gradle-wrapper
-      # The first preflight in `release.ts` reads a built tree: `pnpm release:prepare` builds it
-      # before a real release, and a fresh checkout has no `dist` to pack.
-      - run: pnpm build
+      # The first preflight in `release.ts` reads a built tree; `pack-workspace` built and packed
+      # this exact commit once, so the dry run packs that product instead of building it again.
+      - uses: actions/download-artifact@v8
+        with:
+          name: native-workspace-packages
+          path: .
       - name: Fetch the lock from the rehearsal release
         env:
           GH_TOKEN: ${{ github.token }}

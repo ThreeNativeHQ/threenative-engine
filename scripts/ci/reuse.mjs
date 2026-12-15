@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import { classify, pathFamily, selectionPlan } from "../ci-change-scope.mjs";
 import { RELEASE_GATE_JOBS, applyCarried, findCarried } from "../ci-leg-carry.mjs";
 import { gh } from "../lib/gh.mjs";
+import { templateBucketJobName } from "./template-buckets.mjs";
 
 // PRD-481. Reuse replaces a full board only, and only for a tree a successful CI run already
 // tested. `workflow_dispatch` is the explicit audit a person asked for, so it stays full; the
@@ -560,8 +561,10 @@ export function promotionReuse({ root, plan }) {
       .stdout.trim()
       .split(" ");
     if (parents.length !== 3) return { error: "the main commit is not a promotion merge" };
-    if (treeOfFetched(root, parents[2]) !== tree)
-      return { error: "the main tree differs from the head of its promotion pull request" };
+    // The board worth citing tested the merge candidate, not the pull request head: a main that
+    // moved by an already-merged commit leaves the head tree different from the merge tree while
+    // the tested merge candidate still has the exact tree being promoted. `greenBoardOfHead`
+    // compares that candidate's tree; requiring the head tree here rejected those promotions.
     return greenBoardOfHead({
       root,
       plan,
@@ -589,10 +592,22 @@ function greenBoardOfHead({ root, plan, tree, headSha, target, events }) {
   )
     return { error: `no pull-request or dispatched CI run of ${headSha} could be interpreted` };
   const run = runs.reduce((newest, next) => (next.run_number > newest.run_number ? next : newest));
-  if (run.head_sha !== headSha || run.status !== "completed" || run.conclusion !== "success")
+  if (run.head_sha !== headSha)
+    return { error: `the newest CI run of ${headSha} is for another head` };
+  const settled = run.status === "completed" ? run.conclusion === "success" : undefined;
+  // A pull-request run can stay `in_progress` after every gating job concluded, while trailing
+  // reporting or non-blocking jobs finish. Its `ci-required` verdict below is what proves the
+  // board, so an in-flight pull-request run is still a candidate; a red or cancelled one is not.
+  const trailing = run.event === "pull_request" && run.status === "in_progress";
+  if (settled === false || (settled === undefined && !trailing))
     return { error: `the newest CI run of ${headSha} is ${String(run.conclusion ?? run.status)}` };
   const jobs = runJobs(String(run.id));
   if ("error" in jobs) return jobs;
+  if (
+    trailing &&
+    jobs.jobs.some((job) => job.status === "in_progress" && job.name === "ci-required")
+  )
+    return { error: `the newest CI run of ${headSha} has not concluded ci-required` };
   const succeeded = (name) =>
     jobs.jobs.some((job) => job.name === name && job.conclusion === "success");
   if (!succeeded("ci-required"))
@@ -610,9 +625,11 @@ function greenBoardOfHead({ root, plan, tree, headSha, target, events }) {
   );
   if (missing !== undefined) return { error: `CI run ${run.id} has no successful ${missing}` };
   for (const [board, matrix, key] of MATRIX_BOARDS) {
-    const leg = plan[matrix][key].find((value) => !succeeded(`${board} (${value})`));
+    const jobName = (value) =>
+      board === "template-nonvisual" ? templateBucketJobName(value) : `${board} (${value})`;
+    const leg = plan[matrix][key].find((value) => !succeeded(jobName(value)));
     if (leg !== undefined && owed.includes(board))
-      return { error: `CI run ${run.id} has no successful ${board} (${leg})` };
+      return { error: `CI run ${run.id} has no successful ${jobName(leg)}` };
   }
   const tested = receiptCandidate(run.id);
   if ("error" in tested) return tested;
@@ -626,7 +643,10 @@ function greenBoardOfHead({ root, plan, tree, headSha, target, events }) {
     : parents.length === 3 && parents[2] === headSha;
   if (treeOfFetched(root, tested.sha) !== tree || !testedHead)
     return {
-      error: `CI run ${run.id} tested a candidate other than the head${dispatched ? "" : " merged with its base"}`,
+      error:
+        target === "main"
+          ? "the main tree differs from the head of its promotion pull request"
+          : `CI run ${run.id} tested a candidate other than the head${dispatched ? "" : " merged with its base"}`,
     };
   // The source's own plan, rebuilt from what it tested: a narrowed or review run proves less.
   const source = classify(

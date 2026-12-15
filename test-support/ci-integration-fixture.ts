@@ -29,6 +29,7 @@ export function integrationEvidence(
     nativeTier?: string;
     qualification?: boolean;
     templateMatrix?: { template: string[] };
+    templateBuckets?: { bucket: string[] };
     jobs?: Record<string, { required: boolean }>;
   },
   includeNative = true,
@@ -72,9 +73,9 @@ export function integrationEvidence(
       ? nativeEvidence(plan, workflowHeadSha)
       : { jobs: [], summary: undefined };
   const templates = plan.qualification
-    ? (plan.templateMatrix?.template ?? []).map((template, i) => ({
+    ? (plan.templateBuckets?.bucket ?? []).map((bucket, i) => ({
         id: 500 + i,
-        name: `template-nonvisual (${template})`,
+        name: `template-nonvisual (${bucket})`,
         run_id: 123,
         run_attempt: 2,
         head_sha: workflowHeadSha,

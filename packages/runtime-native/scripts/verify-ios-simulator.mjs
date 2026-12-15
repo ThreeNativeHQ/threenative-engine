@@ -329,17 +329,26 @@ run('cmake', [
   '-DTN_ENABLE_NATIVE_PHYSICS=ON',
   '-DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO',
 ]);
-const rebuildApp = () => {
+// PRD-987: compile the app once. Every proof variant differs only in the generated
+// `native-smoke.js` bundle, so building the Xcode target again for each variant bought nothing and
+// cost six extra compiles of the whole native host. Each playtest reinstalls the app from this
+// directory (`--app`), and the variants copy it, so replacing the bundle file is enough.
+const buildApp = () => {
   run('cmake', ['--build', buildRoot, '--config', 'Release', '--target', 'threenative-ios', '--parallel'], {
     stdio: 'inherit',
   });
-  const app = findApp(buildRoot);
-  if (!app) throw new Error('CMake succeeded but threenative-ios.app was not produced.');
-  // Xcode's resource phase does not reliably recopy a generated source file when this same
-  // project is rebuilt for the next proof variant. Synchronize the resource after every build so
-  // each playtest executes the exact bundle just built by Vite.
-  copyFileSync(bundle, join(app, 'native-smoke.js'));
+  const built = findApp(buildRoot);
+  if (!built) throw new Error('CMake succeeded but threenative-ios.app was not produced.');
+  return built;
 };
+const syncBundle = (appDirectory) => {
+  // Xcode's resource phase does not reliably recopy a generated source file when this same
+  // project is rebuilt for the next proof variant. Synchronize the resource after every bundle
+  // build so each playtest executes the exact bundle just built by Vite.
+  copyFileSync(bundle, join(appDirectory, 'native-smoke.js'));
+};
+const app = buildApp();
+syncBundle(app);
 const rebuildProof = (control, physics) => {
   run('pnpm', ['--filter', 'threenative-native-smoke', 'build'], {
     env: {
@@ -348,11 +357,8 @@ const rebuildProof = (control, physics) => {
       THREENATIVE_PHYSICS_PROOF: physics ? 'enabled' : 'disabled',
     },
   });
-  rebuildApp();
+  syncBundle(app);
 };
-rebuildApp();
-const app = findApp(buildRoot);
-if (!app) throw new Error('CMake succeeded but threenative-ios.app was not produced.');
 if (!existsSync(join(app, 'native-smoke.js'))) throw new Error('Built iOS app omitted native-smoke.js.');
 
 mkdirSync(artifactRoot, { recursive: true });
@@ -556,7 +562,7 @@ try {
   run('pnpm', ['--filter', 'threenative-native-smoke', 'build'], {
     env: { ...process.env, THREENATIVE_PLAYTEST_BRIDGE: 'disabled' },
   });
-  rebuildApp();
+  syncBundle(app);
   devicePlaytest.missingBridge = runExpected(
     process.execPath,
     playtestArgs('device-smoke.playtest.json', 'playtest-missing-bridge'),

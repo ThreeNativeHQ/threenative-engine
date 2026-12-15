@@ -43,6 +43,18 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
+      # PRD-987: `pnpm release` refuses to qualify the Zero Build and the engine folder without a
+      # hardware gate receipt, and this hosted runner has no GPU. Resolve the receipts the promotion
+      # proof attached for this exact source tree first: a missing one fails in seconds instead of
+      # after the JDK, Android SDK and `pnpm build` setup below were already paid for.
+      - name: Resolve release gate receipts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tree="$(git rev-parse HEAD^{tree})"
+          node scripts/release-gate-receipts.mjs --tree "$tree" --out "$RUNNER_TEMP/release-gate-receipts"
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:

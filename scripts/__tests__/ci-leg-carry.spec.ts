@@ -16,6 +16,9 @@ const {
 const { integrationJobNamesByLane, integrationSelection } = await import(
   new URL("../ci-integration-scope.mjs", import.meta.url).href
 );
+const { templateBucketJobName } = await import(
+  new URL("../ci/template-buckets.mjs", import.meta.url).href
+);
 const {
   CARRIABLE_JOBS,
   RELEASE_GATE_JOBS,
@@ -296,9 +299,15 @@ describe("the walk over recent runs", () => {
 
   const greenJobs = (plan: ReturnType<typeof fullPlan>, except: string[] = []) =>
     [
-      ...legsOf(plan)
-        .filter((leg: { job: string }) => leg.job !== "native-platforms")
-        .map((leg: { leg: string }) => leg.leg),
+      ...new Set(
+        legsOf(plan)
+          .filter((leg: { job: string }) => leg.job !== "native-platforms")
+          .map((leg: { job: string; leg: string; value?: string }) =>
+            leg.job === "template-nonvisual" && leg.value !== undefined
+              ? templateBucketJobName(leg.value)
+              : leg.leg,
+          ),
+      ),
       ...Object.values(integrationJobNamesByLane(realIntegration)).flat(),
       "native-platforms / one",
     ]

@@ -12,6 +12,12 @@ const {
   validateAdmissionPlan,
 } = await import(new URL("../ci-runner-admission.mjs", import.meta.url).href);
 
+const { gpuTemplateBucketInventory, templateBucketInventory } = await import(
+  new URL("../ci/template-buckets.mjs", import.meta.url).href
+);
+const bucketIds = templateBucketInventory();
+const gpuBuckets = gpuTemplateBucketInventory();
+
 const here = (namespace: string) =>
   ADMISSION_INVENTORY.filter((id: string) => id.startsWith(`${namespace}:`));
 
@@ -19,17 +25,17 @@ const selected = [
   "ci:test-unit:1/4",
   "native:desktop-parity",
   "integration:csg",
-  "ci:template-nonvisual:racing",
+  `ci:template-nonvisual:${gpuBuckets[0]}`,
   "ci:typecheck",
 ];
 
-it("lists the 109 eligible HEAVY instances as 92 ci + 13 integration + 4 native", () => {
+it("lists the 80 eligible HEAVY instances as 63 ci + 13 integration + 4 native", () => {
   expect(ADMISSION_NAMESPACES).toEqual(["ci", "integration", "native"]);
-  expect(ADMISSION_INVENTORY).toHaveLength(109);
-  expect(here("ci")).toHaveLength(92);
+  expect(ADMISSION_INVENTORY).toHaveLength(80);
+  expect(here("ci")).toHaveLength(63);
   expect(here("integration")).toHaveLength(13);
   expect(here("native")).toHaveLength(4);
-  expect(new Set(ADMISSION_INVENTORY).size).toBe(109);
+  expect(new Set(ADMISSION_INVENTORY).size).toBe(80);
 });
 
 it("counts each matrix leg as its own instance", () => {
@@ -37,7 +43,8 @@ it("counts each matrix leg as its own instance", () => {
     expect(ADMISSION_INVENTORY).toContain(`ci:test-unit:${leg}`);
   for (const leg of ["starter", "platformer"])
     expect(ADMISSION_INVENTORY).toContain(`ci:golden-path-template:${leg}`);
-  expect(ADMISSION_INVENTORY).toContain("ci:template-nonvisual:racing");
+  for (const bucket of bucketIds)
+    expect(ADMISSION_INVENTORY).toContain(`ci:template-nonvisual:${bucket}`);
   expect(ADMISSION_INVENTORY).toContain("ci:template-engine-cost:racing");
   expect(ADMISSION_INVENTORY).toContain("native:starter-linux:linux-x64");
 });
@@ -66,7 +73,7 @@ it("keeps GPU-designated instances out of CPU slots only when a GPU runner is co
   const selected = [
     "ci:test-unit:1/4",
     "ci:benchmark",
-    "ci:template-nonvisual:racing",
+    `ci:template-nonvisual:${gpuBuckets[0]}`,
     "ci:strata",
     "ci:typecheck",
   ];
@@ -88,12 +95,15 @@ it("keeps every template-nonvisual leg the workflow routes to the GPU runner out
   const job = workflow.slice(workflow.indexOf("\n  template-nonvisual:"));
   const runsOn = job.slice(job.indexOf("\n    runs-on:")).split("\n")[1];
   if (runsOn === undefined) throw new Error("template-nonvisual has no runs-on line in ci.yml");
-  const gpuTemplates = [...runsOn.matchAll(/matrix\.template == '([^']+)'/gu)].map((m) => m[1]);
+  const gpuTemplates = [...runsOn.matchAll(/contains\(matrix\.templates, '([^']+)'\)/gu)].map(
+    (m) => m[1],
+  );
   expect(gpuTemplates).toContain("racing");
   expect(gpuTemplates).toContain("rain");
-  for (const template of gpuTemplates)
+  expect(gpuBuckets.length).toBeGreaterThan(0);
+  for (const bucket of gpuBuckets)
     expect(
-      admissionPlan([`ci:template-nonvisual:${template}`, "ci:typecheck"], 5, {
+      admissionPlan([`ci:template-nonvisual:${bucket}`, "ci:typecheck"], 5, {
         gpuRunner: "tn-gpu",
       }),
     ).toEqual(["ci:typecheck"]);

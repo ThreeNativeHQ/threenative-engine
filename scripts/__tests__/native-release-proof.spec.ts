@@ -132,7 +132,13 @@ for (const name of ["publish", "finalize"]) {
 
   test(`${name} rehearses on a proof run and not on an ordinary pull request`, () => {
     const proof = { "validate-tag": "skipped" } as const;
-    assert.equal(allowed(name, "pull_request", "branch", proof, "push", { base: "main" }), true);
+    assert.equal(
+      allowed(name, "pull_request", "branch", proof, "push", {
+        base: "main",
+        labels: ["release-proof"],
+      }),
+      true,
+    );
     assert.equal(allowed(name, "workflow_dispatch", "branch", proof), true);
     assert.equal(
       allowed(name, "pull_request", "branch", { ...proof, gates: "skipped", publish: "skipped" }),
@@ -166,7 +172,8 @@ test("a proof run publishes only a draft rehearsal release, never the tag", () =
 
 test("the proof runs the npm cohort dry run against the rehearsal lock", () => {
   const dryRun = job("npm-dry-run");
-  assert.match(dryRun, /needs: \[publish\]/u);
+  // PRD-987: the dry run packs the workspace `pack-workspace` built and packed once for this run.
+  assert.match(dryRun, /needs: \[publish, pack-workspace\]/u);
   assert.match(dryRun, /--pattern prebuilt-lock\.json/u);
   assert.match(dryRun, /scripts\/release\.ts --dry-run --skip-gates --lock/u);
   assert.doesNotMatch(dryRun, /--yes|NPM_TOKEN/u, "the rehearsal must not be able to publish");
@@ -198,9 +205,7 @@ for (const name of [
         "branch",
         { "validate-tag": "skipped", publish: "success" },
         "push",
-        {
-          base: "main",
-        },
+        { base: "main", labels: ["release-proof"] },
       ),
       true,
     );
@@ -234,9 +239,17 @@ test("the release proof runs only for a promotion PR, the release-proof label, d
       `${name} still runs on an ordinary PR push to develop`,
     );
   }
-  // develop -> main, the promotion PRD-373 defines.
-  assert.equal(allowed("gates", "pull_request", "branch", proof, "push", { base: "main" }), true);
-  // The label is the owner's manual route for any other PR.
+  // PRD-987: a develop -> main promotion needs the explicit label too, so a long-lived promotion
+  // PR stops restarting the multi-OS proof on every develop merge.
+  assert.equal(allowed("gates", "pull_request", "branch", proof, "push", { base: "main" }), false);
+  assert.equal(
+    allowed("gates", "pull_request", "branch", proof, "push", {
+      base: "main",
+      labels: ["release-proof"],
+    }),
+    true,
+  );
+  // The label is the owner's route for any other PR too.
   assert.equal(
     allowed("gates", "pull_request", "branch", proof, "push", {
       base: "develop",

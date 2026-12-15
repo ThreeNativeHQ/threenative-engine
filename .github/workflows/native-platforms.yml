@@ -37,7 +37,14 @@ on:
         default: ""
       # PRD-620: the parent's single admitted slice of eligible HEAVY instances. Empty (or a direct
       # dispatch) means every heavy lane stays hosted.
+      # PRD-987: the parent CI run already compiled and packed this commit in `build-artifacts`
+      # and uploaded `workspace-packages`. Taking that artifact replaces a workspace build in every
+      # platform job; a direct dispatch has no consumer artifact and keeps the cache/build path.
       runner_admission:
+        type: string
+        default: ""
+      workspace_artifact:
+        description: Caller-uploaded workspace artifact holding packages/*/dist and tarballs.
         type: string
         default: ""
       ios_only:
@@ -175,7 +182,8 @@ jobs:
       # only saver either way. The other two consumers are restore-only.
       - uses: ./.github/actions/workspace-dist
         with:
-          save-bundles: ${{ inputs.selection_plan == '' }}
+          shared-artifact: ${{ inputs.workspace_artifact }}
+          save-bundles: ${{ inputs.selection_plan == '' && inputs.workspace_artifact == '' }}
       - uses: ./.github/actions/playwright-chromium
       - name: Capture commit-keyed browser reference
         run: |
@@ -664,6 +672,7 @@ jobs:
       - name: Build browser reference workspace imports
         uses: ./.github/actions/workspace-dist
         with:
+          shared-artifact: ${{ inputs.workspace_artifact }}
           save-bundles: "false"
       - uses: ./.github/actions/playwright-chromium
       - name: Capture browser references from the commit-keyed artifact
@@ -1190,6 +1199,7 @@ jobs:
       - name: Build browser reference workspace imports
         uses: ./.github/actions/workspace-dist
         with:
+          shared-artifact: ${{ inputs.workspace_artifact }}
           save-bundles: "false"
       - uses: ./.github/actions/playwright-chromium
       - name: Capture browser references from the commit-keyed artifact
@@ -1450,15 +1460,13 @@ jobs:
           python-version: "3.12"
       - run: pnpm install --frozen-lockfile
       - name: Build native-smoke workspace dependencies
+        uses: ./.github/actions/workspace-dist
+        with:
+          shared-artifact: ${{ inputs.workspace_artifact }}
+          save-bundles: "false"
+      - name: Snapshot the built package outputs
         shell: bash
         run: |
-          filters=()
-          while IFS=$'\t' read -r package_name _; do
-            [ -n "$package_name" ] || continue
-            filters+=(--filter "$package_name")
-          done < <(pnpm tsx scripts/workspace-packages.ts --archives)
-          [ "${#filters[@]}" -gt 0 ] || { echo "TN_WORKSPACE_PACKAGE_FILTERS_EMPTY" >&2; exit 1; }
-          pnpm -r "${filters[@]}" --if-present run build
           pnpm tsx scripts/ios-package-output-snapshot.ts > "$RUNNER_TEMP/desktop-package-outputs.sha256"
           test -s "$RUNNER_TEMP/desktop-package-outputs.sha256"
       - run: pnpm --filter threenative-native-smoke build
@@ -2313,16 +2321,18 @@ jobs:
         shell: bash
         run: ccache --zero-stats
       - uses: ./.github/actions/native-rust-cache
-      - name: Build and pack the scaffold dependencies
+      - name: Build the native runtime
+        run: pnpm --filter @threenative/runtime-native native:build
+      - name: Pack the scaffold dependencies
+        uses: ./.github/actions/workspace-dist
+        with:
+          shared-artifact: ${{ inputs.workspace_artifact }}
+          save-bundles: "false"
+      - name: Stage the packed scaffold dependencies
         run: |
-          pnpm --filter @threenative/runtime-native native:build
           mkdir -p "$RUNNER_TEMP/threenative-packages"
-          pnpm tsx scripts/workspace-packages.ts --archives > "$RUNNER_TEMP/threenative-package-specs"
-          while IFS=$'\t' read -r package_name archive_prefix; do
-            [ -n "$package_name" ] || continue
-            pnpm --filter "$package_name" --if-present run build
-            pnpm --filter "$package_name" pack --pack-destination "$RUNNER_TEMP/threenative-packages"
-          done < "$RUNNER_TEMP/threenative-package-specs"
+          cp artifacts/workspace-packages/*.tgz "$RUNNER_TEMP/threenative-packages/"
+          cp artifacts/workspace-packages/specs "$RUNNER_TEMP/threenative-package-specs"
       - name: Report the compiler cache hit rate
         if: always() && env.CCACHE_UNAVAILABLE != '1'
         shell: bash
@@ -2660,13 +2670,10 @@ jobs:
           if (selected.state !== 'Booted') execFileSync('xcrun', ['simctl', 'boot', selected.udid], { stdio: 'inherit' });
           NODE
       - name: Build iOS proof workspace dependencies
-        run: |
-          set -euo pipefail
-          pnpm tsx scripts/workspace-packages.ts --archives > "$RUNNER_TEMP/threenative-package-specs"
-          while IFS=$'\t' read -r package_name _; do
-            [ -n "$package_name" ] || continue
-            pnpm --filter "$package_name" --if-present run build
-          done < "$RUNNER_TEMP/threenative-package-specs"
+        uses: ./.github/actions/workspace-dist
+        with:
+          shared-artifact: ${{ inputs.workspace_artifact }}
+          save-bundles: "false"
       - name: Snapshot iOS archive package outputs
         run: |
           set -euo pipefail
