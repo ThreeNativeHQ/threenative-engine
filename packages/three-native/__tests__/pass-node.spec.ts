@@ -394,6 +394,21 @@ describe("offscreen PassNode on a non-main scene", () => {
     expect((side.renderTarget as FakeTarget).options.type).toBe(1016);
   });
 
+  it("honors an offscreen table's setSize override across surface resizes", () => {
+    const { api, frame } = offscreenSetup();
+    class Table extends api.PassNode {
+      side = 360;
+      override setSize(): void {
+        super.setSize(this.side, this.side);
+      }
+    }
+    const table = new Table(api.PassNode.COLOR, quadScene, quadCamera);
+    for (const width of [1280, 1920]) {
+      frame(width, 720);
+      expect([table.renderTarget?.width, table.renderTarget?.height]).toEqual([360, 360]);
+    }
+  });
+
   it("allocates floor(surface * scale) and follows the scale and a surface resize", () => {
     const { api, frame } = offscreenSetup();
     const side = new api.PassNode(api.PassNode.COLOR, quadScene, quadCamera);

@@ -17,6 +17,8 @@ import {
 } from "../image-quality.js";
 import { MAX_SOURCE_TEXELS, encodeToKTX2 } from "../ktx2-encoder.js";
 import { decodeImageBytes } from "./decode-image.js";
+import { repackImage } from "./exact-image.js";
+import { smallerWebP } from "./lossless-web.js";
 import { resampleRgba } from "./resample.js";
 import type { TextureCodec, TextureSkipReason } from "./texture.js";
 
@@ -305,7 +307,10 @@ function imageShape(
       width: container.pixelWidth,
     };
   }
-  const stats = textureStats(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+  const stats = textureStats(
+    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+    mimeType,
+  );
   return { height: stats.height, levels: 1, width: stats.width };
 }
 
@@ -1032,6 +1037,20 @@ export async function compressEmbeddedTextures(
         png.data = Buffer.from(data);
         retained = PNG.sync.write(png);
         texture.setImage(retained).setMimeType("image/png");
+      } else if (automatic && UNIVERSAL_IMAGE_CONTAINERS.has(texture.getMimeType())) {
+        const source = Buffer.from(image.buffer, image.byteOffset, image.byteLength);
+        const packed = await repackImage(source, decoded);
+        const webp =
+          options.webp && texture.getMimeType() === "image/png"
+            ? await smallerWebP(source)
+            : undefined;
+        if (webp && webp.length < packed.length) {
+          retained = webp;
+          texture.setImage(webp).setMimeType("image/webp");
+        } else if (packed !== source) {
+          retained = packed;
+          texture.setImage(packed);
+        }
       }
       bytesAfter += retained.byteLength;
       gpuBytesAfter += gpuBytes(target.width, target.height, "none");
@@ -1092,6 +1111,8 @@ export async function compressEmbeddedTextures(
   // authored is still a WebP a reader has to understand.
   if (!textures.some((texture) => texture.getMimeType() === "image/webp")) {
     document.disposeExtension(EXTTextureWebP.EXTENSION_NAME);
+  } else if (options.webp) {
+    document.createExtension(EXTTextureWebP).setRequired(true);
   }
   return {
     quality: scores,

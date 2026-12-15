@@ -207,15 +207,21 @@ void Skeleton::updateAfterWorldWalk(uint64_t firstEvaluation) {
     lastPalettePoseVersion_ = currentPose;
     lastBoneEvaluations_.resize(bones.size());
     static const Matrix4 identity{};
-    Matrix4 offset;
     for (std::size_t i = 0; i < bones.size(); ++i) {
         Bone* b = bone(i);
         if (b && (!firstEvaluation || b->lastWorldEvaluation() < firstEvaluation)) b->materializeWorldTransformIfPending();
         lastBoneEvaluations_[i] = b ? b->lastWorldEvaluation() : 0;
         const Matrix4& matrix = b ? b->matrixWorld : identity;
-        offset.multiplyMatrices(matrix, boneInverses[i]);
-        for (std::size_t k = 0; k < 16; ++k)
-            boneMatrices[i * 16 + k] = static_cast<float>(offset.elements[k]);
+        // Round once at the palette store. Keep all four rows for manually supplied matrices.
+        const auto& a = matrix.elements;
+        const auto& inverse = boneInverses[i].elements;
+        float* palette = boneMatrices.data() + i * 16;
+        for (std::size_t col = 0; col < 16; col += 4) {
+            const double* column = inverse.data() + col;
+            for (std::size_t row = 0; row < 4; ++row)
+                palette[col + row] = static_cast<float>(a[row] * column[0] + a[row + 4] * column[1] +
+                                                        a[row + 8] * column[2] + a[row + 12] * column[3]);
+        }
     }
 }
 
@@ -325,16 +331,16 @@ const std::vector<Skeleton::PlanPose>& Skeleton::planPoses(uint64_t stamp) {
     return planPoses_;
 }
 
-bool SkinnedMesh::boneReachBounds(Box3& target, uint64_t planStamp) const {
+const std::vector<double>* SkinnedMesh::bindBoneReach() const {
     if (!skeleton || !geometry || !geometry->attributes.count("position") || !geometry->attributes.count("skinIndex") ||
         !geometry->attributes.count("skinWeight") || skeleton->boneInverses.size() < skeleton->bones.size())
-        return false;
+        return nullptr;
     constexpr double weightSumSlop = 1e-3;
     const auto& positions = geometry->attributes.at("position");
     const auto& indices = geometry->attributes.at("skinIndex");
     const auto& weights = geometry->attributes.at("skinWeight");
     if (indices->itemSize != 4 || weights->itemSize != 4 ||
-        indices->count() < positions->count() || weights->count() < positions->count()) return false;
+        indices->count() < positions->count() || weights->count() < positions->count()) return nullptr;
     const std::array<uint64_t, 9> attributes{
         positions->store->id(), positions->version(), positions->store->writes(),
         indices->store->id(), indices->version(), indices->store->writes(),
@@ -388,7 +394,13 @@ bool SkinnedMesh::boneReachBounds(Box3& target, uint64_t planStamp) const {
         for (std::size_t j = 0; j < bones; ++j)
             if (boneReach_[j] >= 0) boneReach_[j] *= linearStretch(skeleton->boneInverses[j]);
     }
-    if (!boneReachHolds_) return false;
+    return boneReachHolds_ ? &boneReach_ : nullptr;
+}
+
+bool SkinnedMesh::boneReachBounds(Box3& target, uint64_t planStamp) const {
+    if (!bindBoneReach()) return false;
+    constexpr double weightSumSlop = 1e-3;
+    const std::size_t bones = skeleton->bones.size();
     // A skinned vertex is a weighted mean of its bones' rigid images, and each image lies within the
     // bone's reach (times the bone's scale) of the bone's posed position: the spheres' box holds it.
     // The box is `inv(mesh world) * bone position` over the bones, so it is fixed by three things: the local pose,

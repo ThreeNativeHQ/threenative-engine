@@ -36,7 +36,13 @@ const LIMITS = {
   // to 0.11-0.15 ms) and one-dispatch hair strands (about 5 to 0.4 ms of GPU for 2,000 guides).
   // PR #877 (PRD-964) took the threaded engine to 4,513,215 bytes (+1.3%): glTF loader threads, the parallel texture
   // decode and the per-frame upload budget with pending placeholders, so glTF parse and decode leave the main thread.
-  webEngineBytes: 4_521_984,
+  // PR #908 (PRD-977) took the threaded engine to 4,523,684 bytes (+0.06%): per-spotlight instance culling,
+  // bridge argument reuse and direct float palette writes. StressLab Extended submits 6.8% fewer shadow triangles;
+  // its RTX 2080 timings stayed within noise of develop.
+  // PR #907 (PRD-976) took both engines about 17 KB over (threaded 4,540,931 bytes, +0.4%): the Scriptw
+  // binding entries (component setters, the numbered Texture constructor, Raycaster points) sit in the shared
+  // registry the web backend reads, so the web engine binds them too. Owner raised the budget 20 KB, 2026-12-14.
+  webEngineBytes: 4_544_512,
   proceduralPackedBytes: 6_000_000,
   proceduralUnpackedBytes: 10_000_000,
 } as const;

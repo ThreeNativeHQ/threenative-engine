@@ -31,6 +31,7 @@ import {
   GPU_MEMORY_SETTLE_MS,
   reloadAfterGpuMemoryLoss,
   reloadIntoWebglFallback,
+  whileReloading,
 } from "./launch-diagnostics.js";
 import { type RendererToneMapping, applyRendererToneMapping } from "./look/default-tone-mapping.js";
 import { qualityTiers } from "./look/quality.js";
@@ -514,6 +515,13 @@ export interface IRendererOptions {
   canvas?: HTMLCanvasElement;
   gpuTimestampFrameInterval?: number;
   preferWebGPU?: boolean;
+  /**
+   * WebGL2 runs only when the browser has no WebGPU (no `navigator.gpu`, or no adapter). A WebGPU
+   * that is present but fails or times out ends in `TN_NO_RENDERER`; it never switches API.
+   * Defaults to true; `false` is the named override for a game too heavy for WebGL2: a browser
+   * without WebGPU then gets `TN_NO_RENDERER` instead of an unplayable frame rate (reported).
+   */
+  webglFallback?: boolean;
   /** CSS-pixel multiplier for the drawing buffer. The default is intentional DPR 1. */
   resolutionScale?: number;
   /** Whether the game pinned that scale or the engine chose it. Reported, never inferred. */
@@ -557,6 +565,7 @@ type RendererInstance = IStorageBufferSource & {
     compute?: { timestamp?: number };
   };
   backend?: {
+    isWebGPUBackend?: boolean;
     gl?: WebGL2RenderingContext | null;
     trackTimestamp?: boolean;
     timestampQueryPool?: Record<string, ITimestampQueryPool | null>;
@@ -589,7 +598,8 @@ type RendererInstance = IStorageBufferSource & {
   ) => Promise<ArrayBuffer | ReadbackBuffer>;
   render: (scene: Object3D, camera: Camera) => void;
   setSize: (width: number, height: number, updateStyle?: boolean) => void;
-  dispose?: () => void;
+  dispose?: () => void | Promise<void>;
+  getContext?: () => unknown;
   /** three's per-draw seam, present on the WebGPU renderer and absent on the WebGL2 fallback. */
   getRenderObjectFunction?: () => RenderObjectFunction | null;
   /** three's compile-time render target seam; see the `compileAsync` wrapper. */
@@ -1014,9 +1024,9 @@ function wrapRenderer(
           else Reflect.deleteProperty(object, key);
         };
         const originalParent = scene.parent;
-        const originalMatrix = scene.matrix.clone();
-        const originalMatrixWorld = scene.matrixWorld.clone();
         const attached = scoped && !isInObject3DSubtree(outputRoot, scene);
+        const originalMatrix = attached ? scene.matrix.clone() : undefined;
+        const originalMatrixWorld = attached ? scene.matrixWorld.clone() : undefined;
         if (attached) outputRoot.add(scene);
         renderingFrame += 1;
         try {
@@ -1067,9 +1077,9 @@ function wrapRenderer(
           if (attached) {
             outputRoot.remove(scene);
             if (originalParent !== null) originalParent.add(scene);
+            if (originalMatrix !== undefined) scene.matrix.copy(originalMatrix);
+            if (originalMatrixWorld !== undefined) scene.matrixWorld.copy(originalMatrixWorld);
           }
-          scene.matrix.copy(originalMatrix);
-          scene.matrixWorld.copy(originalMatrixWorld);
         }
         // Every pipeline this covered render requested now exists in the renderer's caches, so the
         // first visible frame finds them instead of compiling them synchronously. A renderer with
@@ -1576,7 +1586,11 @@ function wrapRenderer(
         // A renderer disposed mid-startup takes no hold with it: the next one presents its own first frame.
         heldWorldPresentations.delete(raw);
         (raw as { setPresentationHeld?: (held: boolean) => void }).setPresentationHeld?.(false);
-        raw.dispose?.();
+        const cleanup = raw.dispose?.();
+        if (cleanup)
+          void Promise.resolve(cleanup).catch((error) =>
+            console.warn("TN_RENDERER_DISPOSE", error),
+          );
       }
     },
     render: (scene, camera) => {
@@ -1810,7 +1824,10 @@ const heldWorldPresentations = new WeakMap<object, { readonly since: number }>()
 /** The held meter's first exposure must use the world after its shadow inputs have drawn. */
 export function rendererStartupMeterReady(raw: object): boolean {
   const presentation = heldWorldPresentations.get(raw);
-  if (presentation === undefined) return true;
+  if (presentation === undefined) {
+    const info = (raw as { info?: { engine?: { postInputsPending?: boolean } } }).info;
+    return info?.engine?.postInputsPending !== true;
+  }
   const frames = rendererStartupFrames(raw);
   return (
     frames === undefined ||
@@ -2245,6 +2262,41 @@ export function createRenderer(options: IRendererOptions = {}): Promise<IRendere
   return opened;
 }
 
+/** A browser without WebGPU: Three's and the Wasm engine's words for "requestAdapter returned null". */
+const NO_WEBGPU_ADAPTER = /Unable to create WebGPU adapter|requestAdapter returned null/u;
+
+// Browser GPU requests have no abort signal. A late result must stay on its old surface.
+class RendererTimeout extends Error {}
+
+function bounded<T>(work: Promise<T>, ms: number, phase: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () =>
+        reject(new RendererTimeout(`TN_RENDERER_TIMEOUT: ${phase} did not settle within ${ms} ms`)),
+      ms,
+    );
+    work.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+async function discardRenderer(raw: RendererInstance): Promise<void> {
+  try {
+    // Three awaits its cached init promise again during disposal. Preserve the original error.
+    await raw.dispose?.();
+  } catch {
+    // Partially initialized backends can reject cleanup.
+  }
+}
+
 async function openRenderer(
   options: IRendererOptions,
   live: ILiveRenderer,
@@ -2306,15 +2358,47 @@ async function openRenderer(
   // A start that ran out of GPU memory is retried once after a settle: a page that just closed (a
   // dev server's reload) still holds its memory for a moment. Any other failure is not retried.
   const hasWebGpuApi = source?.hasWebGPU() ?? "gpu" in (globalThis.navigator ?? {});
+  // WebGL2 is for a browser without WebGPU, never a cure for one whose WebGPU failed (PRD-984).
+  // `webgpuAbsent` turns true when Three finds no adapter behind a present `navigator.gpu`.
+  const webglFallback = options.webglFallback ?? true;
+  if (!webglFallback) report("TN_WEBGL_FALLBACK: off (renderer.webglFallback: false)");
+  let webgpuAbsent = !hasWebGpuApi;
   const forceWebGL =
-    typeof webEngineFallback === "string" ||
-    (preferWebGPU &&
-      !hasWebGpuApi &&
-      options.webgpuFactory === undefined &&
-      options.webgl2Factory === undefined);
+    webglFallback &&
+    preferWebGPU &&
+    !hasWebGpuApi &&
+    options.webgpuFactory === undefined &&
+    options.webgl2Factory === undefined;
   const webgpu = preferWebGPU && (hasWebGpuApi || forceWebGL);
-  const webglContext = (): WebGL2RenderingContext | null | undefined =>
-    canvas.getContext?.("webgl2", { alpha: true, antialias: rendererParameters.antialias });
+  if (typeof webEngineFallback === "string" && hasWebGpuApi)
+    report(`TN_ENGINE_FALLBACK: the Three.js engine runs on WebGPU after: ${webEngineFallback}`);
+  // Three's implicit fallback and the outer retry share a canvas until we replace it.
+  let refusedCanvas: HTMLCanvasElement | undefined;
+  // Why the browser refused, as it said it: Chrome names a disabled GPU or a blocked page only here.
+  let webglRefusal: string | undefined;
+  const noteRefusal = (event: Event): void => {
+    webglRefusal = (event as WebGLContextEvent).statusMessage || webglRefusal;
+  };
+  const webglContext = (): WebGL2RenderingContext | null | undefined => {
+    if (canvas === refusedCanvas) return null;
+    canvas.addEventListener?.("webglcontextcreationerror", noteRefusal);
+    try {
+      return requestWebglContext();
+    } finally {
+      canvas.removeEventListener?.("webglcontextcreationerror", noteRefusal);
+    }
+  };
+  const requestWebglContext = (): WebGL2RenderingContext | null | undefined => {
+    const { antialias } = rendererParameters;
+    let context = canvas.getContext?.("webgl2", { alpha: true, antialias });
+    if (context === null && antialias) {
+      // A refused multisampled drawing buffer need not rule out WebGL2 on this canvas.
+      context = canvas.getContext("webgl2", { alpha: true, antialias: false });
+      if (context) report("TN_WEBGL_CONTEXT: WebGL2 started without canvas antialiasing.");
+    }
+    if (context === null) refusedCanvas = canvas;
+    return context;
+  };
   let replacedCanvas: HTMLCanvasElement | undefined;
   const prepareWebglContext = (): WebGL2RenderingContext | undefined => {
     const context = webglContext();
@@ -2332,11 +2416,10 @@ async function openRenderer(
         if (freshContext != null) return freshContext;
       }
     }
-    throw new Error("WebGL2 context unavailable.");
+    throw new Error(
+      `WebGL2 context unavailable.${webglRefusal === undefined ? "" : ` The browser said: ${webglRefusal}`}`,
+    );
   };
-  const webgpuParameters = forceWebGL
-    ? { ...rendererParameters, forceWebGL: true }
-    : rendererParameters;
   for (let attempt = 0; webgpu && renderer === undefined && attempt < 2; attempt += 1) {
     if (attempt === 1) {
       report(
@@ -2345,18 +2428,26 @@ async function openRenderer(
       await new Promise((resolve) => setTimeout(resolve, GPU_MEMORY_SETTLE_MS));
     }
     opening = undefined;
+    let expired = false;
+    const webgpuParameters = forceWebGL
+      ? { ...rendererParameters, forceWebGL: true }
+      : rendererParameters;
     try {
       const context = forceWebGL ? prepareWebglContext() : undefined;
-      const raw = options.webgpuFactory
-        ? await options.webgpuFactory(canvas, webgpuParameters)
-        : await import("three/webgpu").then(async (webgpu) => {
+      const surface = canvas;
+      const constructing = options.webgpuFactory
+        ? Promise.resolve(options.webgpuFactory(surface, webgpuParameters))
+        : import("three/webgpu").then(async (webgpu) => {
             // Two Sided Foliage lets the sun through on three's lit node materials too (PRD-643).
             (await import("./render/two-sided-foliage.js")).installFoliageTransmission(webgpu);
+            if (expired) return;
+            const limits = forceWebGL ? {} : await adapterTextureLimits();
+            if (expired) return;
             const instance = new webgpu.WebGPURenderer({
-              canvas,
+              canvas: surface,
               context,
               ...webgpuParameters,
-              ...(forceWebGL ? {} : await adapterTextureLimits()),
+              ...limits,
             });
             // Three's implicit fallback uses the same canvas even after WebGPU acquired it.
             const backend = instance as typeof instance & {
@@ -2365,24 +2456,46 @@ async function openRenderer(
             const fallback = backend._getFallback;
             if (typeof fallback === "function")
               backend._getFallback = (cause) => {
-                if (webglContext() === null) throw cause;
+                // Three falls back on any backend failure; only a missing adapter is a missing WebGPU.
+                const noAdapter = NO_WEBGPU_ADAPTER.test(String(cause));
+                if (noAdapter) webgpuAbsent = true;
+                if (expired || !noAdapter || !webglFallback || webglContext() === null) throw cause;
                 return fallback.call(instance, cause);
               };
             return instance;
           });
-      const instance = raw as RendererInstance;
+      let instance: RendererInstance;
+      try {
+        instance = (await bounded(constructing, 10_000, "renderer creation")) as RendererInstance;
+      } catch (error) {
+        if (error instanceof RendererTimeout) {
+          expired = true;
+          void constructing.then(
+            (late) => late && discardRenderer(late as RendererInstance),
+            () => undefined,
+          );
+        }
+        throw error;
+      }
       opening = instance;
       live.target = instance;
       liveRenderers.add(live);
-      await instance.init?.();
-      const webglFallback = isWebGLFallbackRenderer(instance);
+      if (instance.init)
+        await bounded(Promise.resolve(instance.init()), 10_000, "renderer initialization");
+      const onWebglBackend = isWebGLFallbackRenderer(instance);
+      // Three configures the canvas lazily on first draw. Fail here while fallback is still possible.
+      if (instance.backend?.isWebGPUBackend === true && instance.getContext) {
+        if (!instance.getContext()) throw new Error("WebGPU canvas unavailable.");
+      }
       // A game that sets `toneMapping` on the renderer later (WorldEnvironment, Daylight) replaces this.
       applyRendererToneMapping(instance, options.toneMapping ?? "filmic", report);
       const alphaAntialiasing = arm(instance);
       const timestampCapable = instance.backend?.trackTimestamp === true;
-      const adapter = webglFallback
+      const adapter = onWebglBackend
         ? readWebGlAdapterFacts(instance.backend?.gl ?? context)
-        : await readWebGpuAdapterFacts(instance);
+        : await bounded(readWebGpuAdapterFacts(instance), 1000, "adapter identity").catch(
+            (): IRendererAdapterFacts => ({}),
+          );
       const pipelineCensus = await createWebGpuPipelineCensus(instance, options, adapter);
       installDrawHook(instance, alphaAntialiasing);
       renderer = wrapRenderer(
@@ -2398,11 +2511,11 @@ async function openRenderer(
         adapter.software,
         adapter.gpuClass,
       );
-      if (webglFallback) {
+      if (onWebglBackend) {
         // Three tags the renderer class; capture needs the backend that actually drew the frame.
         canvas.setAttribute?.("data-engine", "three.js webgl2");
         report(
-          `TN_RENDERER_FALLBACK: webgl2 after WebGPU failed: ${typeof webEngineFallback === "string" ? webEngineFallback : "WebGPU not available; using WebGPURenderer WebGL2 backend"}`,
+          `TN_RENDERER_FALLBACK: webgl2 after WebGPU failed: ${webgpuFailure ?? "WebGPU not available; using WebGPURenderer WebGL2 backend"}`,
         );
       }
       if (adapter.gpuClass !== undefined)
@@ -2411,10 +2524,14 @@ async function openRenderer(
       // Release the page's one slot before anything else: a renderer that failed to start still
       // holds it, so the next start in this page (a hot reload) threw TN_WASM_RENDERER_SINGLE and
       // hid this failure.
-      try {
-        opening?.dispose?.();
-      } catch {
-        // A half-started renderer may refuse to release; the fallback still has to be built.
+      expired = true;
+      if (opening) {
+        const cleanup = discardRenderer(opening);
+        if (!(error instanceof RendererTimeout)) {
+          await bounded(cleanup, 1000, "renderer disposal").catch(() => {
+            refusedCanvas = canvas;
+          });
+        }
       }
       liveRenderers.delete(live);
       const message = error instanceof Error ? error.message : String(error);
@@ -2440,7 +2557,9 @@ async function openRenderer(
       const outOfMemory = GPU_MEMORY_EXHAUSTED.test(message);
       if (/^TN_(?:WASM|NATIVE|ABI)_/u.test(message) && !deviceFault.test(message) && !outOfMemory)
         throw error;
-      if (typeof webEngineFallback !== "string") webgpuFailure = message;
+      if (!forceWebGL || webgpuFailure === undefined) webgpuFailure = message;
+      // No adapter is a browser without WebGPU (Three and the Wasm engine word it differently).
+      if (NO_WEBGPU_ADAPTER.test(message)) webgpuAbsent = true;
       renderer = undefined;
       if (!outOfMemory) break;
     }
@@ -2449,7 +2568,11 @@ async function openRenderer(
   if (renderer === undefined) {
     let raw: RendererInstance;
     let context: WebGL2RenderingContext | undefined;
+    // The game asked for WebGL2, or the browser has no WebGPU and the game accepts WebGL2.
+    const webglAllowed = !preferWebGPU || (webgpuAbsent && webglFallback);
+    const notTried = new Error("WebGL2 not tried");
     try {
+      if (!webglAllowed) throw notTried;
       context = prepareWebglContext();
       raw = (
         options.webgl2Factory
@@ -2460,22 +2583,44 @@ async function openRenderer(
       // The Wasm facade refuses WebGLRenderer even when the browser supports WebGL2.
       const webglUnavailable =
         error instanceof Error && error.message.startsWith("TN_NATIVE_UNCATALOGUED_WEBGLRENDERER:");
+      // WebGPU is present and failed on the Wasm engine: the Three.js engine (on WebGPU) is the final attempt.
+      const engine = (globalThis as Record<string, unknown>).__TN_ENGINE__;
+      const wasmFailed =
+        webglUnavailable ||
+        (error === notTried && !webgpuAbsent && typeof engine === "string" && engine !== "threejs");
+      // The Wasm engine has no WebGL fallback, so a GPU still full after the retry has one native cure
+      // left, the memory reload, and it comes before the Three.js engine (the final attempt).
+      // While a reload runs this waits for the page to go; a worker's page that refuses (or never
+      // answers) returns why, and the next remedy runs, down to TN_NO_RENDERER naming each refusal.
+      let refused = "";
       if (
-        webglUnavailable &&
         webgpuFailure !== undefined &&
-        reloadIntoWebglFallback(webgpuFailure, options.reloadOnGpuMemoryLoss !== false, report)
-      ) {
-        await new Promise(() => undefined);
-      }
-      // The Wasm engine has no WebGL fallback, so a GPU still full after the retry has one cure left.
-      if (webgpuFailure !== undefined)
-        reloadAfterGpuMemoryLoss(webgpuFailure, options.reloadOnGpuMemoryLoss ?? true);
-      const guidance = webglUnavailable
-        ? "This game requires WebGPU. Enable graphics acceleration and restart your browser, or open the game in a browser with WebGPU enabled."
-        : "WebGPU is not available on this device and the WebGL fallback could not start, so the game cannot run.";
+        reloadAfterGpuMemoryLoss(webgpuFailure, options.reloadOnGpuMemoryLoss ?? true)
+      )
+        refused += ` ${await whileReloading()}.`;
+      if (
+        wasmFailed &&
+        webgpuFailure !== undefined &&
+        reloadIntoWebglFallback(webgpuFailure, true, report)
+      )
+        refused += ` ${await whileReloading()}.`;
+      const guidance =
+        error === notTried && !webgpuAbsent
+          ? "WebGPU is available but did not start, so the game cannot run. Reload the page. If it fails again, close other GPU-heavy tabs and update the graphics driver."
+          : webglUnavailable || error === notTried
+            ? "This game requires WebGPU. Enable graphics acceleration and restart your browser, or open the game in a browser with WebGPU enabled."
+            : // Chrome's prefix for every page it gives no GPU: a blocklisted GPU ("= Disabled") and,
+              // measured on Chrome 151, the "graphics acceleration" setting turned off.
+              webglRefusal?.startsWith("Could not create a WebGL context")
+              ? 'The browser is not giving this page graphics acceleration, so neither WebGPU nor WebGL can start. Open chrome://settings/system (edge://settings/system in Edge), turn on "Use graphics acceleration when available" and click Relaunch. If it is already on, update the graphics driver.'
+              : "WebGPU is not available on this device and the WebGL fallback could not start, so the game cannot run.";
+      const webglFailure =
+        webglUnavailable || error === notTried || !(error instanceof Error)
+          ? ""
+          : ` WebGL2 failed: ${error.message}`;
       throw Object.assign(
         new Error(
-          `TN_NO_RENDERER: ${guidance}${webgpuFailure === undefined ? "" : ` WebGPU failed: ${webgpuFailure}`}`,
+          `TN_NO_RENDERER: ${guidance}${webglFailure}${webgpuFailure === undefined ? "" : ` WebGPU failed: ${webgpuFailure}`}${refused}`,
           { cause: error },
         ),
         { code: "TN_NO_RENDERER" as const },

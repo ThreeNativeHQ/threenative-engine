@@ -62,6 +62,20 @@ void registerMaterialBindings(Registry& classes);
 /** Textures (PRD-531 textures slice): Texture and DataTexture, the material `map`'s sources. */
 void registerTextureBindings(Registry& classes);
 
+// A caller without a record marshaller can pass the same option fields as trailing key/value pairs.
+inline Value constructorOptions(const Args& args, size_t first) {
+    if (args.size() <= first) return Value::undefined();
+    if (args.size() == first + 1) return args[first];
+    if (args[first].kind != Value::Kind::String || (args.size() - first) % 2)
+        throw Unsupported{"expected option name/value pairs"};
+    std::vector<std::pair<std::string, Value>> fields;
+    for (size_t i = first; i < args.size(); i += 2) {
+        if (args[i].kind != Value::Kind::String) throw Unsupported{"expected option name"};
+        if (args[i + 1].kind != Value::Kind::Undefined) fields.emplace_back(args[i].text, args[i + 1]);
+    }
+    return Value::record(std::move(fields));
+}
+
 /** Every engine class any caller can reach; each work package adds its own register function. */
 inline void registerAll(Registry& classes) {
     registerMathBindings(classes);

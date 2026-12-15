@@ -206,6 +206,7 @@ class SkinnedMesh : public Mesh {
      * bind-pose vertex it weights (UE 5.8.3 fits skinned bounds to bones, not to skinned vertices).
      * The reach is measured once per geometry revision, so a call costs O(bones). False when a
      * vertex's weights do not sum to 1: the vertex then leaves the bones' hull. */
+    const std::vector<double>* bindBoneReach() const;
     bool boneReachBounds(Box3& target, uint64_t planStamp = 0) const;
     /** Boxes this mesh built from its bones; a rigid move under an unchanged pose adds none (PRD-872). */
     mutable uint64_t boneReachBoxBuilds = 0;

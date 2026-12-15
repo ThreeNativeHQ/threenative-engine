@@ -27,7 +27,7 @@ struct WgslModule {
  * IR → WGSL (PRD-511). Deterministic: names come from IR ids and fixed prefixes (u.f_ uniform
  * fields, a_ attributes, s_ storage, b_ builtins, v vars, l lets, e shared values), so one program
  * always emits the same text and the text can key a pipeline cache. Pure expressions are emitted
- * inline, except one used twice, which becomes `let e<id>` before its first use and is named
+ * inline, except one used twice or nested too deep for Safari's parser, which becomes `let e<id>` before its first use and is named
  * after it within that scope; ordered reads become `let` at their statement, which is what keeps
  * effects in program order.
  */

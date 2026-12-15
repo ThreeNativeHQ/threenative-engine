@@ -56,7 +56,7 @@ export type AnimationActionLoopStyles = (typeof AnimationActionLoopStyles)[keyof
 
 /** Catalog supported: three/AnimationClip. */
 export declare class AnimationClip {
-constructor();
+constructor(name?: string, duration?: number, tracks?: Array<NumberKeyframeTrack | QuaternionKeyframeTrack | VectorKeyframeTrack>, blendMode?: number);
 blendMode: number;
 duration: number;
 readonly name: string;
@@ -324,6 +324,7 @@ updateRanges: string;
 version: number;
 normalized: boolean;
 count: number;
+set needsUpdate(value: boolean);
 readonly isBufferAttribute: true;
 onUploadCallback: () => void;
   /** callback callback: () => void */
@@ -400,6 +401,7 @@ readonly type: string | "BufferGeometry";
 index: BufferAttribute | null;
 indirect: BufferAttribute | null;
 indirectOffset: number | number[];
+attributes: Record<string, BufferAttribute>;
 morphAttributes: { position?: Array<BufferAttribute | InterleavedBufferAttribute> | undefined; normal?: Array<BufferAttribute | InterleavedBufferAttribute> | undefined; color?: Array<BufferAttribute | InterleavedBufferAttribute> | undefined; };
 morphTargetsRelative: boolean;
 groups: string;
@@ -495,7 +497,7 @@ readonly reversedDepth: boolean;
 
 /** Catalog supported: three/CanvasTexture. */
 export declare class CanvasTexture extends Texture {
-constructor();
+constructor(canvas: HTMLCanvasElement | OffscreenCanvas, mapping?: number, wrapS?: Wrapping, wrapT?: Wrapping, magFilter?: MagnificationTextureFilter, minFilter?: MinificationTextureFilter, format?: number, type?: number, anisotropy?: number);
 }
 
 /** Catalog supported: three/CapsuleGeometry. */
@@ -1228,6 +1230,7 @@ readonly uuid: string;
 type: string;
 readonly version: number;
 defines: Record<string, unknown> | undefined;
+set needsUpdate(value: boolean);
 name: string;
 blending: Blending;
 side: Side;
@@ -2967,7 +2970,8 @@ export declare const TangentSpaceNormalMap: 0;
 
 /** Catalog supported: three/Texture. */
 export declare class Texture extends EventDispatcher {
-constructor();
+constructor(image?: unknown, mapping?: number, wrapS?: Wrapping, wrapT?: Wrapping, magFilter?: MagnificationTextureFilter, minFilter?: MinificationTextureFilter, format?: number, type?: number, anisotropy?: number, colorSpace?: string);
+set needsUpdate(value: boolean);
 colorSpace: string;
 magFilter: MagnificationTextureFilter;
 minFilter: MinificationTextureFilter;
@@ -3860,6 +3864,7 @@ readonly mapSize: Vector2;
 /** Catalog supported: three/Source. */
 export declare class Source {
 constructor();
+set needsUpdate(value: boolean);
 dataReady: boolean;
 readonly version: number;
 }

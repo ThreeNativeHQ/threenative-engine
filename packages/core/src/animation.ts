@@ -29,7 +29,7 @@ import {
   animationPacketTimeReaders,
 } from "./animation-packet-state.js";
 import { clipTrackBindings } from "./clip-audit.js";
-import { copyMatrixWorld } from "./engine-hooks.js";
+import { copyMatrixWorld, localTrs } from "./engine-hooks.js";
 import {
   type IAnimationRateState,
   trackAnimationRate,
@@ -277,7 +277,14 @@ const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
 /** Matrix4.compose from the object's position, quaternion and scale, three's own formula. */
 function composeLocal(object: Object3D, te: Float64Array): void {
-  const { x, y, z, w } = object.quaternion;
+  const trs = localTrs(object);
+  const px = trs !== undefined ? (trs[0] as number) : object.position.x;
+  const py = trs !== undefined ? (trs[1] as number) : object.position.y;
+  const pz = trs !== undefined ? (trs[2] as number) : object.position.z;
+  const x = trs !== undefined ? (trs[3] as number) : object.quaternion.x;
+  const y = trs !== undefined ? (trs[4] as number) : object.quaternion.y;
+  const z = trs !== undefined ? (trs[5] as number) : object.quaternion.z;
+  const w = trs !== undefined ? (trs[6] as number) : object.quaternion.w;
   const x2 = x + x;
   const y2 = y + y;
   const z2 = z + z;
@@ -290,7 +297,9 @@ function composeLocal(object: Object3D, te: Float64Array): void {
   const wx = w * x2;
   const wy = w * y2;
   const wz = w * z2;
-  const { x: sx, y: sy, z: sz } = object.scale;
+  const sx = trs !== undefined ? (trs[7] as number) : object.scale.x;
+  const sy = trs !== undefined ? (trs[8] as number) : object.scale.y;
+  const sz = trs !== undefined ? (trs[9] as number) : object.scale.z;
   te[0] = (1 - (yy + zz)) * sx;
   te[1] = (xy + wz) * sx;
   te[2] = (xz - wy) * sx;
@@ -303,9 +312,9 @@ function composeLocal(object: Object3D, te: Float64Array): void {
   te[9] = (yz - wx) * sz;
   te[10] = (1 - (xx + yy)) * sz;
   te[11] = 0;
-  te[12] = object.position.x;
-  te[13] = object.position.y;
-  te[14] = object.position.z;
+  te[12] = px;
+  te[13] = py;
+  te[14] = pz;
   te[15] = 1;
 }
 
@@ -377,6 +386,24 @@ function multiplyInto(ae: Float64Array, be: Float64Array, te: Float64Array): voi
  *
  * The rig is driven and then restored to the transforms it arrived with, once per clip.
  */
+function tracksTargetRoot(root: Object3D, clip: AnimationClip): boolean {
+  const rootName = root.name;
+  const rootUuid = root.uuid;
+  for (const track of clip.tracks) {
+    const name = track.name;
+    const dot = name.indexOf(".");
+    const bracket = name.indexOf("[");
+    let end = name.length;
+    if (dot >= 0) end = dot;
+    if (bracket >= 0 && bracket < end) end = bracket;
+    const node = name.slice(0, end);
+    const slash = node.lastIndexOf("/");
+    const leaf = slash >= 0 ? node.slice(slash + 1) : node;
+    if (node === "" || leaf === rootName || leaf === rootUuid) return true;
+  }
+  return false;
+}
+
 function footPlantSpeed(root: Object3D, clip: AnimationClip): number {
   const objects: Object3D[] = [];
   root.traverse((object) => objects.push(object));
@@ -386,7 +413,7 @@ function footPlantSpeed(root: Object3D, clip: AnimationClip): number {
   // rewrites `rotation` as the equivalent Euler, so a yaw of PI comes back as (PI, 0, PI) and the
   // next increment turns the figure the mirrored way. Bones keep the exact quaternion: a round trip
   // through Euler would lose precision on every joint.
-  const rootRotation = root.rotation.clone();
+  const rootRotation = tracksTargetRoot(root, clip) ? root.rotation.clone() : null;
 
   const mixer = new AnimationMixer(root);
   const action = mixer.clipAction(clip);
@@ -438,7 +465,7 @@ function footPlantSpeed(root: Object3D, clip: AnimationClip): number {
     // Stopping restores every animated binding saved by this isolated mixer when it played.
     action.stop();
     mixer.uncacheClip(clip);
-    root.rotation.copy(rootRotation);
+    if (rootRotation !== null) root.rotation.copy(rootRotation);
     root.updateMatrixWorld(true);
   }
 
@@ -1443,8 +1470,18 @@ export class AnimationPlayer {
     const action = name === undefined ? undefined : this.#actions.get(name);
     if (name === undefined || action === undefined) return;
     if (animationTickExecutor() === undefined) return;
+    // The step spends only the engine's bank: time JS banked itself, including this tick's, stays pending.
+    // It carries no body, so it must measure nothing: a measured interval would read zero ground
+    // speed and floor the clip's stride rate.
+    const pendingDt = this.#pendingDt;
+    const skippedFrames = this.#skippedFrames;
+    const gapDt = this.#batchGapDt;
+    this.#batchGapDt = 0;
     this.#queueRig(name, action, 0, 0, true, null);
     flushAnimationTicks();
+    this.#pendingDt = pendingDt;
+    this.#skippedFrames = skippedFrames;
+    this.#batchGapDt = gapDt;
   }
 
   /** The stride scalars `#syncStride` would have written for this clip, from the tick's own answer. */

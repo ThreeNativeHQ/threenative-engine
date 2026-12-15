@@ -284,6 +284,20 @@ describe("the Wasm engine's web host ABI", () => {
     return { done: renderer.init(), initCalls };
   }
 
+  it("stops polling a disposed startup before another renderer takes its slot", async () => {
+    const { Renderer, canvas, module } = host();
+    const poll = vi.fn().mockReturnValueOnce(0).mockReturnValue(1);
+    Reflect.set(module, "_tnw_web_poll", poll);
+    const first = new Renderer({ canvas }) as { init(): Promise<unknown>; dispose(): void };
+    const pending = first.init().then(() => "ready");
+    first.dispose();
+    const next = new Renderer({ canvas }) as { init(): Promise<unknown>; dispose(): void };
+    await next.init();
+    await expect(pending).rejects.toThrow("disposed");
+    expect(poll).toHaveBeenCalledTimes(2);
+    next.dispose();
+  });
+
   it("hands its ABI to the matching engine's init", async () => {
     const { done, initCalls } = await init(() => WEB_HOST_ABI);
     await done;
@@ -1044,6 +1058,26 @@ describe("the Wasm engine's frame gate", () => {
 });
 
 describe("the Wasm engine's startup presentation hold", () => {
+  it("keeps an incomplete world out of the meter across an overlay draw", async () => {
+    let ready = 0;
+    const { Renderer, canvas, scene, camera } = host((field) => (field === 72 ? ready : 0));
+    const renderer = new Renderer({ canvas }) as {
+      info: { engine: { postInputsPending: boolean } };
+      init(): Promise<unknown>;
+      render(scene: unknown, camera: unknown): void;
+      renderOverlay(scene: unknown, camera: unknown): void;
+      dispose(): void;
+    };
+    await renderer.init();
+    renderer.render(scene, camera);
+    ready = 1;
+    renderer.renderOverlay(scene, camera);
+    expect(renderer.info.engine.postInputsPending).toBe(true);
+    renderer.render(scene, camera);
+    expect(renderer.info.engine.postInputsPending).toBe(false);
+    renderer.dispose();
+  });
+
   it("startup presentation hold does not skip ordinary warm renders", async () => {
     // A host in miniature: field 71 counts the world frames that reached it, field 72 says the shadows are
     // mapped, and an overlay is the one draw that is not one of them (web_host.cpp tnw_web_render).

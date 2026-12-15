@@ -287,6 +287,14 @@ describe("threenative.config.ts", () => {
     });
   });
 
+  it("carries renderer.webglFallback through to the resolved config and refuses a non-boolean (PRD-984)", async () => {
+    const root = await project();
+    await config(root, "export default { renderer: { webglFallback: false } };");
+    await expect(loadConfig(root)).resolves.toMatchObject({ renderer: { webglFallback: false } });
+    await config(root, 'export default { renderer: { webglFallback: "no" } };');
+    await expect(loadConfig(root)).rejects.toThrow("renderer.webglFallback must be a boolean.");
+  });
+
   it("re-exports the core-owned asset config types instead of redeclaring them", async () => {
     const createSource = await readFile(
       path.resolve("packages/create-threenative/src/config.ts"),
@@ -1302,7 +1310,14 @@ const SEAM_SAMPLE = {
   lod: false,
   models: {
     compact: false,
-    lightmap: { atlasSize: 128, padding: 2 },
+    lightmap: {
+      ambientOcclusion: { maxDistance: 1 },
+      atlasSize: 128,
+      backend: "cpu",
+      bounces: 1,
+      padding: 2,
+      samples: 4,
+    },
     passes: {
       dedup: true,
       meshopt: false,
@@ -1400,6 +1415,23 @@ it("rejects a lightmap atlas size that is not a multiple of four on both sides o
       config: { models: { lightmap: { atlasSize: 130, padding: 2 } } } as never,
     }),
   ).rejects.toThrow("TN_ASSETS_CONFIG_INVALID");
+});
+
+it("rejects an unknown lightmap backend on both sides of the seam", async () => {
+  const root = await project();
+  await mkdir(path.join(root, "assets"));
+  await writeFile(path.join(root, "assets/keep.txt"), "kept");
+  await config(
+    root,
+    'export default { assets: { models: { lightmap: { atlasSize: 128, backend: "optix", padding: 2 } } } };',
+  );
+  await expect(loadConfig(root)).rejects.toThrow(/TN_CONFIG_ASSETS_INVALID: .*backend/u);
+  await expect(
+    compileAssets({
+      cwd: root,
+      config: { models: { lightmap: { atlasSize: 128, backend: "optix", padding: 2 } } } as never,
+    }),
+  ).rejects.toThrow(/TN_ASSETS_CONFIG_INVALID: .*backend/u);
 });
 
 // Templates whose imports the native engine does not bind yet (PRD-573 slice 8). Each pins

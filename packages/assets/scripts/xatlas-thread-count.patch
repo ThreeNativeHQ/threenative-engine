@@ -1,0 +1,78 @@
+--- a/source/xatlas/xatlas.cpp
++++ b/source/xatlas/xatlas.cpp
+@@ -44,6 +44,9 @@
+ #include <condition_variable>
+ #include <mutex>
+ #include <thread>
++#ifdef __EMSCRIPTEN__
++#include <emscripten/em_asm.h>
++#endif
+ #include <assert.h>
+ #include <float.h> // FLT_MAX
+ #include <limits.h>
+@@ -3124,6 +3127,20 @@
+ };
+ 
+ #if XA_MULTITHREADED
++#ifdef __EMSCRIPTEN__
++// ThreeNative: the caller sets the thread count with the module option xatlasThreads, so every
++// worker thread is started with the module (PTHREAD_POOL_SIZE) and never waits to load. At least
++// 2: with a count of 1 the scheduler still starts one worker, at an index past the per-thread
++// arrays.
++static uint32_t xaThreadCount()
++{
++	static const uint32_t n = (uint32_t)EM_ASM_INT({ return Math.max(2, Module["xatlasThreads"] || 2); });
++	return n;
++}
++#else
++static uint32_t xaThreadCount() { return std::thread::hardware_concurrency(); }
++#endif
++
+ class TaskScheduler
+ {
+ public:
+@@ -3131,7 +3148,7 @@
+ 	{
+ 		m_threadIndex = 0;
+ 		// Max with current task scheduler usage is 1 per thread + 1 deep nesting, but allow for some slop.
+-		m_maxGroups = std::thread::hardware_concurrency() * 4;
++		m_maxGroups = xaThreadCount() * 4;
+ 		m_groups = XA_ALLOC_ARRAY(MemTag::Default, TaskGroup, m_maxGroups);
+ 		for (uint32_t i = 0; i < m_maxGroups; i++) {
+ 			new (&m_groups[i]) TaskGroup();
+@@ -3139,7 +3156,7 @@
+ 			m_groups[i].ref = 0;
+ 			m_groups[i].userData = nullptr;
+ 		}
+-		m_workers.resize(std::thread::hardware_concurrency() <= 1 ? 1 : std::thread::hardware_concurrency() - 1);
++		m_workers.resize(xaThreadCount() <= 1 ? 1 : xaThreadCount() - 1);
+ 		for (uint32_t i = 0; i < m_workers.size(); i++) {
+ 			new (&m_workers[i]) Worker();
+ 			m_workers[i].wakeup = false;
+@@ -3168,7 +3185,7 @@
+ 
+ 	uint32_t threadCount() const
+ 	{
+-		return max(1u, std::thread::hardware_concurrency()); // Including the main thread.
++		return max(1u, xaThreadCount()); // Including the main thread.
+ 	}
+ 
+ 	// userData is passed to Task::func as groupUserData.
+@@ -3424,7 +3441,7 @@
+ 	ThreadLocal()
+ 	{
+ #if XA_MULTITHREADED
+-		const uint32_t n = std::thread::hardware_concurrency();
++		const uint32_t n = xaThreadCount();
+ #else
+ 		const uint32_t n = 1;
+ #endif
+@@ -3436,7 +3453,7 @@
+ 	~ThreadLocal()
+ 	{
+ #if XA_MULTITHREADED
+-		const uint32_t n = std::thread::hardware_concurrency();
++		const uint32_t n = xaThreadCount();
+ #else
+ 		const uint32_t n = 1;
+ #endif

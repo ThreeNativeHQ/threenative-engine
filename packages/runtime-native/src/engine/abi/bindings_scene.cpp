@@ -130,6 +130,15 @@ void nestedMatrix(ClassBinding& b, const char* prefix, Field field) {
         Object3D::prepareTransformView(&matrix);
         return numbers(matrix.elements.data(), 16);
     };
+    // A whole-array write, as `matrixWorld.multiplyMatrices` lands through a value view. Like a write through
+    // the member alias, it replaces the sixteen numbers and tells nothing else.
+    b.setters[std::string(prefix) + ".elements"] = [field, prefix](void* self, const Value& v) {
+        const std::vector<double> values = numbersOf(v);
+        if (values.size() != 16) throw Unsupported{std::string(prefix) + ".elements needs sixteen numbers"};
+        auto& matrix = std::invoke(field, *as<T>(self));
+        Object3D::prepareTransformView(&matrix);
+        std::copy(values.begin(), values.end(), matrix.elements.begin());
+    };
 }
 
 /**
@@ -307,18 +316,17 @@ struct SphereSet {
     std::vector<std::weak_ptr<Object3D>> objects;
     std::vector<double> radii;
     std::vector<CompiledNode> nodes;
-    std::vector<std::pair<uint32_t, double>> sphereNodeIndices;
+    std::vector<std::pair<int32_t, double>> sphereNodeIndices;
     const Object3D* compiledModel = nullptr;
-    uint64_t compiledHierarchy = 0;
+    uint64_t compiledSubtree = 0;
     bool compiledValid = false;
     bool compiledCanFast = false;
     std::vector<std::array<double, 10>> cachedNodeTrs;
-    std::vector<std::array<double, 12>> cachedLocalMats;
+    std::vector<std::array<double, 4>> cachedHeightRows;
     std::vector<uint8_t> nodeChangedScratch;
     bool cachedPoseValid = false;
-    std::vector<std::array<double, 4>> cachedLocalSpheres;
-    double cachedUprightScaleY = 0.0;
-    double cachedUprightMinY = 0.0;
+    std::array<double, 4> modelHeightRow{};
+    double cachedMinY = 0.0;
     // Whether `model` hangs under the group the last `__tnGroundSnapApply` named; the chain to the root only
     // moves on a hierarchy change, so this is a compare a frame instead of a walk up the spine.
     const Object3D* cachedCarriesGroup = nullptr;
@@ -331,6 +339,7 @@ struct SphereSet {
     std::vector<uint32_t> nonBoneIndices;
     std::vector<uint64_t> cachedBoneVersions;  // the deferredVersion each bone's cachedNodeTrs was read at; 0 = none
     bool allBonesDeferred = false;
+    bool skeletonVersionsBuilt = false;
 };
 
 SphereSet& sphereSetOf(Object3D& root) {
@@ -718,7 +727,7 @@ void registerObject3D(ClassBinding& b) {
     // over it, so a walk costs one crossing, not two per object (children and visible).
     // ponytail: a snapshot; an object a callback adds or removes mid-walk is not revisited, as three's
     // live walk would. Walk live if a game depends on it.
-    // `__walk(visibleOnly, withParents)`: with parents, each object is followed by its parent's index
+    // `__walk(visibleOnly, withParents, meshesOnly)`: with parents, each object is followed by its parent's index
     // in the walk (-1 when the parent is outside it), so a back end learns every `parent` it walked.
     b.methods["__walk"] = [](void* self, const Args& a, Store& store) {
         std::vector<Object3D*> objects;
@@ -726,11 +735,14 @@ void registerObject3D(ClassBinding& b) {
         if (boolean(a, 0, false)) as<Object3D>(self)->traverseVisible(collect, &objects);
         else as<Object3D>(self)->traverse(collect, &objects);
         const bool withParents = boolean(a, 1, false);
+        // Shadow LOD sync needs no handles for bones or groups when a prop spawns.
+        const bool meshesOnly = boolean(a, 2, false);
         std::unordered_map<const Object3D*, double> index;
         if (withParents) index.reserve(objects.size());
         Args walked;
         walked.reserve(objects.size() * (withParents ? 2 : 1));
         for (Object3D* object : objects) {
+            if (meshesOnly && !dynamic_cast<Mesh*>(object)) continue;
             walked.push_back(foundObject(store, object));
             if (!withParents) continue;
             const auto parent = index.find(object->parent);
@@ -1195,6 +1207,14 @@ void registerObject3D(ClassBinding& b) {
         target.copy(source.matrixWorld);
         return Value{};
     };
+    // Read current local TRS without leasing live transform aliases (rig-preparation.ts / animation.ts).
+    b.methods["__tnLocalTrs"] = [](void* self, const Args&, Store&) {
+        auto& o = *as<Object3D>(self);
+        o.materializeLocalTransform();
+        return Value::list({o.position.x, o.position.y, o.position.z,
+                            o.quaternion.x, o.quaternion.y, o.quaternion.z, o.quaternion.w,
+                            o.scale.x, o.scale.y, o.scale.z});
+    };
     // PRD-898 J4: core's posedBounds in one call. `__tnSphereBounds(objects, radii)` updates this root's
     // world matrices (three's updateWorldMatrix(true, true)), then answers [minX, minY, minZ, maxX, maxY,
     // maxZ] over a sphere of `radii[i]` at each object's world origin: the walk and the per-bone matrix
@@ -1231,6 +1251,197 @@ void registerObject3D(ClassBinding& b) {
         }
         return Value::list(std::move(box));
     };
+    b.methods["__tnSphereBoundsBuild"] = [](void* self, const Args& a, Store& store) {
+        Object3D& model = *as<Object3D>(self);
+        constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+        std::vector<Mesh*> meshes;
+        if (!a.empty() && a.at(0).kind != Value::Kind::Null && a.at(0).kind != Value::Kind::Undefined) {
+            for (const Value& ref : refsOf(a.at(0))) {
+                Object3D& obj = objectArg(store, ref);
+                if (auto* mesh = dynamic_cast<Mesh*>(&obj)) meshes.push_back(mesh);
+            }
+            if (meshes.empty()) return Value::of(kNaN);
+        } else {
+            model.traverse([](Object3D& obj, void* out) {
+                if (auto* mesh = dynamic_cast<Mesh*>(&obj))
+                    static_cast<std::vector<Mesh*>*>(out)->push_back(mesh);
+            }, &meshes);
+            if (meshes.empty()) return Value::of(kNaN);
+        }
+        model.updateWorldMatrix(true, true, false);
+        for (Mesh* mesh : meshes) mesh->updateWorldMatrix(true, false, false);
+
+        struct WorldEntry { Matrix4 world; bool fromDeferred; };
+        struct WorldResolver {
+            std::unordered_map<const Object3D*, WorldEntry> cache;
+            const WorldEntry& get(const Object3D& node) {
+                if (const auto it = cache.find(&node); it != cache.end()) return it->second;
+                if (const auto* bone = dynamic_cast<const Bone*>(&node); bone != nullptr && bone->hasDeferredTransform()) {
+                    const auto& trs = bone->deferredTRSInternal();
+                    Matrix4 local;
+                    local.compose(Vector3(trs[0], trs[1], trs[2]),
+                                  Quaternion(trs[3], trs[4], trs[5], trs[6]),
+                                  Vector3(trs[7], trs[8], trs[9]));
+                    Matrix4 world;
+                    if (node.parent != nullptr) world.multiplyMatrices(get(*node.parent).world, local);
+                    else world = local;
+                    return cache.emplace(&node, WorldEntry{world, true}).first->second;
+                }
+                if (node.parent != nullptr) {
+                    const WorldEntry& parentEntry = get(*node.parent);
+                    if (parentEntry.fromDeferred) {
+                        Matrix4 local;
+                        if (node.matrixAutoUpdate) local.compose(node.position, node.quaternion, node.scale);
+                        else local = node.matrix;
+                        Matrix4 world;
+                        world.multiplyMatrices(parentEntry.world, local);
+                        return cache.emplace(&node, WorldEntry{world, true}).first->second;
+                    }
+                }
+                return cache.emplace(&node, WorldEntry{node.matrixWorld, false}).first->second;
+            }
+        } resolver;
+        const auto syncAttached = [&](Object3D& subroot) {
+            subroot.traverse([](Object3D& obj, void* ctx) {
+                auto* r = static_cast<WorldResolver*>(ctx);
+                if (auto* skinned = dynamic_cast<SkinnedMesh*>(&obj); skinned && skinned->attached)
+                    skinned->bindMatrixInverse.copy(r->get(*skinned).world).invert();
+            }, &resolver);
+        };
+        syncAttached(model);
+        for (Mesh* mesh : meshes) syncAttached(*mesh);
+
+        std::vector<std::shared_ptr<Object3D>> boneObjects;
+        std::vector<double> boneRadii;
+        std::vector<double> boneWorldY;
+        std::unordered_map<const Object3D*, std::size_t> boneIndexMap;
+        struct StaticEntry { std::shared_ptr<Object3D> obj; double radius; double worldY; };
+        std::vector<StaticEntry> staticEntries;
+        double preciseMinY = std::numeric_limits<double>::infinity();
+
+        for (Mesh* mesh : meshes) {
+            if (dynamic_cast<const InstancedMesh*>(mesh) != nullptr || !mesh->geometry) return Value::of(kNaN);
+            const auto& attrs = mesh->geometry->attributes;
+            const auto posIt = attrs.find("position");
+            if (posIt == attrs.end() || !posIt->second || !mesh->geometry->morphPositions.empty())
+                return Value::of(kNaN);
+            const BufferAttribute& position = *posIt->second;
+            const Matrix4& meshWorld = resolver.get(*mesh).world;
+
+            auto* skinned = dynamic_cast<SkinnedMesh*>(mesh);
+            const auto siIt = attrs.find("skinIndex"), swIt = attrs.find("skinWeight");
+            if (skinned && skinned->skeleton && siIt != attrs.end() && siIt->second && swIt != attrs.end() && swIt->second) {
+                const BufferAttribute& skinIndex = *siIt->second;
+                const BufferAttribute& skinWeight = *swIt->second;
+                const Skeleton& skel = *skinned->skeleton;
+                const std::size_t boneCount = skel.bones.size();
+                if (skel.boneInverses.size() != boneCount) return Value::of(kNaN);
+                std::vector<std::shared_ptr<Bone>> lockedBones(boneCount);
+                std::vector<Matrix4> skinMatrices(boneCount);
+                std::vector<Vector3> boneHeads(boneCount);
+                for (std::size_t b = 0; b < boneCount; ++b) {
+                    lockedBones[b] = skel.bones[b].lock();
+                    if (!lockedBones[b]) continue;
+                    const Matrix4& bw = resolver.get(*lockedBones[b]).world;
+                    skinMatrices[b].multiplyMatrices(bw, skel.boneInverses[b]);
+                    boneHeads[b].set(bw.elements[12], bw.elements[13], bw.elements[14]);
+                }
+                const Matrix4& bindMat = skinned->bindMatrix;
+                const Matrix4& bindInv = skinned->bindMatrixInverse;
+                const uint64_t count = position.count();
+                for (uint64_t v = 0; v < count; ++v) {
+                    Vector4 base(position.getX(v), position.getY(v), position.getZ(v), 1.0);
+                    base.applyMatrix4(bindMat);
+                    Vector3 pos(0.0, 0.0, 0.0);
+                    const double weights[4] = {skinWeight.getX(v), skinWeight.getY(v), skinWeight.getZ(v), skinWeight.getW(v)};
+                    const double indices[4] = {skinIndex.getX(v), skinIndex.getY(v), skinIndex.getZ(v), skinIndex.getW(v)};
+                    for (int k = 0; k < 4; ++k) {
+                        const double w = weights[k];
+                        if (w == 0.0) continue;
+                        if (!std::isfinite(indices[k]) || indices[k] < 0.0 || indices[k] != std::floor(indices[k]))
+                            return Value::of(kNaN);
+                        const auto bi = static_cast<std::size_t>(indices[k]);
+                        if (bi >= boneCount || !lockedBones[bi]) return Value::of(kNaN);
+                        Vector4 transformed = base;
+                        transformed.applyMatrix4(skinMatrices[bi]);
+                        pos.x += transformed.x * w;
+                        pos.y += transformed.y * w;
+                        pos.z += transformed.z * w;
+                    }
+                    pos.applyMatrix4(bindInv);
+                    pos.applyMatrix4(meshWorld);
+                    preciseMinY = std::min(preciseMinY, pos.y);
+
+                    int dominant = static_cast<int>(indices[0]);
+                    double bestW = weights[0];
+                    if (weights[1] > bestW) { bestW = weights[1]; dominant = static_cast<int>(indices[1]); }
+                    if (weights[2] > bestW) { bestW = weights[2]; dominant = static_cast<int>(indices[2]); }
+                    if (weights[3] > bestW) dominant = static_cast<int>(indices[3]);
+                    if (dominant < 0 || static_cast<std::size_t>(dominant) >= boneCount) continue;
+                    const auto di = static_cast<std::size_t>(dominant);
+                    const auto& bonePtr = lockedBones[di];
+                    if (!bonePtr) continue;
+                    const Vector3& head = boneHeads[di];
+                    const double dx = pos.x - head.x, dy = pos.y - head.y, dz = pos.z - head.z;
+                    const double r = std::sqrt(dx * dx + dy * dy + dz * dz);
+                    const auto [it, inserted] = boneIndexMap.emplace(bonePtr.get(), boneObjects.size());
+                    if (inserted) {
+                        boneObjects.push_back(bonePtr);
+                        boneRadii.push_back(r);
+                        boneWorldY.push_back(head.y);
+                    } else if (r > boneRadii[it->second]) {
+                        boneRadii[it->second] = r;
+                    }
+                }
+            } else {
+                if (!mesh->children.empty()) return Value::of(kNaN);
+                if (!mesh->geometry->boundingSphere) mesh->geometry->computeBoundingSphere();
+                const auto& e = meshWorld.elements;
+                if (mesh->geometry->boundingSphere && std::isfinite(mesh->geometry->boundingSphere->radius)) {
+                    const Vector3& c = mesh->geometry->boundingSphere->center;
+                    const double wcx = e[0] * c.x + e[4] * c.y + e[8] * c.z + e[12];
+                    const double wcy = e[1] * c.x + e[5] * c.y + e[9] * c.z + e[13];
+                    const double wcz = e[2] * c.x + e[6] * c.y + e[10] * c.z + e[14];
+                    const double maxAxis = std::max({
+                        std::sqrt(e[0] * e[0] + e[1] * e[1] + e[2] * e[2]),
+                        std::sqrt(e[4] * e[4] + e[5] * e[5] + e[6] * e[6]),
+                        std::sqrt(e[8] * e[8] + e[9] * e[9] + e[10] * e[10])});
+                    const double worldR = mesh->geometry->boundingSphere->radius * maxAxis;
+                    const double dx = wcx - e[12], dy = wcy - e[13], dz = wcz - e[14];
+                    staticEntries.push_back({mesh->shared_from_this(), worldR + std::sqrt(dx * dx + dy * dy + dz * dz), e[13]});
+                }
+                if (e[1] == 0.0 && e[9] == 0.0) {
+                    if (!mesh->geometry->boundingBox) mesh->geometry->computeBoundingBox();
+                    if (mesh->geometry->boundingBox)
+                        preciseMinY = std::min(preciseMinY,
+                            (e[5] < 0.0 ? mesh->geometry->boundingBox->max.y : mesh->geometry->boundingBox->min.y) * e[5] + e[13]);
+                } else {
+                    for (uint64_t i = 0; i < position.count(); ++i)
+                        preciseMinY = std::min(preciseMinY,
+                            position.getX(i) * e[1] + position.getY(i) * e[5] + position.getZ(i) * e[9] + e[13]);
+                }
+            }
+        }
+        if ((boneObjects.empty() && staticEntries.empty()) || !std::isfinite(preciseMinY))
+            return Value::of(kNaN);
+
+        SphereSet set;
+        double rawMinY = std::numeric_limits<double>::infinity();
+        for (std::size_t i = 0; i < boneObjects.size(); ++i) {
+            set.objects.push_back(boneObjects[i]);
+            set.radii.push_back(boneRadii[i]);
+            rawMinY = std::min(rawMinY, boneWorldY[i] - boneRadii[i]);
+        }
+        for (const auto& st : staticEntries) {
+            set.objects.push_back(st.obj);
+            set.radii.push_back(st.radius);
+            rawMinY = std::min(rawMinY, st.worldY - st.radius);
+        }
+        const double biasY = preciseMinY - rawMinY;
+        if (!std::isfinite(biasY)) return Value::of(kNaN);
+        sphereSetOf(model) = std::move(set);
+        return Value::of(biasY);
+    };
     // PRD- stress-perf Lever 2: single-call GroundSnap (`__tnGroundSnapApply(group, surfaceY, dt, maxRate, enabled, biasY)`).
     // Measures the attached sphere set once, computes clamped vertical correction, and shifts `group` + descendants
     // in place when `group` carries the model so the renderer's MatrixWorldPass skips recomposing the rig.
@@ -1246,10 +1457,11 @@ void registerObject3D(ClassBinding& b) {
         SphereSet& set = sphereSetOf(model);
         if (set.radii.empty()) throw Unsupported{"__tnGroundSnapApply before __tnSphereBoundsAttach"};
         const uint64_t hv = Object3D::hierarchyVersion();
-        // A set compiled at this hierarchy version holds only live nodes (a linked node's death moves the version),
-        // so only a set still to compile, or one falling back to the slow walk, is swept here beforehand.
-        const bool compiledFast = set.compiledValid && set.compiledHierarchy == hv && set.compiledModel == &model &&
-                                  set.compiledCanFast && !set.nodes.empty();
+        // Only descendants enter a compiled chain. Spawning a sibling leaves it intact, while
+        // removing or destroying a link stamps the model. The group above still needs the global version.
+        const uint64_t subtree = model.subtreeVersion();
+        const auto compiled = [&] { return set.compiledValid && set.compiledSubtree == subtree && set.compiledModel == &model; };
+        const bool compiledFast = compiled() && set.compiledCanFast && !set.nodes.empty();
         if (!compiledFast) {
             for (const auto& weakObj : set.objects) {
                 if (weakObj.expired())
@@ -1259,21 +1471,22 @@ void registerObject3D(ClassBinding& b) {
 
         auto measureLowest = [&]() -> double {
             model.updateWorldMatrix(true, false, false);
-            if (!set.compiledValid || set.compiledHierarchy != hv || set.compiledModel != &model) {
+            if (!compiled()) {
                 set.nodes.clear();
                 set.sphereNodeIndices.clear();
                 set.compiledModel = &model;
-                set.compiledHierarchy = hv;
+                set.compiledSubtree = subtree;
                 // Only a finished build is valid: a set that throws on a dead object above is rebuilt next call.
                 set.compiledValid = false;
                 set.compiledCanFast = true;
                 set.cachedPoseValid = false;
                 set.cachedNodeTrs.clear();
-                set.cachedLocalMats.clear();
+                set.cachedHeightRows.clear();
                 set.nonBoneIndices.clear();
-                set.cachedSkeletonVersions.clear();
+                set.cachedSkeletonVersions.resize(0);
                 set.cachedBoneVersions.clear();
                 set.allBonesDeferred = false;
+                set.skeletonVersionsBuilt = false;
                 static thread_local std::vector<const Object3D*> buildChain;
                 for (size_t i = 0; i < set.objects.size(); ++i) {
                     const std::shared_ptr<Object3D> held = set.objects[i].lock();
@@ -1312,7 +1525,7 @@ void registerObject3D(ClassBinding& b) {
                         if (parentIdx >= 0) set.nodes[static_cast<std::size_t>(parentIdx)].hasChild = true;
                         parentIdx = foundIdx;
                     }
-                    set.sphereNodeIndices.emplace_back(static_cast<uint32_t>(parentIdx), set.radii[i]);
+                    set.sphereNodeIndices.emplace_back(parentIdx, set.radii[i]);
                 }
                 for (std::size_t ni = 0; ni < set.nodes.size(); ++ni)
                     if (!set.nodes[ni].isBone) set.nonBoneIndices.push_back(static_cast<uint32_t>(ni));
@@ -1321,13 +1534,21 @@ void registerObject3D(ClassBinding& b) {
 
             if (set.compiledCanFast && !set.nodes.empty()) {
                 const std::size_t nCount = set.nodes.size();
-                if (set.cachedNodeTrs.size() != nCount || set.cachedLocalMats.size() != nCount) {
+                if (set.cachedNodeTrs.size() != nCount || set.cachedHeightRows.size() != nCount) {
                     set.cachedPoseValid = false;
                     set.cachedNodeTrs.resize(nCount);
-                    set.cachedLocalMats.resize(nCount);
+                    set.cachedHeightRows.resize(nCount);
                 }
-                set.nodeChangedScratch.resize(nCount);
-                set.cachedBoneVersions.resize(nCount, 0);
+                // Only world Y reaches the minimum. Factor out the model translation so walking
+                // a held pose can reuse the same rows and minimum, even under a tilted parent.
+                const auto& mw = model.matrixWorld.elements;
+                const std::array<double, 4> heightRow{mw[1], mw[5], mw[9], 0.0};
+                if (set.modelHeightRow != heightRow) {
+                    set.modelHeightRow = heightRow;
+                    set.cachedPoseValid = false;
+                }
+                if (set.nodeChangedScratch.size() != nCount) set.nodeChangedScratch.resize(nCount);
+                if (set.cachedBoneVersions.size() != nCount) set.cachedBoneVersions.assign(nCount, 0);
                 bool fastOk = true;
                 bool anyNodeChanged = !set.cachedPoseValid;
                 // The set compiled at this hierarchy version, so every node still hangs under `model` and is
@@ -1397,53 +1618,34 @@ void registerObject3D(ClassBinding& b) {
                         sx = prevTrs[7]; sy = prevTrs[8]; sz = prevTrs[9];
                     }
 
-                    auto& out = set.cachedLocalMats[ni];
-                    const double* const p = node.parentIdx >= 0
-                        ? set.cachedLocalMats[static_cast<std::size_t>(node.parentIdx)].data()
-                        : nullptr;
-                    // A leaf's origin is all the sphere read below takes: no later node composes against its
-                    // rotation, so its rows 0..8 and their 27 multiplies are left alone.
-                    if (!node.hasChild) {
-                        if (p == nullptr) {
-                            out[9] = px; out[10] = py; out[11] = pz;
-                        } else {
-                            out[9]  = p[0] * px + p[3] * py + p[6] * pz + p[9];
-                            out[10] = p[1] * px + p[4] * py + p[7] * pz + p[10];
-                            out[11] = p[2] * px + p[5] * py + p[8] * pz + p[11];
-                        }
-                        continue;
-                    }
-                    if (p != nullptr && x == 0.0 && y == 0.0 && z == 0.0 && w == 1.0 && sx == 1.0 && sy == 1.0 &&
-                        sz == 1.0) {
-                        // Unrotated and unscaled: the parent's rotation is already this node's rotation.
-                        for (std::size_t row = 0; row < 9; ++row) out[row] = p[row];
-                        out[9]  = p[0] * px + p[3] * py + p[6] * pz + p[9];
-                        out[10] = p[1] * px + p[4] * py + p[7] * pz + p[10];
-                        out[11] = p[2] * px + p[5] * py + p[8] * pz + p[11];
+                    auto& out = set.cachedHeightRows[ni];
+                    const auto& p = node.parentIdx >= 0
+                        ? set.cachedHeightRows[static_cast<std::size_t>(node.parentIdx)]
+                        : set.modelHeightRow;
+                    out[3] = p[0] * px + p[1] * py + p[2] * pz + p[3];
+                    if (!node.hasChild) continue;
+                    if (x == 0.0 && y == 0.0 && z == 0.0 && w == 1.0 && sx == 1.0 && sy == 1.0 && sz == 1.0) {
+                        out[0] = p[0]; out[1] = p[1]; out[2] = p[2];
                         continue;
                     }
                     const double x2 = x + x, y2 = y + y, z2 = z + z;
                     const double xx = x * x2, xy = x * y2, xz = x * z2;
                     const double yy = y * y2, yz = y * z2, zz = z * z2;
                     const double wx = w * x2, wy = w * y2, wz = w * z2;
-                    const double l0 = (1.0 - (yy + zz)) * sx, l1 = (xy + wz) * sx, l2 = (xz - wy) * sx;
-                    const double l3 = (xy - wz) * sy, l4 = (1.0 - (xx + zz)) * sy, l5 = (yz + wx) * sy;
-                    const double l6 = (xz + wy) * sz, l7 = (yz - wx) * sz, l8 = (1.0 - (xx + yy)) * sz;
-                    if (p == nullptr) {
-                        out = {l0, l1, l2, l3, l4, l5, l6, l7, l8, px, py, pz};
+                    if (sx == 1.0 && sy == 1.0 && sz == 1.0) {
+                        const double l0 = 1.0 - (yy + zz), l1 = xy + wz, l2 = xz - wy;
+                        const double l3 = xy - wz, l4 = 1.0 - (xx + zz), l5 = yz + wx;
+                        const double l6 = xz + wy, l7 = yz - wx, l8 = 1.0 - (xx + yy);
+                        out[0] = p[0] * l0 + p[1] * l1 + p[2] * l2;
+                        out[1] = p[0] * l3 + p[1] * l4 + p[2] * l5;
+                        out[2] = p[0] * l6 + p[1] * l7 + p[2] * l8;
                     } else {
-                        out[0] = p[0] * l0 + p[3] * l1 + p[6] * l2;
-                        out[1] = p[1] * l0 + p[4] * l1 + p[7] * l2;
-                        out[2] = p[2] * l0 + p[5] * l1 + p[8] * l2;
-                        out[3] = p[0] * l3 + p[3] * l4 + p[6] * l5;
-                        out[4] = p[1] * l3 + p[4] * l4 + p[7] * l5;
-                        out[5] = p[2] * l3 + p[5] * l4 + p[8] * l5;
-                        out[6] = p[0] * l6 + p[3] * l7 + p[6] * l8;
-                        out[7] = p[1] * l6 + p[4] * l7 + p[7] * l8;
-                        out[8] = p[2] * l6 + p[5] * l7 + p[8] * l8;
-                        out[9]  = p[0] * px + p[3] * py + p[6] * pz + p[9];
-                        out[10] = p[1] * px + p[4] * py + p[7] * pz + p[10];
-                        out[11] = p[2] * px + p[5] * py + p[8] * pz + p[11];
+                        const double l0 = (1.0 - (yy + zz)) * sx, l1 = (xy + wz) * sx, l2 = (xz - wy) * sx;
+                        const double l3 = (xy - wz) * sy, l4 = (1.0 - (xx + zz)) * sy, l5 = (yz + wx) * sy;
+                        const double l6 = (xz + wy) * sz, l7 = (yz - wx) * sz, l8 = (1.0 - (xx + yy)) * sz;
+                        out[0] = p[0] * l0 + p[1] * l1 + p[2] * l2;
+                        out[1] = p[0] * l3 + p[1] * l4 + p[2] * l5;
+                        out[2] = p[0] * l6 + p[1] * l7 + p[2] * l8;
                     }
                 }
                 if (!fastOk) {
@@ -1452,50 +1654,40 @@ void registerObject3D(ClassBinding& b) {
                 } else {
                     if (!rigHeld) {
                         set.allBonesDeferred = sawBone && allDeferred;
-                        set.cachedSkeletonVersions.clear();
                         if (set.allBonesDeferred) {
-                            for (const auto& node : set.nodes) {
-                                if (!node.isBone) continue;
-                                for (const auto& version : static_cast<const Bone*>(node.raw)->poseVersions()) {
-                                    bool known = false;
-                                    for (const auto& held : set.cachedSkeletonVersions) known = known || held.first == version;
-                                    if (!known)
-                                        set.cachedSkeletonVersions.emplace_back(version,
-                                                                                version->load(std::memory_order_relaxed));
+                            if (!set.skeletonVersionsBuilt) {
+                                set.cachedSkeletonVersions.clear();
+                                for (const auto& node : set.nodes) {
+                                    if (!node.isBone) continue;
+                                    for (const auto& version : static_cast<const Bone*>(node.raw)->poseVersions()) {
+                                        bool known = false;
+                                        for (const auto& held : set.cachedSkeletonVersions) known = known || held.first == version;
+                                        if (!known)
+                                            set.cachedSkeletonVersions.emplace_back(version,
+                                                                                    version->load(std::memory_order_relaxed));
+                                    }
                                 }
+                                set.skeletonVersionsBuilt = true;
+                            } else {
+                                for (auto& [version, seen] : set.cachedSkeletonVersions)
+                                    seen = version->load(std::memory_order_relaxed);
                             }
+                        } else {
+                            set.cachedSkeletonVersions.clear();
+                            set.skeletonVersionsBuilt = false;
                         }
                     }
                     if (anyNodeChanged) {
-                        set.cachedLocalSpheres.resize(set.sphereNodeIndices.size());
-                        for (std::size_t si = 0; si < set.sphereNodeIndices.size(); ++si) {
-                            const auto [nIdx, r] = set.sphereNodeIndices[si];
-                            const auto& lm = set.cachedLocalMats[nIdx];
-                            set.cachedLocalSpheres[si] = {lm[9], lm[10], lm[11], r};
+                        double best = std::numeric_limits<double>::infinity();
+                        for (const auto& [index, radius] : set.sphereNodeIndices) {
+                            // A sphere attached to the model itself has no local chain.
+                            const double y = index < 0 ? 0.0 : set.cachedHeightRows[static_cast<std::size_t>(index)][3];
+                            best = std::min(best, y - radius);
                         }
+                        set.cachedMinY = best;
                         set.cachedPoseValid = true;
-                        set.cachedUprightScaleY = 0.0;
                     }
-                    const auto& mw = model.matrixWorld.elements;
-                    const double m1 = mw[1], m5 = mw[5], m9 = mw[9], m13 = mw[13];
-                    if (std::abs(m1) < 1e-12 && std::abs(m9) < 1e-12 && m5 > 0.0) {
-                        if (set.cachedUprightScaleY != m5) {
-                            double best = std::numeric_limits<double>::infinity();
-                            for (const auto& s : set.cachedLocalSpheres) {
-                                const double v = m5 * s[1] - s[3];
-                                if (v < best) best = v;
-                            }
-                            set.cachedUprightMinY = best;
-                            set.cachedUprightScaleY = m5;
-                        }
-                        return m13 + set.cachedUprightMinY + biasY;
-                    }
-                    double minY = std::numeric_limits<double>::infinity();
-                    for (const auto& s : set.cachedLocalSpheres) {
-                        const double cy = m1 * s[0] + m5 * s[1] + m9 * s[2] + m13;
-                        if (cy - s[3] < minY) minY = cy - s[3];
-                    }
-                    return minY + biasY;
+                    return mw[13] + set.cachedMinY + biasY;
                 }
             }
 
@@ -1605,7 +1797,20 @@ void registerObject3D(ClassBinding& b) {
         const double bias = number(a.at(1)); // core's adaptive bias, which the engine's lodBias() does not see
         const std::vector<ModelLodEntry>& meshes = modelLodMeshes();
         std::vector<double> changed;
-        std::string error;
+        if (meshes.empty()) return Value::list(std::move(changed));
+
+        // Hoist per-frame camera & projection state out of the per-mesh loop; keep bit-exact
+        // lod::conservativeViewDepth + lod::selectLodLevel parity (including error conditions).
+        const bool isOrtho = dynamic_cast<const OrthographicCamera*>(camera) != nullptr;
+        const double nearPlane = lod::cameraNear(*camera);
+        double baseScale = 0;
+        std::string scaleError;
+        const bool scaleValid = lod::lodPixelScale(*camera, viewportHeight, 1.0, baseScale, scaleError);
+        const bool validViewport = viewportHeight > 0;
+        const std::array<double, 16>& m = camera->matrixWorldInverse.elements;
+        const double m2 = m[2], m6 = m[6], m10 = m[10], m14 = m[14];
+        const double m3 = m[3], m7 = m[7], m11 = m[11], m15 = m[15];
+
         for (std::size_t i = 0; i < meshes.size(); ++i) {
             const std::shared_ptr<Object3D> held = meshes[i].object.lock();
             if (!held) throw Unsupported{"__tnModelLodSelect: a mesh in the set is gone; hand the set over again"};
@@ -1622,15 +1827,55 @@ void registerObject3D(ClassBinding& b) {
                 state.cachedRevision = mesh.revision();
                 state.worldValid = true;
             }
-            const Sphere& world = state.worldSphere;
-            double depth = 0;
-            bool degenerate = false;
-            lod::conservativeViewDepth(*camera, world.center, world.radius, lod::cameraNear(*camera), depth, degenerate);
-            const lod::LodView view{camera, degenerate, depth * bias, viewportHeight, false};
+            const int last = static_cast<int>(state.errors.size()) - 1;
+            const double budgetPixels = state.maxPixelError / state.maxScale;
             int level = 0;
-            if (!lod::selectLodLevel(state.errors, state.current, state.maxPixelError / state.maxScale,
-                                     state.hysteresis, {view}, level, error))
-                throw Unsupported{error};
+            if (budgetPixels > 0 && last >= 1) {
+                const Sphere& world = state.worldSphere;
+                const double w = 1.0 / (m3 * world.center.x + m7 * world.center.y + m11 * world.center.z + m15);
+                const double nearestZ =
+                    (m2 * world.center.x + m6 * world.center.y + m10 * world.center.z + m14) * w;
+                // Match jsMax(0.0, world.radius) in lod::conservativeViewDepth (propagates NaN).
+                const double r = (0.0 >= world.radius) ? 0.0 : world.radius;
+                const double depth = -nearestZ - r;
+                if (!(depth <= nearPlane)) {
+                    const double d = depth * bias;
+                    double scale = 0;
+                    bool haveScale = false;
+                    int target = 0;
+                    double targetProjected = 0;
+                    const int clampedCurrent =
+                        static_cast<int>(std::min(std::max(static_cast<double>(state.current), 0.0),
+                                                  static_cast<double>(last)));
+                    for (int index = last; index >= 1; index -= 1) {
+                        const double levelError = state.errors[static_cast<std::size_t>(index)];
+                        double projected = 0;
+                        if (levelError > 0) {
+                            if (!haveScale) {
+                                if (!isOrtho && !(d > 0)) {
+                                    if (!validViewport) throw Unsupported{scaleError};
+                                    scale = std::numeric_limits<double>::infinity();
+                                } else {
+                                    if (!scaleValid) throw Unsupported{scaleError};
+                                    scale = isOrtho ? baseScale : (baseScale / d);
+                                }
+                                haveScale = true;
+                            }
+                            projected = levelError * scale;
+                        }
+                        if (projected > budgetPixels) continue;
+                        target = index;
+                        targetProjected = projected;
+                        break;
+                    }
+                    if (target <= clampedCurrent) {
+                        level = target;
+                    } else {
+                        const double threshold = (1.0 - state.hysteresis) * budgetPixels;
+                        level = (targetProjected >= threshold) ? clampedCurrent : target;
+                    }
+                }
+            }
             if (level == state.current) continue;
             state.current = level;
             changed.push_back(double(i));
@@ -2036,6 +2281,21 @@ void registerScene(ClassBinding& b) {
             b.setters[path] = [field, i](void* self, const Value& v) { auto& e = as<Scene>(self)->*field;
                 e.set(i == 0 ? number(v) : e.x, i == 1 ? number(v) : e.y, i == 2 ? number(v) : e.z, e.order); };
         }
+        // Euler.copy writes the order too (three r187 math/Euler.js copy), as rotation.order does on an Object3D.
+        const std::string order = std::string(prefix) + ".order";
+        b.getters[order] = [field](void* self) {
+            return Value{Value::Kind::String, 0, std::string(kEulerOrderNames[static_cast<int>((as<Scene>(self)->*field).order)])};
+        };
+        b.setters[order] = [field](void* self, const Value& v) {
+            auto& e = as<Scene>(self)->*field;
+            for (int i = 0; i < 6; ++i) {
+                if (v.kind == Value::Kind::String && v.text == kEulerOrderNames[i]) {
+                    e.set(e.x, e.y, e.z, static_cast<EulerOrder>(i));
+                    return;
+                }
+            }
+            throw Unsupported{"unknown Euler order"};
+        };
     }
 
 }
@@ -2236,6 +2496,15 @@ void registerRaycaster(ClassBinding& b) {
         if (a.at(0).kind != Value::Kind::Numbers || !a.at(0).numbers.empty())
             for (const auto& v : refsOf(a.at(0))) objects.push_back(&objectArg(store, v));
         return intersections(store, as<Raycaster>(self)->intersectObjects(objects, boolean(a, 1, true)));
+    };
+    // The static player binds a numeric span and only exposes distance and point.
+    b.methods["__tnIntersectionPoints"] = [](void* self, const Args& a, Store& store) {
+        const auto hits = as<Raycaster>(self)->intersectObject(objectArg(store, a.at(0)), boolean(a, 1, true));
+        std::vector<double> points;
+        points.reserve(4 * hits.size());
+        for (const auto& hit : hits)
+            points.insert(points.end(), {hit.distance, hit.point.x, hit.point.y, hit.point.z});
+        return Value::list(std::move(points));
     };
     b.methods["__tnIntersectObject"] = [](void* self, const Args& a, Store& store) {
         return flatIntersections(store, as<Raycaster>(self)->intersectObject(objectArg(store, a.at(0)), boolean(a, 1, true)));
@@ -3061,7 +3330,31 @@ void registerInstancedMesh(ClassBinding& b) {
             if ((partition + 1) * state.levelCount > state.children.size())
                 throw Unsupported{"__tnInstancedLodAttach partition outside the children"};
         state.states.assign(state.partitionOf.size(), 0);
-        instancedLodOf(mesh) = std::move(state);
+        lod::InstancedLodState& existing = instancedLodOf(mesh);
+        for (const auto& oldChild : existing.children) {
+            if (oldChild) oldChild->lodShadowSuppressed = false;
+        }
+        mesh.lodShadowRungs.clear();
+        mesh.lodShadowErrors.clear();
+        mesh.lodShadowMaxScale = 0.0;
+        if (!state.children.empty() && state.children[0] && state.children[0]->geometry) {
+            mesh.lodShadowGeometry = state.children[0]->geometry;
+            if (state.chainErrors.has_value() && state.levelCount > 1 &&
+                state.children.size() >= state.levelCount) {
+                mesh.lodShadowRungs.reserve(state.levelCount - 1);
+                mesh.lodShadowErrors.reserve(state.levelCount - 1);
+                for (std::size_t l = 1; l < state.levelCount; ++l) {
+                    mesh.lodShadowRungs.push_back(state.children[l]->geometry);
+                    mesh.lodShadowErrors.push_back((*state.chainErrors)[l]);
+                }
+            }
+            for (const auto& child : state.children) {
+                if (child) child->lodShadowSuppressed = true;
+            }
+        } else {
+            mesh.lodShadowGeometry.reset();
+        }
+        existing = std::move(state);
         return Value::undefined();
     };
     b.methods["__tnInstancedLodUpdate"] = [](void* self, const Args& a, Store& store) {

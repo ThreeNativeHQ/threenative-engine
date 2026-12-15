@@ -66,6 +66,23 @@ five-step cap. This proves the observation path when run; it does not qualify ev
 claim a device lane. Debug-off retains the existing census without installing debug observers,
 timers or call stacks.
 
+## Query completed debug windows
+
+Run the playtest with debug enabled before boot, console capture enabled and
+`--full-report --out artifacts/debug.json`. From the project root, call
+`engine_query_telemetry` with `{"capture":"artifacts/debug.json","recent":2,"name":"sceneCallbacksCalls"}`.
+It reads a saved project file up to 8 MiB. The result says `captured` and has no live connection.
+
+In a development browser use `__THREENATIVE__.queryTelemetry({recent:2,area:"update"})`.
+The playtest bridge accepts a separate `sample({telemetry:{recent:2,area:"update"}})` request.
+These return live data from completed windows only. An empty history or unknown session fails.
+
+Select an exact `name`, `area` or `session`. The latest window is the default. Request up to
+eight with `recent` and set `limit` from 1 to 100 (default 20). Compare successive means using
+`change`. Check `availability`, `dropped` and `truncated` before interpreting a result. A missing
+measurement has no value. Content rankings show admitted names by unit. A saturated ranking is
+incomplete. Narrow a query that exceeds 256 KiB.
+
 ## `window.__THREENATIVE__` — entity snapshot (dev builds only)
 
 Installed by `defineGame` when the dev-server flag is on (`installDevTools`); absent in

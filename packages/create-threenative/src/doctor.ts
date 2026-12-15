@@ -1027,6 +1027,29 @@ const SCENE_WARNING_MARKER = "TN_SCENE_WARNING";
  * recorded output and repeats the most recent one. No recorded run is an `ok` with a reason, never
  * a failure: a project that has not been run yet has nothing wrong with it.
  */
+/** The DEV pill and Dev Dashboard come from `threenative()` in `vite.config`; a hand-listed
+ * plugin set drops them without a word, so doctor names the file that lost them. */
+function devShellCheck(snapshot: IProjectSnapshot): IDoctorCheck {
+  const name = "dev shell";
+  const file = ["vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs"].find(
+    (candidate) => snapshot.files.has(candidate),
+  );
+  const fix =
+    'Put threenative() first in vite.config plugins: import { threenative } from "create-threenative".';
+  if (file === undefined)
+    return { detail: "no vite.config, so pnpm dev shows no DEV pill", fix, name, status: "warn" };
+  // Comments do not count: the kits' own comment names `threenative()`.
+  const code = (snapshot.readText(file) ?? "").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gmu, "");
+  if (/\b(threenative|createAssetLibraryPlugin)\(/u.test(code))
+    return { detail: `${file} mounts the DEV pill and Dev Dashboard`, name, status: "ok" };
+  return {
+    detail: `${file} has no threenative() plugin, so pnpm dev shows no DEV pill`,
+    fix,
+    name,
+    status: "warn",
+  };
+}
+
 function sceneShapeCheck(snapshot: IProjectSnapshot): IDoctorCheck {
   let latest: string | undefined;
   for (const file of snapshot.files) {
@@ -2549,6 +2572,7 @@ export function diagnoseProject(
           name: "web entry",
           status: "warn",
         },
+    devShellCheck(snapshot),
     playtest,
     hasPlaytests
       ? { detail: "at least one scenario can prove this game", name: "playtests", status: "ok" }

@@ -75,6 +75,7 @@ void Renderer::setPostNode(std::shared_ptr<const shader::PostNode> post) {
 void Renderer::setPostGraph(shader::graph::Node root) {
     const auto temporal = shader::graph::traaEffect(root);
     setPostNode(root ? std::make_shared<shader::PostNode>(shader::graph::serializedPost(root, output_.toneMapping, output_.srgb, output_.customToneMapping)) : nullptr);
+    if (precachesAfterReveal() && root != postGraph_) switchingPost_ = true;
     postGraph_ = root;
     if (temporal && temporal != liveTraa_) setTraa(TraaOptions{});
     if (!temporal && liveTraa_) { traa_.reset(); releaseOutputGroup(); applySampleCount(); }
@@ -606,6 +607,7 @@ GpuStatus Renderer::readMrtPixels(std::string_view slot, uint32_t x, uint32_t y,
 
 GpuStatus Renderer::readRgba16(WGPUTexture texture, ReadbackCallback done, uint32_t texelBytes, uint32_t layer,
                                uint32_t level) {
+    flushTargetEncoder();
     if (!done) return GpuStatus::OutOfRange;
     if (!texture) return GpuStatus::InvalidHandle;
     if (layer >= wgpuTextureGetDepthOrArrayLayers(texture) || level >= wgpuTextureGetMipLevelCount(texture))

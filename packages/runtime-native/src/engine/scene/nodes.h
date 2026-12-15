@@ -204,6 +204,15 @@ class InstancedMesh : public Mesh {
     std::shared_ptr<BufferAttribute> instanceColor;  // 3 floats per instance; null until setColorAt
     uint32_t count;                                  // how many instances draw (at most the capacity)
 
+    // Owned-engine LOD shadow proxy: when attachInstancedLod splits an InstancedMesh into
+    // camera-distance spatial/LOD children, the children suppress shadow casting (`lodShadowSuppressed`)
+    // while the parent carrier casts one unified shadow from `lodShadowGeometry` and its true `instanceMatrix`.
+    std::shared_ptr<BufferGeometry> lodShadowGeometry;
+    std::vector<std::shared_ptr<BufferGeometry>> lodShadowRungs;
+    std::vector<double> lodShadowErrors;
+    double lodShadowMaxScale = 0.0;
+    bool lodShadowSuppressed = false;
+
   protected:
     const Box3& cachedBounds() override;
 };

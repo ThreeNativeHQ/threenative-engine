@@ -16,6 +16,7 @@ import {
 } from "../image-quality.js";
 import { KTX2_ENCODER_VERSION, encodeToKTX2 } from "../ktx2-encoder.js";
 import { decodeImageBytes } from "./decode-image.js";
+import { imagePackingKey, repackImage } from "./exact-image.js";
 import { globMatch } from "./glob.js";
 import {
   type TextureMaxSize,
@@ -124,6 +125,7 @@ export function texturePass(options: ITexturePassOptions = {}): IAssetPass {
       instrument: IMAGE_QUALITY_IDENTITY,
       floor: resolveImageQualityFloor(options.floor),
       keepSmallerSource: true,
+      imagePacking: imagePackingKey(),
       ...(options.maxSize === undefined ? {} : { maxSize: options.maxSize }),
       overrides: options.overrides ?? [],
       quality: options.quality ?? DEFAULT_ETC1S_QUALITY,
@@ -196,7 +198,7 @@ export function texturePass(options: ITexturePassOptions = {}): IAssetPass {
           const png = new PNG({ height: target.height, width: target.width });
           png.data = Buffer.from(data);
           retained = PNG.sync.write(png);
-        }
+        } else if (!choice.explicit) retained = await repackImage(input, decoded);
         return {
           buffer: retained,
           ...(resized ? { outputExtension: ".png" } : {}),

@@ -25,6 +25,7 @@ import type {
 import { InputMap } from "./input.js";
 import { PhysicsInterpolation } from "./interpolation.js";
 import {
+  markLaunchRevealed,
   reportLaunchFailure,
   reportSceneLoadFailure,
   watchDeviceLoss,
@@ -35,7 +36,7 @@ import { MatrixWorldPass } from "./matrix-world.js";
 import { ScenePicker } from "./picking.js";
 import { getPlatform, hostDocument, hostWindow } from "./platform.js";
 import { PointerEvents3D } from "./pointer-events.js";
-import { debugRequested } from "./profiling/debug-telemetry.js";
+import { debugRequested, startDebugSession } from "./profiling/debug-telemetry.js";
 import {
   UNLIT_FOLIAGE_FIX,
   formatUnlitFoliageWarning,
@@ -155,6 +156,8 @@ export async function startGameWorld<TState extends object, TPhysics>(
     worldRendered: false,
   };
   const debug = debugRequested();
+  const debugSession = debug ? startDebugSession() : undefined;
+  if (debugSession) game.cleanup.push(debugSession.dispose);
   const bootSceneName = game.resumeScene ?? game.config.start;
   game.resumeScene = undefined;
   const SceneType = game.config.scenes[bootSceneName];
@@ -214,6 +217,17 @@ export async function startGameWorld<TState extends object, TPhysics>(
   renderer.setPresentationHeld?.(true);
   game.cleanup.push(() => renderer.setPresentationHeld?.(false));
   const canvas = renderer.domElement;
+  // WebGL exposes loss on the canvas, not through GPUDevice.lost.
+  const contextLost = (event: Event): void => {
+    if (game.aborted || game.renderer !== renderer) return;
+    reportLaunchFailure({
+      kind: "device-lost",
+      message:
+        (event as WebGLContextEvent).statusMessage || "The WebGL rendering context was lost.",
+    });
+  };
+  canvas.addEventListener?.("webglcontextlost", contextLost);
+  game.cleanup.push(() => canvas.removeEventListener?.("webglcontextlost", contextLost));
   const platform = game.platform;
   const page = hostDocument();
   if (platform !== undefined) platform.mountCanvas(canvas, game.config.container);
@@ -269,6 +283,7 @@ export async function startGameWorld<TState extends object, TPhysics>(
   game.cleanup.push(() => assets.dispose());
   if (!lazyKtx2 || (manifest !== undefined && (await manifestNeedsRawAstc(manifest))))
     await assets.compressedTextures?.ready;
+  if (game.aborted || game.renderer !== renderer) return;
   const entities = new Registry();
   const random = createRandom(game.config.seed);
   const scheduler = new Scheduler();
@@ -611,6 +626,8 @@ export async function startGameWorld<TState extends object, TPhysics>(
   void startupReadiness.whenReady().then(
     () => {
       if (game.aborted || checkStartupFailure()) return;
+      // Revealed: a failure from here on is the game's, never a reason to change engines.
+      markLaunchRevealed();
       stopStallWatch();
       // A bounded wait ran out and the world was revealed anyway; say what was still pending.
       if (startupReadiness.timedOut !== undefined)
@@ -949,7 +966,17 @@ export async function startGameWorld<TState extends object, TPhysics>(
   });
   const devToolsHost = platform === undefined ? hostWindow() : platform.devToolsHost;
   game.cleanup.push(
-    installDevTools(entities, devToolsHost as DevToolsHost | undefined, () => game.geometryCapture),
+    installDevTools(
+      entities,
+      devToolsHost as DevToolsHost | undefined,
+      () => game.geometryCapture,
+      debug
+        ? (selector) => {
+            if (!game.frameBudget) throw new Error("TN_TELEMETRY: no running frame budget");
+            return game.frameBudget.queryTelemetry(selector);
+          }
+        : undefined,
+    ),
   );
   game.scene = new SceneType();
   game.sceneName = bootSceneName;
@@ -964,6 +991,7 @@ export async function startGameWorld<TState extends object, TPhysics>(
     checkStartupFailure,
     ctx,
     debug,
+    debugSession,
     game: loopPhase,
     input,
     interpolation,
@@ -1029,6 +1057,9 @@ export async function startScenes<TState extends object, TPhysics>(
       ),
     frameCounts: () => ({ updates: startup.updates, renders: startup.renders }),
     frameBudgetWindow: () => game.frameBudget?.window(),
+    ...(startup.debug && game.frameBudget
+      ? { queryTelemetry: game.frameBudget.queryTelemetry.bind(game.frameBudget) }
+      : {}),
     freezeClock: (settleSteps) => gameLoop.freezeClock(settleSteps),
     // Spend the settling pass once the world's scene is live: this boot runs through a loading scene, so
     // a runtime that settled on its first live frame would settle the loading scene (playtest settle).
@@ -1106,12 +1137,17 @@ export async function startScenes<TState extends object, TPhysics>(
       game.teardown();
       throw error;
     }
-    if (typeof plugin !== "function") game.activePlugins.push(plugin);
-    if (cleanup !== undefined) pluginCleanups.push(cleanup);
     if (game.aborted) {
-      game.teardown();
+      // stop() already drained the stack while setup was pending. Release its late result here.
+      const late: PluginCleanup[] = [];
+      if (typeof plugin !== "function" && !disposed.has(plugin))
+        late.push(() => plugin.dispose?.(ctx));
+      if (cleanup !== undefined) late.push(cleanup);
+      throwFirst(runAll(late));
       return;
     }
+    if (typeof plugin !== "function") game.activePlugins.push(plugin);
+    if (cleanup !== undefined) pluginCleanups.push(cleanup);
   }
   const scene = game.scene;
   if (scene === undefined) {

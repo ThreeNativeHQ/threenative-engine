@@ -46,6 +46,8 @@ WGPUTexture makeTexture(WGPUDevice device, uint32_t width, uint32_t height, WGPU
  * sub-level bias.
  */
 WGPUTextureFormat passFormat(WGPUDevice device, const shader::graph::PostPass& pass) {
+    if (pass.targetFormat == shader::graph::PostTargetFormat::RG8Unorm) return WGPUTextureFormat_RG8Unorm;
+    if (pass.targetFormat == shader::graph::PostTargetFormat::RGBA8Unorm) return WGPUTextureFormat_RGBA8Unorm;
     const bool fp32 = pass.float32 && wgpuDeviceHasFeature(device, WGPUFeatureName_Float32Filterable);
     if (pass.redFormat) return fp32 ? WGPUTextureFormat_R32Float : WGPUTextureFormat_R8Unorm;
     return fp32 ? WGPUTextureFormat_RGBA32Float : WGPUTextureFormat_RGBA16Float;
@@ -205,14 +207,18 @@ void PostEffects::releaseGroups() {
 }
 void PostEffects::clearTargets() {
     releaseGroups();
+    orderValid_ = false;
     for (auto& [name, target] : targets_) {
         if (target.sampler) wgpuSamplerRelease(target.sampler);
         wgpuTextureViewRelease(target.view);
         wgpuTextureRelease(target.texture);
     }
     targets_.clear();
-    for (auto& pass : passes_)
+    for (auto& pass : passes_) {
         pass.rendered = false;
+        pass.lastUniforms.clear();
+        pass.lastVertexUniforms.clear();
+    }
 }
 std::array<uint32_t, 2> PostEffects::targetSize(const std::string& name) const {
     const auto texture = targets_.at(name).texture;
@@ -350,16 +356,21 @@ bool PostEffects::target(const std::string& name, WGPUTextureView view) {
         return false;
     outputViews_[name] = view;
     releaseGroups();
+    orderValid_ = false;
     return true;
 }
 void PostEffects::input(const std::string& name, WGPUTextureView view, WGPUSampler sampler) {
     if (name == "scene" || name == "depth" || targets_.contains(name) || images_.contains(name))
         throw std::runtime_error("TN_POST_INPUT_RESERVED: " + name);
     if (sampler) inputSamplers_[name] = sampler; else inputSamplers_.erase(name);
-    if (view)
-        inputs_[name] = view;
-    else
-        inputs_.erase(name);
+    if (view) {
+        if (inputs_.emplace(name, view).second)
+            orderValid_ = false;
+        else
+            inputs_[name] = view;
+    } else if (inputs_.erase(name) > 0) {
+        orderValid_ = false;
+    }
 }
 bool PostEffects::reads(const std::string& name) const {
     for (const auto& pass : passes_)
@@ -403,9 +414,8 @@ void PostEffects::captureUniforms() {
             pass.rttMag = pass.source.rtt->magFilter;
             pass.source.rtt->textureNeedsUpdate = false;
         }
-        pass.captured.clear();
         for (const auto& node : pass.source.live)
-            pass.captured[node->name] = node->values;
+            pass.captured[node->name].assign(node->values.begin(), node->values.end());
         if (pass.source.rtt && pass.source.rtt->quad) {
             auto& quad = *pass.source.rtt->quad;
             quad.updateMatrixWorld(true);
@@ -416,22 +426,24 @@ void PostEffects::captureUniforms() {
                 return camera.projectionMatrix;
             }();
             const auto put = [&](const char* name, const auto& matrix) {
-                pass.captured[name] = std::vector<double>(matrix.elements.begin(), matrix.elements.end());
+                pass.captured[name].assign(matrix.elements.begin(), matrix.elements.end());
             };
             put("modelMatrix", quad.matrixWorld);
-            put("viewMatrix", Matrix4{});
-            put("cameraWorldMatrix", Matrix4{});
-            put("cameraProjectionMatrix", projection);
-            put("projectionMatrix", projection);
+            if (!pass.captured.contains("viewMatrix")) {
+                put("viewMatrix", Matrix4{});
+                put("cameraWorldMatrix", Matrix4{});
+                put("cameraProjectionMatrix", projection);
+                put("projectionMatrix", projection);
+                pass.captured["cameraPosition"] = {0, 0, 0};
+            }
             Matrix3 normal;
             normal.getNormalMatrix(quad.matrixWorld);
             put("normalMatrix", normal);
-            pass.captured["cameraPosition"] = {0, 0, 0};
         }
         if (pass.source.effect)
             for (const auto& [name, value] : pass.source.effect->parameters)
                 if (name != "sampleVectors")
-                    pass.captured[name] = value;
+                    pass.captured[name].assign(value.begin(), value.end());
     }
     captured_ = true;
 }
@@ -445,38 +457,46 @@ uint32_t PostEffects::render(WGPUCommandEncoder& encoder, WGPUTextureView scene,
     // three's deltaTime: this frame's time minus the one before (the first frame gets 1/60).
     const float delta = lastTime_ < 0 ? 1.0f / 60.0f : std::max(0.0f, time - lastTime_);
     lastTime_ = time;
-    graph::RenderGraph graph;
-    std::map<std::string, graph::ResourceId> resources;
-    const graph::TextureDesc desc{width_, height_, uint32_t(WGPUTextureFormat_RGBA16Float),
-                                  uint32_t(WGPUTextureUsage_TextureBinding | WGPUTextureUsage_RenderAttachment)};
-    for (const auto& [name, image] : images_)
-        resources[name] = graph.external(name, {image.width, image.height, uint32_t(WGPUTextureFormat_RGBA8Unorm),
-                                                uint32_t(WGPUTextureUsage_TextureBinding)});
-    resources["scene"] = graph.external("scene", {sceneResolved_ ? outputWidth_ : width_,
-                                                    sceneResolved_ ? outputHeight_ : height_, desc.format, desc.usage});
-    resources["depth"] = graph.external("depth", {width_, height_, uint32_t(WGPUTextureFormat_Depth32Float),
-                                                  uint32_t(WGPUTextureUsage_TextureBinding)});
-    for (const auto& [name, view] : inputs_)
-        resources[name] = graph.external(name, desc);
-    for (const auto& [name, target] : targets_)
-        resources[name] = graph.transient(name, {target.width, target.height, uint32_t(target.format), desc.usage});
-    for (const auto& pass : passes_) {
-        std::vector<graph::Read> reads;
-        for (const auto& [binding, name] : pass.source.reads) {
-            if (!resources.contains(name))
-                throw std::runtime_error("TN_POST_INPUT_MISSING: " + name);
-            reads.push_back({resources.at(name)});
+    if (!orderValid_) {
+        graph::RenderGraph graph;
+        std::map<std::string, graph::ResourceId> resources;
+        const graph::TextureDesc desc{width_, height_, uint32_t(WGPUTextureFormat_RGBA16Float),
+                                      uint32_t(WGPUTextureUsage_TextureBinding | WGPUTextureUsage_RenderAttachment)};
+        for (const auto& [name, image] : images_)
+            resources[name] = graph.external(name, {image.width, image.height, uint32_t(WGPUTextureFormat_RGBA8Unorm),
+                                                    uint32_t(WGPUTextureUsage_TextureBinding)});
+        resources["scene"] = graph.external("scene", {sceneResolved_ ? outputWidth_ : width_,
+                                                        sceneResolved_ ? outputHeight_ : height_, desc.format, desc.usage});
+        resources["depth"] = graph.external("depth", {width_, height_, uint32_t(WGPUTextureFormat_Depth32Float),
+                                                      uint32_t(WGPUTextureUsage_TextureBinding)});
+        for (const auto& [name, inView] : inputs_)
+            resources[name] = graph.external(name, desc);
+        for (const auto& [name, target] : targets_)
+            resources[name] = graph.transient(name, {target.width, target.height, uint32_t(target.format), desc.usage});
+        for (const auto& pass : passes_) {
+            std::vector<graph::Read> reads;
+            for (const auto& [binding, name] : pass.source.reads) {
+                if (!resources.contains(name))
+                    throw std::runtime_error("TN_POST_INPUT_MISSING: " + name);
+                reads.push_back({resources.at(name)});
+            }
+            graph.pass(pass.source.output, graph::PassKind::Render, std::move(reads), {resources.at(pass.source.output)});
         }
-        graph.pass(pass.source.output, graph::PassKind::Render, std::move(reads), {resources.at(pass.source.output)});
+        const auto plan = graph.compile();
+        if (!plan.ok())
+            throw std::runtime_error(plan.errors.front().code + ": " + plan.errors.front().detail);
+        order_ = plan.order;
+        orderValid_ = true;
     }
-    const auto plan = graph.compile();
-    if (!plan.ok())
-        throw std::runtime_error(plan.errors.front().code + ": " + plan.errors.front().detail);
     Matrix4 inverse;
     inverse.fromArray(camera.projectionMatrix.data()).invert();
+    std::array<double, 16> projMat, invProjMat, worldMat;
+    std::copy(camera.projectionMatrix.begin(), camera.projectionMatrix.end(), projMat.begin());
+    std::copy(inverse.elements.begin(), inverse.elements.end(), invProjMat.begin());
+    std::copy(camera.matrixWorld.begin(), camera.matrixWorld.end(), worldMat.begin());
     uint32_t drawn = 0;
     bool splitDone = false;
-    for (const auto index : plan.order) {
+    for (const auto index : order_) {
         auto& pass = passes_.at(index);
         if (!pass.source.autoUpdate && (pass.source.rtt ? pass.rttRevision == pass.rttRequested : pass.rendered))
             continue;
@@ -500,26 +520,11 @@ uint32_t PostEffects::render(WGPUCommandEncoder& encoder, WGPUTextureView scene,
         if (pass.source.rtt)
             pass.rttRevision = pass.rttRequested;
         const auto& stages = pass.source.package.variants.at(0).stages;
-        auto values = pass.source.uniforms;
-        for (const auto& [name, value] : pass.captured)
-            values[name] = value;
-        values["time"] = {time};
-        values["deltaTime"] = {delta};
-        values["toneMappingExposure"] = {exposure};
-        values["cameraNear"] = {static_cast<float>(camera.near)};
-        values["cameraFar"] = {static_cast<float>(camera.far)};
-        if (pass.source.rtt) {
-            values["cameraNear"] = {0};
-            values["cameraFar"] = {1};
-        }
-        values["resolution"] = {float(target.width), float(target.height)};
-        values["postTargetSize"] = {float(target.width), float(target.height)};
-        values["screenSize"] = {float(target.width), float(target.height)};
-        values["_cameraProjectionMatrix"] = {camera.projectionMatrix.begin(), camera.projectionMatrix.end()};
-        values["_cameraProjectionMatrixInverse"] = {inverse.elements.begin(), inverse.elements.end()};
-        values["_cameraWorldMatrix"] = {camera.matrixWorld.begin(), camera.matrixWorld.end()};
         constexpr float rotations[]{60, 300, 180, 240, 120, 0};
-        values["_temporalDirection"] = {pass.source.temporal ? rotations[frame % 6] / 360.0f : 0.0f};
+        const double nearVal = pass.source.rtt ? 0.0 : double(camera.near);
+        const double farVal = pass.source.rtt ? 1.0 : double(camera.far);
+        const double temporalDir = pass.source.temporal ? rotations[frame % 6] / 360.0f : 0.0;
+        const double targetExtent[2]{double(target.width), double(target.height)};
         for (size_t stageIndex = 0; stageIndex < 2; ++stageIndex) {
             if (stageIndex == 0 && !pass.vertexLayout)
                 continue;
@@ -529,23 +534,62 @@ uint32_t PostEffects::render(WGPUCommandEncoder& encoder, WGPUTextureView scene,
             auto& cachedGroup = stageIndex == 0 ? pass.vertexGroup : pass.group;
             auto& cache = stageIndex == 0 ? pass.vertexGroups : pass.groups;
             if (buffer) {
-                std::vector<uint8_t> block(stage.uniformBlockSize);
+                uniformBlock_.assign(stage.uniformBlockSize, 0);
                 for (const auto& field : stage.uniforms) {
+                    std::span<const double> span;
+                    double scalar = 0;
                     constexpr std::string_view prefix = "authoredLightShadowMatrix";
                     if (field.name.starts_with(prefix)) {
                         if (!lights)
                             throw std::runtime_error("TN_NATIVE_LIGHT_STATE_MISSING");
                         const auto& matrix = lights->shadowMatrix(std::stoull(field.name.substr(prefix.size())));
-                        values[field.name] = std::vector<double>(matrix.begin(), matrix.end());
-                    }
-                    const auto value = values.find(field.name);
-                    if (value == values.end())
+                        uniformScratch_.assign(matrix.begin(), matrix.end());
+                        span = uniformScratch_;
+                    } else if (field.name == "time") {
+                        scalar = double(time);
+                        span = {&scalar, 1};
+                    } else if (field.name == "deltaTime") {
+                        scalar = double(delta);
+                        span = {&scalar, 1};
+                    } else if (field.name == "toneMappingExposure") {
+                        scalar = double(exposure);
+                        span = {&scalar, 1};
+                    } else if (field.name == "cameraNear") {
+                        scalar = nearVal;
+                        span = {&scalar, 1};
+                    } else if (field.name == "cameraFar") {
+                        scalar = farVal;
+                        span = {&scalar, 1};
+                    } else if (field.name == "resolution" || field.name == "postTargetSize" ||
+                               field.name == "screenSize") {
+                        span = targetExtent;
+                    } else if (field.name == "_cameraProjectionMatrix") {
+                        span = projMat;
+                    } else if (field.name == "_cameraProjectionMatrixInverse") {
+                        span = invProjMat;
+                    } else if (field.name == "_cameraWorldMatrix") {
+                        span = worldMat;
+                    } else if (field.name == "_temporalDirection") {
+                        scalar = temporalDir;
+                        span = {&scalar, 1};
+                    } else if (const auto cap = pass.captured.find(field.name); cap != pass.captured.end()) {
+                        span = cap->second;
+                    } else if (const auto value = pass.source.uniforms.find(field.name);
+                               value != pass.source.uniforms.end()) {
+                        span = value->second;
+                    } else {
                         throw std::runtime_error("TN_POST_UNIFORM_MISSING: " + field.name);
-                    shader::writeUniform(block, field, value->second);
+                    }
+                    shader::writeUniform(uniformBlock_, field, span);
                 }
-                wgpuQueueWriteBuffer(queue_, buffer, 0, block.data(), block.size());
+                auto& last = stageIndex == 0 ? pass.lastVertexUniforms : pass.lastUniforms;
+                if (last.size() != uniformBlock_.size() ||
+                    std::memcmp(last.data(), uniformBlock_.data(), uniformBlock_.size()) != 0) {
+                    wgpuQueueWriteBuffer(queue_, buffer, 0, uniformBlock_.data(), uniformBlock_.size());
+                    last = uniformBlock_;
+                }
             }
-            std::vector<WGPUBindGroupEntry> entries;
+            bindEntries_.clear();
             for (const auto& binding : stage.bindings) {
                 WGPUBindGroupEntry entry{};
                 entry.binding = binding.binding;
@@ -562,9 +606,9 @@ uint32_t PostEffects::render(WGPUCommandEncoder& encoder, WGPUTextureView scene,
                     if (binding.kind == shader::BindingKind::Texture && !entry.textureView)
                         throw std::runtime_error("TN_POST_INPUT_MISSING: " + name);
                 }
-                entries.push_back(entry);
+                bindEntries_.push_back(entry);
             }
-            cachedGroup = cache.get(device_, layout, entries);  // a ping-pong input hits one of the last two
+            cachedGroup = cache.get(device_, layout, bindEntries_);  // a ping-pong input hits one of the last two
         }
         const auto group = pass.group;
         WGPURenderPassColorAttachment color{};

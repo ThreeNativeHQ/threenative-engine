@@ -819,25 +819,6 @@ void Object3D::traverseAncestors(Visitor visitor, void* context) {
 
 // ------------------------------------------------------------------------------ matrices
 
-void Object3D::updateMatrix() {
-    materializeLocalTransform();
-    Matrix4 composed;
-    composed.compose(position, quaternion, scale);
-
-    if (pivot.has_value()) {
-        const double px = pivot->x, py = pivot->y, pz = pivot->z;
-        double* te = composed.elements.data();
-        te[12] += px - te[0] * px - te[4] * py - te[8] * pz;
-        te[13] += py - te[1] * px - te[5] * py - te[9] * pz;
-        te[14] += pz - te[2] * px - te[6] * py - te[10] * pz;
-    }
-
-    matrixWorldNeedsUpdate = true;
-    // three recomposes every frame for every auto-update object; only a changed matrix is a change.
-    if (std::memcmp(matrix.elements.data(), composed.elements.data(), sizeof(double) * 16) != 0) { bump(); localTransformWritten(); }
-    matrix.copy(composed);
-}
-
 namespace {
 // memcmp(a, b, 128) != 0 without the library call: one pass of word loads that vectorizes, the same
 // bitwise answer (a signed zero or a NaN payload differs, an unchanged NaN does not).
@@ -852,6 +833,34 @@ inline bool bitsDiffer(const std::array<double, 16>& a, const std::array<double,
     return diff != 0;
 }
 }  // namespace
+
+void Object3D::updateMatrix() {
+    materializeLocalTransform();
+    Matrix4 composed;
+    if (!pivot.has_value() && quaternion.x == 0.0 && quaternion.y == 0.0 && quaternion.z == 0.0 && quaternion.w == 1.0 &&
+        scale.x == 1.0 && scale.y == 1.0 && scale.z == 1.0) {
+        double* te = composed.elements.data();
+        te[0] = 1.0; te[1] = 0.0; te[2] = 0.0; te[3] = 0.0;
+        te[4] = 0.0; te[5] = 1.0; te[6] = 0.0; te[7] = 0.0;
+        te[8] = 0.0; te[9] = 0.0; te[10] = 1.0; te[11] = 0.0;
+        te[12] = position.x; te[13] = position.y; te[14] = position.z; te[15] = 1.0;
+    } else {
+        composed.compose(position, quaternion, scale);
+
+        if (pivot.has_value()) {
+            const double px = pivot->x, py = pivot->y, pz = pivot->z;
+            double* te = composed.elements.data();
+            te[12] += px - te[0] * px - te[4] * py - te[8] * pz;
+            te[13] += py - te[1] * px - te[5] * py - te[9] * pz;
+            te[14] += pz - te[2] * px - te[6] * py - te[10] * pz;
+        }
+    }
+
+    matrixWorldNeedsUpdate = true;
+    // three recomposes every frame for every auto-update object; only a changed matrix is a change.
+    if (bitsDiffer(matrix.elements, composed.elements)) { bump(); localTransformWritten(); }
+    matrix.copy(composed);
+}
 
 bool Object3D::updateMatrixWorldSelf(bool force, bool identityParent, bool plain) {
     if (walkStamp_ != 0) {
@@ -1154,7 +1163,7 @@ bool Object3D::shiftWorldYInPlace(double dy, Object3D* alreadyWalkedDescendant) 
             }
         }
     }
-    if (std::memcmp(matrixWorld.elements.data(), composed.elements.data(), sizeof(double) * 16) != 0)
+    if (bitsDiffer(matrixWorld.elements, composed.elements))
         bump();
     matrixWorld.copy(composed);
     matrixWorldNeedsUpdate = false;

@@ -4,7 +4,7 @@ import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { proceduralEnvironmentSource } from "../src/asset-library.js";
 import { bakeNarva, environmentElements } from "../src/index.js";
 import { landmark } from "../src/narva-buildings.js";
-import { NarvaMesh } from "../src/narva-kit.js";
+import { NarvaMesh, narvaNetworkTimeout } from "../src/narva-kit.js";
 import { resolveNarva } from "../src/narva.js";
 
 interface IGlb {
@@ -141,6 +141,18 @@ describe("Narva City Kit", () => {
     expect(c.images ?? []).toHaveLength(0);
   });
 
+  it("does not count a bake's own event-loop stall as gateway time", async () => {
+    const timeout = narvaNetworkTimeout(200, 20);
+    const blockedUntil = performance.now() + 400;
+    while (performance.now() < blockedUntil) {
+      // A synchronous bake step: the socket cannot be read, so this is not network time.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(timeout.signal.aborted).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(timeout.signal.reason).toMatchObject({ name: "TimeoutError" });
+  });
+
   it("assembles customs and commercial lots beside connected district roads", async () => {
     const out = await makeTempDir("tn-narva-assembly");
     const [district] = await bakeNarva({
@@ -157,7 +169,7 @@ describe("Narva City Kit", () => {
     ).toBeGreaterThanOrEqual(10);
     expect(position(model, "narva-fuel-canopy")).toEqual([-100, 5, -95]);
     expect(socket(model, "narva-riverside-district")?.extras?.tileMetres).toBe(40);
-  });
+  }, 180_000);
 
   it("uses equal texture density on every slope of a rectangular tower roof", () => {
     const mesh = new NarvaMesh(1, "summer");

@@ -21,16 +21,21 @@
 //      left at its own rate plays at the wrong pitch — a 22 050 Hz asset an octave high.
 
 #include "mystral/audio/audio_bindings.h"
+#include "mystral/audio/audio_context.h"
 #include "mystral/js/engine.h"
 
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <string>
 #include <thread>
 #include <vector>
+
+extern "C" int stb_vorbis_decode_memory(const uint8_t *mem, int len, int *channels, int *sample_rate,
+                                        short **output);
 
 #ifndef THREENATIVE_OGG_FIXTURE
 #error "THREENATIVE_OGG_FIXTURE must name a genuine Ogg Vorbis file on disk"
@@ -266,6 +271,102 @@ bool runContract(const EngineCase &engineCase, const std::vector<uint8_t> &fixtu
     return ok;
 }
 
+/**
+ * PRD-979: the packet path `AudioBus.stream` drives through the WebCodecs shim. The file is cut
+ * into Vorbis packets here (Ogg lacing), the three headers become the Xiph-laced description, and
+ * every audio packet goes through `VorbisStreamDecoder`. The total must equal what
+ * `stb_vorbis_decode_memory` gives for the whole file, give or take the end-granule trim that
+ * core applies itself (one block at most).
+ */
+bool runStreamDecoder(const std::vector<uint8_t> &file, std::string &summary) {
+    std::vector<std::vector<uint8_t>> packets;
+    std::vector<uint8_t> current;
+    size_t at = 0;
+    while (at + 27 <= file.size()) {
+        if (std::memcmp(file.data() + at, "OggS", 4) != 0) {
+            std::cerr << "stream decoder: no Ogg page at " << at << '\n';
+            return false;
+        }
+        const size_t segments = file[at + 26];
+        size_t body = at + 27 + segments;
+        for (size_t i = 0; i < segments; i++) {
+            const size_t lace = file[at + 27 + i];
+            current.insert(current.end(), file.begin() + static_cast<long>(body),
+                           file.begin() + static_cast<long>(body + lace));
+            body += lace;
+            if (lace < 255) {
+                packets.push_back(std::move(current));
+                current.clear();
+            }
+        }
+        at = body;
+    }
+    if (packets.size() < 4) {
+        std::cerr << "stream decoder: only " << packets.size() << " packets\n";
+        return false;
+    }
+    std::vector<uint8_t> description{2};
+    for (int i = 0; i < 2; i++) {
+        size_t size = packets[i].size();
+        while (size >= 255) {
+            description.push_back(255);
+            size -= 255;
+        }
+        description.push_back(static_cast<uint8_t>(size));
+    }
+    for (int i = 0; i < 3; i++) description.insert(description.end(), packets[i].begin(), packets[i].end());
+
+    mystral::audio::VorbisStreamDecoder decoder;
+    std::string error;
+    if (!decoder.open(description.data(), description.size(), error)) {
+        std::cerr << "stream decoder: open failed: " << error << '\n';
+        return false;
+    }
+    size_t streamed = 0;
+    double energy = 0.0;
+    std::vector<float> planar;
+    for (size_t i = 3; i < packets.size(); i++) {
+        int frames = 0;
+        if (!decoder.decode(packets[i].data(), packets[i].size(), planar, frames, error)) {
+            std::cerr << "stream decoder: packet " << i << " failed: " << error << '\n';
+            return false;
+        }
+        if (planar.size() != static_cast<size_t>(frames) * decoder.channels()) {
+            std::cerr << "stream decoder: packet " << i << " returned " << planar.size() << " samples for "
+                      << frames << " frames\n";
+            return false;
+        }
+        streamed += static_cast<size_t>(frames);
+        for (float v : planar) energy += static_cast<double>(v) * v;
+    }
+    // A garbage packet is refused, not decoded into noise or silence.
+    std::vector<uint8_t> garbage(64, 0xA5);
+    int garbageFrames = 0;
+    const bool garbageRefused = !decoder.decode(garbage.data(), garbage.size(), planar, garbageFrames, error) ||
+                                garbageFrames == 0;
+
+    int channels = 0;
+    int rate = 0;
+    short *whole = nullptr;
+    const int wholeFrames = stb_vorbis_decode_memory(file.data(), static_cast<int>(file.size()), &channels, &rate, &whole);
+    std::free(whole);
+    if (wholeFrames <= 0 || channels != decoder.channels() || rate != decoder.sampleRate()) {
+        std::cerr << "stream decoder: header mismatch (" << decoder.channels() << " ch " << decoder.sampleRate()
+                  << " Hz) against the whole-file decode (" << channels << " ch " << rate << " Hz)\n";
+        return false;
+    }
+    // The whole-file decode trims the last page to its granule; the packet path cannot see
+    // granules (core trims), so it may run up to one long block (2048 frames) over.
+    const long over = static_cast<long>(streamed) - wholeFrames;
+    if (over < 0 || over > 2048 || energy <= 0.0 || !garbageRefused) {
+        std::cerr << "stream decoder: " << streamed << " frames against " << wholeFrames
+                  << " whole-file frames, energy " << energy << ", garbage refused " << garbageRefused << '\n';
+        return false;
+    }
+    summary = "stream-frames=" + std::to_string(streamed) + " whole-frames=" + std::to_string(wholeFrames);
+    return true;
+}
+
 }  // namespace
 
 int main() {
@@ -282,6 +383,9 @@ int main() {
         std::cerr << "the Ogg fixture is missing or too small to be one: " << fixturePath << '\n';
         return 1;
     }
+
+    std::string streamSummary;
+    if (!runStreamDecoder(fixture, streamSummary)) return 1;
 
     bool allPassed = true;
     int executed = 0;
@@ -302,6 +406,6 @@ int main() {
     }
     if (!allPassed) return 1;
 
-    std::cout << "native Ogg Vorbis decode contract passed on " << proven << '\n';
+    std::cout << "native Ogg Vorbis decode contract passed on " << proven << "; " << streamSummary << '\n';
     return 0;
 }

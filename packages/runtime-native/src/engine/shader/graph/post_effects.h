@@ -30,6 +30,7 @@ struct PostEffect {
     uint8_t stage = kStageNone;
     DenoiseInput denoiseInput = DenoiseInput::Colour;
 };
+enum class PostTargetFormat : uint8_t { Auto, RG8Unorm, RGBA8Unorm };
 struct PostPass {
     std::shared_ptr<RttState> rtt;
     std::string output;
@@ -51,6 +52,7 @@ struct PostPass {
     // examples/jsm/tsl/display/DenoiseNode.js: a plain Node, as r185's TempNode also was), so its result never sees
     // a half-float round trip. A pass target keeps that value whole only at fp32.
     bool float32 = false;
+    PostTargetFormat targetFormat = PostTargetFormat::Auto;
     float clear = 0;
     bool temporal = false;
     /** The effect whose parameters this pass draws with, read each frame (null: `uniforms` only). */

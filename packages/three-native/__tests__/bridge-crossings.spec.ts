@@ -21,6 +21,7 @@ import {
   defineBrowserClasses,
   eulerFromQuaternion,
 } from "../src/browser-backend.js";
+import { DebugTelemetry } from "../src/debug-telemetry.js";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -574,6 +575,43 @@ describe("per-crossing glue on the Wasm bridge", () => {
   }
   const self: IEngineRef = { key: "5:0:1:1", type: 5 };
 
+  it("reuses the receiver only for a complete handle match", () => {
+    const answer = [5, 1, 1];
+    const { runtime } = answering(answer);
+    expect(runtime.invoke(self, "rotateX", [0])).toBe(self);
+    for (const [word, value] of [
+      [0, 65541],
+      [0, 6],
+      [1, 2],
+      [2, 2],
+    ] as const) {
+      answer[word] = value;
+      expect(runtime.invoke(self, "clone", [])).not.toBe(self);
+      answer[word] = word === 0 ? 5 : 1;
+    }
+  });
+
+  it("decodes a record with a literal __proto__ key and detached numeric lanes", () => {
+    const { module } = growableModule();
+    const v = new DataView(module.HEAPU8.buffer);
+    module.UTF8ToString = () => "__proto__";
+    module._tn_invoke = (_h, _name, _args, _count, out) => {
+      v.setUint32(out, 7, true);
+      v.setBigUint64(out + 40, 1n, true);
+      v.setUint32(out + 48, 128, true);
+      v.setUint32(128, 3, true);
+      v.setUint32(184, 5, true);
+      v.setBigUint64(184 + 40, 2n, true);
+      v.setUint32(184 + 48, 256, true);
+      return 0;
+    };
+    module.HEAPF64.set([3, 7], 32);
+    const record = createWasmRuntime(module).invoke(self, "read", []);
+    module.HEAPF64.fill(0, 32, 34);
+    expect(Object.getPrototypeOf(record)).toBe(Object.prototype);
+    expect(record).toStrictEqual({ ["__proto__"]: [3, 7] });
+  });
+
   it("hands every call zeroed output and diagnostic slots, before and after the memory grows", () => {
     const { runtime, grow, scratch } = answering([5, 7, 9]);
     runtime.invoke(self, "updateMatrixWorld", []);
@@ -699,8 +737,8 @@ describe("Wasm memory growth under the bridge", () => {
 
 describe("shared transform write telemetry", () => {
   it("observes repeated same-value position and quaternion writes without changing their values or crossings", () => {
-    function run(enabled: boolean) {
-      vi.stubEnv("TN_DEBUG", enabled ? "1" : "0");
+    function run(debug: "0" | "1" | "writes") {
+      vi.stubEnv("TN_DEBUG", debug);
       const { runtime, calls, heap, addresses } = memoryRuntime();
       const get = runtime.get;
       runtime.get = (self, property) => (property === "name" ? "" : get(self, property));
@@ -713,12 +751,18 @@ describe("shared transform write telemetry", () => {
       const { position, quaternion } = object;
       const start = calls.length;
       const now = vi.spyOn(performance, "now");
+      // A game writes every moving transform each frame: the debug count is an integer bump per
+      // write, folded into the totals once per `counters()` read, never a recorded observation each.
+      const add = vi.spyOn(DebugTelemetry.prototype, "add");
       position.set(5, 6, 7);
       position.set(5, 6, 7);
       quaternion.set(1, 2, 3, 4);
       quaternion.set(1, 2, 3, 4);
       expect(now).not.toHaveBeenCalled();
+      expect(add.mock.calls.map(([name]) => name)).not.toContain("sharedTransformWrites");
+      expect(add.mock.calls.map(([name]) => name)).not.toContain("unchangedSharedTransformWrites");
       now.mockRestore();
+      add.mockRestore();
       const writes = calls.slice(start);
       const base = addresses.get(engineKey(object)) ?? 0;
       const values = [
@@ -727,12 +771,19 @@ describe("shared transform write telemetry", () => {
       ];
       return { values, writes, counters: browser.counters() };
     }
-    const off = run(false);
-    const on = run(true);
+    const off = run("0");
+    // Plain debug skips the per-write hook: 24,576 writes a frame at 4,096 moving instances kept
+    // PRD-769's web L2 debug cost over budget. `tnDebug=writes` asks for the counts.
+    const debug = run("1");
+    const on = run("writes");
     expect(off.values).toEqual([5, 6, 7, 1, 2, 3, 4]);
-    expect(on.values).toEqual(off.values);
-    expect(on.writes).toEqual(off.writes);
+    for (const arm of [debug, on]) {
+      expect(arm.values).toEqual(off.values);
+      expect(arm.writes).toEqual(off.writes);
+    }
     expect(off.counters).not.toHaveProperty("sharedTransformWrites");
+    expect(debug.counters).not.toHaveProperty("sharedTransformWrites");
+    expect(debug.counters).toHaveProperty("bridgeCrossings");
     expect(on.counters).toMatchObject({
       sharedTransformWrites: 14,
       unchangedSharedTransformWrites: 7,

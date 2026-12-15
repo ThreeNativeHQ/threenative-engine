@@ -367,52 +367,70 @@ static LocalVertex localVertex(Program& v, const VertexVariant& variant, bool wi
     if (variant.skinned) {
         // getSkinnedPosition and getSkinnedNormalAndTangent, operand for operand.
         const uint32_t bones = v.storageBuffer(previous + "boneMatrices", Type::mat(4, 4));
-        ExprId base = v.construct(Type::u32(), {v.uniform(previous + "boneBase", Type::f32())});
-        ExprId bindMatrix = v.uniform("bindMatrix", Type::mat(4, 4));
-        ExprId bindMatrixInverse = v.uniform("bindMatrixInverse", Type::mat(4, 4));
+        ExprId baseExpr = v.construct(Type::u32(), {v.uniform(previous + "boneBase", Type::f32())});
+        ExprId bindMatrix = kInvalid;
+        ExprId bindMatrixInverse = kInvalid;
         if (variant.skinInstanceValues) {
-            // A grouped shadow caster's palette base and bind pair, one nine-vec4 record per instance: the
-            // frame's own palette is shared by every page, so only these values move per caster.
+            // A grouped shadow caster's palette base (plus optional bind pair when non-identity):
+            // 1 vec4 per instance when skinIdentityBind, else 9 vec4s per instance.
             const uint32_t skin = v.storageBuffer("shadowSkin", Type::vec(4));
-            const ExprId at = v.add(base, v.mul(instanceSlotIndex(v, variant), v.construct(Type::u32(), {v.constant(9)})));
+            const uint32_t stride = variant.skinIdentityBind ? 1 : 9;
+            const ExprId at = v.add(baseExpr, v.mul(instanceSlotIndex(v, variant), v.construct(Type::u32(), {v.constant(int32_t(stride))})));
             const auto record = [&](int index) {
                 return v.loadStorage(skin, v.add(at, v.construct(Type::u32(), {v.constant(index)})));
             };
-            base = v.construct(Type::u32(), {v.swizzle(record(0), "x")});
-            const auto columns = [&](int first) {
-                return v.construct(Type::mat(4, 4),
-                                   {record(first), record(first + 1), record(first + 2), record(first + 3)});
-            };
-            bindMatrix = columns(1);
-            bindMatrixInverse = columns(5);
-        } else if (variant.skinnedPalette) {
-            const ExprId stride = v.construct(Type::u32(), {v.uniform("boneStride", Type::f32())});
-            base = v.add(base, v.mul(instanceSlotIndex(v, variant), stride));
-        }
-        const ExprId index = v.attribute("skinIndex", Type::vec(4, Type::Scalar::U32));
-        const ExprId weight = v.attribute("skinWeight", Type::vec(4));
-        ExprId bone[4], w[4];
-        for (int k = 0; k < 4; ++k) {
-            const char lane[2] = {"xyzw"[k], 0};
-            bone[k] = v.loadStorage(bones, v.add(base, v.swizzle(index, lane)));
-            w[k] = v.swizzle(weight, lane);
-        }
-        const ExprId skinVertex = v.mul(bindMatrix, v.construct(Type::vec(4), {position, v.constant(1.0f)}));
-        ExprId skinned = kInvalid;
-        for (int k = 0; k < 4; ++k) {
-            const ExprId term = v.mul(v.mul(bone[k], w[k]), skinVertex);
-            skinned = skinned == kInvalid ? term : v.add(skinned, term);
-        }
-        position = v.swizzle(v.mul(bindMatrixInverse, skinned), "xyz");
-        if (withNormal) {
-            ExprId skinMatrix = kInvalid;
-            for (int k = 0; k < 4; ++k) {
-                const ExprId term = v.mul(w[k], bone[k]);
-                skinMatrix = skinMatrix == kInvalid ? term : v.add(skinMatrix, term);
+            baseExpr = v.construct(Type::u32(), {v.swizzle(record(0), "x")});
+            if (!variant.skinIdentityBind) {
+                const auto columns = [&](int first) {
+                    return v.construct(Type::mat(4, 4),
+                                       {record(first), record(first + 1), record(first + 2), record(first + 3)});
+                };
+                bindMatrix = columns(1);
+                bindMatrixInverse = columns(5);
             }
-            skinMatrix = v.mul(v.mul(bindMatrixInverse, skinMatrix), bindMatrix);
-            // transformDirection: normalize((matrix * vec4(direction, 0)).xyz)
-            normal = v.call("normalize", {v.swizzle(v.mul(skinMatrix, v.construct(Type::vec(4), {normal, v.constant(0.0f)})), "xyz")});
+        } else {
+            if (!variant.skinIdentityBind) {
+                bindMatrix = v.uniform("bindMatrix", Type::mat(4, 4));
+                bindMatrixInverse = v.uniform("bindMatrixInverse", Type::mat(4, 4));
+            }
+            if (variant.skinnedPalette) {
+                const ExprId stride = v.construct(Type::u32(), {v.uniform("boneStride", Type::f32())});
+                baseExpr = v.add(baseExpr, v.mul(instanceSlotIndex(v, variant), stride));
+            }
+        }
+        // Materialize base, index, weight, and bind-transformed inputs before branching on non-zero weights.
+        const ExprId base = v.load(v.var(Type::u32(), baseExpr));
+        const ExprId index = v.load(v.var(Type::vec(4, Type::Scalar::U32), v.attribute("skinIndex", Type::vec(4, Type::Scalar::U32))));
+        const ExprId weight = v.load(v.var(Type::vec(4), v.attribute("skinWeight", Type::vec(4))));
+        const ExprId pos4 = v.construct(Type::vec(4), {position, v.constant(1.0f)});
+        const ExprId skinVertex = v.load(v.var(Type::vec(4),
+            variant.skinIdentityBind ? pos4 : v.mul(bindMatrix, pos4)));
+        ExprId skinNormal = kInvalid;
+        if (withNormal) {
+            const ExprId norm4 = v.construct(Type::vec(4), {normal, v.constant(0.0f)});
+            skinNormal = v.load(v.var(Type::vec(4),
+                variant.skinIdentityBind ? norm4 : v.mul(bindMatrix, norm4)));
+        }
+        const ExprId w0 = v.swizzle(weight, "x");
+        const ExprId bone0 = v.loadStorage(bones, v.add(base, v.swizzle(index, "x")));
+        const VarId skinnedVar = v.var(Type::vec(4), v.mul(v.mul(bone0, skinVertex), w0));
+        VarId normVar{};
+        if (withNormal) normVar = v.var(Type::vec(4), v.mul(v.mul(bone0, skinNormal), w0));
+        for (int k = 1; k < 4; ++k) {
+            const char lane[2] = {"xyzw"[k], 0};
+            const ExprId wk = v.swizzle(weight, lane);
+            v.If(v.less(v.constant(0.0f), wk), [&] {
+                const ExprId bk = v.loadStorage(bones, v.add(base, v.swizzle(index, lane)));
+                v.assign(skinnedVar, v.add(v.load(skinnedVar), v.mul(v.mul(bk, skinVertex), wk)));
+                if (withNormal)
+                    v.assign(normVar, v.add(v.load(normVar), v.mul(v.mul(bk, skinNormal), wk)));
+            });
+        }
+        const ExprId skinnedSum = v.load(skinnedVar);
+        position = v.swizzle(variant.skinIdentityBind ? skinnedSum : v.mul(bindMatrixInverse, skinnedSum), "xyz");
+        if (withNormal) {
+            const ExprId normSum = v.load(normVar);
+            normal = v.call("normalize", {v.swizzle(variant.skinIdentityBind ? normSum : v.mul(bindMatrixInverse, normSum), "xyz")});
         }
     }
     // Palette matrices are world-space (identity placement) or rig-relative: placement must be
@@ -948,12 +966,15 @@ static ExprId noisePhi(Program& f, Tsl& t) {
     return f.mul(noise, t.f(6.28318530718f));
 }
 
-// vogelDiskSample(i, 5, phi): r = sqrt((i + 0.5) / 5), theta = i * goldenAngle + phi.
-static ExprId vogelDisk(Program& f, Tsl& t, int i, ExprId phi) {
-    const ExprId index = t.f(static_cast<float>(i));
-    const ExprId r = f.call("sqrt", {f.div(f.add(index, t.f(0.5f)), t.f(5.0f))});
-    const ExprId theta = f.add(f.mul(index, t.f(2.399963229728653f)), phi);
-    return f.mul(f.construct(Type::vec(2), {f.call("cos", {theta}), f.call("sin", {theta})}), r);
+// vogelDiskSample(i, 5, phi): rotate precomputed unit disk offsets (ox_i, oy_i) by (cosPhi, sinPhi).
+static ExprId vogelDiskRotated(Program& f, Tsl& t, int i, ExprId cosPhi, ExprId sinPhi) {
+    const double r = std::sqrt((double(i) + 0.5) / 5.0);
+    const double angle = double(i) * 2.399963229728653;
+    const float ox = static_cast<float>(r * std::cos(angle));
+    const float oy = static_cast<float>(r * std::sin(angle));
+    const ExprId x = f.sub(f.mul(t.f(ox), cosPhi), f.mul(t.f(oy), sinPhi));
+    const ExprId y = f.add(f.mul(t.f(ox), sinPhi), f.mul(t.f(oy), cosPhi));
+    return f.construct(Type::vec(2), {x, y});
 }
 
 // A receiver marked twoSidedFoliage (PRD-651) looks its shadow up where it stands: Unreal's subsurface and
@@ -985,9 +1006,11 @@ static ExprId shadowFactor(Program& f, Tsl& t, std::size_t index, ExprId positio
     const ExprId texelSize = f.div(f.construct(Type::vec(2), {t.f(1)}), f.uniform(at + "ShadowMapSize", Type::vec(2)));
     const ExprId radiusScaled = f.mul(f.uniform(at + "ShadowRadius", Type::f32()), texelSize);
     const ExprId phi = noisePhi(f, t);
+    const ExprId cosPhi = f.load(f.var(Type::f32(), f.call("cos", {phi})));
+    const ExprId sinPhi = f.load(f.var(Type::f32(), f.call("sin", {phi})));
     ExprId sum = kInvalid;
     for (int i = 0; i < 5; ++i) {
-        const ExprId disk = vogelDisk(f, t, i, phi);
+        const ExprId disk = vogelDiskRotated(f, t, i, cosPhi, sinPhi);
         const ExprId tap = f.sampleCompare(map, f.add(uv, f.mul(disk, radiusScaled)), z);
         sum = sum == kInvalid ? tap : f.add(sum, tap);
     }
@@ -1028,9 +1051,11 @@ static ExprId pointShadowFactor(Program& f, Tsl& t, std::size_t index, ExprId po
     const ExprId tangent = f.call("normalize", {f.call("cross", {direction, axis})});
     const ExprId bitangent = f.call("cross", {direction, tangent});
     const ExprId phi = noisePhi(f, t);
+    const ExprId cosPhi = f.load(f.var(Type::f32(), f.call("cos", {phi})));
+    const ExprId sinPhi = f.load(f.var(Type::f32(), f.call("sin", {phi})));
     ExprId sum = kInvalid;
     for (int i = 0; i < 5; ++i) {
-        const ExprId disk = vogelDisk(f, t, i, phi);
+        const ExprId disk = vogelDiskRotated(f, t, i, cosPhi, sinPhi);
         const ExprId offset = f.mul(f.add(f.mul(tangent, f.swizzle(disk, "x")), f.mul(bitangent, f.swizzle(disk, "y"))), texelSize);
         const ExprId sample = f.add(direction, offset);
         const ExprId flipped = f.construct(Type::vec(3), {f.swizzle(sample, "x"), f.neg(f.swizzle(sample, "y")), f.swizzle(sample, "z")});
@@ -1232,7 +1257,8 @@ static ExprId lampSoftShadowFactor(Program& f, Tsl& t, std::size_t index, ExprId
 // VirtualShadowNode's stock PCF filter and coarse-to-fine guarded blending. Physical pages
 // replace only the texture addressing; all coordinates and filter operations remain level-local.
 static ExprId virtualShadowFactor(Program& f, Tsl& t, std::size_t index, int levels,
-                                  ExprId positionWorld, ExprId normalWorld, bool leaf, bool sourceAngle) {
+                                  ExprId positionWorld, ExprId normalWorld, bool leaf, bool sourceAngle,
+                                  ExprId prePixelX = kInvalid, ExprId prePixelY = kInvalid, ExprId prePlane = kInvalid) {
     const std::string at = "light" + std::to_string(index);
     const uint32_t map = f.textureDepth("vsm" + std::to_string(index));
     const uint32_t table = f.storageBuffer("vsmTable" + std::to_string(index), Type::vec(4));
@@ -1240,11 +1266,13 @@ static ExprId virtualShadowFactor(Program& f, Tsl& t, std::size_t index, int lev
     const ExprId world = shadowWorld(f, positionWorld, normalWorld, at, leaf);
     // The receiver's pixel: the world steps one pixel right and one pixel down take (outside every branch,
     // where a derivative is defined). Materialize via vars so WgslEmitter does not emit dpdx/dpdy lazily
-    // inside divergent per-pixel shadow branches (e.g. `if (0 < blockerCount)`).
-    const ExprId pixelX = f.load(f.var(Type::vec(3), f.call("dFdx", {positionWorld})));
-    const ExprId pixelY = f.load(f.var(Type::vec(3), f.call("dFdy", {positionWorld})));
-    const ExprId plane = f.load(f.var(Type::vec(3), f.call("cross", {pixelX, pixelY})));
+    // inside divergent per-pixel shadow branches (e.g. `if (0 < blockerCount)` or a sun facing branch).
+    const ExprId pixelX = prePixelX != kInvalid ? prePixelX : f.load(f.var(Type::vec(3), f.call("dFdx", {positionWorld})));
+    const ExprId pixelY = prePixelY != kInvalid ? prePixelY : f.load(f.var(Type::vec(3), f.call("dFdy", {positionWorld})));
+    const ExprId plane = prePlane != kInvalid ? prePlane : f.load(f.var(Type::vec(3), f.call("cross", {pixelX, pixelY})));
     const ExprId phi = noisePhi(f, t);
+    const ExprId cosPhi = f.load(f.var(Type::f32(), f.call("cos", {phi})));
+    const ExprId sinPhi = f.load(f.var(Type::f32(), f.call("sin", {phi})));
     // Finest level first: a level that holds the whole weight left skips every coarser one, so a pixel
     // inside the finest window reads one level, and one in a blend band reads two. The weights are the
     // coarse-to-fine mix chain unrolled: finest * w0 + (1 - w0) * (next * w1 + ...).
@@ -1300,9 +1328,12 @@ static ExprId virtualShadowFactor(Program& f, Tsl& t, std::size_t index, int lev
         auto sampleLayer = [&](bool moving) {
         const ExprId resolution = moving ? f.swizzle(mover, "z") : mapSize;
         auto pcf = [&] {
+        const ExprId invAtlasEdge = f.load(f.var(Type::f32(), f.div(t.f(1), f.swizzle(params, "z"))));
+        const ExprId radiusOverRes = f.load(f.var(Type::f32(), f.div(radius, resolution)));
+        const ExprId scaledSlopeBias = f.load(f.var(Type::f32(), f.mul(slopeBias, f.div(mapSize, resolution))));
         ExprId sum = kInvalid;
         for (int tap = 0; tap < 5; ++tap) {
-            const ExprId sampleUv = f.call("clamp", {f.add(uv, f.mul(vogelDisk(f, t, tap, phi), f.div(radius, resolution))),
+            const ExprId sampleUv = f.call("clamp", {f.add(uv, f.mul(vogelDiskRotated(f, t, tap, cosPhi, sinPhi), radiusOverRes)),
                 f.construct(Type::vec(2), {t.f(0)}), f.construct(Type::vec(2), {t.f(1)})});
             const ExprId grid = f.mul(sampleUv, tiles);
             const ExprId tile = f.call("min", {f.call("floor", {grid}), f.construct(Type::vec(2), {f.sub(tiles, t.f(1))})});
@@ -1311,9 +1342,9 @@ static ExprId virtualShadowFactor(Program& f, Tsl& t, std::size_t index, int lev
             const ExprId entry = f.loadStorage(table, f.construct(Type::u32(), {pageIndex}));
             const ExprId local = f.mul(f.sub(grid, tile), f.swizzle(params, "x"));
             const ExprId atlasUv = moving
-                ? f.div(f.add(f.swizzle(mover, "xy"), f.mul(sampleUv, resolution)), f.swizzle(params, "z"))
-                : f.div(f.add(f.add(f.swizzle(entry, "xy"), f.construct(Type::vec(2), {f.swizzle(params, "y")})), local), f.swizzle(params, "z"));
-            const ExprId z = f.sub(baseZ, f.mul(f.mul(slopeBias, f.div(mapSize, resolution)), f.swizzle(entry, "w")));
+                ? f.mul(f.add(f.swizzle(mover, "xy"), f.mul(sampleUv, resolution)), invAtlasEdge)
+                : f.mul(f.add(f.add(f.swizzle(entry, "xy"), f.construct(Type::vec(2), {f.swizzle(params, "y")})), local), invAtlasEdge);
+            const ExprId z = f.sub(baseZ, f.mul(scaledSlopeBias, f.swizzle(entry, "w")));
             const ExprId value = f.select(f.less(t.f(0), f.swizzle(entry, "z")), f.sampleCompare(map, atlasUv, z), t.f(1));
             sum = sum == kInvalid ? value : f.add(sum, value);
         }
@@ -1449,7 +1480,9 @@ static ExprId virtualShadowFactor(Program& f, Tsl& t, std::size_t index, int lev
         // Its pass runs only while a caster moves.
         const VarId combined = f.var(Type::f32(), sampleLayer(false));
         f.If(f.less(t.f(0), f.swizzle(mover, "w")), [&] {
-            f.assign(combined, f.call("min", {f.load(combined), sampleLayer(true)}));
+            f.If(f.less(t.f(0), f.load(combined)), [&] {
+                f.assign(combined, f.call("min", {f.load(combined), sampleLayer(true)}));
+            });
         });
         ExprId value = f.load(combined);
         value = f.select(f.less(f.swizzle(uv, "x"), t.f(0)), t.f(1), value);
@@ -1466,40 +1499,83 @@ static ExprId virtualShadowFactor(Program& f, Tsl& t, std::size_t index, int lev
     return f.load(accumulated);
 }
 
-// `kind` upper case: the light casts a shadow this mesh receives; `positionWorld` is then read.
-static Incoming incoming(Program& f, Tsl& t, char kind, std::size_t index, ExprId positionView,
-                         ExprId positionWorld = kInvalid, ExprId normalWorld = kInvalid, bool leaf = false, bool lampSize = false) {
+static bool lightBranches(char kind, bool canSkipBackface) {
+    if (kind == LightLayout::kExcluded) return false;
+    if (kind == 'p' || kind == 's' || kind == 'P' || kind == 'S' || kind == 'Q' || kind == 'R') return true;
+    return canSkipBackface;
+}
+
+// Emits direct lighting per light with range, spot-cone, and N.L early-outs before PCF shadow taps and BRDF math.
+// `shadowFactor` / `pointShadowFactor` emit `textureSampleCompareLevel` (valid in non-uniform control flow) with no
+// screen derivatives; `lampSoftShadowFactor` and VSM screen derivatives are hoisted into uniform flow beforehand.
+template <typename Shade>
+static void emitDirectLight(Program& f, Tsl& t, char kind, std::size_t index, ExprId fragmentView,
+                            ExprId positionWorld, ExprId lightNormal, ExprId lightNormWorld,
+                            ExprId vsmPixelX, ExprId vsmPixelY, ExprId vsmPlane,
+                            bool leaf, bool lampSize, bool canSkipBackface, Shade&& shade) {
     const std::string at = "light" + std::to_string(index);
-    ExprId color = f.uniform(at + "Color", Type::vec(3));
-    if (kind >= '1' && kind <= '@') {  // '1'..'8' PCF, '9'..'@' the source-angle filter: the level count past '0' or '8'
-        const bool sourceAngle = kind > '8';
-        color = f.mul(color, virtualShadowFactor(f, t, index, kind - (sourceAngle ? '8' : '0'), positionWorld, normalWorld,
-                                                 leaf, sourceAngle));
-        kind = 'd';
+    const ExprId baseColor = f.uniform(at + "Color", Type::vec(3));
+    if (kind == 'p' || kind == 's' || kind == 'P' || kind == 'S' || kind == 'Q' || kind == 'R') {
+        const bool isSoft = kind == 'Q' || kind == 'R';
+        const bool isSpot = kind == 's' || kind == 'S' || kind == 'R';
+        const bool isCube = kind == 'Q' || kind == 'P';
+        const ExprId softShadow = isSoft
+            ? f.load(f.var(Type::f32(), lampSoftShadowFactor(f, t, index, positionWorld, lightNormWorld, isCube, leaf)))
+            : kInvalid;
+        const ExprId lightVector = f.sub(f.uniform(at + "Position", Type::vec(3)), fragmentView);
+        const ExprId distSq = t.dot(lightVector, lightVector);
+        const ExprId cutoff = f.uniform(at + "Distance", Type::f32());
+        const ExprId rangeOk = f.select(f.less(t.f(0), cutoff), f.sub(f.mul(cutoff, cutoff), distSq), t.f(1));
+        f.If(f.less(t.f(0), rangeOk), [&] {
+            const ExprId invDist = f.load(f.var(Type::f32(), f.call("inverseSqrt", {f.call("max", {distSq, t.f(1e-12f)})})));
+            const ExprId direction = f.load(f.var(Type::vec(3), f.mul(lightVector, invDist)));
+            const ExprId distance = f.mul(distSq, invDist);
+            ExprId spot = kInvalid;
+            if (isSpot) {
+                const ExprId angleCos = t.dot(direction, f.call("normalize", {f.uniform(at + "Axis", Type::vec(3))}));
+                spot = f.load(f.var(Type::f32(),
+                    f.call("smoothstep", {f.uniform(at + "ConeCos", Type::f32()),
+                                          f.uniform(at + "PenumbraCos", Type::f32()), angleCos})));
+            }
+            ExprId active = kInvalid;
+            if (spot != kInvalid && canSkipBackface) active = f.mul(spot, t.saturate(t.dot(lightNormal, direction)));
+            else if (spot != kInvalid) active = spot;
+            else if (canSkipBackface) active = t.dot(lightNormal, direction);
+            const auto emitInner = [&] {
+                const ExprId falloff = f.div(t.f(1), f.call("max", {f.call("pow", {distance, f.uniform(at + "Decay", Type::f32())}), t.f(0.01f)}));
+                const ExprId cut = f.mul(falloff, t.pow2(t.saturate(t.oneMinus(t.pow2(f.div(distSq, f.mul(cutoff, cutoff)))))));
+                const ExprId attenuation = f.select(f.less(t.f(0), cutoff), cut, falloff);
+                const ExprId sourceRadius = lampSize ? f.uniform(at + "SourceRadius", Type::f32()) : kInvalid;
+                ExprId color = baseColor;
+                if (isSoft) color = f.mul(color, softShadow);
+                else if (kind == 'P') color = f.mul(color, pointShadowFactor(f, t, index, positionWorld, lightNormWorld, leaf));
+                else if (kind == 'S') color = f.mul(color, shadowFactor(f, t, index, positionWorld, lightNormWorld, leaf));
+                color = f.mul(color, attenuation);
+                if (spot != kInvalid) color = f.mul(color, spot);
+                shade(Incoming{direction, color, sourceRadius, attenuation});
+            };
+            if (active != kInvalid) f.If(f.less(t.f(0), active), emitInner);
+            else emitInner();
+        });
+        return;
     }
-    if (kind == 'Q' || kind == 'R') {  // a lamp with sourceRadiusShadowFilter: 'Q' point, 'R' spot
-        color = f.mul(color, lampSoftShadowFactor(f, t, index, positionWorld, normalWorld, kind == 'Q', leaf));
-        kind = kind == 'Q' ? 'p' : 's';
-    }
-    if (kind >= 'A' && kind <= 'Z') {
-        const ExprId shadow = kind == 'P' ? pointShadowFactor(f, t, index, positionWorld, normalWorld, leaf)
-                                          : shadowFactor(f, t, index, positionWorld, normalWorld, leaf);
-        color = f.mul(color, shadow); // colorNode.mul(shadowNode)
-        kind = static_cast<char>(kind - 'A' + 'a');
-    }
-    if (kind == 'd') return {f.call("normalize", {f.uniform(at + "Direction", Type::vec(3))}), color};
-    const ExprId lightVector = f.sub(f.uniform(at + "Position", Type::vec(3)), positionView);
-    const ExprId direction = f.call("normalize", {lightVector});
-    const ExprId distance = f.call("length", {lightVector});
-    const ExprId cutoff = f.uniform(at + "Distance", Type::f32());
-    const ExprId falloff = f.div(t.f(1), f.call("max", {f.call("pow", {distance, f.uniform(at + "Decay", Type::f32())}), t.f(0.01f)}));
-    const ExprId cut = f.mul(falloff, t.pow2(t.saturate(t.oneMinus(t.pow2(t.pow2(f.div(distance, cutoff)))))));
-    const ExprId attenuation = f.select(f.less(t.f(0), cutoff), cut, falloff);
-    const ExprId sourceRadius = lampSize ? f.uniform(at + "SourceRadius", Type::f32()) : kInvalid;
-    if (kind == 'p') return {direction, f.mul(color, attenuation), sourceRadius, attenuation};
-    const ExprId angleCos = t.dot(direction, f.call("normalize", {f.uniform(at + "Axis", Type::vec(3))}));
-    const ExprId spot = f.call("smoothstep", {f.uniform(at + "ConeCos", Type::f32()), f.uniform(at + "PenumbraCos", Type::f32()), angleCos});
-    return {direction, f.mul(f.mul(color, spot), attenuation), sourceRadius, attenuation};
+    const ExprId rawDir = f.call("normalize", {f.uniform(at + "Direction", Type::vec(3))});
+    const ExprId direction = canSkipBackface ? f.load(f.var(Type::vec(3), rawDir)) : rawDir;
+    const auto emitDir = [&] {
+        ExprId color = baseColor;
+        if (kind >= '1' && kind <= '@') {
+            const bool sourceAngle = kind > '8';
+            color = f.mul(color, virtualShadowFactor(f, t, index, kind - (sourceAngle ? '8' : '0'),
+                positionWorld, lightNormWorld, leaf, sourceAngle, vsmPixelX, vsmPixelY, vsmPlane));
+        } else if (kind >= 'A' && kind <= 'Z') {
+            const ExprId shadow = kind == 'P' ? pointShadowFactor(f, t, index, positionWorld, lightNormWorld, leaf)
+                                              : shadowFactor(f, t, index, positionWorld, lightNormWorld, leaf);
+            color = f.mul(color, shadow);
+        }
+        shade(Incoming{direction, color});
+    };
+    if (canSkipBackface) f.If(f.less(t.f(0), t.dot(lightNormal, direction)), emitDir);
+    else emitDir();
 }
 
 // NodeMaterial.depthNode: the fragment's own depth (frag_depth), on every material program that takes node slots.
@@ -1754,19 +1830,27 @@ static StandardPrograms buildStandardProgram(const StandardMaterial& material, b
     // colour with its shadow, with no N.L and no 1/pi. UE 5.8.3: Engine/Shaders/Private/Substrate/
     // SubstrateEvaluation.ush:881-899 (the SSS_TYPE_TWO_SIDED_WRAP branch); Opacity 1 keeps the light's own shadow.
     const ExprId subsurface = variant.twoSidedFoliage ? f.uniform("subsurfaceColor", Type::vec(3)) : kInvalid;
-    // A lamp shades only the fragments its range reaches: past the cutoff its attenuation is exactly 0, so the branch
-    // changes no pixel. UE 5.8.3: Engine/Shaders/Private/DeferredLightingCommon.ush:334-344 (`BRANCH if( LightMask > 0 )`).
-    // Unbranched, 16 torches cost every fragment 16 GGX lobes: 195 of 203 ms of the scene pass on an Iris Xe (stress lab,
-    // ledger #332). A lamp with a shadow keeps the straight path: its shadow taps need uniform control flow.
-    const auto ranged = [&](std::size_t i) { return lights.kinds[i] == 'p' || lights.kinds[i] == 's'; };
+    // A lamp or directional light skips shadow sampling and direct BRDF on fragments outside its range/cone
+    // (or facing away when neither twoSidedFoliage nor clearcoat applies). UE 5.8.3:
+    // Engine/Shaders/Private/DeferredLightingCommon.ush:334-344 (`BRANCH if( LightMask > 0 )`).
+    const bool canSkipBackface = subsurface == kInvalid && !coated;
     bool branches = false;
-    for (std::size_t i = 0; i < lights.kinds.size(); ++i) branches = branches || ranged(i);
+    bool hasVsm = false;
+    for (std::size_t i = 0; i < lights.kinds.size(); ++i) {
+        const char k = lights.kinds[i];
+        branches = branches || lightBranches(k, canSkipBackface);
+        hasVsm = hasVsm || (k != LightLayout::kExcluded && k >= '1' && k <= '@');
+    }
     // What every light reads is evaluated once, before the first branch: a value first used inside a branch would be
     // computed there, and a texture sample or a derivative must not run in a branch.
     const auto held = [&](ExprId value) {
         return branches && value != kInvalid ? f.load(f.var(f.expr(value).type, value)) : value;
     };
     const ExprId lightNormal = held(n), lightView = held(positionViewDirection), lightLambert = held(brdfLambert);
+    const ExprId lightNormWorld = held(normalWorld);
+    const ExprId vsmPixelX = hasVsm ? f.load(f.var(Type::vec(3), f.call("dFdx", {positionWorld}))) : kInvalid;
+    const ExprId vsmPixelY = hasVsm ? f.load(f.var(Type::vec(3), f.call("dFdy", {positionWorld}))) : kInvalid;
+    const ExprId vsmPlane = hasVsm ? f.load(f.var(Type::vec(3), f.call("cross", {vsmPixelX, vsmPixelY}))) : kInvalid;
     const ExprId lightAlbedo = held(diffuseContribution), lightRoughness = held(roughness);
     const ExprId lightF0 = held(f0Dielectric), lightF90 = held(specularF90), lightWeight = held(multiScatteringCompensation);
     const Surface lightSurface{lightNormal, lightView, lightRoughness, held(surface.f0), lightF90, dfg,
@@ -1782,8 +1866,7 @@ static StandardPrograms buildStandardProgram(const StandardMaterial& material, b
     };
     for (std::size_t i = 0; i < lights.kinds.size(); ++i) {
         if (lights.kinds[i] == LightLayout::kExcluded) continue;  // not in the material's lightsNode
-        const Incoming light = incoming(f, t, lights.kinds[i], i, fragmentView, positionWorld, normalWorld, variant.leafReceiver, variant.roughDiffuse);
-        const auto shade = [&] {
+        const auto shade = [&](const Incoming& light) {
         const ExprId irradiance = f.mul(t.saturate(t.dot(lightNormal, light.direction)), light.color);
         // PhysicalLightingModel.direct :675-678: F_Schlick on the specular interface at dotVH, which the
         // diffuse layer loses.
@@ -1817,8 +1900,8 @@ static StandardPrograms buildStandardProgram(const StandardMaterial& material, b
             accumulate(clearcoatSpecularDirect, coatSum, f.mul(ccIrradiance, brdfGgx(t, lightCoat, light.direction)));
         }
         };
-        if (ranged(i)) f.If(f.less(t.f(0), light.mask), shade);
-        else shade();
+        emitDirectLight(f, t, lights.kinds[i], i, fragmentView, positionWorld, lightNormal, lightNormWorld,
+                        vsmPixelX, vsmPixelY, vsmPlane, variant.leafReceiver, variant.roughDiffuse, canSkipBackface, shade);
     }
     if (branches) {
         directDiffuse = f.load(diffuseSum);
@@ -2051,13 +2134,23 @@ StandardPrograms buildLit(bool phong, const VertexVariant& variant, const LightL
     const ExprId fragmentView = f.varying("positionView", Type::vec(3));
     const ExprId shininess = phong ? f.call("max", {f.uniform("shininess", Type::f32()), t.f(1e-4f)}) : kInvalid;
     ExprId directDiffuse = f.construct(Type::vec(3), {t.f(0)}), directSpecular = directDiffuse;
-    // As in buildStandardProgram: an unshadowed lamp shades only the fragments its range reaches, and what every light
-    // reads (a normal map, a colour texel) is evaluated once, before the first branch.
-    const auto ranged = [&](std::size_t i) { return lights.kinds[i] == 'p' || lights.kinds[i] == 's'; };
+    // As in buildStandardProgram: lamps and directional lights skip shadows and direct BRDF outside reach or N.L <= 0,
+    // and shared reads plus VSM screen derivatives are evaluated once before the first branch.
     bool branches = false;
-    for (std::size_t i = 0; i < lights.kinds.size(); ++i) branches = branches || ranged(i);
-    const auto held = [&](ExprId value) { return branches ? f.load(f.var(f.expr(value).type, value)) : value; };
+    bool hasVsm = false;
+    for (std::size_t i = 0; i < lights.kinds.size(); ++i) {
+        const char k = lights.kinds[i];
+        branches = branches || lightBranches(k, true);
+        hasVsm = hasVsm || (k != LightLayout::kExcluded && k >= '1' && k <= '@');
+    }
+    const auto held = [&](ExprId value) {
+        return branches && value != kInvalid ? f.load(f.var(f.expr(value).type, value)) : value;
+    };
     const ExprId lightNormal = held(n), lightView = held(positionViewDirection), lightLambert = held(brdfLambert);
+    const ExprId lightNormWorld = held(normalWorld);
+    const ExprId vsmPixelX = hasVsm ? f.load(f.var(Type::vec(3), f.call("dFdx", {positionWorld}))) : kInvalid;
+    const ExprId vsmPixelY = hasVsm ? f.load(f.var(Type::vec(3), f.call("dFdy", {positionWorld}))) : kInvalid;
+    const ExprId vsmPlane = hasVsm ? f.load(f.var(Type::vec(3), f.call("cross", {vsmPixelX, vsmPixelY}))) : kInvalid;
     const VarId diffuseSum = branches ? f.var(Type::vec(3), directDiffuse) : VarId{};
     const VarId specularSum = branches && phong ? f.var(Type::vec(3), directSpecular) : VarId{};
     const auto accumulate = [&](ExprId& sum, VarId var, ExprId term) {
@@ -2066,16 +2159,15 @@ StandardPrograms buildLit(bool phong, const VertexVariant& variant, const LightL
     };
     for (std::size_t i = 0; i < lights.kinds.size(); ++i) {
         if (lights.kinds[i] == LightLayout::kExcluded) continue;  // not in the material's lightsNode
-        const Incoming light = incoming(f, t, lights.kinds[i], i, fragmentView, positionWorld, normalWorld, variant.leafReceiver);
-        const auto shade = [&] {
+        const auto shade = [&](const Incoming& light) {
             const ExprId irradiance = f.mul(t.saturate(t.dot(lightNormal, light.direction)), light.color);
             accumulate(directDiffuse, diffuseSum, f.mul(irradiance, lightLambert));
             if (phong)
                 accumulate(directSpecular, specularSum, f.mul(irradiance, brdfBlinnPhong(t, lightNormal, lightView, light.direction,
                                                                                        f.uniform("specular", Type::vec(3)), shininess)));
         };
-        if (ranged(i)) f.If(f.less(t.f(0), light.mask), shade);
-        else shade();
+        emitDirectLight(f, t, lights.kinds[i], i, fragmentView, positionWorld, lightNormal, lightNormWorld,
+                        vsmPixelX, vsmPixelY, vsmPlane, variant.leafReceiver, false, true, shade);
     }
     if (branches) {
         directDiffuse = f.load(diffuseSum);

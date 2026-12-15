@@ -251,22 +251,54 @@
     {
       "aliases": [],
       "constraints": [
-        "the input must be a static self-contained GLB with at least one punctual light"
+        "the input must be a static self-contained GLB with at least one punctual light",
+        "`backend` defaults to `\"auto\"`: CUDA when the build machine has nvcc, an NVIDIA GPU and a 512x512+ atlas (64x64+ with bounce light), checked by a CPU re-bake of a sample, else the CPU with the reason in the compile report; output is the same portable KTX2 either way; `\"cuda\"` fails the build instead of falling back, `\"cpu\"` never touches CUDA",
+        "bounce light is on by default like Unreal Lightmass (`bounces: 3`, `samples: 64`, filtered inside each UV chart); `bounces: 0` bakes direct light only; `ambientOcclusion` is off by default, `true` takes the Lightmass defaults (2 m reach, 0.5 direct, 1 indirect); bounce albedo is base colour x (1 - metallic), so a glTF default (metallic 1) material reflects none"
       ],
       "example": "const pass = lightmapPass({ atlasSize: 1024, padding: 2 });",
       "importPath": "@threenative/assets",
       "kind": "function",
       "overrides": [],
       "package": "@threenative/assets",
-      "members": ["options.atlasSize: number", "options.padding: number"],
+      "members": [
+        "options.ambientOcclusion?: boolean | Partial<IAmbientOcclusion>",
+        "options.atlasSize: number",
+        "options.backend?: LightmapBackend",
+        "options.bounces?: number",
+        "options.padding: number",
+        "options.samples?: number"
+      ],
       "signature": "export function lightmapPass(options: ILightmapPassOptions): IAssetPass { … }",
       "situations": [
         "add baked static lighting to a model",
-        "generate TEXCOORD_1 data for a lightmapped scene"
+        "generate TEXCOORD_1 data for a lightmapped scene",
+        "bake a large lightmap faster on an NVIDIA GPU with CUDA",
+        "bake bounce light (global illumination) and ambient occlusion into a static scene"
       ],
       "summary": "Generates lightmap UVs and bakes a static GLB's lightmap atlas.",
       "supersedes": [],
       "symbol": "lightmapPass"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "Apply directly to web GLBs before publishing. Requires Meshopt and WebP support. Do not run a lossy model cook first.",
+        "Keeps custom extensions, already compressed models and files without savings unchanged. Only eligible 8-bit PNGs convert to lossless WebP. JPEG bytes stay intact."
+      ],
+      "example": "const pass = losslessWebModelPass();",
+      "importPath": "@threenative/assets",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/assets",
+      "signature": "export function losslessWebModelPass(): IAssetPass { … }",
+      "situations": [
+        "lossless web GLB compression",
+        "compress a model without quantization",
+        "shrink GLB download without changing geometry or texture pixels"
+      ],
+      "summary": "Compresses self-contained web GLBs while preserving accessor bytes, index order and decoded pixels.",
+      "supersedes": [],
+      "symbol": "losslessWebModelPass"
     },
     {
       "aliases": [],
@@ -1511,6 +1543,7 @@
     {
       "aliases": [],
       "constraints": [
+        "stream takes Ogg Vorbis from https:, http: or an asset path, buffers at most 4 s of decoded audio and needs WebCodecs AudioDecoder",
         "create buses before playing clips and dispose them with the game",
         "refDistance and rolloffFactor tune positional falloff and apply to playAt only",
         "compressor takes threshold, knee, ratio, attack and release from the game and takes effect on the bus sum"
@@ -1545,6 +1578,7 @@
         "play(buffer: AudioBuffer, options: IAudioPlayOptions = {}): ThreeAudio",
         "playAt( buffer: AudioBuffer, source: Object3D | Vector3, options: IAudioPlayOptions = {}, ): PositionalAudio",
         "music(buffer: AudioBuffer, options: IAudioPlayOptions = {}): ThreeAudio",
+        "stream(source: string, options: IAudioStreamOptions = {}): IAudioStream",
         "stopVoice(voice: ThreeAudio<AudioNode>): boolean",
         "stop(): void",
         "dispose(): void"
@@ -1557,7 +1591,8 @@
         "play a different looping music track when the scene or quest changes",
         "keep a gunshot audible at 20 metres by tuning positional falloff",
         "hold a loud mix below clipping with a compressor on the bus",
-        "play cannon, wave, and ship sound effects"
+        "play cannon, wave, and ship sound effects",
+        "stream a long music track from a URL without downloading the whole file first"
       ],
       "summary": "Route effects through a named audio bus.",
       "supersedes": ["new Audio("],
@@ -2199,12 +2234,13 @@
     {
       "aliases": ["different area props", "first playable screen external assets"],
       "constraints": [
+        "Check `ctx.assets.cache.enabled`, manifest entries and `settledBytes` before claiming prefetch warmed a scene. With the cache disabled or manifest missing, paths can settle with zero bytes. Prefetch does no decoding. Await model or texture loads for spawn content.",
         "reuse the loader handed to scenes as `ctx.assets` instead of building parallel caches",
         "await everything the spawn camera sees before the reveal; `ctx.assets.prefetch` and the background fill are for content out of view, or the player spawns into a half-built world",
         "a whole-file load requested after the reveal that the game had not `prefetch`ed logs one `TN_ASSET_LATE` line with its bytes, so a pop-in is countable from a playtest",
         "web only: a native host reads installed files, so `ctx.assets.cache` reports `enabled: false` with the reason and `prefetch` resolves at once",
         "streaming is engine-owned and on by default: a cooked LOD-chained model loads its `.coarse.<digest>.glb` companion first, then the full file at \"soon\" priority, and the full geometry replaces the coarse in place (clones and the projection mirror included); a failed coarse load falls back to the whole file and logs `TN_ASSETS_STREAM_FAILED`",
-        "texture streaming rides on the coarse parse: each shared `.ktx2` of that model is read by `Range` as its resident mips (the header and the tail), and the whole files replace them when the full model lands; a host without `Range` sends the whole file and keeps it whole. `TN_STREAMING_POOL` reports `files`, `residentBytes`, `fullBytes`, `deferredBytes` and `upgraded` once, two seconds after the last change",
+        "texture streaming rides on the coarse parse: each shared `.ktx2` of that model is read by `Range` as its resident mips (the header and the tail), and the whole files replace them when the full model lands; a host without `Range` sends the whole file and keeps it whole. `TN_STREAMING_POOL` reports `files`, `residentBytes`, `fullBytes`, `deferredBytes`, `upgraded`, and the Range prefixes still shared as `streams` and `streamBytes`, once, two seconds after the last change; a released texture's prefix leaves `streams` once no other asset or drawn copy holds it",
         "the whole texture keeps what the game set on the resident one (`anisotropy`, wrap, filters, offset, repeat, `userData`), so the swap changes the mips and nothing else",
         "every web build cooks meshopt geometry and KTX2 textures for both engines (`webRuntimeDecoders` in create-threenative answers `{ ktx2: true, meshopt: true }`); the owned engine's glTF loader decodes both itself, with no JS decoder",
         "the owned engine transcodes a KTX2 image to BC7 on a device with `texture-compression-bc`, else ETC2, else RGBA8 with an engine mip chain, and prints `TN_TEXTURE_TRANSCODE_TARGET <target>` once; a block format needs a width and height that are multiples of 4, so any other size stays RGBA8 and the same line names it",
@@ -2243,6 +2279,8 @@
         "load and cache a PNG image or texture and assign it to a material map or UI marker",
         "download the next scene before the player gets there",
         "free the disk cache from a settings menu",
+        "prefetch settled with zero bytes",
+        "copy model geometry before a streamed LOD swap",
         "prefetch assets into the Cache Storage disk cache of a large web game",
         "load assets from a nonstandard base path or a compiled asset manifest",
         "stream a large game: boot on the spawn bytes and prefetch the rest",
@@ -2571,7 +2609,7 @@
         "window.gpuShadowP95?: number",
         "window.gpuShadowSamples?: number",
         "window.gpuShadowRendered?: IFrameBudgetSummary",
-        "+6 more in node_modules/@threenative/core/dist/profiling/scene-warning.d.ts"
+        "+7 more in node_modules/@threenative/core/dist/profiling/scene-warning.d.ts"
       ],
       "signature": "export function describeSceneShape( window: IFrameBudgetWindow, cull: IRenderCameraCullReport | undefined, ): ISceneShape | undefined { … }",
       "situations": [
@@ -3255,6 +3293,7 @@
         "options.readPresentCount?: () => number | undefined",
         "options.readGpuAgeFrames?: () => number | undefined",
         "options.readGpuTally?: () => | { readonly instances: number; readonly triangles: number } | undefined",
+        "identity: { runtime: string; backend: string; }",
         "reportEvery: number",
         "minFrames: number",
         "hitchMs: number",
@@ -3275,6 +3314,7 @@
         "addRenderPasses(passes: readonly IRenderPassSample[]): void",
         "addStages(stages: IFrameStageSample): void",
         "endFrame(nowMs: number, wantSample = true): IFramePhaseSample | undefined",
+        "queryTelemetry(selector: ITelemetrySelector = {})",
         "window(): IFrameBudgetWindow",
         "lastRenderMs: number | undefined"
       ],
@@ -5612,7 +5652,7 @@
         "window.gpuShadowP95?: number",
         "window.gpuShadowSamples?: number",
         "window.gpuShadowRendered?: IFrameBudgetSummary",
-        "+8 more in node_modules/@threenative/core/dist/profiling/scene-warning.d.ts"
+        "+9 more in node_modules/@threenative/core/dist/profiling/scene-warning.d.ts"
       ],
       "signature": "export function sceneWarning( window: IFrameBudgetWindow, shape: ISceneShape | undefined, declaredTargetFps: number | undefined, gpuClass?: string, ): ISceneWarning | undefined { … }",
       "situations": [
@@ -13071,7 +13111,8 @@
         "policy.noNetworkErrors: boolean",
         "policy.noRuntimeDiagnostics: boolean",
         "policy.runtimeReady?: boolean",
-        "policy.runtimeDiagnosticsOptOutReason?: string"
+        "policy.runtimeDiagnosticsOptOutReason?: string",
+        "policy.engine?: \"wasm\" | \"threejs\""
       ],
       "signature": "export function failedDiagnosticsAssertion(policy: IPlaytestDiagnosticsPolicy): IPlaytestAssertionResult { … }",
       "situations": [
@@ -18515,7 +18556,7 @@
         "window.gpuShadowP95?: number",
         "window.gpuShadowSamples?: number",
         "window.gpuShadowRendered?: IFrameBudgetSummary",
-        "+5 more in node_modules/@threenative/terrain/dist/runtime/diagnostics.d.ts"
+        "+6 more in node_modules/@threenative/terrain/dist/runtime/diagnostics.d.ts"
       ],
       "signature": "export function observeWindow(window: IFrameBudgetWindow): void { … }",
       "situations": ["read the engine's own closed frame window into the run's report"],

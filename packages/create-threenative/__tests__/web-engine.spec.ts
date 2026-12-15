@@ -8,10 +8,11 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { transform } from "esbuild";
 import { build, createServer } from "vite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { createWebBrandPlugin } from "../src/web-brand.js";
 import {
+  WASM_BOOT_STALL_MS,
   WASM_ENGINE_ENTRY,
   WASM_THREADS_ENTRY,
   WEB_ENGINE_ID,
@@ -138,6 +139,71 @@ async function bundle(
   configured: boolean | "baseline" = false,
 ): Promise<string> {
   return (await bundleAssets(root, native, configured)).all;
+}
+
+type IBoot = {
+  reload?: () => void;
+  /** Stands for `bindWebEngine`: it gets the (fenced) `createModule`, as the real one does. */
+  bind: (createModule: (options?: unknown) => Promise<unknown>) => Promise<unknown>;
+  stored?: Map<string, string>;
+  createModule?: () => unknown;
+  /** The page's own fetch, which the module counts the engine binary's bytes through. */
+  fetch?: typeof fetch;
+};
+
+/** Runs the generated web-engine module with its imports stubbed, on the page globals it reads. */
+async function bootGenerated(root: string, options: IBoot) {
+  const { reload, bind, stored = new Map<string, string>(), createModule = () => ({}) } = options;
+  const source =
+    (await createWebEnginePlugin({ root, engine: "threenative" }).load(WEB_ENGINE_ID)) ?? "";
+  const body = source
+    .replace(/^import \{ bindWebEngine \} from .*;$/mu, "")
+    .replace(/\bimport\(/gu, "load(")
+    .replace(/export const \{[^}]*\} = engine;/u, "return engine;");
+  const host = globalThis as Record<string, unknown>;
+  const keys = [
+    "navigator",
+    "location",
+    "sessionStorage",
+    "crossOriginIsolated",
+    "__tnWebThreads",
+    "__tnWebEngineFallback",
+    "__TN_ENGINE__",
+    "fetch",
+  ];
+  const saved = Object.fromEntries(keys.map((key) => [key, host[key]]));
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: { gpu: { requestAdapter: async () => ({}) } },
+  });
+  Object.assign(host, {
+    crossOriginIsolated: true,
+    location: reload === undefined ? undefined : { reload, search: "" },
+    sessionStorage: {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value),
+      removeItem: (key: string) => stored.delete(key),
+    },
+  });
+  host.__tnWebEngineFallback = undefined;
+  host.__TN_ENGINE__ = undefined;
+  if (options.fetch !== undefined) host.fetch = options.fetch;
+  const load = async (specifier: string) =>
+    specifier.includes("tn-native-engine-web")
+      ? { default: createModule }
+      : { upstream: specifier, TSL: {} };
+  const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor;
+  const done = new AsyncFunction("load", "bindWebEngine", body)(load, bind) as Promise<
+    Record<string, unknown>
+  >;
+  return {
+    done,
+    state: () => ({ fallback: host.__tnWebEngineFallback, kind: host.__TN_ENGINE__, stored }),
+    restore: () => {
+      for (const [key, value] of Object.entries(saved))
+        Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+    },
+  };
 }
 
 describe("esmEntry", () => {
@@ -307,6 +373,219 @@ describe("createWebEnginePlugin", () => {
     expect(source).not.toBeNull();
     expect(source).toContain("tnWebglFallback=1");
     await expect(transform(source ?? "", { loader: "js", format: "esm" })).resolves.toBeDefined();
+  });
+
+  it("fails over once when the Wasm engine's start stands still, keeps a slow start that moves, and fences a late result", async () => {
+    const root = await project(true);
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    // The real bind: the engine module first, then its job pool reports its threads.
+    const passThrough = (create: (options?: unknown) => Promise<unknown>) =>
+      create().then(() => {
+        (globalThis as Record<string, unknown>).__tnWebThreads = "on (4 workers)";
+        return { wasm: true };
+      });
+    try {
+      // Instantiation never settles: bounded by the stall window, then the one reload into Three.js.
+      let reloads = 0;
+      const hung = await bootGenerated(root, {
+        bind: passThrough,
+        createModule: () => new Promise(() => undefined),
+        reload: () => reloads++,
+      });
+      try {
+        await vi.advanceTimersByTimeAsync(WASM_BOOT_STALL_MS - 2_000);
+        expect(reloads).toBe(0);
+        await vi.advanceTimersByTimeAsync(3_000);
+        expect(reloads).toBe(1);
+        expect(hung.state().stored.get("tnWebglFallback")).toBe("1");
+        expect(hung.state().stored.get("tnEngineFallbackReason")).toMatch(
+          /^TN_WASM_BOOT_STALLED: the Wasm engine made no startup progress for 45 s \(last: engine module loaded\)$/u,
+        );
+        await vi.advanceTimersByTimeAsync(5 * WASM_BOOT_STALL_MS);
+        expect(reloads).toBe(1);
+      } finally {
+        hung.restore();
+      }
+      // A realm that cannot reload binds Three.js in place; the engine instantiating late reaches no
+      // bind, attaches nothing, and its worker threads are ended.
+      let finish: (module: unknown) => void = () => undefined;
+      const terminateAllThreads = vi.fn();
+      let bound = 0;
+      const late = await bootGenerated(root, {
+        bind: async (create) => {
+          await create();
+          bound++;
+          return { wasm: true };
+        },
+        createModule: () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      });
+      try {
+        const settled = late.done;
+        await vi.advanceTimersByTimeAsync(WASM_BOOT_STALL_MS + 1_000);
+        expect(((await settled) as { upstream?: string }).upstream).toBeDefined();
+        expect(late.state().kind).toBe("threejs");
+        finish({ PThread: { terminateAllThreads } });
+        await vi.advanceTimersByTimeAsync(10);
+        expect(bound).toBe(0);
+        expect(terminateAllThreads).toHaveBeenCalledTimes(1);
+        expect(late.state().kind).toBe("threejs");
+      } finally {
+        late.restore();
+      }
+      // A late rejection is absorbed: no unhandled rejection, no second engine.
+      let fail: (error: Error) => void = () => undefined;
+      const rejected = await bootGenerated(root, {
+        bind: passThrough,
+        createModule: () =>
+          new Promise((_, reject) => {
+            fail = reject;
+          }),
+      });
+      try {
+        const settled = rejected.done;
+        await vi.advanceTimersByTimeAsync(WASM_BOOT_STALL_MS + 1_000);
+        await settled;
+        fail(new Error("TN_WASM_INSTANTIATE: late"));
+        await vi.advanceTimersByTimeAsync(10);
+        expect(rejected.state().kind).toBe("threejs");
+      } finally {
+        rejected.restore();
+      }
+      // A slow download that keeps arriving (a chunk every 30 s for two minutes) is no stall.
+      const pageFetch = vi.fn(async () => {
+        let sent = 0;
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            pull: (stream) =>
+              new Promise<void>((resolve) =>
+                setTimeout(() => {
+                  if (sent++ < 4) stream.enqueue(new Uint8Array(1024));
+                  else stream.close();
+                  resolve();
+                }, 30_000),
+              ),
+          }),
+          { headers: { "content-type": "application/wasm" } },
+        );
+      });
+      const slow = await bootGenerated(root, {
+        bind: passThrough,
+        createModule: async () => {
+          const response = await globalThis.fetch("/assets/tn-native-engine-web-threads-x.wasm");
+          return (await response.arrayBuffer()).byteLength;
+        },
+        fetch: pageFetch as unknown as typeof fetch,
+        reload: () => reloads++,
+      });
+      try {
+        const settled = slow.done;
+        await vi.advanceTimersByTimeAsync(160_000);
+        expect(await settled).toEqual({ wasm: true });
+        expect(reloads).toBe(1);
+        expect(slow.state().kind).toBeUndefined();
+        expect(pageFetch).toHaveBeenCalledTimes(1);
+        // The page's fetch is its own again once the engine started.
+        expect(globalThis.fetch).toBe(pageFetch);
+      } finally {
+        slow.restore();
+      }
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("starts the Three.js engine, once, when the Wasm engine fails to download, instantiate or bind", async () => {
+    const root = await project(true);
+    const run = async (options: IBoot) => {
+      const boot = await bootGenerated(root, options);
+      try {
+        const engine = await Promise.race([
+          boot.done,
+          new Promise<string>((resolve) => setTimeout(() => resolve("reloading"), 50)),
+        ]);
+        return { engine, ...boot.state() };
+      } finally {
+        boot.restore();
+      }
+    };
+    const abi = () => Promise.reject(new Error("TN_WASM_ABI_MISMATCH: facade 7, engine 8"));
+    // A page: the reload is the failover, once per tab, and it names why.
+    const warn = console.warn;
+    const lines: string[] = [];
+    console.warn = (line: string) => lines.push(line);
+    try {
+      let reloads = 0;
+      const first = await run({ bind: abi, reload: () => reloads++ });
+      expect(first.engine).toBe("reloading");
+      expect(reloads).toBe(1);
+      expect(first.stored.get("tnWebglFallback")).toBe("1");
+      expect(first.stored.get("tnEngineFallbackReason")).toBe(
+        "TN_WASM_ABI_MISMATCH: facade 7, engine 8",
+      );
+      expect(lines.at(-1)).toMatch(/^TN_ENGINE_FALLBACK: .*final attempt: TN_WASM_ABI_MISMATCH/u);
+      // The reloaded tab starts on Three.js without trying the Wasm engine again: no loop.
+      let bound = 0;
+      const second = await run({
+        bind: () => {
+          bound++;
+          return abi();
+        },
+        reload: () => reloads++,
+        stored: first.stored,
+      });
+      expect(bound).toBe(0);
+      expect(reloads).toBe(1);
+      expect(second.kind).toBe("threejs");
+      // It names the real reason, and it spends the handoff (PRD-984): the next manual reload tries the
+      // Wasm engine and WebGPU again instead of pinning the tab to the fallback for its whole life.
+      expect(second.fallback).toBe("TN_WASM_ABI_MISMATCH: facade 7, engine 8");
+      expect(second.stored.has("tnWebglFallback")).toBe(false);
+      const third = await run({
+        bind: () => {
+          bound++;
+          return abi();
+        },
+        reload: () => reloads++,
+        stored: second.stored,
+      });
+      expect(bound).toBe(1);
+      expect(third.engine).toBe("reloading");
+      expect(reloads).toBe(2);
+      reloads = 1;
+      // A realm that cannot reload binds the Three.js engine in place, before any game module ran.
+      const inPlace = await run({ bind: abi });
+      expect(inPlace.kind).toBe("threejs");
+      expect(inPlace.fallback).toBe(
+        "the Wasm engine did not start: TN_WASM_ABI_MISMATCH: facade 7, engine 8",
+      );
+      expect((inPlace.engine as { upstream?: string }).upstream).toBeDefined();
+      // A strict threads refusal is the game's own override: it stays a refusal.
+      await expect(
+        run({
+          bind: () => Promise.reject(new Error("TN_WEB_THREADS_OFF: no pool")),
+          reload: () => reloads++,
+        }),
+      ).rejects.toThrow("TN_WEB_THREADS_OFF");
+      expect(reloads).toBe(1);
+      // The Wasm engine that starts is the engine: Three.js is never loaded.
+      const started = await run({
+        bind: async () => {
+          (globalThis as Record<string, unknown>).__tnWebThreads = "on (4 workers)";
+          return { wasm: true };
+        },
+        reload: () => reloads++,
+      });
+      expect(started.engine).toEqual({ wasm: true });
+      expect(started.kind).toBeUndefined();
+      expect(reloads).toBe(1);
+    } finally {
+      console.warn = warn;
+    }
   });
 
   it("refuses a page or a pool without worker threads everywhere but a Vite build", async () => {

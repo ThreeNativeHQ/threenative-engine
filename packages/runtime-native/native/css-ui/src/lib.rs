@@ -62,8 +62,8 @@ const MAX_DIMENSION: u32 = 65_535;
 /// browser, and every tag here is one a game UI can build a panel out of.
 const TAGS: &[&str] = &[
     "div", "section", "aside", "header", "footer", "main", "nav", "article", "h1", "h2", "h3",
-    "h4", "h5", "h6", "p", "span", "button", "img", "ul", "ol", "li", "a", "label", "strong",
-    "em", "b", "i", "small",
+    "h4", "h5", "h6", "p", "span", "button", "canvas", "img", "ul", "ol", "li", "a", "label",
+    "strong", "em", "b", "i", "small", "dl", "dt", "dd", "output", "kbd", "br",
     // A scoreboard, an inventory grid and a stats page are tables, and blitz-dom lays them out
     // (`layout/table.rs`); refusing the tag made a whole Tailwind layout family unmeasurable rather
     // than unsupported. PRD-848 is what proves the layout, so the tag is allowed and the fixtures
@@ -72,7 +72,68 @@ const TAGS: &[&str] = &[
     // The controls a HUD settings panel needs, and the only elements an `accent-*`, `caret-*`,
     // `appearance-*`, `field-sizing-*` or `resize-*` utility can apply to. What they *paint* is
     // PRD-851's subject; refusing the tag would make the question unaskable.
-    "input", "textarea", "select", "option", "details", "summary",
+    "fieldset", "legend", "dialog", "input", "textarea", "select", "option", "details", "summary",
+];
+
+const VECTOR_TAGS: &[&str] = &[
+    "svg",
+    "defs",
+    "linearGradient",
+    "stop",
+    "clipPath",
+    "filter",
+    "feGaussianBlur",
+    "g",
+    "title",
+    "text",
+    "path",
+    "circle",
+    "ellipse",
+    "line",
+    "polyline",
+    "polygon",
+    "rect",
+];
+const VECTOR_ATTRS: &[&str] = &[
+    "offset",
+    "stop-color",
+    "clip-path",
+    "vector-effect",
+    "dominant-baseline",
+    "viewBox",
+    "preserveAspectRatio",
+    "filter",
+    "stdDeviation",
+    "points",
+    "d",
+    "fill",
+    "stroke",
+    "opacity",
+    "width",
+    "height",
+    "x",
+    "x1",
+    "x2",
+    "y",
+    "y1",
+    "y2",
+    "r",
+    "cx",
+    "cy",
+    "rx",
+    "ry",
+    "transform",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "stroke-width",
+    "text-anchor",
+    "font-size",
+    "font-weight",
+    "fill-rule",
+    "stroke-opacity",
+    "fill-opacity",
+    "stroke-dasharray",
+    "stroke-dashoffset",
 ];
 
 /// The attribute names an `attr` op may set, besides any `data-*` or `aria-*`. Everything else
@@ -87,7 +148,13 @@ const ATTRS: &[&str] = &[
     "src",
     "alt",
     "tabindex",
+    "autofocus",
     "title",
+    "for",
+    "value",
+    "min",
+    "max",
+    "step",
     // Boolean attributes a selector matches on: `:inert` and `:checked` are ordinary state a game's
     // UI sets, and `checked` is what a staged control is in for `peer-checked:`/`has-[:checked]`.
     "inert",
@@ -102,6 +169,7 @@ const ATTRS: &[&str] = &[
 /// The events a `listen` op may name.
 const EVENTS: &[&str] = &[
     "click",
+    "change",
     "pointerdown",
     "pointerup",
     "pointerenter",
@@ -193,7 +261,9 @@ impl Assets {
         }
         // Resolved the way blitz will, so one rule covers `x.png`, `./x.png` and `../x.png`.
         let Ok(url) = Url::parse(BASE_URL).and_then(|base| base.join(reference)) else {
-            return Err(format!("src \"{reference}\" is not a file in the ui directory"));
+            return Err(format!(
+                "src \"{reference}\" is not a file in the ui directory"
+            ));
         };
         self.lookup(&url)
             .map(|_| ())
@@ -201,7 +271,11 @@ impl Assets {
     }
 
     fn fail(&self, message: String) {
-        self.inner.lock().expect("assets lock").failures.push(message);
+        self.inner
+            .lock()
+            .expect("assets lock")
+            .failures
+            .push(message);
     }
 
     /// Take the named failures since the last call, so one is reported once.
@@ -276,16 +350,48 @@ struct Batch {
 /// applied, so a bad batch can never half-apply.
 #[derive(Debug)]
 enum Op {
-    Create { id: u32, tag: String },
-    Text { id: u32, text: String },
-    SetText { id: u32, text: String },
-    Append { parent: u32, child: u32 },
-    InsertBefore { parent: u32, child: u32, before: u32 },
-    Remove { id: u32 },
-    Attr { id: u32, name: String, value: Option<String> },
-    Sheet { key: String, css: String },
-    Listen { id: u32, event: String },
-    Viewport { width: u32, height: u32, scale: f32 },
+    Create {
+        id: u32,
+        tag: String,
+    },
+    Text {
+        id: u32,
+        text: String,
+    },
+    SetText {
+        id: u32,
+        text: String,
+    },
+    Append {
+        parent: u32,
+        child: u32,
+    },
+    InsertBefore {
+        parent: u32,
+        child: u32,
+        before: u32,
+    },
+    Remove {
+        id: u32,
+    },
+    Attr {
+        id: u32,
+        name: String,
+        value: Option<String>,
+    },
+    Sheet {
+        key: String,
+        css: String,
+    },
+    Listen {
+        id: u32,
+        event: String,
+    },
+    Viewport {
+        width: u32,
+        height: u32,
+        scale: f32,
+    },
 }
 
 impl Op {
@@ -438,9 +544,18 @@ pub struct CssUi {
     redraw: Arc<Redraw>,
     assets: Arc<Assets>,
     dirty: bool,
+    // The host owns these two anonymous boxes, not the caller's id namespace.
+    ranges: HashMap<NodeId, (NodeId, NodeId)>,
+    dragging: Option<(NodeId, f64)>,
+    canvas_drag: Option<(NodeId, u32)>,
+    selects: HashSet<NodeId>,
+    open_select: Option<(NodeId, NodeId)>,
+    pressed_select: Option<NodeId>,
     counter: u64,
     event_dispatch: u64,
     pixels: Vec<u8>,
+    backdrop_source: Option<extern "C" fn(*mut u8, usize) -> i32>,
+    sampled_backdrop: bool,
     frame: (u32, u32),
     out: VecDeque<String>,
     dropped: u64,
@@ -512,9 +627,17 @@ impl CssUi {
             redraw,
             assets,
             dirty: true,
+            ranges: HashMap::new(),
+            dragging: None,
+            canvas_drag: None,
+            selects: HashSet::new(),
+            open_select: None,
+            pressed_select: None,
             counter: 0,
             event_dispatch: 0,
             pixels: Vec::new(),
+            backdrop_source: None,
+            sampled_backdrop: false,
             frame: (0, 0),
             out: VecDeque::new(),
             dropped: 0,
@@ -615,6 +738,20 @@ impl CssUi {
 
     /// Add or atomically replace one stylesheet, keeping its position in the cascade.
     pub fn set_sheet(&mut self, key: &str, css: &str) {
+        // Apply authored WebKit range selectors to the control's internal
+        // boxes. The original declarations stay in Stylo's cascade.
+        let parts;
+        let css = if css.contains("::-webkit-slider-") {
+            parts = css
+                .replace("::-webkit-slider-runnable-track", " > tn-range-track")
+                .replace(
+                    "::-webkit-slider-thumb",
+                    " > tn-range-track > tn-range-thumb",
+                );
+            parts.as_str()
+        } else {
+            css
+        };
         if let Some((_, node)) = self.sheets.iter().find(|(k, _)| k == key) {
             let node = *node;
             let mut m = self.doc.mutate();
@@ -658,11 +795,14 @@ impl CssUi {
         }
 
         let mut freed: HashSet<NodeId> = HashSet::new();
+        let mut changed_ranges = HashSet::new();
         {
             let Self {
                 doc,
                 ids,
                 callers,
+                ranges,
+                selects,
                 listeners,
                 ..
             } = self;
@@ -671,6 +811,9 @@ impl CssUi {
                 match op {
                     Op::Create { id, tag } => {
                         let node = m.create_element(qual(tag), vec![]);
+                        if tag == "select" {
+                            selects.insert(node);
+                        }
                         ids.insert(*id, node);
                         callers.insert(node, *id);
                     }
@@ -697,6 +840,28 @@ impl CssUi {
                     }
                     Op::Attr { id, name, value } => {
                         let node = ids[id];
+                        if name == "type"
+                            && value.as_deref() == Some("range")
+                            && m.doc
+                                .get_node(node)
+                                .is_some_and(|n| tag_name(n) == local_name!("input"))
+                            && !ranges.contains_key(&node)
+                        {
+                            let track = m.create_element(qual("tn-range-track"), vec![]);
+                            let thumb = m.create_element(qual("tn-range-thumb"), vec![]);
+                            m.append_children(track, &[thumb]);
+                            m.append_children(node, &[track]);
+                            ranges.insert(node, (track, thumb));
+                        } else if name == "type" && value.as_deref() != Some("range") {
+                            if let Some((track, _)) = ranges.remove(&node) {
+                                m.remove_and_drop_node_with(track, &mut |_| {});
+                            }
+                        }
+                        if ranges.contains_key(&node)
+                            && matches!(name.as_str(), "type" | "value" | "min" | "max" | "step")
+                        {
+                            changed_ranges.insert(node);
+                        }
                         let name = qual_attr(name);
                         match value {
                             Some(value) => m.set_attribute(node, name, value),
@@ -718,6 +883,43 @@ impl CssUi {
         // A removed subtree can take listeners with it; keeping them would grow the map for
         // every HUD the game rebuilds.
         self.listeners.retain(|node, _| !freed.contains(node));
+        if self
+            .canvas_drag
+            .is_some_and(|(node, _)| freed.contains(&node))
+        {
+            self.canvas_drag = None;
+        }
+        self.selects.retain(|node| !freed.contains(node));
+        if let Some((select, _)) = self.open_select {
+            if freed.contains(&select) {
+                self.open_select = None;
+            } else if is_disabled(&self.doc, select) {
+                self.close_select();
+            }
+        }
+        self.sync_selects();
+        self.ranges.retain(|node, _| !freed.contains(node));
+        if self.dragging.is_some_and(|(node, _)| {
+            !self.ranges.contains_key(&node) || is_disabled(&self.doc, node)
+        }) {
+            self.dragging = None;
+        }
+        for node in changed_ranges {
+            self.position_range(node);
+        }
+        self.fixup_focus();
+        for op in &batch.ops {
+            if let Op::Attr {
+                id,
+                name,
+                value: Some(_),
+            } = op
+            {
+                if name == "autofocus" && self.focus(*id) {
+                    break;
+                }
+            }
+        }
         self.sync_dirty();
         Ok(())
     }
@@ -746,23 +948,31 @@ impl CssUi {
             };
             match op {
                 Op::Create { id, tag } => {
-                    if !TAGS.contains(&tag.as_str()) {
+                    if !TAGS.contains(&tag.as_str()) && !VECTOR_TAGS.contains(&tag.as_str()) {
                         return Err(format!("{}: unsupported tag \"{tag}\"", op.name()));
                     }
                     fresh(*id)?;
                     tree.create(*id);
+                    tree.record_vector(*id, tag);
                 }
                 Op::Text { id, .. } => {
                     fresh(*id)?;
                     tree.create(*id);
+                    tree.text.insert(*id);
                 }
-                Op::SetText { id, .. } => need(*id)?,
+                Op::SetText { id, .. } => {
+                    need(*id)?;
+                    if !tree.text.contains(id) {
+                        return Err("setText: expected text node".into());
+                    }
+                }
                 Op::Append { parent, child } => {
                     need(*parent)?;
                     need(*child)?;
                     if parent == child {
                         return Err(format!("append: id {child} is its own parent"));
                     }
+                    tree.validate_vector_child(*parent, *child)?;
                     tree.attach(*parent, *child);
                 }
                 Op::InsertBefore {
@@ -781,6 +991,7 @@ impl CssUi {
                             "insertBefore: id {before} is not a child of id {parent}"
                         ));
                     }
+                    tree.validate_vector_child(*parent, *child)?;
                     tree.attach(*parent, *child);
                 }
                 Op::Remove { id } => {
@@ -792,7 +1003,46 @@ impl CssUi {
                 }
                 Op::Attr { id, name, value } => {
                     need(*id)?;
-                    if !is_allowed_attr(name) {
+                    if tree.vector.contains_key(id) {
+                        validate_vector_attr(name, value.as_deref())?;
+                        if name == "fill"
+                            && value.as_deref().is_some_and(|v| v.starts_with("url(#"))
+                            && !matches!(
+                                tree.vector[id],
+                                "path" | "rect" | "circle" | "ellipse" | "polygon"
+                            )
+                        {
+                            return Err("inline svg: gradients require a filled shape".into());
+                        }
+                        if name == "clip-path" && tree.vector[id] != "g" {
+                            return Err("inline svg: clip paths require a group".into());
+                        }
+                        if name == "clip-path"
+                            || (name == "fill"
+                                && matches!(
+                                    tree.vector[id],
+                                    "path" | "rect" | "circle" | "ellipse" | "polygon"
+                                ))
+                            || (name == "id"
+                                && matches!(tree.vector[id], "linearGradient" | "clipPath"))
+                        {
+                            tree.paint_attrs.remove(id);
+                            if let Some(value) = value {
+                                if name != "fill" || value.starts_with("url(#") {
+                                    tree.paint_attrs.insert(*id, value.clone());
+                                }
+                            }
+                        }
+                        if name == "filter" && tree.vector[id] != "g" {
+                            return Err("inline svg: filters require a root group".into());
+                        }
+                        if name == "filter" || (name == "id" && tree.vector[id] == "filter") {
+                            tree.filter_attrs.remove(id);
+                            if let Some(value) = value {
+                                tree.filter_attrs.insert(*id, value.clone());
+                            }
+                        }
+                    } else if !is_allowed_attr(name) {
                         return Err(format!("attr: unsupported attribute \"{name}\""));
                     }
                     // An `<img src>` is resolved as the batch applies, so the only moment to name a
@@ -821,7 +1071,8 @@ impl CssUi {
                 } => check_frame_size(*width, *height, *scale)?,
             }
         }
-        Ok(())
+        tree.validate_local_paint()?;
+        tree.validate_filters()
     }
 
     /// Resize in CSS pixels, keeping the device scale. Equivalent to a `viewport` op.
@@ -835,7 +1086,8 @@ impl CssUi {
 
     /// Set the viewport and re-apply the root-box sheet `position: fixed` depends on.
     fn resize(&mut self, width: u32, height: u32, scale: f32) {
-        if (width, height, scale) == (self.width, self.height, self.scale) && !self.ua_css.is_empty()
+        if (width, height, scale) == (self.width, self.height, self.scale)
+            && !self.ua_css.is_empty()
         {
             return;
         }
@@ -986,24 +1238,18 @@ impl CssUi {
         // A running transition is itself a reason to repaint: it moves pixels on every frame
         // until the clock passes its end, at which point `is_animating` goes false and the
         // counter stops again. An idle UI still never repaints.
-        if !self.dirty && !self.doc.is_animating() {
+        if !self.dirty && !self.sampled_backdrop && !self.doc.is_animating() {
             return false;
         }
         let (width, height, scale) = (self.width, self.height, self.scale);
         let (pw, ph) = (device_px(width, scale), device_px(height, scale));
         self.doc.resolve(self.animation_seconds());
         let mut scene = anyrender_vello_cpu::VelloCpuScenePainter::new(pw as u16, ph as u16);
-        blitz_paint::paint_scene(
-            &mut scene,
-            &mut self.doc,
-            scale as f64,
-            pw,
-            ph,
-            0,
-            0,
-        );
+        scene.backdrop_source = self.backdrop_source;
+        blitz_paint::paint_scene(&mut scene, &mut self.doc, scale as f64, pw, ph, 0, 0);
         // vello_cpu's pixmap is already premultiplied RGBA8, which is what the host's existing
         // texture upload wants. Nothing to convert.
+        self.sampled_backdrop = scene.sampled_backdrop();
         self.pixels = scene
             .finish()
             .data()
@@ -1020,13 +1266,7 @@ impl CssUi {
     /// consumed the pointer — that is, whether the hit node or one of its ancestors has a
     /// listener, which is what tells the host not to also treat this as a game click. `kind` is
     /// `move`, `down`, `up` or `leave`.
-    pub fn pointer(
-        &mut self,
-        kind: &str,
-        nx: f32,
-        ny: f32,
-        buttons: i32,
-    ) -> Result<bool, String> {
+    pub fn pointer(&mut self, kind: &str, nx: f32, ny: f32, buttons: i32) -> Result<bool, String> {
         let x = nx * self.width as f32;
         let y = ny * self.height as f32;
         if !matches!(kind, "move" | "down" | "up" | "leave") {
@@ -1035,12 +1275,32 @@ impl CssUi {
         // Hit testing reads layout, so it has to be current even when the host has not asked for
         // a frame since the last batch.
         self.doc.resolve(self.animation_seconds());
-        let consumed = self.hit_test_at(x, y);
+        // An open list owns the next click, including a click outside that dismisses it.
+        if self.open_select.is_some() {
+            if kind == "up" {
+                self.select_pointer(x, y);
+                return Ok(true);
+            }
+            if kind == "down" {
+                return Ok(true);
+            }
+        }
+        if kind == "down" && !self.selects.is_empty() {
+            self.pressed_select = self
+                .doc
+                .element_from_point(x, y)
+                .filter(|node| self.selects.contains(node));
+        }
+        if kind == "leave" {
+            self.pressed_select = None;
+        }
+        let dragged = self.range_pointer(kind, x, y);
+        let consumed = dragged || self.hit_test_at(x, y);
         if kind == "leave" {
             if self.doc.clear_hover() {
                 self.dirty = true;
             }
-            return Ok(false);
+            return Ok(dragged);
         }
 
         let data = BlitzPointerEvent {
@@ -1111,9 +1371,332 @@ impl CssUi {
             // `<button>` is every time. A browser focuses the control a click lands on and
             // leaves it focused, so the focus a press set is restored after the click.
             self.focus_at(x, y, false);
+            if self
+                .pressed_select
+                .take()
+                .is_some_and(|node| self.doc.element_from_point(x, y) == Some(node))
+            {
+                self.select_pointer(x, y);
+            }
         }
         self.sync_dirty();
         Ok(consumed)
+    }
+
+    /// Refresh the raster in place. Canvas2D supplies unpremultiplied RGBA8.
+    pub fn canvas_pixels(&mut self, id: u32, width: u32, height: u32, data: &[u8]) -> bool {
+        use blitz_dom::node::{ImageData, RasterImageData, SpecialElementData};
+        if !(1..=8192).contains(&width)
+            || !(1..=8192).contains(&height)
+            || data.len() != width as usize * height as usize * 4
+        {
+            return false;
+        }
+        let Some(node) = self.ids.get(&id).and_then(|n| self.doc.get_node_mut(*n)) else {
+            return false;
+        };
+        if tag_name(node) != local_name!("canvas") {
+            return false;
+        }
+        let image = RasterImageData::new(width, height, Arc::new(data.to_vec()));
+        node.element_data_mut().unwrap().special_data =
+            SpecialElementData::Image(Box::new(ImageData::Raster(image)));
+        self.dirty = true;
+        true
+    }
+
+    /// Down, move, up, cancel. A drag follows the pressed element. Button 2
+    /// is a context-menu action and emits only one point.
+    pub fn canvas_pointer(&mut self, kind: u32, nx: f32, ny: f32, button: u32) -> bool {
+        let x = nx * self.width as f32;
+        let y = ny * self.height as f32;
+        if kind == 0 {
+            if self.open_select.is_some() || self.dragging.is_some() {
+                return false;
+            }
+            self.doc.resolve(self.animation_seconds());
+            let Some(node) = self.doc.element_from_point(x, y) else {
+                return false;
+            };
+            if !self
+                .doc
+                .get_node(node)
+                .is_some_and(|n| tag_name(n) == local_name!("canvas"))
+                || !self
+                    .listeners
+                    .get(&node)
+                    .is_some_and(|s| s.contains("pointerdown"))
+                || !matches!(button, 0 | 2)
+            {
+                return false;
+            }
+            self.canvas_drag = Some((node, button));
+        }
+        let Some((node, pressed)) = self.canvas_drag else {
+            return false;
+        };
+        if kind >= 2 {
+            if kind == 2 && pressed != button {
+                return false;
+            }
+            self.canvas_drag = None;
+            return true;
+        }
+        if kind == 1 && pressed == 2 {
+            return true;
+        }
+        let Some(rect) = self.doc.get_client_bounding_rect(node) else {
+            return false;
+        };
+        if rect.width <= 0. || rect.height <= 0. {
+            return false;
+        }
+        let x = ((f64::from(x) - rect.x) / rect.width).clamp(0., 1.);
+        let y = ((f64::from(y) - rect.y) / rect.height).clamp(0., 1.);
+        let id = self.callers[&node];
+        if self.out.len() == EVENT_QUEUE_CAP {
+            self.out.pop_front();
+            self.dropped += 1;
+        }
+        self.out.push_back(format!(
+            r#"{{"type":"canvas","id":{id},"x":{x:?},"y":{y:?},"button":{pressed}}}"#
+        ));
+        true
+    }
+
+    fn select_options(&self, select: NodeId) -> Vec<NodeId> {
+        self.doc
+            .get_node(select)
+            .unwrap()
+            .children
+            .iter()
+            .copied()
+            .filter(|id| {
+                self.doc
+                    .get_node(*id)
+                    .is_some_and(|n| tag_name(n) == local_name!("option"))
+            })
+            .collect()
+    }
+
+    // A controlled select's value is the option value, not its visible label.
+    // Keep the caller's options in the document, including hidden choices.
+    fn sync_selects(&mut self) {
+        for &select in &self.selects {
+            let options = self.select_options(select);
+            let value = self
+                .doc
+                .get_node(select)
+                .unwrap()
+                .attr(local_name!("value"));
+            let current = options
+                .iter()
+                .find(|id| {
+                    let option = self.doc.get_node(**id).unwrap();
+                    match value {
+                        Some(value) => option
+                            .attr(local_name!("value"))
+                            .map_or_else(|| option.text_content() == value, |v| v == value),
+                        None => option.attr(local_name!("selected")).is_some(),
+                    }
+                })
+                .or(options.first())
+                .copied();
+            for option in options {
+                let wanted = Some(option) == current;
+                if self
+                    .doc
+                    .get_node(option)
+                    .unwrap()
+                    .attr(LocalName::from("tn-current"))
+                    .is_some()
+                    == wanted
+                {
+                    continue;
+                }
+                if wanted {
+                    self.doc
+                        .mutate()
+                        .set_attribute(option, qual_attr("tn-current"), "");
+                } else {
+                    self.doc
+                        .mutate()
+                        .clear_attribute(option, qual_attr("tn-current"));
+                }
+            }
+        }
+    }
+
+    fn close_select(&mut self) {
+        if let Some((_, list)) = self.open_select.take() {
+            self.doc
+                .mutate()
+                .remove_and_drop_node_with(list, &mut |_| {});
+            self.dirty = true;
+        }
+    }
+
+    // The list opens above a footer or below a control near the top. A copy
+    // of each label keeps the closed control's dimensions while it is open.
+    fn select_pointer(&mut self, x: f32, y: f32) {
+        let hit = self.doc.element_from_point(x, y);
+        if let Some((select, list)) = self.open_select {
+            if let Some(index) =
+                self.doc
+                    .get_node(list)
+                    .unwrap()
+                    .children
+                    .iter()
+                    .position(|option| {
+                        self.doc
+                            .get_client_bounding_rect(*option)
+                            .is_some_and(|rect| {
+                                let x = f64::from(x);
+                                let y = f64::from(y);
+                                x >= rect.x
+                                    && x < rect.x + rect.width
+                                    && y >= rect.y
+                                    && y < rect.y + rect.height
+                            })
+                    })
+            {
+                if let Some(&option) = self.select_options(select).get(index) {
+                    if is_disabled(&self.doc, option) {
+                        return;
+                    }
+                    if self
+                        .doc
+                        .get_node(option)
+                        .unwrap()
+                        .attr(LocalName::from("tn-current"))
+                        .is_none()
+                    {
+                        self.change_event(select, index as f64, false);
+                    }
+                }
+            }
+            self.close_select();
+            return;
+        }
+        let Some(select) = hit else {
+            return;
+        };
+        if !self.selects.contains(&select)
+            || is_disabled(&self.doc, select)
+            || !self
+                .listeners
+                .get(&select)
+                .is_some_and(|events| events.contains("change"))
+        {
+            return;
+        }
+        let options = self.select_options(select);
+        if options.is_empty() {
+            return;
+        }
+        let above = y > self.height as f32 * 0.5;
+        let mut m = self.doc.mutate();
+        let list = m.create_element(qual("tn-choices"), vec![]);
+        m.set_attribute(
+            list,
+            qual_attr("style"),
+            if above { "bottom:100%" } else { "top:100%" },
+        );
+        for option in options {
+            let label = m.doc.get_node(option).unwrap().text_content();
+            let row = m.create_element(qual("option"), vec![]);
+            if is_disabled(&m.doc, option) {
+                m.set_attribute(row, qual_attr("disabled"), "");
+            }
+            let text = m.create_text_node(&label);
+            m.append_children(row, &[text]);
+            m.append_children(list, &[row]);
+        }
+        m.append_children(select, &[list]);
+        self.open_select = Some((select, list));
+        self.dirty = true;
+    }
+
+    fn position_range(&mut self, node: NodeId) {
+        let Some(&(_, thumb)) = self.ranges.get(&node) else {
+            return;
+        };
+        let Some(el) = self.doc.get_node(node) else {
+            return;
+        };
+        let (min, max, value) = range_value(el, None);
+        let percent = if max > min && (max - min).is_finite() {
+            (value - min) / (max - min) * 100.0
+        } else {
+            0.0
+        };
+        let style = format!("left:{percent}%;transform:translateX(-{percent}%)");
+        self.doc
+            .mutate()
+            .set_attribute(thumb, qual_attr("style"), &style);
+    }
+
+    // Follow the pressed slider even outside its bounds. A final, separate
+    // release event lets a controlled input resume following published state.
+    fn range_pointer(&mut self, kind: &str, x: f32, y: f32) -> bool {
+        let node = if kind == "down" {
+            let Some(node) = self.doc.element_from_point(x, y) else {
+                return false;
+            };
+            if !self
+                .listeners
+                .get(&node)
+                .is_some_and(|s| s.contains("change"))
+                || is_disabled(&self.doc, node)
+            {
+                return false;
+            }
+            node
+        } else if let Some((node, _)) = self.dragging {
+            node
+        } else {
+            return false;
+        };
+        let Some(&(track, thumb)) = self.ranges.get(&node) else {
+            return false;
+        };
+        let Some(track) = self.doc.get_client_bounding_rect(track) else {
+            return false;
+        };
+        let Some(thumb) = self.doc.get_client_bounding_rect(thumb) else {
+            return false;
+        };
+        let Some(el) = self.doc.get_node(node) else {
+            return false;
+        };
+        let span = track.width - thumb.width;
+        let ratio = if span > 0.0 {
+            ((f64::from(x) - track.x - thumb.width * 0.5) / span).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let (_, _, mut value) = range_value(el, Some(ratio));
+        if kind == "leave" {
+            value = self.dragging.unwrap().1;
+        }
+        let dragging = matches!(kind, "down" | "move");
+        if kind == "move" && self.dragging == Some((node, value)) {
+            return true;
+        }
+        self.dragging = dragging.then_some((node, value));
+        self.change_event(node, value, dragging);
+        true
+    }
+
+    fn change_event(&mut self, node: NodeId, value: f64, dragging: bool) {
+        let id = self.callers[&node];
+        if self.out.len() == EVENT_QUEUE_CAP {
+            self.out.pop_front();
+            self.dropped += 1;
+        }
+        self.out.push_back(format!(
+            r#"{{"type":"change","id":{id},"value":{value:?},"dragging":{dragging}}}"#
+        ));
     }
 
     /// Focus the element under the pointer, with or without the focus ring, if it is one a Tab
@@ -1151,6 +1734,10 @@ impl CssUi {
     /// [`None`] from [`CssUi::focused_id`]) and the next Tab re-enters at the far end, rather
     /// than wrapping silently.
     pub fn key(&mut self, key: &str, down: bool, shift: bool) -> bool {
+        if down && key == "Escape" && self.open_select.is_some() {
+            self.close_select();
+            return true;
+        }
         match key {
             "Tab" => {
                 if down {
@@ -1179,6 +1766,22 @@ impl CssUi {
             self.activate();
         }
         true
+    }
+
+    /// The browser's focus fixup: a focused element that is no longer rendered (removed, or
+    /// `display:none` on it or an ancestor) loses focus, so its keys go back to the game. Styles
+    /// are resolved only while something holds focus, which a HUD rarely does.
+    fn fixup_focus(&mut self) {
+        if self.focused_id().is_none() {
+            return;
+        }
+        self.doc.resolve(self.animation_seconds());
+        if let Some(node) = self.doc.get_focussed_node_id() {
+            if !is_rendered(&self.doc, node) {
+                self.doc.clear_focus();
+                self.dirty = true;
+            }
+        }
     }
 
     /// Take focus out of the document. Returns whether there was any to take.
@@ -1218,6 +1821,8 @@ impl CssUi {
         let Some(node) = self.ids.get(&id).copied() else {
             return false;
         };
+        // A node created in this batch has no style yet, and only a style says it is rendered.
+        self.doc.resolve(self.animation_seconds());
         if !is_focusable(&self.doc, node) {
             return false;
         }
@@ -1233,6 +1838,7 @@ impl CssUi {
     /// there is nowhere left to go. Returns whether the document had a use for the key: nothing
     /// to focus and no focus to move is a game that owns its own Tab, not a UI that swallowed one.
     fn tab(&mut self, shift: bool) -> bool {
+        self.doc.resolve(self.animation_seconds());
         let stops = self.tab_stops();
         let current = self.doc.get_focussed_node_id();
         if stops.is_empty() && self.focused_id().is_none() {
@@ -1280,6 +1886,10 @@ impl CssUi {
             let Some(node) = self.doc.get_node(node_id) else {
                 continue;
             };
+            // A `display:none` subtree is not in the sequential focus order.
+            if node.is_element() && !is_displayed(node) {
+                continue;
+            }
             if node.is_focussable() {
                 stops.push(node_id);
             }
@@ -1377,7 +1987,9 @@ impl CssUi {
         let hit = self
             .doc
             .element_from_point(nx * self.width as f32, ny * self.height as f32);
-        let moved = self.doc.scroll_wheel(hit, dx as f64, dy as f64, &mut |_| {});
+        let moved = self
+            .doc
+            .scroll_wheel(hit, dx as f64, dy as f64, &mut |_| {});
         if moved {
             self.dirty = true;
             self.sync_dirty();
@@ -1456,6 +2068,9 @@ impl CssUi {
     }
 
     fn hit_test_at(&self, x: f32, y: f32) -> bool {
+        if self.open_select.is_some() {
+            return true;
+        }
         let Some(mut node) = self.doc.element_from_point(x, y) else {
             return false;
         };
@@ -1523,6 +2138,10 @@ impl CssUi {
     fn shadow(&self) -> Shadow {
         let mut tree = Shadow {
             live: self.ids.keys().copied().collect(),
+            vector: HashMap::new(),
+            paint_attrs: HashMap::new(),
+            filter_attrs: HashMap::new(),
+            text: HashSet::new(),
             parent: HashMap::new(),
             children: HashMap::new(),
         };
@@ -1532,6 +2151,29 @@ impl CssUi {
             let Some(dom) = self.doc.get_node(node) else {
                 continue;
             };
+            if let Some(el) = dom.element_data() {
+                tree.record_vector(parent_id, el.name.local.as_ref());
+                let paint = match tree.vector.get(&parent_id) {
+                    Some(&"g") => el.attr(LocalName::from("clip-path")),
+                    Some(&"clipPath" | &"linearGradient") => el.attr(local_name!("id")),
+                    _ => el
+                        .attr(local_name!("fill"))
+                        .filter(|v| v.starts_with("url(#")),
+                };
+                if let Some(value) = paint {
+                    tree.paint_attrs.insert(parent_id, value.to_owned());
+                }
+                let attr = match tree.vector.get(&parent_id) {
+                    Some(&"g") => el.attr(LocalName::from("filter")),
+                    Some(&"filter") => el.attr(local_name!("id")),
+                    _ => None,
+                };
+                if let Some(value) = attr {
+                    tree.filter_attrs.insert(parent_id, value.to_owned());
+                }
+            } else if dom.text_data().is_some() {
+                tree.text.insert(parent_id);
+            }
             for child in dom.children.iter() {
                 if let Some(&child_id) = self.callers.get(child) {
                     tree.attach(parent_id, child_id);
@@ -1555,11 +2197,137 @@ impl CssUi {
 #[derive(Default)]
 struct Shadow {
     live: HashSet<u32>,
+    vector: HashMap<u32, &'static str>,
+    paint_attrs: HashMap<u32, String>,
+    filter_attrs: HashMap<u32, String>,
+    text: HashSet<u32>,
     parent: HashMap<u32, u32>,
     children: HashMap<u32, Vec<u32>>,
 }
 
 impl Shadow {
+    fn record_vector(&mut self, id: u32, tag: &str) {
+        if let Some(&tag) = VECTOR_TAGS.iter().find(|&&candidate| candidate == tag) {
+            self.vector.insert(id, tag);
+        }
+    }
+
+    // Validate the final tree, not operation order. The painter can isolate one root
+    // group with one local blur. Reject any use that would blur unrelated siblings.
+    fn validate_filters(&self) -> Result<(), String> {
+        for (group, reference) in &self.filter_attrs {
+            if self.vector[group] != "g" {
+                continue;
+            }
+            let Some(svg) = self.parent.get(group) else {
+                continue;
+            };
+            let children = &self.children[svg];
+            if self.vector.get(svg) != Some(&"svg")
+                || children
+                    .iter()
+                    .any(|id| id != group && !matches!(self.vector[id], "defs" | "title"))
+            {
+                return Err("inline svg: filter requires one root group".into());
+            }
+            let fragment = reference
+                .strip_prefix("url(#")
+                .and_then(|r| r.strip_suffix(')'))
+                .ok_or("inline svg: invalid local filter")?;
+            let mut targets = children
+                .iter()
+                .filter(|id| self.vector[id] == "defs")
+                .flat_map(|id| self.children.get(id).into_iter().flatten())
+                .filter(|id| {
+                    self.filter_attrs
+                        .get(id)
+                        .is_some_and(|name| name == fragment)
+                });
+            let Some(target) = targets.next() else {
+                return Err("inline svg: missing local filter".into());
+            };
+            if targets.next().is_some() || self.children.get(target).map(Vec::len) != Some(1) {
+                return Err("inline svg: expected one local Gaussian blur".into());
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_local_paint(&self) -> Result<(), String> {
+        for (group, reference) in &self.paint_attrs {
+            if matches!(self.vector[group], "clipPath" | "linearGradient") {
+                continue;
+            }
+            let target = if self.vector[group] == "g" {
+                "clipPath"
+            } else {
+                "linearGradient"
+            };
+            let Some(svg) = self.parent.get(group) else {
+                continue;
+            };
+            let fragment = reference
+                .strip_prefix("url(#")
+                .and_then(|r| r.strip_suffix(')'))
+                .ok_or("inline svg: invalid local clip")?;
+            let mut definitions = self.children[svg]
+                .iter()
+                .filter(|id| self.vector[id] == "defs")
+                .flat_map(|id| self.children.get(id).into_iter().flatten())
+                .filter(|id| self.vector[id] == target)
+                .filter(|id| {
+                    self.paint_attrs
+                        .get(id)
+                        .is_some_and(|name| name == fragment)
+                });
+            if self.vector.get(svg) != Some(&"svg")
+                || definitions.next().is_none()
+                || definitions.next().is_some()
+            {
+                return Err("inline svg: expected one local paint definition".into());
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_vector_child(&self, parent: u32, child: u32) -> Result<(), String> {
+        if self.text.contains(&parent) {
+            return Err("inline svg: text cannot contain elements".into());
+        }
+        let mut ancestor = self.parent.get(&parent);
+        while let Some(id) = ancestor {
+            if *id == child {
+                return Err("inline svg: invalid cycle".into());
+            }
+            ancestor = self.parent.get(id);
+        }
+        let legal = match self.vector.get(&parent).copied() {
+            None => matches!(self.vector.get(&child).copied(), None | Some("svg")),
+            Some("svg" | "g") => self.vector.get(&child).is_some_and(|tag| {
+                !matches!(
+                    *tag,
+                    "svg" | "linearGradient" | "stop" | "clipPath" | "filter" | "feGaussianBlur"
+                )
+            }),
+            Some("defs") => matches!(
+                self.vector.get(&child).copied(),
+                Some("linearGradient" | "clipPath" | "filter")
+            ),
+            Some("linearGradient") => self.vector.get(&child) == Some(&"stop"),
+            Some("clipPath") => matches!(
+                self.vector.get(&child).copied(),
+                Some("path" | "circle" | "ellipse" | "line" | "polyline" | "polygon" | "rect")
+            ),
+            Some("filter") => self.vector.get(&child) == Some(&"feGaussianBlur"),
+            Some("text" | "title") => self.text.contains(&child),
+            Some(_) => false,
+        };
+        if !legal {
+            return Err(format!("inline svg: invalid child {child} of {parent}"));
+        }
+        Ok(())
+    }
+
     fn create(&mut self, id: u32) {
         self.live.insert(id);
     }
@@ -1584,6 +2352,10 @@ impl Shadow {
         let mut stack = vec![id];
         while let Some(node) = stack.pop() {
             self.live.remove(&node);
+            self.vector.remove(&node);
+            self.paint_attrs.remove(&node);
+            self.filter_attrs.remove(&node);
+            self.text.remove(&node);
             self.parent.remove(&node);
             if let Some(kids) = self.children.remove(&node) {
                 stack.extend(kids);
@@ -1606,6 +2378,34 @@ fn is_disabled(doc: &BaseDocument, node: NodeId) -> bool {
 fn is_focusable(doc: &BaseDocument, node: NodeId) -> bool {
     doc.get_node(node)
         .is_some_and(|n| n.is_focussable() && !is_disabled(doc, node))
+        && is_rendered(doc, node)
+}
+
+/// Whether an element's own computed style draws it. An unstyled element counts as not drawn:
+/// stylo leaves the descendants of a `display:none` element unstyled.
+fn is_displayed(node: &Node) -> bool {
+    node.primary_styles()
+        .is_some_and(|s| !s.get_box().clone_display().is_none())
+}
+
+/// Whether a node is being rendered: attached under the document root, with no `display:none`
+/// element on the way up. Styles must be resolved first.
+fn is_rendered(doc: &BaseDocument, node: NodeId) -> bool {
+    let root = doc.root_node().id;
+    let mut at = Some(node);
+    while let Some(id) = at {
+        if id == root {
+            return true;
+        }
+        let Some(n) = doc.get_node(id) else {
+            return false;
+        };
+        if n.is_element() && !is_displayed(n) {
+            return false;
+        }
+        at = n.parent;
+    }
+    false
 }
 
 /// The element's tag name, for the one place the activation rule needs it.
@@ -1614,6 +2414,61 @@ fn tag_name(node: &Node) -> LocalName {
         .downcast_element()
         .map(|el| el.name.local.clone())
         .unwrap_or_default()
+}
+
+// SVG is re-parsed by usvg after layout. Keep its input to static geometry,
+// paint and text. Only local filter and clip references are allowed.
+fn validate_vector_attr(name: &str, value: Option<&str>) -> Result<(), String> {
+    if !VECTOR_ATTRS.contains(&name)
+        && !matches!(name, "id" | "class" | "style" | "role" | "title")
+        && !((name.starts_with("aria-") || name.starts_with("data-"))
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+    {
+        return Err(format!("attr: unsupported svg attribute {name}"));
+    }
+    if let Some(value) = value {
+        if matches!(name, "class" | "title" | "id" | "role")
+            || name.starts_with("aria-")
+            || name.starts_with("data-")
+        {
+            return Ok(());
+        }
+        if matches!(name, "filter" | "clip-path") || (name == "fill" && value.starts_with("url(#"))
+        {
+            return match value
+                .strip_prefix("url(#")
+                .and_then(|v| v.strip_suffix(')'))
+            {
+                Some(id)
+                    if !id.is_empty()
+                        && id
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) =>
+                {
+                    Ok(())
+                }
+                _ => Err(format!("attr: forbidden svg {name} reference")),
+            };
+        }
+        if name == "stdDeviation" && !value.parse::<f32>().is_ok_and(|v| v.is_finite() && v >= 0.) {
+            return Err("attr: invalid svg blur".into());
+        }
+        let key: String = value
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+            .to_ascii_lowercase();
+        if key.contains("url(")
+            || key.contains("javascript:")
+            || key.contains("data:")
+            || key.contains("//")
+            || key.contains("/*")
+            || key.contains(['\\', '@', '<', '>'])
+        {
+            return Err(format!("attr: forbidden svg reference in {name}"));
+        }
+    }
+    Ok(())
 }
 
 fn is_allowed_attr(name: &str) -> bool {
@@ -1631,7 +2486,9 @@ fn check_frame_size(width: u32, height: u32, scale: f32) -> Result<(), String> {
     let w = device_px(width, scale) as f64;
     let h = device_px(height, scale) as f64;
     if w < 1.0 || h < 1.0 {
-        return Err(format!("viewport: {width}x{height} at scale {scale} is empty"));
+        return Err(format!(
+            "viewport: {width}x{height} at scale {scale} is empty"
+        ));
     }
     if w > MAX_DIMENSION as f64 || h > MAX_DIMENSION as f64 {
         return Err(format!(
@@ -1660,10 +2517,54 @@ fn root_box_css(width: u32, height: u32) -> String {
 /// user-agent question: fontconfig substitutes it to Liberation Sans, and fontique now resolves
 /// the same substitution (see `vendor/PATCHES.md`), so both sides measure one face.
 const UA_CSS: &str = "button { box-sizing: border-box; border-width: 2px; border-style: outset; \
-     font: 400 13.3333px Arial; }";
+     font: 400 13.3333px Arial; }
+     :where([data-tn-interactive]){pointer-events:auto}
+     dialog:not([open]){display:none}
+     select{display:inline-block;position:relative;white-space:nowrap}
+     select > option{display:none;pointer-events:none}
+     select > option[tn-current]{display:block}
+     tn-choices{display:block;position:absolute;z-index:1000;right:0;min-width:100%;width:max-content;background:Canvas;color:inherit;pointer-events:auto}
+     tn-choices > option{display:block;height:24px;line-height:24px;padding-inline:6px;pointer-events:auto}
+     tn-choices > option:hover{background:Highlight;color:HighlightText}
+     tn-choices > option[disabled]{opacity:0.5}
+     input[type=range]{display:inline-flex;align-items:center;box-sizing:border-box;width:129px;height:16px;padding:0;border:0}
+     tn-range-track{display:block;position:relative;width:100%;height:4px;background:#bbb;pointer-events:none}
+     tn-range-thumb{display:block;position:absolute;top:0;margin-top:-5px;width:14px;height:14px;border-radius:50%;background:currentColor;pointer-events:none}";
+
+fn range_value(el: &Node, ratio: Option<f64>) -> (f64, f64, f64) {
+    let number = |name: &str| {
+        el.attr(LocalName::from(name))
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|v| v.is_finite())
+    };
+    let min = number("min").unwrap_or(0.0);
+    let max = number("max").unwrap_or(100.0).max(min);
+    let mut value = if let Some(t) = ratio {
+        min * (1.0 - t) + max * t
+    } else {
+        number("value").unwrap_or(min * 0.5 + max * 0.5)
+    }
+    .clamp(min, max);
+    if el.attr(LocalName::from("step")) != Some("any") {
+        let step = number("step").filter(|s| *s > 0.0).unwrap_or(1.0);
+        let count = ((max - min) / step + 1e-10).floor();
+        if count.is_finite() {
+            value = min + ((value - min) / step).round().min(count) * step;
+        }
+    }
+    (min, max, value.clamp(min, max))
+}
 
 fn qual(tag: &str) -> QualName {
-    QualName::new(None, ns!(html), LocalName::from(tag))
+    QualName::new(
+        None,
+        if VECTOR_TAGS.contains(&tag) {
+            ns!(svg)
+        } else {
+            ns!(html)
+        },
+        LocalName::from(tag),
+    )
 }
 
 /// Attributes are un-namespaced, unlike the elements they sit on.
@@ -1732,276 +2633,4 @@ impl EventHandler for Recorder<'_> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Bytes currently held by the heap, so one test can prove that a removed subtree is released.
-    /// The counter is unconditional from process start, so a measurement is a delta between two
-    /// reads and never has to know what was allocated before it started.
-    pub(crate) mod heap {
-        use std::alloc::{GlobalAlloc, Layout, System};
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
-        pub static LIVE: AtomicUsize = AtomicUsize::new(0);
-
-        pub struct Counting;
-
-        unsafe impl GlobalAlloc for Counting {
-            unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-                let ptr = unsafe { System.alloc(layout) };
-                if !ptr.is_null() {
-                    LIVE.fetch_add(layout.size(), Ordering::Relaxed);
-                }
-                ptr
-            }
-            unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-                LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
-                unsafe { System.dealloc(ptr, layout) }
-            }
-            unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new: usize) -> *mut u8 {
-                let out = unsafe { System.realloc(ptr, layout, new) };
-                if !out.is_null() {
-                    LIVE.fetch_add(new, Ordering::Relaxed);
-                    LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
-                }
-                out
-            }
-        }
-
-        #[global_allocator]
-        static ALLOC: Counting = Counting;
-    }
-
-    fn ui() -> CssUi {
-        CssUi::new(480, 320, 1.0).expect("document")
-    }
-
-    fn make(id: u32, tag: &str) -> String {
-        format!(r#"{{"op":"create","id":{id},"tag":"{tag}"}}"#)
-    }
-
-    #[test]
-    fn frames_of_another_type_are_not_for_this_engine() {
-        let mut ui = ui();
-        assert!(ui.render(), "first paint");
-        let painted = ui.counter();
-        // The game publishes `tn:state` over the same bridge; it is ignored, never an error.
-        ui.post(r#"{"type":"tn:state","state":{"frames":3}}"#)
-            .expect("foreign frame is ignored");
-        assert!(!ui.render(), "an ignored frame repaints nothing");
-        assert_eq!(ui.counter(), painted);
-        // A frame that claims to be ours but has no ops is still a malformed batch.
-        let err = ui.post(r#"{"type":"tn:css"}"#).expect_err("css frame without ops");
-        assert!(err.contains("ops"), "{err}");
-    }
-
-    #[test]
-    fn rejects_unknown_op_naming_it() {
-        let err = ui()
-            .post(r#"{"ops":[{"op":"teleport","id":1}]}"#)
-            .expect_err("unknown op");
-        assert!(err.contains("teleport"), "{err}");
-    }
-
-    #[test]
-    fn rejects_unknown_tag_and_leaves_document_empty() {
-        let mut ui = ui();
-        assert!(ui.render(), "first paint");
-        let err = ui
-            .post(&format!(
-                r#"{{"ops":[{},{}]}}"#,
-                make(1, "div"),
-                make(2, "marquee")
-            ))
-            .expect_err("unknown tag");
-        assert!(err.contains("create"), "{err}");
-        assert!(err.contains("marquee"), "{err}");
-        assert!(
-            !ui.render(),
-            "a rejected batch must not dirty the document"
-        );
-        assert!(ui
-            .post(&format!(r#"{{"ops":[{}]}}"#, make(1, "div")))
-            .is_ok());
-    }
-
-    #[test]
-    fn rejects_unknown_id_without_applying_earlier_ops() {
-        let mut ui = ui();
-        assert!(ui
-            .post(&format!(
-                r#"{{"ops":[{},{{"op":"append","parent":0,"child":99}}]}}"#,
-                make(1, "div")
-            ))
-            .is_err());
-        // Id 1 was only created in the rejected batch, so it is still free.
-        ui.post(&format!(r#"{{"ops":[{}]}}"#, make(1, "div")))
-            .expect("id 1 was never really created");
-    }
-
-    #[test]
-    fn rejects_unknown_attribute_and_event() {
-        let mut ui = ui();
-        assert!(ui
-            .post(&format!(
-                r#"{{"ops":[{},{{"op":"attr","id":1,"name":"onclick","value":"x"}}]}}"#,
-                make(1, "div")
-            ))
-            .is_err());
-        assert!(ui
-            .post(&format!(
-                r#"{{"ops":[{},{{"op":"listen","id":1,"event":"wheel"}}]}}"#,
-                make(1, "div")
-            ))
-            .is_err());
-        ui.post(&format!(
-            r#"{{"ops":[{},{{"op":"attr","id":1,"name":"data-slot","value":"a"}},{{"op":"listen","id":1,"event":"click"}}]}}"#,
-            make(1, "div")
-        ))
-        .expect("data-* and known events are allowed");
-    }
-
-    #[test]
-    fn accepts_the_attributes_the_js_host_passes() {
-        // Every one of these crosses from `@threenative/core`'s React bridge, so rejecting one
-        // blanks the whole HUD rather than dropping an attribute.
-        let mut ui = ui();
-        ui.post(&format!(
-            r#"{{"ops":[{},{}]}}"#,
-            make(1, "button"),
-            r#"{"op":"attr","id":1,"name":"title","value":"Inventory"}"#
-        ))
-        .expect("title is an attribute the host passes");
-    }
-
-    #[test]
-    fn insert_before_needs_a_real_sibling() {
-        let mut ui = ui();
-        let batch = format!(
-            r#"{{"ops":[{},{},{},{{"op":"append","parent":0,"child":1}},{{"op":"append","parent":0,"child":2}},{{"op":"insertBefore","parent":0,"child":3,"before":2}}]}}"#,
-            make(1, "div"),
-            make(2, "div"),
-            make(3, "span")
-        );
-        ui.post(&batch).expect("3 goes before 2 under the body");
-        // 3 is a child of the body now, so it is a legal anchor; 2 is not a child of 1.
-        assert!(ui
-            .post(&format!(
-                r#"{{"ops":[{},{{"op":"insertBefore","parent":1,"child":3,"before":2}}]}}"#,
-                make(4, "span")
-            ))
-            .is_err());
-    }
-
-    #[test]
-    fn render_is_idempotent_until_something_changes() {
-        let mut ui = ui();
-        assert!(ui.render());
-        let first = ui.counter();
-        assert!(!ui.render());
-        assert_eq!(ui.counter(), first);
-        ui.set_size(481, 320).expect("resize");
-        assert!(ui.render());
-        assert_eq!(ui.counter(), first + 1);
-    }
-
-    #[test]
-    fn remove_frees_the_whole_subtree() {
-        let mut ui = ui();
-        let batch = format!(
-            r#"{{"ops":[{},{},{{"op":"append","parent":0,"child":1}},{{"op":"append","parent":1,"child":2}},{{"op":"remove","id":1}}]}}"#,
-            make(1, "div"),
-            make(2, "span"),
-        );
-        ui.post(&batch).expect("batch");
-        ui.post(&format!(r#"{{"ops":[{}]}}"#, make(1, "div")))
-            .expect("id 1 is free again");
-        // Id 2 went with its parent, so it is free too.
-        ui.post(&format!(r#"{{"ops":[{}]}}"#, make(2, "span")))
-            .expect("id 2 was freed with its subtree");
-    }
-
-    #[test]
-    fn mounting_and_disposing_repeatedly_releases_every_node() {
-        // A HUD is mounted and disposed over and over (a menu opens, a panel closes), so a removed
-        // subtree must leave nothing behind. Read three ways, because a leak in any of them is the
-        // same bug: the document's node tree and our two id maps by count, and the heap by bytes.
-        // The heap is what caught the last one — blitz's change set kept one entry per node ever
-        // created, which no count here sees.
-        use tests::heap::LIVE;
-        const ROWS: u32 = 50;
-        const CELLS: u32 = 4;
-        const CYCLES: u32 = 600;
-
-        fn mount(ui: &mut CssUi, from: u32) {
-            let mut ops = Vec::new();
-            let mut id = from;
-            for _ in 0..ROWS {
-                let row = id;
-                id += 1;
-                ops.push(make(row, "div"));
-                ops.push(format!(
-                    r#"{{"op":"append","parent":{BODY_ID},"child":{row}}}"#
-                ));
-                for _ in 0..CELLS {
-                    let cell = id;
-                    let text = id + 1;
-                    id += 2;
-                    ops.push(make(cell, "div"));
-                    ops.push(format!(r#"{{"op":"text","id":{text},"text":"x"}}"#));
-                    ops.push(format!(
-                        r#"{{"op":"append","parent":{cell},"child":{text}}}"#
-                    ));
-                    ops.push(format!(r#"{{"op":"append","parent":{row},"child":{cell}}}"#));
-                }
-            }
-            ui.post(&format!(r#"{{"ops":[{}]}}"#, ops.join(",")))
-                .expect("mount");
-            let removals: Vec<String> = (0..ROWS)
-                .map(|r| {
-                    format!(
-                        r#"{{"op":"remove","id":{}}}"#,
-                        from + r * (CELLS * 2 + 1)
-                    )
-                })
-                .collect();
-            ui.post(&format!(r#"{{"ops":[{}]}}"#, removals.join(",")))
-                .expect("dispose");
-        }
-        fn counts(ui: &CssUi) -> (usize, usize, usize) {
-            (ui.doc.node_count(), ui.ids.len(), ui.callers.len())
-        }
-
-        let mut ui = ui();
-        mount(&mut ui, 1);
-        let first = counts(&ui);
-        let heap_first = LIVE.load(Ordering::Relaxed);
-        for c in 1..CYCLES {
-            mount(&mut ui, 1 + (c * 7) % 100_000);
-            assert_eq!(counts(&ui), first, "cycle {c} changed the node counts");
-        }
-        let grew = LIVE
-            .load(Ordering::Relaxed)
-            .saturating_sub(heap_first);
-        // {CYCLES} x {nodes} nodes is well over a megabyte if any of them are retained, so a
-        // quarter-megabyte of drift is noise (a neighbour test's own frame buffer) rather than a
-        // leak; a leak of one entry per node is three times that.
-        assert!(
-            grew < 256 * 1024,
-            "{CYCLES} mount/dispose cycles retained {grew} bytes"
-        );
-        // Back to the bare document the UI was constructed with: the document, html, head, body.
-        assert_eq!(first.0, 4, "the document root and its three elements");
-    }
-
-    #[test]
-    fn frame_is_premultiplied_transparent_by_default() {
-        let mut ui = ui();
-        assert!(ui.render());
-        assert_eq!(
-            ui.pixels().len(),
-            (ui.frame_width() * ui.frame_height() * 4) as usize
-        );
-        assert_eq!(&ui.pixels()[0..4], &[0, 0, 0, 0], "empty document");
-    }
-}
+mod tests;

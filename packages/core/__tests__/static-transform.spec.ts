@@ -1,5 +1,6 @@
-import { Group, Mesh, Object3D, Scene } from "three";
+import { Group, type Matrix4, Mesh, Object3D, Scene } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { COPY_MATRIX_WORLD_HOOK } from "../src/engine-hooks.js";
 import {
   RenderListValidator,
   validateWorldMatrices,
@@ -513,5 +514,46 @@ describe("frozen roots on the owned engine (PRD-898 J1)", () => {
       Reflect.deleteProperty(proto, "__tnStaticChanged");
       Reflect.deleteProperty(proto, "__tnStaticRoots");
     }
+  });
+
+  it("reads parent world matrix through __tnCopyMatrixWorld without accessing parent.matrixWorld", () => {
+    const scene = new Scene();
+    scene.position.set(5, 0, 0);
+    scene.updateMatrixWorld(true);
+    const parentWorld = scene.matrixWorld.clone();
+
+    const child = new Group();
+    child.add(new Mesh());
+    scene.add(child);
+    // Bypass JS Object3D.updateMatrixWorld so this test isolates static-transform.ts's own reads.
+    child.updateMatrixWorld = () => {};
+
+    let matrixWorldReads = 0;
+    Object.defineProperty(scene, "matrixWorld", {
+      configurable: true,
+      get: () => {
+        matrixWorldReads += 1;
+        return parentWorld;
+      },
+    });
+    const copyHook = vi.fn((target: Matrix4) => {
+      target.copy(parentWorld);
+    });
+    (scene as Scene & Record<string, unknown>)[COPY_MATRIX_WORLD_HOOK] = copyHook;
+
+    const initialVersion = markStatic(child);
+    expect(copyHook).toHaveBeenCalledTimes(1);
+    expect(matrixWorldReads).toBe(0);
+
+    refreshStaticTransforms();
+    expect(copyHook).toHaveBeenCalledTimes(2);
+    expect(matrixWorldReads).toBe(0);
+    expect(staticTransformCensus().rearmed).toBe(0);
+
+    parentWorld.elements[12] = 12;
+    refreshStaticTransforms();
+    expect(staticTransformCensus().rearmed).toBe(1);
+    expect(markStatic(child)).toBeGreaterThan(initialVersion);
+    expect(matrixWorldReads).toBe(0);
   });
 });

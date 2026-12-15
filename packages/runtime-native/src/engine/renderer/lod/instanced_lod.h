@@ -41,6 +41,9 @@ struct InstancedLodState {
         double maxX = 0;
         double maxY = 0;
         double maxZ = 0;
+        double maxRadius = 0;
+        double minScale = 1;
+        double maxScale = 1;
     };
 
     /** partition * levelCount + level, as the reference mints them. */
@@ -76,7 +79,13 @@ struct InstancedLodState {
     std::size_t cachedMatrixLen = 0;
     std::size_t cachedColorLen = 0;
     uint64_t cachedMatrixStoreId = 0;
+    uint64_t cachedMatrixEpoch = 0;
+    uint64_t cachedMatrixWrites = 0;
+    uint32_t cachedMatrixVersion = 0;
     uint64_t cachedColorStoreId = 0;
+    uint64_t cachedColorEpoch = 0;
+    uint64_t cachedColorWrites = 0;
+    uint32_t cachedColorVersion = 0;
     const void* cachedMaterialPtr = nullptr;
     double cachedLayerMask = -1;
     bool cachedCastShadow = false;

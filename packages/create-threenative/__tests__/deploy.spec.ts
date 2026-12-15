@@ -192,10 +192,20 @@ describe("threenative deploy", () => {
 
   it("gives two first deploys started together one key, so they land on one game", async () => {
     const cwd = await projectDir({ "build:web": "vite build" });
-    const site = await fakeStudio(() => ({
-      body: { projectId: "p1", shareUrl: "https://x-share.example/" },
-      status: 200,
-    }));
+    // Hold both replies until both uploads are in flight: a loaded runner can let the first deploy
+    // answer and write share.json before the second reads it, and that second deploy is no longer a
+    // first deploy — it rightly names the game by projectId instead of by key.
+    let arrived = 0;
+    let release: () => void = () => {};
+    const both = new Promise<void>((done) => {
+      release = done;
+    });
+    const site = await fakeStudio(async () => {
+      arrived += 1;
+      if (arrived === 2) release();
+      await both;
+      return { body: { projectId: "p1", shareUrl: "https://x-share.example/" }, status: 200 };
+    });
     const options = {
       cwd,
       out: () => {},

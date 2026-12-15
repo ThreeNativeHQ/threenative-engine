@@ -92,3 +92,45 @@ describe("a run with a perf warning does not pass", () => {
     expect(run(['TN_DEBUG_REPORT:{"window":1,"findings":[]}']).row?.pass).toBe(true);
   });
 });
+
+describe("a run the Three.js engine rescued is not a pass of the Wasm engine", () => {
+  function codes(lines: string[], diagnostics: unknown = { runtimeReady: false }) {
+    const scenario = validatePlaytestScenario(
+      { assert: { diagnostics }, name: "engine", schemaVersion: 1, steps: [{ release: true, waitFrames: 2 }] },
+      "engine.json",
+    );
+    const report: IPlaytestReport = {
+      diagnostics: [],
+      distance: 0,
+      entity: "",
+      expectMoved: false,
+      frames: 2,
+      observations: { console: lines.map((text) => ({ text, type: "warning" })), hud: {}, network: [], resources: {} },
+      trivialityOptOuts: [],
+    };
+    const { assertions, diagnostics: found } = evaluateRichPlaytestAssertions({ report, scenario });
+    return { codes: found.map(({ code }) => code), pass: assertions.find(({ id }) => id === "diagnostics")?.pass };
+  }
+  const rescued = "TN_ENGINE_FALLBACK: the Wasm engine could not start, so this page reloads once into the Three.js engine, the final attempt: TN_WASM_DEVICE_ERROR: shader";
+  const reloaded = "TN_RENDERER_FALLBACK_RELOAD: reloading into WebGL2 after WebGPU failed: TN_RENDERER_TIMEOUT";
+  const threeWebgl = "TN_RENDERER_FALLBACK: webgl2 after WebGPU failed: WebGPU device failed on previous attempt";
+
+  it("fails a rescued launch by default and when the scenario names the Wasm engine", () => {
+    for (const line of [rescued, reloaded]) {
+      expect(codes([line]).codes).toContain("TN_PLAYTEST_ENGINE_FALLBACK");
+      expect(codes([line]).pass).toBe(false);
+      expect(codes([line], { engine: "wasm" }).codes).toContain("TN_PLAYTEST_ENGINE_FALLBACK");
+    }
+    expect(codes(["hello"]).pass).toBe(true);
+  });
+
+  it("passes a fallback scenario on the Three.js engine, and fails one that never reached it", () => {
+    expect(codes([rescued, threeWebgl], { engine: "threejs" }).pass).toBe(true);
+    expect(codes([threeWebgl], { engine: "threejs" }).pass).toBe(true);
+    expect(codes(["hello"], { engine: "threejs" }).codes).toContain("TN_PLAYTEST_ENGINE_NOT_THREEJS");
+  });
+
+  it("refuses an engine it does not know", () => {
+    expect(() => codes([], { engine: "webgl" })).toThrow();
+  });
+});

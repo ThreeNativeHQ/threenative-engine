@@ -98,9 +98,26 @@ describe("lightmapPass", () => {
   it("separates mobile lightmap cache keys while preserving the public Basis key", () => {
     const options = { atlasSize: 128, padding: 2 };
     const basis = lightmapPass(options);
-    expect(basis.cacheKey).toBe(JSON.stringify(options));
+    // Bounce light is on by default and keys its settings; direct light only keeps the old key.
+    expect(JSON.parse(basis.cacheKey ?? "{}")).toEqual({
+      ...options,
+      indirect: { bounces: 3, filter: "chart-tent-5-v1", samples: 64 },
+    });
+    expect(lightmapPass({ ...options, bounces: 0 }).cacheKey).toBe(JSON.stringify(options));
+    expect(lightmapPass({ ...options, samples: 32 }).cacheKey).not.toBe(basis.cacheKey);
+    expect(lightmapPass({ ...options, ambientOcclusion: true }).cacheKey).not.toBe(basis.cacheKey);
     expect(createLightmapPass(options, false).cacheKey).toBe(basis.cacheKey);
     expect(createLightmapPass(options, true).cacheKey).not.toBe(basis.cacheKey);
+    // An explicit CPU backend is the default, so existing cook-cache entries stay valid; CUDA
+    // output carries its own backend metadata, so it gets its own key.
+    expect(lightmapPass({ ...options, backend: "cpu" }).cacheKey).toBe(basis.cacheKey);
+    expect(JSON.parse(lightmapPass({ ...options, backend: "cuda" }).cacheKey ?? "{}")).toEqual({
+      ...JSON.parse(basis.cacheKey ?? "{}"),
+      backend: "cuda",
+    });
+    expect(() => lightmapPass({ ...options, backend: "optix" as never })).toThrow(
+      /TN_ASSETS_LIGHTMAP_CONFIG_INVALID: backend/u,
+    );
   });
 
   it("writes TEXCOORD_1 for every baked primitive and preserves TEXCOORD_0", async () => {

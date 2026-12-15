@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "name": "native-smoke-audio-stream-failures",
+  "target": "web",
+  "viewport": {
+    "width": 640,
+    "height": 360
+  },
+  "warmupFrames": 2,
+  "artifacts": {
+    "console": true,
+    "screenshots": false
+  },
+  "steps": [
+    {
+      "kind": "click",
+      "at": {
+        "x": 320,
+        "y": 180
+      },
+      "label": "unlock-audio",
+      "waitFrames": 2,
+      "release": true
+    },
+    {
+      "label": "failures-done",
+      "waitForResource": {
+        "id": "state",
+        "path": "phase",
+        "equals": "done"
+      },
+      "timeoutMs": 60000,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": false,
+      "consoleErrorsOptOutReason": "Headless Linux Chromium emits the known WebGPU popErrorScope unhandled rejection; the stream proof's state assertions remain authoritative.",
+      "noRuntimeDiagnostics": false,
+      "runtimeDiagnosticsOptOutReason": "Headless Linux Chromium emits the known WebGPU popErrorScope diagnostic, and the failure cases warn TN_AUDIO_STREAM by design.",
+      "runtimeReady": true,
+      "noNetworkErrors": false,
+      "networkErrorsOptOutReason": "stop() cancels the song transfer by design and Chromium tags even a fully read streamed fetch net::ERR_ABORTED; the origin's request log (status, bytes, closedEarly, active) is asserted instead."
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "check",
+        "equals": "failures",
+        "allowTrivial": "The page URL picks the check; this pins the scenario to it."
+      },
+      {
+        "id": "state",
+        "path": "error",
+        "equals": "",
+        "allowTrivial": "Initially empty; an exception in the proof fills it, so a pass needs it to stay empty after phase done."
+      },
+      {
+        "id": "state",
+        "path": "stopDuringStartup",
+        "equals": true
+      },
+      {
+        "id": "state",
+        "path": "deniedRejected",
+        "equals": true
+      },
+      {
+        "id": "state",
+        "path": "corruptRejected",
+        "equals": true
+      },
+      {
+        "id": "state",
+        "path": "cutRejected",
+        "equals": true
+      },
+      {
+        "id": "state",
+        "path": "disposeReleased",
+        "equals": true
+      },
+      {
+        "id": "state",
+        "path": "failuresOk",
+        "equals": true
+      }
+    ]
+  }
+}

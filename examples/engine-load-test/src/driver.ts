@@ -5,6 +5,7 @@
 // stage profiler). Nothing here imports the framework, because the control arm's whole claim is
 // that it does not.
 import type { installRendererStageHooks } from "../../../scripts/render-profile/renderer-stage-hooks.js";
+import type { debugTrial } from "./debug-trial.js";
 import {
   type CollapseFactory,
   type ICharacterCrowd,
@@ -111,6 +112,7 @@ export interface IRungReport {
 
 /** What one web arm tells the shared driver about itself. */
 export interface ILadderArm {
+  debugTrial?: typeof debugTrial;
   arm: string;
   buildNotes: string;
   /** The render projection, for the arm that has one. L3 and the culling A/B need it. */
@@ -354,7 +356,12 @@ export async function measureRung(
   let windowStart: number | undefined;
   let compilesAtWindowStart = 0;
   let previous = clock.now();
-  const statsFrame = Math.floor((knobs.frames + knobs.warmup) / 2);
+  const trial = parameters.has("tnDebug")
+    ? arm.debugTrial?.(harness.renderer, parameters.get("tnDebug") === "1", knobs.warmup, rung.mode)
+    : undefined;
+  const gate = (harness.renderer.info as { engine?: { frameGateSkips?: number } } | undefined)
+    ?.engine;
+  let statsFrame = Math.floor((knobs.frames + knobs.warmup) / 2);
   const hooks =
     profileStages && arm.stageHooks !== undefined
       ? arm.stageHooks(harness.renderer, { mode: "full" })
@@ -377,13 +384,21 @@ export async function measureRung(
     }
     const submittedAt = clock.now();
     const callsBefore = crossingCount() ?? (callCounts === undefined ? 0 : censusTotal());
+    const skips = gate?.frameGateSkips;
+    trial?.begin();
     harness.step(frameIndex);
     await harness.render();
+    trial?.end(frameIndex);
     const submitted = clock.now() - submittedAt;
     firstFrameMs ??= performance.now();
     // `?holdFrame=N` keeps frame N on screen and stops: the visual judge's captures are one pose on every arm
     // (the bench steps by frame index). A held run never reports.
     if (frameIndex === holdFrame) {
+      // Drain in-flight presentations at the fixed pose, including the temporal history.
+      for (let settle = 0; settle < 32; settle++) {
+        await clock.nextFrame();
+        await harness.render();
+      }
       (globalThis as { __TN_BENCH_HELD__?: number }).__TN_BENCH_HELD__ = frameIndex;
       await new Promise<never>(() => {});
     }
@@ -400,6 +415,9 @@ export async function measureRung(
     }
     // Read before yielding: three's own rAF resets the per-frame counters, so a read after
     // `nextFrame()` reports zero draws no matter what was submitted.
+    // A gate refusal has no draw counters. Keep the timing and sample the next submission.
+    // A submitted zero or no remaining submission still fails the counter check.
+    if (frameIndex === statsFrame && skips !== gate?.frameGateSkips) statsFrame++;
     if (frameIndex === statsFrame) {
       const stats = harness.stats();
       drawCalls = stats.drawCalls;
@@ -429,6 +447,7 @@ export async function measureRung(
   // so it is wall time for N completed frames — the rAF waits included, and that is the point.
   if (completion !== undefined) await completion();
   const windowEnd = clock.now();
+  trial?.finish();
   // Unreachable while `warmup < frames` is enforced above; stated so a future knob cannot make the
   // window unstarted and report a mean over a window that never opened.
   if (windowStart === undefined)

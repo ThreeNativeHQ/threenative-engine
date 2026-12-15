@@ -860,9 +860,9 @@ impl ServoElementSnapshot {
     }
 
     fn get_attr(&self, namespace: &Namespace, name: &LocalName) -> Option<&AttrValue> {
+        // threenative: a state-only snapshot (a hover) took no attributes, so it has none to report.
         self.attrs
-            .as_ref()
-            .unwrap()
+            .as_ref()?
             .iter()
             .find(|&&(ref ident, _)| ident.local_name == *name && ident.namespace == *namespace)
             .map(|&(_, ref v)| v)

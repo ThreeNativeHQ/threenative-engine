@@ -244,11 +244,11 @@ void buildSubtree(SubtreeBVH& bvh, Object3D& root) {
         };
         build(build, 0, bvh.leaves.size());
     }
-    bvh.hierarchy = Object3D::hierarchyVersion();
+    bvh.hierarchy = root.subtreeVersion();
     bvh.built = true;
 }
-bool subtreeValid(const SubtreeBVH& bvh) {
-    if (bvh.hierarchy != Object3D::hierarchyVersion()) return false;
+bool subtreeValid(const SubtreeBVH& bvh, const Object3D& root) {
+    if (bvh.hierarchy != root.subtreeVersion()) return false;
     for (const auto& leaf : bvh.leaves) {
         // A group's move shows up in its children's world matrices, so validating the leaves is enough.
         // `expired()` is the same test as `lock().get() != mesh` without the atomic refcount traffic, and
@@ -283,7 +283,7 @@ bool subtreeIntersect(Object3D& root, const Raycaster& caster, std::vector<Inter
         entry = &cache.back().second;
     }
     SubtreeBVH& bvh = *entry;
-    if (!bvh.built || bvh.rootWeak.lock() != owner || !subtreeValid(bvh)) {
+    if (!bvh.built || bvh.rootWeak.lock() != owner || !subtreeValid(bvh, root)) {
         buildSubtree(bvh, root);
         bvh.rootWeak = owner;
     }

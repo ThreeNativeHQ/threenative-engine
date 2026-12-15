@@ -222,6 +222,7 @@ test.each([
   // The engine calls it "not an error" and the threads keep nice 0, so it is host capability, not
   // the game's racking up of errors: it failed every template's `noRuntimeDiagnostics` native proof.
   { stream: "stderr", text: "TN_PROCESS_PRIORITY_RAISE_REFUSED: setpriority EACCES, rtkit org.freedesktop.DBus.Error.ServiceUnknown; the frame-critical threads keep nice 0.", type: "log" },
+  { stream: "stderr", text: "(tn-native-engine-player-v8:1882838): atspi-WARNING **: 23:24:53.561: Couldn't connect to accessibility bus: Failed to connect to socket /run/user/1000/at-spi/bus_0: Connection refused", type: "warning" },
   { stream: "stderr", text: "(threenative-starter-native:14620): dbind-WARNING **: 22:57:49.500: AT-SPI: Error retrieving accessibility bus address: org.freedesktop.DBus.Error.ServiceUnknown: The name org.a11y.Bus was not provided by any .service files", type: "warning" },
   { stream: "stderr", text: "Warning: startup gate never opened within 30s; capturing anyway.", type: "warning" },
   { stream: "stderr", text: "MESA-EGL: error: context creation failed", type: "error" },

@@ -405,19 +405,46 @@ class ModelLod {
     return this.#chain.base;
   }
 
-  /** PRD-898 J2: whether the engine's batched selection can run this one (the join authority cannot). */
+  #resolveContainer(): Object3D | null {
+    if (!this.#containerResolved) {
+      this.#container = this.#rung?.findContainer(this.#mesh) ?? null;
+      this.#containerResolved = true;
+    }
+    return this.#container;
+  }
+
+  /** Engine object carrying this controller's native LOD state, or null when unbatchable. */
+  batchTarget(): Object3D | null {
+    if (this.#rung === undefined || !this.#authority) return this.#mesh;
+    const container = this.#resolveContainer();
+    if (container === null) return null;
+    if (container !== this.#mesh && controllers.has(container as Mesh)) return null;
+    if (typeof (container as Partial<IModelLodEngineMesh>).__tnModelLodAttach !== "function")
+      return null;
+    return container;
+  }
+
+  /** PRD-898 J2: whether the engine's batched selection can run this one. */
   get batchable(): boolean {
-    return this.#rung === undefined || !this.#authority;
+    return this.batchTarget() !== null;
   }
 
   #attached = false;
 
-  /** The mesh for `__tnModelLodSelect`, its chain handed to the engine on first use. */
-  engineMesh(): Mesh {
+  /** The object for `__tnModelLodSelect`, its chain handed to the engine on first use. */
+  engineMesh(): Object3D {
+    const rung = this.#rung;
+    const container = rung !== undefined && this.#authority ? this.#resolveContainer() : null;
+    const target = container ?? this.#mesh;
     if (!this.#attached) {
-      const { center, radius } = this.#chain.sphere;
-      (this.#mesh as Mesh & IModelLodEngineMesh).__tnModelLodAttach(
-        [...this.#chain.errors],
+      const sphere = container !== null && rung !== undefined ? rung.sphere : this.#chain.sphere;
+      const errors =
+        container !== null && rung !== undefined
+          ? [...this.#chain.errors, rung.error]
+          : [...this.#chain.errors];
+      const { center, radius } = sphere;
+      (target as Object3D & IModelLodEngineMesh).__tnModelLodAttach(
+        errors,
         [center.x, center.y, center.z, radius],
         this.#policy.maxPixelError,
         this.#policy.hysteresis,
@@ -425,11 +452,35 @@ class ModelLod {
       );
       this.#attached = true;
     }
-    return this.#mesh;
+    return target;
   }
 
   /** The level the engine's batched selection chose. */
   applyLevel(index: number): void {
+    const rung = this.#rung;
+    if (rung !== undefined && this.#authority) {
+      const container = this.#resolveContainer();
+      if (container !== null) {
+        if (index === this.#chain.errors.length) {
+          if (rung.activate(container)) {
+            if (this.#current !== index) bumpLodTriangles();
+            this.#current = index;
+            return;
+          }
+          // Refused at runtime (a sibling moved or graph changed): reset to finest level and
+          // re-attach on the container so native selection restarts from level 0.
+          if (this.#current !== 0) bumpLodTriangles();
+          this.#current = 0;
+          this.#mesh.geometry = this.#chain.levels[0] as BufferGeometry;
+          this.#attached = false;
+          bumpLodTopology();
+          this.engineMesh();
+          return;
+        }
+        rung.deactivate(container);
+      }
+    }
+    if (this.#current !== index) bumpLodTriangles();
     this.#current = index;
     this.#mesh.geometry = this.#chain.levels[index] as BufferGeometry;
   }
@@ -470,6 +521,7 @@ class ModelLod {
     );
     if (index === this.#current) return;
     this.#current = index;
+    bumpLodTriangles();
     this.#mesh.geometry = this.#chain.levels[index] as BufferGeometry;
   }
 
@@ -478,11 +530,7 @@ class ModelLod {
    * instance's container supplies the world transform the rung geometry was baked against.
    */
   #updateJoined(rung: JoinedRung, camera: Camera, viewportHeight: number): void {
-    if (!this.#containerResolved) {
-      this.#container = rung.findContainer(this.#mesh);
-      this.#containerResolved = true;
-    }
-    const container = this.#container;
+    const container = this.#resolveContainer();
     if (container === null) return;
     const world = worldSphere(rung.sphere, container, undefined, container.matrixWorld);
     const { biased, degenerate } = selectLodFor(
@@ -508,17 +556,20 @@ class ModelLod {
     );
     if (index === joinedIndex) {
       if (rung.activate(container)) {
+        if (this.#current !== index) bumpLodTriangles();
         this.#current = index;
         return;
       }
       // The rung was refused at runtime (a member moved since load, or the graph no longer carries
       // every member): show the authored geometry rather than a proxy over stale transforms.
+      if (this.#current !== 0) bumpLodTriangles();
       this.#current = 0;
       this.#mesh.geometry = this.#chain.levels[0] as BufferGeometry;
       return;
     }
     rung.deactivate(container);
     if (index !== this.#current) {
+      bumpLodTriangles();
       this.#current = index;
       this.#mesh.geometry = this.#chain.levels[index] as BufferGeometry;
     }
@@ -526,8 +577,10 @@ class ModelLod {
 
   /** Reverses an active joined rung when the mesh is removed from the graph. */
   release(): void {
-    if (this.#rung !== undefined && this.#authority && this.#container !== null)
+    if (this.#rung !== undefined && this.#authority && this.#container !== null) {
       this.#rung.deactivate(this.#container);
+      bumpLodTriangles();
+    }
   }
 }
 
@@ -545,7 +598,7 @@ interface IModelLodEngineMesh {
 type ModelLodSelect = (viewportHeight: number, bias: number) => readonly number[];
 
 interface IModelLodEngineSet {
-  __tnModelLodMeshes(meshes: readonly Mesh[]): void;
+  __tnModelLodMeshes(meshes: readonly Object3D[]): void;
 }
 
 /** Resolved runtime policy the loader stamps onto a controller, from the manifest. */
@@ -889,6 +942,14 @@ const bumpChains = (): void => {
   chainsHost[CHAINS_VERSION_KEY] =
     ((chainsHost[CHAINS_VERSION_KEY] as number | undefined) ?? 0) + 1;
 };
+let lodTopologyVersion = 0;
+let lodTrianglesVersion = 0;
+function bumpLodTopology(): void {
+  lodTopologyVersion += 1;
+}
+function bumpLodTriangles(): void {
+  lodTrianglesVersion += 1;
+}
 
 /**
  * Geometry preparation commonly clones and bakes a model transform before instancing. Keep the
@@ -960,6 +1021,7 @@ const controllers = new WeakMap<Mesh, IModelLodController>();
 export function registerModelLodController(mesh: Mesh, controller: IModelLodController): void {
   controllers.get(mesh)?.release();
   controllers.set(mesh, controller);
+  bumpLodTopology();
 }
 
 /** True when `object` is a mesh whose geometry carries a registered chain (a clone, or the source). */
@@ -984,6 +1046,7 @@ const streamedInstancing = new WeakMap<BufferGeometry, (mesh: InstancedMesh) => 
 /** A coarse companion's geometry, drawn until {@link upgradeStreamedGeometry} gives it the full model. */
 export function markStreamedGeometry(coarse: BufferGeometry): void {
   streaming.add(coarse);
+  bumpLodTopology();
 }
 
 /** True while a geometry is a streamed coarse companion the full model has not replaced yet. */
@@ -1015,6 +1078,7 @@ export function upgradeStreamedGeometry(
     if (attachInstances !== undefined) streamedInstancing.set(coarse, attachInstances);
   }
   streaming.delete(coarse);
+  bumpLodTopology();
 }
 
 /**
@@ -1042,6 +1106,7 @@ function controllerFor(mesh: Mesh): IModelLodController | undefined {
     registered.authority === true,
   );
   controllers.set(mesh, controller);
+  bumpLodTopology();
   return controller;
 }
 
@@ -1235,6 +1300,7 @@ export class DiscreteLodPlugin {
         instancedLod(mesh, { autoLod: policy });
       } else {
         controllers.set(mesh, new ModelLod(mesh, registered.chain, applied));
+        bumpLodTopology();
       }
       appliedCount += 1;
     }
@@ -1351,6 +1417,7 @@ export class DiscreteLodPlugin {
           member,
           new ModelLod(member, registered.chain, applied, rung, member === authority),
         );
+        bumpLodTopology();
       }
     }
   }
@@ -1392,11 +1459,24 @@ interface IChildGraphEvent {
   readonly child?: unknown;
 }
 
+interface ILodPlanCache {
+  readonly version: number;
+  readonly hasSelect: boolean;
+  readonly batched: readonly ModelLod[];
+  readonly unbatched: readonly IModelLodController[];
+  readonly all: readonly IModelLodController[];
+  readonly allModelLod: boolean;
+}
+
 interface ITrackedRoot {
   readonly items: Set<Mesh>;
   readonly hooked: WeakSet<object>;
   readonly onAdded: (event: IChildGraphEvent) => void;
   readonly onRemoved: (event: IChildGraphEvent) => void;
+  topologyVersion: number;
+  cachedPlan?: ILodPlanCache;
+  cachedTriangles: number;
+  trianglesVersion: number;
 }
 
 const trackedRoots = new WeakMap<object, ITrackedRoot>();
@@ -1420,6 +1500,7 @@ function hookSubtree(tracking: ITrackedRoot, subtree: object): void {
     link.addEventListener("childadded", tracking.onAdded);
     (link as IGraphNode).addEventListener("childremoved", tracking.onRemoved);
   });
+  tracking.topologyVersion += 1;
 }
 
 function unhookSubtree(tracking: ITrackedRoot, subtree: object): void {
@@ -1438,6 +1519,7 @@ function unhookSubtree(tracking: ITrackedRoot, subtree: object): void {
     link.removeEventListener("childadded", tracking.onAdded);
     (link as IGraphNode).removeEventListener("childremoved", tracking.onRemoved);
   }
+  tracking.topologyVersion += 1;
 }
 
 function trackRoot(root: IGraphNode): ITrackedRoot {
@@ -1446,6 +1528,9 @@ function trackRoot(root: IGraphNode): ITrackedRoot {
   const tracking: ITrackedRoot = {
     hooked: new WeakSet(),
     items: new Set(),
+    topologyVersion: 0,
+    cachedTriangles: 0,
+    trianglesVersion: -1,
     onAdded: (event) => {
       const child: unknown = event.child;
       if (typeof child === "object" && child !== null && isGraphNode(child))
@@ -1485,18 +1570,73 @@ function selectBatched(
   camera: Camera,
   batched: readonly ModelLod[],
   viewportHeight: number,
-): void {
+): boolean {
   if (
-    batched.length !== engineBatch.length ||
-    batched.some((entry, i) => entry !== engineBatch[i])
+    batched !== engineBatch &&
+    (batched.length !== engineBatch.length || batched.some((entry, i) => entry !== engineBatch[i]))
   ) {
     const meshes = batched.map((entry) => entry.engineMesh());
     (camera as Camera & IModelLodEngineSet).__tnModelLodMeshes(meshes);
-    engineBatch = batched;
   }
+  engineBatch = batched;
   const changed = select.call(camera, viewportHeight, lodBias());
   for (let i = 0; i < changed.length; i += 2)
     (batched[changed[i] as number] as ModelLod).applyLevel(changed[i + 1] as number);
+  return changed.length > 0;
+}
+
+function currentLodVersion(tracking: ITrackedRoot): number {
+  return (
+    lodTopologyVersion +
+    tracking.topologyVersion +
+    ((chainsHost[CHAINS_VERSION_KEY] as number | undefined) ?? 0)
+  );
+}
+
+function batchEntryTarget(
+  entry: IModelLodController,
+  claimedTargets: Set<Object3D> | undefined,
+): boolean {
+  if (!(entry instanceof ModelLod) || claimedTargets === undefined) return false;
+  const target = entry.batchTarget();
+  if (target === null || claimedTargets.has(target)) return false;
+  claimedTargets.add(target);
+  return true;
+}
+
+function resolveLodPlan(tracking: ITrackedRoot, hasSelect: boolean): ILodPlanCache {
+  const existing = tracking.cachedPlan;
+  const version = currentLodVersion(tracking);
+  if (existing !== undefined && existing.version === version && existing.hasSelect === hasSelect) {
+    return existing;
+  }
+  const batched: ModelLod[] = [];
+  const unbatched: IModelLodController[] = [];
+  const all: IModelLodController[] = [];
+  const claimedTargets = hasSelect ? new Set<Object3D>() : undefined;
+  let allModelLod = true;
+  for (const mesh of tracking.items) {
+    const entry = controllerFor(mesh);
+    if (entry === undefined) {
+      // A streamed coarse mesh stays tracked until its full model lands and brings the chain.
+      if (!streaming.has(mesh.geometry)) tracking.items.delete(mesh);
+      continue;
+    }
+    all.push(entry);
+    if (!(entry instanceof ModelLod)) allModelLod = false;
+    if (batchEntryTarget(entry, claimedTargets)) batched.push(entry as ModelLod);
+    else unbatched.push(entry);
+  }
+  const plan: ILodPlanCache = {
+    version: currentLodVersion(tracking),
+    hasSelect,
+    batched,
+    unbatched,
+    all,
+    allModelLod,
+  };
+  tracking.cachedPlan = plan;
+  return plan;
 }
 
 export function updateModelLods(
@@ -1522,20 +1662,32 @@ export function updateModelLods(
   // PRD-898 J2: on the owned engine every plain selection is one call, and only changed levels return.
   const hook = (camera as Camera & { __tnModelLodSelect?: unknown }).__tnModelLodSelect;
   const select = typeof hook === "function" ? (hook as ModelLodSelect) : undefined;
-  const batched: ModelLod[] = [];
-  for (const mesh of tracking.items) {
-    const entry = controllerFor(mesh);
-    if (entry === undefined) {
-      // A streamed coarse mesh stays tracked until its full model lands and brings the chain.
-      if (!streaming.has(mesh.geometry)) tracking.items.delete(mesh);
-      continue;
-    }
-    if (select !== undefined && entry instanceof ModelLod && entry.batchable) batched.push(entry);
-    else entry.update(camera, viewportHeight);
+  const plan = resolveLodPlan(tracking, select !== undefined);
+  for (let i = 0; i < plan.unbatched.length; i += 1) {
+    (plan.unbatched[i] as IModelLodController).update(camera, viewportHeight);
   }
-  if (select !== undefined && batched.length > 0)
-    selectBatched(select, camera, batched, viewportHeight);
+  const batchedChanged =
+    select !== undefined && plan.batched.length > 0
+      ? selectBatched(select, camera, plan.batched, viewportHeight)
+      : false;
+  const triVersion = currentLodVersion(tracking) + lodTrianglesVersion;
+  if (
+    plan.unbatched.length === 0 &&
+    plan.allModelLod &&
+    !batchedChanged &&
+    tracking.trianglesVersion === triVersion
+  ) {
+    return tracking.cachedTriangles;
+  }
   let triangles = 0;
-  for (const mesh of tracking.items) triangles += controllers.get(mesh)?.triangles ?? 0;
+  for (let i = 0; i < plan.all.length; i += 1) {
+    triangles += (plan.all[i] as IModelLodController).triangles;
+  }
+  if (plan.unbatched.length === 0 && plan.allModelLod) {
+    tracking.cachedTriangles = triangles;
+    tracking.trianglesVersion = currentLodVersion(tracking) + lodTrianglesVersion;
+  } else {
+    tracking.trianglesVersion = -1;
+  }
   return triangles;
 }

@@ -23,6 +23,9 @@ public:
     const std::string& entryPath() const;
     const BundleFileInfo* findFile(const std::string& path) const;
     bool readFile(const std::string& path, std::vector<uint8_t>& out) const;
+    /** Up to `length` bytes of a file from `offset`, clamped to its end. */
+    bool readFileRange(const std::string& path, uint64_t offset, uint64_t length,
+                       std::vector<uint8_t>& out) const;
 
 private:
     std::string exePath_;
@@ -32,6 +35,8 @@ private:
 };
 
 bool readEmbeddedFile(const std::string& path, std::vector<uint8_t>& out);
+bool readEmbeddedFileRange(const std::string& path, uint64_t offset, uint64_t length,
+                           std::vector<uint8_t>& out);
 bool hasEmbeddedBundle();
 std::string getEmbeddedEntryPath();
 std::string normalizeBundlePath(const std::string& path);

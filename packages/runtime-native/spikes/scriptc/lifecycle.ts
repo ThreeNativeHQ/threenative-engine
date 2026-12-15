@@ -1,0 +1,359 @@
+import type { PhysicsPlugin } from "@threenative/physics";
+import { FROZEN_SETTLE_STEPS, type IAfterPhysicsPhase, createAfterPhysicsPhase } from "player-loop";
+import { type Camera, Scene as World } from "three";
+import { tslRelease, tslUpdateReferences } from "three/tsl";
+import { ICtx, type Scene } from "../../../core/src/scriptw.js";
+export { afterPhysics } from "player-loop";
+export { ICtx, Scene, type SceneFrame, playtest } from "../../../core/src/scriptw.js";
+export type { IThreeNativeConfig } from "../../../core/src/config.js";
+interface IGame {
+  start: string;
+  config?: { maxSteps?: number; seed?: number };
+  scenes: Scene[];
+  physics: PhysicsPlugin;
+  paused?: boolean;
+  state?: { flush?(): void; getPublishedState(): object };
+  warmCloth?: () => void;
+  hasWarmupNodes?: () => boolean;
+  afterTick?: () => void;
+  finishFrame?: () => void;
+  flushState?: () => void;
+  beforeRender?: () => void;
+  clearEntities?: () => void;
+}
+export function defineGame(game: IGame): IGame {
+  return game;
+}
+function createContext(_game: IGame, phase: IAfterPhysicsPhase): ICtx {
+  return new ICtx(phase.register);
+}
+function createScene(game: IGame, name: string): Scene | null {
+  for (const scene of game.scenes) if (scene.name === name) return scene;
+  return null;
+}
+async function enterScene(
+  game: IGame,
+  ctx: ICtx,
+  current: Scene | null,
+  phase: IAfterPhysicsPhase,
+  // A redirect's destination: V8's settle steps its physics and runs no scene frame.
+  held: { scene: Scene | null; warming: boolean },
+  settling = false,
+): Promise<Scene> {
+  let active = current;
+  let transitions = 0;
+  if (active !== null && active === held.scene) {
+    held.scene = null;
+    active.frame = active.enter(ctx);
+    if (!ctx.next) {
+      ctx.sceneLoad.progress = 1;
+      // Native computeAsync dispatches the kernels at transition and again at startup.
+      game.warmCloth?.();
+      game.warmCloth?.();
+    }
+  }
+  while (ctx.next !== "") {
+    if (++transitions > game.scenes.length) throw new Error("TN_PLAYER_TRANSITION_CYCLE");
+    if (active !== null) {
+      active.frame = undefined;
+      phase.clear();
+      active.exit(ctx);
+      game.clearEntities?.();
+      game.physics?.exit();
+    }
+    const name = ctx.next;
+    ctx.next = "";
+    active = createScene(game, name);
+    if (active === null) throw new Error(`TN_PLAYER_SCENE ${name}`);
+    ctx.scene = new World();
+    // core game-startup.ts: the renderer does not walk the scene. The frame's one pruned walk does.
+    ctx.scene.matrixWorldAutoUpdate = false;
+    sceneLoading(true);
+    try {
+      await active.load(ctx);
+    } finally {
+      sceneLoading(false);
+    }
+    if (settling && transitions > 1) {
+      held.scene = active;
+      return active;
+    }
+    active.frame = active.enter(ctx);
+    // Game.#enterTransitionScene clears sceneEntered while compute pipelines warm.
+    // The registered afterPhysics hooks run throughout this hold, including on a counted settle.
+    held.warming = transitions > 1 && (game.hasWarmupNodes?.() ?? false);
+    if (!ctx.next) {
+      ctx.sceneLoad.progress = 1;
+      if (current !== null || transitions > 1) game.warmCloth?.();
+      if (current === null) game.warmCloth?.();
+    }
+  }
+  if (active === null) throw new Error("TN_PLAYER_START");
+  return active;
+}
+declare function playerBeginFrame(frame: number): number;
+declare function playerPresent(): number;
+declare function playerClock(): number;
+declare function playerLaunchOption(which: number, out: Uint8Array): number;
+declare function playerDriverLine(out: Uint8Array): number;
+declare function playerReplayPointer(kind: number, x: number, y: number): number;
+function launchText(which: number, error: string): string {
+  const n = playerLaunchOption(which, new Uint8Array(0));
+  if (n === 0) return "";
+  if (n < 0) throw new Error(error);
+  const bytes = new Uint8Array(n);
+  if (playerLaunchOption(which, bytes) !== n) throw new Error(error);
+  return new TextDecoder().decode(bytes);
+}
+// Launch settings use positive, one-based frame numbers. Missing means use the compiled default.
+function launchTicks(which: number): number[] {
+  const error =
+    which === 0 ? "TN_PLAYER_FRAMES" : which === 1 ? "TN_PLAYER_CHECKPOINTS" : "TN_PLAYER_WARMUP";
+  const option = launchText(which, error);
+  if (!option) return [];
+  const ticks: number[] = [];
+  let previous = 0;
+  for (const text of option.split(",")) {
+    const tick = Number(text);
+    if (!Number.isInteger(tick) || tick <= previous || tick > 2147483647 || String(tick) !== text)
+      throw new Error(error);
+    ticks.push(tick);
+    previous = tick;
+  }
+  return ticks;
+}
+function launchWait(warmup: number) {
+  const option = launchText(3, "TN_PLAYER_WAIT_STATE");
+  if (!option) return undefined;
+  const fields = option.split(":");
+  const path = fields[0] as string;
+  const value = fields[1] as string;
+  const timeout = Number(fields[2]);
+  if (
+    !warmup ||
+    fields.length !== 3 ||
+    !path ||
+    !value ||
+    !Number.isInteger(timeout) ||
+    timeout < 1 ||
+    timeout > 300000
+  )
+    throw new Error("TN_PLAYER_WAIT_STATE");
+  return { path, value, timeout };
+}
+export async function runGame(
+  game: IGame,
+  defaultFrames: number,
+  render: (world: World, camera: Camera) => number,
+): Promise<void> {
+  const requested = launchTicks(0);
+  if (requested.length > 1) throw new Error("TN_PLAYER_FRAMES");
+  const frames = requested.length ? (requested[0] as number) : defaultFrames;
+  const draws = launchTicks(2);
+  const warmup = draws.length ? (draws[0] as number) : 0;
+  if (draws.length > 1 || warmup >= frames) throw new Error("TN_PLAYER_WARMUP");
+  const clock = launchText(4, "TN_PLAYER_CLOCK");
+  if (clock && clock !== "fixed-step" && clock !== "frame-step") throw new Error("TN_PLAYER_CLOCK");
+  let settle = clock === "fixed-step" ? FROZEN_SETTLE_STEPS : 0;
+  const wait = launchWait(warmup);
+  let waiting = wait !== undefined;
+  let waited = 0;
+  let waitStart = 0;
+  // Lockstep replay: a harness drives one command line per frame (keys, pointer, state requests) so a
+  // scenario waits on state and clicks the UI as the V8 runner does. Unset, every launch is as before.
+  const driver = launchText(6, "TN_PLAYER_DRIVER") === "1";
+  const commands = new Uint8Array(8192);
+  // The attached V8 runner waits for onStartSceneEntered before describe() calls
+  // settleClock. An ordinary frozen launch instead settles the loaded scene first.
+  const counted = launchText(7, "TN_PLAYER_COUNTED_STARTUP");
+  if (counted && counted !== "1") throw new Error("TN_PLAYER_COUNTED_STARTUP");
+  const sample = launchText(5, "TN_PLAYER_SAMPLE_RESOURCES");
+  if (sample && sample !== "1") throw new Error("TN_PLAYER_SAMPLE_RESOURCES");
+  const checkpoints = launchTicks(1);
+  for (const tick of checkpoints) if (tick > frames) throw new Error("TN_PLAYER_CHECKPOINTS");
+  let checkpoint = 0;
+  const phase = createAfterPhysicsPhase();
+  const ctx = createContext(game, phase);
+  const dt = 1 / 60;
+  // core loop.ts MAX_PHYSICS_DELTA_SECONDS and the FixedStepLoop maxSteps default.
+  const MAX_PHYSICS_DELTA_SECONDS = 1 / 20;
+  const MAX_STEPS = game.config?.maxSteps ?? 5;
+  let ticks = 0;
+  let banked = 0;
+  let lastClock = -1;
+  let active: Scene | null = null;
+  const held: { scene: Scene | null; warming: boolean } = { scene: null, warming: false };
+  ctx.goto(game.start);
+  for (let frame = 1; frame <= frames; frame++) {
+    if (!playerBeginFrame(frame)) throw new Error("TN_PLAYER_METRICS");
+    if (settle === 0) ctx.beginDraw();
+    if (settle === 0 || active === null)
+      active = await enterScene(game, ctx, active, phase, held, settle > 0 && !counted);
+    // As in Playtest.describe(), settle after scene entry with neutral, unrendered
+    // simulation ticks. Only then do render-only warmup and the scripted input begin.
+    if (settle > 0 || frame > warmup) {
+      if (settle === 0 && clock === "fixed-step" && ctx.startup.phase !== "ready") {
+        // Startup holds can depend on presented frames. Keep their draws out of the input and capture clocks.
+        while (ctx.startup.phase !== "ready") {
+          await new Promise<void>((done) => setTimeout(done, 0));
+          if (!playerBeginFrame(0)) throw new Error("TN_PLAYER_METRICS");
+          game.beforeRender?.();
+          ctx.scene.__tnUpdateMatrixWorld(false, true);
+          render(ctx.scene, ctx.camera);
+          const startupPresent = playerPresent();
+          if (!startupPresent || startupPresent === 3) throw new Error("TN_PLAYER_PRESENT");
+          flushAnimationFrames(playerClock() * 1000);
+          ctx.startup.presented();
+        }
+        await ctx.startup.whenReady();
+        if (!playerBeginFrame(frame)) throw new Error("TN_PLAYER_METRICS");
+      }
+      if (settle === 0 && waiting && wait !== undefined) {
+        const now = playerClock();
+        if (!waited) waitStart = now;
+        if (sample === "1") game.state?.flush?.();
+        const state = game.state?.getPublishedState() as Record<string, unknown> | undefined;
+        if (state === undefined) throw new Error("TN_PLAYER_WAIT_STATE");
+        if ((now - waitStart) * 1000 > wait.timeout) throw new Error("TN_PLAYER_WAIT_TIMEOUT");
+        if (state[wait.path] === wait.value) {
+          waiting = false;
+          console.log(`TN_PLAYER_WAIT_READY ${JSON.stringify({ waited, state })}`);
+        }
+      }
+      if (driver && settle === 0) {
+        ctx.input.driverLine = "";
+        let quit = false;
+        for (;;) {
+          const size = playerDriverLine(commands);
+          if (size < 0) throw new Error("TN_PLAYER_DRIVER");
+          const text = new TextDecoder().decode(commands.subarray(0, size));
+          if (text === "Q") {
+            quit = true;
+            break;
+          }
+          if (text === "S") {
+            game.state?.flush?.();
+            console.log(
+              `TN_PLAYER_STATE ${JSON.stringify({ frame, seed: game.config?.seed ?? null, state: game.state?.getPublishedState() })}`,
+            );
+            continue;
+          }
+          // "T <keys>" then any "P <kind> <x> <y>" the harness sent before it, one command per line.
+          if (text.startsWith("P ")) {
+            const at = text.split(" ");
+            const owned = playerReplayPointer(Number(at[1]), Number(at[2]), Number(at[3]));
+            console.log(`TN_PLAYER_POINTER ${text} owned=${owned}`);
+            continue;
+          }
+          if (!text.startsWith("T")) throw new Error("TN_PLAYER_DRIVER");
+          ctx.input.driverLine = text.slice(2);
+          break;
+        }
+        if (quit) break;
+      }
+      ctx.input.waitingForState = settle > 0 || waiting;
+      // core FixedStepLoop.advance: a live clock banks wall time, clamped to MAX_PHYSICS_DELTA_SECONDS,
+      // and runs whole 1/60 steps, at most MAX_STEPS a frame. One step per frame ran the game slow
+      // below 60 fps and fast above it. A fixed-step replay and a settle still take exactly one.
+      let steps = 1;
+      if (!clock) {
+        const now = playerClock();
+        banked += Math.min(
+          Math.max(0, now - (lastClock < 0 ? now : lastClock)),
+          MAX_PHYSICS_DELTA_SECONDS,
+        );
+        lastClock = now;
+        steps = 0;
+        while (banked + Number.EPSILON >= dt && steps < MAX_STEPS) {
+          banked -= dt;
+          steps++;
+        }
+        if (steps === MAX_STEPS && banked >= dt) banked = 0;
+      }
+      for (let step = 0; step < steps && !ctx.next; step++) {
+        // Core's update stage returns before it samples input, ticks the scheduler and dispatches
+        // pointer events (game-frame-loop.ts:831), so a paused frame reads none of them: a press
+        // made during the pause is still an edge on the frame the game resumes. The tick reads the
+        // clock of the step before it, so the clock advances after it, as it did before the guard.
+        if (!game.paused) ctx.tick();
+        ctx.simulatedTime = ++ticks * dt;
+        if (ctx.next) break;
+        if (!game.paused) {
+          // Core runs neither frame nor update before enter, only the physics step.
+          const entered = active !== held.scene && !(settle > 0 && held.warming);
+          if (entered) {
+            if (active.frame !== undefined) active.frame(ctx, dt);
+            else active.update(ctx, dt);
+          }
+          if (ctx.next) break;
+          game.physics?.update(dt);
+          if (ctx.next) break;
+          if (entered) game.afterTick?.();
+          if (!ctx.next) phase.run(dt);
+        }
+      }
+      if (settle > 0) {
+        settle--;
+        frame--;
+        continue;
+      }
+    }
+    ctx.alpha = clock || game.paused ? 1 : Math.max(0, Math.min(1 - Number.EPSILON, banked / dt));
+    if (frame > warmup) game.finishFrame?.();
+    // As core's frame loop: ctx.beforeRender runs on every world draw, render-only warmup included.
+    game.beforeRender?.();
+    ctx.scene.__tnUpdateMatrixWorld(false, true);
+    tslUpdateReferences(ctx.camera, ctx.scene, frame + waited);
+    let pixels = render(ctx.scene, ctx.camera);
+    if (!pixels) throw new Error("TN_PLAYER_RENDER");
+    active.render(ctx);
+    // Core's snapshot is taken after the world pass (game-frame-loop.ts:754-757), so the state a
+    // ctx.beforeRender callback or Scene.render wrote is published this frame rather than the next.
+    // Warmup frames publish nothing, as finishFrame before them.
+    if (frame > warmup) game.flushState?.();
+    const layer = ctx.canvasLayer;
+    if (layer.opaque) {
+      layer.scene.updateMatrixWorld();
+      pixels = render(layer.scene, layer.camera);
+    } else if (layer.scene.children.length) throw new Error("TN_PLAYER_TRANSPARENT_OVERLAY");
+    if (!pixels) throw new Error("TN_PLAYER_RENDER");
+    const presented = playerPresent();
+    if (presented === 3) break;
+    if (!presented) throw new Error("TN_PLAYER_PRESENT");
+    flushAnimationFrames(playerClock() * 1000);
+    ctx.startup.presented();
+    // Run startup callbacks while the first scene and its physics world are still live.
+    if (frame === 1) {
+      await ctx.startup.whenFrameworkReady();
+      if (ctx.startup.phase === "ready") await ctx.startup.whenReady();
+    }
+    if (waiting && frame > warmup) {
+      // Poll after one neutral simulation tick without consuming a planned frame.
+      waited++;
+      frame--;
+      continue;
+    }
+    if (checkpoint < checkpoints.length && checkpoints[checkpoint] === frame) {
+      // The V8 resource observer flushes explicitly. Ordinary checkpoints read
+      // only what has already reached the HUD at the configured cadence.
+      if (sample === "1") game.state?.flush?.();
+      const state = game.state?.getPublishedState();
+      if (state === undefined) throw new Error("TN_PLAYER_CHECKPOINT_STATE");
+      console.log(`TN_PLAYER_CHECKPOINT ${JSON.stringify({ frame, state })}`);
+      checkpoint++;
+    }
+    if (presented === 2) {
+      if (frame === frames) console.log(`frame ${frame} presented`);
+    } else console.log(`frame ${frame} pixels ${pixels}`);
+  }
+  if (active !== null) {
+    active.frame = undefined;
+    phase.clear();
+    active.exit(ctx);
+    game.clearEntities?.();
+    game.physics?.exit();
+  }
+  game.physics?.dispose();
+  tslRelease();
+  if (checkpoint !== checkpoints.length) throw new Error("TN_PLAYER_CHECKPOINT_MISSING");
+}

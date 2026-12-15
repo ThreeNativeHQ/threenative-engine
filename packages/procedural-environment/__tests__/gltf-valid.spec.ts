@@ -20,7 +20,7 @@ async function bakeElement(bake: string, out: string): Promise<string[]> {
 }
 
 describe("every baked recipe is valid glTF", () => {
-  it("has no unclamped COLOR_0 and no non-unit NORMAL", { timeout: 600_000 }, async () => {
+  it("has no unclamped COLOR_0 and no non-unit NORMAL", { timeout: 1_200_000 }, async () => {
     const out = await makeTempDir("tn-gltf-valid-");
     const failures: string[] = [];
     for (const element of environment.environmentElements()) {

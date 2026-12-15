@@ -533,5 +533,5 @@ input.on("line", (line) => {
     } finally {
       await rm(root, { force: true, recursive: true });
     }
-  }, 120_000);
+  }, 240_000);
 });

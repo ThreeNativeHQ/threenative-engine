@@ -1788,6 +1788,52 @@ describe("embedded EXT_texture_webp", () => {
     expect(cooked?.getImage()?.byteLength).toBe(authored);
   });
 
+  it("shrinks retained web PNGs only when every decoded pixel matches", async () => {
+    const input = await fixtureWithTextures({ width: 128 });
+    const textures = { jpeg: false, transcoderBytes: BASIS_TRANSCODER_BYTES };
+    const { buffer } = await compiled(input, { textures: { ...textures, webp: true } });
+    const source = (await readOutput(input)).getRoot().listTextures();
+    const cooked = (await readOutput(buffer)).getRoot().listTextures();
+    expect(cooked).toHaveLength(source.length);
+    const sharp = (await import("sharp")).default;
+    const rgba = (bytes: Uint8Array) => sharp(bytes).ensureAlpha().raw().toBuffer();
+    for (const original of source) {
+      const result = cooked.find((texture) => texture.getName() === original.getName());
+      expect(result?.getMimeType()).toBe("image/webp");
+      const before = original.getImage();
+      const after = result?.getImage();
+      if (!before || !after) throw new Error("Missing image");
+      expect(result?.getSize()).toEqual(original.getSize());
+      expect(after.byteLength).toBeLessThan(before.byteLength);
+      expect((await rgba(after)).equals(await rgba(before))).toBe(true);
+    }
+  });
+
+  it("replays the exact web fallback without changing decoder-free or opted-out textures", async () => {
+    const input = await fixtureWithTextures({ width: 64 });
+    const root = await makeTempDir("threenative-webp-fallback-");
+    const textures = { jpeg: false, transcoderBytes: BASIS_TRANSCODER_BYTES };
+    const options = { textures: { ...textures, webp: true } };
+    const cook = () => compiled(input, { ...options, sharedImages: createSharedImageStore(root) });
+    const cold = await cook();
+    const warm = await cook();
+    expect(warm.buffer).toEqual(cold.buffer);
+    expect(warm.entry.embeddedTextures).toEqual(cold.entry.embeddedTextures);
+    expect(warm.entry.extensions).toContain("EXT_texture_webp");
+    const other = await compiled(input, { textures, sharedImages: createSharedImageStore(root) });
+    expect(other.entry.extensions).not.toContain("EXT_texture_webp");
+    const original = await compiled(input, {
+      textures: {
+        ...options.textures,
+        overrides: [
+          { slot: "baseColorTexture", codec: "none" },
+          { slot: "normalTexture", codec: "none" },
+        ],
+      },
+    });
+    expect(original.entry.extensions).not.toContain("EXT_texture_webp");
+  });
+
   it("should still keep a PNG whose KTX2 would be larger", async () => {
     // The other half of the same rule, and the reason it is a container test rather than a size
     // test: PNG and JPEG need no extension, so retaining them costs a reader nothing.
@@ -1931,6 +1977,20 @@ describe("embedded textures through the compile step", () => {
     } finally {
       vi.restoreAllMocks();
     }
+  });
+
+  it("optimizes retained PNGs on web with no asset config", async () => {
+    const cwd = await makeTempDir("threenative-auto-webp-");
+    await mkdir(path.join(cwd, "assets"));
+    await writeFile(
+      path.join(cwd, "assets", "prop.glb"),
+      await fixtureWithTextures({ width: 128 }),
+    );
+    await compileAssets({ cwd, platform: "web" });
+    const manifest = JSON.parse(
+      await readFile(path.join(cwd, "public", "assets.manifest.json"), "utf8"),
+    );
+    expect(manifest.entries["prop.glb"].extensions).toContain("EXT_texture_webp");
   });
 
   it("should keep authored images and ship no transcoder when KTX2 cannot repay it", async () => {

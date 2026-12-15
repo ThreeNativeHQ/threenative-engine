@@ -89,6 +89,7 @@ export type TownSpawn = { x: number; z: number; yaw: number };
 export type TownRoute = readonly Vector3[];
 
 export type Town = {
+  readonly updateSwell: () => void;
   readonly group: Group;
   /** Every solid the round and the sight lines meet. */
   readonly hittable: Mesh[];
@@ -899,7 +900,7 @@ export function buildTown(materials: TownMaterials): Town {
   // The van is a solid the player can hide behind; the boat is out at sea and
   // gets no collider at all.
   for (const van of VANS) colliders.push(addVan(group, hittable, materials, van));
-  for (const boat of BOATS) addFishingBoat(group, materials, boat);
+  const boats = BOATS.map((boat) => addFishingBoat(group, materials, boat));
 
   // Player spawns T spawn centre facing north into the town.
   const spawn: TownSpawn = { x: 0, z: 32, yaw: 0 };
@@ -972,6 +973,9 @@ export function buildTown(materials: TownMaterials): Town {
 
   return {
     group,
+    updateSwell: () => {
+      for (const update of boats) update();
+    },
     hittable,
     colliders,
     spawn,

@@ -19,6 +19,7 @@ import type { ContextMenuPolicy, InputBindings, InputMap } from "./input.js";
 import { reportLaunchFailure, reportSceneLoadFailure } from "./launch-diagnostics.js";
 import type { IRenderPerformanceSample } from "./loop.js";
 import type { IPipelineCensus } from "./pipeline-census.js";
+import type { ITelemetrySelector, queryTelemetry } from "./profiling/telemetry-query.js";
 import { installQuietMarkers, uninstallQuietMarkers } from "./quiet-markers.js";
 import type { IRandom } from "./random.js";
 import { type GameRendererConfig, adoptLegacyRenderKey } from "./renderer-config.js";
@@ -87,6 +88,7 @@ export interface IGamePluginRuntime {
    */
   readonly enableRuntimeDiagnostics?: () => void;
   /** The frame's cost attribution so far, or undefined when the game turned the budget off. */
+  readonly queryTelemetry?: (selector?: ITelemetrySelector) => ReturnType<typeof queryTelemetry>;
   readonly frameBudgetWindow?: () => IFrameBudgetWindow | undefined;
   /**
    * Stop the live clock, so a rendered frame simulates nothing and banks no wall-clock time.

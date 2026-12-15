@@ -290,6 +290,21 @@ Verdict InstancedBatch::attachLod(std::vector<std::string>& warnings) {
     lod_.partitionOf = partitionOf_;
     lod_.states.assign(mesh.instanceMatrix->count(), 0);
     lod_.local = local_;
+    mesh.lodShadowGeometry = base_;
+    mesh.lodShadowRungs.clear();
+    mesh.lodShadowErrors.clear();
+    mesh.lodShadowMaxScale = 0.0;
+    if (!authored && chain != nullptr && levels_.size() > 1 && chain->errors.size() >= levels_.size()) {
+        mesh.lodShadowRungs.reserve(levels_.size() - 1);
+        mesh.lodShadowErrors.reserve(levels_.size() - 1);
+        for (std::size_t l = 1; l < levels_.size(); ++l) {
+            mesh.lodShadowRungs.push_back(levels_[l]);
+            mesh.lodShadowErrors.push_back(chain->errors[l]);
+        }
+    }
+    for (const auto& child : children_) {
+        if (child) child->lodShadowSuppressed = true;
+    }
     registry()[&mesh] = this;
     return {};
 }

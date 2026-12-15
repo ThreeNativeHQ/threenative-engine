@@ -215,6 +215,7 @@ struct StagePublisher {
 /** Runs the queued kernels and readbacks ahead of whatever draws or reads next; a refusal prints by name. */
 void flushCompute() {
     if (state != Ready || !renderer || computeQueue.empty()) return;
+    renderer->flushTargetEncoder();
     computeQueue.flush(*renderer, [](const std::string& reason) { std::fprintf(stderr, "%s\n", reason.c_str()); });
 }
 
@@ -515,10 +516,12 @@ extern "C" int tnw_web_render(const tn_handle_t* sceneHandle, const tn_handle_t*
             if (submission != 0) {
                 ++worldSubmissions;
                 presentedWorld = !presentationHeld;
-                // Every active atlas walked, so only a held frame asks: nothing reads this field once the cover is gone.
+                // After startup the next exposure pass must also skip an incomplete tier switch.
                 // A held frame planned while a pipeline compiled skipped the draws that need it: not the first image.
                 if (presentationHeld)
                     shadowInputsReady = renderer->virtualShadowsInitialized() && renderer->pipelinesCompiling() == 0;
+                else
+                    shadowInputsReady = renderer->postInputsReady();
             }
         }
     } catch (const std::exception& error) {
@@ -590,6 +593,7 @@ extern "C" int tnw_web_prepare_environment(const tn_handle_t* sceneHandle, const
         environmentDatabase.shadowMapEnabled = shadowMap;
         environmentDatabase.shadowMapType = shadowMapType;
         const bool ready = environmentDatabase.prepareEnvironments(*renderer, *scene, *camera);
+        renderer->flushTargetEncoder();
         // A batched target draw would leave the bake's submission waiting: its work-done never arrives and no later
         // step can observe the packet completing.
         GpuResources::flushSubmits();
@@ -689,7 +693,7 @@ extern "C" int tnw_web_render_target(const tn_handle_t* targetHandle, const tn_h
     // counts toward the same host total; the totals publish when it ends so a draw after the main view is not left behind.
     const StagePublisher publisher{true};
     const HostMeter renderMeter(hostRenderMs, true);
-    tnw_web_poll();
+    if (state != Ready) tnw_web_poll();
     if (state != Ready) return fail(state == Pending ? "TN_WASM_RENDER: device not ready" : failure);
     auto* target = objectAs<RenderTarget>(targetHandle, "RenderTarget");
     auto* root = rootOf(rootHandle);
@@ -713,7 +717,7 @@ extern "C" int tnw_web_render_target(const tn_handle_t* targetHandle, const tn_h
 
 /** three's renderer.clear(color, depth) while a target is set: `flags` bit 1 clears the colour to (r, g, b, a), bit 2 the depth. */
 extern "C" int tnw_web_clear_target(const tn_handle_t* targetHandle, double r, double g, double b, double a, int flags) {
-    tnw_web_poll();
+    if (state != Ready) tnw_web_poll();
     if (state != Ready) return fail(state == Pending ? "TN_WASM_RENDER: device not ready" : failure);
     auto* target = objectAs<RenderTarget>(targetHandle, "RenderTarget");
     if (target == nullptr) return fail("TN_WASM_CLEAR_TARGET: not a RenderTarget");
@@ -1158,10 +1162,16 @@ int shareModel(tn_context_t* context, const gltf::LoadResult& loaded, tn_handle_
         out[1 + i] = tn::abi::shareObject(context, "AnimationClip", loaded.animations[i]);
     bool shared = false;
     for (uint32_t i = 0; i < *scenes; ++i) {
+        if (loaded.scenes[i]) {
+            loaded.scenes[i]->traverse([](Object3D& node, void*) { node.enableTrackedTransform(); }, nullptr);
+        }
         out[1 + clips + i] = tn::abi::shareObject(context, "Group", loaded.scenes[i]);
         if (loaded.scenes[i] == loaded.scene) out[0] = out[1 + clips + i], shared = true;
     }
-    if (!shared) out[0] = tn::abi::shareObject(context, "Group", loaded.scene);
+    if (!shared) {
+        loaded.scene->traverse([](Object3D& node, void*) { node.enableTrackedTransform(); }, nullptr);
+        out[0] = tn::abi::shareObject(context, "Group", loaded.scene);
+    }
     return 0;
 }
 

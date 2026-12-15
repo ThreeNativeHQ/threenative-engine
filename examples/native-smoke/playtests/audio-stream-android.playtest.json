@@ -1,0 +1,126 @@
+{
+  "schemaVersion": 1,
+  "name": "native-smoke-audio-stream-android",
+  "target": "desktop",
+  "viewport": {
+    "width": 640,
+    "height": 360
+  },
+  "warmupFrames": 2,
+  "artifacts": {
+    "console": true,
+    "screenshots": false
+  },
+  "steps": [
+    {
+      "kind": "input",
+      "label": "unlock-audio",
+      "press": "Space",
+      "holdTicks": 2,
+      "release": true
+    },
+    {
+      "label": "background-ready",
+      "waitForResource": {
+        "id": "state",
+        "path": "phase",
+        "equals": "background-ready"
+      },
+      "timeoutMs": 120000,
+      "release": true
+    },
+    {
+      "kind": "lifecycle",
+      "lifecycle": {
+        "operation": "background"
+      }
+    },
+    {
+      "kind": "lifecycle",
+      "lifecycle": {
+        "operation": "foreground"
+      }
+    },
+    {
+      "label": "play-done",
+      "waitForResource": {
+        "id": "state",
+        "path": "phase",
+        "equals": "done"
+      },
+      "timeoutMs": 120000,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noRuntimeDiagnostics": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "check",
+        "equals": "play",
+        "allowTrivial": "The page URL picks the check; this pins the scenario to it."
+      },
+      {
+        "id": "state",
+        "path": "error",
+        "equals": "",
+        "allowTrivial": "Initially empty; an exception in the proof fills it, so a pass needs it to stay empty after phase done."
+      },
+      {
+        "id": "state",
+        "path": "toneBeforeGate",
+        "equals": true
+      },
+      {
+        "id": "state",
+        "path": "sequenceContiguous",
+        "equals": true
+      },
+      {
+        "id": "state",
+        "path": "mutedSilent",
+        "equals": true
+      },
+      {
+        "id": "state",
+        "path": "pausedSilent",
+        "equals": true
+      },
+      {
+        "id": "state",
+        "path": "starvationRecovered",
+        "equals": true
+      },
+      {
+        "id": "state",
+        "path": "loopedOnce",
+        "equals": true
+      },
+      {
+        "id": "state",
+        "path": "stopReleased",
+        "equals": true
+      },
+      {
+        "id": "state",
+        "path": "backgroundSilent",
+        "equals": true
+      },
+      {
+        "id": "state",
+        "path": "resumedInOrder",
+        "equals": true
+      },
+      {
+        "id": "state",
+        "path": "playOk",
+        "equals": true
+      }
+    ]
+  }
+}

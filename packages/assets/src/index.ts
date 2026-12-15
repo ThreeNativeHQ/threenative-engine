@@ -66,6 +66,16 @@ export type {
  * @example const pass = modelPass({ simplify: { ratio: 0.5 } });
  */
 export { modelPass } from "./passes/model.js";
+/**
+ * Compresses self-contained web GLBs while preserving accessor bytes, index order and decoded pixels.
+ * @situation lossless web GLB compression
+ * @situation compress a model without quantization
+ * @situation shrink GLB download without changing geometry or texture pixels
+ * @constraint Apply directly to web GLBs before publishing. Requires Meshopt and WebP support. Do not run a lossy model cook first.
+ * @constraint Keeps custom extensions, already compressed models and files without savings unchanged. Only eligible 8-bit PNGs convert to lossless WebP. JPEG bytes stay intact.
+ * @example const pass = losslessWebModelPass();
+ */
+export { losslessWebModelPass } from "./passes/lossless-web.js";
 export type { AudioBand } from "./passes/audio-dsp.js";
 export type {
   AudioConditioning,
@@ -100,7 +110,11 @@ export type { ILightmapPassOptions } from "./passes/lightmap.js";
  * Generates lightmap UVs and bakes a static GLB's lightmap atlas.
  * @situation add baked static lighting to a model
  * @situation generate TEXCOORD_1 data for a lightmapped scene
+ * @situation bake a large lightmap faster on an NVIDIA GPU with CUDA
+ * @situation bake bounce light (global illumination) and ambient occlusion into a static scene
  * @constraint the input must be a static self-contained GLB with at least one punctual light
+ * @constraint `backend` defaults to `"auto"`: CUDA when the build machine has nvcc, an NVIDIA GPU and a 512x512+ atlas (64x64+ with bounce light), checked by a CPU re-bake of a sample, else the CPU with the reason in the compile report; output is the same portable KTX2 either way; `"cuda"` fails the build instead of falling back, `"cpu"` never touches CUDA
+ * @constraint bounce light is on by default like Unreal Lightmass (`bounces: 3`, `samples: 64`, filtered inside each UV chart); `bounces: 0` bakes direct light only; `ambientOcclusion` is off by default, `true` takes the Lightmass defaults (2 m reach, 0.5 direct, 1 indirect); bounce albedo is base colour x (1 - metallic), so a glTF default (metallic 1) material reflects none
  * @example const pass = lightmapPass({ atlasSize: 1024, padding: 2 });
  */
 export { lightmapPass } from "./passes/lightmap.js";

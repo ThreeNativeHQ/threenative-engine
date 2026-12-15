@@ -2,8 +2,14 @@ import { defineConfig } from "tsup";
 
 export default defineConfig({
   // apply-worker is the bounded pool's child entry: worker-pool.ts points at the emitted
-  // neighbour file when the compile itself is compiled, so it ships as its own chunk.
-  entry: ["src/index.ts", "src/apply-worker.ts"],
+  // neighbour file when the compile itself is compiled, so it ships as its own chunk. The
+  // lightmap gather worker is the CPU bounce-light bake's child entry, loaded the same way; the
+  // named entries keep all three side by side in dist/, where the bundled callers look.
+  entry: {
+    "apply-worker": "src/apply-worker.ts",
+    index: "src/index.ts",
+    "lightmap-gather-worker": "src/passes/lightmap-gather-worker.ts",
+  },
   format: ["esm"],
   target: "node20",
   dts: true,

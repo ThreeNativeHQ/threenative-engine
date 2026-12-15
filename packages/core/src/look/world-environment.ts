@@ -1821,7 +1821,9 @@ export class WorldEnvironment {
         },
         build: (input) => {
           const texture = subrectTexture(input);
-          const colour = input;
+          // Reuse the materialized texture when no subrect remapping is active so vignette + Karis squeeze
+          // sample the existing RTT instead of re-evaluating the upstream SSR composite.
+          const colour = resolutionSubrect ? input : texture;
           // Harness: Unreal's sum-of-Gaussians bloom instead of three's thresholded mip chain.
           const unreal = options.unrealBloomEnabled ? new UnrealBloomNode(texture) : undefined;
           const effect =

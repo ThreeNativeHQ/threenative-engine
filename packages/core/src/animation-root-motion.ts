@@ -35,6 +35,7 @@ import {
 } from "three";
 import { animationFinite } from "./animation-blend.js";
 import { canonicalAnimationClip } from "./animation-layers.js";
+import { copyMatrixWorld } from "./engine-hooks.js";
 import { uniformYawScale } from "./rig-preparation.js";
 
 export interface IAnimationRootMotionOptions {
@@ -93,6 +94,7 @@ export class AnimationRootMotion {
   #samples: readonly IRootSample[];
   readonly #rotation = new Quaternion();
   readonly #identity = new Matrix4();
+  readonly #parentWorld = new Matrix4();
   readonly #local = new Vector3();
   readonly #first = new Vector3();
   readonly #last = new Vector3();
@@ -197,14 +199,20 @@ export class AnimationRootMotion {
   validateSpace(): void {
     if (this.body.parent !== null) {
       this.body.parent.updateWorldMatrix(true, false);
-      if (!this.body.parent.matrixWorld.equals(this.#identity))
+      const bodyParentWorld = copyMatrixWorld(this.body.parent, this.#parentWorld)
+        ? this.#parentWorld
+        : this.body.parent.matrixWorld;
+      if (!bodyParentWorld.equals(this.#identity))
         throw new Error(
           "AnimationComposer: character-body parent must be identity; parent transforms are unsupported.",
         );
     }
     const parent = this.node.parent ?? this.node;
     parent.updateWorldMatrix(true, false);
-    if (uniformYawScale(parent.matrixWorld) === undefined)
+    const parentWorld = copyMatrixWorld(parent, this.#parentWorld)
+      ? this.#parentWorld
+      : parent.matrixWorld;
+    if (uniformYawScale(parentWorld) === undefined)
       throw new Error(
         "AnimationComposer: root motion requires positive uniform scale and yaw-only parents; nonuniform/tilted/mirrored transforms are unsupported.",
       );
@@ -249,7 +257,10 @@ export class AnimationRootMotion {
     this.proposal.yaw = lastYaw - firstYaw + loops * cycleYaw;
     const parent = this.node.parent ?? this.node;
     parent.getWorldQuaternion(this.#rotation);
-    const scale = uniformYawScale(parent.matrixWorld) as number;
+    const parentWorld = copyMatrixWorld(parent, this.#parentWorld)
+      ? this.#parentWorld
+      : parent.matrixWorld;
+    const scale = uniformYawScale(parentWorld) as number;
     this.proposal.translation.multiplyScalar(scale).applyQuaternion(this.#rotation);
     animationFinite(this.proposal.translation.x, "root delta.x");
     animationFinite(this.proposal.translation.y, "root delta.y");

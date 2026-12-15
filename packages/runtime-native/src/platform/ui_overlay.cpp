@@ -2,12 +2,15 @@
 
 #include "mystral/cold_start.h"
 
+#include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <charconv>
 #include <deque>
+#include <fstream>
 #include <iostream>
 #include <limits>
 #include <memory>
@@ -1133,12 +1136,10 @@ bool attachDesktopCssUi(const std::string& uiRoot) {
     setUiOverlayAttached(attached);
     if (attached) {
         // The device it is styled for, read once because it does not change under a running game.
-        // `dark` is the system's own answer (SDL reads the desktop setting). Reduced motion has no
-        // such source here — SDL exposes none, and the desktop setting behind it lives in a settings
-        // daemon this host must not shell out to — so it stays off, which is the setting the CSS
-        // default is written against rather than a claim about the player's preferences.
+        // `dark` is the system's own answer (SDL reads the desktop setting). SDL has no reduced
+        // motion, so it comes from the setting WebKitGTK answers from, or the replay's pin.
         g_cssDark = SDL_GetSystemTheme() == SDL_SYSTEM_THEME_DARK ? 1 : 0;
-        g_cssReducedMotion = 0;
+        g_cssReducedMotion = uiOverlayHostReducedMotion();
         tn_css_ui_set_env(g_cssDark, g_cssReducedMotion);
         // The animation clock counts from here, and is fed from `cssPump` once per frame.
         g_cssAttachedAt = std::chrono::steady_clock::now();
@@ -1184,6 +1185,31 @@ bool uiOverlayTrackModifier(const std::string& key, bool down, UiKeyModifiers& m
     if (flag == nullptr) return false;
     *flag = down;
     return true;
+}
+
+int uiOverlayHostReducedMotion() {
+    if (const char* pin = std::getenv("TN_UI_REDUCED_MOTION")) return std::strcmp(pin, "1") == 0 ? 1 : 0;
+    // ponytail: GTK's settings.ini only (KDE writes it); GNOME's dconf and the settings portal are
+    // not read, so a GNOME desktop gets no preference until a reader for them lands.
+    const char* config = std::getenv("XDG_CONFIG_HOME");
+    const char* home = std::getenv("HOME");
+    std::string path = config != nullptr && *config != '\0' ? config
+                       : home != nullptr                     ? std::string(home) + "/.config"
+                                                             : std::string();
+    if (path.empty()) return 0;
+    std::ifstream ini(path + "/gtk-3.0/settings.ini");
+    std::string line;
+    int reduce = 0;
+    while (std::getline(ini, line)) {
+        line.erase(std::remove_if(line.begin(), line.end(), [](unsigned char c) { return std::isspace(c); }),
+                   line.end());
+        constexpr std::string_view key = "gtk-enable-animations=";
+        if (line.compare(0, key.size(), key) != 0) continue;
+        std::string value = line.substr(key.size());
+        std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) { return std::tolower(c); });
+        reduce = value == "false" || value == "0" ? 1 : 0;
+    }
+    return reduce;
 }
 
 bool uiOverlaySetEnvironment(int dark, int reducedMotion) {

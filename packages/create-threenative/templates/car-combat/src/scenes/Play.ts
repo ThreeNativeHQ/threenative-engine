@@ -54,7 +54,9 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   }
 
   override enter(ctx: GameCtx): SceneFrame<GameState, IPhysicsContext> {
-    ctx.state.set({ ...INITIAL_STATE });
+    // The UI's connection outlives the scene: a UI that announced itself before this enter stays ready.
+    const { uiReady: _uiReady, ...initial } = INITIAL_STATE;
+    ctx.state.set(initial);
     setupSky(ctx.scene, ctx.renderer.softwareAdapter !== undefined);
     const lighting = setupLighting(
       ctx.scene,

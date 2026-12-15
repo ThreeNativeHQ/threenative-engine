@@ -22,6 +22,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { describe, expect, it, vi } from "vitest";
 import { GEOMETRY_ASSET_KEYS } from "../src/asset-provenance.js";
 import type { IResolvedAsset } from "../src/assets.js";
+import { COPY_MATRIX_WORLD_HOOK } from "../src/engine-hooks.js";
 import { GEOMETRY_ASSET_KEY } from "../src/geometry-capture.js";
 import { type IMergePart, mergeByMaterial, mergeParts } from "../src/merge-parts.js";
 import {
@@ -854,5 +855,51 @@ describe("mergeParts and mergeByMaterial provenance preservation", () => {
     const offscreen = measureStartupOffscreenBytes(resolved, scene, camera);
     expect(offscreen.visibleBytes).toBe(12_000);
     expect(offscreen.offscreenBytes).toBe(0);
+  });
+
+  it("reads world matrices through __tnCopyMatrixWorld without accessing matrixWorld", () => {
+    const material = new MeshStandardMaterial({ name: "hook-mat" });
+    const root = new Group();
+    root.position.set(1, 0, 0);
+    const mesh = new Mesh(new BoxGeometry(2, 2, 2), material);
+    mesh.position.set(3, 0, 0);
+    root.add(mesh);
+    root.updateMatrixWorld(true);
+    const rootWorld = root.matrixWorld.clone();
+    const meshWorld = mesh.matrixWorld.clone();
+    // Bypass JS Object3D.updateMatrixWorld so this test isolates mergeByMaterial's own reads.
+    root.updateMatrixWorld = () => {};
+
+    let rootReads = 0;
+    let meshReads = 0;
+    Object.defineProperty(root, "matrixWorld", {
+      configurable: true,
+      get: () => {
+        rootReads += 1;
+        return rootWorld;
+      },
+    });
+    Object.defineProperty(mesh, "matrixWorld", {
+      configurable: true,
+      get: () => {
+        meshReads += 1;
+        return meshWorld;
+      },
+    });
+    const rootCopy = vi.fn((target: Matrix4) => target.copy(rootWorld));
+    const meshCopy = vi.fn((target: Matrix4) => target.copy(meshWorld));
+    (root as Group & Record<string, unknown>)[COPY_MATRIX_WORLD_HOOK] = rootCopy;
+    (mesh as unknown as Record<string, unknown>)[COPY_MATRIX_WORLD_HOOK] = meshCopy;
+
+    const [baked] = mergeByMaterial(root, { label: "hook-merge" });
+    expect(baked).toBeDefined();
+    expect(rootCopy).toHaveBeenCalledTimes(1);
+    expect(meshCopy).toHaveBeenCalledTimes(1);
+    expect(rootReads).toBe(0);
+    expect(meshReads).toBe(0);
+    // Mesh sits at x=3 while root sits at x=1, so vertices sit around x=2 in root space.
+    const pos = baked?.geometry.getAttribute("position") as BufferAttribute;
+    expect(pos.getX(0)).toBeGreaterThanOrEqual(1);
+    expect(pos.getX(0)).toBeLessThanOrEqual(4);
   });
 });

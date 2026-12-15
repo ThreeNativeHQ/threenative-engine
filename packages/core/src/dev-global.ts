@@ -15,6 +15,7 @@ export const DEV_GLOBAL_KEY = "__THREENATIVE__";
 
 /** What the game's own dev tools publish: a snapshot, and an armed geometry capture. */
 export interface IDevTools {
+  queryTelemetry?: import("./game.js").IGamePluginRuntime["queryTelemetry"];
   snapshot(): import("./entities.js").EntitySnapshot;
   /**
    * Arms one per-object geometry capture for a development overlay. Absent until the game has a
