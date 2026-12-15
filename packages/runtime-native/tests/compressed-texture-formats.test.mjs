@@ -26,7 +26,7 @@ test("should map every BC compressed format Three can select on desktop adapters
   };
 
   for (const [name, native] of Object.entries(required)) {
-    expect(resources).toContain(`if (format == "${name}") return ${native};`);
+    expect(resources).toContain(`{"${name}", ${native}},`);
   }
 });
 
@@ -50,6 +50,6 @@ test("should map every ETC2, EAC and ASTC 4x4 format Three can select on mobile 
   };
 
   for (const [name, native] of Object.entries(required)) {
-    expect(resources).toContain(`if (format == "${name}") return ${native};`);
+    expect(resources).toContain(`{"${name}", ${native}},`);
   }
 });

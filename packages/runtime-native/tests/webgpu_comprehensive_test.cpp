@@ -1404,9 +1404,14 @@ int main() {
             WGPUTextureFormat_BC6HRGBUfloat, WGPUTextureFormat_BC6HRGBFloat,
             WGPUTextureFormat_BC7RGBAUnorm, WGPUTextureFormat_BC7RGBAUnormSrgb
         };
+        // Each format must survive enum -> name -> enum. An unmapped one read back as bgra8unorm.
         for (const auto f : allFormats) {
             const char* str = mystral::webgpu::formatToString(f);
-            if (str) mystral::webgpu::stringToFormat(str);
+            if (mystral::webgpu::stringToFormat(str) != f) {
+                std::cerr << "texture format " << static_cast<int>(f) << " does not round-trip: named '"
+                          << str << "'\n";
+                return 1;
+            }
         }
         mystral::webgpu::formatToString(WGPUTextureFormat_Undefined);
         mystral::webgpu::stringToFormat("nonexistent_format");
