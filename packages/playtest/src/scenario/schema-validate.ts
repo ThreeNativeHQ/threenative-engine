@@ -1222,6 +1222,7 @@ export function validateDiagnosticsAssertion(value: unknown, scenarioPath: strin
     ...(typeof diagnostics.networkErrorsOptOutReason === "string" ? { networkErrorsOptOutReason: diagnostics.networkErrorsOptOutReason } : {}),
     ...(typeof diagnostics.runtimeDiagnosticsOptOutReason === "string" ? { runtimeDiagnosticsOptOutReason: diagnostics.runtimeDiagnosticsOptOutReason } : {}),
     ...(typeof diagnostics.runtimeReady === "boolean" ? { runtimeReady: diagnostics.runtimeReady } : {}),
+    ...(diagnostics.engine === "wasm" || diagnostics.engine === "threejs" ? { engine: diagnostics.engine } : {}),
   };
 }
 

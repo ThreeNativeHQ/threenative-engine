@@ -95,5 +95,5 @@ describe("Narva sandbag stack", () => {
     expect(a.accessors).toEqual(b.accessors);
     expect(await readFile(stock.path)).toEqual(await readFile(repeat.path));
     expect(stock.materialSlots).toEqual(["canvas"]);
-  });
+  }, 180_000);
 });

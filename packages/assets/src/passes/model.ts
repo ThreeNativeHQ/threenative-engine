@@ -67,6 +67,8 @@ import {
   resolveCompactOptions,
   sceneNodeNames,
 } from "./compact.js";
+import { imagePackingKey } from "./exact-image.js";
+import { OrderedIndexIO, sameGeometry, weldStatic } from "./exact-vertices.js";
 import { withoutSpecDefaults } from "./glb-spec-defaults.js";
 import {
   type IEmbeddedTextureSummary,
@@ -261,9 +263,9 @@ const MODEL_DEDUPE_VERSION = 1;
 /**
  * Bumped when `reorder-static.ts` changes what it emits: every model cooked before this fix had its
  * deforming geometry renumbered, and a warm cache entry keyed on the pass switches alone would keep
- * serving those files. 1 = deforming primitives keep their authored vertex order and count.
+ * serving those files. 1 = preserve deforming vertices. 2 = compare a welded static candidate.
  */
-const MODEL_REORDER_VERSION = 1;
+const MODEL_REORDER_VERSION = 2;
 /**
  * Bumped when `quantize-static.ts` changes what it emits: every model cooked before this fix had its
  * deforming positions snapped onto a quantization grid, and a warm cache entry keyed on the pass
@@ -274,13 +276,13 @@ const MODEL_QUANTIZE_VERSION = 2;
 /**
  * Bumped when which authored containers the texture cook may keep changes. 1 = a WebP is kept on a
  * target whose runtimes all decode it, unless a KTX2 undercuts it (PRD-867).
+ * 2 = try a pixel-exact WebP for retained PNGs on web.
  */
-const MODEL_WEBP_RETAIN_VERSION = 1;
+const MODEL_WEBP_RETAIN_VERSION = 2;
 /** The retention rule as a cache key, so a warm entry cooked under the old rule is not served. */
 function keepSmallerSource(textures: IModelTexturesOptions | undefined): string {
-  return textures?.webp === true
-    ? `universal-containers+webp-v${String(MODEL_WEBP_RETAIN_VERSION)}`
-    : "universal-containers";
+  const webp = textures?.webp ? `+webp-v${String(MODEL_WEBP_RETAIN_VERSION)}` : "";
+  return `universal-containers${webp}/${imagePackingKey()}`;
 }
 /** Moves when the coarse companion (PRD-860) changes, so a warm entry from before it re-cooks. */
 export const MODEL_COARSE_COMPANION_VERSION = 2;
@@ -332,16 +334,24 @@ async function readDocument(input: Buffer, logicalPath: string): Promise<Documen
   }
 }
 
+async function modelWriter(vertexLayout: IModelPassOptions["vertexLayout"], ordered: boolean) {
+  await MeshoptEncoder.ready;
+  return (
+    ordered
+      ? new OrderedIndexIO()
+      : new NodeIO().registerDependencies({ "meshopt.encoder": MeshoptEncoder })
+  )
+    .setVertexLayout(vertexLayout === "separate" ? VertexLayout.SEPARATE : VertexLayout.INTERLEAVED)
+    .registerExtensions([...ALL_EXTENSIONS, EXTTextureAstc, TNVirtualGeometry, TNDiscreteLod]);
+}
+
 async function writeDocument(
   document: Document,
   logicalPath: string,
   vertexLayout: "interleaved" | "separate" = "interleaved",
+  ordered = false,
 ): Promise<{ buffer: Buffer; extensions: readonly string[] }> {
-  await MeshoptEncoder.ready;
-  const io = new NodeIO()
-    .setVertexLayout(vertexLayout === "separate" ? VertexLayout.SEPARATE : VertexLayout.INTERLEAVED)
-    .registerExtensions([...ALL_EXTENSIONS, EXTTextureAstc, TNVirtualGeometry, TNDiscreteLod])
-    .registerDependencies({ "meshopt.encoder": MeshoptEncoder });
+  const io = await modelWriter(vertexLayout, ordered);
   try {
     const buffer = withoutSpecDefaults(Buffer.from(await io.writeBinary(document)));
     return { buffer, extensions: jsonOfGlb(buffer).extensionsUsed ?? [] };
@@ -1111,16 +1121,43 @@ export function modelPass(options: IModelPassOptions = {}): IAssetPass {
         );
       }
 
-      const { auxiliaryOutputs, buffer, extensions, verified } =
+      const write = (ordered = false) =>
         store === undefined || shared === undefined || shared.keys.length === 0
-          ? await writeAndVerify(document, logicalPath, options.vertexLayout)
-          : await writeAndVerifyShared(document, logicalPath, store, shared, options.vertexLayout);
-      const output = reachableStats(verified);
+          ? writeAndVerify(document, logicalPath, options.vertexLayout, ordered)
+          : writeAndVerifyShared(
+              document,
+              logicalPath,
+              store,
+              shared,
+              options.vertexLayout,
+              ordered,
+            );
+      let written = await write();
+      let output = reachableStats(written.verified);
       if (options.simplify === undefined) {
         assertNoDrift(source, output, logicalPath);
       } else {
         assertSimplifiedWithinBounds(source, output, options.simplify.ratio, logicalPath);
       }
+      // Verify the original count first. A weld may only change vertex storage, never a drawn corner.
+      if (
+        enabled.reorder &&
+        enabled.dedup &&
+        !lod?.generated &&
+        weldStatic(document, written.verified)
+      ) {
+        const candidate = await write(enabled.meshopt);
+        if (
+          candidate.buffer.length < written.buffer.length &&
+          sameGeometry(written.verified, candidate.verified)
+        ) {
+          const stats = reachableStats(candidate.verified);
+          assertNoDrift(reachableStats(document.getRoot()), stats, logicalPath);
+          written = candidate;
+          output = stats;
+        }
+      }
+      const { auxiliaryOutputs, buffer, extensions, verified } = written;
       assertNoTextureDrift(sourceTextures, textureBindings(verified), logicalPath);
       // Fails closed on a malformed chain in the bytes that will ship, not in the in-memory graph
       // that produced them.
@@ -1178,13 +1215,14 @@ async function writeAndVerify(
   document: Document,
   logicalPath: string,
   vertexLayout: "interleaved" | "separate" | undefined,
+  ordered = false,
 ): Promise<{
   auxiliaryOutputs: IAssetAuxiliaryOutput[];
   buffer: Buffer;
   extensions: readonly string[];
   verified: RootOf;
 }> {
-  const { buffer, extensions } = await writeDocument(document, logicalPath, vertexLayout);
+  const { buffer, extensions } = await writeDocument(document, logicalPath, vertexLayout, ordered);
   const verified = (await readDocument(buffer, logicalPath)).getRoot();
   return { auxiliaryOutputs: [], buffer, extensions, verified };
 }
@@ -1361,17 +1399,14 @@ async function writeAndVerifyShared(
   store: ISharedImageStore,
   plan: ISharedImagePlan,
   vertexLayout: "interleaved" | "separate" | undefined,
+  ordered = false,
 ): Promise<{
   auxiliaryOutputs: IAssetAuxiliaryOutput[];
   buffer: Buffer;
   extensions: readonly string[];
   verified: RootOf;
 }> {
-  await MeshoptEncoder.ready;
-  const io = new NodeIO()
-    .setVertexLayout(vertexLayout === "separate" ? VertexLayout.SEPARATE : VertexLayout.INTERLEAVED)
-    .registerExtensions([...ALL_EXTENSIONS, EXTTextureAstc, TNVirtualGeometry, TNDiscreteLod])
-    .registerDependencies({ "meshopt.encoder": MeshoptEncoder });
+  const io = await modelWriter(vertexLayout, ordered);
   // Encoded bytes → every store key they were filed under. Equal encoded bytes can come from
   // distinct source keys, so each writer callback consumes one deterministic candidate rather
   // than letting the last source key overwrite the earlier ones.

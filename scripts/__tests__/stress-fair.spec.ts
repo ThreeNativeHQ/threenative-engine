@@ -45,6 +45,11 @@ describe("stress-fair (PRD-770)", () => {
     expect(after.sha256).not.toBe(before.sha256);
     expect(identifyBuild([physics, renderer], scripts, "base")).toEqual(before);
     expect(identifyBuild([], scripts, "base").kind).toBe("js");
+    // Each pthread fetches the threads worker script again; the pool size varies per page.
+    const worker = ["tn-native-engine-web-threads.js", Buffer.from("worker")];
+    expect(
+      identifyBuild([renderer, physics], [...scripts, worker, worker, worker], "base"),
+    ).toEqual(identifyBuild([renderer, physics], [...scripts, worker], "base"));
   });
 
   it("orders the arms ABBA", () => {

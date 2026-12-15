@@ -7,9 +7,13 @@ import { describe, expect, it } from "vitest";
 import {
   BILLBOARD_FACE_HOOK,
   COPY_MATRIX_WORLD_HOOK,
+  GROUND_SNAP_APPLY_HOOK,
+  LOCAL_TRS_HOOK,
+  SPHERE_BOUNDS_BUILD_HOOK,
   billboardFace,
   copyMatrixWorld,
   hasCopyMatrixWorldHook,
+  localTrs,
 } from "../src/engine-hooks.js";
 
 const RUNTIME = path.resolve(import.meta.dirname, "..", "..", "runtime-native", "src");
@@ -18,7 +22,10 @@ describe("the engine's world-matrix hook", () => {
   it("should be defined by the host and probed by its adapter under the name core reads", () => {
     const definition = readFileSync(path.join(RUNTIME, "engine/abi/bindings_scene.cpp"), "utf8");
     expect(definition).toContain(`b.methods["${COPY_MATRIX_WORLD_HOOK}"]`);
+    expect(definition).toContain(`b.methods["${LOCAL_TRS_HOOK}"]`);
     expect(definition).toContain(`b.methods["${BILLBOARD_FACE_HOOK}"]`);
+    expect(definition).toContain(`b.methods["${SPHERE_BOUNDS_BUILD_HOOK}"]`);
+    expect(definition).toContain(`b.methods["${GROUND_SNAP_APPLY_HOOK}"]`);
     const adapter = readFileSync(path.join(RUNTIME, "adapters/v8/math/entry.js"), "utf8");
     expect(adapter).toContain(`prototype?.${COPY_MATRIX_WORLD_HOOK}`);
   });
@@ -57,5 +64,22 @@ describe("the engine's world-matrix hook", () => {
     });
     expect(billboardFace(label, camera, 2)).toBe(true);
     expect(seen).toEqual([label, camera, 2]);
+  });
+
+  it("should invoke __tnLocalTrs with receiver and return undefined on plain objects", () => {
+    const plain = new Object3D();
+    expect(localTrs(plain)).toBeUndefined();
+
+    const hooked = new Object3D();
+    let receiver: unknown;
+    const expected = [1, 2, 3, 0, 0, 0, 1, 2, 2, 2];
+    Object.assign(hooked, {
+      [LOCAL_TRS_HOOK](this: unknown) {
+        receiver = this;
+        return expected;
+      },
+    });
+    expect(localTrs(hooked)).toEqual(expected);
+    expect(receiver).toBe(hooked);
   });
 });

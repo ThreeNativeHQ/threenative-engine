@@ -1554,6 +1554,7 @@ set(TN_RUNTIME_SCRIPT_NAMES
     webtransport-polyfill
     webtransport-stub
     install-async-audio-decode
+    webcodecs-audio-decoder
     audio-context-constructor
     audio-source-properties
     audio-gain-param
@@ -2350,6 +2351,10 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     add_executable(threenative-audio-graph-test EXCLUDE_FROM_ALL tests/audio_graph_test.cpp)
     target_link_libraries(threenative-audio-graph-test PRIVATE mystral-runtime)
 
+    # PRD-979: the Android streamed-fetch hand-over (backpressure, cancel). Plain C++, so it runs here.
+    add_executable(threenative-http-stream-queue-test EXCLUDE_FROM_ALL tests/http_stream_queue_test.cpp)
+    target_link_libraries(threenative-http-stream-queue-test PRIVATE mystral-runtime)
+
     add_executable(threenative-audio-decode-promise-test EXCLUDE_FROM_ALL
         tests/audio_decode_promise_test.cpp)
     target_link_libraries(threenative-audio-decode-promise-test PRIVATE mystral-runtime)
@@ -2826,6 +2831,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     tn_register_contract_test(threenative-audio-decode-ogg-test)
     tn_register_contract_test(threenative-audio-decode-promise-test)
     tn_register_contract_test(threenative-audio-graph-test)
+    tn_register_contract_test(threenative-http-stream-queue-test)
     tn_register_contract_test(threenative-bindings-creation-test)
     tn_register_contract_test(threenative-canvas2d-dirty-test)
     tn_register_contract_test(threenative-command-encoder-class-table-test)

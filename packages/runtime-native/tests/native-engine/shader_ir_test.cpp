@@ -3,8 +3,11 @@
 #include "engine/shader/package.h"
 #include "engine/shader/wgsl.h"
 
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 using namespace tn::engine::shader;
 
@@ -368,6 +371,63 @@ void workgroupMemory() {
     CHECK(!shadow.ok());
 }
 
+// WebKit's WGSL parser (Safari) refuses a module once its recursion passes 128: each statement level, each
+// operand, each argument list and each `[` adds one (Source/WebGPU/WGSL/Parser.cpp, CHECK_RECURSION). This
+// counts the same way from the text: `name(` costs two (argument list and operand), `(` and `[` one.
+int webkitDepth(const std::string& code) {
+    int braces = 0, deepest = 0;
+    std::vector<int> open;
+    int nested = 0;
+    char previous = ' ';
+    for (const char c : code) {
+        if (c == '{') ++braces;
+        else if (c == '}') --braces;
+        else if (c == '(' || c == '[') {
+            const int cost = c == '(' && (std::isalnum(static_cast<unsigned char>(previous)) || previous == '_' || previous == '>') ? 2 : 1;
+            open.push_back(cost);
+            nested += cost;
+            deepest = std::max(deepest, braces + 1 + nested);
+        } else if ((c == ')' || c == ']') && !open.empty()) {
+            nested -= open.back();
+            open.pop_back();
+        }
+        if (c != ' ' && c != '\n') previous = c;
+    }
+    return deepest;
+}
+
+// three's uniformArray read at a node index becomes one select per element (tsl-uniforms.ts). Midway's
+// 64-entry glitter table, read twice in one mix, emitted 139 levels and Safari refused the ocean shader:
+// "1491:515: maximum parser recursive depth reached". Deep single-use values go into `let`s instead.
+void deepNesting() {
+    const auto chain = [](Program& p, ExprId index, int count) {
+        ExprId picked = p.uniform("s" + std::to_string(count - 1), Type::f32());
+        for (int k = count - 2; k >= 0; --k)
+            picked = p.select(p.equal(index, p.constant(int32_t(k))), p.uniform("s" + std::to_string(k), Type::f32()), picked);
+        return picked;
+    };
+    Program p(Stage::Fragment);
+    const ExprId lower = p.uniform("lower", Type::i32()), upper = p.uniform("upper", Type::i32());
+    const ExprId value = p.call("mix", {chain(p, lower, 64), chain(p, upper, 64), p.uniform("t", Type::f32())});
+    p.output("color", p.construct(Type::vec(4), {value, value, value, p.constant(1.0f)}));
+    CHECK(p.ok());
+    const WgslModule module = WgslEmitter::emit(p);
+    CHECK(module.ok());
+    const int depth = webkitDepth(module.code);
+    CHECK(depth <= 64);  // half of WebKit's 128, room for the statements around it
+    if (depth > 64) std::fprintf(stderr, "WebKit parse depth %d:\n%s", depth, module.code.c_str());
+    for (int k = 0; k < 64; ++k) CHECK(module.code.find("u.f_s" + std::to_string(k) + ",") != std::string::npos ||
+                                       module.code.find("u.f_s" + std::to_string(k) + ")") != std::string::npos);
+
+    // A shallow chain is left inline: the text, and so the pipeline key, of ordinary shaders does not move.
+    Program shallow(Stage::Fragment);
+    const ExprId small = chain(shallow, shallow.uniform("lower", Type::i32()), 4);
+    shallow.output("color", shallow.construct(Type::vec(4), {small, shallow.constant(0.0f), shallow.constant(0.0f), shallow.constant(1.0f)}));
+    const WgslModule inline4 = WgslEmitter::emit(shallow);
+    CHECK(inline4.ok());
+    CHECK(inline4.code.find("let e") == std::string::npos);
+}
+
 }  // namespace
 
-TN_TEST_MAIN({"storage_textures", storageTextures}, {"order", order}, {"types", types}, {"unsupported", unsupported}, {"prune_dead", pruneDead}, {"workgroup_memory", workgroupMemory})
+TN_TEST_MAIN({"storage_textures", storageTextures}, {"order", order}, {"types", types}, {"unsupported", unsupported}, {"prune_dead", pruneDead}, {"workgroup_memory", workgroupMemory}, {"deep_nesting", deepNesting})

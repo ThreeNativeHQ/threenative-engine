@@ -10,10 +10,20 @@ import * as imageQualityModule from "../src/image-quality.js";
 import { decodeBasisKtx2, transcodeKtx2ToAstc } from "../src/image-quality.js";
 import { type IAssetSourceConfig, compileAssets, texturePass } from "../src/index.js";
 import { KTX2_ENCODER_VERSION, decodeAstcKtx2, encodeToKTX2 } from "../src/ktx2-encoder.js";
+import { decodeImageBytes } from "../src/passes/decode-image.js";
+import { imagePackingKey, repackImage } from "../src/passes/exact-image.js";
 import { encodeTextureLadder } from "../src/passes/model-textures.js";
 import { parsePng } from "../src/png.js";
 
 const TRANSCODER = basisTranscoderPaths();
+
+function expectSamePng(output: Buffer, source: Buffer) {
+  expect(output.length).toBeLessThanOrEqual(source.length);
+  const before = PNG.sync.read(source);
+  const after = PNG.sync.read(output);
+  expect([after.width, after.height]).toEqual([before.width, before.height]);
+  expect(after.data.equals(before.data)).toBe(true);
+}
 
 async function compileOne(
   prefix: string,
@@ -75,6 +85,29 @@ function compressiblePng(alpha?: (x: number, y: number) => number): Buffer {
 }
 
 describe("the ktx2 texture pass", () => {
+  it("optimizes JPEG entropy tables when jpegtran is available and preserves the decoded pixels", async () => {
+    const { encode } = await import("jpeg-js");
+    const source = encode(PNG.sync.read(compressiblePng()), 90).data;
+    const pixels = await decodeImageBytes(source, "sky.jpg");
+    const result = await repackImage(source, pixels);
+    if (imagePackingKey().endsWith("jpegtran:")) expect(result).toBe(source);
+    else expect(result.length).toBeLessThan(source.length);
+    expect(await decodeImageBytes(result, "sky.jpg")).toEqual(pixels);
+  });
+
+  it("recompresses retained PNGs on the mobile path without changing transparent pixels", async () => {
+    const image = PNG.sync.read(compressiblePng());
+    image.data[3] = 0;
+    const input = PNG.sync.write(image, { deflateLevel: 0 });
+    const result = await texturePass({ astc: true, floor: { ssim: 1, meanDeltaE00: 0 } }).apply(
+      input,
+      "exact.png",
+    );
+    if (Buffer.isBuffer(result)) throw new Error("missing pass result");
+    expect(result.buffer.length).toBeLessThan(input.length);
+    expect(PNG.sync.read(result.buffer).data).toEqual(image.data);
+  });
+
   it("rejects final off-colour ASTC despite a passing Basis intermediate", async () => {
     const emit = transcodeKtx2ToAstc;
     const spy = vi
@@ -121,7 +154,7 @@ describe("the ktx2 texture pass", () => {
 
     const result = await texturePass({ astc: true, floor }).apply(input, "colour.png");
     if (Buffer.isBuffer(result)) throw new Error("fixture has no pass metadata");
-    expect(result.buffer).toEqual(input);
+    expectSamePng(result.buffer, input);
     expect(result.entry).toMatchObject({ format: "none", compressionSkipped: "not-smaller" });
   });
 
@@ -268,7 +301,7 @@ describe("the ktx2 texture pass", () => {
       input,
     );
     expect(entry.output).toMatch(/\.png$/u);
-    expect(outputBytes).toEqual(input);
+    expectSamePng(outputBytes, input);
     expect(entry).toMatchObject({
       format: "none",
       compressionSkipped: "below-floor",
@@ -331,8 +364,7 @@ describe("the ktx2 texture pass", () => {
     );
     expect(input.byteLength).toBe(150);
     const { outputBytes } = await compileOne("threenative-tiny-default-", "proof.png", input);
-    expect(outputBytes.byteLength).toBeLessThanOrEqual(input.byteLength);
-    expect(outputBytes).toEqual(input);
+    expectSamePng(outputBytes, input);
     const forced = await compileOne("threenative-tiny-forced-", "proof.png", input, {
       textures: { overrides: [{ glob: "proof.png", codec: "etc1s" }] },
     });

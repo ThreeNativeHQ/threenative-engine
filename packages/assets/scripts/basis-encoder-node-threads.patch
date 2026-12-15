@@ -1,0 +1,11 @@
+--- a/webgl/encoder/CMakeLists.txt
++++ b/webgl/encoder/CMakeLists.txt
+@@ -132,7 +132,7 @@
+ 
+   # Base link flags 
+   set(LINK_BASE "--bind -s ALLOW_MEMORY_GROWTH=1 -s INITIAL_MEMORY=134217728 -s STACK_SIZE=2097152 -s MODULARIZE=1 -s EXPORT_NAME=BASIS -s EXPORTED_RUNTIME_METHODS=['HEAP8']")
+-  set(LINK_THREADS "-s USE_PTHREADS=1 -s PTHREAD_POOL_SIZE=32 -s ENVIRONMENT=web,worker")
++  set(LINK_THREADS "-s USE_PTHREADS=1 -s PTHREAD_POOL_SIZE=Module.tnThreadPoolSize||0 -s ENVIRONMENT=node,web,worker")
+   set(LINK_WASM64  "-s MEMORY64=1 -sWASM_BIGINT=1 --profiling-funcs")
+ 
+   # Helper to avoid repetition

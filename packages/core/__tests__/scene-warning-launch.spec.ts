@@ -56,6 +56,9 @@ const GAME = String.raw`
     render: () => {
       info.render.calls += 158;
       info.render.triangles += 287_000;
+      // Only the steady phase is GPU-idle: a busy GPU while the launch is still settling keeps a
+      // preempted frame from reading as a scene-shape verdict.
+      info.render.timestamp = phase === "steady" ? 1.9 : 100;
       const until = performance.now() + (slow ? 23 : 0);
       while (performance.now() < until) {
         // A render phase longer than the display's own period: the shape the verdict names.

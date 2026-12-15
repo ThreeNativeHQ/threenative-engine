@@ -53,10 +53,50 @@ export function onLaunchFailure(listener: (failure: ILaunchFailure) => void): ()
 /** Forget what has been reported. Tests and a restarting host need a clean slate. */
 export function resetLaunchFailures(): void {
   reported.clear();
+  revealed = false;
+  memoryRemedy = undefined;
+  refusal = NEVER;
+  finalRefused = undefined;
+  reloadCommitted = false;
+}
+
+/** True once startup revealed the world: a failure after it is gameplay, never a reason to change engines. */
+let revealed = false;
+/** This realm's GPU-memory reload: switched off by the game, under way, or refused by the worker's page. */
+let memoryRemedy: "off" | "reloading" | "refused" | undefined;
+
+/**
+ * A reload another realm performs (the worker game's page). It settles only with why the page could
+ * not reload; while the page reloads it never settles. A route that returns nothing is never answered.
+ */
+export type ReloadRoute = (reason: string, line?: string) => Promise<string> | undefined;
+const NEVER = new Promise<string>(() => undefined);
+/** The answer to the reload this realm asked for last: why it was refused, or never. */
+let refusal: Promise<string> = NEVER;
+/** Why the page could not open the Three.js engine: the final attempt was asked for and refused. */
+let finalRefused: string | undefined;
+
+/**
+ * Waits on the reload this realm just asked for: never returns while the page reloads, and returns
+ * why when a worker's page refused it or did not answer, so the caller takes its next remedy.
+ */
+export function whileReloading(): Promise<string> {
+  return refusal;
+}
+
+/** Startup revealed the world. From here on no failure fails over to the Three.js engine. */
+export function markLaunchRevealed(): void {
+  revealed = true;
 }
 
 export function reportLaunchFailure(failure: ILaunchFailure): void {
   if (reported.has(failure.kind)) return;
+  // The Wasm engine could not start: the Three.js engine is the final attempt, and the page reloads into it.
+  // A worker's page can still refuse that reload: then this failure is reported after all, with why.
+  if (failOverToThreeEngine(failure.message)) {
+    void whileReloading().then(() => reportLaunchFailure(failure));
+    return;
+  }
   // A launch that failed to start or load stops making progress too; that stall is not news.
   if (
     failure.kind === "stalled" &&
@@ -66,8 +106,19 @@ export function reportLaunchFailure(failure: ILaunchFailure): void {
   )
     return;
   reported.add(failure.kind);
-  console.error(`${MARKERS[failure.kind]}: ${failure.message}`);
-  for (const listener of listeners) listener(failure);
+  // On the Three.js page a failover opened, the player's report names both engines' reasons.
+  const earlier = engineFallbackReason();
+  let shown =
+    earlier === undefined || failure.message.includes(earlier)
+      ? failure
+      : { ...failure, message: `${failure.message}\nThe Wasm engine failed first: ${earlier}` };
+  if (finalRefused !== undefined && !shown.message.includes(finalRefused))
+    shown = {
+      ...shown,
+      message: `${shown.message}\nThe page could not reload into the Three.js engine, the final attempt: ${finalRefused}`,
+    };
+  console.error(`${MARKERS[failure.kind]}: ${shown.message}`);
+  for (const listener of listeners) listener(shown);
 }
 
 export interface IStallWatchOptions {
@@ -192,10 +243,10 @@ export const GPU_MEMORY_SETTLE_MS = 400;
 const GPU_MEMORY_RELOAD_KEY = "threenative.gpuMemoryReload";
 
 /** A worker's route to its page: a worker has neither `location.reload` nor `sessionStorage`. */
-let routeReload: ((reason: string) => void) | undefined;
+let routeReload: ReloadRoute | undefined;
 
 /** Sends this realm's GPU-memory reload elsewhere (the worker game's page); `undefined` clears it. */
-export function routeGpuMemoryReload(route: ((reason: string) => void) | undefined): void {
+export function routeGpuMemoryReload(route: ReloadRoute | undefined): void {
   routeReload = route;
 }
 
@@ -209,16 +260,24 @@ export function routeGpuMemoryReload(route: ((reason: string) => void) | undefin
 export function reloadAfterGpuMemoryLoss(reason: string, enabled = true): boolean {
   if (!GPU_MEMORY_EXHAUSTED.test(reason)) return false;
   if (!enabled) {
+    memoryRemedy = "off";
     console.warn(
       `TN_GPU_MEMORY_RELOAD: off (renderer.reloadOnGpuMemoryLoss: false); reload the page to recover. ${reason}`,
     );
     return false;
   }
+  refusal = NEVER;
   if (routeReload !== undefined) {
-    routeReload(reason);
+    memoryRemedy = "reloading";
+    refusal = (routeReload(reason) ?? NEVER).then((why) => {
+      memoryRemedy = "refused";
+      return `the page refused the GPU-memory reload: ${why}`;
+    });
     return true;
   }
-  return reloadPageOnce(reason);
+  if (!reloadPageOnce(reason)) return false;
+  memoryRemedy = "reloading";
+  return true;
 }
 
 /** The page half of {@link reloadAfterGpuMemoryLoss}: the guard, the report and the reload. */
@@ -247,14 +306,79 @@ export function reloadPageOnce(reason: string): boolean {
   return true;
 }
 
-/** Session storage flag set before reloading a failed WebGPU tab into WebGL2 fallback. */
+/**
+ * Session storage flag set before reloading a failed WebGPU tab into WebGL2 fallback. The web-engine module
+ * (create-threenative) reads it and binds the upstream Three.js engine for the whole page.
+ */
 export const WEBGL_FALLBACK_RELOAD_KEY = "tnWebglFallback";
 
+/** Session storage: why the Wasm engine failed, so the Three.js page's report names it too. */
+export const ENGINE_FALLBACK_REASON_KEY = "tnEngineFallbackReason";
+
+/** A failure the Wasm engine or its facade named: the code a Three.js engine page never produces. */
+const WASM_ENGINE_CODE = /\bTN_(?:WASM|NATIVE|ABI)_[A-Z0-9_]+/u;
+
+/** The Wasm engine's failure this tab failed over from, on the Three.js page that followed it. */
+function engineFallbackReason(): string | undefined {
+  const page = globalThis as {
+    __tnWebEngineFallback?: unknown;
+    sessionStorage?: Pick<Storage, "getItem">;
+  };
+  if (typeof page.__tnWebEngineFallback !== "string") return undefined;
+  try {
+    return page.sessionStorage?.getItem(ENGINE_FALLBACK_REASON_KEY) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The final startup attempt (owner, 2026-12-13): "if all fallback or remediation fail, the threejs engine
+ * should be the final try". The Wasm engine first runs every recovery it owns (the renderer's WebGL2 and
+ * memory retries, the GPU-memory reload, its texture-format alternatives). When the launch still fails
+ * with a Wasm engine code before the world is revealed, the page reloads once into the Three.js engine:
+ * a reload, so no listener, loop, worker or late completion of the failed engine outlives it. Returns
+ * whether the page is reloading.
+ *
+ * Never fails over: after the reveal (gameplay errors stay gameplay errors), a page already on the
+ * Three.js engine (an explicit `engine: "threejs"` build, or the page this opened), a realm with no page,
+ * or a tab that already did. A GPU owed its one memory reload gets it first (unless the game switched it
+ * off), whichever path reported the failure.
+ */
+export function failOverToThreeEngine(
+  reason: string,
+  report: (line: string) => void = console.warn,
+): boolean {
+  if (revealed || finalRefused !== undefined || !WASM_ENGINE_CODE.test(reason)) return false;
+  const page = globalThis as {
+    __tnWebEngineFallback?: unknown;
+    sessionStorage?: Pick<Storage, "getItem">;
+  };
+  if (typeof page.__tnWebEngineFallback === "string") return false;
+  // The memory reload is the Wasm engine's own remedy: under way, it owns the page; owed, it runs first.
+  if (memoryRemedy === "reloading") return true;
+  if (memoryRemedy === undefined && reloadAfterGpuMemoryLoss(reason)) return true;
+  return reloadIntoWebglFallback(
+    reason,
+    true,
+    report,
+    `TN_ENGINE_FALLBACK: the Wasm engine could not start, so this page reloads once into the Three.js engine, the final attempt: ${reason}`,
+  );
+}
+
+/** This page asked the browser to reload it into the fallback: what still runs here draws on an engine that failed. */
+let reloadCommitted = false;
+
+/** True once this page committed to its fallback reload; its frame loop stops drawing on the failed engine. */
+export function pageReloadCommitted(): boolean {
+  return reloadCommitted;
+}
+
 /** A worker's route to its page for WebGL2 fallback reloads: a worker has neither `location.reload` nor `sessionStorage`. */
-let routeWebglFallback: ((reason: string) => void) | undefined;
+let routeWebglFallback: ReloadRoute | undefined;
 
 /** Sends this realm's WebGL2 fallback reload elsewhere (the worker game's page); `undefined` clears it. */
-export function routeWebglFallbackReload(route: ((reason: string) => void) | undefined): void {
+export function routeWebglFallbackReload(route: ReloadRoute | undefined): void {
   routeWebglFallback = route;
 }
 
@@ -265,20 +389,26 @@ export function routeWebglFallbackReload(route: ((reason: string) => void) | und
 export function reloadPageIntoWebglFallback(
   reason: string,
   report: (line: string) => void = console.warn,
+  line = `TN_RENDERER_FALLBACK_RELOAD: reloading into the Three.js engine after: ${reason}`,
 ): boolean {
   const page = globalThis as {
+    __tnWebEngineFallback?: unknown;
     location?: { reload?: () => void };
     sessionStorage?: Pick<Storage, "getItem" | "setItem">;
   };
   const reload = page.location?.reload;
   if (typeof reload !== "function" || page.sessionStorage === undefined) return false;
+  // The page already runs the fallback and spent the one-shot flag on load (PRD-984): never again.
+  if (typeof page.__tnWebEngineFallback === "string") return false;
   try {
     if (page.sessionStorage.getItem(WEBGL_FALLBACK_RELOAD_KEY) === "1") return false;
     page.sessionStorage.setItem(WEBGL_FALLBACK_RELOAD_KEY, "1");
+    page.sessionStorage.setItem(ENGINE_FALLBACK_REASON_KEY, reason);
   } catch {
     return false;
   }
-  report(`TN_RENDERER_FALLBACK_RELOAD: reloading into WebGL2 after WebGPU failed: ${reason}`);
+  report(line);
+  reloadCommitted = true;
   reload.call(page.location);
   return true;
 }
@@ -291,13 +421,18 @@ export function reloadIntoWebglFallback(
   reason: string,
   enabled = true,
   report?: (line: string) => void,
+  line?: string,
 ): boolean {
   if (!enabled) return false;
+  refusal = NEVER;
   if (routeWebglFallback !== undefined) {
-    routeWebglFallback(reason);
+    refusal = (routeWebglFallback(reason, line) ?? NEVER).then((why) => {
+      finalRefused = why;
+      return `the page could not reload into the Three.js engine: ${why}`;
+    });
     return true;
   }
-  return reloadPageIntoWebglFallback(reason, report);
+  return reloadPageIntoWebglFallback(reason, report, line);
 }
 
 /** Preserve the actual loader error for the shell and playtest console diagnostics. */

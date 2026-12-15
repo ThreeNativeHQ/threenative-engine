@@ -5,18 +5,15 @@
  * published addon cannot enter the native bundle, so the port lives here and says nothing different.
  * decal-geometry.ts binds it to the engine's classes.
  */
-import type * as Three from "three";
+import type { Euler, Mesh, Vector3 } from "three";
 
 type Classes = Pick<
-  typeof Three,
+  typeof import("three"),
   "BufferGeometry" | "Euler" | "Float32BufferAttribute" | "Matrix3" | "Matrix4" | "Mesh" | "Vector3"
 >;
 
 export function defineDecalGeometry(T: Classes) {
   const { BufferGeometry, Euler, Float32BufferAttribute, Matrix3, Matrix4, Mesh, Vector3 } = T;
-  type Vector3 = Three.Vector3;
-  type Euler = Three.Euler;
-  type Mesh = Three.Mesh;
 
   /** One vertex of a clipped face: a position, and a normal when the source geometry has them. */
   class DecalVertex {

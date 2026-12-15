@@ -6,6 +6,8 @@ const sourceToken = /src\/[A-Za-z0-9_./-]+\.cpp/gu;
 const explicitlyExcludedSources = new Set([
   "src/gltf/gltf_loader.cpp",
   "src/utils/cgltf_impl.cpp",
+  // The Scriptw player's render glue: spikes/scriptc/render.mjs compiles it into each package.
+  "src/engine/player/scriptw_render.cpp",
 ]);
 
 function normalizePath(path) {

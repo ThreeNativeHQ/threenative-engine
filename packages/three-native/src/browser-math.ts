@@ -9,7 +9,7 @@
  * The nine classes the V8 player already runs as JS (PRD-573 step 4a) are three's own modules, as
  * that player bundles them; Vector3 stays the hand-ported subset this file shipped first.
  */
-import { Box3 } from "three/src/math/Box3.js";
+import { Box3 as UpstreamBox3 } from "three/src/math/Box3.js";
 import { Color } from "three/src/math/Color.js";
 import { ColorManagement } from "three/src/math/ColorManagement.js";
 import { Euler } from "three/src/math/Euler.js";
@@ -483,6 +483,11 @@ export function defineMath() {
       return (1 - t) * x + t * y;
     }
   }
+
+  class Box3 extends UpstreamBox3 {}
+  const boxDescriptors = Object.getOwnPropertyDescriptors(UpstreamBox3.prototype);
+  Reflect.deleteProperty(boxDescriptors, "constructor");
+  Object.defineProperties(Box3.prototype, boxDescriptors);
 
   return {
     Vector2,

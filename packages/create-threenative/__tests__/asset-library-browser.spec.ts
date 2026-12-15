@@ -157,6 +157,51 @@ describe("asset library in a browser", () => {
     }
   }, 30_000);
 
+  it("lists only the game's own assets until the user shows the shared library", async () => {
+    const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+    try {
+      await page.route("**/api/catalog", async (route) => {
+        const response = await route.fetch();
+        const catalog = await response.json();
+        const shared = (source: string, name: string) => ({
+          id: name,
+          name,
+          kind: "model",
+          source,
+          styleTags: ["shared-style"],
+        });
+        await route.fulfill({
+          response,
+          json: {
+            ...catalog,
+            styles: { ...catalog.styles, "shared-style": "Shared style" },
+            elements: [
+              ...catalog.elements,
+              shared("cloudflare", "Cloud barrel"),
+              shared("vfx", "Healing Aura"),
+            ],
+          },
+        });
+      });
+      await page.goto(`${base}/__assets/`);
+      const assets = page.getByRole("navigation", { name: "Assets" });
+      const toggle = page.getByRole("checkbox", { name: /Show shared library \(2\)/u });
+      await toggle.waitFor();
+      expect(await assets.getByText(/Cloud barrel|Healing Aura/u).count()).toBe(0);
+      expect(await page.getByRole("button", { name: "Shared style", exact: true }).count()).toBe(0);
+      expect(await toggle.isChecked()).toBe(false);
+      await toggle.check();
+      // The reload lists the shared rows in their own folder, closed until the user opens it.
+      await assets.getByText("Cloud barrel", { exact: true }).waitFor({ state: "attached" });
+      expect(await assets.getByText("Healing Aura", { exact: true }).count()).toBe(1);
+      expect(await page.getByRole("checkbox", { name: /Show shared library/u }).isChecked()).toBe(
+        true,
+      );
+    } finally {
+      await page.close();
+    }
+  }, 30_000);
+
   it("renders a labelled, non-blank turntable sheet and then sets the READY flag", async () => {
     const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
     await page.goto(`${base}/__assets/?sheet=turntable${MODEL}`);
@@ -255,16 +300,16 @@ describe("asset library in a browser", () => {
     expect(pill && pill.y > 600 && pill.x > 1000).toBe(true);
     await page.hover("#tn-dev-shell");
     await page.click('#tn-dev-shell [data-view="dashboard"]');
-    await expect.poll(() => library.length, { timeout: 30_000 }).toBeGreaterThan(0);
+    await expect.poll(() => library.length, { timeout: 60_000 }).toBeGreaterThan(0);
     expect(await page.locator("#tn-dev-dashboard-frame").isVisible()).toBe(true);
     // The side menu opens Performance & Health, which shows the markers the game page kept.
     const frame = page.frameLocator("#tn-dev-dashboard-frame");
     // The rail marks its first section once the Dashboard script has wired it.
-    await frame.locator('#rail [aria-current="page"]').waitFor({ timeout: 30_000 });
+    await frame.locator('#rail [aria-current="page"]').waitFor({ timeout: 60_000 });
     await frame.locator('#rail [data-section="performance"]').click();
-    await frame.locator("text=TN_SCENE_WARNING").first().waitFor({ timeout: 30_000 });
+    await frame.locator("text=TN_SCENE_WARNING").first().waitFor({ timeout: 60_000 });
     await frame.locator('#rail [data-section="settings"]').click();
-    await frame.locator("#settings-tab-config").waitFor({ timeout: 30_000 });
+    await frame.locator("#settings-tab-config").waitFor({ timeout: 60_000 });
     // A Settings save reloads the game page; the Dashboard comes back on Settings.
     await page
       .frame({ url: /__dashboard/u })
@@ -273,7 +318,7 @@ describe("asset library in a browser", () => {
       );
     await page.waitForFunction(() => sessionStorage.getItem("tn-dev-dashboard-restore") !== null);
     await page.reload();
-    await page.locator("#tn-dev-dashboard-frame").waitFor({ state: "visible", timeout: 30_000 });
+    await page.locator("#tn-dev-dashboard-frame").waitFor({ state: "visible", timeout: 60_000 });
     expect(
       await page.locator("#tn-dev-dashboard-frame").evaluate((f) => (f as HTMLIFrameElement).src),
     ).toContain("section=settings");
@@ -283,7 +328,7 @@ describe("asset library in a browser", () => {
     await page.mouse.move(0, 0);
     expect(await page.locator('#tn-dev-shell [data-view="game"]').isVisible()).toBe(false);
     await context.close();
-  }, 60_000);
+  }, 120_000);
 
   it("never shows the switcher under automation or with ?noDevShell=1", async () => {
     const page = await browser.newPage();

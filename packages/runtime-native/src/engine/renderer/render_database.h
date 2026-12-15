@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "engine/renderer/renderer.h"
+#include "engine/renderer/shadows/virtual/atlas.h"
 #include "engine/renderer/projection/plan.h"
 #include "engine/animation/skinning/palette.h"
 #include "engine/scene/camera.h"
@@ -149,6 +150,13 @@ class RenderDatabase {
     [[nodiscard]] uint64_t batchDecisions() const { return batchDecisions_; }
     [[nodiscard]] uint64_t paletteBuilds() const { return paletteBuilds_; }
 
+    /** Refreshed texture(object) bindings when `material` has no reflectors, storages, or PMREM source. */
+    const std::vector<std::pair<std::string, const Texture*>>* simpleMaterialTextures(const Material& material) {
+        const GraphSources& sources = graphSources(material);
+        if (!sources.reflectors.empty() || !sources.storages.empty() || sources.texture != nullptr) return nullptr;
+        return &sources.textures;
+    }
+
   private:
     // A material's pmremTexture source and reflectors, walked once per material version: the graph
     // roots are kept so a new material at a freed one's address never reads the old answer.
@@ -281,6 +289,7 @@ class RenderDatabase {
             // keeps its address while the record lives (its item points into it).
             shader::MaterialNodes nodes;
             std::vector<DrawItem::CustomAttribute> attributes;
+            shadows::ShadowLodChain lodShadowChain;
             DrawItem item;
         };
         std::unique_ptr<Draw> draw; // materialize only actual draws, not every batched member
@@ -302,6 +311,7 @@ class RenderDatabase {
         uint64_t orderHash = 0;
         uint32_t count = 0;
         bool uniform = false;
+        uint64_t frame = 0;  // the prepare that last wrote this slot's rows
     };
     std::vector<BatchStoreCache> batchStoreCaches_;
     struct PaletteVersionCache {
@@ -470,6 +480,22 @@ class RenderDatabase {
     };
     std::unordered_map<const BufferAttribute*, Converted> converted_;
     std::size_t convertedSweepAt_ = 64;
+
+    struct AutoShadowLodEntry {
+        std::weak_ptr<const BufferGeometry> owner;
+        uint64_t revision = 0;
+        uint32_t indexVersion = 0;
+        uint32_t posVersion = 0;
+        uint32_t skinIndexVersion = 0;
+        uint32_t skinWeightVersion = 0;
+        bool skinned = false;
+        shadows::ShadowLodChain chain;
+    };
+    std::unordered_map<const BufferGeometry*, AutoShadowLodEntry> autoShadowLods_;
+    std::size_t autoShadowLodSweepAt_ = 64;
+    const shadows::ShadowLodChain* autoShadowLodFor(const std::shared_ptr<const BufferGeometry>& geometry,
+                                                    const BufferAttribute* skinIndex,
+                                                    const BufferAttribute* skinWeight);
     BufferStore* floatStore(const BufferGeometry& g, const char* name);
     BufferStore* floatStore(const BufferAttribute& attribute);
     uint64_t frame_ = 0;

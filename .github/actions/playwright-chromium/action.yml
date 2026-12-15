@@ -48,6 +48,9 @@ runs:
         if [ "${{ steps.cache.outputs.cache-hit }}" != "true" ]; then
           pnpm exec playwright install chromium
         fi
+        # packages.microsoft.com answers the hosted runners 403 at times (runs 49267956344 and
+        # 49293093528), and apt then fails the whole update. No browser dependency comes from it.
+        grep -rl packages.microsoft.com /etc/apt/sources.list.d | xargs -r sudo rm -f || true
         # Run 44359507835 downloaded the packages and then timed out during unpacking.
         apt_download_config=$(mktemp)
         trap 'rm -f "$apt_download_config"' EXIT

@@ -25,6 +25,7 @@ import type {
 import { InputMap } from "./input.js";
 import { PhysicsInterpolation } from "./interpolation.js";
 import {
+  markLaunchRevealed,
   reportLaunchFailure,
   reportSceneLoadFailure,
   watchDeviceLoss,
@@ -625,6 +626,8 @@ export async function startGameWorld<TState extends object, TPhysics>(
   void startupReadiness.whenReady().then(
     () => {
       if (game.aborted || checkStartupFailure()) return;
+      // Revealed: a failure from here on is the game's, never a reason to change engines.
+      markLaunchRevealed();
       stopStallWatch();
       // A bounded wait ran out and the world was revealed anyway; say what was still pending.
       if (startupReadiness.timedOut !== undefined)

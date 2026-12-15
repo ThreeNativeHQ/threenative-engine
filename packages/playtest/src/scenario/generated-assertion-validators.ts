@@ -129,6 +129,7 @@ export const GENERATED_ASSERTION_FIELD_VALIDATORS: Readonly<Record<string, Reado
     "networkErrorsOptOutReason": (value: unknown) => typeof value === "string" && value.trim() !== "",
     "runtimeDiagnosticsOptOutReason": (value: unknown) => typeof value === "string" && value.trim() !== "",
     "runtimeReady": (value: unknown) => typeof value === "boolean",
+    "engine": (value: unknown) => value === "wasm" || value === "threejs",
   }),
   "performance": Object.freeze({
     "maxFrameMsP95": (value: unknown) => typeof value === "number" && Number.isFinite(value),

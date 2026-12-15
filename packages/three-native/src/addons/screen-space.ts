@@ -134,12 +134,45 @@ function defineCameraMapping(
     );
   };
   const project = (position: TslNode): TslNode => {
-    const w = position.z.negate();
-    const ndcX = position.x.mul(column0.x).add(position.z.mul(column2.x)).div(w);
-    const ndcY = position.y.mul(column1.y).add(position.z.mul(column2.y)).div(w);
-    return vec2(ndcX.mul(0.5).add(0.5), float(0.5).sub(ndcY.mul(0.5)));
+    const invW = float(-0.5).div(position.z);
+    const u = position.x.mul(column0.x).add(position.z.mul(column2.x)).mul(invW).add(0.5);
+    const v = float(0.5).sub(position.y.mul(column1.y).add(position.z.mul(column2.y)).mul(invW));
+    return vec2(u, v);
   };
-  return { cameraNear, viewZ, viewPosition, project };
+  const projectRay = (origin: TslNode, direction: TslNode) => {
+    const oxHalf = origin.x.mul(column0.x).add(origin.z.mul(column2.x)).mul(-0.5);
+    const oyHalf = origin.y.mul(column1.y).add(origin.z.mul(column2.y)).mul(0.5);
+    const oz = origin.z;
+    const dxHalf = direction.x.mul(column0.x).add(direction.z.mul(column2.x)).mul(-0.5);
+    const dyHalf = direction.y.mul(column1.y).add(direction.z.mul(column2.y)).mul(0.5);
+    const dz = direction.z;
+    return (travelled: TslNode) => {
+      const z = oz.add(dz.mul(travelled));
+      const invZ = float(1).div(z);
+      const u = oxHalf.add(dxHalf.mul(travelled)).mul(invZ).add(0.5);
+      const v = oyHalf.add(dyHalf.mul(travelled)).mul(invZ).add(0.5);
+      return { screen: vec2(u, v), z };
+    };
+  };
+  const projectRayDepthFirst = (origin: TslNode, direction: TslNode) => {
+    const oxHalf = origin.x.mul(column0.x).add(origin.z.mul(column2.x)).mul(-0.5);
+    const oyHalf = origin.y.mul(column1.y).add(origin.z.mul(column2.y)).mul(0.5);
+    const oz = origin.z;
+    const dxHalf = direction.x.mul(column0.x).add(direction.z.mul(column2.x)).mul(-0.5);
+    const dyHalf = direction.y.mul(column1.y).add(direction.z.mul(column2.y)).mul(0.5);
+    const dz = direction.z;
+    return {
+      depth: (travelled: TslNode) => oz.add(dz.mul(travelled)),
+      screen: (travelled: TslNode, z: TslNode) => {
+        const invZ = float(1).div(z);
+        return vec2(
+          oxHalf.add(dxHalf.mul(travelled)).mul(invZ).add(0.5),
+          oyHalf.add(dyHalf.mul(travelled)).mul(invZ).add(0.5),
+        );
+      },
+    };
+  };
+  return { cameraNear, viewZ, viewPosition, project, projectRay, projectRayDepthFirst };
 }
 
 export function defineScreenSpaceReflections(tsl: IScreenSpaceTsl) {
@@ -164,7 +197,7 @@ export function defineScreenSpaceReflections(tsl: IScreenSpaceTsl) {
     const roughness = options.roughnessNode ?? float(0);
     const metalness = options.metalnessNode ?? float(0);
 
-    const { cameraNear, viewZ, viewPosition, project } = defineCameraMapping(
+    const { cameraNear, viewZ, viewPosition, projectRay } = defineCameraMapping(
       tsl,
       options.camera,
       "ssr",
@@ -174,115 +207,124 @@ export function defineScreenSpaceReflections(tsl: IScreenSpaceTsl) {
       const coordinate = uv();
       const result = vec4(0, 0, 0, 0).toVar();
       const centreDepth = depthNode.sample(coordinate).r;
-      If(centreDepth.lessThan(1).and(roughness.lessThan(maxRoughness)), () => {
-        const position = viewPosition(coordinate, centreDepth);
-        const normal = normalize(normalNode.sample(coordinate).xyz);
-        const incident = normalize(position);
-        const direction = normalize(reflect(incident, normal));
-        // Start off the surface, by more the farther it is: depth precision falls with distance.
-        const origin = position.add(normal.mul(max(0.01, position.z.negate().mul(0.004))));
+      If(centreDepth.lessThan(1), () => {
+        const rough = roughness.lessThan(maxRoughness);
+        const traceMask =
+          options.reflectNonMetals === true ? rough : rough.and(metalness.greaterThan(0));
+        If(traceMask, () => {
+          const position = viewPosition(coordinate, centreDepth);
+          const normal = normalize(normalNode.sample(coordinate).xyz);
+          const incident = normalize(position);
+          const direction = normalize(reflect(incident, normal));
+          // Start off the surface, by more the farther it is: depth precision falls with distance.
+          const origin = position.add(normal.mul(max(0.01, position.z.negate().mul(0.004))));
+          const steps = min(maxSteps, STEPS);
+          const stepScale = maxDistance.div(steps.mul(steps));
+          const absDirZ = direction.z.abs();
+          const negNear = cameraNear.negate();
+          const sampleRay = projectRay(origin, direction);
 
-        const hitCoordinate = vec2(0, 0).toVar();
-        const hitDistance = float(-1).toVar();
-        const previous = float(0).toVar();
-        // The sample before: a hit is a crossing from in front of the depth buffer to behind it, and the
-        // buffer's own depth change between the two samples is slack (a floor seen at a grazing angle drops
-        // away faster along the ray than any fixed thickness covers; a depth jump is an edge, not slack).
-        const previousBehind = float(-1).toVar();
-        const previousSceneZ = position.z.toVar();
-        Loop({ start: int(0), end: int(STEPS), type: "int", condition: "<" }, ({ i }) => {
-          If(float(i).greaterThanEqual(maxSteps), () => {
-            Break();
-          });
-          const fraction = float(i).add(1).div(min(maxSteps, STEPS));
-          const travelled = maxDistance.mul(fraction.mul(fraction));
-          const point = origin.add(direction.mul(travelled));
-          If(point.z.greaterThan(cameraNear.negate()), () => {
-            Break();
-          });
-          const screen = project(point);
-          If(
-            screen.x
-              .lessThan(0)
-              .or(screen.x.greaterThan(1))
-              .or(screen.y.lessThan(0))
-              .or(screen.y.greaterThan(1)),
-            () => {
+          const hitCoordinate = vec2(0, 0).toVar();
+          const hitDistance = float(-1).toVar();
+          const previous = float(0).toVar();
+          // The sample before: a hit is a crossing from in front of the depth buffer to behind it, and the
+          // buffer's own depth change between the two samples is slack (a floor seen at a grazing angle drops
+          // away faster along the ray than any fixed thickness covers; a depth jump is an edge, not slack).
+          const previousBehind = float(-1).toVar();
+          const previousSceneZ = position.z.toVar();
+          Loop({ start: int(0), end: int(STEPS), type: "int", condition: "<" }, ({ i }) => {
+            If(float(i).greaterThanEqual(maxSteps), () => {
               Break();
-            },
-          );
-          const sceneDepth = depthNode.sample(screen).r;
-          // Positive: the ray is behind the surface the depth buffer holds at that pixel.
-          const sceneZ = viewZ(sceneDepth);
-          const behind = sceneZ.sub(point.z);
-          const slice = travelled.sub(previous);
-          const drop = sceneZ.sub(previousSceneZ).abs();
-          const slack = drop.lessThan(sceneZ.abs().mul(0.15)).select(drop, float(0));
-          If(
-            sceneDepth
-              .lessThan(1)
-              .and(behind.greaterThan(0))
-              .and(previousBehind.lessThanEqual(0))
-              .and(behind.lessThan(thickness.add(slice.mul(direction.z.abs())).add(slack))),
-            () => {
-              // Bisect the slice [previous, travelled] to put the hit on the surface.
-              const low = previous.toVar();
-              const high = travelled.toVar();
-              Loop({ start: int(0), end: int(REFINEMENTS), type: "int", condition: "<" }, () => {
-                const middle = low.add(high).mul(0.5);
-                const middleScreen = project(origin.add(direction.mul(middle)));
-                const middleDepth = viewZ(depthNode.sample(middleScreen).r).sub(
-                  origin.add(direction.mul(middle)).z,
-                );
-                If(middleDepth.greaterThan(0), () => {
-                  high.assign(middle);
-                }).Else(() => {
-                  low.assign(middle);
+            });
+            const s1 = float(i).add(1);
+            const travelled = stepScale.mul(s1.mul(s1));
+            const projected = sampleRay(travelled);
+            If(projected.z.greaterThan(negNear), () => {
+              Break();
+            });
+            const screen = projected.screen;
+            If(
+              screen.x
+                .lessThan(0)
+                .or(screen.x.greaterThan(1))
+                .or(screen.y.lessThan(0))
+                .or(screen.y.greaterThan(1)),
+              () => {
+                Break();
+              },
+            );
+            const sceneDepth = depthNode.sample(screen).r;
+            // Positive: the ray is behind the surface the depth buffer holds at that pixel.
+            const sceneZ = viewZ(sceneDepth);
+            const behind = sceneZ.sub(projected.z);
+            const slice = travelled.sub(previous);
+            const drop = sceneZ.sub(previousSceneZ).abs();
+            const slack = drop.lessThan(sceneZ.abs().mul(0.15)).select(drop, float(0));
+            If(
+              sceneDepth
+                .lessThan(1)
+                .and(behind.greaterThan(0))
+                .and(previousBehind.lessThanEqual(0))
+                .and(behind.lessThan(thickness.add(slice.mul(absDirZ)).add(slack))),
+              () => {
+                // Bisect the slice [previous, travelled] to put the hit on the surface.
+                const low = previous.toVar();
+                const high = travelled.toVar();
+                Loop({ start: int(0), end: int(REFINEMENTS), type: "int", condition: "<" }, () => {
+                  const middle = low.add(high).mul(0.5);
+                  const middleRay = sampleRay(middle);
+                  const middleDepth = viewZ(depthNode.sample(middleRay.screen).r).sub(middleRay.z);
+                  If(middleDepth.greaterThan(0), () => {
+                    high.assign(middle);
+                  }).Else(() => {
+                    low.assign(middle);
+                  });
                 });
-              });
-              hitDistance.assign(high);
-              hitCoordinate.assign(project(origin.add(direction.mul(high))));
-              Break();
-            },
-          );
-          previous.assign(travelled);
-          previousBehind.assign(behind);
-          previousSceneZ.assign(sceneZ);
-        });
+                hitDistance.assign(high);
+                hitCoordinate.assign(sampleRay(high).screen);
+                Break();
+              },
+            );
+            previous.assign(travelled);
+            previousBehind.assign(behind);
+            previousSceneZ.assign(sceneZ);
+          });
 
-        If(hitDistance.greaterThanEqual(0), () => {
-          // A rougher surface smears the hit: a cross of taps whose reach grows with roughness.
-          const reach = roughness.mul(0.03);
-          const tap = (offset: TslNode): TslNode => colorNode.sample(hitCoordinate.add(offset)).rgb;
-          const hit = tap(vec2(0, 0))
-            .add(tap(vec2(reach, 0)))
-            .add(tap(vec2(reach.negate(), 0)))
-            .add(tap(vec2(0, reach)))
-            .add(tap(vec2(0, reach.negate())))
-            .mul(0.2)
-            .min(vec3(MAX_LUMINANCE, MAX_LUMINANCE, MAX_LUMINANCE));
-          // A surface that faces away from the ray was reached through its back: no reflection.
-          const hitNormal = normalize(normalNode.sample(hitCoordinate).xyz);
-          const facing = smoothstep(0.25, -0.05, dot(hitNormal, direction));
-          const edge = min(
-            min(
-              smoothstep(0, screenEdgeFade, hitCoordinate.x),
-              smoothstep(0, screenEdgeFade, float(1).sub(hitCoordinate.x)),
-            ),
-            min(
-              smoothstep(0, screenEdgeFade, hitCoordinate.y),
-              smoothstep(0, screenEdgeFade, float(1).sub(hitCoordinate.y)),
-            ),
-          );
-          const reach01 = hitDistance.div(maxDistance);
-          const distance = float(1).sub(smoothstep(0.5, 1, reach01));
-          const weight = facing.mul(edge).mul(distance).mul(intensity);
-          const facingView = clamp(dot(normal, incident.negate()), 0, 1);
-          const fresnel = float(0.04).add(float(0.96).mul(float(1).sub(facingView).pow(5)));
-          const base = colorNode.sample(coordinate).rgb;
-          const dielectric = hit.mul(fresnel).mul(options.reflectNonMetals === true ? 1 : 0);
-          const delta = mix(dielectric, hit.sub(base), clamp(metalness, 0, 1));
-          result.assign(vec4(delta.mul(weight), 0));
+          If(hitDistance.greaterThanEqual(0), () => {
+            // A rougher surface smears the hit: a cross of taps whose reach grows with roughness.
+            const reach = roughness.mul(0.03);
+            const tap = (offset: TslNode): TslNode =>
+              colorNode.sample(hitCoordinate.add(offset)).rgb;
+            const hit = tap(vec2(0, 0))
+              .add(tap(vec2(reach, 0)))
+              .add(tap(vec2(reach.negate(), 0)))
+              .add(tap(vec2(0, reach)))
+              .add(tap(vec2(0, reach.negate())))
+              .mul(0.2)
+              .min(vec3(MAX_LUMINANCE, MAX_LUMINANCE, MAX_LUMINANCE));
+            // A surface that faces away from the ray was reached through its back: no reflection.
+            const hitNormal = normalize(normalNode.sample(hitCoordinate).xyz);
+            const facing = smoothstep(0.25, -0.05, dot(hitNormal, direction));
+            const edge = min(
+              min(
+                smoothstep(0, screenEdgeFade, hitCoordinate.x),
+                smoothstep(0, screenEdgeFade, float(1).sub(hitCoordinate.x)),
+              ),
+              min(
+                smoothstep(0, screenEdgeFade, hitCoordinate.y),
+                smoothstep(0, screenEdgeFade, float(1).sub(hitCoordinate.y)),
+              ),
+            );
+            const reach01 = hitDistance.div(maxDistance);
+            const distance = float(1).sub(smoothstep(0.5, 1, reach01));
+            const weight = facing.mul(edge).mul(distance).mul(intensity);
+            const facingView = clamp(dot(normal, incident.negate()), 0, 1);
+            const fresnel = float(0.04).add(float(0.96).mul(float(1).sub(facingView).pow(5)));
+            const base = colorNode.sample(coordinate).rgb;
+            const dielectric = hit.mul(fresnel).mul(options.reflectNonMetals === true ? 1 : 0);
+            const delta = mix(dielectric, hit.sub(base), clamp(metalness, 0, 1));
+            result.assign(vec4(delta.mul(weight), 0));
+          });
         });
       });
       return result;
@@ -326,25 +368,34 @@ export interface IGiTraceScene {
 export function defineGiTrace(tsl: IScreenSpaceTsl, scene: IGiTraceScene) {
   const { Break, If, Loop, float, int, max, min, smoothstep, vec2, vec3 } = tsl;
   const { colorNode, depthNode, normalNode } = scene;
-  const { cameraNear, viewZ, project } = scene.mapping;
+  const { cameraNear, viewZ, projectRayDepthFirst } = scene.mapping;
   const { radius, screenEdgeFade, stepCount, thickness } = scene.uniforms;
-  const march = (origin: TslNode, direction: TslNode, startZ: TslNode) => {
+  const march = (
+    origin: TslNode,
+    direction: TslNode,
+    startZ: TslNode,
+    hoisted?: { readonly stepScale: TslNode; readonly negNear: TslNode },
+  ) => {
     const hitCoordinate = vec2(0, 0).toVar();
     const hitDistance = float(-1).toVar();
     const previous = float(0).toVar();
     const previousBehind = float(-1).toVar();
     const previousSceneZ = startZ.toVar();
+    const stepScale = hoisted?.stepScale ?? radius.div(stepCount.mul(stepCount));
+    const absDirZ = direction.z.abs();
+    const negNear = hoisted?.negNear ?? cameraNear.negate();
+    const ray = projectRayDepthFirst(origin, direction);
     Loop({ start: int(0), end: int(GI_MAX_STEPS), type: "int", condition: "<" }, ({ i: step }) => {
       If(float(step).greaterThanEqual(stepCount), () => {
         Break();
       });
-      const fraction = float(step).add(1).div(stepCount);
-      const travelled = radius.mul(fraction.mul(fraction));
-      const point = origin.add(direction.mul(travelled));
-      If(point.z.greaterThan(cameraNear.negate()), () => {
+      const s1 = float(step).add(1);
+      const travelled = stepScale.mul(s1.mul(s1));
+      const z = ray.depth(travelled);
+      If(z.greaterThan(negNear), () => {
         Break();
       });
-      const screen = project(point);
+      const screen = ray.screen(travelled, z);
       If(
         screen.x
           .lessThan(0)
@@ -357,12 +408,12 @@ export function defineGiTrace(tsl: IScreenSpaceTsl, scene: IGiTraceScene) {
       );
       const sceneDepth = depthNode.sample(screen).r;
       const sceneZ = viewZ(sceneDepth);
-      const behind = sceneZ.sub(point.z);
+      const behind = sceneZ.sub(z);
       const slice = travelled.sub(previous);
       const drop = sceneZ.sub(previousSceneZ).abs();
       const slack = drop.lessThan(sceneZ.abs().mul(0.15)).select(drop, float(0));
       // Lumen's relative thickness, plus what the slice itself can have crossed.
-      const reach = sceneZ.abs().mul(thickness).add(slice.mul(direction.z.abs())).add(slack);
+      const reach = sceneZ.abs().mul(thickness).add(slice.mul(absDirZ)).add(slack);
       If(
         sceneDepth
           .lessThan(1)
@@ -519,7 +570,7 @@ export function defineScreenSpaceGi(tsl: IScreenSpaceTsl) {
     const options: IScreenSpaceGiOptions =
       "camera" in cameraOrOptions ? cameraOrOptions : { camera: cameraOrOptions };
     const mapping = defineCameraMapping(tsl, options.camera, "ssgi");
-    const { viewPosition } = mapping;
+    const { cameraNear, viewPosition } = mapping;
     const radius = uniform(12);
     const thickness = uniform(0.02);
     const sliceCount = uniform(2);
@@ -608,6 +659,11 @@ export function defineScreenSpaceGi(tsl: IScreenSpaceTsl) {
         const noiseB = noiseA.mul(7.31).add(cell.x.mul(0.0123)).fract();
         const origin = position.add(normal.mul(max(0.01, position.z.negate().mul(0.004))));
         const rays = sliceCount.mul(RAYS_PER_SLICE);
+        const invRays = float(1).div(rays);
+        const traceConsts = {
+          stepScale: radius.div(stepCount.mul(stepCount)).toVar(),
+          negNear: cameraNear.negate(),
+        };
 
         const gathered = vec3(0, 0, 0).toVar();
         const hits = float(0).toVar();
@@ -618,18 +674,16 @@ export function defineScreenSpaceGi(tsl: IScreenSpaceTsl) {
               Break();
             });
             // Stratified cosine-weighted direction: u1 stratified over the set, u2 a golden-ratio sequence.
-            const u1 = float(i).add(noiseA).div(rays);
+            const u1 = float(i).add(noiseA).mul(invRays);
             const u2 = noiseB.add(float(i).mul(0.61803398875)).fract();
             const spread = u1.sqrt();
             const angle = u2.mul(6.28318530718);
-            const direction = normalize(
-              tangent
-                .mul(spread.mul(angle.cos()))
-                .add(bitangent.mul(spread.mul(angle.sin())))
-                .add(normal.mul(float(1).sub(u1).sqrt())),
-            );
+            const direction = tangent
+              .mul(spread.mul(angle.cos()))
+              .add(bitangent.mul(spread.mul(angle.sin())))
+              .add(normal.mul(float(1).sub(u1).sqrt()));
 
-            const trace = march(origin, direction, position.z);
+            const trace = march(origin, direction, position.z, traceConsts);
             If(trace.hitDistance.greaterThanEqual(0), () => {
               const hit = shade(trace.hitCoordinate, trace.hitDistance, direction);
               const fallback = options.fallback?.(position, direction, normal) ?? vec3(0, 0, 0);
@@ -643,7 +697,7 @@ export function defineScreenSpaceGi(tsl: IScreenSpaceTsl) {
             });
           },
         );
-        result.assign(vec4(gathered.div(rays).mul(intensity), hits.div(rays)));
+        result.assign(vec4(gathered.mul(invRays).mul(intensity), hits.mul(invRays)));
       });
       return result;
     })();

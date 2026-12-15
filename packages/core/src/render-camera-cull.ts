@@ -1,4 +1,5 @@
 import { type Camera, Matrix4, type Object3D, Vector3 } from "three";
+import { copyMatrixWorld } from "./engine-hooks.js";
 
 import { isRenderable } from "./projection-plan.js";
 
@@ -317,6 +318,7 @@ export class RenderCameraCull {
   readonly #enabled: boolean;
   readonly #minimumPixels: number;
   readonly #center = new Vector3();
+  readonly #objectWorld = new Matrix4();
   /**
    * The main camera's six frustum planes, [nx, ny, nz, constant] each, as three's
    * `Frustum.setFromProjectionMatrix` makes them. Plain numbers, so a test against them never crosses
@@ -786,7 +788,10 @@ export class RenderCameraCull {
       this.#exemptWithoutBounds += 1;
       return;
     }
-    this.#center.copy(sphere.center).applyMatrix4(object.matrixWorld);
+    const objectWorld = copyMatrixWorld(object, this.#objectWorld)
+      ? this.#objectWorld
+      : object.matrixWorld;
+    this.#center.copy(sphere.center).applyMatrix4(objectWorld);
     if (
       object.castShadow === true &&
       (!this.#cameraResolved ||
@@ -800,7 +805,7 @@ export class RenderCameraCull {
     const dy = this.#center.y - this.#cameraY;
     const dz = this.#center.z - this.#cameraZ;
     const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    const worldRadius = sphere.radius * object.matrixWorld.getMaxScaleOnAxis();
+    const worldRadius = sphere.radius * objectWorld.getMaxScaleOnAxis();
     const projectedDiameter = projectedDiameterPixels(worldRadius, distance, this.#scale);
     if (projectedDiameter >= this.#minimumPixels) return;
     object.visible = false;
@@ -828,8 +833,11 @@ export class RenderCameraCull {
       Number.isFinite(sphere.radius) &&
       sphere.radius > 0
     ) {
-      this.#center.copy(sphere.center).applyMatrix4(object.matrixWorld);
-      radius = sphere.radius * object.matrixWorld.getMaxScaleOnAxis();
+      const objectWorld = copyMatrixWorld(object, this.#objectWorld)
+        ? this.#objectWorld
+        : object.matrixWorld;
+      this.#center.copy(sphere.center).applyMatrix4(objectWorld);
+      radius = sphere.radius * objectWorld.getMaxScaleOnAxis();
       // A known bound on the camera's forward centre ray is the conservative observable target
       // signal. Test each source independently so a nearer bound cannot hide a farther target.
       banded = !rayMeetsSphere(this.#ray, this.#center.x, this.#center.y, this.#center.z, radius);

@@ -340,11 +340,28 @@ const BundleFileInfo* EmbeddedBundle::findFile(const std::string& path) const {
 }
 
 bool EmbeddedBundle::readFile(const std::string& path, std::vector<uint8_t>& out) const {
+    return readFileRange(path, 0, UINT64_MAX, out);
+}
+
+bool EmbeddedBundle::readFileRange(const std::string& path, uint64_t offset, uint64_t length,
+                                   std::vector<uint8_t>& out) const {
     const BundleFileInfo* info = findFile(path);
     if (!info) {
         return false;
     }
-    return readFileRange(exePath_, bundleStart_ + info->offset, info->size, out);
+    const uint64_t start = offset < info->size ? offset : info->size;
+    const uint64_t count = length < info->size - start ? length : info->size - start;
+    if (count == 0) {
+        out.clear();
+        return true;
+    }
+    return vfs::readFileRange(exePath_, bundleStart_ + info->offset + start, count, out);
+}
+
+bool readEmbeddedFileRange(const std::string& path, uint64_t offset, uint64_t length,
+                           std::vector<uint8_t>& out) {
+    EmbeddedBundle* bundle = sharedBundle();
+    return bundle != nullptr && bundle->readFileRange(path, offset, length, out);
 }
 
 bool readEmbeddedFile(const std::string& path, std::vector<uint8_t>& out) {

@@ -124,3 +124,24 @@ game look wrong, fix the appearance in your own source; do not reach for a byte 
 To see what a cook actually chose, read the manifest's `via` for the assets your scenario loads, or
 `ctx.assets.resolved` in the running game, which reports each logical path's URL and the `via` that
 resolved it (`manifest` or the no-manifest `source` fallback).
+
+## When the web build must preserve geometry and pixels
+
+For a standalone, self-contained GLB, run this Node step on the original file before publishing.
+Use it only with a web loader that supports Meshopt and WebP. A prior lossy cook cannot be undone.
+Keep managed, content-hashed outputs untouched.
+
+```ts
+import { losslessWebModelPass } from "@threenative/assets";
+
+const result = await losslessWebModelPass().apply(sourceBuffer, "village.glb");
+const bytesToShip = Buffer.isBuffer(result) ? result : result.buffer;
+```
+
+The pass preserves index order, verifies decoded bytes and converts eligible PNGs only when
+the WebP pixels match. It keeps the source for unsupported extensions or no size win.
+
+For managed assets, check the manifest keys, `ctx.assets.cache.enabled` and the returned
+`settledBytes` before counting a prefetch as successful. Paths can settle without loading
+any bytes. Await actual loads for the spawn view. If you copy vertices once, await
+`ctx.assets.model(path, { whole: true })` so you copy the full geometry.

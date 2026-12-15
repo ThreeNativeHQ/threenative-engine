@@ -3899,8 +3899,12 @@ void auxTargets(bool normalOnly, float alphaTest, float opacity, uint32_t sample
         renderer.render(std::span<const DrawItem>(&item, 1), camera(1), LightState{}, {0,0,0,0});
     std::printf("aux targets: %u pass(es), %u draw(s) recorded on a steady frame\n", renderer.lastFrame().auxPasses,
                 renderer.lastFrame().auxRecorded);
-    // PRD-914: at 1x the main pass writes the post targets itself; only 4x keeps the separate single-sampled pass.
-    CHECK(renderer.lastFrame().auxPasses == (samples == 1 ? 0u : 1u));
+    // PRD-914 + PRD-978: the main pass writes the post targets itself (1x and 4x MSAA when device limits fit).
+    const uint32_t maxBytes = renderer.deviceLimits().maxColorAttachmentBytesPerSample > 0
+        ? renderer.deviceLimits().maxColorAttachmentBytesPerSample
+        : 32u;
+    const uint32_t neededBytes = normalOnly ? 16u : 34u;
+    CHECK(renderer.lastFrame().auxPasses == (neededBytes <= maxBytes ? 0u : 1u));
     CHECK(renderer.lastFrame().auxRecorded == 0);
     const auto centre = [&](GpuStatus (Renderer::*read)(ReadbackCallback)) {
         std::vector<uint8_t> pixels;
@@ -4860,14 +4864,14 @@ void unifiedBasepassMrt() {
         std::vector<std::string> diagnostics;
         std::vector<uint8_t> colour, normal, albedo, emissive, indirect, custom;
     };
-    const auto run = [&](const char* flag) {
+    const auto run = [&](const char* flag, uint32_t samples = 1) {
         if (flag) setenv("TN_UNIFIED_AUX_MRT", flag, 1);
         else unsetenv("TN_UNIFIED_AUX_MRT");
         EventQueue events;
         Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
         renderer.setSize(width, height);
         renderer.setOutput(OutputState{shader::ToneMapping::Linear, 1, false});
-        renderer.setSampleCount(1);
+        renderer.setSampleCount(samples);
         // The final frame keeps the scene colour and adds the aux reads, so the Basic patch's colour is visible.
         renderer.setPostGraph(g::add(g::texture("scene", g::uv()), g::bloom(sources, 0, 0, 0)));
         for (int frame = 0; frame < 3; ++frame)
@@ -4958,6 +4962,39 @@ void unifiedBasepassMrt() {
     };
     CHECK(cutClear(unified.normal) && cutClear(unified.albedo) && cutClear(unified.emissive) &&
           cutClear(unified.indirect) && cutClear(unified.custom));
+
+    // PRD-978: 4x MSAA also uses the unified base pass when attachment byte budget fits, and matches separate aux on
+    // interior targets while resolving MSAA edges cleanly.
+    const Arm unified4x = run(nullptr, 4), separate4x = run("0", 4);
+    WGPULimits limits{};
+    wgpuDeviceGetLimits(context.getDevice(), &limits);
+    const uint32_t limitBytes = limits.maxColorAttachmentBytesPerSample > 0 ? limits.maxColorAttachmentBytesPerSample : 32u;
+    CHECK(unified4x.auxPasses == (50u <= limitBytes ? 0u : 1u));
+    CHECK(separate4x.auxPasses == 1);
+    CHECK(unified4x.colour.size() == std::size_t(width) * height * 4 &&
+          unified4x.colour.size() == separate4x.colour.size());
+    CHECK(std::abs(decodeHalf(unified4x.normal, litPixel * 4 + 1) - 1.0f) < 1e-3f);
+    CHECK(std::abs(decodeHalf(unified4x.normal, litPixel * 4 + 2) - 1.0f) < 1e-3f);
+    CHECK(std::abs(decodeHalf(unified4x.custom, litPixel * 4) - 0.5f) < 1e-3f);
+    CHECK(std::abs(decodeHalf(unified4x.custom, litPixel * 4 + 1) - 0.75f) < 1e-3f);
+    CHECK(unified4x.colour[basic * 4] > 200 && unified4x.colour[basic * 4 + 1] < 40 &&
+          unified4x.colour[basic * 4 + 2] < 40);
+    CHECK(clearAt(unified4x.normal) && clearAt(unified4x.albedo) && clearAt(unified4x.emissive) &&
+          clearAt(unified4x.indirect) && clearAt(unified4x.custom));
+    CHECK(cutClear(unified4x.normal) && cutClear(unified4x.albedo) && cutClear(unified4x.emissive) &&
+          cutClear(unified4x.indirect) && cutClear(unified4x.custom));
+    for (std::size_t c = 0; c < 4; ++c) {
+        CHECK(std::abs(decodeHalf(unified4x.normal, litPixel * 4 + c) -
+                       decodeHalf(separate4x.normal, litPixel * 4 + c)) < 1e-3f);
+        CHECK(std::abs(decodeHalf(unified4x.albedo, litPixel * 4 + c) -
+                       decodeHalf(separate4x.albedo, litPixel * 4 + c)) < 1e-3f);
+        CHECK(std::abs(decodeHalf(unified4x.emissive, litPixel * 4 + c) -
+                       decodeHalf(separate4x.emissive, litPixel * 4 + c)) < 1e-3f);
+        CHECK(std::abs(decodeHalf(unified4x.indirect, litPixel * 4 + c) -
+                       decodeHalf(separate4x.indirect, litPixel * 4 + c)) < 1e-3f);
+        CHECK(std::abs(decodeHalf(unified4x.custom, litPixel * 4 + c) -
+                       decodeHalf(separate4x.custom, litPixel * 4 + c)) < 1e-3f);
+    }
 }
 
 // PRD-914 Phase 3: with TRAA on, a compute pass frustum-culls an instanced mesh's instances and the main and velocity

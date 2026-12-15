@@ -23,6 +23,9 @@
 #include <cstdlib>
 #include <string>
 #include <thread>
+#if !defined(_WIN32)
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -514,9 +517,45 @@ int runCssBackend() {
 
 #endif
 
+#if !defined(_WIN32)
+/**
+ * `prefers-reduced-motion` from the host, in every configure: the replay's pin wins, then GTK's
+ * animation setting, the source WebKitGTK answers from, so both UI hosts agree on one desktop.
+ */
+void hostReducedMotionContract() {
+    char dir[] = "/tmp/tn-reduced-motion-XXXXXX";
+    check(mkdtemp(dir) != nullptr, "a scratch config folder");
+    const std::string gtk = std::string(dir) + "/gtk-3.0";
+    std::system(("mkdir -p " + gtk).c_str());
+    const auto ini = [&](const char* body) {
+        FILE* f = std::fopen((gtk + "/settings.ini").c_str(), "w");
+        std::fputs(body, f);
+        std::fclose(f);
+    };
+    setenv("XDG_CONFIG_HOME", dir, 1);
+    unsetenv("TN_UI_REDUCED_MOTION");
+    check(mystral::platform::uiOverlayHostReducedMotion() == 0, "no settings file is no preference");
+    ini("[Settings]\ngtk-theme-name=Breeze\ngtk-enable-animations = false\n");
+    check(mystral::platform::uiOverlayHostReducedMotion() == 1, "animations off in GTK reduce motion");
+    ini("[Settings]\ngtk-enable-animations=true\n");
+    check(mystral::platform::uiOverlayHostReducedMotion() == 0, "animations on are no preference");
+    setenv("TN_UI_REDUCED_MOTION", "1", 1);
+    check(mystral::platform::uiOverlayHostReducedMotion() == 1, "the pin at 1 reduces over GTK");
+    ini("[Settings]\ngtk-enable-animations=0\n");
+    setenv("TN_UI_REDUCED_MOTION", "0", 1);
+    check(mystral::platform::uiOverlayHostReducedMotion() == 0, "the pin at 0 clears over GTK");
+    unsetenv("XDG_CONFIG_HOME");
+    // The backend contract below is styled for no preference, whatever this desktop says.
+    std::system(("rm -rf " + std::string(dir)).c_str());
+}
+#endif
+
 }  // namespace
 
 int main() {
+#if !defined(_WIN32)
+    hostReducedMotionContract();
+#endif
     failures = runCssBackend();
     if (failures != 0) {
         std::fprintf(stderr, "native-css overlay contract: %d assertion(s) failed\n", failures);

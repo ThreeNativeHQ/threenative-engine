@@ -231,6 +231,16 @@ void AudioDestinationNode::removePostMix(AudioNode* node) {
     postMix_.erase(std::remove(postMix_.begin(), postMix_.end(), node), postMix_.end());
 }
 
+void AudioDestinationNode::addAnalyser(AnalyserNode* node) {
+    std::lock_guard<std::mutex> lock(context_->mixMutex());
+    analysers_.push_back(node);
+}
+
+void AudioDestinationNode::removeAnalyser(AnalyserNode* node) {
+    std::lock_guard<std::mutex> lock(context_->mixMutex());
+    analysers_.erase(std::remove(analysers_.begin(), analysers_.end(), node), analysers_.end());
+}
+
 size_t AudioDestinationNode::postMixCount() const {
     std::lock_guard<std::mutex> lock(context_->mixMutex());
     return postMix_.size();
@@ -469,6 +479,113 @@ void DynamicsCompressorNode::process(float* output, size_t numFrames, int numCha
 }
 
 // ============================================================================
+// AnalyserNode
+// ============================================================================
+
+AnalyserNode::AnalyserNode(AudioContext* context)
+    : AudioNode(context)
+    , block_(kMaxBlockFrames, 0.0f)
+    , history_(kMaxFftSize, 0.0f)
+    , smoothed_(kMaxFftSize / 2, 0.0f) {
+    context_->destination()->addAnalyser(this);
+}
+
+AnalyserNode::~AnalyserNode() { context_->destination()->removeAnalyser(this); }
+
+bool AnalyserNode::setFftSize(size_t size) {
+    if (size < 32 || size > kMaxFftSize || (size & (size - 1)) != 0) return false;
+    fftSize_.store(size, std::memory_order_relaxed);
+    std::lock_guard<std::mutex> lock(context_->mixMutex());
+    std::fill(smoothed_.begin(), smoothed_.end(), 0.0f);
+    return true;
+}
+
+void AnalyserNode::setSmoothingTimeConstant(double value) {
+    smoothing_.store(std::clamp(value, 0.0, 1.0), std::memory_order_relaxed);
+}
+
+void AnalyserNode::process(float* output, size_t numFrames, int numChannels) {
+    const size_t frames = (std::min)(numFrames, kMaxBlockFrames);
+    for (size_t frame = 0; frame < frames; frame++) {
+        float sum = 0.0f;
+        for (int channel = 0; channel < numChannels; channel++) sum += output[frame * numChannels + channel];
+        block_[frame] += sum / static_cast<float>(numChannels);
+    }
+    AudioNode::process(output, numFrames, numChannels);
+}
+
+void AnalyserNode::commitBlock(size_t numFrames) {
+    const size_t frames = (std::min)(numFrames, kMaxBlockFrames);
+    for (size_t frame = 0; frame < frames; frame++) {
+        history_[write_] = block_[frame];
+        block_[frame] = 0.0f;
+        write_ = (write_ + 1) % kMaxFftSize;
+    }
+}
+
+void AnalyserNode::readHistory(float* out, size_t count) {
+    std::lock_guard<std::mutex> lock(context_->mixMutex());
+    size_t read = (write_ + kMaxFftSize - count) % kMaxFftSize;
+    for (size_t i = 0; i < count; i++) {
+        out[i] = history_[read];
+        read = (read + 1) % kMaxFftSize;
+    }
+}
+
+void AnalyserNode::getFloatTimeDomainData(float* out, size_t count) {
+    const size_t size = fftSize();
+    const size_t take = (std::min)(count, size);
+    std::vector<float> samples(size);
+    readHistory(samples.data(), size);
+    std::copy_n(samples.begin(), take, out);
+}
+
+void AnalyserNode::getFloatFrequencyData(float* out, size_t count) {
+    const size_t size = fftSize();
+    std::vector<float> samples(size);
+    readHistory(samples.data(), size);
+    // Blackman window (alpha 0.16), then an in-place radix-2 FFT.
+    std::vector<double> re(size), im(size, 0.0);
+    constexpr double kPi = 3.14159265358979323846;
+    for (size_t i = 0; i < size; i++) {
+        const double x = static_cast<double>(i) / static_cast<double>(size);
+        const double window = 0.42 - 0.5 * std::cos(2.0 * kPi * x) + 0.08 * std::cos(4.0 * kPi * x);
+        re[i] = samples[i] * window;
+    }
+    for (size_t i = 1, j = 0; i < size; i++) {
+        size_t bit = size >> 1;
+        for (; j & bit; bit >>= 1) j ^= bit;
+        j ^= bit;
+        if (i < j) std::swap(re[i], re[j]);
+    }
+    for (size_t length = 2; length <= size; length <<= 1) {
+        const double angle = -2.0 * kPi / static_cast<double>(length);
+        for (size_t start = 0; start < size; start += length) {
+            for (size_t k = 0; k < length / 2; k++) {
+                const double wr = std::cos(angle * k), wi = std::sin(angle * k);
+                const size_t a = start + k, b = a + length / 2;
+                const double tr = re[b] * wr - im[b] * wi, ti = re[b] * wi + im[b] * wr;
+                re[b] = re[a] - tr;
+                im[b] = im[a] - ti;
+                re[a] += tr;
+                im[a] += ti;
+            }
+        }
+    }
+    const double tau = smoothingTimeConstant();
+    const size_t bins = (std::min)(count, size / 2);
+    for (size_t k = 0; k < size / 2; k++) {
+        const double magnitude = std::sqrt(re[k] * re[k] + im[k] * im[k]) / static_cast<double>(size);
+        const double value = tau * smoothed_[k] + (1.0 - tau) * magnitude;
+        smoothed_[k] = std::isfinite(value) ? static_cast<float>(value) : 0.0f;
+        if (k < bins) {
+            out[k] = smoothed_[k] > 0.0f ? static_cast<float>(20.0 * std::log10(smoothed_[k]))
+                                         : -std::numeric_limits<float>::infinity();
+        }
+    }
+}
+
+// ============================================================================
 // AudioBufferSourceNode
 // ============================================================================
 
@@ -476,9 +593,10 @@ AudioBufferSourceNode::AudioBufferSourceNode(AudioContext* context)
     : AudioNode(context) {}
 
 AudioBufferSourceNode::~AudioBufferSourceNode() {
-    if (isPlaying()) {
-        context_->unregisterSource(this);
-    }
+    // Unconditionally, under the mixer's lock: a voice that ended inside the current block is
+    // still in the mixer's list until that block finishes, and freeing it then would leave the
+    // mix callback reading a dead node.
+    context_->unregisterSource(this);
 }
 
 void AudioBufferSourceNode::setBuffer(std::shared_ptr<AudioBuffer> buffer) {
@@ -497,7 +615,7 @@ void AudioBufferSourceNode::start(double when, double offset, double duration) {
     startTime_ = when > now ? when : now;
     offsetTime_ = offset;
     durationTime_ = duration;
-    playbackPosition_ = static_cast<size_t>(offset * buffer_->sampleRate());
+    playbackPosition_ = offset * buffer_->sampleRate();
     stopTime_.store(-1, std::memory_order_release);
     endedPending_.store(false, std::memory_order_release);
     isPlaying_.store(true, std::memory_order_release);
@@ -525,22 +643,43 @@ void AudioBufferSourceNode::process(float* output, size_t numFrames, int numChan
         return;
     }
 
-    // Check if we should start yet
+    // Start on the frame `when` names, not on the first block boundary after it. Back-to-back
+    // buffers scheduled at `t` and `t + duration` (a stream's chunks) otherwise each start late by
+    // a different part of a block, leaving gaps and overlaps of up to a block between them.
+    const double contextRate = context_->sampleRate();
+    size_t firstFrame = 0;
     if (currentTime < startTime_) {
-        return;
+        const double lead = std::llround((startTime_ - currentTime) * contextRate);
+        if (lead >= static_cast<double>(numFrames)) return;
+        firstFrame = static_cast<size_t>(lead);
     }
 
     int bufferChannels = buffer_->numberOfChannels();
-    size_t bufferLength = buffer_->length();
+    const size_t bufferLength = buffer_->length();
+    if (!bufferLength) return;
+    // Web Audio plays a buffer at its own sample rate whatever the context's: a 48 kHz chunk on a
+    // 44.1 kHz context advances 48000/44100 buffer frames per output frame, linearly interpolated.
+    // One frame per frame played it about 9% slow and flat, and let a scheduler that assumes
+    // `duration = length / sampleRate` overlap the next chunk. A matching rate steps exactly 1.0,
+    // so every buffer `decodeAudioData` resampled to the context rate plays sample for sample.
+    const double step = static_cast<double>(buffer_->sampleRate()) / contextRate;
+    // `playbackRate` multiplies that step. Automated like a gain: read once for a settled block,
+    // per frame while a ramp moves.
+    const double secondsPerFrame = 1.0 / contextRate;
+    const bool constantRate =
+        playbackRate_.isConstantOver(currentTime, currentTime + numFrames * secondsPerFrame);
+    double rate = playbackRate_.valueAtTime(currentTime);
 
-    for (size_t frame = 0; frame < numFrames; frame++) {
-        if (playbackPosition_ >= bufferLength) {
+    for (size_t frame = firstFrame; frame < numFrames; frame++) {
+        if (!constantRate) rate = playbackRate_.valueAtTime(currentTime + frame * secondsPerFrame);
+        // A held rate holds the read head for this frame only; a ramp out of 0 plays the rest of the block.
+        if (!std::isfinite(rate) || rate <= 0) continue;
+        if (playbackPosition_ >= static_cast<double>(bufferLength)) {
             if (loop_) {
-                size_t loopStartSample = static_cast<size_t>(loopStart_ * buffer_->sampleRate());
-                size_t loopEndSample = loopEnd_ > 0
-                    ? static_cast<size_t>(loopEnd_ * buffer_->sampleRate())
-                    : bufferLength;
-                playbackPosition_ = loopStartSample;
+                const size_t loopStartSample = std::min(bufferLength - 1,
+                    static_cast<size_t>(loopStart_ * buffer_->sampleRate()));
+                playbackPosition_ = loopStartSample +
+                    std::fmod(playbackPosition_ - bufferLength, bufferLength - loopStartSample);
             } else {
                 // End of buffer
                 isPlaying_.store(false, std::memory_order_release);
@@ -551,7 +690,7 @@ void AudioBufferSourceNode::process(float* output, size_t numFrames, int numChan
 
         // Check duration limit
         if (durationTime_ > 0) {
-            double playedTime = static_cast<double>(playbackPosition_) / buffer_->sampleRate() - offsetTime_;
+            double playedTime = playbackPosition_ / buffer_->sampleRate() - offsetTime_;
             if (playedTime >= durationTime_) {
                 isPlaying_.store(false, std::memory_order_release);
                 endedPending_.store(true, std::memory_order_release);
@@ -559,16 +698,23 @@ void AudioBufferSourceNode::process(float* output, size_t numFrames, int numChan
             }
         }
 
+        // Retain the fractional phase through rate changes and across loop boundaries.
+        const auto index = static_cast<size_t>(playbackPosition_);
+        const float fraction = static_cast<float>(playbackPosition_ - index);
+        const size_t next = index + 1 < bufferLength ? index + 1 :
+            loop_ ? std::min(bufferLength - 1, static_cast<size_t>(loopStart_ * buffer_->sampleRate())) : index;
+
         // Mix audio into output
         for (int ch = 0; ch < numChannels; ch++) {
             int srcChannel = ch % bufferChannels;
             const float* channelData = buffer_->getChannelData(srcChannel);
             if (channelData) {
-                output[frame * numChannels + ch] += channelData[playbackPosition_];
+                output[frame * numChannels + ch] += fraction == 0 ? channelData[index] :
+                    channelData[index] + (channelData[next] - channelData[index]) * fraction;
             }
         }
 
-        playbackPosition_++;
+        playbackPosition_ += rate * step;
     }
     AudioNode::process(output, numFrames, numChannels);
 }
@@ -703,6 +849,10 @@ std::unique_ptr<DynamicsCompressorNode> AudioContext::createDynamicsCompressor()
     return std::make_unique<DynamicsCompressorNode>(this);
 }
 
+std::unique_ptr<AnalyserNode> AudioContext::createAnalyser() {
+    return std::make_unique<AnalyserNode>(this);
+}
+
 void AudioContext::setListenerPosition(float x, float y, float z) {
     listenerX_.store(x, std::memory_order_relaxed);
     listenerY_.store(y, std::memory_order_relaxed);
@@ -817,7 +967,6 @@ void AudioContext::closeLocked() {
 void AudioContext::registerSource(AudioBufferSourceNode* source) {
     std::lock_guard<std::mutex> lock(sourcesMutex_);
     activeSources_.push_back(source);
-    std::cout << "[Audio] Source registered, active sources: " << activeSources_.size() << std::endl;
 }
 
 void AudioContext::unregisterSource(AudioBufferSourceNode* source) {
@@ -864,6 +1013,10 @@ void AudioContext::renderBlock(float* output, int numFrames) {
         std::lock_guard<std::mutex> lock(mixMutex_);
         for (AudioNode* node : destination_->postMixNodes()) {
             node->flushSum(output, static_cast<size_t>(numFrames), 2);
+        }
+        // Every voice and sum has reached its analysers by now: close the block, silence included.
+        for (AnalyserNode* node : destination_->analysers()) {
+            node->commitBlock(static_cast<size_t>(numFrames));
         }
     }
 
@@ -924,13 +1077,19 @@ void AudioContext::sdlAudioCallback(void* userdata, SDL_AudioStream* stream, int
 // is parsed by one translation unit and used by the others through its C entry points.
 extern "C" int stb_vorbis_decode_memory(const uint8_t* mem, int len, int* channels,
                                         int* sample_rate, short** output);
+extern "C" void* stb_vorbis_open_pushdata(const unsigned char* data, int length, int* used,
+                                          int* error, const void* alloc);
+extern "C" int stb_vorbis_decode_frame_pushdata(void* vorbis, const unsigned char* data,
+                                                int length, int* channels, float*** output,
+                                                int* samples);
+extern "C" void stb_vorbis_close(void* vorbis);
 
 namespace {
 
 /**
  * Linear resample of interleaved float frames.
  *
- * `AudioBufferSourceNode::process` advances the read head one buffer frame per output frame, with
+ * `AudioBufferSourceNode::process` advances the read head one buffer frame per output frame at rate 1, with
  * no rate conversion anywhere in the graph. So a buffer that keeps its own sample rate plays at
  * `bufferRate / contextRate` speed — a 22 050 Hz asset an octave high and half as long, on a
  * 44 100 Hz context. Web Audio says `decodeAudioData` resamples to the context rate, which is
@@ -1114,6 +1273,126 @@ std::shared_ptr<AudioBuffer> decodeAudioFile(const uint8_t* data, size_t length,
     }
     if (std::memcmp(data, "OggS", 4) == 0) return decodeOggVorbis(data, length, targetSampleRate);
     return decodeRiffWave(data, length, targetSampleRate);
+}
+
+// ============================================================================
+// VorbisStreamDecoder
+// ============================================================================
+
+void wrapOggPacket(const uint8_t* packet, size_t length, uint32_t sequence, uint8_t flags,
+                   std::vector<uint8_t>& page) {
+    static const auto table = [] {
+        std::array<uint32_t, 256> values{};
+        for (uint32_t i = 0; i < 256; i++) {
+            uint32_t value = i << 24;
+            for (int bit = 0; bit < 8; bit++) value = (value & 0x80000000u) ? (value << 1) ^ 0x04c11db7u : value << 1;
+            values[i] = value;
+        }
+        return values;
+    }();
+    const size_t laces = length / 255 + 1;
+    page.assign(27 + laces + length, 0);
+    std::memcpy(page.data(), "OggS", 4);
+    page[5] = flags;
+    std::memset(page.data() + 6, 0xff, 8);  // granule unknown: stb trims nothing
+    page[18] = static_cast<uint8_t>(sequence);
+    page[19] = static_cast<uint8_t>(sequence >> 8);
+    page[20] = static_cast<uint8_t>(sequence >> 16);
+    page[21] = static_cast<uint8_t>(sequence >> 24);
+    page[26] = static_cast<uint8_t>(laces);
+    for (size_t i = 0; i + 1 < laces; i++) page[27 + i] = 255;
+    page[27 + laces - 1] = static_cast<uint8_t>(length % 255);
+    if (length > 0) std::memcpy(page.data() + 27 + laces, packet, length);
+    uint32_t crc = 0;
+    for (uint8_t byte : page) crc = (crc << 8) ^ table[((crc >> 24) ^ byte) & 0xff];
+    page[22] = static_cast<uint8_t>(crc);
+    page[23] = static_cast<uint8_t>(crc >> 8);
+    page[24] = static_cast<uint8_t>(crc >> 16);
+    page[25] = static_cast<uint8_t>(crc >> 24);
+}
+
+VorbisStreamDecoder::~VorbisStreamDecoder() {
+    if (vorbis_ != nullptr) stb_vorbis_close(vorbis_);
+}
+
+bool VorbisStreamDecoder::open(const uint8_t* description, size_t length, std::string& error) {
+    if (vorbis_ != nullptr) {
+        error = "the decoder is already configured";
+        return false;
+    }
+    // Xiph lacing: a count byte (2 = three packets), then the first two lengths in 255-runs.
+    size_t at = 1;
+    size_t sizes[2] = {0, 0};
+    if (length < 1 || description[0] != 2) {
+        error = "the Vorbis description is not Xiph-laced identification, comment and setup headers";
+        return false;
+    }
+    for (size_t& size : sizes) {
+        for (;;) {
+            if (at >= length) {
+                error = "the Vorbis description ends inside its lacing";
+                return false;
+            }
+            const uint8_t lace = description[at++];
+            size += lace;
+            if (lace < 255) break;
+        }
+    }
+    if (at + sizes[0] + sizes[1] >= length || sizes[0] < 16) {
+        error = "the Vorbis description is shorter than its headers";
+        return false;
+    }
+    const uint8_t* id = description + at;
+    const uint8_t* comment = id + sizes[0];
+    const uint8_t* setup = comment + sizes[1];
+    const size_t setupSize = length - at - sizes[0] - sizes[1];
+    std::vector<uint8_t> pages;
+    std::vector<uint8_t> page;
+    wrapOggPacket(id, sizes[0], 0, 0x02, page);
+    pages.insert(pages.end(), page.begin(), page.end());
+    wrapOggPacket(comment, sizes[1], 1, 0, page);
+    pages.insert(pages.end(), page.begin(), page.end());
+    wrapOggPacket(setup, setupSize, 2, 0, page);
+    pages.insert(pages.end(), page.begin(), page.end());
+    int used = 0;
+    int code = 0;
+    vorbis_ = stb_vorbis_open_pushdata(pages.data(), static_cast<int>(pages.size()), &used, &code, nullptr);
+    if (vorbis_ == nullptr) {
+        error = "stb_vorbis refused the Vorbis headers (error " + std::to_string(code) + ")";
+        return false;
+    }
+    channels_ = id[11];
+    sampleRate_ = static_cast<int>(id[12] | (id[13] << 8) | (id[14] << 16) | (static_cast<uint32_t>(id[15]) << 24));
+    sequence_ = 3;
+    return true;
+}
+
+bool VorbisStreamDecoder::decode(const uint8_t* packet, size_t length, std::vector<float>& planar,
+                                 int& frames, std::string& error) {
+    frames = 0;
+    if (vorbis_ == nullptr) {
+        error = "the decoder is not configured";
+        return false;
+    }
+    wrapOggPacket(packet, length, sequence_++, 0, page_);
+    int channels = 0;
+    float** output = nullptr;
+    int samples = 0;
+    const int used = stb_vorbis_decode_frame_pushdata(vorbis_, page_.data(), static_cast<int>(page_.size()),
+                                                      &channels, &output, &samples);
+    if (used != static_cast<int>(page_.size())) {
+        error = "stb_vorbis could not decode a Vorbis packet (corrupt audio data)";
+        return false;
+    }
+    planar.clear();
+    if (samples <= 0 || output == nullptr) return true;
+    frames = samples;
+    planar.resize(static_cast<size_t>(samples) * static_cast<size_t>(channels_));
+    for (int channel = 0; channel < channels_; channel++) {
+        std::copy_n(output[(std::min)(channel, channels - 1)], samples,
+                    planar.begin() + static_cast<ptrdiff_t>(channel) * samples);
+    }
+    return true;
 }
 
 }  // namespace audio

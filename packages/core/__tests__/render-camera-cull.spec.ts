@@ -16,6 +16,7 @@ import {
   Vector3,
 } from "three";
 import { describe, expect, it, vi } from "vitest";
+import { COPY_MATRIX_WORLD_HOOK } from "../src/engine-hooks.js";
 import { formatProjectionWindow } from "../src/projection-marker.js";
 import {
   DEFAULT_MINIMUM_PROJECTED_PIXELS,
@@ -839,5 +840,39 @@ describe("render camera cull", () => {
     }
 
     expect(vector3Allocations.count).toBe(afterWarmup);
+  });
+
+  it("reads animated mesh world matrices via __tnCopyMatrixWorld without accessing matrixWorld", () => {
+    const rig = new Group();
+    const part = ball(1, -60);
+    rig.add(part);
+    const state = rateState();
+    trackAnimationRate(rig, state);
+    try {
+      const scene = sceneWith(rig);
+      const view = camera();
+      const world = part.matrixWorld.clone();
+      let matrixWorldReads = 0;
+      Object.defineProperty(part, "matrixWorld", {
+        configurable: true,
+        get: () => {
+          matrixWorldReads += 1;
+          return world;
+        },
+      });
+      const copyHook = vi.fn((target: Matrix4) => target.copy(world));
+      (part as Mesh & Record<string, unknown>)[COPY_MATRIX_WORLD_HOOK] = copyHook;
+
+      const cull = new RenderCameraCull();
+      cull.prepareAnimation(scene, view, 720);
+      cull.apply(scene, view, 720);
+      cull.restore();
+
+      expect(copyHook).toHaveBeenCalledTimes(3);
+      expect(matrixWorldReads).toBe(0);
+      expect(state.rate).toBe(1);
+    } finally {
+      untrackAnimationRate(rig, state);
+    }
   });
 });

@@ -28,6 +28,17 @@ public:
      * buffer carrying both, re-created with the union when a later caller needs one it lacks.
      */
     Handle sync(BufferStore& store, uint32_t usage);
+    /** Fast lookup for passes drawing a subset of `plan` already synced this frame; falls back to `sync` if unseen. */
+    Handle syncIfMissing(BufferStore& store, uint32_t usage) {
+        if (sweptAt_ == BufferStore::released()) {
+            const QuickSlot& quick = quick_[quickIndex(&store)];
+            if (quick.store == &store && (quick.entry->usage & usage) == usage) return quick.entry->buffer;
+        }
+        const auto it = entries_.find(&store);
+        if (it != entries_.end() && (it->second.usage & usage) == usage && (!it->second.tracked || !it->second.owner.expired()))
+            return it->second.buffer;
+        return sync(store, usage);
+    }
     /**
      * What encode needs of a synced store, read from the cache and never from the store: the
      * render thread (PRD-613) encodes while JavaScript may still write the store. Throws for a

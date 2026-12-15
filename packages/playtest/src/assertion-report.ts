@@ -189,6 +189,7 @@ export function resolveDiagnosticsPolicy(
     noRuntimeDiagnostics: policy?.noRuntimeDiagnostics ?? true,
     ...(policy?.runtimeReady === undefined ? {} : { runtimeReady: policy.runtimeReady }),
     ...(policy?.runtimeDiagnosticsOptOutReason === undefined ? {} : { runtimeDiagnosticsOptOutReason: policy.runtimeDiagnosticsOptOutReason }),
+    ...(policy?.engine === undefined ? {} : { engine: policy.engine }),
   };
 }
 

@@ -138,6 +138,13 @@ const nativeBackend =
   process.env.THREENATIVE_PHYSICS_PROOF === "enabled";
 const loadingProof = process.env.THREENATIVE_LOADING_PROOF === "enabled";
 /**
+ * PRD-979: the dev server also starts the gated stream origin (`scripts/stream-origin.mjs`) and
+ * proxies `/stream-origin/*` to it, so a relative asset path streams through the page's origin
+ * while an absolute URL crosses origins. A native build takes the proof as its entry.
+ */
+const audioStreamProof = process.env.THREENATIVE_AUDIO_STREAM_PROOF === "enabled";
+const streamOriginPort = integerSetting("STREAM_ORIGIN_PORT", 5184);
+/**
  * The desktop UI-frame gate's build.
  *
  * `proveAudioDecodePromise` proves the `decodeAudioData` contract by decoding an empty buffer on
@@ -162,7 +169,14 @@ const fixture = readFileSync(
 export default defineConfig({
   build: {
     lib: {
-      entry: resolve(import.meta.dirname, physicsScene ? "src/physics-main.ts" : "src/main.ts"),
+      entry: resolve(
+        import.meta.dirname,
+        physicsScene
+          ? "src/physics-main.ts"
+          : audioStreamProof
+            ? "src/audio-stream-main.ts"
+            : "src/main.ts",
+      ),
       fileName: () => "native-smoke.js",
       formats: ["es"],
     },
@@ -205,6 +219,24 @@ export default defineConfig({
       },
     },
     {
+      name: "threenative-stream-origin",
+      apply: "serve",
+      async configureServer(server) {
+        if (!audioStreamProof) return;
+        // A computed specifier keeps esbuild from resolving the script while it bundles this
+        // config: consumer proofs copy the config without that sibling and `vite build` must not
+        // fail on a plugin that applies to `serve` only.
+        const streamOrigin = new URL("./scripts/stream-origin.mjs", import.meta.url).href;
+        const { startStreamOrigin } = await import(streamOrigin);
+        const origin = await startStreamOrigin({
+          dir: resolve(import.meta.dirname, ".stream-fixture"),
+          port: streamOriginPort,
+        });
+        console.info(`TN_STREAM_ORIGIN:${origin.url}`);
+        server.httpServer?.once("close", () => void origin.close());
+      },
+    },
+    {
       name: "threenative-physics-scene",
       transformIndexHtml: (html) =>
         physicsScene ? html.replace("/src/main.ts", "/src/physics-main.ts") : html,
@@ -213,4 +245,14 @@ export default defineConfig({
   resolve: {
     conditions: nativeBackend ? ["threenative-native"] : [],
   },
+  server: audioStreamProof
+    ? {
+        proxy: {
+          "/stream-origin": {
+            rewrite: (path) => path.replace(/^\/stream-origin/u, ""),
+            target: `http://127.0.0.1:${streamOriginPort}`,
+          },
+        },
+      }
+    : {},
 });

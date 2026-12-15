@@ -22,7 +22,8 @@
  * announce with `invalidateStatic`, and `TN_RENDERLIST_VALIDATE=1` is what proves they did.
  */
 
-import type { Matrix4, Object3D, Quaternion, Vector3 } from "three";
+import { Matrix4, type Object3D, type Quaternion, type Vector3 } from "three";
+import { copyMatrixWorld } from "./engine-hooks.js";
 
 /** Marker printed with the static census on each reported window. */
 export const STATIC_TRANSFORM_MARKER = "TN_STATIC_TRANSFORMS";
@@ -57,6 +58,7 @@ const frozen = new Map<Object3D, IFrozenRoot>();
 /** Position, quaternion, scale, local matrix, then the parent's world matrix (identity with none). */
 const SNAPSHOT_LENGTH = 3 + 4 + 3 + 16 + 16;
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+const parentWorldScratch = new Matrix4();
 
 function writeSnapshot(root: Object3D, into: Float64Array): void {
   const position: Vector3 = root.position;
@@ -80,7 +82,12 @@ function writeSnapshot(root: Object3D, into: Float64Array): void {
   // or one whose ancestor moved, is as stale as one the author moved. A streamed world freezes each
   // draw before it joins the world root, and a seated world (`world.position.y = -ground`) drew
   // every tree at the package's absolute height.
-  const parent = root.parent?.matrixWorld.elements ?? IDENTITY;
+  let parent: ArrayLike<number> = IDENTITY;
+  if (root.parent !== null) {
+    parent = copyMatrixWorld(root.parent, parentWorldScratch)
+      ? parentWorldScratch.elements
+      : root.parent.matrixWorld.elements;
+  }
   for (let element = 0; element < 16; element += 1) into[26 + element] = parent[element] ?? 0;
 }
 
@@ -345,7 +352,9 @@ function parentMoved(parent: Object3D | null): boolean {
   if (parent === null) return false;
   const answered = parentMovedThisFrame.get(parent);
   if (answered !== undefined) return answered;
-  const elements = parent.matrixWorld.elements;
+  const elements = copyMatrixWorld(parent, parentWorldScratch)
+    ? parentWorldScratch.elements
+    : parent.matrixWorld.elements;
   let seen = parentSeen.get(parent);
   let moved = seen === undefined;
   if (seen === undefined) {

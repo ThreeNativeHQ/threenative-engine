@@ -76,6 +76,7 @@ class PostEffects {
         uint16_t rttMin = 1006, rttMag = 1006;
         bool rendered = false;
         std::map<std::string, std::vector<double>> captured;  // the live nodes' and effect's values, over `source.uniforms`
+        std::vector<uint8_t> lastUniforms, lastVertexUniforms;
         // This frame's bind groups, borrowed from the last two binding sets: reused while every entry is the same,
         // dropped with the targets.
         WGPUBindGroup group = nullptr, vertexGroup = nullptr;
@@ -98,5 +99,10 @@ class PostEffects {
     HostPass host_;
     bool captured_ = false;
     float lastTime_ = -1;  // the frame time of the render before, for deltaTime
+    std::vector<uint32_t> order_;
+    bool orderValid_ = false;
+    std::vector<uint8_t> uniformBlock_;
+    std::vector<WGPUBindGroupEntry> bindEntries_;
+    std::vector<double> uniformScratch_;
 };
 } // namespace tn::engine

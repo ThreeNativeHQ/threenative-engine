@@ -39,7 +39,10 @@ const LIMITS = {
   // PR #908 (PRD-977) took the threaded engine to 4,523,684 bytes (+0.06%): per-spotlight instance culling,
   // bridge argument reuse and direct float palette writes. StressLab Extended submits 6.8% fewer shadow triangles;
   // its RTX 2080 timings stayed within noise of develop.
-  webEngineBytes: 4_524_032,
+  // PR #907 (PRD-976) took both engines about 17 KB over (threaded 4,540,931 bytes, +0.4%): the Scriptw
+  // binding entries (component setters, the numbered Texture constructor, Raycaster points) sit in the shared
+  // registry the web backend reads, so the web engine binds them too. Owner raised the budget 20 KB, 2026-12-14.
+  webEngineBytes: 4_544_512,
   proceduralPackedBytes: 6_000_000,
   proceduralUnpackedBytes: 10_000_000,
 } as const;

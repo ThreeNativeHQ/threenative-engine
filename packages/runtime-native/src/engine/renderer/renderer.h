@@ -43,15 +43,26 @@ class SkinnedMesh;
 class Bone;
 class PerspectiveCamera;
 struct GpuJointScene {
+    struct MeshPart {
+        std::weak_ptr<SkinnedMesh> mesh;
+        const void* geometry = nullptr;
+        const void* material = nullptr;
+    };
     struct Rig {
         std::weak_ptr<SkinnedMesh> mesh;
+        std::weak_ptr<Object3D> meshGroup;
+        std::weak_ptr<Object3D> armature;
         std::weak_ptr<Object3D> placement;
+        std::vector<MeshPart> parts;
         const void* skeleton = nullptr;
         const void* geometry = nullptr;
         const void* material = nullptr;
         Matrix bind{};
         uint32_t outputBase = 0;
+        bool hasArmature = false;
         std::shared_ptr<BufferStore> instances;
+        mutable uint64_t cachedBoxStamp = 0;
+        mutable Box3 cachedWorldBox{};
     };
     uint64_t hierarchy = 0;
     std::shared_ptr<bool> valid = std::make_shared<bool>(true);
@@ -65,6 +76,7 @@ struct GpuJointScene {
     std::unordered_map<const SkinnedMesh*, uint32_t> byMesh;
     void revoke();
     bool current() const;
+    bool rigWorldBox(uint32_t rigIndex, uint64_t planStamp, Box3& out) const;
 };
 class TraaPass;
 class PostEffects;
@@ -124,7 +136,7 @@ struct DepthRowKey {
     bool map = false;
     bool invariantPosition = false, background = false, sprite = false, receiveShadow = false, envMap = false,
          instanced = false, instanceColor = false, indirect = false, skinned = false, palette = false,
-         shadowGroup = false, morphNormals = false;
+         shadowGroup = false, morphNormals = false, skinIdentityBind = false;
     bool operator==(const DepthRowKey&) const = default;
 };
 struct DrawCache {
@@ -132,15 +144,19 @@ struct DrawCache {
     shader::VertexVariant variant;
     uint64_t lightsKey = 0;       // the light layout and receiveShadow the program was resolved for
     uint64_t targetKey = 0;       // the pipeline target inputs (side, blend, front face, ...)
-    uint64_t depthTargetKey = 0;  // the shadow-pass pipeline target inputs
     uint64_t mapGroupKey = 0;     // the textures/epoch the fragment bind group was built for
+    struct DepthSlot {
+        void* program = nullptr;
+        void* pipeline = nullptr;
+        uint64_t stamp = 0;
+        DepthRowKey key;
+        uint64_t targetKey = 0;
+        bool masked = false;
+    };
+    DepthSlot depth;
+    DepthSlot spotGpuDepth;
     void* program = nullptr;
-    void* depthProgram = nullptr;
-    bool depthMasked = false;     // the depth program runs the material's alpha test (PRD-651)
-    uint64_t depthStamp = 0;      // the DrawItem::variantStamp and per-draw key depthProgram was resolved for
-    DepthRowKey depthKey;
     void* pipeline = nullptr;
-    void* depthPipeline = nullptr;
     void* mapGroup = nullptr;
     uint64_t auxTargetKey = 0;
     void* auxPipeline = nullptr;
@@ -288,8 +304,12 @@ struct DrawItem {
      *  `instances` storage and its own bone base and bind pair from `shadowSkin`, so one palette per rig per
      *  frame serves every page that draws it. */
     bool shadowGroup = false;
+    /** Both bindMatrix and bindMatrixInverse are exact identity (or GPU joints are active). */
+    bool skinIdentityBind = false;
     /** Settled static shadow batch sharing one AutoLOD chain: page-level LOD reads this instead of per-mesh lookup. */
     const shadows::ShadowLodChain* shadowLodChain = nullptr;
+    /** Automatic index-only shadow LOD chain for dense indexed meshes; lower priority than shadowLodChain and control->lods. */
+    const shadows::ShadowLodChain* autoShadowLodChain = nullptr;
     double shadowLodMaxScale = 0.0;
     /** three's flipSided: mirrored authored meshes reverse the front-face winding. */
     [[nodiscard]] WGPUFrontFace frontFace() const {
@@ -536,10 +556,12 @@ public:
      * PSOPrecache.cpp:230). An expired owner's renderer is released on the next call.
      */
     Renderer& reflectionRenderer(const std::shared_ptr<const void>& owner);
-    /** A renderer on the same device for a render target or a reflection: it shares this one's map
-     *  textures, geometry copies, and layout and pipeline caches, as three's one renderer does. */
+    /** A sibling renderer on the same device for a render target or a reflection: it shares this one's map
+     *  textures, geometry copies, layout/pipeline caches, and shared target command encoder. */
     std::unique_ptr<Renderer> sibling(bool sceneOnly = false) {
         auto child = std::make_unique<Renderer>(instance_, device_, queue_, events_, features_);
+        // Compute stamps births in the owner. A later post or reflection draw must read the same epoch.
+        child->start_ = start_;
         child->sceneOnly_ = sceneOnly;
         child->cpuMetered_ = false;
         child->textures_ = textures_;
@@ -549,8 +571,14 @@ public:
         child->geometry_ = geometry_;
         child->layouts_ = layouts_;
         child->pipelines_ = pipelines_;
+        child->hostTargetEncoder_ = ownedTargetEncoder_ ? std::weak_ptr<SharedTargetEncoder>(ownedTargetEncoder_)
+                                                        : hostTargetEncoder_;
+        child->ownedTargetEncoder_.reset();
         return child;
     }
+    /** Finishes and submits any render-target passes batched on the shared target command encoder. */
+    void flushTargetEncoder();
+    const Renderer* postSource() const { return postSource_; }
     /** The last render's linear HDR scene target (RGBA16Float), before post and the output transform. */
     void copyDepthToTexture(const Texture& texture);
     /** The main renderer's scene colour and depth this target's materials read by name. A bind group built over views the
@@ -571,7 +599,11 @@ public:
     static void coalesceDirtyRanges(std::vector<std::pair<uint64_t, uint64_t>>& ranges, std::size_t maxWrites,
                                     std::vector<uint64_t>& gapScratch);
     /** three's autoClear false / clear(color, depth): the next renders load the scene colour or depth instead of clearing it. */
-    void keepContents(bool color, bool depth) { keepColor_ = color; keepDepth_ = depth; }
+    void keepContents(bool color, bool depth, bool preserveMsaa = true) {
+        keepColor_ = color;
+        keepDepth_ = depth;
+        preserveMsaa_ = preserveMsaa;
+    }
     /** The renderer whose post render-to-texture passes this target's materials sample (a material node may read one). */
     void setPostSource(const Renderer* main) { postSource_ = main; }
     WGPUTextureView sceneDepthView() const { return depthView_; }
@@ -888,6 +920,7 @@ public:
         uint64_t renderId = 0, sceneId = 0, cameraId = 0;
         std::vector<uint64_t> zeroRangeDraws;
         uint32_t draws = 0;
+        uint32_t postDraws = 0;  // Fullscreen effect triangles included in draws.
         uint64_t triangles = 0;
         uint32_t shadowDraws = 0;
         /** Distinct static virtual shadow levels rendered, including depth clears. */
@@ -936,10 +969,10 @@ public:
      */
     struct GpuCullDrawDesc {
         std::array<float, 16> model{};
-        std::array<float, 4> localSphere{};  // xyz center, w radius
-        std::array<float, 4> margin{};       // x dispMargin, yzw unused
+        std::array<float, 4> localSphere{};  // xyz local center, w bounding sphere radius (fallback)
+        std::array<float, 4> margin{};       // xyz local half-extents (x < 0 => sphere fallback), w dispMargin
         std::array<uint32_t, 4> meta{};      // x instanceBaseVec4, y instanceCount, z idOutBase, w argsSlot
-        std::array<uint32_t, 4> dispatch{};  // x dispatchBase, yzw unused
+        std::array<uint32_t, 4> dispatch{};  // x dispatchBase, y frustumIndex, zw unused
     };
     /** Why a recorded pass's key moved: the same draws in another order, the same order at other uniform offsets,
      *  another draw count, anything else (a first record included). */
@@ -986,6 +1019,11 @@ public:
     uint64_t lastVsmCasterVisits() const;
     /** The indirect records the batched VSM draws read, for a test that checks the GPU wrote them. */
     WGPUBuffer vsmArgsBufferForTest() const { return gpuVsm_ ? gpuVsm_->argsBuffer() : nullptr; }
+    /** The last planned frame's VSM table floats for `light`, empty if none. */
+    std::span<const float> vsmTableForTest(std::size_t light = 0) const {
+        const auto it = storages_.find("vsmTable" + std::to_string(light));
+        return it != storages_.end() ? std::span<const float>(it->second.data) : std::span<const float>{};
+    }
     /** The bytes `shadowPlan()`'s offsets point into: one buffer per planned frame, written once. */
     std::span<const uint8_t> frameUniformBytes() const { return frameUniforms_; }
     /** Game thread, with the render thread idle: publishes the stats of the frame `encodePending` last finished. */
@@ -1579,7 +1617,7 @@ private:
     WGPUTexture depth_ = nullptr;
     WGPUTextureView colorView_ = nullptr;
     bool sceneOnly_ = false;  // raw render targets expose sceneColorView(), not the RGBA8 output frame
-    bool keepColor_ = false, keepDepth_ = false;  // keepContents()
+    bool keepColor_ = false, keepDepth_ = false, preserveMsaa_ = true;  // keepContents()
     WGPUTextureView depthView_ = nullptr;
     WGPUTexture sceneColor_ = nullptr;  // linear HDR, what materials draw into
     WGPUTextureFormat sceneFormat_ = WGPUTextureFormat_RGBA16Float;
@@ -1600,19 +1638,29 @@ private:
     // drawn after the main pass; created with the first such frame, released with the targets.
     WGPUTexture normalTexture_ = nullptr;
     WGPUTextureView normalView_ = nullptr;
+    WGPUTexture msaaNormalTexture_ = nullptr;
+    WGPUTextureView msaaNormalView_ = nullptr;
     /** The diffuse colour of every opaque lit draw for post passes that read "albedo" (three's MRT `diffuseColor`),
      *  drawn after the normal pass over the same draws; created with the first such frame, released with the targets. */
     WGPUTexture albedoTexture_ = nullptr;
     WGPUTextureView albedoView_ = nullptr;
+    WGPUTexture msaaAlbedoTexture_ = nullptr;
+    WGPUTextureView msaaAlbedoView_ = nullptr;
     WGPUTexture emissiveTexture_ = nullptr;
     WGPUTextureView emissiveView_ = nullptr;
+    WGPUTexture msaaEmissiveTexture_ = nullptr;
+    WGPUTextureView msaaEmissiveView_ = nullptr;
     WGPUTexture indirectTexture_ = nullptr;
     WGPUTextureView indirectView_ = nullptr;
+    WGPUTexture msaaIndirectTexture_ = nullptr;
+    WGPUTextureView msaaIndirectView_ = nullptr;
     /** A material's custom MRT targets (three's mrt() slots other than the named ones), one RGBA16F texture per slot
      *  name, drawn by the aux pass and read by the post graph by that name; created with the first frame that writes
      *  one, released with the targets. */
     std::map<std::string, WGPUTexture> mrtTextures_;
     std::map<std::string, WGPUTextureView> mrtViews_;
+    std::map<std::string, WGPUTexture> msaaMrtTextures_;
+    std::map<std::string, WGPUTextureView> msaaMrtViews_;
     /** What the transparent draws composited over the frame, for a post pass that must keep the occlusion off them
      *  (three's MRT `translucent`): the same lit fragment each draw wrote to the colour target, drawn in its own pass
      *  over the colour pass's depth. Created with the first such frame, released with the targets. */
@@ -1626,6 +1674,8 @@ private:
     WGPURenderPipeline pageClearPipeline_ = nullptr;  // owned by pipelines_, never released by ~Renderer()
     WGPUTexture materialTexture_ = nullptr;
     WGPUTextureView materialView_ = nullptr;
+    WGPUTexture msaaMaterialTexture_ = nullptr;
+    WGPUTextureView msaaMaterialView_ = nullptr;
     std::vector<std::string> diagnostics_;
     std::unordered_set<uint64_t> unboundedNoted_;  // TN_SHADOW_UNBOUNDED_CASTER, once per draw key
     OutputState output_;
@@ -1872,7 +1922,15 @@ private:
     /** The next persistent indirect record for a GPU-culled draw, given with its instance place; and the records the
      *  last plan wrote, so the ones a draw left clear their instance count instead of drawing stale survivors. */
     uint32_t gpuCullSlotTop_ = 0;
-    std::vector<uint32_t> gpuCullPrevSlots_;
+    uint32_t gpuCullPrevSlotEnd_ = 0;
+    std::vector<uint32_t> gpuCullArgsStage_;
+    std::vector<uint32_t> auxKeyRows_, velocityKeyRows_;
+    struct GpuCullShadowSlot {
+        uint64_t passKey = 0;
+        uint64_t drawKey = 0;
+        uint32_t slot = 0;
+    };
+    std::vector<GpuCullShadowSlot> shadowGpuCullSlots_;
     WGPUComputePipeline gpuCullPipeline_ = nullptr;
     WGPUBindGroupLayout gpuCullLayout_ = nullptr;
     RecentBindGroups gpuCullGroups_{4};
@@ -1970,6 +2028,7 @@ private:
         bool skinned = false;
         bool lampBackFace = false;
         uint8_t faces = 0;
+        bool skinIdentityBind = false;
         bool operator==(const ShadowGroupPipelineKey&) const = default;
     };
     struct ShadowGroupPipelineKeyHash {
@@ -1977,7 +2036,7 @@ private:
             std::size_t h = std::hash<const Program*>{}(k.sourceProgram);
             h ^= std::hash<WGPURenderPipeline>{}(k.sourcePipeline) + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
             h ^= (std::size_t(k.faces) | (std::size_t(k.masked) << 3) | (std::size_t(k.skinned) << 4) |
-                  (std::size_t(k.lampBackFace) << 5)) * 0x9e3779b97f4a7c15ull;
+                  (std::size_t(k.lampBackFace) << 5) | (std::size_t(k.skinIdentityBind) << 6)) * 0x9e3779b97f4a7c15ull;
             return h;
         }
     };
@@ -1998,8 +2057,133 @@ private:
     WGPURenderPipeline envMipPipeline_ = nullptr;
     WGPURenderPipeline envGgxPipeline_ = nullptr;
     WGPURenderPipeline envIntegrationPipeline_ = nullptr;
+    /** Cached fast-path state for a steady-state standalone fullscreen quad rendered to a RenderTarget. */
+  public:
+    struct FastQuadCache {
+        struct StoreRef {
+            const BufferStore* store = nullptr;
+            uint64_t version = 0;
+            uint32_t slot = 0;
+            WGPUBuffer buffer = nullptr;
+            uint64_t bytes = 0;
+        };
+        struct TexRef {
+            const Texture* texture = nullptr;
+            uint64_t version = 0;
+            WGPUTextureView view = nullptr;
+            bool isRenderTarget = false;
+        };
+        bool valid = false;
+        uint64_t encodedEpoch = 0;
+        const void* mesh = nullptr;
+        uint64_t meshId = 0;
+        const void* geometry = nullptr;
+        uint64_t geometryId = 0;
+        uint64_t geometryRevision = 0;
+        const void* material = nullptr;
+        uint64_t materialId = 0;
+        uint32_t materialVersion = 0;
+        const void* camera = nullptr;
+        uint64_t cameraId = 0;
+        Matrix meshMatrix{};
+        Matrix cameraWorldInverse{};
+        Matrix cameraProjection{};
+        WGPUTextureView sourceScene = nullptr, sourceDepth = nullptr;
+        WGPUTextureFormat sceneFormat = WGPUTextureFormat_Undefined;
+        uint32_t width = 0, height = 0;
+        WGPUTextureView sceneView = nullptr, depthView = nullptr;
+        std::array<double, 4> clear{};
+        bool autoClear = true;
+        uint64_t groupEpoch = 0;
+        uint64_t texturesGeneration = 0;
+        uint64_t postStamp = 0;
+        bool probesPostTexture = false;
+        std::array<float, 3> diffuse{};
+        float opacity = 1.0f;
+        Program* program = nullptr;
+        WGPURenderPipeline pipeline = nullptr;
+        WGPUBindGroup vertexGroup = nullptr;
+        WGPUBindGroup mapGroup = nullptr;
+        uint32_t vertexOffset = 0, fragmentOffset = 0, viewOffset = 0;
+        bool vertexBlock = false, fragmentBlock = false, usesViewGroup = false;
+        std::vector<StoreRef> vertexStores;
+        const BufferStore* indexStore = nullptr;
+        uint64_t indexVersion = 0;
+        WGPUBuffer indexBuffer = nullptr;
+        WGPUIndexFormat indexFormat = WGPUIndexFormat_Uint16;
+        uint64_t indexBytes = 0;
+        uint32_t first = 0, count = 0;
+        std::vector<TexRef> nodeTextures;
+        std::vector<const shader::UniformField*> vertexNodeUniforms;
+        std::vector<const shader::UniformField*> fragmentNodeUniforms;
+        std::vector<uint8_t> baseUniforms;
+    };
+    struct SharedTargetEncoder {
+        WGPUDevice device = nullptr;
+        GpuResources* gpu = nullptr;
+        WGPUCommandEncoder encoder = nullptr;
+        uint64_t epoch = 1;
+        std::vector<WGPUBuffer> reads;
+        WGPUCommandEncoder ensure() {
+            if (!encoder && device) {
+                WGPUCommandEncoderDescriptor desc = {};
+                encoder = wgpuDeviceCreateCommandEncoder(device, &desc);
+            }
+            return encoder;
+        }
+        void noteRead(WGPUBuffer buffer) {
+            if (buffer && std::find(reads.begin(), reads.end(), buffer) == reads.end()) reads.push_back(buffer);
+        }
+        void flush() {
+            if (!encoder) return;
+            WGPUCommandBufferDescriptor desc = {};
+            WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(encoder, &desc);
+            wgpuCommandEncoderRelease(encoder);
+            encoder = nullptr;
+            ++epoch;
+            std::vector<WGPUBuffer> bufReads = std::move(reads);
+            reads.clear();
+            if (gpu) gpu->submit(cmd, std::move(bufReads));
+            else wgpuCommandBufferRelease(cmd);
+        }
+        ~SharedTargetEncoder() {
+            if (encoder) {
+                wgpuCommandEncoderRelease(encoder);
+                encoder = nullptr;
+            }
+        }
+    };
+    FastQuadCache& fastQuad() { return fastQuad_; }
+    const FastQuadCache& fastQuad() const { return fastQuad_; }
+    bool captureFastQuad(const Mesh& mesh, const Camera& camera, std::array<double, 4> clear, bool autoClear,
+                         const std::vector<std::pair<const Texture*, WGPUTextureView>>& nodeTexViews);
+    bool encodeFastQuad(const Mesh& mesh, std::array<double, 4> clear);
+    uint64_t texturesSeenGeneration() const { return texturesSeen_; }
+    uint64_t texturesCurrentGeneration() const { return textures_->generation; }
+    uint64_t currentGroupEpoch() const { return groupEpoch_; }
+    uint64_t currentPostViewsStamp() const { return postViewsStamp(); }
+    WGPUTextureView currentSceneView() const { return sceneView_; }
+    WGPUTextureView currentDepthView() const { return depthView_; }
+    WGPUTextureView currentSourceScene() const { return sourceScene_; }
+    WGPUTextureView currentSourceDepth() const { return sourceDepth_; }
+    uint32_t targetWidth() const { return inputWidth_; }
+    uint32_t targetHeight() const { return inputHeight_; }
+    uint32_t currentSampleCount() const { return sampleCount_; }
+    bool hasKeepContents() const { return keepColor_ || keepDepth_; }
+    bool canFastQuad() const {
+        return sceneOnly_ && !pendingEncode_ && !encoding_ && !deferUncompiled_ && !postEffects_ && !traa_ &&
+               virtualShadows_.empty() && !environmentPending_ && sampleCount_ == 1 && !writesOutput_;
+    }
+
+  private:
     Handle envUniforms_{};    // one aligned slice per PMREM packet
     uint64_t envUniformCapacity_ = 0;
+    FastQuadCache fastQuad_;
+    std::shared_ptr<SharedTargetEncoder> ownedTargetEncoder_;
+    std::weak_ptr<SharedTargetEncoder> hostTargetEncoder_;
+    std::shared_ptr<SharedTargetEncoder> targetEncoderState() const {
+        return ownedTargetEncoder_ ? ownedTargetEncoder_ : hostTargetEncoder_.lock();
+    }
 };
 
 }  // namespace tn::engine

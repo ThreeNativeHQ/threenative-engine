@@ -403,6 +403,26 @@ export function evaluateDiagnosticsPolicy(
       suggestion: "Inspect console.json and fix the first TN_V8_FRAME_FAILED error.",
     });
   }
+  // Not behind a policy flag: a launch the Three.js engine rescued ran Three.js, not the Wasm engine, so
+  // it is no pass of a Wasm run. A fallback scenario says so (engine: "threejs") and must reach Three.js.
+  const lines = (report.observations?.console ?? []).flatMap(({ text }) => (typeof text === "string" ? [text.trim()] : []));
+  const rescue = lines.find((text) => /^TN_(?:ENGINE_FALLBACK|RENDERER_FALLBACK_RELOAD):/u.test(text));
+  if (policy?.engine !== "threejs" && rescue !== undefined) {
+    diagnostics.push({
+      code: "TN_PLAYTEST_ENGINE_FALLBACK",
+      message: `The Wasm engine did not start and the Three.js engine rescued the launch: ${rescue.slice(0, 300)}`,
+      severity: "error",
+      suggestion: "Fix the Wasm engine failure the line names. A scenario that tests the fallback itself sets assert.diagnostics.engine: \"threejs\".",
+    });
+  }
+  if (policy?.engine === "threejs" && rescue === undefined && !lines.some((text) => text.startsWith("TN_RENDERER_FALLBACK:"))) {
+    diagnostics.push({
+      code: "TN_PLAYTEST_ENGINE_NOT_THREEJS",
+      message: "The scenario expects the Three.js engine, and the run logged no TN_ENGINE_FALLBACK, TN_RENDERER_FALLBACK_RELOAD or TN_RENDERER_FALLBACK line.",
+      severity: "error",
+      suggestion: "Inject the failure the fallback scenario tests, or drop assert.diagnostics.engine.",
+    });
+  }
   // Not behind a policy flag: a perf warning is the engine saying the frame is slower than it needs to be.
   const warnings = perfWarnings((report.observations?.console ?? []).map(({ text }) => text));
   if (warnings.length > 0) {

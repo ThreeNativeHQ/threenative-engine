@@ -421,7 +421,18 @@ hunk 3 is ~94, almost all of it `draw_inline_decorations`, and deletes the 40-li
   misses are elsewhere (a `<caption>` is still never laid out — see below — and the table's own bottom
   edge is short); no cell was lost.
 
-## `stylo-0.20.0` — 118 added code lines and 22 TOML lines, and `stylo_atoms-0.20.0` — 4 added lines
+### 19. inline SVG text and CSS paints at the usvg boundary
+
+* **Where** — `src/node/node.rs`, in the existing outer HTML serializer.
+* **Why** — usvg parses an isolated document. A class stroke and a CSS variable lost their
+  stylesheet when Blitz serialized an inline vector. A plain text node containing markup
+  could also change that document's structure. Escape text and carry resolved solid paint
+  values from Stylo. Keep paint server URLs out.
+* **Proof** — `inline_svg_uses_theme_colours_and_escapes_text` in the CSS host. The themed
+  rectangle changed from opaque black to red, the stroked line paints green, and escaped
+  text cannot add an image element.
+
+## `stylo-0.20.0` — 119 added code lines and 22 TOML lines, and `stylo_atoms-0.20.0` — 4 added lines
 
 ### 1. a colour transition to an `oklch()` value interpolated in sRGB
 
@@ -688,6 +699,17 @@ to delete once the query worked.
   13/41 → **17/41**. The trim applies only to the glyph run that reaches the end of its own run, so a
   line's earlier runs keep their inner spaces.
 
+### 17. a sheet posted after a hover panicked in the class invalidation
+
+* **Where:** `servo/selector_parser.rs` (`ServoElementSnapshot::get_attr` returns `None` when the
+  snapshot took no attributes).
+* **Why:** a hover snapshots the element's state only. A stylesheet change then walks the snapshot's
+  classes (`StylesheetInvalidationSet::invalidation_kind_for` -> `each_class`), and `get_attr`
+  unwrapped the attributes that were never taken, so the whole batch was rejected (-2). The live
+  element's classes are walked on their own, so a snapshot without attributes has nothing to add.
+* **Proves it:** `tests/interaction.rs::a_new_sheet_after_a_hover_restyles_instead_of_panicking`, and
+  the host contract `tests/css_ui_overlay_test.cpp` ("the input fixture reaches the document").
+
 ## `parley-0.11.1` — 240 added code lines
 
 Hunk 1 is the one over the guideline and it is separable in three pieces, each of which a fixture
@@ -828,6 +850,14 @@ fails on its own: the strut (`box-model-and-sizing`), the order and scale of the
   Arial`, and with this hunk its 21px line box is the one Chromium measures on Liberation Sans;
   without it the button is 3.09px tall at the bottom and the column above it with it (2 edge misses).
 
+## `blitz-paint-0.3.0-beta.2` — inline SVG blur on one root group
+
+`src/render.rs` wraps a filtered inline SVG group in a Vello Gaussian blur layer. The
+group transform and SVG viewport scale the authored standard deviation. The host
+checks the local filter reference and rejects sibling artwork or multiple stages
+before applying the batch. `local_svg_filter_and_mounted_autofocus` covers a two-unit
+blur and the Snow HUD's 0.22-unit blur at 89 × 113 CSS pixels.
+
 ## `blitz-paint-0.3.0-beta.2` — a gradient named `in oklab` interpolates in Oklab
 
 ### 1. peniko interpolates in sRGB, so a gradient's named space was ignored
@@ -843,6 +873,15 @@ fails on its own: the strut (`box-model-and-sizing`), the order and scale of the
 * **Proves it:** `a_gradient_named_oklab_interpolates_in_oklab` reads the sRGB midpoint `[125, 0, 130]`
   on the previous code and the Oklab midpoint `[140, 83, 162]` with it; `parity:tailwind --group paint`
   takes `bg-linear-60` from 0.9642 to 0.9983 and the group from 18 to 20 of 39.
+
+### 2. Empty inset clips still constrain paint
+
+* **Where** — `src/render/clip_path.rs` in the computed inset branch.
+* **Why** — `inset(50%)` covers no area. The previous `None` signalled that
+  the element had no clipping path, so the entire box remained visible.
+  An empty path keeps the clip layer active.
+* **Proof** — `hud_inset_can_clip_an_entire_element` checks both an empty
+  inset and the painted and clipped sides of a nonempty inset.
 
 ## `anyrender_vello_cpu-0.17.0` — 250 added code lines
 
@@ -863,3 +902,24 @@ fails on its own: the strut (`box-model-and-sizing`), the order and scale of the
   matches Chromium at SSIM 0.9951, and the colour-matrix cells report the real gap (0.20 to 0.87).
   Multi-primitive graphs and the backdrop filter argument are still unimplemented upstream and are
   PRD-844's remaining work.
+
+### 2. Game pixels under a CSS backdrop blur
+
+* **Where** — Stylo's `properties/longhands.toml`, Blitz paint's `src/render.rs` and
+  `anyrender_vello_cpu`'s `src/scene.rs`.
+* **Why** — Stylo gated `backdrop-filter` on an unimplemented feature. A translucent
+  overlay by itself has no game pixels for Vello's Gaussian filter. Scriptw provides
+  the resolved frame on the first active blur. The painter filters it inside the
+  transformed border path before drawing the foreground. An unfiltered HUD keeps
+  the original idle-frame behaviour.
+* **Proof** — `backdrop_blur_clips_a_live_scene_and_leaves_the_hud_sharp` in the CSS host.
+
+### 3. Native game UI styles and interaction
+
+* **Where** — Blitz DOM node and style invalidation, Blitz paint clip paths and
+  filters, and the CPU scene layer stack.
+* **Why** — SVG stroke dash and offset must follow the same clock as opacity.
+  Repainting a changed value must invalidate the inline SVG. A nested clip or
+  opacity layer inside a colour filter must pop its own layer first.
+* **Proof** — CSS host tests cover inline stroke animation, local gradients,
+  clipping and filters, nested colour layers and interactive inputs.

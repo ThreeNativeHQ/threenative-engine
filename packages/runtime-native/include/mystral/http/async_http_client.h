@@ -20,6 +20,7 @@
 
 #include "mystral/http/http_client.h"  // HttpResponse, HttpOptions
 #include <functional>
+#include <cstdint>
 #include <memory>
 
 #ifdef MYSTRAL_HAS_LIBUV
@@ -39,6 +40,23 @@ namespace http {
  * Called on the main thread when the request completes (success or failure).
  */
 using AsyncHttpCallback = std::function<void(HttpResponse)>;
+
+/**
+ * One event of a streamed response, delivered on the main thread (PRD-979).
+ *
+ * `Head` comes once, when the final response's headers are in (status, url, headers). While the
+ * transfer runs, `Data` comes only after `pullStream` asked for it, so a reader that stops pulling
+ * stops the transfer. Once it has finished, the rest comes unasked, then `End`: a clean end, or
+ * the transfer error that ended it. A stream that fails before any response gets only `End`.
+ */
+struct HttpStreamEvent {
+    enum class Kind { Head, Data, End };
+    Kind kind = Kind::End;
+    HttpResponse head;
+    std::vector<uint8_t> data;
+    std::string error;
+};
+using HttpStreamCallback = std::function<void(HttpStreamEvent)>;
 
 /**
  * Async HTTP Client using curl_multi + libuv
@@ -97,6 +115,34 @@ public:
                  const std::vector<uint8_t>& body,
                  AsyncHttpCallback callback,
                  const HttpOptions& options = {});
+
+    /**
+     * Open a streamed request. Returns its id; events go to `callback` on the main thread.
+     *
+     * The body is read on demand: at most `kStreamChunkBytes` are buffered here, and the transfer
+     * is paused (`curl_easy_pause`) until the next `pullStream`. There is no total-time limit, only
+     * the connect timeout and a low-speed limit, so a long song is not cut off at 30 s. TLS
+     * verification and redirects are those of `request`.
+     */
+    uint32_t openStream(const std::string& method,
+                        const std::string& url,
+                        const std::vector<uint8_t>& body,
+                        HttpStreamCallback callback,
+                        const HttpOptions& options = {});
+
+    /**
+     * Ask for the next chunk (at most `kStreamChunkBytes`), or with `unbounded` for everything
+     * buffered and no more pausing: what `arrayBuffer()` wants.
+     */
+    void pullStream(uint32_t id, bool unbounded);
+
+    /** Cancel the transfer now and drop its callback. Safe on an ended or unknown id. */
+    void cancelStream(uint32_t id);
+
+    /** Streams not yet ended or cancelled. For a proof. */
+    int activeStreamCount() const;
+
+    static constexpr size_t kStreamChunkBytes = 64 * 1024;
 
     /**
      * Get the number of active (in-flight) requests.

@@ -1,5 +1,6 @@
 import type { FrameBudget, IFramePhaseSample } from "./frame-budget.js";
 import type { PhysicsInterpolation } from "./interpolation.js";
+import { failOverToThreeEngine, pageReloadCommitted } from "./launch-diagnostics.js";
 import type { SpanRecorder } from "./profiling/Spans.js";
 import { type IFrameEvents, currentFrameEvents } from "./profiling/frame-events.js";
 import type { FramePassKind, IRenderPassSample } from "./render-pass-budget.js";
@@ -661,9 +662,14 @@ export class FixedStepLoop {
 
   #frame(time: number): void {
     if (!this.#running || this.#driven) return;
+    // The page is reloading into the Three.js engine: a frame here only draws on the Wasm engine that failed.
+    if (pageReloadCommitted()) return;
     try {
       this.stepFrame(time);
     } catch (error) {
+      // A Wasm engine failure before the reveal is the final attempt's cue, not a page error: the
+      // reload line already names it (forced ocean-shader refusal: 3 page errors, then a clean Three.js page).
+      if (error instanceof Error && failOverToThreeEngine(error.message)) return;
       // A broken update throws on every frame. Sixty escapes a second flooded the Vite dev server that
       // relays page errors, and it never sent the hot update that fixed the code (Studio trial
       // 2026-11-20T15-30). The first error escapes, then the same message once per REPEAT_ERROR_MS.

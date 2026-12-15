@@ -16,7 +16,11 @@ test("every native C++ source is listed or explicitly excluded", () => {
   });
   assert.deepEqual(report.unlisted, []);
   assert.deepEqual(report.missing, []);
-  assert.deepEqual(report.excluded, ["src/gltf/gltf_loader.cpp", "src/utils/cgltf_impl.cpp"]);
+  assert.deepEqual(report.excluded, [
+    "src/engine/player/scriptw_render.cpp",
+    "src/gltf/gltf_loader.cpp",
+    "src/utils/cgltf_impl.cpp",
+  ]);
   assert.match(cmake, /check-source-list\.mjs/u);
   assert.match(sourceListScript, /src\/gltf\/gltf_loader\.cpp/u);
   assert.match(sourceListScript, /src\/utils\/cgltf_impl\.cpp/u);

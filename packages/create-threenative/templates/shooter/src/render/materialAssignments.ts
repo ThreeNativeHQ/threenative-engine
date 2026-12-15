@@ -1,21 +1,25 @@
 // Generated for you. Own converted materials; preserve borrowed and authored assignments.
 import { Material, Mesh, MeshStandardMaterial, type Object3D, type Scene } from "three";
-import { type IBacklightControls, backlightMaterial } from "./backlightMaterial.js";
+import {
+  type BacklightSource,
+  type IBacklightControls,
+  backlightMaterial,
+} from "./backlightMaterial.js";
 interface IMaterialAssignment {
   readonly mesh: Mesh;
   readonly original: Mesh["material"];
   applied?: Mesh["material"];
   slots?: readonly Material[];
-  readonly owned: Set<MeshStandardMaterial>;
+  readonly owned: Set<BacklightSource>;
   readonly exclusions: string[];
 }
 export function createMaterialAssignments(scene: Scene, controls: IBacklightControls) {
   const assignments = new Map<Mesh, IMaterialAssignment>();
-  const references = new Map<MeshStandardMaterial, number>();
+  const references = new Map<BacklightSource, number>();
   let enabled = false;
   let disposed = false;
-  const converted = new Map<MeshStandardMaterial, ReturnType<typeof backlightMaterial>>();
-  const originalOf = new Map<Material, MeshStandardMaterial>();
+  const converted = new Map<BacklightSource, ReturnType<typeof backlightMaterial>>();
+  const originalOf = new Map<Material, Material>();
   function enroll(root: Object3D): void {
     if (disposed) return;
     root.traverse((object) => {
@@ -50,7 +54,7 @@ export function createMaterialAssignments(scene: Scene, controls: IBacklightCont
         : [`${mesh.name || mesh.type}:${material.name || material.type}:${reason}`];
     });
   }
-  function releaseConversion(source: MeshStandardMaterial): void {
+  function releaseConversion(source: BacklightSource): void {
     const remaining = (references.get(source) ?? 1) - 1;
     if (remaining > 0) {
       references.set(source, remaining);
@@ -84,7 +88,7 @@ export function createMaterialAssignments(scene: Scene, controls: IBacklightCont
   }
   function convert(material: Material, assignment: IMaterialAssignment): Material {
     if (unsupported(material) !== undefined) return material;
-    const standard = material as MeshStandardMaterial;
+    const standard = material as BacklightSource;
     let owned = converted.get(standard);
     if (owned === undefined) {
       owned = backlightMaterial(standard, controls);

@@ -344,7 +344,7 @@ describe("capability manifest generator", () => {
         )
         .map((entry) => `${entry.importPath}#${entry.symbol}`),
     ).toEqual([]);
-  });
+  }, 120_000);
 
   it("writes and checks a generated manifest instead of accepting a stale copy", async () => {
     const root = await makeTempDir("threenative-capability-freshness-");

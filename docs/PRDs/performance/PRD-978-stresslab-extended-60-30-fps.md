@@ -1,6 +1,6 @@
 # PRD-978 — StressLab Extended at 60 FPS on RTX 2080 and 30 FPS on Iris Xe
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS — paired Extended runs measured; the formal `--qualify aa/ab` blocks (AC-1, AC-2, AC-3, AC-4, AC-6, AC-7, AC-8) remain open.
 **Priority:** P1 — Extended misses both throughput targets and the RTX frame-time budget.
 **Complexity:** 6 (MEDIUM)
 **Owner:** João · 2026-12-12
@@ -134,9 +134,11 @@ on the combined build. Record results beside these boxes and use the same runs b
 - [ ] AC-3 [local, engine agent] RTX render CPU p50 reaches ≤8 ms. proof: `pnpm stress:loop fair` paired Extended runs, `renderP50Ms`.
 - [ ] AC-4 [local, engine agent] Iris whole-frame GPU p50 falls beyond noise with the same scene and control guards intact. proof: `pnpm stress:loop fair` paired Extended and control runs, `gpuP50Ms` and pass timings.
 
+**Paired runs, unqualified (2026-12-14, host load present; `--settle 75` ABBA/BAAB, no `--qualify`).** RTX 2080 (`nvidia / turing`): FPS 41.85 -> 58.87 pooled, run0 43.62 -> 70.47 (+61.6%), run1 40.09 -> 47.26; frameP50Ms 21.17 -> 14.84 run0 (-29.9%), 23.59 -> 18.81 run1; renderP50Ms 14.63 -> 10.09 run0 (-31.0%); shadowDraws 468 -> 74. Iris Xe (`intel / gen-12lp`): FPS 21.2 -> 35.28 (+66.3%), gpuShadowMs 20.08 -> 4.30 ms (-78.5%), shadowDraws 520.5 -> 74. Not a qualification: `--qualify aa/ab` with `&load=0.1`, `&max` and `--memory` stayed unrun (RTX load never held under 12 for 60 s on the shared host; the Iris host tripped `package_throttle_count` during the cold-start compile even at the `balanced` power profile, so `scripts/stress-fair.mjs` gained `--host-warmup <seconds>` to start host telemetry after the warmup).
+
 #### Phase 2: Qualify one candidate at fixed quality
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS — AC-5 verified; the matched comparison blocks remain open.
 
 Use the Phase 1 candidate on both machines. Require the comparison and control rules
 above for every throughput claim. Run the replay with `drawEvery: 1` and match simulation
@@ -144,7 +146,7 @@ ticks, including moving crates. Use headed WebGPU, two labeled captures per arm 
 and a fresh visual judge. Geometry, motion, lighting, contact shadows and HUD must remain
 intact. Record the verdict and link the PR captures. A throughput win cannot waive a failure.
 
-- [ ] AC-5 [local, engine agent] The matched replay preserves gameplay and appearance through motion and camera return. proof: `node packages/playtest/dist/runner/cli.js "$SCENARIO" --url "$URL" --browser-recipe webgpu` on both builds with the Extended replay, matching state assertions and a NEUTRAL or IMPROVEMENT verdict.
+- [x] AC-5 [local, engine agent] The matched replay preserves gameplay and appearance through motion and camera return. proof: `node packages/playtest/dist/runner/cli.js "$SCENARIO" --url "$URL" --browser-recipe webgpu` on both builds with the Extended replay, matching state assertions and a NEUTRAL or IMPROVEMENT verdict. 2026-12-14: `stress-lab/playtests/extended-replay.playtest.json` (1280x720, `drawEvery: 1`, warmup 60 ticks, `extended-motion` at tick 300 and `extended-return` at tick 2700, asserts `stressTick >= 2700`, preset `real`, viewport 1280x720) passed on base `ded8c7a220` and cand-final `9f1b936261`, two headed WebGPU runs each (`nvidia / turing`). Fresh read-only judge: NEUTRAL on both poses, geometry, shadows, light pools and HUD intact; between-arm mean luma delta 0.006/255 (motion) and 0.03/255 (return), below the arms' own run-to-run spread (base-vs-cand meanAbs 1.325 / 1.316 versus run-to-run 0.015-0.107). Captures, contact sheets and determinism: the `prd-978-screenshots` branch (`8df770f9ff`).
 
 ## Acceptance Criteria
 

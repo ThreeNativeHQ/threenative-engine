@@ -232,6 +232,27 @@ TN_EXPORT tn_status_t tn_update_matrix(tn_handle_t self, tn_diagnostic_t *diagno
 TN_EXPORT tn_status_t tn_get(tn_handle_t self, const char *path, tn_value_t *result, tn_diagnostic_t *diagnostic);
 TN_EXPORT tn_status_t tn_set(tn_handle_t self, const char *path, const tn_value_t *value, tn_diagnostic_t *diagnostic);
 
+/* Numbers are cache hints. The receiver and member name remain authoritative. */
+TN_EXPORT tn_status_t tn_get_numbered(uint32_t number, tn_handle_t self, const char *path, tn_value_t *result, tn_diagnostic_t *diagnostic);
+TN_EXPORT tn_status_t tn_set_numbered(uint32_t number, tn_handle_t self, const char *path, const tn_value_t *value, tn_diagnostic_t *diagnostic);
+TN_EXPORT tn_status_t tn_invoke_numbered(uint32_t number, tn_handle_t self, const char *method, const tn_value_t *args, uint32_t arg_count,
+                               tn_value_t *result, tn_diagnostic_t *diagnostic);
+
+/* Borrowed writable Object3D fields on the engine thread, one claim per handle and field.
+ * Repeated reads share it until tn_object_release or tn_context_destroy invalidates all views.
+ * Doubles at stride 8: position xyz (24 bytes), rotation xyz + int32 order at byte 24
+ * (28 bytes, XYZ YXZ ZXY ZYX YZX XZY = 0..5), quaternion xyzw (32 bytes).
+ * Call tn_memory_changed after each orientation edit. NULL and zero bytes mean use named calls.
+ * Transform pages are not indexed by handle, so no global column is currently available. */
+#define TN_MEMORY_POSITION 0u
+#define TN_MEMORY_ROTATION 1u
+#define TN_MEMORY_QUATERNION 2u
+TN_EXPORT const void *tn_column(uint32_t column, uint64_t *bytes);
+TN_EXPORT const void *tn_memory(tn_handle_t self, uint32_t memory, uint64_t *bytes);
+TN_EXPORT void tn_memory_changed(tn_handle_t self, uint32_t memory);
+TN_EXPORT uint32_t tn_memory_claims(tn_context_t *context);
+
+
 /* A callback a language sets on an object, which the engine runs at a defined point (PRD-531,
  * PRD-506). Today: `onBeforeRender`, run before the object is drawn with three's six arguments
  * (renderer, scene, camera, geometry, material, group); the renderer and the group are null, the

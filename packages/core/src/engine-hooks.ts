@@ -10,6 +10,19 @@ import type { Matrix4, Object3D } from "three";
  */
 export const COPY_MATRIX_WORLD_HOOK = "__tnCopyMatrixWorld";
 
+/** Read current local TRS without aliasing live transform views. */
+export const LOCAL_TRS_HOOK = "__tnLocalTrs";
+
+type LocalTrsHook = () => readonly number[];
+
+/** Read `[px, py, pz, qx, qy, qz, qw, sx, sy, sz]` via `__tnLocalTrs`, or undefined on plain three.js. */
+export function localTrs(object: Object3D): readonly number[] | undefined {
+  const hook = (object as Object3D & Record<string, unknown>)[LOCAL_TRS_HOOK];
+  if (typeof hook !== "function") return undefined;
+  const values = (hook as LocalTrsHook).call(object);
+  return Array.isArray(values) && values.length >= 10 ? values : undefined;
+}
+
 type CopyMatrixWorld = (target: Matrix4) => void;
 
 /** An `Object3D` that may carry the engine's hook; the property is absent on plain three.js. */
@@ -47,6 +60,9 @@ export const SPHERE_BOUNDS_HOOK = "__tnSphereBounds";
 /** The spheres are handed to the engine once; the per-frame call then takes no arguments. */
 export const SPHERE_BOUNDS_ATTACH_HOOK = "__tnSphereBoundsAttach";
 
+/** Native one-call envelope builder: computes sphere radii + biasY in C++ without exposing GPU skinning. */
+export const SPHERE_BOUNDS_BUILD_HOOK = "__tnSphereBoundsBuild";
+
 /** Single-call GroundSnap measure + shift on the owned engine, avoiding JS re-measurement and bone double walks. */
 export const GROUND_SNAP_APPLY_HOOK = "__tnGroundSnapApply";
 
@@ -70,6 +86,7 @@ export function billboardFace(object: Object3D, camera: Object3D, lockAxis: numb
 interface ISphereBoundsHooks {
   readonly attach: (objects: readonly Object3D[], radii: readonly number[]) => void;
   readonly bounds: () => readonly number[];
+  readonly buildEnvelope?: (meshes: readonly Object3D[] | null) => number;
   readonly groundSnapApply?: (
     group: Object3D,
     surfaceY: number,
@@ -85,11 +102,15 @@ export function sphereBoundsHook(root: Object3D): ISphereBoundsHooks | undefined
   const carrier = root as Object3D & Record<string, unknown>;
   const attach = carrier[SPHERE_BOUNDS_ATTACH_HOOK];
   const bounds = carrier[SPHERE_BOUNDS_HOOK];
+  const buildEnvelope = carrier[SPHERE_BOUNDS_BUILD_HOOK];
   const groundSnapApply = carrier[GROUND_SNAP_APPLY_HOOK];
   return typeof attach === "function" && typeof bounds === "function"
     ? {
         attach: attach as ISphereBoundsHooks["attach"],
         bounds: bounds as ISphereBoundsHooks["bounds"],
+        ...(typeof buildEnvelope === "function"
+          ? { buildEnvelope: buildEnvelope as ISphereBoundsHooks["buildEnvelope"] }
+          : {}),
         ...(typeof groundSnapApply === "function"
           ? { groundSnapApply: groundSnapApply as ISphereBoundsHooks["groundSnapApply"] }
           : {}),

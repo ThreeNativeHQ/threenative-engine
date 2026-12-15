@@ -1,4 +1,5 @@
 import { Matrix4, type Object3D, Vector3 } from "three";
+import { copyMatrixWorld } from "./engine-hooks.js";
 import { groundSnapApplyNative, measureThreePose, posedBounds } from "./pose-measure.js";
 
 export interface IGroundSnapOptions {
@@ -90,7 +91,8 @@ export class GroundSnap {
     }
 
     parent.updateWorldMatrix(true, false);
-    this.parentInverse.copy(parent.matrixWorld).invert();
+    if (!copyMatrixWorld(parent, this.parentInverse)) this.parentInverse.copy(parent.matrixWorld);
+    this.parentInverse.invert();
     this.parentOrigin.set(0, 0, 0).applyMatrix4(this.parentInverse);
     this.parentTarget.set(0, correction, 0).applyMatrix4(this.parentInverse);
     group.position.add(this.parentTarget.sub(this.parentOrigin));

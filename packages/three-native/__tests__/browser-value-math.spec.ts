@@ -179,6 +179,45 @@ describe("PRD-742 value math stays in JS on the web engine", () => {
     expect(heap[at]).toBe(0.5);
   });
 
+  it("sets a shared position with one heap lookup, even after Wasm growth", () => {
+    let heap = new Float64Array(8);
+    let writes = 0;
+    const ends: number[] = [];
+    const types = new Map<string, number>();
+    const typeId = (name: string) =>
+      types.get(name) ?? types.set(name, types.size + 1).get(name) ?? 0;
+    const { classes } = defineBrowserClasses(registry, {
+      ...silentRuntime(),
+      typeId,
+      construct: (key) => ({ key, type: typeId(key) }),
+      get(_ref, property) {
+        if (property === "position") return { key: "pos", type: typeId("Vector3") };
+        if (property === "__address") return 16;
+        throw new Error(property);
+      },
+      heapF64(end) {
+        ends.push(end);
+        return heap;
+      },
+      readDoubles: (address) => heap[address / 8] as number,
+      writeDouble(address, value) {
+        writes++;
+        heap[address / 8] = value;
+      },
+    });
+    const Mesh = classes.Mesh as typeof ThreeMesh;
+    const position = new Mesh().position;
+    expect(position.set(1, 2, 3)).toBe(position);
+    const old = heap;
+    heap = new Float64Array(16);
+    heap.set(old);
+    position.set(4, 5);
+    expect([...old.slice(2, 5)]).toEqual([1, 2, 3]);
+    expect([...heap.slice(2, 5)]).toEqual([4, 5, 3]);
+    expect(writes).toBe(0);
+    expect(ends).toEqual([40, 40]);
+  });
+
   it("writes an engine matrix's elements through to the engine's memory, as views", () => {
     const heap = new Float64Array(256);
     let next = 0;
@@ -385,5 +424,120 @@ describe("PRD-742 value math stays in JS on the web engine", () => {
     expect(released).toBe(2);
     geometry.boundingSphere = new Sphere();
     expect(released).toBe(3);
+  });
+
+  it("routes Box3.setFromObject and expandByObject on engine objects without promoting or reading matrixWorld", () => {
+    let types = 0;
+    let instanceId = 0;
+    const typeIds = new Map<string, number>();
+    const typeIdFor = (name: string): number => {
+      let id = typeIds.get(name);
+      if (id === undefined) {
+        id = ++types;
+        typeIds.set(name, id);
+      }
+      return id;
+    };
+    const invokes: { key: string; method: string; args: readonly unknown[] }[] = [];
+    const gets: { key: string; prop: string }[] = [];
+    const vecValues = new Map<string, [number, number, number]>();
+    const boxMembers = new Map<string, { min: IEngineRef; max: IEngineRef }>();
+    const getVec = (key: string, prop: string) => {
+      const vec = vecValues.get(key);
+      const axis = prop === "x" ? 0 : prop === "y" ? 1 : prop === "z" ? 2 : undefined;
+      return vec !== undefined && axis !== undefined ? vec[axis] : 0;
+    };
+    const runtime: IBrowserRuntime = {
+      typeId: typeIdFor,
+      construct: (name, args) => {
+        const ref = { key: `${name}:${++instanceId}`, type: typeIdFor(name) };
+        if (name === "Vector3")
+          vecValues.set(ref.key, [
+            Number(args[0] ?? 0),
+            Number(args[1] ?? 0),
+            Number(args[2] ?? 0),
+          ]);
+        if (name === "Box3") {
+          const min = { key: `Vector3:${++instanceId}`, type: typeIdFor("Vector3") };
+          const max = { key: `Vector3:${++instanceId}`, type: typeIdFor("Vector3") };
+          vecValues.set(min.key, [
+            Number.POSITIVE_INFINITY,
+            Number.POSITIVE_INFINITY,
+            Number.POSITIVE_INFINITY,
+          ]);
+          vecValues.set(max.key, [
+            Number.NEGATIVE_INFINITY,
+            Number.NEGATIVE_INFINITY,
+            Number.NEGATIVE_INFINITY,
+          ]);
+          boxMembers.set(ref.key, { min, max });
+        }
+        return ref;
+      },
+      get: (self, prop) => {
+        gets.push({ key: self.key, prop });
+        if (prop === "min" || prop === "max") return boxMembers.get(self.key)?.[prop];
+        return getVec(self.key, prop);
+      },
+      set: () => undefined,
+      invoke: (self, method, args) => {
+        invokes.push({ key: self.key, method, args });
+        if (method === "set") {
+          vecValues.set(self.key, [Number(args[0]), Number(args[1]), Number(args[2])]);
+          return self;
+        }
+        const members = boxMembers.get(self.key);
+        if (members !== undefined && method === "setFromObject") {
+          vecValues.set(members.min.key, [-1, -2, -3]);
+          vecValues.set(members.max.key, [1, 2, 3]);
+          return self;
+        }
+        if (members !== undefined && method === "expandByObject") {
+          const prevMin = vecValues.get(members.min.key) ?? [0, 0, 0];
+          const prevMax = vecValues.get(members.max.key) ?? [0, 0, 0];
+          vecValues.set(members.min.key, [
+            Math.min(prevMin[0], -5),
+            Math.min(prevMin[1], -6),
+            Math.min(prevMin[2], -7),
+          ]);
+          vecValues.set(members.max.key, [
+            Math.max(prevMax[0], 5),
+            Math.max(prevMax[1], 6),
+            Math.max(prevMax[2], 7),
+          ]);
+          return self;
+        }
+        return null;
+      },
+      release: () => undefined,
+      setCallback: () => undefined,
+    };
+    const { classes } = defineBrowserClasses(registry, runtime);
+    const Mesh = classes.Mesh as new () => object;
+    const Vector3 = classes.Vector3 as typeof ThreeVector3;
+    const Box3 = classes.Box3 as typeof ThreeBox3;
+
+    const mesh = new Mesh();
+    const meshRef = engineRef(mesh) as IEngineRef;
+    const box = new Box3();
+    expect(box.setFromObject(mesh as never)).toBe(box);
+    expect(box.min.toArray()).toEqual([-1, -2, -3]);
+    expect(box.max.toArray()).toEqual([1, 2, 3]);
+    expect(box.expandByObject(mesh as never, true)).toBe(box);
+    expect(box.min.toArray()).toEqual([-5, -6, -7]);
+    expect(box.max.toArray()).toEqual([5, 6, 7]);
+    expect(engineRef(box)).toBeUndefined();
+    expect(gets.some((g) => g.key === meshRef.key && g.prop === "matrixWorld")).toBe(false);
+    expect(
+      invokes.filter((i) => i.method === "setFromObject" || i.method === "expandByObject"),
+    ).toEqual([
+      { key: expect.stringMatching(/^Box3:/u), method: "setFromObject", args: [meshRef, false] },
+      { key: expect.stringMatching(/^Box3:/u), method: "expandByObject", args: [meshRef, true] },
+    ]);
+    // Non-engine objects fall back cleanly to JS Box3 without calling runtime.invoke.
+    const plain = { geometry: undefined, children: [], updateWorldMatrix: () => undefined };
+    const beforeInvokes = invokes.length;
+    box.set(new Vector3(0, 0, 0), new Vector3(1, 1, 1)).expandByObject(plain as never);
+    expect(invokes.length).toBe(beforeInvokes);
   });
 });

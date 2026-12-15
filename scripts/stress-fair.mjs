@@ -15,6 +15,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -316,8 +317,9 @@ const sha12 = (...bodies) => {
 
 export function identifyBuild(modules, scripts, commit) {
   // Extended loads physics after the renderer. Include both, independent of response order.
+  // Each pthread refetches the threads worker script, so hash each URL once.
   const bodies = (entries) =>
-    entries.toSorted(([a], [b]) => a.localeCompare(b)).map(([, body]) => body);
+    [...new Map(entries)].toSorted(([a], [b]) => a.localeCompare(b)).map(([, body]) => body);
   return {
     kind: modules.length ? "wasm" : "js",
     sha256: sha12(...bodies(modules), ...bodies(scripts)),
@@ -578,7 +580,7 @@ function checkMemory(memory) {
 async function measureArm(
   browser,
   arm,
-  { pass, settle, commit, qualify, group, condition, memory },
+  { pass, settle, commit, qualify, group, condition, hostWarmup = 0, memory },
 ) {
   const context = browser.contexts()[0] ?? (await browser.newContext());
   const page = await context.newPage();
@@ -611,9 +613,12 @@ async function measureArm(
     await page.setViewportSize({ width: 1280, height: 720 });
     const t0 = Date.now();
     const sample = qualify ? hostSampler(group) : undefined;
+    // The laptop trips package_throttle_count during the cold-start compile even at `balanced`.
+    // Host telemetry therefore starts after the warmup (--host-warmup), like the report's own windows.
+    const hostStart = t0 + hostWarmup * 1000;
     const host = [];
     const read = () => {
-      if (sample) {
+      if (sample && Date.now() >= hostStart) {
         try {
           host.push(sample());
         } catch (error) {
@@ -673,6 +678,7 @@ async function measureArm(
         ? {
             host,
             condition,
+            hostWarmup,
             gpuPasses: gpuSegments(await page.evaluate(() => globalThis.__tnGpuSegments)),
             surfaces: await page.evaluate(() =>
               globalThis.__TN_BUDGET__.map(({ surface, targetFps, targetSource }) => ({
@@ -968,6 +974,7 @@ function checkRunOrder(arms, runs, first) {
       !isDeepStrictEqual(run.build, reference.build) ||
       Boolean(run.memory) !== Boolean(first.memory) ||
       run.condition !== first.condition ||
+      run.hostWarmup !== first.hostWarmup ||
       run.adapterInfo !== first.adapterInfo ||
       run.report.adapter !== first.report.adapter
     )
@@ -1029,6 +1036,7 @@ function fairOptions(arms, passes, flags) {
     tag: flags.tag ?? new Date().toISOString().slice(0, 16).replace(/\D/gu, ""),
     settle: Number(flags.settle ?? 80),
     condition: Number(flags.condition ?? 0),
+    hostWarmup: Number(flags["host-warmup"] ?? 0),
     lockWait: Number(flags["lock-wait"] ?? 3600),
     locked: flags.locked !== undefined,
     huntCdp: flags["hunt-cdp"] ?? "http://127.0.0.1:9333",
@@ -1046,8 +1054,36 @@ function fairOptions(arms, passes, flags) {
   };
 }
 
+// flock -o keeps each exclusive lock in a wrapper process. A command-line
+// flag alone does not prove that this process is running under either lock.
+export function verifyLocks() {
+  let pid = process.ppid;
+  for (const file of ["build.lock", "measure.lock"]) {
+    const proc = `/proc/${pid}`;
+    const path = join(DIR, file);
+    const held =
+      existsSync(path) &&
+      readdirSync(join(proc, "fd")).some((fd) => {
+        try {
+          if (realpathSync(join(proc, "fd", fd)) !== realpathSync(path)) return false;
+          const info = readFileSync(join(proc, "fdinfo", fd), "utf8");
+          return /^lock:\s+\d+: FLOCK\s+ADVISORY\s+WRITE (\d+) /mu.exec(info)?.[1] === String(pid);
+        } catch {
+          return false;
+        }
+      });
+    if (!held) throw new Error(`TN_TIMING_LOCK ${file}`);
+    pid = Number(/^PPid:\s+(\d+)$/mu.exec(readFileSync(join(proc, "status"), "utf8"))?.[1]);
+  }
+}
+
 /** Re-runs the command under both locks. `-o` keeps the lock fd out of the browser, `-w` ends a too-long queue. */
-function runLocked(argv, { lockWait }) {
+export function runLocked(
+  argv,
+  { lockWait },
+  command = [join(ROOT, "scripts/stress-loop.mjs"), "fair"],
+) {
+  mkdirSync(DIR, { recursive: true });
   const wait = String(lockWait);
   const run = spawnSync(
     "flock",
@@ -1061,14 +1097,7 @@ function runLocked(argv, { lockWait }) {
       "-w",
       wait,
       join(DIR, "build.lock"),
-    ].concat([
-      process.execPath,
-      join(ROOT, "scripts/stress-loop.mjs"),
-      "fair",
-      ...argv,
-      "--locked",
-      "1",
-    ]),
+    ].concat([process.execPath, ...command, ...argv, "--locked", "1"]),
     { stdio: "inherit" },
   );
   process.exit(run.status ?? 1);
@@ -1125,6 +1154,7 @@ async function measurePass(pass, options, order, { open, log }) {
         settle: options.settle,
         qualify: options.qualify,
         condition: options.condition,
+        hostWarmup: options.hostWarmup,
         memory: options.memory,
         group,
         commit: arm.commit ?? options.commit,
@@ -1189,6 +1219,8 @@ export async function runFair(argv, { ledgerPath }) {
   if (options.memory && !options.qualify) throw new Error("--memory requires --qualify");
   if (!Number.isFinite(options.condition) || options.condition < 0)
     throw new Error("invalid --condition seconds");
+  if (!Number.isFinite(options.hostWarmup) || options.hostWarmup < 0)
+    throw new Error("invalid --host-warmup seconds");
   if (options.qualify || options.compare)
     options.baseline = readLedger(ledgerPath).iterations.find((row) => row.id === 415);
   if (options.compare) {

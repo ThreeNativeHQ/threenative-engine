@@ -127,10 +127,24 @@
     }
   }
 
+  // Three's FileLoader reports progress with a ProgressEvent once a Response has a streamed body
+  // (PRD-979). Without this global the throw lands inside its read loop, the wrapping stream never
+  // closes and every fetch-based load (GLTFLoader, FileLoader) hangs.
+  class ProgressEvent extends Event {
+    constructor(type, init) {
+      const eventInit = init || {};
+      super(type, eventInit);
+      this.lengthComputable = Boolean(eventInit.lengthComputable);
+      this.loaded = Number(eventInit.loaded || 0);
+      this.total = Number(eventInit.total || 0);
+    }
+  }
+
   globalThis.Event = Event;
   globalThis.PointerEvent = PointerEvent;
   globalThis.WheelEvent = WheelEvent;
   globalThis.TouchEvent = TouchEvent;
   globalThis.KeyboardEvent = KeyboardEvent;
   globalThis.ErrorEvent = ErrorEvent;
+  globalThis.ProgressEvent = ProgressEvent;
 })();
