@@ -1,6 +1,6 @@
 // Linux headless renderer, configured with -DTN_ENGINE_ONLY=ON. The player already links core.
 import { execFileSync } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -67,7 +67,10 @@ export function buildRenderer(out, hud=false, audio=false) {
     const overlay = join(out,"overlay.o");
     execFileSync("clang++",[...flags,join(runtime,"src/platform/ui_overlay.cpp"),"-o",overlay]);
     objects.push(overlay);
-    extra.push(join(runtime,"native/css-ui/target/release/libthreenative_css_ui.a"));
+    const cssUi = process.env.SCRIPTW_CSS_UI ?? join(runtime,"native/css-ui/target/release/libthreenative_css_ui.a");
+    if (!existsSync(cssUi))
+      throw new Error(`TN_SCRIPTW_CSS_UI: missing ${cssUi}; build it with: node packages/runtime-native/scripts/build-native-css-ui.mjs`);
+    extra.push(cssUi);
   }
   execFileSync("clang++", [...flags,join(runtime,"src/engine/player/scriptw_render.cpp"),"-o",object]);
   execFileSync("ar", ["rcs", glue, ...objects]);
