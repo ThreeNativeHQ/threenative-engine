@@ -157,6 +157,10 @@ test("the WebGPU browser recipe expands to the sealed Chromium flags", () => {
       .browserArgs,
   ).toEqual([
     "--ozone-platform=x11",
+    "--disable-backgrounding-occluded-windows",
+    "--disable-renderer-backgrounding",
+    "--disable-background-timer-throttling",
+    "--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling",
     "--enable-unsafe-webgpu",
     "--disable-gpu-sandbox",
     "--ignore-gpu-blocklist",
