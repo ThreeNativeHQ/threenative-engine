@@ -139,6 +139,7 @@ const ENGINE_FLAGS: Readonly<Record<string, "Once" | "Live">> = {
   TN_PLAYER_COUNTED_STARTUP: "Live",
   TN_REPLAY_DRAIN_STORAGE: "Live",
   TN_PLAYER_GPU_TIMING: "Live",
+  TN_PLAYER_GPU: "Live",
   TN_PLAYER_MAIN_THREAD_CPU: "Live",
   TN_RENDER_THREAD: "Live",
   TN_STABLE_PASSES: "Live",

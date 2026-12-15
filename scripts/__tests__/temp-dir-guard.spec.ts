@@ -66,6 +66,14 @@ const allowedProductionCreators = new Map<string, string>([
     "packages/runtime-native/tests/native-engine/player-surface-size.mjs",
     "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
   ],
+  [
+    "packages/runtime-native/tests/native-engine/player-load-pacing.mjs",
+    "The load-pacing gate stages its probe bundle under the package's untracked build directory and removes it on process exit.",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/windows-scheduling-cross.mjs",
+    "The Windows scheduling probe registers scratch cleanup on process exit before compiling.",
+  ],
   ["packages/playtest/src/runner/android.ts", "Android mailbox staging is removed in finally."],
   [
     "packages/engine-mcp/src/references.ts",
