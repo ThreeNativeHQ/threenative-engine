@@ -3,7 +3,7 @@ import {stagePost} from "./post.mjs";
 // Specialize the typed scene hierarchy before LLVM lowering. Scriptw 0.5.1
 // cannot extend generic classes or vary the return type of an override.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import ts from "typescript";
 import {stageSnowSurface} from "./world.mjs";
 import { stageFlight } from "./flight.mjs";
@@ -685,16 +685,19 @@ export function nativeKit(out, entry, packages, lifecycle) {
         c && ts.isCallExpression(c) && c.expression.getText() === "defineGame" && c.typeArguments,
     );
   if (!call) return { game: entry, core: lifecycle };
-  const types = call.typeArguments.map((t) => t.getText()).join(",");
-  const physics = types === "GameState,IPhysicsContext" ||
-    (types.startsWith("GameState,") && physicsAlias(game, types.slice("GameState,".length)));
-  if (!physics && types !== "GameState" && types !== "GameState,undefined")
-    throw new Error(`TN_PLAYER_CONFIG ${entry} requires GameState with optional IPhysicsContext`);
+  const typeArgs = call.typeArguments.map((t) => t.getText().trim());
+  const physics = typeArgs.length === 2 &&
+    (typeArgs[1] === "IPhysicsContext" || physicsAlias(game, typeArgs[1]));
+  if (typeArgs.length > 2 || (typeArgs.length === 2 && !physics && typeArgs[1] !== "undefined"))
+    throw new Error(`TN_PLAYER_CONFIG ${entry} requires a state type with optional IPhysicsContext`);
   const config = call.arguments[0];
-  const plugins = field(config, "plugins");
-  if (!ts.isArrayLiteralExpression(plugins) || plugins.elements.at(-1)?.expression?.getText() !== "playtest")
+  const pluginsProp = config.properties.find((p) => p.name?.text === "plugins");
+  const plugins = pluginsProp?.initializer;
+  if (plugins && (!ts.isArrayLiteralExpression(plugins) ||
+      plugins.elements.at(-1)?.expression?.getText() !== "playtest"))
     return { game: entry, core: lifecycle };
-  const extra = plugins.elements.slice(physics ? 1 : 0,-1)
+  const pluginElements = plugins ? plugins.elements : [];
+  const extra = pluginElements.slice(physics ? 1 : 0,-1)
     .filter(c => !(ts.isCallExpression(c) && c.expression.getText() === "recast"));
   const replayIndex=extra.findIndex(c=>ts.isCallExpression(c) && c.expression.getText()==="replay");
   const recorder=replayIndex===-1?undefined:extra[replayIndex];
@@ -708,11 +711,11 @@ export function nativeKit(out, entry, packages, lifecycle) {
   const input = config.properties.find((p) => p.name?.text === "input");
   const edits = [
     [call.expression.end, config.getStart(), "("],
-    [
-      plugins.parent.getStart(),
+    ...(plugins ? [[
+      pluginsProp.getStart(),
       plugins.end,
-      (physics ? `physics:${plugins.elements[0].getText()},` : "") + (recorder ? `recorder:${recorder.getText()},` : "") + (hooks.length?`hooks:[${hooks.map(c=>c.getText())}],`:"") + `probe:${plugins.elements.at(-1).getText()}`,
-    ],
+      (physics ? `physics:${pluginElements[0].getText()},` : "") + (recorder ? `recorder:${recorder.getText()},` : "") + (hooks.length?`hooks:[${hooks.map(c=>c.getText())}],`:"") + `probe:${pluginElements.at(-1).getText()}`,
+    ]] : []),
     [
       scenes.getStart(),
       scenes.end,
@@ -748,6 +751,8 @@ export function nativeKit(out, entry, packages, lifecycle) {
     mkdirSync(dirname(target), { recursive: true });
     if (/\.pointer\??\.on\(/.test(file.text)) pointer=true;
     let code=file === game ? edit(game.text, edits) : stageScene(file, assets);
+    // A style import is Vite's, not the player's: the native shell has no CSS pipeline.
+    code=code.replace(/^\s*import\s+["'][^"']+\.css["'];?\s*$/gm,"");
     if (code.includes("globalThis.localStorage")) {
       const access=[];
       function visit(n){
@@ -781,12 +786,16 @@ export function nativeKit(out, entry, packages, lifecycle) {
       code=`import type {${ambient.join(",")}} from "player-audio";\n`+code;
     }
     if(/\.(?:after|tween)\s*\(/u.test(code))timers=true;
+    if (file === game && !/\bexport\s+default\b/.test(code) &&
+        /(?:const|let)\s+game\s*=\s*defineGame\b/.test(code))
+      code += "\nexport default game;\n";
     writeFileSync(target,lowerSnow(file,stagePost(file,code,adaptiveTier)));
     for (const item of file.statements) {
       const path = item.moduleSpecifier?.text;
       if(path==="@threenative/core/spells") spells=true;
       if(file.text.includes("localStorage.") || path==="@threenative/backend") storage=true;
       if (!path?.startsWith(".")) continue;
+      if (/\.(?:css|json|glb|png|jpe?g|webp|ktx2|wav|mp3|ogg)$/i.test(path)) continue;
       const tsChild = resolve(dirname(file.fileName), path.replace(/\.js$/, ".ts"));
       const child = existsSync(tsChild) ? tsChild : resolve(dirname(file.fileName), path);
       if (child === resolve(source, "../threenative.config.ts")) {
@@ -845,14 +854,40 @@ export function nativeKit(out, entry, packages, lifecycle) {
     loopBody(draw.finallyBlock).replace("recompose(history.object);","history.object.updateMatrix();"),
     "} } }",
   ].join("\n"));
-  const stateImport = game.statements.find((node) =>
-    node.importClause?.namedBindings?.elements?.some((item) => item.name.text === "GameState"));
-  const stateModule = stateImport?.moduleSpecifier.text;
-  if (!stateModule?.startsWith("./")) throw new Error("TN_PLAYER_CONFIG expected a local GameState import");
-  const state = parse(join(dest, stateModule.replace(/\.js$/, ".ts"))).statements.find((s) => s.name?.text === "GameState");
-  if (!state?.type || !ts.isTypeLiteralNode(state.type) || !state.type.members.length)
-    throw new Error("TN_PLAYER_CONFIG expected a GameState record");
-  const keys = state.type.members.map((m) => {
+  const stateTypeName = typeArgs[0];
+  const stateImport = game.statements.flatMap((node) => {
+    const items = node.importClause?.namedBindings?.elements;
+    if (!items || !node.moduleSpecifier?.text.startsWith("./")) return [];
+    return items.filter((item) => item.name.text === stateTypeName).map((item) => ({node, item}));
+  })[0];
+  let stateModule = stateImport?.node.moduleSpecifier.text;
+  let state;
+  let localState;
+  if (stateModule) {
+    const importedName = stateImport.item.propertyName?.text ?? stateImport.item.name.text;
+    state = parse(join(dest, stateModule.replace(/\.js$/, ".ts"))).statements
+      .find((s) => s.name?.text === importedName);
+  } else {
+    localState = game.statements.find((s) => s.name?.text === stateTypeName &&
+      (ts.isTypeAliasDeclaration(s) || ts.isInterfaceDeclaration(s)));
+    if (localState) {
+      stateModule = "./state.js";
+      state = localState;
+      const members = ts.isTypeAliasDeclaration(localState) && ts.isTypeLiteralNode(localState.type)
+        ? localState.type.members
+        : ts.isInterfaceDeclaration(localState) ? localState.members : undefined;
+      if (!members?.length) throw new Error("TN_PLAYER_CONFIG expected a State record");
+      writeFileSync(join(dest, "state.ts"),
+        `export type GameState = {\n${members.map((m) => m.getText()).join("\n")}\n};\n`);
+    }
+  }
+  if (!stateModule?.startsWith("./")) throw new Error("TN_PLAYER_CONFIG expected a local State type");
+  if (!state) throw new Error("TN_PLAYER_CONFIG expected a State record");
+  const stateMembers = ts.isTypeAliasDeclaration(state) && ts.isTypeLiteralNode(state.type)
+    ? state.type.members
+    : ts.isInterfaceDeclaration(state) ? state.members : undefined;
+  if (!stateMembers?.length) throw new Error("TN_PLAYER_CONFIG expected a State record");
+  const keys = stateMembers.map((m) => {
     if (!ts.isPropertySignature(m) || !ts.isIdentifier(m.name))
       throw new Error("TN_PLAYER_STATE " + m.getText());
     return m.name.text;
@@ -1000,7 +1035,7 @@ ${observations.getText()}
       .replaceAll("active.exit(ctx);","active.exit(ctx);for(const hook of game.config.hooks)hook.sceneExit?.(ctx);")
       .replace("game.physics?.dispose();","for(const hook of game.config.hooks)hook.dispose?.(ctx);for(const done of cleanup.reverse())done();game.physics?.dispose();"));
   }
-  return { game: join(dest, "game.ts"), core, context, storage, spells, fields, audio };
+  return { game: join(dest, basename(entry)), core, context, storage, spells, fields, audio };
 }
 
 // Scriptw requires concrete class layouts, callable record fields and static patch keys.
