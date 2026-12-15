@@ -2,8 +2,8 @@
 
 **Status:** PARTIAL. **Layer:** engine; honest work accounting and backend identity belong to
 the renderer mechanism. **Complexity:** 2 (6–10 files) + 2 (multiple consumers) = **4 → MEDIUM mode**.
-**Depends on:** [367](PRD-367-doctor-explains-shader-compilation.md) and the
-[shared execution contract](README.md); reconcile PRD-360 source-lane changes first.
+**Depends on:** [367](../assets/PRD-367-doctor-explains-shader-compilation.md) and the
+[shared execution contract](../assets/README.md); reconcile PRD-360 source-lane changes first.
 
 **Priority:** P2 — Open: reports must separate candidates from real pipelines; absence cannot read as coverage.
 ## Problem and outcome
@@ -63,7 +63,9 @@ sequenceDiagram
     W-->>S: Release under existing startup policy
 ```
 
-## Phase 1 — Shared programs and state variants count correctly
+#### Phase 1: Shared programs and state variants count correctly
+
+- [ ] The census distinguishes shared programs from distinct pipeline states. proof: `pnpm exec vitest run packages/core/__tests__/warmup.spec.ts`
 
 Files: EDIT `packages/core/src/warmup.ts` (accounting and candidate selection),
 `packages/core/src/game.ts` (consumer), `packages/core/__tests__/warmup.spec.ts` (regressions),
@@ -80,7 +82,9 @@ and shared gates. Drive the actual town on browser/native desktop; reconcile wit
 events rather than hardcoding the historical 101. User verification: the report shows candidates
 and observed pipelines as separate quantities, including state-only variants.
 
-## Phase 2 — Coverage remains honest at first render and in consumers
+#### Phase 2: Coverage remains honest at first render and in consumers
+
+- [ ] Doctor reports missing or late observations as incomplete coverage. proof: `pnpm exec vitest run packages/playtest/__tests__/doctor.spec.ts`
 
 Files: EDIT `packages/core/src/game.ts` (skip/first-use report integration),
 `packages/core/__tests__/startup-ready-bound.spec.ts` (readiness controls),
@@ -103,12 +107,18 @@ shadow/output observation and observe the real scenario coverage assertion fail.
 No physical device required for count-only claims. User verification: a loading surface shows known
 progress or an indeterminate state, and doctor explains skip/late/incomplete outcomes.
 
-## Acceptance and verification evidence
+## Acceptance criteria
 
-- [ ] Every live report/progress consumer distinguishes candidates, programs and actual pipelines.
-- [ ] Shared-value and state-only variants produce the correct observed identities without missed work.
-- [ ] Skip, failure, timeout, absent observation and late work cannot masquerade as full coverage.
-- [ ] PRD-360 source-lane fixes are reconciled with explicit commit evidence; no duplicate scheduling
-  implementation or rejected launch experiment is introduced.
-- [ ] Both phases have command/output/artifact, actual red/green, caller census and independent
+- [ ] Every live report/progress consumer distinguishes candidates, programs and actual pipelines. proof: `pnpm exec vitest run packages/playtest/__tests__/doctor.spec.ts`.
+- [ ] Shared-value and state-only variants produce the correct observed identities without missed work. proof: `pnpm exec vitest run packages/core/__tests__/warmup.spec.ts`.
+- [ ] Skip, failure, timeout, absent observation and late work cannot masquerade as full coverage. proof: `pnpm exec vitest run packages/core/__tests__/startup-ready-bound.spec.ts`.
+- [ ] PRD-360 source-lane fixes are reconciled with explicit commit evidence; no duplicate scheduling implementation or rejected launch experiment is introduced. proof: `pnpm exec vitest run packages/core/__tests__/warmup-default.spec.ts`.
+
+**Verification notes**
+
+Both phases have command/output/artifact, actual red/green, caller census and independent
   review; real browser/native behavior is proven. All implementation evidence currently UNVERIFIED.
+
+## Decisions
+
+2026-12-15 — The epic tracks verification instructions as notes under the repository filing rules. All product checks remain open.

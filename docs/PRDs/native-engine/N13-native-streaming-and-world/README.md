@@ -8,7 +8,7 @@ The work package must prove that a streamed world loads, walks and unloads on th
 
 | Key | PRD | Depends on |
 | --- | --- | --- |
-| N13a | [PRD-520 — Bounded streaming admission and IO events](PRD-520-n13a-bounded-streaming-admission-and-io-events.md) | [PRD-515 (N10)](../PRD-515-n10-native-gltf-cooked-assets-and-decoders.md) |
+| N13a | [PRD-520 — Bounded streaming admission and IO events](PRD-520-n13a-bounded-streaming-admission-and-io-events.md) | [PRD-515 (N10)](../../asset-loading-performance/PRD-515-n10-native-gltf-cooked-assets-and-decoders.md) |
 | N13b | [PRD-521 — WorldCells and WorldTiles run native](PRD-521-n13b-worldcells-and-worldtiles-run-native.md) | N13a, [PRD-519 (N12)](../PRD-519-n12-native-batching-visibility-lod-gpu-scene.md) |
 | N13c | [PRD-522 — A world loads, walks and unloads without growth](PRD-522-n13c-a-world-loads-walks-and-unloads-without-growth.md) | N13b |
 
