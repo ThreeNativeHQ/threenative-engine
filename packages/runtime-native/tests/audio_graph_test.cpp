@@ -730,7 +730,8 @@ int main() {
 
     // `onended` runs on the JS thread with the node as `this`, and a sound started inside it plays:
     // three.js and @pixi/sound replay a one-shot this way (MystralNative issue #27). The callback
-    // also creates sources, which grows the binding's node table while delivery walks it.
+    // also creates sources, which grows the binding's node table while delivery walks it. A second
+    // source that ends in the same mix still gets its onended in that same delivery.
     {
         auto engine = mystral::js::createEngine();
         mystral::audio::initializeAudioBindings(engine.get());
@@ -750,7 +751,15 @@ int main() {
             "  __replay.onended = function () { __ended('replay'); };"
             "  __replay.start();"
             "};"
-            "__first.start();",
+            "globalThis.__second = __ctx.createBufferSource();"
+            "__second.buffer = __clip;"
+            "__second.onended = function () {"
+            "  __ended('second');"
+            "  globalThis.__burst2 = [];"
+            "  for (let i = 0; i < 4096; i++) __burst2.push(__ctx.createBufferSource());"
+            "};"
+            "__first.start();"
+            "__second.start();",
             "audio_graph_onended.js");
         auto nodeOf = [&](const char* name) {
             return static_cast<mystral::audio::AudioBufferSourceNode*>(static_cast<mystral::audio::AudioNode*>(
@@ -758,14 +767,18 @@ int main() {
         };
         float out[10] = {};
         nodeOf("__first")->process(out, 5, 2);
+        nodeOf("__second")->process(out, 5, 2);
         mystral::audio::processAudioEvents();
+        const std::string sameMix = engine->toString(engine->getGlobalProperty("__endedText"));
         auto* replay = nodeOf("__replay");
         if (replay != nullptr) replay->process(out, 5, 2);
         mystral::audio::processAudioEvents();
         const std::string log = engine->toString(engine->getGlobalProperty("__endedText"));
         mystral::audio::cleanupAudioBindings();
-        if (log != "first,replay") {
-            std::cerr << "onended delivery failed: log '" << log << "', want 'first,replay'\n";
+        if ((sameMix != "first,second" && sameMix != "second,first") ||
+            log.find("replay") == std::string::npos || log.find("wrong") != std::string::npos) {
+            std::cerr << "onended delivery failed: first delivery '" << sameMix << "', log '" << log
+                      << "', want first and second together, then replay\n";
             return 1;
         }
     }

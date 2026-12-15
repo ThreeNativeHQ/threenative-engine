@@ -964,24 +964,27 @@ void processAudioEvents() {
     // build one. Bounded per call, so a frame that took a burst of queue entries still returns.
     drainAudioDecodes();
 
+    // Collect first, call after: an onended callback may create sources, and an insert that
+    // rehashes `g_sourceNodes` mid-walk skipped the other sources that ended in the same mix.
     std::vector<void*> completed;
-    for (const auto& [key, node] : g_sourceNodes) {
-        if (!node->takeEndedEvent()) continue;
-
-        auto handle = g_sourceHandles.find(key);
-        if (handle == g_sourceHandles.end()) continue;
-        auto callback = g_jsEngine->getProperty(handle->second, "onended");
+    for (const auto& [key, node] : g_sourceNodes)
+        if (node->takeEndedEvent()) completed.push_back(key);
+    for (void* key : completed) {
+        auto found = g_sourceHandles.find(key);
+        if (found == g_sourceHandles.end()) continue;
+        // Copied: the callback may insert into `g_sourceHandles` and invalidate `found`.
+        const auto handle = found->second;
+        auto callback = g_jsEngine->getProperty(handle, "onended");
         if (g_jsEngine->isFunction(callback)) {
-            g_jsEngine->call(callback, handle->second, {});
+            g_jsEngine->call(callback, handle, {});
             if (g_jsEngine->hasException()) {
                 std::cerr << "[Audio] onended callback threw: "
                           << g_jsEngine->getException() << std::endl;
             }
         }
-        g_jsEngine->freeHandle(handle->second);
-        completed.push_back(key);
+        g_jsEngine->freeHandle(handle);
+        g_sourceHandles.erase(key);
     }
-    for (void* key : completed) g_sourceHandles.erase(key);
 }
 
 void cleanupAudioBindings() {

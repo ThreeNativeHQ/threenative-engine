@@ -1362,7 +1362,7 @@ test('native AudioContext exposes the positional graph used by Three.js', () => 
     'the mixer must accept Three.js listener position updates');
   assert.match(audio, /newFunction\("setOrientation"/,
     'the mixer must accept Three.js listener orientation updates');
-  assert.match(audio, /void processAudioEvents\(\)[\s\S]*getProperty\(handle->second, "onended"\)/,
+  assert.match(audio, /void processAudioEvents\(\)[\s\S]*getProperty\(handle, "onended"\)/,
     'source completion must be dispatched to JavaScript outside the SDL audio callback');
   const runtime = read('src/runtime.cpp');
   assert.match(runtime, /audio::processAudioEvents\(\)/,
