@@ -58,7 +58,11 @@ let server: ViteDevServer;
 let base = "";
 
 const get = async (route: string, init?: RequestInit) => {
-  const response = await fetch(`${base}/__assets/${route}`, init);
+  const send = () => fetch(`${base}/__assets/${route}`, init);
+  // The dev server closes an idle keep-alive socket; a loaded runner can stretch the gap between
+  // two requests past that, and reuse of the closed socket fails as ECONNRESET before the request
+  // is answered. Every body here is a JSON string, so one retry is safe.
+  const response = await send().catch(send);
   return {
     status: response.status,
     body: await response.text(),
