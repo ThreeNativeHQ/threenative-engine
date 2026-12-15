@@ -125,6 +125,9 @@ export function nativeEvidence(
     ["web-reference", "Commit-keyed web conformance reference"],
     ["android-v8-source", "Android V8 source payload"],
     ["android-emulator-parity", "Android emulator visual parity"],
+    ["android-parity-host", "Android emulator parity APK producer"],
+    ["android-parity-shards", "Android emulator visual parity shard 0"],
+    ["android-parity-shards", "Android emulator visual parity shard 1"],
     ["desktop-parity", "Desktop web/native parity"],
     ["desktop-parity-host", "Desktop web/native parity host"],
     ["desktop-parity-shards", "Desktop web/native parity shard 0"],
@@ -135,7 +138,8 @@ export function nativeEvidence(
   ].map(([job, name]) => ({
     job: job ?? "",
     name,
-    platform: job === "desktop-parity-shards" ? name.slice(-1) : "",
+    platform:
+      job === "desktop-parity-shards" || job === "android-parity-shards" ? name.slice(-1) : "",
   }));
   const matrix = [
     {

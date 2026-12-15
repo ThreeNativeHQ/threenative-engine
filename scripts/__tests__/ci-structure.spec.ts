@@ -1330,7 +1330,7 @@ describe("CI pipeline structure", () => {
     // Run 36357493470 (2026-09-28) reversed the SDK half: sdkmanager installed platform, NDK,
     // emulator and system image in ~40 s, while the multi-GB save took 240 s every run and
     // evicted the Gradle and Cargo entries from the shared 10 GiB budget, so none of them hit.
-    const android = workflow("native-platforms.yml").job("android-emulator-parity");
+    const android = workflow("native-platforms.yml").job("android-parity-host");
     expect(
       android.mentions("system-images/android-35"),
       "the SDK cache costs more to save than to reinstall",
@@ -1683,7 +1683,13 @@ describe("CI pipeline structure", () => {
       ".github/workflows/native-platforms.yml",
       // publish-android-v8 writes the release; android-emulator-parity is CPU-bound SwiftShader that
       // overran its 45-minute budget on a pinned 4-thread slot (run 37082733117).
-      new Set(["android-emulator-parity", "publish-android-v8", "publish-linux-arm64-v8"]),
+      new Set([
+        "android-emulator-parity",
+        "android-parity-host",
+        "android-parity-shards",
+        "publish-android-v8",
+        "publish-linux-arm64-v8",
+      ]),
     ],
     [
       ".github/workflows/integration.yml",
@@ -1708,10 +1714,12 @@ describe("CI pipeline structure", () => {
       const upload = section.stepsUsing("actions/upload-artifact")[0];
       expect(upload?.with.name).toBe(artifact);
       expect(upload?.with["if-no-files-found"]).toBe("error");
-      const android = native.job("android-emulator-parity");
-      expect(android.needs).toEqual(["scope", "web-reference", "android-v8-source"]);
+      const consumer = native.job(
+        job === "android-v8-source" ? "android-parity-host" : "android-parity-shards",
+      );
+      expect(consumer.needs).toContain(job);
       expect(
-        android.stepsUsing("actions/download-artifact").map((step) => step.with.name),
+        consumer.stepsUsing("actions/download-artifact").map((step) => step.with.name),
       ).toContain(artifact);
       if (job === "android-v8-source") {
         const v8 = section.steps.find(
@@ -2541,9 +2549,10 @@ describe("CI pipeline structure", () => {
       "utf8",
     );
     const android = requiredJob(native, "android-emulator-parity");
-    const emulator = android.slice(
-      android.indexOf("- name: Run checksum-locked APKs on the emulator"),
-      android.indexOf("- name: Verify captured parity ledger"),
+    const shards = requiredJob(native, "android-parity-shards");
+    const emulator = shards.slice(
+      shards.indexOf("- name: Run checksum-locked APKs on the emulator"),
+      shards.indexOf("- name: Verify the observed Android page size"),
     );
 
     // The tolerance stays; the line break that used to carry it does not. This assertion asked
@@ -3502,12 +3511,14 @@ describe("CI pipeline structure", () => {
       "utf8",
     );
     const android = requiredJob(native, "android-emulator-parity");
+    const shards = requiredJob(native, "android-parity-shards");
     expect(android).toContain("uses: ./.github/actions/pnpm");
+    expect(shards).toContain("uses: ./.github/actions/pnpm");
     expect(android, "android still installs pnpm through the registry").not.toContain(
       "pnpm/action-setup",
     );
-    expect(android).toContain("uses: ./.github/actions/playwright-chromium");
-    expect(android).not.toContain("playwright install --with-deps chromium");
+    expect(shards).toContain("uses: ./.github/actions/playwright-chromium");
+    expect(shards).not.toContain("playwright install --with-deps chromium");
   });
 
   // Splitting the suite across jobs is how coverage disappears quietly: a phase named in no job,
