@@ -1037,7 +1037,7 @@ test("a leaked rotation lock is reset rather than restored back onto the device"
 test("Android rows uninstall the test package before each large debug APK install", () => {
   const source = readFileSync(runner, "utf8");
   assert.match(source, /androidArgs\(serial, "uninstall", APP_ID\)/u);
-  assert.match(source, /await wait\(2_000\);\s+const install/u);
+  assert.match(source, /await wait\(250\);\s+const install/u);
   assert.match(source, /freshInstall: true/u);
 });
 

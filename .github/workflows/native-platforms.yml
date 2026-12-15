@@ -666,7 +666,10 @@ jobs:
           for merged in \
             build/intermediates/merged_native_libs/debug/out/lib \
             build/intermediates/merged_native_libs/debug/mergeDebugNativeLibs/out/lib; do
-            if [ -d "$merged" ]; then paths+=("$merged"); fi
+            # The tar root is packages/runtime-native/android/app, but this shell runs at the
+            # repository root: testing the bare path found nothing and left the merged library
+            # out of the proof, so the merge job's receipt check rejected the raw compiler output.
+            if [ -d "packages/runtime-native/android/app/$merged" ]; then paths+=("$merged"); fi
           done
           tar -C packages/runtime-native/android/app -czf "$RUNNER_TEMP/android-receipt-proof.tar.gz" "${paths[@]}"
       - uses: actions/upload-artifact@v7
