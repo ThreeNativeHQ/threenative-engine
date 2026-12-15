@@ -83,7 +83,7 @@ describe("the test-native compiler cache key", () => {
 
 describe("the Android dependency key a new ref restores", () => {
   it("names the platform, then the content hash, with nothing between them", () => {
-    const android = job(readWorkflow("native-platforms.yml"), "android-emulator-parity");
+    const android = job(readWorkflow("native-platforms.yml"), "android-parity-host");
     const block = step(android, "Restore native third-party dependencies");
     const key = field(block, "key");
     // The folded `>-` block put a space between `-` and the hash:
