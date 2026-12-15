@@ -922,6 +922,26 @@ static WGPUFeatureName jsFeatureNameToWGPU(const std::string& featureName) {
     return static_cast<WGPUFeatureName>(0);
 }
 
+// GPUSupportedFeatures is a setlike: games spread it (`requiredFeatures: [...adapter.features]`)
+// and read `size`. List every name the set's own has() accepts, so iteration, size and has()
+// cannot disagree. A bare array with only has() spread to [] and reported a hard-coded size.
+static void listSupportedFeatures(BindingsState* state, js::JSValueHandle features) {
+    static const char* const kNames[] = {
+        "core-features-and-limits", "depth-clip-control", "depth32float-stencil8",
+        "texture-compression-bc", "texture-compression-etc2", "texture-compression-astc",
+        "float32-filterable", "timestamp-query", "transient-attachments",
+        "rg11b10ufloat-renderable", "indirect-first-instance",
+    };
+    auto has = state->engine->getProperty(features, "has");
+    uint32_t count = 0;
+    for (const char* name : kNames) {
+        auto answer = state->engine->call(has, features, {state->engine->newString(name)});
+        if (state->engine->toBoolean(answer))
+            state->engine->setPropertyIndex(features, count++, state->engine->newString(name));
+    }
+    state->engine->setProperty(features, "size", state->engine->newNumber(count));
+}
+
 static js::JSValueHandle configureCanvasContext(
     BindingsState* state,
     BindingDestination,
@@ -1983,6 +2003,7 @@ static js::JSValueHandle handleGpuAdapterRequestDevice(BindingsState* state, Bin
                             state->engine->getProperty(deviceFeaturesBindingHost, "has"))) {
                         return state->engine->newUndefined();
                     }
+                    listSupportedFeatures(state, deviceFeatures);
                     state->engine->setProperty(device, "features", deviceFeatures);
                     // device.createBuffer(descriptor)
                     if (!installBindingTable(state->engine, state, bindingTable({
@@ -2180,7 +2201,7 @@ static js::JSValueHandle handleGpuRequestAdapter(BindingsState* state, BindingDe
                     state->engine->getProperty(featuresBindingHost, "has"))) {
                 return state->engine->newUndefined();
             }
-            state->engine->setProperty(features, "size", state->engine->newNumber(1));
+            listSupportedFeatures(state, features);
             state->engine->setProperty(adapter, "features", features);
             // adapter.limits
             auto limits = realLimits(state, state->adapter, wgpuAdapterGetLimits);

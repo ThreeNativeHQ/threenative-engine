@@ -114,6 +114,19 @@ constexpr const char* kScript = R"JS((async () => {
   // float32-filterable is optional. An adapter that offers it must enable it for linear sampling.
   if (adapterFeatures.has("float32-filterable") && !device.features.has("float32-filterable"))
     throw new Error("adapter offers float32-filterable but the device did not enable it");
+  // GPUSupportedFeatures is a setlike: games spread it (`requiredFeatures: [...adapter.features]`)
+  // and read `size`, so iteration, size and has() must agree.
+  for (const [label, set] of [["adapter", adapter.features], ["device", device.features]]) {
+    const listed = [...set];
+    if (listed.length !== set.size)
+      throw new Error(label + ".features size " + set.size + " but iteration lists " + listed.length);
+    for (const name of listed)
+      if (!set.has(name)) throw new Error(label + ".features lists " + name + " but has() denies it");
+    for (const name of ["texture-compression-bc", "float32-filterable", "timestamp-query",
+                        "rg11b10ufloat-renderable", "depth32float-stencil8", "core-features-and-limits"])
+      if (set.has(name) && !listed.includes(name))
+        throw new Error(label + ".features.has('" + name + "') but iteration omits it");
+  }
 
   // Error scopes
   device.pushErrorScope('validation');

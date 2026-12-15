@@ -30,8 +30,9 @@ constexpr const char* kSetup = R"JS((() => {
   // Both descriptor paths carry `timestampWrites` and both are exercised here. The strictly
   // positive delta is asserted on the compute pass because a desktop clear is a fast-clear that
   // finishes inside one tick of this GPU's 65536 ns timestamp clock — four back-to-back clears
-  // reported zero on roughly half of runs, which is a real reading and a useless test. A dispatch
-  // that actually runs 268M iterations cannot hide inside one tick on any GPU this lane targets.
+  // reported zero on roughly half of runs, which is a real reading and a useless test. The dispatch
+  // runs 4.3G iterations: 268M took about 54 us on an RTX 2080, inside one tick, and failed 1 to 2
+  // runs in 10. At 16x it spans several ticks on any GPU this lane targets.
   const querySet = device.createQuerySet({ type: "timestamp", count: 4 });
   if (querySet.count !== 4 || querySet.type !== "timestamp")
     throw new Error("createQuerySet returned " + querySet.type + " x" + querySet.count);
@@ -53,7 +54,7 @@ constexpr const char* kSetup = R"JS((() => {
       @compute @workgroup_size(64)
       fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         var acc: u32 = id.x;
-        for (var i: u32 = 0u; i < 4096u; i = i + 1u) {
+        for (var i: u32 = 0u; i < 65536u; i = i + 1u) {
           acc = acc * 1664525u + 1013904223u;
         }
         data[id.x] = acc;
