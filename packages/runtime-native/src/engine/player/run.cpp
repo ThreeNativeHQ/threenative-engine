@@ -4,6 +4,7 @@
 // the C++ demo and a V8 game bundle both arrive as a `player::Game`.
 #include "engine/player/run.h"
 #include "engine/foundation/flags.h"
+#include "engine/foundation/waste_counters.h"
 
 #include <SDL3/SDL.h>
 #if defined(__ANDROID__)
@@ -1268,8 +1269,12 @@ int Session::initialize() {
         };
         if (firstFrame) startupStage("first-render-begin");
         if (spans) gameSpan(kGcSpan, 0);
+        // PRD-986: the safe point is not frame work, so a GC it runs is counted between frames.
+        auto& frameOpen = tn::engine::waste::counters().frameOpen;
+        frameOpen.store(false, std::memory_order_relaxed);
         if (game.afterRender)  // after the previous frame; between frames, never inside one
             game.afterRender();
+        frameOpen.store(true, std::memory_order_relaxed);
         if (spans) gameSpan(kGcSpan, 1);
         const double cpuAfterRender = metrics ? threadCpuMs() : -1;
         if (!refreshView()) { if (spans) gameSpan(kHostFrameSpan, 1); return; }
@@ -1646,6 +1651,11 @@ int Session::initialize() {
 }
 
 int Session::step() {
+    // PRD-986: the game's frame work (input, ticks, render callbacks, present) runs inside this call.
+    struct FrameOpen {
+        FrameOpen() { tn::engine::waste::counters().frameOpen.store(true, std::memory_order_relaxed); }
+        ~FrameOpen() { tn::engine::waste::counters().frameOpen.store(false, std::memory_order_relaxed); }
+    } frameOpen;
     if (!pumpEvents(window, game)) {
         // A close request exits 0; a game's process.exit(code) is the run's code (run() negates it back).
         const int requested = game.exitCode ? game.exitCode() : -1;
