@@ -126,10 +126,17 @@ export function nativeEvidence(
     ["android-v8-source", "Android V8 source payload"],
     ["android-emulator-parity", "Android emulator visual parity"],
     ["desktop-parity", "Desktop web/native parity"],
+    ["desktop-parity-host", "Desktop web/native parity host"],
+    ["desktop-parity-shards", "Desktop web/native parity shard 0"],
+    ["desktop-parity-shards", "Desktop web/native parity shard 1"],
     ["release-reports", "Gate-schema release evidence reports"],
     ["performance-coverage", "Native collector evidence coverage"],
     ["networking-matrix", "Networking qualification matrix"],
-  ].map(([job, name]) => ({ job: job ?? "", name, platform: "" }));
+  ].map(([job, name]) => ({
+    job: job ?? "",
+    name,
+    platform: job === "desktop-parity-shards" ? name.slice(-1) : "",
+  }));
   const matrix = [
     {
       job: "starter-linux",

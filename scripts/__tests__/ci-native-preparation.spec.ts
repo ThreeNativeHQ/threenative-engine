@@ -22,7 +22,7 @@ function stepScript(section: string, name: string): string {
 
 it.each([
   [ciJobs, "test-native"],
-  [nativeJobs, "desktop-parity"],
+  [nativeJobs, "desktop-parity-host"],
   [nativeJobs, "starter-linux"],
 ] as const)("changes only the Azure mirror transport in %s %s", (jobs, name) => {
   const script = stepScript(

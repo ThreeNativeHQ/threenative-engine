@@ -66,6 +66,8 @@ const INVENTORY = Object.freeze({
     "web-reference": Object.freeze([null]),
     "android-v8-source": Object.freeze([null]),
     "desktop-parity": Object.freeze([null]),
+    "desktop-parity-host": Object.freeze([null]),
+    "desktop-parity-shards": Object.freeze(["0", "1"]),
     "starter-linux": Object.freeze(["linux-x64"]),
   }),
 });
@@ -220,6 +222,9 @@ export function selectInstances(plan, integrationLanes = {}) {
       "native:web-reference",
       "native:android-v8-source",
       "native:desktop-parity",
+      "native:desktop-parity-host",
+      "native:desktop-parity-shards:0",
+      "native:desktop-parity-shards:1",
       "native:starter-linux:linux-x64",
     );
   return ids;
