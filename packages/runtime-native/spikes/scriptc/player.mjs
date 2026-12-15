@@ -285,7 +285,7 @@ function coreEntry(out,packages,typed,spells,tileFields) {
     }
   }`,
  ].join("\n"));
- const platform=source("platform").filter(s=>["IPlatformInfo","PlatformRuntime","PlatformOS","PlatformFormFactor","isMobile","isConsole","isTouchscreenAvailable"].includes(s.name?.text));
+ const platform=source("platform").filter(s=>["IPlatformInfo","PlatformRuntime","PlatformOS","PlatformFormFactor","isWeb","isMobile","isConsole","isTouchscreenAvailable"].includes(s.name?.text));
  const settings=source("look/exposure-settings").filter(s=>!ts.isImportDeclaration(s) && !ts.isFunctionDeclaration(s));
  if(typed) {
    stageAutoBatch(out,source);

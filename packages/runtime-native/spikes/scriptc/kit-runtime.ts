@@ -197,6 +197,18 @@ interface IConfig {
   stateFlushMs?: number;
   display?: IThreeNativeConfig["display"];
   renderer?: IThreeNativeConfig["renderer"];
+  /** Warm-up runs on the native player's own startup path; the option is accepted and not read here. */
+  warmUp?: boolean | { readonly [key: string]: unknown };
+  assets?: {
+    readonly basePath?: string;
+    readonly manifest?: string;
+    readonly sourcePath?: string;
+    readonly cache?: boolean;
+    readonly backgroundFill?: boolean;
+    readonly streamMeshes?: boolean;
+    readonly streamTextures?: boolean;
+    readonly texturePoolBytes?: number;
+  };
 }
 class State {
   private dirty = false;

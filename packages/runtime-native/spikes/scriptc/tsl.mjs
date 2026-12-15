@@ -246,7 +246,7 @@ export function traa(input:TslNode, depth:TslNode, velocity:TslNode, camera:Came
 }
 // The factory samples the frame attachments. Explicit COLOR passes own separate targets.
 export const output = "output";
-interface ISceneMrt { output?:unknown; [name:string]:unknown; }
+interface ISceneMrt { output?: string; normal?: TslNode; velocity?: () => TslNode; }
 export function mrt(slots:ISceneMrt):ISceneMrt {
   if (slots.output !== output || slots.normal !== normalView) throw new Error("TN_NATIVE_MRT_UNSUPPORTED");
   return slots;
