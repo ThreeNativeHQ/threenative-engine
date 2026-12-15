@@ -180,6 +180,31 @@ test("the proof runs the npm cohort dry run against the rehearsal lock", () => {
   assert.match(job("cleanup-rehearsal"), /needs: \[publish, finalize, npm-dry-run\]/u);
 });
 
+test("a promotion proof smokes the release binaries while a tag rebuild keeps the full desktop suite", () => {
+  const build = job("build");
+  // PRD-987 Track B #2 revisited: the proof ran ~46 min; 11-15 of those minutes were repeating
+  // the desktop suite its promotion PR's CI board already runs on the same commit.
+  assert.match(build, /native:verify:desktop:smoke/u);
+  assert.match(
+    build,
+    /name: Smoke the release desktop binaries\n\s+if: github\.event_name == 'pull_request' && github\.base_ref == 'main'/u,
+  );
+  assert.match(
+    build,
+    /name: Verify the desktop runtime with MSVC\n\s+if: runner\.os == 'Windows' && \(github\.event_name != 'pull_request' \|\| github\.base_ref != 'main'\)/u,
+  );
+  assert.match(
+    build,
+    /if: runner\.os != 'Windows' && \(github\.event_name != 'pull_request' \|\| github\.base_ref != 'main'\)\n\s+env:\n\s+TN_PLAYTEST_ALLOW_SOFTWARE: "1"\n\s+run: pnpm --filter @threenative\/runtime-native native:verify:desktop/u,
+  );
+  for (const platform of ["Linux", "macOS", "Windows"])
+    assert.match(build, new RegExp(`platform: ${platform}`, "u"));
+  assert.match(
+    build,
+    /native-ccache-\$\{\{ runner\.os \}\}-\$\{\{ runner\.arch \}\}-\$\{\{ matrix\.platform \}\}-/u,
+  );
+});
+
 test("the tag-only publication rides nothing a proof run did not run", () => {
   // The finding-1 defect: RELEASE_REPOSITORY named the old repository, and only the tag run saw it.
   // Both routes now generate the lock from the same step, with the real repository and tag.
