@@ -1,6 +1,6 @@
 # PRD-985 — Scriptw compiles current Midway and current core again
 
-**Status:** NOT STARTED · **Owner:** João (follow-up, 2026-12-14) · **Follows:** PRD-974/975 (#907), PRD-976
+**Status:** DONE · **Owner:** João (follow-up, 2026-12-14) · **Follows:** PRD-974/975 (#907), PRD-976
 
 ## Problem
 
