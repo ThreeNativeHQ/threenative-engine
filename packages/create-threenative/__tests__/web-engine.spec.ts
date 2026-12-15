@@ -182,6 +182,7 @@ async function bootGenerated(root: string, options: IBoot) {
     sessionStorage: {
       getItem: (key: string) => stored.get(key) ?? null,
       setItem: (key: string, value: string) => stored.set(key, value),
+      removeItem: (key: string) => stored.delete(key),
     },
   });
   host.__tnWebEngineFallback = undefined;
@@ -540,6 +541,22 @@ describe("createWebEnginePlugin", () => {
       expect(bound).toBe(0);
       expect(reloads).toBe(1);
       expect(second.kind).toBe("threejs");
+      // It names the real reason, and it spends the handoff (PRD-984): the next manual reload tries the
+      // Wasm engine and WebGPU again instead of pinning the tab to the fallback for its whole life.
+      expect(second.fallback).toBe("TN_WASM_ABI_MISMATCH: facade 7, engine 8");
+      expect(second.stored.has("tnWebglFallback")).toBe(false);
+      const third = await run({
+        bind: () => {
+          bound++;
+          return abi();
+        },
+        reload: () => reloads++,
+        stored: second.stored,
+      });
+      expect(bound).toBe(1);
+      expect(third.engine).toBe("reloading");
+      expect(reloads).toBe(2);
+      reloads = 1;
       // A realm that cannot reload binds the Three.js engine in place, before any game module ran.
       const inPlace = await run({ bind: abi });
       expect(inPlace.kind).toBe("threejs");

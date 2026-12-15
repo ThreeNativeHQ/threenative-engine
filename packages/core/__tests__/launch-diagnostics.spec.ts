@@ -6,6 +6,7 @@ import {
   markLaunchRevealed,
   onLaunchFailure,
   reloadAfterGpuMemoryLoss,
+  reloadPageIntoWebglFallback,
   reportLaunchFailure,
   resetLaunchFailures,
   routeGpuMemoryReload,
@@ -340,6 +341,8 @@ describe("the Three.js engine as the final startup attempt", () => {
     resetLaunchFailures();
     vi.stubGlobal("__tnWebEngineFallback", "WebGPU device failed on previous attempt");
     expect(failOverToThreeEngine(shader)).toBe(false);
+    // The fallback page spent the one-shot flag on load (PRD-984); a worker's request cannot loop it.
+    expect(reloadPageIntoWebglFallback(shader)).toBe(false);
     expect(reload).not.toHaveBeenCalled();
   });
 

@@ -481,10 +481,15 @@ export function createWebEnginePlugin(options: IWebEngineOptions = {}): IWebEngi
         "  if (globalThis.__tnForceWebglFallback === true)",
         '    return { ok: false, reason: "forced WebGL2 fallback" };',
         '  if (/[?&]tnWebglFallback=1(?:&|$)/u.test(globalThis.location?.search ?? ""))',
-        '    return { ok: false, reason: "WebGPU device failed on previous attempt" };',
+        '    return { ok: false, reason: "the page asked for the Three.js engine (tnWebglFallback=1)" };',
+        // One-shot (PRD-984): this load runs the Three.js engine, and the next load tries the Wasm
+        // engine and WebGPU again, so one slow start never pins the tab for its whole life.
         "  try {",
-        '    if (globalThis.sessionStorage?.getItem("tnWebglFallback") === "1")',
-        '      return { ok: false, reason: "WebGPU device failed on previous attempt" };',
+        "    const __tnStore = globalThis.sessionStorage;",
+        '    if (__tnStore?.getItem("tnWebglFallback") === "1") {',
+        '      __tnStore.removeItem?.("tnWebglFallback");',
+        '      return { ok: false, reason: __tnStore.getItem("tnEngineFallbackReason") ?? "the Wasm engine failed on the previous load" };',
+        "    }",
         "  } catch {}",
         "  const gpu = globalThis.navigator?.gpu;",
         '  if (!gpu || typeof gpu.requestAdapter !== "function")',
