@@ -72,7 +72,8 @@ test("startup coverage requires a complete census through the first world draw",
   const census = {
     complete: true,
     warmUpSettled: { boundaryMs: 1, eventsSettled: 3 },
-    firstPresent: { boundaryMs: 2, eventsSettled: 3 },
+    firstPresent: { boundaryMs: 0, eventsSettled: 0 },
+    firstSceneDraw: { boundaryMs: 2, eventsSettled: 3 },
     counts: { creations: 3 },
   } as IPipelineCensus;
   expect(reconcileStartupWarmUp(report, census)).toMatchObject({
@@ -80,8 +81,14 @@ test("startup coverage requires a complete census through the first world draw",
     lateCreations: 0,
   });
   expect(
-    reconcileStartupWarmUp(report, { ...census, counts: { ...census.counts, creations: 5 } }),
+    reconcileStartupWarmUp(report, {
+      ...census,
+      firstSceneDraw: { boundaryMs: 2, eventsSettled: 5 },
+    }),
   ).toMatchObject({ status: "incomplete", lateCreations: 2 });
+  expect(reconcileStartupWarmUp(report, { ...census, firstSceneDraw: undefined })).toMatchObject({
+    status: "incomplete",
+  });
   expect(reconcileStartupWarmUp(report, undefined)).toMatchObject({ status: "unavailable" });
   expect(reconcileStartupWarmUp(report, { ...census, complete: false })).toMatchObject({
     status: "incomplete",

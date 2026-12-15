@@ -168,17 +168,17 @@ export function reconcileStartupWarmUp(
     return report.status === "complete"
       ? { ...report, status: "unavailable", reason: "pipeline census unavailable" }
       : report;
-  const { firstPresent, warmUpSettled } = census;
+  const { firstSceneDraw, warmUpSettled } = census;
   if (
     !census.complete ||
-    firstPresent === undefined ||
+    firstSceneDraw === undefined ||
     warmUpSettled === undefined ||
-    firstPresent.boundaryMs < warmUpSettled.boundaryMs
+    firstSceneDraw.boundaryMs < warmUpSettled.boundaryMs
   )
     return report.status === "complete"
       ? { ...report, status: "incomplete", reason: "missing complete first-draw observation" }
       : report;
-  const lateCreations = census.counts.creations - warmUpSettled.eventsSettled;
+  const lateCreations = firstSceneDraw.eventsSettled - warmUpSettled.eventsSettled;
   return {
     ...report,
     lateCreations,
@@ -1063,6 +1063,7 @@ export async function startGameWorld<TState extends object, TPhysics>(
       console.log('TN_STARTUP_WARMUP:{"skipped":"no-startup-cover"}');
     },
     observeFirstWorldDraw() {
+      renderer.markFirstSceneDraw?.();
       progress.warmUpStatus = reconcileStartupWarmUp(
         progress.warmUpStatus,
         readPipelineCensus(renderer),

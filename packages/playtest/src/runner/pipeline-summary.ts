@@ -96,6 +96,7 @@ export interface IPipelineCapture {
   readonly build?: Readonly<Record<string, unknown>>;
   readonly adapter?: Readonly<Record<string, unknown>>;
   readonly firstPresent?: { readonly boundaryMs: number; readonly eventsSettled: number };
+  readonly firstSceneDraw?: { readonly boundaryMs: number; readonly eventsSettled: number };
   readonly warmUpSettled?: {
     readonly boundaryMs: number;
     readonly eventsSettled: number;
@@ -166,6 +167,7 @@ export interface IPipelineWarmupSummary {
   readonly afterWarmUpSettled: number;
   readonly beforeFirstPresent: number;
   readonly eventsSettledAtFirstPresent?: number;
+  readonly eventsSettledAtFirstSceneDraw?: number;
   readonly eventsSettledAtWarmUpSettled?: number;
   readonly nodeBuildsAfterWarmUpSettled?: number;
   readonly renderPipelineCreationsAfterWarmUpSettled?: number;
@@ -645,6 +647,7 @@ export function summarizePipelineCapture(capture: IPipelineCapture): IPipelineSu
     capture.warmUpSettled === undefined || capture.counts.nodeBuilds === undefined
       ? undefined
       : capture.counts.nodeBuilds - capture.warmUpSettled.nodeBuilds;
+  const firstSceneDraw = capture.firstSceneDraw ?? capture.firstPresent;
   return {
     adapter: capture.adapter,
     ...(capture.boundary === undefined ? {} : { boundary: capture.boundary }),
@@ -682,10 +685,10 @@ export function summarizePipelineCapture(capture: IPipelineCapture): IPipelineSu
     source,
     warmup: {
       coverage:
-        capture.warmUpSettled === undefined || capture.firstPresent === undefined
+        capture.warmUpSettled === undefined || firstSceneDraw === undefined
           ? "unavailable"
           : !capture.complete ||
-              capture.firstPresent.boundaryMs < capture.warmUpSettled.boundaryMs ||
+              firstSceneDraw.boundaryMs < capture.warmUpSettled.boundaryMs ||
               afterWarmUpSettled > 0
             ? "incomplete"
             : "complete",
@@ -695,6 +698,9 @@ export function summarizePipelineCapture(capture: IPipelineCapture): IPipelineSu
       afterWarmUpSettled,
       unreported,
       ...(capture.firstPresent === undefined ? {} : { eventsSettledAtFirstPresent: capture.firstPresent.eventsSettled }),
+      ...(capture.firstSceneDraw === undefined
+        ? {}
+        : { eventsSettledAtFirstSceneDraw: capture.firstSceneDraw.eventsSettled }),
       ...(capture.warmUpSettled === undefined
         ? {}
         : {
@@ -847,6 +853,16 @@ function parseBrowserCapture(value: JsonRecord): IPipelineCapture {
         reasons.push("an event is marked after first present but settled before its boundary");
     }
   }
+  const firstSceneDraw = parseFirstPresent(value.firstSceneDraw, "firstSceneDraw");
+  if (firstSceneDraw !== undefined) {
+    const settledAtFirstSceneDraw = events.filter(
+      ({ settledMs }) => settledMs !== undefined && settledMs <= firstSceneDraw.boundaryMs,
+    ).length;
+    if (firstSceneDraw.eventsSettled !== settledAtFirstSceneDraw)
+      reasons.push("first-scene-draw settled count does not match event timings");
+    if (firstPresent !== undefined && firstSceneDraw.boundaryMs < firstPresent.boundaryMs)
+      reasons.push("first scene draw precedes the renderer's first present");
+  }
   const warmUpSettled = parseWarmUpSettled(value.warmUpSettled);
   const warmUpScopes = parseWarmUpScopes(value.warmUpScopes);
   if (warmUpSettled !== undefined) {
@@ -922,6 +938,7 @@ function parseBrowserCapture(value: JsonRecord): IPipelineCapture {
     ...(build === undefined ? {} : { build }),
     ...(adapter === undefined ? {} : { adapter }),
     ...(firstPresent === undefined ? {} : { firstPresent }),
+    ...(firstSceneDraw === undefined ? {} : { firstSceneDraw }),
     ...(warmUpSettled === undefined ? {} : { warmUpSettled }),
     ...(warmUpScopes === undefined ? {} : { warmUpScopes }),
     counts: declaredCounts,
@@ -1302,13 +1319,16 @@ function optionalLabel(value: unknown, label: string): { id?: number; name?: str
   return Object.keys(result).length === 0 ? undefined : result;
 }
 
-function parseFirstPresent(value: unknown): IPipelineCapture["firstPresent"] {
+function parseFirstPresent(
+  value: unknown,
+  field = "firstPresent",
+): IPipelineCapture["firstPresent"] {
   if (value === undefined) return undefined;
   const source = asRecord(value);
-  if (source === undefined) throw malformed("firstPresent is not an object");
+  if (source === undefined) throw malformed(`${field} is not an object`);
   return {
-    boundaryMs: nonNegativeNumber(source.boundaryMs, "firstPresent boundaryMs"),
-    eventsSettled: nonNegativeInteger(source.eventsSettled, "firstPresent eventsSettled"),
+    boundaryMs: nonNegativeNumber(source.boundaryMs, `${field} boundaryMs`),
+    eventsSettled: nonNegativeInteger(source.eventsSettled, `${field} eventsSettled`),
   };
 }
 

@@ -135,6 +135,8 @@ export interface IPipelineCensus {
     readonly boundaryMs: number;
     readonly eventsSettled: number;
   };
+  /** First accepted draw of the entered startup scene. Earlier covered draws can present. */
+  readonly firstSceneDraw?: { readonly boundaryMs: number; readonly eventsSettled: number };
   readonly warmUpSettled?: {
     readonly boundaryMs: number;
     readonly eventsSettled: number;
@@ -360,6 +362,7 @@ export class PipelineCensus {
   #unsupported = false;
   #firstPresentMs: number | undefined;
   #eventsSettledAtFirstPresent = 0;
+  #firstSceneDraw: IPipelineCensus["firstSceneDraw"];
   #warmUpSettledMs: number | undefined;
   #eventsSettledAtWarmUpSettled = 0;
   #nodeBuildsAtWarmUpSettled = 0;
@@ -746,6 +749,18 @@ export class PipelineCensus {
     ).length;
   }
 
+  /** Freeze the observed requests through the entered scene's first accepted draw. */
+  firstSceneDraw(): void {
+    if (this.#firstSceneDraw !== undefined) return;
+    const boundaryMs = this.#clock();
+    this.#firstSceneDraw = {
+      boundaryMs,
+      eventsSettled: this.#events.filter(
+        (event) => event.settledMs !== undefined && event.settledMs <= boundaryMs,
+      ).length,
+    };
+  }
+
   /** Mark the explicit shader warm-up as settled before the first measured world pass. */
   warmUpSettled(): void {
     if (this.#warmUpSettledMs !== undefined) return;
@@ -846,6 +861,9 @@ export class PipelineCensus {
               eventsSettled: this.#eventsSettledAtFirstPresent,
             },
           }),
+      ...(this.#firstSceneDraw === undefined
+        ? {}
+        : { firstSceneDraw: { ...this.#firstSceneDraw } }),
       ...(this.#warmUpSettledMs === undefined
         ? {}
         : {

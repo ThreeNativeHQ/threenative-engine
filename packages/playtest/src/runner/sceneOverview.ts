@@ -291,9 +291,8 @@ function startupWithCoverage(
   const warmup = startup.warmup;
   if (warmup === undefined)
     return { ...startup, warmup: { status: "unavailable", reason: "warm-up report missing" } };
-  if (pipeline?.complete === true && pipeline.warmup.eventsSettledAtWarmUpSettled !== undefined) {
-    const late = pipeline.warmup.afterWarmUpSettled;
-    if (late === 0) return startup;
+  if (pipeline?.warmup.coverage === "complete") return startup;
+  if (pipeline?.complete === true && pipeline.warmup.afterWarmUpSettled > 0) {
     return {
       ...startup,
       warmup: {

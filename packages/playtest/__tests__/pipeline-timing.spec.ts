@@ -446,6 +446,24 @@ describe("pipeline timing capture", () => {
     expect(summary.warmup.coverage).toBe("unavailable");
   });
 
+  it("uses the entered scene draw when the renderer drew under the cover before warm-up", () => {
+    const capture = parsePipelineCapture(browserCapture([
+      browserEvent({ beforeFirstPresent: false, beforeWarmUpSettled: true, nodeBuilds: 0 }),
+    ], {
+      firstPresent: { boundaryMs: 1, eventsSettled: 0 },
+      warmUpSettled: { boundaryMs: 3, eventsSettled: 1, renderPipelineCreations: 1, nodeBuilds: 0 },
+      firstSceneDraw: { boundaryMs: 4, eventsSettled: 1 },
+    }));
+    const summary = summarizePipelineCapture(capture);
+
+    expect(summary.complete).toBe(true);
+    expect(summary.warmup).toMatchObject({
+      coverage: "complete",
+      eventsSettledAtFirstPresent: 0,
+      eventsSettledAtFirstSceneDraw: 1,
+    });
+  });
+
   it("reports node builds and render creations after the warm-up boundary", () => {
     const events = [
       browserEvent({ nodeBuilds: 3, beforeWarmUpSettled: true }),

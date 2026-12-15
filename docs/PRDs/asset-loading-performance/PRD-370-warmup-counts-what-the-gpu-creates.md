@@ -122,6 +122,10 @@ progress or an indeterminate state, and doctor explains skip/late/incomplete out
 - Launch and doctor: wired at the first accepted world draw and the live startup bridge. The
   initial startup assertion failed before reconciliation existed. The scene-overview negative
   controls failed for a missing live census, absent warm-up, and missing distinct count labels.
+  The owned desktop Starter run also exposed that a world draw under the loader can precede
+  warm-up settlement. The census preserves that first-present marker and now separately records
+  the entered scene's first accepted draw. The boundary regression failed with the old marker
+  and passed after the change.
 - PRD-360 source `dbe029782b`: the no-cover path now logs an explicit skip. The landed
   `4e939bda1f` covered world-pass renderer and `da06260493` startup flow supply the equivalent
   first-use render. The two-worker Android ceiling is documented by the existing
@@ -129,7 +133,8 @@ progress or an indeterminate state, and doctor explains skip/late/incomplete out
   compile default and existing covered scheduling.
 - Compatibility: `IWarmUpReport.pipelines` stays a deprecated candidate-count alias.
   Startup markers report `candidates` and `observed` directly. The v1 census
-  `counts.creations` wire field counts requests, including failed and pending work.
+  `counts.creations` wire field counts requests, including failed and pending work. Its optional
+  `firstSceneDraw` receipt carries a monotonic boundary and reconciled settled-event count.
 - Original town proof subject: the recorded `sandbox/prd360-bayview-live` directory is absent.
   The available alternate Bayview copy differs from the frozen source manifest. Starter kit
   tests can verify the shipped paths, but cannot close the original-town checkbox.
