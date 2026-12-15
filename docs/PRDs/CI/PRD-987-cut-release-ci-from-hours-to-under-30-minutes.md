@@ -138,7 +138,7 @@ flowchart LR
 Decided by the executing agent under the owner's blanket instruction to decide open questions:
 
 - **#1 `template-engine-cost`:** retired (applied) — the nightly per-kit matrix stayed 0% green on hosted SwiftShader while burning 238.7 machine-minutes/night; the job, its plan/admission/reuse entries and the nightly exception were removed, and the deterministic GPU `benchmark` job remains the engine-cost gate (553 CI-tooling tests passed).
-- **#2 `native:verify:desktop` in release `build` jobs:** declined for now; native-release proof runs still verify the binaries they publish. Revisit if AC-3 native-release exceeds 20 minutes after the single-pack and label-gate cuts.
+- **#2 `native:verify:desktop` in release `build` jobs:** adopted (2026-12-15, revisited after the measured promotion proof ran ~46 minutes): when `native-platforms` has already proven the desktop suite on the same PR tree, `native-release.yml` now smoke-checks the release binaries instead (`release desktop binary smoke`: runtime `--version`, `mystral-tools` presence, 300-frame launch with the existing marker/screenshot checks via `packages/runtime-native/scripts/verify-desktop-binary-smoke.mjs`). Tag rebuilds and non-promotion routes keep the full desktop suite. Desktop third-party dependencies and the ccache namespace (`native-third-party-*`, `native-ccache-<os>-<arch>-<platform>-*`, `native-rust-cache`) are restored so the proof reuses what the base branch's `native-platforms` desktop matrix already built.
 - **#3 `native-release.yml` trigger storm:** adopted — every pull-request proof needs the `release-proof` label (including a `develop -> main` promotion); applied in `native-release.yml`, `native-release-proof.spec.ts`, `ci-structure.spec.ts`.
 - **#4 51 offline `unreal-look-*` specs:** declined — keep them on every unit shard; weighted shard assignment balances them, and path-scoping risks a look regression escaping a unit run.
 - **#5 `merge_group` template fanout:** declined for now — preserve exhaustive kit coverage on queue entries; batching already cut 37 jobs to 8.
@@ -147,7 +147,7 @@ Decided by the executing agent under the owner's blanket instruction to decide o
 ## Blocked on
 
 - Track B policy/tradeoff items #1–#6: decided on 2026-12-15 (see Track B decisions above; #3 applied, others declined/deferred with reasons).
-- Live macOS/Windows/Android/npm-release promotion timing verification for AC-3 — only obtainable from a real `Release 0.3.x` cohort on GitHub Actions. AC-2 is locally proven; PRD-904 Phase 2's one green live `integration` run is the other live-only confirmation.
+- Live macOS/Windows/Android/npm-release promotion timing verification for AC-3 — only obtainable from a real `Release 0.3.x` cohort on GitHub Actions. AC-2 is locally proven; PRD-904 Phase 2's live green `integration` run is recorded in run `49646963767` (`integration / standalone lanes` + `integration / Verify required integration receipts` both succeeded).
 
 ## Integration Ledger
 
