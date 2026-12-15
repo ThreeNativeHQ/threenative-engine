@@ -4,7 +4,7 @@ import { join } from "node:path";
 import ts from "typescript";
 import { defineWgslFn } from "../../../three-native/src/wgsl-fn.ts";
 
-const constants = "positionPrevious cameraNear cameraFar depth normalGeometry frameGroup renderGroup objectGroup screenCoordinate normalLocal modelWorldMatrix cameraPosition cameraProjectionMatrix cameraViewMatrix cameraWorldMatrix instanceIndex vertexIndex materialColor materialEmissive materialMetalness materialRoughness frontFacing faceDirection diffuseColor normalView normalWorld normalWorldGeometry positionGeometry positionLocal positionViewDirection positionWorld positionWorldDirection screenSize screenUV time deltaTime viewportLinearDepth";
+const constants = "positionPrevious positionView normalViewGeometry cameraNear cameraFar depth normalGeometry frameGroup renderGroup objectGroup screenCoordinate normalLocal modelWorldMatrix cameraPosition cameraProjectionMatrix cameraViewMatrix cameraWorldMatrix instanceIndex vertexIndex materialColor materialEmissive materialMetalness materialRoughness frontFacing faceDirection diffuseColor normalView normalWorld normalWorldGeometry positionGeometry positionLocal positionViewDirection positionWorld positionWorldDirection screenSize screenUV time deltaTime viewportLinearDepth";
 const functions = "distance viewportSharedTexture viewportDepthTexture bloom toneMappingColor sign log div mul sub mat2 Break Continue property mod fwidth cross atan sqrt transformNormalToView oneMinus mx_noise_float mx_worley_noise_float mx_worley_noise_vec2 abs add bumpMap normalMap transformDirection atomicAdd atomicLoad atomicStore inverse clamp color convertToTexture storageTexture textureStore cos dFdx dFdy dot exp exp2 float floor fract getViewPosition hash int ivec2 length lightShadowMatrix linearDepth log2 logarithmicDepthToViewZ luminance max min mix nodeObject normalize pow reflect refract renderOutput saturate saturation select sin smoothstep step texture texture3D textureLoad textureSize uint uv uvec2 varying vec2 vec3 vec4 viewZToOrthographicDepth viewZToPerspectiveDepth";
 const methods = "transformNormalByViewMatrix transformNormalByInverseViewMatrix reciprocal not step sign cross setName subAssign log log2 dFdx dFdy reflect exp2 acos addAssign and asin atan bias ceil cos distance floor fract greaterThanEqual length lessThanEqual level mod mulAssign or sample sqrt toUint transformDirection abs add assign clamp compute div dot equal notEqual exp greaterThan lessThan max min mix mul negate normalize oneMinus pow select sin smoothstep sub toVar";
 const swizzles = "xyx xyy yxy yyx xxx yzx zyx zx gb ba zw rg zy x y z w xy xz yz xyz rgb r g b a";
@@ -204,6 +204,21 @@ export function triplanarTexture(textureXNode:TslNode, textureYNode:TslNode | nu
   const z = textureZNode === null ? textureXNode : textureZNode;
   return tslCall("triplanarTexture", 0, [textureXNode, y, z, scaleNode, positionNode, normalNode]);
 }
+// three's lights([...]): the native TSL call takes each light as its own argument.
+export function lights(list:readonly TslArg[]):TslNode {
+  return tslCall("lights", 0, [...list]);
+}
+// three's equirectUV(direction): the spherical UV of a direction, used to sample an equirectangular map.
+export function equirectUV(direction:TslArg):TslNode {
+  const d = typeof direction === "number" ? vec3(direction) : direction as TslNode;
+  return vec2(
+    atan(d.z, d.x).mul(0.15915494309189535).add(0.5),
+    tslCall("asin", 0, [clamp(d.y, -1, 1)]).mul(0.3183098861837907).add(0.5),
+  );
+}
+// three's normalFlat: the geometric normal from the fragment's view-space derivatives.
+export const normalFlat:TslNode = normalize(cross(dFdx(positionView), dFdy(positionView)));
+
 export const metalness = materialMetalness;
 export const roughness = materialRoughness;
 export const modelWorldMatrixInverse = inverse(modelWorldMatrix);

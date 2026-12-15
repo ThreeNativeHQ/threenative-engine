@@ -742,6 +742,7 @@ export function nativeKit(out, entry, packages, lifecycle) {
   let storage=false;
   let audio=false;let timers=false;
   let pointer=false;
+  let threeExtras=false;
   const visited = new Set();
   function stage(file) {
     if (visited.has(file.fileName)) return;
@@ -753,6 +754,67 @@ export function nativeKit(out, entry, packages, lifecycle) {
     let code=file === game ? edit(game.text, edits) : stageScene(file, assets);
     // A style import is Vite's, not the player's: the native shell has no CSS pipeline.
     code=code.replace(/^\s*import\s+["'][^"']+\.css["'];?\s*$/gm,"");
+    // Native player facades for Three exports the engine does not put in the scriptw catalog.
+    const nativeExtras = new Set(["TextureLoader", "AudioLoader", "MeshLambertNodeMaterial"]);
+    if ([...nativeExtras].some((name) => code.includes(name))) {
+      const sourceFile = ts.createSourceFile(target, code, ts.ScriptTarget.Latest, true);
+      const importEdits = [];
+      const moved = new Set();
+      const changed = [];
+      for (const statement of sourceFile.statements) {
+        if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
+        const moduleName = statement.moduleSpecifier.text;
+        if (moduleName !== "three" && moduleName !== "three/webgpu") continue;
+        const clause = statement.importClause;
+        const named = clause?.namedBindings;
+        if (!clause || !named) continue;
+        if (ts.isNamespaceImport(named)) {
+          const namespace = named.name.text;
+          for (const exported of nativeExtras) {
+            const re = new RegExp(`\\b${namespace}\\s*\\.\\s*${exported}\\b`, "g");
+            let found = false;
+            for (const match of code.matchAll(re)) {
+              found = true;
+              importEdits.push([match.index, match.index + match[0].length, `__tn_${exported}`]);
+            }
+            if (found) {
+              moved.add(`${exported} as __tn_${exported}`);
+              if (exported === "AudioLoader") audio = true;
+              changed.push(exported);
+            }
+          }
+          continue;
+        }
+        if (!ts.isNamedImports(named)) continue;
+        const keep = [];
+        const local = [];
+        for (const element of named.elements) {
+          const exported = element.propertyName?.text ?? element.name.text;
+          if (nativeExtras.has(exported)) {
+            moved.add(element.name.text === exported ? exported : `${exported} as ${element.name.text}`);
+            if (exported === "AudioLoader") audio = true;
+            local.push(element.name.text);
+          } else keep.push(element.getText());
+        }
+        if (!local.length) continue;
+        changed.push(...local);
+        const parts = [];
+        if (clause.name) parts.push(clause.name.text);
+        if (keep.length) parts.push(`{ ${keep.join(", ")} }`);
+        importEdits.push([
+          statement.getStart(),
+          statement.end,
+          parts.length ? `import ${clause.isTypeOnly ? "type " : ""}${parts.join(", ")} from ${JSON.stringify(moduleName)};` : "",
+        ]);
+      }
+      if (importEdits.length) {
+        threeExtras = true;
+        const rel = relative(dirname(target), join(dest, "native-three-extras.ts"))
+          .replace(/\\/g, "/").replace(/\.ts$/, ".js");
+        const specifier = rel.startsWith(".") ? rel : `./${rel}`;
+        code = edit(code, importEdits) + `\nimport { ${[...moved].join(", ")} } from ${JSON.stringify(specifier)};\n`;
+      }
+    }
     if (code.includes("globalThis.localStorage")) {
       const access=[];
       function visit(n){
@@ -804,6 +866,61 @@ export function nativeKit(out, entry, packages, lifecycle) {
     }
   }
   stage(game);
+  if (threeExtras) writeFileSync(join(dest, "native-three-extras.ts"), `import { Texture } from "three";
+import { MeshStandardNodeMaterial } from "three/webgpu";
+${audio ? 'import type { AudioBuffer } from "player-audio";\nimport { decodeAudio } from "player-audio";\n' : ""}
+declare function playerLoad(path: Uint8Array): bigint;
+declare function playerPoll(asset: bigint): number;
+declare function playerCopy(asset: bigint, out: Uint8Array): boolean;
+declare function playerDecodeImage(textureId: number, bytes: Uint8Array): number;
+async function readAsset(path: string): Promise<Uint8Array> {
+  const assetPath = path.startsWith("/") ? path.slice(1) : path;
+  const asset = playerLoad(new TextEncoder().encode(assetPath));
+  if (asset === 0n) throw new Error("TN_PLAYER_LOAD " + path);
+  for (;;) {
+    const size = playerPoll(asset);
+    if (size < 0) throw new Error("TN_PLAYER_ASSET " + path);
+    if (size > 0) {
+      const out = new Uint8Array(size);
+      if (!playerCopy(asset, out)) throw new Error("TN_PLAYER_COPY " + path);
+      return out;
+    }
+    await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
+  }
+}
+export class TextureLoader {
+  private path = "";
+  setPath(path: string): this { this.path = path; return this; }
+  setCrossOrigin(): this { return this; }
+  load(url: string, onLoad?: (texture: Texture) => void, _onProgress?: unknown, onError?: (error: unknown) => void): Texture {
+    const texture = new Texture();
+    void this.readInto(texture, this.path + url).then(() => { onLoad?.(texture); }, (error) => {
+      if (onError) onError(error);
+    });
+    return texture;
+  }
+  async loadAsync(url: string): Promise<Texture> {
+    const texture = new Texture();
+    await this.readInto(texture, this.path + url);
+    return texture;
+  }
+  private async readInto(texture: Texture, url: string): Promise<void> {
+    const bytes = await readAsset(url);
+    if (!playerDecodeImage(texture.handle.id, bytes)) {
+      texture.dispose();
+      throw new Error("TN_NATIVE_IMAGE_DECODE " + url);
+    }
+  }
+}
+${audio ? `export class AudioLoader {
+  load(_url: string, _onLoad?: (buffer: AudioBuffer) => void, _onProgress?: unknown, _onError?: (error: unknown) => void): void {}
+  async loadAsync(url: string): Promise<AudioBuffer> {
+    const bytes = await readAsset(url);
+    return decodeAudio(bytes, url);
+  }
+}
+` : ""}export class MeshLambertNodeMaterial extends MeshStandardNodeMaterial {}
+`);
   if (midwayUserDataUsed()) writeFileSync(join(dest, "midway-user-data.ts"), MIDWAY_USER_DATA);
   const scriptw = parse(join(packages, "core/src/scriptw.ts"));
   const context = join(out,"context.ts");
