@@ -183,10 +183,16 @@ function stageMesh(source) {
     }
     return values;
   }`);
-  return block.replace(/export class Mesh(<.*>) extends Object3D \{/, `export class MeshBase extends Object3D {
+  return block
+    .replace(/export class Mesh(<.*>) extends Object3D \{/, `export class MeshBase extends Object3D {
 ${slots.join("\n")}
 }
-export class Mesh$1 extends MeshBase {`);
+export class Mesh$1 extends MeshBase {`)
+    // Scriptw generic subclass instantiations drop inherited methods (Object3D.add calls
+    // Mesh.dispatchEvent); emit one concrete, non-generic Mesh class.
+    .replace(/export class Mesh(<.*>) extends MeshBase \{/, "export class Mesh extends MeshBase {")
+    .replaceAll("TGeometry", "BufferGeometry")
+    .replaceAll("TMaterial", "Material | Material[]");
 }
 
 // A traversal can encounter InstancedMesh as well as a plain Mesh. Preserve

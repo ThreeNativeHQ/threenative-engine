@@ -239,7 +239,8 @@ export class GLTFLoader {
   setKTX2Loader(_decoder?: unknown): this { return this; }
   async loadAsync(path:string):Promise<GLTF> {
     const assetPath=path.startsWith("/") ? path.slice(1) : path;
-    const asset=playerLoad(new TextEncoder().encode(assetPath));
+    let asset=playerLoad(new TextEncoder().encode(assetPath));
+    if(asset===0n) asset=playerLoad(new TextEncoder().encode("public/"+assetPath));
     if(asset===0n) throw new Error("TN_PLAYER_LOAD "+path);
     for(;;){
       const size=playerPoll(asset);

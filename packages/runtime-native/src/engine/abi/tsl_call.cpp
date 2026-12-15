@@ -1269,25 +1269,31 @@ g::Node tslCall(const std::string& name, const TslArg* receiver, const std::vect
         const g::Node cz = g::mul(sample(texZ, g::mul(g::swizzle(position, "xy"), scale)), g::swizzle(weights, "z"));
         return g::add(g::add(cx, cy), cz);
     }
-    // r187's bumpMap(textureNode, scale = 1, normal = normalView) (display/BumpMapNode.js, Mikkelsen's
-    // unparametrized bump): the height's screen-space gradient from forward differences of the texture at its own
-    // uv, then perturbNormalArb over positionView. standard.cpp bumpedNormal runs the same steps for a bumpMap map.
+    // r187's bumpMap(heightNode, scale = 1, normal = normalView) (display/BumpMapNode.js, Mikkelsen's
+    // unparametrized bump): a texture height takes forward differences at its own uv; an arbitrary height node
+    // takes its screen-space derivatives directly. Then perturbNormalArb over positionView.
     if (!method && name == "bumpMap") {
         if (args.empty() || args.size() > 3) throw std::runtime_error("expected 1 to 3 arguments");
         const g::Node map = arg(0);
-        if (!map || map->kind != g::Kind::Texture || map->args.empty())
-            throw std::runtime_error("bumpMap requires a texture node");
+        if (!map) throw std::runtime_error("bumpMap requires a height node");
         const g::Node scale = args.size() > 1 ? arg(1) : g::float_(1);
         const g::Node normal = args.size() > 2 ? arg(2) : g::normalize(g::varying("normalView", Type::vec(3)));
-        const g::Node uv = map->args[0];
-        const auto height = [&](const g::Node& at) {
-            auto sampled = std::make_shared<g::NodeData>(*map);
-            sampled->args[0] = at;
-            return g::swizzle(sampled, "x");
-        };
-        const g::Node Hll = height(uv);
-        const g::Node dHdx = g::mul(g::sub(height(g::add(uv, g::dFdx(uv))), Hll), scale);
-        const g::Node dHdy = g::mul(g::sub(height(g::add(uv, g::dFdy(uv))), Hll), scale);
+        g::Node dHdx;
+        g::Node dHdy;
+        if (map->kind == g::Kind::Texture && !map->args.empty()) {
+            const g::Node uv = map->args[0];
+            const auto height = [&](const g::Node& at) {
+                auto sampled = std::make_shared<g::NodeData>(*map);
+                sampled->args[0] = at;
+                return g::swizzle(sampled, "x");
+            };
+            const g::Node Hll = height(uv);
+            dHdx = g::mul(g::sub(height(g::add(uv, g::dFdx(uv))), Hll), scale);
+            dHdy = g::mul(g::sub(height(g::add(uv, g::dFdy(uv))), Hll), scale);
+        } else {
+            dHdx = g::mul(g::dFdx(map), scale);
+            dHdy = g::mul(g::dFdy(map), scale);
+        }
         const g::Node eye = g::varying("positionView", Type::vec(3));
         const g::Node sigmaX = g::normalize(g::dFdx(eye));
         const g::Node sigmaY = g::normalize(g::dFdy(eye));

@@ -835,9 +835,13 @@ export function createCast(`)
           "if (pending !== undefined) pending.exit(undefined as unknown as ICtx)")
         .replace("r.battle.events.push({kind:'rifle',x:r.x+offset,z:-80,time:r.battle.time,\n            ...{tracer:true,incoming:true,tx:r.x+offset*.4,tz:18,yaw:0}})", "r.battle.events.push({kind:'rifle',x:r.x+offset,z:-80,time:r.battle.time,\n            tracer:true,incoming:true,tx:r.x+offset*.4,tz:18,yaw:0})");
     }
+    // Vite resolves source-relative asset URLs; native staging uses the asset-root path.
+    code = code.replace(/new URL\(\s*(['"])(?:\.\.\/)+assets\/([^'"]+)\1\s*,\s*import\.meta\.url\s*\)\.href/g, '"/assets/$2"');
     // `Pick<ICtx, ...>` is a record to scriptw; games pass the KitContext instance.
     code = code.replace(/Pick<ICtx,\s*[^>]*>/g, "ICtx");
     if (file.fileName.endsWith('/battle.js')) {
+      code = code.replace("  const village = i === reserve ? villages[1] : villages[Math.floor((i - beachCount) / villagePatrols.length)]\n  const patrol = i === reserve ? [3, -2.6] : villagePatrols[(i - beachCount) % villagePatrols.length]",
+          "  const village = i < beachCount || i > reserve ? undefined : i === reserve ? villages[1] : villages[Math.floor((i - beachCount) / villagePatrols.length)]\n  const patrol = village ? (i === reserve ? [3, -2.6] : villagePatrols[(i - beachCount) % villagePatrols.length]) : [0, 0]");
       code = code.replace("/** @type {{kind:string,x:number,y?:number,z:number,time:number}[]} */",
         "/** @type {{kind:string,x:number,y?:number,z:number,time:number,surface?:string,yaw?:number,tracer?:boolean,tx?:number,ty?:number,tz?:number,incoming?:boolean,actor?:number,post?:number,index?:number,miss?:object}[]} */");
     }
@@ -951,7 +955,9 @@ export function createCast(`)
     }
     if (file.fileName.endsWith('/sea.ts')) {
       code = code.replace("export function transportBounds(bounds: T.Vector4, { x, z }: { x: number; z: number }) {",
-        "export function transportBounds(bounds: T.Vector4, at: T.Vector3) {\n  const x = at.x, z = at.z");
+        "export function transportBounds(bounds: T.Vector4, at: T.Vector3) {\n  const x = at.x, z = at.z")
+        .replace("texture(sky, equirectUV(direction).add(vec2(0.138, 0)), float(mip)).rgb",
+          "texture(sky, equirectUV(direction).add(vec2(0.138, 0))).level(float(mip)).rgb");
     }
     if (file.fileName.endsWith('/effects.ts')) {
       code = code.replace("      const { x, z } = battle.tanks[i]\n      return (x - camera.position.x) ** 2 + (z - camera.position.z) ** 2",
@@ -1184,7 +1190,8 @@ declare function playerCopy(asset: bigint, out: Uint8Array): boolean;
 declare function playerDecodeImage(textureId: number, bytes: Uint8Array): number;
 async function readAsset(path: string): Promise<Uint8Array> {
   const assetPath = path.startsWith("/") ? path.slice(1) : path;
-  const asset = playerLoad(new TextEncoder().encode(assetPath));
+  let asset = playerLoad(new TextEncoder().encode(assetPath));
+  if (asset === 0n) asset = playerLoad(new TextEncoder().encode("public/" + assetPath));
   if (asset === 0n) throw new Error("TN_PLAYER_LOAD " + path);
   for (;;) {
     const size = playerPoll(asset);

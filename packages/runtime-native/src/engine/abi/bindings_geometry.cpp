@@ -601,6 +601,19 @@ void registerBufferGeometry(ClassBinding& b) {
         size_t at = 0;
         return parameterValue(json, at);
     };
+    for (const char* field : {"width", "height", "depth", "widthSegments", "heightSegments", "depthSegments",
+                              "radius", "radiusTop", "radiusBottom", "radialSegments", "segments",
+                              "openEnded", "phiStart", "phiLength", "thetaStart", "thetaLength",
+                              "thetaSegments", "phiSegments", "innerRadius", "outerRadius", "tube",
+                              "tubularSegments", "arc", "detail", "capSegments", "points", "p", "q"}) {
+        b.getters[std::string("parameters.") + field] = [field](void* self) {
+            const auto& parameters = as<BufferGeometry>(self)->parameters;
+            const auto found = parameters.find(field);
+            if (found == parameters.end()) throw Unsupported{std::string("this geometry has no parameter ") + field};
+            size_t at = 0;
+            return parameterValue(found->second, at);
+        };
+    }
     b.getters["attributes.position.array"] = [](void* self) {
         return attributeArray(*as<BufferGeometry>(self), "position");
     };
