@@ -828,7 +828,7 @@ the criterion's own vsync-capped number stands as recorded in the archived PRD.
 patch to pinned wgpu-native `v25.0.2.2` exposes the existing Rust cache implementation through C,
 including feature request/mapping, strict import, owned byte export and render/compute descriptor
 attachment. No production dependency, host lifecycle, game or Android APK received this patch.
-The [updated PRD](../PRDs/assets/PRD-368-compiled-pipelines-survive-a-relaunch.md) owns remaining work.
+The [updated PRD](../PRDs/asset-loading-performance/PRD-368-compiled-pipelines-survive-a-relaunch.md) owns remaining work.
 
 Retained reproduction inputs: [upstream patch](startup-measure-reduce-2026-09-09/pipeline-cache-spike/wgpu-native-v25.0.2.2-cache.patch),
 [C++ probe](startup-measure-reduce-2026-09-09/pipeline-cache-spike/cache_probe.cpp),

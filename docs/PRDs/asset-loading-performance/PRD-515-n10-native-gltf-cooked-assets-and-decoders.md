@@ -4,8 +4,8 @@
 **Priority:** P2 — Wave 3: glTF ingest, the cooked package format and the decoders; 7 open boxes.
 **Complexity:** 4 — parser reuse, but scene construction, a cooked package format and decoder qualification are all new and face untrusted input
 **Owner:** João
-**Work package:** N10 — [native-engine batch](README.md)
-**Depends on:** [PRD-508 (N06)](PRD-508-n06-native-scene-graph-transforms-cameras-geometry.md), [PRD-509 (N07)](PRD-509-n07-gpu-resources-presentation-and-device-loss.md)
+**Work package:** N10 — [native-engine batch](../native-engine/README.md)
+**Depends on:** [PRD-508 (N06)](../native-engine/PRD-508-n06-native-scene-graph-transforms-cameras-geometry.md), [PRD-509 (N07)](../native-engine/PRD-509-n07-gpu-resources-presentation-and-device-loss.md)
 
 ## Context
 
@@ -22,9 +22,9 @@
 
 ## Out of scope
 
-- Streaming admission, world packages and budgets: [N13](N13-native-streaming-and-world/README.md)
-- Animation evaluation of the loaded clips: [N11](N11-native-animation/README.md)
-- Material shading parity: [PRD-514 (N09)](PRD-514-n09-native-renderer-and-standard-materials.md)
+- Streaming admission, world packages and budgets: [N13](../native-engine/N13-native-streaming-and-world/README.md)
+- Animation evaluation of the loaded clips: [N11](../native-engine/N11-native-animation/README.md)
+- Material shading parity: [PRD-514 (N09)](../native-engine/PRD-514-n09-native-renderer-and-standard-materials.md)
 
 ## Execution Phases
 
