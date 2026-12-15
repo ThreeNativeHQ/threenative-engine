@@ -371,6 +371,12 @@ export interface IThreeNativeConfig {
      */
     readonly priority?: "game" | "normal";
     /**
+     * GPU of a shipped desktop game (PRD-986). `"discrete"`, the default, asks for the high-performance
+     * adapter (the discrete GPU of a hybrid laptop); `"integrated"` asks for the low-power one. The player
+     * reports the choice on its `TN_PLAYER_GPU` line. A web build ignores it.
+     */
+    readonly gpu?: "discrete" | "integrated";
+    /**
      * Maximum native presentation rate in frames per second. Left out, it follows the display's own
      * refresh rate capped at 120 on desktop and web, and stays 60 on mobile where the ceiling is
      * power and heat; the resolved value and its source are reported on every `TN_FRAME_BUDGET`

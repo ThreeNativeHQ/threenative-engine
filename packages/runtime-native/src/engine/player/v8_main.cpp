@@ -1669,6 +1669,9 @@ bool V8Game::start(const std::string& path, std::string& error) {
                 auto* game = static_cast<V8Game*>(info.Data().As<v8::External>()->Value());
                 if (game->adapter_) game->adapter_->enableGcTelemetry();
                 put("gcPauses", w.gcPauses);
+                put("gcMajorPauses", w.gcMajorPauses);
+                put("gcInFramePauses", w.gcInFramePauses);
+                put("gcMajorInFramePauses", w.gcMajorInFramePauses);
                 result->Set(context, v8str(isolate, "gcPauseMs"),
                     v8::Number::New(isolate, double(w.gcPauseMicros.load(std::memory_order_relaxed)) / 1000)).Check();
             }
@@ -2167,7 +2170,9 @@ void V8Game::safePoint() {
     v8::Isolate::Scope isolateScope(isolate_);
     v8::HandleScope scope(isolate_);
     pollCompilations();
-    isolate_->PerformMicrotaskCheckpoint();
+    // PRD-986: run V8's foreground tasks (the scavenge job, incremental marking steps and finalization) here,
+    // between frames, then the microtasks. Unpumped, V8 collects only when an allocation fails: inside a frame.
+    services_->processMicrotasks();
     adapter_->collect();
 }
 
@@ -2296,6 +2301,7 @@ int main(int argc, char** argv) {
                 {flags::PlayerHeight.name, &flags::read<flags::PlayerHeight>},
                 {flags::PlayerTitle.name, &flags::read<flags::PlayerTitle>},
                 {flags::PlayerPriority.name, &flags::read<flags::PlayerPriority>},
+                {flags::PlayerGpu.name, &flags::read<flags::PlayerGpu>},
                 {flags::PlayerFullscreen.name, &flags::read<flags::PlayerFullscreen>},
                 {flags::PlayerMaximized.name, &flags::read<flags::PlayerMaximized>},
                 {flags::PlayerResizable.name, &flags::read<flags::PlayerResizable>},

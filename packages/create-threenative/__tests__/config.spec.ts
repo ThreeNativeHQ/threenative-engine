@@ -337,7 +337,7 @@ describe("threenative.config.ts", () => {
       root,
       `export default {
         app: { id: "com.studio.fox", name: "Fox", version: "1.2.3", build: 7, icon: "icon.png" },
-        display: { orientation: "portrait", fullscreen: false, keepScreenOn: true, priority: "normal", maxFps: 120 },
+        display: { orientation: "portrait", fullscreen: false, keepScreenOn: true, priority: "normal", gpu: "integrated", maxFps: 120 },
         window: {
           title: "Fox Desktop",
           width: 1024,
@@ -358,6 +358,7 @@ describe("threenative.config.ts", () => {
         fullscreen: false,
         keepScreenOn: true,
         priority: "normal",
+        gpu: "integrated",
         maxFps: 120,
       },
       window: {
@@ -418,6 +419,7 @@ describe("threenative.config.ts", () => {
         fullscreen: true,
         keepScreenOn: false,
         priority: "game",
+        gpu: "discrete",
         maxFps: 60,
       },
       window: { title: "fox-game", width: 1280, height: 720, maximized: false, resizable: true },
@@ -1050,6 +1052,15 @@ describe("threenative.config.ts", () => {
       const root = await project();
       await config(root, `export default { display: { priority: ${JSON.stringify(priority)} } };`);
       await expect(loadConfig(root)).rejects.toThrow(/TN_CONFIG_PRIORITY_INVALID/u);
+    },
+  );
+
+  it.each(["nvidia", "", true])(
+    "rejects invalid display.gpu %j with the named code",
+    async (gpu) => {
+      const root = await project();
+      await config(root, `export default { display: { gpu: ${JSON.stringify(gpu)} } };`);
+      await expect(loadConfig(root)).rejects.toThrow(/TN_CONFIG_GPU_INVALID/u);
     },
   );
 

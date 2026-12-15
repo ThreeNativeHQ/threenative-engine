@@ -98,3 +98,40 @@ read `TN_PROCESS_PRIORITY game=-4 background=10 batch=21/21 source=setpriority a
 `/proc/<pid>/task/*/stat` read 19 threads at policy 3 (`SCHED_BATCH`). `display.priority: "normal"`
 (manifest `TN_PRIORITY`) read `batch=0/20 source=none adpf=off override=normal`. A physical device is
 not covered by this record.
+
+## GC between frames and pacing under load (PRD-986) — 2026-12-14
+
+The owned V8 player never pumped V8's foreground task queue, so the scavenge job and
+incremental-marking finalization only ran when an allocation failed: inside the game's frame work.
+`V8Game::safePoint` now calls `services_->processMicrotasks()` (it pumps the isolate's message loop,
+then the microtask checkpoint) at the host's between-frames safe point, and the player frame sample
+reports `gcMajorPauses`, `gcInFramePauses` and `gcMajorInFramePauses` through `__tnEngineCounters`
+(`TN_FRAME_BUDGET.counters.engine`).
+
+On the Debian laptop (Iris Xe, real display, the gate under `systemd-run --user` so rtkit grants
+nice −10) the 20 s synthetic gate scene went from 225/225 GC pauses inside a frame (14 major) to
+0/400 (0 major). A 60 s steady-state run of the shooter kit bundle measured `majorInFrame=0` in
+both arms (idle: 86 pauses, 3 major, 1 in frame; loaded: 79 pauses, 0 major, 1 in frame), and 0 in
+all four runs of a repeated 2-per-arm run. `tests/native-engine/player-load-pacing.mjs <player>
+[--game <bundle.js>]` alternates idle and one busy loop per CPU at nice 0 and fails when the median
+loaded p99 exceeds the median idle p99 by more than 15%. After the fix it PASSes at 1.087 and 1.120
+(idle p99 18.22/17.99 ms, loaded 19.80/20.15 ms); the red arms FAIL: before the fix 1.491/1.496
+(idle 21.35 ms, loaded 31.83/31.94 ms), and after the fix with `TN_PLAYER_PRIORITY=normal` 1.200
+(before with normal 1.186). On the real shooter kit the gate FAILs: ratio 1.169 (60 s, 1 run per
+arm) and 1.235 (2 runs per arm: idle p99 24.72 ms, loaded 30.52 ms), where the idle p99 is itself
+far above the 16.7 ms vsync; before the GC fix the same kit read 1.602 (idle 19.94 ms, loaded
+31.95 ms, all 64 GC pauses of a run in frame). With the nice +10 lowering skipped (a temporary,
+uncommitted `TN_PLAYER_NO_LOWER` check in `ThreadPlacement::lower`; the raise kept) the same 60 s
+shooter gate, 2 runs per arm, PASSes at 0.975 (idle p99 26.09 ms, loaded 25.44 ms): the lowering
+is the cause of the loaded tail. Threads of the loaded player: game thread, `tn-gpu` and `tn-render`
+at −10; 16 `V8 DefaultWorke` threads, `WSI swapchain q`/`WSI swapchain e` and 10 unnamed player
+threads at +10; Mesa's own `tn-nati:disk$0` and `tn-nat:traceq0` at 19. Which class starves the
+frame is not yet isolated.
+
+Windows (fixes 1 and 3): the player executable exports `NvOptimusEnablement=1` and
+`AmdPowerXpressRequestHighPerformance=1`, checked on a cross-compiled object with `llvm-objdump -p`
+by `tests/native-engine/windows-scheduling-cross.mjs`, and `display.gpu: "integrated"`
+(`TN_PLAYER_GPU=integrated`) picks the low-power adapter Dawn asks for (`TN_PLAYER_GPU
+preference=... override=...` in the Linux player log). The MMCSS "Games" join helper registers
+under Wine and exits 3 without avrt.dll; `run.cpp`'s Windows branch has not compiled or run on
+Windows, so no Windows pacing or MMCSS result is claimed here.

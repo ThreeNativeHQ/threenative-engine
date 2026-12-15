@@ -106,6 +106,13 @@ export const CONFIG_FIELDS: readonly IConfigField[] = [
     options: ["game", "normal"],
   },
   {
+    path: "display.gpu",
+    label: "GPU",
+    group: "Display & Window",
+    kind: "choice",
+    options: ["discrete", "integrated"],
+  },
+  {
     path: "display.backgroundMode",
     label: "Background mode",
     group: "Display & Window",
