@@ -1,6 +1,6 @@
 # PRD-990 — Sync with MystralNative upstream and send our best fixes back
 
-**Status:** IN PROGRESS (Phases 2 and 3 done; Phase 1 open)
+**Status:** IN PROGRESS (all phases done; AC-1 waits on unrelated reds in its proof command)
 **Priority:** P3 — no product defect depends on it; the open boxes add two small fork fixes and send six upstream PRs that fix open MystralNative issues.
 **Complexity:** 3 → LOW — 2 fork files, 6 small upstream PRs prepared in a scratch clone; no new module.
 **Owner:** João
@@ -67,6 +67,7 @@ Each row was checked against upstream `bafab09` source.
 ## Acceptance Criteria
 
 - [ ] AC-1: The fork has the two Phase 1 fixes with green red-green tests. proof: `pnpm --filter @threenative/runtime-native test`
+  - Open: both fixes have green red-green tests, and after them `verify-native-contracts.mjs` passed 57/57 (2026-12-15). The named proof command is red for reasons outside this PRD. 3 tests need the absent `build/tn-linux-quickjs`. 6 assert CI YAML, the lockfile SBOM and iOS scripts that recent PRD-987/PRD-904 CI commits changed (`native-sbom`, `native-platform-workflow` x3, `ios-contract`, `conformance-runner`). `player-visibility` runs the Nov 13 `build/tn-engine-ui` player, which these commits never rebuilt. None of these files is in this PRD's diff. Tick when that command is green.
 - [x] AC-2: The six ranked upstream PRs are open, each with a passing local `bun test` run in its body. proof: `gh pr list -R mystralengine/mystralnative --author @me` lists #28, #29, #31, #32, #33, #34 (plus #30, the Android build fix #31 needed); each body records red on `main` and green on the branch (2026-12-15).
 
 ## Blocked on
@@ -80,17 +81,17 @@ Each row was checked against upstream `bafab09` source.
 - 2026-12-15 (agent, survey): PR #21 ANGLE WebGL2 is skipped; a second renderer is closed by the charter.
 - 2026-12-15 (agent): upstream `main` does not build or start on Android (Dawn-only type, duplicate Rust symbols, desktop Skia, missing `libSDL3.so`). Fixed in a seventh PR, [#30](https://github.com/mystralengine/mystralnative/pull/30), because #31 could not be proven without it.
 - 2026-12-15 (agent): #27 is a mixer self-deadlock (`unregisterSource` called under `sourcesMutex_` from the audio callback, gdb backtrace), not only the missing `onended`. #28 fixes both.
+- 2026-12-15 (agent): Solution step 3, commenting on issues #26 and #27, was skipped. #28 and #29 say `Fixes #27` and `Fixes #26`, which GitHub shows on each issue, and both name `basicer`'s unsent commit. A separate comment would add nothing and would publish under the owner's account.
 - 2026-12-15 (agent, fork coverage): checking our fork for each of the six found two gaps, fixed red-green on `develop`. `adapter.features`/`device.features` were arrays with only `has()` (`[...features]` empty, adapter `size` hard-coded 1): fixed in `2ff237f034`. The V8 timestamp-query contract flaked 1 to 2 runs in 10 (a 54 us compute pass inside one 65 536 ns Dawn tick): 16x the loop, 20/20 green, same commit. JS `onended` + replay had no behaviour test: added in `78d59a599f`. After both commits `verify-native-contracts.mjs` passed 57 of 57 targets (Linux, V8 + Dawn, RTX 2080). The QuickJS variant of the timestamp test was not run: `build/tn-linux-quickjs` does not exist here.
 
 ## Execution Phases
 
 #### Phase 1: Take the two useful `basicer` fixes
-**Status:** NOT STARTED
+**Status:** DONE
 **Files:** `packages/runtime-native/src/webgpu/bindings_frame_stream.cpp`, `packages/runtime-native/src/webgpu/bindings_resources.cpp`, one test each under `packages/runtime-native/tests/`
 
-- [ ] A `writeTexture`/`copyBufferToTexture` with an explicit `rowsPerImage: 0` reaches the backend unchanged, and an omitted one still defaults. proof: new `tests/texture-copy-stride.test.mjs`, red first.
-  - If the red test cannot be made red (the explicit `0` already behaves), record that under Decisions and delete this box.
-- [ ] Every `GPUTextureFormat` string three r185 can request maps both ways in `bindings_resources.cpp`. proof: a unit test that diffs three's format list against the map.
+- [x] A `writeTexture`/`copyBufferToTexture` with an explicit `rowsPerImage: 0` reaches the backend unchanged, and an omitted one still defaults. proof: `a7eee0a627`. Worse than planned: an omitted `bytesPerRow` was sent as 0, so every single-row copy that leaves it out failed. The fix covers the direct bindings and the frame-op stream (JS encoder and C++ reader). The red-green case lives in `webgpu_comprehensive_test.cpp`, which needs a GPU, instead of a new `.mjs` file: a 1x1 round trip with every stride and offset omitted. Red: `The byte size of each row (4) is > bytesPerRow (0)`, read back `0,0,0,0`. Green 3/3; 6 related vitest files, 88 tests pass.
+- [x] Every `GPUTextureFormat` string three r185 can request maps both ways in `bindings_resources.cpp`. proof: `5b3514e726`, against the pinned three r187. One `kTextureFormats` table drives both conversions (was 38 and 64 of 100 names), plus `rgb10a2uint`. `tests/texture-format-names.test.mjs` diffs the table against three's `WebGPUConstants.js` (red: no table). The comprehensive test's format loop now asserts enum -> name -> enum (red: format 29 read back as `bgra8unorm`). Green: comprehensive 3/3, 82 related vitest tests.
 
 #### Phase 2: Send the three most useful fixes upstream
 **Status:** DONE
