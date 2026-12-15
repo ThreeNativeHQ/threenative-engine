@@ -68,6 +68,12 @@ export const MCP_PACKAGES = Object.freeze({
       "--no-usage-statistics",
       "--no-performance-crux",
       "--chromeArg=--ozone-platform=x11",
+      // Keep every DevTools Chrome window rendering when several overlap under Xvfb; see
+      // `UNTHROTTLED_WINDOW_ARGS` in packages/playtest/src/runner/browser.ts.
+      "--chromeArg=--disable-backgrounding-occluded-windows",
+      "--chromeArg=--disable-renderer-backgrounding",
+      "--chromeArg=--disable-background-timer-throttling",
+      "--chromeArg=--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling",
       "--chromeArg=--enable-unsafe-webgpu",
       "--chromeArg=--disable-gpu-sandbox",
       "--chromeArg=--ignore-gpu-blocklist",
