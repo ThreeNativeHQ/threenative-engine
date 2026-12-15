@@ -212,7 +212,10 @@ describe("workspace bundle reuse without cached verdicts", () => {
         native.indexOf("\n  ", native.indexOf(`\n  ${name}:\n`) + 4),
       );
       if (!section.includes("native-web-reference-")) continue;
-      assert.ok(needs.includes("web-reference"), `${name} reads the reference without waiting for it`);
+      assert.ok(
+        needs.includes("web-reference"),
+        `${name} reads the reference without waiting for it`,
+      );
     }
     assert.doesNotMatch(native, /uses: \.\/\.github\/workflows\//u);
   });
