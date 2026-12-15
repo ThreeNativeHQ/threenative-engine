@@ -198,7 +198,8 @@ export class GLTFLoader {
       .replace(/(export class Float32BufferAttribute extends BufferAttribute \{[\s\S]*?constructor\(array\?: )/, "$1number | ")
       // Material parameters take a ColorRepresentation; every one reaches Color.set, which parses CSS strings.
       .replace(/export interface \w+MaterialParameters \{[^}]*\}/g, (block) => block.replaceAll("?: Color | number;", "?: Color | number | string;"))
-      .replace("made ?? makeFloat32BufferAttribute(array!, itemSize!, normalized)", 'made ?? makeFloat32BufferAttribute(typeof array === "number" ? new Float32Array(array) : array!, itemSize!, normalized)');
+      .replace("made ?? makeFloat32BufferAttribute(array!, itemSize!, normalized)", 'made ?? makeFloat32BufferAttribute(typeof array === "number" ? new Float32Array(array) : array!, itemSize!, normalized)')
+      .replace('return present(adoptBufferAttribute(resultObject()), "BufferGeometry.getAttribute");', 'const foundAttribute = adoptBufferAttribute(resultObject());\n    if (foundAttribute === null) throw new Error("BufferGeometry.getAttribute " + name + " is null");\n    return foundAttribute;');
     if (patched === text) throw new Error("TN_SCRIPTW_BINDINGS_PATCH");
     writeFileSync(bindings, patched);
     // three's Vector3.toArray() is a Vector3Tuple. Scriptw lowers the overloaded generated method with one

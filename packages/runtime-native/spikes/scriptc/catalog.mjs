@@ -277,6 +277,32 @@ export function stageKitMeshes(gen) {
         .replaceAll(/\b(object|mesh)\.material\b/g, "$1.meshMaterial"));
     }
   }
+  // Starlance traversals cast Object3D to Mesh; scriptw checks downcasts, so use MeshBase's shared slots.
+  const cockpitLook = join(gen, "../kit/src/render/cockpitLook.ts");
+  if (existsSync(cockpitLook)) {
+    let scene = readFileSync(cockpitLook, "utf8");
+    if (scene.includes("(object as Mesh).material")) {
+      scene = scene
+        .replace("  Mesh,\n  MeshLambertMaterial,", "  Mesh,\n  MeshBase,\n  MeshLambertMaterial,")
+        .replace('const material = (object as Mesh).material as MeshStandardMaterial | undefined;\n      const f = material === undefined ? undefined : FINISH[material.name];',
+          'if (!(object instanceof MeshBase)) return;\n      const material = object.meshMaterial as MeshStandardMaterial | undefined;\n      const f = material === undefined ? undefined : FINISH[material.name];')
+        .replace('const mesh = object as Mesh;\n    const geometry = mesh.geometry as BufferGeometry | undefined;\n    const f = FINISH[(mesh.material as MeshStandardMaterial | undefined)?.name ?? ""];\n    const uv1 = geometry?.getAttribute("uv1");\n    const color = geometry?.getAttribute("color");\n    if (geometry === undefined || f === undefined || !uv1 || !color || geometry.userData.worn)\n      return;',
+          'if (!(object instanceof MeshBase)) return;\n    const mesh = object;\n    const geometry = mesh.meshGeometry as BufferGeometry | undefined;\n    const f = FINISH[(mesh.meshMaterial as MeshStandardMaterial | undefined)?.name ?? ""];\n    if (geometry === undefined || f === undefined || !geometry.hasAttribute("uv1") || !geometry.hasAttribute("color") || geometry.userData.worn)\n      return;\n    const uv1 = geometry.getAttribute("uv1");\n    const color = geometry.getAttribute("color");')
+        .replace('const mesh = object as Mesh;\n    const m = mesh.material as MeshStandardMaterial | undefined;\n    const f = m === undefined ? undefined : FINISH[m.name];\n    if (m === undefined || f === undefined) return;',
+          'if (!(object instanceof MeshBase)) return;\n    const mesh = object;\n    const m = mesh.meshMaterial as MeshStandardMaterial | undefined;\n    const f = m === undefined ? undefined : FINISH[m.name];\n    if (m === undefined || f === undefined) return;')
+        .replace("    mesh.material = l;", "    mesh.meshMaterial = l;")
+        .replace('const m = (object as Mesh).material as MeshStandardMaterial | undefined;\n    if (m?.name !== "Amber switch lights" || amber.includes(m)) return;',
+          'if (!(object instanceof MeshBase)) return;\n    const m = object.meshMaterial as MeshStandardMaterial | undefined;\n    if (m?.name !== "Amber switch lights" || amber.includes(m)) return;');
+      writeFileSync(cockpitLook, scene);
+    }
+  }
+  const cockpit = join(gen, "../kit/src/render/cockpit.ts");
+  if (existsSync(cockpit)) {
+    const scene = readFileSync(cockpit, "utf8");
+    if (scene.includes("(part(name) as Mesh).material")) writeFileSync(cockpit, scene
+      .replace("  type Mesh,\n", "  type MeshBase,\n")
+      .replace("const material = (part(name) as Mesh).material as MeshStandardMaterial;", "const material = (part(name) as MeshBase).meshMaterial as MeshStandardMaterial;"));
+  }
   for (const [file, functionName, slots] of [
     ["kit/src/render/surface.ts", "untexturedSurfaces", "[object.material]"],
     ["kit-runtime.ts", "captureScene", "Array.isArray(object.material) ? object.material : [object.material]"],

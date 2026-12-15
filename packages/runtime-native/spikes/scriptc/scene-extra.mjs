@@ -28,6 +28,11 @@ export function stageSceneExtras(file,edits) {
         edits.push([m.index,m.index+m[0].length,`${key}Owners.get(hit.object)`]);
     }
   }
+  // The page URL query is empty on the native player; avoid reading the stored global object.
+  for (const m of file.text.matchAll(/globalThis\.location\?\.search(?:\s*\?\?\s*"")?/g))
+    edits.push([m.index, m.index + m[0].length, '""']);
+  for (const m of file.text.matchAll(/globalThis\.location(?![?\w])/g))
+    edits.push([m.index, m.index + m[0].length, '({ search: "", href: "" })']);
   // A Vector3 method takes a Vector3; a game's plain point record becomes one.
   const vectorLiteral = /\.add\(\{\s*x:\s*([^,{}]+),\s*y:\s*([^,{}]+),\s*z:\s*([^,{}]+)\s*\}\)/g;
   if (vectorLiteral.test(file.text)) {
@@ -49,18 +54,21 @@ export function stageSceneExtras(file,edits) {
     const ns = m[1];
     const rest = file.text.slice(m.index + m[0].length);
     const ds = /const \{[\s\S]*?\}\s*=\s*(\w+)\s+as unknown as Record<[\s\S]*?;\n?/.exec(rest);
+    const usage = new RegExp(`\\b${ns}\\s*\\.\\s*(\\w+)`, "g");
+    const used = [...new Set([...file.text.matchAll(usage)].map(x => x[1]))];
+    let names = used;
     if (ds && ds[1] === ns) {
       const brace = ds[0].indexOf("{"), close = ds[0].indexOf("}");
-      const names = ds[0].slice(brace + 1, close).replace(/\/\/[^\n]*/g, "").split(",").map(x => x.trim()).filter(x => /^[A-Za-z_$][\w$]*$/.test(x));
-      edits.push([m.index, m.index + m[0].length, `import { ${[...new Set(names)].join(", ")} } from "three/tsl";\n`]);
+      const listed = ds[0].slice(brace + 1, close).replace(/\/\/[^\n]*/g, "").split(",").map(x => x.trim()).filter(x => /^[A-Za-z_$][\w$]*$/.test(x));
+      names = [...new Set([...listed, ...used])];
+      edits.push([m.index, m.index + m[0].length, `import { ${names.join(", ")} } from "three/tsl";\n`]);
       const dsStart = m.index + m[0].length + ds.index;
       edits.push([dsStart, dsStart + ds[0].length, ""]);
     } else {
-      const used = [...new Set([...file.text.matchAll(new RegExp(`\\b${ns}\\.(\\w+)`, "g"))].map(x => x[1]))];
-      edits.push([m.index, m.index + m[0].length, `import { ${used.join(", ")} } from "three/tsl";\n`]);
-      for (const u of file.text.matchAll(new RegExp(`\\b${ns}\\.(\\w+)`, "g")))
-        edits.push([u.index, u.index + u[0].length, u[1]]);
+      edits.push([m.index, m.index + m[0].length, `import { ${names.join(", ")} } from "three/tsl";\n`]);
     }
+    for (const u of file.text.matchAll(usage))
+      edits.push([u.index, u.index + u[0].length, u[1]]);
   }
   // The native storage() takes any BufferAttribute; three's attribute aliases are the same record.
   for (const name of ["IndirectStorageBufferAttribute", "StorageBufferAttribute"]) {
@@ -87,7 +95,22 @@ export function stageSceneExtras(file,edits) {
     swap("export const STAGE_SPAWN: Readonly<Vector3>", "export const STAGE_SPAWN: Vector3");
   if (file.text.includes("?.velocity.toArray() ?? [0, 0, 0]"))
     swap("?.velocity.toArray() ?? [0, 0, 0]", "?.velocity.toTuple() ?? [0, 0, 0]");
+  // Optional uv/normal probes in generated rock geometry are guarded before use in three.
+  if (file.fileName.endsWith("/render/rockForms.ts")) {
+    swap('const t = g.getAttribute("uv");\n      tex.push(t?.getX(i) ?? 0, t?.getY(i) ?? 0);',
+      'if (g.hasAttribute("uv")) { const t = g.getAttribute("uv"); tex.push(t.getX(i), t.getY(i)); } else { tex.push(0, 0); }');
+  }
+  if (file.fileName.endsWith("/render/rockScatter.ts") || file.fileName.endsWith("/render/towerChunks.ts")) {
+    for (const m of file.text.matchAll(/const (T) = (\w+)\.getAttribute\("uv"\);/g))
+      edits.push([m.index, m.index + m[0].length, `const ${m[1]} = ${m[2]}.hasAttribute("uv") ? ${m[2]}.getAttribute("uv") : null;`]);
+  }
+
+  if (file.fileName.endsWith("/render/enemyLook.ts")) {
+    swap("if ((o as Mesh).isMesh === true) meshes.push(o as Mesh);", "if (o instanceof Mesh) meshes.push(o);");
+  }
   if (file.fileName.endsWith("/render/postprocessing.ts")) {
+    for (const m of file.text.matchAll(/\b(godraysEnabled|sharpenEnabled|motionBlurEnabled|temporalAA): true/g))
+      edits.push([m.index, m.index + m[0].length, m[0].replace(": true", ": false")]);
     if (file.text.includes("renderer.createRenderChain(")) {
       const block = /if \(renderer\.createRenderChain === undefined\)[\s\S]*?renderer\.createRenderChain\(\{[\s\S]*?\n  \}\);[\s\S]?/.exec(file.text);
       const bloomArgs = /bloom\(input as typeof output, ([^)]*)\)/.exec(file.text);
@@ -283,9 +306,12 @@ export function stageSceneExtras(file,edits) {
     const keys=[...file.text.slice(objStart+1,objEnd).matchAll(/^\s*(\w+)\s*:/gm)].map(m=>m[1]);
     swap("...this.cockpitState,", keys.map(k=>`${k}: this.cockpitState.${k},`).join("\n      "));
   }
-  if(file.fileName.endsWith("/render/fx.ts"))
+  if(file.fileName.endsWith("/render/fx.ts")) {
+    swap("readonly mesh: Mesh<RingGeometry, MeshBasicNodeMaterial>;", "readonly mesh: Mesh;");
     swap("const mesh = ctx.add(new Mesh(ringGeometry, material));",
-      "const mesh = ctx.add(new Mesh<RingGeometry, MeshBasicNodeMaterial>(ringGeometry, material));");
+      "const mesh: Mesh = new Mesh(ringGeometry, material);\n    ctx.add(mesh as import(\"three\").Object3D);");
+    swap("r.mesh.material.dispose();", "(r.mesh.material as MeshBasicNodeMaterial).dispose();");
+  }
   if(file.fileName.endsWith("/render/cockpitLook.ts")) {
     swap("const own: Array<{ dispose(): void }> = [];", 'const own: Array<import("three").Texture | import("three").Material | import("three").BufferGeometry> = [];');
   }
