@@ -33,6 +33,13 @@ const bundleId = 'dev.threenative.runtime';
 const checkOnly = process.argv.includes('--check');
 const SIMULATOR_LAUNCH_ATTEMPTS = 2;
 const SIMULATOR_LAUNCH_TIMEOUT_MS = 180_000;
+let lastPhaseAt = Date.now();
+/** Log one phase boundary so a slow verifier is measured, not guessed from the total. */
+function phaseMark(label) {
+  const now = Date.now();
+  console.log(`TN_IOS_PHASE:${label}:${now - lastPhaseAt}ms`);
+  lastPhaseAt = now;
+}
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, {
@@ -309,11 +316,15 @@ if (process.platform !== 'darwin') {
 }
 
 run('pnpm', ['--filter', 'threenative-native-smoke', 'build']);
+phaseMark('build-native-smoke');
 run('pnpm', ['--filter', '@threenative/playtest', 'build']);
+phaseMark('build-playtest');
 run(process.execPath, ['scripts/download-deps.mjs', '--only', 'sdl3-ios'], { cwd: runtimeRoot });
 run(process.execPath, ['scripts/download-deps.mjs', '--only', 'wgpu-ios'], { cwd: runtimeRoot });
 run(process.execPath, ['scripts/download-deps.mjs', '--only', 'stb'], { cwd: runtimeRoot });
+phaseMark('download-deps');
 run(process.execPath, ['scripts/build-native-physics.mjs', '--ios-simulator'], { cwd: runtimeRoot });
+phaseMark('build-physics');
 run('cmake', [
   '-S', runtimeRoot,
   '-B', buildRoot,
@@ -329,6 +340,7 @@ run('cmake', [
   '-DTN_ENABLE_NATIVE_PHYSICS=ON',
   '-DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO',
 ]);
+phaseMark('cmake-configure');
 // PRD-987: compile the app once. Every proof variant differs only in the generated
 // `native-smoke.js` bundle, so building the Xcode target again for each variant bought nothing and
 // cost six extra compiles of the whole native host. Each playtest reinstalls the app from this
@@ -348,6 +360,7 @@ const syncBundle = (appDirectory) => {
   copyFileSync(bundle, join(appDirectory, 'native-smoke.js'));
 };
 const app = buildApp();
+phaseMark('xcodebuild');
 syncBundle(app);
 const rebuildProof = (control, physics) => {
   run('pnpm', ['--filter', 'threenative-native-smoke', 'build'], {
@@ -363,6 +376,7 @@ if (!existsSync(join(app, 'native-smoke.js'))) throw new Error('Built iOS app om
 
 mkdirSync(artifactRoot, { recursive: true });
 const simulator = chooseSimulator();
+phaseMark('choose-simulator');
 run('xcrun', ['simctl', 'install', simulator.udid, app]);
 // `simctl install` returns once the bundle is on disk, which is before LaunchServices has
 // registered it. Launching inside that window fails with FBSOpenApplicationErrorDomain code 4,
@@ -486,6 +500,7 @@ const consoleOutput = launched.output;
 // Killing `xcrun` ends the pipe, not the app, which keeps running in the simulator. The next launch
 // clears it with `--terminate-running-process`, which is why that flag is there.
 writeFileSync(join(artifactRoot, 'simulator-console.log'), consoleOutput);
+phaseMark('smoke-launch');
 
 if (missingMarkers.length > 0) {
   // A missing marker covers a startup crash, a runtime that never reached its first frame, and a
@@ -535,6 +550,7 @@ if (presentTicks.failures.length > 0) {
 
 const screenshot = join(artifactRoot, 'simulator-core.png');
 run('xcrun', ['simctl', 'io', simulator.udid, 'screenshot', screenshot]);
+phaseMark('smoke-proof');
 const image = validateScreenshot(screenshot);
 // The blank/luminance check above passes on a half-drawn frame. This looks for the canvas-layer
 // overlay's own colour, which nothing in the smoke world draws.
@@ -612,6 +628,7 @@ try {
 } finally {
   rebuildProof('normal', false);
 }
+phaseMark('device-playtests');
 // Variants of the built app (PRD-842). Each runs on a copy under artifacts/, so the app that the
 // workflow zips and publishes keeps the Info.plist and files it was built with. They replace text
 // tests that matched `ios/main.mm` and `ios/ui_overlay_ios.mm` and could not say whether the host
@@ -699,6 +716,7 @@ try {
 } finally {
   rmSync(variantRoot, { force: true, recursive: true });
 }
+phaseMark('host-variants');
 const report = {
   app: relative(workspaceRoot, app),
   bundle: {

@@ -189,7 +189,7 @@ test('Android V8 source is produced once and consumed as a verified artifact', (
   const android = workflow.match(
     /\n\x20{2}android-parity-host:\n[\s\S]*?(?=\n\x20{2}[a-z0-9-]+:|\s*$)/u,
   )?.[0] ?? '';
-  expect(android).toContain('needs: [scope, web-reference, android-v8-source]');
+  expect(android).toContain('needs: [scope, android-v8-source]');
   expect(android).toContain('needs.android-v8-source.result == \'success\'');
   expect(android).toContain('actions/download-artifact@v7');
   expect(android).toContain('name: android-v8-${{ needs.scope.outputs.candidate_sha }}');

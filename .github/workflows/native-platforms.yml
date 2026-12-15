@@ -545,7 +545,9 @@ jobs:
 
   android-parity-host:
     name: Android emulator parity APK producer
-    needs: [scope, web-reference, android-v8-source]
+    # The host does not read the web reference; only the shards do. Starting it with the other
+    # native producers builds the APK while the browser capture runs, instead of behind it.
+    needs: [scope, android-v8-source]
     if: >-
       needs.scope.outputs.selection == 'full' &&
       inputs.ios_only != true &&
@@ -1348,7 +1350,7 @@ jobs:
     name: Desktop web/native parity host
     # PRD-987: the native host builds in parallel with the browser reference capture; the two
     # conformance shards and the merge job consume this artifact instead of rebuilding it.
-    needs: [scope, web-reference]
+    needs: [scope]
     # Full selection means full native coverage, including promotion PRs. Previously a label
     # could suppress this leg independently of the caller's decision. Inert develop changes now
     # avoid the whole native family instead of paying for a partial native qualification.
@@ -1741,7 +1743,9 @@ jobs:
 
   desktop:
     name: ${{ matrix.platform }} desktop core
-    needs: [scope, web-reference]
+    # The desktop core proof reads no conformance reference; the shared workspace artifact from
+    # build-artifacts is already available, so it runs beside web-reference rather than after it.
+    needs: [scope]
     # Runs on every event since 2026-09-01 (owner call) — see android-emulator-parity. The only
     # remaining gates are the manual `ios_only` dispatch toggle, which exists to run the iOS lane
     # alone, and the tier: macOS and Windows are not Linux rows, so an ordinary pull request's
@@ -2579,7 +2583,8 @@ jobs:
 
   starter-linux:
     name: Scaffolded starter desktop artifact (${{ matrix.platform }})
-    needs: [scope, web-reference]
+    # Same as desktop: it consumes the shared workspace artifact and no web reference.
+    needs: [scope]
     if: needs.scope.outputs.selection == 'full' && inputs.ios_only != true
     strategy:
       fail-fast: false
