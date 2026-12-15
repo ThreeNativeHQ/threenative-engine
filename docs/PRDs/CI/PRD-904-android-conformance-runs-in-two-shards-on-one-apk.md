@@ -1,6 +1,6 @@
 # PRD-904 — Android conformance runs in two shards on one APK, and the tiny integration lanes share one setup
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Priority:** P2 — the Android emulator parity job (34–44 min) is the wall-time floor of every full board, and neither box below is started.
 **Complexity:** 6 (MEDIUM); risk override: HIGH — changes a required native receipt.
 **Owner:** CI tooling
@@ -27,9 +27,10 @@ Split out of PRD-903 Phase 3 on 2026-11-21 (owner chose "review lane only" for P
 ## Execution Phases
 
 #### Phase 1: Shard Android conformance on one APK
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 
 - [ ] The APK producer, two shard jobs and the report merge pass `ci-native-receipts.mjs` with one `artifactSha256`. proof: `pnpm exec vitest run scripts/__tests__/ci-native-chain.spec.ts scripts/__tests__/ci-native-profile.spec.ts scripts/__tests__/ci-structure.spec.ts` and one green `native-platforms` run — covers AC-1.
+  - Partial (2026-12-15, verified locally in PRD-987): `android-parity-host` builds one conformance APK, publishes `native-android-prebuilt` (same native runtime libraries extracted from that APK for both shards) and a receipt-proof archive; `android-parity-shards` (matrix 0/1) runs `--only-tests` halves on emulators and uploads partial reports; `android-emulator-parity` merges the halves through `packages/runtime-native/conformance/merge-reports.mjs`, runs the existing ledger/check-lane-blocks and writes the receipt against the producer APK and build provenance; qualification/fixture/structure tests pass (8 files / 365 tests on PRD-987). **Open:** one green live `native-platforms` run.
 
 #### Phase 2: One setup for the tiny integration lanes
 **Status:** NOT STARTED
