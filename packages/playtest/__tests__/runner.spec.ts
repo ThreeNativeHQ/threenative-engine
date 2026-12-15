@@ -19,6 +19,7 @@ import type { IPlaytestReport } from "../src/report.js";
 import type { IStandalonePlaytestConfig } from "../src/runner/config.js";
 import { exitCodeForReport } from "../src/runner/cli.js";
 import {
+  batchScenarioUsesPointerLook,
   boundedTeardownStep,
   advanceFixedStep,
   buildReport,
@@ -2345,4 +2346,26 @@ test("a signal requests shared managed-server cleanup before exiting", async () 
 
   expect(teardown).toHaveBeenCalledWith(true);
   expect(events).toEqual(["teardown:true", "teardown-settled", "exit-code:2", "exit:2"]);
+});
+
+
+test("a batch keeps pointer-lock look scenarios out of the parallel pool", () => {
+  const scenario = (steps: readonly unknown[]) =>
+    ({ steps }) as unknown as Pick<IPlaytestScenario, "steps">;
+  expect(
+    batchScenarioUsesPointerLook(
+      scenario([
+        { at: { x: 640, y: 360 }, kind: "click" },
+        { kind: "input", pointerPosition: { x: 0.9, y: 0.5 } },
+      ]),
+    ),
+  ).toBe(true);
+  expect(
+    batchScenarioUsesPointerLook(scenario([{ at: { x: 640, y: 360 }, kind: "click" }])),
+  ).toBe(false);
+  expect(
+    batchScenarioUsesPointerLook(
+      scenario([{ kind: "input", pointerPosition: { x: 0.5, y: 0.5, buttons: 1 } }]),
+    ),
+  ).toBe(false);
 });

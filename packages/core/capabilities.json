@@ -12716,6 +12716,24 @@
       "kind": "function",
       "overrides": [],
       "package": "@threenative/playtest",
+      "members": ["scenario: Pick<IPlaytestScenario, \"steps\">"],
+      "signature": "export function batchScenarioUsesPointerLook(scenario: Pick<IPlaytestScenario, \"steps\">): boolean { … }",
+      "situations": [
+        "run a complete browser or device playtest",
+        "capture diagnostics and screenshots from a managed server"
+      ],
+      "summary": "Execute scenario steps, assertions, and evidence capture.",
+      "supersedes": [],
+      "symbol": "batchScenarioUsesPointerLook"
+    },
+    {
+      "aliases": [],
+      "constraints": ["missing observations and malformed assertions fail closed"],
+      "example": "const report = await runStandalonePlaytest(options);",
+      "importPath": "@threenative/playtest/runner",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/playtest",
       "members": ["step: Promise<unknown> | undefined", "timeoutMs: number"],
       "signature": "export async function boundedTeardownStep( step: Promise<unknown> | undefined, timeoutMs: number, ): Promise<boolean> { … }",
       "situations": [

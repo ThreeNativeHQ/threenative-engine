@@ -369,6 +369,7 @@ export async function runStep(
   }
   if (step.kind === "click") {
     await executeClickStep(page, bridge, step, viewport);
+    await waitForPointerLockSettle(page);
     const frames = Math.max(step.waitFrames ?? 0, step.waitTicks ?? 0, 1);
     if (bridge?.description.capabilities.includes("runtime.fixedStep") === true && step.waitTicks !== undefined) {
       await advanceFixedStep(page, bridge, step.waitTicks, false, draw, undefined, undefined, software);
@@ -516,6 +517,36 @@ export async function runStep(
     }
   }
   return { afterInput, afterStep, inputDriven };
+}
+
+/**
+ * Pointer lock is granted asynchronously after the click that requests it. Fixed-step ticking can
+ * finish the step's `waitTicks` before the browser delivers `pointerlockchange`, so a following
+ * relative-mouse step arrives while `pointer.captured` is still false and the camera never turns.
+ * Let the browser settle the lock first; a click that requests no lock pays the bounded wait once.
+ */
+const POINTER_LOCK_SETTLE_MS = 250;
+
+async function waitForPointerLockSettle(page: Page): Promise<void> {
+  if (typeof page.evaluate !== "function") return;
+  await page
+    .evaluate(
+      (timeoutMs) =>
+        new Promise<void>((resolve) => {
+          if (document.pointerLockElement !== null) return resolve();
+          let settled = false;
+          const finish = (): void => {
+            if (settled) return;
+            settled = true;
+            document.removeEventListener("pointerlockchange", finish);
+            resolve();
+          };
+          document.addEventListener("pointerlockchange", finish);
+          setTimeout(finish, timeoutMs);
+        }),
+      POINTER_LOCK_SETTLE_MS,
+    )
+    .catch(() => undefined);
 }
 
 async function executeClickStep(

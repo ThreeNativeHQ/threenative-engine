@@ -1216,6 +1216,18 @@ export function standaloneBatchConcurrency(
 }
 
 /** Runs a batch's scenarios through the bounded pool, keeping report order and one summary each. */
+/**
+ * A scenario that clicks to capture the pointer and then feeds relative mouse input needs the
+ * browser's pointer lock to belong to its page. Parallel contexts in one browser compete for that
+ * lock (adventure-look saw the click land in a sibling's focus and the camera never turned), so
+ * these scenarios run serially after the parallel pool, on a freshly launched browser.
+ */
+export function batchScenarioUsesPointerLook(scenario: Pick<IPlaytestScenario, "steps">): boolean {
+  const clicks = scenario.steps.some((step) => step.kind === "click");
+  const relativeMouse = scenario.steps.some((step) => step.pointerPosition !== undefined);
+  return clicks && relativeMouse;
+}
+
 async function runBatchScenarios(
   config: IStandalonePlaytestConfig,
   scenarioPaths: readonly string[],
@@ -1224,31 +1236,46 @@ async function runBatchScenarios(
   managedServer: ChildProcess | undefined,
 ): Promise<IStandalonePlaytestReport[]> {
   const reports = new Array<IStandalonePlaytestReport>(scenarioPaths.length);
-  const queue = scenarioPaths.map((scenarioPath, index) => ({ index, scenarioPath }));
+  const work = scenarioPaths.map((scenarioPath, index) => ({
+    index,
+    scenarioPath,
+    pointerLook: batchScenarioUsesPointerLook(scenarios[index]!),
+  }));
+  const parallel = work.filter((entry) => !entry.pointerLook);
+  const serial = work.filter((entry) => entry.pointerLook);
+  const runOne = async (next: { index: number; scenarioPath: string }): Promise<void> => {
+    const report = await runStandalonePlaytestInternal({
+      ...config,
+      artifactDirectory: batchArtifactDirectory(
+        config.artifactDirectory,
+        next.scenarioPath,
+        next.index,
+      ),
+      scenarioPath: next.scenarioPath,
+      scenarioPaths: undefined,
+    }, { batch, managedServer });
+    reports[next.index] = report;
+    // A batch prints one JSON document at the end, and a CI log viewer truncates it — a run of
+    // sixteen scenarios reported `"pass": false` with only the first scenario's report readable,
+    // so the failing one could not be named at all. One line per scenario, to stderr, as each
+    // finishes: the verdict survives truncation and arrives while the run is still going.
+    process.stderr.write(`${JSON.stringify(formatScenarioSummary(report))}\n`);
+  };
   const worker = async (): Promise<void> => {
-    for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
-      const report = await runStandalonePlaytestInternal({
-        ...config,
-        artifactDirectory: batchArtifactDirectory(
-          config.artifactDirectory,
-          next.scenarioPath,
-          next.index,
-        ),
-        scenarioPath: next.scenarioPath,
-        scenarioPaths: undefined,
-      }, { batch, managedServer });
-      reports[next.index] = report;
-      // A batch prints one JSON document at the end, and a CI log viewer truncates it — a run of
-      // sixteen scenarios reported `"pass": false` with only the first scenario's report readable,
-      // so the failing one could not be named at all. One line per scenario, to stderr, as each
-      // finishes: the verdict survives truncation and arrives while the run is still going.
-      process.stderr.write(`${JSON.stringify(formatScenarioSummary(report))}\n`);
+    for (let next = parallel.shift(); next !== undefined; next = parallel.shift()) {
+      await runOne(next);
     }
   };
   const concurrency = standaloneBatchConcurrency(config, scenarios);
   await Promise.all(
-    Array.from({ length: Math.min(concurrency, scenarioPaths.length) }, () => worker()),
+    Array.from({ length: Math.min(concurrency, parallel.length) }, () => worker()),
   );
+  let browserReused = parallel.length > 0;
+  for (const next of serial) {
+    if (browserReused) await batch.restart?.();
+    await runOne(next);
+    browserReused = true;
+  }
   // SwiftShader under concurrent software contexts occasionally loses its WebGPU adapter for a
   // single scenario while its GPU process restarts (TN_PLAYTEST_CAPTURE_PROVENANCE_MISSING,
   // STARTUP_NOT_READY, ENGINE_FALLBACK or SOFTWARE_DEVICE_LOST). Retry those once, serially, on a
