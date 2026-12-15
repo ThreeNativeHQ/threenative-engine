@@ -101,7 +101,7 @@ The binary finding above remains true for the unpatched pinned releases: they ex
 pipeline-cache C symbols, and the upstream-only route stays blocked. The owner-approved
 follow-up instead applies a bounded four-file patch to the pinned wgpu-native source. Its
 desktop Linux/Vulkan probe compiled and completed a three-process cache round trip; the
-[revised PRD](../PRDs/assets/PRD-368-compiled-pipelines-survive-a-relaunch.md) now owns that
+[revised PRD](../PRDs/asset-loading-performance/PRD-368-compiled-pipelines-survive-a-relaunch.md) now owns that
 route and remains **PARTIAL**.
 
 The [canonical prototype record](runtime-perf-state.md#prd-368-bounded-cache-api-prototype--2026-09-09)

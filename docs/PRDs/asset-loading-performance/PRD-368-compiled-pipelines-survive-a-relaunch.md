@@ -3,8 +3,8 @@
 **Status:** PARTIAL — persistence and paired-measurement implementation added on 2026-09-10; Linux/Android dependency reconstruction and filesystem contracts executed. Full host-lifecycle/shared gates are still being verified; physical Pixel 8 timing, visual acceptance, and independent review remain open. See the [current verification record](../../verification/prd-368-persistence-2026-09-10.md). **Layer:** native engine; only the host can persist backend compiler data.
 **Priority:** P1 — Open: Pixel 8 pairs meet the compile bar and corrupt caches still launch.
 **Complexity:** 3 (10+ files) + 2 (new cache lifecycle) + 2 (concurrency) = **7 → HIGH mode**.
-**Depends on:** [367](PRD-367-doctor-explains-shader-compilation.md) for measured acceptance and
-the [shared execution contract](README.md). Dependency feasibility can run first.
+**Depends on:** [367](../assets/PRD-367-doctor-explains-shader-compilation.md) for measured acceptance and
+the [shared execution contract](../assets/README.md). Dependency feasibility can run first.
 
 ## Current handoff — 2026-09-10
 
@@ -47,7 +47,7 @@ compiles. `ownDescriptor()` still drops `nextInChain`; the worker rebuilds the e
 stack beside the creation call rather than carrying a pointer it does not own.
 
 **Executed** on Linux/Vulkan (NVIDIA RTX 2080) with the patched wgpu-native, evidence in
-[`pipeline-cache-host/`](../../verification/startup-measure-reduce-2026-09-09/pipeline-cache-host/):
+[`pipeline-cache-host/`](../../verification/startup-measure-reduce-2026-09-09/pipeline-cache-host):
 `threenative-pipeline-cache-api-test` drives ten pipelines through the host's own JavaScript
 bindings — one synchronous render, one synchronous compute, and eight worker compiles queued before
 any can settle, so both pool threads sit inside a creation call on the same cache handle at once —
@@ -167,7 +167,9 @@ sequenceDiagram
     H->>S: Bounded atomic persistence when supported
 ```
 
-## Phase 1A — Reproducible patched dependency and linked API
+#### Phase 1: Reproducible patched dependency and linked API
+
+- [ ] Both pipeline creation paths use the pinned cache API through teardown. proof: `pnpm native:build && pnpm native:verify:desktop`
 
 Files: NEW `patches/wgpu-native@25.0.2.2.patch`; EDIT
 `packages/runtime-native/scripts/download-deps.mjs` (pinned source reconstruction/patch/build),
@@ -183,7 +185,7 @@ Link against the unpatched library as red, then use the patched artifact as gree
 contract, native build/desktop verification and shared gates. This proves API feasibility and
 reconstruction; it does not prove durable process restarts or phone timing.
 
-## Phase 1B — Host creation paths consume one live cache
+##### Host integration — Host creation paths consume one live cache
 
 Files: EDIT `packages/runtime-native/src/webgpu/bindings_pipelines.cpp`,
 `packages/runtime-native/src/webgpu/bindings_pipelines.h`,
@@ -198,7 +200,9 @@ remove attachment as red and observe that the actual host no longer populates th
 Run the real town on native desktop with complete observed counts and rendered checks, plus native
 and shared gates. User verification: the host reports its actual cache mode and renders the town.
 
-## Phase 2 — Process restarts load validated app-private data
+#### Phase 2: Process restarts load validated app-private data
+
+- [ ] The host rejects invalid persisted data and launches with an empty cache. proof: `pnpm --filter @threenative/runtime-native native:test:cpp`
 
 Files: EDIT `packages/runtime-native/src/webgpu/bindings.cpp` (device ownership),
 `packages/runtime-native/src/webgpu/bindings_pipelines.cpp` (pool lifetime integration),
@@ -215,7 +219,9 @@ restart integration test must lose the accepted-cache event. Run native/shared g
 town restarts. User verification: relaunch, observe hit; replace the exact test cache with corrupt
 bytes, relaunch successfully, observe rejection. Never clear unrelated app data for this control.
 
-## Phase 3 — Pixel 8 repeat launches meet the measured bar
+#### Phase 3: Pixel 8 repeat launches meet the measured bar
+
+- [ ] The launch report distinguishes application cache hits from driver warming. proof: `pnpm exec vitest run packages/playtest/__tests__/pipeline-cache-perf.spec.ts`
 
 Files: EDIT `packages/runtime-native/scripts/measure-cold-start.mjs` (explicit cache-state records),
 `packages/playtest/src/runner/perf.ts` (cache outcomes in reports),
@@ -237,12 +243,18 @@ native/shared gates, and the existing measurement script with the resolved game 
 paired timings and identical rendered result. If API reuse works but the timing bar fails, keep
 the PRD partial and record the measured result, without declaring earlier startup PRDs complete.
 
-## Acceptance and verification evidence
+## Acceptance criteria
 
-- [ ] Cache-capable C API, binary pin and selected platform builds are proven, with no inferred API.
-- [ ] Both sync and async creation consume the same qualified cache and teardown is safe.
-- [ ] Corrupt/incompatible/missing/unwritable caches preserve launch with honest reason codes.
-- [ ] Real Pixel 8 pairs meet the registered compile and playable bars; desktop/browser visuals
-  remain correct and unsupported platform claims remain explicitly unverified.
-- [ ] Every phase has command/output/artifact, red/green, caller census, independent review and
+- [ ] Cache-capable C API, binary pin and selected platform builds are proven, with no inferred API. proof: `pnpm native:build`.
+- [ ] Both sync and async creation consume the same qualified cache and teardown is safe. proof: `node packages/runtime-native/scripts/verify-pipeline-cache-relaunch.mjs packages/runtime-native/build/prd368/threenative-pipeline-cache-api-test artifacts/pipeline-cache-hardware-relaunch`.
+- [ ] Corrupt/incompatible/missing/unwritable caches preserve launch with honest reason codes. proof: `pnpm --filter @threenative/runtime-native native:test:cpp`.
+- [ ] Real Pixel 8 pairs meet the registered compile and playable bars; desktop/browser visuals remain correct and unsupported platform claims remain explicitly unverified. proof: `node packages/runtime-native/scripts/measure-cold-start.mjs --device "$serial" --config "$config" --pipeline-cache-pairs 3 --launches 3 --optimization -O2`.
+
+**Verification notes**
+
+Every phase has command/output/artifact, red/green, caller census, independent review and
   manual performance review. The prototype evidence above does not complete these shipping criteria.
+
+## Decisions
+
+2026-12-15 — The epic tracks verification instructions as notes under the repository filing rules. All product checks remain open.
