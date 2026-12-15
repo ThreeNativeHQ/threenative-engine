@@ -2584,7 +2584,7 @@ async function openRenderer(
       const webglUnavailable =
         error instanceof Error && error.message.startsWith("TN_NATIVE_UNCATALOGUED_WEBGLRENDERER:");
       // WebGPU is present and failed on the Wasm engine: the Three.js engine (on WebGPU) is the final attempt.
-      const engine = (globalThis as { __TN_ENGINE__?: unknown }).__TN_ENGINE__;
+      const engine = (globalThis as Record<string, unknown>).__TN_ENGINE__;
       const wasmFailed =
         webglUnavailable ||
         (error === notTried && !webgpuAbsent && typeof engine === "string" && engine !== "threejs");
@@ -2598,18 +2598,22 @@ async function openRenderer(
         reloadAfterGpuMemoryLoss(webgpuFailure, options.reloadOnGpuMemoryLoss ?? true)
       )
         refused += ` ${await whileReloading()}.`;
-      if (wasmFailed && webgpuFailure !== undefined && reloadIntoWebglFallback(webgpuFailure, true, report))
+      if (
+        wasmFailed &&
+        webgpuFailure !== undefined &&
+        reloadIntoWebglFallback(webgpuFailure, true, report)
+      )
         refused += ` ${await whileReloading()}.`;
       const guidance =
         error === notTried && !webgpuAbsent
           ? "WebGPU is available but did not start, so the game cannot run. Reload the page. If it fails again, close other GPU-heavy tabs and update the graphics driver."
           : webglUnavailable || error === notTried
-        ? "This game requires WebGPU. Enable graphics acceleration and restart your browser, or open the game in a browser with WebGPU enabled."
-        : // Chrome's prefix for every page it gives no GPU: a blocklisted GPU ("= Disabled") and,
-          // measured on Chrome 151, the "graphics acceleration" setting turned off.
-          webglRefusal?.startsWith("Could not create a WebGL context")
-          ? 'The browser is not giving this page graphics acceleration, so neither WebGPU nor WebGL can start. Open chrome://settings/system (edge://settings/system in Edge), turn on "Use graphics acceleration when available" and click Relaunch. If it is already on, update the graphics driver.'
-          : "WebGPU is not available on this device and the WebGL fallback could not start, so the game cannot run.";
+            ? "This game requires WebGPU. Enable graphics acceleration and restart your browser, or open the game in a browser with WebGPU enabled."
+            : // Chrome's prefix for every page it gives no GPU: a blocklisted GPU ("= Disabled") and,
+              // measured on Chrome 151, the "graphics acceleration" setting turned off.
+              webglRefusal?.startsWith("Could not create a WebGL context")
+              ? 'The browser is not giving this page graphics acceleration, so neither WebGPU nor WebGL can start. Open chrome://settings/system (edge://settings/system in Edge), turn on "Use graphics acceleration when available" and click Relaunch. If it is already on, update the graphics driver.'
+              : "WebGPU is not available on this device and the WebGL fallback could not start, so the game cannot run.";
       const webglFailure =
         webglUnavailable || error === notTried || !(error instanceof Error)
           ? ""

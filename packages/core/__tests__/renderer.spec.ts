@@ -1193,12 +1193,20 @@ describe("createRenderer", () => {
       host.dispose();
       const fresh = Object.assign(testCanvas(), { getContext: () => ({}) });
       canvas.cloneNode = () => fresh;
-      const webgl2Factory = vi.fn((surface: HTMLCanvasElement) => ({ ...raw, domElement: surface }));
+      const webgl2Factory = vi.fn((surface: HTMLCanvasElement) => ({
+        ...raw,
+        domElement: surface,
+      }));
       // WebGPU is present and its surface failed: a clear error, never a switch to WebGL2 (PRD-984).
       await expect(
         createRenderer({
           canvas,
-          webgpuFactory: () => ({ ...raw, backend: { isWebGPUBackend: true }, getContext, dispose }),
+          webgpuFactory: () => ({
+            ...raw,
+            backend: { isWebGPUBackend: true },
+            getContext,
+            dispose,
+          }),
           webgl2Factory,
         }),
       ).rejects.toMatchObject({
@@ -1339,11 +1347,20 @@ describe("createRenderer", () => {
   it("refuses WebGL2 with renderer.webglFallback: false on a browser without WebGPU, and says so (PRD-984)", async () => {
     const canvas = testCanvas();
     const lines: string[] = [];
-    const webgl2Factory = vi.fn(() => ({ domElement: canvas, render: () => undefined, setSize: () => {} }));
+    const webgl2Factory = vi.fn(() => ({
+      domElement: canvas,
+      render: () => undefined,
+      setSize: () => {},
+    }));
     vi.stubGlobal("navigator", {});
     try {
       await expect(
-        createRenderer({ canvas, report: (line) => lines.push(line), webglFallback: false, webgl2Factory }),
+        createRenderer({
+          canvas,
+          report: (line) => lines.push(line),
+          webglFallback: false,
+          webgl2Factory,
+        }),
       ).rejects.toMatchObject({
         code: "TN_NO_RENDERER",
         message: expect.stringContaining("This game requires WebGPU"),
@@ -1727,7 +1744,11 @@ describe("createRenderer", () => {
     const canvas = testCanvas();
     const lines: string[] = [];
     try {
-      const webgl2Factory = vi.fn(() => ({ domElement: canvas, render: () => undefined, setSize: () => {} }));
+      const webgl2Factory = vi.fn(() => ({
+        domElement: canvas,
+        render: () => undefined,
+        setSize: () => {},
+      }));
       await expect(
         createRenderer({
           canvas,
