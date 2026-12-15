@@ -1,7 +1,7 @@
 # PRD-904 — Android conformance runs in two shards on one APK, and the tiny integration lanes share one setup
 
 **Status:** IN PROGRESS
-**Priority:** P2 — the Android emulator parity job (34–44 min) is the wall-time floor of every full board, and neither box below is started.
+**Priority:** P2 — the Android emulator parity job (34–44 min) is the wall-time floor of every full board; both boxes are implemented locally and still need one live run.
 **Complexity:** 6 (MEDIUM); risk override: HIGH — changes a required native receipt.
 **Owner:** CI tooling
 **Depends on:** [PRD-903](../BLOCKED/requires-next-release/PRD-903-cut-release-deploy-and-ci-time-by-fixing-carry-and-cutting-duplicate-and-junk-tests.md)
@@ -33,6 +33,7 @@ Split out of PRD-903 Phase 3 on 2026-11-21 (owner chose "review lane only" for P
   - Partial (2026-12-15, verified locally in PRD-987): `android-parity-host` builds one conformance APK, publishes `native-android-prebuilt` (same native runtime libraries extracted from that APK for both shards) and a receipt-proof archive; `android-parity-shards` (matrix 0/1) runs `--only-tests` halves on emulators and uploads partial reports; `android-emulator-parity` merges the halves through `packages/runtime-native/conformance/merge-reports.mjs`, runs the existing ledger/check-lane-blocks and writes the receipt against the producer APK and build provenance; qualification/fixture/structure tests pass (8 files / 365 tests on PRD-987). **Open:** one green live `native-platforms` run.
 
 #### Phase 2: One setup for the tiny integration lanes
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 
 - [ ] The six small `integration/*` lanes run in one job and every lane keeps its receipt key. proof: `pnpm exec vitest run scripts/__tests__/ci-integration-scope.spec.ts` and one green `integration` run — covers AC-1.
+  - Partial (2026-12-15, verified locally in PRD-987): `csg`, `ik`, `playstation`, `decals`, `fluid-collision` and `exposure` are now six lane-gated steps of one `small` job (`integration / standalone lanes`) sharing one checkout, pnpm install, workspace-dist build and Chromium install; each lane keeps its path filter, its step names and its `integrationJobNamesByLane` key, and a failed lane does not cancel the others. `ci-integration-scope.mjs` parses a single root condition with multiple lane gates and keeps the one-receipt-per-job inventory; `ci-runner-admission.mjs` routes the bundle as `integration:small` (41 total instances: 26 ci + 8 integration + 7 native). `ci-integration-scope.spec.ts` (98 tests), `ci-runner-admission.spec.ts`, `ci-leg-carry.spec.ts`, `ci-integration-receipts.spec.ts`, `ci-structure.spec.ts` (206 tests) and the broad CI contract set (415 tests) pass. **Open:** one green live `integration` run.

@@ -486,7 +486,7 @@ describe("the walk over recent runs", () => {
     },
   );
 
-  it("runs an integration lane whose newest result on the same inputs is red", () => {
+  it("runs a bundled integration lane whose newest result on the same inputs is red", () => {
     const older = commit("older");
     const newer = commit("newer");
     const candidate = commit("candidate");
@@ -496,7 +496,7 @@ describe("the walk over recent runs", () => {
         plan,
         deps([run(2, newer), run(1, older)], (id) =>
           greenJobs(plan).map((job) =>
-            id === "2" && job.name === "integration / csg"
+            id === "2" && job.name === "integration / standalone lanes"
               ? { ...job, conclusion: "failure" }
               : job,
           ),
@@ -504,7 +504,8 @@ describe("the walk over recent runs", () => {
       ),
     );
     expect(carried).not.toContain("integration:csg");
-    expect(carried).toContain("integration:ik");
+    expect(carried).not.toContain("integration:ik");
+    expect(carried).toContain("integration:tone");
   });
 
   it("ignores a scheduled run, whose head_sha is not the commit it tested", () => {
