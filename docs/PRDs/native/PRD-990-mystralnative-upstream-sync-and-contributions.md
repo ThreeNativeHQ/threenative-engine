@@ -108,3 +108,11 @@ Each row was checked against upstream `bafab09` source.
 - [x] PR "webgpu: request the optional features three uses when the adapter has them". proof: [#32](https://github.com/mystralengine/mystralnative/pull/32); `tests/gpu/device-features.test.ts` red on `main` (iteration empty), green on RTX 2080 with a `bc1-rgba-unorm` texture created; `threejs-gltf` render unchanged by eye.
 - [x] PR "webgpu: timestamp-query". proof: [#33](https://github.com/mystralengine/mystralnative/pull/33), stacked on #32; `tests/gpu/timestamp-query.test.ts` red on `main` (feature absent), green with 4 non-zero ordered timestamps.
 - [x] PR "audio: decode Ogg Vorbis in decodeAudioData". proof: [#34](https://github.com/mystralengine/mystralnative/pull/34); `tests/gpu/audio-ogg.test.ts` red on `main` (`not a Waveform file`), green: 22050 frames, 2 channels, 44100 Hz.
+
+#### Phase 4: Fix the two bugs that testing found, here and upstream
+
+All seven upstream PRs (#28 to #34) merged on 2026-12-15. Testing them found two bugs in the fork.
+
+- [x] `popErrorScope` reports errors from work the frame-op stream recorded inside the scope. proof: `7ce2072187`. Push and pop now replay the recorder first, as `buffer.mapAsync` does. `webgpu_comprehensive_test.cpp` red: pop returned `null` for an invalid `copyTextureToBuffer` inside the scope. Green 3/3; native contract lane 57/57.
+- [x] Every source that ends in one mix gets its `onended` in the same delivery. proof: `f962007f23`. A callback that created sources rehashed `g_sourceNodes` mid-walk, which skipped the other ended sources. `audio_graph_test.cpp` red 3/5, green 20/20; native contract lane 57/57. Upstream does not have this bug: its merged #28 already collects first.
+- [x] Upstream error scopes report real errors. Upstream has no frame-op stream, so it does not have the first bug, but its `pushErrorScope` did nothing and its `popErrorScope` always resolved `null`. proof: [#35](https://github.com/mystralengine/mystralnative/pull/35); `tests/gpu/error-scopes.test.ts` red on `main` (`OUTER_SCOPE null`, `EMPTY_POP_REJECTED false`), green 3/3 on RTX 2080 Dawn QuickJS. `tests/ci` and 5 GPU tests match `main`; 2 tests fail on `main` too on this machine. wgpu-native and V8 not run.
