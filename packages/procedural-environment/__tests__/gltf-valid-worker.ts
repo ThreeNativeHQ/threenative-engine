@@ -2,7 +2,7 @@
 // for as long as the controller keeps sending indices on stdin. The bake is CPU-bound and uneven
 // (one heavy element would hold a fixed shard far past the others), so the controller hands out
 // one element at a time and reports each result as a line prefixed `TN_GLTF_RESULT `.
-import { readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import readline from "node:readline";
 import validator from "gltf-validator";
@@ -38,10 +38,15 @@ for await (const line of lines) {
   if (element === undefined) throw new Error(`unknown environment element index: ${line}`);
   const failures: string[] = [];
   const directory = path.join(out, element.id);
-  for (const file of await bakeElement(element.bake, directory)) {
-    const report = await validator.validateBytes(new Uint8Array(await readFile(file)));
-    for (const message of report.issues.messages)
-      if (CODES.includes(message.code)) failures.push(`${element.id}: ${message.code}`);
+  try {
+    for (const file of await bakeElement(element.bake, directory)) {
+      const report = await validator.validateBytes(new Uint8Array(await readFile(file)));
+      for (const message of report.issues.messages)
+        if (CODES.includes(message.code)) failures.push(`${element.id}: ${message.code}`);
+    }
+  } finally {
+    // The composite district alone is 170 MB; a full queue would exhaust the temp filesystem.
+    await rm(directory, { force: true, recursive: true });
   }
   process.stdout.write(`TN_GLTF_RESULT ${JSON.stringify({ index, failures })}\n`);
 }

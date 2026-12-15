@@ -114,6 +114,19 @@ interface IApex {
 const SOURCE = fileURLToPath(new URL("../vendor/apex/apex-city-kit.js", import.meta.url));
 let script: vm.Script | undefined;
 let catalog: ICityModule[] | undefined;
+let encodeSequence = 0;
+let nextEncode = 0;
+const encodedBlobs = new Map<number, { blob: OrderedBlob; done: (blob: OrderedBlob) => void }>();
+
+/** Run a finished encoding's callback once every earlier call has run, whatever order the encodes finish in. */
+function finishEncode(index: number, blob: OrderedBlob, done: (blob: OrderedBlob) => void): void {
+  encodedBlobs.set(index, { blob, done });
+  for (let next = encodedBlobs.get(nextEncode); next; next = encodedBlobs.get(nextEncode)) {
+    encodedBlobs.delete(nextEncode);
+    nextEncode += 1;
+    next.done(next.blob);
+  }
+}
 
 /** A Blob that resolves in call order, so the exporter lays the GLB out the same on every run. */
 class OrderedBlob {
@@ -153,9 +166,11 @@ function pageCanvas(): Canvas {
     style: {},
     toBlob(done: (blob: OrderedBlob) => void, type = "image/png"): void {
       // ponytail: PNG and JPEG only, the two types GLTFExporter writes here; the browser's JPEG quality is 0.92.
-      const bytes =
-        type === "image/jpeg" ? canvas.encodeSync("jpeg", 92) : canvas.encodeSync("png");
-      queueMicrotask(() => done(new OrderedBlob([bytes], { type })));
+      // The native thread pool encodes the images in parallel; callbacks stay in call order, so the GLB
+      // layout is stable. Same encoder and bytes as encodeSync, without blocking generation on it.
+      const index = encodeSequence++;
+      const encoded = type === "image/jpeg" ? canvas.encode("jpeg", 92) : canvas.encode("png");
+      encoded.then((bytes) => finishEncode(index, new OrderedBlob([bytes], { type }), done));
     },
   });
   // A browser canvas has no `data`; napi's raw-pixel method would send GLTFExporter down its
