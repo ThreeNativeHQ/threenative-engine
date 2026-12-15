@@ -1,8 +1,10 @@
-// PRD-987: one shard of `environment.environmentElements()`, baked and validated with the
-// Khronos validator in its own process. The bake is CPU-bound, so a promise pool inside one
-// Node process ran them one at a time; separate processes are what use more than one core.
+// PRD-987: bakes and validates `environment.environmentElements()` elements in its own process
+// for as long as the controller keeps sending indices on stdin. The bake is CPU-bound and uneven
+// (one heavy element would hold a fixed shard far past the others), so the controller hands out
+// one element at a time and reports each result as a line prefixed `TN_GLTF_RESULT `.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import readline from "node:readline";
 import validator from "gltf-validator";
 import * as environment from "../src/index.js";
 
@@ -21,28 +23,25 @@ export async function bakeElement(bake: string, out: string): Promise<string[]> 
   return (await fn({ ...options, out })).map((baked) => baked.path);
 }
 
-const shard = Number(process.argv[2]);
-const shards = Number(process.argv[3]);
-const out = process.argv[4];
-if (
-  !Number.isSafeInteger(shard) ||
-  !Number.isSafeInteger(shards) ||
-  shards < 1 ||
-  out === undefined
-)
-  throw new Error("usage: gltf-valid-worker.ts <shard> <shards> <out-dir>");
+const out = process.argv[2];
+if (out === undefined) throw new Error("usage: gltf-valid-worker.ts <out-dir>");
 
-const failures: string[] = [];
-let checked = 0;
 const elements = environment.environmentElements();
-for (const [index, element] of elements.entries()) {
-  if (index % shards !== shard) continue;
-  checked += 1;
+const lines = readline.createInterface({
+  input: process.stdin,
+  crlfDelay: Number.POSITIVE_INFINITY,
+});
+for await (const line of lines) {
+  if (line.trim() === "") continue;
+  const index = Number(line);
+  const element = elements[index];
+  if (element === undefined) throw new Error(`unknown environment element index: ${line}`);
+  const failures: string[] = [];
   const directory = path.join(out, element.id);
   for (const file of await bakeElement(element.bake, directory)) {
     const report = await validator.validateBytes(new Uint8Array(await readFile(file)));
     for (const message of report.issues.messages)
       if (CODES.includes(message.code)) failures.push(`${element.id}: ${message.code}`);
   }
+  process.stdout.write(`TN_GLTF_RESULT ${JSON.stringify({ index, failures })}\n`);
 }
-process.stdout.write(`${JSON.stringify({ checked, failures })}\n`);

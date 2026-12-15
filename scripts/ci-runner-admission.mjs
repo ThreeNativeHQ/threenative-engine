@@ -13,15 +13,14 @@ import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 // The shipped-kit discovery is the authoritative one: it refuses a directory whose `kit.json`
 // disagrees with its name, so a README or a stray file never becomes a template leg.
-import { TEMPLATE_NAMES } from "./ci-change-scope.mjs";
 import { integrationGitSelection } from "./ci-integration-scope.mjs";
 import { gpuTemplateBucketInventory, templateBucketInventory } from "./ci/template-buckets.mjs";
 
 export const ADMISSION_NAMESPACES = Object.freeze(["ci", "integration", "native"]);
 
 // The eligible HEAVY set: every Linux job on the TN_RUNNER heavy switch, per its matrix —
-// 76 ci + 13 integration + 4 native = 93 instances (one template-nonvisual and one
-// template-engine-cost leg per shipped kit, plus strata).
+// 26 ci + 13 integration + 7 native = 46 instances (one template-nonvisual leg per bucket,
+// desktop-parity host plus two shards, and strata).
 // The order is the default admission preference (CPU-heavy lanes first); the caller
 // passes its own actual selected order instead.
 const INVENTORY = Object.freeze({
@@ -40,7 +39,6 @@ const INVENTORY = Object.freeze({
     strata: Object.freeze([null]),
     "golden-path-template": Object.freeze(["starter", "platformer"]),
     "template-nonvisual": Object.freeze(templateBucketInventory()),
-    "template-engine-cost": Object.freeze(TEMPLATE_NAMES),
     "native-engine": Object.freeze([null]),
   }),
   integration: Object.freeze(
@@ -209,10 +207,6 @@ export function selectInstances(plan, integrationLanes = {}) {
     for (const bucket of plan?.templateBuckets?.bucket ?? [])
       if (INVENTORY.ci["template-nonvisual"].includes(bucket))
         ids.push(`ci:template-nonvisual:${bucket}`);
-  if (job["template-engine-cost"]?.required)
-    for (const template of plan?.templateMatrix?.template ?? [])
-      if (INVENTORY.ci["template-engine-cost"].includes(template))
-        ids.push(`ci:template-engine-cost:${template}`);
   if (job["native-engine"]?.required) ids.push("ci:native-engine");
   if (job.integration?.required)
     for (const lane of Object.keys(INVENTORY.integration))
