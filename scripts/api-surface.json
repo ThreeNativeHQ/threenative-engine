@@ -483,6 +483,7 @@
         "@threenative/playtest/runner#androidMailboxPaths": "export function androidMailboxPaths( packageName: string, root = `/sdcard/Android/data/$ { … }",
         "@threenative/playtest/runner#androidTouchBatches": "export function androidTouchBatches( identity: readonly string[], positions: readonly string[], ): string[][] { … }",
         "@threenative/playtest/runner#batchArtifactDirectory": "export function batchArtifactDirectory(base: string, scenarioPath: string, index: number): string { … }",
+        "@threenative/playtest/runner#batchScenarioUsesPointerLook": "export function batchScenarioUsesPointerLook(scenario: Pick<IPlaytestScenario, \"steps\">): boolean { … }",
         "@threenative/playtest/runner#boundedTeardownStep": "export async function boundedTeardownStep( step: Promise<unknown> | undefined, timeoutMs: number, ): Promise<boolean> { … }",
         "@threenative/playtest/runner#bridgeWaitTimeoutMs": "export function bridgeWaitTimeoutMs( operationMs: number = PLAYTEST_PROTOCOL_LIMITS.operationTimeoutMs, software = false, ): number { … }",
         "@threenative/playtest/runner#buildReport": "export function buildReport( config: IStandalonePlaytestConfig, scenario: IPlaytestScenario, beforeSnapshot: IPlaytestObservationSnapshot | undefined, afterSnapshot: IPlaytestObservationSnapshot | undefined, consoleEntries: IRunnerConsoleEntry[], networkEntries: Array< { … }",
