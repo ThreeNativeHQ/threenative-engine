@@ -22,6 +22,13 @@ import { appendFileSync, existsSync, mkdirSync, rmSync, readFileSync, writeFileS
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+// Node 20 cannot load the runner's .ts imports (tsx/esm/api); Node 23.6 is the floor.
+const [nodeMajor, nodeMinor] = process.versions.node.split(".").map(Number);
+if (nodeMajor < 23 || (nodeMajor === 23 && nodeMinor < 6))
+  throw new Error(
+    `TN_SCRIPTW_NODE: Node ${process.versions.node} is too old; Scriptw's runner needs Node >= 23.6`,
+  );
+
 const here = dirname(fileURLToPath(import.meta.url));
 const runtimeNative = resolve(here, "../..");
 const repo = resolve(runtimeNative, "../..");
