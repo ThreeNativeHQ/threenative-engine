@@ -3,15 +3,16 @@
 **Implementation specification, version 1.** None of these new APIs are shipped yet.
 This file is normative for the TypeScript client and Go reference adapter. Future
 Node/Rust adapters must implement this contract and pass the same tests. Do not add
-a shared native server core, code generator, replication system or transport fallback.
+a shared native server core, code generator, replication system or a second
+fallback transport. PRD-988 adds the one WebSocket fallback described below.
 
 ## Dependency boundary
 
 | Consumer | Transport dependency | ThreeNative responsibility |
 | --- | --- | --- |
-| Browser game | Built-in `WebTransport` | Shared TypeScript messaging implementation |
+| Browser game | Built-in `WebTransport`, or the browser's `WebSocket` fallback | Shared TypeScript messaging implementation |
 | Native game | Existing quiche C API and host bridge | Portable WebTransport subset, packaging and native conformance |
-| Go server | `github.com/quic-go/webtransport-go`, backed by quic-go | Small Go framing/session adapter and reference gameplay |
+| Go server | `github.com/quic-go/webtransport-go`, backed by quic-go; `github.com/gorilla/websocket` for the same-port WebSocket listener | Small Go framing/session adapter and reference gameplay |
 | Future Node server | Separately qualified Node WebTransport library | Thin adapter; deferred, no npm server package in this PRD |
 | Future Rust server | Separately qualified Rust WebTransport library | Thin adapter; deferred, no Rust server core in this PRD |
 
@@ -34,6 +35,7 @@ export interface INetworkOptions {
   credential: string;
   channels: readonly INetworkChannel[];
   signal?: AbortSignal;
+  transport?: 'auto' | 'webtransport' | 'websocket';
   connectTimeoutMs?: number;
   maxReliableMessageBytes?: number;
   maxQueuedReliableBytes?: number;
@@ -49,7 +51,7 @@ export interface INetworkPoll {
   reason: string | null;
 }
 export interface INetworkStats {
-  transport: 'webtransport';
+  transport: 'webtransport' | 'websocket';
   state: 'connected' | 'closing' | 'closed';
   sessionId: string;
   maxDatagramPayload: number;
@@ -75,8 +77,16 @@ reliable channel bindings within one deadline. Defaults: 10,000 ms connect timeo
 65,536 payload bytes per reliable message, 1,048,576 queued reliable bytes per direction,
 256 queued datagrams per direction. Limits must be positive safe integers; a message
 limit cannot exceed its queue limit. A session supports 1–32 distinct channels with IDs
-1–65535. Reject empty credentials, invalid URLs, duplicate channels, unknown delivery
-values and applicationProtocol outside 1–64 printable ASCII characters.
+1–65535. Reject empty credentials, URLs carrying credentials, duplicate channels, unknown
+delivery values and applicationProtocol outside 1–64 printable ASCII characters.
+`transport` defaults to `'auto'`: it tries WebTransport first and falls back to WebSocket
+when the WebTransport constructor is absent, `ready` rejects, or WebTransport is not ready
+within `min(3000, connectTimeoutMs)` ms. The fallback runs only when `globalThis.WebSocket`
+exists and uses the remaining connect budget. `'webtransport'` and `'websocket'` pin one
+transport. A URL must use `https:` (`wss:` on the WebSocket path), except that
+`http://localhost` and `http://127.0.0.1` are accepted for WebSocket only and skip
+WebTransport, matching the browser's localhost secure-context rule. Every other `http:`
+URL is rejected before any socket opens.
 
 `send` copies the supplied view's bytes, honoring byteOffset/byteLength. The caller can
 immediately reuse its buffer. Return true only for admission to the local queue; return
@@ -150,7 +160,46 @@ current max datagram size minus eight bytes. `maxDatagramPayload` reports that l
 send limit, not an invented end-to-end MTU. A size ≤8 or unavailable datagram support
 rejects connection readiness. The native shim must query quiche's current writable
 datagram length and subtract HTTP/3 session framing before exposing the browser-style
-limit. The TypeScript layer then subtracts the application header exactly once.
+limit. The TypeScript layer then subtracts the application header exactly once. On
+WebSocket, which has no datagram size of its own, `maxDatagramPayload` reports 1192: the
+1200-byte QUIC datagram floor minus the 8-byte header, so game message sizing does not
+change with the transport.
+
+## WebSocket mapping (fallback transport)
+
+WebSocket carries the same wire version 1 frames on a TCP socket for networks that block
+UDP or browsers without WebTransport. It uses the same URL with the scheme changed:
+`https:` becomes `wss:`, and local-dev `http:` becomes `ws:`, keeping host, port and path.
+The credential travels only in the HELLO payload, never in the URL.
+
+Every WebSocket binary message is exactly one wire v1 frame, with the identical 8-byte
+header and the same valid and invalid vectors as the WebTransport path. A message whose
+length is not exactly header plus declaration (truncated, trailing or coalesced bytes) is
+malformed, and so is a text message; the session closes.
+
+The handshake and DATA share the one socket and route by the header channel ID:
+
+1. The first binary message is HELLO on channel 0 with the same UTF-8 JSON payload,
+   validation and credential rules as the control stream. The server replies with one
+   WELCOME binary message. Nothing else may be sent first.
+2. After WELCOME the client sends one BIND message per reliable channel in ascending ID
+   order, each with zero payload; the server replies with one BOUND message per channel.
+   Unreliable channels need no binding. A missing, duplicated, out-of-order or wrong-channel
+   binding closes the session.
+3. All later binary messages are DATA frames on a channel that completed its binding. The
+   header channel ID decides where a frame goes; unreliable and reliable channels share
+   the socket and socket order is the arrival order. A malformed or unbound frame ends the
+   session. There are no per-channel streams on this transport.
+
+Send queues follow the same limits with WebSocket's own backpressure signal. When
+`bufferedAmount` passes the fixed 65,536-byte high-water mark, each unreliable channel
+keeps only its newest pending message and counts every replaced message in
+`droppedDatagrams`; `send` still returns true for an admitted unreliable message. Reliable
+channels keep the existing rule: `send` returns false at `maxQueuedReliableBytes`.
+Receive-side unreliable saturation still drops the oldest message and increments the same
+counter; reliable messages are never dropped. The browser `WebSocket` API exposes no
+read-pause primitive, so a game that stops calling `poll` lets reliable inbound frames
+buffer rather than pausing the peer as the stream transport can.
 
 ## Shared fixtures and independent tests
 

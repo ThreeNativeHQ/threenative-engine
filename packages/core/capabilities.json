@@ -7539,15 +7539,15 @@
     {
       "aliases": [],
       "constraints": [
-        "the URL must use HTTPS and the credential is supplied by the game's identity flow; this API never issues credentials",
-        "channels, message sizes, and queues are validated before WebTransport opens, and reliable overflow returns false",
-        "native qualification depends on the installed host WebTransport bridge; iOS remains unverified"
+        "the URL must use HTTPS (or http on localhost/127.0.0.1 for WebSocket local dev) and the credential is supplied by the game's identity flow; this API never issues credentials",
+        "channels, message sizes, and queues are validated before a transport opens, and reliable overflow returns false",
+        "native qualification depends on the installed host WebTransport bridge until the native host exposes WebSocket; iOS remains unverified"
       ],
       "example": "const connection = await connect(\"https://game.example/game\", { applicationProtocol: \"my-game/1\", credential, channels: [{ id: 1, delivery: \"unreliable\" }] });",
       "importPath": "@threenative/core/net",
       "kind": "function",
       "overrides": [
-        "connectTimeoutMs, maxReliableMessageBytes, maxQueuedReliableBytes, and maxQueuedDatagrams are named per-connection limits"
+        "transport, connectTimeoutMs, maxReliableMessageBytes, maxQueuedReliableBytes, and maxQueuedDatagrams are named per-connection limits"
       ],
       "package": "@threenative/core",
       "members": [
@@ -7556,6 +7556,7 @@
         "options.credential: string",
         "options.channels: readonly INetworkChannel[]",
         "options.signal?: AbortSignal",
+        "options.transport?: \"auto\" | \"webtransport\" | \"websocket\"",
         "options.connectTimeoutMs?: number",
         "options.maxReliableMessageBytes?: number",
         "options.maxQueuedReliableBytes?: number",
@@ -7563,11 +7564,12 @@
       ],
       "signature": "export function connect(url: string, options: INetworkOptions): Promise<INetworkConnection> { … }",
       "situations": [
-        "connect two game clients over the portable WebTransport seam",
+        "connect two game clients over the portable transport seam",
+        "keep players connected over WebSocket when a network blocks UDP",
         "send ordered actions and bounded unreliable state messages between game clients",
         "exchange multiplayer messages without putting replication or gameplay in the engine"
       ],
-      "summary": "Open a bounded, authenticated WebTransport message channel shared by browser and native games.",
+      "summary": "Open a bounded, authenticated message channel shared by browser and native games, with a WebSocket fallback. WebTransport is tried first; where UDP or WebTransport is unavailable and the host has a WebSocket global, the same URL and wire v1 frames are carried over WebSocket instead.",
       "supersedes": [],
       "symbol": "connect"
     },

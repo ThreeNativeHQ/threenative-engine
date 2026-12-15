@@ -13,11 +13,15 @@ import {
   asBytes,
   decodeStandaloneFrame,
   encodeFrame,
+  helloPayload,
   invalidArgument,
+  isLocalHttpUrl,
   parseWelcome,
+  webSocketConstructor,
   webTransportConstructor,
   writeAll,
 } from "./net-protocol.js";
+import { openWebSocketConnection } from "./net-websocket.js";
 import type { INetworkConnection, INetworkMessage, INetworkPoll, INetworkStats } from "./net.js";
 
 export async function openConnection(
@@ -25,10 +29,41 @@ export async function openConnection(
   normalized: INormalizedOptions,
 ): Promise<INetworkConnection> {
   if (normalized.signal?.aborted) throw new Error("TN_NET_CANCELLED: aborted before connect");
+  const startedAtMs = Date.now();
+  const deadlineAtMs = startedAtMs + normalized.connectTimeoutMs;
+  // http://localhost and http://127.0.0.1 are secure contexts for browsers, so they skip
+  // WebTransport and open ws: directly; every other plain-HTTP URL was already rejected.
+  if (isLocalHttpUrl(url) || normalized.transport === "websocket")
+    return openWebSocketConnection(url, normalized, deadlineAtMs);
   const Constructor = webTransportConstructor();
-  if (Constructor === undefined) throw new Error("TN_NET_UNAVAILABLE: WebTransport is missing");
+  if (Constructor === undefined) {
+    // "auto" falls back only when the host exposes a WebSocket global; otherwise this keeps
+    // the WebTransport-only error Mystral native has until PRD-989 ships a native WebSocket.
+    if (normalized.transport === "auto" && webSocketConstructor() !== undefined)
+      return openWebSocketConnection(url, normalized, deadlineAtMs);
+    throw new Error("TN_NET_UNAVAILABLE: WebTransport is missing");
+  }
+  // "auto" gives WebTransport min(3000, connectTimeoutMs) to become ready. An absent
+  // constructor, a rejected ready or that timeout falls back to WebSocket with whatever is
+  // left of the connect budget; a ready session that later fails its handshake does not.
+  const readyDeadlineAtMs =
+    normalized.transport === "auto" ? Math.min(deadlineAtMs, startedAtMs + 3000) : deadlineAtMs;
+  let transport: IWebTransportLike;
+  try {
+    transport = await openWebTransport(new Constructor(url, {}), normalized, readyDeadlineAtMs);
+  } catch (error) {
+    if (normalized.transport !== "auto" || webSocketConstructor() === undefined) throw error;
+    return openWebSocketConnection(url, normalized, deadlineAtMs);
+  }
+  return establishSession(transport, normalized, deadlineAtMs);
+}
 
-  const transport = new Constructor(url, {});
+/** Waits for one WebTransport's `ready`, bounded by the readiness deadline and the signal. */
+async function openWebTransport(
+  transport: IWebTransportLike,
+  normalized: INormalizedOptions,
+  readyDeadlineAtMs: number,
+): Promise<IWebTransportLike> {
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
   const onAbort = (): void => {
     try {
@@ -41,7 +76,7 @@ export async function openConnection(
   const deadline = new Promise<never>((_, reject) => {
     timeoutId = setTimeout(
       () => reject(new Error("TN_NET_TIMEOUT: connect timed out")),
-      normalized.connectTimeoutMs,
+      Math.max(0, readyDeadlineAtMs - Date.now()),
     );
   });
   const cancelled = new Promise<never>((_, reject) => {
@@ -59,30 +94,30 @@ export async function openConnection(
   } catch (error) {
     // A transport created for this attempt must not outlive it: a retry loop against a peer
     // that never becomes ready otherwise accumulates open transports.
-    try {
-      transport.close();
-    } catch {
-      /* best effort */
-    }
+    onAbort();
     throw error;
   } finally {
     if (timeoutId !== undefined) clearTimeout(timeoutId);
     normalized.signal?.removeEventListener("abort", onAbort);
   }
   if (normalized.signal?.aborted) throw new Error("TN_NET_CANCELLED: aborted");
-  return establishSession(transport, normalized);
+  return transport;
 }
 
 async function establishSession(
   transport: IWebTransportLike,
   normalized: INormalizedOptions,
+  deadlineAtMs: number,
 ): Promise<INetworkConnection> {
   const abort = new AbortController();
   let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    abort.abort();
-  }, normalized.connectTimeoutMs);
+  const timer = setTimeout(
+    () => {
+      timedOut = true;
+      abort.abort();
+    },
+    Math.max(0, deadlineAtMs - Date.now()),
+  );
   // The caller's signal covers the whole establishment, not just readiness: a stream that never
   // opens or a handshake write held by backpressure must be cancellable and bounded like the
   // handshake read already is.
@@ -106,22 +141,10 @@ async function establishSession(
     const controlReader = new FrameReader(controlStream.readable, MAX_HELLO_BYTES);
     readers.push(controlReader);
 
-    const helloPayload = new TextEncoder().encode(
-      JSON.stringify({
-        applicationProtocol: normalized.applicationProtocol,
-        credential: normalized.credential,
-        channels: normalized.channels.map((channel) => ({
-          id: channel.id,
-          delivery: channel.delivery,
-        })),
-        maxReliableMessageBytes: normalized.maxReliableMessageBytes,
-        maxQueuedReliableBytes: normalized.maxQueuedReliableBytes,
-        maxQueuedDatagrams: normalized.maxQueuedDatagrams,
-      }),
-    );
-    if (helloPayload.length > MAX_HELLO_BYTES)
+    const helloPayloadBytes = helloPayload(normalized);
+    if (helloPayloadBytes.length > MAX_HELLO_BYTES)
       throw invalidArgument("handshake payload exceeds 4096 bytes");
-    await bounded(writeAll(controlStream.writable, encodeFrame(KIND_HELLO, 0, helloPayload)));
+    await bounded(writeAll(controlStream.writable, encodeFrame(KIND_HELLO, 0, helloPayloadBytes)));
 
     const welcomeFrame = await controlReader.nextFrame(abort.signal);
     if (welcomeFrame.kind !== KIND_WELCOME || welcomeFrame.channel !== 0)

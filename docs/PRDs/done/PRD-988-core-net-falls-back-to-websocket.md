@@ -1,6 +1,6 @@
 # PRD-988 — players on networks that block UDP still connect, over WebSocket with the same wire v1 frames
 
-**Status:** NOT STARTED
+**Status:** DONE (2026-12-15) — AC-1 to AC-5 (with AC-3b) ticked with local evidence.
 **Priority:** P1 — No AC is done yet. Today a UDP-blocked network or a browser without WebTransport gets only `TN_NET_*` and cannot play.
 **Complexity:** 6 (MEDIUM); risk override: none
 **Owner:** Claude
@@ -61,12 +61,12 @@ sequenceDiagram
 
 ## Acceptance Criteria
 
-- [ ] AC-1 [local]: Chromium with WebTransport disabled joins the Go reference game over WebSocket. Movement and a reliable action reach the second client. — proof: `node scripts/run-networking-proof.mjs` with a forced-`websocket` browser client — Evidence: pending.
-- [ ] AC-2 [local]: With WebTransport available, `"auto"` still selects WebTransport (`stats.transport === "webtransport"`). — proof: same run, default client — Evidence: pending.
-- [ ] AC-3 [local]: `"auto"` falls back on an absent constructor, a rejected `ready` and a 3 s timeout. It does not fall back when `globalThis.WebSocket` is absent. — proof: `npx vitest run packages/core/__tests__/net-fallback.spec.ts` — Evidence: pending.
-- [ ] AC-3b [local]: `http://localhost` connects over `ws:` only, and `http://example.com` is rejected before any socket opens. — proof: same spec — Evidence: pending.
-- [ ] AC-4 [local]: Under a 2 s simulated socket stall, each unreliable channel holds at most one pending message, and reliable `send()` returns false at the limit. — proof: same spec — Evidence: pending.
-- [ ] AC-5 [local]: The Go server applies the same HELLO negative cases and wire v1 vectors on WebSocket as on WebTransport. — proof: `go test ./...` in `packages/runtime-native/examples/webtransport/server` — Evidence: pending.
+- [x] AC-1 [local]: Chromium with WebTransport disabled joins the Go reference game over WebSocket. Movement and a reliable action reach the second client. — proof: `node scripts/run-networking-proof.mjs` with a forced-`websocket` browser client — Evidence: 2026-12-15, Chromium 151.0.7922.34 without HTTP/3 for the game origin: status passed, 18 assertions, subject `transport=websocket` (expected), connected/peerObserved true, remoteDistance 6.00, actionAcks 149, protocolErrors 0; Go server logged `player=alpha transport=websocket`; age p95 21.3 ms, drops 0. [../verification/prd-988-websocket-fallback-2026-12-15.md](../../verification/prd-988-websocket-fallback-2026-12-15.md).
+- [x] AC-2 [local]: With WebTransport available, `"auto"` still selects WebTransport (`stats.transport === "webtransport"`). — proof: same run, default client — Evidence: 2026-12-15, same run's partner Chromium (HTTP/3 forced on the game origin, expected `webtransport`): `transport=webtransport`, connected/peerObserved true, remoteDistance 6.00, actionAcks 149, protocolErrors 0; Go server logged `player=bravo transport=webtransport`; age p95 23.8 ms, drops 0. [../verification/prd-988-websocket-fallback-2026-12-15.md](../../verification/prd-988-websocket-fallback-2026-12-15.md).
+- [x] AC-3 [local]: `"auto"` falls back on an absent constructor, a rejected `ready` and a 3 s timeout. It does not fall back when `globalThis.WebSocket` is absent. — proof: `npx vitest run packages/core/__tests__/net-fallback.spec.ts` — Evidence: 2026-12-15, 20 tests passed: fallback on absent constructor, rejected ready, 2,999/3,001 ms budget boundary, min(3000, connectTimeoutMs), no WebTransport fallback without a WebSocket global, `transport: "webtransport"` never falls back.
+- [x] AC-3b [local]: `http://localhost` connects over `ws:` only, and `http://example.com` is rejected before any socket opens. — proof: same spec — Evidence: 2026-12-15, same spec: `http://localhost:5173/game` and `http://127.0.0.1:8080/game` open `ws:` with zero WebTransport instances; `http://example.com/game` rejects `TN_NET_INVALID_ARGUMENT: url must use https` before any socket is constructed.
+- [x] AC-4 [local]: Under a 2 s simulated socket stall, each unreliable channel holds at most one pending message, and reliable `send()` returns false at the limit. — proof: same spec — Evidence: 2026-12-15, same spec: 50 messages per unreliable channel over a 2 s stall leave `queuedDatagrams=2`, `droppedDatagrams=98`, zero unreliable frames sent while stalled; reliable `send()` true twice then false at `maxQueuedReliableBytes=2000`; newest-per-channel and reliable queue drain in order afterwards; `maxDatagramPayload=1192`.
+- [x] AC-5 [local]: The Go server applies the same HELLO negative cases and wire v1 vectors on WebSocket as on WebTransport. — proof: `go test ./...` in `packages/runtime-native/examples/webtransport/server` — Evidence: 2026-12-15, `go test -count=1 ./...` ok 0.067s and `go test -race -count=1 ./...` ok 1.097s, including `TestWebSocketVectors`, `TestWebSocketHelloNegativeCases`, `TestWebSocketHandshakeAndGameplay`, `TestWebSocketMalformedGameFrames`, `TestWebSocketHandshakeOrdering`, `TestWebSocketOriginCheck`; gorilla/websocket v1.5.3 (BSD-2-Clause) pinned in go.mod/go.sum. [../verification/prd-988-websocket-fallback-2026-12-15.md](../../verification/prd-988-websocket-fallback-2026-12-15.md).
 
 ## Integration Ledger
 
@@ -85,19 +85,19 @@ sequenceDiagram
 ## Execution Phases
 
 #### Phase 1: Protocol mapping and Go WebSocket listener
-**Status:** NOT STARTED
+**Status:** DONE (2026-12-15)
 **Files:** `docs/PRDs/networking/PROTOCOL.md` (WebSocket mapping section), `S/main.go`, `S/protocol.go`, `S/protocol_test.go`, `S/go.mod`
 **Implementation:** Add a TLS TCP listener on the same address. Upgrade the game path to WebSocket (pin one maintained Go WebSocket library and record its license). Feed WebSocket frames into the existing session state machine through the smallest seam that the stream and datagram paths can share.
-- [ ] Go WebSocket tests green, with the same vectors and HELLO negative cases. — proof: `go test ./...` in `S/` — covers AC-5.
+- [x] Go WebSocket tests green, with the same vectors and HELLO negative cases. — proof: `go test ./...` in `S/` — covers AC-5. Evidence: 2026-12-15, `go test ./...` 0.067s and `go test -race ./...` 1.097s; `PROTOCOL.md` has the WebSocket mapping section; `go vet` and `gofmt -l` clean.
 
 #### Phase 2: core/net client fallback
-**Status:** NOT STARTED
+**Status:** DONE (2026-12-15)
 **Files:** `packages/core/src/net.ts`, `packages/core/src/net-protocol.ts`, `packages/core/src/net-session.ts`, `packages/core/src/net-websocket.ts` (new), `packages/core/__tests__/net-fallback.spec.ts` (new)
 **Implementation:** Normalize `transport`. Select the transport in `openConnection`. Implement the WebSocket session behind the existing `INetworkConnection` shape.
-- [ ] Selection and stall tests green. — proof: `npx vitest run packages/core/__tests__/net-fallback.spec.ts` — covers AC-3, AC-3b, AC-4.
+- [x] Selection and stall tests green. — proof: `npx vitest run packages/core/__tests__/net-fallback.spec.ts` — covers AC-3, AC-3b, AC-4. Evidence: 2026-12-15, 20 tests passed in `net-fallback.spec.ts`; the existing `net.spec`, `net-session.spec` and `net-protocol.spec` stay green (52 passed).
 
 #### Phase 3: Live proof and docs
-**Status:** NOT STARTED
+**Status:** DONE (2026-12-15)
 **Files:** `scripts/run-networking-proof.mjs`, `packages/core/AGENTS.md` (replace "there is no fallback transport"), `packages/core/capabilities.json` (regenerated)
-- [ ] Browser proof green on both transports. — proof: `node scripts/run-networking-proof.mjs` — covers AC-1, AC-2.
-- [ ] Agent docs and capability recall name the fallback. — proof: `pnpm sync:agents && pnpm caps:recall` — covers docs.
+- [x] Browser proof green on both transports. — proof: `node scripts/run-networking-proof.mjs` — covers AC-1, AC-2. Evidence: 2026-12-15, exit 0, status passed, 18 assertions: subject `transport=websocket`, partner `transport=webtransport` in one session pair. [../verification/prd-988-websocket-fallback-2026-12-15.md](../../verification/prd-988-websocket-fallback-2026-12-15.md).
+- [x] Agent docs and capability recall name the fallback. — proof: `pnpm sync:agents && pnpm caps:recall` — covers docs. Evidence: 2026-12-15, `pnpm sync:agents` wrote the `packages/core/CLAUDE.md` mirror; `pnpm caps:recall` exit 0 with recallAtK 144/150 and rejectHits 10 (budget 11); `searchCapabilities("websocket fallback when udp is blocked")` returns `connect`.
