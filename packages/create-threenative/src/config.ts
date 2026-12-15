@@ -76,6 +76,8 @@ export interface IResolvedThreeNativeConfig {
   };
   readonly renderer: {
     readonly preferWebGPU: boolean;
+    /** WebGL2 only when the browser has no WebGPU; `false` refuses it there too (PRD-984). */
+    readonly webglFallback?: boolean;
     readonly resolutionScale?: number | "auto";
     readonly antialias?: boolean;
     readonly alphaAntialiasing?: boolean;
@@ -1027,6 +1029,7 @@ function validateRenderer(raw: unknown): IResolvedThreeNativeConfig["renderer"] 
   const renderer = assertRecord(raw, "renderer");
   assertKeys(renderer, "renderer", [
     "preferWebGPU",
+    "webglFallback",
     "resolutionScale",
     "antialias",
     "alphaAntialiasing",
@@ -1065,6 +1068,7 @@ function validateRenderer(raw: unknown): IResolvedThreeNativeConfig["renderer"] 
     "renderer.android.alphaAntialiasing",
   );
   const projection = booleanOrUndefined(renderer.projection, "renderer.projection");
+  const webglFallback = booleanOrUndefined(renderer.webglFallback, "renderer.webglFallback");
   const minimumProjectedPixels = numberOrFalse(
     renderer.minimumProjectedPixels,
     "renderer.minimumProjectedPixels",
@@ -1089,6 +1093,7 @@ function validateRenderer(raw: unknown): IResolvedThreeNativeConfig["renderer"] 
       "TN_CONFIG_RENDERER_INVALID",
       "renderer.preferWebGPU",
     ),
+    ...(webglFallback === undefined ? {} : { webglFallback }),
     ...(antialias === undefined ? {} : { antialias }),
     ...(alphaAntialiasing === undefined ? {} : { alphaAntialiasing }),
     ...(projection === undefined ? {} : { projection }),
