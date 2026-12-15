@@ -46,7 +46,7 @@ export function stagePose(out, source) {
     .replace("(child as { isSkinnedMesh?: boolean })", "child")
     .replace("(child as { isBone?: boolean })", "child");
   const snap = source("grounding")
-    .slice(2)
+    .filter((s) => !s.getText().startsWith("import "))
     .map((s) => s.getText())
     .join("\n")
     .replace(
@@ -76,6 +76,7 @@ export function stagePose(out, source) {
     join(out, "pose.ts"),
     `
  import {Quaternion,Bone,Box3,BufferAttribute,Matrix4,Mesh,Object3D,SkinnedMesh,Vector3} from "three";
+ function copyMatrixWorld(_object:Object3D,_target:Matrix4):boolean{return false}
  function asMesh(object:Object3D):Mesh|undefined {return object instanceof Mesh?object:undefined}
  function syncSkinBindings(root:Object3D):void{
  root.traverse((mesh)=>{if(mesh instanceof SkinnedMesh && mesh.bindMode==="attached")mesh.updateMatrixWorld(true)});

@@ -143,10 +143,11 @@ function coreEntry(out,packages,typed,spells,tileFields) {
  writeFileSync(join(out,"instances.ts"),[
   mergeVertices,
   'import {BufferAttribute,BufferGeometry,Color,type ColorRepresentation,InstancedMesh,Material,Matrix4,Mesh,Mesh as MeshBase,Object3D,Quaternion,SkinnedMesh,Vector3} from "three";',
+  "function copyMatrixWorld(_object:Object3D,_target:Matrix4):boolean{return false}",
   // Use the portable snapshot path until Scriptw can pass arrays of Object3D handles.
   "const worldSilenced=new Set<Object3D>(), composeSilenced=new Set<Object3D>();",
   ...source("static-transform").filter(s=>["freeze","thaw","writeSnapshot","snapshotMatches","IFrozenRoot"].includes(s.name?.text)||
-    ["SNAPSHOT_LENGTH","IDENTITY","scratch","frozen"].includes(s.declarationList?.declarations[0].name.text))
+    ["SNAPSHOT_LENGTH","IDENTITY","scratch","frozen","parentWorldScratch"].includes(s.declarationList?.declarations[0].name.text))
     .map(s=>s.getText().replace("setThreeStatic(object, true);","object.static=true;")),
   `export function markStatic(root:Object3D):number {
     const existing=frozen.get(root);
