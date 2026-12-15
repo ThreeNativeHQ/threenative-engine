@@ -231,6 +231,8 @@ export interface IRendererLike {
   readonly pipelineCensus?: () => IPipelineCensus;
   /** Marks the completion of the renderer's current scene warm-up attempt. */
   warmUpSettled?(): void;
+  /** @internal Marks the first accepted draw of the entered startup scene. */
+  markFirstSceneDraw?(): void;
   /** Marks a repeatable streamed warm-up boundary for the next first draw. */
   warmUpScopeSettled?(label: string, target?: Object3D): void;
   /**
@@ -960,7 +962,10 @@ function wrapRenderer(
     ...(pipelineCensus === undefined ? {} : { pipelineCensus: () => pipelineCensus.snapshot() }),
     ...(pipelineCensus === undefined
       ? {}
-      : { warmUpSettled: () => pipelineCensus.warmUpSettled() }),
+      : {
+          warmUpSettled: () => pipelineCensus.warmUpSettled(),
+          markFirstSceneDraw: () => pipelineCensus.firstSceneDraw(),
+        }),
     ...(pipelineCensus === undefined
       ? {}
       : {

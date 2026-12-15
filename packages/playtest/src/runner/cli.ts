@@ -291,7 +291,7 @@ export async function doctorCommand(argv: readonly string[]): Promise<number> {
       return 2;
     }
   }
-  let pass = report.pass && (pipeline?.complete ?? true);
+  let pass = report.pass && (pipeline?.complete ?? true) && pipeline?.warmup.coverage !== "incomplete";
   const textReport = () => [
     formatDoctorReport(report),
     ...(pipeline === undefined ? [] : [formatPipelineSummary(pipeline)]),
@@ -318,7 +318,9 @@ export async function doctorCommand(argv: readonly string[]): Promise<number> {
   if (warmupStatus !== undefined && warmupStatus !== "complete") pass = false;
   process.stdout.write(
     text
-      ? `${textReport()}\n${formatSceneOverview(overview)}`
+      ? [textReport(), formatSceneOverview(overview),
+          ...(overview.pipeline === undefined ? [] : [formatPipelineSummary(overview.pipeline)]),
+        ].join("\n")
       : jsonReport(overview),
   );
   process.exitCode = pass ? 0 : 1;

@@ -64,6 +64,8 @@ sequenceDiagram
 
 ## Phase 1 — The real town produces a reconciled census
 
+- [ ] The original town produces a reconciled capture on browser and native desktop. proof: `pnpm exec vitest run packages/core/__tests__/pipeline-census.spec.ts` and captured town playtests.
+
 Files: EDIT `packages/core/src/renderer.ts` (install lifecycle observation),
 `packages/core/src/playtest.ts` (expose capture), `packages/core/src/game.ts` (startup boundary);
 NEW `packages/core/src/pipeline-census.ts` (bounded collector),
@@ -83,6 +85,8 @@ observed creation count. Timing attribution remains open until Phase 2.
 
 ## Phase 2 — Native timing belongs to the correct pipeline
 
+- [ ] The Pixel 8 capture reconciles queue and service timing under qualified thermal conditions. proof: `pnpm exec vitest run packages/playtest/__tests__/pipeline-timing.spec.ts` and three qualified captures.
+
 Files: EDIT `packages/runtime-native/src/webgpu/bindings_pipelines.cpp` (sync/async timestamps),
 `packages/runtime-native/src/webgpu/bindings_pipelines.h` (shared contract),
 `packages/runtime-native/tests/async_pipeline_thread_test.cpp` (success/error/lifetime proof),
@@ -100,6 +104,8 @@ shader hashes; summed work is labeled separately from elapsed launch time.
 
 ## Phase 3 — Doctor answers why this game compiles slowly
 
+- [ ] Doctor explains a captured town launch in text and JSON. proof: `pnpm exec vitest run packages/playtest/__tests__/doctor.spec.ts` and the capture replay.
+
 Files: EDIT `packages/playtest/src/runner/cli.ts` (capture argument and invocation),
 `packages/playtest/src/runner/doctor.ts` (formatted diagnosis),
 `packages/playtest/__tests__/doctor.spec.ts` (real command errors),
@@ -116,6 +122,24 @@ Run `pnpm exec vitest run packages/playtest/__tests__/doctor.spec.ts` and shared
 verification: one doctor invocation reads the town capture without rebuilding an instrumented APK.
 
 ## Acceptance and verification evidence
+
+December 15, fleet warm-up lane: the shared v1 collector remains authoritative for device requests,
+program identities and backend pipeline identities. Its legacy creation counter includes failed and
+pending requests. The warm-up window subtracts those outcomes before reporting successful
+creations. The runner's doctor shows both request and recorded-creation counts. PRD-368 can reuse
+the same collector and v1 capture; no persistence changes are included.
+
+The default browser renderer originally hid the browser GPU device behind its compatibility facade.
+Starter's Intel WebGPU run returned a zero-event census and doctor exited 1. The facade now supplies
+its existing device to the bounded collector. Direct calls retain explicit unknown provenance.
+Before the change, the direct-only backend regression observed zero events. The collector and
+browser-renderer specs pass 117 tests with the device seam connected. The capture declares
+when there is no Three NodeManager. Doctor can verify direct GPU events with unknown material
+provenance while leaving node-build counters and warmed-material assertions unavailable.
+
+The original PRD-360 Bayview folder `sandbox/prd360-bayview-live` is absent. The available
+`threenative-sandbox/fps-framework` copy matches 180 entries in the frozen manifest, differs on 7,
+and lacks 195. The original town identity and its current-run platform claims remain open.
 
 September 9 retry: the [actual-device repair record](../../verification/runtime-perf-state.md#prd-367-actual-device-census-repair--2026-09-09)
 retains the original Bayview source manifest, package/APK identities, native/renderer captures and
@@ -135,7 +159,9 @@ All later acceptance depends on re-running the actual game against the integrate
   or explicitly unknown provenance, across browser and native desktop.
 - [ ] Pixel 8 timing retains raw observations, thermal/adapter identity, queue versus service time,
   and shader-size correlation; no causal or “irreducible driver cost” overclaim.
-- [ ] Doctor text/JSON and project entry point consume the same capture; missing data fails closed.
+- [x] Doctor text/JSON and project entry point consume the same capture; missing data fails closed.
+  Intel Starter live and saved-capture doctor returned an incomplete warm-up verdict in both
+  formats. The focused project doctor forwarding test passed with the exact capture argument.
 - [ ] Observation overhead is measured with collector enabled/disabled on identical builds; reject
   always-on detail capture if it measurably changes the launch under study. Keep cheap counters and
   explicit detailed capture where needed.

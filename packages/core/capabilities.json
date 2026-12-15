@@ -1320,6 +1320,7 @@
         "renderer.compileCount?: number",
         "renderer.pipelineCensus?: () => IPipelineCensus",
         "renderer.warmUpSettled?(): void",
+        "renderer.markFirstSceneDraw?(): void",
         "renderer.warmUpScopeSettled?(label: string, target?: Object3D): void",
         "renderer.setPresentationHeld?(held: boolean): void",
         "renderer.firstWorldFrame?(): IStartupImageState",
@@ -1346,8 +1347,7 @@
         "renderer.setRenderChainVelocityEnabled?: (enabled: boolean) => void",
         "renderer.setOutputNode: RenderOutputSetter",
         "renderer.createResolutionSubrect?: () => IResolutionSubrect",
-        "renderer.setSize(width: number, height: number, updateStyle?: boolean): void",
-        "+27 more in node_modules/@threenative/core/dist/look/environment-preset.d.ts"
+        "+28 more in node_modules/@threenative/core/dist/look/environment-preset.d.ts"
       ],
       "signature": "export function applyEnvironment( scene: Scene, renderer: IRendererLike, config: IEnvironmentConfig, ): IEnvironmentHandle { … }",
       "situations": [
@@ -4673,6 +4673,7 @@
         "beginWorldFrame(root: object): void",
         "endWorldFrame(root: object, completed: boolean): void",
         "firstPresent(): void",
+        "firstSceneDraw(): void",
         "warmUpSettled(): void",
         "warmUpScopeSettled(label: string, target?: object): void",
         "snapshot(): IPipelineCensus"
@@ -13138,6 +13139,7 @@
         "summary.boundary?: IPipelineCaptureBoundary",
         "summary.build?: Readonly<Record<string, unknown>>",
         "summary.complete: boolean",
+        "summary.createdPipelines: number",
         "summary.counts: IPipelineCaptureCounts",
         "summary.contributors: readonly IPipelineContributorSummary[]",
         "summary.incompleteReasons: readonly string[]",
@@ -14284,10 +14286,12 @@
         "capture.build?: Readonly<Record<string, unknown>>",
         "capture.adapter?: Readonly<Record<string, unknown>>",
         "capture.firstPresent?: { readonly boundaryMs: number; readonly eventsSettled: number }",
+        "capture.firstSceneDraw?: { readonly boundaryMs: number; readonly eventsSettled: number }",
         "capture.warmUpSettled?: { readonly boundaryMs: number; readonly eventsSettled: number; readonly nodeBuilds: number; readonly renderPipelineCreations: number; }",
         "capture.warmUpScopes?: readonly { readonly label: string; readonly boundaryMs: number; readonly eventsSettled: number; readonly nodeBuilds: number; readonly renderPipelineCreations: number; readonly firstDraw?: { readonly nodeBuilds: number; readonly renderPipelineCreations: number; }; }[]",
         "capture.counts: IPipelineCaptureCounts",
         "capture.events: readonly IPipelineCaptureEvent[]",
+        "capture.nodeBuildsObserved?: boolean",
         "capture.nodeBuilds?: readonly IPipelineCaptureNodeBuild[]",
         "capture.incompleteReasons: readonly string[]"
       ],
