@@ -192,7 +192,7 @@ export async function runGame(
     // As in Playtest.describe(), settle after scene entry with neutral, unrendered
     // simulation ticks. Only then do render-only warmup and the scripted input begin.
     if (settle > 0 || frame > warmup) {
-      if (settle === 0 && clock === "fixed-step" && ctx.startup.phase !== "ready") {
+      if (settle === 0 && ctx.startup.phase !== "ready") {
         // Startup holds can depend on presented frames. Keep their draws out of the input and capture clocks.
         while (ctx.startup.phase !== "ready") {
           await new Promise<void>((done) => setTimeout(done, 0));
