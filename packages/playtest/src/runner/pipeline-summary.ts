@@ -116,6 +116,7 @@ export interface IPipelineCapture {
   }[];
   readonly counts: IPipelineCaptureCounts;
   readonly events: readonly IPipelineCaptureEvent[];
+  readonly nodeBuildsObserved?: boolean;
   readonly nodeBuilds?: readonly IPipelineCaptureNodeBuild[];
   readonly incompleteReasons: readonly string[];
 }
@@ -178,7 +179,7 @@ export interface IPipelineWarmupSummary {
   readonly unreported: number;
   readonly scopes: readonly {
     readonly label: string;
-    readonly nodeBuilds: number;
+    readonly nodeBuilds?: number;
     readonly renderPipelineCreations: number;
     readonly observed?: boolean;
   }[];
@@ -644,7 +645,7 @@ export function summarizePipelineCapture(capture: IPipelineCapture): IPipelineSu
   }
   const source = capture.source;
   const nodeBuildsAfterWarmUpSettled =
-    capture.warmUpSettled === undefined || capture.counts.nodeBuilds === undefined
+    capture.warmUpSettled === undefined || capture.counts.nodeBuilds === undefined || capture.nodeBuildsObserved === false
       ? undefined
       : capture.counts.nodeBuilds - capture.warmUpSettled.nodeBuilds;
   const firstSceneDraw = capture.firstSceneDraw ?? capture.firstPresent;
@@ -711,11 +712,15 @@ export function summarizePipelineCapture(capture: IPipelineCapture): IPipelineSu
       ...(warmedMaterialLabels === undefined || warmedMaterialLabels.size === 0
         ? {}
         : {
-            warmedNodeBuildsAfterWarmUpSettled,
+            ...(capture.nodeBuildsObserved === false ? {} : { warmedNodeBuildsAfterWarmUpSettled }),
             warmedRenderPipelineCreationsAfterWarmUpSettled,
           }),
       scopes: [...scopeMap.entries()]
-        .map(([label, value]) => ({ label, ...value }))
+        .map(([label, { nodeBuilds, ...value }]) => ({
+          label,
+          ...value,
+          ...(capture.nodeBuildsObserved === false ? {} : { nodeBuilds }),
+        }))
         .sort((left, right) => left.label.localeCompare(right.label)),
     },
   };
@@ -769,9 +774,9 @@ export function formatPipelineSummary(summary: IPipelineSummary): string {
         `${summary.warmup.nodeBuildsAfterWarmUpSettled ?? "unreported"} node build(s), ` +
         `${summary.warmup.renderPipelineCreationsAfterWarmUpSettled} render pipeline creation(s)`,
     );
-    if (summary.warmup.warmedNodeBuildsAfterWarmUpSettled !== undefined)
+    if (summary.warmup.warmedRenderPipelineCreationsAfterWarmUpSettled !== undefined)
       lines.push(
-        `warmed materials after warm-up: ${summary.warmup.warmedNodeBuildsAfterWarmUpSettled} node build(s), ` +
+        `warmed materials after warm-up: ${summary.warmup.warmedNodeBuildsAfterWarmUpSettled ?? "unreported"} node build(s), ` +
           `${summary.warmup.warmedRenderPipelineCreationsAfterWarmUpSettled} render pipeline creation(s)`,
       );
   }
@@ -794,6 +799,9 @@ function parseBrowserCapture(value: JsonRecord): IPipelineCapture {
   if (!Array.isArray(eventsValue)) throw malformed("browser capture is missing an events array");
   const events = eventsValue.map((event, index) => normaliseBrowserEvent(event, index));
   const nodeBuilds = parseNodeBuilds(value.nodeBuilds);
+  const nodeBuildsObserved = value.nodeBuildsObserved === undefined
+    ? undefined
+    : booleanValue(value.nodeBuildsObserved, "nodeBuildsObserved");
   validateEventSequence(events, "browser capture", true);
   const declaredCounts = parseCounts(value.counts);
   const reasons: string[] = [];
@@ -887,7 +895,11 @@ function parseBrowserCapture(value: JsonRecord): IPipelineCapture {
         reasons.push("an event is marked after warm-up settled but settled before its boundary");
       if (event.beforeWarmUpSettled === undefined)
         reasons.push("an event is missing its warm-up settled boundary tag");
-      if (event.beforeWarmUpSettled === false && event.nodeBuilds === undefined)
+      if (
+        event.beforeWarmUpSettled === false &&
+        event.nodeBuilds === undefined &&
+        !(nodeBuildsObserved === false && event.reasons.includes("device-direct-creation"))
+      )
         reasons.push("an event after warm-up settled is missing its node-build count");
     }
     if (declaredCounts.nodeBuilds !== undefined && declaredCounts.nodeBuilds < warmUpSettled.nodeBuilds)
@@ -943,6 +955,7 @@ function parseBrowserCapture(value: JsonRecord): IPipelineCapture {
     ...(warmUpScopes === undefined ? {} : { warmUpScopes }),
     counts: declaredCounts,
     events,
+    ...(nodeBuildsObserved === undefined ? {} : { nodeBuildsObserved }),
     ...(nodeBuilds === undefined ? {} : { nodeBuilds }),
     incompleteReasons: reasons,
   };

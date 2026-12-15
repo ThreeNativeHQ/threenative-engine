@@ -156,6 +156,8 @@ export interface IPipelineCensus {
   }[];
   readonly counts: IPipelineCensusCounts;
   readonly events: readonly IPipelineCensusEvent[];
+  /** False when this renderer has no Three NodeManager observation. */
+  readonly nodeBuildsObserved?: false;
   readonly nodeBuilds?: readonly IPipelineNodeBuild[];
   readonly incompleteReasons: readonly string[];
 }
@@ -375,6 +377,7 @@ export class PipelineCensus {
   #activeWarmUpScope: { label: string; boundaryMs: number } | undefined;
   #activeWorldFrame: { root: object } | undefined;
   #nodeBuilderObservationUnavailable = false;
+  #hasNodeBuilderObservation = false;
   #cleanup: (() => void) | undefined;
 
   constructor(options: IPipelineCensusOptions) {
@@ -671,6 +674,7 @@ export class PipelineCensus {
       this.#nodeBuilderObservationUnavailable = true;
       return () => undefined;
     }
+    this.#hasNodeBuilderObservation = true;
     return () => {
       for (const undo of restore.splice(0).reverse()) undo();
     };
@@ -899,6 +903,7 @@ export class PipelineCensus {
         ...this.#deviceCounts(),
       },
       events,
+      ...(this.#hasNodeBuilderObservation ? {} : { nodeBuildsObserved: false as const }),
       ...(this.#nodeBuildEvents.length === 0 && this.#nodeBuilds === 0
         ? {}
         : { nodeBuilds: this.#nodeBuildEvents.map((entry) => freezeNodeBuild(entry)) }),

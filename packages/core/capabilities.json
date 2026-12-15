@@ -14291,6 +14291,7 @@
         "capture.warmUpScopes?: readonly { readonly label: string; readonly boundaryMs: number; readonly eventsSettled: number; readonly nodeBuilds: number; readonly renderPipelineCreations: number; readonly firstDraw?: { readonly nodeBuilds: number; readonly renderPipelineCreations: number; }; }[]",
         "capture.counts: IPipelineCaptureCounts",
         "capture.events: readonly IPipelineCaptureEvent[]",
+        "capture.nodeBuildsObserved?: boolean",
         "capture.nodeBuilds?: readonly IPipelineCaptureNodeBuild[]",
         "capture.incompleteReasons: readonly string[]"
       ],

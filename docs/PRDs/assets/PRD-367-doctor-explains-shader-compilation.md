@@ -133,7 +133,9 @@ The default browser renderer originally hid the browser GPU device behind its co
 Starter's Intel WebGPU run returned a zero-event census and doctor exited 1. The facade now supplies
 its existing device to the bounded collector. Direct calls retain explicit unknown provenance.
 Before the change, the direct-only backend regression observed zero events. The collector and
-browser-renderer specs pass 117 tests with the device seam connected.
+browser-renderer specs pass 117 tests with the device seam connected. The capture declares
+when there is no Three NodeManager. Doctor can verify direct GPU events with unknown material
+provenance while leaving node-build counters and warmed-material assertions unavailable.
 
 The original PRD-360 Bayview folder `sandbox/prd360-bayview-live` is absent. The available
 `threenative-sandbox/fps-framework` copy matches 180 entries in the frozen manifest, differs on 7,

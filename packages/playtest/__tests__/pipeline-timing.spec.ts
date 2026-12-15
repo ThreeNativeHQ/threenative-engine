@@ -464,6 +464,38 @@ describe("pipeline timing capture", () => {
     });
   });
 
+  it("reports late device-only pipeline work with node builds unavailable", () => {
+    const direct = {
+      reasons: ["device-direct-creation"],
+      provenance: { unknown: true },
+    };
+    const capture = parsePipelineCapture(browserCapture([
+      browserEvent({ ...direct, beforeWarmUpSettled: true }),
+      browserEvent({
+        ...direct,
+        beforeFirstPresent: false,
+        beforeWarmUpSettled: false,
+        pipelineIdentity: "late-pipeline",
+        sequence: 2,
+        settledMs: 5,
+      }),
+    ], {
+      firstPresent: { boundaryMs: 4, eventsSettled: 1 },
+      warmUpSettled: { boundaryMs: 3, eventsSettled: 1, renderPipelineCreations: 1, nodeBuilds: 0 },
+      firstSceneDraw: { boundaryMs: 4, eventsSettled: 1 },
+      nodeBuildsObserved: false,
+    }));
+
+    const summary = summarizePipelineCapture(capture);
+    expect(summary.complete).toBe(true);
+    expect(summary.warmup).toMatchObject({
+      coverage: "incomplete",
+      renderPipelineCreationsAfterWarmUpSettled: 1,
+    });
+    expect(summary.warmup.nodeBuildsAfterWarmUpSettled).toBeUndefined();
+    expect(summary.warmup.warmedNodeBuildsAfterWarmUpSettled).toBeUndefined();
+  });
+
   it("reports node builds and render creations after the warm-up boundary", () => {
     const events = [
       browserEvent({ nodeBuilds: 3, beforeWarmUpSettled: true }),
