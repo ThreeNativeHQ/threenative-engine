@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { Document, NodeIO } from "@gltf-transform/core";
 import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 import { MeshoptDecoder } from "meshoptimizer";
+import { PNG } from "pngjs";
 import { describe, expect, it, vi } from "vitest";
 import {
   FIXTURE_PATH,
@@ -9,6 +10,7 @@ import {
   buildFixtureDocument,
   buildFixtureGlb,
 } from "../../../test-support/generate-fixture-model.js";
+import { sameGeometry } from "../src/passes/exact-vertices.js";
 import { losslessWebModelPass } from "../src/passes/lossless-web.js";
 import {
   assertNoDrift,
@@ -84,6 +86,48 @@ describe("losslessWebModelPass", () => {
 });
 
 describe("modelPass", () => {
+  it.each([false, true])(
+    "welds only bit-identical static corners (meshopt %s)",
+    async (meshopt) => {
+      const doc = new Document();
+      const storage = doc.createBuffer();
+      const accessor = (values: number[], type: "VEC2" | "VEC3") =>
+        doc.createAccessor().setType(type).setArray(Float32Array.from(values)).setBuffer(storage);
+      const repeat = (values: number[]) => Array.from({ length: 100 }, () => values).flat();
+      const primitive = doc
+        .createPrimitive()
+        .setAttribute("POSITION", accessor(repeat([0, 0, 0, 1, 0, 0, 0, 1, 0]), "VEC3"))
+        .setAttribute("NORMAL", accessor(repeat([0, 0, 1, 0, 0, 1, 0, 0, 1]), "VEC3"))
+        .setAttribute("TEXCOORD_0", accessor(repeat([0, 0, 1, 0, 0, 1]).fill(1, 0, 1), "VEC2"))
+        .setIndices(
+          doc
+            .createAccessor()
+            .setType("SCALAR")
+            .setArray(Uint16Array.from({ length: 300 }, (_, i) => i))
+            .setBuffer(storage),
+        );
+      doc
+        .createScene()
+        .addChild(doc.createNode().setMesh(doc.createMesh().addPrimitive(primitive)));
+      const input = Buffer.from(await new NodeIO().writeBinary(doc));
+      const result = await modelPass({
+        passes: { meshopt },
+        vertexLayout: meshopt ? "interleaved" : "separate",
+      }).apply(input, "static.glb");
+      if (Buffer.isBuffer(result)) throw new Error("missing model");
+      expect(result.entry?.vertices).toBe(4);
+      expect(result.entry?.triangles).toBe(100);
+      const cooked = await readVerified(result.buffer);
+      const check = await readVerified(result.buffer);
+      const uv = check.listMeshes()[0]?.listPrimitives()[0]?.getAttribute("TEXCOORD_0");
+      if (!uv) throw new Error("UV seam disappeared");
+      expect(uv.getCount()).toBe(4);
+      expect(sameGeometry(cooked, check)).toBe(true);
+      uv.setElement(0, [0.25, 0.25]);
+      expect(sameGeometry(cooked, check)).toBe(false);
+    },
+  );
+
   it("should not grow a 150-byte source image", async () => {
     const image = await readFile(
       new URL(
@@ -103,7 +147,9 @@ describe("modelPass", () => {
     expect(output.listTextures().length).toBeGreaterThan(0);
     for (const texture of output.listTextures()) {
       expect(texture.getImage()?.byteLength).toBeLessThanOrEqual(image.byteLength);
-      expect(Buffer.from(texture.getImage() ?? [])).toEqual(image);
+      expect(PNG.sync.read(Buffer.from(texture.getImage() ?? [])).data).toEqual(
+        PNG.sync.read(image).data,
+      );
     }
   });
 

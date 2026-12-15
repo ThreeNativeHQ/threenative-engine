@@ -70,9 +70,21 @@ there reports `frames: 0`, which is the runner, not the game. The account is in
 | --- | --- | --- |
 | `assets.models.sharedImages` | `true`: write each distinct image once under `shared/images/` | `false` embeds and re-encodes duplicate images in every model |
 
+On web and native builds, the model pass tries welding bit-identical static vertices after the
+usual geometry checks. It keeps the smaller GLB only when every decoded triangle corner has the
+same attributes in the same order. Skinning, morph targets and index-dependent LOD or virtual
+geometry stay out of the weld. Disabling either `passes.dedup` or `passes.reorder` disables it.
+
+When the texture pass retains an aligned image at its original resolution, it tries re-filtering
+plain 8-bit RGB and RGBA PNGs. On hosts with `jpegtran` it also tries optimizing JPEG entropy
+tables. Both checks require fewer bytes, identical dimensions and exact decoded RGBA equality.
+The tool version participates in cache keys. Hosts without it keep the JPEG.
+
 With no asset config, models share their content-addressed images across the build and reuse the
-store on later builds. Tiny images retain their original bytes when KTX2 would grow the download
-without reducing resolution; an explicit slot codec override can still force compression.
+store on later builds. When the automatic web cook would keep an aligned PNG at its original
+size, it tries lossless WebP. It switches only if the file shrinks and every decoded RGBA byte
+matches. Selected KTX2 images keep their GPU compression. Set a slot's codec to `"none"` to keep
+its authored bytes, or set `assets.models.textures` to `"none"` for the whole model pipeline.
 Automatic cooking also retains sources whose encode dimensions are not divisible by four,
 without changing their bytes or dimensions. The report and manifest name `block-size` as the
 reason; these retained bytes still count toward the uncooked budget. An explicit compression
