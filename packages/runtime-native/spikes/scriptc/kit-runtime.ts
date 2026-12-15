@@ -600,6 +600,9 @@ export class RawRenderer {
   toneMapping = 0;
   toneMappingExposure = 1;
   outputColorSpace = "srgb";
+  autoClear = true;
+  private activeFace = 0;
+  private activeMip = 0;
   readonly shadowMap = { enabled: false, type: 1 };
   getMaxAnisotropy(): number {
     return 16;
@@ -650,8 +653,16 @@ export class RawRenderer {
   getRenderTarget(): RenderTarget | null {
     return this.target;
   }
-  setRenderTarget(target: RenderTarget | null): void {
+  getActiveCubeFace(): number {
+    return this.activeFace;
+  }
+  getActiveMipmapLevel(): number {
+    return this.activeMip;
+  }
+  setRenderTarget(target: RenderTarget | null, face = 0, mip = 0): void {
     this.target = target;
+    this.activeFace = face;
+    this.activeMip = mip;
   }
   /**
    * three-native render-target.ts pixelsOfType for an RGBA8 target: the engine's half rows, each

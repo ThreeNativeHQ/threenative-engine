@@ -312,7 +312,7 @@ export class AudioBus {
    * or the camera's own when it has no parent, exactly as core's AudioBus parents the voice. */
   playAt(
     buffer: AudioBuffer,
-    source: Object3D | { x: number; y: number; z: number },
+    source: Object3D | Vector3 | { x: number; y: number; z: number },
     options: IAudioOptions = {},
   ): Audio {
     const voice = this.start(buffer, options, true);

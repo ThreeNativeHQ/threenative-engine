@@ -112,8 +112,9 @@ function coreEntry(out,packages,typed,spells,tileFields) {
   // Scriptw's native timer queue is the host turn, including during scene load.
   "declare function playerClock():number; const now=():number=>playerClock()*1000;",
   "const yieldSlice=():Promise<void>=>new Promise<void>((resolve)=>{setTimeout(resolve,0);});",
+  "const yieldToHost=yieldSlice;",
   "const sliceBudget=():number=>DEFAULT_SLICE_BUDGET_MS;",
-  ...streaming.filter(s=>["IAddInSlicesProgress","IAddInSlicesOptions","IAddInSlicesReport","assertWholeAtLeastOne","addInSlices","DEFAULT_SLICE_BUDGET_MS"].includes(s.name?.text??s.declarationList?.declarations[0].name.text))
+  ...streaming.filter(s=>["IAddInSlicesProgress","IAddInSlicesOptions","IAddInSlicesReport","ILoadAllProgress","ILoadAllOptions","assertWholeAtLeastOne","addInSlices","loadAll","DEFAULT_SLICE_BUDGET_MS","DEFAULT_CONCURRENCY"].includes(s.name?.text??s.declarationList?.declarations[0].name.text))
    .map(s=>s.getText().replace("objects: Iterable<T>","objects: readonly T[]")),
  ].join("\n"));
  const provenance=source("asset-provenance");

@@ -93,11 +93,14 @@ class Object3D {
       | boolean
       | number
       | string
+      | Color
       | Vector3
       | Texture
       | Object3D
       | Object3D[]
       | string[]
+      | number[]
+      | { [key: string]: boolean | number | string | Color | Vector3 | Texture | Object3D | Object3D[] | string[] | number[] | null | undefined } | { color: Color; normal: number } | { color: Color; normal: number; roughness: number } | { color: Color; emissive: Color }
       | null
       | undefined;
   } = {};
@@ -221,7 +224,16 @@ class EventDispatcher {
 }
 
 class BufferGeometry {
-  userData: { [key: string]: boolean | number | string | string[] | undefined } = {};
+  userData: {
+    [key: string]:
+      | boolean
+      | number
+      | string
+      | string[]
+      | number[]
+      | { [key: string]: boolean | number | string | Color | Vector3 | Texture | Object3D | Object3D[] | string[] | number[] | null | undefined } | { color: Color; normal: number } | { color: Color; normal: number; roughness: number } | { color: Color; emissive: Color }
+      | undefined;
+  } = {};
   dispose(): void {
     invoke(this.handle, "dispose", 0);
     this.dispatchEvent({ type: "dispose" });
@@ -258,7 +270,7 @@ class BufferAttribute {
   override itemNumber(item: number, at: number): number {
     return this.getComponent(item, at);
   }
-  get array(): Float32Array {
+  get array(): Float32Array | Uint32Array {
     get(this.handle, "array");
     return new Float32Array(resultNumbers());
   }
@@ -293,7 +305,18 @@ class Texture {
     this._image.height = getNumber(this.handle, "image.height");
     return this._image;
   }
-  userData: { [key: string]: boolean | number | string | Vector3 | Texture | undefined } = {};
+  userData: {
+    [key: string]:
+      | boolean
+      | number
+      | string
+      | string[]
+      | number[]
+      | Vector3
+      | Texture
+      | { [key: string]: boolean | number | string | Color | Vector3 | Texture | Object3D | Object3D[] | string[] | number[] | null | undefined } | { color: Color; normal: number } | { color: Color; normal: number; roughness: number } | { color: Color; emissive: Color }
+      | undefined;
+  } = {};
   dispose(): void {
     invoke(this.handle, "dispose", 0);
     this.dispatchEvent({ type: "dispose" });
@@ -318,7 +341,18 @@ class Material {
   onBeforeCompile(): never {
     throw new Error("TN_NATIVE_UNSUPPORTED_RENDERER_PRIVATE Material.onBeforeCompile");
   }
-  userData: { [key: string]: boolean | number | string | Vector3 | Texture | undefined } = {};
+  userData: {
+    [key: string]:
+      | boolean
+      | number
+      | string
+      | string[]
+      | number[]
+      | Vector3
+      | Texture
+      | { [key: string]: boolean | number | string | Color | Vector3 | Texture | Object3D | Object3D[] | string[] | number[] | null | undefined } | { color: Color; normal: number } | { color: Color; normal: number; roughness: number } | { color: Color; emissive: Color }
+      | undefined;
+  } = {};
   dispose(): void {
     invoke(this.handle, "dispose", 0);
     this.dispatchEvent({ type: "dispose" });

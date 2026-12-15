@@ -25,6 +25,52 @@ export function stageSceneExtras(file,edits) {
       swap(`hit.object.userData.${key} as ${type} | undefined`,`${key}Owners.get(hit.object)`);
     }
   }
+  // Scriptw records snapshot accessors and reject a data-property getter; keep the live value as a method.
+  if(file.fileName.endsWith("/world.ts")) swap("readonly autopilot: boolean;", "autopilot(): boolean;");
+  if(file.fileName.endsWith("/scenes/Play.ts") && file.text.includes("get autopilot()")) {
+    swap("get autopilot() {", "autopilot() {");
+    swap("else bus.playAt(buffer, at,", "else bus.playAt(buffer, at!,");
+  }
+  if(file.fileName.endsWith("/entities/Ship.ts") || file.fileName.endsWith("/entities/Weapons.ts")) {
+    for(const m of file.text.matchAll(/\bw\.autopilot\b(?!\()/g))
+      edits.push([m.index,m.index+m[0].length,"w.autopilot()"]);
+  }
+  if(file.fileName.endsWith("/entities/Ship.ts"))
+    swap("get stick(): Readonly<Vector2>", "get stick(): Vector2");
+  if(file.fileName.endsWith("/render/environmentSampling.ts"))
+    swap("quad.render(raw);", "raw.render(quad.mesh, quad.camera);");
+  if(file.fileName.endsWith("/render/ambientDust.ts")) {
+    swap("export function createAmbientDust(add: <T extends InstancedMesh>(mesh: T) => T): IAmbientDust",
+      "export function createAmbientDust(add: (mesh: InstancedMesh) => InstancedMesh): IAmbientDust");
+    swap("  add: <T extends InstancedMesh>(mesh: T) => T,", "  add: (mesh: InstancedMesh) => InstancedMesh,");
+  }
+  if(file.fileName.endsWith("/render/shotFx.ts")) {
+    swap("readonly ringOpacity: { value: number };", 'readonly ringOpacity: import("three/webgpu").UniformNode<"float", number>;');
+    swap("readonly shellOpacity: { value: number };", 'readonly shellOpacity: import("three/webgpu").UniformNode<"float", number>;');
+  }
+  if(file.fileName.endsWith("/render/railCamera.ts") && file.text.includes("...this.cockpitState")) {
+    const start=file.text.indexOf("readonly cockpitState: Record<string, number | boolean> = {");
+    const objStart=file.text.indexOf("{", start);
+    const objEnd=file.text.indexOf("};", objStart);
+    if(start<0 || objStart<0 || objEnd<0) throw new Error("TN_SCRIPTW_COCKPIT_STATE");
+    const keys=[...file.text.slice(objStart+1,objEnd).matchAll(/^\s*(\w+)\s*:/gm)].map(m=>m[1]);
+    swap("...this.cockpitState,", keys.map(k=>`${k}: this.cockpitState.${k},`).join("\n      "));
+  }
+  if(file.fileName.endsWith("/render/fx.ts"))
+    swap("const mesh = ctx.add(new Mesh(ringGeometry, material));",
+      "const mesh = ctx.add(new Mesh<RingGeometry, MeshBasicNodeMaterial>(ringGeometry, material));");
+  if(file.fileName.endsWith("/render/cockpitLook.ts")) {
+    swap("const own: Array<{ dispose(): void }> = [];", 'const own: Array<import("three").Texture | import("three").Material | import("three").BufferGeometry> = [];');
+  }
+  if(file.fileName.endsWith("/render/rockScatter.ts")) {
+    swap("return [];", "return [] as IBatch[];");
+    swap("const pick = <T>(...xs: T[]): T => xs[Math.floor(rnd() * xs.length)] as T;",
+      "function pick<T>(...xs: T[]): T { return xs[Math.floor(rnd() * xs.length)] as T; }");
+  }
+  if(file.fileName.endsWith("/entities/Wingmen.ts")) {
+    swap("hit(m: IWingman, damage: number): void {", "hit(m: IMember, damage: number): void {");
+    swap("const mem = m as IMember;", "const mem = m;");
+  }
   if(file.text.includes("hitMesh.userData.breakable = prop;")){
     swap("export class BreakableField {",'export class BreakableField { private owners=new Map<import("three").Object3D,Prop>();');
     swap("hitMesh.userData.breakable = prop;","this.owners.set(hitMesh,prop);");

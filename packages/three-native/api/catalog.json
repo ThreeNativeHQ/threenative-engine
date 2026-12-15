@@ -23775,8 +23775,7 @@
       "kind": "enum",
       "source": "three",
       "status": {
-        "kind": "unsupported",
-        "diagnostic": "TN_NATIVE_UNSUPPORTED_ENUM_TONEMAPPING"
+        "kind": "supported"
       },
       "values": [
         {

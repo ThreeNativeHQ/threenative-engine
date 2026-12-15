@@ -17,6 +17,7 @@ declare global {
   var createImageBitmap: any;
   var EncodedAudioChunk: any;
   var navigator: any;
+  var location: { search?: string; href?: string };
   var OffscreenCanvas: typeof import("three").OffscreenCanvas;
   var PerformanceObserver: any;
   var ResizeObserver: any;
