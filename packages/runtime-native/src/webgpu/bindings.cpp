@@ -1227,6 +1227,12 @@ static js::JSValueHandle handleGpuDevicePopErrorScope(BindingsState* state, Bind
                             if (state->verboseLogging) {
                                 std::cout << "[WebGPU] popErrorScope" << std::endl;
                             }
+                            // Recorded work belongs to the scope it was recorded in. Replay it now, as
+                            // buffer.mapAsync does, or its errors reach the device after the pop.
+                            if (!flushRecordedFrameOps(state))
+                                return rejectedPromise(state,
+                                    "GPUDevice.popErrorScope could not replay recorded work.",
+                                    "popErrorScope-flush-failed");
                             auto* data = new ErrorScopeData();
 #if WGPU_USES_CALLBACK_INFO_PATTERN
                             WGPUPopErrorScopeCallbackInfo callbackInfo = {};
@@ -1278,6 +1284,8 @@ static js::JSValueHandle handleGpuDevicePushErrorScope(BindingsState* state, Bin
                                 state->engine->throwException("GPUDevice.pushErrorScope received an unknown filter");
                                 return state->engine->newUndefined();
                             }
+                            // Work recorded before the push must not report into the new scope.
+                            if (!flushRecordedFrameOps(state)) return state->engine->newUndefined();
                             wgpuDevicePushErrorScope(state->device, filter);
                             if (state->verboseLogging) {
                                 std::cout << "[WebGPU] pushErrorScope: " << filterName << std::endl;

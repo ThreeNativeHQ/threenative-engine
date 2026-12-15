@@ -154,6 +154,27 @@ constexpr const char* kScript = R"JS((async () => {
       throw new Error("copies with omitted strides read back " + roundTrip.join(",") + ", want " + texel.join(","));
   }
 
+  // Error scopes see recorded work. Commands wait in the frame-op stream until the frame ends,
+  // so a scope must replay them at push and pop: an invalid copy before the push stays outside,
+  // and an invalid copy inside the scope is reported by its pop.
+  {
+    const texel = device.createTexture({ size: [1, 1], format: "rgba8unorm", usage: 0x01 | 0x02 });
+    const sink = device.createBuffer({ size: 256, usage: 0x08 });              // COPY_DST
+    const badCopy = () => {
+      const encoder = device.createCommandEncoder();
+      encoder.copyTextureToBuffer({ texture: texel }, { buffer: sink, bytesPerRow: 3 }, [1, 1]);
+      device.queue.submit([encoder.finish()]);
+    };
+    device.pushErrorScope("validation");
+    badCopy();
+    device.pushErrorScope("validation");
+    const inner = await device.popErrorScope();
+    const outer = await device.popErrorScope();
+    if (inner !== null) throw new Error("error scope caught a copy recorded before its push: " + inner.message);
+    if (!outer || outer.name !== "GPUValidationError")
+      throw new Error("error scope missed an invalid copy recorded inside it: " + JSON.stringify(outer));
+  }
+
   // Error scopes
   device.pushErrorScope('validation');
   device.pushErrorScope('out-of-memory');
