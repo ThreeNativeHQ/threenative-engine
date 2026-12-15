@@ -124,6 +124,18 @@ WGPUBool wgpuDevicePoll(WGPUDevice device, WGPUBool wait, WGPUWrappedSubmissionI
 namespace mystral {
 namespace webgpu {
 
+bool prefersLowPowerAdapter() {
+    const char* gpu = std::getenv("TN_PLAYER_GPU");
+    return gpu != nullptr && std::strcmp(gpu, "integrated") == 0;
+}
+
+namespace {
+WGPUPowerPreference requestedPowerPreference() {
+    return prefersLowPowerAdapter() ? WGPUPowerPreference_LowPower : WGPUPowerPreference_HighPerformance;
+}
+}  // namespace
+
+
 namespace {
 std::atomic<uint64_t> uncapturedErrors{0};
 }
@@ -659,7 +671,7 @@ bool Context::initializeHeadless() {
     // Request adapter WITHOUT a compatible surface
     WGPURequestAdapterOptions adapterOptions = {};
     adapterOptions.compatibleSurface = nullptr;  // No surface required
-    adapterOptions.powerPreference = WGPUPowerPreference_HighPerformance;
+    adapterOptions.powerPreference = requestedPowerPreference();
 
     AdapterRequestData adapterData;
 
@@ -937,7 +949,7 @@ bool Context::createSurface(void* nativeHandle, int platformType) {
     // Now request adapter with surface compatibility
     WGPURequestAdapterOptions adapterOptions = {};
     adapterOptions.compatibleSurface = surface_;
-    adapterOptions.powerPreference = WGPUPowerPreference_HighPerformance;
+    adapterOptions.powerPreference = requestedPowerPreference();
 
     AdapterRequestData adapterData;
 
@@ -1168,7 +1180,7 @@ bool Context::createSurfaceWithDisplay(void* display, void* window, int platform
     // Now request adapter with surface compatibility
     WGPURequestAdapterOptions adapterOptions = {};
     adapterOptions.compatibleSurface = surface_;
-    adapterOptions.powerPreference = WGPUPowerPreference_HighPerformance;
+    adapterOptions.powerPreference = requestedPowerPreference();
 #if defined(TN_PS4)
     // Compatibility, not Core, and that is the honest level for this driver: vulkan-ps4 reports
     // 4096 for maxFramebuffer{Width,Height} and maxViewportDimensions (vk_ps4_instance.c), below

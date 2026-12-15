@@ -4,6 +4,7 @@
 // the C++ demo and a V8 game bundle both arrive as a `player::Game`.
 #include "engine/player/run.h"
 #include "engine/foundation/flags.h"
+#include "engine/foundation/waste_counters.h"
 
 #include <SDL3/SDL.h>
 #if defined(__ANDROID__)
@@ -29,6 +30,7 @@
 #endif
 #include <windows.h>
 #include <tlhelp32.h>
+#include "mystral/platform/windows_scheduling.h"
 // minwindef.h defines `near` and `far` as empty 16-bit pointer qualifiers; the engine's cameras and fog name fields so.
 #undef near
 #undef far
@@ -188,7 +190,7 @@ std::vector<std::pair<std::string, std::string>> adapterIdentity() {
     WGPUInstance instance = wgpuCreateInstance(nullptr);
     if (!instance) return {};
     WGPURequestAdapterOptions options = {};
-    options.powerPreference = WGPUPowerPreference_HighPerformance;
+    options.powerPreference = mystral::webgpu::prefersLowPowerAdapter() ? WGPUPowerPreference_LowPower : WGPUPowerPreference_HighPerformance;
 #if WGPU_USES_CALLBACK_INFO_PATTERN
     WGPURequestAdapterCallbackInfo callback = {};
     callback.mode = WGPUCallbackMode_AllowProcessEvents;
@@ -292,6 +294,9 @@ SurfaceConfig readSurfaceConfig() {
         else if (std::strcmp(text, "game") != 0)
             config.problem = std::string("TN_PLAYER_PRIORITY must be game or normal, got '") + text + "'";
     }
+    if (const char* text = flags::read<flags::PlayerGpu>(); text != nullptr && text[0] != '\0' &&
+        std::strcmp(text, "discrete") != 0 && std::strcmp(text, "integrated") != 0)
+        config.problem = std::string("TN_PLAYER_GPU must be discrete or integrated, got '") + text + "'";
     return config;
 }
 
@@ -409,6 +414,10 @@ bool openWindow(Window& window) {
     window.width = static_cast<uint32_t>(width);
     window.height = static_cast<uint32_t>(height);
     std::printf("TN_PLAYER_WINDOW: title '%s', %dx%d\n", SDL_GetWindowTitle(window.handle), width, height);
+    // PRD-986: which adapter the player asks Dawn for, and whether the game overrode the default.
+    const bool integrated = mystral::webgpu::prefersLowPowerAdapter();
+    std::printf("TN_PLAYER_GPU preference=%s override=%s\n", integrated ? "low-power" : "high-performance",
+                integrated ? "integrated" : "none");
     return true;
 }
 
@@ -597,6 +606,10 @@ json::Value frameTiming(double gameMs, double renderMs, double cpuMs, double fra
 std::atomic<uint64_t> gPresentThread{0}, gRenderThread{0};
 std::atomic<int> gPresentQos{0}, gRenderQos{0};
 #endif
+#if defined(_WIN32)
+/** PRD-986: frame-critical threads that joined MMCSS "Games"; each thread joins for itself. */
+std::atomic<int> gMmcssJoined{0};
+#endif
 #if defined(__APPLE__)
 /** QoS of the calling thread, as the OS reads it back (pthread_get_qos_class_np). */
 int selfQos() {
@@ -613,7 +626,8 @@ void frameCriticalThread(const char* name) {
     (void)present;
     pthread_setname_np(pthread_self(), name);
 #elif defined(_WIN32)
-    (present ? gPresentThread : gRenderThread) = GetCurrentThreadId();
+    (present ? gPresentThread : gRenderThread) = GetCurrentThreadId();  // first, so the report never counts more joins than threads
+    if (surfaceConfig().priority && mystral::platform::joinGamesTask()) ++gMmcssJoined;
 #elif defined(__APPLE__)
     pthread_setname_np(name);
     // PRD-859: QOS_CLASS_USER_INTERACTIVE is the class macOS gives the work that draws the next frame.
@@ -840,7 +854,8 @@ struct ThreadPlacement {
  * PRD-859 on Windows: the frame-critical threads (the game thread, the present worker and the render thread) run at
  * THREAD_PRIORITY_ABOVE_NORMAL (Unreal's Windows default) and every other thread of the player at
  * THREAD_PRIORITY_LOWEST (TPri_Lowest). Neither needs admin. A sweep a second reaches threads started later. The values
- * are read back with GetThreadPriority. TN_PLAYER_PRIORITY=normal changes no thread.
+ * are read back with GetThreadPriority. PRD-986: the same threads also join the MMCSS "Games" task, and the line
+ * reports how many of the started ones did (`mmcss=2/3`). TN_PLAYER_PRIORITY=normal changes no thread.
  */
 struct ThreadPlacement {
     bool priority = false;
@@ -851,6 +866,7 @@ struct ThreadPlacement {
     void start() {
         game = GetCurrentThreadId();
         priority = surfaceConfig().priority;
+        if (priority && mystral::platform::joinGamesTask()) ++gMmcssJoined;
         sweep();
     }
     void sweep() {
@@ -878,6 +894,9 @@ struct ThreadPlacement {
         // The highest background value is reported: every other background thread reads at or below it.
         const std::string line = "game=" + text(readGame) + " render=" + text(readRender) + " present=" + text(readPresent) +
                                  " background=" + text(background) + " source=" + (priority ? "SetThreadPriority" : "none") +
+                                 (priority ? " mmcss=" + std::to_string(gMmcssJoined.load()) + "/" +
+                                                 std::to_string(1 + (present != 0) + (render != 0))
+                                           : std::string()) +
                                  (priority ? " override=none" : " override=normal");
         if (line == reported) return;
         reported = line;
@@ -1257,8 +1276,12 @@ int Session::initialize() {
         };
         if (firstFrame) startupStage("first-render-begin");
         if (spans) gameSpan(kGcSpan, 0);
+        // PRD-986: the safe point is not frame work, so a GC it runs is counted between frames.
+        auto& frameOpen = tn::engine::waste::counters().frameOpen;
+        frameOpen.store(false, std::memory_order_relaxed);
         if (game.afterRender)  // after the previous frame; between frames, never inside one
             game.afterRender();
+        frameOpen.store(true, std::memory_order_relaxed);
         if (spans) gameSpan(kGcSpan, 1);
         const double cpuAfterRender = metrics ? threadCpuMs() : -1;
         if (!refreshView()) { if (spans) gameSpan(kHostFrameSpan, 1); return; }
@@ -1635,6 +1658,11 @@ int Session::initialize() {
 }
 
 int Session::step() {
+    // PRD-986: the game's frame work (input, ticks, render callbacks, present) runs inside this call.
+    struct FrameOpen {
+        FrameOpen() { tn::engine::waste::counters().frameOpen.store(true, std::memory_order_relaxed); }
+        ~FrameOpen() { tn::engine::waste::counters().frameOpen.store(false, std::memory_order_relaxed); }
+    } frameOpen;
     if (!pumpEvents(window, game)) {
         // A close request exits 0; a game's process.exit(code) is the run's code (run() negates it back).
         const int requested = game.exitCode ? game.exitCode() : -1;

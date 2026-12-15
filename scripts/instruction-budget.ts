@@ -40,7 +40,9 @@ export const INSTRUCTION_BUDGETS: IBudgetConfig = {
   // six kits. The cap is that measured maximum plus one median row (15 words).
   // 1,271 measured 2026-11-22 after PRD-905's `#telemetry` row: action-rpg renders 1,256 words, plus
   // one median row, by the same rule.
-  defaultMaxWords: 1271,
+  // 1,293 measured 2026-12-14 after PRD-986 added `display.gpu` to the `#cpu-priority` row: platformer
+  // renders 1,278 words, plus one median row, by the same rule.
+  defaultMaxWords: 1293,
   overrides: {},
 };
 

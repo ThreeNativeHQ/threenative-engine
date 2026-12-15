@@ -451,7 +451,7 @@ export function serveWorkerGame(
         renderer: {
           // quality-allow: three types its canvas as HTMLCanvasElement; the transferred OffscreenCanvas fills that slot
           createCanvas: () => message.canvas as unknown as HTMLCanvasElement,
-          hasWebGPU: () => "gpu" in navigator,
+          hasWebGPU: () => (navigator as { gpu?: unknown }).gpu !== undefined,
           observeResize: observe,
           readSize: () => [size.width, size.height],
         },

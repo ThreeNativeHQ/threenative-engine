@@ -40,8 +40,9 @@ export function launcher(width, height, title, priority = "game", fullscreen = t
  * the store launcher, which runs the player directly, and a double-click on the player. A value
  * already in the environment or a `--fullscreen`/`--windowed` argument wins over the file.
  */
-export function launchConfig({ width = 1280, height = 720, title, priority = "game", fullscreen = true, maximized = false, resizable = true } = {}) {
+export function launchConfig({ width = 1280, height = 720, title, priority = "game", fullscreen = true, maximized = false, resizable = true, gpu = "discrete" } = {}) {
   if (priority !== "game" && priority !== "normal") throw new Error(`TN_ENGINE_PACKAGE_ARGS: --priority must be game or normal, got ${priority}`);
+  if (gpu !== "discrete" && gpu !== "integrated") throw new Error(`TN_ENGINE_PACKAGE_ARGS: --gpu must be discrete or integrated, got ${gpu}`);
   return [
     `TN_PLAYER_WIDTH=${width}`,
     `TN_PLAYER_HEIGHT=${height}`,
@@ -51,6 +52,8 @@ export function launchConfig({ width = 1280, height = 720, title, priority = "ga
     `TN_PLAYER_FULLSCREEN=${fullscreen ? 1 : 0}`,
     `TN_PLAYER_MAXIMIZED=${maximized ? 1 : 0}`,
     `TN_PLAYER_RESIZABLE=${resizable ? 1 : 0}`,
+    // PRD-986: the adapter the player asks for (`display.gpu`).
+    `TN_PLAYER_GPU=${gpu}`,
     "",
   ].join("\n");
 }
@@ -82,7 +85,7 @@ function samePath(left, right) {
 }
 
 export async function packageEngineDesktop(
-  { project, entry, player, ui, output, buildReceipt, width = 1280, height = 720, title, priority = "game", fullscreen = true, maximized = false, resizable = true, gameName, engine },
+  { project, entry, player, ui, output, buildReceipt, width = 1280, height = 720, title, priority = "game", fullscreen = true, maximized = false, resizable = true, gpu = "discrete", gameName, engine },
   { bundle = bundleNativeEngine, cook = cookNativeEngineAssets } = {},
 ) {
   // An older CLI passes the canonical cache path without ever downloading it: this packager can
@@ -144,7 +147,7 @@ export async function packageEngineDesktop(
   const start = windows ? join(output, `${basename(output)}.cmd`) : join(output, basename(output));
   // The player reads the settings from `launch.cfg` itself, so the batch file only starts it: cmd
   // would mangle a title with `%` or `^`, and a `set` here would override the person's own variable.
-  const settings = launchConfig({ width, height, title, priority, fullscreen, maximized, resizable });
+  const settings = launchConfig({ width, height, title, priority, fullscreen, maximized, resizable, gpu });
   const startContents = windows
     ? ["@echo off", `"%~dp0${PLAYER}" "%~dp0game.js" %*`, ""].join("\r\n")
     : launcher(width, height, title, priority, fullscreen);
@@ -191,7 +194,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const args = process.argv.slice(2);
   const flags = new Map();
   for (let i = 0; i < args.length; i += 2) {
-    if (!["--project", "--entry", "--player", "--ui", "--output", "--build-receipt", "--width", "--height", "--title", "--priority", "--fullscreen", "--maximized", "--resizable", "--game-name", "--engine-name"].includes(args[i]) || !args[i + 1] || flags.has(args[i]))
+    if (!["--project", "--entry", "--player", "--ui", "--output", "--build-receipt", "--width", "--height", "--title", "--priority", "--gpu", "--fullscreen", "--maximized", "--resizable", "--game-name", "--engine-name"].includes(args[i]) || !args[i + 1] || flags.has(args[i]))
       throw new Error(`TN_ENGINE_PACKAGE_ARGS: invalid or repeated option ${args[i]}`);
     flags.set(args[i], args[i + 1]);
   }
@@ -209,6 +212,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       gameName: flags.get("--game-name"),
       engine: flags.get("--engine-name"),
       priority: flags.get("--priority"),
+      gpu: flags.get("--gpu"),
       fullscreen: flags.has("--fullscreen") ? flags.get("--fullscreen") !== "false" : undefined,
       maximized: flags.has("--maximized") ? flags.get("--maximized") === "true" : undefined,
       resizable: flags.has("--resizable") ? flags.get("--resizable") !== "false" : undefined,

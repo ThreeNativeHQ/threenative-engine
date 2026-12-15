@@ -2357,7 +2357,11 @@ async function openRenderer(
 
   // A start that ran out of GPU memory is retried once after a settle: a page that just closed (a
   // dev server's reload) still holds its memory for a moment. Any other failure is not retried.
-  const hasWebGpuApi = source?.hasWebGPU() ?? "gpu" in (globalThis.navigator ?? {});
+  // A page that defines `navigator.gpu` as undefined (how the Zero Build gate models a browser
+  // without WebGPU) has the property but no API; ask for the value, not for the key.
+  const hasWebGpuApi =
+    source?.hasWebGPU() ??
+    (globalThis.navigator as { gpu?: unknown } | undefined)?.gpu !== undefined;
   // WebGL2 is for a browser without WebGPU, never a cure for one whose WebGPU failed (PRD-984).
   // `webgpuAbsent` turns true when Three finds no adapter behind a present `navigator.gpu`.
   const webglFallback = options.webglFallback ?? true;

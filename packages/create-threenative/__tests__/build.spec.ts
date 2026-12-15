@@ -250,6 +250,7 @@ describe("threenative build", () => {
         fullscreen: true,
         keepScreenOn: false,
         priority: "game" as const,
+        gpu: "discrete" as const,
         maxFps: 60,
         orientation: "landscape" as const,
       },

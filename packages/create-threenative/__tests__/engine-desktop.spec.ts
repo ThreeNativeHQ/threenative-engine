@@ -326,12 +326,15 @@ describe("packageEngineDesktop", () => {
     );
     expect(readFileSync(path.join(output, "launch.cfg"), "utf8")).toBe(
       "TN_PLAYER_WIDTH=1600\nTN_PLAYER_HEIGHT=900\nTN_PLAYER_TITLE=Two lines\nTN_PLAYER_PRIORITY=game\n" +
-        "TN_PLAYER_FULLSCREEN=0\nTN_PLAYER_MAXIMIZED=1\nTN_PLAYER_RESIZABLE=0\n",
+        "TN_PLAYER_FULLSCREEN=0\nTN_PLAYER_MAXIMIZED=1\nTN_PLAYER_RESIZABLE=0\nTN_PLAYER_GPU=discrete\n",
     );
     expect(launchConfig()).toContain(
       "TN_PLAYER_FULLSCREEN=1\nTN_PLAYER_MAXIMIZED=0\nTN_PLAYER_RESIZABLE=1\n",
     );
     expect(() => launchConfig({ priority: "high" })).toThrow(/TN_ENGINE_PACKAGE_ARGS/u);
+    // PRD-986: the adapter the player asks for (`display.gpu`).
+    expect(launchConfig({ gpu: "integrated" })).toContain("TN_PLAYER_GPU=integrated\n");
+    expect(() => launchConfig({ gpu: "nvidia" })).toThrow(/TN_ENGINE_PACKAGE_ARGS/u);
   });
 
   it("opens fullscreen unless the game sets display.fullscreen false", () => {
