@@ -1107,13 +1107,31 @@ jobs:
       - name: Compare the two engines on one pose
         run: |
           set -euo pipefail
+          # PRD-987: parity was a serial 3-4 minute tail after the scenarios. Each kit owns its
+          # project and free port, so run a bucket's kits concurrently with their own temp root
+          # (separate capture locks and private Xvfb displays; the short stagger lets the first
+          # display come up before the next X server starts) and collect every exit status.
+          pids=()
+          templates=()
           for template in $TN_TEMPLATES; do
             if [ "$template" = starter ] && [ "${{ github.event_name }}" != schedule ]; then continue; fi
-            pnpm exec tsx scripts/engine-parity.ts \
+            mkdir -p "$RUNNER_TEMP/engine-parity-$template"
+            TMPDIR="$RUNNER_TEMP/engine-parity-$template" pnpm exec tsx scripts/engine-parity.ts \
               --project "$RUNNER_TEMP/threenative-$template" \
               --template "$template" \
-              --out "artifacts/engine-parity/$template"
+              --out "artifacts/engine-parity/$template" &
+            pids+=("$!")
+            templates+=("$template")
+            sleep 2
           done
+          status=0
+          for i in "${!pids[@]}"; do
+            if ! wait "${pids[$i]}"; then
+              echo "TN_ENGINE_PARITY_CAPTURE: ${templates[$i]} failed" >&2
+              status=1
+            fi
+          done
+          exit "$status"
       - name: Retain the engine parity frames
         if: always()
         uses: actions/upload-artifact@v4

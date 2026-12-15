@@ -3706,6 +3706,22 @@ describe("CI pipeline structure", () => {
     expect(job).toContain("run: pnpm verify:golden-path");
   });
 
+  it("runs a bucket's engine parity captures concurrently and fails if any kit fails", async () => {
+    const ci = await readFile(path.join(repo, ".github/workflows/ci.yml"), "utf8");
+    const lane = requiredJob(ci, "template-nonvisual");
+    const start = lane.indexOf("- name: Compare the two engines on one pose");
+    const end = lane.indexOf("- name: Retain the engine parity frames");
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const parity = lane.slice(start, end);
+    expect(parity).toContain('TMPDIR="$RUNNER_TEMP/engine-parity-$template"');
+    expect(parity).toMatch(/engine-parity\.ts[\s\S]*&\n/u);
+    expect(parity).toContain('pids+=("$!")');
+    expect(parity).toMatch(/wait "\$\{pids\[\$i\]\}"/u);
+    expect(parity).toContain("status=1");
+    expect(parity).toContain('exit "$status"');
+  });
+
   it("retires the nightly per-kit engine-cost matrix from the board", async () => {
     // PRD-987 Track B #1: the per-kit matrix stayed 0% green on hosted SwiftShader while burning
     // 238.7 machine-minutes a night; the deterministic GPU benchmark job carries engine cost.
