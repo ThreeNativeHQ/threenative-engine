@@ -725,7 +725,7 @@ export function nativeKit(out, entry, packages, lifecycle) {
         ? `...Object.entries(${p.expression.getText()}).map(([name,binding])=>({name,binding}))`
         : `{name:${JSON.stringify(p.name.text)},binding:${p.initializer.getText()}}`)}]`,
     ]]; })() : (() => {
-      const tail = file.text.slice(0, config.getEnd() - 1).trimEnd();
+      const tail = game.text.slice(0, config.getEnd() - 1).trimEnd();
       return [[config.getEnd() - 1, config.getEnd() - 1, `${tail.endsWith(",") ? "" : ","} input: [] `]];
     })()),
   ];

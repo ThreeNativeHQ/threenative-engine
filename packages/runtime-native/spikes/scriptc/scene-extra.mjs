@@ -47,6 +47,8 @@ export function stageSceneExtras(file,edits) {
     const body = file.text.indexOf('const t = attribute<"float">("_wind", "float");', start);
     if (start >= 0 && body > start)
       edits.push([start, body, "material.positionNode = Fn(() => {\n      "]);
+    const normal = /\n\s*normalLocal\.assign\([\s\S]*?\n\s*\);/.exec(file.text);
+    if (normal) edits.push([normal.index, normal.index + normal[0].length, ""]);
   }
   // A namespace import from three/tsl is rejected by the generator; turn the common
   // destructuring form into named imports, or collect direct member reads.
@@ -85,8 +87,6 @@ export function stageSceneExtras(file,edits) {
   // parameter conversion; cast the local once so the guard remains at runtime.
   if (file.fileName.endsWith("/scenes/Play.ts") && file.text.includes("const fox = this.#fox;"))
     swap("const fox = this.#fox;", "const fox = this.#fox as Fox;");
-  if (file.fileName.endsWith("/scenes/Play.ts") && file.text.includes("#fox: Fox | undefined;"))
-    swap("#fox: Fox | undefined;", "#fox: Fox = undefined as unknown as Fox;");
   if (file.fileName.endsWith("/level/Checkpoints.ts") && file.text.includes("type RespawnTarget = {")) {
     const alias = /type RespawnTarget = \{[\s\S]*?\n\};/.exec(file.text);
     if (alias) edits.push([alias.index, alias.index + alias[0].length, 'type RespawnTarget = import("../entities/Fox.js").Fox;']);
@@ -105,10 +105,29 @@ export function stageSceneExtras(file,edits) {
       edits.push([m.index, m.index + m[0].length, `const ${m[1]} = ${m[2]}.hasAttribute("uv") ? ${m[2]}.getAttribute("uv") : null;`]);
   }
 
+  if (file.text.includes("(object as Bone).isBone")) {
+    swap("  type Bone,\n", "  Bone,\n");
+    swap("if ((object as Bone).isBone === true) bones.push(object as Bone);", "if (object instanceof Bone) bones.push(object);");
+  }
+  if (file.text.includes("this.#touchControls = showTouchControls")) {
+    swap('this.#touchControls = showTouchControls\n      ? ctx.entities.add("touch-controls", new TouchControls(ctx.camera as PerspectiveCamera))\n      : undefined;',
+      'if (showTouchControls) this.#touchControls = ctx.entities.add("touch-controls", new TouchControls(ctx.camera as PerspectiveCamera));');
+  }
+  if (file.text.includes("declare const __TN_NETWORKING_CONFIG__: INetworkingConfig;"))
+    swap("declare const __TN_NETWORKING_CONFIG__: INetworkingConfig;", "const __TN_NETWORKING_CONFIG__: INetworkingConfig = { enabled: false };");
+  if (file.fileName.endsWith("/render/arena.ts") && file.text.includes('update(state: Pick<GameState, "networkLocalX"'))
+    swap('update(state: Pick<GameState, "networkLocalX" | "networkLocalZ" | "networkPeerObserved" | "networkRemoteX" | "networkRemoteZ">): void;', 'update(state: GameState): void;');
+  if (file.fileName.endsWith("/render/hud.ts") && file.text.includes("type HudValues = { counter?: number; primary: number; seconds: number; status?: string };")) {
+    swap("type HudValues = { counter?: number; primary: number; seconds: number; status?: string };", "type HudValues = { counter: number; primary: number; seconds: number; status: string };");
+    swap('NET ${(values.status ?? "disabled").toUpperCase()}', 'NET ${values.status.toUpperCase()}');
+    swap("if (counterLabel !== undefined && values.counter !== undefined)", "if (counterLabel !== undefined)");
+    swap("const glyph = GLYPHS[CHARS.indexOf(character)] ?? EXTRA_GLYPHS.get(character);",
+      "const glyphIndex = CHARS.indexOf(character);\n        const glyph = glyphIndex < 0 ? EXTRA_GLYPHS.get(character) : GLYPHS[glyphIndex];");
+  }
   if (file.fileName.endsWith("/render/enemyLook.ts")) {
     swap("if ((o as Mesh).isMesh === true) meshes.push(o as Mesh);", "if (o instanceof Mesh) meshes.push(o);");
   }
-  if (file.fileName.endsWith("/render/postprocessing.ts")) {
+  if (file.fileName.endsWith("/render/postprocessing.ts") || file.fileName.endsWith("/render/quality.ts")) {
     for (const m of file.text.matchAll(/\b(godraysEnabled|sharpenEnabled|motionBlurEnabled|temporalAA): true/g))
       edits.push([m.index, m.index + m[0].length, m[0].replace(": true", ": false")]);
     if (file.text.includes("renderer.createRenderChain(")) {

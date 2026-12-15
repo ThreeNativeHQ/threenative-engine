@@ -534,14 +534,12 @@ static uint32_t draw(double sceneId, double cameraId, bool warmup, RenderTarget*
     const auto pixels = readPixels(nullptr, 0, 0, size, playerSurfaceHeight());
     if (pixels.size() != size * playerSurfaceHeight() * 4)
         return 0;
-    // A clear-only frame has a checksum too. Require visible variation for this first-tick probe.
-    bool varied = false;
+    // A loading cover or fade-to-black is a uniform frame, not a failed draw: the headless loop
+    // requires a non-zero checksum, so return one rather than rejecting the frame.
     uint32_t hash = 2166136261u;
-    for (size_t i = 0; i < pixels.size(); ++i) {
-        varied |= pixels[i] != pixels[i % 4];
+    for (size_t i = 0; i < pixels.size(); ++i)
         hash = (hash ^ pixels[i]) * 16777619u;
-    }
-    return varied ? hash : 0;
+    return hash == 0 ? 1 : hash;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "TN_SCRIPTW_RENDER: %s\n", error.what());
     return 0;

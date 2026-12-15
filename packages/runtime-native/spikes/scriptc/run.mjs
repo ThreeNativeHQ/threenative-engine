@@ -173,7 +173,8 @@ declare function playerPoll(asset: bigint): number;
 declare function playerCopy(asset: bigint, out: Uint8Array): boolean;
 export class GLTFLoader {
   async loadAsync(path:string):Promise<GLTF> {
-    const asset=playerLoad(new TextEncoder().encode(path));
+    const assetPath=path.startsWith("/") ? path.slice(1) : path;
+    const asset=playerLoad(new TextEncoder().encode(assetPath));
     if(asset===0n) throw new Error("TN_PLAYER_LOAD "+path);
     for(;;){
       const size=playerPoll(asset);
@@ -181,7 +182,7 @@ export class GLTFLoader {
       if(size>0){
         const out=new Uint8Array(size);
         if(!playerCopy(asset,out)) throw new Error("TN_PLAYER_COPY "+path);
-        return decodeModel(out,path);
+        return decodeModel(out,assetPath);
       }
       await new Promise<void>((resolve)=>{ setTimeout(resolve,0); });
     }

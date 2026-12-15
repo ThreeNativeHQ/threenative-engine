@@ -653,9 +653,12 @@ export function reconcileMirroredClips(root: Object3D, clips: readonly Animation
  }
  const entry=join(out,"player.ts");
  if(!Number.isSafeInteger(frames)||frames<=0)throw new Error("Expected positive frame count");
- writeFileSync(entry,`
+ const gameImport = JSON.stringify(`./${relative(out,resolve(game)).replace(/\.ts$/, ".js")}`);
+const gameSource = readFileSync(resolve(game), "utf8");
+const namedGame = !/\bexport\s+default\b/.test(gameSource) && /\bexport\s+(?:async\s+)?function\s+createGame\b/.test(gameSource) ? "createGame" : null;
+writeFileSync(entry,`
 import "player-browser";
-import game from ${JSON.stringify(`./${relative(out,resolve(game)).replace(/\.ts$/, ".js")}`)};
+${namedGame ? `import { ${namedGame} } from ${gameImport};\nconst game = ${namedGame}();` : `import game from ${gameImport};`}
 import {runGame} from "@threenative/core";
 declare function playerRender(scene:number,camera:number):number;
 // The frame budget ends the run, as a closed page: a game timer (a HUD publish interval) must not hold it open.
