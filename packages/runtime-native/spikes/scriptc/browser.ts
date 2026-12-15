@@ -23,7 +23,7 @@ declare global {
   var createImageBitmap: any;
   var EncodedAudioChunk: any;
   var navigator: any;
-  var location: { search?: string; href?: string };
+  var location: { search?: string; href?: string; reload(): void };
   var OffscreenCanvas: typeof import("three").OffscreenCanvas;
   var PerformanceObserver: any;
   var ResizeObserver: any;
@@ -70,4 +70,5 @@ globalThis.sceneLoading = (value) => {
   arm();
 };
 globalThis.devicePixelRatio = 1;
+globalThis.location = { search: "", href: "", reload(): void {} };
 export {};

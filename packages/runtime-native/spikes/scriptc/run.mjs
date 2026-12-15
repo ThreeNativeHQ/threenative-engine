@@ -97,10 +97,31 @@ function generate(out,entry,fast,{churn,paths,link}) {
     if (existsSync(globalsFile)) {
       let globals = readFileSync(globalsFile, "utf8")
         .replace(/class EngineDocument \{[^\n]*\}/,
-          `class EngineDocument { createElement(_name: "canvas"): EngineHTMLCanvasElement { return new EngineHTMLCanvasElement(); } pointerLockElement: HTMLElement | null = null; addEventListener(_type: string, _listener: (event: MouseEvent) => void): void {} removeEventListener(_type: string, _listener: (event: MouseEvent) => void): void {} exitPointerLock(): void {} }`)
+          `class EngineDocument {
+  createElement(_name: string): EngineHTMLCanvasElement { return new EngineHTMLCanvasElement(); }
+  querySelector(_selector: string): EngineHTMLCanvasElement | null { return new EngineHTMLCanvasElement(); }
+  querySelectorAll(_selector: string): EngineHTMLCanvasElement[] { return []; }
+  getElementById(_id: string): EngineHTMLCanvasElement | null { return new EngineHTMLCanvasElement(); }
+  pointerLockElement: HTMLElement | null = null;
+  body: EngineHTMLCanvasElement = new EngineHTMLCanvasElement();
+  hidden = false;
+  addEventListener(_type: string, _listener: (event: MouseEvent) => void): void {}
+  removeEventListener(_type: string, _listener: (event: MouseEvent) => void): void {}
+  exitPointerLock(): void {}
+  requestPointerLock(): Promise<void> | void {}
+}`)
         .replace("declare global {", `declare global {
   interface MouseEvent { readonly movementX: number; readonly movementY: number; }
-  interface HTMLElement { addEventListener(type: string, listener: EventListener): void; removeEventListener(type: string, listener: EventListener): void; requestPointerLock(): Promise<void> | void; }`);
+  type HTMLElement = EngineHTMLCanvasElement;
+  type HTMLButtonElement = EngineHTMLCanvasElement;
+  type HTMLInputElement = EngineHTMLCanvasElement;
+  type HTMLDivElement = EngineHTMLCanvasElement;
+  type HTMLSpanElement = EngineHTMLCanvasElement;
+  type HTMLFieldSetElement = EngineHTMLCanvasElement;
+  type HTMLLabelElement = EngineHTMLCanvasElement;
+  type HTMLSelectElement = EngineHTMLCanvasElement;
+  type HTMLTextAreaElement = EngineHTMLCanvasElement;
+  type SVGSVGElement = EngineHTMLCanvasElement;`);
       writeFileSync(globalsFile, globals);
     }
     const bindingsFile = join(gen, "bindings.ts");
@@ -109,6 +130,37 @@ function generate(out,entry,fast,{churn,paths,link}) {
       const anchor = `  constructor(made?: Handle) {
     super(made ?? construct(809, 0));
   }`;
+      // Page elements on the native shell: document.createElement returns the canvas wrapper, and
+      // game UI code writes the ordinary HTMLElement surface onto it.
+      const canvasClass = "export class HTMLCanvasElement extends EngineObject {";
+      if (bindings.includes(canvasClass) && !bindings.includes("className = \"\"")) {
+        bindings = bindings.replace(canvasClass, `${canvasClass}
+  className = "";
+  hidden = false;
+  textContent: string | null = "";
+  innerHTML = "";
+  type = "";
+  name = "";
+  value = "";
+  checked = false;
+  disabled = false;
+  style: { [key: string]: string } = {};
+  lastChild: HTMLCanvasElement | null = null;
+  children: HTMLCanvasElement[] = [];
+  onclick: (() => void) | undefined = undefined;
+  append(..._nodes: (HTMLCanvasElement | string)[]): void {}
+  setAttribute(_name: string, _value: string): void {}
+  getAttribute(_name: string): string | null { return null; }
+  removeAttribute(_name: string): void {}
+  focus(): void {}
+  blur(): void {}
+  click(): void {}
+  querySelector(_selector: string): HTMLCanvasElement | null { return new HTMLCanvasElement(); }
+  querySelectorAll(_selector: string): HTMLCanvasElement[] { return []; }
+  addEventListener(_type: string, _listener: EventListener): void {}
+  removeEventListener(_type: string, _listener: EventListener): void {}
+  requestPointerLock(): Promise<void> | void {}`);
+      }
       if (bindings.includes(anchor) && !bindings.includes("ellipse(aX: number")) {
         bindings = bindings.replace(anchor, `  ellipse(aX: number, aY: number, xRadius: number, yRadius: number, aStartAngle: number, aEndAngle: number, aClockwise?: boolean, aRotation?: number): void {
     this.save();
@@ -172,6 +224,9 @@ declare function playerLoad(path: Uint8Array): bigint;
 declare function playerPoll(asset: bigint): number;
 declare function playerCopy(asset: bigint, out: Uint8Array): boolean;
 export class GLTFLoader {
+  setMeshoptDecoder(): this { return this; }
+  setDRACOLoader(): this { return this; }
+  setKTX2Loader(): this { return this; }
   async loadAsync(path:string):Promise<GLTF> {
     const assetPath=path.startsWith("/") ? path.slice(1) : path;
     const asset=playerLoad(new TextEncoder().encode(assetPath));

@@ -33,6 +33,11 @@ export function scriptwCatalog(out, three) {
       item.fields.push({ name: "values", type: "number[]", mutable: false });
   }
   entry("Material").fields.push({ name: "alphaTest", type: "number", mutable: true });
+  for (const name of ["color", "emissive"]) {
+    const fields = entry("Material").fields;
+    if (!fields.some((field) => field.name === name))
+      fields.push({ name, type: "Color", mutable: false, lifetime: "owned", status: { kind: "supported" } });
+  }
   for (const name of ["map", "normalMap", "roughnessMap", "metalnessMap", "aoMap", "emissiveMap"])
     if (!entry("Material").fields.some((field) => field.name === name))
       entry("Material").fields.push({ name, type: "Texture | null", mutable: true, lifetime: "owned", status: { kind: "supported" } });

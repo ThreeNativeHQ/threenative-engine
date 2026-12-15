@@ -475,8 +475,8 @@ function stageNodeTypes(file, edits) {
         edits.push([element.name.getStart(file), element.name.end, "TslNodeOf as Node"]);
   }
 }
-function stageScene(file, assets) {
-  const edits = [];
+function stageScene(file, assets, extra = []) {
+  const edits = [...extra];
   stageNodeTypes(file,edits);
   specializeNamespace(file,edits);
   stageFlight(file,edits);
@@ -751,9 +751,15 @@ export function nativeKit(out, entry, packages, lifecycle) {
     const target = join(dest, file.fileName.slice(source.length + 1));
     mkdirSync(dirname(target), { recursive: true });
     if (/\.pointer\??\.on\(/.test(file.text)) pointer=true;
-    let code=file === game ? edit(game.text, edits) : stageScene(file, assets);
+    let code=stageScene(file, assets, file === game ? edits : []);
     // A style import is Vite's, not the player's: the native shell has no CSS pipeline.
     code=code.replace(/^\s*import\s+["'][^"']+\.css["'];?\s*$/gm,"");
+    // Vite build flags are baked into the bundle; the native player has no import.meta.env.
+    code=code.replace(/\bimport\.meta\.env\.[A-Za-z_$][\w$]*/g, "false")
+      .replace(/\bimport\.meta\.env\b/g, "({})");
+    // The native GLTF loader reads prepared assets; configuring optional decoders is a no-op.
+    code=code.replace(/\.set(?:MeshoptDecoder|DRACOLoader|KTX2Loader)\([^()]*\)/g,
+      (match) => "." + match.slice(4).split("(")[0] + "()");
     // Native player facades for Three exports the engine does not put in the scriptw catalog.
     const nativeExtras = new Set(["TextureLoader", "AudioLoader", "MeshLambertNodeMaterial"]);
     if ([...nativeExtras].some((name) => code.includes(name))) {

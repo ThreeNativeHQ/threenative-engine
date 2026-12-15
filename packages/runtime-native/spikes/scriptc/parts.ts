@@ -180,6 +180,22 @@ class Object3D {
     visit(this);
     for (const child of this.children) child.traverse(visit);
   }
+  getObjectsByProperty(name: string, value: boolean | string | number, optionalTarget?: Object3D[]): Object3D[] {
+    const found: Object3D[] = optionalTarget ?? [];
+    this.traverse((object) => {
+      let match = false;
+      if (name === "name") match = typeof value === "string" && object.name === value;
+      else if (name === "type") match = typeof value === "string" && object.type === value;
+      else if (name === "visible") match = typeof value === "boolean" && object.visible === value;
+      else if (name === "isSkinnedMesh") match = typeof value === "boolean" && (object.type === "SkinnedMesh") === value;
+      else if (name === "isMesh") match = typeof value === "boolean" && (object.type === "Mesh" || object.type === "SkinnedMesh") === value;
+      else if (name === "isBone") match = typeof value === "boolean" && (object.type === "Bone") === value;
+      else if (name === "isGroup") match = typeof value === "boolean" && (object.type === "Group") === value;
+      else if (name === "isObject3D") match = typeof value === "boolean" && value === true;
+      if (match) found.push(object);
+    });
+    return found;
+  }
 }
 
 // EventDispatcher owns the language callbacks. Dispatch on a snapshot as listeners may unsubscribe.
@@ -589,6 +605,10 @@ class Raycaster {
 }
 
 class AnimationClip {
+  static findByName(clips: AnimationClip[], name: string): AnimationClip | null {
+    for (const clip of clips) if (clip.name === name) return clip;
+    return null;
+  }
   // Native track aliases live with the clip. Keep their wrappers alive across stride samples.
   private _tracks:
     | (NumberKeyframeTrack | VectorKeyframeTrack | QuaternionKeyframeTrack)[]
@@ -628,4 +648,79 @@ class Skeleton {
     }
     return bones;
   }
+  getBoneByName(name: string): Bone | undefined {
+    for (const bone of this.bones) if (bone.name === name) return bone;
+    return undefined;
+  }
+  get boneInverses(): Matrix4[] {
+    get(this.handle, "__boneInverses");
+    const values = resultNumbers();
+    const inverses: Matrix4[] = [];
+    for (let i = 0; i + 16 <= values.length; i += 16) {
+      const matrix = new Matrix4();
+      matrix.fromArray(values, i);
+      inverses.push(matrix);
+    }
+    return inverses;
+  }
+}
+
+class HTMLCanvasElement {
+  className = "";
+  hidden = false;
+  textContent: string | null = "";
+  innerHTML = "";
+  type = "";
+  name = "";
+  value = "";
+  checked = false;
+  disabled = false;
+  style: { [key: string]: string } = {};
+  dataset: { [key: string]: string } = {};
+  classList = { add(_name: string): void {}, remove(_name: string): void {}, toggle(_name: string): void {}, contains(_name: string): boolean { return false; } };
+  offsetWidth = 0;
+  offsetHeight = 0;
+  clientWidth = 0;
+  clientHeight = 0;
+  lastChild: HTMLCanvasElement | null = null;
+  children: HTMLCanvasElement[] = [];
+  onclick: (() => void) | undefined = undefined;
+  onchange: (() => void) | undefined = undefined;
+  append(..._nodes: (HTMLCanvasElement | string)[]): void {}
+  before(..._nodes: (HTMLCanvasElement | string)[]): void {}
+  after(..._nodes: (HTMLCanvasElement | string)[]): void {}
+  replaceChildren(..._nodes: (HTMLCanvasElement | string)[]): void {}
+  animate(..._args: (HTMLCanvasElement | string | number)[]): unknown { return undefined; }
+  scrollIntoView(_options?: boolean): void {}
+  getBoundingClientRect(): { left: number; top: number; width: number; height: number } { return { left: 0, top: 0, width: 0, height: 0 }; }
+  setAttribute(_name: string, _value: string): void {}
+  getAttribute(_name: string): string | null { return null; }
+  removeAttribute(_name: string): void {}
+  focus(): void {}
+  blur(): void {}
+  click(): void {}
+  querySelector(_selector: string): HTMLCanvasElement | null { return new HTMLCanvasElement(); }
+  querySelectorAll(_selector: string): HTMLCanvasElement[] { return []; }
+  addEventListener(_type: string, _listener: EventListener): void {}
+  removeEventListener(_type: string, _listener: EventListener): void {}
+  requestPointerLock(): Promise<void> | void {}
+}
+
+class PositionalAudio {
+  setVolume(_volume: number, _tau?: number): this { return this; }
+}
+
+class DirectionalLightShadow {
+  autoUpdate = true;
+  needsUpdate = false;
+}
+
+class PointLightShadow {
+  autoUpdate = true;
+  needsUpdate = false;
+}
+
+class SpotLightShadow {
+  autoUpdate = true;
+  needsUpdate = false;
 }

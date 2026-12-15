@@ -2648,6 +2648,15 @@ void registerSkeleton(ClassBinding& b) {
         return Value::array(std::move(bones));
     };
     b.getters["bones.length"] = [](void* self) { return Value::of(double(as<Skeleton>(self)->bones.size())); };
+    // Flat column-major matrices for the scriptw facade's `boneInverses` field.
+    b.getters["__boneInverses"] = [](void* self) {
+        const auto& skeleton = *as<Skeleton>(self);
+        std::vector<double> values;
+        values.reserve(skeleton.boneInverses.size() * 16);
+        for (const Matrix4& matrix : skeleton.boneInverses)
+            values.insert(values.end(), matrix.elements.begin(), matrix.elements.end());
+        return Value::list(std::move(values));
+    };
 }
 
 template <typename T>
