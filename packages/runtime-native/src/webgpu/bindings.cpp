@@ -1653,15 +1653,11 @@ static js::JSValueHandle handleGpuQueueWriteTexture(BindingsState* state, Bindin
                                 if (!state->engine->isUndefined(h)) height = (uint32_t)state->engine->toNumber(h);
                                 if (!state->engine->isUndefined(d)) depthOrArrayLayers = (uint32_t)state->engine->toNumber(d);
                             }
-                            // Parse dataLayout {offset?, bytesPerRow, rowsPerImage?}
+                            // Parse dataLayout {offset?, bytesPerRow?, rowsPerImage?}
                             auto dataLayout = args[2];
-                            auto layoutOffsetVal = state->engine->getProperty(dataLayout, "offset");
-                            uint64_t layoutOffset = state->engine->isUndefined(layoutOffsetVal) ? 0 : (uint64_t)state->engine->toNumber(layoutOffsetVal);
-                            uint32_t bytesPerRow = (uint32_t)state->engine->toNumber(state->engine->getProperty(dataLayout, "bytesPerRow"));
-                            auto rowsPerImageVal = state->engine->getProperty(dataLayout, "rowsPerImage");
-                            // rowsPerImage must be >= height for 2D textures (wgpu validation requirement)
-                            uint32_t rowsPerImage = state->engine->isUndefined(rowsPerImageVal) ? height : (uint32_t)state->engine->toNumber(rowsPerImageVal);
-                            if (rowsPerImage == 0) rowsPerImage = height;
+                            uint64_t layoutOffset = copyOffset(state, dataLayout);
+                            uint32_t bytesPerRow = copyStride(state, dataLayout, "bytesPerRow");
+                            uint32_t rowsPerImage = copyStride(state, dataLayout, "rowsPerImage");
                             // Create copy structures
                             WGPUImageCopyTexture_Compat destCopy = {};
                             destCopy.texture = texture;

@@ -29,6 +29,21 @@ static BindingHandler makeCapturedPairHandler(
     };
 }
 
+// A copy stride (`bytesPerRow`, `rowsPerImage`) may be omitted for one row of one image. WebGPU
+// tells an omitted stride from an explicit 0, so pass "undefined" and let the backend validate.
+// Reading an omitted stride as 0 failed every single-row copy; rewriting an explicit 0 hid a
+// caller's mistake from validation.
+static inline uint32_t copyStride(BindingsState* state, js::JSValueHandle layout, const char* name) {
+    auto value = state->engine->getProperty(layout, name);
+    return state->engine->isUndefined(value) ? WGPU_COPY_STRIDE_UNDEFINED
+                                             : static_cast<uint32_t>(state->engine->toNumber(value));
+}
+
+static inline uint64_t copyOffset(BindingsState* state, js::JSValueHandle layout) {
+    auto value = state->engine->getProperty(layout, "offset");
+    return state->engine->isUndefined(value) ? 0 : static_cast<uint64_t>(state->engine->toNumber(value));
+}
+
 #endif
 
 }  // namespace mystral::webgpu

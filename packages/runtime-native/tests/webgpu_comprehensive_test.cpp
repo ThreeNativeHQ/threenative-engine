@@ -128,6 +128,32 @@ constexpr const char* kScript = R"JS((async () => {
         throw new Error(label + ".features.has('" + name + "') but iteration omits it");
   }
 
+  // Copy strides and offsets may be omitted for one row of one image (WebGPU spec). They must
+  // reach the backend as "undefined", not as 0 or NaN: writeTexture, copyTextureToBuffer and
+  // copyBufferToTexture round-trip one texel with every stride and offset left out.
+  {
+    const texel = new Uint8Array([11, 22, 33, 44]);
+    const texUsage = 0x01 | 0x02;                                              // COPY_SRC | COPY_DST
+    const first = device.createTexture({ size: [1, 1], format: "rgba8unorm", usage: texUsage });
+    const second = device.createTexture({ size: [1, 1], format: "rgba8unorm", usage: texUsage });
+    const between = device.createBuffer({ size: 4, usage: 0x04 | 0x08 });      // COPY_SRC | COPY_DST
+    const readback = device.createBuffer({ size: 4, usage: 0x01 | 0x08 });     // MAP_READ | COPY_DST
+    device.pushErrorScope("validation");
+    device.queue.writeTexture({ texture: first }, texel, {}, [1, 1]);
+    const copies = device.createCommandEncoder();
+    copies.copyTextureToBuffer({ texture: first }, { buffer: between }, [1, 1]);
+    copies.copyBufferToTexture({ buffer: between }, { texture: second }, [1, 1]);
+    copies.copyTextureToBuffer({ texture: second }, { buffer: readback }, [1, 1]);
+    device.queue.submit([copies.finish()]);
+    const copyError = await device.popErrorScope();
+    if (copyError) throw new Error("copies with omitted strides failed validation: " + copyError.message);
+    await readback.mapAsync(1);
+    const roundTrip = new Uint8Array(readback.getMappedRange().slice(0));
+    readback.unmap();
+    if (roundTrip.join(",") !== texel.join(","))
+      throw new Error("copies with omitted strides read back " + roundTrip.join(",") + ", want " + texel.join(","));
+  }
+
   // Error scopes
   device.pushErrorScope('validation');
   device.pushErrorScope('out-of-memory');
