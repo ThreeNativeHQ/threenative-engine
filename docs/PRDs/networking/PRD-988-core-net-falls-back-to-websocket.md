@@ -28,6 +28,7 @@ Mystral native has no `WebSocket` global (only the debug WebSocket server in `sr
 - `"auto"` tries WebTransport first. It falls back to WebSocket when the WebTransport constructor is absent, `ready` rejects, or WebTransport is not ready in `min(3000, connectTimeoutMs)` ms. WebSocket uses the remaining connect budget.
 - Fallback runs only when `globalThis.WebSocket` exists. Mystral native keeps today's WebTransport-only behavior and error until PRD-989 ships. core/net needs no further change then.
 - WebSocket URL: the same URL, with `https:` changed to `wss:`. The same host, port (TCP) and path. The credential travels only in `HELLO`, never in the URL.
+- Local dev without TLS: an `http://localhost` or `http://127.0.0.1` URL skips WebTransport and connects to `ws:` directly. Every other `http:` URL is still rejected. This follows the browser rule that localhost is a secure context. threenative-mmorpg PRD-004 needs it for zero-setup dev.
 - Each WebSocket binary message is exactly one wire v1 frame. The handshake (`HELLO`, `WELCOME`, `BIND`, `BOUND`) and `DATA` use one socket and route by the header channel ID. PROTOCOL.md gets one section for this mapping.
 - Unreliable channels on WebSocket: when `bufferedAmount` passes a fixed high-water mark, keep only the newest pending message per unreliable channel and count the drops in `droppedDatagrams`. Reliable channels keep today's rule: `send()` returns false at `maxQueuedReliableBytes`.
 - `maxDatagramPayload` on WebSocket reports the same PROTOCOL.md safe datagram size the WebTransport path uses as its floor. Game message sizing then does not change with the transport.
@@ -63,6 +64,7 @@ sequenceDiagram
 - [ ] AC-1 [local]: Chromium with WebTransport disabled joins the Go reference game over WebSocket. Movement and a reliable action reach the second client. — proof: `node scripts/run-networking-proof.mjs` with a forced-`websocket` browser client — Evidence: pending.
 - [ ] AC-2 [local]: With WebTransport available, `"auto"` still selects WebTransport (`stats.transport === "webtransport"`). — proof: same run, default client — Evidence: pending.
 - [ ] AC-3 [local]: `"auto"` falls back on an absent constructor, a rejected `ready` and a 3 s timeout. It does not fall back when `globalThis.WebSocket` is absent. — proof: `npx vitest run packages/core/__tests__/net-fallback.spec.ts` — Evidence: pending.
+- [ ] AC-3b [local]: `http://localhost` connects over `ws:` only, and `http://example.com` is rejected before any socket opens. — proof: same spec — Evidence: pending.
 - [ ] AC-4 [local]: Under a 2 s simulated socket stall, each unreliable channel holds at most one pending message, and reliable `send()` returns false at the limit. — proof: same spec — Evidence: pending.
 - [ ] AC-5 [local]: The Go server applies the same HELLO negative cases and wire v1 vectors on WebSocket as on WebTransport. — proof: `go test ./...` in `packages/runtime-native/examples/webtransport/server` — Evidence: pending.
 
@@ -77,6 +79,7 @@ sequenceDiagram
 
 - 2026-12-14 (João): put the fallback in `core/net` so every multiplayer game gets it, not only the MMO. This reverses PRD-359's "no automatic fallback in v1".
 - 2026-12-14 (Claude): reuse the same URL with the scheme changed, not a separate `/ws` path. Game code then passes one URL.
+- 2026-12-14 (Claude): allow `http://localhost` / `127.0.0.1` for WebSocket only, so local dev works without a certificate. Any other plain-HTTP URL stays rejected.
 - 2026-12-14 (Claude): keep the WebTransport attempt budget fixed at 3 s inside `connectTimeoutMs`, with no new option. Add an option only when a game measures a need.
 
 ## Execution Phases
@@ -91,7 +94,7 @@ sequenceDiagram
 **Status:** NOT STARTED
 **Files:** `packages/core/src/net.ts`, `packages/core/src/net-protocol.ts`, `packages/core/src/net-session.ts`, `packages/core/src/net-websocket.ts` (new), `packages/core/__tests__/net-fallback.spec.ts` (new)
 **Implementation:** Normalize `transport`. Select the transport in `openConnection`. Implement the WebSocket session behind the existing `INetworkConnection` shape.
-- [ ] Selection and stall tests green. — proof: `npx vitest run packages/core/__tests__/net-fallback.spec.ts` — covers AC-3, AC-4.
+- [ ] Selection and stall tests green. — proof: `npx vitest run packages/core/__tests__/net-fallback.spec.ts` — covers AC-3, AC-3b, AC-4.
 
 #### Phase 3: Live proof and docs
 **Status:** NOT STARTED
