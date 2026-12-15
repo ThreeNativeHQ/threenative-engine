@@ -634,11 +634,17 @@ void Adapter::gcStarted(v8::Isolate*, v8::GCType, v8::GCCallbackFlags, void* dat
     static_cast<Adapter*>(data)->gcStarted_ = std::chrono::steady_clock::now();
 }
 
-void Adapter::gcFinished(v8::Isolate*, v8::GCType, v8::GCCallbackFlags, void* data) {
+void Adapter::gcFinished(v8::Isolate*, v8::GCType type, v8::GCCallbackFlags, void* data) {
     auto& counts = tn::engine::waste::counters();
     const auto elapsed = std::chrono::steady_clock::now() - static_cast<Adapter*>(data)->gcStarted_;
     counts.gcPauseMicros.fetch_add(std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count(), std::memory_order_relaxed);
     tn::engine::waste::count(counts.gcPauses);
+    // PRD-986: a mark-compact is the long pause; the game thread's frame flag says whether a frame waited on it.
+    const bool major = (type & v8::kGCTypeMarkSweepCompact) != 0;
+    const bool inFrame = counts.frameOpen.load(std::memory_order_relaxed);
+    if (major) tn::engine::waste::count(counts.gcMajorPauses);
+    if (inFrame) tn::engine::waste::count(counts.gcInFramePauses);
+    if (major && inFrame) tn::engine::waste::count(counts.gcMajorInFramePauses);
 }
 
 void Adapter::promote(v8::Isolate*, v8::GCType, v8::GCCallbackFlags, void* data) {

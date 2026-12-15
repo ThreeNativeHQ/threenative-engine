@@ -300,6 +300,10 @@ if(TN_NODE_EXECUTABLE)
             COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-thread-placement.mjs
                 $<TARGET_FILE:tn-native-engine-player-v8>)
         set_tests_properties(native_engine_player_thread_placement PROPERTIES LABELS "native-engine")
+        # PRD-986: the Windows scheduling object, cross-compiled with clang and run under Wine (75 = a tool is missing).
+        add_test(NAME native_engine_windows_scheduling_cross
+            COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/windows-scheduling-cross.mjs)
+        set_tests_properties(native_engine_windows_scheduling_cross PROPERTIES LABELS "native-engine" SKIP_RETURN_CODE 75)
     endif()
     # PRD-554: a game's web HUD is drawn over the player's frame and takes a press (needs the opt-in overlay
     # build, -DTN_ENGINE_PLAYER_UI_OVERLAY=ON, and the built playtest runner; it starts its own Xvfb).

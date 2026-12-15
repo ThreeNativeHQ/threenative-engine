@@ -52,6 +52,14 @@ namespace tn::engine::waste {
 
 struct Counters {
     std::atomic<uint64_t> gcPauses{0}, gcPauseMicros{0};  // V8-only: Wasm does not expose unobserved GC.
+    /**
+     * PRD-986, V8-only like gcPauses: mark-compact pauses (`gcMajorPauses`), pauses that ran while the game's frame
+     * work was open (`gcInFramePauses`, any kind) and the major ones among those (`gcMajorInFramePauses`). A pause
+     * at the host's between-frames safe point is not in the frame (see frameOpen).
+     */
+    std::atomic<uint64_t> gcMajorPauses{0}, gcInFramePauses{0}, gcMajorInFramePauses{0};
+    /** PRD-986: the player's frame work is running on the game thread (set by run.cpp; one relaxed store each way). */
+    std::atomic<bool> frameOpen{false};
 #define TN_DECLARE_COUNTER(name) std::atomic<uint64_t> name{0};
     TN_DEBUG_COUNTERS(TN_DECLARE_COUNTER)
 #undef TN_DECLARE_COUNTER

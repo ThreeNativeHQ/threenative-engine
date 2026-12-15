@@ -50,6 +50,8 @@ export interface IResolvedThreeNativeConfig {
     readonly fullscreen: boolean;
     readonly keepScreenOn: boolean;
     readonly priority: "game" | "normal";
+    /** PRD-986: the adapter a desktop player asks for; "discrete" is the high-performance one. */
+    readonly gpu: "discrete" | "integrated";
     readonly maxFps: number;
   };
   readonly window: {
@@ -309,6 +311,14 @@ function positiveInteger(value: unknown, fallback: number, code: string, label: 
     fail(code, `${label} must be a positive integer.`);
   }
   return value as number;
+}
+
+function gpuValue(value: unknown): "discrete" | "integrated" {
+  if (value === undefined) return "discrete";
+  if (value !== "discrete" && value !== "integrated") {
+    fail("TN_CONFIG_GPU_INVALID", 'display.gpu must be "discrete" or "integrated".');
+  }
+  return value;
 }
 
 function priorityValue(value: unknown): "game" | "normal" {
@@ -906,6 +916,7 @@ function validateDisplay(raw: unknown): IResolvedThreeNativeConfig["display"] {
     "fullscreen",
     "keepScreenOn",
     "priority",
+    "gpu",
     "maxFps",
   ]);
   const orientation = display.orientation === undefined ? "landscape" : display.orientation;
@@ -933,6 +944,7 @@ function validateDisplay(raw: unknown): IResolvedThreeNativeConfig["display"] {
       "display.keepScreenOn",
     ),
     priority: priorityValue(display.priority),
+    gpu: gpuValue(display.gpu),
     maxFps: maxFpsValue(display.maxFps),
   };
 }
