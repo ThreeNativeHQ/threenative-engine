@@ -300,10 +300,9 @@ test("native builds and consumers refuse failed dependencies rather than treatin
     }),
     false,
   );
-  assert.equal(
-    allowed("clean-consumer", "workflow_dispatch", "tag", { publish: "failure" }),
-    false,
-  );
+  // PRD-987: clean-consumer overlaps publish, so it no longer waits on publish; `finalize` still
+  // requires both publish and clean-consumer success before promotion.
+  assert.equal(allowed("clean-consumer", "workflow_dispatch", "tag", { publish: "failure" }), true);
   assert.equal(
     allowed("clean-consumer-windows", "pull_request", "branch", {
       "validate-tag": "skipped",
