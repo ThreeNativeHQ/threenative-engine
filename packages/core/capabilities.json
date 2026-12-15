@@ -3708,7 +3708,7 @@
         "maxSlope: number",
         "slopeFade: number",
         "minAltitude: number",
-        "+17 more in node_modules/@threenative/core/dist/grass-field.d.ts"
+        "+16 more in node_modules/@threenative/core/dist/grass-field.d.ts"
       ],
       "signature": "export class GrassField3D extends Group { … }",
       "situations": [
@@ -5499,7 +5499,7 @@
         "maxAltitude: number",
         "drawDistance: number",
         "lodDistances: readonly number[]",
-        "+14 more in node_modules/@threenative/core/dist/scatter-field.d.ts"
+        "+12 more in node_modules/@threenative/core/dist/scatter-field.d.ts"
       ],
       "signature": "export class ScatterField3D extends Group { … }",
       "situations": [

@@ -46,7 +46,7 @@ Full list: run the repro; the build log carries every file offset.
 - [x] T2 Build or locate `libthreenative_css_ui.a` from `run.mjs`, or name the command in a fail-fast error.
 - [x] T3 Group C: copy the renamed/split core sources (`pose-measure`, `copyMatrixWorld`, ray projection) into the generated player.
 - [x] T4 Group A: guard web-only globals so they never reach the Scriptw bundle, or stub them in the Scriptw lib.
-- [ ] T5 Group B: fix each core type error in `packages/core/src` (accessor-vs-field, read-only `image`, `ISceneMrt`).
+- [x] T5 Group B: fix each core type error in `packages/core/src` (accessor-vs-field, read-only `image`, `ISceneMrt`).
 - [ ] T6 Group D: export `isWeb` and accept `IConfig.assets` in the Scriptw core surface.
 - [ ] T7 Gate: a local Scriptw compile check for one kit and Midway, so the next break is caught the day it lands.
 

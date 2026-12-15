@@ -24,10 +24,10 @@ export const REASON_INVALIDATION: RenderReason = 2;
 export class LevelLight extends Object3D {
   readonly target = new Object3D();
   shadow: DirectionalLight["shadow"];
-  override castShadow = true;
 
   constructor(shadow: DirectionalLight["shadow"]) {
     super();
+    this.castShadow = true;
     this.shadow = shadow;
   }
 }

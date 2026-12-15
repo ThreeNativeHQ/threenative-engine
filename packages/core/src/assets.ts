@@ -935,16 +935,24 @@ async function prepareCompressedTextures(
   if (Object.values(manifest?.entries ?? {}).some(entryUsesKtx2)) await load();
 }
 
+/** Replace a texture's image record; the native bindings expose `image` read-only. */
+function assignImage(texture: { image: unknown }, image: unknown): void {
+  (texture as { image: unknown }).image = image;
+}
+
 /** three's `denormalize` divisor and floor for each normalized integer array type. */
-const DENORMALIZE: ReadonlyArray<readonly [new (n: number) => ArrayLike<number>, number, number]> =
-  [
-    [Int8Array, 127, -1],
-    [Uint8Array, 255, 0],
-    [Int16Array, 32_767, -1],
-    [Uint16Array, 65_535, 0],
-    [Int32Array, 2_147_483_647, -1],
-    [Uint32Array, 4_294_967_295, 0],
-  ];
+const DENORMALIZE: ReadonlyArray<{
+  readonly type: new (n: number) => ArrayLike<number>;
+  readonly divisor: number;
+  readonly floor: number;
+}> = [
+  { type: Int8Array, divisor: 127, floor: -1 },
+  { type: Uint8Array, divisor: 255, floor: 0 },
+  { type: Int16Array, divisor: 32_767, floor: -1 },
+  { type: Uint16Array, divisor: 65_535, floor: 0 },
+  { type: Int32Array, divisor: 2_147_483_647, floor: -1 },
+  { type: Uint32Array, divisor: 4_294_967_295, floor: 0 },
+];
 
 /**
  * The first `size` components of every vertex as floats, read from the backing array once. On the owned
@@ -966,9 +974,10 @@ function readFloats(
   const offset = interleaved ? (attribute as InterleavedBufferAttribute).offset : 0;
   const scale =
     !attribute.normalized || array instanceof Float32Array
-      ? ([undefined, 1, Number.NEGATIVE_INFINITY] as const)
-      : DENORMALIZE.find(([type]) => array instanceof type);
-  const [, divisor, floor] = scale ?? [];
+      ? { divisor: 1, floor: Number.NEGATIVE_INFINITY }
+      : DENORMALIZE.find((entry) => array instanceof entry.type);
+  const divisor = scale?.divisor;
+  const floor = scale?.floor;
   for (let i = 0; i < values.length; i += 1) {
     const index = Math.floor(i / size);
     const c = i % size;
@@ -1488,7 +1497,7 @@ export function createAssetLoader(
           trimmingCopy = false;
         }
         copy.mipmaps = mipmaps;
-        copy.image = { ...copy.image, height: mipmaps[0]?.height, width: mipmaps[0]?.width };
+        assignImage(copy, { ...copy.image, height: mipmaps[0]?.height, width: mipmaps[0]?.width });
         copy.needsUpdate = true;
       }
     }
@@ -1712,7 +1721,7 @@ export function createAssetLoader(
               (copy as IStreamedModelTexture).__tnStreamKtx2Mip = encoded;
             } else if (copy instanceof CompressedTexture && entry.mips !== undefined) {
               copy.mipmaps = entry.native ? entry.mips : entry.mips.slice(index);
-              if (!entry.native) copy.image = { ...copy.image, height, width };
+              if (!entry.native) assignImage(copy, { ...copy.image, height, width });
               copy.needsUpdate = true;
             }
           }
