@@ -274,8 +274,9 @@ const MODEL_QUANTIZE_VERSION = 2;
 /**
  * Bumped when which authored containers the texture cook may keep changes. 1 = a WebP is kept on a
  * target whose runtimes all decode it, unless a KTX2 undercuts it (PRD-867).
+ * 2 = try a pixel-exact WebP for retained PNGs on web.
  */
-const MODEL_WEBP_RETAIN_VERSION = 1;
+const MODEL_WEBP_RETAIN_VERSION = 2;
 /** The retention rule as a cache key, so a warm entry cooked under the old rule is not served. */
 function keepSmallerSource(textures: IModelTexturesOptions | undefined): string {
   return textures?.webp === true

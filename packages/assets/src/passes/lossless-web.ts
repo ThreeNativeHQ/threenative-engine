@@ -14,11 +14,12 @@ function requireExtension(json: GLTF.IGLTF, name: string) {
   if (!json.extensionsRequired.includes(name)) json.extensionsRequired.push(name);
 }
 
-async function smallerWebP(bytes: Buffer) {
+export async function smallerWebP(bytes: Buffer) {
   const sharp = (await import("sharp")).default;
   const image = sharp(bytes);
   const meta = await image.metadata();
   if (meta.depth !== "uchar" || meta.hasProfile || meta.orientation || meta.pages) return;
+  if (meta.width > 16383 || meta.height > 16383) return; // WebP dimension limit.
   const candidate = await image.webp({ lossless: true, exact: true }).toBuffer();
   if (candidate.length >= bytes.length) return;
   const pixels = (data: Buffer) => sharp(data).ensureAlpha().raw().toBuffer();
