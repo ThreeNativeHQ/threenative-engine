@@ -17,6 +17,7 @@ import {
 } from "../image-quality.js";
 import { MAX_SOURCE_TEXELS, encodeToKTX2 } from "../ktx2-encoder.js";
 import { decodeImageBytes } from "./decode-image.js";
+import { repackImage } from "./exact-image.js";
 import { smallerWebP } from "./lossless-web.js";
 import { resampleRgba } from "./resample.js";
 import type { TextureCodec, TextureSkipReason } from "./texture.js";
@@ -1036,14 +1037,19 @@ export async function compressEmbeddedTextures(
         png.data = Buffer.from(data);
         retained = PNG.sync.write(png);
         texture.setImage(retained).setMimeType("image/png");
-      } else if (options.webp && automatic && texture.getMimeType() === "image/png") {
-        // Only reconsider the fallback after the GPU format and quality decisions are final.
-        const webp = await smallerWebP(
-          Buffer.from(image.buffer, image.byteOffset, image.byteLength),
-        );
-        if (webp) {
+      } else if (automatic && UNIVERSAL_IMAGE_CONTAINERS.has(texture.getMimeType())) {
+        const source = Buffer.from(image.buffer, image.byteOffset, image.byteLength);
+        const packed = await repackImage(source, decoded);
+        const webp =
+          options.webp && texture.getMimeType() === "image/png"
+            ? await smallerWebP(source)
+            : undefined;
+        if (webp && webp.length < packed.length) {
           retained = webp;
-          texture.setImage(retained).setMimeType("image/webp");
+          texture.setImage(webp).setMimeType("image/webp");
+        } else if (packed !== source) {
+          retained = packed;
+          texture.setImage(packed);
         }
       }
       bytesAfter += retained.byteLength;
