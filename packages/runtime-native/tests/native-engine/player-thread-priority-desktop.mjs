@@ -1,5 +1,5 @@
 // PRD-859 on Windows and macOS (Linux: player-thread-placement.mjs). The game thread wins the CPU.
-// Windows: the frame-critical threads read THREAD_PRIORITY_ABOVE_NORMAL (1) and every other player thread
+// Windows: the frame-critical threads read THREAD_PRIORITY_ABOVE_NORMAL (1) — and join MMCSS "Games", which raises them further — and every other player thread
 // THREAD_PRIORITY_LOWEST (-2). The test reads each thread back through .NET (ProcessThread.PriorityLevel), apart
 // from the player's own GetThreadPriority line.
 // macOS: the frame-critical threads read QOS_CLASS_USER_INTERACTIVE (pthread_get_qos_class_np on each thread, which
@@ -76,10 +76,14 @@ if (process.platform === "win32") {
   for (const key of critical(raised)) assert.equal(raised.field(key), "1", `${key} reads THREAD_PRIORITY_ABOVE_NORMAL: ${raised.report}`);
   assert.equal(raised.field("background"), "-2", `every background thread reads THREAD_PRIORITY_LOWEST: ${raised.report}`);
   assert.equal(raised.field("source"), "SetThreadPriority");
-  // Read back outside the player: exactly the reported frame-critical threads are AboveNormal, the rest Lowest.
-  const above = raised.threads.filter((t) => t.level === "AboveNormal");
-  const others = raised.threads.filter((t) => t.level !== "AboveNormal");
-  assert.equal(above.length, critical(raised).length, `AboveNormal threads: ${JSON.stringify(raised.threads)}`);
+  // Read back outside the player: the frame-critical threads were raised — AboveNormal, or the
+  // higher priority MMCSS "Games" gives them (a level .NET prints as its number) — and the rest
+  // Lowest.
+  const elevated = (t) =>
+    t.level === "AboveNormal" || (Number.isInteger(Number(t.level)) && Number(t.level) >= 1);
+  const above = raised.threads.filter(elevated);
+  const others = raised.threads.filter((t) => !elevated(t));
+  assert.equal(above.length, critical(raised).length, `frame-critical threads: ${JSON.stringify(raised.threads)}`);
   for (const t of others) assert.equal(t.level, "Lowest", `thread ${t.tid} reads ${t.level}`);
   for (const t of normal.threads) assert.equal(t.level, "Normal", `override: thread ${t.tid} reads ${t.level}`);
   for (const key of critical(normal)) assert.equal(normal.field(key), "0", `override: ${key} keeps THREAD_PRIORITY_NORMAL`);

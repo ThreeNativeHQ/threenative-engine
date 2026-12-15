@@ -11,23 +11,23 @@ targets could not be built and are named below.
 | `src/audio/` | 1841 | 1603 | 87.07% |
 | `src/canvas/` | 1377 | 1139 | 82.72% |
 | `src/cli/` | 1691 | 1243 | 73.51% |
-| `src/engine/` | 55257 | 45930 | 83.12% |
+| `src/engine/` | 55270 | 45930 | 83.10% |
 | `src/fs/` | 236 | 197 | 83.47% |
 | `src/http/` | 630 | 581 | 92.22% |
 | `src/js/` | 2838 | 2230 | 78.58% |
 | `src/platform/` | 1639 | 1115 | 68.03% |
 | `src/raytracing/` | 643 | 543 | 84.45% |
-| `src/runtime.cpp` | 2542 | 1941 | 76.36% |
+| `src/runtime.cpp` | 2542 | 1943 | 76.44% |
 | `src/screenshot_gate.cpp` | 27 | 24 | 88.89% |
 | `src/storage/` | 370 | 329 | 88.92% |
 | `src/utils/` | 0 | 0 | 0.00% |
 | `src/vfs/` | 267 | 223 | 83.52% |
-| `src/webgpu/` | 10057 | 7728 | 76.84% |
-| `src/webtransport/` | 1391 | 1078 | 77.50% |
+| `src/webgpu/` | 10064 | 7742 | 76.93% |
+| `src/webtransport/` | 1391 | 1088 | 78.22% |
 | `src/workers/` | 615 | 527 | 85.69% |
-| **TOTAL** | **81494** | **66491** | **81.59%** |
+| **TOTAL** | **81514** | **66517** | **81.60%** |
 
-Source digest: `sha256:d962a3772732a20eedb8638534db9b35a0fbfcbdcf85cfae4d494e551cfa1953`
+Source digest: `sha256:6b5456afe3bf01c6d01e7e1483aa11cbe82555b1b77a005c83f623fe63355ec6`
 
 The default `pnpm budgets` gate reads this committed measurement without configuring or compiling
 the native host. Any native source, native C++ test, CTest registration, or coverage aggregation
@@ -51,7 +51,7 @@ change requires this opt-in command to refresh the record.
 | `src/utils/` | 0.00% |
 | `src/vfs/` | 78.52% |
 | `src/webgpu/` | 72.01% |
-| `src/webtransport/` | 72.50% |
+| `src/webtransport/` | 73.22% |
 | `src/workers/` | 80.69% |
 
 ## Not compiled in this configuration
@@ -75,6 +75,7 @@ change requires this opt-in command to refresh the record.
 - `src/platform/ps4_main.cpp`
 - `src/platform/surface_android.cpp`
 - `src/platform/surface_metal.mm`
+- `src/platform/windows_scheduling.cpp`
 - `src/raytracing/dxr_rt.cpp`
 - `src/raytracing/metal_rt.mm`
 - `src/raytracing/vulkan_rt.cpp`
