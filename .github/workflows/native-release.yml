@@ -811,13 +811,14 @@ jobs:
           NODE
 
   clean-consumer:
-    needs: [validate-tag, gates, build, build-android, publish, pack-workspace]
+    # PRD-987: does not wait for `publish` (or iOS): the runtime-* proof assets and packed
+    # workspace come from `build`, `build-android` and `pack-workspace`, so Android SDK
+    # provisioning and the consumer build run in parallel with packaging/publishing.
+    needs: [validate-tag, gates, build, build-android, pack-workspace]
     if: >-
       ${{ !cancelled() && needs.validate-tag.outputs.proof_run == '' && needs.validate-tag.outputs.override != 'true' &&
       (needs.gates.result == 'success' || github.ref_type == 'tag') &&
-      needs.build.result == 'success' && needs.build-android.result == 'success' &&
-      ((github.ref_type != 'tag' && needs.publish.result == 'success') ||
-      (needs.validate-tag.outputs.candidate_sha == github.sha && needs.publish.result == 'success')) }}
+      needs.build.result == 'success' && needs.build-android.result == 'success' }}
     runs-on: ubuntu-24.04
     # Four successful `Android emulator visual parity` runs measured 27m00s, 27m33s, 27m50s and
     # 30m18s (2026-09-09). That job is cached, builds Android once and boots one emulator, and its
@@ -833,6 +834,31 @@ jobs:
         with:
           node-version: 20
           cache: pnpm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      # `packages:` is explicit because the action's default is `tools platform-tools`, and
+      # Google removed the obsolete `tools` package from the SDK repository: the default
+      # now fails the whole step with `Failed to find package 'tools'`.
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      # Start the large SDK/system-image pull before the desktop consumer steps: it then
+      # overlaps the proof-asset server, scaffold and desktop build instead of running serially
+      # after them.
+      - name: Provision the consumer emulator in the background
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/android-sdk-provisioning.log"
+          status="$RUNNER_TEMP/android-sdk-provisioning.status"
+          rm -f "$log" "$status"
+          (
+            sh scripts/retry-download.sh sdkmanager "platform-tools" "emulator" "platforms;android-35" "build-tools;35.0.0" "system-images;android-35;google_apis;x86_64" > "$log" 2>&1
+            echo "$?" > "$status"
+          ) &
+          echo "$!" > "$RUNNER_TEMP/android-sdk-provisioning.pid"
+          echo "Started Android SDK provisioning in background (pid $!)"
       - name: Download this run's proof assets
         if: github.ref_type != 'tag'
         uses: actions/download-artifact@v8
@@ -946,18 +972,16 @@ jobs:
           )
           test -n "$app_id"
           echo "CONSUMER_APP_ID=$app_id" >> "$GITHUB_ENV"
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: "17"
-      # `packages:` is explicit because the action's default is `tools platform-tools`, and
-      # Google removed the obsolete `tools` package from the SDK repository: the default
-      # now fails the whole step with `Failed to find package 'tools'`.
-      - uses: android-actions/setup-android@v4
-        with:
-          packages: platform-tools
-      - name: Provision the consumer emulator before masking native toolchains
-        run: sh scripts/retry-download.sh sdkmanager "platform-tools" "emulator" "platforms;android-35" "build-tools;35.0.0" "system-images;android-35;google_apis;x86_64"
+      - name: Wait for the background Android emulator provisioning
+        run: |
+          set -euo pipefail
+          pid="$(cat "$RUNNER_TEMP/android-sdk-provisioning.pid")"
+          status="$RUNNER_TEMP/android-sdk-provisioning.status"
+          while kill -0 "$pid" 2>/dev/null; do sleep 5; done
+          cat "$RUNNER_TEMP/android-sdk-provisioning.log"
+          test "$(cat "$status")" = "0"
+          test -d "${ANDROID_HOME}/system-images/android-35/google_apis/x86_64"
+          test -x "${ANDROID_HOME}/emulator/emulator"
       - name: Expose an Android SDK with no NDK or CMake installation
         run: |
           source_sdk="$ANDROID_HOME"
