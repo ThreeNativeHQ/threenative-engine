@@ -2,7 +2,7 @@ import type { Camera, Material, Object3D, Scene, Texture } from "three";
 import { pmremTexture } from "three/tsl";
 
 import { isAutoBatchSource } from "./auto-batch.js";
-import type { IPipelineCensus } from "./pipeline-census.js";
+import { type IPipelineCensus, successfulPipelineCreations } from "./pipeline-census.js";
 import { STARTUP_HOLD_BUDGET_MS } from "./startup-readiness.js";
 
 /**
@@ -225,7 +225,7 @@ export interface IWarmUpReport {
    * renderer exposes no `render` at all.
    */
   readonly passes?: readonly string[];
-  /** Backend pipelines observed created by the hidden warm render alone. Absent with `passes`. */
+  /** Backend pipelines observed during the hidden warm render. Absent if unobserved. */
   readonly passPipelines?: number;
   /** Objects whose `frustumCulled` the warm render turned off, so off-screen casters were submitted. */
   readonly cullingForced?: number;
@@ -758,7 +758,8 @@ export function observeWarmUpInputs(
   };
 }
 
-function readPipelineCensus(renderer: IWarmUpRenderer): IPipelineCensus | undefined {
+/** @internal Read observation without letting diagnostics interrupt startup. */
+export function readPipelineCensus(renderer: IWarmUpRenderer): IPipelineCensus | undefined {
   if (typeof renderer.pipelineCensus !== "function") return undefined;
   try {
     return renderer.pipelineCensus();
@@ -772,8 +773,8 @@ function censusDelta(
   after: IPipelineCensus | undefined,
   key: "creations" | "failures" | "pending" | "uniquePrograms" | "uniquePipelines",
 ): number {
-  if (after === undefined) return 0;
-  return Math.max(0, after.counts[key] - (before?.counts[key] ?? 0));
+  if (before === undefined || after === undefined) return 0;
+  return Math.max(0, after.counts[key] - before.counts[key]);
 }
 
 function observePipelineCensus(
@@ -781,13 +782,19 @@ function observePipelineCensus(
   after: IPipelineCensus | undefined,
 ): IWarmUpObservation {
   const status: WarmUpObservationStatus =
-    after === undefined || after.unsupported
+    before === undefined || after === undefined || before.unsupported || after.unsupported
       ? "unavailable"
-      : after.complete
+      : after.complete && (before.complete || before.counts.creations === 0)
         ? "complete"
         : "incomplete";
   return {
-    created: censusDelta(before, after, "creations"),
+    created:
+      before === undefined || after === undefined
+        ? 0
+        : Math.max(
+            0,
+            successfulPipelineCreations(after.counts) - successfulPipelineCreations(before.counts),
+          ),
     failed: censusDelta(before, after, "failures"),
     pending: censusDelta(before, after, "pending"),
     uniquePrograms: censusDelta(before, after, "uniquePrograms"),
@@ -799,6 +806,7 @@ function observePipelineCensus(
 function reconcileWarmUpObservation(report: IWarmUpReport): IWarmUpReport {
   const unavailable = report.unsupported || report.computeUnsupported === true;
   const incomplete =
+    report.cache === "hit" ||
     report.abandoned > 0 ||
     report.timedOut ||
     report.computeTimedOut === true ||
@@ -829,7 +837,7 @@ interface IWarmRenderHost {
 
 interface IWarmPassRender {
   readonly passes: readonly string[];
-  readonly created: number;
+  readonly created?: number;
   readonly elapsedMs: number;
   readonly cullingForced: number;
   readonly visibilityForced: number;
@@ -1045,9 +1053,10 @@ async function renderWarmPasses(
       if (entry.visible !== undefined) entry.object.visible = entry.visible;
     }
   }
+  const observed = observePipelineCensus(censusBefore, readPipelineCensus(renderer));
   return {
     passes,
-    created: censusDelta(censusBefore, readPipelineCensus(renderer), "creations"),
+    ...(observed.status === "unavailable" ? {} : { created: observed.created }),
     elapsedMs: (globalThis.performance?.now() ?? Date.now()) - startedAt,
     cullingForced,
     visibilityForced,
@@ -1199,7 +1208,7 @@ export async function warmUpScene(
               computeTimedOut: false,
             }),
       };
-      return report;
+      return reconcileWarmUpObservation(report);
     }
     cacheStatus = "miss";
   }
@@ -1391,7 +1400,7 @@ export async function warmUpScene(
       : {
           ...report,
           passes: passResult.passes,
-          passPipelines: passResult.created,
+          ...(passResult.created === undefined ? {} : { passPipelines: passResult.created }),
           cullingForced: passResult.cullingForced,
           visibilityForced: passResult.visibilityForced,
           elapsedMs: report.elapsedMs + passResult.elapsedMs,

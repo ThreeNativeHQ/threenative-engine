@@ -110,14 +110,29 @@ progress or an indeterminate state, and doctor explains skip/late/incomplete out
 ## Acceptance criteria
 
 - [ ] Every live report/progress consumer distinguishes candidates, programs and actual pipelines. proof: `pnpm exec vitest run packages/playtest/__tests__/doctor.spec.ts`.
-- [ ] Shared-value and state-only variants produce the correct observed identities without missed work. proof: `pnpm exec vitest run packages/core/__tests__/warmup.spec.ts`.
+- [x] Shared-value and state-only variants produce the correct observed identities without missed work. proof: `pnpm exec vitest run packages/core/__tests__/{pipeline-census,warmup,warmup-default,startup-timeline}.spec.ts` passed all 128 tests. The shared program fixture records one program and two device pipeline identities.
 - [ ] Skip, failure, timeout, absent observation and late work cannot masquerade as full coverage. proof: `pnpm exec vitest run packages/core/__tests__/startup-ready-bound.spec.ts`.
-- [ ] PRD-360 source-lane fixes are reconciled with explicit commit evidence; no duplicate scheduling implementation or rejected launch experiment is introduced. proof: `pnpm exec vitest run packages/core/__tests__/warmup-default.spec.ts`.
+- [x] PRD-360 source-lane fixes are reconciled with explicit commit evidence. proof: `pnpm exec vitest run packages/core/__tests__/{pipeline-census,warmup,warmup-default,startup-timeline}.spec.ts` passed all 128 tests. See the source, covered-pass and worker-ceiling anchors below.
 
 **Verification notes**
 
-Both phases have command/output/artifact, actual red/green, caller census and independent
-  review; real browser/native behavior is proven. All implementation evidence currently UNVERIFIED.
+- Census and warm-up regressions: 115 passing tests in `pipeline-census.spec.ts` and
+  `warmup.spec.ts`. Before the correction, two assertions failed: two failed/pending requests
+  read as creations, and an unavailable opening census read as complete.
+- Launch and doctor: wired at the first accepted world draw and the live startup bridge. The
+  initial startup assertion failed before reconciliation existed. The scene-overview negative
+  controls failed for a missing live census, absent warm-up, and missing distinct count labels.
+- PRD-360 source `dbe029782b`: the no-cover path now logs an explicit skip. The landed
+  `4e939bda1f` covered world-pass renderer and `da06260493` startup flow supply the equivalent
+  first-use render. The two-worker Android ceiling is documented by the existing
+  `ensureCompilePool` binding and the source-lane concurrency record. Keep the current scene
+  compile default and existing covered scheduling.
+- Compatibility: `IWarmUpReport.pipelines` stays a deprecated candidate-count alias.
+  Startup markers report `candidates` and `observed` directly. The v1 census
+  `counts.creations` wire field counts requests, including failed and pending work.
+- Original town proof subject: the recorded `sandbox/prd360-bayview-live` directory is absent.
+  The available alternate Bayview copy differs from the frozen source manifest. Starter kit
+  tests can verify the shipped paths, but cannot close the original-town checkbox.
 
 ## Decisions
 

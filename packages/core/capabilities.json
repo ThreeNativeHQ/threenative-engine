@@ -13138,6 +13138,7 @@
         "summary.boundary?: IPipelineCaptureBoundary",
         "summary.build?: Readonly<Record<string, unknown>>",
         "summary.complete: boolean",
+        "summary.createdPipelines: number",
         "summary.counts: IPipelineCaptureCounts",
         "summary.contributors: readonly IPipelineContributorSummary[]",
         "summary.incompleteReasons: readonly string[]",

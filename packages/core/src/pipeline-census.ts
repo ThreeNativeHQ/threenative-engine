@@ -158,6 +158,11 @@ export interface IPipelineCensus {
   readonly incompleteReasons: readonly string[];
 }
 
+/** @internal The v1 creations counter includes requests that failed or are still pending. */
+export function successfulPipelineCreations(counts: IPipelineCensusCounts): number {
+  return counts.creations - counts.failures - counts.pending;
+}
+
 export interface IPipelineCensusOptions {
   readonly adapterIdentity?: string;
   readonly buildIdentity?: string;

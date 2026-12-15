@@ -34,6 +34,7 @@ import {
 import { type FixedStepLoop, createAfterPhysicsPhase } from "./loop.js";
 import { MatrixWorldPass } from "./matrix-world.js";
 import { ScenePicker } from "./picking.js";
+import type { IPipelineCensus } from "./pipeline-census.js";
 import { getPlatform, hostDocument, hostWindow } from "./platform.js";
 import { PointerEvents3D } from "./pointer-events.js";
 import { debugRequested, startDebugSession } from "./profiling/debug-telemetry.js";
@@ -77,6 +78,7 @@ import {
   type IWarmUpReport,
   observeWarmUpInputs,
   prepareSceneEnvironment,
+  readPipelineCensus,
   sceneNeedsEnvironmentPreparation,
   warmUpScene,
   warmUpSceneWithCompletion,
@@ -138,6 +140,54 @@ function createRuntimeObservations(): IGameRuntimeObservations {
   };
 }
 
+type StartupWarmUp = NonNullable<IStartupStatus["warmup"]>;
+
+function startupWarmUpReport(report: IWarmUpReport | undefined): StartupWarmUp {
+  if (report === undefined) return { status: "unavailable", reason: "warm-up failed" };
+  return {
+    attempted: report.attempted,
+    candidates: report.candidates,
+    observed: report.observed,
+    status: report.observed.status,
+    ...(report.cache === "hit"
+      ? { reason: "metadata cache hit skipped compilation" }
+      : report.timedOut || report.computeTimedOut === true
+        ? { reason: "warm-up timed out" }
+        : report.abandoned > 0 || (report.computeAbandoned ?? 0) > 0
+          ? { reason: "warm-up work was abandoned" }
+          : {}),
+  };
+}
+
+/** @internal Reconcile the measured first world draw with the earlier warm-up boundary. */
+export function reconcileStartupWarmUp(
+  report: StartupWarmUp,
+  census: IPipelineCensus | undefined,
+): StartupWarmUp {
+  if (census === undefined || census.unsupported)
+    return report.status === "complete"
+      ? { ...report, status: "unavailable", reason: "pipeline census unavailable" }
+      : report;
+  const { firstPresent, warmUpSettled } = census;
+  if (
+    !census.complete ||
+    firstPresent === undefined ||
+    warmUpSettled === undefined ||
+    firstPresent.boundaryMs < warmUpSettled.boundaryMs
+  )
+    return report.status === "complete"
+      ? { ...report, status: "incomplete", reason: "missing complete first-draw observation" }
+      : report;
+  const lateCreations = census.counts.creations - warmUpSettled.eventsSettled;
+  return {
+    ...report,
+    lateCreations,
+    ...(lateCreations > 0 && report.status === "complete"
+      ? { status: "incomplete", reason: "pipelines created after warm-up settled" }
+      : {}),
+  };
+}
+
 /** The first phase of `#boot`: everything up to the entered start scene. */
 
 export async function startGameWorld<TState extends object, TPhysics>(
@@ -152,7 +202,7 @@ export async function startGameWorld<TState extends object, TPhysics>(
     stateHandOffFrames: 0,
     stateHandOffFrameLimit: STARTUP_HANDOFF_FRAMES,
     updates: 0,
-    warmUpStatus: undefined as IStartupStatus["warmup"] | undefined,
+    warmUpStatus: { status: "incomplete", reason: "warm-up pending" } as StartupWarmUp,
     worldRendered: false,
   };
   const debug = debugRequested();
@@ -747,15 +797,15 @@ export async function startGameWorld<TState extends object, TPhysics>(
     // the explicit pass so its own pipelines remain inside the settled boundary; without one,
     // this is the only warm-up completion.
     if (stamp || !game.warmUpConfiguredExplicitly()) renderer.warmUpSettled?.();
-    progress.warmUpStatus =
-      report === undefined
-        ? { status: "unavailable" }
-        : {
-            attempted: report.attempted,
-            candidates: report.candidates,
-            observed: report.observed,
-            status: report.observed.status,
-          };
+    const measured = startupWarmUpReport(report);
+    if (stamp) progress.warmUpStatus = measured;
+    else if (measured.status !== "complete" && progress.warmUpStatus.status === "complete") {
+      progress.warmUpStatus = {
+        ...progress.warmUpStatus,
+        status: measured.status,
+        reason: measured.reason ?? "held warm-up observation incomplete",
+      };
+    }
     if (stamp) timeline.compileSettledMs ??= now();
     console.log(
       `${marker}:${JSON.stringify(
@@ -763,7 +813,6 @@ export async function startGameWorld<TState extends object, TPhysics>(
           ? { failed: failure ?? "unknown" }
           : {
               compiled: report.compiled,
-              pipelines: report.pipelines,
               candidates: report.candidates,
               attempted: report.attempted,
               observed: report.observed,
@@ -896,8 +945,11 @@ export async function startGameWorld<TState extends object, TPhysics>(
         usesDomCover = true;
         return true;
       },
-      get warmup() {
-        return progress.warmUpStatus;
+      get warmup(): StartupWarmUp {
+        const report = progress.warmUpStatus;
+        return report.status === "complete" && report.lateCreations === undefined
+          ? { ...report, status: "incomplete", reason: "first world draw pending" }
+          : report;
       },
       get phase() {
         // The projection is reconciled before the first world draw, but readiness is not reported
@@ -1005,6 +1057,18 @@ export async function startGameWorld<TState extends object, TPhysics>(
     repaintCover,
     scheduler,
     startupCompile,
+    skipStartupWarmUp() {
+      progress.warmUpStatus = { status: "incomplete", reason: "no startup cover" };
+      renderer.warmUpSettled?.();
+      console.log('TN_STARTUP_WARMUP:{"skipped":"no-startup-cover"}');
+    },
+    observeFirstWorldDraw() {
+      progress.warmUpStatus = reconcileStartupWarmUp(
+        progress.warmUpStatus,
+        readPipelineCensus(renderer),
+      );
+      console.log(`TN_STARTUP_WARMUP_COVERAGE:${JSON.stringify(progress.warmUpStatus)}`);
+    },
     startupCoverActive,
     bootSplash,
     rememberWarmUp,
@@ -1252,15 +1316,7 @@ export async function startScenes<TState extends object, TPhysics>(
       failure = error instanceof Error ? error.message : String(error);
     }
     game.renderer.warmUpSettled?.();
-    startup.warmUpStatus =
-      report === undefined
-        ? { status: "unavailable" }
-        : {
-            attempted: report.attempted,
-            candidates: report.candidates,
-            observed: report.observed,
-            status: report.observed.status,
-          };
+    startup.warmUpStatus = startupWarmUpReport(report);
     // One greppable line on every platform, so a device lane reads what the warm-up did without
     // instrumenting anything -- including the cases where it could do nothing, ran out of
     // budget, or threw.
@@ -1270,7 +1326,6 @@ export async function startScenes<TState extends object, TPhysics>(
           ? { failed: failure ?? "unknown" }
           : {
               compiled: report.compiled,
-              pipelines: report.pipelines,
               candidates: report.candidates,
               attempted: report.attempted,
               observed: report.observed,

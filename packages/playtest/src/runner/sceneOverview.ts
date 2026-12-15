@@ -1,4 +1,6 @@
 import { softwareAdapterName } from "./browser.js";
+import { type IPipelineSummary, parsePipelineCapture, summarizePipelineCapture } from "./pipeline-summary.js";
+import { waitForStartupReady } from "./startupReady.js";
 import {
   type IFootSlideReading,
   type ISceneRoomSummary,
@@ -73,6 +75,7 @@ export interface ISceneOverview {
   readonly page?: IScenePageProbe;
   readonly projection?: { batches?: number; projecting?: boolean; reason?: string; reasonCode?: string; renderables?: number };
   readonly screen?: { blank: boolean; brightPixelRatio: number; distinctColors: number };
+  readonly pipeline?: IPipelineSummary;
   readonly startup?: IPlaytestStartupObservation;
   readonly startupMs?: number;
   readonly warnings: readonly string[];
@@ -260,7 +263,7 @@ function warningsFor(
   if (observation.page !== undefined && observation.page.canvas === undefined) {
     warnings.push("no canvas in the page — nothing can render at all");
   }
-  const warmup = observation.startup?.warmup;
+  const warmup = overview.startup?.warmup;
   if (warmup !== undefined && warmup.status !== "complete") {
     warnings.push(`warm-up coverage is ${warmup.status}; pipeline completion is not proven`);
   }
@@ -270,8 +273,53 @@ function warningsFor(
   return warnings;
 }
 
+function livePipelineSummary(capture: IPlaytestObservationSnapshot["pipelineCensus"]): IPipelineSummary | undefined {
+  if (capture === undefined) return undefined;
+  try {
+    return summarizePipelineCapture(parsePipelineCapture(capture));
+  } catch {
+    // An external bridge can supply a malformed or unsupported schema.
+    return undefined;
+  }
+}
+
+function startupWithCoverage(
+  startup: IPlaytestStartupObservation | undefined,
+  pipeline: IPipelineSummary | undefined,
+): IPlaytestStartupObservation | undefined {
+  if (startup === undefined) return undefined;
+  const warmup = startup.warmup;
+  if (warmup === undefined)
+    return { ...startup, warmup: { status: "unavailable", reason: "warm-up report missing" } };
+  if (pipeline?.complete === true && pipeline.warmup.eventsSettledAtWarmUpSettled !== undefined) {
+    const late = pipeline.warmup.afterWarmUpSettled;
+    if (late === 0) return startup;
+    return {
+      ...startup,
+      warmup: {
+        ...warmup,
+        status: "incomplete",
+        reason: warmup.reason ?? "pipeline work followed warm-up",
+        // The startup receipt stays scoped to the first draw. The census separately reports
+        // all work that followed warm-up up to the time of the doctor sample.
+      },
+    };
+  }
+  if (warmup.status !== "complete") return startup;
+  return {
+    ...startup,
+    warmup: {
+      ...warmup,
+      status: pipeline === undefined ? "unavailable" : "incomplete",
+      reason: pipeline === undefined ? "live pipeline census missing or malformed" : "live pipeline census incomplete",
+    },
+  };
+}
+
 export function summariseScene(observation: ISceneObservation): ISceneOverview {
   const { snapshot } = observation;
+  const pipeline = livePipelineSummary(snapshot.pipelineCensus);
+  const startup = startupWithCoverage(observation.startup, pipeline);
   const room = readSceneRoom(snapshot);
   const entities = snapshot.entities ?? [];
   const visible = entities.filter(({ visible }) => visible !== false).length;
@@ -299,7 +347,8 @@ export function summariseScene(observation: ISceneObservation): ISceneOverview {
           },
         }),
     screen: screenVerdict(observation.frame),
-    ...(observation.startup === undefined ? {} : { startup: observation.startup }),
+    ...(pipeline === undefined ? {} : { pipeline }),
+    ...(startup === undefined ? {} : { startup }),
     ...(observation.startupMs === undefined ? {} : { startupMs: observation.startupMs }),
     extents:
       points.length === 0
@@ -369,10 +418,15 @@ function startupLine(overview: ISceneOverview): string | undefined {
   if (warmup !== undefined) {
     const observed = warmup.observed;
     parts.push(
-      observed === undefined
-        ? `warm-up ${warmup.status}`
-        : `warm-up ${warmup.status}: ${observed.created} created / ${warmup.candidates ?? "?"} candidates`,
+      `warm-up ${warmup.status}` +
+        (warmup.candidates === undefined ? "" : `: ${warmup.candidates} candidates`) +
+        (observed === undefined || observed.status === "unavailable"
+          ? ""
+          : `, ${observed.uniquePrograms} observed programs, ${observed.uniquePipelines} observed pipeline identities, ` +
+            `${observed.created} created pipelines`),
     );
+    if (warmup.reason !== undefined) parts.push(warmup.reason);
+    if (warmup.lateCreations !== undefined) parts.push(`${warmup.lateCreations} late creations`);
   }
   const canvas = overview.page?.canvas;
   parts.push(canvas === undefined ? "no canvas" : `canvas ${canvas.width}×${canvas.height} @${canvas.dpr}dpr`);
@@ -577,14 +631,17 @@ export async function observeScene(
         "TN_PLAYTEST_BRIDGE_MISSING: the page at this URL installs no playtest bridge, so its scene cannot be read. Install playtest() in defineGame, or installThreePlaytestBridge for a plain Three.js project.",
       );
     }
-    const readiness = await bridge.readiness();
+    const ready = await waitForStartupReady({
+      bridge,
+      pump: () => page.waitForTimeout(100),
+    });
     const startupMs = Date.now() - startedAt;
     const include = ["diagnostics", "entities", "gameplay", "resources", "runtimeDiagnosticsSeries"];
     const previous = await bridge.sample({ include });
     // Let the game run on its own for a moment: the difference between the two samples is what
     // separates a live scene from one whose loop stopped, and reports a real rendered frame.
     await page.waitForTimeout(options.settleMs ?? 700);
-    const snapshot = await bridge.sample({ include });
+    const snapshot = await bridge.sample({ include: [...include, "pipelineCensus"] });
     const page_ = await pageProbe(page, consoleErrors);
     const frame = await screenshotStats(page, inspectFrame);
     await bridge.close();
@@ -596,7 +653,7 @@ export async function observeScene(
       page: page_,
       previous,
       snapshot,
-      ...(readiness.startup === undefined ? {} : { startup: readiness.startup }),
+      ...(ready === undefined ? {} : { startup: ready.startup }),
       startupMs,
       url,
     };

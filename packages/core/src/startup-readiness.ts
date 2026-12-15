@@ -101,7 +101,7 @@ export interface IStartupReadinessOptions {
    * *framework* is ready, which for a game that streams a second asset tier is before most of the
    * world exists — so the pass sees the critical scene and nothing else, and every material the
    * game attaches afterwards compiles the first time the player walks into view of it. Measured on
-   * a forest of 46,190 instances: `TN_STARTUP_WARMUP` reported **8 pipelines**, and the session
+   * a forest of 46,190 instances: `TN_STARTUP_WARMUP` reported **8 candidates**, and the session
    * then hit 28 main-thread tasks over 40 ms, the worst 267 ms, dominated by TSL graph `build` and
    * by the main thread idling on GPU pipeline creation.
    *

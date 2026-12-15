@@ -161,6 +161,7 @@ export interface IPipelineSizeTimeSummary {
 }
 
 export interface IPipelineWarmupSummary {
+  readonly coverage: "complete" | "incomplete" | "unavailable";
   readonly afterFirstPresent: number;
   readonly afterWarmUpSettled: number;
   readonly beforeFirstPresent: number;
@@ -186,6 +187,8 @@ export interface IPipelineSummary {
   readonly boundary?: IPipelineCaptureBoundary;
   readonly build?: Readonly<Record<string, unknown>>;
   readonly complete: boolean;
+  /** Successfully created pipelines, excluding pending and failed requests. */
+  readonly createdPipelines: number;
   readonly counts: IPipelineCaptureCounts;
   readonly contributors: readonly IPipelineContributorSummary[];
   readonly incompleteReasons: readonly string[];
@@ -648,6 +651,7 @@ export function summarizePipelineCapture(capture: IPipelineCapture): IPipelineSu
     build: capture.build,
     complete: capture.complete,
     counts: capture.counts,
+    createdPipelines: capture.events.filter(({ status }) => status === "created").length,
     contributors: [...contributorMap.values()].sort(compareContributor),
     incompleteReasons: capture.incompleteReasons,
     passTotals: [...passMap.entries()]
@@ -677,6 +681,14 @@ export function summarizePipelineCapture(capture: IPipelineCapture): IPipelineSu
     },
     source,
     warmup: {
+      coverage:
+        capture.warmUpSettled === undefined || capture.firstPresent === undefined
+          ? "unavailable"
+          : !capture.complete ||
+              capture.firstPresent.boundaryMs < capture.warmUpSettled.boundaryMs ||
+              afterWarmUpSettled > 0
+            ? "incomplete"
+            : "complete",
       total: capture.events.length,
       beforeFirstPresent,
       afterFirstPresent,
@@ -707,7 +719,7 @@ export function formatPipelineSummary(summary: IPipelineSummary): string {
   const lines = [`pipeline census — ${summary.complete ? "complete" : "INCOMPLETE"} (${summary.source})`];
   const counts = summary.counts;
   lines.push(
-    `counts: ${counts.creations} creations, ${counts.uniquePrograms} unique program(s), ` +
+    `counts: ${counts.creations} requests, ${summary.createdPipelines} recorded creations, ${counts.uniquePrograms} unique program(s), ` +
       `${counts.uniquePipelines} unique pipeline(s), ${counts.failures} failure(s), ` +
       `${counts.pending} pending, ${counts.lookups} lookup(s)`,
   );
@@ -723,14 +735,14 @@ export function formatPipelineSummary(summary: IPipelineSummary): string {
   if (summary.passTotals.length > 0) {
     lines.push("passes:");
     for (const pass of summary.passTotals) {
-      lines.push(`  ${pass.pass.padEnd(16)} ${pass.creations} creation(s), ${formatService(pass.serviceMs)} service (${pass.serviceSamples} sample(s)), ${pass.beforeFirstPresent} before first present`);
+      lines.push(`  ${pass.pass.padEnd(16)} ${pass.creations} request(s), ${formatService(pass.serviceMs)} service (${pass.serviceSamples} sample(s)), ${pass.beforeFirstPresent} before first present`);
     }
   }
   if (summary.contributors.length > 0) {
     lines.push("top material/object contributors:");
     for (const contributor of summary.contributors.slice(0, 5)) {
       lines.push(
-        `  ${contributor.label.padEnd(28)} ${contributor.creations} creation(s), ` +
+        `  ${contributor.label.padEnd(28)} ${contributor.creations} request(s), ` +
           `${contributor.nodeBuilds} node build(s), ${formatService(contributor.serviceMs)} service`,
       );
     }
@@ -738,11 +750,11 @@ export function formatPipelineSummary(summary: IPipelineSummary): string {
   if (summary.programReasons.length > 0) {
     lines.push("distinct programs and observed structural reasons:");
     for (const program of summary.programReasons.slice(0, 5)) {
-      lines.push(`  ${program.programIdentity} — ${program.creations} creation(s): ${program.reasons.join(", ")}`);
+      lines.push(`  ${program.programIdentity} — ${program.creations} request(s): ${program.reasons.join(", ")}`);
     }
   }
   lines.push(
-    `warm-up: ${summary.warmup.beforeFirstPresent} before first present, ` +
+    `warm-up coverage ${summary.warmup.coverage}: ${summary.warmup.beforeFirstPresent} before first present, ` +
       `${summary.warmup.afterFirstPresent} after, ${summary.warmup.unreported} unreported`,
   );
   if (summary.warmup.eventsSettledAtWarmUpSettled !== undefined) {
