@@ -27,9 +27,10 @@ A/B: idle against loaded, before against after, two or more runs per arm.
 
 #### Phase 1 — Windows GPU selection and MMCSS (fixes 1, 3)
 
-- [ ] Fix 1: the player executable exports `NvOptimusEnablement=1` and `AmdPowerXpressRequestHighPerformance=1`. proof: a cross-compiled Windows executable of the same source shows both in `llvm-objdump -p`.
+- [x] Fix 1: the player executable exports `NvOptimusEnablement=1` and `AmdPowerXpressRequestHighPerformance=1`. proof: a cross-compiled Windows executable of the same source shows both in `llvm-objdump -p`. Result 2026-12-14: `node packages/runtime-native/tests/native-engine/windows-scheduling-cross.mjs` exit 0 (`TN_WINDOWS_SCHEDULING_OK`); with the `dllexport` removed it fails `AmdPowerXpressRequestHighPerformance is not exported`. The real player `.exe` link is unverified (no Windows SDK here); `run.cpp` calls `joinGamesTask`, which pulls the object in.
 - [ ] Fix 1 override: `display.gpu: "integrated"` (`TN_PLAYER_GPU=integrated`) asks Dawn for the low-power adapter, and the startup log reports `TN_PLAYER_GPU preference=... override=...`. proof: `pnpm exec vitest run packages/create-threenative/__tests__` (config) and the Linux player log of both arms.
 - [ ] Fix 3: the game, render and present threads join MMCSS "Games" (`AvSetMmThreadCharacteristicsW`), and the `TN_PROCESS_PRIORITY` line reports `mmcss=<n>/3`. `display.priority: "normal"` skips it. proof: the cross-compiled test executable registers under Wine.
+  Partial 2026-12-14: the helper joins under Wine (exit 0) and exits 3 without `avrt.dll`. Wine accepts any task name, and the `run.cpp` Windows branch has not compiled or run on Windows (Blocked on).
 
 #### Phase 2 — GC out of the frame (fix 4)
 
