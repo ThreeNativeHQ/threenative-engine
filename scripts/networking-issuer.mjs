@@ -41,7 +41,13 @@ function normalizeOrigin(value) {
   } catch {
     invalid(`origin ${JSON.stringify(value)} is not a URL`);
   }
-  if (parsed.protocol !== "https:") invalid(`origin ${JSON.stringify(value)} must use https`);
+  const hostname = parsed.hostname.toLowerCase();
+  // A browser page served from http://localhost is a secure context and its WebSocket
+  // client connects to ws://localhost (PRD-988). Every other plain-HTTP origin stays rejected.
+  const localHttp =
+    parsed.protocol === "http:" && (hostname === "localhost" || hostname === "127.0.0.1");
+  if (parsed.protocol !== "https:" && !localHttp)
+    invalid(`origin ${JSON.stringify(value)} must use https`);
   if (
     parsed.username ||
     parsed.password ||
@@ -51,8 +57,8 @@ function normalizeOrigin(value) {
   ) {
     invalid(`origin ${JSON.stringify(value)} must contain only scheme, host and port`);
   }
-  const port = parsed.port || "443";
-  return `https://${parsed.hostname.toLowerCase()}:${port}`;
+  const port = parsed.port || (parsed.protocol === "https:" ? "443" : "80");
+  return `${parsed.protocol}//${hostname}:${port}`;
 }
 
 function isLoopbackHostname(hostname) {

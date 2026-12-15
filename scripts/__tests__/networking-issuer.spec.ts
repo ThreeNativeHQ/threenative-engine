@@ -117,4 +117,46 @@ describe("networking issuer", () => {
       /allowedOrigins/u,
     );
   });
+
+  it("accepts a local http development origin and rejects any other plain http origin", async () => {
+    const assetDir = makeTempDirSync("tn-issuer-");
+    const local = validateIssuerConfig({
+      ...config(assetDir),
+      allowedOrigins: ["http://127.0.0.1:5211", "http://localhost:5173", "https://localhost:5173"],
+    });
+    expect(local.allowedOrigins).toEqual([
+      "http://127.0.0.1:5211",
+      "http://localhost:5173",
+      "https://localhost:5173",
+    ]);
+    const issuer = createNetworkingIssuer(
+      { ...config(assetDir), allowedOrigins: ["http://127.0.0.1:5211"] },
+      {
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({
+              credential: "local-dev-credential",
+              expiresAt: new Date(Date.now() + 60_000).toISOString(),
+            }),
+            { headers: { "content-type": "application/json" }, status: 200 },
+          ),
+      },
+    );
+    const grant = issuer.stageGrant("alpha");
+    const response = await issuer.requestToken({
+      authorization: `Bearer ${grant.issuerAuthorization}`,
+      origin: "http://127.0.0.1:5211",
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers["access-control-allow-origin"]).toBe("http://127.0.0.1:5211");
+    await issuer.cleanup();
+    for (const origin of [
+      "http://example.com:80",
+      "http://localhost.example.com:80",
+      "ws://localhost:80",
+    ])
+      expect(() =>
+        validateIssuerConfig({ ...config("/tmp/client"), allowedOrigins: [origin] }),
+      ).toThrow(/must use https/u);
+  });
 });
