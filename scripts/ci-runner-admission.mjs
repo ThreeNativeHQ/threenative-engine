@@ -8,7 +8,7 @@
 // hosted.
 //
 // Canonical instance id: `namespace:job[:leg]`, one matrix leg per instance:
-// `ci:typecheck`, `ci:test-unit:2/4`, `integration:csg`, `native:starter-linux:linux-x64`.
+// `ci:typecheck`, `ci:test-unit:2/4`, `integration:small`, `native:starter-linux:linux-x64`.
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 // The shipped-kit discovery is the authoritative one: it refuses a directory whose `kit.json`
