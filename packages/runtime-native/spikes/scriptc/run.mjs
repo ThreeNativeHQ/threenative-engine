@@ -155,8 +155,18 @@ export function decodeModel(bytes:Uint8Array,path:string):GLTF {
     // array return, so staged sources that need the tuple call toTuple() (midway.mjs).
     const math = join(gen, "support.ts");
     const vector = readFileSync(math, "utf8");
-    const tuple = vector.replace("export class Vector3 extends SmallValue {", "$&\n  toTuple(): [number, number, number] { return [this.x, this.y, this.z]; }");
+    let tuple = vector.replace("export class Vector3 extends SmallValue {", "$&\n  toTuple(): [number, number, number] { return [this.x, this.y, this.z]; }");
     if (tuple === vector) throw new Error("TN_SCRIPTW_VECTOR3_TUPLE");
+    // Scriptw lowers every toArray overload to this one implementation; no-argument calls
+    // expect a number[] tuple, while callers handing a typed array still get that array back.
+    const arraySignature = "toArray(array: number[] | Float32Array | Float64Array = [], offset: number = 0): number[] | Float32Array | Float64Array {";
+    const arrayCount = tuple.split(arraySignature).length - 1;
+    if (!arrayCount) throw new Error("TN_SCRIPTW_TO_ARRAY");
+    tuple = tuple
+      .replaceAll("fromArray(array: number[] | Float32Array | Float64Array, offset: number = 0)",
+        "fromArray(array: readonly number[] | Float32Array | Float64Array, offset: number = 0)")
+      .replaceAll(arraySignature, "toArray(array: number[] | Float32Array | Float64Array = [], offset: number = 0): number[] {")
+      .replace(/(toArray\(array: number\[\] \| Float32Array \| Float64Array = \[\], offset: number = 0\): number\[\] \{[\s\S]*?)return array;/g, "$1return array as number[];");
     // Matrix4.decompose only reads the matrix. The generated method still writes the copy back, which an
     // engine-owned matrix (matrixWorld) refuses, so it returns without the write.
     const start = tuple.indexOf("  decompose(position: Vector3, quaternion: Quaternion, scale: Vector3): this {");

@@ -96,7 +96,7 @@ function assetBuilders(entry, packages) {
   function specialize(file, edits) {
     if (!/\b(memo|range|pick|performance|toArray|Vector2|Vector3|implements|interface|InstancedBatch|Fn|Matrix4|Path|entries|state|position|order|Order)\b/.test(file.text)) return;
     program ??= ts.createProgram([entry], {
-      strict: true, skipLibCheck: true, target: ts.ScriptTarget.ESNext,
+      strict: true, skipLibCheck: true, allowJs: true, target: ts.ScriptTarget.ESNext,
       module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
       paths: { three: [join(packages, "../node_modules/@types/three/index.d.ts")], "@threenative/core": [join(packages, "core/dist/index.d.ts")] },
     });
@@ -617,7 +617,7 @@ function stageScene(file, assets) {
     // Keep the concrete receiver. Lowering a class to a record loses bound methods (SC2002).
     if(ts.isFunctionDeclaration(node) && node.name?.text==="createLoadingScreen"){
       const host=node.parameters[0]?.type;
-      if(host?.getText()==="ILoadingHost") edits.push([host.getStart(),host.end,'import("@threenative/core").ICtx']);
+      if(host && /LoadingHost$/.test(host.getText())) edits.push([host.getStart(),host.end,'import("@threenative/core").ICtx']);
     }
     if (!ts.isClassDeclaration(node)) continue;
     // A debug record can be spread into the next probe. Keep its inferred
@@ -694,7 +694,8 @@ export function nativeKit(out, entry, packages, lifecycle) {
   const plugins = field(config, "plugins");
   if (!ts.isArrayLiteralExpression(plugins) || plugins.elements.at(-1)?.expression?.getText() !== "playtest")
     return { game: entry, core: lifecycle };
-  const extra = plugins.elements.slice(physics ? 1 : 0,-1);
+  const extra = plugins.elements.slice(physics ? 1 : 0,-1)
+    .filter(c => !(ts.isCallExpression(c) && c.expression.getText() === "recast"));
   const replayIndex=extra.findIndex(c=>ts.isCallExpression(c) && c.expression.getText()==="replay");
   const recorder=replayIndex===-1?undefined:extra[replayIndex];
   const hooks=extra.filter(c=>c!==recorder);
@@ -783,7 +784,8 @@ export function nativeKit(out, entry, packages, lifecycle) {
       if(path==="@threenative/core/spells") spells=true;
       if(file.text.includes("localStorage.") || path==="@threenative/backend") storage=true;
       if (!path?.startsWith(".")) continue;
-      const child = resolve(dirname(file.fileName), path.replace(/\.js$/, ".ts"));
+      const tsChild = resolve(dirname(file.fileName), path.replace(/\.js$/, ".ts"));
+      const child = existsSync(tsChild) ? tsChild : resolve(dirname(file.fileName), path);
       if (child === resolve(source, "../threenative.config.ts")) {
         writeFileSync(join(root, "threenative.config.ts"), readFileSync(child));
       } else if (child.startsWith(source + "/") && !visited.has(child)) stage(parse(child));

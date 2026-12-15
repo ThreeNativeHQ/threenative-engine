@@ -249,6 +249,8 @@ export type { IRawInputPointerEdge } from "player-context";
 export type InputMap = BaseContext["input"];
 class Game {
   readonly random: () => number;
+  private randomStateValue = 0;
+  private randomDeterministic = true;
   ctx: KitContext | undefined;
   readonly ui = new IntentChannel();
   readonly state: State;
@@ -265,7 +267,14 @@ class Game {
     )
       throw new Error("TN_PLAYER_MAX_STEPS");
     if (config.step !== undefined && config.step !== 1 / 60) throw new Error("TN_PLAYER_STEP");
-    this.random = createRandom(config.seed);
+    const seed = config.seed;
+    this.randomDeterministic = seed !== undefined;
+    this.randomStateValue = seed === undefined ? 0 : seed >>> 0;
+    this.random = (): number => {
+      if (!this.randomDeterministic) return Math.random();
+      this.randomStateValue = (Math.imul(1_664_525, this.randomStateValue) + 1_013_904_223) >>> 0;
+      return this.randomStateValue / 4_294_967_296;
+    };
     // Setup precedes the first draw from createRandom, whose initial state is seed >>> 0.
     config.recorder?.setup(config.seed, config.physics !== undefined);
     this.scenes = config.scenes;
@@ -273,6 +282,9 @@ class Game {
     this.physics = config.physics;
     this.state = new State(config.initialState);
     this.probe = config.probe;
+  }
+  randomState(): number {
+    return this.randomStateValue;
   }
   clearEntities(): void {
     if (this.ctx) {
@@ -353,8 +365,9 @@ class Game {
       for (const render of [...this.ctx.renderCallbacks]) render();
     flushAnimationTicks();
   }
-  goto(name: string): void {
+  goto(name: string, options?: { readonly carry?: Partial<GameState> }): void {
     if (!this.ctx) throw new Error("TN_PLAYER_NOT_STARTED");
+    if (options?.carry !== undefined) this.state.set(options.carry);
     this.ctx.goto(name);
   }
   pause(): void {
@@ -384,9 +397,17 @@ function playerViewport(ctx: BaseContext) {
   const height = playerSurfaceHeight();
   const size = { width, height, aspect: width / height };
   const safeArea = { width, height, x: 0, y: 0 };
+  const resizeHandlers: ((size: { width: number; height: number; aspect: number }) => void)[] = [];
   return {
     size,
     safeArea,
+    onResize: (handler: (size: { width: number; height: number; aspect: number }) => void): (() => void) => {
+      resizeHandlers.push(handler);
+      return () => {
+        const index = resizeHandlers.indexOf(handler);
+        if (index >= 0) resizeHandlers.splice(index, 1);
+      };
+    },
     resize: () => {
       const edge = playerSurfaceSize();
       size.width = safeArea.width = edge;
@@ -404,6 +425,7 @@ function playerViewport(ctx: BaseContext) {
         camera.bottom = -half;
         camera.updateProjectionMatrix();
       }
+      for (const handler of [...resizeHandlers]) handler(size);
     },
   };
 }
@@ -420,6 +442,7 @@ declare function playerShadows(enabled: number, type: number): number;
 declare function playerCompile(scene: number, camera: number): number;
 declare function playerCompileIn(root: number, camera: number, scene: number): number;
 
+declare function playerCompute(node: number): number;
 declare function playerDrawMeter(target: number, root: number, camera: number): number;
 declare function playerDrawTarget(target: number, root: number, camera: number): number;
 declare function playerReadTarget(
@@ -446,7 +469,7 @@ export class WorldEnvironment {
     renderer: KitRenderer,
     _scene: import("three").Scene,
     _camera: Camera,
-    _target: { godraysLight?: DirectionalLight; baseColour?: (scenePass: TslNode) => TslNode; atmosphere?: unknown } = {},
+    _target: { godraysLight?: DirectionalLight; baseColour?: (scenePass: PassNode) => TslNode; atmosphere?: unknown } = {},
   ) {
     const o = this.options;
     const preset = qualityPreset(
@@ -1170,7 +1193,27 @@ class ExposurePass {
     this.quad.mesh.geometry.dispose();
   }
 }
+export class RendererDomElement {
+  get width(): number {
+    return playerSurfaceSize();
+  }
+  get height(): number {
+    return playerSurfaceHeight();
+  }
+  addEventListener(_type: string, _listener: EventListener): void {}
+  removeEventListener(_type: string, _listener: EventListener): void {}
+  dispatchEvent(_event: Event): boolean {
+    return true;
+  }
+}
+
 export class KitRenderer {
+  readonly domElement = new RendererDomElement();
+  setSize(_width: number, _height: number, _updateStyle: boolean = true): void {}
+  /** Dispatch one compute node synchronously on the active decoder. */
+  compute(node: TslNode): void {
+    if (!playerCompute(node.nodeId)) throw new Error("TN_NATIVE_COMPUTE");
+  }
   private quadTarget: RenderTarget | null = null;
   readonly quadRenderer = {
     getRenderTarget: (): RenderTarget | null => this.quadTarget,
@@ -1348,6 +1391,7 @@ class KitContext extends BaseContext {
     };
   }
   readonly random: () => number;
+  readonly randomState: () => number;
   readonly renderer = new KitRenderer(this.startup);
   readonly viewport = playerViewport(this);
   get frameTime(): number {
@@ -1384,6 +1428,16 @@ class KitContext extends BaseContext {
       .intersectObjects(targets, true)
       .find((hit) => !hit.object.__autoBatchMerged);
   }
+  raycastAll(ray: {
+    origin: Vector3;
+    direction: Vector3;
+    far: number;
+    targets: Object3D[];
+  }) {
+    this.worldRay.set(ray.origin, ray.direction);
+    this.worldRay.far = ray.far;
+    return this.worldRay.intersectObjects(ray.targets, true).filter((hit) => !hit.object.__autoBatchMerged);
+  }
   readonly state: State;
   readonly physics: IPhysicsContext | undefined;
   constructor(register: (callback: (dt: number) => void) => () => void, game: Game) {
@@ -1391,6 +1445,7 @@ class KitContext extends BaseContext {
     this.camera = createCamera(game.config.camera);
     this.viewport.resize();
     this.random = game.random;
+    this.randomState = () => game.randomState();
     this.physics = game.physics?.physics;
     this.interpolation = new PhysicsInterpolation(game.config.physicsInterpolation ?? true);
     this.state = game.state;

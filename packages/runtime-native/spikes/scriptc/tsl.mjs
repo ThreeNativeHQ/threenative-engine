@@ -4,10 +4,10 @@ import { join } from "node:path";
 import ts from "typescript";
 import { defineWgslFn } from "../../../three-native/src/wgsl-fn.ts";
 
-const constants = "cameraNear cameraFar depth normalGeometry frameGroup renderGroup objectGroup screenCoordinate normalLocal modelWorldMatrix cameraPosition cameraProjectionMatrix cameraViewMatrix cameraWorldMatrix instanceIndex vertexIndex materialColor materialEmissive materialMetalness materialRoughness normalView normalWorld normalWorldGeometry positionGeometry positionLocal positionViewDirection positionWorld positionWorldDirection screenSize screenUV time deltaTime viewportLinearDepth";
-const functions = "viewportSharedTexture viewportDepthTexture bloom toneMappingColor sign log div mul sub mat2 Break Continue property mod fwidth cross atan sqrt transformNormalToView oneMinus mx_noise_float mx_worley_noise_float mx_worley_noise_vec2 pmremTexture abs add atomicAdd inverse atomicStore clamp color convertToTexture cos dFdx dFdy dot exp exp2 float floor fract getViewPosition hash int ivec2 length lightShadowMatrix linearDepth log2 logarithmicDepthToViewZ luminance max min mix nodeObject normalize pow reflect renderOutput saturate saturation select sin smoothstep step texture texture3D textureLoad textureSize uint uv uvec2 varying vec2 vec3 vec4 viewZToOrthographicDepth viewZToPerspectiveDepth";
-const methods = "reciprocal step sign cross setName subAssign log log2 dFdx dFdy reflect exp2 acos addAssign and asin atan bias ceil cos distance floor fract greaterThanEqual length lessThanEqual level mod mulAssign or sample sqrt toUint transformDirection abs add assign clamp compute div dot equal notEqual exp greaterThan lessThan max min mix mul negate normalize oneMinus pow select sin smoothstep sub toVar";
-const swizzles = "xyx xyy yxy yyx xxx yzx zyx gb ba zw rg zy x y z w xy xz yz xyz rgb r g b a";
+const constants = "cameraNear cameraFar depth normalGeometry frameGroup renderGroup objectGroup screenCoordinate normalLocal modelWorldMatrix cameraPosition cameraProjectionMatrix cameraViewMatrix cameraWorldMatrix instanceIndex vertexIndex materialColor materialEmissive materialMetalness materialRoughness frontFacing faceDirection diffuseColor normalView normalWorld normalWorldGeometry positionGeometry positionLocal positionViewDirection positionWorld positionWorldDirection screenSize screenUV time deltaTime viewportLinearDepth";
+const functions = "viewportSharedTexture viewportDepthTexture bloom toneMappingColor sign log div mul sub mat2 Break Continue property mod fwidth cross atan sqrt transformNormalToView oneMinus mx_noise_float mx_worley_noise_float mx_worley_noise_vec2 abs add bumpMap normalMap transformDirection atomicAdd atomicLoad atomicStore inverse clamp color convertToTexture storageTexture textureStore cos dFdx dFdy dot exp exp2 float floor fract getViewPosition hash int ivec2 length lightShadowMatrix linearDepth log2 logarithmicDepthToViewZ luminance max min mix nodeObject normalize pow reflect refract renderOutput saturate saturation select sin smoothstep step texture texture3D textureLoad textureSize uint uv uvec2 varying vec2 vec3 vec4 viewZToOrthographicDepth viewZToPerspectiveDepth";
+const methods = "reciprocal not step sign cross setName subAssign log log2 dFdx dFdy reflect exp2 acos addAssign and asin atan bias ceil cos distance floor fract greaterThanEqual length lessThanEqual level mod mulAssign or sample sqrt toUint transformDirection abs add assign clamp compute div dot equal notEqual exp greaterThan lessThan max min mix mul negate normalize oneMinus pow select sin smoothstep sub toVar";
+const swizzles = "xyx xyy yxy yyx xxx yzx zyx zx gb ba zw rg zy x y z w xy xz yz xyz rgb r g b a";
 
 // Parse literals at generation time with the browser's parser. A template may interpolate its body.
 function wgslBindings(entry) {
@@ -193,6 +193,17 @@ export function perspectiveDepthToViewZ(depth:TslArg, near:TslArg, far:TslArg):T
   const f = typeof far === "number" ? float(far) : far as TslNode;
   return n.mul(f).div(f.sub(n).mul(d).sub(f));
 }
+export function pmremTexture(texture:TslArg, direction?:TslArg, level?:TslArg):TslNode {
+  return tslCall("pmremTexture", 0, [texture, direction === undefined ? normalWorld : direction, level === undefined ? float(0) : level]);
+}
+export function vertexColor(index:number = 0):TslNode {
+  return tslCall("attribute", 0, [index > 0 ? "color" + index : "color", "vec4"]);
+}
+export function triplanarTexture(textureXNode:TslNode, textureYNode:TslNode | null = null, textureZNode:TslNode | null = null, scaleNode:number | TslNode = 1, positionNode:TslNode = positionWorld, normalNode:TslNode = normalWorld):TslNode {
+  const y = textureYNode === null ? textureXNode : textureYNode;
+  const z = textureZNode === null ? textureXNode : textureZNode;
+  return tslCall("triplanarTexture", 0, [textureXNode, y, z, scaleNode, positionNode, normalNode]);
+}
 export const metalness = materialMetalness;
 export const roughness = materialRoughness;
 export const modelWorldMatrixInverse = inverse(modelWorldMatrix);
@@ -225,12 +236,17 @@ export class StorageBufferNode<T extends string = string> {
     this.elements.length = 0;
     return this;
   }
+  setPBO(_enabled:boolean):this { return this; }
   element(index:TslArg):TslNode {
     const node = tslCall("storage:object", 0, [this.value, this.bufferType, this.name, index, this.atomic]);
     if (!this.atomic) this.elements.push(node);
     return node;
   }
   toAttribute():TslNode { return varying(this.element(instanceIndex)); }
+}
+export function storage(attribute:InstancedBufferAttribute, type:string = "float", _count?:number):StorageBufferNode {
+  if (!attribute) throw new Error("TN_TSL storage: expected an attribute");
+  return new StorageBufferNode(attribute, type);
 }
 export function instancedArray<T extends string>(count:number | Float32Array | Uint32Array, type:T):StorageBufferNode<T> {
   const size = type === "float" || type === "int" || type === "uint" ? 1 : type === "vec2" || type === "uvec2" ? 2 : type === "vec3" || type === "vec4" || type === "uvec4" ? 4 : 0;

@@ -110,6 +110,8 @@ export class Audio {
   /** World anchor: an Object3D the voice rides, or the object a fixed point is local to. */
   anchor: Object3D | undefined = undefined;
   readonly offset = new Vector3();
+  cutoffSeconds = 0;
+  startedAt = 0;
   constructor(
     readonly bus: number,
     readonly id: number,
@@ -140,6 +142,9 @@ export class Audio {
     playerAudioRate(this.id, combined);
     return this;
   }
+  stop(): void {
+    playerAudioStop(this.bus, this.id);
+  }
 }
 interface IAudioOptions {
   cue?: string;
@@ -150,6 +155,7 @@ interface IAudioOptions {
   fade?: number;
   refDistance?: number;
   rolloffFactor?: number;
+  cutoffSeconds?: number;
 }
 class AudioClock {
   get currentTime(): number {
@@ -285,7 +291,11 @@ export class AudioBus {
       up.z,
     );
     const now = playerAudioTime();
-    for (const voice of this.live) {
+    for (const voice of [...this.live]) {
+      if (voice.cutoffSeconds > 0 && now - voice.startedAt >= voice.cutoffSeconds) {
+        this.stopVoice(voice);
+        continue;
+      }
       this.place(voice);
       voice.tick(now);
     }
@@ -340,6 +350,9 @@ export class AudioBus {
     const refDistance = options.refDistance ?? 1;
     const rolloff = options.rolloffFactor ?? 1;
     if (!(refDistance >= 0) || !(rolloff >= 0)) throw new RangeError("TN_AUDIO_FALLOFF");
+    const cutoffSeconds = options.cutoffSeconds ?? 0;
+    if (!Number.isFinite(cutoffSeconds) || cutoffSeconds < 0)
+      throw new RangeError("cutoffSeconds must be finite and non-negative.");
     const loop = options.loop ?? false;
     const id = playerAudioPlay(
       this.id,
@@ -358,6 +371,8 @@ export class AudioBus {
     if (options.cue) console.log(`TN_AUDIO_CUE ${options.cue} ${playerAudioTime() * 1000}`);
     if (this.held) this.pending.add(id);
     const voice = new Audio(this.id, id, pitch, volume, loop);
+    voice.cutoffSeconds = cutoffSeconds;
+    voice.startedAt = playerAudioTime();
     this.live.push(voice);
     this.enforceCeiling();
     return voice;

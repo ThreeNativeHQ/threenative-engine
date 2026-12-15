@@ -3,6 +3,12 @@ declare function playerClock(): number;
 declare global {
   type CanvasTextAlign = "center" | "end" | "left" | "right" | "start";
   type CanvasImageSource = HTMLCanvasElement;
+  type EventListener = (event: Event) => void;
+  interface PointerEvent {
+    readonly pointerId?: number;
+    readonly clientX?: number;
+    readonly clientY?: number;
+  }
   var requestAnimationFrame: (callback: (time: number) => void) => number;
   var cancelAnimationFrame: (id: number) => void;
   /** Called by the lifecycle after each presented frame, as a page runs its frame callbacks. */

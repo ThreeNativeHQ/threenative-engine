@@ -294,6 +294,17 @@ function coreEntry(out,packages,typed,spells,tileFields) {
    stageParticles(out,source);
    writeFileSync(join(out,"tracers.ts"),source("tracers").map(s=>s.getText()).join("\n"));
    stageGPUReadback(out,source);
+   writeFileSync(join(out,"atmosphere.ts"),readFileSync(new URL("atmosphere.ts",import.meta.url),"utf8"));
+   const billboard=readFileSync(join(packages,"core/src/billboard.ts"),"utf8")
+     .replace(/import \{ billboardFace \} from "\.\/engine-hooks\.js";\n/,"")
+     .replace(/if \(\s*billboardFace\([\s\S]*?return this;/,"");
+   writeFileSync(join(out,"billboard.ts"),billboard);
+   const sprite=readFileSync(join(packages,"core/src/sprite-animator.ts"),"utf8")
+     .replace(/const image = options\.texture\.image as \{ height\?: unknown; width\?: unknown \} \| null \| undefined;/,
+       'const image = options.texture.image as { readonly height: number; readonly width: number } | null | undefined;')
+     .replace("return { ...frame };","return { duration: frame.duration, height: frame.height, width: frame.width, x: frame.x, y: frame.y };")
+     .replace("    this.texture.updateMatrix();\n","");
+   writeFileSync(join(out,"sprite-animator.ts"),sprite);
    stageSoftBody(out,source);
    stageWater(out,source);
    stageOcean(out,source);
@@ -397,6 +408,16 @@ function coreEntry(out,packages,typed,spells,tileFields) {
   // Same descriptor as the headless Linux host in v8_main.cpp.
   'const platform:Readonly<IPlatformInfo>={runtime:"native",os:"linux",formFactor:"desktop",maxTouchPoints:0};',
   'export function getPlatform():Readonly<IPlatformInfo>{ return platform; }',
+  'export function baseGeometryOf(mesh:{ readonly geometry: import("three").BufferGeometry }):import("three").BufferGeometry { return mesh.geometry; }',
+  'export interface IGame<TState = object, TPhysics = undefined> { readonly state: { getState(): TState }; }',
+  ...(typed?[
+    'export interface IComputeRenderer { compute(node: import("three/webgpu").TslNode): void; }',
+    'export interface IComputeDriven { readonly warmupNodes: readonly import("three/webgpu").ComputeNode[]; attachRenderer(renderer: IComputeRenderer): void; process(renderer: IComputeRenderer, camera?: import("three").Camera): void; detach(): void; readonly released: boolean; readonly processCadence?: "fixed" | "render"; }',
+    'export { GPUReadback } from "./gpu-readback.js";',
+    'export * from "./atmosphere.js";',
+    'export { Billboard3D, type BillboardLockAxis, type IBillboard3DOptions } from "./billboard.js";',
+    'export { SpriteAnimator3D, type ISpriteFrame3D, type ISpriteAnimator3DOptions, type SpritePlaybackMode } from "./sprite-animator.js";',
+  ]:[]),
   `export interface IWorldEnvironmentOptions { ${fields.join("\n")} }`,
   `export interface IWorldEnvironmentStageContext { readonly depthNode: import("three/webgpu").TslNode; readonly tier: ChainTier; readonly camera: import("three").Camera; }`,
   typed ? 'export type { ChainStage } from "core-types";' : 'export type { OutputRenderer, ChainStage } from "core-types";',
