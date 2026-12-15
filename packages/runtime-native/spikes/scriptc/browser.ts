@@ -9,6 +9,26 @@ declare global {
   var flushAnimationFrames: (time: number) => void;
   /** Scene loads present no frame. Frame callbacks then run on the next host turn. */
   var sceneLoading: (loading: boolean) => void;
+  // Web-only globals core probes behind its typeof/instanceof guards. The native
+  // player defines none of them; these declarations only let the guarded branches
+  // typecheck. RequestInit merges its download-priority hint into the ambient type.
+  var BroadcastChannel: any;
+  var Blob: any;
+  var createImageBitmap: any;
+  var EncodedAudioChunk: any;
+  var navigator: any;
+  var OffscreenCanvas: any;
+  var PerformanceObserver: any;
+  var ResizeObserver: any;
+  var window: any;
+  var Worker: any;
+  interface RequestInit {
+    priority?: string;
+  }
+  interface Storage {
+    getItem(key: string): string | null;
+    setItem(key: string, value: string): void;
+  }
   // The native surface is sized in physical pixels. The renderer applies no further scale.
   var devicePixelRatio: number;
 }
