@@ -28,7 +28,9 @@ const { positionals, values } = parseArgs({
 });
 const executable = positionals[0];
 assert(executable, "usage: player-load-pacing.mjs <tn-native-engine-player-v8> [options]");
-const seconds = Number(values.seconds), runs = Number(values.runs), tolerance = Number(values.tolerance);
+const seconds = Number(values.seconds);
+const runs = Number(values.runs);
+const tolerance = Number(values.tolerance);
 assert(seconds >= 5 && runs >= 1 && tolerance > 0, "--seconds >= 5, --runs >= 1, --tolerance > 0");
 assert(["game", "normal"].includes(values.priority), "--priority game|normal");
 if (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
