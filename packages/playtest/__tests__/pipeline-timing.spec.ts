@@ -57,7 +57,7 @@ function browserEvent(overrides: Record<string, unknown> = {}): Record<string, u
 
 function browserCapture(
   events: readonly Record<string, unknown>[],
-  overrides: Record<string, unknown> = {},
+  { counts, ...overrides }: Record<string, unknown> & { counts?: Record<string, unknown> } = {},
   lookups = events.length,
 ): Record<string, unknown> {
   return {
@@ -78,6 +78,7 @@ function browserCapture(
       uniquePipelines: new Set(events.map((event) => event.pipelineIdentity)).size,
       recordedEvents: events.length,
       droppedEvents: 0,
+      ...counts,
     },
     events,
     incompleteReasons: [],
@@ -469,7 +470,7 @@ describe("pipeline timing capture", () => {
       reasons: ["device-direct-creation"],
       provenance: { unknown: true },
     };
-    const raw = browserCapture([
+    const capture = parsePipelineCapture(browserCapture([
       browserEvent({ ...direct, beforeWarmUpSettled: true }),
       browserEvent({
         ...direct,
@@ -484,8 +485,8 @@ describe("pipeline timing capture", () => {
       warmUpSettled: { boundaryMs: 3, eventsSettled: 1, renderPipelineCreations: 1, nodeBuilds: 0 },
       firstSceneDraw: { boundaryMs: 4, eventsSettled: 1 },
       nodeBuildsObserved: false,
-    });
-    const capture = parsePipelineCapture({ ...raw, counts: { ...raw.counts, nodeBuilds: 0 } });
+      counts: { nodeBuilds: 0 },
+    }));
 
     const summary = summarizePipelineCapture(capture);
     expect(summary.complete).toBe(true);
