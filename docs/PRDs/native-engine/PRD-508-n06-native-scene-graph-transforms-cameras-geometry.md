@@ -47,7 +47,7 @@ reference leaves them stale. Today the scene lives in JS inside the host (§3, R
 
 - Raw `.elements`/attribute array view semantics — [PRD-504 (N04d)](N04-lifetime-and-numerics/PRD-504-n04d-buffers-cross-the-abi-with-an-owner.md).
 - Rendering any of it — [PRD-514 (N09)](PRD-514-n09-native-renderer-and-standard-materials.md).
-- glTF scene construction — [PRD-515 (N10)](PRD-515-n10-native-gltf-cooked-assets-and-decoders.md).
+- glTF scene construction — [PRD-515 (N10)](../asset-loading-performance/PRD-515-n10-native-gltf-cooked-assets-and-decoders.md).
 
 ## Execution Phases
 
