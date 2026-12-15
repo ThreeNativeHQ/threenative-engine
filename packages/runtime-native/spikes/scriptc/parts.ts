@@ -129,6 +129,40 @@ class Object3D {
   get isInstancedMesh(): boolean {
     return this instanceof InstancedMesh;
   }
+  private _normalMatrix: Matrix3 | null = null;
+  get normalMatrix(): Matrix3 {
+    return this._normalMatrix ?? (this._normalMatrix = new Matrix3());
+  }
+  private _customDepthMaterial: Material | null = null;
+  get customDepthMaterial(): Material | undefined {
+    return this._customDepthMaterial ?? undefined;
+  }
+  set customDepthMaterial(value: Material | null | undefined) {
+    this._customDepthMaterial = value ?? null;
+  }
+  private _customDistanceMaterial: Material | null = null;
+  get customDistanceMaterial(): Material | undefined {
+    return this._customDistanceMaterial ?? undefined;
+  }
+  set customDistanceMaterial(value: Material | null | undefined) {
+    this._customDistanceMaterial = value ?? null;
+  }
+  getObjectsByProperty(
+    name: string,
+    value: boolean | number | string,
+    optionalTarget: Object3D[] = [],
+  ): Object3D[] {
+    pushText(name);
+    if (typeof value === "boolean") pushBool(value);
+    else if (typeof value === "number") pushNumber(value);
+    else pushText(value);
+    invoke(this.handle, "getObjectsByProperty", 2);
+    for (const id of resultObjects()) {
+      const obj = adoptObject3D(id);
+      if (obj !== null) optionalTarget.push(obj);
+    }
+    return optionalTarget;
+  }
   userData: {
     [key: string]:
       | boolean
@@ -169,8 +203,7 @@ class Object3D {
       else if (type === "Mesh") child = new Mesh(undefined, undefined, handle);
       else if (type === "SkinnedMesh")
         child = new SkinnedMesh(undefined, undefined, undefined, handle);
-      else if (type === "Object3D") child = new Object3D(handle);
-      else throw new Error(`TN_NATIVE_GLTF_NODE ${type}`);
+      else child = new Object3D(handle);
       child.parent = this;
       this.children.push(child);
       child.readModelChildren();
@@ -321,6 +354,83 @@ class BufferGeometry {
     }
     return morphs;
   }
+  computeTangents(): void {
+    const index = this.getIndex();
+    if (
+      !index ||
+      !this.hasAttribute("position") ||
+      !this.hasAttribute("normal") ||
+      !this.hasAttribute("uv")
+    ) {
+      return;
+    }
+    const pos = this.getAttribute("position");
+    const norm = this.getAttribute("normal");
+    const uv = this.getAttribute("uv");
+    const nVerts = pos.count;
+    const tan1 = new Float32Array(nVerts * 3);
+    const tan2 = new Float32Array(nVerts * 3);
+    const end = index.count;
+    for (let i = 0; i + 2 < end; i += 3) {
+      const iA = index.getX(i);
+      const iB = index.getX(i + 1);
+      const iC = index.getX(i + 2);
+      const x1 = pos.getX(iB) - pos.getX(iA),
+        y1 = pos.getY(iB) - pos.getY(iA),
+        z1 = pos.getZ(iB) - pos.getZ(iA);
+      const x2 = pos.getX(iC) - pos.getX(iA),
+        y2 = pos.getY(iC) - pos.getY(iA),
+        z2 = pos.getZ(iC) - pos.getZ(iA);
+      const s1 = uv.getX(iB) - uv.getX(iA),
+        t1 = uv.getY(iB) - uv.getY(iA);
+      const s2 = uv.getX(iC) - uv.getX(iA),
+        t2 = uv.getY(iC) - uv.getY(iA);
+      const denom = s1 * t2 - s2 * t1;
+      if (Math.abs(denom) < 1e-10) continue;
+      const r = 1 / denom;
+      const sx = (t2 * x1 - t1 * x2) * r,
+        sy = (t2 * y1 - t1 * y2) * r,
+        sz = (t2 * z1 - t1 * z2) * r;
+      const tx = (s1 * x2 - s2 * x1) * r,
+        ty = (s1 * y2 - s2 * y1) * r,
+        tz = (s1 * z2 - s2 * z1) * r;
+      for (const vi of [iA, iB, iC]) {
+        const o = vi * 3;
+        tan1[o] += sx;
+        tan1[o + 1] += sy;
+        tan1[o + 2] += sz;
+        tan2[o] += tx;
+        tan2[o + 1] += ty;
+        tan2[o + 2] += tz;
+      }
+    }
+    const tangents = new Float32Array(nVerts * 4);
+    for (let i = 0; i < nVerts; i++) {
+      const nx = norm.getX(i),
+        ny = norm.getY(i),
+        nz = norm.getZ(i);
+      const tx = tan1[i * 3],
+        ty = tan1[i * 3 + 1],
+        tz = tan1[i * 3 + 2];
+      const dot = nx * tx + ny * ty + nz * tz;
+      let ox = tx - nx * dot,
+        oy = ty - ny * dot,
+        oz = tz - nz * dot;
+      const len = Math.hypot(ox, oy, oz) || 1;
+      ox /= len;
+      oy /= len;
+      oz /= len;
+      const cx = ny * tz - nz * ty,
+        cy = nz * tx - nx * tz,
+        cz = nx * ty - ny * tx;
+      const w = cx * tan2[i * 3] + cy * tan2[i * 3 + 1] + cz * tan2[i * 3 + 2] < 0 ? -1 : 1;
+      tangents[i * 4] = ox;
+      tangents[i * 4 + 1] = oy;
+      tangents[i * 4 + 2] = oz;
+      tangents[i * 4 + 3] = w;
+    }
+    this.setAttribute("tangent", new Float32BufferAttribute(tangents, 4));
+  }
 }
 
 class BufferAttribute {
@@ -338,6 +448,17 @@ class BufferAttribute {
   set needsUpdate(value: boolean) {
     pushBool(value);
     set(this.handle, "needsUpdate");
+  }
+  copyArray(array: ArrayLike<number>): this {
+    const size = this.itemSize;
+    const count = Math.min(this.count, Math.floor(array.length / size));
+    for (let i = 0; i < count; i++) {
+      for (let j = 0; j < size; j++) {
+        this.setComponent(i, j, array[i * size + j] ?? 0);
+      }
+    }
+    this.needsUpdate = true;
+    return this;
   }
 }
 
@@ -398,6 +519,9 @@ class Material {
   // The kit compares the inherited function to Material.prototype before converting a material.
   onBeforeCompile(): never {
     throw new Error("TN_NATIVE_UNSUPPORTED_RENDERER_PRIVATE Material.onBeforeCompile");
+  }
+  customProgramCacheKey(): string {
+    return "";
   }
   userData: {
     [key: string]:
@@ -630,6 +754,131 @@ class CanvasRenderingContext2D {
       invoke(this.handle, "fillGradient", 1);
     }
   }
+  arcTo(x1: number, y1: number, x2: number, y2: number, radius: number): void {
+    pushNumber(x1);
+    pushNumber(y1);
+    pushNumber(x2);
+    pushNumber(y2);
+    pushNumber(radius);
+    invoke(this.handle, "arcTo", 5);
+  }
+  ellipse(
+    x: number,
+    y: number,
+    radiusX: number,
+    radiusY: number,
+    rotation: number,
+    startAngle: number,
+    endAngle: number,
+    counterclockwise = false,
+  ): void {
+    pushNumber(x);
+    pushNumber(y);
+    pushNumber(radiusX);
+    pushNumber(radiusY);
+    pushNumber(rotation);
+    pushNumber(startAngle);
+    pushNumber(endAngle);
+    pushBool(counterclockwise);
+    invoke(this.handle, "ellipse", 8);
+  }
+  setTransform(a: number, b: number, c: number, d: number, e: number, f: number): void {
+    pushNumber(a);
+    pushNumber(b);
+    pushNumber(c);
+    pushNumber(d);
+    pushNumber(e);
+    pushNumber(f);
+    invoke(this.handle, "setTransform", 6);
+  }
+  transform(a: number, b: number, c: number, d: number, e: number, f: number): void {
+    pushNumber(a);
+    pushNumber(b);
+    pushNumber(c);
+    pushNumber(d);
+    pushNumber(e);
+    pushNumber(f);
+    invoke(this.handle, "transform", 6);
+  }
+  resetTransform(): void {
+    invoke(this.handle, "resetTransform", 0);
+  }
+  roundRect(x: number, y: number, w: number, h: number, radii: number | number[] = 0): void {
+    const r = Array.isArray(radii) ? (radii[0] ?? 0) : radii;
+    pushNumber(x);
+    pushNumber(y);
+    pushNumber(w);
+    pushNumber(h);
+    pushNumber(r);
+    invoke(this.handle, "roundRect", 5);
+  }
+  setLineDash(segments: number[]): void {
+    pushNumbers(segments);
+    invoke(this.handle, "setLineDash", 1);
+  }
+  getLineDash(): number[] {
+    invoke(this.handle, "getLineDash", 0);
+    return resultNumbers();
+  }
+  measureText(text: string): {
+    width: number;
+    actualBoundingBoxLeft: number;
+    actualBoundingBoxRight: number;
+    actualBoundingBoxAscent: number;
+    actualBoundingBoxDescent: number;
+    fontBoundingBoxAscent: number;
+    fontBoundingBoxDescent: number;
+  } {
+    pushText(text);
+    invoke(this.handle, "__measureTextMetrics", 1);
+    const m = resultNumbers();
+    return {
+      width: m[0] ?? 0,
+      actualBoundingBoxLeft: m[1] ?? 0,
+      actualBoundingBoxRight: m[2] ?? 0,
+      actualBoundingBoxAscent: m[3] ?? 0,
+      actualBoundingBoxDescent: m[4] ?? 0,
+      fontBoundingBoxAscent: m[5] ?? 0,
+      fontBoundingBoxDescent: m[6] ?? 0,
+    };
+  }
+  drawImage(
+    image: HTMLCanvasElement | OffscreenCanvas,
+    sx: number,
+    sy: number,
+    sw?: number,
+    sh?: number,
+    dx?: number,
+    dy?: number,
+    dw?: number,
+    dh?: number,
+  ): void {
+    pushObject(image);
+    pushNumber(sx);
+    pushNumber(sy);
+    if (
+      dx !== undefined &&
+      dy !== undefined &&
+      sw !== undefined &&
+      sh !== undefined &&
+      dw !== undefined &&
+      dh !== undefined
+    ) {
+      pushNumber(sw);
+      pushNumber(sh);
+      pushNumber(dx);
+      pushNumber(dy);
+      pushNumber(dw);
+      pushNumber(dh);
+      invoke(this.handle, "drawImage", 9);
+    } else if (sw !== undefined && sh !== undefined) {
+      pushNumber(sw);
+      pushNumber(sh);
+      invoke(this.handle, "drawImage", 5);
+    } else {
+      invoke(this.handle, "drawImage", 3);
+    }
+  }
 }
 
 class Raycaster {
@@ -682,6 +931,14 @@ class AnimationClip {
     set(this.handle, "tracks");
     this._tracks = undefined;
   }
+  static findByName(
+    objectOrClipArray: AnimationClip[] | { animations: AnimationClip[] },
+    name: string,
+  ): AnimationClip | null {
+    const list = Array.isArray(objectOrClipArray) ? objectOrClipArray : objectOrClipArray.animations;
+    for (const clip of list) if (clip.name === name) return clip;
+    return null;
+  }
 }
 
 class Skeleton {
@@ -696,19 +953,27 @@ class Skeleton {
     return bones;
   }
   getBoneByName(name: string): Bone | undefined {
-    for (const bone of this.bones) if (bone.name === name) return bone;
-    return undefined;
+    pushText(name);
+    invoke(this.handle, "getBoneByName", 1);
+    const id = resultObject();
+    if (id === 0) return undefined;
+    const bone = adoptObject3D(id);
+    return bone instanceof Bone ? bone : undefined;
   }
   get boneInverses(): Matrix4[] {
-    get(this.handle, "__boneInverses");
-    const values = resultNumbers();
-    const inverses: Matrix4[] = [];
-    for (let i = 0; i + 16 <= values.length; i += 16) {
-      const matrix = new Matrix4();
-      matrix.fromArray(values, i);
-      inverses.push(matrix);
+    get(this.handle, "boneInverses");
+    const out: Matrix4[] = [];
+    for (const id of resultObjects()) out.push(Matrix4.over(valuesMatrix4.take(id)));
+    return out;
+  }
+  set boneInverses(value: Matrix4[]) {
+    const lent = value.map((m) => valuesMatrix4.lend(m));
+    pushAllLent(lent);
+    try {
+      set(this.handle, "boneInverses");
+    } finally {
+      for (const item of lent) valuesMatrix4.drop(item);
     }
-    return inverses;
   }
 }
 

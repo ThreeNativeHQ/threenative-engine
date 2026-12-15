@@ -681,6 +681,11 @@ void registerLightShadow(ClassBinding& b, bool spot) {
         b.getters[name] = [field](void* self) { return Value::of(as<LightShadow>(self)->*field); };
         b.setters[name] = [field](void* self, const Value& v) { as<LightShadow>(self)->*field = number(v); };
     }
+    for (const auto& [name, field] : std::initializer_list<std::pair<const char*, bool LightShadow::*>>{
+             {"autoUpdate", &LightShadow::autoUpdate}, {"needsUpdate", &LightShadow::needsUpdate}}) {
+        b.getters[name] = [field](void* self) { return Value::of(as<LightShadow>(self)->*field); };
+        b.setters[name] = [field](void* self, const Value& v) { as<LightShadow>(self)->*field = flag(v); };
+    }
     shadowMapSize(b, "mapSize.", [](void* self) -> Vector2& { return as<LightShadow>(self)->mapSize; });
     fixedMember(b, "mapSize", [](void* self, const Args&, Store& store) {
         return memberAlias(store, self, as<LightShadow>(self)->mapSize, "Vector2");
@@ -829,6 +834,10 @@ void registerTextureFields(ClassBinding& b, const char* cls) {
     };
     b.getters["image.width"] = [](void* self) { return Value::of(double(as<Texture>(self)->width)); };
     b.getters["image.height"] = [](void* self) { return Value::of(double(as<Texture>(self)->height)); };
+    b.getters["image.data"] = [](void* self) {
+        const auto& bytes = as<Texture>(self)->data;
+        return Value::list({bytes.begin(), bytes.end()});
+    };
     b.methods["__tnTrimStreamedMipTail"] = [](void* self, const Args& args, Store&) {
         const double keep = optional(args, 0, 0);
         if (!(keep >= 1 && keep <= 32) || std::floor(keep) != keep)
@@ -1045,8 +1054,10 @@ void registerMaterialBindings(Registry& classes) {
         points.setters["sizeAttenuation"] = [](void* self, const Value& v) { as<Material>(self)->sizeAttenuation = flag(v); };
     }
     registerMeshMaterial(classes["MeshBasicMaterial"], MaterialType::Basic);
+    materialNumber(classes["MeshBasicMaterial"], "aoMapIntensity", &Material::aoMapIntensity);
     registerMeshMaterial(classes["NodeMaterial"], MaterialType::Basic, true, true);
     registerMeshMaterial(classes["MeshBasicNodeMaterial"], MaterialType::Basic, true);
+    materialNumber(classes["MeshBasicNodeMaterial"], "aoMapIntensity", &Material::aoMapIntensity);
     registerMeshMaterial(classes["MeshStandardNodeMaterial"], MaterialType::Standard, true);
     registerMeshMaterial(classes["MeshPhysicalNodeMaterial"], MaterialType::Physical, true);
     registerMeshMaterial(classes["MeshLambertMaterial"], MaterialType::Lambert);
@@ -1055,8 +1066,20 @@ void registerMaterialBindings(Registry& classes) {
     registerMeshMaterial(classes["MeshPhysicalMaterial"], MaterialType::Physical);
     registerAmbientLight(classes["AmbientLight"]);
     registerLightShadow(classes["DirectionalLightShadow"], false);
+    classes["DirectionalLightShadow"].ctor = [](const Args&, Store&) -> std::shared_ptr<void> {
+        return std::static_pointer_cast<void>(
+            std::make_shared<LightShadow>(std::make_shared<OrthographicCamera>(-5, 5, 5, -5, 0.5, 500)));
+    };
     registerLightShadow(classes["PointLightShadow"], false);
+    classes["PointLightShadow"].ctor = [](const Args&, Store&) -> std::shared_ptr<void> {
+        return std::static_pointer_cast<void>(
+            std::make_shared<LightShadow>(std::make_shared<PerspectiveCamera>(90, 1, 0.5, 500)));
+    };
     registerLightShadow(classes["SpotLightShadow"], true);
+    classes["SpotLightShadow"].ctor = [](const Args&, Store&) -> std::shared_ptr<void> {
+        return std::static_pointer_cast<void>(
+            std::make_shared<LightShadow>(std::make_shared<PerspectiveCamera>(50, 1, 0.5, 500)));
+    };
     registerDirectionalLight(classes["DirectionalLight"]);
     registerPointLight(classes["PointLight"]);
     registerSpotLight(classes["SpotLight"]);

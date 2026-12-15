@@ -102,9 +102,16 @@ function generate(out,entry,fast,{churn,paths,link}) {
   querySelector<T = EngineHTMLCanvasElement>(_selector: string): T | null { return new EngineHTMLCanvasElement() as unknown as T; }
   querySelectorAll<T = EngineHTMLCanvasElement>(_selector: string): T[] { return []; }
   getElementById<T = EngineHTMLCanvasElement>(_id: string): T | null { return new EngineHTMLCanvasElement() as unknown as T; }
-  pointerLockElement: HTMLElement | null = null;
   body: EngineHTMLCanvasElement = new EngineHTMLCanvasElement();
+  head: HTMLElement | null = null;
+  documentElement: HTMLElement | null = null;
+  activeElement: HTMLElement | null = null;
+  fullscreenElement: HTMLElement | null = null;
+  pointerLockElement: HTMLElement | null = null;
+  visibilityState = "visible";
   hidden = false;
+  baseURI = "file:///";
+  exitFullscreen(): Promise<void> { return Promise.resolve(); }
   addEventListener(_type: string, _listener: (event: MouseEvent) => void): void {}
   removeEventListener(_type: string, _listener: (event: MouseEvent) => void): void {}
   exitPointerLock(): void {}
@@ -264,8 +271,7 @@ export class GLTFLoader {
       .replace(/(export class Float32BufferAttribute extends BufferAttribute \{[\s\S]*?constructor\(array\?: )/, "$1number | ")
       // Material parameters take a ColorRepresentation; every one reaches Color.set, which parses CSS strings.
       .replace(/export interface \w+MaterialParameters \{[^}]*\}/g, (block) => block.replaceAll("?: Color | number;", "?: Color | number | string;"))
-      .replace("made ?? makeFloat32BufferAttribute(array!, itemSize!, normalized)", 'made ?? makeFloat32BufferAttribute(typeof array === "number" ? new Float32Array(array) : array!, itemSize!, normalized)')
-      .replace('return present(adoptBufferAttribute(resultObject()), "BufferGeometry.getAttribute");', 'const foundAttribute = adoptBufferAttribute(resultObject());\n    if (foundAttribute === null) throw new Error("BufferGeometry.getAttribute " + name + " is null");\n    return foundAttribute;');
+      .replace("made ?? makeFloat32BufferAttribute(array!, itemSize!, normalized)", 'made ?? makeFloat32BufferAttribute(typeof array === "number" ? new Float32Array(array) : array!, itemSize!, normalized)');
     if (patched === text) throw new Error("TN_SCRIPTW_BINDINGS_PATCH");
     writeFileSync(bindings, patched);
     // three's Vector3.toArray() is a Vector3Tuple. Scriptw lowers the overloaded generated method with one

@@ -601,6 +601,18 @@ void registerBufferGeometry(ClassBinding& b) {
         size_t at = 0;
         return parameterValue(json, at);
     };
+    for (const char* key : {"width", "height", "depth", "widthSegments", "heightSegments", "depthSegments",
+                            "radius", "phiStart", "phiLength", "thetaStart", "thetaLength",
+                            "radiusTop", "radiusBottom", "radialSegments", "openEnded",
+                            "tube", "tubularSegments", "arc", "innerRadius", "outerRadius", "thetaSegments"}) {
+        b.getters[std::string("parameters.") + key] = [key](void* self) {
+            const auto& params = as<BufferGeometry>(self)->parameters;
+            auto it = params.find(key);
+            if (it == params.end()) return Value{};
+            size_t at = 0;
+            return parameterValue(it->second, at);
+        };
+    }
     b.getters["attributes.position.array"] = [](void* self) {
         return attributeArray(*as<BufferGeometry>(self), "position");
     };

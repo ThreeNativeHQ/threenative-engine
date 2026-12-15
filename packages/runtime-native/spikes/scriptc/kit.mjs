@@ -1134,6 +1134,24 @@ export function createCast(`)
         code='import {localStorage as nativeStorage} from "@threenative/backend";\n'+edit(code,access);
       }
     }
+    if (code.includes("performance.timeOrigin")) {
+      const originAccess = [];
+      function visitOrigin(n) {
+        if (
+          ts.isPropertyAccessExpression(n) &&
+          ts.isIdentifier(n.expression) &&
+          n.expression.text === "performance" &&
+          n.name.text === "timeOrigin"
+        ) {
+          originAccess.push([n.getStart(), n.end, "__tnTimeOrigin"]);
+        }
+        ts.forEachChild(n, visitOrigin);
+      }
+      visitOrigin(ts.createSourceFile(target, code, ts.ScriptTarget.Latest, true));
+      if (originAccess.length) {
+        code = edit(code, originAccess);
+      }
+    }
     if(file.statements.some(item=>item.moduleSpecifier?.text==="@threenative/core" && item.importClause?.namedBindings?.elements?.some(i=>(i.propertyName??i.name).text==="AudioBus"))) {
       audio=true;
       const imports=[];
@@ -1252,7 +1270,7 @@ ${audio ? `export class AudioLoader {
   ` : "";
   const imports='import {decodeModel} from "./gen/bindings.js";\n'+
     (audio ? 'import {AudioBuffer,decodeAudio} from "player-audio";\n' : "");
-  writeFileSync(context, imports + scriptw.text.replace("class Assets {", "export class Assets {\n"+sound+"async model<T>(path:string,_options?:{ readonly priority?: string; readonly whole?: boolean }):Promise<T>{return decodeModel(await this.load(path),path) as T;}\n" + [...assets.builders.values()].join("\n")));
+  writeFileSync(context, imports + scriptw.text.replace(/(?:export\s+)?class Assets \{/, "export class Assets {\n"+sound+"async model<T>(path:string,_options?:{ readonly priority?: string; readonly whole?: boolean }):Promise<T>{return decodeModel(await this.load(path),path) as T;}\n" + [...assets.builders.values()].join("\n")));
   const scene = scriptw.statements.find((s) => s.name?.text === "Scene");
   const loop = parse(lifecycle);
   // Reuse core's portable transform history. The linked player has no JS
@@ -1381,7 +1399,10 @@ export class NativePicker {
       .replace("this.ctx?.renderCallbacks.clear();",pointer?"this.ctx?.pointer.clear(); $&":"$&")
       .replace("this.paused = true;", audio?"this.paused = true; playerAudioPaused(true);":"this.paused = true;")
       .replace("this.paused = false;", audio?"this.paused = false; playerAudioPaused(false);":"this.paused = false;")
-      .replace("./kit/src/state.js", "./kit/src/" + stateModule.slice(2))
+      .replace(
+        'import type { GameState } from "./kit/src/state.js";',
+        `import type { ${localState ? "GameState" : `${stateImport.item.propertyName?.text ?? stateImport.item.name.text} as GameState`} } from "./kit/src/${stateModule.slice(2)}";`,
+      )
       .replace("IPhysicsContext | undefined", physics ? "IPhysicsContext" : "undefined")
       .replace("ctx.physics?.completedSteps", physics ? "ctx.physics.completedSteps" : "undefined")
       .replace("game.physics?.physics", physics ? "game.physics.physics" : "undefined")

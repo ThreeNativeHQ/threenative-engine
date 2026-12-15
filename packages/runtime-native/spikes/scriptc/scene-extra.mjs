@@ -83,8 +83,8 @@ export function stageSceneExtras(file,edits) {
     for (const m of file.text.matchAll(new RegExp(`\\b${name}\\b`, "g")))
       edits.push([m.index, m.index + m[0].length, replacement]);
   }
-  if (file.text.includes("Uint32BufferAttribute")) {
-    for (const m of file.text.matchAll(/\bUint32BufferAttribute\b/g))
+  if (/(?:Float16|Int8|Int16|Int32|Uint8|Uint8Clamped|Uint16|Uint32)BufferAttribute\b/.test(file.text)) {
+    for (const m of file.text.matchAll(/\b(?:Float16|Int8|Int16|Int32|Uint8|Uint8Clamped|Uint16|Uint32)BufferAttribute\b/g))
       edits.push([m.index, m.index + m[0].length, "BufferAttribute"]);
   }
   // Scriptw does not narrow a union private field after an undefined guard into structural

@@ -38,7 +38,7 @@ export interface ITextureOptions {
   readonly anisotropy?: number;
 }
 
-class Assets {
+export class Assets {
   async resolve(path: string): Promise<readonly string[]> {
     return [path];
   }

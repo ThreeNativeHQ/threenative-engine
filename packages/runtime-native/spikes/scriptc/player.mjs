@@ -167,7 +167,9 @@ export class AnimationComposer {
    'export '+bounds,
  ].join("\n"));
  writeFileSync(join(out,"world-cells.ts"),readFileSync(new URL("world-cells.ts",import.meta.url),"utf8"));
- writeFileSync(join(out,"world.ts"),stageWorld(source)+'\nexport * from "./world-warm.js";\nexport * from "./world-cells.js";');
+ writeFileSync(join(out,"world-collar.ts"),readFileSync(join(packages,"core/src/world-collar.ts"),"utf8"));
+ writeFileSync(join(out,"world.ts"),stageWorld(source)+'\nexport * from "./world-warm.js";\nexport * from "./world-cells.js";\nexport * from "./world-collar.js";');
+ writeFileSync(join(out,"animation-blend.ts"),readFileSync(join(packages,"core/src/animation-blend.ts"),"utf8"));
  for(const module of ["world-warm",...(tileFields?["grass-field","scatter-field","tile-ring"]:[])])
    writeFileSync(join(out,module+".ts"),source(module).map(s=>s.getText()).join("\n")
      .replace(/\bNode<"\w+">/g,'import("three").TslNode')
@@ -602,6 +604,7 @@ function meshSections(mesh: Mesh): IMeshSection[] {
   'export { AnimationComposer, type IAnimationComposerOptions } from "./animation-composer.js";',
   'export interface ILodChain { readonly levels: readonly import("three").BufferGeometry[]; }',
   'export function lodChainOf(_geometry: import("three").BufferGeometry): ILodChain | undefined { return undefined; }',
+  'export * from "./animation-blend.js";',
   'export { WaveField } from "./wave-field.js";',
   'export { RippleField, type IRippleFieldFlow, type IRippleFieldOptions } from "player-ripple";',
   'export { onLaunchFailure, type ILaunchFailure } from "player-launch";',
@@ -798,8 +801,156 @@ export type WebGLRenderer = import("player-lifecycle").RawRenderer;
   "three/addons/geometries/DecalGeometry.js":[join(out,"decal.ts")],
   "three/addons/tsl/display/TRAANode.js":[join(out,"gen/support.ts")],
   "three/addons/tsl/display/BloomNode.js":[join(out,"gen/support.ts")],
+  "three/addons/tsl/display/DenoiseNode.js":[join(out,"gen/support.ts")],
+  "three/addons/tsl/display/GTAONode.js":[join(out,"gen/support.ts")],
+  "three/addons/tsl/display/SSRNode.js":[join(out,"gen/support.ts")],
+  "three/addons/tsl/display/SMAANode.js":[join(out,"gen/support.ts")],
+  "three/addons/tsl/display/FilmNode.js":[join(out,"gen/support.ts")],
+  "three/addons/tsl/display/Lut3DNode.js":[join(out,"gen/support.ts")],
+  "three/addons/tsl/display/SSGINode.js":[join(out,"gen/support.ts")],
+  "three/examples/jsm/tsl/display/TRAANode.js":[join(out,"gen/support.ts")],
   "three/examples/jsm/tsl/display/BloomNode.js":[join(out,"gen/support.ts")],
+  "three/examples/jsm/tsl/display/DenoiseNode.js":[join(out,"gen/support.ts")],
+  "three/examples/jsm/tsl/display/GTAONode.js":[join(out,"gen/support.ts")],
+  "three/examples/jsm/tsl/display/SSRNode.js":[join(out,"gen/support.ts")],
+  "three/examples/jsm/tsl/display/SMAANode.js":[join(out,"gen/support.ts")],
+  "three/examples/jsm/tsl/display/FilmNode.js":[join(out,"gen/support.ts")],
+  "three/examples/jsm/tsl/display/Lut3DNode.js":[join(out,"gen/support.ts")],
+  "three/examples/jsm/tsl/display/SSGINode.js":[join(out,"gen/support.ts")],
+  "three/addons/loaders/LUTCubeLoader.js":[join(out,"lut-cube-loader.ts")],
+  "three/examples/jsm/loaders/LUTCubeLoader.js":[join(out,"lut-cube-loader.ts")],
+  "three/addons/controls/OrbitControls.js":[join(out,"orbit-controls.ts")],
+  "three/examples/jsm/controls/OrbitControls.js":[join(out,"orbit-controls.ts")],
+  "@threenative/core/hot":[join(out,"hot.ts")],
+  "@threenative/core/worker":[join(out,"worker.ts")],
+  "@threenative/playtest/three":[join(out,"playtest-three.ts")],
+  "@threenative/physics/navigation":[join(out,"navigation.ts")],
  };
+ writeFileSync(join(out,"lut-cube-loader.ts"),[
+  'import {Assets} from "player-context";',
+  'import {Data3DTexture,Vector3} from "three";',
+  'const lutDecoder = new TextDecoder();',
+  readFileSync(join(packages,"three-native/src/addons/lut-cube-loader.ts"),"utf8")
+   .replace(/interface ICubeClasses \{[\s\S]*?\n\}\n/u, "")
+   .replace(/export function defineLUTCubeLoader\([\s\S]*?\)\s*\{\s*\n\s*return class LUTCubeLoader \{/u, "export class LUTCubeLoader {")
+   .replaceAll("classes.textureClass", "Data3DTexture")
+   .replaceAll("classes.vectorClass", "Vector3")
+   .replaceAll("line.split(\"#\")[0]?.trim().split(/\\s+/u) ?? []", "(line.split(\"#\")[0] ?? \"\").trim().split(/\\s+/u)")
+   .replaceAll("const values = (target ? words.slice(1) : words).map(Number);", "const sliceWords = target !== undefined ? words.slice(1) : words;\n  const values = sliceWords.map(Number);")
+   .replaceAll("await read(resolved)", "lutDecoder.decode(await new Assets().load(resolved))")
+   .replaceAll("this.manager?.itemStart?.(resolved);", "{ const _m = this.manager; if (_m) { const _f = _m.itemStart; if (_f) _f(resolved); } }")
+   .replaceAll("this.manager?.itemError?.(resolved);", "{ const _m = this.manager; if (_m) { const _f = _m.itemError; if (_f) _f(resolved); } }")
+   .replaceAll("this.manager?.itemEnd?.(resolved);", "{ const _m = this.manager; if (_m) { const _f = _m.itemEnd; if (_f) _f(resolved); } }")
+   .replace(/Object\.assign\(texture3D,\s*\{([\s\S]*?)\}\);/u,
+     'texture3D.type=this.type;texture3D.magFilter=1006;texture3D.minFilter=1006;texture3D.wrapS=1001;texture3D.wrapT=1001;texture3D.wrapR=1001;texture3D.generateMipmaps=false;texture3D.needsUpdate=true;')
+   .replace(/\n\}\s*$/u, "\n"),
+ ].join("\n"));
+ writeFileSync(join(out,"orbit-controls.ts"),`import {EventDispatcher,type Camera,Spherical,Vector3} from "three";
+export class OrbitControls extends EventDispatcher {
+  target = new Vector3();
+  enabled = true;
+  enableDamping = false;
+  dampingFactor = 0.05;
+  enableZoom = true;
+  zoomSpeed = 1;
+  enableRotate = true;
+  rotateSpeed = 1;
+  enablePan = true;
+  panSpeed = 1;
+  autoRotate = false;
+  autoRotateSpeed = 2;
+  minDistance = 0;
+  maxDistance = Infinity;
+  minPolarAngle = 0;
+  maxPolarAngle = Math.PI;
+  minAzimuthAngle = -Infinity;
+  maxAzimuthAngle = Infinity;
+  private spherical = new Spherical();
+  private target0 = new Vector3();
+  private position0 = new Vector3();
+  constructor(public object: Camera, _domElement?: unknown) {
+    super();
+    this.saveState();
+  }
+  getPolarAngle(): number { return this.spherical.phi; }
+  getAzimuthalAngle(): number { return this.spherical.theta; }
+  getDistance(): number { return this.object.position.distanceTo(this.target); }
+  saveState(): void { this.target0.copy(this.target); this.position0.copy(this.object.position); }
+  reset(): void { this.target.copy(this.target0); this.object.position.copy(this.position0); this.update(); }
+  update(deltaTime = 1 / 60): boolean {
+    if (!this.enabled) return false;
+    const offset = new Vector3().copy(this.object.position).sub(this.target);
+    this.spherical.setFromVector3(offset);
+    if (this.autoRotate && deltaTime > 0) this.spherical.theta -= (2 * Math.PI / 60) * this.autoRotateSpeed * deltaTime;
+    this.spherical.phi = Math.max(this.minPolarAngle, Math.min(this.maxPolarAngle, this.spherical.phi));
+    this.spherical.radius = Math.max(this.minDistance, Math.min(this.maxDistance, this.spherical.radius));
+    offset.setFromSphericalCoords(this.spherical.radius, this.spherical.phi, this.spherical.theta);
+    this.object.position.copy(this.target).add(offset);
+    this.object.lookAt(this.target);
+    return true;
+  }
+  listenToKeyEvents(_domElement: unknown): void {}
+  stopListenToKeyEvents(): void {}
+  dispose(): void {}
+}
+`);
+ writeFileSync(join(out,"hot.ts"),`export interface IHotDiagnostics {
+  readonly reloads: number;
+  readonly entities: number;
+  readonly sceneObjects: number;
+  readonly canvases: number;
+}
+export function assertPortableState(_state: unknown): void {}
+export function acceptHotUpdate(_game: unknown, _hot?: unknown): void {}
+`);
+ writeFileSync(join(out,"worker.ts"),`export type WorkerScope = EventTarget & Record<string, unknown> & { postMessage(data: unknown): void };
+export function serveWorkerGame(..._args: unknown[]): never {
+  throw new Error("TN_NATIVE_WORKER_UNSUPPORTED: Web Workers are not used on the native Scriptw player");
+}
+export function startWorkerGame(..._args: unknown[]): never {
+  throw new Error("TN_NATIVE_WORKER_UNSUPPORTED: Web Workers are not used on the native Scriptw player");
+}
+`);
+ writeFileSync(join(out,"playtest-three.ts"),`export const SCENE_LIGHT_CAP = 32;
+export const SCENE_WALK_OBJECT_CAP = 2048;
+export const PLAYTEST_PHYSICS_BODY_LIMIT = 512;
+export const PLAYTEST_PHYSICS_SAMPLE_LIMIT = 4096;
+export interface IThreePlaytestBridgeInstallation { uninstall(): void; }
+export function installThreePlaytestBridge(_options?: unknown): IThreePlaytestBridgeInstallation {
+  return { uninstall(): void {} };
+}
+export function observeSceneResources(_scene?: unknown, _camera?: unknown): Record<string, unknown> { return {}; }
+export function adviseThreeRenderWorkload(_input?: unknown): Record<string, unknown> { return {}; }
+export function connectDevicePlaytestBridge(_bridge?: unknown, _endpoint?: unknown): { uninstall(): void } {
+  return { uninstall(): void {} };
+}
+export function readPlaytestEndpoint(): string | undefined { return undefined; }
+export class ThreePlaytestPhysicsRecorder {
+  constructor(_physics?: unknown) {}
+  record(): void {}
+  snapshot(): readonly unknown[] { return []; }
+}
+`);
+ writeFileSync(join(out,"navigation.ts"),`export interface INavigationContext { readonly regions: Set<unknown>; readonly agents: Set<unknown>; readonly obstacles: Set<unknown>; }
+export async function recast(): Promise<never> {
+  throw new Error("TN_NATIVE_UNSUPPORTED_NAVIGATION: recast-navigation WASM is not linked in Scriptw native host");
+}
+export class NavigationRegion3D {
+  constructor(_options?: unknown) {
+    throw new Error("TN_NATIVE_UNSUPPORTED_NAVIGATION: recast-navigation WASM is not linked in Scriptw native host");
+  }
+}
+export class NavigationAgent3D {
+  constructor(_options?: unknown) {
+    throw new Error("TN_NATIVE_UNSUPPORTED_NAVIGATION: recast-navigation WASM is not linked in Scriptw native host");
+  }
+}
+export class NavigationObstacle3D {
+  constructor(_options?: unknown) {
+    throw new Error("TN_NATIVE_UNSUPPORTED_NAVIGATION: recast-navigation WASM is not linked in Scriptw native host");
+  }
+}
+`);
  if(kit.audio) paths["player-audio"]=[join(packages,"runtime-native/spikes/scriptc/audio.ts")];
  paths["@threenative/core/net"]=[join(packages,"runtime-native/spikes/scriptc/net.ts")];
  writeFileSync(join(out,"mirror-clips.ts"),`import type { AnimationClip, Bone, Object3D } from "three";

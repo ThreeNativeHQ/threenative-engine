@@ -60,8 +60,31 @@ for (const target of targets) {
       if (diagnostics.length > 0) console.log(diagnostics.join("\n"));
       else console.log((result.stderr ?? result.stdout ?? "").slice(-2000));
     }
-  } finally {
+    } finally {
     rmSync(out, { recursive: true, force: true });
   }
+}
+
+const smokeGame = join(here, "api-surface-smoke.ts");
+if (!existsSync(smokeGame)) throw new Error(`TN_SCRIPTW_GATE: missing api-surface smoke at ${smokeGame}`);
+const smokeOut = mkdtempSync(join(tmpdir(), "tn-scriptw-smoke-"));
+try {
+  const smokeEnv = { ...process.env, SPIKE_OUT: smokeOut };
+  delete smokeEnv.TN_SCRIPTW_WINDOW;
+  const result = spawnSync(
+    process.execPath,
+    [runner, "--player", smokeGame, "--canvas", "--frames", "5"],
+    { encoding: "utf8", env: smokeEnv },
+  );
+  const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
+  if (result.status !== 0 || !/frame \d+ pixels /u.test(output) || output.includes("TN_ERROR_UNSUPPORTED")) {
+    failed = true;
+    console.log("FAIL api-surface smoke");
+    console.log(output.slice(-2000));
+  } else {
+    console.log("ok   api-surface smoke");
+  }
+} finally {
+  rmSync(smokeOut, { recursive: true, force: true });
 }
 process.exit(failed ? 1 : 0);

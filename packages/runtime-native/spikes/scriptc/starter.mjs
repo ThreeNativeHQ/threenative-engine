@@ -62,13 +62,12 @@ export function stageControls(out,packages,core,context,timers=false){
     .replace("Object.hasOwn(this.#bindings, action) ? this.#bindings[action] : undefined","this.descriptions.find(a=>a.name===action)?.binding");
   writeFileSync(context,`${controls}\n${readFileSync(context,"utf8")
     .replace("bind(actions: IAction[]): void {",`private descriptions: IAction[]=[];\n${describe}\n bind(actions: IAction[]): void {this.descriptions=actions;`)}`);
-  const one=source("animation-blend").split("function cross(")[0];
   const target=source("target-fps").replace('from "./platform.js"','from "@threenative/core"');
   const standard=source("render/rough-diffuse").split("export function useRoughDiffuse(")[1]
     .replace("installRoughDiffuse();","")
     .replace("const material = (object as Partial<Mesh>).material;","if(!(object instanceof Mesh))return;const material=object.material;")
     .replace("!isStandard(each)","!(each instanceof MeshStandardMaterial || each instanceof MeshStandardNodeMaterial || each instanceof MeshPhysicalMaterial || each instanceof MeshPhysicalNodeMaterial)");
-  writeFileSync(join(out,"extras.ts"),[one,target,'import {Mesh,MeshStandardMaterial,MeshStandardNodeMaterial,MeshPhysicalMaterial,MeshPhysicalNodeMaterial,Object3D} from "three";',`export function useRoughDiffuse(${standard}`].join("\n"));
+  writeFileSync(join(out,"extras.ts"),[target,'import {Mesh,MeshStandardMaterial,MeshStandardNodeMaterial,MeshPhysicalMaterial,MeshPhysicalNodeMaterial,Object3D} from "three";',`export function useRoughDiffuse(${standard}`].join("\n"));
   const budget=source("frame-budget");
   const period=budget.match(/const DEFAULT_REPORT_EVERY = (\d+);/)[1];
   const stats=readFileSync(new URL("stats.ts",import.meta.url),"utf8");

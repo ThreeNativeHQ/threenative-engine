@@ -128,6 +128,10 @@ void bindCanvas(Registry& classes) {
     property(b, "lineJoin", &Canvas::setLineJoin, &Canvas::getLineJoin);
     property(b, "globalAlpha", &Canvas::setGlobalAlpha, &Canvas::getGlobalAlpha);
     property(b, "globalCompositeOperation", &Canvas::setGlobalCompositeOperation, &Canvas::getGlobalCompositeOperation);
+    property(b, "shadowColor", &Canvas::setShadowColor, &Canvas::getShadowColor);
+    property(b, "shadowBlur", &Canvas::setShadowBlur, &Canvas::getShadowBlur);
+    property(b, "shadowOffsetX", &Canvas::setShadowOffsetX, &Canvas::getShadowOffsetX);
+    property(b, "shadowOffsetY", &Canvas::setShadowOffsetY, &Canvas::getShadowOffsetY);
     b.methods["createLinearGradient"] = [](void* p, const Args& a, Store&) {
         return Value::of(double(static_cast<Canvas*>(p)->createLinearGradient(
             number(a.at(0)), number(a.at(1)), number(a.at(2)), number(a.at(3)))));
@@ -184,6 +188,66 @@ void bindCanvas(Registry& classes) {
     b.methods["arc"] = draw(&Canvas::arc);
     b.methods["quadraticCurveTo"] = draw(&Canvas::quadraticCurveTo);
     b.methods["bezierCurveTo"] = draw(&Canvas::bezierCurveTo);
+    b.methods["arcTo"] = draw(&Canvas::arcTo);
+    b.methods["ellipse"] = draw(&Canvas::ellipse);
+    b.methods["setTransform"] = draw(&Canvas::setTransform);
+    b.methods["transform"] = draw(&Canvas::transform);
+    b.methods["resetTransform"] = draw(&Canvas::resetTransform);
+    b.methods["roundRect"] = [](void* p, const Args& a, Store&) {
+        const float r = a.size() > 4 && a[4].kind != Value::Kind::Undefined ? float(number(a[4])) : 0.0f;
+        static_cast<Canvas*>(p)->roundRect(float(number(a.at(0))), float(number(a.at(1))),
+                                           float(number(a.at(2))), float(number(a.at(3))), r);
+        return Value{};
+    };
+    b.methods["setLineDash"] = [](void* p, const Args& a, Store&) {
+        std::vector<float> segments;
+        for (const double v : a.at(0).numbers) segments.push_back(float(v));
+        static_cast<Canvas*>(p)->setLineDash(segments);
+        return Value{};
+    };
+    b.methods["getLineDash"] = [](void* p, const Args&, Store&) {
+        const auto segments = static_cast<Canvas*>(p)->getLineDash();
+        return Value::list(std::vector<double>(segments.begin(), segments.end()));
+    };
+    b.methods["measureText"] = [](void* p, const Args& a, Store&) {
+        const auto m = static_cast<Canvas*>(p)->measureText(argument<const std::string&>(a.at(0)));
+        return Value::record({{"width", Value::of(m.width)},
+                              {"actualBoundingBoxLeft", Value::of(m.actualBoundingBoxLeft)},
+                              {"actualBoundingBoxRight", Value::of(m.actualBoundingBoxRight)},
+                              {"actualBoundingBoxAscent", Value::of(m.actualBoundingBoxAscent)},
+                              {"actualBoundingBoxDescent", Value::of(m.actualBoundingBoxDescent)},
+                              {"fontBoundingBoxAscent", Value::of(m.fontBoundingBoxAscent)},
+                              {"fontBoundingBoxDescent", Value::of(m.fontBoundingBoxDescent)}});
+    };
+    b.methods["__measureTextMetrics"] = [](void* p, const Args& a, Store&) {
+        const auto m = static_cast<Canvas*>(p)->measureText(argument<const std::string&>(a.at(0)));
+        return Value::list({m.width, m.actualBoundingBoxLeft, m.actualBoundingBoxRight,
+                            m.actualBoundingBoxAscent, m.actualBoundingBoxDescent,
+                            m.fontBoundingBoxAscent, m.fontBoundingBoxDescent});
+    };
+    b.methods["drawImage"] = [](void* p, const Args& a, Store& store) {
+        if (a.size() != 3 && a.size() != 5 && a.size() != 9)
+            throw Unsupported{"drawImage expects 3, 5 or 9 arguments"};
+        Canvas& source = canvasArg(a.at(0), store);
+        const float srcW = float(source.getWidth());
+        const float srcH = float(source.getHeight());
+        const bool hasSize5 = a.size() == 5 && a[3].kind != Value::Kind::Undefined && a[4].kind != Value::Kind::Undefined;
+        if (a.size() == 3 || (a.size() == 5 && !hasSize5)) {
+            static_cast<Canvas*>(p)->drawImage(source, 0.0f, 0.0f, srcW, srcH,
+                                               float(number(a[1])), float(number(a[2])), srcW, srcH);
+        } else if (a.size() == 5) {
+            static_cast<Canvas*>(p)->drawImage(source, 0.0f, 0.0f, srcW, srcH,
+                                               float(number(a[1])), float(number(a[2])),
+                                               float(number(a[3])), float(number(a[4])));
+        } else {
+            static_cast<Canvas*>(p)->drawImage(source,
+                                               float(number(a[1])), float(number(a[2])),
+                                               float(number(a[3])), float(number(a[4])),
+                                               float(number(a[5])), float(number(a[6])),
+                                               float(number(a[7])), float(number(a[8])));
+        }
+        return Value{};
+    };
 
     auto& t = classes.at("CanvasTexture");
     t.ctor = [make = t.ctor](const Args& args, Store& store) {

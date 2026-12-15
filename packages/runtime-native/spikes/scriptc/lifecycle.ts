@@ -4,7 +4,7 @@ import { type Camera, Scene as World } from "three";
 import { tslRelease, tslUpdateReferences } from "three/tsl";
 import { ICtx, type Scene } from "../../../core/src/scriptw.js";
 export { afterPhysics } from "player-loop";
-export { ICtx, Scene, type SceneFrame, playtest } from "../../../core/src/scriptw.js";
+export { Assets, ICtx, Scene, type SceneFrame, playtest } from "../../../core/src/scriptw.js";
 export type { IThreeNativeConfig } from "../../../core/src/config.js";
 interface IGame {
   startScene: string;
@@ -212,7 +212,7 @@ export async function runGame(
         const now = playerClock();
         if (!waited) waitStart = now;
         if (sample === "1") game.state?.flush?.();
-        const state = game.state?.getPublishedState() as Record<string, unknown> | undefined;
+        const state = game.state?.getPublishedState() as unknown as Record<string, unknown> | undefined;
         if (state === undefined) throw new Error("TN_PLAYER_WAIT_STATE");
         if ((now - waitStart) * 1000 > wait.timeout) throw new Error("TN_PLAYER_WAIT_TIMEOUT");
         if (state[wait.path] === wait.value) {

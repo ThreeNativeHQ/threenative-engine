@@ -619,6 +619,21 @@ class WorldDrawStats {
     return this.mainTriangles + this.shadowTriangles;
   }
 }
+export class RendererDomElement {
+  get width(): number {
+    return playerSurfaceSize();
+  }
+  get height(): number {
+    return playerSurfaceHeight();
+  }
+  addEventListener(_type: string, _listener: EventListener): void {}
+  removeEventListener(_type: string, _listener: EventListener): void {}
+  requestPointerLock(): Promise<void> | void {}
+  dispatchEvent(_event: Event): boolean {
+    return true;
+  }
+}
+
 class RendererInfo {
   readonly render = new WorldDrawStats();
   readonly engine = { frameSplit: this.render };
@@ -627,6 +642,7 @@ class RendererInfo {
 // The same WebGPU sampler limit and fixed backing size as core-webgpu.mjs.
 export class RawRenderer {
   readonly info = new RendererInfo();
+  readonly domElement = new RendererDomElement();
   toneMapping = 0;
   toneMappingExposure = 1;
   outputColorSpace = "srgb";
@@ -1197,20 +1213,6 @@ class ExposurePass {
     this.resolve.dispose();
     for (const m of this.adapt) m.dispose();
     this.quad.mesh.geometry.dispose();
-  }
-}
-export class RendererDomElement {
-  get width(): number {
-    return playerSurfaceSize();
-  }
-  get height(): number {
-    return playerSurfaceHeight();
-  }
-  addEventListener(_type: string, _listener: EventListener): void {}
-  removeEventListener(_type: string, _listener: EventListener): void {}
-  requestPointerLock(): Promise<void> | void {}
-  dispatchEvent(_event: Event): boolean {
-    return true;
   }
 }
 

@@ -46,6 +46,41 @@ export function scriptwCatalog(out, three) {
     if (field && !entry("Material").fields.some((item) => item.name === name))
       entry("Material").fields.push(field);
   }
+  // Read-only C++ getters and literal boolean type tags must never emit C++ setters or ABI roundtrips.
+  for (const [clsName, fieldName] of [
+    ["Box3", "isBox3"],
+    ["Fog", "isFog"],
+    ["FogExp2", "isFogExp2"],
+    ["Scene", "isScene"],
+  ]) {
+    const f = entry(clsName)?.fields?.find((field) => field.name === fieldName);
+    if (f) {
+      f.type = "true";
+      f.mutable = false;
+      f.status = { kind: "supported" };
+    }
+  }
+  for (const [clsName, fieldName] of [
+    ["Material", "type"],
+    ["BufferGeometry", "id"],
+    ["BufferGeometry", "uuid"],
+    ["BufferAttribute", "gpuType"],
+    ["BufferAttribute", "updateRanges"],
+  ]) {
+    const f = entry(clsName)?.fields?.find((field) => field.name === fieldName);
+    if (f) f.mutable = false;
+  }
+  const meshEntry = entry("Mesh");
+  if (meshEntry?.fields) meshEntry.fields = meshEntry.fields.filter((f) => f.name !== "count");
+  for (const shadowCls of ["DirectionalLightShadow", "PointLightShadow", "SpotLightShadow"]) {
+    const s = entry(shadowCls);
+    if (!s) continue;
+    for (const flagName of ["autoUpdate", "needsUpdate"]) {
+      if (!s.fields.some((f) => f.name === flagName)) {
+        s.fields.push({ name: flagName, type: "boolean", mutable: true, lifetime: "owned", status: { kind: "supported" } });
+      }
+    }
+  }
   // three tags each instanced attribute; finishCatalog answers it from the class, not the engine.
   entry("BufferAttribute").fields.push({ name: "isInstancedBufferAttribute", type: "boolean", mutable: false });
   const arg = (name, type = "number", optional = true) => ({ name, type, optional });
@@ -355,21 +390,234 @@ export function finishCatalog(gen) {
     source = source.slice(0, i) + after + source.slice(j);
   }
   source=deriveMeshSubclasses(source);
+  const nameTableMatch = source.match(/names\(([^)]+)\);/);
+  const nameList = nameTableMatch ? JSON.parse(nameTableMatch[1]).split("\0") : [];
+  const nameIdOf = (key) => nameList.indexOf(key);
+  const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+  // Guard Material texture slots against subclasses whose C++ registry does not bind them,
+  // and back unported Three.js Material/Mesh*Material flags with safe JS defaults so constructors succeed cleanly.
+  source = `${source}\nfunction __matSupportsMap(type: string, slot: string): boolean {
+  if (slot === "map") return type === "SpriteMaterial" || type === "SpriteNodeMaterial" || type === "LineBasicMaterial" || type === "PointsMaterial" || type === "MeshBasicMaterial" || type === "MeshBasicNodeMaterial" || type === "MeshLambertMaterial" || type === "MeshPhongMaterial" || type === "MeshStandardMaterial" || type === "MeshStandardNodeMaterial" || type === "MeshPhysicalMaterial" || type === "MeshPhysicalNodeMaterial";
+  if (slot === "normalMap") return type === "MeshLambertMaterial" || type === "MeshPhongMaterial" || type === "MeshStandardMaterial" || type === "MeshStandardNodeMaterial" || type === "MeshPhysicalMaterial" || type === "MeshPhysicalNodeMaterial";
+  return type === "MeshStandardMaterial" || type === "MeshStandardNodeMaterial" || type === "MeshPhysicalMaterial" || type === "MeshPhysicalNodeMaterial";
+}\n`;
+  const patchClassSection = (clsName, transform) => {
+    const startMatch = new RegExp(`export class ${clsName}(?:<[^>]*>)? extends [^{]+ \\{`).exec(source);
+    if (!startMatch) return;
+    const start = startMatch.index;
+    const stop = source.indexOf("\n}\n", start);
+    if (stop < 0) return;
+    const block = source.slice(start, stop + 3);
+    const updated = transform(block);
+    if (updated !== block) source = source.slice(0, start) + updated + source.slice(stop + 3);
+  };
+  patchClassSection("Material", (block) => {
+    let out = block;
+    for (const slot of ["map", "normalMap", "roughnessMap", "metalnessMap", "aoMap", "emissiveMap"]) {
+      const slotId = nameIdOf(slot);
+      if (slotId < 0) continue;
+      out = out
+        .replace(
+          new RegExp(`get ${slot}\\(\\): Texture \\| null \\{[\\s\\S]*?\\n  \\}`),
+          `get ${slot}(): Texture | null {\n    if (this._${slot} === null && __matSupportsMap(this.type, "${slot}")) { get(this.handle, ${slotId}); this._${slot} = adoptTexture(resultObject()); }\n    return this._${slot} ?? null;\n  }`,
+        )
+        .replace(
+          new RegExp(`set ${slot}\\(value: Texture \\| null\\) \\{[^\\n]*\\}`),
+          `set ${slot}(value: Texture | null) { if (__matSupportsMap(this.type, "${slot}")) { if (value === null) pushNull(); else pushObject(value); set(this.handle, ${slotId}); } this._${slot} = value ?? null; }`,
+        );
+    }
+    return out;
+  });
+  const jsBackedFields = {
+    Material: [
+      ["blendAlpha", "number", "0"],
+      ["depthFunc", "number", "3"],
+      ["stencilWriteMask", "number", "0xff"],
+      ["stencilFunc", "number", "519"],
+      ["stencilRef", "number", "0"],
+      ["stencilFuncMask", "number", "0xff"],
+      ["stencilFail", "number", "7680"],
+      ["stencilZFail", "number", "7680"],
+      ["stencilZPass", "number", "7680"],
+      ["stencilWrite", "boolean", "false"],
+      ["clipIntersection", "boolean", "false"],
+      ["clipShadows", "boolean", "false"],
+      ["precision", '("highp" | "mediump" | "lowp") | null', "null"],
+      ["dithering", "boolean", "false"],
+      ["allowOverride", "boolean", "true"],
+    ],
+    MeshBasicMaterial: [
+      ["combine", "number", "0"],
+      ["lightMapIntensity", "number", "1"],
+      ["reflectivity", "number", "1"],
+      ["refractionRatio", "number", "0.98"],
+      ["wireframe", "boolean", "false"],
+      ["wireframeLinecap", '"round" | "bevel" | "miter"', '"round"'],
+      ["wireframeLinejoin", '"round" | "bevel" | "miter"', '"round"'],
+      ["wireframeLinewidth", "number", "1"],
+    ],
+    MeshStandardMaterial: [
+      ["displacementBias", "number", "0"],
+      ["displacementScale", "number", "1"],
+      ["lightMapIntensity", "number", "1"],
+      ["normalMapType", "number", "0"],
+      ["wireframe", "boolean", "false"],
+      ["wireframeLinecap", '"round" | "bevel" | "miter"', '"round"'],
+      ["wireframeLinejoin", '"round" | "bevel" | "miter"', '"round"'],
+      ["wireframeLinewidth", "number", "1"],
+    ],
+  };
+  for (const [clsName, specs] of Object.entries(jsBackedFields)) {
+    patchClassSection(clsName, (block) => {
+      let out = block;
+      for (const [field, tsType, defVal] of specs) {
+        const re = new RegExp(`  get ${escapeRe(field)}\\(\\): [^\\n]+\\n  set ${escapeRe(field)}\\([^\\n]+`);
+        if (re.test(out)) {
+          out = out.replace(
+            re,
+            `  private _${field}: ${tsType} = ${defVal};\n  get ${field}(): ${tsType} { return this._${field}; }\n  set ${field}(value: ${tsType}) { this._${field} = value; }`,
+          );
+        }
+      }
+      return out;
+    });
+  }
+
+  // Redirect or guard the 7 Three.js classes whose constructors are not natively bound as standalone C++ types.
+  const object3dId = nameIdOf("Object3D");
+  const meshBasicMatId = nameIdOf("MeshBasicMaterial");
+  const materialId = nameIdOf("Material");
+  if (materialId >= 0) {
+    patchClassSection("Material", (block) =>
+      block.replace(
+        `construct(${materialId}, 0)`,
+        meshBasicMatId >= 0
+          ? `construct(${meshBasicMatId}, 0)`
+          : `(((): Handle => { throw new Error("TN_NATIVE_UNSUPPORTED Material"); })())`,
+      ),
+    );
+  }
+  const eventDispatcherId = nameIdOf("EventDispatcher");
+  if (eventDispatcherId >= 0) {
+    patchClassSection("EventDispatcher", (block) =>
+      block.replace(
+        `construct(${eventDispatcherId}, 0)`,
+        object3dId >= 0
+          ? `construct(${object3dId}, 0)`
+          : `(((): Handle => { throw new Error("TN_NATIVE_UNSUPPORTED EventDispatcher"); })())`,
+      ),
+    );
+  }
+  const audioListenerId = nameIdOf("AudioListener");
+  if (audioListenerId >= 0) {
+    patchClassSection("AudioListener", (block) =>
+      block.replace(
+        `construct(${audioListenerId}, 0)`,
+        object3dId >= 0
+          ? `construct(${object3dId}, 0)`
+          : `(((): Handle => { throw new Error("TN_NATIVE_UNSUPPORTED AudioListener"); })())`,
+      ),
+    );
+  }
+  for (const audioFn of ["makeAudio", "makePositionalAudio"]) {
+    if (source.includes(`function ${audioFn}(`)) {
+      section(`function ${audioFn}(`, "\n}\n", (block) =>
+        block.replace(
+          /pushObject\(listener\);\s*return construct\(\d+, \d+\);/,
+          object3dId >= 0
+            ? `void listener;\n  return construct(${object3dId}, 0);`
+            : `void listener;\n  throw new Error("TN_NATIVE_UNSUPPORTED ${audioFn}");`,
+        ),
+      );
+    }
+  }
+  const nodeId = nameIdOf("Node");
+  if (nodeId >= 0) {
+    patchClassSection("Node", (block) =>
+      block.replace(
+        `construct(${nodeId}, 0)`,
+        `(((): Handle => { throw new Error("TN_NATIVE_UNSUPPORTED Node"); })())`,
+      ),
+    );
+  }
+  if (source.includes("function makeAnimationAction(")) {
+    section("function makeAnimationAction(", "\n}\n", (block) =>
+      block.replace(
+        /pushObject\(mixer\);[\s\S]*?return construct\(\d+, \d+\);/,
+        `void mixer;\n  void clip;\n  void localRoot;\n  void blendMode;\n  throw new Error("TN_NATIVE_UNSUPPORTED AnimationAction: use AnimationMixer.clipAction");`,
+      ),
+    );
+  }
+
   // GLBs arrive as native handles without an existing TS wrapper. A base
   // Material would hide the actual colour and texture and fail checked casts.
   const typeId=source.match(/export class Material extends [\s\S]*?get type\(\): string \{ get\(this.handle, (\d+)\);/)?.[1];
   if(!typeId)throw new Error("TN_PLAYER_MATERIAL_TYPE");
+  const ctorHandleCall = (clsName) => {
+    const clsRe = new RegExp(`export class ${escapeRe(clsName)}(?:<[^>]*>)? extends [^{]+\\{([\\s\\S]*?)\\n\\}`);
+    const body = clsRe.exec(source)?.[1];
+    if (!body) return null;
+    const ctors = [...body.matchAll(/^  constructor\(([^)]*)\)\s*\{/gm)];
+    const impl = ctors.at(-1);
+    if (!impl) return null;
+    const params = impl[1].split(",").map((s) => s.trim()).filter(Boolean);
+    return `new ${clsName}(${[...Array(Math.max(0, params.length - 1)).fill("undefined"), "handle"].join(", ")})`;
+  };
+  const materialClasses = [
+    "MeshStandardMaterial", "MeshPhysicalMaterial", "MeshBasicMaterial",
+    "MeshStandardNodeMaterial", "MeshPhysicalNodeMaterial", "MeshBasicNodeMaterial",
+    "MeshLambertMaterial", "MeshPhongMaterial", "SpriteMaterial", "SpriteNodeMaterial",
+    "LineBasicMaterial", "PointsMaterial", "NodeMaterial",
+  ];
+  const materialBranches = materialClasses
+    .map((cls) => [cls, ctorHandleCall(cls)])
+    .filter(([, call]) => call !== null)
+    .map(([cls, call]) => `      if(type===${JSON.stringify(cls)})return ${call};`)
+    .join("\n");
   section("function adoptMaterial(", "\n}", block=>block.replace(
     "if (known === undefined) return new Material(handleOf(id));",
     `if (known === undefined) {
       const handle=handleOf(id);
       get(handle,${typeId});
       const type=resultText();
-      if(type==="MeshStandardMaterial")return new MeshStandardMaterial(undefined,handle);
-      if(type==="MeshPhysicalMaterial")return new MeshPhysicalMaterial(undefined,handle);
-      if(type==="MeshBasicMaterial")return new MeshBasicMaterial(undefined,handle);
+${materialBranches}
       return new Material(handle);
     }`));
+
+  const objClasses = [
+    "Bone", "Group", "Mesh", "SkinnedMesh", "InstancedMesh", "BatchedMesh", "LOD",
+    "Line", "LineLoop", "LineSegments", "Points", "Sprite", "Scene",
+    "PerspectiveCamera", "OrthographicCamera", "Camera",
+    "AmbientLight", "DirectionalLight", "PointLight", "SpotLight", "HemisphereLight",
+  ];
+  const objBranchesAdopt = objClasses
+    .map((cls) => [cls, ctorHandleCall(cls)])
+    .filter(([, call]) => call !== null)
+    .map(([cls, call]) => `    if (type === ${JSON.stringify(cls)}) return ${call};`)
+    .join("\n");
+  const objTypeId = source.match(/export class Object3D extends [\s\S]*?get type\(\): string \{ get\(this\.handle, (\d+)\);/)?.[1];
+  if (objTypeId && source.includes("function adoptObject3D(")) {
+    section("function adoptObject3D(", "\n}", (block) =>
+      block.replace(
+        "if (known === undefined) return new Object3D(handleOf(id));",
+        `if (known === undefined) {\n    const handle = handleOf(id);\n    get(handle, ${objTypeId});\n    const type = resultText();\n${objBranchesAdopt}\n    return new Object3D(handle);\n  }`,
+      ),
+    );
+  }
+  const objBranchesChild = objClasses
+    .map((cls) => [cls, ctorHandleCall(cls)])
+    .filter(([, call]) => call !== null)
+    .map(([cls, call]) => `      else if (type === ${JSON.stringify(cls)}) child = ${call};`)
+    .join("\n");
+  if (source.includes("readModelChildren(): void {")) {
+    section("  readModelChildren(): void {", "\n  }", (block) =>
+      block.replace(
+        /let child: Object3D;[\s\S]*?else child = new Object3D\(handle\);/,
+        `let child: Object3D;\n      if (false) child = new Object3D(handle);\n${objBranchesChild}\n      else child = new Object3D(handle);`,
+      ),
+    );
+  }
   // The pinned generator only lends required point arrays. Preserve omitted vs empty
   // profiles so the engine can select its own defaults (notably LatheGeometry).
   for (const name of ["Path", "Shape", "SplineCurve", "LatheGeometry", "CatmullRomCurve3"]) {
@@ -565,7 +813,7 @@ export function finishCatalog(gen) {
   }`,
     ),
   );
-  writeFileSync(path, `import { pushBones, pushMaterials } from "./support.js";\n${source}`);
+  writeFileSync(path, `import { pushBones, pushMaterials, pushTracks } from "./support.js";\n${source}`);
   // three's Vector3 methods accept any Vector3Like structurally; the generated JS bodies
   // already read x/y/z, so widen the parameter contract to match the web build.
   for (const supportPath of [join(gen, "support.ts"), join(gen, "..", "support.ts")]) {
