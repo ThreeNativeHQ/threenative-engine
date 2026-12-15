@@ -13,6 +13,7 @@ const {
   jobLog,
   promotionCommentBody,
   queuePullNumber,
+  reportCompletedRun,
   showsEveryRed,
 } = await import(new URL("../ci-queue-watch.mjs", import.meta.url).href);
 const script = new URL("../ci-queue-watch.mjs", import.meta.url).pathname;
@@ -428,6 +429,76 @@ describe("PRD-901 a promotion board shows every red in one round", () => {
     expect(showsEveryRed("develop")).toBe(false);
     expect(showsEveryRed("")).toBe(false);
     expect(showsEveryRed(undefined)).toBe(false);
+  });
+
+  it("reports a promotion board's red legs after completion without holding a runner", () => {
+    const comments: { number: number | string; body: string }[] = [];
+    const result = reportCompletedRun({
+      repository: "o/r",
+      runId: 99,
+      baseRef: "main",
+      queueRef: "",
+      pullNumber: "689",
+      signatures: "",
+      jobs: [job("budgets", "failure"), job("test", "cancelled"), job("scope", "success")],
+      readLog: () => "AssertionError: real red",
+      comment: (number: number | string, body: string) => comments.push({ number, body }),
+    });
+    expect(result.commented).toBe(true);
+    expect(comments).toHaveLength(1);
+    expect(comments[0]?.number).toBe(689);
+    expect(comments[0]?.body).toContain("budgets");
+    expect(comments[0]?.body).toContain("test");
+  });
+
+  it("names a merge-queue board's first red leg in one comment once it completes", () => {
+    const comments: { number: number | string; body: string }[] = [];
+    const result = reportCompletedRun({
+      repository: "o/r",
+      runId: 99,
+      baseRef: "develop",
+      queueRef: `refs/heads/gh-readonly-queue/develop/pr-541-${"a".repeat(40)}`,
+      pullNumber: undefined,
+      signatures: "",
+      jobs: [
+        job("typecheck", "failure", "2026-10-23T00:03:00Z"),
+        job("test-unit (2/4)", "failure", "2026-10-23T00:05:00Z"),
+      ],
+      readLog: () => "AssertionError: real red",
+      comment: (number: number | string, body: string) => comments.push({ number, body }),
+    });
+    expect(result.commented).toBe(true);
+    expect(String(comments[0]?.number)).toBe("541");
+    expect(comments[0]?.body).toContain("typecheck");
+  });
+
+  it("leaves an infra-only red to the janitor and stays silent on a green board", () => {
+    const comments: unknown[] = [];
+    const infra = reportCompletedRun({
+      repository: "o/r",
+      runId: 99,
+      baseRef: "develop",
+      queueRef: `refs/heads/gh-readonly-queue/develop/pr-541-${"a".repeat(40)}`,
+      pullNumber: undefined,
+      signatures: "ERR_CONNECTION_REFUSED",
+      jobs: [job("typecheck", "failure")],
+      readLog: () => "ERR_CONNECTION_REFUSED",
+      comment: (number: number, body: string) => comments.push({ number, body }),
+    });
+    expect(infra.commented).toBe(false);
+    const green = reportCompletedRun({
+      repository: "o/r",
+      runId: 99,
+      baseRef: "main",
+      queueRef: "",
+      pullNumber: "689",
+      signatures: "",
+      jobs: [job("scope", "success")],
+      readLog: () => "",
+      comment: (number: number, body: string) => comments.push({ number, body }),
+    });
+    expect(green.commented).toBe(false);
+    expect(comments).toEqual([]);
   });
 
   it("states the round, every leg and the run in the comment", () => {

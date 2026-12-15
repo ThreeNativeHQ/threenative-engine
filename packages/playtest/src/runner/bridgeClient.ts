@@ -3,6 +3,7 @@ import {
   PLAYTEST_ASSERTION_REGISTRY,
   PLAYTEST_ADVANCE_TICK_BUDGET_MS,
   PLAYTEST_PROTOCOL_LIMITS,
+  PLAYTEST_SOFTWARE_FRAME_HEADROOM_MS,
   PLAYTEST_STARTUP_COMPILE_BUDGET_MS,
   PLAYTEST_STARTUP_READY_TIMEOUT_MS,
   PLAYTEST_PROTOCOL_VERSION,
@@ -64,6 +65,7 @@ export interface IBridgeTransport {
 export function advanceTimeoutMs(
   ticks: number,
   perTickMs: number = PLAYTEST_ADVANCE_TICK_BUDGET_MS,
+  headroomMs = 0,
 ): number {
   const requested = Number.isFinite(ticks) && ticks > 0 ? ticks : 0;
   // The base covers first-use compilation, not just a round trip. `warmupFrames` advances before
@@ -75,8 +77,14 @@ export function advanceTimeoutMs(
   return (
     PLAYTEST_PROTOCOL_LIMITS.operationTimeoutMs +
     PLAYTEST_STARTUP_COMPILE_BUDGET_MS +
+    headroomMs +
     requested * perTickMs
   );
+}
+
+/** One advance/frame budget on a declared software adapter (PRD-987). */
+export function softwareAdvanceTimeoutMs(ticks: number): number {
+  return advanceTimeoutMs(ticks, PLAYTEST_ADVANCE_TICK_BUDGET_MS, PLAYTEST_SOFTWARE_FRAME_HEADROOM_MS);
 }
 
 export class PlaytestBridgeError extends Error {
@@ -139,6 +147,7 @@ export async function connectPlaytestBridge(
   page: Page,
   scenario: IPlaytestScenario,
   timeoutMs: number = PLAYTEST_PROTOCOL_LIMITS.operationTimeoutMs,
+  software = false,
 ): Promise<IPlaytestBridgeClient | undefined> {
   // The transport keeps the operation budget; the bridge wait gets the startup one. They were the
   // same value, which meant an application's whole first-use compilation had to fit inside a
@@ -146,8 +155,9 @@ export async function connectPlaytestBridge(
   return connectPlaytestBridgeTransport(
     new PlaywrightTransport(page, timeoutMs),
     scenario,
-    bridgeWaitTimeoutMs(timeoutMs),
+    bridgeWaitTimeoutMs(timeoutMs, software),
     "browser",
+    software,
   );
 }
 
@@ -166,8 +176,14 @@ export async function connectPlaytestBridge(
  */
 export function bridgeWaitTimeoutMs(
   operationMs: number = PLAYTEST_PROTOCOL_LIMITS.operationTimeoutMs,
+  software = false,
 ): number {
-  return operationMs + PLAYTEST_STARTUP_COMPILE_BUDGET_MS;
+  const budget = operationMs + PLAYTEST_STARTUP_COMPILE_BUDGET_MS;
+  // PRD-987: a declared software adapter (SwiftShader) may still be compiling the page long after
+  // the compile bound — rain's terrain cook plus pipeline compile exceeded 20s on a hosted runner
+  // and was reported as TN_PLAYTEST_BRIDGE_MISSING with frames: 0 while the page was still booting.
+  // The bridge wait on that lane gets the full startup readiness window instead.
+  return software ? Math.max(budget, PLAYTEST_STARTUP_READY_TIMEOUT_MS) : budget;
 }
 
 export async function connectPlaytestBridgeTransport(
@@ -175,6 +191,7 @@ export async function connectPlaytestBridgeTransport(
   scenario: IPlaytestScenario,
   timeoutMs: number = bridgeWaitTimeoutMs(),
   target?: string,
+  software = false,
 ): Promise<IPlaytestBridgeClient | undefined> {
   const required = requiredPlaytestCapabilities(scenario, target);
   const bridgeRequired = missingPlaytestCapabilities(required, transport.capabilities);
@@ -252,7 +269,10 @@ export async function connectPlaytestBridgeTransport(
       const { onSamples, ...wire } = options ?? {};
       // Scaled by the work requested, not fixed. See PLAYTEST_ADVANCE_TICK_BUDGET_MS.
       const result = await transport.call<{ samples?: unknown; simulationMs?: unknown; ticks?: unknown } | undefined>(
-        "advance", ticks, advanceTimeoutMs(ticks), options === undefined ? undefined : wire,
+        "advance",
+        ticks,
+        software ? softwareAdvanceTimeoutMs(ticks) : advanceTimeoutMs(ticks),
+        options === undefined ? undefined : wire,
       );
       if (wire.sample !== undefined) {
         // Asked for samples and got none is a bridge that ignored the request, not an empty path.

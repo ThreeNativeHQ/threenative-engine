@@ -13,9 +13,14 @@
   },
   "steps": [
     {
-      "kind": "wait",
       "label": "lod-and-pool",
-      "waitFrames": 90
+      "waitForResource": {
+        "id": "state",
+        "path": "residencyGeneration",
+        "gte": 1
+      },
+      "timeoutMs": 30000,
+      "release": true
     },
     {
       "kind": "input",
@@ -25,9 +30,19 @@
       "release": true
     },
     {
-      "kind": "wait",
       "label": "expired",
-      "waitFrames": 180
+      "waitForResource": {
+        "id": "state",
+        "path": "active",
+        "lte": 0
+      },
+      "timeoutMs": 30000,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "settled-frame",
+      "waitFrames": 10
     }
   ],
   "assert": {

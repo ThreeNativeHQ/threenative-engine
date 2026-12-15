@@ -5,6 +5,9 @@ import { describe, expect, it } from "vitest";
 import { makeTempDirSync } from "../../test-support/temp-dir.js";
 
 const { selectionPlan } = await import(new URL("../ci-change-scope.mjs", import.meta.url).href);
+const { templateBucketJobName } = await import(
+  new URL("../ci/template-buckets.mjs", import.meta.url).href
+);
 
 const repo = path.resolve(import.meta.dirname, "../..");
 const RUN_ID = 42;
@@ -52,7 +55,7 @@ function git(cwd: string, args: string[], input?: string) {
  * `sourceBaseHasRuntime` makes the pull request's own diff prose only (its base already held the
  * runtime file), while the queue's diff from an older base is not: the shape of a narrowed source.
  */
-function fixture({ sourceBaseHasRuntime = false } = {}): IFixture {
+function fixture({ sourceBaseHasRuntime = false, mainAhead = false } = {}): IFixture {
   const root = makeTempDirSync("threenative-queue-reuse-");
   const work = path.join(root, "work");
   const origin = path.join(root, "origin.git");
@@ -80,7 +83,19 @@ function fixture({ sourceBaseHasRuntime = false } = {}): IFixture {
   const tree = git(work, ["rev-parse", `${head}^{tree}`]);
   const commitTree = (treeSha: string, parents: string[]) =>
     git(work, ["commit-tree", treeSha, ...parents.flatMap((parent) => ["-p", parent]), "-m", "c"]);
-  const merged = commitTree(tree, [pullBase, head]);
+  const merged = mainAhead
+    ? (() => {
+        // Main holds a commit the pull request head does not: a release that was never merged
+        // back into develop. The board tested the merge candidate, whose tree is the promotion's.
+        git(work, ["checkout", "--quiet", "--detach", base]);
+        const mainTip = commit({ "MAIN.md": "# released\n" }, "main-only release commit");
+        git(work, ["checkout", "--quiet", "--detach", mainTip]);
+        git(work, ["merge", "--quiet", "--no-ff", "--no-edit", head]);
+        const mergedMain = git(work, ["rev-parse", "HEAD"]);
+        git(work, ["checkout", "--quiet", "--detach", base]);
+        return mergedMain;
+      })()
+    : commitTree(tree, [pullBase, head]);
   const queue = commitTree(tree, [base]);
   const moved = commit({ "src/other.ts": "export {};\n" }, "one more file");
   const queueMoved = commitTree(git(work, ["rev-parse", `${moved}^{tree}`]), [base]);
@@ -112,6 +127,10 @@ interface IStub {
   carriedIntegration?: boolean;
   webReference?: string;
   fail?: boolean;
+  /** A trailing, non-gating job that has not finished while the gating jobs already concluded. */
+  trailingInFlight?: boolean;
+  /** `ci-required` itself is still running, so the board's verdict is not in. */
+  verdictInFlight?: boolean;
 }
 
 function boardJobs(base: string): string[] {
@@ -121,8 +140,11 @@ function boardJobs(base: string): string[] {
     if (!job.required) continue;
     if (name === "test-unit") {
       for (const shard of plan.unitMatrix.shard) names.push(`test-unit (${shard})`);
-    } else if (name === "template-nonvisual" || name === "template-engine-cost") {
-      for (const t of plan.templateMatrix.template) names.push(`${name} (${t})`);
+    } else if (name === "template-nonvisual") {
+      for (const bucket of plan.templateBuckets.bucket)
+        names.push(`template-nonvisual (${bucket})`);
+    } else if (name === "template-engine-cost") {
+      for (const t of plan.templateMatrix.template) names.push(`template-engine-cost (${t})`);
     } else if (name === "golden-path-template") {
       for (const t of plan.goldenMatrix.template) names.push(`golden-path-template (${t})`);
     } else names.push(name === "integration" ? "integration / fog-native" : name);
@@ -159,7 +181,18 @@ function stubApi(f: IFixture, stub: IStub = {}): void {
     "run-summary",
   ].map((name) => ({
     name,
-    conclusion: name === "ci-required" ? (stub.verdict ?? "success") : "success",
+    status:
+      (name === "run-summary" && stub.trailingInFlight) ||
+      (name === "ci-required" && stub.verdictInFlight)
+        ? "in_progress"
+        : "completed",
+    conclusion:
+      (name === "run-summary" && stub.trailingInFlight) ||
+      (name === "ci-required" && stub.verdictInFlight)
+        ? null
+        : name === "ci-required"
+          ? (stub.verdict ?? "success")
+          : "success",
     labels: ["ubuntu-latest"],
     runner_name: "GitHub Actions 1",
   }));
@@ -298,7 +331,7 @@ describe("PRD-730 the merge queue reuses a green run of the same tree", () => {
     ["still running", { conclusion: "", status: "in_progress" }],
     ["superseded by a newer red run", { newer: [{ conclusion: "failure" }] }],
     ["red in ci-required", { verdict: "failure" }],
-    ["missing a matrix leg", { missing: ["template-nonvisual (rain)"] }],
+    ["missing a matrix leg", { missing: [templateBucketJobName("rain")] }],
     ["missing a board job", { missing: ["golden-path"] }],
     ["from a candidate that is not the head merged with its base", { candidate: "queue" }],
     ["from a candidate of another tree", { candidate: "c".repeat(40) }],
@@ -436,6 +469,41 @@ describe("PRD-630 a main push rests on the green board of its promotion pull req
     const plan = main(f, { head: moved });
     expect(plan.selection).toBe("full");
     expect(plan.reason).toContain("differs from the head of its promotion");
+  });
+
+  // PRD-987 bug B: main held a commit never merged back into develop, so the promotion merge tree
+  // differed from its pull request head's tree. The board tested the merge candidate, whose tree
+  // is exactly the tree being promoted.
+  it("reuses a promotion whose merge tree differs from the pull request head tree", () => {
+    const f = fixture({ mainAhead: true });
+    stubApi(f, { event: "pull_request" });
+    const plan = main(f);
+    expect(plan).toMatchObject({ selection: "reused", reusedRunId: RUN_ID });
+  });
+
+  // PRD-987 bug A: the promotion board's required gates concluded green while a trailing reporting
+  // job kept the run in_progress when main merged.
+  it("reuses a promotion board whose trailing non-gating job is still running", () => {
+    const f = fixture();
+    stubApi(f, {
+      event: "pull_request",
+      status: "in_progress",
+      conclusion: "",
+      trailingInFlight: true,
+    });
+    const plan = main(f);
+    expect(plan).toMatchObject({ selection: "reused", reusedRunId: RUN_ID });
+  });
+
+  it("runs the board when an in-flight promotion board has not concluded ci-required", () => {
+    const f = fixture();
+    stubApi(f, {
+      event: "pull_request",
+      status: "in_progress",
+      conclusion: "",
+      verdictInFlight: true,
+    });
+    expect(main(f).selection).toBe("full");
   });
 
   it("runs the board on a main commit that is no merge", () => {

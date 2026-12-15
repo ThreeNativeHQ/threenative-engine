@@ -15,6 +15,7 @@ import { pathToFileURL } from "node:url";
 // disagrees with its name, so a README or a stray file never becomes a template leg.
 import { TEMPLATE_NAMES } from "./ci-change-scope.mjs";
 import { integrationGitSelection } from "./ci-integration-scope.mjs";
+import { gpuTemplateBucketInventory, templateBucketInventory } from "./ci/template-buckets.mjs";
 
 export const ADMISSION_NAMESPACES = Object.freeze(["ci", "integration", "native"]);
 
@@ -38,7 +39,7 @@ const INVENTORY = Object.freeze({
     "test-playtest": Object.freeze([null]),
     strata: Object.freeze([null]),
     "golden-path-template": Object.freeze(["starter", "platformer"]),
-    "template-nonvisual": Object.freeze(TEMPLATE_NAMES),
+    "template-nonvisual": Object.freeze(templateBucketInventory()),
     "template-engine-cost": Object.freeze(TEMPLATE_NAMES),
     "native-engine": Object.freeze([null]),
   }),
@@ -84,8 +85,7 @@ const INVENTORY_SET = new Set(
 const GPU_RUNNER_INSTANCES = new Set([
   "ci:benchmark",
   "ci:strata",
-  "ci:template-nonvisual:racing",
-  "ci:template-nonvisual:rain",
+  ...gpuTemplateBucketInventory().map((bucket) => `ci:template-nonvisual:${bucket}`),
 ]);
 
 // Two integration jobs gate on a lane output whose name differs from the job id.
@@ -204,9 +204,9 @@ export function selectInstances(plan, integrationLanes = {}) {
       if (INVENTORY.ci["golden-path-template"].includes(template))
         ids.push(`ci:golden-path-template:${template}`);
   if (job["template-nonvisual"]?.required)
-    for (const template of plan?.templateMatrix?.template ?? [])
-      if (INVENTORY.ci["template-nonvisual"].includes(template))
-        ids.push(`ci:template-nonvisual:${template}`);
+    for (const bucket of plan?.templateBuckets?.bucket ?? [])
+      if (INVENTORY.ci["template-nonvisual"].includes(bucket))
+        ids.push(`ci:template-nonvisual:${bucket}`);
   if (job["template-engine-cost"]?.required)
     for (const template of plan?.templateMatrix?.template ?? [])
       if (INVENTORY.ci["template-engine-cost"].includes(template))

@@ -28,6 +28,7 @@ import {
   validationProfile,
   withCarriedLegs,
 } from "./ci/reuse.mjs";
+import { templateBucketsFor } from "./ci/template-buckets.mjs";
 import { templateNames } from "./lib/repo-inventory.mjs";
 
 // The classifier and the run-reuse rules live in ./ci/classify.mjs and ./ci/reuse.mjs. This module
@@ -260,6 +261,13 @@ export function selectionPlan(
   const nativeTier = qualification
     ? "full"
     : validationProfile({ baseRef: target, nativeRequired: native }).native;
+  const templateTemplates = full
+    ? representative
+      ? [...new Set(["starter", ...changedTemplates(files)])].sort()
+      : TEMPLATE_NAMES
+    : template
+      ? changedTemplates(files)
+      : ["starter"];
   return {
     version: 2,
     qualification,
@@ -278,15 +286,9 @@ export function selectionPlan(
     // board, or a whole qualification. Derived, so `validatePlan` can recompute it.
     lane: review ? "review" : full && (qualification || target !== "develop") ? "full" : "queue",
     unitMatrix: { shard: ciLane || template || review ? ["1/1"] : ["1/4", "2/4", "3/4", "4/4"] },
-    templateMatrix: {
-      template: full
-        ? representative
-          ? [...new Set(["starter", ...changedTemplates(files)])].sort()
-          : TEMPLATE_NAMES
-        : template
-          ? changedTemplates(files)
-          : ["starter"],
-    },
+    templateMatrix: { template: templateTemplates },
+    // PRD-987: the `template-nonvisual` matrix is buckets of kits, not one job per kit.
+    templateBuckets: templateBucketsFor(templateTemplates),
     goldenMatrix: {
       template: template
         ? changedTemplates(files).slice(0, 1)
@@ -362,6 +364,7 @@ export function validatePlan(value) {
     "nativeTier",
     "lane",
     "templateMatrix",
+    "templateBuckets",
     "goldenMatrix",
     "unitMatrix",
     "carriedJobs",
