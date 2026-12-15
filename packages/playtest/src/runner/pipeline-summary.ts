@@ -644,17 +644,18 @@ export function summarizePipelineCapture(capture: IPipelineCapture): IPipelineSu
     }
   }
   const source = capture.source;
+  const { nodeBuilds, ...deviceCounts } = capture.counts;
   const nodeBuildsAfterWarmUpSettled =
-    capture.warmUpSettled === undefined || capture.counts.nodeBuilds === undefined || capture.nodeBuildsObserved === false
+    capture.warmUpSettled === undefined || nodeBuilds === undefined || capture.nodeBuildsObserved === false
       ? undefined
-      : capture.counts.nodeBuilds - capture.warmUpSettled.nodeBuilds;
+      : nodeBuilds - capture.warmUpSettled.nodeBuilds;
   const firstSceneDraw = capture.firstSceneDraw ?? capture.firstPresent;
   return {
     adapter: capture.adapter,
     ...(capture.boundary === undefined ? {} : { boundary: capture.boundary }),
     build: capture.build,
     complete: capture.complete,
-    counts: capture.counts,
+    counts: capture.nodeBuildsObserved === false ? deviceCounts : capture.counts,
     createdPipelines: capture.events.filter(({ status }) => status === "created").length,
     contributors: [...contributorMap.values()].sort(compareContributor),
     incompleteReasons: capture.incompleteReasons,
@@ -754,7 +755,7 @@ export function formatPipelineSummary(summary: IPipelineSummary): string {
     for (const contributor of summary.contributors.slice(0, 5)) {
       lines.push(
         `  ${contributor.label.padEnd(28)} ${contributor.creations} request(s), ` +
-          `${contributor.nodeBuilds} node build(s), ${formatService(contributor.serviceMs)} service`,
+          `${summary.counts.nodeBuilds === undefined ? "unreported" : contributor.nodeBuilds} node build(s), ${formatService(contributor.serviceMs)} service`,
       );
     }
   }

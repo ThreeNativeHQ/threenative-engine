@@ -159,7 +159,9 @@ All later acceptance depends on re-running the actual game against the integrate
   or explicitly unknown provenance, across browser and native desktop.
 - [ ] Pixel 8 timing retains raw observations, thermal/adapter identity, queue versus service time,
   and shader-size correlation; no causal or “irreducible driver cost” overclaim.
-- [ ] Doctor text/JSON and project entry point consume the same capture; missing data fails closed.
+- [x] Doctor text/JSON and project entry point consume the same capture; missing data fails closed.
+  Intel Starter live and saved-capture doctor returned an incomplete warm-up verdict in both
+  formats. The focused project doctor forwarding test passed with the exact capture argument.
 - [ ] Observation overhead is measured with collector enabled/disabled on identical builds; reject
   always-on detail capture if it measurably changes the launch under study. Keep cheap counters and
   explicit detailed capture where needed.

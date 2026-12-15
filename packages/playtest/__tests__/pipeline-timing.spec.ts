@@ -469,7 +469,7 @@ describe("pipeline timing capture", () => {
       reasons: ["device-direct-creation"],
       provenance: { unknown: true },
     };
-    const capture = parsePipelineCapture(browserCapture([
+    const raw = browserCapture([
       browserEvent({ ...direct, beforeWarmUpSettled: true }),
       browserEvent({
         ...direct,
@@ -484,7 +484,8 @@ describe("pipeline timing capture", () => {
       warmUpSettled: { boundaryMs: 3, eventsSettled: 1, renderPipelineCreations: 1, nodeBuilds: 0 },
       firstSceneDraw: { boundaryMs: 4, eventsSettled: 1 },
       nodeBuildsObserved: false,
-    }));
+    });
+    const capture = parsePipelineCapture({ ...raw, counts: { ...raw.counts, nodeBuilds: 0 } });
 
     const summary = summarizePipelineCapture(capture);
     expect(summary.complete).toBe(true);
@@ -492,6 +493,7 @@ describe("pipeline timing capture", () => {
       coverage: "incomplete",
       renderPipelineCreationsAfterWarmUpSettled: 1,
     });
+    expect(summary.counts.nodeBuilds).toBeUndefined();
     expect(summary.warmup.nodeBuildsAfterWarmUpSettled).toBeUndefined();
     expect(summary.warmup.warmedNodeBuildsAfterWarmUpSettled).toBeUndefined();
   });

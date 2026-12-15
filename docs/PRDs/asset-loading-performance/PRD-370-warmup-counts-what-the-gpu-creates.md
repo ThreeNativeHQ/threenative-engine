@@ -65,7 +65,7 @@ sequenceDiagram
 
 #### Phase 1: Shared programs and state variants count correctly
 
-- [ ] The census distinguishes shared programs from distinct pipeline states. proof: `pnpm exec vitest run packages/core/__tests__/warmup.spec.ts`
+- [x] The census distinguishes shared programs from distinct pipeline states. proof: `pnpm exec vitest run packages/core/__tests__/warmup.spec.ts`. The focused core suite passes; the real Starter readiness capture contains 88 unique programs and 106 unique device pipeline identities.
 
 Files: EDIT `packages/core/src/warmup.ts` (accounting and candidate selection),
 `packages/core/src/game.ts` (consumer), `packages/core/__tests__/warmup.spec.ts` (regressions),
@@ -84,7 +84,8 @@ and observed pipelines as separate quantities, including state-only variants.
 
 #### Phase 2: Coverage remains honest at first render and in consumers
 
-- [ ] Doctor reports missing or late observations as incomplete coverage. proof: `pnpm exec vitest run packages/playtest/__tests__/doctor.spec.ts`
+- [x] Doctor reports missing or late observations as incomplete coverage. proof: `pnpm exec vitest run packages/playtest/__tests__/doctor.spec.ts`. The doctor and pipeline parser suites pass. In the Intel Starter run, both live formats exited 1 with a complete capture and five late render creations.
+- [ ] Verify original Bayview on browser and hardware native desktop and run the full template suite. proof: original Bayview launch and `pnpm test:templates` are outstanding. The exact Bayview source is absent, the desktop adapter gate fails, and only focused Starter coverage ran in this lane.
 
 Files: EDIT `packages/core/src/game.ts` (skip/first-use report integration),
 `packages/core/__tests__/startup-ready-bound.spec.ts` (readiness controls),
@@ -109,9 +110,9 @@ progress or an indeterminate state, and doctor explains skip/late/incomplete out
 
 ## Acceptance criteria
 
-- [ ] Every live report/progress consumer distinguishes candidates, programs and actual pipelines. proof: `pnpm exec vitest run packages/playtest/__tests__/doctor.spec.ts`.
+- [x] Every live report/progress consumer distinguishes candidates, programs and actual pipelines. proof: `pnpm exec vitest run packages/playtest/__tests__/scene-overview.spec.ts packages/create-threenative/__tests__/loading-screen.spec.ts`. Doctor prints separate counts, while the loading templates use the runtime coverage status. The scene-overview tests and 26 loading-screen checks pass.
 - [x] Shared-value and state-only variants produce the correct observed identities without missed work. proof: `pnpm exec vitest run packages/core/__tests__/{pipeline-census,warmup,warmup-default,startup-timeline}.spec.ts` passed all 128 tests. The shared program fixture records one program and two device pipeline identities.
-- [ ] Skip, failure, timeout, absent observation and late work cannot masquerade as full coverage. proof: `pnpm exec vitest run packages/core/__tests__/startup-ready-bound.spec.ts`.
+- [x] Skip, failure, timeout, absent observation and late work cannot masquerade as full coverage. proof: `pnpm exec vitest run packages/core/__tests__/startup-ready-bound.spec.ts packages/core/__tests__/warmup.spec.ts packages/playtest/__tests__/pipeline-timing.spec.ts`. The focused warm-up, startup-readiness and pipeline parser tests pass. The live doctor exits 1 on observed late work, and a per-material ceiling cannot pass when material attribution is unavailable.
 - [x] PRD-360 source-lane fixes are reconciled with explicit commit evidence. proof: `pnpm exec vitest run packages/core/__tests__/{pipeline-census,warmup,warmup-default,startup-timeline}.spec.ts` passed all 128 tests. See the source, covered-pass and worker-ceiling anchors below.
 
 **Verification notes**
@@ -135,10 +136,21 @@ progress or an indeterminate state, and doctor explains skip/late/incomplete out
   Startup markers report `candidates` and `observed` directly. The v1 census
   `counts.creations` wire field counts requests, including failed and pending work. Its optional
   `firstSceneDraw` receipt carries a monotonic boundary and reconciled settled-event count.
+- Browser Starter on Intel WebGPU: production readiness passed. The census recorded 50
+  settled creations at both warm-up settlement and the first accepted scene draw. A separate
+  live doctor sample recorded five subsequent render creations and reported incomplete coverage
+  with 38 candidates, 42 warm-up program identities and 43 warm-up pipeline creations.
+  Replaying the full readiness report captured 106 successful requests, 88 distinct programs
+  and 106 pipeline identities, with 50 late render creations. Direct device work cannot satisfy
+  the older per-material ceiling because the material provenance is unknown.
+- Native desktop Starter: the React HUD scenario passed on llvmpipe with `--allow-software`.
+  Hardware proof failed `TN_PLAYTEST_SOFTWARE_ADAPTER`; `nvidia-smi` reported a driver/library
+  version mismatch with NVML 620.85. Startup reported the owned native JavaScript census
+  unavailable. No native count or timing claim is made.
 - Original town proof subject: the recorded `sandbox/prd360-bayview-live` directory is absent.
   The available alternate Bayview copy differs from the frozen source manifest. Starter kit
   tests can verify the shipped paths, but cannot close the original-town checkbox.
 
 ## Decisions
 
-2026-12-15 — The epic tracks verification instructions as notes under the repository filing rules. All product checks remain open.
+2026-12-15 — The epic tracks verification instructions as notes under the repository filing rules. The remaining original-town and full-template verification stays open.

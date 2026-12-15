@@ -425,7 +425,7 @@ function startupLine(overview: ISceneOverview): string | undefined {
             `${observed.created} created pipelines`),
     );
     if (warmup.reason !== undefined) parts.push(warmup.reason);
-    if (warmup.lateCreations !== undefined) parts.push(`${warmup.lateCreations} late creations`);
+    if (warmup.lateCreations !== undefined) parts.push(`${warmup.lateCreations} late creations through first scene draw`);
   }
   const canvas = overview.page?.canvas;
   parts.push(canvas === undefined ? "no canvas" : `canvas ${canvas.width}×${canvas.height} @${canvas.dpr}dpr`);
