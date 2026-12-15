@@ -1319,7 +1319,7 @@ describe("createRenderer", () => {
   });
 
   it("keeps Three on WebGPU when the device fails on a present adapter: TN_NO_RENDERER, never WebGL2 (PRD-984)", async () => {
-    const getContext = vi.fn(() => ({}));
+    const getContext = vi.fn((_type: string) => ({}));
     const canvas = Object.assign(testCanvas(), { getContext, setAttribute: vi.fn() });
     vi.stubGlobal("navigator", {
       gpu: {
