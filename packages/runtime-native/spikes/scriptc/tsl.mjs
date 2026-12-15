@@ -4,8 +4,8 @@ import { join } from "node:path";
 import ts from "typescript";
 import { defineWgslFn } from "../../../three-native/src/wgsl-fn.ts";
 
-const constants = "cameraNear cameraFar depth frameGroup renderGroup objectGroup screenCoordinate normalLocal modelWorldMatrix cameraPosition cameraProjectionMatrix cameraViewMatrix cameraWorldMatrix instanceIndex vertexIndex materialColor materialEmissive materialMetalness materialRoughness normalView normalWorld normalWorldGeometry positionGeometry positionLocal positionViewDirection positionWorld positionWorldDirection screenSize screenUV time deltaTime viewportLinearDepth";
-const functions = "viewportSharedTexture viewportDepthTexture bloom toneMappingColor sign log div mul sub mat2 Break Continue property mod fwidth cross atan sqrt transformNormalToView oneMinus mx_noise_float mx_worley_noise_vec2 pmremTexture abs add atomicAdd atomicStore clamp color convertToTexture cos dFdx dFdy dot exp exp2 float floor fract getViewPosition hash int ivec2 length lightShadowMatrix linearDepth log2 logarithmicDepthToViewZ luminance max min mix nodeObject normalize pow reflect renderOutput saturate saturation select sin smoothstep step texture texture3D textureLoad textureSize uint uv uvec2 varying vec2 vec3 vec4 viewZToOrthographicDepth viewZToPerspectiveDepth";
+const constants = "cameraNear cameraFar depth normalGeometry frameGroup renderGroup objectGroup screenCoordinate normalLocal modelWorldMatrix cameraPosition cameraProjectionMatrix cameraViewMatrix cameraWorldMatrix instanceIndex vertexIndex materialColor materialEmissive materialMetalness materialRoughness normalView normalWorld normalWorldGeometry positionGeometry positionLocal positionViewDirection positionWorld positionWorldDirection screenSize screenUV time deltaTime viewportLinearDepth";
+const functions = "viewportSharedTexture viewportDepthTexture bloom toneMappingColor sign log div mul sub mat2 Break Continue property mod fwidth cross atan sqrt transformNormalToView oneMinus mx_noise_float mx_worley_noise_float mx_worley_noise_vec2 pmremTexture abs add atomicAdd atomicStore clamp color convertToTexture cos dFdx dFdy dot exp exp2 float floor fract getViewPosition hash int ivec2 length lightShadowMatrix linearDepth log2 logarithmicDepthToViewZ luminance max min mix nodeObject normalize pow reflect renderOutput saturate saturation select sin smoothstep step texture texture3D textureLoad textureSize uint uv uvec2 varying vec2 vec3 vec4 viewZToOrthographicDepth viewZToPerspectiveDepth";
 const methods = "step sign cross setName subAssign log log2 dFdx dFdy reflect exp2 acos addAssign and asin atan bias ceil cos distance floor fract greaterThanEqual length lessThanEqual level mod mulAssign or sample sqrt toUint transformDirection abs add assign clamp compute div dot equal notEqual exp greaterThan lessThan max min mix mul negate normalize oneMinus pow select sin smoothstep sub toVar";
 const swizzles = "xyx xyy yxy yyx xxx yzx zyx gb ba zw rg zy x y z w xy xz yz xyz rgb r g b a";
 
@@ -187,6 +187,14 @@ export function tslRelease():void {
 }
 ${map(constants, n => `export const ${n} = tslCall("constant:${n}", 0, []);`)}
 ${map(functions, n => `export function ${n}(...args:TslArg[]):TslNode { return tslCall("${n === "saturate" ? "clamp" : n}", 0, args); }`)}
+export function perspectiveDepthToViewZ(depth:TslArg, near:TslArg, far:TslArg):TslNode {
+  const d = typeof depth === "number" ? float(depth) : depth as TslNode;
+  const n = typeof near === "number" ? float(near) : near as TslNode;
+  const f = typeof far === "number" ? float(far) : far as TslNode;
+  return n.mul(f).div(f.sub(n).mul(d).sub(f));
+}
+export const metalness = materialMetalness;
+export const roughness = materialRoughness;
 function noiseScalar(value:number | TslNode):TslNode {
   return typeof value === "number" ? float(value) : value;
 }
@@ -246,7 +254,7 @@ export function traa(input:TslNode, depth:TslNode, velocity:TslNode, camera:Came
 }
 // The factory samples the frame attachments. Explicit COLOR passes own separate targets.
 export const output = "output";
-interface ISceneMrt { output?: string; normal?: TslNode; velocity?: () => TslNode; }
+interface ISceneMrt { output?: string; normal?: TslNode; metalness?: TslNode; roughness?: TslNode; velocity?: () => TslNode; }
 export function mrt(slots:ISceneMrt):ISceneMrt {
   if (slots.output !== output || slots.normal !== normalView) throw new Error("TN_NATIVE_MRT_UNSUPPORTED");
   return slots;
@@ -291,9 +299,24 @@ export class PassNode {
       scenePasses.add(this);
       return texture(this.target.texture);
     }
+    if (name === "metalness" || name === "roughness") {
+      if (this.slots === null) throw new Error("TN_NATIVE_PASS_TEXTURE_UNSUPPORTED " + name);
+      const alpha = postTexture("normal").a;
+      const metal = alpha.greaterThan(0.125).select(alpha.mul(0.5).floor().div(7), 0);
+      const rough = alpha.greaterThan(0.125).select(alpha.sub(alpha.mul(0.5).floor().mul(2)).sub(0.25).mul(2).clamp(0,1), 1);
+      const value = name === "metalness" ? metal : rough;
+      return vec4(value, value, value, 1);
+    }
     if (name !== "output" && name !== "depth" && name !== "velocity" && !(name === "normal" && this.slots !== null))
       throw new Error("TN_NATIVE_PASS_TEXTURE_UNSUPPORTED " + name);
     return postTexture(name === "output" ? "scene" : name);
+  }
+  getViewZNode(name:string = "depth"):TslNode {
+    const depth = this.getTextureNode(name).x;
+    return cameraNear.mul(cameraFar).div(cameraFar.sub(cameraNear).mul(depth).sub(cameraFar));
+  }
+  getLinearDepthNode(name:string = "depth"):TslNode {
+    return viewZToOrthographicDepth(this.getViewZNode(name), cameraNear, cameraFar);
   }
 }
 export const scenePasses = new Set<PassNode>();

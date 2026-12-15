@@ -25,6 +25,21 @@ export function stageSceneExtras(file,edits) {
       swap(`hit.object.userData.${key} as ${type} | undefined`,`${key}Owners.get(hit.object)`);
     }
   }
+  // A Vector3 method takes a Vector3; a game's plain point record becomes one.
+  const vectorLiteral = /\.add\(\{\s*x:\s*([^,{}]+),\s*y:\s*([^,{}]+),\s*z:\s*([^,{}]+)\s*\}\)/g;
+  if (vectorLiteral.test(file.text)) {
+    edits.push([0,0,'import { Vector3 as TnVectorLiteral } from "three";\n']);
+    for (const m of file.text.matchAll(/\.add\(\{\s*x:\s*([^,{}]+),\s*y:\s*([^,{}]+),\s*z:\s*([^,{}]+)\s*\}\)/g))
+      edits.push([m.index,m.index+m[0].length,`.add(new TnVectorLiteral(${m[1]},${m[2]},${m[3]}))`]);
+  }
+  if (file.fileName.endsWith("/render/postprocessing.ts")) {
+    const type = /type OutputRenderer = \{[\s\S]*?\n\};/.exec(file.text);
+    if (type) edits.push([type.index, type.index + type[0].length, 'type OutputRenderer = import("@threenative/core").OutputRenderer;']);
+  }
+  if (file.fileName.endsWith("/entities/Player.ts") && file.text.includes('const move = script ?? ctx.input.vector("move");')) {
+    edits.push([0,0,'import { Vector2 as TnVector2 } from "three";\n']);
+    swap('const move = script ?? ctx.input.vector("move");', 'const move = script === undefined ? ctx.input.vector("move") : new TnVector2(script.x, script.y);');
+  }
   // Scriptw records snapshot accessors and reject a data-property getter; keep the live value as a method.
   if(file.fileName.endsWith("/world.ts")) swap("readonly autopilot: boolean;", "autopilot(): boolean;");
   if(file.fileName.endsWith("/scenes/Play.ts") && file.text.includes("get autopilot()")) {

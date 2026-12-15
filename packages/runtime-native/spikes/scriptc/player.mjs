@@ -557,6 +557,8 @@ export type WebGLRenderer = import("player-lifecycle").RawRenderer;
   "three/addons/geometries/RoundedBoxGeometry.js":[join(out,"gen/bindings.ts")],
   "three/addons/geometries/DecalGeometry.js":[join(out,"decal.ts")],
   "three/addons/tsl/display/TRAANode.js":[join(out,"gen/support.ts")],
+  "three/addons/tsl/display/BloomNode.js":[join(out,"gen/support.ts")],
+  "three/examples/jsm/tsl/display/BloomNode.js":[join(out,"gen/support.ts")],
  };
  if(kit.audio) paths["player-audio"]=[join(packages,"runtime-native/spikes/scriptc/audio.ts")];
  if(kit.spells) paths["@threenative/core/spells"]=[join(out,"spells/index.ts")];

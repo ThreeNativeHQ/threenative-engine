@@ -431,6 +431,7 @@ declare function playerReadTarget(
   out: Uint8Array,
 ): number;
 declare function playerOutput(mapping: number, exposure: number, custom: number): number;
+declare function playerSetPostGraph(graph: number): number;
 export type OutputRenderer = KitRenderer;
 
 export function alwaysRender(object: Object3D, enabled = true): void {
@@ -1185,6 +1186,44 @@ export class KitRenderer {
   // Seconds the drawn frame stands for: wall time live, 1/60 on a fixed-step clock (pass 0).
   frameSeconds = 1 / 60;
   private drawnAt = 0;
+  private customOutput: TslNode | null = null;
+  private syncedToneMapping = -1;
+  private syncedExposure = 0;
+  private syncOutput(): void {
+    const mapping = this.raw.toneMapping;
+    const exposure = this.raw.toneMappingExposure;
+    if (mapping === this.syncedToneMapping && exposure === this.syncedExposure) return;
+    const custom = mapping === CustomToneMapping ? nativeFilmic(COLOR_GRADE).nodeId : 0;
+    if (!playerOutput(mapping, exposure, custom)) throw new Error("TN_NATIVE_OUTPUT");
+    this.syncedToneMapping = mapping;
+    this.syncedExposure = exposure;
+  }
+  setOutputNode(
+    node: TslNode | null,
+    _worldPass?: unknown,
+    options?: { outputColorTransform?: boolean },
+  ): { isCurrent(): boolean; dispose(): void } {
+    const graph =
+      node === null
+        ? null
+        : options?.outputColorTransform === false
+          ? pipelineOutput(node, 0)
+          : node;
+    if (!playerSetPostGraph(graph ? graph.nodeId : 0)) throw new Error("TN_NATIVE_POST_GRAPH");
+    this.customOutput = graph;
+    this.syncOutput();
+    return {
+      isCurrent: () => this.customOutput === graph,
+      dispose: () => {
+        if (this.customOutput === graph) this.clearOutputNode();
+      },
+    };
+  }
+  clearOutputNode(_expectedNode?: unknown): void {
+    if (this.customOutput === null) return;
+    this.customOutput = null;
+    if (!playerSetPostGraph(0)) throw new Error("TN_NATIVE_POST_GRAPH");
+  }
   drawClock(seconds: number): void {
     this.frameSeconds =
       seconds > 0 && this.drawnAt > 0 ? Math.max(0, seconds - this.drawnAt) : 1 / 60;
@@ -1195,6 +1234,7 @@ export class KitRenderer {
     this.renderTarget(pass.renderTarget, pass.scene, pass.camera);
   }
   draw(scene: World, camera: Camera, render: (world: World, camera: Camera) => number): number {
+    this.syncOutput();
     refreshStaticTransforms();
     for (const pass of [...scenePasses]) this.drawPass(pass);
     const meter = this.meter;
@@ -1227,6 +1267,8 @@ export class KitRenderer {
   output(mapping: number, exposure: number, grade: IColorGrade = COLOR_GRADE): void {
     const custom = mapping === CustomToneMapping ? nativeFilmic(grade).nodeId : 0;
     if (!playerOutput(mapping, exposure, custom)) throw new Error("TN_NATIVE_OUTPUT");
+    this.syncedToneMapping = mapping;
+    this.syncedExposure = exposure;
     this.raw.toneMapping = mapping;
     this.raw.toneMappingExposure = exposure;
   }

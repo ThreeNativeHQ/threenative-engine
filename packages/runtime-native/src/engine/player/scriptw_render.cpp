@@ -577,6 +577,18 @@ extern "C" uint32_t playerOutput(double mapping, double exposure, double customI
     return 0;
 }
 
+// three's RenderPipeline / renderer.setOutputNode on the main player renderer.
+extern "C" uint32_t playerSetPostGraph(double graphId) try {
+    if (!(graphId >= 0 && graphId <= 9007199254740991. && graphId == std::floor(graphId))) return 0;
+    auto graph = graphId ? tn::abi::tslNode(tn_context(), static_cast<uint64_t>(graphId)) : shader::graph::Node{};
+    if (graphId && !graph) return 0;
+    playerRenderer().renderer.setPostGraph(graph);
+    return 1;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "TN_NATIVE_POST_GRAPH: %s\n", error.what());
+    return 0;
+}
+
 // One synchronous rig. The mixer owns stride history across steady ticks, as on V8.
 extern "C" uint32_t playerAnimationTick(double mixer, double action, double body, double dt,
                                         double speed, double rate, bool sync, bool reset, bool step,
