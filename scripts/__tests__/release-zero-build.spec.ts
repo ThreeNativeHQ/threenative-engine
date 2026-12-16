@@ -14,6 +14,10 @@ import {
 } from "../release.js";
 import { arm, report } from "./fixtures/zero-build-report.js";
 
+const { resolveReceipts, receiptArtifact, receiptArtifactName } = await import(
+  new URL("../release-gate-receipts.mjs", import.meta.url).href
+);
+
 /**
  * The npm release protects the Zero Build: the built and the packed artifact must be the bytes
  * their manifest claims for this cohort, and a full four-arm browser report for those bytes must
@@ -417,5 +421,132 @@ describe("qualifyEnginePage (engine page gate before publish)", () => {
     expect(() => qualifyEnginePage(folder(), { env: { GITHUB_ACTIONS: "true" } })).toThrow(
       /TN_RELEASE_ENGINE_PAGE_RECEIPT_REQUIRED/u,
     );
+  });
+});
+
+// PRD-987: seven of the last eight releases failed after 6-19 minutes of setup with
+// TN_RELEASE_ZERO_BUILD_RECEIPT_REQUIRED. `npm-release.yml` resolves the promotion proof's GPU
+// receipt for this exact source tree before any setup step, and a missing one fails in seconds.
+describe("the npm release resolves the promotion proof's gate receipts", () => {
+  const TREE = "d".repeat(40);
+
+  function artifact(overrides: Record<string, unknown> = {}) {
+    return {
+      created_at: "2026-12-15T00:00:00Z",
+      expired: false,
+      id: 99,
+      name: receiptArtifactName(TREE),
+      workflow_run: { id: 42 },
+      ...overrides,
+    };
+  }
+
+  function resolve({
+    listed,
+    files = ["zero-build-report.json", "engine-page-report.json"],
+  }: { listed?: unknown; files?: string[] } = {}) {
+    const outDir = makeTempDirSync("tn-release-gate-receipts-");
+    const calls: string[][] = [];
+    const env: NodeJS.ProcessEnv = { GITHUB_ENV: path.join(outDir, "github-env") };
+    const result = resolveReceipts({
+      tree: TREE,
+      repository: "ThreeNativeHQ/threenative-engine",
+      outDir,
+      env,
+      log: { log: () => undefined },
+      run: (args: string[]) => {
+        calls.push(args);
+        if (args[0] === "api") return JSON.stringify(listed ?? { artifacts: [artifact()] });
+        for (const file of files) fs.writeFileSync(path.join(outDir, file), "{}");
+        return "";
+      },
+    });
+    return { calls, env, outDir, result };
+  }
+
+  it("takes the newest unexpired receipt for the tree and exports both paths", () => {
+    expect(
+      receiptArtifact(
+        {
+          artifacts: [
+            artifact({ created_at: "2026-12-14T00:00:00Z", id: 1 }),
+            artifact({ created_at: "2026-12-15T00:00:00Z", id: 2 }),
+            artifact({ created_at: "2026-12-16T00:00:00Z", expired: true, id: 3 }),
+            artifact({ name: receiptArtifactName("e".repeat(40)) }),
+          ],
+        },
+        TREE,
+      ),
+    ).toMatchObject({ id: 2, workflow_run: { id: 42 } });
+    const { calls, env, outDir, result } = resolve();
+    expect(result).toEqual({
+      enginePage: path.join(outDir, "engine-page-report.json"),
+      zeroBuild: path.join(outDir, "zero-build-report.json"),
+    });
+    expect(calls[0]).toEqual([
+      "api",
+      `repos/ThreeNativeHQ/threenative-engine/actions/artifacts?name=${receiptArtifactName(TREE)}&per_page=10`,
+    ]);
+    expect(calls[1]).toEqual([
+      "run",
+      "download",
+      "42",
+      "--repo",
+      "ThreeNativeHQ/threenative-engine",
+      "-n",
+      receiptArtifactName(TREE),
+      "-D",
+      outDir,
+    ]);
+    expect(fs.readFileSync(String(env.GITHUB_ENV), "utf8")).toContain(
+      `TN_ZERO_BUILD_GATE_REPORT=${path.join(outDir, "zero-build-report.json")}`,
+    );
+    expect(fs.readFileSync(String(env.GITHUB_ENV), "utf8")).toContain(
+      `TN_ENGINE_PAGE_GATE_REPORT=${path.join(outDir, "engine-page-report.json")}`,
+    );
+  });
+
+  it("fails before any download when the tree has no receipt", () => {
+    const outDir = makeTempDirSync("tn-release-gate-receipts-");
+    expect(() =>
+      resolveReceipts({
+        tree: TREE,
+        repository: "ThreeNativeHQ/threenative-engine",
+        outDir,
+        env: {},
+        log: { log: () => undefined },
+        run: (args: string[]) => {
+          if (args[0] === "api")
+            return JSON.stringify({ artifacts: [artifact({ expired: true })] });
+          throw new Error("must not download");
+        },
+      }),
+    ).toThrow(/TN_RELEASE_GATE_RECEIPTS_MISSING/u);
+  });
+
+  it("refuses an artifact that does not carry both reports", () => {
+    expect(() => resolve({ files: ["zero-build-report.json"] })).toThrow(
+      /TN_RELEASE_GATE_RECEIPTS_INCOMPLETE/u,
+    );
+  });
+
+  it("accepts receipts a caller supplied, without asking GitHub", () => {
+    const dir = makeTempDirSync("tn-release-gate-receipts-supplied-");
+    const zeroBuild = path.join(dir, "z.json");
+    const enginePage = path.join(dir, "e.json");
+    fs.writeFileSync(zeroBuild, "{}");
+    fs.writeFileSync(enginePage, "{}");
+    expect(
+      resolveReceipts({
+        tree: TREE,
+        repository: "ThreeNativeHQ/threenative-engine",
+        outDir: dir,
+        env: { TN_ZERO_BUILD_GATE_REPORT: zeroBuild, TN_ENGINE_PAGE_GATE_REPORT: enginePage },
+        log: { log: () => undefined },
+        run: () => {
+          throw new Error("must not call GitHub");
+        },
+      }),
+    ).toEqual({ enginePage, zeroBuild });
   });
 });

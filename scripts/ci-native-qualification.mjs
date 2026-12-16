@@ -12,7 +12,11 @@ export const NATIVE_JOBS = Object.freeze({
   "web-reference": "Commit-keyed web conformance reference",
   "android-v8-source": "Android V8 source payload",
   "android-emulator-parity": "Android emulator visual parity",
+  "android-parity-host": "Android emulator parity APK producer",
+  "android-parity-shards": "Android emulator visual parity shard ${{ matrix.platform }}",
   "desktop-parity": "Desktop web/native parity",
+  "desktop-parity-host": "Desktop web/native parity host",
+  "desktop-parity-shards": "Desktop web/native parity shard ${{ matrix.platform }}",
   "release-reports": "Gate-schema release evidence reports",
   "performance-coverage": "Native collector evidence coverage",
   "networking-matrix": "Networking qualification matrix",
@@ -34,7 +38,11 @@ const GATES = {
   "linux-arm64-v8-source":
     "github.event_name == 'workflow_dispatch' && inputs.build_linux_arm64_v8 == true && needs.scope.outputs.selection == 'full' && needs.scope.outputs.native_tier != 'reduced' && inputs.ios_only != true",
   "android-emulator-parity": `${full} && needs.android-v8-source.result == 'success'`,
+  "android-parity-host": `${full} && needs.android-v8-source.result == 'success'`,
+  "android-parity-shards": `${full} && needs.android-v8-source.result == 'success'`,
   "desktop-parity": full,
+  "desktop-parity-host": full,
+  "desktop-parity-shards": full,
   "release-reports": "needs.scope.outputs.selection != 'prose' && inputs.ios_only == false",
   "performance-coverage": "${{ !cancelled() && needs.scope.outputs.selection == 'full' }}",
   "networking-matrix": "${{ always() && needs.scope.outputs.selection == 'full' }}",
@@ -126,11 +134,15 @@ export function nativeInventory(plan, prefix = "native-platforms / ") {
         ? plan.nativeTier === "full"
           ? ["Windows", "macOS"]
           : []
-        : job === "starter-linux"
-          ? plan.nativeTier === "full"
-            ? ["linux-x64", "linux-arm64"]
-            : ["linux-x64"]
-          : [""];
+        : job === "desktop-parity-shards"
+          ? ["0", "1"]
+          : job === "android-parity-shards"
+            ? ["0", "1", "2"]
+            : job === "starter-linux"
+              ? plan.nativeTier === "full"
+                ? ["linux-x64", "linux-arm64"]
+                : ["linux-x64"]
+              : [""];
     return platforms.map((platform) => ({
       job,
       platform,

@@ -1270,7 +1270,7 @@ describe("createRenderer", () => {
             outcome = error;
           },
         );
-        await vi.advanceTimersByTimeAsync(12_000);
+        await vi.advanceTimersByTimeAsync(32_000);
         expect(outcome).toBeDefined();
         expect(webgl2Factory).not.toHaveBeenCalled();
         if (stage === "facts") {
@@ -1934,7 +1934,7 @@ describe("createRenderer", () => {
           settled = `rejected:${String(error)}`;
         },
       );
-      await vi.advanceTimersByTimeAsync(9_000);
+      await vi.advanceTimersByTimeAsync(29_000);
       expect(reload).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(2_000);
       // Bounded at the renderer's own budget, then the one reload into the Three.js engine.

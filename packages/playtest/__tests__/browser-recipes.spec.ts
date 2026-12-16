@@ -39,6 +39,8 @@ test("the webgpu recipe keeps its own arguments and its headed launch", () => {
   const config = parse([...ARGS, "--browser-recipe", "webgpu"]);
   expect(config.browserRecipe).toBe("webgpu");
   expect(config.browserArgs).toEqual([...WEBGPU_BROWSER_ARGS]);
+  // SwiftShader compiles past the GPU watchdog's 10 s on a 4-vCPU runner (rain, run 49690075514).
+  expect(config.browserArgs).toContain("--disable-gpu-watchdog");
   expect(config.headless).toBe(false);
 });
 

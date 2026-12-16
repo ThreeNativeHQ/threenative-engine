@@ -35,7 +35,7 @@ describe("hosted-software acceptance stays declared at the caller", () => {
     ["Build and verify the scaffolded starter", "linux"],
     ["Build and verify the starter's WebView HUD", "windows-matrix"],
     ["Verify the desktop runtime with MSVC", "windows-core"],
-    ["Compare the desktop host with browser references", "linux-parity"],
+    ["Compare this half of the desktop host with browser references", "linux-parity"],
     ["Verify the web UI composites into the game's own frame", "linux-ui-frame"],
     ["Install and play the final signed Windows setup, then uninstall it", "windows-installed"],
   ])("%s declares it on its hosted-software lane", (name) => {

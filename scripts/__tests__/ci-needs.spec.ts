@@ -1033,11 +1033,7 @@ describe("a develop push qualifies its tree and still warms the caches every pul
         .filter(([, job]) => job.required)
         .map(([name]) => name)
         .sort(),
-    ).toEqual(
-      Object.keys(jobs)
-        .filter((name) => name !== "template-engine-cost")
-        .sort(),
-    );
+    ).toEqual(Object.keys(jobs).sort());
     expect(plan.nativeTier).toBe("full");
   });
 

@@ -64,6 +64,33 @@ jobs:
           done < "$RUNNER_TEMP/delete.txt"
           echo "deleted $deleted cache entr(ies)" | tee -a "$GITHUB_STEP_SUMMARY"
 
+  # PRD-987: the red legs are named after the run completes instead of a polling `queue-watch` job
+  # holding a hosted runner for the whole board (47.5 min per run). A merge-queue run names its
+  # first red on the pull request; a promotion board into `main` names every red leg in one comment.
+  report-ci-reds:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      (github.event.workflow_run.conclusion == 'failure' ||
+      github.event.workflow_run.conclusion == 'timed_out')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Name the red legs on the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          TN_CI_RUN_ID: ${{ github.event.workflow_run.id }}
+          TN_CI_QUEUE_REF: ${{ github.event.workflow_run.head_branch }}
+          TN_CI_PULL_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+          TN_CI_BASE_REF: ${{ github.event.workflow_run.pull_requests[0].base.ref }}
+        run: node scripts/ci-queue-watch.mjs --report
+
   retry-flakes:
     if: >-
       github.event_name == 'workflow_run' &&

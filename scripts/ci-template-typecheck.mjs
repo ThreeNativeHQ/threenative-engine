@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { validateEventPlan } from "./ci-change-scope.mjs";
+import { templateBucketJobName } from "./ci/template-buckets.mjs";
 
 export const TEMPLATE_TYPECHECK_STEP = "Check pristine template";
 const failure = (reason) => {
@@ -44,14 +45,15 @@ function completeOwnership({ plan: value, candidateSha, eventName, target, templ
   ];
   if (matches.length !== 1) failure("WORKFLOW_OWNER");
   const body = matches[0][0];
-  const step = `      - name: ${TEMPLATE_TYPECHECK_STEP}\n        run: |\n          set -euo pipefail\n          target="$RUNNER_TEMP/threenative-\${{ matrix.template }}"\n          pnpm --dir "$target" install\n          pnpm --dir "$target" run check\n`;
+  const step = `      - name: ${TEMPLATE_TYPECHECK_STEP}\n        run: |\n          set -euo pipefail\n          for template in \${{ join(matrix.templates, ' ') }}; do\n            target="$RUNNER_TEMP/threenative-$template"\n            pnpm --dir "$target" install\n            pnpm --dir "$target" run check\n          done\n`;
   if (
     /^ {4}continue-on-error:/mu.test(body) ||
     !body.includes("    needs: [scope, build-artifacts]\n") ||
+    !body.includes("    name: template-nonvisual (${{ matrix.bucket }})\n") ||
     !body.includes(
       "    if: ${{ (needs.scope.outputs.selection == 'full' || needs.scope.outputs.selection == 'template') && !contains(fromJSON(needs.scope.outputs.plan).carriedJobs, 'template-nonvisual') }}\n",
     ) ||
-    !body.includes("      matrix: ${{ fromJSON(needs.scope.outputs.plan).templateMatrix }}\n") ||
+    !body.includes("      matrix: ${{ fromJSON(needs.scope.outputs.plan).templateBuckets }}\n") ||
     !body.includes("          ref: ${{ needs.scope.outputs.candidate_sha || github.sha }}\n") ||
     body.split(step).length !== 2 ||
     body.match(/ {6}- name: Check pristine template\n[\s\S]*?(?= {6}- |$)/u)?.[0] !== step ||
@@ -87,7 +89,7 @@ export function validateTemplateTypechecks(expected, listing) {
   )
     failure("API_IDENTITY");
   for (const template of expected.templates) {
-    const rows = listing.jobs.filter((job) => job.name === `template-nonvisual (${template})`);
+    const rows = listing.jobs.filter((job) => job.name === templateBucketJobName(template));
     if (rows.length !== 1) failure(`MATRIX_INVENTORY:${template}`);
     const job = rows[0];
     if (

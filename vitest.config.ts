@@ -1,6 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import { defineConfig } from "vitest/config";
+import BalancedSequencer from "./scripts/balanced-sequencer.js";
 
 const root = import.meta.dirname;
 
@@ -48,6 +49,8 @@ export default defineConfig({
     ],
     exclude: ["**/node_modules/**", "**/dist/**"],
     reporters: ["default"],
+    // PRD-987: heavy specs are dealt across `--shard` slices by weight instead of path hash.
+    sequence: { sequencer: BalancedSequencer },
     coverage: {
       provider: "v8",
       reporter: ["text", "json", "json-summary"],

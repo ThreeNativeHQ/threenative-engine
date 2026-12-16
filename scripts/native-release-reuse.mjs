@@ -53,8 +53,11 @@ export function findProof(sha, read = { api, identityOf, treeOf }) {
   const parents = read.api(`commits/${sha}`).parents;
   if (parents?.length !== 2) return { reason: `${sha} is not a promotion merge` };
   const head = parents[1].sha;
+  // No `status=completed` filter: a proof run whose every gating job succeeded can still be
+  // `in_progress` while a trailing non-gating job (the advisory iOS consumer) finishes. The job
+  // checks below are the proof, and a job still running reports no success conclusion.
   const listed = read.api(
-    `actions/workflows/native-release.yml/runs?event=pull_request&head_sha=${head}&status=completed&per_page=20`,
+    `actions/workflows/native-release.yml/runs?event=pull_request&head_sha=${head}&per_page=20`,
   );
   const runs = [...listed.workflow_runs].sort((a, b) => b.run_number - a.run_number);
   const tree = read.treeOf(sha);

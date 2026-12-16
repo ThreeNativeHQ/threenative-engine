@@ -22,7 +22,7 @@ function stepScript(section: string, name: string): string {
 
 it.each([
   [ciJobs, "test-native"],
-  [nativeJobs, "desktop-parity"],
+  [nativeJobs, "desktop-parity-host"],
   [nativeJobs, "starter-linux"],
 ] as const)("changes only the Azure mirror transport in %s %s", (jobs, name) => {
   const script = stepScript(
@@ -63,10 +63,16 @@ it.each([
 
 it("packs the desktop's existing outputs only after checking their identity", () => {
   const desktop = nativeJobs.get("desktop") ?? "";
-  const build = stepScript(desktop, "Build native-smoke workspace dependencies");
+  // PRD-987: the workspace comes from the caller's single build instead of compiling again here.
+  const build =
+    desktop
+      .split("      - name: Build native-smoke workspace dependencies\n")[1]
+      ?.split("\n      - ")[0] ?? "";
+  expect(build).toContain("uses: ./.github/actions/workspace-dist");
+  expect(build).toContain("shared-artifact: ${{ inputs.workspace_artifact }}");
+  const snapshot = stepScript(desktop, "Snapshot the built package outputs");
+  expect(snapshot).toContain('test -s "$RUNNER_TEMP/desktop-package-outputs.sha256"');
   const pack = stepScript(desktop, "Pack the workspace packages for the starter lane");
-  expect(build).toContain("--if-present run build");
-  expect(build).toContain('test -s "$RUNNER_TEMP/desktop-package-outputs.sha256"');
   expect(pack).not.toContain("--if-present run build");
   expect(pack).toContain("scripts/ios-package-output-snapshot.ts");
   expect(pack.indexOf("cmp -s")).toBeLessThan(pack.indexOf('pnpm --filter "$package_name" pack'));

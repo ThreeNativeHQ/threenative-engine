@@ -253,7 +253,7 @@ describe("actual native receipt writer, collector and protected verdict", () => 
           TN_CI_HEAD_SHA: f.sha,
         });
       expect(verdict().status, verdict().stderr).toBe(0);
-      const compiler = f.listing.find((row) => row.name === "template-nonvisual (starter)");
+      const compiler = f.listing.find((row) => String(row.name).startsWith("template-nonvisual ("));
       if (!compiler || !("steps" in compiler)) throw new Error("missing fixture compiler step");
       const successfulSteps = compiler.steps;
       compiler.steps = [];
@@ -398,6 +398,7 @@ describe("actual native receipt writer, collector and protected verdict", () => 
         "ci-attempt-receipts.mjs",
         "ci-change-scope.mjs",
         "ci/classify.mjs",
+        "ci/template-buckets.mjs",
         "ci/reuse.mjs",
         "lib/gh.mjs",
       ]) {
@@ -575,7 +576,14 @@ describe("opt-in Linux arm64 V8 auxiliary producer", () => {
       "web-reference",
       "android-v8-source",
       "android-emulator-parity",
+      "android-parity-host",
+      "android-parity-shards:0",
+      "android-parity-shards:1",
+      "android-parity-shards:2",
       "desktop-parity",
+      "desktop-parity-host",
+      "desktop-parity-shards:0",
+      "desktop-parity-shards:1",
       "release-reports",
       "performance-coverage",
       "networking-matrix",

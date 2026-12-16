@@ -14,6 +14,8 @@
  * Sunday nightly runs everything cold.
  */
 
+import { templateBucketJobName, templateBucketsFor } from "./ci/template-buckets.mjs";
+
 const SOURCE_RUNS = 30;
 const WINDOW_DAYS = 7;
 const DEADLINE_MS = 120_000;
@@ -132,6 +134,8 @@ export function applyCarried(plan, carried) {
     }
     const { matrix, axis } = MATRIX_JOBS[leg.job];
     next[matrix] = { [axis]: next[matrix][axis].filter((value) => value !== leg.value) };
+    // PRD-987: the bucket matrix carries the kits still owed; carried kits leave their bucket.
+    if (matrix === "templateMatrix") next.templateBuckets = templateBucketsFor(next[matrix][axis]);
     if (next[matrix][axis].length === 0) {
       next.jobs[leg.job] = { required: false, reason };
       carriedJobs.push(leg.job);
@@ -291,7 +295,10 @@ function greenIn(jobs, names) {
 }
 
 function jobNames(leg, deps, plan) {
-  return leg.job === "native-platforms" ? deps.nativeJobs(plan) : [leg.leg];
+  if (leg.job === "native-platforms") return deps.nativeJobs(plan);
+  // A kit leg's result lives in its bucket job; the leg stays per kit so carry stays per kit.
+  if (leg.job === "template-nonvisual") return [templateBucketJobName(leg.value)];
+  return [leg.leg];
 }
 
 /**
