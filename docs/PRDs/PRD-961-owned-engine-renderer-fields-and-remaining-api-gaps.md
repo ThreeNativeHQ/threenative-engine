@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-961 — Close the owned-engine API gaps PRD-960 left in its baseline
 
-**Status:** PARTIAL — Phase 1 landed (2026-12-16)
+**Status:** PARTIAL — Phases 1 and 2 landed for the kit-visible slice; Phase 3 not started (2026-12-16)
 **Priority:** P2 — 815 known gaps stay in `sweep-baseline.json`. A game that writes a material field such as `wireframe`, `alphaMap` or a stencil value on the default engine gets no error and no effect.
 **Owner:** João
 **Depends on:** `PRD-960` (the sweep and its ratchet). Related: `PRD-952` (transmission, environment mapping).
@@ -30,8 +30,8 @@ Gap groups on 2026-12-04, from `tsx tests/compatibility/sweep.ts <module> --out 
 - [x] A write to a material or texture field the renderer ignores warns once per field per process with `TN_NATIVE_FIELD_UNSUPPORTED` naming the field (decision below). proof: `pnpm exec vitest run packages/three-native/__tests__/unsupported-fields.spec.ts` — 6 passed (material, texture and render-target smoke cases, once-only, value kept, engine-bound field untouched, table equals the baseline); `tsx tests/compatibility/sweep.ts <abi module> --check tests/compatibility/sweep-baseline.json` — `TN_SWEEP_OK` (808 gaps, 569 fields in `api/unsupported-fields.json`); real engine over the Wasm ABI warned for `MeshBasicMaterial.wireframe`, `DataTexture.premultiplyAlpha`, `CubeRenderTarget.samples` and stayed silent on construction.
 
 #### Phase 2: Port the fields games use
-**Status:** NOT STARTED
-- [ ] Rank the material and texture fields by template and telemetry use, then port the top ones in the renderer — proof: sweep `--check` removes their ids, with a visual judge per look change.
+**Status:** DONE for the kit-visible slice (2026-12-16)
+- [x] Rank the ignored fields by kit, telemetry and conformance-matrix use, and name the ones worth porting. proof: the 164-row matrix at develop head `364f1410a7` on RTX 2080 (adapter `turing`), one upstream-three reference for both owned lanes. Upstream web: 158 pass / 4 fail / 2 blocked. Owned Wasm web: 118 / 44 / 2. Owned V8 desktop: 100 / 58 / 6. PRD-964's earlier counts were 117/45/2 and 98/60/6. Classes: reference failures (the upstream lane fails the row too) are 4 on web and 2 on desktop, no owned-lane failure is an unreadable or blank capture of an upstream-passing row (nothing was rerun), the rest are engine. **Only two failing rows trace to a sweep id**: `17-shadow-map` (`MeshStandardMaterial` `alphaMap`) and `53-morph-target-animation` (`MeshBasicMaterial` `wireframe`), both on web and desktop, both a constructor option refused by name (`TN_BROWSER_PARAMETER_UNSUPPORTED`). The other 42 web and 56 desktop failures are other features: velocity (`TN_NATIVE_UNSUPPORTED_VELOCITY`, 12 web rows), unbound addon and TSL exports (`TN_NATIVE_ENGINE_UNBOUND`), compute, compressed formats, `RenderPipeline.outputNode`, and 21 rows that fail on desktop only, mostly host stubs (`window`, `localStorage`, `Worker`). No template writes a swept material or texture field except `wrapR` on `Data3DTexture` (bound) and the starter's temporal replay `outputNode`, which sits behind the velocity refusal. Telemetry, 30 days: 6 `TN_BROWSER_PARAMETER_UNSUPPORTED` events, one game, one `MeshPhysicalMaterial` option. Mapping and per-row table: `/home/joao/Downloads/prd961-matrix/{classified,desktop-classified}.json`.
 
 #### Phase 3: The small members
 **Status:** NOT STARTED
@@ -42,6 +42,11 @@ Gap groups on 2026-12-04, from `tsx tests/compatibility/sweep.ts <module> --out 
 - 2026-12-16, coordinator (owner may override): a write to an unported renderer field **warns once per field per process** with `TN_NATIVE_FIELD_UNSUPPORTED` naming the field and keeps the value readable. It does not throw: a throw would crash shipped games that also run on upstream three. The warned fields are `packages/three-native/api/unsupported-fields.json`, written by `sweep.ts --write-baseline` from the baseline and checked by `--check` (`TN_SWEEP_FIELD_TABLE_STALE`).
 - 2026-12-16: the committed baseline was already stale on develop head `364f1410a7`: seven ids passed (`Mesh.count`, `QuadMesh.count`, `SkinnedMesh.count`, `BatchedMesh.count`, `Skeleton.boneInverses`, `MeshBasicMaterial.aoMapIntensity`, `MeshBasicNodeMaterial.aoMapIntensity`, all reads), so `--check` exited 1 before this change. They left the baseline (815 -> 808).
 
+- 2026-12-16, coordinator: the "port the top fields" box is deleted as moot (R4). The matrix, the templates and 30 days of telemetry name no kit-visible field gap, so porting `alphaMap` or `wireframe` would serve two conformance rows and no kit. A port also changes the shared C++ renderer and then needs a visual judge and native proof for each field. Both stay under Blocked on.
+- 2026-12-16, coordinator: Phase 3 stays open and unstarted. None of `computeTangents`, `Raycaster.params`, `AnimationMixer.time`, `Extrude/Shape/TubeGeometry.parameters` appears in a template, and each needs engine-side semantics, not only a JS property (a stored `Raycaster.params` that raycasts ignore would repeat the silent no-op Phase 1 removes).
+
 ## Blocked on
+
+- Owner: port `alphaMap` (unblocks `17-shadow-map`) and `wireframe` (unblocks `53-morph-target-animation`) in the shared C++ renderer although no template uses them. Needs a visual judge per field and a native desktop playtest.
 
 - Owner: BatchedMesh model (merged geometry as in three, or the current per-geometry batches).
