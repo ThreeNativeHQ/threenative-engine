@@ -1,4 +1,5 @@
 import "../../../test-support/project-init.js";
+import { readFileSync } from "node:fs";
 import {
   Bone,
   Box3,
@@ -3546,5 +3547,237 @@ describe("fetchAsset", () => {
     } finally {
       globalThis.fetch = original;
     }
+  });
+});
+
+describe("compiled model aliases", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const glb = readFileSync(
+    new URL("../../../test-support/fixtures/native-proof.glb", import.meta.url),
+  );
+  const output = "a/model.01234567.glb";
+  const modelEntry = { bytes: glb.length, kind: "model", output };
+  type AliasModel = { scene: Group; scenes?: Group[] };
+  function liveDecodedBytes(models: readonly AliasModel[]): number {
+    const seen = new Set<ArrayBufferLike>();
+    let bytes = 0;
+    for (const model of models) {
+      const roots = new Set<Group>([model.scene, ...(model.scenes ?? [])]);
+      for (const root of roots)
+        root.traverse((object) => {
+          if (!(object instanceof Mesh)) return;
+          for (const attribute of [
+            object.geometry.index,
+            ...Object.values(object.geometry.attributes),
+          ]) {
+            const array = (attribute as { array?: ArrayBufferView } | undefined)?.array;
+            if (array === undefined || seen.has(array.buffer)) continue;
+            seen.add(array.buffer);
+            bytes += array.buffer.byteLength;
+          }
+        });
+    }
+    return bytes;
+  }
+
+  function serveManifest(
+    entries: Record<string, unknown>,
+    body: Uint8Array = new Uint8Array(glb),
+  ): ReturnType<typeof vi.fn> {
+    const fetch = vi.fn(async (url: string) =>
+      url.endsWith(".json")
+        ? Response.json({ entries, version: 1 })
+        : new Response(new Uint8Array(body)),
+    );
+    vi.stubGlobal("fetch", fetch);
+    return fetch;
+  }
+
+  it("shares one decode across concurrent compiled aliases while keeping distinct instances", async () => {
+    const fetch = serveManifest({ "a/model.glb": modelEntry, "b/model.glb": modelEntry });
+    const parse = vi.spyOn(GLTFLoader.prototype, "parse");
+    const assets = createAssetLoader();
+    const first = assets.model<{ scene: Group }>("a/model.glb");
+    const second = assets.model<{ scene: Group }>("b/model.glb");
+    expect(assets.model("a/model.glb")).toBe(first);
+    const [a, b] = await Promise.all([first, second]);
+    expect(parse).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls.filter(([url]) => url === output)).toHaveLength(1);
+    expect(a).not.toBe(b);
+    expect(a.scene).not.toBe(b.scene);
+    const firstMesh = a.scene.children[0] as Mesh;
+    const secondMesh = b.scene.children[0] as Mesh;
+    expect(firstMesh.geometry).not.toBe(secondMesh.geometry);
+    expect(firstMesh.material).not.toBe(secondMesh.material);
+    expect(assets.modelDecode).toEqual({
+      instantiateMs: expect.any(Number),
+      parseMs: expect.any(Number),
+      parses: 1,
+      requests: 3,
+      retainedBytes: 0,
+    });
+    expect(assets.release("model", "a/model.glb")).toBe(true);
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
+    expect(assets.release("model", "b/model.glb")).toBe(true);
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
+    assets.dispose();
+  });
+
+  it("holds only the two alias copies like bypass and parses a later alias again", async () => {
+    serveManifest({
+      "a/model.glb": modelEntry,
+      "b/model.glb": modelEntry,
+      "c/model.glb": modelEntry,
+    });
+    const parse = vi.spyOn(GLTFLoader.prototype, "parse");
+    const shared = createAssetLoader();
+    const [a, b] = await Promise.all([
+      shared.model<AliasModel>("a/model.glb"),
+      shared.model<AliasModel>("b/model.glb"),
+    ]);
+    expect(parse).toHaveBeenCalledTimes(1);
+    expect(shared.modelDecode?.retainedBytes).toBe(0);
+    const one = liveDecodedBytes([a]);
+    const sharedTwo = liveDecodedBytes([a, b]);
+    expect(one).toBeGreaterThan(0);
+    expect(sharedTwo).toBe(one * 2);
+    const c = await shared.model<AliasModel>("c/model.glb");
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(liveDecodedBytes([a, b, c])).toBe(one * 3);
+    expect(shared.modelDecode?.retainedBytes).toBe(0);
+    parse.mockClear();
+    const bypass = createAssetLoader({ shareModelDecode: false });
+    const [ba, bb] = await Promise.all([
+      bypass.model<AliasModel>("a/model.glb"),
+      bypass.model<AliasModel>("b/model.glb"),
+    ]);
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(liveDecodedBytes([ba, bb])).toBe(sharedTwo);
+    expect(bypass.modelDecode?.retainedBytes).toBe(0);
+    shared.clear();
+    bypass.clear();
+    shared.dispose();
+    bypass.dispose();
+  });
+
+  it("keeps incompatible requests on their current paths", async () => {
+    const seen: string[] = [];
+    const custom = createAssetLoader({
+      model: async (url) => {
+        seen.push(url);
+        return { scene: new Group() };
+      },
+    });
+    await Promise.all([custom.model("a/model.glb"), custom.model("b/model.glb")]);
+    expect(seen).toHaveLength(2);
+    expect(custom.modelDecode).toEqual({
+      instantiateMs: 0,
+      parseMs: 0,
+      parses: 0,
+      requests: 2,
+      retainedBytes: 0,
+    });
+
+    const fetch = serveManifest({
+      "a/model.glb": {
+        ...modelEntry,
+        sharedImages: [{ bytes: 1, output: "shared/images/x.png" }],
+      },
+      "b/model.glb": modelEntry,
+    });
+    const parse = vi.spyOn(GLTFLoader.prototype, "parse");
+    const assets = createAssetLoader();
+    await Promise.all([assets.model("a/model.glb"), assets.model("b/model.glb")]);
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalled();
+    expect(assets.modelDecode?.parses).toBe(2);
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
+    assets.clear();
+    assets.dispose();
+  });
+
+  it("leaves unique compiled models on their original parse count with no retained copy", async () => {
+    const fetch = serveManifest({
+      "a/model.glb": modelEntry,
+      "b/model.glb": { ...modelEntry, output: "b/model.89abcdef.glb" },
+    });
+    const parse = vi.spyOn(GLTFLoader.prototype, "parse");
+    const assets = createAssetLoader();
+    await Promise.all([assets.model("a/model.glb"), assets.model("b/model.glb")]);
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(fetch.mock.calls.filter(([url]) => url.endsWith(".glb"))).toHaveLength(2);
+    expect(assets.modelDecode?.parses).toBe(2);
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
+    assets.clear();
+    assets.dispose();
+  });
+
+  it("validates the bypass and keeps one parse per logical name when it is off", async () => {
+    expect(() => createAssetLoader({ shareModelDecode: "no" as never })).toThrow(TypeError);
+    const logged: string[] = [];
+    const info = vi.spyOn(console, "info").mockImplementation((...args: unknown[]) => {
+      logged.push(args.map(String).join(" "));
+    });
+    serveManifest({ "a/model.glb": modelEntry, "b/model.glb": modelEntry });
+    const parse = vi.spyOn(GLTFLoader.prototype, "parse");
+    const assets = createAssetLoader({ shareModelDecode: false });
+    await Promise.all([assets.model("a/model.glb"), assets.model("b/model.glb")]);
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(assets.modelDecode).toEqual({
+      instantiateMs: 0,
+      parseMs: expect.any(Number),
+      parses: 2,
+      reason: "assets.shareModelDecode is false",
+      requests: 2,
+      retainedBytes: 0,
+    });
+    expect(logged.filter((line) => line.startsWith("TN_ASSETS_MODEL_DECODE_OFF"))).toEqual([
+      "TN_ASSETS_MODEL_DECODE_OFF: assets.shareModelDecode is false",
+    ]);
+    assets.clear();
+    assets.dispose();
+  });
+
+  it("rejects malformed inputs as today and evicts a failed shared decode for retry", async () => {
+    serveManifest(
+      { "a/model.glb": modelEntry, "b/model.glb": modelEntry },
+      new Uint8Array([1, 2, 3]),
+    );
+    const malformedParse = vi.spyOn(GLTFLoader.prototype, "parse");
+    const broken = createAssetLoader();
+    await expect(
+      Promise.all([broken.model("a/model.glb"), broken.model("b/model.glb")]),
+    ).rejects.toThrow();
+    expect(malformedParse).toHaveBeenCalledTimes(2);
+    expect(broken.modelDecode?.retainedBytes).toBe(0);
+    broken.dispose();
+
+    malformedParse.mockRestore();
+    serveManifest({ "a/model.glb": modelEntry, "b/model.glb": modelEntry });
+    const failed = vi.spyOn(GLTFLoader.prototype, "parse").mockImplementationOnce(function (
+      this: GLTFLoader,
+      _data: ArrayBuffer,
+      _path: string,
+      _loaded: unknown,
+      error: (reason: Error) => void,
+    ) {
+      error(new Error("shared decode failed"));
+      return this;
+    } as never);
+    const assets = createAssetLoader();
+    await expect(assets.model("a/model.glb")).rejects.toThrow("shared decode failed");
+    expect(assets.modelDecode?.parses).toBe(1);
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
+    failed.mockRestore();
+    const retried = await assets.model<{ scene: Group }>("a/model.glb");
+    expect(retried.scene).toBeInstanceOf(Group);
+    expect(assets.modelDecode?.parses).toBe(2);
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
+    assets.clear();
+    assets.dispose();
   });
 });

@@ -7,8 +7,13 @@ export async function preloadAssetManifest() {}
 export async function manifestNeedsRawAstc() { return false; }
 
 export function createAssetLoader(options = {}) {
-  if (Object.keys(options).some((key) => !["renderer", "basePath", "manifest", "sourcePath", "cache", "backgroundFill"].includes(key)))
+  if (Object.keys(options).some((key) => !["renderer", "basePath", "manifest", "sourcePath", "cache", "backgroundFill", "shareModelDecode"].includes(key)))
     throw new Error("TN_NATIVE_ASSET_OPTIONS_UNSUPPORTED: this player accepts cooked package paths only");
+  if (options.shareModelDecode !== undefined && typeof options.shareModelDecode !== "boolean")
+    throw new TypeError("assets.shareModelDecode must be a boolean");
+  // PRD-997: measured five paired runs on the owned loader showed one decode + twelve isolated
+  // clones was slower than per-name decodes (the C++ glTF loader decodes cheaply and copies
+  // attributes directly), so the existing per-path decode path stays default on this backend.
   // core's fallback for a game without a manifest: the verbatim path, then `<sourcePath>/<path>`.
   const sourcePath = (options.sourcePath ?? "assets").replace(/^\/+|\/+$/g, "");
   const read = (kind, path) => {
@@ -20,6 +25,11 @@ export function createAssetLoader(options = {}) {
       catch { throw error; }
     }
   };
+  const modelDecode = { instantiateMs: 0, parseMs: 0, parses: 0, requests: 0, retainedBytes: 0 };
+  if (options.shareModelDecode === false) {
+    modelDecode.reason = "assets.shareModelDecode is false";
+    console.info(`TN_ASSETS_MODEL_DECODE_OFF: ${modelDecode.reason}`);
+  }
   const cache = new Map();
   const pending = new Set();
   const resolved = new Map();
@@ -34,6 +44,10 @@ export function createAssetLoader(options = {}) {
     pending.add(path);
     const result = Promise.resolve().then(() => {
       const [record, via] = read(kind, path);
+      if (kind === "model") {
+        modelDecode.parses++;
+        if (typeof record.modelDecodeMs === "number") modelDecode.parseMs += record.modelDecodeMs;
+      }
       progress.requestedBytes += record.bytes;
       progress.settledBytes += record.bytes;
       resolved.set(path, { url: record.url, via });
@@ -46,7 +60,8 @@ export function createAssetLoader(options = {}) {
   };
   return {
     progress, resolved,
-    model: (path) => load("model", path),
+    get modelDecode() { return { ...modelDecode }; },
+    model(path) { modelDecode.requests++; return load("model", path); },
     async texture(path, settings) {
       const value = await load("texture", path, settings !== undefined);
       if (settings === undefined) return value;

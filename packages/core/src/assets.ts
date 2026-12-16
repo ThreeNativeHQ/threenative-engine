@@ -96,6 +96,12 @@ export interface IAssetLoaderOptions {
    */
   readonly streamMeshes?: boolean;
   /**
+   * Decode an eligible compiled model once across logical names in this service (PRD-997). On by
+   * default; `false` is the named override, reported once as `TN_ASSETS_MODEL_DECODE_OFF` and in
+   * `modelDecode.reason`, and every logical name keeps its own parse.
+   */
+  readonly shareModelDecode?: boolean;
+  /**
    * Draw a streamed model's KTX2 textures with their resident mips first, and the whole files when
    * they land (PRD-860), and read a standalone `texture()` `.ktx2` through the same `Range` stream
    * (PRD-963). On by default; `false` is the named override, reported once as
@@ -329,6 +335,15 @@ function configuredTexture(texture: Texture, options: ITextureOptions): Texture 
 export interface IAssetLoader {
   readonly compressedTextures?: ICompressedTextureSupport;
   model<T = unknown>(path: string, options?: IAssetRequestOptions): Promise<T>;
+  /** Built-in model loader calls, timings and the bytes held by any shared decode payload. */
+  readonly modelDecode?: {
+    readonly requests: number;
+    readonly parses: number;
+    readonly parseMs: number;
+    readonly instantiateMs: number;
+    readonly retainedBytes: number;
+    readonly reason?: string;
+  };
   /**
    * Load a texture, optionally configured in one call.
    *
@@ -643,6 +658,8 @@ interface IAssetEntry {
   onStartupPath: boolean;
   promise: Promise<unknown>;
   released: boolean;
+  /** Drop this logical handle from an in-flight shared model decode, if it waits on one. */
+  releaseDecode?: () => void;
   /** The most urgent priority any caller asked for; the download starts at it. */
   priority: AssetPriority;
   /** The candidate url the load is downloading, so a later, more urgent caller can promote it. */
@@ -724,6 +741,145 @@ function declaredExtensions(data: ArrayBuffer): {
   } catch {
     return { used: new Set(), required: new Set() };
   }
+}
+
+/** Extensions whose decoded result carries no parser, image or skin state to isolate. */
+const SHAREABLE_MODEL_EXTENSIONS = new Set([
+  "EXT_meshopt_compression",
+  "KHR_materials_unlit",
+  "KHR_mesh_quantization",
+  "KHR_meshopt_compression",
+]);
+
+/**
+ * Whether a compiled model's bytes are a self-contained static GLB (PRD-997): one embedded
+ * buffer, one triangle-mode primitive per mesh without morph targets, and no animation, camera,
+ * image or skin state. An incompatible file keeps its current one-parse-per-name path.
+ */
+function shareableStaticGlb(data: ArrayBuffer): boolean {
+  try {
+    if (data.byteLength < 20) return false;
+    const view = new DataView(data);
+    if (
+      view.getUint32(0, true) !== 0x46546c67 ||
+      view.getUint32(4, true) !== 2 ||
+      view.getUint32(8, true) !== data.byteLength ||
+      view.getUint32(16, true) !== 0x4e4f534a
+    )
+      return false;
+    const jsonLength = view.getUint32(12, true);
+    if (20 + jsonLength > data.byteLength) return false;
+    const json = JSON.parse(
+      new TextDecoder().decode(new Uint8Array(data, 20, jsonLength)),
+    ) as Record<string, unknown>;
+    const emptyOrAbsent = (key: string): boolean => {
+      const value = json[key];
+      return value === undefined || (Array.isArray(value) && value.length === 0);
+    };
+    if (!["animations", "cameras", "images", "skins"].every(emptyOrAbsent)) return false;
+    const buffers = json.buffers;
+    if (
+      !Array.isArray(buffers) ||
+      buffers.length !== 1 ||
+      !isRecord(buffers[0]) ||
+      buffers[0].uri !== undefined
+    )
+      return false;
+    const extensions = [
+      ...(Array.isArray(json.extensionsUsed) ? json.extensionsUsed : []),
+      ...(Array.isArray(json.extensionsRequired) ? json.extensionsRequired : []),
+    ];
+    if (
+      !extensions.every(
+        (extension) => typeof extension === "string" && SHAREABLE_MODEL_EXTENSIONS.has(extension),
+      )
+    )
+      return false;
+    const meshes = json.meshes;
+    return (
+      Array.isArray(meshes) &&
+      meshes.every(
+        (mesh) =>
+          isRecord(mesh) &&
+          Array.isArray(mesh.primitives) &&
+          mesh.primitives.every(
+            (primitive) =>
+              isRecord(primitive) &&
+              (primitive.mode === undefined || primitive.mode === 4) &&
+              primitive.targets === undefined,
+          ),
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** A fresh mutable model graph over one immutable decoded template: every geometry and material
+ * is copied, so editing one logical name never reaches another or the template. */
+function instantiateStaticModel<T>(value: T): T {
+  const model = value as {
+    scene: Object3D;
+    scenes?: Object3D[];
+    asset?: Record<string, unknown>;
+  };
+  const geometries = new Map<BufferGeometry, BufferGeometry>();
+  const materials = new Map<unknown, unknown>();
+  const roots = new Map<Object3D, Object3D>();
+  const cloneUserData = (userData: unknown): Record<string, unknown> =>
+    isRecord(userData) ? (JSON.parse(JSON.stringify(userData)) as Record<string, unknown>) : {};
+  const copyMaterial = (material: unknown): unknown => {
+    if (material === null || material === undefined) return material;
+    if (Array.isArray(material)) return material.map(copyMaterial);
+    let copy = materials.get(material);
+    if (copy === undefined) {
+      const source = material as { clone(): unknown; userData?: unknown };
+      copy = source.clone();
+      (copy as { userData?: unknown }).userData = cloneUserData(source.userData);
+      materials.set(material, copy);
+    }
+    return copy;
+  };
+  const copyRoot = (root: Object3D): Object3D => {
+    const existing = roots.get(root);
+    if (existing !== undefined) return existing;
+    const copy = root.clone(true);
+    roots.set(root, copy);
+    copy.traverse((object) => {
+      if (!(object instanceof Mesh)) return;
+      const source = object.geometry as BufferGeometry | undefined;
+      if (source === undefined) return;
+      let geometry = geometries.get(source);
+      if (geometry === undefined) {
+        geometry = source.clone();
+        geometry.userData = cloneUserData(source.userData);
+        geometries.set(source, geometry);
+      }
+      object.geometry = geometry;
+      object.material = copyMaterial(object.material) as Mesh["material"];
+    });
+    return copy;
+  };
+  const scene = copyRoot(model.scene);
+  const sourceScenes = Array.isArray(model.scenes) ? model.scenes : [model.scene];
+  return {
+    ...model,
+    animations: [],
+    asset: isRecord(model.asset) ? { ...model.asset } : { version: "2.0" },
+    cameras: [],
+    nativeImageUris: [],
+    parser: undefined,
+    scenes: sourceScenes.map(copyRoot),
+    scene,
+    userData: {},
+  } as T;
+}
+
+interface ISharedModelDecode {
+  promise: Promise<unknown>;
+  waiters: number;
+  settled: boolean;
+  template?: unknown;
 }
 
 async function fetchModelBytes(
@@ -1178,6 +1334,20 @@ export function createAssetLoader(
   },
 ): IAssetLoader {
   const debug = debugRequested();
+  if (options.shareModelDecode !== undefined && typeof options.shareModelDecode !== "boolean")
+    throw new TypeError("assets.shareModelDecode must be a boolean");
+  const modelDecode: {
+    instantiateMs: number;
+    parseMs: number;
+    parses: number;
+    requests: number;
+    retainedBytes: number;
+    reason?: string;
+  } = { instantiateMs: 0, parseMs: 0, parses: 0, requests: 0, retainedBytes: 0 };
+  if (options.shareModelDecode === false) {
+    modelDecode.reason = "assets.shareModelDecode is false";
+    console.info(`TN_ASSETS_MODEL_DECODE_OFF: ${modelDecode.reason}`);
+  }
   const basePath = options.basePath ?? "";
   const streamMeshes = options.streamMeshes !== false;
   if (!streamMeshes)
@@ -1327,6 +1497,18 @@ export function createAssetLoader(
     }
     return [...byUrl.values()];
   };
+  const sharedModelDecodes = new Map<string, ISharedModelDecode>();
+  const aliasedModelOutputs = new Set<string>();
+  const aliasOutput = (entry: unknown): string | undefined =>
+    isRecord(entry) &&
+    entry.kind === "model" &&
+    typeof entry.output === "string" &&
+    /\.[0-9a-f]{8}\.glb$/u.test(entry.output) &&
+    [entry.lightmaps, entry.sharedImages, entry.streamedLods].every(
+      (rows) => rows === undefined || (Array.isArray(rows) && rows.length === 0),
+    )
+      ? entry.output
+      : undefined;
   let manifestRequest: Promise<IAssetManifest | undefined> | undefined;
   const manifestOnce = (): Promise<IAssetManifest | undefined> => {
     if (manifestRequest === undefined) {
@@ -1339,6 +1521,15 @@ export function createAssetLoader(
         })
         .then((manifest) => {
           if (manifest !== undefined) {
+            if (options.shareModelDecode !== false && options.model === undefined) {
+              const outputs = new Set<string>();
+              for (const entry of Object.values(manifest.entries)) {
+                const output = aliasOutput(entry);
+                if (output === undefined) continue;
+                if (outputs.has(output)) aliasedModelOutputs.add(output);
+                outputs.add(output);
+              }
+            }
             const entries = fillEntries(manifest);
             assetCache.setManifest(entries);
           } else {
@@ -2177,6 +2368,8 @@ export function createAssetLoader(
 
   const releaseEntry = (entry: IAssetEntry): void => {
     entry.released = true;
+    entry.releaseDecode?.();
+    entry.releaseDecode = undefined;
     if (entry.loaded) disposeEntry(entry, disposed);
     else
       void entry.promise.then(
@@ -2296,8 +2489,12 @@ export function createAssetLoader(
         .catch(() => undefined);
     },
     ...(compressedTextures === undefined ? {} : { compressedTextures }),
-    model: <T = unknown>(path: string, request?: IAssetRequestOptions) =>
-      cached<T>(
+    get modelDecode() {
+      return { ...modelDecode };
+    },
+    model: <T = unknown>(path: string, request?: IAssetRequestOptions) => {
+      modelDecode.requests += 1;
+      return cached<T>(
         "model",
         path,
         async (url, priority, owner) => {
@@ -2314,17 +2511,15 @@ export function createAssetLoader(
             at: AssetPriority,
             resident?: IResidentImages,
             streamedUpgrade = false,
+            prefetched?: ArrayBuffer,
           ): Promise<T> => {
             // Fetched here rather than through the loader so the declared extensions decide which
             // decoders load: a game never pays for a codec its assets do not use, and no WASM is
             // instantiated on platforms that never load a compressed model. Both the compiled and
             // the uncompiled path take this one code path.
-            const data = await fetchModelBytes(
-              fileUrl,
-              assetCache,
-              expected > 0 ? expected : undefined,
-              at,
-            );
+            const data =
+              prefetched ??
+              (await fetchModelBytes(fileUrl, assetCache, expected > 0 ? expected : undefined, at));
             const { used: extensions, required } = declaredExtensions(data);
             const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
             const loader = new GLTFLoader();
@@ -2447,18 +2642,23 @@ export function createAssetLoader(
               loader.setDRACOLoader(dracoLoader);
             }
             const traceParse = owner.traceId > 0;
-            const parseStart = traceParse ? performanceNow() : 0;
+            const parseStart = performanceNow();
+            modelDecode.parses += 1;
             const value = await new Promise<T>((resolve, reject) =>
               loader.parse(data, resourcePathOf(fileUrl), resolve as never, reject),
-            );
+            ).catch((error: unknown) => {
+              modelDecode.parseMs += performanceNow() - parseStart;
+              throw error;
+            });
             // Before the game ever sees it: a quantized POSITION is a trap for every ordinary
             // three.js geometry call. See `widenQuantizedPositions`.
             const root = modelRoot(value);
             if (root !== undefined) widenQuantizedPositions(root);
             // And a normalized scalar is a trap for the WebGPU pipeline. See `widenNormalizedScalars`.
             if (root !== undefined) widenNormalizedScalars(root);
+            const parseEnd = performanceNow();
+            modelDecode.parseMs += parseEnd - parseStart;
             if (traceParse) {
-              const parseEnd = performanceNow();
               console.log(
                 `TN_ASSET:${JSON.stringify({
                   clock: "performance",
@@ -2526,12 +2726,117 @@ export function createAssetLoader(
               !warmed.has(path) &&
               residentState !== undefined &&
               (await hasKtx2SharedImages(path));
-            value = await parse(
-              url,
-              await bytesOf(path),
-              priority,
-              streamDirectKtx2 ? residentState : undefined,
-            );
+            const expected = await bytesOf(path);
+            const listed =
+              aliasedModelOutputs.size === 0 || isExternalAssetPath(path)
+                ? undefined
+                : aliasOutput((await manifestOnce())?.entries[path]);
+            if (
+              !coarseFailed &&
+              !streamDirectKtx2 &&
+              listed !== undefined &&
+              aliasedModelOutputs.has(listed)
+            ) {
+              let shared = sharedModelDecodes.get(url);
+              if (shared === undefined) {
+                const entry: ISharedModelDecode = {
+                  promise: Promise.resolve(),
+                  settled: false,
+                  waiters: 0,
+                };
+                entry.promise = Promise.resolve()
+                  .then(async () => {
+                    const data = await fetchModelBytes(
+                      url,
+                      assetCache,
+                      expected > 0 ? expected : undefined,
+                      owner.priority,
+                    );
+                    if (!shareableStaticGlb(data)) return undefined;
+                    return await parse(url, expected, owner.priority, undefined, false, data);
+                  })
+                  .then(
+                    (template) => {
+                      entry.settled = true;
+                      if (sharedModelDecodes.get(url) === entry) sharedModelDecodes.delete(url);
+                      if (template === undefined) return undefined;
+                      if (entry.waiters === 0) {
+                        disposeModel(template, disposed);
+                        return undefined;
+                      }
+                      entry.template = template;
+                      return template;
+                    },
+                    (error: unknown) => {
+                      entry.settled = true;
+                      if (sharedModelDecodes.get(url) === entry) sharedModelDecodes.delete(url);
+                      throw error;
+                    },
+                  );
+                shared = entry;
+                sharedModelDecodes.set(url, entry);
+              } else {
+                assetCache.promote(url, owner.priority);
+              }
+              const active = shared;
+              active.waiters += 1;
+              let left = false;
+              const leave = (): void => {
+                if (owner.releaseDecode !== leave) return;
+                owner.releaseDecode = undefined;
+                if (left) return;
+                left = true;
+                active.waiters -= 1;
+                if (active.waiters !== 0) return;
+                if (sharedModelDecodes.get(url) === active) sharedModelDecodes.delete(url);
+                if (active.settled && active.template !== undefined) {
+                  const template = active.template;
+                  active.template = undefined;
+                  disposeModel(template, disposed);
+                }
+              };
+              owner.releaseDecode = leave;
+              if (owner.released) leave();
+              let template: unknown;
+              try {
+                template = await active.promise;
+              } catch (error) {
+                leave();
+                throw error;
+              }
+              if (left) return undefined as T;
+              if (template === undefined) {
+                leave();
+                value = await parse(
+                  url,
+                  expected,
+                  owner.priority,
+                  streamDirectKtx2 ? residentState : undefined,
+                );
+              } else {
+                owner.releaseDecode = undefined;
+                active.waiters -= 1;
+                let parsedForMe: unknown;
+                if (active.waiters === 0) {
+                  parsedForMe = active.template;
+                  active.template = undefined;
+                }
+                if (parsedForMe !== undefined) {
+                  value = parsedForMe as T;
+                } else {
+                  const start = performanceNow();
+                  value = instantiateStaticModel(template as T);
+                  modelDecode.instantiateMs += performanceNow() - start;
+                }
+              }
+            } else {
+              value = await parse(
+                url,
+                expected,
+                priority,
+                streamDirectKtx2 ? residentState : undefined,
+              );
+            }
           }
           if (
             usedCoarse ||
@@ -2657,7 +2962,8 @@ export function createAssetLoader(
         },
         request?.priority ?? "now",
         request?.whole === true,
-      ),
+      );
+    },
     get cache() {
       return { ...assetCache.report, clear: () => assetCache.clear() };
     },
