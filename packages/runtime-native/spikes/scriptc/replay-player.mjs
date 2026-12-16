@@ -132,6 +132,6 @@ export async function replayPlayer({dir,plan,env={},sha256,onStart,onExit,onOutp
     if(failure)throw failure;
     queue?.finish();
     if(code!==0||!samples)throw new Error(`TN_REPLAY_EXIT ${code} ${error}`);
-    return {samples,sha256,passes:output.split("\n").filter(s=>s.startsWith("TN_GPU_PASSES:")),checkpoints:readPlayerReplay(output.split("\n"),plan)};
+    return {samples,sha256,output,passes:output.split("\n").filter(s=>s.startsWith("TN_GPU_PASSES:")),checkpoints:readPlayerReplay(output.split("\n"),plan)};
   }finally{clearInterval(timer);if(raw)rmSync(raw,{recursive:true,force:true});onExit?.(child.pid);}
 }
