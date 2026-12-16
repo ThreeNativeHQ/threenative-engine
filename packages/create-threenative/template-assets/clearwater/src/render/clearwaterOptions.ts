@@ -1,6 +1,7 @@
 // Generated for you. These are this game's shallow-water appearance and cost choices.
 export type WaterRgb = readonly [number, number, number];
 export interface IClearwaterOptions {
+  readonly physics?: import("@threenative/core").IOceanPhysicsOptions;
   /** Width and length of the finite, horizontal surface, in metres. */
   readonly size?: number;
   readonly level?: number;
@@ -35,7 +36,7 @@ export interface IClearwaterOptions {
 }
 
 export interface IResolvedClearwaterOptions
-  extends Required<Omit<IClearwaterOptions, "reflectionLayers">> {
+  extends Required<Omit<IClearwaterOptions, "reflectionLayers" | "physics">> {
   readonly reflectionLayers?: number;
 }
 

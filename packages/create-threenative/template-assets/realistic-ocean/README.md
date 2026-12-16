@@ -3,14 +3,8 @@
 An opt-in, editable open-ocean composition adapted from
 [Noniv/web-ocean](https://github.com/Noniv/web-ocean) (MIT, pinned at
 `a07c7fd522ef0a897601c114f927a49d93d95520`). It reuses ThreeNative's `SpectralOcean`
-FFT, `WaterSurface3D` mirror and compute lifecycle. It does not embed web-ocean's separate raw-WebGPU
-device, canvas or render loop, and it changes no shipping default: the sailing kit's sea, `WaveField`,
-Clearwater and coastal water are untouched.
-
-**Requirements:** `@threenative/core` with the `SpectralOcean` `energy` and `capillaryWavenumber` options (an older core ignores them and builds a plain Phillips sea without an error), and `engine: "threejs"` in `threenative.config.ts`: the sailing kit pins it because the owned engine does not bind `vertexIndex` yet, and every run listed in PRD-648 used that engine.
-
-**Qualification:** see PRD-648 for what was executed and where. Nothing here claims a platform that
-did not run.
+FFT, `WaterSurface3D` mirror and compute lifecycle. Local fluid interaction is off by default.
+Use a matching version of `@threenative/core` for the ripple map and physics options.
 
 ## Install into an existing game
 
@@ -33,6 +27,40 @@ To remove it, delete the files the installer added and undo your edits. Nothing 
 The same installer includes an editable WebGPU adaptation of
 [IanCadle/Ultra-Water](https://github.com/IanCadle/Ultra-Water/tree/30ea65ecb0a66b137aa200d099965634bdd84d51).
 Keep `src/render/ULTRA-WATER-LICENSE.txt` alongside it. Choose one factory per body of water.
+
+### Float a body
+
+Append `?physics=1` to the beach URL to drop a striped buoy. In a game with the existing
+`rapier()` plugin, register each dynamic body once. Use local hull points in metres and a
+mass in kilograms. Keep `Buoyancy3D` off for that hull so lift is applied once.
+
+```ts
+import { FluidForce3D } from "@threenative/physics";
+import { createUltraWater } from "./realisticOcean.js";
+
+const sea = createUltraWater(ctx, {
+  preset: "tropical",
+  physics: { enabled: true, simulationRadius: 30 },
+});
+if (sea.physics) {
+  const coupling = new FluidForce3D({
+    body, fluid: sea.physics, drag: 1.5,
+    hullPoints: [{ position: [0, 0, 0], spacing: 1.2 }],
+  });
+  // Call coupling.dispose() when removing this hull.
+}
+```
+
+Use `sea.follow(x, z)` to centre the patch. Wait for a valid `sea.physics?.sample(x,z)` before
+releasing a body. No force acts outside the radius, over dry shore or before the first FFT copy.
+`buoyancy`, `drag`, `wakes`, `impactSplashes` and `twoWayInteraction` default to true when enabled.
+Set `twoWayInteraction: false` to read waves without disturbing them. Use `physics.ripple` for
+resolution, damping, current and foam lifetime. The solver models surface waves and flow in a
+local height field. Ultra Water and Realistic Ocean reuse one spray burst for the latest impact.
+
+Clearwater shares its existing ripple grid. Sailing and coastal water accept the same physics
+options directly in `createOcean(options)` and expose `ocean.physics`. Use the third argument of
+`addCoastalSea` for the coastal starter. Keep the existing ocean clock running in each case.
 
 ### Run the captured beach
 

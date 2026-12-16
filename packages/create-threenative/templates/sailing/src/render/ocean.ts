@@ -48,6 +48,7 @@ import {
   texture,
   transformNormalToView,
   uniform,
+  varying,
   vec2,
   vec3,
 } from "three/tsl";
@@ -297,8 +298,8 @@ export function markReflected(object: Object3D): void {
   object.traverse((part) => part.layers.enable(REFLECTED_LAYER));
 }
 
-export function createOcean(): SpectralOcean {
-  return new SpectralOcean(SEA);
+export function createOcean(physics?: ISpectralOceanOptions["physics"]): SpectralOcean {
+  return new SpectralOcean({ ...SEA, physics });
 }
 
 /**
@@ -560,7 +561,9 @@ export function createWaterMesh(
 
   const worldX = positionGeometry.x.add(seaOrigin.x);
   const worldZ = positionGeometry.z.add(seaOrigin.y);
-  const offset = displacementAt(ocean, worldX, worldZ);
+  let offset = displacementAt(ocean, worldX, worldZ);
+  const interaction = ocean.physics?.map.rippleAt(vec2(worldX, worldZ));
+  if (interaction) offset = offset.add(vec3(0, interaction.x, 0));
   material.positionNode = positionLocal.add(offset);
 
   const eye = cameraPosition.sub(positionWorld);
@@ -579,8 +582,9 @@ export function createWaterMesh(
   const detail = far.mul(oneMinus(subpixel));
 
   // Sample the four FFT neighbours once per vertex. Light and mirror share the same rippled normal.
-  const swell = surfaceSlope(ocean, worldX, worldZ).toVarying();
-  const slope = swell.add(rippleSlope(ripples, seaTime).mul(0.48).mul(detail));
+  const swell = varying(surfaceSlope(ocean, worldX, worldZ));
+  let slope = swell.add(rippleSlope(ripples, seaTime).mul(0.48).mul(detail));
+  if (interaction) slope = slope.add(interaction.yz);
   const normal = vec3(slope.x.negate(), 1, slope.y.negate()).normalize();
   if (!cheap) material.normalNode = transformNormalToView(normal);
 
@@ -687,7 +691,8 @@ export function createWaterMesh(
     .mul(smoothstep(float(1.3), float(0.2), across))
     .mul(wakeStrength)
     .mul(torn);
-  const broken = max(max(wake, bow), wash.mul(torn).mul(wakeStrength));
+  let broken = max(max(wake, bow), wash.mul(torn).mul(wakeStrength));
+  if (interaction) broken = max(broken, interaction.w.mul(torn));
   material.colorNode = cheap
     ? water
     : mix(water.add(color(SUBSURFACE).mul(through)), color(FOAM), max(crest, broken));
@@ -750,6 +755,7 @@ export function createWaterMesh(
       const snappedX = Math.round(x);
       const snappedZ = Math.round(z);
       mesh.position.set(snappedX, 0, snappedZ);
+      ocean.physics?.ripples.recenter(x, z);
       seaOrigin.value.set(snappedX, snappedZ);
     },
     dispose(): void {

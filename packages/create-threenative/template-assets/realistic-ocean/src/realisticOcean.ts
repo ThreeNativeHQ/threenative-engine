@@ -1,4 +1,4 @@
-import { type ICtx, WaterSurface3D } from "@threenative/core";
+import { type ICtx, type IOceanPhysicsOptions, WaterSurface3D } from "@threenative/core";
 import { type Object3D, Vector3 } from "three";
 import type { WebGPURenderer } from "three/webgpu";
 import { DisposalScope } from "./realisticOceanLifetime.js";
@@ -20,12 +20,14 @@ import {
   bakeShore,
   breakerSpray,
   diveFog,
+  impactSpray,
   receiverLight,
   waterControls,
 } from "./render/ultraWater.js";
 type OceanContext = Pick<ICtx, "renderer" | "scene" | "camera" | "add" | "every">;
 
 export interface IRealisticOceanOptions {
+  readonly physics?: IOceanPhysicsOptions;
   /** The sea state. Defaults to `SEA_STATE` in `./render/realisticSea.ts`. */
   readonly state?: ISeaState;
   /** Direction toward the sun and the radiance of the crest glow. The scene's own light is separate. */
@@ -150,7 +152,7 @@ function buildOcean(
         shore.waves.dispose();
         shore.foam.dispose();
       });
-    const ocean = ctx.add(createRealisticSea(state, input.choppiness));
+    const ocean = ctx.add(createRealisticSea(state, input.choppiness, input.physics));
     scope.defer(() => ocean.removeFromParent());
     const maps = ctx.add(createRealisticMaps(ocean));
     scope.defer(() => maps.removeFromParent());
@@ -214,7 +216,7 @@ function buildOcean(
     if (fog) scope.defer(fog.restore);
     const cameraPosition = new Vector3();
     let seconds = 0;
-    function sampleHeight(x: number, z: number) {
+    function baseHeight(x: number, z: number) {
       const sample = ocean.sampleHeight(x, z);
       if (!sample || !shore) return sample;
       const surf = shore.sample(x, z, seconds);
@@ -224,10 +226,35 @@ function buildOcean(
         verticalVelocity: sample.verticalVelocity * surf.attenuation + surf.velocity,
       };
     }
+    const physics = ocean.physics;
+    const burst =
+      physics?.twoWayInteraction && physics.options.impactSplashes !== false
+        ? impactSpray(input.spraySize ?? 0.03)
+        : undefined;
+    if (physics && burst) {
+      physics.onImpact = burst.launch;
+      scope.defer(burst.dispose);
+      ctx.add(burst.cloud);
+    }
+    if (physics)
+      physics.surface = (x, z) => {
+        const h = baseHeight(x, z)?.height;
+        return h !== undefined && input.shore && h <= input.shore.heightAt(x, z) ? undefined : h;
+      };
+    function sampleHeight(x: number, z: number) {
+      const sample = baseHeight(x, z);
+      return sample && physics
+        ? { ...sample, height: sample.height + physics.ripples.surfaceOffset(x, z) }
+        : sample;
+    }
     const tick = ctx.every((dt) => {
       if (scope.disposed) return;
       seconds += dt * (input.timeScale ?? 1);
       if (spray) spray.seconds.value = seconds;
+      if (burst?.cloud.visible) {
+        burst.seconds.value += dt;
+        if (burst.seconds.value > 1.15) burst.cloud.visible = false;
+      }
 
       if (fog) {
         const p = ctx.camera.getWorldPosition(cameraPosition);
@@ -245,6 +272,7 @@ function buildOcean(
     };
     return {
       mesh: surface.mesh,
+      physics,
       shore,
       ocean,
       maps,
@@ -258,6 +286,7 @@ function buildOcean(
       follow(x: number, z: number): void {
         assertLive();
         surface.follow(x, z);
+        physics?.ripples.recenter(x, z);
       },
       /** A hull's position, heading and way on (0..1), for its wake and waterline wash. */
       wake: (...args: Parameters<IRealisticWaterSurface["wake"]>) => {

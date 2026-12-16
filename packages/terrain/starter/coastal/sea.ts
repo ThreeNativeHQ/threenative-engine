@@ -29,8 +29,9 @@ export interface ICoastalSea {
 export function addCoastalSea(
   ctx: ICtx<Record<string, unknown>, IPhysicsContext>,
   data: ICoastalSeaData,
+  physics?: Parameters<typeof createOcean>[0],
 ): ICoastalSea {
-  const ocean = createOcean();
+  const ocean = createOcean(physics);
   ctx.add(ocean);
   const mesh = createWaterMesh(ocean, data, { look: OCEAN_LOOK });
   ctx.add(mesh);

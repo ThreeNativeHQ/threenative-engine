@@ -23,6 +23,7 @@ import {
   texture,
   uniform,
   uv,
+  varying,
   vec2,
   vec3,
   vec4,
@@ -323,11 +324,11 @@ export function shoreNodes(
   const attenuation = float(1).sub(envelope.mul(oneMinus(smoothstep(float(0), float(6), depth))));
   return {
     foam: field.foam,
-    flow: sample.zw.mul(cel).toVarying(),
+    flow: varying(sample.zw.mul(cel)),
     offset: vec3(push.x, lift, push.y),
     attenuation,
-    surf: vec4(slope, breaking, attenuation).toVarying(),
-    depth: sample.x.add(lift).add(oneMinus(inside).mul(64)).max(0).toVarying(),
+    surf: varying(vec4(slope, breaking, attenuation)),
+    depth: varying(sample.x.add(lift).add(oneMinus(inside).mul(64)).max(0)),
   };
 }
 
@@ -404,6 +405,44 @@ export function breakerSpray(shore: ReturnType<typeof bakeShore>, amount: number
     seed.y,
   );
   material.scaleNode = vec2(smoothstep(float(0), float(0.16), y).mul(size).mul(seed.w.add(0.5)));
+  return sprayCloud(material, amount, seconds);
+}
+
+export function impactSpray(size: number) {
+  const amount = 240;
+  const seeds = new Float32Array(amount * 4);
+  for (let i = 0; i < amount; i++) {
+    const a = i * 2.39996;
+    seeds.set([Math.sin(a), Math.cos(a), (i * 0.41421356) % 1, (i * 0.75487766) % 1], 4 * i);
+  }
+  const seed = instancedBufferAttribute<"vec4">(new InstancedBufferAttribute(seeds, 4));
+  const origin = uniform(new Vector3());
+  const speed = uniform(0);
+  const radius = uniform(0);
+  const seconds = uniform(1);
+  const age = seconds.sub(seed.w.mul(0.09)).max(0);
+  const y = age.mul(speed.mul(seed.z.mul(0.45).add(0.38)).sub(age.mul(4.905)));
+  const ring = radius
+    .mul(seed.w.mul(0.5).add(0.6))
+    .add(age.mul(speed).mul(seed.z.oneMinus().mul(0.37).add(0.12)));
+  const material = new SpriteNodeMaterial({ transparent: true, depthWrite: false });
+  material.positionNode = origin.add(vec3(seed.x.mul(ring), y, seed.y.mul(ring)));
+  material.scaleNode = vec2(smoothstep(float(0), float(0.1), y).mul(size).mul(seed.w.add(0.6)));
+  const spray = sprayCloud(material, amount, seconds);
+  spray.cloud.visible = false;
+  return {
+    ...spray,
+    launch(x: number, y: number, z: number, v: number, r: number) {
+      origin.value.set(x, y, z);
+      speed.value = Math.min(6, v);
+      radius.value = r;
+      seconds.value = 0;
+      spray.cloud.visible = true;
+    },
+  };
+}
+
+function sprayCloud(material: SpriteNodeMaterial, amount: number, seconds: { value: number }) {
   material.opacityNode = oneMinus(smoothstep(float(0.03), float(0.5), uv().sub(0.5).length())).mul(
     0.68,
   );

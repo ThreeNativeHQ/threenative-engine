@@ -19,12 +19,18 @@ The realistic-ocean installer ships createUltraWater in editable game source. Us
 - [x] Verify underwater transitions, spray and refracted caustics. proof: private NVIDIA WebGPU playtest, 9,000 spray instances, five camera views, runtime rust/tropical switch and 300-frame recording. Independent review rated all 18 updated image pairs IMPROVEMENT, including the Clearwater grid and Ultra Water caustic corrections. Foam remains thicker than the reference. The under-surface flag failed a dive test before the live getter fix and now passes.
 - [x] Exercise the new path on desktop native. proof: native ocean conformance. Browser and Linux desktop passed the realistic-ocean row both unmodified and with a temporary tropical shore fixture.
 
+#### Phase 4 — Opt-in interaction
+- [x] Connect the existing RippleField and FluidForce3D to the ocean. proof: 220 focused tests in 17 files, including a moving 500 kg Rapier crate settling half submerged, drag and lift switches, displacement decay and Clearwater level changes. Focused TypeScript passed. Sailing constructed both material paths with physics on and off using the owned browser engine.
+- [x] Verify impact spray, trailing foam and the disabled path. proof: independent WebGPU judge rated frames 40 and 60 IMPROVEMENT in both runs against one-way coupling. The realistic-ocean patch passed browser and Linux desktop conformance, pixel mismatch 0.073%. The Rapier buoy was exercised in Chromium. Desktop conformance uses a scripted impulse.
+
 ## Acceptance criteria
 - [x] Share one coastal renderer across the starter, Strata and the legacy cell loader. proof: 140 focused tests passed, including independent uniforms, shared wave state, typed and ordinary height arrays and optional diagnostic output. The identity check failed before consolidation.
 - [x] Replace the broad foam patches while preserving both palettes. proof: independent reviewer rated both camera angles in both runs of each palette IMPROVEMENT, eight comparisons total. A 108-frame WebGPU sequence shows the advancing and receding crest. The strip of shallow water nearest dry sand still looks smooth in close views.
 - [x] Compare GPU-complete frame time with the previous implementation. proof: ten alternating 300-frame pairs against ba2f89c823 on a 1280 × 720, 4× MSAA offscreen target on RTX 2080. Median 1.303 → 1.296 ms, six wins. Treat as a tie. The rows below record the earlier optimization against the original baseline.
 
 ## Measurements
+
+**Physics off.** The previous PR head `1b549b1989` and the new default returned identical PNGs at frames 300 and 1300. Chromium WebGPU, NVIDIA Turing, 960 × 540 beach, 100 warmup frames per page, 12 alternating pairs of 100 frames with queue completion every ten frames. Median batch time per frame was 3.570 ms before and 3.459 ms after. Timing varied with desktop load. This checks the default only. Enabled physics adds a local grid, texture updates and per-hull work.
 
 The [PR](https://github.com/ThreeNativeHQ/threenative-engine/pull/934) includes the video and all five water implementations. The preview imports the installed factory. The MIT donor's shoreMap solver runs on the CPU. Its two wave trains, foam bake and refracted area ratios are adapted for ThreeNative's spectral cascades and WebGPU. This excludes the WebGL post stack and demo island.
 

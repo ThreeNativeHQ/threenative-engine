@@ -6,6 +6,7 @@ import { GPUReadback } from "../gpu-readback.js";
 import { createRandom } from "../random.js";
 import type { IRendererLike } from "../renderer.js";
 import { bitReverseIndices, butterflyStageCount, log2Exact } from "./fft.js";
+import { type IOceanPhysicsOptions, OceanPhysics } from "./interaction.js";
 
 /** One band of the spectrum, drawn on its own patch. */
 export interface ISpectralOceanCascade {
@@ -14,6 +15,7 @@ export interface ISpectralOceanCascade {
 }
 
 export interface ISpectralOceanOptions {
+  readonly physics?: IOceanPhysicsOptions;
   /** Grid resolution per cascade. A power of two; the transform has no other shape. */
   readonly resolution: number;
   /**
@@ -321,6 +323,7 @@ export class SpectralOcean extends Object3D implements IComputeDriven {
   /** Floats copied off the GPU per readback, so a report can state the cost rather than imply it. */
   readonly readbackFloats: number;
 
+  readonly physics?: OceanPhysics;
   #time = uniform(0);
   #heightDelta = uniform(0);
   #heightTime: number | undefined;
@@ -379,6 +382,10 @@ export class SpectralOcean extends Object3D implements IComputeDriven {
     this.processCadence = options.cadence ?? "fixed";
     this.resolution = resolution;
     this.cascades = [...options.cascades];
+    if (options.physics?.enabled) {
+      if (!options.readbackResolution) throw new Error("Ocean physics requires height readback");
+      this.physics = new OceanPhysics(options.physics, (x, z) => this.sampleHeight(x, z)?.height);
+    }
     this.#readbackResolution = options.readbackResolution;
     this.readbackFloats = options.readbackResolution * options.readbackResolution * 2;
 
@@ -449,6 +456,10 @@ export class SpectralOcean extends Object3D implements IComputeDriven {
   /** Seconds of wave time. The game advances it, so a paused game has a paused sea. */
   advance(seconds: number): void {
     if (!Number.isFinite(seconds)) throw new Error("SpectralOcean.advance needs a finite time.");
+    if (this.physics) {
+      this.physics.ripples.advance(Math.max(0, seconds - this.#time.value));
+      this.physics.map.upload();
+    }
     this.#time.value = seconds;
   }
 
@@ -498,6 +509,7 @@ export class SpectralOcean extends Object3D implements IComputeDriven {
 
   detach(): void {
     if (this.#released) return;
+    this.physics?.dispose();
     this.removeEventListener("removed", this.#onRemoved);
     this.#renderer = undefined;
     for (const state of this.#cascadeStates) {

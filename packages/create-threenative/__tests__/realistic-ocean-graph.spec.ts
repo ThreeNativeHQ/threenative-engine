@@ -54,7 +54,7 @@ function fakeContext(options: { failOnAdd?: number } = {}) {
       scene.add(object);
       return object;
     },
-  } as unknown as Parameters<typeof createRealisticOcean>[0];
+  } as unknown as Parameters<typeof createUltraWater>[0];
   return { ctx, scene, cancelled, dispatched, tick: (dt: number) => advance(dt) };
 }
 
@@ -360,4 +360,28 @@ it("routes incoming waves around obstacles while keeping the bed and disposes ev
   beach.dispose();
   reef.dispose();
   for (const release of textures) expect(release).toHaveBeenCalledTimes(1);
+});
+
+it("keeps physics opt-in and follows the rendered patch without applying ripple height twice", () => {
+  const { ctx, tick } = fakeContext();
+  const off = createUltraWater(ctx, { physics: { enabled: false } });
+  expect(off.physics).toBeUndefined();
+  off.dispose();
+  const water = createUltraWater(ctx, { physics: { enabled: true, simulationRadius: 10 } });
+  const fluid = water.physics;
+  if (!fluid) throw new Error("Missing ocean physics");
+  expect(fluid.sample(0, 0)).toBeUndefined();
+  vi.spyOn(water.ocean, "sampleHeight").mockReturnValue({
+    height: 2,
+    verticalVelocity: 0,
+    staleFrames: 1,
+  });
+  water.follow(40, 0);
+  expect(fluid.sample(0, 0)).toBeUndefined();
+  fluid.ripples.impulse(40, 0, 1, 0.3);
+  tick(1 / 60);
+  expect(fluid.sample(40, 0)?.height).toBe(water.sampleHeight(40, 0)?.height);
+  expect(fluid.sample(40, 0)?.height).not.toBe(2);
+  water.dispose();
+  expect(fluid.sample(40, 0)).toBeUndefined();
 });

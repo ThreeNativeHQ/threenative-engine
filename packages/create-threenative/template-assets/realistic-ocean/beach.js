@@ -89,6 +89,7 @@ r.toneMapping = T.ACESFilmicToneMapping;
 r.toneMappingExposure = 0.64;
 let tick;
 let pre;
+const physicsEnabled = new URLSearchParams(location.search).get("physics") === "1";
 const w = createUltraWater(
   {
     renderer: { kind: "webgpu", raw: r },
@@ -108,6 +109,7 @@ const w = createUltraWater(
     },
   },
   {
+    physics: { enabled: physicsEnabled, simulationRadius: 18 },
     reflection: false,
     sun: [-5, 4, 3],
     underwater: true,
@@ -192,6 +194,45 @@ function shot(index) {
   shots[index]();
 }
 shot(0);
+let stepBody;
+if (w.physics) {
+  const { rapier, CollisionShape3D, RigidBody3D, FluidForce3D } = await import(
+    "@threenative/physics"
+  );
+  const ctx = {};
+  const plugin = rapier();
+  await plugin.setup(ctx);
+  const buoy = new T.Mesh(
+    new T.SphereGeometry(0.6, 48, 32),
+    new T.MeshStandardMaterial({ color: 0xff4908, roughness: 0.35 }),
+  );
+  const band = new T.Mesh(
+    new T.CylinderGeometry(0.603, 0.603, 0.135, 48),
+    new T.MeshStandardMaterial({ color: 0xfff2c9 }),
+  );
+  buoy.add(band);
+  buoy.position.set(-9, 2.5, 1);
+  s.add(buoy);
+  c.position.set(-4, 3.5, 8);
+  c.lookAt(-5, 0, 1);
+  const body = new RigidBody3D({
+    mass: 380,
+    object: buoy,
+    physics: ctx.physics,
+    shape: CollisionShape3D.sphere(0.6),
+  });
+  body.linearVelocity = { x: 6, y: -1, z: 0 };
+  new FluidForce3D({
+    body,
+    fluid: w.physics,
+    hullPoints: [{ position: [0, 0, 0], spacing: 1.2 }],
+    drag: 1.5,
+  });
+  stepBody = (dt) => {
+    if (w.physics.sample(buoy.position.x, buoy.position.z)) plugin.update(ctx, dt);
+  };
+}
+
 window.addEventListener("keydown", ({ key }) => {
   const index = Number(key) - 1;
   if (shots[index]) shot(index);
@@ -201,7 +242,9 @@ window.addEventListener("keydown", ({ key }) => {
 let last = performance.now();
 tick(1.7);
 r.setAnimationLoop((now) => {
-  tick(Math.min(0.05, (now - last) / 1000));
+  const dt = Math.min(0.05, (now - last) / 1000);
+  stepBody?.(dt);
+  tick(dt);
   last = now;
   sky.visible = !w.submerged;
   w.ocean.process(r);

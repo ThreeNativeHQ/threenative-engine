@@ -92,8 +92,8 @@ export interface ICoastalWaterOptions {
 /** Thin breaking surf on exposed shores. */
 const FOAM = 0xd8e9ed;
 
-export function createOcean(): SpectralOcean {
-  return new SpectralOcean(SEA);
+export function createOcean(physics?: ISpectralOceanOptions["physics"]): SpectralOcean {
+  return new SpectralOcean({ ...SEA, physics });
 }
 
 /** Bilinear periodic sampling; fract wraps negative coordinates before indexing. */
@@ -144,6 +144,18 @@ export function createWaterMesh(
   // Distance to dry land and connection to deep open water, measured once from the bake.
   // Flooding only through >2 m water leaves sheltered lagoons out of the breaking-surf mask.
   const n = data.resolution;
+  if (ocean.physics)
+    ocean.physics.surface = (x, z) => {
+      const h = ocean.sampleHeight(x, z)?.height;
+      if (h === undefined) return;
+      const at = (v: number) => Math.round((v / data.size + 0.5) * (n - 1));
+      const i = at(x);
+      const j = at(z);
+      if (i < 0 || j < 0 || i >= n || j >= n) return level + h;
+      const depth = level - (data.heights[j * n + i] as number);
+      const t = Math.max(0, Math.min(1, (depth - 0.15) / 2.85));
+      return depth > 0 ? level + h * t * t * (3 - 2 * t) : undefined;
+    };
   const cell = data.size / (n - 1);
   // The surveyed deepest bed sets the tint range and the open-sea continuation.
   let deepDepth = cell;
@@ -214,8 +226,10 @@ export function createWaterMesh(
     .mul(smoothstep(-0.2, 0.45, vertexDepth))
     .mul(float(1).sub(smoothstep(2, 5, vertexDepth)))
     .mul(vertexInside);
+  const interaction = ocean.physics?.map.rippleAt(positionWorld.xz);
+  const push = ocean.physics?.map.rippleAt(positionLocal.xz);
   material.positionNode = positionLocal
-    .add(vec3(0, lift, 0))
+    .add(vec3(0, push ? lift.add(push.x) : lift, 0))
     .add(displacementAt(ocean, positionLocal.x, positionLocal.z).mul(shoal).mul(swellFade));
 
   const eyeDistance = positionWorld.sub(cameraPosition).length();
@@ -262,7 +276,7 @@ export function createWaterMesh(
         .mul(slopeFade)
         .mul(damp)
         .add(ripple.x.mul(fineFade))
-        .add(face.x),
+        .add(interaction ? face.x.sub(interaction.y) : face.x),
       1,
       south.y
         .sub(north.y)
@@ -270,7 +284,7 @@ export function createWaterMesh(
         .mul(slopeFade)
         .mul(damp)
         .add(ripple.z.mul(fineFade))
-        .add(face.y),
+        .add(interaction ? face.y.sub(interaction.z) : face.y),
     ),
   );
   material.normalNode = transformNormalToView(normal);
@@ -299,7 +313,7 @@ export function createWaterMesh(
   const filaments = smoothstep(float(0.7).sub(aa), float(1.17).add(aa), cover.add(lace));
   const foam = diagnostics === "foam" ? float(1) : cover.mul(filaments.mul(0.7).add(0.12));
   const swash = diagnostics === "foam" ? float(0) : wash.mul(reach).mul(wet).mul(0.12);
-  const white = foam.add(swash).clamp();
+  const white = foam.add(interaction ? swash.add(interaction.w.mul(filaments)) : swash).clamp();
   material.colorNode = mix(water, color(FOAM), white);
   material.opacityNode = float(1).sub(column.mul(-1.78).exp()).max(white.mul(0.93));
   material.roughnessNode = mix(

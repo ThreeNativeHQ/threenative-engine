@@ -1,15 +1,6 @@
+import { type RippleField, createRippleMap } from "@threenative/core";
 // Generated for you: the complete water appearance is editable here, not hidden in core.
-import {
-  DataTexture,
-  DataUtils,
-  HalfFloatType,
-  LinearFilter,
-  Mesh,
-  PlaneGeometry,
-  RGBAFormat,
-  Vector2,
-  Vector3,
-} from "three";
+import { Mesh, PlaneGeometry, Vector3 } from "three";
 import {
   cameraPosition,
   cameraProjectionMatrixInverse,
@@ -25,10 +16,10 @@ import {
   positionWorld,
   screenUV,
   select,
-  texture,
   time,
   transformNormalToView,
   uniform,
+  varying,
   vec2,
   vec3,
   vec4,
@@ -41,21 +32,13 @@ import { createClearwaterCaustics } from "./clearwaterCaustics.js";
 import { beerLambert, dielectricFresnel } from "./clearwaterOptics.js";
 import type { IResolvedClearwaterOptions } from "./clearwaterOptions.js";
 
-/** Structural inputs keep generated render code independent of framework imports. */
+/** Only the simulation channels this material reads. */
 export interface IClearwaterOceanSource {
+  readonly physics?: import("@threenative/core").SpectralOcean["physics"];
   readonly resolution: number;
   readonly cascades: readonly { readonly patchSize: number }[];
   cascadePatchSize(index: number): number;
   cascadeDisplacement(index: number): StorageBufferNode<"vec4">;
-}
-export interface IClearwaterRippleSource {
-  readonly resolution: number;
-  readonly size: number;
-  readonly dx: number;
-  readonly centerX: number;
-  readonly centerZ: number;
-  readonly version: number;
-  readonly height: Float32Array;
 }
 export interface IClearwaterSurfaceSource {
   reflectionAt(offset?: Node<"vec2">): Node<"vec3">;
@@ -65,7 +48,7 @@ export interface IClearwaterSurfaceSource {
 
 export function createClearwaterAppearance(
   ocean: IClearwaterOceanSource,
-  ripples: IClearwaterRippleSource,
+  ripples: RippleField,
   surface: IClearwaterSurfaceSource,
   options: IResolvedClearwaterOptions,
 ) {
@@ -73,37 +56,8 @@ export function createClearwaterAppearance(
   try {
     const level = uniform(options.level);
     const sunDirection = uniform(new Vector3(...options.sunDirection));
-    const rippleCenter = uniform(new Vector2(ripples.centerX, ripples.centerZ));
-    const pixels = new Uint16Array(ripples.resolution * ripples.resolution * 4);
-    const Half = (
-      globalThis as { Float16Array?: new (buffer: ArrayBuffer) => { [key: number]: number } }
-    ).Float16Array;
-    const halves = Half ? new Half(pixels.buffer) : undefined;
-    const rippleTexture = new DataTexture(
-      pixels,
-      ripples.resolution,
-      ripples.resolution,
-      RGBAFormat,
-      HalfFloatType,
-    );
-    rippleTexture.minFilter = LinearFilter;
-    rippleTexture.magFilter = LinearFilter;
-    rippleTexture.generateMipmaps = false;
-    rippleTexture.needsUpdate = true;
-    scope.defer(() => rippleTexture.dispose());
-    const rippleImage = texture(rippleTexture);
-    let uploadedVersion = -1;
-
-    function rippleAt(xz: Node<"vec2">): Node<"vec4"> {
-      const uv = xz.sub(rippleCenter).div(ripples.size).add(0.5);
-      const edge = uv.min(uv.oneMinus());
-      const inside = edge.x.min(edge.y).smoothstep(0, 2 / ripples.resolution);
-      // Core stores endpoint samples, not texel-centre samples. Match its CPU heightAt convention.
-      const sampleUV = uv
-        .mul((ripples.resolution - 1) / ripples.resolution)
-        .add(0.5 / ripples.resolution);
-      return rippleImage.sample(sampleUV.clamp(0, 1)).level(float(0)).mul(inside);
-    }
+    const { rippleAt, upload, dispose } = ocean.physics?.map ?? createRippleMap(ripples);
+    if (!ocean.physics) scope.defer(dispose);
     function waveSample(xz: Node<"vec2">) {
       let height: Node<"float"> = float(0);
       let slope: Node<"vec2"> = vec2(0, 0);
@@ -186,7 +140,7 @@ export function createClearwaterAppearance(
       level.add(field.heightAt(positionLocal.xz)),
       positionLocal.z,
     );
-    const swell = waveSample(positionLocal.xz).slope.add(capillary(positionLocal.xz)).toVarying();
+    const swell = varying(waveSample(positionLocal.xz).slope.add(capillary(positionLocal.xz)));
     const slope = swell
       .add(rippleAt(positionWorld.xz).yz)
       .add(capillary(positionWorld.zx.mul(4.1)).mul(0.65));
@@ -270,6 +224,8 @@ export function createClearwaterAppearance(
     material.colorNode = mix(under, reflected, fresnel).add(
       vec3(...options.sunColor).mul(specular),
     );
+    if (ocean.physics)
+      material.colorNode = mix(material.colorNode, vec3(1), rippleAt(positionWorld.xz).w);
     const mesh = new Mesh(geometry, material);
     mesh.name = "clearwater-surface";
     mesh.frustumCulled = false;
@@ -282,28 +238,7 @@ export function createClearwaterAppearance(
       caustics,
       uploadRipples(): void {
         if (scope.disposed) return;
-        rippleCenter.value.set(ripples.centerX, ripples.centerZ);
-        if (uploadedVersion === ripples.version) return;
-        const n = ripples.resolution;
-        for (let z = 0; z < n; z += 1)
-          for (let x = 0; x < n; x += 1) {
-            const i = z * n + x;
-            const west = ripples.height[z * n + Math.max(0, x - 1)] ?? 0;
-            const east = ripples.height[z * n + Math.min(n - 1, x + 1)] ?? 0;
-            const north = ripples.height[Math.min(n - 1, z + 1) * n + x] ?? 0;
-            const south = ripples.height[Math.max(0, z - 1) * n + x] ?? 0;
-            if (halves) {
-              halves[i * 4] = ripples.height[i] ?? 0;
-              halves[i * 4 + 1] = (east - west) / (2 * ripples.dx);
-              halves[i * 4 + 2] = (north - south) / (2 * ripples.dx);
-              continue;
-            }
-            pixels[i * 4] = DataUtils.toHalfFloat(ripples.height[i] ?? 0);
-            pixels[i * 4 + 1] = DataUtils.toHalfFloat((east - west) / (2 * ripples.dx));
-            pixels[i * 4 + 2] = DataUtils.toHalfFloat((north - south) / (2 * ripples.dx));
-          }
-        rippleTexture.needsUpdate = true;
-        uploadedVersion = ripples.version;
+        upload();
       },
       dispose(): void {
         scope.dispose();

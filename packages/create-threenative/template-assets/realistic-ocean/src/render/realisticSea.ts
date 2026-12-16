@@ -42,6 +42,7 @@ import {
   transformNormalToView,
   uniform,
   uniformArray,
+  varying,
   vec2,
   vec3,
   vec4,
@@ -211,10 +212,12 @@ export interface IRealisticWaterSurface {
 export function createRealisticSea(
   state: ISeaState = SEA_STATE,
   choppiness: number = SEA.choppiness,
+  physics?: ISpectralOceanOptions["physics"],
 ): SpectralOcean {
   const patchSizes = SEA.cascades.map((cascade) => cascade.patchSize);
   return new SpectralOcean({
     ...SEA,
+    physics,
     choppiness,
     cascades: SEA.cascades,
     windSpeed: state.wind.speed,
@@ -413,10 +416,9 @@ export function createRealisticWaterMesh(
 
   // The rest position of this fragment, straight from the disc's own attribute. `positionLocal` is
   // overwritten by `positionNode`, so reading it in the fragment would hand back the displaced one.
-  const rest = vec2(
-    positionGeometry.x.add(seaOrigin.x),
-    positionGeometry.z.add(seaOrigin.y),
-  ).toVarying();
+  const rest = varying(
+    vec2(positionGeometry.x.add(seaOrigin.x), positionGeometry.z.add(seaOrigin.y)),
+  );
   const restX = rest.x;
   const restZ = rest.y;
 
@@ -441,6 +443,8 @@ export function createRealisticWaterMesh(
       )
     : undefined;
   if (coast) offset = offset.mul(coast.attenuation).add(coast.offset);
+  const local = ocean.physics?.map.rippleAt(rest);
+  if (local) offset = offset.add(vec3(0, local.x, 0));
   material.positionNode = positionLocal.add(offset);
 
   // The pixel's size on the water as the square root of its area. At a grazing view a pixel is a
@@ -454,11 +458,11 @@ export function createRealisticWaterMesh(
   // Interpolate the long swell and its cross derivatives with the displaced mesh.
   // Three displacement grids + one slope + two shear + two foam = eight vertex bindings.
   const swell = options.optics
-    ? sampleBilinear(maps.slope(0), size, patch(0), restX, restZ).toVarying()
+    ? varying(sampleBilinear(maps.slope(0), size, patch(0), restX, restZ))
     : undefined;
   const shear = options.optics
     ? FOAM.cascades.map((c) =>
-        sampleBilinear(maps.shear(c), size, patch(c), restX, restZ).x.toVarying(),
+        varying(sampleBilinear(maps.shear(c), size, patch(c), restX, restZ).x),
       )
     : undefined;
   const surface = Fn(() => {
@@ -490,9 +494,10 @@ export function createRealisticWaterMesh(
     return vec3(slope.x.div(jx), slope.y.div(jz), jacobian);
   })().toVar();
 
-  const worldSlope = coast
+  let worldSlope = coast
     ? surface.xy.mul(coast.surf.w.mul(0.59).add(0.41)).add(coast.surf.xy)
     : vec2(surface.x, surface.y);
+  if (local) worldSlope = worldSlope.add(local.yz);
   const jacobian = surface.z;
 
   if (!cheap) {
@@ -552,8 +557,8 @@ export function createRealisticWaterMesh(
   // foam is gated.
   const cover = max(
     mix(
-      options.optics ? nearFoam.toVarying() : nearFoam,
-      options.optics ? farFoam.toVarying() : farFoam,
+      options.optics ? varying(nearFoam) : nearFoam,
+      options.optics ? varying(farFoam) : farFoam,
       foamBlend,
     ).mul(crestGate),
     fresh.mul(oneMinus(foamBlend)),
@@ -633,6 +638,10 @@ export function createRealisticWaterMesh(
     );
   }
 
+  if (local) {
+    const churn = local.w.sqrt().mul(pattern.mul(1.5).add(0.3)).clamp();
+    foamMask = max(foamMask, churn.mul(smoothstep(float(0.08), float(0.55), churn)));
+  }
   // Colour by height, deep in the troughs and lit on the shoulders. These bands are metres of wave
   // height, so they move with `waveHeight`.
   const height = positionWorld.y;

@@ -36,7 +36,9 @@ export async function startScene(canvas, dimensions) {
     dimensions,
     "realistic-ocean",
     async ({ camera, renderer, scene }) => {
-      const ocean = createRealisticSea();
+      const ocean = createRealisticSea(undefined,undefined,{enabled:true,simulationRadius:32});
+      const fluid=ocean.physics;
+      fluid.ripples.impulse(0,-12,2,-0.25,0.8);
       scene.add(ocean);
       const maps = createRealisticMaps(ocean);
       scene.add(maps);
@@ -113,6 +115,7 @@ export async function startScene(canvas, dimensions) {
       assertCondition(ocean.steps === SIMULATION_STEPS * 2, "expected every simulation step dispatched");
       assertCondition(ocean.cascades.length === 3, "the realistic sea has three cascades");
       assertCondition(field !== null, "a height readback must land within the frame budget");
+      assertCondition(fluid.ripples.energy()>0 && Number.isFinite(fluid.sample(0,-12)?.height),"the interaction patch must propagate over a finite ocean readback");
       assertCondition(field.finite === true, "the copied height field must be finite");
       assertCondition(field.span > 1e-3, `the height field must not be flat, span ${field.span}`);
       assertCondition(
