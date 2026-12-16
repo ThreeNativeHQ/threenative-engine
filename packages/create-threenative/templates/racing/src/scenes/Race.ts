@@ -24,7 +24,6 @@ import { RIVALS, Rival } from "../entities/Rival.js";
 import { Gauges } from "../gauges.js";
 import { emitPlaytestEvent } from "../playtest-events.js";
 import { BASE_FOV, createChaseCamera, setupCamera } from "../render/camera.js";
-import { cloudTextures, primeCloudTextures } from "../render/clouds.js";
 import { BURSTS, EFFECTS } from "../render/effects.js";
 import { setupLighting } from "../render/lighting.js";
 import { createLoadingScreen } from "../render/loading.js";
@@ -38,7 +37,7 @@ import {
 } from "../render/quality.js";
 import { EXHAUST } from "../render/shapes.js";
 import { SkidMarks } from "../render/skids.js";
-import { SKY_OPTIONS, SUN_DIRECTION, setupSky } from "../render/sky.js";
+import { SKY_OPTIONS, SUN_DIRECTION, prepareSky, setupSky } from "../render/sky.js";
 import { TouchControls } from "../render/touch-controls.js";
 import { type GameState, type RaceStatus, resolveRaceStatus } from "../state.js";
 import { Lap } from "../track/Lap.js";
@@ -206,8 +205,8 @@ export class Race extends Scene<GameState, IPhysicsContext> {
     this.#sky = texture;
     const scene = ctx.scene;
     if (scene === undefined) return;
-    // The cloud noise is the same every run of this build: generate it once, then read it back.
-    primeCloudTextures(await ctx.assets.memo("clouds", () => cloudTextures()));
+    // Sky preparation stays behind the generated sky path, which knows which cloud data it needs.
+    await prepareSky(ctx.assets.memo);
     setupSky(scene, texture, ctx.renderer.softwareAdapter !== undefined);
     // The measurement is not awaited: it reads the GPU back and must not hold the first frame.
     void this.#sampleSky(ctx, scene, generation);

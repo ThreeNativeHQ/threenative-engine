@@ -32,7 +32,6 @@ import {
 } from "../level.js";
 import { emitPlaytestEvent } from "../playtest-events.js";
 import { createFarmCamera } from "../render/camera.js";
-import { cloudTextures, primeCloudTextures } from "../render/clouds.js";
 import { applyDaylight } from "../render/daylight.js";
 import { createFarmScenery } from "../render/farm.js";
 import { FieldView } from "../render/fieldView.js";
@@ -46,7 +45,7 @@ import {
   isWebGLFallbackRenderer,
   materialLightingEnabled,
 } from "../render/quality.js";
-import { SKY_OPTIONS, setupSky } from "../render/sky.js";
+import { SKY_OPTIONS, prepareSky, setupSky } from "../render/sky.js";
 import { sunElevation } from "../render/sunPath.js";
 import { TouchControls } from "../render/touch-controls.js";
 import type { GameState, TargetKind } from "../state.js";
@@ -122,7 +121,8 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   override async load(ctx: GameCtx): Promise<void> {
     // One rig for the farmer: the combat mannequin (Quaternius' Universal Animation Library, CC0).
     this.#mannequin = await ctx.assets.model<IMannequin>("mannequin-combat.glb");
-    primeCloudTextures(await ctx.assets.memo("clouds", () => cloudTextures()));
+    // Sky preparation stays behind the generated sky path, which knows which cloud data it needs.
+    await prepareSky(ctx.assets.memo);
     setupSky(ctx.scene, ctx.renderer.softwareAdapter !== undefined, true, SKY_OPTIONS.clouds);
     this.#environmentSample = await sampleEnvironment(ctx.renderer.raw, ctx.scene, {
       web: getPlatform().runtime === "web",

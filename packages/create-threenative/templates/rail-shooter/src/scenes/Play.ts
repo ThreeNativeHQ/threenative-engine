@@ -18,7 +18,6 @@ import { ARENA_BACK, PICKUPS, RAIL_POINTS, START_S, WAVES } from "../level.js";
 import { emitPlaytestEvent } from "../playtest-events.js";
 import { Rail, createFrame } from "../rail.js";
 import { createRailCamera } from "../render/camera.js";
-import { cloudTextures, primeCloudTextures } from "../render/clouds.js";
 import { Bursts, Sights } from "../render/effects.js";
 import { createShieldRing } from "../render/hulls.js";
 import { setupLighting } from "../render/lighting.js";
@@ -31,7 +30,7 @@ import {
   materialLightingEnabled,
 } from "../render/quality.js";
 import { createScenery } from "../render/scenery.js";
-import { SUN_DIRECTION, setupSky } from "../render/sky.js";
+import { SUN_DIRECTION, prepareSky, setupSky } from "../render/sky.js";
 import type { GamePhase, GameState } from "../state.js";
 import { BOSS, CAMERA, ENEMY, SHIELD } from "../tuning.js";
 import { INITIAL_STATE } from "./initialState.js";
@@ -59,7 +58,8 @@ export class Play extends Scene<GameState> {
   #materialLighting: ReturnType<typeof createMaterialLighting> | undefined;
 
   override async load(ctx: GameCtx): Promise<void> {
-    primeCloudTextures(await ctx.assets.memo("clouds", () => cloudTextures()));
+    // Sky preparation stays behind the generated sky path, which knows which cloud data it needs.
+    await prepareSky(ctx.assets.memo);
     setupSky(ctx.scene, ctx.renderer.softwareAdapter !== undefined);
     this.#environmentSample = await sampleEnvironment(ctx.renderer.raw, ctx.scene, {
       web: getPlatform().runtime === "web",

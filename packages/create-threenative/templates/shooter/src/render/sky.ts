@@ -20,6 +20,7 @@ import {
   type Texture,
   Vector3,
 } from "three";
+import { CLOUD_SEED, type CloudMemo, prepareCloudTextures } from "./clouds.js";
 import { createGpuSky } from "./gpuSky.js";
 import { HEIGHT_FOG, type HeightFogParams, heightFogDepth, heightFogNode } from "./heightFog.js";
 import { palette } from "./palette.js";
@@ -96,13 +97,32 @@ function setupPhotoSky(scene: Scene, sky: Texture): void {
   scene.fogNode = heightFogNode(distanceFog, HEIGHT_FOG, SUN_DIRECTION);
 }
 
-export const SKY_OPTIONS: { sky: "atmosphere" | "photo"; clouds: boolean; ground: boolean } = {
+export const SKY_OPTIONS: {
+  sky: "atmosphere" | "photo";
+  clouds: boolean;
+  ground: boolean;
+  memoizeClouds: boolean;
+} = {
   sky: "atmosphere",
   clouds: true,
   // The sunlit ground below the horizon stands in for Unreal's Lumen floor bounce: it lifts shadow
   // sides and a mirror reflects it. Set false when the game adds its own global illumination.
   ground: true,
+  // Named override: false regenerates the cloud noise every run (paired measurements), reported as
+  // an explicit bypass reason in TN_ASSET_MEMO.
+  memoizeClouds: true,
 };
+
+/**
+ * Prepare the cloud noise the selected sky consumes, before `setupSky`: a photograph draws none,
+ * and `clouds: false` leaves no consumer. The atmosphere's CPU environment bake (also on a software
+ * adapter) and its GPU cloud passes do consume it. `memoizeClouds: false` rebuilds every run and
+ * reports the bypass reason through `ctx.assets.memo`'s diagnostics.
+ */
+export async function prepareSky(memo?: CloudMemo, clouds = SKY_OPTIONS.clouds): Promise<void> {
+  if (SKY_OPTIONS.sky === "photo" || !clouds) return;
+  await prepareCloudTextures(memo, CLOUD_SEED, !SKY_OPTIONS.memoizeClouds);
+}
 
 /**
  * Unreal's default level fog in metres: density and falloff are per 1000 cm (x0.1 per metre), and its
