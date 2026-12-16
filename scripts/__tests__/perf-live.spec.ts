@@ -897,6 +897,7 @@ describe("perf-live", () => {
       expect(html).not.toContain("Meets goal");
       await probe("loop-1700000003", true, true);
       html = await ledgerTab("strata", file);
+      expect(html).toContain("WASM loops passed · 1 of 2");
       expect(html).toContain("Misses goal by 8.30 ms");
       expect(html).toContain("Trend needs 3 valid runs (1 so far)");
       const row = (id: string) => html.indexOf(`<tr><th>loop-170000000${id}`);

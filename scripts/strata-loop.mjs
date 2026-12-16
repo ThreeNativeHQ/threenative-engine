@@ -267,6 +267,8 @@ function escapeText(value) {
 }
 
 export function renderHtml({ runs, status, updated, next, probes }, now) {
+  const wasmRuns = probes.filter((p) => p.wasm);
+  const passed = wasmRuns.filter((p) => p.pass && p.samples.length).length;
   const baseline = runs.find((r) => r.decision === "baseline");
   const ms = (n) => (n === undefined ? "—" : `${n.toFixed(2)} ms`);
   const stale = status === "running" && now - Date.parse(updated) > 90000;
@@ -298,7 +300,7 @@ export function renderHtml({ runs, status, updated, next, probes }, now) {
   aside{background:#203438;padding:16px;border-left:4px solid var(--ok);border-radius:0 8px 8px 0;margin:24px 0}
   .kpis{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));margin-top:12px}
   .kpi{margin:0;background:var(--card);border:1px solid var(--line);border-top:4px solid var(--muted);border-radius:10px;padding:16px}.kpi.ok{border-top-color:var(--ok)}.kpi.miss{border-top-color:var(--miss)}
-  figcaption{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap}.now{text-align:right}.now b{display:block;font-size:1.6rem;line-height:1.1;font-variant-numeric:tabular-nums}
+  figcaption{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap}figcaption>div:first-child{flex:1 1 175px}.now{text-align:right}.now b{display:block;font-size:1.6rem;line-height:1.1;font-variant-numeric:tabular-nums}
   .pill{display:inline-block;margin-top:6px;padding:2px 10px;border-radius:999px;font-size:.8rem;background:#2a3e42;color:var(--dim)}.ok .pill{background:#1c3d2e;color:var(--ok)}.miss .pill{background:#43261f;color:var(--miss)}
   .meta{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:10px 0 4px;font-size:.85rem;color:var(--dim)}.meta span:first-child{color:var(--goal)}
   .counts{margin:4px 0 0;font-size:.8rem;color:var(--dim)}.empty{color:var(--dim);text-align:center;padding:48px 0;margin:0}
@@ -309,7 +311,7 @@ export function renderHtml({ runs, status, updated, next, probes }, now) {
   .b{display:inline-block;padding:1px 8px;border-radius:6px;font-size:.85rem;background:#2a3e42}.k-ok{color:var(--ok)}.k-control{color:var(--control)}.k-rejected,.k-incomplete{color:var(--muted)}.k-failed{color:var(--miss)}
   section{overflow:auto}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th,td{text-align:left;padding:12px;border-bottom:1px solid var(--line);white-space:nowrap}section:last-of-type td:last-child{white-space:normal;min-width:16em}</style></head>
   <body><main><h1>Strata · Forest walk</h1><small>WASM · 1280 × 720 · Walk, turn and idle · Frame target ≤ 16.7 ms</small>
-  <aside><strong>${baseline ? `Baseline p50 ${ms(baseline.p50)} · p95 ${ms(baseline.p95)}` : "Baseline pending"}</strong> · ${stale ? "stale / check process" : status}<br>${escapeText(next)}</aside>
+  <aside><strong>${passed ? `WASM loops passed · ${passed} of ${wasmRuns.length}` : baseline ? `Native baseline p50 ${ms(baseline.p50)} · p95 ${ms(baseline.p95)}` : "Baseline pending"}</strong> · ${stale ? "stale / check process" : status}<br>${escapeText(next)}</aside>
   <h2>KPIs over time</h2><small>One mark per run, oldest left. Status and trend read counted runs only. Dashed red lines connect failed WASM runs for diagnosis. The noise band uses up to three prior valid runs.</small>
   ${legend}<div class="kpis">${kpis(runs, probes).map(kpiCard).join("")}</div>
   <h2>Browser benchmark</h2><small>WebGPU · NVIDIA Turing · 1280 × 720 · Reveal to end of walk · WASM requires measured plan stages · Newest first</small>
