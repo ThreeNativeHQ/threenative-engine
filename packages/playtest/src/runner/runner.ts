@@ -94,6 +94,7 @@ import {
   type IRemoteBrowserSession,
 } from "./browserSession.js";
 import { startBrowserCpuProfile, type IBrowserCpuProfile } from "./cpuProfile.js";
+import { browserMemorySample, memoryOutFile, recordMemorySample } from "./memory-probe.js";
 import { browserCpuProcess, cpuWindowLabels, measureCpuWindow, type ICpuWindow } from "./linuxCpuWindow.js";
 import { formatScenarioSummary } from "./scenario-summary.js";
 
@@ -1016,6 +1017,8 @@ async function runStandalonePlaytestOnce(
           ? await bridge.drainEvents()
           : [];
         labeledSamples.push({ label: step.label, signals, snapshot });
+        const memoryOut = memoryOutFile();
+        if (memoryOut !== undefined) recordMemorySample(memoryOut, await browserMemorySample(step.label, activePage));
       }
       const wantsStepTone = step.label !== undefined && scenario.assert?.tone?.some(({ atStep }) => atStep === step.label) === true;
       if (step.screenshot !== undefined) {
