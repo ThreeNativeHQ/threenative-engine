@@ -618,6 +618,14 @@
       "kits": "all"
     },
     {
+      "id": "project-config",
+      "name": "Project config",
+      "default": "a game builds and starts only through `threenative.config.ts` and the `threenative()` Vite plugin",
+      "override": "none for a project; a no-project page writes `globalThis.__TN_GAME__`",
+      "marker": "TN_CONFIG_MISSING",
+      "kits": "all"
+    },
+    {
       "id": "telemetry",
       "name": "Telemetry",
       "default": "dev runs report `TN_*` faults",

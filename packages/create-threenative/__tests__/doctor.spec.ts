@@ -66,6 +66,7 @@ const HEALTHY: IProjectSnapshot = {
     "playtests/smoke.playtest.json",
     "src/game.ts",
     "src/main.ts",
+    "threenative.config.ts",
   ]),
   installedVersions: new Map([
     ["@threenative/core", "0.4.0"],
@@ -82,7 +83,9 @@ const HEALTHY: IProjectSnapshot = {
       ? "export default defineGame({})"
       : relative === ".mcp.json"
         ? MCP_CONFIG
-        : "",
+        : relative === "vite.config.ts"
+          ? "export default { plugins: [threenative()] };"
+          : "",
   // The default engine (`engine: "threenative"`) runs the engine player, so that is the binary and
   // the install record doctor must read (PRD-783).
   readRuntimeText: (relative) =>
@@ -187,6 +190,25 @@ describe("threenative doctor", () => {
     expect(dropped.fix).toContain("threenative()");
     expect(withConfig(undefined).detail).toContain("no vite.config");
     expect(withConfig("// threenative() goes here\nplugins: [react()]").status).toBe("warn");
+  });
+
+  it("fails a project with no threenative.config.ts, or with no vite config that mounts threenative() (TN_CONFIG_MISSING)", () => {
+    const run = (overrides: Partial<IProjectSnapshot>) =>
+      check(diagnoseProject(snapshot(overrides)), "project config");
+    expect(run({}).status).toBe("ok");
+    const noConfig = run({
+      files: new Set([...HEALTHY.files].filter((f) => f !== "threenative.config.ts")),
+    });
+    expect(noConfig.status).toBe("fail");
+    expect(noConfig.detail).toContain("TN_CONFIG_MISSING");
+    const noPlugin = run({
+      readText: (relative) =>
+        relative === "vite.config.ts"
+          ? "plugins: [createAssetLibraryPlugin({ project: false })]"
+          : HEALTHY.readText(relative),
+    });
+    expect(noPlugin.status).toBe("fail");
+    expect(noPlugin.fix).toContain("threenative()");
   });
 
   it("keeps the DEV pill in every kit: each template's vite.config passes the dev shell check", async () => {

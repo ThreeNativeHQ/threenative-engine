@@ -164,6 +164,14 @@ describe("noticeProblems (built and packed notices against the manifest)", () =>
 // The real graph on this checkout: needs core's built dist (`pnpm --filter @threenative/core build`).
 const CORE_DIST = path.resolve(import.meta.dirname, "../../packages/core/dist/index.js");
 describe.skipIf(!existsSync(CORE_DIST))("the real Zero Build", () => {
+  it("writes the config marker game.start() checks, because this route has no project", async () => {
+    const outdir = makeTempDirSync("tn-zero-build-marker-");
+    await buildZeroBuild({ outdir });
+    const entry = readFileSync(path.join(outdir, ZERO_BUILD_ENTRY), "utf8");
+    expect(entry).toMatch(/__TN_GAME__\s*\?\?=\s*"zero-build"/u);
+    expect(entry).toContain("TN_CONFIG_MISSING");
+  });
+
   it("packs every bundled package's full installed license text", async () => {
     const outdir = makeTempDirSync("tn-zero-build-real-");
     const manifest = await buildZeroBuild({ outdir });

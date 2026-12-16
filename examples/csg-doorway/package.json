@@ -20,6 +20,7 @@
     "three": "catalog:"
   },
   "devDependencies": {
+    "create-threenative": "workspace:*",
     "@threenative/playtest": "workspace:*",
     "@threenative/runtime-native": "workspace:*",
     "@types/three": "0.187.0",

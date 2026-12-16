@@ -1,3 +1,4 @@
+import { createWebBrandPlugin } from "create-threenative";
 import { defineConfig } from "vite";
 
-export default defineConfig({});
+export default defineConfig({ plugins: [createWebBrandPlugin()] });

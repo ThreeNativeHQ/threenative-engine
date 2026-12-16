@@ -1312,6 +1312,47 @@ function dependencyChecks(snapshot: IProjectSnapshot): IDoctorCheck[] {
   ];
 }
 
+const VITE_CONFIG_FILES = [
+  "vite.config.ts",
+  "vite.config.js",
+  "vite.config.mjs",
+  "vite.config.mts",
+];
+
+/**
+ * A game builds and starts only through `threenative.config.ts` and a Vite config that mounts the
+ * plugin that loads it. Without either, every tool takes defaults in silence and the page never
+ * gets the marker `game.start()` checks (TN_CONFIG_MISSING).
+ */
+function projectConfigCheck(snapshot: IProjectSnapshot): IDoctorCheck {
+  if (!snapshot.files.has("threenative.config.ts")) {
+    return {
+      detail:
+        "no threenative.config.ts, so the game does not build or start (TN_CONFIG_MISSING), and every tool would take defaults",
+      fix: "Create threenative.config.ts (export default {} is enough to start), or scaffold a project with 'npx create-threenative'.",
+      name: "project config",
+      status: "fail",
+    };
+  }
+  const vite = VITE_CONFIG_FILES.find((file) =>
+    /\b(?:threenative|createWebBrandPlugin)\(/u.test(snapshot.readText(file) ?? ""),
+  );
+  if (vite === undefined) {
+    return {
+      detail:
+        "no vite.config mounts threenative(), so the page gets no config marker and game.start() refuses with TN_CONFIG_MISSING",
+      fix: "Put threenative() from 'create-threenative' first in the plugins of vite.config.ts, before react() and any plugin of your own.",
+      name: "project config",
+      status: "fail",
+    };
+  }
+  return {
+    detail: `threenative.config.ts exists and ${vite} mounts it`,
+    name: "project config",
+    status: "ok",
+  };
+}
+
 function nativeEntryCheck(snapshot: IProjectSnapshot): IDoctorCheck {
   const entry = nativeEntryFrom(snapshot.config);
   if (!snapshot.files.has(entry)) {
@@ -2554,6 +2595,7 @@ export function diagnoseProject(
   const checks: IDoctorCheck[] = [
     { detail: "readable", name: "package.json", status: "ok" },
     ...dependencyChecks(snapshot),
+    projectConfigCheck(snapshot),
     nativeEntryCheck(snapshot),
     ...(pinnedManifest === undefined ? [] : [pinnedManifest]),
     nativeRuntime,

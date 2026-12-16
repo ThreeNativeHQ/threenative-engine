@@ -315,6 +315,10 @@ export async function buildZeroBuild({ outdir = ZERO_BUILD_DIR } = {}) {
     entryNames: "threenative",
     outExtension: { ".js": ".mjs" },
     minify: true,
+    // `game.start()` refuses a game with no `threenative.config.ts` build behind it
+    // (TN_CONFIG_MISSING). This artifact is the no-project route, so it writes the mark itself; a
+    // page that set its own name first keeps it.
+    banner: { js: 'globalThis.__TN_GAME__ ??= "zero-build";' },
     legalComments: "eof",
     metafile: true,
     logLevel: "warning",

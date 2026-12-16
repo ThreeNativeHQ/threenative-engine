@@ -41,6 +41,7 @@ and tested with.
         }
       }
     </script>
+    <script>globalThis.__TN_GAME__ = "my-game";</script>
   </head>
   <body>
     <div id="game"></div>
@@ -180,6 +181,9 @@ slow network, ship a bundled build: `pnpm build:web` in a generated project.
 
 ## Notes for the code
 
+- `game.start()` refuses a game that no `threenative.config.ts` build marked (`TN_CONFIG_MISSING`).
+  A generated project, and the Zero Build file, write the mark for you. This page has no project, so
+  the one-line `globalThis.__TN_GAME__ = "my-game"` script in `<head>` is the mark. Keep it.
 - The start scene declares `static initialState`. Without it, `defineGame` throws
   `Scene 'play' must declare static initialState or provide config.initialState.`
 - `container` puts the canvas inside your element. Without it, the canvas goes to the end of

@@ -96,6 +96,7 @@ Each is on by default with a named override. Detail: `node_modules/create-threen
 - **Randomness** `#seed`: unseeded. Override: `defineGame({ seed })`.
 - **Engine** `#engine`: owned C++ engine. Override: `engine: "threejs"` only when the user asks. Marker: `TN_NATIVE_ENGINE_UNBOUND`.
 - **Refused imports** `#engine-catalog`: refused `three` imports fail at their line. Override: `createEngineCatalogPlugin({ mode: "warn" })`. Marker: `TN_ENGINE_CATALOG`.
+- **Project config** `#project-config`: a game builds and starts only through `threenative.config.ts` and the `threenative()` Vite plugin. Override: none for a project; a no-project page writes `globalThis.__TN_GAME__`. Marker: `TN_CONFIG_MISSING`.
 - **Telemetry** `#telemetry`: dev runs report `TN_*` faults. Override: `telemetry.crashReports: false`. Marker: `TN_TELEMETRY`.
 <!-- /shared -->
 

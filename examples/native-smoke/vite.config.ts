@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { createWebBrandPlugin } from "create-threenative";
 import { defineConfig } from "vite";
 
 interface IViteNetworkingConfig {
@@ -208,6 +209,10 @@ export default defineConfig({
     __TN_RUNTIME__: JSON.stringify(nativeBackend ? "native" : "web"),
   },
   plugins: [
+    // The dev pages need the marker `game.start()` requires. The native build is a one-file library
+    // bundle that `verify-bundle.mjs` checks, so it keeps the marker `bundle.mjs` writes instead of
+    // the manifest and headers this plugin emits.
+    { ...createWebBrandPlugin(), apply: "serve" },
     {
       // `import.meta` is only valid inside a module, and the native host evaluates this bundle as
       // a script. JavaScriptCore on iOS refused the whole file for it —

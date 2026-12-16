@@ -1,6 +1,7 @@
 import tailwindcss from "@tailwindcss/vite";
 import { compileAssets, watchAssets } from "@threenative/assets";
 import react from "@vitejs/plugin-react";
+import { createWebBrandPlugin } from "create-threenative";
 import { defineConfig } from "vite";
 import type { Plugin } from "vite";
 import config from "./threenative.config.js";
@@ -30,4 +31,4 @@ function assetsWatchPlugin(): Plugin {
   };
 }
 
-export default defineConfig({ plugins: [react(), tailwindcss(), assetsWatchPlugin()] });
+export default defineConfig({ plugins: [createWebBrandPlugin(), react(), tailwindcss(), assetsWatchPlugin()] });
