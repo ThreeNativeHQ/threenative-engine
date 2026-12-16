@@ -232,8 +232,17 @@ describe("IAssetLoader", () => {
       const marker = logged.find((line) => line.startsWith("TN_ASSET:"));
       expect(marker).toBeDefined();
       const payload = JSON.parse((marker as string).slice("TN_ASSET:".length));
-      expect(payload).toMatchObject({ kind: "model", path: "traced.glb" });
+      expect(payload).toMatchObject({
+        clock: "performance",
+        kind: "model",
+        parent: "reveal",
+        path: "traced.glb",
+        stage: "asset",
+      });
+      expect(payload.id).toBeTypeOf("number");
       expect(Number.isFinite(payload.ms)).toBe(true);
+      expect(payload.endMs).toBeGreaterThanOrEqual(payload.startMs);
+      expect(JSON.stringify(payload)).not.toContain("http");
     } finally {
       Reflect.deleteProperty(globalThis, "__TN_ASSET_TRACE__");
       spy.mockRestore();

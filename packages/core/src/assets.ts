@@ -1966,6 +1966,8 @@ export function createAssetLoader(
   /** When the reveal made the player play; `undefined` until then. */
   let revealedAtMs: number | undefined;
   let residencyOpen = false;
+  /** Request ids on the opt-in startup trace, unique per loader. */
+  let traceRequestId = 0;
 
   /**
    * The compiled size of a logical path, or 0 when it is not knowable — no manifest, an external
@@ -2092,7 +2094,10 @@ export function createAssetLoader(
     // Opt-in per-asset timing, off by default and free when off: a launch that is slow because of
     // *which* asset is slow cannot be told from the group totals a game logs, and the engine is the
     // only place that sees every settle. Set `globalThis.__TN_ASSET_TRACE__ = true` before boot.
-    const traceStart = assetTraceEnabled() ? performanceNow() : 0;
+    const traced = assetTraceEnabled();
+    const traceStart = traced ? performanceNow() : 0;
+    const traceId = traced ? ++traceRequestId : 0;
+    const onStartupPath = traced && revealedAtMs === undefined && priority === "now";
     const entry: IAssetEntry = {
       disposed: false,
       kind: kind as AssetKind,
@@ -2137,12 +2142,20 @@ export function createAssetLoader(
           });
       });
       if (traceStart !== 0) {
+        const traceEnd = performanceNow();
         console.log(
           `TN_ASSET:${JSON.stringify({
             bytes: weight,
+            clock: "performance",
+            endMs: traceEnd,
+            id: traceId,
             kind,
-            ms: Math.round((performanceNow() - traceStart) * 10) / 10,
+            ms: Math.round((traceEnd - traceStart) * 10) / 10,
+            ...(onStartupPath ? { parent: "reveal" } : {}),
             path,
+            source: resolvedAssets.get(path)?.via ?? "unknown",
+            stage: "asset",
+            startMs: traceStart,
           })}`,
         );
       }

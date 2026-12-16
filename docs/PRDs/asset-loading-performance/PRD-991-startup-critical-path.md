@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-991 — Which asset delays the first playable frame?
 
-**Status:** NOT STARTED
+**Status:** PARTIAL — Phase 1 landed; Phase 2 measurements pending.
 **Priority:** P1 — Stage totals cannot explain overlapping startup work.
 **Complexity:** 6 (MEDIUM) — 6–10 files, concurrent events and a native boundary.
 **Depends on:** [962](PRD-962-instant-loading-screen-and-parallel-boot-waterfall.md), [964](../BLOCKED/requires-dependent-prds/PRD-964-parallel-wasm-asset-decode-and-amortized-gpu-uploads.md) and [370](PRD-370-warmup-counts-what-the-gpu-creates.md).
@@ -29,8 +29,10 @@ UE 5.8.3: Engine/Source/Runtime/Core/Private/IO/IoDispatcher.cpp:195–199 measu
 ## Execution Phases
 
 #### Phase 1: Account for overlap
-- [ ] Concurrent and nested waits count once on the path to reveal. proof: `pnpm exec vitest run scripts/__tests__/load-bench.spec.ts` with overlapping and missing events.
-- [ ] Native completion records retain the initiating request through cancellation and retry. proof: `pnpm --filter @threenative/runtime-native native:test:cpp` with interleaved tickets.
+- [x] Concurrent and nested waits count once on the path to reveal. proof: `pnpm exec vitest run scripts/__tests__/load-bench.spec.ts` with overlapping and missing events.
+  — 2026-12-16: 8/8 passed (red first: 6 new cases failed). `startupCriticalPath` unions required intervals (concurrent and nested count once), clips at reveal, excludes post-reveal upgrades, counts background waits zero, marks unknown clocks, and fails closed on missing reveal/end/parent/clock. `TN_ASSET` now carries correlated `performance`-clock `startMs`/`endMs`, request `id`, `parent: "reveal"`, source and bytes; `--asset-trace` reports blocking and unexplained ms per arm.
+- [x] Native completion records retain the initiating request through cancellation and retry. proof: `pnpm --filter @threenative/runtime-native native:test:cpp` with interleaved tickets.
+  — 2026-12-16: `PipelineCompilation` records its initiating `requestId`, `Outcome::{Pending,Created,Refused,Cancelled}` and `retried()`, retained through duplicate in-flight request, synchronous draw retry and shutdown cancellation. Engine ctest `native_engine_renderer_pipeline_{interleaved_tickets,failed_ticket,synchronous_adoption,shutdown_queue}` 4/4 passed; `interleaved_tickets` was red before the fix (`requestId()==0`, cancellation reported `Refused`, retry unmarked). The plain legacy `native:test:cpp` proof command does not configure engine tests; run it under Xvfb and it reports 59/62 with three pre-existing X11-display failures (`threenative-webgpu-comprehensive-test` pointer capture, `threenative-runtime-platform-comprehensive-test`, `threenative-cli-network-fs-test` XIO); without Xvfb 61/62 with the same CLI test failing `SDL_Init failed: x11 not available`.
 
 #### Phase 2: Explain real launches
 - [ ] Collectathon and Minimal expose the blocking interval and unexplained remainder for both visit types. proof: [first run](README.md#first-run) with asset tracing enabled on a separate pair.
