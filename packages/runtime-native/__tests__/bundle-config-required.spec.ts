@@ -10,6 +10,8 @@ import { makeTempDir } from "../../../test-support/temp-dir.js";
 // @ts-expect-error -- plain ESM module without declarations
 import { loadParityProject } from "../conformance/project-mode.mjs";
 import { bundleNativeEngine } from "../scripts/bundle-native-engine.mjs";
+// @ts-expect-error -- plain ESM module without declarations
+import { loadProjectConfig } from "../scripts/project-config.mjs";
 
 const run = promisify(execFile);
 const bundlerScript = path.resolve("packages/runtime-native/scripts/bundle.mjs");
@@ -89,6 +91,11 @@ const invalidConfigs = [
 ] as const;
 
 describe("bundle.mjs (native bundle of a project)", () => {
+  test("a fixture inside create-threenative resolves the package's own loader", async () => {
+    const fixture = path.resolve("packages/create-threenative/__tests__/fixtures/auto-exposure");
+    expect((await loadProjectConfig(fixture)).app.name).toBe("prd339-exposure-fixture");
+  }, 60_000);
+
   test("refuses a project that has no threenative.config.ts", async () => {
     const root = await project(undefined);
     await expect(bundle(root)).rejects.toMatchObject({
