@@ -16,7 +16,7 @@ export function readLedger(file) {
     if (
       !["baseline", "keep", "reject", "provisional", "inconclusive", "invalid"].includes(decision)
     )
-      throw Error("Unknown verdict");
+      throw Error(`Unknown verdict: ${decision}`);
     if (decision === "invalid" && p50 === undefined && p95 === undefined) continue;
     if (!Number.isFinite(p50) || !Number.isFinite(p95) || p50 <= 0 || p95 < p50)
       throw Error("Invalid render percentiles");

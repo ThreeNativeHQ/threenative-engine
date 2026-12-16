@@ -103,7 +103,7 @@ const DrawItem* Renderer::cullMainInstanceItem(const DrawItem& drawn, const Frus
                                                FrameJob& job, std::vector<std::pair<uint32_t, float>>& survivors,
                                                std::vector<uint32_t>& ordered) {
     if (!drawn.mainPass || drawn.transparent || drawn.indirect || drawn.boneMatrices || drawn.gpuJoints ||
-        drawn.morphGeometry || !drawn.instanceMatrices || drawn.instanceCount <= 1) {
+        drawn.morphGeometry || !drawn.instanceMatrices || drawn.instanceCount == 0) {
         return &drawn;
     }
     const bool hasDisp = bool(drawn.positionNode || drawn.nodes->shadowPositionNode());
@@ -1091,8 +1091,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     const bool useGpuInstanceCull = instanceCullEnabled() && gpuInstanceCullEnabled();
     const auto gpuCullEligible = [](const DrawItem& drawn, GpuCullLocal& local, bool checkMain = true) {
         if ((checkMain && (!drawn.mainPass || drawn.transparent)) || drawn.indirect || drawn.boneMatrices ||
-            drawn.gpuJoints || drawn.morphGeometry || !drawn.instanceMatrices || drawn.instanceCount <= 1)
-            return false;
+            drawn.gpuJoints || drawn.morphGeometry || !drawn.instanceMatrices)
+            return false;  // any count culls: a batch keeps one pipeline as it streams from 0 to 1 to many (PRD-994)
         if (drawn.instanceMatrices->count() < uint64_t{drawn.instanceCount} * 16) return false;
         if (drawn.instanceColors && drawn.instanceColors->count() < uint64_t{drawn.instanceCount} * 3) return false;
         if (drawn.attributes)
@@ -1112,7 +1112,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         }
         bool anyInstanced = false;
         for (const auto& entry : opaque) {
-            if (entry.second->instanceMatrices && entry.second->instanceCount > 1) {
+            if (entry.second->instanceMatrices) {
                 anyInstanced = true;
                 break;
             }
@@ -1958,11 +1958,19 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             cache->variant == variant) {
             built = static_cast<Program*>(cache->program);
         } else {
+            const uint64_t lateBefore = lateProgramBuilds_;
             built = this->program(item.kind, variant,
                                   !selective.empty()               ? selective
                                   : item.kind == MaterialKind::Basic ? ""
                                   : item.receiveShadow            ? lightKinds
                                                                   : unshadowedKinds);
+            // Debug runs name the object behind a late program, so prewarm can cover it.
+            if (lateProgramBuilds_ != lateBefore && waste::debugEnabled().load(std::memory_order_relaxed))
+                std::fprintf(stdout, "TN_PROGRAM_LATE_DRAW object=%s parent=%s count=%u visible=%d\n",
+                             item.shadowObject ? item.shadowObject->name.c_str() : "?",
+                             item.shadowObject && item.shadowObject->parent ? item.shadowObject->parent->name.c_str() : "?",
+                             static_cast<unsigned>(item.instanceCount),
+                             item.shadowObject ? int(item.shadowObject->visible()) : -1);
             if (!built) continue;
             if (cache) {
                 // The shadow pass caches its depth program on this record with `gpuCulled` clear, so a main variant
