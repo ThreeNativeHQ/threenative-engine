@@ -455,6 +455,63 @@ struct HostGapMeter {
     }
 };
 
+// ---------------------------------------------------------------------------
+// PRD-359 task 7stall: frame-stall injection seam
+// ---------------------------------------------------------------------------
+// quiche reads the UDP socket on the per-frame poll loop, so a long frame delays every
+// packet. A proof lane may inject a bounded stall at the top of the frame loop to measure
+// the applied-state age and drops it adds against an unstalled baseline. Environment-only
+// and never read by game code: `TN_NETWORKING_TEST_FRAME_STALL_MS` is the stall length
+// (1-1000 ms) and the required `TN_NETWORKING_TEST_FRAME_STALL_INTERVAL_MS` spaces the
+// stalls (at least the stall length). Malformed or out-of-range values leave the loop
+// unchanged, like the processEvents delay seam below.
+struct FrameStallSeam {
+    bool parsed = false;
+    unsigned durationMs = 0;
+    unsigned intervalMs = 0;
+    std::chrono::steady_clock::time_point last{};
+
+    // Absent is a valid zero; anything other than 0-9999 decimal digits is malformed.
+    static bool readMilliseconds(const char* raw, unsigned& out) {
+        out = 0;
+        if (raw == nullptr) return true;
+        const std::string value(raw);
+        if (value.empty() || value.size() > 4) return false;
+        unsigned milliseconds = 0;
+        for (char digit : value) {
+            if (digit < '0' || digit > '9') return false;
+            milliseconds = milliseconds * 10 + static_cast<unsigned>(digit - '0');
+        }
+        out = milliseconds;
+        return true;
+    }
+
+    void maybeStall() {
+        if (!parsed) {
+            parsed = true;
+            unsigned duration = 0;
+            unsigned interval = 0;
+            const bool durationValid =
+                readMilliseconds(std::getenv("TN_NETWORKING_TEST_FRAME_STALL_MS"), duration) &&
+                duration >= 1 && duration <= 1000;
+            const bool intervalValid = readMilliseconds(
+                std::getenv("TN_NETWORKING_TEST_FRAME_STALL_INTERVAL_MS"), interval);
+            if (durationValid && intervalValid && interval >= duration) {
+                durationMs = duration;
+                intervalMs = interval;
+            }
+            last = std::chrono::steady_clock::now();
+        }
+        if (durationMs == 0) return;
+        const auto now = std::chrono::steady_clock::now();
+        if (now - last < std::chrono::milliseconds(intervalMs)) return;
+        last = now;
+        std::this_thread::sleep_for(std::chrono::milliseconds(durationMs));
+    }
+};
+
+FrameStallSeam frameStallSeam;
+
 }  // namespace
 
 // Forward declaration for WebGPU bindings
@@ -1422,6 +1479,9 @@ public:
     };
 
     bool pollEvents() override {
+        // PRD-359 task 7stall: the proof lane's frame stall runs ahead of every phase, so the
+        // whole frame — including the per-frame WebTransport socket read — is delayed.
+        frameStallSeam.maybeStall();
         // PRD-360 pump-silence observation: one entry stamp on the launch clock,
         // before every early return. Two steady_clock reads per entry; no
         // scheduling, quality, or scene-work change.

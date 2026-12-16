@@ -51,6 +51,9 @@ extern "C" int stbi_write_png(const char* filename, int w, int h, int comp, cons
 #include "mystral/webgpu/buffer_map_state.h"
 #include "surface_format_selection.h"
 #endif
+#if defined(MYSTRAL_DAWN_BLOB_CACHE) && !defined(TN_ENGINE_HOST_SERVICES)
+#include "pipeline_cache.h"
+#endif
 
 // Dawn-specific includes for proc table setup
 // Windows uses Skia's dawn_combined.lib which requires proc table initialization
@@ -123,6 +126,18 @@ WGPUBool wgpuDevicePoll(WGPUDevice device, WGPUBool wait, WGPUWrappedSubmissionI
 
 namespace mystral {
 namespace webgpu {
+
+bool prefersLowPowerAdapter() {
+    const char* gpu = std::getenv("TN_PLAYER_GPU");
+    return gpu != nullptr && std::strcmp(gpu, "integrated") == 0;
+}
+
+namespace {
+WGPUPowerPreference requestedPowerPreference() {
+    return prefersLowPowerAdapter() ? WGPUPowerPreference_LowPower : WGPUPowerPreference_HighPerformance;
+}
+}  // namespace
+
 
 namespace {
 std::atomic<uint64_t> uncapturedErrors{0};
@@ -391,6 +406,24 @@ static void installDeviceCallbacks(WGPUDeviceDescriptor& deviceDesc, mystral::we
         return descriptor;
     }();
     deviceDesc.nextInChain = &toggles.chain;
+#if defined(MYSTRAL_DAWN_BLOB_CACHE) && !defined(TN_ENGINE_HOST_SERVICES)
+    // PRD-368: Dawn hands every compiled pipeline and shader to these callbacks and asks for them
+    // back on the next creation. The process blob cache stays disarmed until the bindings qualify
+    // its storage, so nothing is served or kept before then. The engine-only host keeps none.
+    static WGPUDawnCacheDeviceDescriptor blobCache = [] {
+        WGPUDawnCacheDeviceDescriptor descriptor = {};
+        descriptor.chain.sType = WGPUSType_DawnCacheDeviceDescriptor;
+        descriptor.loadDataFunction = [](const void* key, size_t keySize, void* value, size_t valueSize, void*) {
+            return mystral::webgpu::processPipelineBlobCache().load(key, keySize, value, valueSize);
+        };
+        descriptor.storeDataFunction = [](const void* key, size_t keySize, const void* value, size_t valueSize, void*) {
+            mystral::webgpu::processPipelineBlobCache().store(key, keySize, value, valueSize);
+        };
+        return descriptor;
+    }();
+    toggles.chain.next = &blobCache.chain;
+    mystral::webgpu::processPipelineBlobCache().markInstalled();
+#endif
 #endif
 }
 
@@ -659,7 +692,7 @@ bool Context::initializeHeadless() {
     // Request adapter WITHOUT a compatible surface
     WGPURequestAdapterOptions adapterOptions = {};
     adapterOptions.compatibleSurface = nullptr;  // No surface required
-    adapterOptions.powerPreference = WGPUPowerPreference_HighPerformance;
+    adapterOptions.powerPreference = requestedPowerPreference();
 
     AdapterRequestData adapterData;
 
@@ -937,7 +970,7 @@ bool Context::createSurface(void* nativeHandle, int platformType) {
     // Now request adapter with surface compatibility
     WGPURequestAdapterOptions adapterOptions = {};
     adapterOptions.compatibleSurface = surface_;
-    adapterOptions.powerPreference = WGPUPowerPreference_HighPerformance;
+    adapterOptions.powerPreference = requestedPowerPreference();
 
     AdapterRequestData adapterData;
 
@@ -1168,7 +1201,7 @@ bool Context::createSurfaceWithDisplay(void* display, void* window, int platform
     // Now request adapter with surface compatibility
     WGPURequestAdapterOptions adapterOptions = {};
     adapterOptions.compatibleSurface = surface_;
-    adapterOptions.powerPreference = WGPUPowerPreference_HighPerformance;
+    adapterOptions.powerPreference = requestedPowerPreference();
 #if defined(TN_PS4)
     // Compatibility, not Core, and that is the honest level for this driver: vulkan-ps4 reports
     // 4096 for maxFramebuffer{Width,Height} and maxViewportDimensions (vk_ps4_instance.c), below

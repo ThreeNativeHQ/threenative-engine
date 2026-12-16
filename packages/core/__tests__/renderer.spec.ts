@@ -1319,7 +1319,7 @@ describe("createRenderer", () => {
   });
 
   it("keeps Three on WebGPU when the device fails on a present adapter: TN_NO_RENDERER, never WebGL2 (PRD-984)", async () => {
-    const getContext = vi.fn(() => ({}));
+    const getContext = vi.fn((_type: string) => ({}));
     const canvas = Object.assign(testCanvas(), { getContext, setAttribute: vi.fn() });
     vi.stubGlobal("navigator", {
       gpu: {
@@ -1339,6 +1339,31 @@ describe("createRenderer", () => {
         message: expect.stringContaining("WebGPU is available but did not start"),
       });
       expect(getContext.mock.calls.some(([type]) => type === "webgl2")).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("treats a navigator.gpu that exists as undefined as a browser without WebGPU (zero-build gate)", async () => {
+    // The Zero Build gate models a WebGPU-less browser with an own `navigator.gpu` of undefined:
+    // `"gpu" in navigator` is true there and the WebGPU arm ended in TN_NO_RENDERER, no WebGL2.
+    vi.stubGlobal("navigator", {});
+    Object.defineProperty(globalThis.navigator, "gpu", { value: undefined, configurable: true });
+    const canvas = Object.assign(testCanvas(), {
+      getContext: (type: string) => (type === "webgl2" ? {} : null),
+      setAttribute: vi.fn(),
+    });
+    try {
+      const renderer = await createRenderer({
+        canvas,
+        webgl2Factory: () => ({
+          domElement: canvas,
+          render: () => undefined,
+          setSize: () => undefined,
+        }),
+      });
+      expect(renderer.kind).toBe("webgl2");
+      renderer.dispose();
     } finally {
       vi.unstubAllGlobals();
     }

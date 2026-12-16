@@ -1778,6 +1778,8 @@ async function buildEngineDesktop(
       config.window.title,
       "--priority",
       config.display.priority,
+      "--gpu",
+      config.display.gpu,
       "--fullscreen",
       String(config.display.fullscreen),
       "--maximized",

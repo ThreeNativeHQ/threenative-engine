@@ -18,6 +18,12 @@ namespace mystral {
 namespace webgpu {
 
 /**
+ * PRD-986: the adapter a player asks for. TN_PLAYER_GPU=integrated (`display.gpu: "integrated"`) asks for the
+ * low-power adapter; anything else asks for the high-performance one (the discrete GPU of a hybrid laptop).
+ */
+bool prefersLowPowerAdapter();
+
+/**
  * WebGPU Context
  *
  * Manages WebGPU initialization and provides access to the device/queue.

@@ -525,10 +525,10 @@
     },
     {
       "id": "cpu-priority",
-      "name": "CPU priority",
-      "default": "game threads first",
-      "override": "`display.priority: \"normal\"`",
-      "marker": "TN_PROCESS_PRIORITY",
+      "name": "CPU and GPU priority",
+      "default": "game threads first, discrete GPU",
+      "override": "`display.priority: \"normal\"`; `display.gpu: \"integrated\"`",
+      "marker": "TN_PROCESS_PRIORITY, TN_PLAYER_GPU",
       "kits": "all"
     },
     {

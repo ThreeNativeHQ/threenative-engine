@@ -17,6 +17,7 @@ export interface INetworkingState extends Record<string, unknown> {
   networkConnected: boolean;
   networkClockOffsetMs?: number;
   networkClockUncertaintyMs?: number;
+  networkDroppedDatagrams?: number;
   networkError: string;
   networkJsNetworkingCpuMs?: number;
   networkMetricsReady?: boolean;
@@ -35,6 +36,7 @@ export interface INetworkingState extends Record<string, unknown> {
   networkRetry: number;
   networkSessionId: string;
   networkStatus: NetworkingStatus;
+  networkTransport?: "webtransport" | "websocket" | "";
   networkServerTick?: number;
 }
 
@@ -101,6 +103,7 @@ interface INetworkingMetricSamples {
   nextClockProbeAtMs: number | undefined;
   nextHeartbeatAtMs: number | undefined;
   readonly jsNetworkingCpuMs: number[];
+  droppedDatagrams: number;
   unmatchedActionAckCount: number;
   readonly clockProbes: IClockProbe[];
   readonly pendingActions: Map<number, number>;
@@ -112,7 +115,7 @@ const APPLICATION_PROTOCOL = "threenative-smoke/1";
 const INPUT_TICKS_PER_SECOND = 60;
 const INPUT_DURATION_TICKS = INPUT_TICKS_PER_SECOND * 2;
 const MAX_METRIC_SAMPLES = 10_000;
-const METRIC_SCHEMA_VERSION = 2;
+const METRIC_SCHEMA_VERSION = 3;
 const METRIC_WARMUP_MS = 10_000;
 const PEER_SILENCE_TIMEOUT_MS = 500;
 const CHANNELS = [
@@ -549,6 +552,18 @@ function sendHeartbeat(connection: INetworkConnection, inputTick: number): void 
   connection.send(1, encodeGameplay({ tick: inputTick, x: 0, z: 0 }));
 }
 
+function maybeSendHeartbeat(
+  connection: INetworkConnection,
+  inputTick: number,
+  metrics: INetworkingMetricSamples,
+): void {
+  const nowMs = performance.now();
+  if (metrics.nextHeartbeatAtMs === undefined) metrics.nextHeartbeatAtMs = nowMs;
+  const heartbeatDue = nowMs >= metrics.nextHeartbeatAtMs;
+  if (heartbeatDue) metrics.nextHeartbeatAtMs = nowMs + 1_000;
+  if (heartbeatDue) sendHeartbeat(connection, inputTick);
+}
+
 function sendMeasuredGameplay<TState extends INetworkingState>(
   store: INetworkingStore<TState>,
   connection: INetworkConnection,
@@ -557,11 +572,8 @@ function sendMeasuredGameplay<TState extends INetworkingState>(
   metrics: INetworkingMetricSamples,
 ): { inputTick: number; nextActionId: number } {
   const nowMs = performance.now();
-  if (metrics.nextHeartbeatAtMs === undefined) metrics.nextHeartbeatAtMs = nowMs;
-  const heartbeatDue = nowMs >= metrics.nextHeartbeatAtMs;
-  if (heartbeatDue) metrics.nextHeartbeatAtMs = nowMs + 1_000;
   try {
-    if (heartbeatDue) sendHeartbeat(connection, nextInputTick);
+    maybeSendHeartbeat(connection, nextInputTick, metrics);
     if (!metricCollectionActive(metrics, nowMs)) return { inputTick: nextInputTick, nextActionId };
     if (metrics.nextActionAtMs === undefined) metrics.nextActionAtMs = nowMs;
     if (nowMs < metrics.nextActionAtMs) return { inputTick: nextInputTick, nextActionId };
@@ -611,7 +623,17 @@ function sendScheduledGameplay<TState extends INetworkingState>(
   if (inputTick >= INPUT_DURATION_TICKS) {
     return sendMeasuredGameplay(store, connection, inputTick + 1, nextActionId, metrics);
   }
-  if (store.getState().networkPeerObserved !== true) return { inputTick, nextActionId };
+  if (store.getState().networkPeerObserved !== true) {
+    // The server expires a session after 2 s without application activity, and one client can
+    // connect seconds before its peer exists. Keep the session alive from connect with the same
+    // heartbeat the measured phase uses; the repeated tick 0 is ignored as stale by the server.
+    try {
+      maybeSendHeartbeat(connection, inputTick, metrics);
+    } catch {
+      reportProtocolError(store);
+    }
+    return { inputTick, nextActionId };
+  }
   return sendInputGameplay(store, connection, config, inputTick, nextActionId, metrics);
 }
 
@@ -621,6 +643,7 @@ function metricsSignature(metrics: INetworkingMetricSamples): string {
     metrics.appliedStateAgeMs.length,
     metrics.clockProbes.length,
     metrics.jsNetworkingCpuMs.length,
+    metrics.droppedDatagrams,
   ].join(":");
 }
 
@@ -645,6 +668,7 @@ function metricsPayload(metrics: INetworkingMetricSamples): Record<string, unkno
     appliedStateAgeMs: metrics.appliedStateAgeMs,
     clockProbes: metrics.clockProbes.map(({ receivedAtMs: _receivedAtMs, ...probe }) => probe),
     collectionDurationMs,
+    droppedDatagrams: metrics.droppedDatagrams,
     jsNetworkingCpuMs: metrics.jsNetworkingCpuMs,
     schemaVersion: METRIC_SCHEMA_VERSION,
     unmatchedActionAckCount: metrics.unmatchedActionAckCount,
@@ -736,6 +760,7 @@ export function createNetworkingGame<TState extends INetworkingState>(
     nextHeartbeatAtMs: undefined,
     clockProbes: [],
     jsNetworkingCpuMs: [],
+    droppedDatagrams: 0,
     pendingActions: new Map(),
     pendingClockProbes: new Map(),
     unmatchedActionAckCount: 0,
@@ -752,6 +777,7 @@ export function createNetworkingGame<TState extends INetworkingState>(
     metrics.nextHeartbeatAtMs = undefined;
     metrics.clockProbes.length = 0;
     metrics.jsNetworkingCpuMs.length = 0;
+    metrics.droppedDatagrams = 0;
     metrics.unmatchedActionAckCount = 0;
     metrics.pendingActions.clear();
     metrics.pendingClockProbes.clear();
@@ -817,6 +843,7 @@ export function createNetworkingGame<TState extends INetworkingState>(
           networkError: "",
           networkSessionId: opened.getStats().sessionId,
           networkStatus: "connected",
+          networkTransport: opened.getStats().transport,
         });
       })
       .catch(() => {
@@ -826,6 +853,7 @@ export function createNetworkingGame<TState extends INetworkingState>(
           networkError: publicFailure(),
           networkSessionId: "",
           networkStatus: "disconnected",
+          networkTransport: "",
         });
       })
       .finally(() => {
@@ -836,6 +864,14 @@ export function createNetworkingGame<TState extends INetworkingState>(
   const pollConnection = (store: INetworkingStore<TState>, active: INetworkConnection): void => {
     const networkStartedAtMs = performance.now();
     const batch = active.poll();
+    // Local drops the connection counted: the receive queue's oldest-wins overflow and the
+    // send queue's saturation. Never network packet loss.
+    const stats = active.getStats();
+    const droppedDatagrams =
+      typeof stats.droppedDatagrams === "number" ? stats.droppedDatagrams : 0;
+    if (droppedDatagrams > metrics.droppedDatagrams) metrics.droppedDatagrams = droppedDatagrams;
+    if (store.getState().networkDroppedDatagrams !== droppedDatagrams)
+      patch(store, { networkDroppedDatagrams: droppedDatagrams });
     consumeMessages(
       store,
       batch.messages,
@@ -854,6 +890,7 @@ export function createNetworkingGame<TState extends INetworkingState>(
         networkError: batch.reason ?? publicFailure(),
         networkSessionId: "",
         networkStatus: "disconnected",
+        networkTransport: "",
       });
       void active.close();
       recordNetworkingPoll(store, metrics, networkStartedAtMs);
@@ -879,6 +916,7 @@ export function createNetworkingGame<TState extends INetworkingState>(
           networkError: "",
           networkSessionId: "",
           networkStatus: "disabled",
+          networkTransport: "",
         });
         return;
       }

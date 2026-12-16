@@ -766,6 +766,11 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         src/engine/player/gamepads.cpp src/engine/player/run.cpp src/engine/player/skinned_crowd.cpp
         src/engine/player/world_walk.cpp src/platform/ui_overlay.cpp src/platform/input.cpp)
     tn_native_engine_target(tn_engine_player)
+    if(WIN32)
+        # PRD-986: MMCSS for the frame-critical threads; run.cpp's call pulls this object, and with it the
+        # NvOptimusEnablement and AmdPowerXpressRequestHighPerformance exports, into each player executable.
+        target_sources(tn_engine_player PRIVATE src/platform/windows_scheduling.cpp)
+    endif()
     # The UI seam is shared with the legacy host; the CSS backend is never linked here. The web view is
     # opt-in (a game with ui.renderer "web" draws its HUD through it), so the default graph stays JS- and
     # web-view-free.

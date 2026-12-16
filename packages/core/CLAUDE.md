@@ -46,16 +46,25 @@ render flags to decide and decides no appearance. Named overrides: `userData.bat
 mesh or ancestor, `autoBatch: false`, and `autoBatch: { guard: "everyFrame" }`; `TN_AUTO_BATCH`
 reports each one.
 Optional portable message transport is admitted by PRD-359 at the `@threenative/core/net` subpath.
-`connect` opens authenticated HTTPS WebTransport only; credentials come from the game's identity
-flow, and there is no fallback transport. Defaults are a 10-second connect timeout, 65,536-byte
-reliable messages, a 1 MiB reliable queue, and 256 queued datagrams; the named per-connection
-overrides are `connectTimeoutMs`, `maxReliableMessageBytes`, `maxQueuedReliableBytes`, and
-`maxQueuedDatagrams`. Reliable overflow returns `false`; unreliable messages are bounded and may
-be dropped. The Go reference server is `packages/runtime-native/examples/webtransport/server`.
-Native support depends on the installed host bridge; iOS is unverified. Core owns only connection
-lifecycle, bounded queues, framing and delivery semantics. Gameplay serialization, authoritative
-simulation, snapshots, prediction, interpolation, replication and rejoin policy remain game/server
-code.
+`connect` opens an authenticated HTTPS WebTransport session first and, with the default
+`transport: "auto"`, falls back to WebSocket on the same host, port and path (`https:` → `wss:`)
+with the same wire v1 frames when WebTransport is absent, its `ready` rejects, or it is not ready
+within `min(3000, connectTimeoutMs)` ms. The fallback needs a `globalThis.WebSocket`; hosts without
+one (Mystral native until PRD-989) keep the WebTransport-only error. `transport: "webtransport"` or
+`"websocket"` pins one transport, and `http://localhost` / `http://127.0.0.1` connect over `ws:`
+only (any other plain-HTTP URL is rejected before a socket opens). Credentials come from the game's
+identity flow. Defaults are a 10-second connect timeout, 65,536-byte reliable messages, a 1 MiB
+reliable queue, and 256 queued datagrams; the named per-connection overrides are `transport`,
+`connectTimeoutMs`, `maxReliableMessageBytes`, `maxQueuedReliableBytes`, and `maxQueuedDatagrams`.
+Reliable overflow returns `false`. Unreliable messages are bounded and may be dropped: on WebSocket,
+once `bufferedAmount` passes 65,536 bytes each unreliable channel keeps only its newest pending
+message and the replaced ones count in `droppedDatagrams`, and `maxDatagramPayload` reports 1192 so
+game sizing does not change with the transport. `stats.transport` says which transport carried the
+session. The Go reference server is `packages/runtime-native/examples/webtransport/server` (one port
+answers WebTransport over UDP and WebSocket over TLS TCP). Native support depends on the installed
+host bridge; iOS is unverified. Core owns only connection lifecycle, bounded queues, framing and
+delivery semantics. Gameplay serialization, authoritative simulation, snapshots, prediction,
+interpolation, replication and rejoin policy remain game/server code.
 
 ### World subpath
 

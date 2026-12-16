@@ -236,6 +236,7 @@ function normalized(overrides: Partial<INormalizedOptions> = {}): INormalizedOpt
       { id: 2, delivery: "reliable-ordered" },
     ],
     signal: undefined,
+    transport: "webtransport",
     connectTimeoutMs: 1000,
     maxReliableMessageBytes: 65536,
     maxQueuedReliableBytes: 1048576,

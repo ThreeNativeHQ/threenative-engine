@@ -3,6 +3,8 @@ import { fileURLToPath } from "node:url";
 import { PLAYTEST_STARTUP_READY_TIMEOUT_MS } from "@threenative/playtest";
 import { expect, test } from "vitest";
 
+import { reconcileStartupWarmUp } from "../src/game-startup.js";
+import type { IPipelineCensus } from "../src/pipeline-census.js";
 import { STARTUP_COMPILE_BUDGET_MS, STARTUP_STABLE_WINDOW_MS } from "../src/startup-readiness.js";
 
 // The runner now waits for `ctx.startup` to reach "ready" before it observes anything, so a
@@ -63,4 +65,35 @@ test("the desktop loading proof waits past core's bounded launch before sampling
   const unlabelled = scenario.steps.filter((step) => step.label === undefined).length;
   expect(unlabelled).toBe(number("LOADING_SETTLE_STEPS"));
   expect(scenario.steps.at(-1)?.label).toBe("startup-settled");
+});
+
+test("startup coverage requires a complete census through the first world draw", () => {
+  const report = { status: "complete" } as const;
+  const census = {
+    complete: true,
+    warmUpSettled: { boundaryMs: 1, eventsSettled: 3 },
+    firstPresent: { boundaryMs: 0, eventsSettled: 0 },
+    firstSceneDraw: { boundaryMs: 2, eventsSettled: 3 },
+    counts: { creations: 3 },
+  } as IPipelineCensus;
+  expect(reconcileStartupWarmUp(report, census)).toMatchObject({
+    status: "complete",
+    lateCreations: 0,
+  });
+  expect(
+    reconcileStartupWarmUp(report, {
+      ...census,
+      firstSceneDraw: { boundaryMs: 2, eventsSettled: 5 },
+    }),
+  ).toMatchObject({ status: "incomplete", lateCreations: 2 });
+  expect(reconcileStartupWarmUp(report, { ...census, firstSceneDraw: undefined })).toMatchObject({
+    status: "incomplete",
+  });
+  expect(reconcileStartupWarmUp(report, undefined)).toMatchObject({ status: "unavailable" });
+  expect(reconcileStartupWarmUp(report, { ...census, complete: false })).toMatchObject({
+    status: "incomplete",
+  });
+  expect(
+    reconcileStartupWarmUp({ status: "incomplete", reason: "no-cover" }, census),
+  ).toMatchObject({ status: "incomplete", reason: "no-cover" });
 });

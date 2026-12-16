@@ -68,6 +68,12 @@ function readNetworkingConfig(): IViteNetworkingConfig {
 }
 
 const networkingConfig = readNetworkingConfig();
+/**
+ * The proof runner stages one `networking-session.json` per client. A browser client fetches it
+ * from its own page origin, so each browser client's dev server must serve the directory that
+ * client's grant was written to instead of a shared `public/`. Unset keeps Vite's default.
+ */
+const networkingAssetDir = process.env.THREENATIVE_NETWORKING_ASSET_DIR?.trim();
 
 function integerSetting(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -167,6 +173,9 @@ const fixture = readFileSync(
 );
 
 export default defineConfig({
+  ...(networkingAssetDir === undefined || networkingAssetDir === ""
+    ? {}
+    : { publicDir: resolve(networkingAssetDir) }),
   build: {
     lib: {
       entry: resolve(

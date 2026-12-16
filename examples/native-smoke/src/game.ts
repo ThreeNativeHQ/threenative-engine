@@ -353,6 +353,7 @@ class NativeSmoke extends Scene<ISmokeState> {
     networkRetry: 0,
     networkSessionId: "",
     networkStatus: "disabled",
+    networkTransport: "",
   };
 
   #startWorkerProofIfReady(ctx: ICtx<ISmokeState>): void {
