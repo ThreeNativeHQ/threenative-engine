@@ -84,7 +84,12 @@ test('green native platform lane is required by primary CI', () => {
   const nativeJob = ciWorkflow.match(
     /\n\x20{2}native-platforms:\n[\s\S]*?(?=\n\x20{2}[a-z0-9-]+:|\s*$)/u,
   )?.[0] ?? '';
-  expect(nativeJob).toContain('needs: [scope, build-artifacts]');
+  // PRD-987: the native jobs start beside build-artifacts; workspace-dist waits for its upload.
+  expect(nativeJob).toContain('needs: [scope]');
+  expect(nativeJob).toContain('workspace_artifact: workspace-packages');
+  expect(
+    readFileSync(new URL('../../../.github/actions/workspace-dist/action.yml', import.meta.url), 'utf8'),
+  ).toContain('node scripts/ci/wait-for-artifact.mjs "${{ inputs.shared-artifact }}" build-artifacts');
   expect(nativeJob).toContain('uses: ./.github/workflows/native-platforms.yml');
   expect(nativeJob).not.toMatch(/^\s+continue-on-error:/mu);
   expect(workflow).toContain('workflow_call:');
