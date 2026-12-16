@@ -1,6 +1,8 @@
 MIT License
 
 Copyright (c) 2026 Humpalumps
+Copyright (c) 2014 David Hoskins (Hash without Sine, https://www.shadertoy.com/view/4djSRW, hash22 in ultraFoam.ts)
+
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

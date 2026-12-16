@@ -1,0 +1,39 @@
+# PRD-994 — Ultra Water for ThreeNative
+
+**Status:** Complete
+**Priority:** P2 — Editable coastal rendering with a measured frame budget.
+
+## Context
+[Ultra Water](https://github.com/IanCadle/Ultra-Water/tree/30ea65ecb0a66b137aa200d099965634bdd84d51) uses WebGL2. ThreeNative already owns a spectral transform, persistent foam, mirrors, wakes and delayed buoyancy. Keep one simulation. This is a port from IanCadle, independent of Unreal.
+
+## Integration ledger
+The realistic-ocean installer ships createUltraWater in editable game source. Use the same scene, compute scheduling, surface and disposal contract. Compare at equal pixels, waves, camera and light against createRealisticOcean. Keep the original API unchanged.
+
+#### Phase 1 — Coastal surface
+- [x] Offer configurable travelling breakers and water optics. proof: realistic-ocean graph and installation tests, 129 focused tests passed across 14 files.
+- [x] Verify a moving surface on the GPU. proof: headed WebGPU isolated playtest on NVIDIA Turing, 2 runs, frames 60 and 105.
+#### Phase 2 — Fidelity and cost
+- [x] Improve perceived depth and surf detail. proof: independent same-pose visual review rated both frames IMPROVEMENT for each of Ultra Water, Realistic Ocean, Sailing, Clearwater, Coastal and Strata. Clearwater passed after correcting its receiver footprint.
+- [x] Hold median frame time at equal pixels. proof: repeated paired GPU-complete timings in the table below.
+#### Phase 3 — Remaining donor systems
+- [x] Verify underwater transitions, spray and refracted caustics. proof: private NVIDIA WebGPU playtest, 9,000 spray instances, five camera views, runtime rust/tropical switch and 300-frame recording. Independent review rated all 18 updated image pairs IMPROVEMENT, including the Clearwater grid and Ultra Water caustic corrections. Foam remains thicker than the reference. The under-surface flag failed a dive test before the live getter fix and now passes.
+- [x] Exercise the new path on desktop native. proof: native ocean conformance. Browser and Linux desktop passed the realistic-ocean row both unmodified and with a temporary tropical shore fixture.
+
+## Measurements
+
+The [PR](https://github.com/ThreeNativeHQ/threenative-engine/pull/934) includes the video and all six comparisons. The preview imports the installed factory. The MIT donor's shoreMap solver runs on the CPU. Its two wave trains, foam bake and refracted area ratios are adapted for ThreeNative's spectral cascades and WebGPU. This excludes the WebGL post stack and demo island.
+
+**Reference comparison.** Same RTX 2080, Chromium, ANGLE Vulkan for upstream WebGL2, native WebGPU for our beach, 1280 × 720, 4× MSAA. Six alternating 300-frame runs after 20 warmup frames, 5 ms simulation step, GPU completion at end. Median donor Breakers 2.300 ms and ThreeNative beach 2.282 ms, three wins each. Treat as a tie. Camera, geometry and feature sets differ. This does not prove identical cost across devices.
+
+**Engine comparison.** Fixed 60 Hz simulation, isolated beach, directional sun, hemisphere and sloped bed. Planar mirrors off, Sailing uses a constant mirror sample. Includes FFT and drawing. GPU queue drained every five frames, alternating AB/BA, medians in ms against 45b29d9b01. Ultra Water and Clearwater used ten batches of 300 frames to a 1280 × 720 multisampled offscreen target. Other rows used eight batches of 180 frames at the same resolution on canvas.
+
+| Surface | Before | After | Faster batches |
+| --- | ---: | ---: | ---: |
+| Ultra Water | 1.061 | 1.024 | 9/10 |
+| Realistic Ocean | 1.687 | 1.597 | 6/8 |
+| Sailing | 1.071 | 0.827 | 8/8 |
+| Coastal | 1.843 | 1.429 | 7/8 |
+| Strata | 1.974 | 1.526 | 8/8 |
+| Clearwater | 1.232 | 1.126 | 8/10 |
+
+The full beach with spray, denser geometry, underwater mode and refracted light cost 1.822 ms offscreen against 1.138 ms for the original plain Realistic Ocean in that scene. These features are opt-in. An earlier virtual-display canvas run was slower (Ultra 7.396 to 7.952 ms before the final mesh and foam optimizations, Clearwater 6.421 to 7.558 ms) with batches as high as 32 ms. The offscreen tests exclude presentation. No mobile or whole-game performance claim.

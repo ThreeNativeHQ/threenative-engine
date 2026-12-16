@@ -2,6 +2,7 @@ import { type ISpectralOceanOptions, SpectralOcean } from "@threenative/core";
 import {
   BufferGeometry,
   Color,
+  DoubleSide,
   Float32BufferAttribute,
   Mesh,
   type Scene,
@@ -20,6 +21,7 @@ import {
   diffuseColor,
   dot,
   float,
+  frontFacing,
   luminance,
   max,
   mix,
@@ -36,6 +38,7 @@ import {
   roughness,
   saturate,
   smoothstep,
+  texture,
   transformNormalToView,
   uniform,
   uniformArray,
@@ -70,7 +73,7 @@ import {
 //
 // It composes with the scene it is in. Light, shadow, image-based reflection, fog and tone mapping
 // are the scene's own: this is a standard node material, not a second lighting model.
-import { type IWaterOptics, type bakeShore, shoreNodes } from "./ultraWater.js";
+import { type bakeShore, shoreNodes, type waterControls } from "./ultraWater.js";
 
 /**
  * The sea state. Every number is this game's.
@@ -205,10 +208,14 @@ export interface IRealisticWaterSurface {
 }
 
 /** The simulation. Hand it to `ctx.add` and it runs; it draws nothing. */
-export function createRealisticSea(state: ISeaState = SEA_STATE): SpectralOcean {
+export function createRealisticSea(
+  state: ISeaState = SEA_STATE,
+  choppiness: number = SEA.choppiness,
+): SpectralOcean {
   const patchSizes = SEA.cascades.map((cascade) => cascade.patchSize);
   return new SpectralOcean({
     ...SEA,
+    choppiness,
     cascades: SEA.cascades,
     windSpeed: state.wind.speed,
     windDirection: state.wind.direction,
@@ -230,8 +237,10 @@ export function createRealisticMaps(ocean: SpectralOcean): SeaMaps {
 }
 
 /** The logarithmic disc, in the sea patch's own space: one vertex at the centre, then the rings. */
-function seaDisc(): BufferGeometry {
-  const { inner, reach, rings, segments } = SURFACE;
+function seaDisc(surf: boolean): BufferGeometry {
+  const { inner, reach, rings, segments } = surf
+    ? { ...SURFACE, inner: 9, rings: 160, segments: 256 }
+    : SURFACE;
   const growth = Math.log(1 + reach / inner) / rings;
   const positions: number[] = [0, 0, 0];
   const indices: number[] = [];
@@ -333,8 +342,14 @@ class SeaLightingModel extends PhysicalLightingModel {
 }
 
 export interface IRealisticWaterOptions {
+  readonly capture?: {
+    refractionAt(offset: Node<"vec2">): Node<"vec3">;
+    thicknessAt(offset: Node<"vec2">): Node<"float">;
+  };
+  readonly caustics?: number;
+  readonly underwater?: boolean;
   readonly shore?: ReturnType<typeof bakeShore>;
-  readonly optics?: IWaterOptics;
+  readonly optics?: ReturnType<typeof waterControls>;
   /** A CPU rasteriser cannot draw the full graph fast enough for the height copy to land. */
   readonly software?: boolean;
   /** The spectrum the sea was built from, so the slope table matches it. Defaults to `SEA_STATE`. */
@@ -366,7 +381,7 @@ export function createRealisticWaterMesh(
     )
   )
     throw new Error("Hull wash dimensions and outlinePower must be positive.");
-  const geometry = seaDisc();
+  const geometry = seaDisc((options.shore?.texture.image.width ?? 0) >= 512);
   const size = ocean.resolution;
   const cascadeCount = ocean.cascades.length;
   const patch = (c: number) => ocean.cascadePatchSize(c);
@@ -436,6 +451,16 @@ export function createRealisticWaterMesh(
   // What a pixel can resolve: each cascade contributes its slope while the pixel is finer than the
   // cascade's own texel, and is faded out above that. The fade is not a loss: the table below hands
   // the same variance back as roughness.
+  // Interpolate the long swell and its cross derivatives with the displaced mesh.
+  // Three displacement grids + one slope + two shear + two foam = eight vertex bindings.
+  const swell = options.optics
+    ? sampleBilinear(maps.slope(0), size, patch(0), restX, restZ).toVarying()
+    : undefined;
+  const shear = options.optics
+    ? FOAM.cascades.map((c) =>
+        sampleBilinear(maps.shear(c), size, patch(c), restX, restZ).x.toVarying(),
+      )
+    : undefined;
   const surface = Fn(() => {
     const slope = vec2(0, 0).toVar();
     const jxx = float(0).toVar();
@@ -443,14 +468,21 @@ export function createRealisticWaterMesh(
     const jxz = float(0).toVar();
     for (let c = 0; c < cascadeCount; c += 1) {
       const weight = oneMinus(smoothstep(float(texel(c) * 0.5), float(texel(c) * 2), footprint));
-      const read = sampleBilinear(maps.slope(c), size, patch(c), restX, restZ).mul(weight);
+      const read = (
+        c === 0 && swell ? swell : sampleBilinear(maps.slope(c), size, patch(c), restX, restZ)
+      ).mul(weight);
       slope.addAssign(read.xy);
       jxx.addAssign(read.z);
       jzz.addAssign(read.w);
       // The shear matters only where foam is drawn from the Jacobian; the finest cascade's is a
       // few millimetres and its buffer would be the ninth storage binding.
       if (FOAM.cascades.includes(c))
-        jxz.addAssign(sampleBilinear(maps.shear(c), size, patch(c), restX, restZ).x.mul(weight));
+        jxz.addAssign(
+          (
+            shear?.[FOAM.cascades.indexOf(c)] ??
+            sampleBilinear(maps.shear(c), size, patch(c), restX, restZ).x
+          ).mul(weight),
+        );
     }
     const jx = max(jxx.add(1), 0.15);
     const jz = max(jzz.add(1), 0.15);
@@ -459,7 +491,7 @@ export function createRealisticWaterMesh(
   })().toVar();
 
   const worldSlope = coast
-    ? surface.xy.mul(coast.surf.w).add(coast.surf.xy)
+    ? surface.xy.mul(coast.surf.w.mul(0.59).add(0.41)).add(coast.surf.xy)
     : vec2(surface.x, surface.y);
   const jacobian = surface.z;
 
@@ -519,12 +551,18 @@ export function createRealisticWaterMesh(
   // A crest breaking now is on a crest wherever the swell has carried it, so only the grids' older
   // foam is gated.
   const cover = max(
-    mix(nearFoam, farFoam, foamBlend).mul(crestGate),
+    mix(
+      options.optics ? nearFoam.toVarying() : nearFoam,
+      options.optics ? farFoam.toVarying() : farFoam,
+      foamBlend,
+    ).mul(crestGate),
     fresh.mul(oneMinus(foamBlend)),
   ).mul(whitecapCoverage);
   const drift = vec2(restX, restZ).add(seaTime.mul(vec2(0.07, -0.04)));
   const grain = mx_noise_float(drift.mul(5.3));
-  const pattern = mx_noise_float(drift.mul(0.86)).mul(0.33).add(grain.mul(0.18)).add(0.5);
+  const pattern = coast
+    ? texture(coast.foam, drift.mul(0.11)).r.mul(0.72).add(0.16)
+    : mx_noise_float(drift.mul(0.86)).mul(0.33).add(grain.mul(0.18)).add(0.5);
   const edge = pattern.fwidth().add(0.03);
   const soft = float(0.05).add(oneMinus(saturate(cover)).mul(0.14));
   const whitecap = smoothstep(
@@ -567,9 +605,33 @@ export function createRealisticWaterMesh(
     .mul(tear);
   const broken = max(max(wake, bow), wash.mul(tear).mul(wakeStrength));
   const caps = max(whitecap, broken);
-  const foamMask = coast
-    ? max(caps.mul(coast.surf.w), coast.surf.z.mul(smoothstep(float(0.15), float(0.68), pattern)))
-    : caps;
+  let foamMask = caps;
+  if (coast) {
+    // OceanSurface.js: transport the whitewater at front speed with two cross-faded phases.
+    const t = seaTime.div(2.5).fract();
+    const tile = texture(coast.foam);
+    const lace = (f: Node<"float">, offset: number) =>
+      tile.sample(
+        positionWorld.xz
+          .sub(coast.flow.mul(f.mul(2.5)))
+          .mul(0.15)
+          .add(offset),
+      );
+    const bubbles = mix(lace(t, 0), lace(t.add(0.5).fract(), 0.43), t.mul(2).sub(1).abs());
+    const patternAtFront = bubbles.r
+      .mul(0.3)
+      .add(bubbles.g.mul(0.45))
+      .add(tile.sample(positionWorld.xz.mul(0.023).add(0.5)).r.mul(0.25));
+    const edge = oneMinus(smoothstep(float(0.005), float(0.09), coast.depth)).mul(0.86);
+    const cover = max(coast.surf.z.mul(1.22), edge.mul(pattern.mul(1.4))).clamp();
+    const froth = smoothstep(float(1), float(1.45), patternAtFront.add(cover.mul(1.1))).mul(
+      cover.sqrt(),
+    );
+    foamMask = max(
+      caps.mul(coast.surf.w),
+      froth.max(cover.mul(0.22)).mul(bubbles.g.mul(0.63).add(0.45)),
+    );
+  }
 
   // Colour by height, deep in the troughs and lit on the shoulders. These bands are metres of wave
   // height, so they move with `waveHeight`.
@@ -578,14 +640,33 @@ export function createRealisticWaterMesh(
   const shade = smoothstep(reference.mul(-0.45), reference.mul(0.4), height);
   const optics = options.optics;
   let water = mix(color(colors.deep), color(colors.shallow), shade);
+  let refracted: Node<"vec3"> | undefined;
   if (optics) {
-    const body = vec3(...optics.scatter).mul(shade.add(0.85));
-    const path = (coast?.depth ?? float(64)).div(eye.normalize().y.abs().max(0.35));
-    const transmission = vec3(...optics.absorption)
-      .add(optics.turbidity)
-      .mul(path.negate())
-      .exp();
-    water = mix(body, vec3(0.48, 0.43, 0.31), transmission);
+    const body = optics.scatter.mul(shade.add(1.32));
+    const shift = normalView.xy.mul(0.016);
+    const path = coast
+      ? coast.depth.mul(1.3).div(eye.normalize().y.abs().max(0.32))
+      : (options.capture?.thicknessAt(shift) ?? float(64));
+    const transmission = optics.absorption.add(optics.turbidity).mul(path.negate()).exp();
+    if (options.capture) {
+      material.transparent = true;
+      const depth = coast?.depth ?? path;
+      const bed = positionWorld.sub(
+        eye.normalize().mul(depth.div(eye.normalize().y.abs().max(0.32))),
+      );
+      const flux = optics.light.at?.(bed, depth) ?? float(0);
+      refracted = options.capture
+        .refractionAt(shift)
+        .min(vec3(1.4))
+        .mul(transmission)
+        .mul(
+          flux
+            .mul(options.caustics ?? 1)
+            .add(1)
+            .max(0),
+        );
+      water = body.mul(transmission.oneMinus());
+    } else water = mix(body, vec3(0.48, 0.43, 0.31), transmission);
   }
   const toEye = eye.normalize();
   const fresnelOf = (normal: Node<"vec3">) =>
@@ -598,12 +679,9 @@ export function createRealisticWaterMesh(
   const transmitted = oneMinus(fresnelOf(mix(normalWorld, vec3(0, 1, 0), 0.45).normalize()));
   material.colorNode = cheap
     ? water
-    : mix(
-        water.mul(transmitted),
-        optics ? vec3(...optics.foam) : color(colors.foam),
-        foamMask.mul(0.95),
-      );
+    : mix(water.mul(transmitted), optics ? optics.foam : color(colors.foam), foamMask.mul(0.95));
 
+  let emission: Node<"vec3"> = vec3(0);
   if (!cheap) {
     // Light coming through a thin backlit crest: it needs a face turned away from the sun, a
     // height near the surface and the eye looking nearly into the sun, and it fades with distance.
@@ -625,7 +703,7 @@ export function createRealisticWaterMesh(
     // The hull, the marks and the headland, in the water, sharp: the one thing a prefiltered
     // environment cannot do. Fresnel decides how much, as it does for the sky.
     const fresnel = fresnelOf(normalWorld);
-    material.emissiveNode =
+    emission =
       mirror === undefined
         ? subsurface
         : subsurface.add(
@@ -637,6 +715,21 @@ export function createRealisticWaterMesh(
           );
   }
 
+  if (refracted) emission = emission.add(refracted.mul(transmitted).mul(oneMinus(foamMask)));
+  if (optics && options.underwater) {
+    material.side = DoubleSide;
+    material.forceSinglePass = true;
+    const window = smoothstep(float(0.62), float(0.72), dot(normalWorld, toEye).abs());
+    const backlight = dot(normalWorld, sunDirection).abs().mul(0.8).add(0.25);
+    const below = mix(
+      optics.scatter.mul(backlight).mul(1.8),
+      vec3(0.38, 0.72, 0.87).mul(backlight),
+      window,
+    );
+    material.colorNode = frontFacing.select(material.colorNode, vec3(0));
+    emission = frontFacing.select(emission, below);
+  }
+  if (!cheap || refracted || options.underwater) material.emissiveNode = emission;
   // Roughness is spent, not lost: the unresolved slope reappears here, and broken water is not a
   // mirror either.
   if (!cheap) {

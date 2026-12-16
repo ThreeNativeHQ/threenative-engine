@@ -155,7 +155,9 @@ export function createClearwaterAppearance(
         return waveSample(xz).height.add(rippleAt(xz).x);
       },
       normalAt(xz: Node<"vec2">): Node<"vec3"> {
-        const slope = waveSample(xz).slope.add(rippleAt(xz).yz).add(capillary(xz));
+        const slope = waveSample(xz)
+          .slope.add(rippleAt(xz).yz)
+          .add(capillary(xz.mul(0.53)));
         return vec3(slope.x.negate(), 1, slope.y.negate()).normalize();
       },
     };

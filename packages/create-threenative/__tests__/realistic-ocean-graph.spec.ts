@@ -1,4 +1,4 @@
-import { Scene } from "three";
+import { PerspectiveCamera, Scene } from "three";
 import { vec3 } from "three/tsl";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -27,8 +27,10 @@ function fakeContext(options: { failOnAdd?: number } = {}) {
   const scene = new Scene();
   const cancelled: boolean[] = [];
   const dispatched: unknown[][] = [];
+  let advance = (_dt: number) => {};
   let adds = 0;
   const ctx = {
+    beforeRender: () => () => {},
     renderer: {
       kind: "webgpu",
       raw: { isWebGPURenderer: true },
@@ -36,8 +38,9 @@ function fakeContext(options: { failOnAdd?: number } = {}) {
       compute: (nodes: unknown) => dispatched.push(Array.isArray(nodes) ? nodes : [nodes]),
     },
     scene,
-    camera: undefined,
-    every: () => {
+    camera: new PerspectiveCamera(),
+    every: (callback: (dt: number) => void) => {
+      advance = callback;
       const index = cancelled.push(false) - 1;
       return {
         cancel: () => {
@@ -52,7 +55,7 @@ function fakeContext(options: { failOnAdd?: number } = {}) {
       return object;
     },
   } as unknown as Parameters<typeof createRealisticOcean>[0];
-  return { ctx, scene, cancelled, dispatched };
+  return { ctx, scene, cancelled, dispatched, tick: (dt: number) => advance(dt) };
 }
 
 describe("realistic ocean graph", () => {
@@ -288,4 +291,73 @@ describe("Ultra Water", () => {
     expect(cancelled).toEqual([true]);
     expect(scene.children).toHaveLength(0);
   });
+});
+
+it("restores the scene after a dive, surfacing, and removal underwater", () => {
+  const { ctx, scene, tick } = fakeContext();
+  const water = createUltraWater(ctx, {
+    underwater: true,
+    spray: 128,
+    caustics: 1,
+    reflection: false,
+    shore: { extent: 32, resolution: 32, heightAt: (x) => -x },
+  });
+  expect(scene.children).toHaveLength(4);
+  ctx.camera.position.y = -2;
+  tick(1 / 60);
+  expect(scene.fog).not.toBeNull();
+  expect(water.submerged).toBe(true);
+  ctx.camera.position.y = 2;
+  tick(1 / 60);
+  expect(scene.fog).toBeNull();
+  expect(water.submerged).toBe(false);
+  ctx.camera.position.y = -2;
+  tick(1 / 60);
+  water.dispose();
+  expect(water.submerged).toBe(false);
+  expect(scene.fog).toBeNull();
+  expect(scene.background).toBeNull();
+  expect(scene.children).toHaveLength(0);
+});
+
+it("keeps waves live across preset changes and runs up above mean sea level", () => {
+  const { ctx } = fakeContext();
+  const sea = createUltraWater(ctx, {
+    reflection: false,
+    shore: { extent: 64, resolution: 128, heightAt: (x) => -x * 0.12 },
+  });
+  const original = sea.mesh.material;
+  sea.setPreset("rust orange", { turbidity: 0.08 });
+  expect(sea.mesh.material).toBe(original);
+  expect(() => sea.setPreset("clear", { absorption: [1, -1, 0] })).toThrow("optics");
+  const heights = Array.from(
+    { length: 60 },
+    (_, i) => sea.shore?.sample(-0.25, 0, i / 10).height ?? 0,
+  );
+  expect(Math.max(...heights)).toBeGreaterThan(0.03);
+  expect(Math.min(...heights)).toBeLessThan(0.03);
+  sea.dispose();
+  expect(() => sea.setPreset("tropical")).toThrow("disposed");
+});
+
+it("routes incoming waves around obstacles while keeping the bed and disposes every shore texture", () => {
+  const { ctx } = fakeContext();
+  const shore = { extent: 80, resolution: 64, heightAt: (x: number) => -x * 0.12 };
+  const beach = createUltraWater(ctx, { reflection: false, shore });
+  const reef = createUltraWater(ctx, {
+    reflection: false,
+    shore: { ...shore, obstacle: (x, z) => 1 - 0.1 * ((x - 12) ** 2 + z * z) },
+  });
+  if (!beach.shore || !reef.shore) throw new Error("missing wave field");
+  const a = beach.shore.texture.image.data;
+  const b = reef.shore.texture.image.data;
+  if (!a || !b) throw new Error("missing shore data");
+  expect(a.filter((_, i) => i % 4 === 0)).toEqual(b.filter((_, i) => i % 4 === 0));
+  expect(a.some((v, i) => i % 4 === 1 && b[i] !== v)).toBe(true);
+  const textures = [reef.shore.texture, reef.shore.waves, reef.shore.foam].map((t) =>
+    vi.spyOn(t, "dispose"),
+  );
+  beach.dispose();
+  reef.dispose();
+  for (const release of textures) expect(release).toHaveBeenCalledTimes(1);
 });

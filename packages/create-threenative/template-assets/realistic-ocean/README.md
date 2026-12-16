@@ -34,32 +34,47 @@ The same installer includes an editable WebGPU adaptation of
 [IanCadle/Ultra-Water](https://github.com/IanCadle/Ultra-Water/tree/30ea65ecb0a66b137aa200d099965634bdd84d51).
 Keep `src/render/ULTRA-WATER-LICENSE.txt` alongside it. Choose one factory per body of water.
 
+### Run the captured beach
+
+From the repository root run `pnpm --dir packages/create-threenative exec vite template-assets/realistic-ocean`.
+Open the local URL in a WebGPU browser. Keys 1–5 select beach, dive, shallows, open ocean and sunset.
+R switches to rust orange and T restores tropical. The preview in [beach.js](beach.js) imports the
+same factory the installer copies. Its camera, lights, sky, rocks, terrain and fixed 1280 × 720
+canvas belong to the preview. Inside a game use the scene context directly.
+
 ```ts
 import { createUltraWater } from "./realisticOcean.js";
+import { SEA_STATE } from "./render/realisticSea.js";
 
+// Use the same bed function when building the terrain mesh.
+const bed = (x: number, z: number) => (x - 19 + 2 * Math.sin(z * 0.14)) * 0.066;
 const sea = createUltraWater(ctx, {
-  preset: "tropical",
-  optics: { turbidity: 0.035 },
-  shore: {
-    extent: 160,
-    resolution: 256,
-    heightAt: (x, z) => -(x + 11 + Math.sin(z * 0.28) * 1.5) * 0.21,
-    amplitude: 0.55, wavelength: 30, speed: 1, steepness: 1,
-  },
+  preset: "tropical", sun: [-5, 4, 3], reflection: false,
+  state: { ...SEA_STATE, waveHeight: 1.55 },
+  underwater: true, spray: 9000, spraySize: 0.022, caustics: 1.28,
+  shore: { extent: 260, resolution: 512, heightAt: bed, amplitude: 0.5, wavelength: 21 },
 });
+ctx.every(() => sea.follow(ctx.camera.position.x, ctx.camera.position.z));
+// To light the seabed during a dive, multiply its base colour node by sea.receiverLight(positionWorld).
 ```
 
-Use the terrain's own signed bed elevation in metres, relative to water at Y=0. The example
-describes a sloping beach. The square bake is centred at the world origin and needs both dry
-and wet samples. Omit `shore` for open water. Call `follow`, `wake`, `reflect`, `setSun`,
-`sampleHeight` and `dispose` as below. Buoyancy uses the asynchronous swell plus the local
-breaker at the query point, without horizontal displacement inversion.
+The signed bed elevation is in metres relative to Y=0. The square bake is centred at the world
+origin and needs dry and wet samples. An optional `shore.obstacle(x,z)` raises the bed for ray
+travel and shelter only. The preview uses this for the surf rock. Omit `shore` and `spray`
+for open water. At 512 samples or more the disc gains extra rings and segments for breaking crests.
+Buoyancy combines the delayed spectral height with both breaker trains at the query position.
+It does not invert horizontal displacement.
 
-The six presets are clear, tropical, toxic green, purple, rust orange and murky brown.
-Override absorption, scatter and foam as linear RGB triples, or change turbidity independently.
-Pass `state` for wind, swell and wave height. The shoreline tint estimates the bed from depth
-and a sand colour. It does not sample submerged objects. This port does not install a WebGL loop,
-demo island, GUI or benchmark HUD.
+Use `sea.setPreset("clear", { turbidity: 0.035 })` to update optics without rebuilding waves.
+Presets are clear, tropical, toxic green, purple, rust orange and murky brown. Absorption, scatter
+and foam use linear RGB triples. Set wind, swell and wave height through `state`. The options
+`choppiness`, `timeScale`, `reflectionScale`, `shore.speed` and `shore.steepness` are independent.
+
+Spray, underwater fog and caustics default off. Positive `caustics` (up to 2) enables opaque
+colour refraction and a refracted FFT grid at 1.5, 4 and 10 metres. With the pass off, depth
+and a sand colour approximate the bed. For a sky mesh set `sky.visible = !sea.submerged`
+each frame. The underwater mode restores prior fog and background on surfacing or disposal.
+The donor's WebGL rendering loop, post stack, GUI and island are outside the installer.
 
 ## Add a sea to any game
 
@@ -123,10 +138,9 @@ scaffold, and reverses them byte for byte.
 - A standard node material, so the scene's own light, shadow, environment reflection, fog and tone
   mapping apply. Nothing here installs a sky, fog, exposure, bloom or tone mapping.
 
-## What it does not do
+## Limits of createRealisticOcean
 
-No shoreline or surf model, no underwater camera, no volumetric transmission, no pixel-identical copy
-of the upstream demo, and no anisotropic glitter lobe (the filtered roughness is isotropic). Foam
+Use createUltraWater for shoreline surf and underwater views. Neither factory provides volumetric transmission or an anisotropic glitter lobe (the filtered roughness is isotropic). Foam
 repeats with its cascade's patch. A software rasteriser gets a cheap material with no shading
 detail, so its height copy lands.
 

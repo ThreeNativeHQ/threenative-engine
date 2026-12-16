@@ -120,7 +120,16 @@ export function createClearwaterCaustics(
         const edge = uv.min(uv.oneMinus());
         const inside = edge.x.min(edge.y).smoothstep(0, 0.025);
         // A finite receiver is not RepeatWrapping: local interaction must not tile across the sea.
-        return mix(vec3(1), image.sample(uv.clamp(0, 1)).rgb, inside);
+        // Integrate a finite footprint across the ray triangles instead of exposing their edges.
+        const radius = Math.max(0.5 / options.causticsResolution, 0.21 / options.causticsSegments);
+        const a = vec2(radius, radius * 0.4);
+        const b = vec2(-radius * 0.4, radius);
+        const flux = image
+          .sample(uv.add(a))
+          .add(image.sample(uv.sub(a)))
+          .add(image.sample(uv.add(b)))
+          .add(image.sample(uv.sub(b)));
+        return mix(vec3(1), flux.rgb.mul(0.25), inside);
       },
       render(renderer: WebGPURenderer): void {
         if (scope.disposed) return;
