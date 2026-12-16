@@ -1014,6 +1014,10 @@ export function createCast(`)
     if (file.fileName.endsWith('/coast.ts')) {
       code = code.replace("import { createCast } from './cast.js'", "import { createCast, type Foot } from './cast.js'")
         .replace("foot: T.Vector3 & { knee: T.Vector3; hip: T.Vector3 }", "foot: Foot")
+        .replace("export function hullMaterial(paint: T.MeshStandardMaterial, rust: T.Texture)", "export function hullMaterial(paint: T.Material, rust: T.Texture)")
+        .replace("const enemyFabric = new Map<T.Material, T.MeshStandardMaterial>()", "const enemyFabric = new Map<T.Material, T.Material>()")
+        .replace("T.MeshStandardMaterial.prototype.copy.call(wet, o.material)", "wet.copy(o.material)")
+        .replace("for (const bank of gravelBanks(parcels))", "const banks = gravelBanks(parcels)\n  for (const bank of banks)")
         .replace("incoming: (event: Battle['fresh'][number]) => void",
           "incoming: (event: { readonly incoming: boolean; readonly actor: number }) => void");
     }
@@ -1025,9 +1029,13 @@ export function createCast(`)
           "if (pending !== undefined) pending.exit(undefined as unknown as ICtx)")
         .replace("r.battle.events.push({kind:'rifle',x:r.x+offset,z:-80,time:r.battle.time,\n            ...{tracer:true,incoming:true,tx:r.x+offset*.4,tz:18,yaw:0}})", "r.battle.events.push({kind:'rifle',x:r.x+offset,z:-80,time:r.battle.time,\n            tracer:true,incoming:true,tx:r.x+offset*.4,tz:18,yaw:0})");
     }
+    // Vite resolves source-relative asset URLs; native staging uses the asset-root path.
+    code = code.replace(/new URL\(\s*(['"])(?:\.\.\/)+assets\/([^'"]+)\1\s*,\s*import\.meta\.url\s*\)\.href/g, '"/assets/$2"');
     // `Pick<ICtx, ...>` is a record to scriptw; games pass the KitContext instance.
     code = code.replace(/Pick<ICtx,\s*[^>]*>/g, "ICtx");
     if (file.fileName.endsWith('/battle.js')) {
+      code = code.replace("  const village = i === reserve ? villages[1] : villages[Math.floor((i - beachCount) / villagePatrols.length)]\n  const patrol = i === reserve ? [3, -2.6] : villagePatrols[(i - beachCount) % villagePatrols.length]",
+          "  const village = i < beachCount || i > reserve ? undefined : i === reserve ? villages[1] : villages[Math.floor((i - beachCount) / villagePatrols.length)]\n  const patrol = village ? (i === reserve ? [3, -2.6] : villagePatrols[(i - beachCount) % villagePatrols.length]) : [0, 0]");
       code = code.replace("/** @type {{kind:string,x:number,y?:number,z:number,time:number}[]} */",
         "/** @type {{kind:string,x:number,y?:number,z:number,time:number,surface?:string,yaw?:number,tracer?:boolean,tx?:number,ty?:number,tz?:number,incoming?:boolean,actor?:number,post?:number,index?:number,miss?:object}[]} */");
     }
@@ -1130,7 +1138,9 @@ export function createCast(`)
         "update(point: Vector3) {\n      const y = point.y, z = point.z");
     }
     if (file.fileName.endsWith('/inland.ts')) {
-      code = code.replace("  { camera, assets }: ICtx,", "  ctx: ICtx,")
+      code = code.replace("T.MeshStandardMaterial.prototype.copy.call(finish, source)", "finish.copy(source)")
+        .replace("export function oakLeaves(source: T.MeshStandardMaterial) {", "export function oakLeaves(source: T.Material) {")
+        .replace("  { camera, assets }: ICtx,", "  ctx: ICtx,")
         .replace("  pace: () => Promise<void>,\n) {", "  pace: () => Promise<void>,\n) {\n  const camera = ctx.camera, assets = ctx.assets")
         .replace("const [render, stone, stoneN, wood, woodN, concrete, bush, oak, props, fern, gorse, residences, yard] =\n    await loadInlandAssets(ctx.assets)",
           "const { render, stone, stoneN, wood, woodN, concrete, bush, oak, props, fern, gorse, residences, yard } =\n    await loadInlandAssets(ctx.assets)")
@@ -1141,10 +1151,13 @@ export function createCast(`)
     }
     if (file.fileName.endsWith('/sea.ts')) {
       code = code.replace("export function transportBounds(bounds: T.Vector4, { x, z }: { x: number; z: number }) {",
-        "export function transportBounds(bounds: T.Vector4, at: T.Vector3) {\n  const x = at.x, z = at.z");
+        "export function transportBounds(bounds: T.Vector4, at: T.Vector3) {\n  const x = at.x, z = at.z")
+        .replace("texture(sky, equirectUV(direction).add(vec2(0.138, 0)), float(mip)).rgb",
+          "texture(sky, equirectUV(direction).add(vec2(0.138, 0))).level(float(mip)).rgb");
     }
     if (file.fileName.endsWith('/effects.ts')) {
-      code = code.replace("      const { x, z } = battle.tanks[i]\n      return (x - camera.position.x) ** 2 + (z - camera.position.z) ** 2",
+      code = code.replace("    const paint: T.MeshStandardMaterial[] = []", "    const paint: T.Material[] = []")
+        .replace("      const { x, z } = battle.tanks[i]\n      return (x - camera.position.x) ** 2 + (z - camera.position.z) ** 2",
           "      const info = battle.tanks[i]\n      const x = info.x as number, z = info.z as number\n      return (x - camera.position.x) ** 2 + (z - camera.position.z) ** 2")
         .replace("      const { x, z, yaw, hp, destroyedAt } = battle.tanks[i],\n        y = ground(x, z),\n        { body, paint } = models[i]",
           "      const info = battle.tanks[i]\n      const x = info.x as number, z = info.z as number, yaw = info.yaw as number,\n        hp = info.hp as number, destroyedAt = info.destroyedAt as number\n      const y = ground(x, z)\n      const { body, paint } = models[i]")
@@ -1161,12 +1174,23 @@ export function createCast(`)
       code = code.replace("const stains = []", "const stains: T.BufferGeometry[] = []");
     }
     if (file.fileName.endsWith('/trauma.ts')) {
+      code = code.replace("T.MeshStandardMaterial.prototype.copy.call(finish, source)", "finish.copy(source)");
       code = code.replace("stain?.removeFromParent()", "if (stain) stain.removeFromParent()")
         .replace("stain?.geometry.dispose()", "if (stain) stain.geometry.dispose()");
     }
     if (file.fileName.endsWith('/viewmodel.ts')) {
       code = code.replace("    for (const k in part.material) (lit as any)[k] = (part.material as any)[k] // same copy three's renderer uses",
         "    const source = part.material\n    lit.name = source.name\n    lit.color.copy(source.color)\n    lit.map = source.map\n    lit.normalMap = source.normalMap\n    lit.normalScale.copy(source.normalScale)\n    lit.roughness = source.roughness\n    lit.metalness = source.metalness\n    lit.envMap = source.envMap\n    lit.envMapIntensity = source.envMapIntensity\n    lit.emissive.copy(source.emissive)\n    lit.emissiveIntensity = source.emissiveIntensity\n    lit.transparent = source.transparent\n    lit.opacity = source.opacity\n    lit.alphaTest = source.alphaTest\n    lit.side = source.side\n    lit.vertexColors = source.vertexColors\n    lit.depthWrite = source.depthWrite\n    lit.depthTest = source.depthTest\n    lit.aoMap = source.aoMap\n    lit.aoMapIntensity = source.aoMapIntensity");
+    }
+    if (file.fileName.endsWith('/foliage.ts')) {
+      code = code.replace("    const rock = source.children[0] as T.Mesh",
+        "    const firstChild = source.children[0]\n    const rock = firstChild instanceof T.Mesh ? firstChild : new T.Mesh(new T.BufferGeometry(), new T.MeshBasicMaterial())");
+      code = code.replace("        point.toArray(points, i * 3)",
+        "        points[i * 3] = point.x\n        points[i * 3 + 1] = point.y\n        points[i * 3 + 2] = point.z");
+    }
+    if (file.fileName.endsWith('/trauma.ts')) {
+      code = code.replace("  for (let i = 0; i < unique.length; i++)\n    mesh.getVertexPosition(unique[i], point).applyMatrix4(mesh.matrixWorld).toArray(positions, 3 * i)",
+        "  for (let i = 0; i < unique.length; i++) {\n    const vertex = mesh.getVertexPosition(unique[i], point).applyMatrix4(mesh.matrixWorld)\n    positions[3 * i] = vertex.x\n    positions[3 * i + 1] = vertex.y\n    positions[3 * i + 2] = vertex.z\n  }");
     }
     if (file.fileName.endsWith('/village-props.ts')) {
       code = code.replace("if (Array.isArray(mesh.material) || !mesh.material.transparent) return false",
@@ -1392,7 +1416,8 @@ declare function playerCopy(asset: bigint, out: Uint8Array): boolean;
 declare function playerDecodeImage(textureId: number, bytes: Uint8Array): number;
 async function readAsset(path: string): Promise<Uint8Array> {
   const assetPath = path.startsWith("/") ? path.slice(1) : path;
-  const asset = playerLoad(new TextEncoder().encode(assetPath));
+  let asset = playerLoad(new TextEncoder().encode(assetPath));
+  if (asset === 0n) asset = playerLoad(new TextEncoder().encode("public/" + assetPath));
   if (asset === 0n) throw new Error("TN_PLAYER_LOAD " + path);
   for (;;) {
     const size = playerPoll(asset);

@@ -2603,6 +2603,8 @@ void registerMesh(ClassBinding& b) {
         as<Mesh>(self)->geometry = geometryArg(store, value);
     };
     // morphTargetInfluences: a plain array three sizes from the geometry's morph targets.
+    b.getters["count"] = [](void* self) { return Value::of(as<Mesh>(self)->count); };
+    b.setters["count"] = [](void* self, const Value& v) { as<Mesh>(self)->count = number(v); };
     b.methods["updateMorphTargets"] = [](void* self, const Args&, Store&) {
         as<Mesh>(self)->updateMorphTargets();
         return Value{};

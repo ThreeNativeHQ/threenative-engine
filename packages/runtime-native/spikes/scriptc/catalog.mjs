@@ -70,8 +70,6 @@ export function scriptwCatalog(out, three) {
     const f = entry(clsName)?.fields?.find((field) => field.name === fieldName);
     if (f) f.mutable = false;
   }
-  const meshEntry = entry("Mesh");
-  if (meshEntry?.fields) meshEntry.fields = meshEntry.fields.filter((f) => f.name !== "count");
   for (const shadowCls of ["DirectionalLightShadow", "PointLightShadow", "SpotLightShadow"]) {
     const s = entry(shadowCls);
     if (!s) continue;
@@ -83,6 +81,7 @@ export function scriptwCatalog(out, three) {
   }
   // three tags each instanced attribute; finishCatalog answers it from the class, not the engine.
   entry("BufferAttribute").fields.push({ name: "isInstancedBufferAttribute", type: "boolean", mutable: false });
+  entry("BufferAttribute").fields.push({ name: "__arrayWrites", type: "number", mutable: false });
   const arg = (name, type = "number", optional = true) => ({ name, type, optional });
   entry("Texture").constructor = [
     arg("canvas", "HTMLCanvasElement | OffscreenCanvas | null"),
@@ -98,6 +97,23 @@ export function scriptwCatalog(out, three) {
     arg("colorSpace","string"),
   ];
   entry("Skeleton").constructor = [arg("bones", "number[]", false), arg("boneInverses", "Matrix4[]", false)];
+  for (const name of ["DirectionalLightShadow", "PointLightShadow", "SpotLightShadow"]) {
+    const methods = entry(name).methods;
+    if (!methods.some((method) => method.name === "updateMatrices"))
+      methods.push({
+        name: "updateMatrices",
+        async: false,
+        overloads: [{ parameters: [{ name: "light", type: "Object3D", optional: false }], returns: "void" }],
+        status: { kind: "supported" },
+      });
+    if (!methods.some((method) => method.name === "getFrustum"))
+      methods.push({
+        name: "getFrustum",
+        async: false,
+        overloads: [{ parameters: [], returns: "Frustum" }],
+        status: { kind: "supported" },
+      });
+  }
   entry("ShapeGeometry").constructor = [arg("shape", "Shape"), arg("curveSegments")];
   for (const name of ["Path", "Shape", "SplineCurve"])
     entry(name).constructor = [arg("points", "Vector2[]", false)];
@@ -220,10 +236,19 @@ function stageMesh(source) {
     else if(values.length>1)this._material=values.slice();
     return values;
   }`);
-  return block.replace(/export class Mesh(<.*>) extends Object3D \{/, `export class MeshBase extends Object3D {
+  return block
+    .replace(/export class Mesh(<.*>) extends Object3D \{/, `export class MeshBase extends Object3D {
 ${slots.join("\n")}
 }
-export class Mesh$1 extends MeshBase {`);
+export class Mesh$1 extends MeshBase {`)
+    // Scriptw generic subclass instantiations drop inherited methods (Object3D.add calls
+    // Mesh.dispatchEvent); emit one concrete, non-generic Mesh class.
+    .replace(/export class Mesh(<.*>) extends MeshBase \{/, "export class Mesh extends MeshBase {")
+    // Three's Mesh.material is any Material; the generated getter was a generic parameter.
+    .replace("  get material(): TMaterial { return this.meshMaterial as TMaterial; }\n  set material(value: TMaterial) { this.meshMaterial = value; }",
+      "  get material(): Material {\n    const value = this.meshMaterial;\n    if (Array.isArray(value)) return value[0]!;\n    return value;\n  }\n  set material(value: Material | Material[] | undefined) { if (value !== undefined) this.meshMaterial = value; }")
+    .replaceAll("TGeometry", "BufferGeometry")
+    .replaceAll("TMaterial", "Material | Material[]");
 }
 
 // A traversal can encounter InstancedMesh as well as a plain Mesh. Preserve
@@ -842,6 +867,26 @@ ${materialBranches}
       `$&\n    if (!made) {\n      if (array instanceof Uint32Array) { this._uint32 = true; this._array = array; } else if (array instanceof Float32Array) { this._array = array; } else if (array instanceof Uint16Array || array instanceof Int32Array || array instanceof Uint8Array) { this._uint32 = true; } else if (array instanceof Int8Array || array instanceof Uint8ClampedArray || array instanceof Int16Array) { this._nonFloat32 = true; }\n    }`,
     );
   });
+  // three's Frustum exposes its six mutable planes as an array; native aliases keep mutations live.
+  if (!source.includes("  get planes(): Plane[] {")) {
+    const namesMatch = source.match(/names\("((?:[^"\\]|\\.)*)"\)/);
+    if (!namesMatch) throw new Error("TN_SCRIPTW_FRUSTUM_PLANES");
+    const planesSlot = namesMatch[1].split("\\u0000").length;
+    source = source.replace(/names\("((?:[^"\\]|\\.)*)"\)/, `names("$1\\u0000planes")`);
+    section("export class Frustum extends EngineObject {", "\n}\n", (block) =>
+      block.replace(
+        "  clone(): this {",
+        `  get planes(): Plane[] {
+    get(this.handle, ${planesSlot});
+    const ids = resultObjects();
+    const planes: Plane[] = [];
+    for (const id of ids) planes.push(present(adoptPlane(id), "Frustum.planes"));
+    return planes;
+  }
+  clone(): this {`,
+      ),
+    );
+  }
   // The native binding stores geometry groups as JSON text; web code reads an array.
   if (/ {2}get groups\(\): string \{/.test(source)) {
     section("export class BufferGeometry extends EventDispatcher {", "\n}\n", (block) =>

@@ -694,6 +694,66 @@ void registerLightShadow(ClassBinding& b, bool spot) {
         const std::shared_ptr<Object3D> camera = as<LightShadow>(self)->camera;
         return store.share(std::string(camera->type()), camera);
     });
+    b.methods["updateMatrices"] = [](void* self, const Args& args, Store& store) {
+        auto& shadow = *as<LightShadow>(self);
+        if (args.empty()) throw Unsupported{"updateMatrices requires a light"};
+        Object* object = store.find(args.at(0));
+        Light* light = object && isObject3DClass(object->cls)
+                           ? dynamic_cast<Light*>(static_cast<Object3D*>(object->ptr.get()))
+                           : nullptr;
+        if (light == nullptr) throw Unsupported{"updateMatrices requires a light"};
+        Camera& camera = *shadow.camera;
+        camera.coordinateSystem = CoordinateSystem::WebGPU;
+        const auto& lm = light->matrixWorld.elements;
+        const Vector3 from{lm[12], lm[13], lm[14]};
+        Vector3 to{0, 0, 0};
+        if (auto* directional = dynamic_cast<DirectionalLight*>(light)) {
+            if (directional->target) {
+                directional->target->updateWorldMatrix(true, false);
+                const auto& tm = directional->target->matrixWorld.elements;
+                to.set(tm[12], tm[13], tm[14]);
+            }
+        } else if (auto* spot = dynamic_cast<SpotLight*>(light)) {
+            if (spot->target) {
+                spot->target->updateWorldMatrix(true, false);
+                const auto& tm = spot->target->matrixWorld.elements;
+                to.set(tm[12], tm[13], tm[14]);
+            }
+            if (auto* perspective = dynamic_cast<PerspectiveCamera*>(&camera)) {
+                const double fov = 2.0 * spot->angle * shadow.focus * (180.0 / 3.141592653589793);
+                const double aspect = shadow.mapSize.y != 0 ? shadow.mapSize.x / shadow.mapSize.y : 1.0;
+                const double far = spot->distance > 0 ? spot->distance : perspective->far;
+                if (fov != perspective->fov || aspect != perspective->aspect || far != perspective->far) {
+                    perspective->fov = fov;
+                    perspective->aspect = aspect;
+                    perspective->far = far;
+                    perspective->updateProjectionMatrix();
+                }
+            }
+        }
+        if (dynamic_cast<PointLight*>(light) != nullptr) {
+            camera.position.set(from.x, from.y, from.z);
+            camera.updateMatrixWorld();
+        } else {
+            camera.position.set(from.x, from.y, from.z);
+            camera.lookAt(to);
+            if (auto* ortho = dynamic_cast<OrthographicCamera*>(&camera)) ortho->updateProjectionMatrix();
+            if (auto* perspective = dynamic_cast<PerspectiveCamera*>(&camera)) perspective->updateProjectionMatrix();
+            camera.updateMatrixWorld();
+        }
+        Matrix4 projScreen;
+        projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+        shadow.frustum.setFromProjectionMatrix(projScreen, CoordinateSystem::WebGPU, false);
+        shadow.matrix.set(0.5, 0.0, 0.0, 0.5, 0.0, 0.5, 0.0, 0.5, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+        shadow.matrix.multiply(projScreen);
+        return Value{};
+    };
+    b.methods["getFrustum"] = [](void* self, const Args&, Store& store) {
+        return memberAlias(store, self, as<LightShadow>(self)->frustum, "Frustum");
+    };
+    fixedMember(b, "matrix", [](void* self, const Args&, Store& store) {
+        return memberAlias(store, self, as<LightShadow>(self)->matrix, "Matrix4");
+    });
 }
 
 void registerDirectionalLight(ClassBinding& b) {
@@ -923,11 +983,13 @@ void checkHalfFloatBits(const std::vector<double>& values) {
  * A RedFormat texel as the RGBA texel three samples it as, (r, 0, 0, 1): the store and upload are RGBA only.
  * ponytail: 4x the bytes of an R texture; add an R8/R16F/R32F upload path if a large red texture shows up.
  */
-std::vector<double> widenRed(const std::vector<double>& red, uint16_t type) {
+std::vector<double> widenChannels(const std::vector<double>& lanes, uint8_t channels, uint16_t type) {
+    if (channels == 4) return lanes;
     const double one = type == kTextureHalfFloatType ? 15360.0 : type == kTextureFloatType ? 1.0 : 255.0;
-    std::vector<double> rgba(red.size() * 4, 0.0);
-    for (std::size_t i = 0; i < red.size(); ++i) {
-        rgba[i * 4] = red[i];
+    std::vector<double> rgba(lanes.size() / channels * 4, 0.0);
+    for (std::size_t i = 0; i < lanes.size() / channels; ++i) {
+        rgba[i * 4] = lanes[i * channels];
+        if (channels == 2) rgba[i * 4 + 1] = lanes[i * channels + 1];
         rgba[i * 4 + 3] = one;
     }
     return rgba;
@@ -948,8 +1010,8 @@ void registerTextureClass(ClassBinding& b, bool data, const char* cls) {
             const auto height = static_cast<uint32_t>(arg(2, "height", 1));
             const auto format = static_cast<uint16_t>(arg(3, "format", kTextureRGBAFormat));
             const auto type = static_cast<uint16_t>(arg(4, "type", kTextureUnsignedByteType));
-            if (format != kTextureRGBAFormat && format != kTextureRedFormat)
-                throw Unsupported{"DataTexture format must be RGBAFormat or RedFormat"};
+            if (format != kTextureRGBAFormat && format != kTextureRedFormat && format != kTextureRGFormat)
+                throw Unsupported{"DataTexture format must be RGBAFormat, RGFormat or RedFormat"};
             if (type != kTextureUnsignedByteType && type != kTextureFloatType && type != kTextureHalfFloatType)
                 throw Unsupported{"DataTexture type must be UnsignedByteType, FloatType or HalfFloatType"};
             // The C ABI hands DataTexture its typed array's bytes (ctorTakesBytes); V8 hands numbers.
@@ -960,8 +1022,8 @@ void registerTextureClass(ClassBinding& b, bool data, const char* cls) {
                 return std::static_pointer_cast<void>(texture);
             std::vector<double> values = a[0].bytes.empty() ? a[0].numbers : typedArrayNumbers(a[0].text, a[0].bytes);
             if (type == kTextureHalfFloatType) checkHalfFloatBits(values);
-            texture->redSource = format == kTextureRedFormat;
-            if (texture->redSource) values = widenRed(values, type);
+            texture->sourceLanes = format == kTextureRedFormat ? 1 : format == kTextureRGFormat ? 2 : 4;
+            if (texture->sourceLanes != 4) values = widenChannels(values, texture->sourceLanes, type);
             texture->setImage(values, a[0].text, width, height, kTextureRGBAFormat, type);
         }
         return std::static_pointer_cast<void>(texture);
@@ -976,16 +1038,16 @@ void registerTextureClass(ClassBinding& b, bool data, const char* cls) {
         const std::size_t texels = std::size_t(texture->width) * texture->height;
         // The C ABI hands DataTexture its typed array's bytes (settersTakeBytes); V8 hands numbers.
         const std::size_t count = v.bytes.empty() ? v.numbers.size() : v.bytes.size() / typedArrayElementBytes(v.text);
-        const std::size_t lanes = texture->redSource ? 1 : 4;
+        const std::size_t lanes = texture->sourceLanes;
         if (v.kind != Value::Kind::Numbers || texels == 0 || count != texels * lanes)
             throw Unsupported{"image.data must be a typed array of width * height * " + std::to_string(lanes) + " values"};
         // three moves `version` on needsUpdate only, so the new texels wait for it.
-        if (!texture->redSource && !v.bytes.empty() && texture->setImageBytes(v.bytes, v.text, texture->width, texture->height,
+        if (texture->sourceLanes == 4 && !v.bytes.empty() && texture->setImageBytes(v.bytes, v.text, texture->width, texture->height,
                                                        texture->format, texture->type, false))
             return;
         const std::vector<double> values = v.bytes.empty() ? v.numbers : typedArrayNumbers(v.text, v.bytes);
         if (texture->isHalfFloat()) checkHalfFloatBits(values);
-        texture->setImage(texture->redSource ? widenRed(values, texture->type) : values, v.text, texture->width,
+        texture->setImage(widenChannels(values, texture->sourceLanes, texture->type), v.text, texture->width,
                           texture->height, texture->format, texture->type, false);
     };
 }

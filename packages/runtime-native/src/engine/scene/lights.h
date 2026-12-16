@@ -53,6 +53,9 @@ public:
     double aspect = 1; // SpotLightShadow: a factor on the map's aspect
     bool autoUpdate = true;
     bool needsUpdate = false;
+    /** three's LightShadow.updateMatrices products, read by getFrustum() and matrix. */
+    Frustum frustum;
+    Matrix4 matrix;
 };
 
 /**

@@ -395,6 +395,8 @@ void registerBufferAttribute(ClassBinding& b, const char* cls) {
         return std::static_pointer_cast<void>(attribute);
     };
     b.getters["array"] = [](void* self) { return numbers(as<BufferAttribute>(self)->toNumbers()); };
+    // Internal: store write counter so a JS cache of `array` knows when to refresh.
+    b.getters["__arrayWrites"] = [](void* self) { return Value::of(static_cast<double>(as<BufferAttribute>(self)->store->writes())); };
     b.getters["array.length"] = [](void* self) {
         return Value::of(double(as<BufferAttribute>(self)->store->count()));
     };
@@ -601,16 +603,17 @@ void registerBufferGeometry(ClassBinding& b) {
         size_t at = 0;
         return parameterValue(json, at);
     };
-    for (const char* key : {"width", "height", "depth", "widthSegments", "heightSegments", "depthSegments",
-                            "radius", "phiStart", "phiLength", "thetaStart", "thetaLength",
-                            "radiusTop", "radiusBottom", "radialSegments", "openEnded",
-                            "tube", "tubularSegments", "arc", "innerRadius", "outerRadius", "thetaSegments"}) {
-        b.getters[std::string("parameters.") + key] = [key](void* self) {
-            const auto& params = as<BufferGeometry>(self)->parameters;
-            auto it = params.find(key);
-            if (it == params.end()) return Value{};
+    for (const char* field : {"width", "height", "depth", "widthSegments", "heightSegments", "depthSegments",
+                              "radius", "radiusTop", "radiusBottom", "radialSegments", "segments",
+                              "openEnded", "phiStart", "phiLength", "thetaStart", "thetaLength",
+                              "thetaSegments", "phiSegments", "innerRadius", "outerRadius", "tube",
+                              "tubularSegments", "arc", "detail", "capSegments", "points", "p", "q"}) {
+        b.getters[std::string("parameters.") + field] = [field](void* self) {
+            const auto& parameters = as<BufferGeometry>(self)->parameters;
+            const auto found = parameters.find(field);
+            if (found == parameters.end()) return Value{};
             size_t at = 0;
-            return parameterValue(it->second, at);
+            return parameterValue(found->second, at);
         };
     }
     b.getters["attributes.position.array"] = [](void* self) {

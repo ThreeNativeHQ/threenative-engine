@@ -442,14 +442,17 @@ static std::vector<uint8_t> readPixels(RenderTarget* target, uint32_t x, uint32_
     };
     const auto status = target ? readRenderTarget(*target, x, y, width, height, done) :
                         presented ? renderer.readPresented(done) : renderer.readPixels(done);
-    if (status != GpuStatus::Ok)
+    if (status != GpuStatus::Ok) {
+        std::fprintf(stderr, "TN_SCRIPTW_READBACK: status=%d target=%p presented=%d\n", int(status), (void*)target, presented ? 1 : 0);
         return {};
+    }
     // Bounded by a deadline, never by a sleep (native_engine_no_blocking_waits): the copy lands on a later drain.
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     while (!capture->done && std::chrono::steady_clock::now() < deadline) {
         renderer.poll();
         events.drain();
     }
+    if (!capture->done) std::fprintf(stderr, "TN_SCRIPTW_READBACK: timeout target=%p\n", (void*)target);
     return std::move(capture->pixels);
 }
 
@@ -519,10 +522,22 @@ static uint32_t draw(double sceneId, double cameraId, bool warmup, RenderTarget*
         return 1;
     }
     renderer.setGpuTimerSourceFrame(meter.frame);
-    if (!database.render(renderer, *static_cast<Object3D*>(scene->ptr.get()), *static_cast<Camera*>(camera->ptr.get()),
-                         {0, 0, 0, 1}) ||
-        !renderer.lastFrame().draws)
+    uint64_t result = 0;
+    const auto renderDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    do {
+        result = database.render(renderer, *static_cast<Object3D*>(scene->ptr.get()), *static_cast<Camera*>(camera->ptr.get()), {0, 0, 0, 1});
+        if (result || !renderer.environmentPending()) break;
+        renderer.poll();
+        events.drain();
+        if (std::chrono::steady_clock::now() >= renderDeadline)
+            throw std::runtime_error("environment bake timed out");
+    } while (true);
+    if (!result || !renderer.lastFrame().draws) {
+        std::fprintf(stderr, "TN_SCRIPTW_RENDER: empty result=%llu draws=%u\n",
+                     static_cast<unsigned long long>(result), renderer.lastFrame().draws);
+        for (const auto& d : renderer.diagnostics()) std::fprintf(stderr, "  %s\n", d.c_str());
         return 0;
+    }
 
     // Match V8Game::frameDrawn. An asynchronous resolve during swap belongs to the next draw.
     const bool timed = meter.gpu && renderer.gpuSamples() && meter.frame >= renderer.gpuSourceFrame();
@@ -532,8 +547,11 @@ static uint32_t draw(double sceneId, double cameraId, bool warmup, RenderTarget*
     lastWorldPass[7] = double(renderer.pipelines().compiles());
     if (desktop().presenter) return 1;
     const auto pixels = readPixels(nullptr, 0, 0, size, playerSurfaceHeight());
-    if (pixels.size() != size * playerSurfaceHeight() * 4)
+    if (pixels.size() != size * playerSurfaceHeight() * 4) {
+        std::fprintf(stderr, "TN_SCRIPTW_READBACK: got=%zu want=%zu size=%u height=%u draws=%u\n",
+                     pixels.size(), size_t(size) * playerSurfaceHeight() * 4, size, playerSurfaceHeight(), renderer.lastFrame().draws);
         return 0;
+    }
     // A loading cover or fade-to-black is a uniform frame, not a failed draw: the headless loop
     // requires a non-zero checksum, so return one rather than rejecting the frame.
     uint32_t hash = 2166136261u;

@@ -246,7 +246,6 @@ export class AnimationComposer {
    .replaceAll("IAttributeLike","BufferAttribute")
    .replace(/const morphArrays[\s\S]*?const hashMultiplier/, `for(const name of names){
       const attr=attrs[name]!;
-      if(attr.normalized)throw new Error("TN_NATIVE_WELD_NORMALIZED");
       arrays[name]=new Float32Array(attr.count*attr.itemSize);
     }
     const hashMultiplier`)
