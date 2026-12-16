@@ -547,6 +547,11 @@ export class WorldEnvironment {
     if (aaMode === "fxaa") throw new Error("TN_NATIVE_POST_UNSUPPORTED fxaa");
     const antialias = aaMode !== "disabled" && stages.length > 0;
     if (antialias) stages.push("antialias");
+    // Core's TN_RENDER_CHAIN marker (render/chain.ts): playtests read the applied tier and stages from it.
+    const listed = stages.map((stage) => `"${stage}"`).join(",");
+    console.log(
+      `TN_RENDER_CHAIN:{"applied":{"contributions":[],"dropped":[],"requested":[${listed}],"source":"pinned","stages":[${listed}],"tier":"${o.renderChainTier ?? "high"}","velocity":{"provisioned":false,"required":false,"source":null}},"marker":"TN_RENDER_CHAIN"}`,
+    );
     const meterStages = [
       ...(auto ? ["autoExposure"] : []),
       ...(local ? ["localExposure"] : []),
