@@ -22,7 +22,7 @@ Split out of PRD-903 Phase 3 on 2026-11-21 (owner chose "review lane only" for P
 
 ## Acceptance Criteria
 
-- [ ] AC-1 [shared]: A full board's Android parity wall time is 25 min or less (baseline 34–44 min), with the same 110 executed cases and a valid native receipt. proof: a `native-platforms` run ID and `pnpm ci:speed record && pnpm ci:speed show` — Evidence: pending.
+- [ ] AC-1 [shared]: A full board's Android parity wall time is 25 min or less (baseline 34–44 min), with the same 110 executed cases and a valid native receipt. proof: a `native-platforms` run ID and `pnpm ci:speed record && pnpm ci:speed show` — Evidence: open, not met. Green run `49707992354` (2026-12-16): Android chain **31.5 min** from the V8 payload start to the merged receipt (payload 0.9, APK 6.2, shards 12.3/13.7/12.7, merge 1.3 min); its critical path ran about 22 min, and the shards waited 3.8–10 min for a hosted runner after the APK finished. The receipt is valid (run `49676393997`: 117 passed, 0 failed, 47 blocked). The remaining gap is runner queue, not test time.
 
 ## Execution Phases
 
