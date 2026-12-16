@@ -250,6 +250,108 @@ describe("IAssetLoader", () => {
     }
   });
 
+  it("records a model's GLB parse span under the asset record only when traced", async () => {
+    const logged: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      logged.push(args.map(String).join(" "));
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL | RequestInfo) =>
+        String(url).endsWith(".glb")
+          ? new Response(JSON.stringify({ asset: { version: "2.0" } }))
+          : new Response("gone", { status: 404 }),
+      ),
+    );
+    vi.spyOn(GLTFLoader.prototype, "parse").mockImplementation(function (
+      this: GLTFLoader,
+      _data: ArrayBuffer,
+      _path: string,
+      onLoad: never,
+    ) {
+      (onLoad as (value: unknown) => void)({ scene: new Group() });
+      return this;
+    } as never);
+    const payloads = () =>
+      logged
+        .filter((line) => line.startsWith("TN_ASSET:"))
+        .map((line) => JSON.parse(line.slice("TN_ASSET:".length)) as Record<string, unknown>);
+    try {
+      const quiet = createAssetLoader({ basePath: "/assets" });
+      await quiet.model("quiet.glb");
+      expect(payloads()).toEqual([]);
+
+      vi.stubGlobal("__TN_ASSET_TRACE__", true);
+      const traced = createAssetLoader({ basePath: "/assets" });
+      await traced.model("traced.glb");
+      const records = payloads();
+      const asset = records.find((record) => record.stage === "asset");
+      const parse = records.find((record) => record.stage === "parse");
+      expect(asset).toBeDefined();
+      expect(parse).toMatchObject({
+        clock: "performance",
+        kind: "model",
+        parent: asset?.id,
+        path: "traced.glb",
+        stage: "parse",
+      });
+      expect(parse?.id).not.toBe(asset?.id);
+      expect(parse?.startMs as number).toBeGreaterThanOrEqual(asset?.startMs as number);
+      expect(parse?.endMs as number).toBeLessThanOrEqual(asset?.endMs as number);
+      expect(parse?.ms as number).toBeCloseTo(
+        (parse?.endMs as number) - (parse?.startMs as number),
+        1,
+      );
+    } finally {
+      Reflect.deleteProperty(globalThis, "__TN_ASSET_TRACE__");
+      spy.mockRestore();
+    }
+  });
+
+  it("leaves a background model's parse span parentless so it never orphans a required parent", async () => {
+    const logged: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      logged.push(args.map(String).join(" "));
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL | RequestInfo) =>
+        String(url).endsWith(".glb")
+          ? new Response(JSON.stringify({ asset: { version: "2.0" } }))
+          : new Response("gone", { status: 404 }),
+      ),
+    );
+    vi.spyOn(GLTFLoader.prototype, "parse").mockImplementation(function (
+      this: GLTFLoader,
+      _data: ArrayBuffer,
+      _path: string,
+      onLoad: never,
+    ) {
+      (onLoad as (value: unknown) => void)({ scene: new Group() });
+      return this;
+    } as never);
+    const payloads = () =>
+      logged
+        .filter((line) => line.startsWith("TN_ASSET:"))
+        .map((line) => JSON.parse(line.slice("TN_ASSET:".length)) as Record<string, unknown>);
+    try {
+      vi.stubGlobal("__TN_ASSET_TRACE__", true);
+      const traced = createAssetLoader({ basePath: "/assets" });
+      await traced.model("background.glb", { priority: "soon" });
+      const records = payloads();
+      const asset = records.find((record) => record.stage === "asset");
+      const parse = records.find((record) => record.stage === "parse");
+      expect(asset).toBeDefined();
+      expect(asset?.parent).toBeUndefined();
+      expect(parse).toBeDefined();
+      expect(parse?.parent).toBeUndefined();
+      expect(parse?.path).toBe("background.glb");
+    } finally {
+      Reflect.deleteProperty(globalThis, "__TN_ASSET_TRACE__");
+      spy.mockRestore();
+    }
+  });
+
   it("gives separate asset loaders unique trace ids that startupCriticalPath accepts", async () => {
     const logged: string[] = [];
     const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
