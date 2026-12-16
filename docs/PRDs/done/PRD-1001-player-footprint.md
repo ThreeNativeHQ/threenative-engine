@@ -4,14 +4,14 @@ prd_contract: v1
 
 # PRD-1001 — Measure what a player downloads and retains
 
-**Status:** BASELINES MEASURED 2026-12-16 · Phase 1 and Phase 2 ticked · awaiting review gate
+**Status:** DONE 2026-12-16 · Phase 1 and Phase 2 measured and ticked · gate APPROVE round 1 (PR #947)
 **Priority:** P1 — The starter has no comparable browser and desktop byte budget after repeated scene restarts.
 **Complexity:** 4 (MEDIUM) — 6–10 implementation files and a desktop build boundary. No risk override.
 **Depends on:** PRD-996 for the restart workload only.
 
 ## Context
 
-[PRD-942](../PRD-942-smaller-scaffold-download.md) measures the developer install. [PRD-991](../asset-loading-performance/PRD-991-startup-critical-path.md) measures readiness. A game can pass both while shipping a large desktop package or retaining memory across scene changes. [PRD-996](../done/PRD-996-scene-cleanup.md) counts live resources. One large surviving buffer and one small buffer count equally.
+[PRD-942](../PRD-942-smaller-scaffold-download.md) measures the developer install. [PRD-991](../BLOCKED/requires-physical-device/PRD-991-startup-critical-path.md) measures readiness. A game can pass both while shipping a large desktop package or retaining memory across scene changes. [PRD-996](../done/PRD-996-scene-cleanup.md) counts live resources. One large surviving buffer and one small buffer count equally.
 
 ## Solution
 
