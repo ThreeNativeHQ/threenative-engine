@@ -658,7 +658,7 @@ interface IAssetEntry {
   onStartupPath: boolean;
   promise: Promise<unknown>;
   released: boolean;
-  /** Drop this logical handle's share of a shared model decode, if it holds one. */
+  /** Drop this logical handle from an in-flight shared model decode, if it waits on one. */
   releaseDecode?: () => void;
   /** The most urgent priority any caller asked for; the download starts at it. */
   priority: AssetPriority;
@@ -875,31 +875,10 @@ function instantiateStaticModel<T>(value: T): T {
   } as T;
 }
 
-/** Unique decoded attribute buffers a model template holds, in bytes. */
-function decodedAttributeBytes(model: unknown): number {
-  const seen = new Set<ArrayBufferLike>();
-  let bytes = 0;
-  for (const root of modelRoots(model)) {
-    root.traverse((object) => {
-      if (!(object instanceof Mesh)) return;
-      for (const attribute of [
-        object.geometry.index,
-        ...Object.values(object.geometry.attributes),
-      ]) {
-        const array = (attribute as { array?: ArrayBufferView } | undefined)?.array;
-        if (array === undefined || seen.has(array.buffer)) continue;
-        seen.add(array.buffer);
-        bytes += array.byteLength;
-      }
-    });
-  }
-  return bytes;
-}
-
 interface ISharedModelDecode {
   promise: Promise<unknown>;
-  refs: number;
-  bytes: number;
+  waiters: number;
+  settled: boolean;
   template?: unknown;
 }
 
@@ -2761,71 +2740,73 @@ export function createAssetLoader(
               let shared = sharedModelDecodes.get(url);
               if (shared === undefined) {
                 const entry: ISharedModelDecode = {
-                  bytes: 0,
                   promise: Promise.resolve(),
-                  refs: 0,
+                  settled: false,
+                  waiters: 0,
                 };
-                entry.promise = Promise.resolve().then(async () => {
-                  const data = await fetchModelBytes(
-                    url,
-                    assetCache,
-                    expected > 0 ? expected : undefined,
-                    owner.priority,
+                entry.promise = Promise.resolve()
+                  .then(async () => {
+                    const data = await fetchModelBytes(
+                      url,
+                      assetCache,
+                      expected > 0 ? expected : undefined,
+                      owner.priority,
+                    );
+                    if (!shareableStaticGlb(data)) return undefined;
+                    return await parse(url, expected, owner.priority, undefined, false, data);
+                  })
+                  .then(
+                    (template) => {
+                      entry.settled = true;
+                      if (sharedModelDecodes.get(url) === entry) sharedModelDecodes.delete(url);
+                      if (template === undefined) return undefined;
+                      if (entry.waiters === 0) {
+                        disposeModel(template, disposed);
+                        return undefined;
+                      }
+                      entry.template = template;
+                      return template;
+                    },
+                    (error: unknown) => {
+                      entry.settled = true;
+                      if (sharedModelDecodes.get(url) === entry) sharedModelDecodes.delete(url);
+                      throw error;
+                    },
                   );
-                  if (!shareableStaticGlb(data)) return undefined;
-                  const template = await parse(
-                    url,
-                    expected,
-                    owner.priority,
-                    undefined,
-                    false,
-                    data,
-                  );
-                  if (entry.refs === 0) disposeModel(template, disposed);
-                  else {
-                    entry.template = template;
-                    entry.bytes = decodedAttributeBytes(template);
-                    modelDecode.retainedBytes += entry.bytes;
-                  }
-                  return template;
-                });
                 shared = entry;
                 sharedModelDecodes.set(url, entry);
-                const evict = (): void => {
-                  if (sharedModelDecodes.get(url) === entry) sharedModelDecodes.delete(url);
-                };
-                void entry.promise.then((template) => {
-                  if (template === undefined) evict();
-                }, evict);
               } else {
                 assetCache.promote(url, owner.priority);
               }
               const active = shared;
-              active.refs += 1;
-              const release = (): void => {
-                if (owner.releaseDecode !== release) return;
+              active.waiters += 1;
+              let left = false;
+              const leave = (): void => {
+                if (owner.releaseDecode !== leave) return;
                 owner.releaseDecode = undefined;
-                active.refs -= 1;
-                if (active.refs !== 0) return;
+                if (left) return;
+                left = true;
+                active.waiters -= 1;
+                if (active.waiters !== 0) return;
                 if (sharedModelDecodes.get(url) === active) sharedModelDecodes.delete(url);
-                if (active.template === undefined) return;
-                const template = active.template;
-                active.template = undefined;
-                modelDecode.retainedBytes -= active.bytes;
-                active.bytes = 0;
-                disposeModel(template, disposed);
+                if (active.settled && active.template !== undefined) {
+                  const template = active.template;
+                  active.template = undefined;
+                  disposeModel(template, disposed);
+                }
               };
-              owner.releaseDecode = release;
-              if (owner.released) release();
+              owner.releaseDecode = leave;
+              if (owner.released) leave();
               let template: unknown;
               try {
                 template = await active.promise;
               } catch (error) {
-                release();
+                leave();
                 throw error;
               }
+              if (left) return undefined as T;
               if (template === undefined) {
-                release();
+                leave();
                 value = await parse(
                   url,
                   expected,
@@ -2833,9 +2814,20 @@ export function createAssetLoader(
                   streamDirectKtx2 ? residentState : undefined,
                 );
               } else {
-                const start = performanceNow();
-                value = instantiateStaticModel(template as T);
-                modelDecode.instantiateMs += performanceNow() - start;
+                owner.releaseDecode = undefined;
+                active.waiters -= 1;
+                let parsedForMe: unknown;
+                if (active.waiters === 0) {
+                  parsedForMe = active.template;
+                  active.template = undefined;
+                }
+                if (parsedForMe !== undefined) {
+                  value = parsedForMe as T;
+                } else {
+                  const start = performanceNow();
+                  value = instantiateStaticModel(template as T);
+                  modelDecode.instantiateMs += performanceNow() - start;
+                }
               }
             } else {
               value = await parse(

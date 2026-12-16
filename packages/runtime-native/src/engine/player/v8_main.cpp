@@ -47,7 +47,6 @@
 #include <set>
 #include <sstream>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 #include "adapters/v8/adapter.h"
@@ -68,10 +67,8 @@
 #include "engine/scene/nodes.h"
 #include "engine/scene/material.h"
 #include "engine/scene/texture.h"
-#include "engine/animation/skinning/skeleton.h"
 #include "engine/assets/package.h"
 #include "engine/assets/gltf/loader.h"
-#include "engine/foundation/json.h"
 #include "engine/assets/gltf/image_decode.h"
 #include "engine/renderer/renderer.h"
 #include "engine/renderer/render_database.h"
@@ -243,130 +240,6 @@ void logCallback(const v8::FunctionCallbackInfo<v8::Value>& info) {
     std::printf("\n");
 }
 
-#if TN_PLAYER_NATIVE_GLTF
-// Same eligibility as core's shareableStaticGlb (packages/core/src/assets.ts): a static,
-// self-contained GLB whose decoded attributes and materials can be cloned per logical name.
-bool shareableStaticGlb(std::span<const uint8_t> bytes) {
-    const auto u32 = [&](size_t at) {
-        return uint32_t(bytes[at]) | (uint32_t(bytes[at + 1]) << 8) |
-               (uint32_t(bytes[at + 2]) << 16) | (uint32_t(bytes[at + 3]) << 24);
-    };
-    if (bytes.size() < 20 || u32(0) != 0x46546c67u || u32(4) != 2u ||
-        u32(8) != bytes.size()) return false;
-    const uint32_t jsonLength = u32(12);
-    if (u32(16) != 0x4e4f534au || uint64_t(jsonLength) + 20 > bytes.size()) return false;
-    json::Value root;
-    json::Error jsonError;
-    if (!json::parse(std::string_view(reinterpret_cast<const char*>(bytes.data() + 20), jsonLength), root, jsonError) ||
-        !root.isObject()) return false;
-    const auto emptyOrAbsent = [&](const char* key) {
-        const auto* value = root.find(key);
-        return value == nullptr || (value->isArray() && value->items().empty());
-    };
-    for (const char* key : {"animations", "cameras", "images", "skins"})
-        if (!emptyOrAbsent(key)) return false;
-    const auto allowedExtension = [](const std::string& name) {
-        return name == "EXT_meshopt_compression" || name == "KHR_materials_unlit" ||
-               name == "KHR_mesh_quantization" || name == "KHR_meshopt_compression";
-    };
-    for (const char* key : {"extensionsUsed", "extensionsRequired"}) {
-        const auto* value = root.find(key);
-        if (value == nullptr) continue;
-        if (!value->isArray()) return false;
-        for (const auto& item : value->items())
-            if (!item.isString() || !allowedExtension(item.string())) return false;
-    }
-    const auto* buffers = root.find("buffers");
-    if (buffers == nullptr || !buffers->isArray() || buffers->items().size() != 1 ||
-        !buffers->items()[0].isObject() || buffers->items()[0].find("uri") != nullptr) return false;
-    const auto* meshes = root.find("meshes");
-    if (meshes == nullptr || !meshes->isArray() || meshes->items().empty()) return false;
-    for (const auto& mesh : meshes->items()) {
-        if (!mesh.isObject()) return false;
-        const auto* primitives = mesh.find("primitives");
-        if (primitives == nullptr || !primitives->isArray() || primitives->items().empty()) return false;
-        for (const auto& primitive : primitives->items()) {
-            if (!primitive.isObject()) return false;
-            if (const auto* mode = primitive.find("mode"); mode != nullptr &&
-                (!mode->isNumber() || mode->number() != 4)) return false;
-            if (primitive.find("targets") != nullptr) return false;
-        }
-    }
-    return true;
-}
-
-std::string hexDigest(const assets::Sha256Digest& digest) {
-    static constexpr char digits[] = "0123456789abcdef";
-    std::string out;
-    out.reserve(digest.size() * 2);
-    for (uint8_t byte : digest) {
-        out.push_back(digits[byte >> 4]);
-        out.push_back(digits[byte & 15]);
-    }
-    return out;
-}
-
-void addDecodedAttribute(std::set<const BufferStore*>& seen, uint64_t& bytes,
-                         const std::shared_ptr<BufferAttribute>& attribute) {
-    if (!attribute || !attribute->store || !seen.insert(attribute->store.get()).second) return;
-    bytes += attribute->store->byteLength();
-}
-
-uint64_t decodedModelBytes(const gltf::LoadResult& loaded) {
-    struct Context { std::set<const BufferStore*>* seen; uint64_t* bytes; };
-    std::set<const BufferStore*> seen;
-    uint64_t bytes = 0;
-    Context context{&seen, &bytes};
-    const auto visit = [](Object3D& object, void* raw) {
-        auto* mesh = dynamic_cast<Mesh*>(&object);
-        if (!mesh || !mesh->geometry) return;
-        auto& ctx = *static_cast<Context*>(raw);
-        const auto& geometry = *mesh->geometry;
-        addDecodedAttribute(*ctx.seen, *ctx.bytes, geometry.index);
-        for (const auto& [name, attribute] : geometry.attributes)
-            addDecodedAttribute(*ctx.seen, *ctx.bytes, attribute);
-        for (const auto& attribute : geometry.morphPositions)
-            addDecodedAttribute(*ctx.seen, *ctx.bytes, attribute);
-        for (const auto& attribute : geometry.morphNormals)
-            addDecodedAttribute(*ctx.seen, *ctx.bytes, attribute);
-    };
-    for (const auto& scene : loaded.scenes) if (scene) scene->traverse(visit, &context);
-    if (loaded.scene) loaded.scene->traverse(visit, &context);
-    return bytes;
-}
-
-using GeometryClones = std::unordered_map<const BufferGeometry*, std::shared_ptr<BufferGeometry>>;
-using MaterialClones = std::unordered_map<const Material*, std::shared_ptr<Material>>;
-
-void cloneModelResources(Object3D& root, GeometryClones& geometries, MaterialClones& materials) {
-    struct Context { GeometryClones* geometries; MaterialClones* materials; } context{&geometries, &materials};
-    root.traverse([](Object3D& object, void* raw) {
-        auto* mesh = dynamic_cast<Mesh*>(&object);
-        if (!mesh) return;
-        auto& ctx = *static_cast<Context*>(raw);
-        const auto cloneGeometry = [&](const std::shared_ptr<BufferGeometry>& source) {
-            if (!source) return std::shared_ptr<BufferGeometry>{};
-            const auto found = ctx.geometries->find(source.get());
-            if (found != ctx.geometries->end()) return found->second;
-            auto copy = source->clone();
-            ctx.geometries->emplace(source.get(), copy);
-            return copy;
-        };
-        const auto cloneMaterial = [&](const std::shared_ptr<Material>& source) {
-            if (!source) return std::shared_ptr<Material>{};
-            const auto found = ctx.materials->find(source.get());
-            if (found != ctx.materials->end()) return found->second;
-            auto copy = source->clone();
-            ctx.materials->emplace(source.get(), copy);
-            return copy;
-        };
-        mesh->geometry = cloneGeometry(mesh->geometry);
-        mesh->material = cloneMaterial(mesh->material);
-        for (auto& material : mesh->materials) material = cloneMaterial(material);
-    }, &context);
-}
-#endif
-
 /** A game bundle on V8: the isolate, the adapter, the `tn` host object and the native world it built. */
 class V8Game {
   public:
@@ -469,22 +342,9 @@ class V8Game {
     std::array<double, 4> clear_{0, 0, 0, 1};  // three's WebGPURenderer clear colour: black, opaque
     bool outputChanged_ = true;
     static void loadAsset(const v8::FunctionCallbackInfo<v8::Value>& info);
-    const assets::PackageEntry* findAssetEntry(const std::string& path, std::string& error);
 #if TN_PLAYER_NATIVE_GLTF
     static void loadGltf(const v8::FunctionCallbackInfo<v8::Value>& info);
-    static void assetIdentity(const v8::FunctionCallbackInfo<v8::Value>& info);
-    static void acquireSharedModel(const v8::FunctionCallbackInfo<v8::Value>& info);
-    static void releaseSharedModel(const v8::FunctionCallbackInfo<v8::Value>& info);
     v8::MaybeLocal<v8::Object> shareGltf(const gltf::LoadResult& loaded);
-    v8::MaybeLocal<v8::Object> shareSharedModel(const gltf::LoadResult& loaded, std::string& error);
-    std::optional<std::string> sharedModelIdentity(const assets::PackageEntry& entry) const;
-    gltf::LoadOptions gltfOptionsFor(const assets::PackageEntry& entry) const;
-    struct SharedModel {
-        gltf::LoadResult loaded;
-        uint64_t bytes = 0;
-        int refs = 0;
-    };
-    std::unordered_map<std::string, SharedModel> sharedModels_;
 #endif
     static void waitForRenderer(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void setRendererState(const v8::FunctionCallbackInfo<v8::Value>& info);
@@ -814,234 +674,7 @@ void V8Game::loadGltf(const v8::FunctionCallbackInfo<v8::Value>& info) {
         isolate->ThrowException(v8::Exception::Error(v8str(isolate, error.what())));
     }
 }
-
-v8::MaybeLocal<v8::Object> V8Game::shareSharedModel(const gltf::LoadResult& loaded, std::string& error) {
-    error.clear();
-    GeometryClones geometries;
-    MaterialClones materials;
-    std::unordered_map<const Group*, std::shared_ptr<Group>> clonedScenes;
-    const auto cloneGroup = [&](const std::shared_ptr<Group>& source) -> std::shared_ptr<Group> {
-        if (!source) return {};
-        const auto found = clonedScenes.find(source.get());
-        if (found != clonedScenes.end()) return found->second;
-        auto object = cloneObject(*source, true, error);
-        if (!object) return {};
-        cloneModelResources(*object, geometries, materials);
-        auto cloned = std::static_pointer_cast<Group>(object);
-        clonedScenes.emplace(source.get(), cloned);
-        return cloned;
-    };
-    std::vector<std::shared_ptr<Group>> scenes;
-    scenes.reserve(loaded.scenes.size());
-    std::shared_ptr<Group> scene;
-    for (const auto& source : loaded.scenes) {
-        auto clone = cloneGroup(source);
-        if (!clone) {
-            if (error.empty()) error = "TN_NATIVE_SHARED_MODEL_CLONE_FAILED";
-            return {};
-        }
-        scenes.push_back(clone);
-        if (source == loaded.scene) scene = clone;
-    }
-    if (!scene) {
-        scene = cloneGroup(loaded.scene);
-        if (!scene) {
-            if (error.empty()) error = "TN_NATIVE_SHARED_MODEL_CLONE_FAILED";
-            return {};
-        }
-    }
-    const auto ctx = isolate_->GetCurrentContext();
-    const auto wrap = [this](const char* name, const auto& object) {
-        return adapter_->wrap(tn::abi::shareObject(context_, name, object));
-    };
-    auto jsScenes = v8::Array::New(isolate_, static_cast<int>(scenes.size()));
-    for (uint32_t i = 0; i < scenes.size(); ++i)
-        jsScenes->Set(ctx, i, wrap("Group", scenes[i])).Check();
-    auto jsScene = wrap("Group", scene);
-    auto clips = v8::Array::New(isolate_, 0);
-    auto model = v8::Object::New(isolate_);
-    model->Set(ctx, v8str(isolate_, "scene"), jsScene).Check();
-    model->Set(ctx, v8str(isolate_, "scenes"), jsScenes).Check();
-    model->Set(ctx, v8str(isolate_, "animations"), clips).Check();
-    return model;
-}
-
-void V8Game::assetIdentity(const v8::FunctionCallbackInfo<v8::Value>& info) {
-    auto& game = *static_cast<V8Game*>(info.Data().As<v8::External>()->Value());
-    auto* isolate = info.GetIsolate();
-    const auto ctx = isolate->GetCurrentContext();
-    const auto refuse = [&](const std::string& reason) {
-        isolate->ThrowException(v8::Exception::Error(v8str(isolate, reason)));
-    };
-    if (info.Length() != 2 || !info[0]->IsString() || !info[1]->IsString())
-        return refuse("TN_NATIVE_ASSET_INVALID: expected kind and logical path strings");
-    v8::String::Utf8Value kindValue(isolate, info[0]), pathValue(isolate, info[1]);
-    const std::string kind(*kindValue, kindValue.length()), path(*pathValue, pathValue.length());
-    if (kind != "model") return refuse("TN_NATIVE_ASSET_KIND_UNSUPPORTED: " + kind);
-    std::string error;
-    const auto* entry = game.findAssetEntry(path, error);
-    if (!entry) return refuse(error);
-    const auto identity = game.sharedModelIdentity(*entry);
-    auto result = v8::Object::New(isolate);
-    result->Set(ctx, v8str(isolate, "identity"),
-                identity ? v8::Local<v8::Value>(v8str(isolate, *identity)) : v8::Local<v8::Value>(v8::Null(isolate)))
-        .Check();
-    result->Set(ctx, v8str(isolate, "bytes"), v8::Number::New(isolate, static_cast<double>(entry->size))).Check();
-    result->Set(ctx, v8str(isolate, "url"), v8str(isolate, game.assetPath_ + "#" + path)).Check();
-    info.GetReturnValue().Set(result);
-}
-
-void V8Game::acquireSharedModel(const v8::FunctionCallbackInfo<v8::Value>& info) {
-    auto& game = *static_cast<V8Game*>(info.Data().As<v8::External>()->Value());
-    auto* isolate = info.GetIsolate();
-    const auto ctx = isolate->GetCurrentContext();
-    const auto refuse = [&](const std::string& reason) {
-        isolate->ThrowException(v8::Exception::Error(v8str(isolate, reason)));
-    };
-    if (info.Length() != 1 || !info[0]->IsString())
-        return refuse("TN_NATIVE_ASSET_INVALID: expected a logical path string");
-    v8::String::Utf8Value pathValue(isolate, info[0]);
-    const std::string path(*pathValue, pathValue.length());
-    std::string error;
-    const auto* entry = game.findAssetEntry(path, error);
-    if (!entry) return refuse(error);
-    const auto identity = game.sharedModelIdentity(*entry);
-    if (!identity) {
-        auto result = v8::Object::New(isolate);
-        result->Set(ctx, v8str(isolate, "shared"), v8::False(isolate)).Check();
-        info.GetReturnValue().Set(result);
-        return;
-    }
-    auto it = game.sharedModels_.find(*identity);
-    bool created = false;
-    double parseMs = 0;
-    if (it == game.sharedModels_.end()) {
-        gltf::LoadOptions options = game.gltfOptionsFor(*entry);
-        const auto decodeStart = std::chrono::steady_clock::now();
-        auto loaded = gltf::load(game.assets_.data(*entry), options);
-        parseMs = std::chrono::duration<double, std::milli>(
-            std::chrono::steady_clock::now() - decodeStart).count();
-        if (!loaded.error.empty()) return refuse(loaded.error);
-        if (!loaded.scene) return refuse("TN_NATIVE_GLTF: the file has no scene");
-        SharedModel model;
-        model.bytes = decodedModelBytes(loaded);
-        model.loaded = std::move(loaded);
-        it = game.sharedModels_.emplace(*identity, std::move(model)).first;
-        created = true;
-    }
-    SharedModel& shared = it->second;
-    shared.refs += 1;
-    const auto cloneStart = std::chrono::steady_clock::now();
-    std::string cloneError;
-    auto value = game.shareSharedModel(shared.loaded, cloneError);
-    if (value.IsEmpty()) {
-        shared.refs -= 1;
-        if (shared.refs <= 0) game.sharedModels_.erase(it);
-        return refuse(cloneError.empty() ? "TN_NATIVE_SHARED_MODEL_CLONE_FAILED" : cloneError);
-    }
-    const double instantiateMs = std::chrono::duration<double, std::milli>(
-        std::chrono::steady_clock::now() - cloneStart).count();
-    auto result = v8::Object::New(isolate);
-    result->Set(ctx, v8str(isolate, "shared"), v8::True(isolate)).Check();
-    result->Set(ctx, v8str(isolate, "created"), v8::Boolean::New(isolate, created)).Check();
-    result->Set(ctx, v8str(isolate, "retainedBytes"),
-                v8::Number::New(isolate, static_cast<double>(shared.bytes))).Check();
-    result->Set(ctx, v8str(isolate, "parseMs"), v8::Number::New(isolate, parseMs)).Check();
-    result->Set(ctx, v8str(isolate, "instantiateMs"), v8::Number::New(isolate, instantiateMs)).Check();
-    result->Set(ctx, v8str(isolate, "value"), value.ToLocalChecked()).Check();
-    info.GetReturnValue().Set(result);
-}
-
-void V8Game::releaseSharedModel(const v8::FunctionCallbackInfo<v8::Value>& info) {
-    auto& game = *static_cast<V8Game*>(info.Data().As<v8::External>()->Value());
-    auto* isolate = info.GetIsolate();
-    if (info.Length() != 1 || !info[0]->IsString()) {
-        isolate->ThrowException(v8::Exception::TypeError(
-            v8str(isolate, "TN_NATIVE_SHARED_MODEL_INVALID: expected an identity string")));
-        return;
-    }
-    v8::String::Utf8Value identityValue(isolate, info[0]);
-    const std::string identity(*identityValue, identityValue.length());
-    const auto found = game.sharedModels_.find(identity);
-    bool freed = false;
-    if (found != game.sharedModels_.end()) {
-        found->second.refs -= 1;
-        if (found->second.refs <= 0) {
-            game.sharedModels_.erase(found);
-            freed = true;
-        }
-    }
-    info.GetReturnValue().Set(v8::Boolean::New(isolate, freed));
-}
-
-gltf::LoadOptions V8Game::gltfOptionsFor(const assets::PackageEntry& entry) const {
-    // Resolve resources beside the model, including the cook's ../shared image links, inside TNPK.
-    const std::string modelName = entry.name.starts_with('/') ? entry.name.substr(1) : entry.name;
-    const auto separator = modelName.find_last_of('/');
-    const std::string directory = separator == std::string::npos ? std::string{} : modelName.substr(0, separator + 1);
-    gltf::LoadOptions options;
-    options.readUri = [&](const std::string& uri) -> std::span<const uint8_t> {
-        if (uri.empty() || uri.starts_with("//") || uri.find("://") != std::string::npos ||
-            uri.find('\\') != std::string::npos) return {};
-        const std::string joined = uri.starts_with('/') ? uri.substr(1) : directory + uri;
-        const auto relative = std::filesystem::path(std::u8string(joined.begin(), joined.end())).lexically_normal();
-        if (relative.empty() || relative.has_root_path() || *relative.begin() == "..") return {};
-        const auto utf8 = relative.generic_u8string();
-        const std::string key(utf8.begin(), utf8.end());
-        for (const auto& candidate : assets_.entries)
-            if (candidate.name == key || candidate.name == "/" + key)
-                return assets_.data(candidate);
-        return {};
-    };
-    return options;
-}
-
-std::optional<std::string> V8Game::sharedModelIdentity(const assets::PackageEntry& entry) const {
-    if (entry.kind != static_cast<uint16_t>(assets::EntryKind::Scene)) return std::nullopt;
-    if (!shareableStaticGlb(assets_.data(entry))) return std::nullopt;
-    std::size_t aliases = 0;
-    for (const auto& candidate : assets_.entries)
-        if (candidate.kind == entry.kind && candidate.hash == entry.hash) ++aliases;
-    if (aliases < 2) return std::nullopt;
-    return hexDigest(entry.hash);
-}
 #endif
-
-const assets::PackageEntry* V8Game::findAssetEntry(const std::string& path, std::string& error) {
-    if (assetBytes_.empty()) {
-        std::ifstream file(assetPath_, std::ios::binary | std::ios::ate);
-        const auto size = file.tellg();
-        if (!file || size <= 0 || size > 512 * 1024 * 1024) {
-            error = "TN_NATIVE_ASSET_PACKAGE_MISSING: " + assetPath_;
-            return nullptr;
-        }
-        std::vector<uint8_t> bytes(static_cast<size_t>(size));
-        file.seekg(0);
-        if (!file.read(reinterpret_cast<char*>(bytes.data()), size)) {
-            error = "TN_NATIVE_ASSET_PACKAGE_READ: " + assetPath_;
-            return nullptr;
-        }
-        assets::Package package;
-        assets::PackageError packageError;
-        if (!assets::parsePackage(bytes, package, packageError) ||
-            !assets::verifyPackage(package, assets::targetDecoders(), packageError)) {
-            error = packageError.code + ": " + packageError.detail;
-            return nullptr;
-        }
-        assetBytes_ = std::move(bytes);
-        assets_ = std::move(package);
-        assets_.bytes = assetBytes_;
-    }
-    const assets::PackageEntry* entry = nullptr;
-    for (const auto& candidate : assets_.entries)
-        if (candidate.name == path) { entry = &candidate; break; }
-    // As on the web, a relative path the cook does not name is a web-root URL: the package names
-    // hand-placed web-root files `/` plus their path there (packages/assets nativePackageEntries).
-    for (const auto& candidate : assets_.entries)
-        if (!entry && !path.empty() && path[0] != '/' && candidate.name == "/" + path) entry = &candidate;
-    if (!entry) error = "TN_NATIVE_ASSET_MISSING: " + path + " in " + assetPath_;
-    return entry;
-}
 
 void V8Game::loadAsset(const v8::FunctionCallbackInfo<v8::Value>& info) {
     auto& game = *static_cast<V8Game*>(info.Data().As<v8::External>()->Value());
@@ -1056,9 +689,32 @@ void V8Game::loadAsset(const v8::FunctionCallbackInfo<v8::Value>& info) {
     const std::string kind(*kindValue, kindValue.length()), path(*pathValue, pathValue.length());
     if (kind != "model" && kind != "texture" && kind != "audio" && kind != "buffer")
         return refuse("TN_NATIVE_ASSET_KIND_UNSUPPORTED: " + kind);
-    std::string lookupError;
-    const assets::PackageEntry* entry = game.findAssetEntry(path, lookupError);
-    if (!entry) return refuse(lookupError);
+    if (game.assetBytes_.empty()) {
+        std::ifstream file(game.assetPath_, std::ios::binary | std::ios::ate);
+        const auto size = file.tellg();
+        if (!file || size <= 0 || size > 512 * 1024 * 1024)
+            return refuse("TN_NATIVE_ASSET_PACKAGE_MISSING: " + game.assetPath_);
+        std::vector<uint8_t> bytes(static_cast<size_t>(size));
+        file.seekg(0);
+        if (!file.read(reinterpret_cast<char*>(bytes.data()), size))
+            return refuse("TN_NATIVE_ASSET_PACKAGE_READ: " + game.assetPath_);
+        assets::Package package;
+        assets::PackageError error;
+        if (!assets::parsePackage(bytes, package, error) ||
+            !assets::verifyPackage(package, assets::targetDecoders(), error))
+            return refuse(error.code + ": " + error.detail);
+        game.assetBytes_ = std::move(bytes);
+        game.assets_ = std::move(package);
+        game.assets_.bytes = game.assetBytes_;
+    }
+    const assets::PackageEntry* entry = nullptr;
+    for (const auto& candidate : game.assets_.entries)
+        if (candidate.name == path) { entry = &candidate; break; }
+    // As on the web, a relative path the cook does not name is a web-root URL: the package names
+    // hand-placed web-root files `/` plus their path there (packages/assets nativePackageEntries).
+    for (const auto& candidate : game.assets_.entries)
+        if (!entry && !path.empty() && path[0] != '/' && candidate.name == "/" + path) entry = &candidate;
+    if (!entry) return refuse("TN_NATIVE_ASSET_MISSING: " + path + " in " + game.assetPath_);
     auto data = game.assets_.data(*entry);
     v8::Local<v8::Value> value;
     double modelDecodeMs = 0;
@@ -1066,7 +722,24 @@ void V8Game::loadAsset(const v8::FunctionCallbackInfo<v8::Value>& info) {
 #if TN_PLAYER_NATIVE_GLTF
         if (entry->kind != static_cast<uint16_t>(assets::EntryKind::Scene))
             return refuse("TN_NATIVE_ASSET_KIND_MISMATCH: model requires a Scene entry: " + path);
-        gltf::LoadOptions options = game.gltfOptionsFor(*entry);
+        // Resolve resources beside the model, including the cook's ../shared image links, inside TNPK.
+        const std::string modelName = entry->name.starts_with('/') ? entry->name.substr(1) : entry->name;
+        const auto separator = modelName.find_last_of('/');
+        const std::string directory = separator == std::string::npos ? std::string{} : modelName.substr(0, separator + 1);
+        gltf::LoadOptions options;
+        options.readUri = [&](const std::string& uri) -> std::span<const uint8_t> {
+            if (uri.empty() || uri.starts_with("//") || uri.find("://") != std::string::npos ||
+                uri.find('\\') != std::string::npos) return {};
+            const std::string joined = uri.starts_with('/') ? uri.substr(1) : directory + uri;
+            const auto relative = std::filesystem::path(std::u8string(joined.begin(), joined.end())).lexically_normal();
+            if (relative.empty() || relative.has_root_path() || *relative.begin() == "..") return {};
+            const auto utf8 = relative.generic_u8string();
+            const std::string key(utf8.begin(), utf8.end());
+            for (const auto& candidate : game.assets_.entries)
+                if (candidate.name == key || candidate.name == "/" + key)
+                    return game.assets_.data(candidate);
+            return {};
+        };
         v8::Local<v8::Object> model;
         const auto decodeStart = std::chrono::steady_clock::now();
         if (!game.shareGltf(gltf::load(data, options)).ToLocal(&model)) return;
@@ -2244,9 +1917,6 @@ bool V8Game::start(const std::string& path, std::string& error) {
     // Only a player with the decoder answers createImageBitmap; without it the facade installs none.
     host->Set(ctx, v8str(isolate_, "decodeImage"), v8::Function::New(ctx, &decodeImage, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "loadGltf"), v8::Function::New(ctx, &loadGltf, self).ToLocalChecked()).Check();
-    host->Set(ctx, v8str(isolate_, "assetIdentity"), v8::Function::New(ctx, &assetIdentity, self).ToLocalChecked()).Check();
-    host->Set(ctx, v8str(isolate_, "acquireSharedModel"), v8::Function::New(ctx, &acquireSharedModel, self).ToLocalChecked()).Check();
-    host->Set(ctx, v8str(isolate_, "releaseSharedModel"), v8::Function::New(ctx, &releaseSharedModel, self).ToLocalChecked()).Check();
 #endif
     host->Set(ctx, v8str(isolate_, "setPostGraph"), v8::Function::New(ctx, &setPost, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "renderTarget"), v8::Function::New(ctx, &renderTarget, self).ToLocalChecked()).Check();

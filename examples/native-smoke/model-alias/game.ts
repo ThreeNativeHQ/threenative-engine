@@ -22,7 +22,7 @@ type State = {
   isolated: boolean;
   parseMs: number;
   parses: number;
-  liveDecodedBytes: number;
+  peakBytes: number;
   requests: number;
   retainedBytes: number;
   survivor: boolean;
@@ -43,7 +43,7 @@ function firstMesh(scene: Object3D): Mesh | undefined {
 class Aliases extends Scene<State> {
   #models: { scene: Object3D }[] = [];
   #isolated = false;
-  #liveDecodedBytes = -1;
+  #peakBytes = -1;
 
   override async load(ctx: ICtx<State>) {
     Object.assign(globalThis, { __TN_ASSET_TRACE__: true });
@@ -83,9 +83,9 @@ class Aliases extends Scene<State> {
         secondModel.scene.userData.edited === undefined;
     }
     this.#isolated = isolated;
-    this.#liveDecodedBytes = instanceBytes + stats.retainedBytes;
+    this.#peakBytes = instanceBytes + stats.retainedBytes;
     console.info(
-      `TN_MODEL_ALIAS_FIXTURE ${JSON.stringify({ ...stats, elapsed, isolated, liveDecodedBytes: this.#liveDecodedBytes, mode, instanceBytes })}`,
+      `TN_MODEL_ALIAS_FIXTURE ${JSON.stringify({ ...stats, elapsed, isolated, mode, instanceBytes, peakBytes: this.#peakBytes })}`,
     );
     this.#models = models;
   }
@@ -109,8 +109,7 @@ class Aliases extends Scene<State> {
     if (!stats) throw new Error("Missing model parse diagnostics");
     const survivor = released && models[0]?.scene.parent === ctx.scene;
     const parseCountOk = stats.parses === expectedParses;
-    const retainedBytesOk =
-      bypass || mode.startsWith("unique") ? stats.retainedBytes === 0 : stats.retainedBytes > 0;
+    const retainedBytesOk = stats.retainedBytes === 0;
     const reasonOk = bypass
       ? stats.reason === "assets.shareModelDecode is false"
       : stats.reason === undefined;
@@ -126,7 +125,7 @@ class Aliases extends Scene<State> {
       isolated: this.#isolated,
       parseMs: stats.parseMs,
       parses: stats.parses,
-      liveDecodedBytes: this.#liveDecodedBytes,
+      peakBytes: this.#peakBytes,
       requests: stats.requests,
       retainedBytes: stats.retainedBytes,
       survivor,
@@ -149,7 +148,7 @@ export default defineGame<State>({
     isolated: false,
     parseMs: -1,
     parses: -1,
-    liveDecodedBytes: -1,
+    peakBytes: -1,
     requests: -1,
     retainedBytes: -1,
     survivor: false,

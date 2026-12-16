@@ -3561,6 +3561,28 @@ describe("compiled model aliases", () => {
   );
   const output = "a/model.01234567.glb";
   const modelEntry = { bytes: glb.length, kind: "model", output };
+  type AliasModel = { scene: Group; scenes?: Group[] };
+  function liveDecodedBytes(models: readonly AliasModel[]): number {
+    const seen = new Set<ArrayBufferLike>();
+    let bytes = 0;
+    for (const model of models) {
+      const roots = new Set<Group>([model.scene, ...(model.scenes ?? [])]);
+      for (const root of roots)
+        root.traverse((object) => {
+          if (!(object instanceof Mesh)) return;
+          for (const attribute of [
+            object.geometry.index,
+            ...Object.values(object.geometry.attributes),
+          ]) {
+            const array = (attribute as { array?: ArrayBufferView } | undefined)?.array;
+            if (array === undefined || seen.has(array.buffer)) continue;
+            seen.add(array.buffer);
+            bytes += array.buffer.byteLength;
+          }
+        });
+    }
+    return bytes;
+  }
 
   function serveManifest(
     entries: Record<string, unknown>,
@@ -3596,14 +3618,50 @@ describe("compiled model aliases", () => {
       parseMs: expect.any(Number),
       parses: 1,
       requests: 3,
-      retainedBytes: expect.any(Number),
+      retainedBytes: 0,
     });
-    expect(assets.modelDecode?.retainedBytes).toBeGreaterThan(0);
     expect(assets.release("model", "a/model.glb")).toBe(true);
-    expect(assets.modelDecode?.retainedBytes).toBeGreaterThan(0);
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
     expect(assets.release("model", "b/model.glb")).toBe(true);
     expect(assets.modelDecode?.retainedBytes).toBe(0);
     assets.dispose();
+  });
+
+  it("holds only the two alias copies like bypass and parses a later alias again", async () => {
+    serveManifest({
+      "a/model.glb": modelEntry,
+      "b/model.glb": modelEntry,
+      "c/model.glb": modelEntry,
+    });
+    const parse = vi.spyOn(GLTFLoader.prototype, "parse");
+    const shared = createAssetLoader();
+    const [a, b] = await Promise.all([
+      shared.model<AliasModel>("a/model.glb"),
+      shared.model<AliasModel>("b/model.glb"),
+    ]);
+    expect(parse).toHaveBeenCalledTimes(1);
+    expect(shared.modelDecode?.retainedBytes).toBe(0);
+    const one = liveDecodedBytes([a]);
+    const sharedTwo = liveDecodedBytes([a, b]);
+    expect(one).toBeGreaterThan(0);
+    expect(sharedTwo).toBe(one * 2);
+    const c = await shared.model<AliasModel>("c/model.glb");
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(liveDecodedBytes([a, b, c])).toBe(one * 3);
+    expect(shared.modelDecode?.retainedBytes).toBe(0);
+    parse.mockClear();
+    const bypass = createAssetLoader({ shareModelDecode: false });
+    const [ba, bb] = await Promise.all([
+      bypass.model<AliasModel>("a/model.glb"),
+      bypass.model<AliasModel>("b/model.glb"),
+    ]);
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(liveDecodedBytes([ba, bb])).toBe(sharedTwo);
+    expect(bypass.modelDecode?.retainedBytes).toBe(0);
+    shared.clear();
+    bypass.clear();
+    shared.dispose();
+    bypass.dispose();
   });
 
   it("keeps incompatible requests on their current paths", async () => {
@@ -3718,7 +3776,7 @@ describe("compiled model aliases", () => {
     const retried = await assets.model<{ scene: Group }>("a/model.glb");
     expect(retried.scene).toBeInstanceOf(Group);
     expect(assets.modelDecode?.parses).toBe(2);
-    expect(assets.modelDecode?.retainedBytes).toBeGreaterThan(0);
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
     assets.clear();
     assets.dispose();
   });

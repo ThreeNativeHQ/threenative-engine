@@ -11,10 +11,9 @@ export function createAssetLoader(options = {}) {
     throw new Error("TN_NATIVE_ASSET_OPTIONS_UNSUPPORTED: this player accepts cooked package paths only");
   if (options.shareModelDecode !== undefined && typeof options.shareModelDecode !== "boolean")
     throw new TypeError("assets.shareModelDecode must be a boolean");
-  const canShareModels = options.shareModelDecode !== false &&
-    typeof globalThis.tn?.assetIdentity === "function" &&
-    typeof globalThis.tn?.acquireSharedModel === "function" &&
-    typeof globalThis.tn?.releaseSharedModel === "function";
+  // PRD-997: measured five paired runs on the owned loader showed one decode + twelve isolated
+  // clones was slower than per-name decodes (the C++ glTF loader decodes cheaply and copies
+  // attributes directly), so the existing per-path decode path stays default on this backend.
   // core's fallback for a game without a manifest: the verbatim path, then `<sourcePath>/<path>`.
   const sourcePath = (options.sourcePath ?? "assets").replace(/^\/+|\/+$/g, "");
   const read = (kind, path) => {
@@ -34,105 +33,8 @@ export function createAssetLoader(options = {}) {
   const cache = new Map();
   const pending = new Set();
   const resolved = new Map();
-  const releases = new Map();
-  const sharedHandles = new Map();
-  const identities = new Map();
-  const identifyModel = (path) => {
-    if (!canShareModels) return undefined;
-    if (identities.has(path)) return identities.get(path);
-    const probe = (candidate, via) => {
-      try {
-        const answer = globalThis.tn.assetIdentity("model", candidate);
-        if (!answer || typeof answer !== "object") return undefined;
-        return {
-          bytes: Number(answer.bytes) || 0,
-          identity: typeof answer.identity === "string" && answer.identity ? answer.identity : undefined,
-          path: candidate,
-          url: typeof answer.url === "string" && answer.url ? answer.url : `tnpk:${candidate}`,
-          via,
-        };
-      } catch (error) {
-        return { error };
-      }
-    };
-    let found = probe(path, "manifest");
-    if (found?.error && sourcePath && /TN_NATIVE_ASSET_MISSING/.test(String(found.error?.message))) {
-      const next = probe(`${sourcePath}/${path.replace(/^\/+/, "")}`, "source");
-      if (next && !next.error) found = next;
-    }
-    const answer = found && !found.error && found.identity !== undefined ? found : undefined;
-    identities.set(path, answer);
-    return answer;
-  };
-  const joinShared = (key, found) => {
-    let handle = sharedHandles.get(found.identity);
-    if (handle === undefined) {
-      handle = { bytes: 0, refs: 0, retained: false };
-      sharedHandles.set(found.identity, handle);
-    }
-    handle.refs += 1;
-    const state = { acquired: false, released: false };
-    const releaseOnce = () => {
-      if (state.released) return;
-      state.released = true;
-      if (releases.get(key) === releaseOnce) releases.delete(key);
-      if (state.acquired) {
-        state.acquired = false;
-        globalThis.tn.releaseSharedModel(found.identity);
-      }
-      handle.refs -= 1;
-      if (handle.refs === 0) {
-        if (sharedHandles.get(found.identity) === handle) sharedHandles.delete(found.identity);
-        if (handle.retained) {
-          modelDecode.retainedBytes -= handle.bytes;
-          handle.retained = false;
-          handle.bytes = 0;
-        }
-      }
-    };
-    releases.set(key, releaseOnce);
-    return { found, handle, releaseOnce, state };
-  };
   const progress = { requested: 0, settled: 0, requestedBytes: 0, settledBytes: 0,
     get pending() { return [...pending]; } };
-  const loadRecord = (kind, path) => {
-    const [record, via] = read(kind, path);
-    if (kind === "model") {
-      modelDecode.parses++;
-      if (typeof record.modelDecodeMs === "number") modelDecode.parseMs += record.modelDecodeMs;
-    }
-    progress.requestedBytes += record.bytes;
-    progress.settledBytes += record.bytes;
-    resolved.set(path, { url: record.url, via });
-    // Audio is a Buffer entry of encoded bytes; the shared context decodes it, as three's AudioLoader does.
-    return kind === "audio" ? audio.AudioContext.getContext().decodeAudioData(record.value) : record.value;
-  };
-  const loadShared = (shared, path) => {
-    const { found, handle, releaseOnce, state } = shared;
-    if (state.released) return loadRecord("model", path);
-    const answer = globalThis.tn.acquireSharedModel(found.path);
-    if (!answer || answer.shared !== true) {
-      releaseOnce();
-      return loadRecord("model", path);
-    }
-    state.acquired = true;
-    progress.requestedBytes += found.bytes;
-    progress.settledBytes += found.bytes;
-    resolved.set(path, { url: found.url, via: found.via });
-    if (answer.created === true) {
-      modelDecode.parses++;
-      if (typeof answer.parseMs === "number") modelDecode.parseMs += answer.parseMs;
-      handle.bytes = Number(answer.retainedBytes) || 0;
-      if (handle.bytes > 0) {
-        handle.retained = true;
-        modelDecode.retainedBytes += handle.bytes;
-      }
-    } else if (typeof answer.parseMs === "number") {
-      modelDecode.parseMs += answer.parseMs;
-    }
-    if (typeof answer.instantiateMs === "number") modelDecode.instantiateMs += answer.instantiateMs;
-    return answer.value;
-  };
   const load = (kind, path, copy = false) => {
     if (typeof path !== "string" || !path || path.includes("\0"))
       return Promise.reject(new Error("TN_NATIVE_ASSET_INVALID: expected a nonempty logical path"));
@@ -140,19 +42,20 @@ export function createAssetLoader(options = {}) {
     if (!copy && cache.has(key)) return cache.get(key);
     progress.requested++;
     pending.add(path);
-    const shared = kind === "model" && canShareModels ? (() => {
-      const found = identifyModel(path);
-      return found?.identity ? joinShared(key, found) : undefined;
-    })() : undefined;
-    const result = Promise.resolve().then(() => shared ? loadShared(shared, path) : loadRecord(kind, path))
-      .finally(() => { pending.delete(path); progress.settled++; });
-    if (!copy) {
-      cache.set(key, result);
-    }
-    result.catch(() => {
-      if (cache.get(key) === result) cache.delete(key);
-      shared?.releaseOnce();
-    });
+    const result = Promise.resolve().then(() => {
+      const [record, via] = read(kind, path);
+      if (kind === "model") {
+        modelDecode.parses++;
+        if (typeof record.modelDecodeMs === "number") modelDecode.parseMs += record.modelDecodeMs;
+      }
+      progress.requestedBytes += record.bytes;
+      progress.settledBytes += record.bytes;
+      resolved.set(path, { url: record.url, via });
+      // Audio is a Buffer entry of encoded bytes; the shared context decodes it, as three's AudioLoader does.
+      return kind === "audio" ? audio.AudioContext.getContext().decodeAudioData(record.value) : record.value;
+    }).finally(() => { pending.delete(path); progress.settled++; });
+    if (!copy) cache.set(key, result);
+    result.catch(() => { if (cache.get(key) === result) cache.delete(key); });
     return result;
   };
   return {
@@ -171,20 +74,8 @@ export function createAssetLoader(options = {}) {
     },
     audio: (path) => load("audio", path),
     resolve: async (path) => [resolved.get(path)?.url ?? `tnpk:${path}`],
-    release: (kind, path) => {
-      const key = `${kind}:${path}`;
-      if (!cache.has(key)) return false;
-      cache.delete(key);
-      releases.get(key)?.();
-      releases.delete(key);
-      return true;
-    },
-    clear() {
-      cache.clear();
-      resolved.clear();
-      for (const release of [...releases.values()]) release();
-      releases.clear();
-    },
+    release: (kind, path) => cache.delete(`${kind}:${path}`),
+    clear() { cache.clear(); resolved.clear(); },
     // Final disposal releases decoder worker pools in core; the TNPK host owns no such pool.
     // Keep this idempotent contract separate from clear(), which empties the reusable cache.
     dispose() {},

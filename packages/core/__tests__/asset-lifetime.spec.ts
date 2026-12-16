@@ -272,8 +272,33 @@ describe("compiled model alias lifetime", () => {
   const glb = readFileSync(
     new URL("../../../test-support/fixtures/native-proof.glb", import.meta.url),
   );
+  const aliasEntry = { bytes: glb.length, kind: "model", output: "a/model.01234567.glb" };
+  function liveDecodedBytes(models: readonly Model[]): number {
+    const seen = new Set<ArrayBufferLike>();
+    let bytes = 0;
+    for (const model of models) {
+      const roots = new Set<Object3D>([
+        model.scene,
+        ...("scenes" in model ? (model.scenes as Object3D[]) : []),
+      ]);
+      for (const root of roots)
+        root.traverse((object) => {
+          if (!(object instanceof Mesh)) return;
+          for (const attribute of [
+            object.geometry.index,
+            ...Object.values(object.geometry.attributes),
+          ]) {
+            const array = (attribute as { array?: ArrayBufferView } | undefined)?.array;
+            if (array === undefined || seen.has(array.buffer)) continue;
+            seen.add(array.buffer);
+            bytes += array.buffer.byteLength;
+          }
+        });
+    }
+    return bytes;
+  }
   function serveAliases() {
-    const entry = { bytes: glb.length, kind: "model", output: "a/model.01234567.glb" };
+    const entry = aliasEntry;
     vi.stubGlobal("fetch", async (url: string) =>
       url.endsWith(".json")
         ? Response.json({ entries: { [paths[0]]: entry, [paths[1]]: entry }, version: 1 })
@@ -301,17 +326,55 @@ describe("compiled model alias lifetime", () => {
     expect(b?.scene.userData[GEOMETRY_ASSET_KEY]).toBe(paths[1]);
     expect(first.geometry.userData[GEOMETRY_ASSET_KEY]).toBe(paths[0]);
     expect(second.geometry.userData[GEOMETRY_ASSET_KEY]).toBe(paths[1]);
-    expect(assets.modelDecode?.retainedBytes).toBeGreaterThan(0);
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
     const dispose = vi.fn();
     second.geometry.addEventListener("dispose", dispose);
     expect(assets.release("model", paths[0])).toBe(true);
     expect(dispose).not.toHaveBeenCalled();
-    expect(assets.modelDecode?.retainedBytes).toBeGreaterThan(0);
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
     expect(assets.release("model", paths[1])).toBe(true);
     expect(dispose).toHaveBeenCalledOnce();
     expect(assets.modelDecode?.retainedBytes).toBe(0);
     assets.clear();
     assets.dispose();
+  });
+
+  it("keeps two concurrent alias copies equal to bypass and reparses a later alias", async () => {
+    const entry = aliasEntry;
+    vi.stubGlobal("fetch", async (url: string) =>
+      url.endsWith(".json")
+        ? Response.json({
+            entries: { [paths[0]]: entry, [paths[1]]: entry, "c/model.glb": entry },
+            version: 1,
+          })
+        : new Response(new Uint8Array(glb)),
+    );
+    const parse = vi.spyOn(GLTFLoader.prototype, "parse");
+    const assets = createAssetLoader();
+    const [a, b] = await Promise.all(paths.map((path) => assets.model<Model>(path)));
+    if (a === undefined || b === undefined) throw new Error("Missing alias model");
+    expect(parse).toHaveBeenCalledTimes(1);
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
+    const one = liveDecodedBytes([a]);
+    expect(one).toBeGreaterThan(0);
+    const sharedTwo = liveDecodedBytes([a, b]);
+    expect(sharedTwo).toBe(one * 2);
+    const c = await assets.model<Model>("c/model.glb");
+    if (c === undefined) throw new Error("Missing later alias model");
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(liveDecodedBytes([a, b, c])).toBe(one * 3);
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
+    parse.mockClear();
+    const bypass = createAssetLoader({ shareModelDecode: false });
+    const [ba, bb] = await Promise.all(paths.map((path) => bypass.model<Model>(path)));
+    if (ba === undefined || bb === undefined) throw new Error("Missing bypass alias model");
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(liveDecodedBytes([ba, bb])).toBe(sharedTwo);
+    expect(bypass.modelDecode?.retainedBytes).toBe(0);
+    assets.clear();
+    bypass.clear();
+    assets.dispose();
+    bypass.dispose();
   });
 
   it("allows retry after an interrupted parse and retires a released in-flight payload", async () => {
@@ -341,13 +404,16 @@ describe("compiled model alias lifetime", () => {
     const assets = serveAliases();
     let pending: (() => void) | undefined;
     let deferred = true;
+    let templateGeometry: PlaneGeometry | undefined;
     const parse = vi.spyOn(GLTFLoader.prototype, "parse").mockImplementation(function (
       this: GLTFLoader,
       _data: ArrayBuffer,
       _path: string,
       onLoad: (value: unknown) => void,
     ) {
-      const scene = new Group().add(new Mesh(new PlaneGeometry(1, 1), new StandardMaterial()));
+      const geometry = new PlaneGeometry(1, 1);
+      templateGeometry = geometry;
+      const scene = new Group().add(new Mesh(geometry, new StandardMaterial()));
       const model = { scene, scenes: [scene] };
       if (deferred) pending = () => onLoad(model);
       else onLoad(model);
@@ -356,17 +422,20 @@ describe("compiled model alias lifetime", () => {
     const first = assets.model<Model>(paths[0]);
     const second = assets.model<Model>(paths[1]);
     await vi.waitFor(() => expect(pending).toBeDefined());
+    const disposedTemplate = vi.fn();
+    templateGeometry?.addEventListener("dispose", disposedTemplate);
     expect(assets.release("model", paths[0])).toBe(true);
     expect(assets.release("model", paths[1])).toBe(true);
     pending?.();
     await Promise.allSettled([first, second]);
     expect(parse).toHaveBeenCalledTimes(1);
+    expect(disposedTemplate).toHaveBeenCalledOnce();
     expect(assets.modelDecode?.retainedBytes).toBe(0);
     deferred = false;
     const retried = await assets.model<Model>(paths[0]);
     expect(retried.scene.children[0]).toBeInstanceOf(Mesh);
     expect(parse).toHaveBeenCalledTimes(2);
-    expect(assets.modelDecode?.retainedBytes).toBeGreaterThan(0);
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
     assets.clear();
     assets.dispose();
     expect(assets.modelDecode?.retainedBytes).toBe(0);

@@ -53,13 +53,13 @@
       {
         "id": "state",
         "path": "parses",
-        "equals": 1,
+        "equals": 2,
         "allowTrivial": "Measured by the loader during startup and held unchanged while the survivor is drawn."
       },
       {
         "id": "state",
         "path": "retainedBytes",
-        "gte": 1,
+        "equals": 0,
         "allowTrivial": "Measured by the loader during startup and held unchanged while the survivor is drawn."
       },
       {
