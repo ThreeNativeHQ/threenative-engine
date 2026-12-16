@@ -31,4 +31,6 @@ function assetsWatchPlugin(): Plugin {
   };
 }
 
-export default defineConfig({ plugins: [createWebBrandPlugin(), react(), tailwindcss(), assetsWatchPlugin()] });
+export default defineConfig({
+  plugins: [createWebBrandPlugin(), react(), tailwindcss(), assetsWatchPlugin()],
+});
