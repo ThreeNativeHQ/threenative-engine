@@ -43,10 +43,33 @@ main thread busy for about 18 of 19.5 s, so every cut below is CPU time taken of
   (`terrain.ts`, example and five starters). proof: a byte comparison of old and new `writeRelief`
   on three synthetic grids with 1,100 talus texels finds 0 different lanes; `writeRelief` inclusive
   CPU 1,483 -> 1,179 ms.
-- [ ] One box per measured cost, each with its red-green test and a before/after `timeToReadyMs`
-  over 5 runs. Candidates to check against the measurement, not assumed: spawn admission of 502,713
-  instances (`TN_ADD_SLICES` 3.26 s at 8 ms slices), awaited off-screen bytes, prop cell prewarm,
-  collar build, the image gate's stable-frame window.
+- [ ] Far canopy paint uses direct array writes on unnormalized attributes. Unit proof:
+  `far-field-paint.spec.ts` 2/2. Five paired cold runs pending (`base` → `paint`).
+- [ ] Rigid model height uses world Y projected from packed positions. Unit proof:
+  `scale.spec.ts` reproduced per-vertex reads on a rotated child. The scale, animation and
+  skinned grounding tests passed 78/78. Five paired cold runs pending (`paint` → `height`).
+- [ ] Avoid the terrain mesh ray beyond an upright field. The horizon disables picking.
+  Keep the collider and collar queries and use the ray for unsupported transforms.
+  Unit proof: `world-surface-sampler.spec.ts` failed before and passed 3/3 after.
+  Five paired cold runs pending (`height` → `field`).
+- [ ] Pack grounded placements directly in record order. Keep independent pose matrices,
+  reuse the decomposition vectors and store the scale ratio once per model. Unit proof:
+  the matrix-copy test failed before, then 170 focused terrain and preview tests passed.
+  Five paired runs pending (`field` → `pack`).
+- [ ] Hidden world draws. Rejected a gate based on WorldCells draw requests alone. It passed
+  123 core checks but the combined run stalled before reveal. The terrain stream also needs
+  `beforeRender` to admit its tiles and `warmUnculled` to finish. Removed the gate. The run
+  had foreign GPU samples and cannot support a timing claim.
+- [ ] Measure the remaining costs of spawn grounding, admission, collar construction and entry.
+  Raising covered admission from 8× to 64× did not help (14.6 and 13.5 s vs 13.3 and 14.1 s).
+
+### Checks during Phase 2
+
+- The preview suite passed 302 tests with 3 skipped and 2 failures. The horizon digest differs
+  from the golden digest and the skyline fraction was 0.1131 against a limit of 0.1. The baseline
+  and candidate builds use the same horizon bytes (`e9ca917f…`). The goldens remain unchanged.
+- Visual judge for `base-1r` and `base-2` against `field-1` and `field-2` returned NEUTRAL
+  on both reveals and both walks. Dense shade limits the visibility of individual roots.
 
 ## Acceptance criteria
 
