@@ -18,7 +18,7 @@ ready 15.38 s. So 11.3 s sit in the game's holds (`strata-collar`, `strata-props
 the held warm-up and the image gate. `TN_STARTUP_OFFSCREEN_BYTES` reports 24 MB awaited, 3.2 MB of it
 off screen.
 
-## Phase 1: measure where the held 11 s go
+### Phase 1: measure where the held 11 s go
 
 - [x] The engine reports each startup hold's start and settle time and the gap from the last hold to
   the reveal (`TN_STARTUP_HOLDS`), so any game sees which hold costs its load. Unit-tested.
@@ -31,14 +31,14 @@ off screen.
   grounding every instance with `preparePose` 3.3 s (5.9 s in `phase-1`); the spawn data, prewarm and
   ground joins after attach about 4 s. Top three: the spawn joins after attach, grounding, page load.
 
-## Phase 2: cut the measured costs in the engine
+### Phase 2: cut the measured costs in the engine
 
 - [ ] One box per measured cost, each with its red-green test and a before/after `timeToReadyMs`
   over 5 runs. Candidates to check against the measurement, not assumed: spawn admission of 502,713
   instances (`TN_ADD_SLICES` 3.26 s at 8 ms slices), awaited off-screen bytes, prop cell prewarm,
   collar build, the image gate's stable-frame window.
 
-## Acceptance
+## Acceptance criteria
 
 - [ ] Median `timeToReadyMs` under 5,000 ms over 5 cold-profile real-display runs; every loop walk
   passes; the walk GPU p95 holds PRD-994's result; a fresh visual judge returns NEUTRAL on the

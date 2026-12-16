@@ -306,7 +306,12 @@ describe("StartupReadiness holds", () => {
     try {
       const readiness = new StartupReadiness({ stableFrames: 1 });
       let land: () => void = () => undefined;
-      readiness.hold("slow", new Promise<void>((resolve) => (land = resolve)));
+      readiness.hold(
+        "slow",
+        new Promise<void>((resolve) => {
+          land = resolve;
+        }),
+      );
       clock = 1_400;
       readiness.hold("never", new Promise<void>(() => undefined), 50);
       expect(readiness.holdTimings).toEqual([
