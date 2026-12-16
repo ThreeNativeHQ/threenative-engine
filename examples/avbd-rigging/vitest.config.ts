@@ -6,6 +6,5 @@ export default defineConfig({
     environment: "node",
     include: ["__tests__/*.spec.ts"],
     maxWorkers: 1,
-    setupFiles: ["../../test-support/vitest-config-marker.ts"],
   },
 });
