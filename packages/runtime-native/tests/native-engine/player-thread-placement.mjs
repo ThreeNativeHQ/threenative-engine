@@ -2,8 +2,10 @@
 // L3) and every other player thread runs on the remaining CPUs (Linux desktop). On Midway a busy-waiting present worker sharing
 // the game thread's core cost it 15 to 30% of its IPC. Placement is always on; the environment cannot opt out.
 // PRD-859: the game thread wins the CPU. The frame-critical threads (game, `tn-render`, `tn-gpu`) ask for nice -10
-// (setpriority, else rtkit) and every other thread and child process yields at nice +10. A refused raise is reported,
-// never fatal, and TN_PLAYER_PRIORITY=normal keeps the OS default. Values are read back from /proc (stat field 19).
+// (setpriority, else rtkit). PRD-986: only known background work yields at nice +10 — the player's own `tn-bg`
+// workers and child processes; every other thread (V8's worker pool, Dawn's swapchain queues, the engine job pool)
+// keeps its own priority, since lowering those stretched the loaded frame tail. A refused raise is reported, never
+// fatal, and TN_PLAYER_PRIORITY=normal keeps the OS default. Values are read back from /proc (stat field 19).
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
@@ -38,6 +40,8 @@ await writeFile(entry, `
 import { Scene, PerspectiveCamera } from "three";
 globalThis.tn.scene = new Scene();
 globalThis.tn.camera = new PerspectiveCamera();
+// PRD-986: the audio decode worker names itself tn-bg-audio; invalid bytes still start its thread.
+try { void new AudioContext().decodeAudioData(new ArrayBuffer(8)).catch(() => {}); } catch {}
 let frames = 0;
 const frame = () => { if (++frames === 90) globalThis.tn.log("PLACEMENT_READY"); requestAnimationFrame(frame); };
 requestAnimationFrame(frame);
@@ -79,10 +83,14 @@ async function placement(setting, { env: extra = {}, wrap = [] } = {}) {
   await closed; clearTimeout(timer);
   const game = threads.find((t) => t.tid === child.pid);
   const critical = (t) => t === game || (t.pid === child.pid && (t.comm === "tn-render" || t.comm === "tn-gpu"));
+  // PRD-986: known background work is a `tn-bg` worker the player named and a descendant process (the WebKit HUD).
+  const background = (t) => !critical(t) && (t.pid !== child.pid || t.comm.startsWith("tn-bg"));
+  // SDL raises its own audio device threads; the player leaves them as SDL set them.
+  const sdlAudio = (t) => t.pid === child.pid && t.comm.startsWith("SDLAudio");
   const reports = [...output.matchAll(/^TN_PROCESS_PRIORITY (.*)$/gm)].map((m) => m[1]);
   return { output, main: game.cpus, helpers: threads.filter((t) => t !== game), game, critical: threads.filter(critical),
-    // SDL raises its own audio device threads; the player leaves them as SDL set them.
-    background: threads.filter((t) => !critical(t) && !(t.pid === child.pid && t.comm.startsWith("SDLAudio"))), report: reports.at(-1) ?? "", startNice };
+    background: threads.filter(background), others: threads.filter((t) => !critical(t) && !background(t) && !sdlAudio(t)),
+    report: reports.at(-1) ?? "", startNice };
 }
 
 for (const setting of [undefined, "off"]) {
@@ -107,14 +115,19 @@ const assertReport = (run, name) => {
     assert.equal(Number(field(run, t.comm === "tn-gpu" ? "present" : "render")), t.nice, `${name}: the report's ${t.comm} value is what /proc reads`);
 };
 
-// AC-1: every background thread and child process reads nice +10 or more (a renice daemon such as ananicy-cpp can start
-// the player higher: it files `node` as BG_CPUIO, nice 16); the frame-critical threads stay at or below 0.
+// AC-1: known background work (the player's `tn-bg` workers and child processes) reads nice +10 or more (a renice
+// daemon such as ananicy-cpp can start the player higher: it files `node` as BG_CPUIO, nice 16); the frame-critical
+// threads stay at or below 0; every other thread keeps the priority it started with (PRD-986).
 const raised = await placement(undefined);
 assertReport(raised, "default");
-assert(raised.background.length > 0, "the player has background threads");
+assert(raised.background.length > 0, "the player has known background threads");
+assert(raised.background.some((t) => t.comm === "tn-bg-audio"), `the audio decode worker names itself tn-bg-audio: ${raised.background.map((t) => t.comm)}`);
 for (const t of raised.background) assert(t.nice >= 10, `background ${t.pid}/${t.tid} (${t.comm}) reads nice ${t.nice}`);
+assert(raised.others.length > 0, "the player has threads that are neither frame-critical nor known background");
+for (const t of raised.others) assert.equal(t.nice, raised.startNice, `thread ${t.tid} (${t.comm}) is not known background work and keeps its own priority`);
 for (const t of raised.critical) assert(t.nice <= 0, `frame-critical ${t.tid} (${t.comm}) reads nice ${t.nice}`);
 if (x11) assert.deepEqual(raised.critical.filter((t) => t !== raised.game).map((t) => t.comm).sort(), ["tn-gpu", "tn-render"], "the GPU and render threads name themselves");
+assert.equal(Number(field(raised, "background")), Math.min(...raised.background.map((t) => t.nice)), "the report states the lowest known background value");
 assert(Number(field(raised, "background")) >= 10, "the report states the lowest background value, at least 10");
 assert.equal(field(raised, "override"), "none");
 pass("default", raised);
@@ -142,5 +155,5 @@ pass("no raise route", refused);
 const normal = await placement(undefined, { env: { TN_PLAYER_PRIORITY: "normal" } });
 assertReport(normal, "override");
 assert.equal(field(normal, "override"), "normal");
-for (const t of [...normal.background, ...normal.critical]) assert.equal(t.nice, normal.startNice, `${t.tid} (${t.comm}) keeps the OS default`);
+for (const t of [...normal.background, ...normal.others, ...normal.critical]) assert.equal(t.nice, normal.startNice, `${t.tid} (${t.comm}) keeps the OS default`);
 pass("TN_PLAYER_PRIORITY=normal", normal);

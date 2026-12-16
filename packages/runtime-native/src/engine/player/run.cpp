@@ -69,6 +69,7 @@
 #include "engine/scene/projected_cull.h"
 #include "engine/world/loop/fixed_step.h"
 #include "mystral/console_markers.h"
+#include "mystral/platform/thread_name.h"
 #include "mystral/webgpu/context.h"
 #include "mystral/webgpu/presentation.h"
 #include "mystral/webgpu_compat.h"
@@ -684,10 +685,18 @@ struct ThreadPlacement {
     /**
      * PRD-859: the game thread wins the CPU. The frame-critical threads (the game thread, and the threads that name
      * themselves `tn-gpu` and `tn-render`) ask for nice -10 (Unreal's TPri_AboveNormal on Unix), through setpriority
-     * when RLIMIT_NICE allows it, else rtkit. Every other thread and child process yields at nice +10 (TPri_Lowest),
-     * which needs no privilege. TN_PLAYER_PRIORITY=normal turns both off. A failed raise is reported, never fatal.
+     * when RLIMIT_NICE allows it, else rtkit. PRD-986: only known background work yields at nice +10 (TPri_Lowest) —
+     * the player's own `tn-bg` workers (asset loads, decodes, shader compiles, telemetry) and child processes (the
+     * WebKit HUD). Every other thread (V8's worker pool, Dawn's swapchain queues, the engine job pool, SDL's audio
+     * device) keeps its own priority: lowering those stretched the loaded frame tail on the real shooter. A sweep a
+     * second reaches threads started later. TN_PLAYER_PRIORITY=normal turns both off. A failed raise is reported,
+     * never fatal.
      */
     static constexpr int kRaised = -10, kLowered = 10;
+    /** Known background work: a thread the player itself named `tn-bg...` (PRD-986). */
+    static bool knownBackground(const std::string& name) {
+        return name.rfind(mystral::platform::kBackgroundThreadPrefix, 0) == 0;
+    }
     bool placed = false, priority = false;
     pid_t game = 0;
     std::set<int> tried;              // tids a raise was asked for, once each
@@ -822,13 +831,12 @@ struct ThreadPlacement {
             if (critical) {
                 if (priority) raise(tid);
                 *critical = niceOf(tid);
-            } else if (self && name.rfind("SDLAudio", 0) == 0) {
-                // SDL raises its own audio device threads (time-critical playback); they keep what SDL set.
-            } else if (priority) {
-                lower(tid);
-            } else {
-                readout.background = std::min(readout.background, niceOf(tid));
+            } else if (!self || knownBackground(name)) {
+                // A descendant process (the WebKit HUD) or one of the player's own `tn-bg` workers: background work.
+                if (priority) lower(tid);
+                else readout.background = std::min(readout.background, niceOf(tid));
             }
+            // Any other thread keeps its own priority (PRD-986): an unnamed thread is not known background work.
             // Children are listed per thread; WebKit's processes hang off the overlay's thread.
             if (std::FILE* file = std::fopen((root + "/" + entry->d_name + "/children").c_str(), "r")) {
                 int child = 0;
