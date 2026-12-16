@@ -29,6 +29,17 @@ if (nodeMajor < 23 || (nodeMajor === 23 && nodeMinor < 6))
     `TN_SCRIPTW_NODE: Node ${process.versions.node} is too old; Scriptw's runner needs Node >= 23.6`,
   );
 
+// A build or run that throws reports its first TN_ code to engine telemetry before it exits (telemetry.mjs).
+const holes = await import("./telemetry.mjs");
+const failed = async (error) => {
+  process.exitCode = 1;
+  console.error(error);
+  holes.reportFailure(error, { game: holes.gameName(args.includes("--player") ? args[args.indexOf("--player") + 1] : undefined) });
+  await holes.flushHoles();
+  process.exit(1);
+};
+process.on("uncaughtException", failed);
+process.on("unhandledRejection", failed);
 const here = dirname(fileURLToPath(import.meta.url));
 const runtimeNative = resolve(here, "../..");
 const repo = resolve(runtimeNative, "../..");
@@ -171,7 +182,7 @@ function generate(out,entry,fast,{churn,paths,link}) {
   removeAttribute(_name: string): void {}
   focus(): void {}
   blur(): void {}
-  click(): void {}
+  click(): void { if (!this.disabled) this.onclick?.(); }
   querySelector(_selector: string): HTMLCanvasElement | null { return new HTMLCanvasElement(); }
   querySelectorAll(_selector: string): HTMLCanvasElement[] { return []; }
   addEventListener(_type: string, _listener: EventListener): void {}
@@ -433,9 +444,14 @@ if (pack && binary) {
 }
 if (player && binary && args.includes("--compile-only")) process.exit(0);
 if (player || tsl || args.includes("--fixture")) {
-  const output = execFileSync(binary, [], {encoding:"utf8",stdio:["ignore","pipe","inherit"]});
-  process.stdout.write(output);
+  const r = spawnSync(binary, [], {encoding:"utf8",stdio:["ignore","pipe","pipe"],maxBuffer:1<<30});
+  process.stdout.write(r.stdout);
+  process.stderr.write(r.stderr);
+  holes.reportOutput(r.stderr, { game: holes.gameName(player) });
+  if (r.status !== 0) throw new Error(`TN_PLAYER_EXIT ${r.status ?? r.signal}`);
+  const output = r.stdout;
   if (player && !output.includes(`frame ${process.env.TN_PLAYER_FRAMES ?? frames} ${process.env.TN_SCRIPTW_WINDOW ? "presented" : "pixels "}`)) throw new Error("TN_PLAYER_INCOMPLETE");
+  await holes.flushHoles();
   process.exit(0);
 }
 const results = [];

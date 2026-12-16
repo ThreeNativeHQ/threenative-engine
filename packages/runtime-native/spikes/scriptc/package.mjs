@@ -1,5 +1,6 @@
 // Linux diagnostic package. The native CSS host gets only the active styles,
 // while the authored HUD and game share the Scriptw executable.
+import { gameName } from "./telemetry.mjs";
 import {execFileSync} from "node:child_process";
 import {cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
@@ -38,6 +39,8 @@ export async function packageHud(sourceGame) {
     }
     return undefined;
   }
+  // A game without a separate UI tree (Omaha's page shell) has no HUD to stage.
+  if(!existsSync(join(root,"src/ui"))&&!existsSync(join(root,"src/ui-css")))return undefined;
   const {stageHud}=await import("./hud.mjs");
   return (out,game)=>({...stageHud(out,game,existsSync(join(root,"src/ui/GameUi.tsx"))||existsSync(join(root,"src/ui-css/GameUi.tsx"))),web:true});
 }
@@ -107,10 +110,12 @@ export async function packagePlayer(out, sourceGame, binary, hud) {
       await extractUiStylesheets(ui,styles,work,"scriptw");
       cpSync(styles,join(target,"ui"),{recursive:true});
     }
-    // The native cook decodes textures without the browser's Basis JS/Wasm loader.
+    // The native cook decodes textures without the browser's Basis JS/Wasm loader. The player's
+    // loaders fall back to public/ under TN_PLAYER_ASSETS, as the web serves it from the root.
     const assets=join(root,"public");
-    if (existsSync(assets)) cpSync(assets,join(target,"public"),{
-      recursive:true,filter:path=>!/^basis\/basis_transcoder\.(js|wasm)$/.test(relative(assets,path)),
+    // A package is self-contained: a symlink into the project ships as the file it names.
+    if (existsSync(assets)) cpSync(assets,join(target,"assets","public"),{
+      recursive:true,dereference:true,filter:path=>!/^basis\/basis_transcoder\.(js|wasm)$/.test(relative(assets,path)),
     });
     await stageCookedAssets(root,join(work,"cook"),join(target,"assets"));
     const player=join(target,"tn-scriptw-player");
@@ -124,6 +129,7 @@ dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 export TN_SCRIPTW_WINDOW="${"${TN_SCRIPTW_WINDOW:-1920x1080}"}"
 ${hud ? 'export TN_SCRIPTW_UI="$dir/ui"' : "unset TN_SCRIPTW_UI"}
 export TN_PLAYER_ASSETS="$dir/assets"
+export TN_GAME='${gameName(sourceGame).replace(/[^\w@./-]/g,"")}'
 exec "$dir/tn-scriptw-player"
 `,{mode:0o755});
     return launcher;

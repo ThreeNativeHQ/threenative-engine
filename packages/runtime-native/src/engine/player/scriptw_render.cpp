@@ -78,11 +78,16 @@ static std::vector<uint8_t> readBeside(const std::string& model, const std::stri
     const char* root = flags::read<flags::PlayerAssets>();
     if (!root || uri.empty() || uri.starts_with('/') || uri.find("://") != std::string::npos ||
         uri.find('\\') != std::string::npos) return {};
-    const auto separator = model.find_last_of('/');
-    const std::string directory = separator == std::string::npos ? std::string{} : model.substr(0, separator + 1);
+    // A site-absolute model URL (/village/houses.glb) names the asset root, as the web serves it.
+    const std::string_view path = std::string_view(model).substr(model.find_first_not_of('/') == std::string::npos ? model.size() : model.find_first_not_of('/'));
+    const auto separator = path.find_last_of('/');
+    const std::string directory = separator == std::string::npos ? std::string{} : std::string(path.substr(0, separator + 1));
     const auto relative = std::filesystem::path(directory + uri).lexically_normal();
     if (relative.empty() || relative.has_root_path() || *relative.begin() == "..") return {};
     std::FILE* file = std::fopen((std::filesystem::path(root) / relative).c_str(), "rb");
+    // A model loaded by its source URL (assets/x.glb, see host.c) reads its cooked images beside x.glb.
+    if (!file && *relative.begin() == "assets")
+        file = std::fopen((std::filesystem::path(root) / relative.lexically_relative("assets")).c_str(), "rb");
     if (!file) return {};
     std::vector<uint8_t> data;
     uint8_t chunk[65536];
@@ -104,14 +109,16 @@ extern "C" double playerDecodeModel(const uint8_t* bytes, size_t size, const uin
     auto model = gltf::load({bytes, size}, options);
     if (!model.error.empty()) throw std::runtime_error(model.error);
     if (!model.scene) throw std::runtime_error("missing default scene");
-    bool undecoded = false;
+    std::string undecoded;
     model.scene->traverse([](Object3D& object, void* result) {
         auto* mesh = dynamic_cast<Mesh*>(&object);
         if (!mesh || !mesh->material) return;
         for (const auto& [slot, map] : mesh->material->maps)
-            if (map && !map->hasImage()) *static_cast<bool*>(result) = true;
+            if (map && !map->hasImage() && static_cast<std::string*>(result)->empty())
+                *static_cast<std::string*>(result) = slot + " on " + object.name;
     }, &undecoded);
-    if (undecoded) throw std::runtime_error("TN_NATIVE_GLTF_IMAGE_UNSUPPORTED");
+    if (!undecoded.empty())
+        throw std::runtime_error("TN_NATIVE_GLTF_IMAGE_UNSUPPORTED " + modelPath + ": " + undecoded);
     pendingClips = std::move(model.animations);
     return playerAdopt(tn::abi::shareObject(tn_context(), "Group", model.scene));
 } catch (const std::exception& error) {

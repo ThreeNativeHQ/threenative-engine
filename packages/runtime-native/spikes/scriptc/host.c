@@ -90,6 +90,10 @@ static void* loadAsset(void* request) {
             free(fallback);
         }
     }
+    // A source-relative URL (Vite's new URL('../assets/x', import.meta.url)) names the source file; the
+    // packaged cook stages it under its asset name x.
+    if (file < 0 && dir >= 0 && strncmp(asset->path, "assets/", 7) == 0)
+        file = syscall(SYS_openat2, dir, asset->path + 7, &how, sizeof(how));
     free(asset->path);
     if (dir >= 0)
         close(dir);

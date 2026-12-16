@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import * as holes from "./telemetry.mjs";
 import { PNG } from "pngjs";
 import { tmpdir } from "node:os";
 import { mkdtempSync,rmSync,readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
@@ -115,7 +116,8 @@ export async function replayPlayer({dir,plan,env={},sha256,onStart,onExit,onOutp
     }catch(error){failure=error;child.kill("SIGKILL");}
   });
   if(queue)child.stdin.on("error",e=>{failure=e;child.kill("SIGKILL");});
-  child.stderr.setEncoding("utf8").on("data",s=>{error=(error+s).slice(-2000);});
+  let stderr="";
+  child.stderr.setEncoding("utf8").on("data",s=>{error=(error+s).slice(-2000);stderr=(stderr+s).slice(-65536);});
   const timer=setInterval(()=>{
     try{if(sample(child.pid,binary))samples++;}
     catch(e){
@@ -126,6 +128,7 @@ export async function replayPlayer({dir,plan,env={},sha256,onStart,onExit,onOutp
   },100);
   try{
     const code=await new Promise((resolve,reject)=>{child.once("error",reject);child.once("close",resolve);});
+    holes.reportOutput(stderr,{game:/^export TN_GAME='([^']*)'$/m.exec(readFileSync(join(dir,"play"),"utf8"))?.[1]??"unknown"});
     if(failure)throw failure;
     queue?.finish();
     if(code!==0||!samples)throw new Error(`TN_REPLAY_EXIT ${code} ${error}`);

@@ -1212,7 +1212,10 @@ class HTMLCanvasElement {
   removeAttribute(_name: string): void {}
   focus(): void {}
   blur(): void {}
-  click(): void {}
+  // As HTMLElement.click(): a disabled control dispatches nothing.
+  click(): void {
+    if (!this.disabled) this.onclick?.();
+  }
   querySelector(_selector: string): HTMLCanvasElement | null {
     return new HTMLCanvasElement();
   }
