@@ -2387,6 +2387,23 @@
     {
       "aliases": [],
       "constraints": [
+        "call upload after advancing the field and dispose when the material is removed"
+      ],
+      "example": "const map = createRippleMap(ripples);",
+      "importPath": "@threenative/core",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/core",
+      "members": ["ripples: RippleField"],
+      "signature": "export function createRippleMap(ripples: RippleField) { … }",
+      "situations": ["render a RippleField in a WebGPU water material"],
+      "summary": "Upload local ripple height, slope and foam to a filtered GPU texture when the field changes.",
+      "supersedes": [],
+      "symbol": "createRippleMap"
+    },
+    {
+      "aliases": [],
+      "constraints": [
         "add each object with ctx.add for GPU dispatch; use replay for bursts and dispose when finished"
       ],
       "example": "const effect = createVfxPreset(\"fire\", { scale: 1.5 }); for (const layer of effect.objects) ctx.add(layer);",
@@ -5427,9 +5444,9 @@
         "depositFoam(x: number, z: number, radius: number, amount: number): boolean",
         "advance(dt: number): number",
         "heightAt(x: number, z: number): number",
+        "surfaceOffset(x: number, z: number): number",
         "foamAt(x: number, z: number): number",
-        "flowAt(x: number, z: number, out: IRippleFieldFlow = { x: 0, z: 0 }): IRippleFieldFlow",
-        "+2 more in node_modules/@threenative/core/dist/ripple-field.d.ts"
+        "+3 more in node_modules/@threenative/core/dist/ripple-field.d.ts"
       ],
       "signature": "export class RippleField { … }",
       "situations": [
@@ -6327,6 +6344,7 @@
     {
       "aliases": [],
       "constraints": [
+        "physics.enabled is off by default and requires height readback and explicit hull registration",
         "it draws nothing; the game supplies the mesh, the material and every colour",
         "CPU height is a throttled copy carrying staleFrames, never this frame and never exact",
         "an exact free CPU height needs an analytic wave field instead; that is a different contract",
@@ -6338,6 +6356,7 @@
       "overrides": [],
       "package": "@threenative/core",
       "members": [
+        "options.physics?: IOceanPhysicsOptions",
         "options.resolution: number",
         "options.cascades: readonly ISpectralOceanCascade[]",
         "options.windSpeed: number",
@@ -6358,6 +6377,7 @@
         "processCadence: \"fixed\" | \"render\"",
         "warmupNodes: readonly ComputeNode[]",
         "readbackFloats: number",
+        "physics?: OceanPhysics",
         "released: boolean",
         "steps: number",
         "staleFrames: number | undefined",
@@ -6373,6 +6393,7 @@
       "situations": [
         "make an ocean whose surface is the view rather than a background",
         "float a boat on waves the GPU is drawing",
+        "opt into local wakes and impact splashes with FluidForce3D",
         "drive a water material from a wave simulation without writing an FFT",
         "sail a ship on simulated ocean waves with buoyancy"
       ],

@@ -71,7 +71,7 @@ describe("Clearwater graph construction", () => {
 
 // Keep real fields/material graphs; only the renderer context and asynchronous FFT readback are
 // substituted. This is a CPU sampling contract, not a claim that a renderer or GPU was exercised.
-function sampledWater() {
+function sampledWater(enabled = false) {
   const ctx = {
     renderer: { kind: "webgpu", raw: { isWebGPURenderer: true } },
     every: () => ({ cancel: () => {} }),
@@ -79,6 +79,7 @@ function sampledWater() {
     add: () => {},
   } as unknown as Parameters<typeof createClearwater>[0];
   const water = createClearwater(ctx, {
+    physics: { enabled },
     size: 128,
     level: 2,
     resolution: 32,
@@ -126,4 +127,13 @@ it("keeps the sampled edge fade aligned after following a character", () => {
   } finally {
     water.dispose();
   }
+});
+
+it("shares Clearwater's ripple grid with fluid forces and follows level changes", () => {
+  const water = sampledWater(true);
+  expect(water.physics?.ripples).toBe(water.ripples);
+  water.setLevel(4);
+  expect(water.physics?.sample(0, 0)?.height).toBe(4.375);
+  water.dispose();
+  expect(water.physics?.sample(0, 0)).toBeUndefined();
 });

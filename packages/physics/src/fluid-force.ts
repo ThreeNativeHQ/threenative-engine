@@ -20,6 +20,19 @@ export interface IFluidDisplacement {
 
 /** A fluid a body sits in. `displace` is the body-into-water half; without it coupling is one way. */
 export interface IFluidForceField {
+  readonly buoyancy?: boolean;
+  readonly dragEnabled?: boolean;
+  readonly twoWayInteraction?: boolean;
+  /** Wave fields respond to changes in immersion instead of holding an occupied volume. */
+  interact?(
+    x: number,
+    z: number,
+    radius: number,
+    previous: number,
+    fraction: number,
+    velocity: { x: number; y: number; z: number },
+    dt: number,
+  ): void;
   sample(x: number, z: number): IFluidForceSample | undefined;
   displace?(x: number, z: number, radius: number, volume: number): IFluidDisplacement | undefined;
 }
@@ -59,6 +72,7 @@ interface IPointState {
   readonly radius: number;
   readonly world: Vector3;
   readonly force: { x: number; y: number; z: number };
+  previous: number;
   fraction: number;
   flowX: number;
   flowZ: number;
@@ -114,12 +128,15 @@ export class FluidForce3D {
     this.body = options.body;
     this.fluid = options.fluid;
     this.density = positive("density", options.density ?? 1_000);
-    this.drag = options.drag ?? 1;
+    this.drag = options.fluid.dragEnabled === false ? 0 : (options.drag ?? 1);
     if (!Number.isFinite(this.drag) || this.drag < 0)
       throw new Error("FluidForce3D.drag must be non-negative.");
     this.gravity = positive("gravity", options.gravity ?? 9.81);
-    this.displaces = options.displace ?? typeof options.fluid.displace === "function";
-    if (this.displaces && typeof options.fluid.displace !== "function")
+    this.displaces =
+      options.displace ??
+      options.fluid.twoWayInteraction ??
+      typeof options.fluid.displace === "function";
+    if (this.displaces && !options.fluid.interact && typeof options.fluid.displace !== "function")
       throw new Error("FluidForce3D.displace needs a fluid with displace(x, z, radius, volume).");
     this.force = options.force ?? true;
     this.#physics = physics;
@@ -138,6 +155,7 @@ export class FluidForce3D {
         radius: Math.sqrt(volume / height / Math.PI),
         world: new Vector3(),
         force: { x: 0, y: 0, z: 0 },
+        previous: 0,
         fraction: 0,
         flowX: 0,
         flowZ: 0,
@@ -164,7 +182,7 @@ export class FluidForce3D {
     this.#measure();
     if (this.force) {
       const velocity = this.body.linearVelocity;
-      const lift = this.density * this.gravity;
+      const lift = this.fluid.buoyancy === false ? 0 : this.density * this.gravity;
       for (const point of this.#points) {
         const submerged = point.volume * point.fraction;
         if (submerged === 0) continue;
@@ -175,7 +193,16 @@ export class FluidForce3D {
         this.body.applyForceAtPoint(point.force, point.world);
       }
     }
-    if (this.displaces) for (const point of this.#points) this.#write(point);
+    if (this.displaces) this.#respond(deltaTime);
+  }
+  // All probes read the same surface before any point disturbs it.
+  #respond(dt: number) {
+    if (this.fluid.interact) {
+      const velocity = this.body.linearVelocity;
+      for (const p of this.#points)
+        if (p.previous || p.fraction)
+          this.fluid.interact(p.world.x, p.world.z, p.radius, p.previous, p.fraction, velocity, dt);
+    } else for (const point of this.#points) this.#write(point);
   }
 
   dispose(): void {
@@ -192,8 +219,10 @@ export class FluidForce3D {
     let submerged = 0;
     for (const point of this.#points) {
       point.world.copy(point.position).applyQuaternion(this.#rotation).add(object.position);
+      point.previous = point.fraction;
       const sample = this.fluid.sample(point.world.x, point.world.z);
       if (sample === undefined || (sample.depth !== undefined && sample.depth <= DRY_DEPTH)) {
+        point.previous = 0;
         point.fraction = 0;
       } else {
         if (!Number.isFinite(sample.height))

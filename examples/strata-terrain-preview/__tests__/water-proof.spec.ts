@@ -480,3 +480,30 @@ it("uses the installed launch flags to opt into native water and forced foam", (
     vi.unstubAllEnvs();
   }
 });
+
+it("shares one coastal sea state and mesh across the starter, legacy loader and Strata without sharing editor colours", async () => {
+  const starter = await import("../../../packages/terrain/starter/coastal/render/water/ocean.js");
+  const legacy = await import("../../../packages/terrain/starter/coastal/sea.js");
+  const preview = await import("../src/render/water/ocean.js");
+  expect(preview.createOcean).toBe(starter.createOcean);
+  expect(legacy.SEA).toBe(starter.SEA);
+  expect(preview.SURFACE).toBe(starter.SURFACE);
+  expect(preview.OCEAN_LOOK.deep.value.getHex()).toBe(0x082e45);
+  expect(starter.OCEAN_LOOK.deep.value.getHex()).toBe(0x10302f);
+  expect(legacy.OCEAN_LOOK.deep.value).not.toBe(preview.OCEAN_LOOK.deep.value);
+  const ocean = starter.createOcean();
+  const bed = {
+    size: 12,
+    resolution: 3,
+    waterLevel: 0,
+    heights: new Float32Array([1, 0, -1, 1, 0, -1, 1, 0, -1]),
+  };
+  for (const diagnostics of ["off", "water", "foam"] as const) {
+    const mesh = starter.createWaterMesh(ocean, bed, { diagnostics });
+    const material = mesh.material;
+    expect(Boolean(material.mrtNode)).toBe(diagnostics !== "off");
+    material.dispose();
+    mesh.geometry.dispose();
+  }
+  ocean.detach();
+});
