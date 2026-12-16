@@ -136,6 +136,20 @@ on the combined build. Record results beside these boxes and use the same runs b
 
 **Paired runs, unqualified (2026-12-14, host load present; `--settle 75` ABBA/BAAB, no `--qualify`).** RTX 2080 (`nvidia / turing`): FPS 41.85 -> 58.87 pooled, run0 43.62 -> 70.47 (+61.6%), run1 40.09 -> 47.26; frameP50Ms 21.17 -> 14.84 run0 (-29.9%), 23.59 -> 18.81 run1; renderP50Ms 14.63 -> 10.09 run0 (-31.0%); shadowDraws 468 -> 74. Iris Xe (`intel / gen-12lp`): FPS 21.2 -> 35.28 (+66.3%), gpuShadowMs 20.08 -> 4.30 ms (-78.5%), shadowDraws 520.5 -> 74. Not a qualification: `--qualify aa/ab` with `&load=0.1`, `&max` and `--memory` stayed unrun (RTX load never held under 12 for 60 s on the shared host; the Iris host tripped `package_throttle_count` during the cold-start compile even at the `balanced` power profile, so `scripts/stress-fair.mjs` gained `--host-warmup <seconds>` to start host telemetry after the warmup).
 
+**RTX frame attribution, develop `46003a515c` (2026-12-16, diagnostic only, desktop load 15 to 50).** Headed Brave on the
+second monitor, uncapped, `nvidia / turing`, the `TN_FRAME_BUDGET` stage split after a 50 s warmup: FPS 52 to 65, frame p50
+14.1 to 17.7 ms, render p50 9.9 to 12.0 ms, update 4.0 to 4.9 ms, one substep. Render at p50 (one 58 FPS window):
+`jsBefore` 2.0 ms, `engineJs` 0.6, `wasmScene` 2.0 (`RenderDatabase::project` is 7% of samples), `wasmPlan` 4.4,
+`wasmEncode` 0.6, `wasmTargets` 0.5. Inside `wasmPlan`, temporary section timers in `Renderer::renderPrepared` (a local
+build, never committed): shadow caster rows 1.8 ms, uniform and storage upload 0.7, main-pass GPU cull fill 0.46,
+virtual pages 0.6 to 0.8, instance rows 0.37; everything else under 0.15 each. The shadow caster loop runs about 3,000
+(pass, caster) iterations per frame, 1,800 of them for the 4 spot lamps. All 4 lamps rebuild every frame, because each
+sees an animated caster and the PRD-650 map cache never hits, so a static-lamp row cache would not fire in this scene.
+The per-instance spot cull and the spot LOD box loops ran zero iterations. One iteration costs about 0.55 µs on
+average, below the 5 µs `performance.now()` resolution of an isolated page, so finer timers measured only their own
+cost. A sampled CPU profile (`--profiling-funcs` Wasm) is flat: `renderPrepared` self 10%, bindings 19%, no other
+engine function above 7%. No single removable term covers the 2.8 ms render gap to AC-3.
+
 #### Phase 2: Qualify one candidate at fixed quality
 
 **Status:** IN PROGRESS — AC-5 verified; the matched comparison blocks remain open.
