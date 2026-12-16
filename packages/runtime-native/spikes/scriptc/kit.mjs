@@ -1020,9 +1020,13 @@ export function createCast(`)
         .replace("T.MeshStandardMaterial.prototype.copy.call(wet, o.material)", "wet.copy(o.material)")
         .replace("for (const bank of gravelBanks(parcels))", "const banks = gravelBanks(parcels)\n  for (const bank of banks)")
         .replace("incoming: (event: Battle['fresh'][number]) => void",
-          "incoming: (event: { readonly incoming: boolean; readonly actor: number }) => void");
+          "incoming: (event: { readonly incoming?: boolean; readonly actor?: number }) => void");
     }
     if (file.fileName.endsWith('/main.ts')) {
+      // The native page shell has no markup, so #atlas has no map pins: an absent pin is the
+      // atlas itself, a no-op element, where the web reads the pin index.html authored (Omaha).
+      code = code.replace(/(get\('#atlas'\)|\batlas)\.children\[([^\]]+)\]/g, "($1.children[$2] ?? $1)")
+        .replace("\n      (get('#atlas').children", "\n      ;(get('#atlas').children");
       code = code.replace("type ICtx } from '@threenative/core'", "type ICtx, type SceneFrame } from '@threenative/core'")
         .replace("  override enter() {", "  override enter(_ctx: ICtx): SceneFrame | undefined {")
         .replace("  exit() {", "  exit(_ctx: ICtx): void {")
@@ -1039,6 +1043,9 @@ export function createCast(`)
           "  const village = i < beachCount || i > reserve ? undefined : i === reserve ? villages[1] : villages[Math.floor((i - beachCount) / villagePatrols.length)]\n  const patrol = village ? (i === reserve ? [3, -2.6] : villagePatrols[(i - beachCount) % villagePatrols.length]) : [0, 0]");
       code = code.replace("/** @type {{kind:string,x:number,y?:number,z:number,time:number}[]} */",
         "/** @type {{kind:string,x:number,y?:number,z:number,time:number,surface?:string,yaw?:number,tracer?:boolean,tx?:number,ty?:number,tz?:number,incoming?:boolean,actor?:number,post?:number,index?:number,miss?:object}[]} */");
+      // A bare `undefined` field types as undefined in Scriptw (any in tsc): state the records.
+      code = code.replace("    memory: undefined, cover: undefined,",
+        "    /** @type {{x:number,z:number,until:number}|undefined} */\n    memory: undefined,\n    /** @type {{x:number,z:number,prone?:boolean,settled?:boolean}|undefined} */\n    cover: undefined,");
     }
     // Promise catch bindings only support String(); keep console output portable.
     code = code.replace(/\.catch\(console\.error\)/g, ".catch(error => console.error(String(error)))");
@@ -1163,7 +1170,7 @@ export function createCast(`)
         .replace("      const { x, z, yaw, hp, destroyedAt } = battle.tanks[i],\n        y = ground(x, z),\n        { body, paint } = models[i]",
           "      const info = battle.tanks[i]\n      const x = info.x as number, z = info.z as number, yaw = info.yaw as number,\n        hp = info.hp as number, destroyedAt = info.destroyedAt as number\n      const y = ground(x, z)\n      const { body, paint } = models[i]")
         .replace("    for (const e of battle.fresh.splice(0)) if (!e.incoming) impact(e.x, e.z, e.kind)",
-          "    const fresh = (battle.fresh as { incoming: boolean; x: number; z: number; kind: string }[]).splice(0)\n    for (const e of fresh) if (!e.incoming) impact(e.x, e.z, e.kind)")
+          "    const fresh = (battle.fresh as { incoming?: boolean; x: number; z: number; kind: string }[]).splice(0)\n    for (const e of fresh) if (!e.incoming) impact(e.x, e.z, e.kind)")
         .replace("        const r = e as typeof e & { yaw: number, tracer: boolean, tx: number, ty?: number, tz: number }",
           "        const r = e as unknown as { yaw: number; tracer: boolean; tx: number; ty?: number; tz: number }");
     }

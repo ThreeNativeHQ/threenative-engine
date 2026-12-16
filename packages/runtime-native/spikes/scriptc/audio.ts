@@ -210,6 +210,10 @@ class AudioClock {
   get currentTime(): number {
     return playerAudioTime();
   }
+  /** Web Audio's createBuffer: a game that synthesizes a clip fills it and plays it on the bus. */
+  createBuffer(numberOfChannels: number, length: number, sampleRate: number): AudioBuffer {
+    return new AudioBuffer({ numberOfChannels, length, sampleRate });
+  }
 }
 class Listener extends Object3D {
   readonly context = new AudioClock();
