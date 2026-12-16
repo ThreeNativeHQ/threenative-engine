@@ -1,5 +1,4 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -21,10 +20,18 @@ export async function loadProjectConfig(project) {
       `TN_CONFIG_MISSING: '${root}' has no threenative.config.ts, and a game does not build or start without it. Scaffold a project with \`npm create threenative@latest my-game\` and build with \`threenative build\`.`,
     );
   }
+  // Search the project's node_modules chain only: `createRequire(...).resolve` also sees the
+  // build host's NODE_PATH, so a checkout's hoisted package could validate a project that has none.
   let manifestPath;
-  try {
-    manifestPath = createRequire(join(root, 'package.json')).resolve('create-threenative/package.json');
-  } catch {
+  for (let directory = root; ; directory = dirname(directory)) {
+    const candidate = join(directory, 'node_modules', 'create-threenative', 'package.json');
+    if (existsSync(candidate)) {
+      manifestPath = candidate;
+      break;
+    }
+    if (dirname(directory) === directory) break;
+  }
+  if (manifestPath === undefined) {
     throw new Error(
       `TN_CONFIG_LOADER_MISSING: '${root}' has a threenative.config.ts but no create-threenative that can load it, so the config cannot be validated. Install it in the project (\`npm install -D create-threenative@latest\`), or scaffold with \`npm create threenative@latest my-game\`, then build with \`threenative build\`.`,
     );
