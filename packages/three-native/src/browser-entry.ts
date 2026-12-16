@@ -9,6 +9,7 @@
  */
 import catalogJson from "../api/catalog.json" with { type: "json" };
 import registry from "../api/native-registry.json" with { type: "json" };
+import unsupportedFields from "../api/unsupported-fields.json" with { type: "json" };
 import { DataUtils } from "./addons/data-utils.js";
 import { AnimationUtils, defineCreateInterpolant } from "./animation-utils.js";
 import { type IAudioEngine, defineAudioClasses } from "./audio.js";
@@ -59,6 +60,7 @@ import { defineRendererUtils } from "./renderer-utils.js";
 import { ShadowBaseNode } from "./shadow-node.js";
 import { ReadbackBuffer } from "./storage.js";
 import { defineTextureSources } from "./texture-sources.js";
+import { defineUnsupportedFieldWarnings } from "./unsupported-fields.js";
 
 // quality-allow: the JSON import is typed by its literal values, which ICatalog does not accept.
 const engineCatalog = catalogJson as unknown as ICatalog;
@@ -368,6 +370,8 @@ export async function bindWebEngine(
     updatePasses = passes.updateFramePasses;
     Object.assign(bound, passes);
   }
+  // After every class is bound, the JS-side render targets included.
+  defineUnsupportedFieldWarnings(unsupportedFields, bound);
   const exported = bindUpstreamExports(names, engineCatalog, bound);
   // three/webgpu's `TSL` is the three/tsl namespace (`export * as TSL`); here one namespace serves
   // all three modules, so it already holds every TSL name.

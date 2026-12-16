@@ -6,6 +6,7 @@
  *   tsx tests/compatibility/sweep.ts <tn-native-engine-abi-module.js> [--out report.json]
  *   tsx tests/compatibility/sweep.ts <module.js> --check tests/compatibility/sweep-baseline.json
  *   tsx tests/compatibility/sweep.ts <module.js> --write-baseline tests/compatibility/sweep-baseline.json
+ *                               (also rewrites api/unsupported-fields.json, the table of ignored renderer fields)
  *
  * A gap is a case upstream answers and the engine does not: the member is missing, it throws, or a
  * plain number, boolean or string answer differs. A case upstream itself throws on is not a gap.
@@ -580,6 +581,29 @@ export function runCases(
 // ---------------------------------------------------------------------------------------------
 
 /**
+ * The fields the renderer ignores (PRD-961), as `{ Class: [field, ...] }`: every `Class.field (read)`
+ * gap on a material, texture or render target. The engine warns once when a game writes one
+ * (`src/unsupported-fields.ts`), so the table is derived from the baseline and `--check` fails when
+ * the committed file drifts from it.
+ */
+export function unsupportedFieldTable(ids: readonly string[]): Record<string, string[]> {
+  const table: Record<string, string[]> = {};
+  for (const id of [...ids].sort()) {
+    const match = /^(\w+)\.(\w+) \(read\)$/.exec(id);
+    if (match === null || !/Material|Texture|RenderTarget/.test(match[1] ?? "")) continue;
+    if (/^is[A-Z]/.test(match[2] ?? "")) continue;
+    const fields = table[match[1] as string] ?? [];
+    fields.push(match[2] as string);
+    table[match[1] as string] = fields;
+  }
+  return table;
+}
+
+const FIELD_TABLE = path.join(PACKAGE_ROOT, "api", "unsupported-fields.json");
+const tableText = (ids: readonly string[]) =>
+  `${JSON.stringify(unsupportedFieldTable(ids), null, 2)}\n`;
+
+/**
  * The ratchet: a gap the baseline does not list is new; a listed gap whose case ran and passed is
  * fixed. A listed gap whose case no longer runs (a catalog type the generator cannot build) is
  * neither: it is reported as unrun, so a case that vanished cannot pass as a fix.
@@ -667,8 +691,11 @@ async function main(argv: readonly string[]): Promise<number> {
     );
 
   const write = flag("--write-baseline");
-  if (write !== null)
-    writeFileSync(write, `${JSON.stringify(gaps.map((gap) => gap.id).sort(), null, 2)}\n`);
+  if (write !== null) {
+    const ids = gaps.map((gap) => gap.id).sort();
+    writeFileSync(write, `${JSON.stringify(ids, null, 2)}\n`);
+    writeFileSync(FIELD_TABLE, tableText(ids));
+  }
 
   const check = flag("--check");
   if (check !== null) {
@@ -679,7 +706,12 @@ async function main(argv: readonly string[]): Promise<number> {
       process.stderr.write(`TN_SWEEP_FIXED ${id}: remove it from the baseline\n`);
     for (const id of unrun)
       process.stderr.write(`TN_SWEEP_UNRUN ${id}: the sweep no longer runs this case\n`);
-    if (fresh.length > 0 || fixed.length > 0 || unrun.length > 0) return 1;
+    const stale = readFileSync(FIELD_TABLE, "utf8") !== tableText(known);
+    if (stale)
+      process.stderr.write(
+        "TN_SWEEP_FIELD_TABLE_STALE api/unsupported-fields.json differs from the baseline: rerun with --write-baseline\n",
+      );
+    if (fresh.length > 0 || fixed.length > 0 || unrun.length > 0 || stale) return 1;
     process.stdout.write("TN_SWEEP_OK\n");
   }
   return 0;
