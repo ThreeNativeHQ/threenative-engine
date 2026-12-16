@@ -70,6 +70,10 @@ int main() {
             malformed.store(key.data(), key.size(), value.data(), value.size());
             require(!malformed.decode(*bad) && malformed.bytes() == 0, "a malformed payload is rejected and leaves the cache empty");
         }
+        blob.reset();
+        require(blob.armed() && blob.bytes() == 0 && blob.hits() == 0 && blob.misses() == 0 && blob.stores() == 0,
+                "reset clears every entry and counter and keeps the armed state");
+        require(blob.load(key.data(), key.size(), nullptr, 0) == 0, "a reset cache serves nothing");
         PipelineBlobCache bounded; bounded.arm(true);
         const std::string huge(kPipelineCacheMaxBytes, 'x');
         bounded.store(key.data(), key.size(), huge.data(), huge.size());

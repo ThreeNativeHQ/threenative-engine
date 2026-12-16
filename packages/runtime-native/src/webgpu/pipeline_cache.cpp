@@ -238,6 +238,7 @@ PipelineCacheWrite PipelineCacheStore::write(const uint8_t* bytes, size_t size) 
 }
 size_t PipelineBlobCache::load(const void* key, size_t keySize, void* value, size_t valueSize) {
     if (!armed_ || key == nullptr) return 0;
+    try { // a C callback: nothing may escape into Dawn; a failed lookup is a recompile
     std::lock_guard<std::mutex> lock(mutex_);
     const auto found = entries_.find(std::string(static_cast<const char*>(key), keySize));
     if (found == entries_.end()) {
@@ -249,18 +250,21 @@ size_t PipelineBlobCache::load(const void* key, size_t keySize, void* value, siz
     std::memcpy(value, found->second.data(), valueSize);
     ++hits_;
     return valueSize;
+    } catch (...) { return 0; }
 }
 
 void PipelineBlobCache::store(const void* key, size_t keySize, const void* value, size_t valueSize) {
     if (!armed_ || key == nullptr || value == nullptr || valueSize == 0) return;
     try {
+        // Both copies exist before the map changes, so an allocation failure leaves no empty entry.
         std::string k(static_cast<const char*>(key), keySize);
+        std::string v(static_cast<const char*>(value), valueSize);
         std::lock_guard<std::mutex> lock(mutex_);
         const auto found = entries_.find(k);
         const size_t replaced = found == entries_.end() ? 0 : 16 + found->first.size() + found->second.size();
         const size_t next = bytes_ - replaced + 16 + keySize + valueSize;
         if (next > kPipelineCacheMaxBytes) return; // bounded: the entry compiles again next launch
-        entries_[std::move(k)].assign(static_cast<const char*>(value), valueSize);
+        entries_.insert_or_assign(std::move(k), std::move(v));
         bytes_ = next;
         ++stores_;
     } catch (...) {} // a cache that cannot grow only costs a recompile
@@ -307,6 +311,15 @@ std::vector<uint8_t> PipelineBlobCache::encode() const {
         payload.insert(payload.end(), value.begin(), value.end());
     }
     return payload;
+}
+
+void PipelineBlobCache::reset() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    entries_.clear();
+    bytes_ = 8;
+    hits_ = 0;
+    misses_ = 0;
+    stores_ = 0;
 }
 
 size_t PipelineBlobCache::bytes() const {

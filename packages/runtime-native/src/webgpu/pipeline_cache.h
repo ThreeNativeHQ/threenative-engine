@@ -80,6 +80,9 @@ public:
     // Replaces every entry. A malformed payload is refused whole and leaves the cache empty.
     bool decode(const std::vector<uint8_t>& payload);
     std::vector<uint8_t> encode() const;
+    // Drops every entry and zeroes the counters; the armed state is unchanged. The cache is per
+    // process, so each runtime starts from this rather than from the previous runtime's compiles.
+    void reset();
     size_t bytes() const; // the encoded payload size; 0 while no entry is held
     uint64_t hits() const { return hits_; }
     uint64_t misses() const { return misses_; }

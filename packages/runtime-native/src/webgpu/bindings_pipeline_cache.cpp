@@ -183,7 +183,9 @@ void initPipelineCache(BindingsState* state) {
         try { qualifyAndLoad(state, false); }
         catch (...) { cache.reason = "disabled-unqualified-identity"; }
     } else {
-        // Armed before loading so an unqualified identity still caches within this process.
+        // Armed before loading so an unqualified identity still caches within this process. Reset
+        // first: an earlier runtime in this process must not leave entries or counters behind.
+        blob.reset();
         blob.arm(true);
         cache.mode = "attached";
         cache.emptyBytes = blob.bytes();
@@ -329,9 +331,12 @@ void releasePipelineCache(BindingsState* state) {
     cache.stopping = true;
     // The compiler workers are joined; join the snapshot before the state goes away.
     if (cache.persistence.valid()) settlePersistence(state);
-    if (cache.mode != "attached") return;
-    pipelineCacheSerializedBytes(state);
-    reportPipelineCacheState(state, "shutdown");
+    if (cache.mode == "attached") {
+        pipelineCacheSerializedBytes(state);
+        reportPipelineCacheState(state, "shutdown");
+    }
+    processPipelineBlobCache().arm(false);
+    processPipelineBlobCache().reset();
 #elif defined(MYSTRAL_WGPU_PIPELINE_CACHE)
     if (state == nullptr) return;
     auto& cache = state->pipelineCache;

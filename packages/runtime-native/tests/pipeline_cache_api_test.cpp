@@ -564,6 +564,29 @@ int main(int argc, char** argv) {
 
 #if defined(MYSTRAL_DAWN_BLOB_CACHE)
     // Dawn needs no raw-API probe: the host check above already compiled through its cache.
+    // The blob cache is process-wide, so a second sequential runtime must start from nothing:
+    // no entries, no counters, nothing served from the first runtime's compiles.
+    {
+        auto& blob = mystral::webgpu::processPipelineBlobCache();
+        const char* disabled = std::getenv("TN_PIPELINE_CACHE");
+        const bool controlArm = disabled != nullptr && std::string(disabled) == "0";
+        if (!controlArm) require(blob.bytes() > 0 && blob.stores() > 0, "the first runtime populated the process blob cache");
+        runtime.reset();
+        require(!blob.armed() && blob.bytes() == 0 && blob.hits() == 0 && blob.misses() == 0 && blob.stores() == 0,
+                "releasing the runtime disarms and clears the process blob cache");
+        // A unique app identity names a cache that cannot exist yet. Init only reads storage.
+        config.pipelineCacheAppIdentity = "pipeline-cache-sequential-" +
+            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+        config.pipelineCacheSourceIdentity = mystral::webgpu::pipelineCacheDigest(kHostPipelineScript);
+        auto second = mystral::Runtime::create(config);
+        require(second != nullptr, "create the second sequential runtime");
+        auto* state = static_cast<mystral::webgpu::BindingsState*>(second->getWebGPUBindingsState());
+        require(state != nullptr, "second runtime bindings state");
+        if (!controlArm) require(state->pipelineCache.loadOutcome == "missing", "the second runtime's own cache is missing");
+        require(blob.bytes() == 0 && blob.hits() == 0 && blob.misses() == 0 && blob.stores() == 0,
+                "a second sequential init with a missing cache starts empty with zero counters");
+        std::cerr << "sequential runtime blob cache: armed=" << blob.armed() << " bytes=" << blob.bytes() << '\n';
+    }
     std::cout << "native pipeline cache contract passed\n";
     return 0;
 #else

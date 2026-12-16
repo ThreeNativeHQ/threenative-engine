@@ -2941,7 +2941,9 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     tn_register_contract_test(threenative-cli-network-fs-test)
     # PRD-368: real independent relaunches through the host (missing, accepted, corrupt,
     # malformed, changed source, read-only, device loss and both disabled controls).
-    if(MYSTRAL_DAWN_BLOB_CACHE OR MYSTRAL_WGPU_PIPELINE_CACHE)
+    # Linux only: the verifier drives XDG_DATA_HOME and POSIX permissions, and the host persists only
+    # Vulkan caches with POSIX storage, so macOS (Metal) and Windows (D3D12) would always fail it.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (MYSTRAL_DAWN_BLOB_CACHE OR MYSTRAL_WGPU_PIPELINE_CACHE))
         find_program(TN_NODE_EXECUTABLE node REQUIRED)
         add_test(NAME threenative-pipeline-cache-relaunch-test
             COMMAND ${TN_NODE_EXECUTABLE} scripts/verify-pipeline-cache-relaunch.mjs
