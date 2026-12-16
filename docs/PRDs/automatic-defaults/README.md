@@ -12,7 +12,7 @@ Start with [994](PRD-994-standalone-asset-reuse.md). It has a deterministic test
 ## Existing work to reuse
 
 - [377](../assets/PRD-377-auto-lod-is-on-by-default.md) owns automatic LOD. [397](../assets/PRD-397-build-time-content-pipeline.md) measured runtime batching already. Revisit merging only with new evidence.
-- [991](../asset-loading-performance/PRD-991-startup-critical-path.md) owns startup measurement. [992](../asset-loading-performance/PRD-992-prepared-static-meshes.md) changes the packaged representation. [993](../asset-loading-performance/PRD-993-persistent-derived-assets.md) owns persistent generated buffers. These proposals can use the current formats and stores.
+- [991](../asset-loading-performance/PRD-991-startup-critical-path.md) owns startup measurement. [992](../BLOCKED/requires-measured-geometry-cost/PRD-992-prepared-static-meshes.md) changes the packaged representation. [993](../asset-loading-performance/PRD-993-persistent-derived-assets.md) owns persistent generated buffers. These proposals can use the current formats and stores.
 - [213](../performance/PRD-213-gpu-memory-is-accounted-and-bounded.md) owns GPU accounting. Cleanup here addresses who releases a resource.
 
 ## How to qualify a default

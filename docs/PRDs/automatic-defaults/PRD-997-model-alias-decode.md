@@ -21,7 +21,7 @@ Exclude custom loaders, external resources, per-path lightmaps, skins, animation
 
 ## Integration Ledger
 
-Cooked manifest aliases → `ctx.assets.model` → built-in loader on web and desktop → scene instances → existing asset release. Inspect the owned loader in `packages/runtime-native/src/engine/assets/gltf/` before adding storage. [992](../asset-loading-performance/PRD-992-prepared-static-meshes.md) remains responsible for changing file formats.
+Cooked manifest aliases → `ctx.assets.model` → built-in loader on web and desktop → scene instances → existing asset release. Inspect the owned loader in `packages/runtime-native/src/engine/assets/gltf/` before adding storage. [992](../BLOCKED/requires-measured-geometry-cost/PRD-992-prepared-static-meshes.md) remains responsible for changing file formats.
 
 ## Execution Phases
 
