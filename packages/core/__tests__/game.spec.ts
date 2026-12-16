@@ -2787,19 +2787,24 @@ describe("IGame", () => {
 
   it("does not enter a scene whose load finished after a newer goto", async () => {
     const entered: string[] = [];
+    const released: string[] = [];
     let resolveSlow: () => void = () => undefined;
     class Fast extends Scene {
       static override readonly initialState = {};
-      override enter(): void {
+      override enter(ctx: ICtx): void {
+        const name = `fast-${entered.length}`;
+        ctx.sceneResources?.own(name, () => released.push(name));
         entered.push("fast");
       }
     }
     class Slow extends Scene {
       static override readonly initialState = {};
-      override load(): Promise<void> {
-        return new Promise<void>((resolve) => {
+      override async load(ctx: ICtx): Promise<void> {
+        ctx.sceneResources?.own("early", () => released.push("early"));
+        await new Promise<void>((resolve) => {
           resolveSlow = resolve;
         });
+        ctx.sceneResources?.own("late", () => released.push("late"));
       }
       override enter(): void {
         entered.push("slow");
@@ -2814,9 +2819,11 @@ describe("IGame", () => {
     try {
       const slow = game.goto("slow");
       await game.goto("fast");
+      expect(released).toEqual(["fast-0", "early"]);
       resolveSlow();
       await slow;
       expect(entered).toEqual(["fast", "fast"]);
+      expect(released).toEqual(["fast-0", "early", "late"]);
       expect(game.sceneName).toBe("fast");
     } finally {
       game.stop();
@@ -2825,19 +2832,24 @@ describe("IGame", () => {
 
   it("does not enter a scene whose load finishes after the game stopped", async () => {
     const entered: string[] = [];
+    const released: string[] = [];
     let resolveSlow: () => void = () => undefined;
     class Fast extends Scene {
       static override readonly initialState = {};
-      override enter(): void {
+      override enter(ctx: ICtx): void {
+        const name = `fast-${entered.length}`;
+        ctx.sceneResources?.own(name, () => released.push(name));
         entered.push("fast");
       }
     }
     class Slow extends Scene {
       static override readonly initialState = {};
-      override load(): Promise<void> {
-        return new Promise<void>((resolve) => {
+      override async load(ctx: ICtx): Promise<void> {
+        ctx.sceneResources?.own("early", () => released.push("early"));
+        await new Promise<void>((resolve) => {
           resolveSlow = resolve;
         });
+        ctx.sceneResources?.own("late", () => released.push("late"));
       }
       override enter(): void {
         entered.push("slow");
@@ -2854,6 +2866,7 @@ describe("IGame", () => {
     resolveSlow();
     await slow;
     expect(entered).toEqual(["fast"]);
+    expect(released).toEqual(["fast-0", "early", "late"]);
   });
 
   it("cancels the startup stall watch when stopped before readiness", async () => {

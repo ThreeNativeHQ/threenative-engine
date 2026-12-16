@@ -5,6 +5,7 @@ import {
   CylinderGeometry,
   Group,
   Mesh,
+  MeshBasicMaterial,
   type MeshStandardMaterial,
   type Object3D,
   PlaneGeometry,
@@ -249,6 +250,56 @@ describe("asset lifetime across a scene change", () => {
       geometries: 0,
       textures: 0,
     });
+  });
+
+  it("keeps borrowed textures and caller-owned releases available to both consumers", async () => {
+    const shared = new Texture();
+    const releaseShared = vi.spyOn(shared, "dispose");
+    const releaseOwned = vi.fn();
+    const releaseCaller = vi.fn();
+    const report = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const canvas = testCanvas();
+    const consumers: MeshBasicMaterial[] = [];
+    class Consumer extends Scene {
+      static override readonly initialState = {};
+      override async load(ctx: ICtx): Promise<void> {
+        const borrowed = await ctx.assets.texture("shared.png");
+        consumers.push(new MeshBasicMaterial({ map: borrowed }));
+        ctx.sceneResources?.own("consumer", releaseOwned);
+        ctx.sceneResources?.own("manual", releaseCaller, "caller");
+      }
+    }
+    const game = defineGame({
+      assets: { texture: async () => shared },
+      renderer: {
+        canvas,
+        preferWebGPU: false,
+        webgl2Factory: () => ({
+          domElement: canvas,
+          render: () => undefined,
+          setSize: () => undefined,
+        }),
+      },
+      scenes: { first: Consumer, second: Consumer },
+      start: "first",
+    });
+    try {
+      await game.start();
+      await game.goto("second");
+      expect(consumers.map((consumer) => consumer.map)).toEqual([shared, shared]);
+      expect(releaseShared).not.toHaveBeenCalled();
+      expect(releaseOwned).toHaveBeenCalledTimes(1);
+      expect(releaseCaller).not.toHaveBeenCalled();
+      expect(report).toHaveBeenCalledWith("TN_SCENE_CLEANUP_CALLER_OWNED", {
+        generation: 1,
+        label: "manual",
+      });
+    } finally {
+      game.stop();
+      for (const consumer of consumers) consumer.dispose();
+      releaseShared.mockRestore();
+      report.mockRestore();
+    }
   });
 
   it("sees the growth an exit path that does not release leaves behind", async () => {

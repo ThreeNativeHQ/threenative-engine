@@ -8,6 +8,7 @@ import { Registry } from "./entities.js";
 import {
   type IBootPhase,
   type ILoopPhase,
+  SceneScope,
   clearScene,
   runAll,
   throwFirst,
@@ -1001,8 +1002,8 @@ export async function startGameWorld<TState extends object, TPhysics>(
   // `document` it does not have. A runtime with neither has nothing to listen to.
   game.cleanup.push(
     installApplicationLifecycle({
-      paused: () => game.scene?.applicationPaused(ctx),
-      resumed: () => game.scene?.applicationResumed(ctx),
+      paused: () => game.scene?.applicationPaused(game.sceneScope?.ctx ?? ctx),
+      resumed: () => game.scene?.applicationResumed(game.sceneScope?.ctx ?? ctx),
     }),
   );
   // The scene-owned registries. Pushed after the autobatcher, so they empty before it resets (the
@@ -1182,12 +1183,18 @@ export async function startScenes<TState extends object, TPhysics>(
     );
   });
   game.cleanup.push(() => {
-    try {
-      if (game.sceneEntered) game.scene?.exit(ctx);
-    } finally {
-      game.sceneFrame = undefined;
-      game.sceneEntered = false;
-    }
+    const scope = game.sceneScope;
+    const entered = scope?.entered ?? game.sceneEntered;
+    game.sceneScope = undefined;
+    game.sceneFrame = undefined;
+    game.sceneEntered = false;
+    const failures = runAll([
+      () => {
+        if (entered) game.scene?.exit(scope?.ctx ?? ctx);
+      },
+    ]);
+    failures.push(...(scope?.close() ?? []));
+    throwFirst(failures);
   });
   // Pushed last of all, so the loop stops before anything it drives is released.
   game.cleanup.push(() => gameLoop.stop());
@@ -1228,9 +1235,11 @@ export async function startScenes<TState extends object, TPhysics>(
     gameLoop.setHeld(true);
     gameLoop.start();
   };
+  const scope = new SceneScope(ctx, game.sceneGeneration, game.sceneResourceStats);
+  game.sceneScope = scope;
   try {
     timeline.loadStartedMs ??= now();
-    const loaded = scene.load(ctx);
+    const loaded = scene.load(scope.ctx);
     startHeldLoop();
     if (loaded !== undefined) await loaded;
     settleLoaded();
@@ -1240,7 +1249,6 @@ export async function startScenes<TState extends object, TPhysics>(
     // A runner's describe waits on these: answer it with the failure now, as every other start
     // failure below does, instead of leaving it to run out its whole handshake budget.
     for (const startGate of startGates) startGate.rejectEntered(error);
-    game.teardown();
     throw error;
   }
   if (game.aborted) {
@@ -1270,7 +1278,8 @@ export async function startScenes<TState extends object, TPhysics>(
     game.onStartSceneEntered = () => {
       for (const startGate of startGates) startGate.resolveEntered();
     };
-    game.enterScene(scene, ctx);
+    if (game.sceneScope === scope) game.enterScene(scene, scope.ctx);
+    else if (game.sceneEntered) game.onStartSceneEntered?.();
     timeline.enteredMs ??= now();
     // The scene's loads are done: what the spawn camera sees refines behind the cover, so a
     // texture on screen at the reveal is not its mip tail (and exposure meters the real image).
@@ -1280,7 +1289,6 @@ export async function startScenes<TState extends object, TPhysics>(
     });
   } catch (error) {
     for (const startGate of startGates) startGate.rejectEntered(error);
-    game.teardown();
     throw error;
   }
   if (game.aborted) {

@@ -6,9 +6,11 @@ import type { IThreeNativeConfig } from "./config.js";
 import type { IFrameBudgetOptions, IFrameBudgetWindow } from "./frame-budget.js";
 import {
   type IBootGame,
+  SceneScope,
   clearScene,
   createBootGame,
   drainCleanup,
+  runAll,
   throwFirst,
 } from "./game-boot-phase.js";
 import { startFrameLoop } from "./game-frame-loop.js";
@@ -568,40 +570,36 @@ class GameImpl<TState extends object, TPhysics> implements IGame<TState, TPhysic
     this.#boot.beforeRenderCallbacks.clear();
     this.#boot.interpolation?.clear();
     this.#boot.interpolation?.track(ctx.camera);
-    this.#boot.scene?.exit(ctx);
-    this.#boot.pointerEvents?.clear();
-    this.#boot.sceneEntered = false;
-    this.#boot.scheduler?.clear();
-    this.#boot.entities?.clear();
-    for (const plugin of this.#boot.config.plugins ?? []) {
-      if (typeof plugin !== "function") plugin.sceneExit?.(ctx);
-    }
-    // The projection holds batches built from the outgoing scene's geometry. Released before the
-    // scene is cleared, so a scene change cannot leave the next level drawing the last one's
-    // props — and released rather than rebuilt, because every source it referenced is about to go.
-    this.#boot.projection?.dispose();
-    // Put back anything the cull hid before the outgoing scene is cleared, so a scene change never
-    // leaves an object invisible if the game keeps a reference to it.
-    this.#boot.cameraCull?.restore();
-    this.#boot.autoBatch?.reset();
-    clearScene(ctx.scene, this.#boot.computeDriven);
+    const generation = this.#boot.sceneGeneration;
+    const failures = this.#exitTransitionScene(ctx);
+    throwFirst(failures);
+    if (this.#boot.aborted || this.#boot.sceneGeneration !== generation) return Promise.resolve();
     const scene = new SceneType();
+    const scope = new SceneScope(ctx, generation, this.#boot.sceneResourceStats);
     this.#boot.scene = scene;
+    this.#boot.sceneScope = scope;
     this.#boot.sceneName = name;
     // This scene change's bar starts at 0 here, and the asset requests the load makes are what
     // move it: `ctx.sceneLoad.progress`.
     this.#boot.sceneLoad?.begin();
+    const fail = (error: unknown): never => {
+      if (this.#boot.sceneScope === scope) {
+        for (const cleanupError of this.#exitTransitionScene(ctx, false))
+          console.error("TN_SCENE_EXIT_FAILED", cleanupError);
+      }
+      throw error;
+    };
     let loaded: ReturnType<Scene<TState, TPhysics>["load"]>;
     try {
-      loaded = scene.load(ctx);
+      loaded = scene.load(scope.ctx);
     } catch (error) {
-      reportSceneLoadFailure(error);
-      throw error;
+      if (this.#boot.sceneScope === scope) reportSceneLoadFailure(error);
+      return fail(error);
     }
-    const transition =
-      loaded === undefined
-        ? this.#enterTransitionScene(scene, ctx)
-        : Promise.resolve(loaded).then(() => this.#enterTransitionScene(scene, ctx));
+    const enter = (): Promise<void> => this.#enterTransitionScene(scene, ctx, scope.ctx);
+    const transition = (loaded === undefined ? enter() : Promise.resolve(loaded).then(enter)).catch(
+      fail,
+    );
     const settled = (): void => {
       if (this.#boot.pendingSceneEnter === transition) this.#boot.pendingSceneEnter = undefined;
     };
@@ -611,13 +609,47 @@ class GameImpl<TState extends object, TPhysics> implements IGame<TState, TPhysic
     // nothing outstanding (midway-open-pacific on the Wasm engine).
     void transition.then(settled, (error: unknown) => {
       settled();
+      if (this.#boot.aborted || this.#boot.sceneGeneration !== generation) return;
       reportLaunchFailure({
         kind: "scene-load-failed",
         message: `Scene '${name}' failed to load: ${error instanceof Error ? error.message : String(error)}`,
       });
     });
-    this.#boot.pendingSceneEnter = transition;
+    if (this.#boot.sceneScope === scope) this.#boot.pendingSceneEnter = transition;
     return transition;
+  }
+
+  #exitTransitionScene(ctx: ICtx<TState, TPhysics>, exit = true): unknown[] {
+    const boot = this.#boot;
+    const scope = boot.sceneScope;
+    const scene = boot.scene;
+    const generation = boot.sceneGeneration;
+    boot.scene = undefined;
+    boot.sceneScope = undefined;
+    boot.sceneEntered = false;
+    boot.sceneFrame = undefined;
+    const failures = runAll([
+      () => {
+        if (exit) scene?.exit(scope?.ctx ?? ctx);
+      },
+    ]);
+    failures.push(...(scope?.close() ?? []));
+    if (boot.aborted || boot.sceneGeneration !== generation) return failures;
+    failures.push(
+      ...runAll([
+        () => boot.pointerEvents?.clear(),
+        () => boot.scheduler?.clear(),
+        () => boot.entities?.clear(),
+        ...(boot.config.plugins ?? []).map((plugin) => () => {
+          if (typeof plugin !== "function") plugin.sceneExit?.(ctx);
+        }),
+        () => boot.projection?.dispose(),
+        () => boot.cameraCull?.restore(),
+        () => boot.autoBatch?.reset(),
+        () => clearScene(ctx.scene, boot.computeDriven),
+      ]),
+    );
+    return failures;
   }
 
   #enterScene(scene: Scene<TState, TPhysics>, ctx: ICtx<TState, TPhysics>): boolean {
@@ -629,6 +661,7 @@ class GameImpl<TState extends object, TPhysics> implements IGame<TState, TPhysic
     if (this.#boot.scene !== scene) return false;
     this.#boot.sceneFrame = typeof frame === "function" ? frame : undefined;
     this.#boot.sceneEntered = true;
+    if (this.#boot.sceneScope !== undefined) this.#boot.sceneScope.entered = true;
     // What `enter()` built is what the warm-up compiles and the first frame draws, so it merges
     // now, before either: no frame is ever drawn unmerged, and the compile counts merged meshes,
     // not every source. Anything that moves afterwards is given back by the guard.
@@ -646,12 +679,13 @@ class GameImpl<TState extends object, TPhysics> implements IGame<TState, TPhysic
   async #enterTransitionScene(
     scene: Scene<TState, TPhysics>,
     ctx: ICtx<TState, TPhysics>,
+    sceneCtx: ICtx<TState, TPhysics>,
   ): Promise<void> {
     // A load can finish after the game moved on or stopped. Check before `enter()`, because an
     // entry hook mutates the live Three.js scene and no later check can undo that. The check
     // inside `#enterScene` stays: an entry hook may itself navigate.
     if (this.#boot.aborted || this.#boot.ctx !== ctx || this.#boot.scene !== scene) return;
-    if (!this.#enterScene(scene, ctx)) return;
+    if (!this.#enterScene(scene, sceneCtx)) return;
     const renderer = this.#boot.renderer;
     const nodes = this.#boot.computeDriven.warmupNodes;
     // Before startup readiness has begun, its own warm-up bakes the entered scene's environment.
@@ -811,6 +845,7 @@ class GameImpl<TState extends object, TPhysics> implements IGame<TState, TPhysic
     // the original cause, is thrown once all have run and the leak check has completed.
     const failures = drainCleanup(boot.cleanup);
     boot.scene = undefined;
+    boot.sceneScope = undefined;
     boot.ctx = undefined;
     boot.sceneLoad = undefined;
     boot.hasDepthCoupledOutput = false;

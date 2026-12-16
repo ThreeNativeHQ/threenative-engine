@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-996 — Release scene-owned resources on every exit path
 
-**Status:** NOT STARTED
+**Status:** PARTIAL
 **Priority:** P1 — Scene switches, interrupted loads and shutdown need the same release guarantees.
 **Complexity:** 5 (MEDIUM) — 11+ files across kits plus asynchronous scene transitions. No risk override.
 **Depends on:** None
@@ -26,11 +26,11 @@ Release after the scene's exit hook at the current safe disposal boundary. Drain
 ## Execution Phases
 
 #### Phase 1: Close a generation safely
-**Status:** NOT STARTED
+**Status:** DONE
 
-- [ ] Scene change and stop drain owned resources once in reverse dependency order even when a disposer throws. proof: `pnpm exec vitest run packages/core/__tests__/game-stop-order.spec.ts` with a release trace.
-- [ ] A rejected or superseded load releases its late result without touching the replacement. proof: `pnpm exec vitest run packages/core/__tests__/game.spec.ts` with deferred promises.
-- [ ] Shared and caller-owned resources remain usable after exit. proof: `pnpm exec vitest run packages/core/__tests__/asset-lifetime.spec.ts` with two consumers.
+- [x] Scene change and stop drain owned resources once in reverse dependency order even when a disposer throws. proof: `pnpm exec vitest run packages/core/__tests__/game-stop-order.spec.ts` with a release trace. Passed in the focused core run (104 tests across 3 files).
+- [x] A rejected or superseded load releases its late result without touching the replacement. proof: `pnpm exec vitest run packages/core/__tests__/game.spec.ts` with deferred promises. Passed in the focused core run (104 tests across 3 files).
+- [x] Shared and caller-owned resources remain usable after exit. proof: `pnpm exec vitest run packages/core/__tests__/asset-lifetime.spec.ts` with two consumers. Passed in the focused core run (104 tests across 3 files).
 
 #### Phase 2: Remove paired cleanup from kits
 **Status:** NOT STARTED
