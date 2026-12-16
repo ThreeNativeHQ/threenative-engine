@@ -7,7 +7,6 @@ import { type IMannequin, type IPilot, createPilot } from "../pilot.js";
 import { emitPlaytestEvent } from "../playtest-events.js";
 import { type ICraft, createBeltCraft, createGliderCraft } from "../render/aircraft.js";
 import { createChaseCamera } from "../render/camera.js";
-import { cloudTextures, primeCloudTextures } from "../render/clouds.js";
 import { setupLighting } from "../render/lighting.js";
 import { createLoadingScreen } from "../render/loading.js";
 import { createRings, createThermals, createWindSocks } from "../render/markers.js";
@@ -18,7 +17,7 @@ import {
   isWebGLFallbackRenderer,
   materialLightingEnabled,
 } from "../render/quality.js";
-import { setupSky } from "../render/sky.js";
+import { prepareSky, setupSky } from "../render/sky.js";
 import { createWorld } from "../render/terrain.js";
 import { Attempt } from "../sim/attempt.js";
 import { GLIDER_RINGS, LAUNCH, PAD, type Vehicle, windAt } from "../sim/world.js";
@@ -102,7 +101,8 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   override async load(ctx: GameCtx): Promise<void> {
     // One rig for the pilot: the combat mannequin (Quaternius' Universal Animation Library, CC0).
     this.#mannequin = await ctx.assets.model<IMannequin>("mannequin-combat.glb");
-    primeCloudTextures(await ctx.assets.memo("clouds", () => cloudTextures()));
+    // Sky preparation stays behind the generated sky path, which knows which cloud data it needs.
+    await prepareSky(ctx.assets.memo);
     setupSky(ctx.scene, ctx.renderer.softwareAdapter !== undefined);
     this.#environmentSample = await sampleEnvironment(ctx.renderer.raw, ctx.scene, {
       mobile: isMobile(),

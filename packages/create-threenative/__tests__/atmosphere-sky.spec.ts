@@ -210,3 +210,29 @@ describe("atmosphere kits on a software adapter", () => {
     for (const call of calls) expect(call, call).toMatch(/softwareAdapter/u);
   });
 });
+
+describe("atmosphere kits prepare clouds behind the sky path", () => {
+  it("uses prepareSky from every scene that sets the sky up and never primes clouds from a scene", () => {
+    const root = path.join(import.meta.dirname, "..", "templates");
+    const kits = readdirSync(root).filter((kit) =>
+      existsSync(path.join(root, kit, "src/render/atmosphere.ts")),
+    );
+    expect(kits.length).toBeGreaterThan(20);
+    for (const kit of kits) {
+      const sky = readFileSync(path.join(root, kit, "src/render/sky.ts"), "utf8");
+      expect(sky, `${kit}/sky.ts`).toContain("export async function prepareSky");
+      expect(sky, `${kit}/sky.ts`).toContain("memoizeClouds: true");
+      expect(sky, `${kit}/sky.ts`).toContain(
+        "prepareCloudTextures(memo, CLOUD_SEED, !SKY_OPTIONS.memoizeClouds)",
+      );
+      const scenes = path.join(root, kit, "src/scenes");
+      for (const file of readdirSync(scenes).filter((name) => name.endsWith(".ts"))) {
+        const source = readFileSync(path.join(scenes, file), "utf8");
+        expect(source, `${kit}/${file}`).not.toContain("primeCloudTextures");
+        expect(source, `${kit}/${file}`).not.toContain('ctx.assets.memo("clouds"');
+        if (source.includes("setupSky("))
+          expect(source, `${kit}/${file}`).toContain("prepareSky(ctx.assets.memo)");
+      }
+    }
+  });
+});
