@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
@@ -830,6 +830,51 @@ describe("perf-live", () => {
       expect(await tab([{ ...sample, p50: 0 }])).toContain("invalid");
       expect(await tab([{ ...sample, p95: 9 }])).toContain("invalid");
       expect(await ledgerTab("strata", "/nonexistent/results.json")).toContain("pending");
+    });
+
+    it("keeps failed Strata web probes separate from native baselines", async () => {
+      const file = await ledgerFile(
+        JSON.stringify({
+          schemaVersion: 1,
+          updated: "2026-12-15T00:00:00Z",
+          status: "pending",
+          next: "Walk",
+          runs: [],
+        }),
+      );
+      const dir = path.join(path.dirname(file), "raw", "probe");
+      await mkdir(dir, { recursive: true });
+      const report = {
+        scenario: "strata-terrain-loop",
+        target: "web",
+        clock: "wall-clock",
+        pass: false,
+        capture: {
+          adapter: { vendor: "nvidia", architecture: "turing" },
+          rendererKind: "webgpu",
+          viewport: { width: 1280, height: 720 },
+        },
+        observations: {
+          signalSeries: [
+            { label: "reveal-plus-3s", tick: 10 },
+            { label: "walk", tick: 50 },
+          ],
+          console: [5, 15, 25, 55].map((tick) => ({
+            text: `TN_FRAME_BUDGET:${JSON.stringify({
+              window: tick,
+              counters: { simulationTick: tick },
+              surface: { compiling: false },
+              gpu: { samples: 1, p50: tick },
+            })}`,
+          })),
+        },
+      };
+      await writeFile(path.join(dir, "report.full.json"), JSON.stringify(report));
+      const html = await ledgerTab("strata", file);
+      expect(html).toContain("Baseline pending");
+      expect(html).toContain("Failed gate");
+      expect(html).toContain("25.00 ms");
+      expect(html).not.toContain("55.00 ms");
     });
 
     it("renders the CI speed and asset perf ledgers live", async () => {

@@ -5444,3 +5444,13 @@ Recorded passes survive a camera turn. Judge: recording plus shadow encode CPU p
 | L1-10 | the web engine compiles the stable passes out | renderer.cpp/.h, render_database.cpp/.h, web_host.cpp | Wasm threads 4,268,326 → 4,193,163 bytes (limit 4,194,304) | web host ABI 6 → 5; native unchanged, ctest 88/88 related | keep | b5021ba1d |
 | L1-11 | a batch draw keeps its member's id (review: the group id moved three's coplanar tie-break on both builds) | render_database.cpp, renderer.cpp | Midway native 0.142 → 0.116 ms mean (18%, 3 pairs, load 6-18) | frame p50 50.2 → 50.3 ms, p95 64.3 → 60.7; `batch_keeps_member_id` red-green | keep | bdaf08599 |
 
+
+## Performance loop — PRD-994
+
+Strata forest, base `8286c50210`, RTX 2080 driver 620.85.02, 1280 × 720 private Xvfb. Freeze the Strata walk and loop scenarios, playtest runner, assets, camera, quality and frame meters. Only engine mechanisms may change after baseline qualification. Hold out the stream scenario. See [replay](../../packages/terrain/docs/PRDs/P1/PRD-994-strata-open-world-performance.md#replay).
+
+| ID | Workload | Observation | Verdict |
+| --- | --- | --- | --- |
+| L0-1 | Native walk | Fixed swim clip key and absent player model. Host cff9251b reported 17 fragment textures over the 16 limit, then Vulkan device loss at present 775. | Invalid baseline |
+| L0-2 | Browser walk | Fixed-step 54.56 m passed. Wall clock had 462 contact samples before the 300-sample assertion. | Correctness only |
+| L0-3 | Browser wall-clock loop | Three passes, 34 GPU readings each between reveal and walk labels. GPU p50 25.15 / 28.27 / 33.15 ms, p95 30.97 / 35.77 / 43.81 ms. Main p50 22.00 / 22.90 / 29.20 ms. | Diagnostic only. 8.00 ms spread under variable load. Requalify native before paired changes. |

@@ -263,6 +263,14 @@ it("delivers flat descriptors, tables, raw masks and prop packages through Vite 
           : contents.get(path.basename(file.fileName)),
       );
     await execute("scripts/prep/stage-native-assets.mjs");
+    const manifest = JSON.parse(
+      readFileSync(path.join(project, "assets/assets.manifest.json"), "utf8"),
+    );
+    expect(manifest.entries["mannequin.glb"]).toEqual({
+      output: "mannequin.glb",
+      bytes: "mannequin".length,
+    });
+    expect(readFileSync(path.join(project, "assets/mannequin.glb"), "utf8")).toBe("mannequin");
     for (const [name, content] of [
       ["basis_transcoder.js", "first-js"],
       ["basis_transcoder.wasm", "first-wasm"],

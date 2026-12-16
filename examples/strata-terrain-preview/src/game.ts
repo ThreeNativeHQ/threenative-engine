@@ -70,7 +70,7 @@ import { START_WORLD, WORLD_ORDER, WORLD_SELECT, loadBakedWorld } from "./worlds
  * The same rig's two swim clips (Universal Animation Library 1, CC0; see CREDITS.md). They are
  * authored with the root on the waterline, so a swimming figure's root rides the water surface.
  */
-const SWIM_CLIPS = new URL("./world/mannequin-swim.glb", import.meta.url).href;
+const SWIM_CLIPS = "mannequin-swim.glb";
 
 export function terrainScene(world: WorldName): new () => Scene<TerrainState, IPhysicsContext> {
   // What the game resolves this world from: its validated rules, and the look it is graded under.
