@@ -14,11 +14,13 @@ export interface IMemorySample {
   readonly label: string;
   readonly jsHeapBytes?: number;
   readonly wasmHeapBytes?: number;
+  readonly workerJsHeapBytes?: number;
   readonly rssBytes?: number;
   readonly rssPeakBytes?: number;
 }
 
 const BYTES_PER_MB = 1024 * 1024;
+const WORKER_ANSWER_MS = 3000;
 
 export function memoryOutFile(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const file = env[MEMORY_OUT_ENV];
@@ -35,16 +37,40 @@ export function rssSample(label: string, pid: number, procRoot = "/proc"): IMemo
   return { label, rssBytes: Math.round(rssMb * BYTES_PER_MB), rssPeakBytes: Math.round(rssPeakMb * BYTES_PER_MB) };
 }
 
-/** The page's JS heap after a collection, and the engine's Wasm memory when the page exposes it. */
+/**
+ * The page's JS heap after a collection, plus what its dedicated workers report. A worker-hosted
+ * game keeps its heap and its Wasm memory off the page's thread, so `jsHeapBytes` is the page's own
+ * (collected, exact) and `workerJsHeapBytes` is the sum of each worker's `performance.memory` (not
+ * collected, and coarser unless Chromium runs with `--enable-precise-memory-info`). The engine's
+ * Wasm memory is the largest `__tnWasmMemoryBytes()` any context exposes: pthreads share one
+ * memory, so a sum would count it once per thread.
+ */
 export async function browserMemorySample(label: string, page: Page): Promise<IMemorySample> {
   const session = await page.context().newCDPSession(page);
   try {
     await session.send("HeapProfiler.collectGarbage");
     const { usedSize } = await session.send("Runtime.getHeapUsage");
-    const wasm = await page.evaluate(
-      () => (globalThis as { __tnWasmMemoryBytes?: () => number }).__tnWasmMemoryBytes?.(),
-    );
-    return { jsHeapBytes: usedSize, label, ...(typeof wasm === "number" && wasm > 0 ? { wasmHeapBytes: wasm } : {}) };
+    const read = () => ({
+      js: (performance as { memory?: { usedJSHeapSize?: number } }).memory?.usedJSHeapSize,
+      wasm: (globalThis as { __tnWasmMemoryBytes?: () => number }).__tnWasmMemoryBytes?.(),
+    });
+    // A pthread parked in Atomics.wait never answers; give each worker a moment and skip the silent ones.
+    const answer = <T>(work: Promise<T>): Promise<T | undefined> =>
+      Promise.race([work, new Promise<undefined>((resolve) => setTimeout(resolve, WORKER_ANSWER_MS))]);
+    const readings = [
+      await page.evaluate(read),
+      ...(await Promise.all(page.workers().map((worker) => answer(worker.evaluate(read))))).filter(
+        (reading): reading is ReturnType<typeof read> => reading !== undefined,
+      ),
+    ];
+    const workers = readings.slice(1).map((reading) => reading.js).filter((js): js is number => typeof js === "number" && js > 0);
+    const wasm = Math.max(0, ...readings.map((reading) => (typeof reading.wasm === "number" ? reading.wasm : 0)));
+    return {
+      jsHeapBytes: usedSize,
+      label,
+      ...(wasm > 0 ? { wasmHeapBytes: wasm } : {}),
+      ...(workers.length > 0 ? { workerJsHeapBytes: workers.reduce((sum, js) => sum + js, 0) } : {}),
+    };
   } finally {
     await session.detach();
   }

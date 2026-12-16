@@ -5,17 +5,18 @@
  * `TN_PLAYTEST_MEMORY_OUT`. The restart scenario labels its settled points `restarted-1` to
  * `restarted-20`. This reads that log:
  *
- *   pnpm exec tsx scripts/restart-memory.ts <memory.jsonl> <jsHeapBytes|wasmHeapBytes|rssBytes>
+ *   pnpm exec tsx scripts/restart-memory.ts <memory.jsonl> <jsHeapBytes|workerJsHeapBytes|wasmHeapBytes|rssBytes>
  *   pnpm exec tsx scripts/restart-memory.ts --pairs <counter> <a.jsonl> <b.jsonl> ... (five A/A pairs)
  */
 import { readFileSync } from "node:fs";
 
-export type MemoryKey = "jsHeapBytes" | "rssBytes" | "wasmHeapBytes";
+export type MemoryKey = "jsHeapBytes" | "rssBytes" | "wasmHeapBytes" | "workerJsHeapBytes";
 
 export interface IMemorySample {
   readonly label: string;
   readonly jsHeapBytes?: number;
   readonly wasmHeapBytes?: number;
+  readonly workerJsHeapBytes?: number;
   readonly rssBytes?: number;
   /** The host's own high-water mark (`VmHWM`), which sees peaks between two labelled steps. */
   readonly rssPeakBytes?: number;
