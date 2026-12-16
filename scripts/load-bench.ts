@@ -4,7 +4,8 @@
  * (the same profile, browser relaunched), served the way a production host serves it.
  *
  *   pnpm bench:load --prepare <out> [--kit collectathon]   scaffold from local packages, build
- *   pnpm bench:load --dist <out>/dist [--runs 5] [--network 20000:40] [--json]
+ *   pnpm bench:load --pair <a.json> <b.json>   pin median and same-build spread of two --json runs
+ *   pnpm bench:load --dist <out>/dist [--page main.html] [--runs 5] [--network 20000:40] [--json]
  *     [--cpu-profile <file.cpuprofile>] [--asset-trace]
  *     the first repeat visit's main-thread CPU profile; --asset-trace reports the blocking
  *     startup interval and its unexplained remainder from the opt-in TN_ASSET trace
@@ -13,13 +14,14 @@
  * `_headers` file, so the result reads the bytes and cache rules a player gets, not a dev server's.
  * A software WebGPU adapter fails the run: its timings describe a CPU rasteriser.
  */
-import { spawn } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { type IncomingMessage, type ServerResponse, createServer } from "node:http";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import path from "node:path";
-import { chromium } from "@playwright/test";
+import { type Request, chromium } from "@playwright/test";
 import { WEBGPU_BROWSER_ARGS } from "../packages/playtest/src/runner/browser.js";
 
 const READY = "globalThis.__TN_STARTUP_READY__ === true && performance.now()";
@@ -30,6 +32,8 @@ export interface ILoadRun {
   readonly readyMs: number;
   readonly requests: number;
   readonly wireBytes: number;
+  /** Response body bytes by the ready boundary, split from fetches still pending there. */
+  readonly delivery: IDeliveryVisit;
   readonly stages: Readonly<Record<string, number>>;
   readonly blockingMs?: number;
   readonly unexplainedMs?: number;
@@ -218,6 +222,98 @@ function traceRecordFromPayload(payload: unknown): IStartupTraceRecord {
   };
 }
 
+/** What must match between the two samples of a control pair, and between pairs. */
+export interface IDeliveryIdentity {
+  readonly adapter: string;
+  readonly commit: string;
+  readonly distSha256: string;
+  readonly host: string;
+  readonly kit: string;
+  readonly network: string;
+  readonly viewport: string;
+}
+
+/** Response body bytes of one visit: finished by ready, still pending at ready, and the server's own log. */
+export interface IDeliveryVisit {
+  readonly bodyBytes: number;
+  readonly pendingBytes: number;
+  readonly pendingRequests: number;
+  readonly requests: number;
+  /** Body bytes the production server logged for the same requests. */
+  readonly serverBytes: number;
+}
+
+export interface IDeliverySample {
+  readonly identity: IDeliveryIdentity;
+  readonly first: IDeliveryVisit;
+  readonly repeat: IDeliveryVisit;
+}
+
+export const DELIVERY_PAIRS = 5;
+const VISIT_METRICS = ["bodyBytes", "pendingBytes", "pendingRequests", "requests"] as const;
+const IDENTITY_FIELDS = [
+  "kit",
+  "commit",
+  "distSha256",
+  "adapter",
+  "viewport",
+  "network",
+  "host",
+] as const;
+
+function checkVisit(visit: unknown, where: string): asserts visit is IDeliveryVisit {
+  const value = visit as Record<string, unknown> | undefined;
+  for (const key of [...VISIT_METRICS, "serverBytes"] as const) {
+    const number = value?.[key];
+    if (typeof number !== "number" || !Number.isFinite(number) || number < 0)
+      throw new Error(`TN_LOAD_BENCH_SAMPLE: ${where} has no finite ${key}.`);
+  }
+  const { bodyBytes, pendingBytes, serverBytes } = visit as IDeliveryVisit;
+  if (bodyBytes + pendingBytes !== serverBytes)
+    throw new Error(
+      `TN_LOAD_BENCH_RECONCILE: ${where} client ${bodyBytes}+${pendingBytes} pending bytes differ from the server log ${serverBytes}.`,
+    );
+}
+
+/**
+ * The median and the largest same-build absolute difference of each byte metric over five
+ * control pairs. Fewer than five pairs, a missing or non-finite sample, a pair whose two samples
+ * differ in build or conditions, pairs from different builds, and a visit whose client total
+ * disagrees with the server's request log all fail closed.
+ */
+export function deliverySpread(pairs: readonly (readonly [IDeliverySample, IDeliverySample])[]) {
+  if (pairs.length < DELIVERY_PAIRS)
+    throw new Error(
+      `TN_LOAD_BENCH_PAIRS: need ${DELIVERY_PAIRS} control pairs, got ${pairs.length}.`,
+    );
+  const reference = pairs[0]?.[0]?.identity;
+  for (const [index, pair] of pairs.entries()) {
+    for (const [side, sample] of pair.entries()) {
+      const where = `pair ${index + 1} sample ${side + 1}`;
+      if (typeof sample?.identity !== "object" || sample.identity === null)
+        throw new Error(`TN_LOAD_BENCH_SAMPLE: ${where} has no identity.`);
+      checkVisit(sample.first, `${where} first visit`);
+      checkVisit(sample.repeat, `${where} repeat visit`);
+    }
+    for (const field of IDENTITY_FIELDS)
+      for (const sample of pair)
+        if (sample.identity[field] !== reference?.[field])
+          throw new Error(
+            `TN_LOAD_BENCH_IDENTITY: pair ${index + 1} ${field} ${sample.identity[field]} differs from ${reference?.[field]}.`,
+          );
+  }
+  const stat = (arm: "first" | "repeat", metric: (typeof VISIT_METRICS)[number]) => ({
+    median: median(pairs.flatMap((pair) => pair.map((sample) => sample[arm][metric]))),
+    spread: Math.max(...pairs.map(([a, b]) => Math.abs(a[arm][metric] - b[arm][metric]))),
+  });
+  const arm = (name: "first" | "repeat") =>
+    Object.fromEntries(VISIT_METRICS.map((metric) => [metric, stat(name, metric)])) as Record<
+      (typeof VISIT_METRICS)[number],
+      { median: number; spread: number }
+    >;
+  return { first: arm("first"), identity: reference as IDeliveryIdentity, repeat: arm("repeat") };
+}
+
 interface IArgs {
   readonly prepare?: string;
   readonly kit: string;
@@ -227,6 +323,9 @@ interface IArgs {
   readonly json: boolean;
   readonly cpuProfile?: string;
   readonly assetTrace: boolean;
+  /** Entry page under `dist`, default `index.html`. The Starter's `index.html` hosts the game in a worker. */
+  readonly page: string;
+  readonly pair?: readonly [string, string];
 }
 
 function parseArgs(argv: readonly string[]): IArgs {
@@ -256,9 +355,21 @@ function parseArgs(argv: readonly string[]): IArgs {
     json: argv.includes("--json"),
     kit: value("--kit") ?? "collectathon",
     network,
+    page: value("--page") ?? "",
+    pair: argv.includes("--pair")
+      ? (argv.slice(argv.indexOf("--pair") + 1, argv.indexOf("--pair") + 3) as [string, string])
+      : undefined,
     prepare: value("--prepare"),
     runs,
   };
+  if (args.pair !== undefined) {
+    if (
+      args.pair.length !== 2 ||
+      args.pair.some((file) => file === undefined || file.startsWith("--"))
+    )
+      throw new Error("TN_LOAD_BENCH_ARGS: --pair needs two --json result files.");
+    return args;
+  }
   if ((args.dist === undefined) === (args.prepare === undefined))
     throw new Error("TN_LOAD_BENCH_ARGS: pass exactly one of --prepare <out> or --dist <dir>.");
   return args;
@@ -303,7 +414,17 @@ export function parseHeadersFile(
   return rules;
 }
 
-function serve(dist: string): Promise<{ url: string; close: () => Promise<void> }> {
+/** One response the production server sent: the request log the browser's own totals reconcile to. */
+export interface IServedResponse {
+  readonly bodyBytes: number;
+  readonly path: string;
+  readonly status: number;
+}
+
+export function serve(
+  dist: string,
+  log: IServedResponse[] = [],
+): Promise<{ url: string; close: () => Promise<void> }> {
   const headersFile = path.join(dist, "_headers");
   const rules = existsSync(headersFile) ? parseHeadersFile(readFileSync(headersFile, "utf8")) : [];
   const handler = (request: IncomingMessage, response: ServerResponse): void => {
@@ -311,11 +432,16 @@ function serve(dist: string): Promise<{ url: string; close: () => Promise<void> 
     const relative = urlPath.endsWith("/") ? `${urlPath}index.html` : urlPath;
     const file = path.join(dist, relative);
     if (!file.startsWith(dist) || !existsSync(file) || !statSync(file).isFile()) {
+      log.push({ bodyBytes: 0, path: urlPath, status: 404 });
       response.writeHead(404).end();
       return;
     }
+    // The response's position in the request log. A browser cache replays the header of the
+    // response it stored, so a number from before this visit marks a cache hit that moved nothing.
     const headers: Record<string, string> = {
       "Content-Type": TYPES[path.extname(file)] ?? "application/octet-stream",
+      "X-TN-Body": "0",
+      "X-TN-Seq": String(log.length + 1),
     };
     for (const rule of rules)
       if (rule.pattern.test(urlPath)) for (const [k, v] of rule.headers) headers[k] = v;
@@ -324,6 +450,7 @@ function serve(dist: string): Promise<{ url: string; close: () => Promise<void> 
     const etag = `"${stat.size}-${stat.mtimeMs}"`;
     headers.ETag = etag;
     if (request.headers["if-none-match"] === etag) {
+      log.push({ bodyBytes: 0, path: urlPath, status: 304 });
       response.writeHead(304, headers).end();
       return;
     }
@@ -332,6 +459,9 @@ function serve(dist: string): Promise<{ url: string; close: () => Promise<void> 
     const body = acceptsBr && existsSync(brotli) ? readFileSync(brotli) : readFileSync(file);
     if (acceptsBr && existsSync(brotli)) headers["Content-Encoding"] = "br";
     headers.Vary = "Accept-Encoding";
+    headers["Content-Length"] = String(body.length);
+    headers["X-TN-Body"] = String(body.length);
+    log.push({ bodyBytes: body.length, path: urlPath, status: 200 });
     response.writeHead(200, headers).end(body);
   };
   const server = createServer(handler);
@@ -355,7 +485,9 @@ async function visit(
   cpuProfile?: string,
   marksFile?: string,
   assetTrace = false,
+  served: readonly IServedResponse[] = [],
 ): Promise<ILoadRun & { adapter: string }> {
+  const servedFrom = served.length;
   const context = await chromium.launchPersistentContext(profile, {
     // TN_LOAD_BENCH_CHROME_ARGS adds browser switches for one experiment, e.g. a Dawn toggle.
     args: [
@@ -388,6 +520,9 @@ async function visit(
     });
     page.on("console", (message) => {
       const text = message.text();
+      // TN_LOAD_BENCH_LOG=1 echoes every page console line, to see why a visit never reaches ready.
+      if (process.env.TN_LOAD_BENCH_LOG === "1")
+        process.stderr.write(`[page ${message.type()}] ${text.slice(0, 300)}\n`);
       if (assetTrace && text.startsWith("TN_ASSET:"))
         traceLines.push(text.slice("TN_ASSET:".length));
       if (text.startsWith("TN_")) marks.push(`${Date.now() - started} ${text.slice(0, 240)}`);
@@ -397,6 +532,15 @@ async function visit(
     });
     let requests = 0;
     let wireBytes = 0;
+    // Playwright sees page, worker and service-worker requests; its body size is the encoded body.
+    const open = new Set<Request>();
+    const finished = new Set<Request>();
+    context.on("request", (request) => open.add(request));
+    context.on("requestfinished", (request) => {
+      open.delete(request);
+      finished.add(request);
+    });
+    context.on("requestfailed", (request) => open.delete(request));
     const cdp = await context.newCDPSession(page);
     await cdp.send("Network.enable");
     cdp.on("Network.loadingFinished", (event) => {
@@ -438,6 +582,8 @@ async function visit(
       timeout: 180_000,
     });
     const traffic = { requests, wireBytes };
+    const doneAtReady = [...finished];
+    const pendingAtReady = [...open];
     const rawReadyMs = await ready.jsonValue();
     const readyMs = Math.round(rawReadyMs);
     const criticalPath = assetTrace
@@ -478,6 +624,37 @@ async function visit(
       }
     }
     if (marksFile !== undefined) await writeFile(marksFile, `${marks.join("\n")}\n`);
+    // Let the fetches that were pending at ready finish, so their size is counted and not guessed.
+    for (let waited = 0; open.size > 0 && waited < 30_000; waited += 100)
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    if (open.size > 0)
+      throw new Error(
+        `TN_LOAD_BENCH_PENDING: ${open.size} requests never finished after ready: ${[...open]
+          .slice(0, 3)
+          .map((request) => request.url())
+          .join(", ")}`,
+      );
+    // Encoded body bytes of the server responses the browser received in this visit. A cache hit
+    // replays the headers of the response it stored, so each sequence number counts once, and a
+    // number from before the visit started was stored by an earlier visit and moved nothing. A 304
+    // carries `X-TN-Body: 0`, which the browser merges over the stored response's length.
+    const bodyBytes = async (list: readonly Request[]): Promise<number> => {
+      const lengths = new Map<number, number>();
+      for (const request of list) {
+        const headers = (await request.response())?.headers() ?? {};
+        const seq = Number(headers["x-tn-seq"]);
+        if (seq > servedFrom) lengths.set(seq, Number(headers["x-tn-body"] ?? 0));
+      }
+      return [...lengths.values()].reduce((sum, length) => sum + length, 0);
+    };
+    const log = served.slice(servedFrom);
+    const delivery: IDeliveryVisit = {
+      bodyBytes: await bodyBytes(doneAtReady),
+      pendingBytes: await bodyBytes(pendingAtReady),
+      pendingRequests: pendingAtReady.length,
+      requests: doneAtReady.length,
+      serverBytes: log.reduce((sum, response) => sum + response.bodyBytes, 0),
+    };
     const adapter = await page.evaluate(async () => {
       const gpu = (navigator as Navigator & { gpu?: { requestAdapter(): Promise<unknown> } }).gpu;
       const found = (await gpu?.requestAdapter()) as
@@ -497,6 +674,7 @@ async function visit(
             parseMs: criticalPath.stageMs.parse ?? 0,
             unexplainedMs: criticalPath.unexplainedMs,
           }),
+      delivery,
       readyMs,
       stages,
       ...traffic,
@@ -504,6 +682,23 @@ async function visit(
   } finally {
     await context.close();
   }
+}
+
+/** sha256 over each shipped file's relative path and bytes, in path order: the build's identity. */
+export function hashDist(dist: string): string {
+  const hash = createHash("sha256");
+  const walk = (directory: string): void => {
+    for (const entry of readdirSync(directory, { withFileTypes: true }).sort((a, b) =>
+      a.name.localeCompare(b.name),
+    )) {
+      const file = path.join(directory, entry.name);
+      if (entry.isDirectory()) walk(file);
+      else if (entry.isFile())
+        hash.update(`${path.relative(dist, file)}\0`).update(readFileSync(file));
+    }
+  };
+  walk(dist);
+  return hash.digest("hex").slice(0, 12);
 }
 
 function median(values: readonly number[]): number {
@@ -514,11 +709,26 @@ function median(values: readonly number[]): number {
   return sorted.length % 2 === 1 ? at(middle) : Math.round((at(middle - 1) + at(middle)) / 2);
 }
 
+/** One sample per cycle: its first visit and the first repeat visit that follows it. */
+function cycleSamples(
+  runs: readonly ILoadRun[],
+  identity: IDeliveryIdentity,
+  cycles: number,
+): IDeliverySample[] {
+  return Array.from({ length: cycles }, (_, cycle) => {
+    const [first, repeat] = [runs[cycle * 3], runs[cycle * 3 + 1]];
+    if (first === undefined || repeat === undefined)
+      throw new Error(`TN_LOAD_BENCH_SAMPLE: cycle ${cycle + 1} is missing a visit.`);
+    return { first: first.delivery, identity, repeat: repeat.delivery };
+  });
+}
+
 export async function measure(args: IArgs & { dist: string }) {
   const dist = path.resolve(args.dist);
   if (!existsSync(path.join(dist, "index.html")))
     throw new Error(`TN_LOAD_BENCH_DIST: ${dist} has no index.html; build the game first.`);
-  const server = await serve(dist);
+  const served: IServedResponse[] = [];
+  const server = await serve(dist, served);
   const runs: Array<ILoadRun & { adapter: string }> = [];
   try {
     for (let cycle = 0; cycle < args.runs; cycle += 1) {
@@ -533,35 +743,38 @@ export async function measure(args: IArgs & { dist: string }) {
         const first = process.env.TN_LOAD_BENCH_PROFILE === "first";
         runs.push(
           await visit(
-            server.url,
+            `${server.url}${args.page}`,
             profile,
             "first",
             args.network,
             first ? profileOut : undefined,
             marks(0),
             args.assetTrace,
+            served,
           ),
         );
         runs.push(
           await visit(
-            server.url,
+            `${server.url}${args.page}`,
             profile,
             "repeat",
             args.network,
             first ? undefined : profileOut,
             marks(1),
             args.assetTrace,
+            served,
           ),
         );
         runs.push(
           await visit(
-            server.url,
+            `${server.url}${args.page}`,
             profile,
             "repeat",
             args.network,
             undefined,
             marks(2),
             args.assetTrace,
+            served,
           ),
         );
       } finally {
@@ -601,12 +814,24 @@ export async function measure(args: IArgs & { dist: string }) {
       unexplainedMs: traced("unexplainedMs"),
     };
   };
+  const identity: IDeliveryIdentity = {
+    adapter: adapters.join(", "),
+    commit: execFileSync("git", ["rev-parse", "--short=10", "HEAD"], { encoding: "utf8" }).trim(),
+    distSha256: hashDist(dist),
+    host: hostname(),
+    kit: args.page === "" ? args.kit : `${args.kit}/${args.page}`,
+    network: args.network === undefined ? "none" : `${args.network.kbps}:${args.network.latencyMs}`,
+    viewport: "1280x720",
+  };
+  const samples = cycleSamples(runs, identity, args.runs);
   return {
     adapter: adapters.join(", "),
     first: summary("first"),
+    identity,
     network: args.network ?? null,
     repeat: summary("repeat"),
     runs,
+    samples,
   };
 }
 
@@ -637,6 +862,15 @@ async function prepare(out: string, kit: string): Promise<string> {
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
+  if (args.pair !== undefined) {
+    const [a, b] = args.pair.map(
+      (file) => JSON.parse(readFileSync(file, "utf8")).samples as IDeliverySample[],
+    ) as [IDeliverySample[], IDeliverySample[]];
+    process.stdout.write(
+      `${JSON.stringify(deliverySpread(a.map((sample, index) => [sample, b[index] as IDeliverySample] as const)), null, 2)}\n`,
+    );
+    return;
+  }
   if (args.prepare !== undefined) {
     process.stdout.write(`TN_LOAD_BENCH_DIST ${await prepare(args.prepare, args.kit)}\n`);
     return;
