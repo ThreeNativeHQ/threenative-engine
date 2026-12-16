@@ -3,6 +3,7 @@ import {
   type IDeliverySample,
   type IStartupTraceRecord,
   deliverySpread,
+  logCriticalPath,
   parseHeadersFile,
   parseTracePayloads,
   startupCriticalPath,
@@ -312,5 +313,36 @@ describe("load-bench delivery budgets (PRD-1001)", () => {
     const off = pairs();
     (off[0]?.[0] as { first: { serverBytes: number } }).first.serverBytes = 5;
     expect(() => deliverySpread(off)).toThrow(/TN_LOAD_BENCH_RECONCILE/u);
+  });
+});
+
+describe("load-bench native player log", () => {
+  const line = (record: Record<string, unknown>) =>
+    `TN_ASSET:${JSON.stringify({ clock: "performance", ...record })}`;
+
+  it("reads TN_ASSET records and the TN_ASSET_REVEAL marker from one player log", () => {
+    const log = [
+      "TN_PLAYER boot",
+      line({ endMs: 300, id: 1, parent: "reveal", stage: "asset", startMs: 100 }),
+      line({ endMs: 250, id: 2, parent: 1, stage: "parse", startMs: 200 }),
+      line({ endMs: 700, id: 3, parent: "reveal", stage: "compile", startMs: 500 }),
+      line({ endMs: 2000, id: 4, stage: "asset", startMs: 1500 }),
+      `TN_ASSET_REVEAL:${JSON.stringify({ clock: "performance", readyMs: 1000 })}`,
+    ].join("\n");
+    expect(logCriticalPath(log)).toMatchObject({
+      blockingMs: 400,
+      revealMs: 1000,
+      stageMs: { asset: 200, compile: 200, parse: 50 },
+      unexplainedMs: 600,
+    });
+  });
+
+  it("fails closed on a log without a reveal or without trace records", () => {
+    expect(() => logCriticalPath(line({ endMs: 2, id: 1, startMs: 1 }))).toThrow(
+      /TN_LOAD_BENCH_TRACE_REVEAL/,
+    );
+    expect(() => logCriticalPath('TN_ASSET_REVEAL:{"clock":"performance","readyMs":5}')).toThrow(
+      /TN_LOAD_BENCH_TRACE_MISSING/,
+    );
   });
 });

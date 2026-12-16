@@ -7,7 +7,6 @@ import { Explorer, type GameCtx, type IMannequin } from "../entities/Explorer.js
 import { RELIC, SPAWN, STATIONS } from "../level.js";
 import { emitPlaytestEvent } from "../playtest-events.js";
 import { createChaseCamera } from "../render/camera.js";
-import { cloudTextures, primeCloudTextures } from "../render/clouds.js";
 import { setupLighting } from "../render/lighting.js";
 import { createLoadingScreen } from "../render/loading.js";
 import { createMaterialLighting } from "../render/materialLighting.js";
@@ -18,7 +17,7 @@ import {
   isWebGLFallbackRenderer,
   materialLightingEnabled,
 } from "../render/quality.js";
-import { setupSky } from "../render/sky.js";
+import { prepareSky, setupSky } from "../render/sky.js";
 import { createTemple, toWorld } from "../render/temple.js";
 import { inPickupBox } from "../sim/pickup.js";
 import type { GameState } from "../state.js";
@@ -77,7 +76,8 @@ export class Play extends Scene<GameState> {
   override async load(ctx: GameCtx): Promise<void> {
     // One rig: the climber is the combat mannequin (Quaternius' Universal Animation Library, CC0).
     this.#mannequin = await ctx.assets.model<IMannequin>("mannequin-combat.glb");
-    primeCloudTextures(await ctx.assets.memo("clouds", () => cloudTextures()));
+    // Sky preparation stays behind the generated sky path, which knows which cloud data it needs.
+    await prepareSky(ctx.assets.memo);
     setupSky(ctx.scene, ctx.renderer.softwareAdapter !== undefined);
     this.#environmentSample = await sampleEnvironment(ctx.renderer.raw, ctx.scene, {
       web: getPlatform().runtime === "web",

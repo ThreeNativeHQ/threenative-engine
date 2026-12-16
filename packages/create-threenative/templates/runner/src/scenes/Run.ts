@@ -14,7 +14,6 @@ import { type PerspectiveCamera, type Texture, Vector3 } from "three";
 import { HITBOX, type IRunnerModel, Runner } from "../entities/Runner.js";
 import type { RunnerPhysics } from "../physics.js";
 import { chaseRunner, setupCamera } from "../render/camera.js";
-import { cloudTextures, primeCloudTextures } from "../render/clouds.js";
 import { createDustTrail } from "../render/dust.js";
 import { setupLighting } from "../render/lighting.js";
 import { createLoadingScreen } from "../render/loading.js";
@@ -26,7 +25,7 @@ import {
   materialLightingEnabled,
 } from "../render/quality.js";
 import { OBSTACLE_SIZE } from "../render/shapes.js";
-import { SKY_OPTIONS, setupSky } from "../render/sky.js";
+import { SKY_OPTIONS, prepareSky, setupSky } from "../render/sky.js";
 import { TouchControls } from "../render/touch-controls.js";
 import { type GameState, INITIAL_STATE } from "../state.js";
 import { Track } from "../track.js";
@@ -55,8 +54,8 @@ export class Run extends Scene<GameState, RunnerPhysics> {
       // Only the photo-sky override reads the photograph; the atmosphere sky is computed.
       SKY_OPTIONS.sky === "photo" ? ctx.assets.texture("sky.jpg") : undefined,
     ]);
-    // The cloud noise is the same every run of this build: generate it once, then read it back.
-    primeCloudTextures(await ctx.assets.memo("clouds", () => cloudTextures()));
+    // Sky preparation stays behind the generated sky path, which knows which cloud data it needs.
+    await prepareSky(ctx.assets.memo);
     setupSky(ctx.scene, this.#sky, ctx.renderer.softwareAdapter !== undefined);
     this.#environmentSample = await sampleEnvironment(ctx.renderer.raw, ctx.scene, {
       web: getPlatform().runtime === "web",

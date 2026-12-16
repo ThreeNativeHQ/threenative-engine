@@ -49,6 +49,10 @@ export const CLOUD_MODEL = {
   horizonFadeStartKm: 150,
   horizonFadeEndKm: 200,
 } as const;
+/** The authored cloud seed: another value is another sky and another memo entry. */
+export const CLOUD_SEED = 631;
+/** Bump when the generator's algorithm or tables change what it produces (memorized identity). */
+const CLOUD_GENERATOR_VERSION = 1;
 export const PATTERN_SIZE = 256;
 export const VOLUME_SIZE = 64;
 // Value quantiles (17 points, 0 to 1) of T_CloudPattern R,G,B, of the volume's R and G channels.
@@ -282,24 +286,107 @@ export interface ICloudTextures {
   /** RG float, VOLUME_SIZE cubed: R is the distortion noise, G the shape noise. */
   volume: Float32Array;
 }
+/** The subset of `ctx.assets.memo` the generated cloud path needs; core's memo satisfies it. */
+export interface ICloudMemoOptions {
+  readonly identity?: {
+    readonly content: string;
+    readonly version: string | number;
+    readonly seed?: string | number;
+    readonly params?: unknown;
+    readonly layout?: unknown;
+  };
+  readonly bypass?: boolean;
+}
+export type CloudMemo = (
+  key: string,
+  build: () => ICloudTextures | Promise<ICloudTextures>,
+  options?: ICloudMemoOptions,
+) => Promise<ICloudTextures>;
+
 const textureCache = new Map<number, ICloudTextures>();
+const preparing = new Map<string, Promise<ICloudTextures>>();
+let cloudGenerations = 0;
+
+function matchesLayout(textures: unknown): textures is ICloudTextures {
+  if (typeof textures !== "object" || textures === null) return false;
+  const { pattern, volume } = textures as Partial<ICloudTextures>;
+  return (
+    pattern instanceof Float32Array &&
+    pattern.length === PATTERN_SIZE ** 2 * 4 &&
+    volume instanceof Float32Array &&
+    volume.length === VOLUME_SIZE ** 3 * 2
+  );
+}
 
 /**
  * Hand back the textures an earlier run generated, so `cloudTextures(seed)` skips ~0.6 s of noise
- * on the main thread. The scene keeps them between runs with `ctx.assets.memo`.
+ * on the main thread. The sky path keeps them between runs with `ctx.assets.memo` and primes them
+ * here; arrays of the wrong type or dimensions are refused, never stored.
  */
-export function primeCloudTextures(textures: ICloudTextures, seed = 631): void {
-  if (
-    textures.pattern.length !== PATTERN_SIZE ** 2 * 4 ||
-    textures.volume.length !== VOLUME_SIZE ** 3 * 2
-  )
+function primeCloudTextures(textures: ICloudTextures, seed: number): void {
+  if (!matchesLayout(textures))
     throw new Error("cloud textures do not match PATTERN_SIZE and VOLUME_SIZE.");
   textureCache.set(seed, textures);
 }
 
-export function cloudTextures(seed = 631): ICloudTextures {
+/** Generator revision, seed, dimensions and array layout: the whole identity of one seeded noise. */
+function cloudIdentity(seed: number): NonNullable<ICloudMemoOptions["identity"]> {
+  return {
+    content: "render/clouds.ts:cloudTextures",
+    version: CLOUD_GENERATOR_VERSION,
+    seed,
+    params: { patternSize: PATTERN_SIZE, volumeSize: VOLUME_SIZE },
+    layout: {
+      pattern: { kind: "Float32Array", length: PATTERN_SIZE ** 2 * 4 },
+      volume: { kind: "Float32Array", length: VOLUME_SIZE ** 3 * 2 },
+    },
+  };
+}
+
+/**
+ * Prepare the cloud noise for `seed` behind the sky setup path. Reuses a stored entry only when
+ * its arrays match this generator's layout; a mismatch or unavailable store regenerates. Concurrent
+ * requests for one seed share one build, and a completion primes only its own seed, so a stale
+ * answer cannot replace another seed's textures. `ctx.assets.memo` reports the hit, miss or bypass
+ * reason in `TN_ASSET_MEMO`.
+ */
+export async function prepareCloudTextures(
+  memo: CloudMemo | undefined,
+  seed = CLOUD_SEED,
+  bypass = false,
+): Promise<ICloudTextures> {
+  const pendingKey = `${seed}|${bypass ? "bypass" : "memo"}`;
+  const pending = preparing.get(pendingKey);
+  if (pending !== undefined) return pending;
+  const task = (async (): Promise<ICloudTextures> => {
+    let textures: ICloudTextures | undefined;
+    if (memo !== undefined) {
+      try {
+        const stored = await memo("clouds", () => cloudTextures(seed), {
+          identity: cloudIdentity(seed),
+          bypass,
+        });
+        if (matchesLayout(stored)) textures = stored;
+      } catch {
+        // An unavailable store (or a build it rejected) is a miss: regenerate locally below.
+      }
+    }
+    if (textures === undefined) textures = cloudTextures(seed);
+    primeCloudTextures(textures, seed);
+    return textures;
+  })();
+  preparing.set(pendingKey, task);
+  try {
+    return await task;
+  } finally {
+    if (preparing.get(pendingKey) === task) preparing.delete(pendingKey);
+  }
+}
+
+export function cloudTextures(seed = CLOUD_SEED): ICloudTextures {
   const cached = textureCache.get(seed);
   if (cached) return cached;
+  const generation = ++cloudGenerations;
   const next = rng(seed);
   const n = PATTERN_SIZE;
   const pattern = new Float32Array(n * n * 4);
@@ -335,6 +422,7 @@ export function cloudTextures(seed = 631): ICloudTextures {
   }
   const textures = { pattern, volume };
   textureCache.set(seed, textures);
+  console.info(`TN_CLOUD_TEXTURES:${JSON.stringify({ generation, seed })}`);
   return textures;
 }
 
@@ -426,7 +514,7 @@ function sampleVolume(volume: Float32Array, x: number, y: number, z: number, c: 
  * zero and the three cloud types at weight one: coverage pattern times (altitude profile
  * minus one half plus distorted shape noise), times Cloud_GlobalDensity, zero near layer edges.
  */
-function cloudDensityField(seed = 631): (x: number, y: number, z: number) => number {
+function cloudDensityField(seed = CLOUD_SEED): (x: number, y: number, z: number) => number {
   const { pattern, volume } = cloudTextures(seed);
   const m = CLOUD_MATERIAL;
   return (x, y, z) => {
@@ -503,7 +591,7 @@ export function bakeCloudRadiance(
   sun: { x: number; y: number; z: number },
   width: number,
   height: number,
-  seed = 631,
+  seed = CLOUD_SEED,
 ): void {
   if (
     !Number.isInteger(width) ||

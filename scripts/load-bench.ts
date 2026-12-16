@@ -9,6 +9,8 @@
  *     [--cpu-profile <file.cpuprofile>] [--asset-trace]
  *     the first repeat visit's main-thread CPU profile; --asset-trace reports the blocking
  *     startup interval and its unexplained remainder from the opt-in TN_ASSET trace
+ *   pnpm bench:load --trace-log <player.log>   the same critical path from a native player's
+ *     stdout, launched with TN_ASSET_TRACE=1 (PRD-991)
  *
  * The server sends the build's `.br` copies with `Content-Encoding: br` and applies the
  * `_headers` file, so the result reads the bytes and cache rules a player gets, not a dev server's.
@@ -205,6 +207,24 @@ export function parseTracePayloads(lines: readonly string[]): unknown[] {
       throw new Error("TN_LOAD_BENCH_TRACE_INVALID: TN_ASSET payload is not valid JSON.");
     }
   });
+}
+
+/**
+ * A native player's log (stdout of a `TN_ASSET_TRACE=1` launch) read as the same critical path the
+ * browser arm reports: every `TN_ASSET:` record, revealed at the traced `TN_ASSET_REVEAL` marker.
+ * Fails closed on a log with no reveal or no trace records.
+ */
+export function logCriticalPath(log: string): IStartupCriticalPath {
+  const payloads = parseTracePayloads(
+    [...log.matchAll(/^TN_ASSET:(\{.*\})\s*$/gmu)].map((match) => match[1] as string),
+  );
+  const reveal = log.match(/^TN_ASSET_REVEAL:(\{.*\})\s*$/mu)?.[1];
+  const readyMs = reveal === undefined ? Number.NaN : Number(JSON.parse(reveal).readyMs);
+  if (!Number.isFinite(readyMs))
+    throw new Error("TN_LOAD_BENCH_TRACE_REVEAL: the log has no TN_ASSET_REVEAL marker.");
+  if (payloads.length === 0)
+    throw new Error("TN_LOAD_BENCH_TRACE_MISSING: the log has no TN_ASSET records.");
+  return startupCriticalPath(payloads.map(traceRecordFromPayload), readyMs);
 }
 
 function traceRecordFromPayload(payload: unknown): IStartupTraceRecord {
@@ -861,6 +881,13 @@ async function prepare(out: string, kit: string): Promise<string> {
 }
 
 async function main(): Promise<void> {
+  const traceLog = process.argv.indexOf("--trace-log");
+  if (traceLog !== -1) {
+    const file = process.argv[traceLog + 1];
+    if (file === undefined) throw new Error("TN_LOAD_BENCH_ARGS: --trace-log needs a value.");
+    process.stdout.write(`${JSON.stringify(logCriticalPath(readFileSync(file, "utf8")))}\n`);
+    return;
+  }
   const args = parseArgs(process.argv.slice(2));
   if (args.pair !== undefined) {
     const [a, b] = args.pair.map(

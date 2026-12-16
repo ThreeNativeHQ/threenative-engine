@@ -30,7 +30,6 @@ import { SecurityCamera } from "../entities/SecurityCamera.js";
 import { CAMERAS, COMPOUND, DOOR, EXTRACTION, KEYCARD, PATROLS, SPAWN } from "../level.js";
 import { emitPlaytestEvent } from "../playtest-events.js";
 import { createInfiltrationCamera } from "../render/camera.js";
-import { cloudTextures, primeCloudTextures } from "../render/clouds.js";
 import { createCompound } from "../render/compound.js";
 import { setupLighting } from "../render/lighting.js";
 import { createLoadingScreen } from "../render/loading.js";
@@ -41,7 +40,7 @@ import {
   isWebGLFallbackRenderer,
   materialLightingEnabled,
 } from "../render/quality.js";
-import { setupSky } from "../render/sky.js";
+import { prepareSky, setupSky } from "../render/sky.js";
 import { TouchControls } from "../render/touch-controls.js";
 import type { GameState, RadarContact } from "../state.js";
 
@@ -139,7 +138,8 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     // One rig for everyone: the infiltrator and every guard are the combat mannequin (Quaternius'
     // Universal Animation Library, CC0), dressed apart by a material swap.
     this.#mannequin = await ctx.assets.model<IMannequin>("mannequin-combat.glb");
-    primeCloudTextures(await ctx.assets.memo("clouds", () => cloudTextures()));
+    // Sky preparation stays behind the generated sky path, which knows which cloud data it needs.
+    await prepareSky(ctx.assets.memo);
     setupSky(ctx.scene, ctx.renderer.softwareAdapter !== undefined);
     this.#environmentSample = await sampleEnvironment(ctx.renderer.raw, ctx.scene, {
       web: getPlatform().runtime === "web",

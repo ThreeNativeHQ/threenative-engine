@@ -100,6 +100,36 @@ describe("the warmUp option", () => {
     expect(await bootAndCountCompiles({ yieldFrame: () => Promise.resolve() })).toBeGreaterThan(0);
   });
 
+  it("traces the explicit warm-up as one required compile span only when asked (PRD-991)", async () => {
+    const logged: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      logged.push(args.map(String).join(" "));
+    });
+    const compiles = () =>
+      logged
+        .filter((line) => line.startsWith("TN_ASSET:"))
+        .map((line) => JSON.parse(line.slice("TN_ASSET:".length)) as Record<string, unknown>)
+        .filter((record) => record.stage === "compile");
+    try {
+      await bootAndCountCompiles({ yieldFrame: () => Promise.resolve() });
+      expect(compiles()).toEqual([]);
+      vi.stubGlobal("__TN_ASSET_TRACE__", true);
+      await bootAndCountCompiles({ yieldFrame: () => Promise.resolve() });
+      const [compile] = compiles();
+      expect(compile).toMatchObject({
+        clock: "performance",
+        kind: "pipeline",
+        parent: "reveal",
+        path: "TN_WARMUP",
+        stage: "compile",
+      });
+      expect(compile?.endMs as number).toBeGreaterThanOrEqual(compile?.startMs as number);
+    } finally {
+      vi.unstubAllGlobals();
+      spy.mockRestore();
+    }
+  });
+
   it("uses the persistent warm-up hint on a later launch", async () => {
     const storage = new Map<string, string>();
     const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");

@@ -17,14 +17,13 @@ import type { IMannequin } from "../entities/Humanoid.js";
 import { CAR_LAYER, type GameCtx, WORLD_LAYER } from "../entities/layers.js";
 import { CityCamera } from "../render/camera.js";
 import { buildCity } from "../render/city.js";
-import { cloudTextures, primeCloudTextures } from "../render/clouds.js";
 import { setupLighting } from "../render/lighting.js";
 import { createLoadingScreen } from "../render/loading.js";
 import { createMaterialLighting } from "../render/materialLighting.js";
 import { floorMaterial, laneMarkMaterial } from "../render/materials.js";
 import { setupPost } from "../render/postprocessing.js";
 import { isWebGLFallbackRenderer, materialLightingEnabled } from "../render/quality.js";
-import { SUN_DIRECTION, setupSky } from "../render/sky.js";
+import { SUN_DIRECTION, prepareSky, setupSky } from "../render/sky.js";
 import { TouchControls } from "../render/touch-controls.js";
 import { type GameState, INITIAL_STATE } from "../state.js";
 import { STATIONS, World } from "../systems/World.js";
@@ -52,7 +51,8 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     // One rig for the whole city: Quaternius' Universal Animation Library combat mannequin (CC0) is
     // the player, every pedestrian and every officer, told apart by a material swap.
     this.#model = await ctx.assets.model<IMannequin>("mannequin-combat.glb");
-    primeCloudTextures(await ctx.assets.memo("clouds", () => cloudTextures()));
+    // Sky preparation stays behind the generated sky path, which knows which cloud data it needs.
+    await prepareSky(ctx.assets.memo);
     setupSky(ctx.scene, ctx.renderer.softwareAdapter !== undefined);
     this.#environmentSample = await sampleEnvironment(ctx.renderer.raw, ctx.scene, {
       web: getPlatform().runtime === "web",
