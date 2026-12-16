@@ -842,19 +842,25 @@ describe("perf-live", () => {
           runs: [],
         }),
       );
-      const dir = path.join(path.dirname(file), "raw", "probe");
-      await mkdir(dir, { recursive: true });
-      const report = {
+      const probe = async (name: string, pass: boolean, wasm: boolean) => {
+        const dir = path.join(path.dirname(file), "raw", name);
+        await mkdir(dir, { recursive: true });
+        await writeFile(path.join(dir, "report.full.json"), JSON.stringify(report(pass, wasm)));
+      };
+      const report = (pass: boolean, wasm: boolean) => ({
         scenario: "strata-terrain-loop",
         target: "web",
         clock: "wall-clock",
-        pass: false,
+        pass,
         capture: {
           adapter: { vendor: "nvidia", architecture: "turing" },
           rendererKind: "webgpu",
           viewport: { width: 1280, height: 720 },
         },
         observations: {
+          componentSeries: [
+            { label: "idle", snapshots: { props: { streaming: { admissionBacklog: 7 } } } },
+          ],
           signalSeries: [
             { label: "reveal-plus-3s", tick: 10 },
             { label: "walk", tick: 50 },
@@ -862,19 +868,65 @@ describe("perf-live", () => {
           console: [5, 15, 25, 55].map((tick) => ({
             text: `TN_FRAME_BUDGET:${JSON.stringify({
               window: tick,
+              stages: wasm ? { wasmPlan: { p50: 4, samples: 1 } } : {},
               counters: { simulationTick: tick },
               surface: { compiling: false },
               gpu: { samples: 1, p50: tick },
             })}`,
           })),
         },
-      };
-      await writeFile(path.join(dir, "report.full.json"), JSON.stringify(report));
-      const html = await ledgerTab("strata", file);
+      });
+      await probe("loop-1700000001", false, true);
+      let html = await ledgerTab("strata", file);
       expect(html).toContain("Baseline pending");
       expect(html).toContain("Failed gate");
+      expect(html).toContain(">WASM<");
       expect(html).toContain("25.00 ms");
       expect(html).not.toContain("55.00 ms");
+      // A failed run is charted but never counted toward the KPI status.
+      expect(html).toContain("goal ≤ 16.70 ms");
+      expect(html).toContain("No valid run");
+      expect(html).toContain("Latest failed run · 25.00 ms");
+      expect(html).toContain("Latest failed run · 4.00 ms");
+      expect(html).toContain("Latest failed run · 7 queued");
+      expect(html).not.toContain("Meets goal");
+      await probe("loop-1700000002", true, false);
+      html = await ledgerTab("strata", file);
+      expect(html).toContain(">Control<");
+      expect(html).toContain('class="m-control"');
+      expect(html).not.toContain("Meets goal");
+      await probe("loop-1700000003", true, true);
+      html = await ledgerTab("strata", file);
+      expect(html).toContain("Misses goal by 8.30 ms");
+      expect(html).toContain("Trend needs 3 valid runs (1 so far)");
+      const row = (id: string) => html.indexOf(`<tr><th>loop-170000000${id}`);
+      expect(row("3")).toBeGreaterThan(0);
+      expect(row("3")).toBeLessThan(row("1"));
+    });
+
+    it("rates Strata KPIs from counted runs and calls a direction only beyond noise", async () => {
+      interface IKpi {
+        goal: number;
+        unit: string;
+        points: { id: string; kind: string; value: number }[];
+      }
+      const url = new URL("../strata-loop.mjs", import.meta.url).href;
+      const { kpiSummary } = (await import(url)) as {
+        kpiSummary: (kpi: IKpi) => { status: string; trend: string };
+      };
+      const points = (...values: number[]) =>
+        values.map((value, i) => ({ id: `r${i}`, kind: "ok", value }));
+      const ms = (v: number[]) => kpiSummary({ goal: 16.7, unit: "ms", points: points(...v) });
+      expect(ms([24, 22, 16]).trend).toBe("▼ Better by 7.00 ms vs median");
+      expect(ms([24, 22, 16]).status).toBe("Meets goal");
+      expect(ms([20, 30, 25, 26]).trend).toBe("Within noise (±10.00 ms)");
+      expect(ms([10, 11, 10.5, 20]).trend).toBe("▲ Worse by 9.50 ms vs median");
+      expect(ms([10, 11, 10.5, 20]).status).toBe("Misses goal by 3.30 ms");
+      const failed = [{ id: "x", kind: "failed", value: 5 }];
+      expect(kpiSummary({ goal: 16.7, unit: "ms", points: failed }).status).toBe("No valid run");
+      expect(kpiSummary({ goal: 0, unit: "pipelines", points: points(12) }).status).toBe(
+        "Misses goal by 12 pipelines",
+      );
     });
 
     it("renders the CI speed and asset perf ledgers live", async () => {

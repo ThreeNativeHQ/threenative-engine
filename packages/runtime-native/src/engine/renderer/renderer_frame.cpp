@@ -321,6 +321,9 @@ const DrawItem* Renderer::cullMainInstanceItem(const DrawItem& drawn, const Frus
                 std::byte* dstBytes = dstStore->data();
                 for (std::size_t k = 0; k < ordered.size(); ++k)
                     std::memcpy(dstBytes + k * cs.stride, srcBytes + std::size_t(ordered[k]) * cs.stride, cs.stride);
+                // The compacted vertex stream draws only the survivors. Keep capacity for the next view.
+                dstStore->clearUpdateRanges();
+                dstStore->addUpdateRange(0, ordered.size() * cs.stride / scalarSize(dstStore->scalar()));
                 dstStore->needsUpdate();
                 cache.srcCustomStamps[ci] = storeStampOf(cs.store);
             }
@@ -1978,7 +1981,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             }
         }
         Program& program = *built;
-        if (item.instanceCount == 0) continue;  // three draws nothing for count 0
+        if (!compilation && revealed_ && item.instanceCount == 0) continue;
         const bool lit = item.kind != MaterialKind::Basic;
         if (!item.positions || (lit && !item.normals && !item.flatShading) || !item.material) continue;
         PipelineTarget target = colourTarget(item, program);
@@ -2064,6 +2067,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 if (cache) cache->prepassPipeline = prepassPipeline;
             }
         }
+        if (item.instanceCount == 0) continue;  // World cells prewarm empty batches before reveal without drawing them.
         // Revert harmful transparent slotting if not needed, keep existing behaviour:
         // A transparent draw records in the tail bundle, which re-records on change anyway: its blocks are appended, so the
         // slots of draws out of view (a batch and its unbatched members) do not grow every frame's upload.
@@ -2383,7 +2387,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         // them in draw-list order. A page then reads its own few casters instead of the whole list: on a granting
         // frame in the stress lab the scan judged 259 pages x 1316 casters and 0.47% of them became a draw.
         const auto mayCast = [&](const DrawItem* drawn) {
-            if (!drawn->castShadow || drawn->instanceCount == 0 || !drawn->positions) return false;
+            if (!drawn->castShadow || (!compilation && drawn->instanceCount == 0) || !drawn->positions) return false;
             return (drawn->layers & (shadow.layersMask | (virtualMap ? (1u << 29) | (1u << 28) : 0u))) != 0;
         };
         // PRD-775 Phase 1: a virtual light's static pages are one batched pass driven by GPU records. Mover pages

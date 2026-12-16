@@ -814,6 +814,8 @@ const waterProof = {
 };
 
 const game = defineGame<TerrainState, IPhysicsContext>({
+  // Each biome streams its own pack. Keep demand caching without fetching every other world at spawn.
+  assets: { backgroundFill: false },
   camera: { projection: "perspective", fov: 60, far: 5000 },
   initialState,
   input: {

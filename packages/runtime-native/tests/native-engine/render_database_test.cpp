@@ -10875,14 +10875,28 @@ void precacheCoversHiddenObjectsAndEveryLodLevel() {
     auto near = mesh(MaterialType::Phong), middle = mesh(MaterialType::Standard), far = mesh(MaterialType::Physical);
     lod.addLevel(*near, 0).addLevel(*middle, 20).addLevel(*far, 40);
     scene.add(lod);
+    // A streamed instance batch has capacity before the first resident enters its draw range.
+    auto streamed = std::make_shared<InstancedMesh>(makeBoxGeometry(), std::make_shared<Material>(MaterialType::Standard), 1);
+    streamed->count = 0;
+    streamed->frustumCulled = false;
+    scene.add(*streamed);
     scene.updateMatrixWorld(true);
     RenderDatabase database;
     CHECK(!database.compileAsync(renderer, scene, camera).empty());
     const auto precached = renderer.programCount();
     std::printf("precache: %zu program(s) before the reveal\n", static_cast<std::size_t>(precached));
     CHECK(hidden->visible() == false);  // the precache walked it without showing it
+    // World cells also prewarm via a visible zero-count draw while loading.
+    auto borrowed = std::make_shared<InstancedMesh>(makeBoxGeometry(), std::make_shared<Material>(MaterialType::Basic), 1);
+    borrowed->frustumCulled = false;
+    borrowed->count = 0;
+    scene.add(*borrowed);
+    database.render(renderer, scene, camera, {0, 0, 0, 1});
+    borrowed->count = 1;
     renderer.setPresentationRevealed(true);
     // The game shows the hidden mesh, then the camera backs off through both coarser LOD levels.
+    const auto precachedPipelines = renderer.pipelines().compiles();
+    streamed->count = 1;
     hidden->setVisible(true);
     for (const double z : {5.0, 30.0, 60.0}) {
         camera.position.z = z;
@@ -10894,6 +10908,7 @@ void precacheCoversHiddenObjectsAndEveryLodLevel() {
     std::printf("precache: %llu late program(s) after the reveal\n",
                 static_cast<unsigned long long>(renderer.lateProgramBuilds()));
     CHECK(renderer.lateProgramBuilds() == 0);
+    CHECK(renderer.pipelines().compiles() == precachedPipelines);
     CHECK(renderer.diagnostics().empty());
 }
 

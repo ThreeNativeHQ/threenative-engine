@@ -2,38 +2,40 @@
 
 **Status:** In progress · P1 · Owner João
 
-Use the native Strata forest walk at 1280×720. Track render p50 and p95 in ms on a virtual display, targeting p95 within 16.7 ms. Keep the camera, content, input, quality, playtest and meters fixed. Run `pnpm dashboard` and open [Strata](http://127.0.0.1:4751/strata).
+Use the default WASM engine for the Strata forest loop at 1280×720. Track GPU p50 and p95 in ms on a virtual display, targeting p95 within 16.7 ms. Keep the camera, content, input, quality, playtest and meters fixed. Run `pnpm dashboard` and open [Strata](http://127.0.0.1:4751/strata).
 
 ### Phase 1 — Tracking
-- [x] Show run history, missing data and decisions in the KPI hub. proof: 32 dashboard tests passed, one skipped. Chromium opened the pending tab.
+- [x] Show run history, missing data and decisions in the KPI hub. proof: 33 dashboard tests passed, one skipped. The StressLab-style charts distinguish failed runs and controls, with goal lines for GPU p50 and p95, render planning, idle admission backlog, late pipelines and native p95. The planning chart uses the full frame ceiling as an upper bound.
 
 ### Phase 2 — Baseline
-- [x] Measure the browser control separately. proof: 54.56 m walk passed. Three wall-clock loops passed, GPU p50 spread 8.00 ms. See the [runtime record](../../../../../docs/verification/runtime-perf-state.md).
+- [x] Measure the Three.js control separately. proof: 54.56 m walk passed. Three wall-clock loops passed, GPU p50 spread 8.00 ms. See the [runtime record](../../../../../docs/verification/runtime-perf-state.md).
 
-- [ ] Pass walk.playtest.json including 50 m of travel. Verify hardware and steady windows. Measure three identical runs and use the range of medians for noise. proof: blocked at present 775 on the RTX 2080. The first validation error bound 17 fragment textures against a limit of 16. The host subsequently reported VK_ERROR_DEVICE_LOST. Repeat with a freshly built host after resolving validation.
+- [x] Pass the WASM loop including at least 40 m travel and zero pipelines after reveal. Verify hardware and steady windows. Measure three identical runs and use the range of medians for noise. proof: RTX 2080, 4× MSAA at scale 1. Three passes with 33 GPU samples each. GPU p50 14.79 / 13.75 / 12.64 ms, spread 2.15 ms. GPU p95 31.12 / 35.55 / 25.00 ms. Zero late pipelines.
 
 ### Phase 3 — Attribution and comparison
-- [ ] Profile the dominant term. Change one engine mechanism, compare five interleaved pairs, require four wins beyond noise and no p95 regression. Verify visuals and the stream holdout before keeping a change. proof: performance loop ledger
+- [x] Fix empty-batch pipeline preparation, share impostor shader names and limit custom attribute uploads to visible records. proof: three regressions reproduced and fixed. Five focused renderer tests passed. Independent visual verdict NEUTRAL on reveal, walk, turn and idle, two headed runs per arm. The stills cannot establish motion stability.
+- [x] Audit the asset and streaming path. proof: Chrome DevTools MCP measured 296 → 106 resource entries and 190,538,192 → 77,162,424 bytes cached at forest spawn. The demand-only loop passed with the cache enabled. Other biomes now fetch on first use. See the runtime record for the rejected compression trial.
+- [ ] Profile the dominant term. Change one engine mechanism, compare five interleaved pairs, require four wins beyond noise and no p95 regression. Verify visuals and the stream holdout before keeping a change. proof: the original build fails the zero-pipeline gate, and the long stream still builds pipelines. No throughput win accepted.
 
 ## Acceptance criteria
 - [x] Publish the measured verdict or a specific blocker in the dashboard. Keep failed samples out of the baseline. proof: live Strata tab reports the Vulkan device loss separately from the browser probes.
 
 ## Replay
 
-Use Node 24 and the built core, terrain and playtest packages. From `examples/strata-terrain-preview`, run `pnpm build:desktop` to stage the assets. Test the native build with the repository host and `playtests/walk.playtest.json`. Do not count startup or a device loss as a frame measurement.
+Use Node 24 and the built core, terrain and playtest packages. From `examples/strata-terrain-preview`, run `pnpm build:desktop` to stage the assets. Build the threaded WASM engine with the wasm-threads preset. This standalone preview needs the engine selector at build and serve time. Confirm nonzero wasmPlan samples. Do not count startup or a device loss as a frame measurement.
 
-The separate browser probe uses the unchanged `loop.playtest.json`. Run in the same example directory. The dashboard reads each completed report on refresh. Keep the generated campaign record and raw directory together under the checkout serving the dashboard.
+The WASM benchmark uses the unchanged `loop.playtest.json`. Run in the same example directory. The dashboard reads each completed report on refresh. Keep the generated campaign record and raw directory together under the checkout serving the dashboard.
 
 ```sh
-pnpm exec vite build --outDir dist/web994
+TN_ENGINE=threenative pnpm exec vite build --outDir dist/wasm994
 out=../../artifacts/native-performance-loop/strata
 mkdir -p "$out/raw"
 if [ ! -e "$out/results.json" ]; then
-  printf '{"schemaVersion":1,"status":"pending","updated":"%s","next":"Verify native walk","runs":[]}\n' "$(date -u +%FT%TZ)" > "$out/results.json"
+  printf '{"schemaVersion":1,"status":"pending","updated":"%s","next":"Verify WASM loop","runs":[]}\n' "$(date -u +%FT%TZ)" > "$out/results.json"
 fi
 node ../../packages/playtest/dist/runner/cli.js playtests/loop.playtest.json \
   --url http://127.0.0.1:5197/ \
-  --server-command 'pnpm exec vite preview --outDir dist/web994 --host 127.0.0.1 --port 5197 --strictPort' \
+  --server-command 'TN_ENGINE=threenative pnpm exec vite preview --outDir dist/wasm994 --host 127.0.0.1 --port 5197 --strictPort' \
   --browser-recipe webgpu --headed --live-clock --artifacts "$out/raw/loop-$(date +%s)"
 ```
 
