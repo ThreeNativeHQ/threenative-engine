@@ -81,7 +81,7 @@ describe("run-arm.sh", () => {
       const stub = path.join(pkg, "bin", "leanpi.js");
       writeFileSync(
         stub,
-        `#!/bin/sh\n[ "$1" = trust ] && exit 0\necho "ARGS:$*" > ${seen}\n{ command -v node; command -v pnpm; node --version; pnpm --version; Xvfb -help >/dev/null 2>&1 && echo XVFB:ok || echo XVFB:broken; } >> ${seen} 2>&1\n`,
+        `#!/bin/sh\n[ "$1" = trust ] && exit 0\necho "ARGS:$*" > ${seen}\necho "DISPLAY:\${DISPLAY:-}" >> ${seen}\necho "XSOCK:$(ls /tmp/.X11-unix 2>/dev/null | tr '\\n' ' ')" >> ${seen}\n{ command -v node; command -v pnpm; node --version; pnpm --version; Xvfb -help >/dev/null 2>&1 && echo XVFB:ok || echo XVFB:broken; } >> ${seen} 2>&1\n`,
       );
       chmodSync(stub, 0o755);
       mkdirSync(path.join(modules, ".bin"), { recursive: true });
@@ -120,6 +120,14 @@ describe("run-arm.sh", () => {
         );
         if (spawnSync("sh", ["-c", "command -v Xvfb"]).status === 0) {
           expect(reported).toContain("XVFB:ok");
+        }
+        const xwayland = spawnSync("sh", ["-c", "pgrep -a Xwayland | head -1"], {
+          encoding: "utf8",
+        }).stdout;
+        const displayNumber = / :(\d+)\b/u.exec(xwayland)?.[1];
+        if (displayNumber) {
+          expect(reported).toContain(`DISPLAY::${displayNumber}`);
+          expect(reported).toMatch(new RegExp(`XSOCK:.*X${displayNumber}\\b`, "u"));
         }
       } finally {
         rmSync(installRoot, { recursive: true, force: true });

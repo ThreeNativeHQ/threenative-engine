@@ -82,7 +82,30 @@ if [ "$(basename "$(dirname "$LEANPI_ROOT")")" = "node_modules" ]; then
     PREFIX_BIND=(--ro-bind-try "$LEANPI_INSTALL" "$LEANPI_INSTALL")
   fi
 fi
-JAIL=(bwrap --die-with-parent --unshare-pid --ro-bind / / --dev-bind /dev /dev --proc /proc --tmpfs /tmp --tmpfs "$HOME"
+# Headed WebGPU playtests need a real display: under Xvfb, Chrome's SwiftShader WebGPU GPU
+# process spins forever and the arm's playtest hangs (wm-platformer-10). Use the logged-in
+# Xwayland session as offload.sh's GPU jobs do, and make its socket visible inside --tmpfs /tmp.
+if [ -z "${DISPLAY:-}" ]; then
+  XWAYLAND="$(pgrep -a Xwayland 2>/dev/null | head -1 || true)"
+  if [ -n "$XWAYLAND" ]; then
+    DISPLAY="$(printf '%s\n' "$XWAYLAND" | grep -o ' :[0-9]*' | head -1 | tr -d ' ')"
+    XAUTHORITY="$(printf '%s\n' "$XWAYLAND" | sed -n 's/.* -auth \([^ ]*\).*/\1/p')"
+    export DISPLAY
+    [ -n "$XAUTHORITY" ] && export XAUTHORITY
+  fi
+fi
+X11_BIND=()
+if [ -n "${DISPLAY:-}" ]; then
+  export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+  export TN_PLAYTEST_HOST_DISPLAY="${TN_PLAYTEST_HOST_DISPLAY:-1}"
+  DISPLAY_NUM="${DISPLAY#*:}"; DISPLAY_NUM="${DISPLAY_NUM%%.*}"
+  if [ -S "/tmp/.X11-unix/X$DISPLAY_NUM" ]; then
+    X11_BIND=(--ro-bind /tmp/.X11-unix /tmp/.X11-unix)
+  else
+    unset DISPLAY XAUTHORITY TN_PLAYTEST_HOST_DISPLAY
+  fi
+fi
+JAIL=(bwrap --die-with-parent --unshare-pid --ro-bind / / --dev-bind /dev /dev --proc /proc --tmpfs /tmp "${X11_BIND[@]}" --tmpfs "$HOME"
   "${PREFIX_BIND[@]}"
   --bind "$PW_CACHE" "$HOME/.cache/ms-playwright" "${PW_MOUNTS[@]}"
   --bind "$LEANPI_ROOT" "$LEANPI_ROOT"
