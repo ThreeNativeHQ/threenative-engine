@@ -13,7 +13,7 @@ The goal is a playable first scene on cold and repeat launches, with correct vis
 | 3 | [964 · Parallel decode and uploads](../BLOCKED/requires-dependent-prds/PRD-964-parallel-wasm-asset-decode-and-amortized-gpu-uploads.md) | Blocked 2026-12-16: every box is ticked, with zero conformance regressions on both owned targets and flythrough p95 at 16.70 ms. The flythrough max frame waits on warm-up (370, 368) and world admission (459). |
 | 4 | [370 · Warmup accounting](PRD-370-warmup-counts-what-the-gpu-creates.md) | First finish the shared [367 census](../assets/PRD-367-doctor-explains-shader-compilation.md) needed here and in 368. Verify actual pipeline counts through first draw and doctor output. |
 | 5 | [368 · Pipeline persistence](PRD-368-compiled-pipelines-survive-a-relaunch.md) | Check backend support and corrupt-cache recovery before measuring the three Pixel 8 cold-process pairs with the cache-disabled control. |
-| 6 | [515 · Native packages](PRD-515-n10-native-gltf-cooked-assets-and-decoders.md) | Reconcile the seven open checks with the shipped TNPK reader, decoder matrix and tests. Rerun missing proofs before adding another format. |
+| 6 | [515 · Native packages](../done/PRD-515-n10-native-gltf-cooked-assets-and-decoders.md) | Closed 2026-12-15: all 7 boxes ticked; the glTF model render matches 6/6 goldens on the NVIDIA GeForce RTX 2080. |
 
 The order sets priority. If a device or upstream failure blocks a check, record the exact blocker, leave the box open and continue with the next independent **existing** item. Return to that check when unblocked. Keep hardware-only work under [BLOCKED](../BLOCKED/README.md) once all local work is done.
 

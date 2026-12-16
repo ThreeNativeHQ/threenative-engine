@@ -7,7 +7,7 @@ prd_contract: v1
 **Status:** NOT STARTED
 **Priority:** P1 — Repeated geometry reconstruction can delay the first scene.
 **Complexity:** 8 (HIGH) — 6–10 files, binary layout, ownership and cross-build compatibility.
-**Depends on:** [515](PRD-515-n10-native-gltf-cooked-assets-and-decoders.md) and [991](PRD-991-startup-critical-path.md).
+**Depends on:** [515](../done/PRD-515-n10-native-gltf-cooked-assets-and-decoders.md) and [991](PRD-991-startup-critical-path.md).
 
 ## Context
 

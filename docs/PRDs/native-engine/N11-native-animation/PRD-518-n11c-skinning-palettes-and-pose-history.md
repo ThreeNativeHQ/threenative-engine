@@ -5,7 +5,7 @@
 **Complexity:** 4 — ports tested compatibility rules and visual invariants from `projection-skinned.ts`, plus previous-pose data for temporal effects
 **Owner:** João
 **Work package:** N11 — [native-engine batch](../README.md) · [N11 umbrella](README.md)
-**Depends on:** [PRD-516 (N11a)](PRD-516-n11a-animation-mixer-semantics-in-native.md), [PRD-515 (N10)](../../asset-loading-performance/PRD-515-n10-native-gltf-cooked-assets-and-decoders.md)
+**Depends on:** [PRD-516 (N11a)](PRD-516-n11a-animation-mixer-semantics-in-native.md), [PRD-515 (N10)](../../done/PRD-515-n10-native-gltf-cooked-assets-and-decoders.md)
 
 ## Context
 
