@@ -1,6 +1,6 @@
 # Asset loading performance
 
-Start with **[PRD-860, repeat launch](PRD-860-a-repeat-web-run-is-ready-in-about-a-second.md)**. Nine phase checks passed. One timing target remains. Use the same benchmark session to investigate PRD-962 before changing the loader.
+Start with **[PRD-962, boot and splash](PRD-962-instant-loading-screen-and-parallel-boot-waterfall.md)**. [PRD-860, repeat launch](../done/PRD-860-a-repeat-web-run-is-ready-in-about-a-second.md) is archived: a repeat visit measures 1,022 ms at 20 Mbit/s and 40 ms. Use the same benchmark session to investigate the remaining PRD-962 targets before changing the loader.
 
 The goal is a playable first scene on cold and repeat launches, with correct visuals and smooth movement after reveal. Track time to first paint separately from time to play.
 
@@ -8,7 +8,7 @@ The goal is a playable first scene on cold and repeat launches, with correct vis
 
 | Order | PRD | First action and exit condition |
 | --- | --- | --- |
-| 1 | [860 · Repeat web launch](PRD-860-a-repeat-web-run-is-ready-in-about-a-second.md) | Run the laptop pair below. Check the 1,200 ms repeat median and the original baseline comparison. Keep the cold and Minimal checks green. |
+| 1 | [860 · Repeat web launch](../done/PRD-860-a-repeat-web-run-is-ready-in-about-a-second.md) | Closed 2026-12-16: repeat median 1,022 ms at 20000:40, cold 2,528 ms, Minimal faster on both arms. |
 | 2 | [962 · Boot and splash](PRD-962-instant-loading-screen-and-parallel-boot-waterfall.md) | Reuse matching runs. Separate first paint from Wasm startup. Verify the 50 ms splash, 1,900 ms cold and 900 ms repeat targets and the native cover. |
 | 3 | [964 · Parallel decode and uploads](PRD-964-parallel-wasm-asset-decode-and-amortized-gpu-uploads.md) | Reproduce outstanding parity failures on the same baseline. Verify the owned desktop and Wasm paths, frame pacing and smoke control. The Abyss Three.js run covers the control only. |
 | 4 | [370 · Warmup accounting](PRD-370-warmup-counts-what-the-gpu-creates.md) | First finish the shared [367 census](../assets/PRD-367-doctor-explains-shader-compilation.md) needed here and in 368. Verify actual pipeline counts through first draw and doctor output. |
