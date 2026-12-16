@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
@@ -806,6 +806,128 @@ describe("perf-live", () => {
       const banner = verdictBanner(unreadable);
       expect(banner).toContain('data-verdict="unavailable"');
       expect(banner).not.toContain("WINNING");
+    });
+
+    it("shows only verified Strata measurements and escapes run notes", async () => {
+      const record = {
+        schemaVersion: 1,
+        updated: "2026-12-15T00:00:00Z",
+        status: "blocked",
+        next: "<img>",
+        runs: [{ id: "walk", decision: "invalid", reason: "no hardware" }],
+      };
+      const tab = async (runs: unknown) =>
+        ledgerTab("strata", await ledgerFile(JSON.stringify({ ...record, runs })));
+      const pending = await tab(record.runs);
+      expect(pending).toContain("Baseline pending");
+      expect(pending).toContain("&lt;img&gt;");
+      expect(pending).toContain("no hardware");
+      const sample = { id: "A", decision: "baseline", reason: "walk passed", p50: 12, p95: 18 };
+      expect(await tab([sample])).toContain("18.00 ms");
+      expect(await tab([sample, { ...sample, id: "B", decision: "reject", p50: 15 }])).toContain(
+        "-25.0%",
+      );
+      expect(await tab([{ ...sample, p50: 0 }])).toContain("invalid");
+      expect(await tab([{ ...sample, p95: 9 }])).toContain("invalid");
+      expect(await ledgerTab("strata", "/nonexistent/results.json")).toContain("pending");
+    });
+
+    it("keeps failed Strata web probes separate from native baselines", async () => {
+      const file = await ledgerFile(
+        JSON.stringify({
+          schemaVersion: 1,
+          updated: "2026-12-15T00:00:00Z",
+          status: "pending",
+          next: "Walk",
+          runs: [],
+        }),
+      );
+      const probe = async (name: string, pass: boolean, wasm: boolean) => {
+        const dir = path.join(path.dirname(file), "raw", name);
+        await mkdir(dir, { recursive: true });
+        await writeFile(path.join(dir, "report.full.json"), JSON.stringify(report(pass, wasm)));
+      };
+      const report = (pass: boolean, wasm: boolean) => ({
+        scenario: "strata-terrain-loop",
+        target: "web",
+        clock: "wall-clock",
+        pass,
+        capture: {
+          adapter: { vendor: "nvidia", architecture: "turing" },
+          rendererKind: "webgpu",
+          viewport: { width: 1280, height: 720 },
+        },
+        observations: {
+          componentSeries: [
+            { label: "idle", snapshots: { props: { streaming: { admissionBacklog: 7 } } } },
+          ],
+          signalSeries: [
+            { label: "reveal-plus-3s", tick: 10 },
+            { label: "walk", tick: 50 },
+          ],
+          console: [5, 15, 25, 55].map((tick) => ({
+            text: `TN_FRAME_BUDGET:${JSON.stringify({
+              window: tick,
+              stages: wasm ? { wasmPlan: { p50: 4, samples: 1 } } : {},
+              counters: { simulationTick: tick },
+              surface: { compiling: false },
+              gpu: { samples: 1, p50: tick },
+            })}`,
+          })),
+        },
+      });
+      await probe("loop-1700000001", false, true);
+      let html = await ledgerTab("strata", file);
+      expect(html).toContain("Baseline pending");
+      expect(html).toContain("Failed gate");
+      expect(html).toContain(">WASM<");
+      expect(html).toContain("25.00 ms");
+      expect(html).not.toContain("55.00 ms");
+      // A failed run is charted but never counted toward the KPI status.
+      expect(html).toContain("goal ≤ 16.70 ms");
+      expect(html).toContain("No valid run");
+      expect(html).toContain("Latest failed run · 25.00 ms");
+      expect(html).toContain("Latest failed run · 4.00 ms");
+      expect(html).toContain("Latest failed run · 7 queued");
+      expect(html).not.toContain("Meets goal");
+      await probe("loop-1700000002", true, false);
+      html = await ledgerTab("strata", file);
+      expect(html).toContain(">Control<");
+      expect(html).toContain('class="m-control"');
+      expect(html).not.toContain("Meets goal");
+      await probe("loop-1700000003", true, true);
+      html = await ledgerTab("strata", file);
+      expect(html).toContain("WASM loops passed · 1 of 2");
+      expect(html).toContain("Misses goal by 8.30 ms");
+      expect(html).toContain("Trend needs 3 valid runs (1 so far)");
+      const row = (id: string) => html.indexOf(`<tr><th>loop-170000000${id}`);
+      expect(row("3")).toBeGreaterThan(0);
+      expect(row("3")).toBeLessThan(row("1"));
+    });
+
+    it("rates Strata KPIs from counted runs and calls a direction only beyond noise", async () => {
+      interface IKpi {
+        goal: number;
+        unit: string;
+        points: { id: string; kind: string; value: number }[];
+      }
+      const url = new URL("../strata-loop.mjs", import.meta.url).href;
+      const { kpiSummary } = (await import(url)) as {
+        kpiSummary: (kpi: IKpi) => { status: string; trend: string };
+      };
+      const points = (...values: number[]) =>
+        values.map((value, i) => ({ id: `r${i}`, kind: "ok", value }));
+      const ms = (v: number[]) => kpiSummary({ goal: 16.7, unit: "ms", points: points(...v) });
+      expect(ms([24, 22, 16]).trend).toBe("▼ Better by 7.00 ms vs median");
+      expect(ms([24, 22, 16]).status).toBe("Meets goal");
+      expect(ms([20, 30, 25, 26]).trend).toBe("Within noise (±10.00 ms)");
+      expect(ms([10, 11, 10.5, 20]).trend).toBe("▲ Worse by 9.50 ms vs median");
+      expect(ms([10, 11, 10.5, 20]).status).toBe("Misses goal by 3.30 ms");
+      const failed = [{ id: "x", kind: "failed", value: 5 }];
+      expect(kpiSummary({ goal: 16.7, unit: "ms", points: failed }).status).toBe("No valid run");
+      expect(kpiSummary({ goal: 0, unit: "pipelines", points: points(12) }).status).toBe(
+        "Misses goal by 12 pipelines",
+      );
     });
 
     it("renders the CI speed and asset perf ledgers live", async () => {

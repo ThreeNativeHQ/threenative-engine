@@ -861,6 +861,49 @@ describe("WorldCells with a baked AutoLOD chain and no authored lods", () => {
     world.dispose();
   });
 
+  it("tells the shadow levels nothing for a world that casts no shadow", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const model = await chainedModel(REGISTERED_PIXEL_ERROR);
+    stubManifestFetch(withoutAuthoredLods());
+    // PRD-994: grass, fern and scrub stream in a world with `cast: false`, and still told the levels
+    // about 1,100 placement boxes a second as their reach rings moved with the player. Nothing in
+    // that world draws into a shadow page, so every tell redrew finest-level pages for nothing.
+    const bin = readFileSync(path.join(fixture, "placements.bin"));
+    let clock = 0;
+    let told = 0;
+    const follow = { position: { x: -64, z: -64 } };
+    const world = await loadWorld({
+      admissionNow: () => {
+        clock += 2000;
+        return clock;
+      },
+      budgets,
+      follow,
+      loadModel: chainLoader(model),
+      placementReach: new Float32Array(bin.byteLength / 32).fill(40),
+      ring: 0,
+      shadows: {
+        cast: false,
+        receive: true,
+        invalidate: () => {
+          told += 1;
+        },
+      },
+      surface,
+      url: "/world/world.json",
+    });
+    world.update();
+    await flushed(world);
+    world.update();
+    follow.position.x = -32;
+    follow.position.z = -32;
+    world.update();
+    world.update();
+    expect(world.stats().rebuilds).toBe(1);
+    expect(told).toBe(0);
+    world.dispose();
+  });
+
   it("refilters on the 2 m step, not on the smaller moves inside it", async () => {
     vi.spyOn(console, "info").mockImplementation(() => undefined);
     const model = await chainedModel(REGISTERED_PIXEL_ERROR);

@@ -66,6 +66,10 @@ describe("forest starter kit", () => {
     const props = JSON.parse(readFileSync(join(out, "world/forest.props.json"), "utf8")) as {
       buckets: { placements: string; reach: string; ids: string }[];
     };
+    const { forest } = JSON.parse(readFileSync(join(out, "world/horizon.json"), "utf8"));
+    const digest = forest.relief.sha256;
+    expect(digest).toMatch(/^[0-9a-f]{64}$/);
+    expect(files.get(`world/${digest}.relief.bin`)).toBe(digest);
     const fetched = [
       "forest.json",
       "horizon.json",

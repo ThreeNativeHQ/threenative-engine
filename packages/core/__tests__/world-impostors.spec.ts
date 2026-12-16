@@ -1199,7 +1199,13 @@ describe("WorldCells automatic impostors", () => {
 
     // The proving numbers: one asset landed, nothing pending, one two-triangle terminal, and the
     // atlas charged against the world's own budget.
+    // Reading stats each tick must not cross the WASM bridge to recount the immutable quad.
+    const index = mesh.geometry.index;
+    const readIndex = vi.fn(() => index);
+    Object.defineProperty(mesh.geometry, "index", { configurable: true, get: readIndex });
     const impostor = world.stats().impostor;
+    Object.defineProperty(mesh.geometry, "index", { value: index, writable: true });
+    expect(readIndex).not.toHaveBeenCalled();
     expect(impostor.assets).toBe(1);
     expect(impostor.pending).toBe(0);
     expect(impostor.terminalTriangles).toBe(2);

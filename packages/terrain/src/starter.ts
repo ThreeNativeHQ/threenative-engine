@@ -1,3 +1,4 @@
+export { loadRelief, reliefAtlas } from "./runtime/relief.js";
 import type { IComputeDriven, ICtx } from "@threenative/core";
 import {
   Heightfield,

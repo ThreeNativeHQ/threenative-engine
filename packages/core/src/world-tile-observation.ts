@@ -114,13 +114,66 @@ export function pushLevelState(state: number[], level: ILevelGeometry): void {
 }
 
 /** Whether both sides of a pair have a rendered level, which is what its state needs to exist. */
-export function pushPairState(state: number[], pair: NeighborPair): boolean {
+export function pushPairState(
+  state: number[],
+  pair: NeighborPair,
+  levels?: Map<ILevelGeometry, number[]>,
+): boolean {
   const aLevel = renderedLevel(pair[0]);
   const bLevel = renderedLevel(pair[1]);
   if (aLevel === undefined || bLevel === undefined) return false;
-  pushLevelState(state, aLevel);
-  pushLevelState(state, bLevel);
+  if (!levels) {
+    pushLevelState(state, aLevel);
+    pushLevelState(state, bLevel);
+    return true;
+  }
+  pushCachedLevelState(state, aLevel, levels);
+  pushCachedLevelState(state, bLevel, levels);
   return true;
+}
+
+/**
+ * A level's state from the pass's snapshot, read once: a ring pass reads each level and bridge up to
+ * five times (ring compare, observation, settled check, signature, settled ring), and under the WASM
+ * engine each version read is a bridge crossing. Valid only while nothing writes the level; a writer
+ * deletes its entry (PRD-994).
+ */
+export function pushCachedLevelState(
+  state: number[],
+  level: ILevelGeometry,
+  levels?: Map<ILevelGeometry, number[]>,
+): void {
+  if (!levels) {
+    pushLevelState(state, level);
+    return;
+  }
+  let snapshot = levels.get(level);
+  if (!snapshot) {
+    snapshot = [];
+    pushLevelState(snapshot, level);
+    levels.set(level, snapshot);
+  }
+  for (const value of snapshot) state.push(value);
+}
+
+/** A bridge's state from the pass's snapshot; see {@link pushCachedLevelState}. */
+export function pushCachedBridgeState(
+  state: number[],
+  bridge: IStitchBridge,
+  validate: boolean,
+  bridges?: Map<IStitchBridge, number[]>,
+): void {
+  if (!bridges) {
+    pushBridgeState(state, bridge, validate);
+    return;
+  }
+  let snapshot = bridges.get(bridge);
+  if (!snapshot) {
+    snapshot = [];
+    pushBridgeState(snapshot, bridge, validate);
+    bridges.set(bridge, snapshot);
+  }
+  for (const value of snapshot) state.push(value);
 }
 
 /**
@@ -157,10 +210,12 @@ export function seamState(
   pair: NeighborPair,
   bridge: IStitchBridge | undefined,
   validate: boolean,
+  levels?: Map<ILevelGeometry, number[]>,
+  bridges?: Map<IStitchBridge, number[]>,
 ): number[] | undefined {
   const state: number[] = [];
-  if (!pushPairState(state, pair)) return undefined;
-  if (bridge !== undefined) pushBridgeState(state, bridge, validate);
+  if (!pushPairState(state, pair, levels)) return undefined;
+  if (bridge !== undefined) pushCachedBridgeState(state, bridge, validate, bridges);
   return state;
 }
 

@@ -6,6 +6,7 @@ import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { bakeBiome, foliageScatterRules } from "./biome/bake-biome.js";
 import { validateBiome } from "./biome/biome.js";
+import { bakeRelief } from "./cook/relief.js";
 import { MATERIAL_IDS } from "./core/masks.js";
 import { finalizeState } from "./core/operations.js";
 import { Terrain } from "./core/terrain.js";
@@ -489,16 +490,17 @@ export async function bakeStreamedWorld(options: {
       throw new Error(
         `TN_STARTER_RING_SEAM: the '${row.name}' far ring stands ${seam.toFixed(1)} m off the playable square's edge (limit ${RING_SEAM_LIMIT} m); the collar would draw that step as a wall. Give the ring the square's 'datum', or a backdrop on the square's metres.`,
       );
+    const field = {
+      size: ring.state.size,
+      resolution: ring.state.resolution,
+      heights: Array.from(ring.state.height, (height) => Math.round(height * 10) / 10),
+      ...(ring.massif === undefined ? {} : { massif: packMassif(ring.massif.detail) }),
+    };
+    const { bytes, relief } = bakeRelief(field);
+    await writeFile(join(worldDir, `${relief.sha256}.relief.bin`), bytes);
     await writeFile(
       join(worldDir, "horizon.json"),
-      JSON.stringify({
-        [row.name]: {
-          size: ring.state.size,
-          resolution: ring.state.resolution,
-          heights: Array.from(ring.state.height, (height) => Math.round(height * 10) / 10),
-          ...(ring.massif === undefined ? {} : { massif: packMassif(ring.massif.detail) }),
-        },
-      }),
+      JSON.stringify({ [row.name]: { ...field, relief } }),
     );
   }
 
