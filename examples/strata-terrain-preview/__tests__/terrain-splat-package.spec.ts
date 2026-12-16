@@ -159,7 +159,8 @@ it("delivers flat descriptors, tables, raw masks and prop packages through Vite 
       }));
     const contents = new Map<string, string>();
     contents.set("baked.json", "baked.json");
-    contents.set("horizon.json", "horizon.json");
+    // The config parses horizon.json to bake survey collars; an empty table bakes none.
+    contents.set("horizon.json", "{}");
     for (const world of worlds) {
       // The bake writes `<world>.json` only for a world it keeps out of `baked.json`.
       if (!["forest", "coastal"].includes(world)) contents.set(`${world}.json`, `${world}.json`);
@@ -215,6 +216,8 @@ it("delivers flat descriptors, tables, raw masks and prop packages through Vite 
         return dependencies[name];
       }
       const relative = path.posix.normalize(path.posix.join(path.posix.dirname(from), name));
+      // The config reads the biome table; vitest already loaded the real TypeScript module.
+      if (relative === "src/render/biomes.js") return { BIOMES };
       const cached = modules.get(relative);
       if (cached) return cached;
       const exports: Record<string, unknown> = {};

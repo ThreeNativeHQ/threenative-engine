@@ -179,13 +179,8 @@ describe("scene warm-up", () => {
     const time = vi.spyOn(performance, "now").mockImplementation(() => clock);
     try {
       let resolveCompile: () => void = () => undefined;
-      const warmUpWorldPass = vi.fn(() => ({
-        passes: ["main"],
-        created: 0,
-        elapsedMs: 0,
-        cullingForced: 0,
-        visibilityForced: 0,
-      }));
+      // The renderer contract returns nothing: warm-up reads coverage from its own report.
+      const warmUpWorldPass = vi.fn((): void => undefined);
       const renderer = {
         compileAsync: () =>
           new Promise<void>((resolve) => {
