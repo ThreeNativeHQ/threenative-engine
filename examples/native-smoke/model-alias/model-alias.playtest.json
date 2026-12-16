@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "name": "model-alias",
+  "viewport": {
+    "width": 640,
+    "height": 480
+  },
+  "warmupFrames": 20,
+  "steps": [
+    {
+      "waitForResource": {
+        "id": "state",
+        "path": "survivor",
+        "equals": true
+      },
+      "timeoutMs": 15000
+    },
+    {
+      "waitTicks": 5,
+      "label": "survivor",
+      "screenshot": true
+    }
+  ],
+  "artifacts": {
+    "console": true,
+    "screenshots": true
+  },
+  "assert": {
+    "resources": [
+      {
+        "id": "state",
+        "path": "survivor",
+        "equals": true,
+        "allowTrivial": "The first root was removed and its handle released before checking the second root's parent."
+      },
+      {
+        "id": "state",
+        "path": "decodeOk",
+        "equals": true,
+        "allowTrivial": "Computed from the loader's measured counters after the first release."
+      },
+      {
+        "id": "state",
+        "path": "frames",
+        "changed": true
+      },
+      {
+        "id": "state",
+        "path": "parses",
+        "equals": 1,
+        "allowTrivial": "Measured by the loader during startup and held unchanged while the survivor is drawn."
+      },
+      {
+        "id": "state",
+        "path": "retainedBytes",
+        "gte": 1,
+        "allowTrivial": "Measured by the loader during startup and held unchanged while the survivor is drawn."
+      }
+    ]
+  }
+}

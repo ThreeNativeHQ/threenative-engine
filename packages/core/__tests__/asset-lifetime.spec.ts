@@ -269,15 +269,15 @@ describe("compiled model alias lifetime", () => {
   });
 
   const paths = ["a/model.glb", "b/model.glb"] as const;
+  const glb = readFileSync(
+    new URL("../../../test-support/fixtures/native-proof.glb", import.meta.url),
+  );
   function serveAliases() {
-    const bytes = readFileSync(
-      new URL("../../../test-support/fixtures/native-proof.glb", import.meta.url),
-    );
-    const entry = { bytes: bytes.length, kind: "model", output: "a/model.01234567.glb" };
+    const entry = { bytes: glb.length, kind: "model", output: "a/model.01234567.glb" };
     vi.stubGlobal("fetch", async (url: string) =>
       url.endsWith(".json")
         ? Response.json({ entries: { [paths[0]]: entry, [paths[1]]: entry }, version: 1 })
-        : new Response(new Uint8Array(bytes)),
+        : new Response(new Uint8Array(glb)),
     );
     return createAssetLoader();
   }
@@ -285,36 +285,42 @@ describe("compiled model alias lifetime", () => {
   it("isolates graph, material, attribute and provenance changes across aliases", async () => {
     const assets = serveAliases();
     const [a, b] = await Promise.all(paths.map((path) => assets.model<Model>(path)));
-    const first = a?.scene.children[0] as Mesh<BufferGeometry, MeshStandardMaterial>;
-    const second = b?.scene.children[0] as Mesh<BufferGeometry, MeshStandardMaterial>;
+    if (a === undefined || b === undefined) throw new Error("Missing alias model");
+    const first = a.scene.children[0] as Mesh<BufferGeometry, MeshStandardMaterial>;
+    const second = b.scene.children[0] as Mesh<BufferGeometry, MeshStandardMaterial>;
     const x = second.geometry.getAttribute("position").getX(0);
     first.position.x = 42;
     first.geometry.getAttribute("position").setX(0, 42);
     first.material.color.setHex(0);
+    a.scene.userData.edited = true;
     expect(second.position.x).toBe(0);
     expect(second.geometry.getAttribute("position").getX(0)).toBe(x);
     expect(second.material.color.getHex()).not.toBe(0);
+    expect(b.scene.userData.edited).toBeUndefined();
     expect(a?.scene.userData[GEOMETRY_ASSET_KEY]).toBe(paths[0]);
     expect(b?.scene.userData[GEOMETRY_ASSET_KEY]).toBe(paths[1]);
     expect(first.geometry.userData[GEOMETRY_ASSET_KEY]).toBe(paths[0]);
     expect(second.geometry.userData[GEOMETRY_ASSET_KEY]).toBe(paths[1]);
+    expect(assets.modelDecode?.retainedBytes).toBeGreaterThan(0);
     const dispose = vi.fn();
     second.geometry.addEventListener("dispose", dispose);
     expect(assets.release("model", paths[0])).toBe(true);
     expect(dispose).not.toHaveBeenCalled();
-    assets.clear();
-    assets.dispose();
+    expect(assets.modelDecode?.retainedBytes).toBeGreaterThan(0);
+    expect(assets.release("model", paths[1])).toBe(true);
     expect(dispose).toHaveBeenCalledOnce();
     expect(assets.modelDecode?.retainedBytes).toBe(0);
+    assets.clear();
+    assets.dispose();
   });
 
   it("allows retry after an interrupted parse and retires a released in-flight payload", async () => {
     const assets = serveAliases();
-    let fail: ((error: Error) => void) | undefined;
+    let fail: ((event: unknown) => void) | undefined;
     const parse = vi
       .spyOn(GLTFLoader.prototype, "parse")
       .mockImplementationOnce((_data, _path, _loaded, failed) => {
-        fail = failed;
+        fail = (event) => failed?.(event as ErrorEvent);
       });
     const stale = assets.model(paths[0]);
     const rejected = expect(stale).rejects.toThrow("decode interrupted");
@@ -329,5 +335,40 @@ describe("compiled model alias lifetime", () => {
     expect(assets.release("model", paths[0])).toBe(true);
     expect(assets.modelDecode?.retainedBytes).toBe(0);
     assets.dispose();
+  });
+
+  it("frees a shared payload whose consumers all release mid-load and retries cleanly", async () => {
+    const assets = serveAliases();
+    let pending: (() => void) | undefined;
+    let deferred = true;
+    const parse = vi.spyOn(GLTFLoader.prototype, "parse").mockImplementation(function (
+      this: GLTFLoader,
+      _data: ArrayBuffer,
+      _path: string,
+      onLoad: (value: unknown) => void,
+    ) {
+      const scene = new Group().add(new Mesh(new PlaneGeometry(1, 1), new StandardMaterial()));
+      const model = { scene, scenes: [scene] };
+      if (deferred) pending = () => onLoad(model);
+      else onLoad(model);
+      return this;
+    } as never);
+    const first = assets.model<Model>(paths[0]);
+    const second = assets.model<Model>(paths[1]);
+    await vi.waitFor(() => expect(pending).toBeDefined());
+    expect(assets.release("model", paths[0])).toBe(true);
+    expect(assets.release("model", paths[1])).toBe(true);
+    pending?.();
+    await Promise.allSettled([first, second]);
+    expect(parse).toHaveBeenCalledTimes(1);
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
+    deferred = false;
+    const retried = await assets.model<Model>(paths[0]);
+    expect(retried.scene.children[0]).toBeInstanceOf(Mesh);
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(assets.modelDecode?.retainedBytes).toBeGreaterThan(0);
+    assets.clear();
+    assets.dispose();
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
   });
 });
