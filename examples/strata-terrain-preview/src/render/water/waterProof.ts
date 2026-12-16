@@ -24,8 +24,6 @@ const WATER_PROOF_MISSING = "TN_WATER_PROOF_MISSING:";
 const WATER_PROOF_TIMEOUT_MS = 5_000;
 
 export const waterProofEnabled = (): boolean => WATER_PROOF.mode !== "off";
-/** The forced opaque-foam control: real `shoreFoam = 1` and `swash = 0`, beauty and mask alike. */
-export const waterProofForcedFoam = (): boolean => WATER_PROOF.mode === "foam";
 export const waterProofMode = (): WaterProofMode => WATER_PROOF.mode;
 
 /**
