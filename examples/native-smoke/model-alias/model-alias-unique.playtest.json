@@ -35,6 +35,12 @@
       },
       {
         "id": "state",
+        "path": "isolated",
+        "equals": true,
+        "allowTrivial": "The fixture mutated the first alias's mesh position, position attribute, material color and scene userData, then checked the second alias kept its own values."
+      },
+      {
+        "id": "state",
         "path": "decodeOk",
         "equals": true,
         "allowTrivial": "Computed from the loader's measured counters after the first release."

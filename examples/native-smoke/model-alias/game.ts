@@ -19,17 +19,31 @@ type State = {
   expectedParses: number;
   frames: number;
   instantiateMs: number;
+  isolated: boolean;
   parseMs: number;
   parses: number;
-  peakBytes: number;
+  liveDecodedBytes: number;
   requests: number;
   retainedBytes: number;
   survivor: boolean;
 };
 
+type ColoredMaterial = {
+  color: { getHex(): number; setHex(value: number): void };
+};
+
+function firstMesh(scene: Object3D): Mesh | undefined {
+  let found: Mesh | undefined;
+  scene.traverse((object) => {
+    if (found === undefined && object instanceof Mesh) found = object;
+  });
+  return found;
+}
+
 class Aliases extends Scene<State> {
   #models: { scene: Object3D }[] = [];
-  #peakBytes = -1;
+  #isolated = false;
+  #liveDecodedBytes = -1;
 
   override async load(ctx: ICtx<State>) {
     Object.assign(globalThis, { __TN_ASSET_TRACE__: true });
@@ -47,9 +61,31 @@ class Aliases extends Scene<State> {
       });
     const stats = ctx.assets.modelDecode;
     if (!stats) throw new Error("Missing model parse diagnostics");
-    this.#peakBytes = instanceBytes + stats.retainedBytes;
+    let isolated = true;
+    const firstModel = models[0];
+    const secondModel = models[1];
+    if (firstModel && secondModel) {
+      const first = firstMesh(firstModel.scene);
+      const second = firstMesh(secondModel.scene);
+      if (!first || !second) throw new Error("Missing alias mesh");
+      const secondMaterial = second.material as unknown as ColoredMaterial;
+      const secondPosition = second.geometry.getAttribute("position");
+      const secondX = secondPosition.getX(0);
+      const secondColor = secondMaterial.color.getHex();
+      (first.material as unknown as ColoredMaterial).color.setHex(0);
+      first.geometry.getAttribute("position").setX(0, 42);
+      first.position.x = 42;
+      firstModel.scene.userData.edited = true;
+      isolated =
+        second.position.x === 0 &&
+        secondPosition.getX(0) === secondX &&
+        secondMaterial.color.getHex() === secondColor &&
+        secondModel.scene.userData.edited === undefined;
+    }
+    this.#isolated = isolated;
+    this.#liveDecodedBytes = instanceBytes + stats.retainedBytes;
     console.info(
-      `TN_MODEL_ALIAS_FIXTURE ${JSON.stringify({ ...stats, elapsed, mode, instanceBytes, peakBytes: this.#peakBytes })}`,
+      `TN_MODEL_ALIAS_FIXTURE ${JSON.stringify({ ...stats, elapsed, isolated, liveDecodedBytes: this.#liveDecodedBytes, mode, instanceBytes })}`,
     );
     this.#models = models;
   }
@@ -87,9 +123,10 @@ class Aliases extends Scene<State> {
       decodeOk: parseCountOk && retainedBytesOk && reasonOk && requestsOk,
       expectedParses,
       instantiateMs: stats.instantiateMs,
+      isolated: this.#isolated,
       parseMs: stats.parseMs,
       parses: stats.parses,
-      peakBytes: this.#peakBytes,
+      liveDecodedBytes: this.#liveDecodedBytes,
       requests: stats.requests,
       retainedBytes: stats.retainedBytes,
       survivor,
@@ -109,9 +146,10 @@ export default defineGame<State>({
     expectedParses: -1,
     frames: 0,
     instantiateMs: -1,
+    isolated: false,
     parseMs: -1,
     parses: -1,
-    peakBytes: -1,
+    liveDecodedBytes: -1,
     requests: -1,
     retainedBytes: -1,
     survivor: false,
