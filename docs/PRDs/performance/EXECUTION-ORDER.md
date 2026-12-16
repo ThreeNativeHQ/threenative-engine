@@ -1,5 +1,6 @@
 # Performance PRDs — execution order
 
+For cold starts and repeat launches, follow the [asset loading performance chain](../asset-loading-performance/README.md).
 Updated 2026-11-10. Written for an executor agent that is cheaper than the agent that planned the work. Follow it top to
 bottom. When a rule here and a PRD disagree, stop and report: do not choose.
 

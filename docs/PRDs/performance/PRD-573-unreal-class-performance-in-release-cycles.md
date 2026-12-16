@@ -370,7 +370,7 @@ PRD-553 on F (JS-to-Wasm calls, upload bytes);
 [PRD-570](../done/PRD-570-a-character-costs-what-the-camera-sees-of-it.md) (core animation rate);
 [PRD-327](./critical/PRD-327-first-use-pipeline-compilation-leaves-the-main-loop.md),
 [PRD-540](./critical/PRD-540-the-compile-walk-leaves-the-main-thread.md) and
-[PRD-368](../assets/PRD-368-compiled-pipelines-survive-a-relaunch.md) (legacy pipelines);
+[PRD-368](../asset-loading-performance/PRD-368-compiled-pipelines-survive-a-relaunch.md) (legacy pipelines);
 [PRD-222](./critical/PRD-222-performance-targets-per-platform.md) (frame-rate floors);
 [PRD-533](../native-engine/PRD-533-n20-platform-qualification-performance-default-promotion.md) (default promotion).
 

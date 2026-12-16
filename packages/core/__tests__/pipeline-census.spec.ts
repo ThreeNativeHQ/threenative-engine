@@ -398,6 +398,46 @@ describe("pipeline census", () => {
     expect(report.complete).toBe(true);
   });
 
+  it("observes an owned renderer whose GPU device receives all pipeline requests directly", () => {
+    const { device } = webgpuStub();
+    const original = device.createRenderPipeline;
+    const census = createPipelineCensus({ kind: "webgpu" });
+    census.installRenderer({ backend: { pipelineCensusDevice: device } });
+    const module = device.createShaderModule({ code: source("owned-device") });
+    device.createRenderPipeline({ vertex: { module } });
+    census.firstPresent();
+
+    expect(census.snapshot()).toMatchObject({
+      complete: true,
+      counts: { creations: 1, deviceCreations: 1, directCreations: 1 },
+      events: [{ pass: "unknown", provenance: { unknown: true } }],
+    });
+    census.dispose();
+    expect(device.createRenderPipeline).toBe(original);
+  });
+
+  it("keeps state variants distinct when materials share the same generated program", () => {
+    const { backend, pipelines } = webgpuStub();
+    const census = createPipelineCensus({ kind: "webgpu" });
+    census.installRenderer({ backend });
+    const stages = {
+      vertexProgram: { code: source("shared-vertex") },
+      fragmentProgram: { code: source("shared-fragment") },
+    };
+    const opaque = { ...stages, cacheKey: "opaque|single-sample|position" };
+    const variant = { ...stages, cacheKey: "blend|four-sample|position-normal" };
+    pipelines.getForRender(renderObject(opaque, {}, { name: "brick", color: "red" }), null);
+    pipelines.getForRender(renderObject(variant, {}, { name: "tile", color: "blue" }), null);
+
+    const report = census.snapshot();
+    expect(report.complete).toBe(true);
+    expect(report.counts).toMatchObject({ creations: 2, uniquePrograms: 1, uniquePipelines: 2 });
+    expect(report.events.map(({ pipelineIdentity }) => pipelineIdentity)).toEqual([
+      "native-render-1",
+      "native-render-2",
+    ]);
+  });
+
   it("distinguishes an absent fragment stage from an unobserved fragment stage", () => {
     const depthOnly = webgpuStub();
     const depthOnlyCensus = createPipelineCensus({ kind: "webgpu" });

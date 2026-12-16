@@ -832,7 +832,7 @@ describe("scene warm-up", () => {
       candidates: 2,
       attempted: 2,
       observed: {
-        created: 2,
+        created: 0,
         failed: 1,
         pending: 1,
         uniquePrograms: 1,
@@ -840,6 +840,31 @@ describe("scene warm-up", () => {
         status: "incomplete",
       },
     });
+  });
+
+  test("should report a missing opening census as unavailable", async () => {
+    let reads = 0;
+    const report = await run(
+      {
+        ...fakeRenderer(),
+        pipelineCensus() {
+          if (reads++ === 0) throw new Error("missing opening snapshot");
+          return {
+            complete: true,
+            counts: {
+              creations: 3,
+              failures: 0,
+              pending: 0,
+              uniquePrograms: 2,
+              uniquePipelines: 3,
+            },
+          } as never;
+        },
+      },
+      sceneOf(1),
+    );
+    expect(report.observed.status).toBe("unavailable");
+    expect(report.observed.created).toBe(0);
   });
 
   test("should compile the scene asynchronously before the covered output pass", async () => {
@@ -1102,7 +1127,7 @@ describe("scene warm-up", () => {
     });
     expect(rendered).toEqual([scene]);
     expect(report.passes).toEqual(["main", "shadow"]);
-    expect(report.passPipelines).toBe(0);
+    expect(report.passPipelines).toBeUndefined();
   });
 
   test("should not finish until the GPU has executed the hidden render", async () => {

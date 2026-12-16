@@ -96,6 +96,7 @@ export interface IPipelineCapture {
   readonly build?: Readonly<Record<string, unknown>>;
   readonly adapter?: Readonly<Record<string, unknown>>;
   readonly firstPresent?: { readonly boundaryMs: number; readonly eventsSettled: number };
+  readonly firstSceneDraw?: { readonly boundaryMs: number; readonly eventsSettled: number };
   readonly warmUpSettled?: {
     readonly boundaryMs: number;
     readonly eventsSettled: number;
@@ -115,6 +116,7 @@ export interface IPipelineCapture {
   }[];
   readonly counts: IPipelineCaptureCounts;
   readonly events: readonly IPipelineCaptureEvent[];
+  readonly nodeBuildsObserved?: boolean;
   readonly nodeBuilds?: readonly IPipelineCaptureNodeBuild[];
   readonly incompleteReasons: readonly string[];
 }
@@ -161,10 +163,12 @@ export interface IPipelineSizeTimeSummary {
 }
 
 export interface IPipelineWarmupSummary {
+  readonly coverage: "complete" | "incomplete" | "unavailable";
   readonly afterFirstPresent: number;
   readonly afterWarmUpSettled: number;
   readonly beforeFirstPresent: number;
   readonly eventsSettledAtFirstPresent?: number;
+  readonly eventsSettledAtFirstSceneDraw?: number;
   readonly eventsSettledAtWarmUpSettled?: number;
   readonly nodeBuildsAfterWarmUpSettled?: number;
   readonly renderPipelineCreationsAfterWarmUpSettled?: number;
@@ -175,7 +179,7 @@ export interface IPipelineWarmupSummary {
   readonly unreported: number;
   readonly scopes: readonly {
     readonly label: string;
-    readonly nodeBuilds: number;
+    readonly nodeBuilds?: number;
     readonly renderPipelineCreations: number;
     readonly observed?: boolean;
   }[];
@@ -186,6 +190,8 @@ export interface IPipelineSummary {
   readonly boundary?: IPipelineCaptureBoundary;
   readonly build?: Readonly<Record<string, unknown>>;
   readonly complete: boolean;
+  /** Successfully created pipelines, excluding pending and failed requests. */
+  readonly createdPipelines: number;
   readonly counts: IPipelineCaptureCounts;
   readonly contributors: readonly IPipelineContributorSummary[];
   readonly incompleteReasons: readonly string[];
@@ -638,16 +644,19 @@ export function summarizePipelineCapture(capture: IPipelineCapture): IPipelineSu
     }
   }
   const source = capture.source;
+  const { nodeBuilds, ...deviceCounts } = capture.counts;
   const nodeBuildsAfterWarmUpSettled =
-    capture.warmUpSettled === undefined || capture.counts.nodeBuilds === undefined
+    capture.warmUpSettled === undefined || nodeBuilds === undefined || capture.nodeBuildsObserved === false
       ? undefined
-      : capture.counts.nodeBuilds - capture.warmUpSettled.nodeBuilds;
+      : nodeBuilds - capture.warmUpSettled.nodeBuilds;
+  const firstSceneDraw = capture.firstSceneDraw ?? capture.firstPresent;
   return {
     adapter: capture.adapter,
     ...(capture.boundary === undefined ? {} : { boundary: capture.boundary }),
     build: capture.build,
     complete: capture.complete,
-    counts: capture.counts,
+    counts: capture.nodeBuildsObserved === false ? deviceCounts : capture.counts,
+    createdPipelines: capture.events.filter(({ status }) => status === "created").length,
     contributors: [...contributorMap.values()].sort(compareContributor),
     incompleteReasons: capture.incompleteReasons,
     passTotals: [...passMap.entries()]
@@ -677,12 +686,23 @@ export function summarizePipelineCapture(capture: IPipelineCapture): IPipelineSu
     },
     source,
     warmup: {
+      coverage:
+        capture.warmUpSettled === undefined || firstSceneDraw === undefined
+          ? "unavailable"
+          : !capture.complete ||
+              firstSceneDraw.boundaryMs < capture.warmUpSettled.boundaryMs ||
+              afterWarmUpSettled > 0
+            ? "incomplete"
+            : "complete",
       total: capture.events.length,
       beforeFirstPresent,
       afterFirstPresent,
       afterWarmUpSettled,
       unreported,
       ...(capture.firstPresent === undefined ? {} : { eventsSettledAtFirstPresent: capture.firstPresent.eventsSettled }),
+      ...(capture.firstSceneDraw === undefined
+        ? {}
+        : { eventsSettledAtFirstSceneDraw: capture.firstSceneDraw.eventsSettled }),
       ...(capture.warmUpSettled === undefined
         ? {}
         : {
@@ -693,11 +713,15 @@ export function summarizePipelineCapture(capture: IPipelineCapture): IPipelineSu
       ...(warmedMaterialLabels === undefined || warmedMaterialLabels.size === 0
         ? {}
         : {
-            warmedNodeBuildsAfterWarmUpSettled,
+            ...(capture.nodeBuildsObserved === false ? {} : { warmedNodeBuildsAfterWarmUpSettled }),
             warmedRenderPipelineCreationsAfterWarmUpSettled,
           }),
       scopes: [...scopeMap.entries()]
-        .map(([label, value]) => ({ label, ...value }))
+        .map(([label, { nodeBuilds, ...value }]) => ({
+          label,
+          ...value,
+          ...(capture.nodeBuildsObserved === false ? {} : { nodeBuilds }),
+        }))
         .sort((left, right) => left.label.localeCompare(right.label)),
     },
   };
@@ -707,7 +731,7 @@ export function formatPipelineSummary(summary: IPipelineSummary): string {
   const lines = [`pipeline census — ${summary.complete ? "complete" : "INCOMPLETE"} (${summary.source})`];
   const counts = summary.counts;
   lines.push(
-    `counts: ${counts.creations} creations, ${counts.uniquePrograms} unique program(s), ` +
+    `counts: ${counts.creations} requests, ${summary.createdPipelines} recorded creations, ${counts.uniquePrograms} unique program(s), ` +
       `${counts.uniquePipelines} unique pipeline(s), ${counts.failures} failure(s), ` +
       `${counts.pending} pending, ${counts.lookups} lookup(s)`,
   );
@@ -723,26 +747,26 @@ export function formatPipelineSummary(summary: IPipelineSummary): string {
   if (summary.passTotals.length > 0) {
     lines.push("passes:");
     for (const pass of summary.passTotals) {
-      lines.push(`  ${pass.pass.padEnd(16)} ${pass.creations} creation(s), ${formatService(pass.serviceMs)} service (${pass.serviceSamples} sample(s)), ${pass.beforeFirstPresent} before first present`);
+      lines.push(`  ${pass.pass.padEnd(16)} ${pass.creations} request(s), ${formatService(pass.serviceMs)} service (${pass.serviceSamples} sample(s)), ${pass.beforeFirstPresent} before first present`);
     }
   }
   if (summary.contributors.length > 0) {
     lines.push("top material/object contributors:");
     for (const contributor of summary.contributors.slice(0, 5)) {
       lines.push(
-        `  ${contributor.label.padEnd(28)} ${contributor.creations} creation(s), ` +
-          `${contributor.nodeBuilds} node build(s), ${formatService(contributor.serviceMs)} service`,
+        `  ${contributor.label.padEnd(28)} ${contributor.creations} request(s), ` +
+          `${summary.counts.nodeBuilds === undefined ? "unreported" : contributor.nodeBuilds} node build(s), ${formatService(contributor.serviceMs)} service`,
       );
     }
   }
   if (summary.programReasons.length > 0) {
     lines.push("distinct programs and observed structural reasons:");
     for (const program of summary.programReasons.slice(0, 5)) {
-      lines.push(`  ${program.programIdentity} — ${program.creations} creation(s): ${program.reasons.join(", ")}`);
+      lines.push(`  ${program.programIdentity} — ${program.creations} request(s): ${program.reasons.join(", ")}`);
     }
   }
   lines.push(
-    `warm-up: ${summary.warmup.beforeFirstPresent} before first present, ` +
+    `warm-up coverage ${summary.warmup.coverage}: ${summary.warmup.beforeFirstPresent} before first present, ` +
       `${summary.warmup.afterFirstPresent} after, ${summary.warmup.unreported} unreported`,
   );
   if (summary.warmup.eventsSettledAtWarmUpSettled !== undefined) {
@@ -751,9 +775,9 @@ export function formatPipelineSummary(summary: IPipelineSummary): string {
         `${summary.warmup.nodeBuildsAfterWarmUpSettled ?? "unreported"} node build(s), ` +
         `${summary.warmup.renderPipelineCreationsAfterWarmUpSettled} render pipeline creation(s)`,
     );
-    if (summary.warmup.warmedNodeBuildsAfterWarmUpSettled !== undefined)
+    if (summary.warmup.warmedRenderPipelineCreationsAfterWarmUpSettled !== undefined)
       lines.push(
-        `warmed materials after warm-up: ${summary.warmup.warmedNodeBuildsAfterWarmUpSettled} node build(s), ` +
+        `warmed materials after warm-up: ${summary.warmup.warmedNodeBuildsAfterWarmUpSettled ?? "unreported"} node build(s), ` +
           `${summary.warmup.warmedRenderPipelineCreationsAfterWarmUpSettled} render pipeline creation(s)`,
       );
   }
@@ -776,6 +800,9 @@ function parseBrowserCapture(value: JsonRecord): IPipelineCapture {
   if (!Array.isArray(eventsValue)) throw malformed("browser capture is missing an events array");
   const events = eventsValue.map((event, index) => normaliseBrowserEvent(event, index));
   const nodeBuilds = parseNodeBuilds(value.nodeBuilds);
+  const nodeBuildsObserved = value.nodeBuildsObserved === undefined
+    ? undefined
+    : booleanValue(value.nodeBuildsObserved, "nodeBuildsObserved");
   validateEventSequence(events, "browser capture", true);
   const declaredCounts = parseCounts(value.counts);
   const reasons: string[] = [];
@@ -835,6 +862,16 @@ function parseBrowserCapture(value: JsonRecord): IPipelineCapture {
         reasons.push("an event is marked after first present but settled before its boundary");
     }
   }
+  const firstSceneDraw = parseFirstPresent(value.firstSceneDraw, "firstSceneDraw");
+  if (firstSceneDraw !== undefined) {
+    const settledAtFirstSceneDraw = events.filter(
+      ({ settledMs }) => settledMs !== undefined && settledMs <= firstSceneDraw.boundaryMs,
+    ).length;
+    if (firstSceneDraw.eventsSettled !== settledAtFirstSceneDraw)
+      reasons.push("first-scene-draw settled count does not match event timings");
+    if (firstPresent !== undefined && firstSceneDraw.boundaryMs < firstPresent.boundaryMs)
+      reasons.push("first scene draw precedes the renderer's first present");
+  }
   const warmUpSettled = parseWarmUpSettled(value.warmUpSettled);
   const warmUpScopes = parseWarmUpScopes(value.warmUpScopes);
   if (warmUpSettled !== undefined) {
@@ -859,7 +896,11 @@ function parseBrowserCapture(value: JsonRecord): IPipelineCapture {
         reasons.push("an event is marked after warm-up settled but settled before its boundary");
       if (event.beforeWarmUpSettled === undefined)
         reasons.push("an event is missing its warm-up settled boundary tag");
-      if (event.beforeWarmUpSettled === false && event.nodeBuilds === undefined)
+      if (
+        event.beforeWarmUpSettled === false &&
+        event.nodeBuilds === undefined &&
+        !(nodeBuildsObserved === false && event.reasons.includes("device-direct-creation"))
+      )
         reasons.push("an event after warm-up settled is missing its node-build count");
     }
     if (declaredCounts.nodeBuilds !== undefined && declaredCounts.nodeBuilds < warmUpSettled.nodeBuilds)
@@ -910,10 +951,12 @@ function parseBrowserCapture(value: JsonRecord): IPipelineCapture {
     ...(build === undefined ? {} : { build }),
     ...(adapter === undefined ? {} : { adapter }),
     ...(firstPresent === undefined ? {} : { firstPresent }),
+    ...(firstSceneDraw === undefined ? {} : { firstSceneDraw }),
     ...(warmUpSettled === undefined ? {} : { warmUpSettled }),
     ...(warmUpScopes === undefined ? {} : { warmUpScopes }),
     counts: declaredCounts,
     events,
+    ...(nodeBuildsObserved === undefined ? {} : { nodeBuildsObserved }),
     ...(nodeBuilds === undefined ? {} : { nodeBuilds }),
     incompleteReasons: reasons,
   };
@@ -1290,13 +1333,16 @@ function optionalLabel(value: unknown, label: string): { id?: number; name?: str
   return Object.keys(result).length === 0 ? undefined : result;
 }
 
-function parseFirstPresent(value: unknown): IPipelineCapture["firstPresent"] {
+function parseFirstPresent(
+  value: unknown,
+  field = "firstPresent",
+): IPipelineCapture["firstPresent"] {
   if (value === undefined) return undefined;
   const source = asRecord(value);
-  if (source === undefined) throw malformed("firstPresent is not an object");
+  if (source === undefined) throw malformed(`${field} is not an object`);
   return {
-    boundaryMs: nonNegativeNumber(source.boundaryMs, "firstPresent boundaryMs"),
-    eventsSettled: nonNegativeInteger(source.eventsSettled, "firstPresent eventsSettled"),
+    boundaryMs: nonNegativeNumber(source.boundaryMs, `${field} boundaryMs`),
+    eventsSettled: nonNegativeInteger(source.eventsSettled, `${field} eventsSettled`),
   };
 }
 
