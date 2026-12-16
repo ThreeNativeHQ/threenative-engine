@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -172,6 +172,41 @@ describe("run-arm.sh", () => {
       }
     },
   );
+
+  // Without a PID namespace the arm's `/proc` lists host processes and their command lines, including
+  // other lanes' checkouts and proof runs (wm-platformer-9 saw prd996-template's playtests and got
+  // distracted). `--unshare-pid` gives the jail a /proc of only its own processes.
+  it.skipIf(!canJailArm)("hides host processes from the arm", () => {
+    root = makeTempDirSync("run-arm-");
+    const marker = `tn-run-arm-process-${process.pid}`;
+    const outside = spawn("sleep", ["300", marker], { stdio: "ignore" });
+    const seen = path.join(root, "game", "seen.txt");
+    const stub = path.join(root, "leanpi", "bin", "leanpi");
+    mkdirSync(path.dirname(stub), { recursive: true });
+    writeFileSync(
+      stub,
+      `#!/bin/sh\n[ "$1" = trust ] && exit 0\nfound=hidden\nfor f in /proc/[0-9]*/cmdline; do\n  case "$(tr '\\0' ' ' < "$f" 2>/dev/null)" in *${marker}*) found=visible;; esac\ndone\necho "$found" > ${seen}\n`,
+    );
+    chmodSync(stub, 0o755);
+    mkdirSync(path.join(root, "xdg", "leanpi"), { recursive: true });
+    writeFileSync(path.join(root, "xdg", "leanpi", "leanpi.config.yaml"), "{}\n");
+    mkdirSync(path.join(root, "game"));
+    writeFileSync(path.join(root, "game", "package.json"), "{}");
+
+    try {
+      spawnSync("bash", [SCRIPT, path.join(root, "game"), path.join(root, "out")], {
+        env: {
+          ...process.env,
+          PATH: `${path.dirname(stub)}:${process.env.PATH}`,
+          ...Object.fromEntries([["WM_XDG", path.join(root, "xdg")]]),
+        },
+        encoding: "utf8",
+      });
+      expect(readFileSync(seen, "utf8")).toBe("hidden\n");
+    } finally {
+      outside.kill("SIGKILL");
+    }
+  });
 
   // The arm builds as a developer would, on a machine holding only its own project: round 2 read the
   // sealed proof out of a repo checkout on this disk (wm-platformer-2, 2026-11-13).

@@ -82,7 +82,7 @@ if [ "$(basename "$(dirname "$LEANPI_ROOT")")" = "node_modules" ]; then
     PREFIX_BIND=(--ro-bind-try "$LEANPI_INSTALL" "$LEANPI_INSTALL")
   fi
 fi
-JAIL=(bwrap --die-with-parent --ro-bind / / --dev-bind /dev /dev --proc /proc --tmpfs /tmp --tmpfs "$HOME"
+JAIL=(bwrap --die-with-parent --unshare-pid --ro-bind / / --dev-bind /dev /dev --proc /proc --tmpfs /tmp --tmpfs "$HOME"
   "${PREFIX_BIND[@]}"
   --bind "$PW_CACHE" "$HOME/.cache/ms-playwright" "${PW_MOUNTS[@]}"
   --bind "$LEANPI_ROOT" "$LEANPI_ROOT"
