@@ -51,7 +51,19 @@ IDLE="${WM_IDLE_SECONDS:-300}"
 command -v bwrap >/dev/null || { echo "bwrap is required: an arm never runs unisolated" >&2; exit 2; }
 SANDBOX="$(dirname "$GAME")"
 mkdir -p "$OUT/session"
+# ~/.local/bin/leanpi can be a symlink into an install tree under $HOME (a pnpm global, or
+# ~/.local/opt/leanpi). `--tmpfs "$HOME"` hides the target unless the install prefix comes back;
+# binding only the package leaves the .bin shim dangling. The arm also needs the host's node and
+# pnpm in PATH: on a machine that keeps them under $HOME, the jail would otherwise lose them.
+PREFIX_BIND=()
+if [ "$(basename "$(dirname "$LEANPI_ROOT")")" = "node_modules" ]; then
+  LEANPI_INSTALL="$(dirname "$(dirname "$LEANPI_ROOT")")"
+  if [ "$LEANPI_INSTALL" != "/" ] && [ "$LEANPI_INSTALL" != "$SANDBOX" ]; then
+    PREFIX_BIND=(--ro-bind-try "$LEANPI_INSTALL" "$LEANPI_INSTALL")
+  fi
+fi
 JAIL=(bwrap --die-with-parent --ro-bind / / --dev-bind /dev /dev --proc /proc --tmpfs /tmp --tmpfs "$HOME"
+  "${PREFIX_BIND[@]}"
   --bind "$LEANPI_ROOT" "$LEANPI_ROOT"
   --ro-bind "$(dirname "$(command -v leanpi)")" "$(dirname "$(command -v leanpi)")"
   --ro-bind-try "$HOME/.nvm" "$HOME/.nvm"
@@ -60,6 +72,13 @@ JAIL=(bwrap --die-with-parent --ro-bind / / --dev-bind /dev /dev --proc /proc --
   --bind-try "$HOME/.local/share/pnpm" "$HOME/.local/share/pnpm"
   --bind "$XDG" "$XDG" --bind "$SANDBOX" "$SANDBOX" --bind "$OUT/session" "$OUT/session"
   --chdir "$GAME")
+for tool in node pnpm; do
+  tool_path="$(command -v "$tool" 2>/dev/null || true)"
+  [ -n "$tool_path" ] || continue
+  tool_bin="$(dirname "$tool_path")"
+  tool_prefix="$(dirname "$tool_bin")"
+  JAIL+=(--ro-bind-try "$tool_bin" "$tool_bin" --ro-bind-try "$tool_prefix" "$tool_prefix")
+done
 # The agent's own config, never its history: ~/.pi/agent also holds every past session of every project.
 # Without models-store.json and model.json the model loses its `max` thinking level (VOID run).
 for f in .pi/agent/settings.json .pi/agent/models-store.json .pi/agent/auth.json .pi/agent/trust.json \

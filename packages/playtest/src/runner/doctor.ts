@@ -283,7 +283,9 @@ function commandExists(command: string): boolean {
   }
 }
 
-export function readHarnessEnvironment(): IHarnessEnvironment {
+export function readHarnessEnvironment(
+  discoverAdbPath: () => string = discoverAdb,
+): IHarnessEnvironment {
   const require = createRequire(import.meta.url);
   const resolveModule = (specifier: string): string | undefined => {
     try {
@@ -308,7 +310,14 @@ export function readHarnessEnvironment(): IHarnessEnvironment {
     },
     display: process.env.DISPLAY,
     discoverAdbPath: () => {
-      const discovered = discoverAdb();
+      let discovered: string;
+      try {
+        discovered = discoverAdbPath();
+      } catch {
+        // adb is optional for browser runs; failing to find it must not turn a scenario failure
+        // report into a runner crash inside diagnoseHarness.
+        return undefined;
+      }
       return discovered === "adb" ? undefined : discovered;
     },
     hasCommand: commandExists,

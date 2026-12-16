@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { makeTempDirSync } from "../../test-support/temp-dir.js";
@@ -56,6 +56,57 @@ describe("run-arm.sh", () => {
     if (left) execFileSync("kill", [String(child)]);
     expect(left).toBe(false);
   });
+
+  // A real leanpi is a shim in ~/.local/bin pointing into its install tree under $HOME, and the
+  // arm builds with the host's node and pnpm from PATH. `--tmpfs "$HOME"` hid both on the laptop,
+  // so leanpi would not start and the arm had no pnpm to verify with.
+  it.skipIf(!canJailArm)(
+    "keeps the leanpi shim's install, node and pnpm reachable in the jail",
+    () => {
+      root = makeTempDirSync("run-arm-");
+      const installRoot = makeTempDirSync("run-arm-leanpi-");
+      const seen = path.join(root, "game", "seen.txt");
+      const modules = path.join(installRoot, "opt", "leanpi", "node_modules");
+      const pkg = path.join(modules, "leanpi");
+      mkdirSync(path.join(pkg, "bin"), { recursive: true });
+      writeFileSync(path.join(pkg, "package.json"), "{}");
+      const stub = path.join(pkg, "bin", "leanpi.js");
+      writeFileSync(
+        stub,
+        `#!/bin/sh\n[ "$1" = trust ] && exit 0\n{ command -v node; command -v pnpm; node --version; pnpm --version; } > ${seen} 2>&1\n`,
+      );
+      chmodSync(stub, 0o755);
+      mkdirSync(path.join(modules, ".bin"), { recursive: true });
+      symlinkSync("../leanpi/bin/leanpi.js", path.join(modules, ".bin", "leanpi"));
+      const bin = path.join(installRoot, "bin");
+      mkdirSync(bin, { recursive: true });
+      symlinkSync(path.join(modules, ".bin", "leanpi"), path.join(bin, "leanpi"));
+      mkdirSync(path.join(root, "xdg", "leanpi"), { recursive: true });
+      writeFileSync(path.join(root, "xdg", "leanpi", "leanpi.config.yaml"), "{}\n");
+      mkdirSync(path.join(root, "game"));
+      writeFileSync(path.join(root, "game", "package.json"), "{}");
+
+      try {
+        spawnSync("bash", [SCRIPT, path.join(root, "game"), path.join(root, "out")], {
+          env: {
+            ...process.env,
+            PATH: `${bin}:${process.env.PATH}`,
+            ...Object.fromEntries([["WM_XDG", path.join(root, "xdg")]]),
+          },
+          encoding: "utf8",
+        });
+        const reported = readFileSync(seen, "utf8");
+        expect(reported).toContain(
+          execFileSync("node", ["--version"], { encoding: "utf8" }).trim(),
+        );
+        expect(reported).toContain(
+          execFileSync("pnpm", ["--version"], { encoding: "utf8" }).trim(),
+        );
+      } finally {
+        rmSync(installRoot, { recursive: true, force: true });
+      }
+    },
+  );
 
   // The arm builds as a developer would, on a machine holding only its own project: round 2 read the
   // sealed proof out of a repo checkout on this disk (wm-platformer-2, 2026-11-13).

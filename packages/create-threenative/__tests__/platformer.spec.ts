@@ -6,6 +6,7 @@ import { Checkpoints } from "../templates/platformer/src/level/Checkpoints.js";
 import { setupPost } from "../templates/platformer/src/render/postprocessing.js";
 import { TouchControls } from "../templates/platformer/src/render/touch-controls.js";
 import { touchControlPoint } from "../templates/platformer/src/render/touch-layout.js";
+import { Play } from "../templates/platformer/src/scenes/Play.js";
 
 type RenderChainOptions = Parameters<
   NonNullable<Parameters<typeof setupPost>[0]["createRenderChain"]>
@@ -23,6 +24,20 @@ function target(): Target {
     mesh: { position: point(1) },
   } as unknown as Target;
 }
+
+describe("platformer kit sealed-brief state contract", () => {
+  it("publishes every state path the sealed platformer brief names", async () => {
+    const brief = await readFile(path.resolve("docs/benchmark/genres/platformer/brief.md"), "utf8");
+    const paths = [...brief.matchAll(/`state\.([A-Za-z0-9_]+)`/gu)].map((match) => match[1]);
+
+    // The brief is what a builder is told the sealed proof reads. A kit whose state drops one
+    // of those keys fails the pristine control before any model has written a line.
+    expect(paths).toEqual(
+      expect.arrayContaining(["jumps", "peakRise", "playerX", "coins", "goalReached", "respawns"]),
+    );
+    expect(Object.keys(Play.initialState)).toEqual(expect.arrayContaining(paths));
+  });
+});
 
 describe("platformer checkpoints", () => {
   it("uses the existing low look only for hosted software profiles", () => {

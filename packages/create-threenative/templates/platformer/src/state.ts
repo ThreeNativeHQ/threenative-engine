@@ -6,7 +6,7 @@ export type GameState = {
   dashes: number;
   defeated: number;
   /** True once the fox has touched the goal flag; the run's clock stops here. */
-  finished: boolean;
+  goalReached: boolean;
   gemTotal: number;
   gems: number;
   hearts: number;
