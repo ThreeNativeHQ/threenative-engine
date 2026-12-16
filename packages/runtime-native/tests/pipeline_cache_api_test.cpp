@@ -582,7 +582,15 @@ int main(int argc, char** argv) {
         require(second != nullptr, "create the second sequential runtime");
         auto* state = static_cast<mystral::webgpu::BindingsState*>(second->getWebGPUBindingsState());
         require(state != nullptr, "second runtime bindings state");
-        if (!controlArm) require(state->pipelineCache.loadOutcome == "missing", "the second runtime's own cache is missing");
+        // Persistence qualifies only POSIX Vulkan storage. Metal, D3D12 and Windows storage report
+        // `unavailable` and never open a store, which is still a launch with nothing inherited.
+#if defined(_WIN32)
+        const bool qualifiedStore = false;
+#else
+        const bool qualifiedStore = state->pipelineCache.store != nullptr;
+#endif
+        if (!controlArm) require(state->pipelineCache.loadOutcome == (qualifiedStore ? "missing" : "unavailable"),
+                                 "the second runtime must not inherit a populated cache");
         require(blob.bytes() == 0 && blob.hits() == 0 && blob.misses() == 0 && blob.stores() == 0,
                 "a second sequential init with a missing cache starts empty with zero counters");
         std::cerr << "sequential runtime blob cache: armed=" << blob.armed() << " bytes=" << blob.bytes() << '\n';
