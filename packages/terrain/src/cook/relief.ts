@@ -15,6 +15,29 @@ import {
 const hash = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
 type Grids = ReturnType<typeof reliefGrids>;
 
+function validGrid(grid: Grids[number]): boolean {
+  return (
+    Number.isSafeInteger(grid.columns) &&
+    Number.isSafeInteger(grid.rows) &&
+    grid.columns >= 1 &&
+    grid.rows >= 1 &&
+    grid.cell > 0 &&
+    Number.isFinite(grid.cell) &&
+    grid.heights.length === grid.columns * grid.rows
+  );
+}
+
+/** The CPU relief: every grid written at its own column, packed as half-float texels. */
+function cpuRelief(grids: Grids, length: number): Buffer {
+  const pixels = new Uint16Array(length / 2);
+  let start = 0;
+  for (const { columns, rows, cell, heights } of grids) {
+    writeRelief(pixels.subarray(start), columns, 0, columns, rows, cell, heights);
+    start += columns * rows * 4;
+  }
+  return Buffer.from(pixels.buffer);
+}
+
 function cuda(grids: Grids, length: number) {
   const parts = [Buffer.from(new Uint32Array([grids.length]).buffer)];
   for (const { columns, rows, cell, heights } of grids) {
@@ -76,18 +99,7 @@ function compileRelief() {
  */
 export function bakeRelief(source: IReliefField, backend: "auto" | "cuda" | "cpu" = "auto") {
   const grids = reliefGrids(source);
-  for (const grid of grids) {
-    if (
-      !Number.isSafeInteger(grid.columns) ||
-      !Number.isSafeInteger(grid.rows) ||
-      grid.columns < 1 ||
-      grid.rows < 1 ||
-      !(grid.cell > 0) ||
-      !Number.isFinite(grid.cell) ||
-      grid.heights.length !== grid.columns * grid.rows
-    )
-      throw new Error("Invalid relief grid");
-  }
+  if (!grids.every(validGrid)) throw new Error("Invalid relief grid");
   const length = grids.reduce((n, g) => n + 8 * g.rows * g.columns, 0);
   let output: Buffer | undefined;
   if (backend !== "cpu") {
@@ -99,15 +111,7 @@ export function bakeRelief(source: IReliefField, backend: "auto" | "cuda" | "cpu
         console.warn("CUDA relief unavailable, baking on CPU", error);
     }
   }
-  if (!output) {
-    const pixels = new Uint16Array(length / 2);
-    let start = 0;
-    for (const { columns, rows, cell, heights } of grids) {
-      writeRelief(pixels.subarray(start), columns, 0, columns, rows, cell, heights);
-      start += columns * rows * 4;
-    }
-    output = Buffer.from(pixels.buffer);
-  }
+  output ??= cpuRelief(grids, length);
   return {
     bytes: new Uint8Array(output),
     relief: { source: hash(reliefSource(source)), sha256: hash(output) },
