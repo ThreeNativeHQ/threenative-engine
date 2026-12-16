@@ -41,6 +41,7 @@ and tested with.
         }
       }
     </script>
+    <script>globalThis.__TN_INIT__ = { route: "standalone", game: "my-game" };</script>
   </head>
   <body>
     <div id="game"></div>
@@ -180,6 +181,11 @@ slow network, ship a bundled build: `pnpm build:web` in a generated project.
 
 ## Notes for the code
 
+- `game.start()` refuses a page with no init record (`TN_CONFIG_MISSING`). A generated project and
+  the Zero Build file write the record for you. This page has no project, so the one-line script in
+  `<head>` declares the standalone route. Keep it. Each standalone start warns
+  `TN_CONFIG_STANDALONE`: no `threenative.config.ts` applies, so assets are not cooked. A project
+  installed from npm does not use this line; it uses `pnpm create threenative`.
 - The start scene declares `static initialState`. Without it, `defineGame` throws
   `Scene 'play' must declare static initialState or provide config.initialState.`
 - `container` puts the canvas inside your element. Without it, the canvas goes to the end of

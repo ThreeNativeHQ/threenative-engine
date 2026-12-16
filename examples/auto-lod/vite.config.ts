@@ -1,4 +1,5 @@
 import { watchAssets } from "@threenative/assets";
+import { createWebBrandPlugin } from "create-threenative";
 import { defineConfig } from "vite";
 import type { Plugin } from "vite";
 import config from "./threenative.config.js";
@@ -22,4 +23,4 @@ function assetsWatchPlugin(): Plugin {
   };
 }
 
-export default defineConfig({ plugins: [assetsWatchPlugin()] });
+export default defineConfig({ plugins: [createWebBrandPlugin(), assetsWatchPlugin()] });

@@ -1,3 +1,4 @@
+import "../../../test-support/project-init.js";
 import {
   Bone,
   Box3,

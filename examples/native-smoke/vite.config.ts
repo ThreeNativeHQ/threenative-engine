@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { createWebBrandPlugin, loadConfig } from "create-threenative";
 import { defineConfig } from "vite";
 
 interface IViteNetworkingConfig {
@@ -133,6 +134,7 @@ const jsEngineProfile = {
  * the base is ignored, so the value only has to be a well-formed absolute URL.
  */
 const NATIVE_BUNDLE_URL = "file:///native-smoke.js";
+let nativeInit = "";
 
 const physicsScene =
   process.env.THREENATIVE_PHYSICS_SCENE === "enabled" ||
@@ -208,6 +210,28 @@ export default defineConfig({
     __TN_RUNTIME__: JSON.stringify(nativeBackend ? "native" : "web"),
   },
   plugins: [
+    // The dev pages need the marker `game.start()` requires. The one-file library build has no
+    // HTML for the plugin's transform to write, so `threenative-native-project-init` below emits
+    // the record from the project's own config.
+    { ...createWebBrandPlugin(), apply: "serve" },
+    {
+      name: "threenative-native-project-init",
+      apply: "build",
+      async configResolved() {
+        // `bundle.mjs` (and `threenative build`) already writes this record from the project's
+        // config; only the plain Vite library build needs this plugin to add it.
+        if (process.env.THREENATIVE_NATIVE_BUNDLE !== undefined) return;
+        const config = await loadConfig(import.meta.dirname);
+        nativeInit = [
+          `globalThis.__TN_INIT__ = ${JSON.stringify({ route: "project", game: config.app.name })};`,
+          `globalThis.__TN_GAME__ = ${JSON.stringify(config.app.name)};`,
+          `globalThis.__TN_ENGINE__ = ${JSON.stringify(config.engine)};`,
+        ].join("\n");
+      },
+      renderChunk(code: string) {
+        return nativeInit === "" ? null : { code: `${nativeInit}\n${code}`, map: null };
+      },
+    },
     {
       // `import.meta` is only valid inside a module, and the native host evaluates this bundle as
       // a script. JavaScriptCore on iOS refused the whole file for it —

@@ -1,3 +1,4 @@
+import "../../../test-support/project-init.js";
 import { Color, Object3D, PerspectiveCamera, Scene } from "three";
 import { pass } from "three/tsl";
 import { NodeFrame, NodeUpdateType, RenderPipeline } from "three/webgpu";

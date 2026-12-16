@@ -1,3 +1,4 @@
+import "../../../test-support/project-init.js";
 import { DirectionalLight, Texture } from "three";
 import { describe, expect, it } from "vitest";
 import { defineGame } from "../src/game.js";

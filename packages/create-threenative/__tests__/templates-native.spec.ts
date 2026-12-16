@@ -4,6 +4,7 @@ import { mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promis
 import path from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { linkConfigLoader } from "../../../test-support/config-loader.js";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { assertNativeBundleCompatible, build } from "../src/build.js";
 
@@ -23,6 +24,8 @@ async function projectRoot(prefix: string): Promise<string> {
   await mkdir(path.join(project, "node_modules"), { recursive: true });
   await symlink(viteInstall, path.join(project, "node_modules/vite"));
   await writeFile(path.join(project, "package.json"), '{"name":"entry-proof","type":"module"}\n');
+  await writeFile(path.join(project, "threenative.config.ts"), "export default {};\n");
+  await linkConfigLoader(project);
   return project;
 }
 

@@ -151,6 +151,7 @@ const ENGINE_FLAGS: Readonly<Record<string, "Once" | "Live">> = {
   TN_PLAYTEST_MAILBOX_ROOT: "Live",
   TN_NATIVE_ASSET_PACKAGE: "Live",
   TN_NATIVE_JS_MATH: "Live",
+  TN_ASSET_MEMO: "Live",
   TN_DEBUG: "Live",
   TN_DEBUG_STRESS: "Live",
   TN_DEBUG_MAX: "Live",

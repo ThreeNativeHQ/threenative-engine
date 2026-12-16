@@ -7,6 +7,7 @@
       "cacheVariables": {},
       "owner": "default native contract lane — ctest registration (PRD-229 Phase 2) and the G1 desktop host gate",
       "runs": [
+        "threenative-derived-asset-store-test",
         "threenative-async-pipeline-thread-test",
         "threenative-audio-decode-ogg-test",
         "threenative-audio-decode-promise-test",
@@ -72,6 +73,7 @@
       },
       "owner": "PRD-229 Phase 1 coverage gate — scripts/measure-native-coverage.mjs, evidence in docs/verification/native-coverage-2026-08-28.md",
       "runs": [
+        "threenative-derived-asset-store-test",
         "threenative-async-pipeline-thread-test",
         "threenative-audio-decode-ogg-test",
         "threenative-audio-decode-promise-test",
