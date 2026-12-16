@@ -236,4 +236,86 @@ PipelineCacheWrite PipelineCacheStore::write(const uint8_t* bytes, size_t size) 
 #endif
     } catch (...) { return result("unavailable", "write-exception"); }
 }
+size_t PipelineBlobCache::load(const void* key, size_t keySize, void* value, size_t valueSize) {
+    if (!armed_ || key == nullptr) return 0;
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto found = entries_.find(std::string(static_cast<const char*>(key), keySize));
+    if (found == entries_.end()) {
+        if (value == nullptr) ++misses_;
+        return 0;
+    }
+    if (value == nullptr) return found->second.size();
+    if (valueSize != found->second.size()) return 0;
+    std::memcpy(value, found->second.data(), valueSize);
+    ++hits_;
+    return valueSize;
+}
+
+void PipelineBlobCache::store(const void* key, size_t keySize, const void* value, size_t valueSize) {
+    if (!armed_ || key == nullptr || value == nullptr || valueSize == 0) return;
+    try {
+        std::string k(static_cast<const char*>(key), keySize);
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto found = entries_.find(k);
+        const size_t replaced = found == entries_.end() ? 0 : 16 + found->first.size() + found->second.size();
+        const size_t next = bytes_ - replaced + 16 + keySize + valueSize;
+        if (next > kPipelineCacheMaxBytes) return; // bounded: the entry compiles again next launch
+        entries_[std::move(k)].assign(static_cast<const char*>(value), valueSize);
+        bytes_ = next;
+        ++stores_;
+    } catch (...) {} // a cache that cannot grow only costs a recompile
+}
+
+bool PipelineBlobCache::decode(const std::vector<uint8_t>& payload) {
+    std::unordered_map<std::string, std::string> entries;
+    size_t offset = 8;
+    const auto take = [&](uint64_t& size) {
+        if (payload.size() - offset < 8) return false;
+        size = decodeSize(payload.data() + offset);
+        offset += 8;
+        return true;
+    };
+    bool valid = payload.size() >= 8 && payload.size() <= kPipelineCacheMaxBytes;
+    const uint64_t count = valid ? decodeSize(payload.data()) : 0;
+    for (uint64_t index = 0; valid && index < count; ++index) {
+        uint64_t keySize = 0, valueSize = 0;
+        valid = take(keySize) && take(valueSize) && valueSize != 0 &&
+                keySize <= payload.size() - offset && valueSize <= payload.size() - offset - keySize;
+        if (!valid) break;
+        const char* data = reinterpret_cast<const char*>(payload.data() + offset);
+        valid = entries.emplace(std::string(data, keySize), std::string(data + keySize, valueSize)).second;
+        offset += keySize + valueSize;
+    }
+    valid = valid && offset == payload.size();
+    std::lock_guard<std::mutex> lock(mutex_);
+    entries_ = valid ? std::move(entries) : decltype(entries){};
+    bytes_ = valid ? payload.size() : 8;
+    return valid;
+}
+
+std::vector<uint8_t> PipelineBlobCache::encode() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<uint8_t> payload(8);
+    payload.reserve(bytes_);
+    encodeSize(payload.data(), entries_.size());
+    for (const auto& [key, value] : entries_) {
+        uint8_t sizes[16];
+        encodeSize(sizes, key.size());
+        encodeSize(sizes + 8, value.size());
+        payload.insert(payload.end(), sizes, sizes + 16);
+        payload.insert(payload.end(), key.begin(), key.end());
+        payload.insert(payload.end(), value.begin(), value.end());
+    }
+    return payload;
+}
+
+size_t PipelineBlobCache::bytes() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return entries_.empty() ? 0 : bytes_;
+}
+
+PipelineBlobCache& processPipelineBlobCache() {
+    static PipelineBlobCache cache;
+    return cache;
+}
 } // namespace mystral::webgpu

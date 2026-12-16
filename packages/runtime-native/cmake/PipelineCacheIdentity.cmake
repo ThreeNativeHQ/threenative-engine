@@ -1,6 +1,6 @@
 # PRD-368: an ABI/source change must invalidate an old unsafe compiler blob even if the package
 # version was not bumped. No timestamps or build-directory paths: reproducible inputs only.
-if(MYSTRAL_WGPU_PIPELINE_CACHE)
+if(MYSTRAL_WGPU_PIPELINE_CACHE OR MYSTRAL_DAWN_BLOB_CACHE)
     file(GLOB_RECURSE TN_CACHE_IDENTITY_SOURCES CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/*.mm" "${CMAKE_CURRENT_SOURCE_DIR}/src/*.js"
@@ -15,10 +15,17 @@ if(MYSTRAL_WGPU_PIPELINE_CACHE)
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${TN_CACHE_INPUT}")
     endforeach()
     # CMake already resolved this exact library against the installed cache API header.
-    file(SHA256 "${WGPU_LIBRARY}" TN_CACHE_LIBRARY_SHA)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${WGPU_LIBRARY}")
+    if(MYSTRAL_WGPU_PIPELINE_CACHE)
+        set(TN_CACHE_LIBRARY "${WGPU_LIBRARY}")
+        set(TN_CACHE_ABI_PREFIX "wgpu25-cache-api1")
+    else()
+        set(TN_CACHE_LIBRARY "${DAWN_LIBRARY}")
+        set(TN_CACHE_ABI_PREFIX "dawn-blob-cache1")
+    endif()
+    file(SHA256 "${TN_CACHE_LIBRARY}" TN_CACHE_LIBRARY_SHA)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${TN_CACHE_LIBRARY}")
     string(SHA256 TN_CACHE_BUILD_SHA "${TN_CACHE_BUILD_MATERIAL}|${TN_CACHE_LIBRARY_SHA}")
     target_compile_definitions(mystral-runtime PRIVATE
         TN_PIPELINE_CACHE_BUILD_ID="${TN_CACHE_BUILD_SHA}"
-        TN_PIPELINE_CACHE_ABI_ID="wgpu25-cache-api1-${TN_CACHE_LIBRARY_SHA}")
+        TN_PIPELINE_CACHE_ABI_ID="${TN_CACHE_ABI_PREFIX}-${TN_CACHE_LIBRARY_SHA}")
 endif()

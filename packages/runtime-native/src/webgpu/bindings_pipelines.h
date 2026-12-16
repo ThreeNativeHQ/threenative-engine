@@ -33,6 +33,8 @@ WGPUComputePipeline createCachedComputePipeline(BindingsState* state, WGPUDevice
 std::string pipelineJsonString(const std::string& value);
 const char* pipelineBackendName(WGPUBackendType backend);
 std::mutex& pipelineOutputMutex();
+/** Creations and stores so far; persistence saves once this stops changing. */
+uint64_t pipelineCacheGeneration(BindingsState* state);
 /** Bytes the live cache serializes right now; 0 when there is no cache. */
 size_t pipelineCacheSerializedBytes(BindingsState* state);
 /** The `TN_PIPELINE_CACHE` line: mode, reason, attachments and serialized size. */

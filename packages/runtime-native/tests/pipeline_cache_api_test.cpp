@@ -38,7 +38,7 @@
 
 namespace {
 
-#if defined(MYSTRAL_WGPU_PIPELINE_CACHE)
+#if defined(MYSTRAL_WGPU_PIPELINE_CACHE) || defined(MYSTRAL_DAWN_BLOB_CACHE)
 
 void require(bool condition, const char* label) {
     if (!condition) {
@@ -46,6 +46,9 @@ void require(bool condition, const char* label) {
         std::exit(1);
     }
 }
+#endif
+
+#if defined(MYSTRAL_WGPU_PIPELINE_CACHE)
 
 std::string stringViewText(WGPUStringView value) {
     if (value.data == nullptr) return {};
@@ -289,9 +292,12 @@ void renderAndReadback(WGPUDevice device, WGPUQueue queue, WGPURenderPipeline re
 }
 
 
+#endif
+
 // ============================================================================
 // PRD-368 Phase 1B — the host's own creation paths compile through one cache
 // ============================================================================
+#if defined(MYSTRAL_WGPU_PIPELINE_CACHE) || defined(MYSTRAL_DAWN_BLOB_CACHE)
 
 /**
  * Ten pipelines through the host's public bindings: sync render, sync compute, and eight worker
@@ -416,6 +422,8 @@ void checkHostPipelineCache(mystral::Runtime& runtime, bool fileControl = false)
     }
 }
 
+#endif
+#if defined(MYSTRAL_WGPU_PIPELINE_CACHE)
 size_t serializedData(WGPUPipelineCache cache, std::vector<uint8_t>& bytes) {
     WGPUPipelineCacheData data = wgpuPipelineCacheGetData(cache);
     if (data.size > 0) require(data.data != nullptr, "serialized cache pointer");
@@ -434,7 +442,7 @@ int main(int argc, char** argv) {
 #if defined(TN_PIPELINE_CACHE_ENVELOPE_LIFECYCLE_ONLY)
     std::cout << "TN_PIPELINE_TEST_SCOPE:envelope-lifecycle-only; compiled-data-proof=false\n";
 #endif
-#if !defined(MYSTRAL_WGPU_PIPELINE_CACHE)
+#if !defined(MYSTRAL_WGPU_PIPELINE_CACHE) && !defined(MYSTRAL_DAWN_BLOB_CACHE)
     if (!arm.empty()) {
         std::cerr << "persistent cache proof requires the patched backend, not unsupported\n";
         return 1;
@@ -489,8 +497,22 @@ int main(int argc, char** argv) {
             const std::string expected = arm == "missing" ? "missing" :
                 (arm == "rejected" || arm == "changed-source" || arm == "backend-rejected" ? "rejected" : "accepted");
             require(cache.loadOutcome == expected, "unexpected persistent cache load outcome");
+#if defined(MYSTRAL_DAWN_BLOB_CACHE)
+            // Dawn reads entries lazily, so the host refuses a payload whose entries do not parse.
+            if (arm == "backend-rejected") require(cache.reason == "malformed-entries", "a malformed entry payload must be refused whole");
+#else
             if (arm == "backend-rejected") require(cache.reason == "backend-rejected", "strict backend rejection must be observable");
+#endif
             if (arm == "changed-source") require(cache.reason == "identity-mismatch", "changed bundled shaders must invalidate storage");
+#if defined(MYSTRAL_DAWN_BLOB_CACHE)
+            // The point of persistence: a relaunch gets compiled entries back from the application
+            // cache instead of compiling them. A miss-only accepted launch reused nothing.
+            const auto& blob = processPipelineBlobCache();
+            std::cerr << "dawn blob cache hits=" << blob.hits() << " misses=" << blob.misses()
+                      << " stores=" << blob.stores() << '\n';
+            if (expected == "accepted") require(blob.hits() > 0, "an accepted relaunch must serve compiled entries");
+            else require(blob.hits() == 0 && blob.stores() > 0, "a cold launch compiles and stores, never hits");
+#endif
             // This headless contract drives the host's boundary counters explicitly. It proves
             // scheduling/lifetime, NOT a real display or a Pixel first-playable measurement.
             state->profiling.firstPresentReported = false;
@@ -521,7 +543,7 @@ int main(int argc, char** argv) {
                 ++state->profiling.presentCount;
                 pollPipelineCachePersistence(state);
                 if (cache.lastWrite.outcome != "not-attempted" && !cache.persistence.valid() &&
-                    cache.attemptedAttachments == cache.renderAttached.load() + cache.computeAttached.load()) break;
+                    cache.attemptedAttachments == pipelineCacheGeneration(state)) break;
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             } while (std::chrono::steady_clock::now() < deadline);
             require(!cache.persistence.valid(), "snapshot must finish in bounded time");
@@ -540,6 +562,11 @@ int main(int argc, char** argv) {
         std::_Exit(0);
     }
 
+#if defined(MYSTRAL_DAWN_BLOB_CACHE)
+    // Dawn needs no raw-API probe: the host check above already compiled through its cache.
+    std::cout << "native pipeline cache contract passed\n";
+    return 0;
+#else
     WGPUAdapter adapter = requestVulkanAdapter(instance);
     if (adapter == nullptr) {
         std::cout << "native pipeline cache contract passed\n";
@@ -636,5 +663,6 @@ fn main() {}
     wgpuAdapterRelease(adapter);
     std::cout << "native pipeline cache contract passed\n";
     return 0;
+#endif
 #endif
 }
