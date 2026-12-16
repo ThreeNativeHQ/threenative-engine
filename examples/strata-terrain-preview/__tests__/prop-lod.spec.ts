@@ -1,3 +1,4 @@
+import "../../../test-support/project-init.js";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import type { IAssetLoader } from "@threenative/core";

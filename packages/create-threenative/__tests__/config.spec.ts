@@ -405,12 +405,22 @@ describe("threenative.config.ts", () => {
     });
   });
 
-  it("uses package name defaults and the nativeEntry compatibility fallback without a config file", async () => {
+  it("fails closed with TN_CONFIG_MISSING when the project has no threenative.config.ts", async () => {
+    const root = await project("@studio/fox-game");
+    const error = await loadConfig(root).catch((caught: unknown) => caught);
+    expect(String(error)).toContain("TN_CONFIG_MISSING");
+    expect(String(error)).toContain("threenative.config.ts");
+    // The fix line names how to create the file.
+    expect(String(error)).toMatch(/create-threenative|export default/u);
+  });
+
+  it("uses package name defaults and the nativeEntry compatibility fallback from an empty config", async () => {
     const root = await project("@studio/fox-game");
     await writeFile(
       path.join(root, "package.json"),
       JSON.stringify({ name: "@studio/fox-game", threenative: { nativeEntry: "src/game.ts" } }),
     );
+    await config(root, "export default {};");
 
     await expect(loadConfig(root)).resolves.toMatchObject({
       app: { id: "com.threenative.foxgame", name: "fox-game", version: "0.1.13", build: 1 },
@@ -579,6 +589,7 @@ describe("threenative.config.ts", () => {
     expect(resolved.assets).toEqual({ output: "web", source: "art" });
 
     const bare = await project();
+    await config(bare, "export default {};");
     expect((await loadConfig(bare)).assets).toBeUndefined();
   });
 

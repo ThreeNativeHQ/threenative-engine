@@ -1,3 +1,4 @@
+import "../../../test-support/project-init.js";
 import { Mesh, MeshBasicMaterial, PlaneGeometry } from "three";
 import { describe, expect, it } from "vitest";
 import { defineGame } from "../src/game.js";

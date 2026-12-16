@@ -332,7 +332,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - uses: ./.github/actions/playwright-chromium
       - name: Build this commit's standalone bridge and runner
-        run: pnpm --filter @threenative/playtest build
+        run: pnpm --filter 'create-threenative...' --workspace-concurrency=1 build
       - name: Validate histogram and fail-closed assertion paths
         run: pnpm exec vitest run --maxWorkers=1 packages/playtest/__tests__/capture.spec.ts packages/playtest/__tests__/tone.spec.ts packages/playtest/__tests__/tone-runner.spec.ts scripts/__tests__/tone-capture-proof.spec.ts
       - name: Render underexposed and restored scene through the real runner
@@ -374,7 +374,7 @@ jobs:
           node-version: '22'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @threenative/playtest build
+      - run: pnpm --filter 'create-threenative...' --workspace-concurrency=1 build
       - uses: ./.github/actions/playwright-chromium
       - name: Validate actual TRAANode and history lifecycle contracts
         run: pnpm exec vitest run packages/core/__tests__/temporal-chain.spec.ts packages/core/__tests__/render-chain.spec.ts packages/core/__tests__/render-velocity.spec.ts packages/create-threenative/__tests__/temporal-aa.spec.ts packages/create-threenative/__tests__/temporal-initial-projection.spec.ts packages/create-threenative/__tests__/temporal-resolve.spec.ts packages/runtime-native/__tests__/temporal-velocity-probe.spec.ts scripts/__tests__/temporal-aa-evidence.spec.ts scripts/__tests__/temporal-aa-quality.spec.ts --maxWorkers=2
@@ -423,7 +423,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - uses: ./.github/actions/playwright-chromium
       - name: Build this commit's public bridge and runner
-        run: pnpm --filter @threenative/playtest build
+        run: pnpm --filter 'create-threenative...' --workspace-concurrency=1 build
       - name: Verify motion history and fail-closed capture guards
         run: pnpm exec vitest run --maxWorkers=1 scripts/__tests__/velocity-capture-proof.spec.ts scripts/__tests__/velocity-cost-proof.spec.ts packages/core/__tests__/velocity-coverage-proof.spec.ts packages/core/__tests__/skinned-velocity-bind-history.spec.ts packages/core/__tests__/render-velocity.spec.ts packages/core/__tests__/instance-velocity-upload.spec.ts packages/core/__tests__/three-static-settled.spec.ts packages/core/__tests__/batched-velocity.spec.ts packages/core/__tests__/render-projection-pipeline.spec.ts packages/core/__tests__/renderProjection.spec.ts
       - name: Check the exact source-wired fixture types
@@ -741,7 +741,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - uses: ./.github/actions/playwright-chromium
       - name: Build runner, runtime, and Vite asset cooker from this commit
-        run: pnpm --filter '@threenative/playtest...' --filter '@threenative/core...' --filter '@threenative/assets...' --filter '@threenative/physics...' --filter '@threenative/ui...' --workspace-concurrency=1 build
+        run: pnpm --filter '@threenative/playtest...' --filter '@threenative/core...' --filter '@threenative/assets...' --filter '@threenative/physics...' --filter '@threenative/ui...' --filter 'create-threenative...' --workspace-concurrency=1 build
       - name: Verify capture rejection and importer contracts
         run: pnpm exec vitest run --maxWorkers=1 scripts/__tests__/verify-world-capture.spec.ts scripts/__tests__/world-capture-manifest.spec.ts scripts/__tests__/world-visual-gate.spec.ts packages/core/__tests__/world-capture-fixture.spec.ts
       - name: Capture 34 real frames and confirm strict software rejection

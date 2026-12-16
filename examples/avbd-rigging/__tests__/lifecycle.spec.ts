@@ -1,3 +1,4 @@
+import "../../../test-support/project-init.js";
 import {
   ComputeDrivenRegistry,
   type IComputeDriven,

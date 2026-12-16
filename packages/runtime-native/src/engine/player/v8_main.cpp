@@ -1955,7 +1955,7 @@ bool V8Game::start(const std::string& path, std::string& error) {
             ->Set(ctx, v8str(isolate_, "__TN_ASSET_BUILD_ID__"),
                   v8str(isolate_, "native-" + buildDigest))
             .Check();
-        if (const char* memoSetting = std::getenv("TN_ASSET_MEMO");
+        if (const char* memoSetting = flags::read<flags::AssetMemo>();
             memoSetting != nullptr && std::string(memoSetting) == "0")
             ctx->Global()
                 ->Set(ctx, v8str(isolate_, "__TN_ASSET_MEMO_BYPASS__"), v8::True(isolate_))

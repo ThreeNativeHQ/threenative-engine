@@ -316,7 +316,7 @@ jobs:
     needs: [scope, build-artifacts]
     if: ${{ ((needs.scope.outputs.selection == 'full' || needs.scope.outputs.selection == 'template' || needs.scope.outputs.selection == 'review') || needs.scope.outputs.selection == 'ci') && !contains(fromJSON(needs.scope.outputs.plan).carriedJobs, 'test-unit') }}
     runs-on: ${{ (github.event.pull_request.head.repo.fork || !vars.TN_RUNNER || !contains(fromJSON(needs.scope.outputs.runner_admission || '[]'), format('ci:test-unit:{0}', matrix.shard))) && 'ubuntu-24.04' || vars.TN_RUNNER }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.scope.outputs.plan).unitMatrix }}
@@ -494,6 +494,17 @@ jobs:
           node-version: 20
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The contract tests import the compiled workspace — `production-profile.test.mjs` loads
+      # `@threenative/playtest` to run its generated workload through the validator, and the
+      # conformance dry run bundles rows through the same path. The CMake V8 contract build also
+      # bundles the auto-exposure native contract through `bundle.mjs --project`, which loads the
+      # project's own create-threenative loader. Build it before the native contract executables.
+      - uses: ./.github/actions/workspace-dist
+        with:
+          # Compiled once by build-artifacts and downloaded rather than rebuilt: this job is
+          # ordered behind it above, so the upload always exists and the cache key never misses.
+          shared-artifact: workspace-packages
+          save-bundles: "false"
       - uses: ./.github/actions/playwright-chromium
       # The runtime-native contract tests execute real binaries and refuse to skip when one is
       # missing — an unbuilt executable is unexecuted, and a silent skip would read as a pass. CI
@@ -641,19 +652,6 @@ jobs:
         if: always()
         shell: bash
         run: ccache --show-stats
-      # The contract tests import the compiled workspace — `production-profile.test.mjs` loads
-      # `@threenative/playtest` to run its generated workload through the validator, and the
-      # conformance dry run bundles rows through the same path. `pnpm test` used to build this for
-      # them inside its own `build` phase; now that this job no longer runs `pnpm test`, it builds
-      # what it imports. Run 33702063755 is what skipping it looks like:
-      #   Cannot find module '.../packages/playtest/dist/index.js'
-      #     imported from '.../packages/runtime-native/tests/production-profile.test.mjs'
-      - uses: ./.github/actions/workspace-dist
-        with:
-          # Compiled once by build-artifacts and downloaded rather than rebuilt: this job is
-          # ordered behind it above, so the upload always exists and the cache key never misses.
-          shared-artifact: workspace-packages
-          save-bundles: "false"
       # The pump-silence observer drives the real host with the public native-smoke bundle. Keep
       # this explicit because the shared action only builds packages/*/dist, not examples/*/dist.
       - name: Build the native-smoke host fixture

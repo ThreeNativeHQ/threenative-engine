@@ -312,6 +312,9 @@ importers:
       '@typescript/native':
         specifier: 'catalog:'
         version: typescript@7.0.2
+      create-threenative:
+        specifier: workspace:*
+        version: link:../../packages/create-threenative
       typescript:
         specifier: 'catalog:'
         version: '@typescript/typescript6@6.0.2'
@@ -343,6 +346,9 @@ importers:
       '@typescript/native':
         specifier: 'catalog:'
         version: typescript@7.0.2
+      create-threenative:
+        specifier: workspace:*
+        version: link:../../packages/create-threenative
       typescript:
         specifier: 'catalog:'
         version: '@typescript/typescript6@6.0.2'
@@ -374,6 +380,9 @@ importers:
       '@webgpu/types':
         specifier: 0.1.74
         version: 0.1.74
+      create-threenative:
+        specifier: workspace:*
+        version: link:../../packages/create-threenative
       playwright:
         specifier: 1.62.1
         version: 1.62.1
@@ -399,12 +408,18 @@ importers:
         specifier: 0.187.0
         version: 0.187.0(patch_hash=5e1c9b6030256227cdbe62f897150fa3ba63f9b8174ba259c8c9727088019119)
     devDependencies:
+      '@threenative/runtime-native':
+        specifier: workspace:*
+        version: link:../../packages/runtime-native
       '@types/three':
         specifier: 0.187.0
         version: 0.187.0
       '@typescript/native':
         specifier: 'catalog:'
         version: typescript@7.0.2
+      create-threenative:
+        specifier: workspace:*
+        version: link:../../packages/create-threenative
       typescript:
         specifier: 'catalog:'
         version: '@typescript/typescript6@6.0.2'
@@ -430,6 +445,9 @@ importers:
       '@typescript/native':
         specifier: 'catalog:'
         version: typescript@7.0.2
+      create-threenative:
+        specifier: workspace:*
+        version: link:../../packages/create-threenative
       typescript:
         specifier: 'catalog:'
         version: '@typescript/typescript6@6.0.2'
@@ -464,6 +482,9 @@ importers:
       '@typescript/native':
         specifier: 'catalog:'
         version: typescript@7.0.2
+      create-threenative:
+        specifier: workspace:*
+        version: link:../../packages/create-threenative
       typescript:
         specifier: 'catalog:'
         version: '@typescript/typescript6@6.0.2'
@@ -505,6 +526,9 @@ importers:
       '@typescript/native':
         specifier: 'catalog:'
         version: typescript@7.0.2
+      create-threenative:
+        specifier: workspace:*
+        version: link:../../packages/create-threenative
       typescript:
         specifier: 'catalog:'
         version: '@typescript/typescript6@6.0.2'
@@ -638,6 +662,9 @@ importers:
       '@typescript/native':
         specifier: 'catalog:'
         version: typescript@7.0.2
+      create-threenative:
+        specifier: workspace:*
+        version: link:../../packages/create-threenative
       react:
         specifier: 'catalog:'
         version: 19.2.0
@@ -666,6 +693,9 @@ importers:
       '@typescript/native':
         specifier: 'catalog:'
         version: typescript@7.0.2
+      create-threenative:
+        specifier: workspace:*
+        version: link:../../packages/create-threenative
       typescript:
         specifier: 'catalog:'
         version: '@typescript/typescript6@6.0.2'
@@ -720,6 +750,9 @@ importers:
       '@typescript/native':
         specifier: 'catalog:'
         version: typescript@7.0.2
+      create-threenative:
+        specifier: workspace:*
+        version: link:../../packages/create-threenative
       typescript:
         specifier: 'catalog:'
         version: '@typescript/typescript6@6.0.2'
@@ -748,6 +781,9 @@ importers:
       '@typescript/native':
         specifier: 'catalog:'
         version: typescript@7.0.2
+      create-threenative:
+        specifier: workspace:*
+        version: link:../../packages/create-threenative
       typescript:
         specifier: 'catalog:'
         version: '@typescript/typescript6@6.0.2'
@@ -773,6 +809,9 @@ importers:
       '@typescript/native':
         specifier: 'catalog:'
         version: typescript@7.0.2
+      create-threenative:
+        specifier: workspace:*
+        version: link:../../packages/create-threenative
       typescript:
         specifier: 'catalog:'
         version: '@typescript/typescript6@6.0.2'
@@ -795,6 +834,9 @@ importers:
       '@typescript/native':
         specifier: 'catalog:'
         version: typescript@7.0.2
+      create-threenative:
+        specifier: workspace:*
+        version: link:../../packages/create-threenative
       typescript:
         specifier: 'catalog:'
         version: '@typescript/typescript6@6.0.2'
@@ -839,6 +881,9 @@ importers:
       '@typescript/native':
         specifier: 'catalog:'
         version: typescript@7.0.2
+      create-threenative:
+        specifier: workspace:*
+        version: link:../../packages/create-threenative
       typescript:
         specifier: 'catalog:'
         version: '@typescript/typescript6@6.0.2'
@@ -867,6 +912,9 @@ importers:
       '@typescript/native':
         specifier: 'catalog:'
         version: typescript@7.0.2
+      create-threenative:
+        specifier: workspace:*
+        version: link:../../packages/create-threenative
       typescript:
         specifier: 'catalog:'
         version: '@typescript/typescript6@6.0.2'
@@ -892,6 +940,9 @@ importers:
       '@types/three':
         specifier: 0.187.0
         version: 0.187.0
+      create-threenative:
+        specifier: workspace:*
+        version: link:../../packages/create-threenative
       typescript:
         specifier: 'catalog:'
         version: '@typescript/typescript6@6.0.2'
@@ -920,6 +971,9 @@ importers:
       '@types/three':
         specifier: 0.187.0
         version: 0.187.0
+      create-threenative:
+        specifier: workspace:*
+        version: link:../../packages/create-threenative
       typescript:
         specifier: 'catalog:'
         version: '@typescript/typescript6@6.0.2'
@@ -951,6 +1005,9 @@ importers:
       '@typescript/native':
         specifier: 'catalog:'
         version: typescript@7.0.2
+      create-threenative:
+        specifier: workspace:*
+        version: link:../../packages/create-threenative
       pngjs:
         specifier: 7.0.0
         version: 7.0.0
@@ -973,12 +1030,18 @@ importers:
         specifier: 0.187.0
         version: 0.187.0(patch_hash=5e1c9b6030256227cdbe62f897150fa3ba63f9b8174ba259c8c9727088019119)
     devDependencies:
+      '@threenative/runtime-native':
+        specifier: workspace:*
+        version: link:../../packages/runtime-native
       '@types/three':
         specifier: 0.187.0
         version: 0.187.0
       '@typescript/native':
         specifier: 'catalog:'
         version: typescript@7.0.2
+      create-threenative:
+        specifier: workspace:*
+        version: link:../../packages/create-threenative
       typescript:
         specifier: 'catalog:'
         version: '@typescript/typescript6@6.0.2'
@@ -1033,6 +1096,9 @@ importers:
       '@typescript/native':
         specifier: 'catalog:'
         version: typescript@7.0.2
+      create-threenative:
+        specifier: workspace:*
+        version: link:../../packages/create-threenative
       typescript:
         specifier: 'catalog:'
         version: '@typescript/typescript6@6.0.2'
@@ -1101,6 +1167,9 @@ importers:
       '@typescript/native':
         specifier: 'catalog:'
         version: typescript@7.0.2
+      create-threenative:
+        specifier: workspace:*
+        version: link:../../packages/create-threenative
       typescript:
         specifier: 'catalog:'
         version: '@typescript/typescript6@6.0.2'

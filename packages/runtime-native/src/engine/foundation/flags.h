@@ -74,6 +74,7 @@ inline constexpr Flag BenchLaunchMs{"TN_BENCH_LAUNCH_MS", Read::Live};
 inline constexpr Flag PlaytestMailboxRoot{"TN_PLAYTEST_MAILBOX_ROOT", Read::Live};
 inline constexpr Flag NativeAssetPackage{"TN_NATIVE_ASSET_PACKAGE", Read::Live};
 inline constexpr Flag NativeJsMath{"TN_NATIVE_JS_MATH", Read::Live};
+inline constexpr Flag AssetMemo{"TN_ASSET_MEMO", Read::Live};
 inline constexpr Flag Debug{"TN_DEBUG", Read::Live};
 inline constexpr Flag DebugStress{"TN_DEBUG_STRESS", Read::Live};
 inline constexpr Flag DebugMax{"TN_DEBUG_MAX", Read::Live};

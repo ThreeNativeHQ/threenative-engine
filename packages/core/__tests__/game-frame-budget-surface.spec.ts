@@ -1,3 +1,4 @@
+import "../../../test-support/project-init.js";
 import { describe, expect, it, vi } from "vitest";
 import { FRAME_BUDGET_MARKER } from "../src/frame-budget.js";
 import { type IGamePluginRuntime, defineGame } from "../src/game.js";

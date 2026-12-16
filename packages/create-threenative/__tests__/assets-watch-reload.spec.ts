@@ -137,6 +137,8 @@ it("serves a cold-cooked WorldProbe chunk before any Vite watch events", async (
   await mkdir(path.join(root, "public"));
   await copyFile(new URL(`assets/${logical}`, example), path.join(root, "assets", logical));
   await writeFile(path.join(root, "index.html"), "<!doctype html><title>WorldProbe</title>");
+  await writeFile(path.join(root, "package.json"), '{"name":"world-probe","type":"module"}\n');
+  await writeFile(path.join(root, "threenative.config.ts"), "export default {};\n");
   server = await createServer({
     root,
     configFile: fileURLToPath(new URL("vite.config.ts", example)),

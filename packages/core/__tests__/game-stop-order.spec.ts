@@ -1,3 +1,4 @@
+import "../../../test-support/project-init.js";
 import { describe, expect, it, vi } from "vitest";
 import { type IGame, defineGame } from "../src/game.js";
 import type { ICtx, Scene } from "../src/scene.js";
