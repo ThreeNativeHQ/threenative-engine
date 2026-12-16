@@ -2,8 +2,8 @@ import {
   edgeVertexHeight,
   edgeVertexIndex,
   opposingEdge,
-  pushBridgeState,
-  pushLevelState,
+  pushCachedBridgeState,
+  pushCachedLevelState,
   renderedLevel,
   sameState,
   seamObservation,
@@ -254,6 +254,13 @@ export interface IWorldTilesOptions {
   /** Explicit game-owned measurement region used by the topology evaluator. */
   readonly topologyObservation?: IWorldTilesTopologyObservation;
 }
+
+/** One read-only pass's level and bridge snapshots; see `pushCachedLevelState`. */
+interface ISeamReads {
+  readonly levels: Map<ILevelGeometry, number[]>;
+  readonly bridges: Map<IStitchBridge, number[]>;
+}
+const seamReads = (): ISeamReads => ({ levels: new Map(), bridges: new Map() });
 
 export interface ILevelGeometry {
   surfaceError: number;
@@ -1704,16 +1711,21 @@ export class TerrainTiles extends Object3D implements IComputeDriven {
     pairs: readonly NeighborPair[],
     reconciled: ReadonlySet<string>,
     active: ReadonlySet<string>,
+    reads: ISeamReads,
   ): void {
     for (const key of this.#pairSignatures.keys()) {
       if (!active.has(key)) this.#pairSignatures.delete(key);
     }
-    // Share snapshots only inside a read-only pass. Reconciliation itself restores edges.
-    const levels = new Map<ILevelGeometry, number[]>();
     for (const pair of pairs) {
       const key = neighborPairKey(pair);
       if (!reconciled.has(key)) continue;
-      const state = seamState(pair, this.#stitches.get(key), this.#validate, levels);
+      const state = seamState(
+        pair,
+        this.#stitches.get(key),
+        this.#validate,
+        reads.levels,
+        reads.bridges,
+      );
       if (state === undefined) this.#pairSignatures.delete(key);
       else this.#pairSignatures.set(key, state);
     }
@@ -1726,10 +1738,10 @@ export class TerrainTiles extends Object3D implements IComputeDriven {
    * changes that state and is reconciled and observed again, never healed silently. A settled
    * stitch still counts as stitched.
    */
-  #settled(key: string, pair: NeighborPair): boolean {
+  #settled(key: string, pair: NeighborPair, reads: ISeamReads): boolean {
     if (
       !sameState(
-        seamState(pair, this.#stitches.get(key), this.#validate),
+        seamState(pair, this.#stitches.get(key), this.#validate, reads.levels, reads.bridges),
         this.#pairSignatures.get(key),
       )
     )
@@ -1748,7 +1760,7 @@ export class TerrainTiles extends Object3D implements IComputeDriven {
    * the reply. Frames keep validating CPU edges canonical while it is pending; a reply whose ring
    * changed is discarded and reconciled anew, never recorded as settled.
    */
-  #reconcileNeighbors(): void {
+  #reconcileNeighbors(reads: ISeamReads = seamReads()): void {
     const pairs = collectNeighborPairs(this.#resident, this.#pairScratch);
     const active = new Set<string>();
     const reconciled = new Set<string>();
@@ -1756,10 +1768,10 @@ export class TerrainTiles extends Object3D implements IComputeDriven {
     for (const pair of pairs) {
       const key = neighborPairKey(pair);
       active.add(key);
-      if (this.#settled(key, pair)) continue;
+      if (this.#settled(key, pair, reads)) continue;
       reconciled.add(key);
       const previousBytes = this.#stitches.get(key)?.bytes ?? 0;
-      const request = neighborBridgeRequest(pair);
+      const request = neighborBridgeRequest(pair, reads.levels);
       if (request === undefined) {
         this.#removeStitch(key);
         continue;
@@ -1770,7 +1782,7 @@ export class TerrainTiles extends Object3D implements IComputeDriven {
       if (!active.has(key)) this.#removeStitch(key);
     }
     if (requests.length === 0) {
-      timedSpan(SPANS.terrainSeam, () => this.#settleSeamPass(pairs, reconciled, active));
+      timedSpan(SPANS.terrainSeam, () => this.#settleSeamPass(pairs, reconciled, active, reads));
       return;
     }
     const job: ITerrainSeamJob = {
@@ -1806,9 +1818,16 @@ export class TerrainTiles extends Object3D implements IComputeDriven {
           const data = settled.bridges[index];
           if (data === undefined)
             throw new Error("TerrainTiles seam job returned an invalid bridge count.");
+          const bridge = this.#stitches.get(pending.key);
+          if (bridge !== undefined) reads.bridges.delete(bridge);
           this.#applyStitch(pending.key, pending.previousBytes, pending.request, data);
         }
-        this.#settleSeamPass(snapshot, reconciled, active);
+        this.#settleSeamPass(
+          snapshot,
+          reconciled,
+          active,
+          result instanceof Promise ? seamReads() : reads,
+        );
       });
     });
   }
@@ -1838,10 +1857,12 @@ export class TerrainTiles extends Object3D implements IComputeDriven {
     pairs: readonly NeighborPair[],
     reconciled: ReadonlySet<string>,
     active: ReadonlySet<string>,
+    reads: ISeamReads,
   ): void {
     this.#seamPending = false;
-    if (this.#validate) this.#recordSeamDiagnostics();
-    this.#recordPairSignatures(pairs, reconciled, active);
+    // Every write of the pass is done and dropped its snapshot, so the closing reads share the rest.
+    if (this.#validate) this.#recordSeamDiagnostics(true, reads);
+    this.#recordPairSignatures(pairs, reconciled, active, reads);
     // Every edge restore and bridge rewrite this pass did is a change the ring state describes; the
     // pass is the only writer of either, so one bump here covers all of it.
     this.#ringEpoch += 1;
@@ -1855,7 +1876,7 @@ export class TerrainTiles extends Object3D implements IComputeDriven {
       const scratch = this.#ringScratch;
       this.#ringScratch = this.#settledRing ?? [];
       this.#settledRing = scratch;
-      this.#ringStateInto(this.#settledRing);
+      this.#ringStateInto(this.#settledRing, reads);
     }
     // Read after the pass, which moved geometry and bumped the epoch itself.
     this.#seamEpoch = this.#ringEpoch;
@@ -1940,8 +1961,12 @@ export class TerrainTiles extends Object3D implements IComputeDriven {
       this.#stitchedEdges += this.#stitches.size;
       return;
     }
+    // Nothing writes between the ring compare, the observation and the settled checks; a restored
+    // edge or a rewritten bridge drops its own snapshot. `process` still reads afresh, so a write
+    // from outside between `follow` and `process` is caught there.
+    const reads = seamReads();
     if (this.#validate) {
-      this.#ringStateInto(this.#ringScratch);
+      this.#ringStateInto(this.#ringScratch, reads);
       if (sameState(this.#ringScratch, this.#settledRing)) {
         this.#stitchedEdges += this.#stitches.size;
         return;
@@ -1950,22 +1975,23 @@ export class TerrainTiles extends Object3D implements IComputeDriven {
       this.#stitchedEdges += this.#stitches.size;
       return;
     }
-    if (this.#validate) this.#recordSeamDiagnostics(false);
-    this.#reconcileNeighbors();
+    if (this.#validate) this.#recordSeamDiagnostics(false, reads);
+    this.#reconcileNeighbors(reads);
   }
 
   /** Counted so a frame that built one is visible; see `#ringStateInto`. */
   #ringStateBuilds = 0;
 
-  #ringStateInto(state: number[]): void {
+  #ringStateInto(state: number[], reads?: ISeamReads): void {
     this.#ringStateBuilds += 1;
     state.length = 0;
     for (const tile of this.#resident.values()) {
       const level = renderedLevel(tile);
       if (level === undefined) state.push(-1);
-      else pushLevelState(state, level);
+      else pushCachedLevelState(state, level, reads?.levels);
     }
-    for (const bridge of this.#stitches.values()) pushBridgeState(state, bridge, this.#validate);
+    for (const bridge of this.#stitches.values())
+      pushCachedBridgeState(state, bridge, this.#validate, reads?.bridges);
   }
 
   /**
@@ -1977,10 +2003,9 @@ export class TerrainTiles extends Object3D implements IComputeDriven {
    * builds the `${key}|coverage` string nor the Set of live keys for each of the ring's 544 pairs
    * twice a frame — which on this pass was more work than the observations it was pruning for.
    */
-  #recordSeamDiagnostics(includeBridgeCoverage = true): void {
+  #recordSeamDiagnostics(includeBridgeCoverage = true, reads: ISeamReads = seamReads()): void {
     this.#observationPass += 1;
     const pass = this.#observationPass;
-    const levels = new Map<ILevelGeometry, number[]>();
     for (const pair of collectNeighborPairs(this.#resident, this.#pairScratch)) {
       const key = neighborPairKey(pair);
       const bridge = this.#stitches.get(key);
@@ -1991,7 +2016,7 @@ export class TerrainTiles extends Object3D implements IComputeDriven {
       }
       if (includeBridgeCoverage) observed.seenCoverage = pass;
       else observed.seenPlain = pass;
-      const state = seamState(pair, bridge, this.#validate, levels);
+      const state = seamState(pair, bridge, this.#validate, reads.levels, reads.bridges);
       if (sameState(state, includeBridgeCoverage ? observed.coverage : observed.plain)) continue;
       if (state === undefined) {
         if (includeBridgeCoverage) observed.coverage = undefined;
