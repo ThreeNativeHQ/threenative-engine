@@ -220,6 +220,23 @@ describe("telemetry", () => {
     expect(sent().map((event) => event.code)).toEqual(["TN_SESSION_START", "TN_IN_A_PLAYTEST"]);
   });
 
+  it("stays off in an automated browser unless the launch asks for it", () => {
+    // Engine telemetry, 0.3.42: Studio's build loop drove its previews with Playwright on SwiftShader
+    // and filed its watchdog kills and startup timeouts as player faults. WebDriver, Playwright and
+    // Puppeteer all set navigator.webdriver; a scripted run is not a player.
+    vi.stubGlobal("navigator", { sendBeacon: beacon, webdriver: true });
+    installTelemetry(undefined);
+    expect(bootLine()).toBe("TN_TELEMETRY off (automation)");
+    console.warn("TN_IN_AUTOMATION: x");
+    expect(beacon).not.toHaveBeenCalled();
+    uninstallTelemetry();
+    stubPage("?tnTelemetry=1");
+    installTelemetry(undefined);
+    expect(bootLine()).toBe("TN_TELEMETRY on");
+    console.warn("TN_IN_AUTOMATION: x");
+    expect(sent().map((event) => event.code)).toEqual(["TN_SESSION_START", "TN_IN_AUTOMATION"]);
+  });
+
   it("uses a credential-free CORS keepalive for isolated cross-origin telemetry", () => {
     vi.stubGlobal("crossOriginIsolated", true);
     vi.stubGlobal("location", { protocol: "https:", origin: "https://game.example", search: "" });
