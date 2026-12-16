@@ -1,5 +1,13 @@
-import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import {
+  createReadStream,
+  existsSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { terrainEditor } from "@threenative/terrain/editor/server";
 import { starterAssetsDir } from "@threenative/terrain/kit";
@@ -28,6 +36,8 @@ import { worldFiles } from "./scripts/bake/world-files.mjs";
  * resolve its images without being repacked. The traversal check is therefore a
  * per-segment test rather than "no separator anywhere".
  */
+const manifestName = "assets.manifest.json";
+const manifestPath = fileURLToPath(new URL("./assets/assets.manifest.json", import.meta.url));
 const MANNEQUIN = "../../packages/create-threenative/template-assets/assets/mannequin.glb";
 
 const WORLD_DIR = fileURLToPath(new URL("./src/world", import.meta.url));
@@ -58,15 +68,18 @@ function preparedAssets(): Plugin {
     ".ktx2": "image/ktx2",
     ".png": "image/png",
   };
-  const serve = (server: {
-    middlewares: {
-      use: (
-        route: string,
-        handler: (request: IncomingMessage, response: ServerResponse, next: () => void) => void,
-      ) => void;
-    };
-  }) => {
-    for (const entry of roots)
+  const serve = (
+    server: {
+      middlewares: {
+        use: (
+          route: string,
+          handler: (request: IncomingMessage, response: ServerResponse, next: () => void) => void,
+        ) => void;
+      };
+    },
+    built = false,
+  ) => {
+    for (const entry of roots.filter((entry) => !built || !entry.file))
       server.middlewares.use(entry.mount, (request, response, next) => {
         const name = (request.url ?? "").split("?")[0]?.replace(/^\/+/, "") ?? "";
         // No segment may be `..`, on either root: a crafted URL cannot walk out
@@ -97,7 +110,35 @@ function preparedAssets(): Plugin {
   return {
     name: "strata-prepared-assets",
     configureServer: serve,
-    configurePreviewServer: serve,
+    configurePreviewServer(server) {
+      // Serve the built manifest and player together. The native copies have different byte sizes.
+      if (existsSync(join(server.config.build.outDir, manifestName))) {
+        serve(server, true);
+      } else serve(server);
+    },
+    async writeBundle({ dir }) {
+      if (!dir || process.env.TN_ENGINE !== "threenative") return;
+      const { losslessWebModelPass } = await import("@threenative/assets");
+      const pass = losslessWebModelPass();
+      const manifest = existsSync(manifestPath)
+        ? JSON.parse(readFileSync(manifestPath, "utf8"))
+        : undefined;
+      for (const name of readdirSync(dir, { recursive: true })) {
+        if (!name.endsWith(".glb")) continue;
+        const path = join(dir, name);
+        const logical = name.replaceAll("\\", "/");
+        const input = readFileSync(path);
+        const result = await pass.apply(input, logical);
+        const bytes = Buffer.isBuffer(result) ? result : result.buffer;
+        if (bytes.length < input.length) writeFileSync(path, bytes);
+        const entry = manifest?.entries[logical];
+        if (entry) {
+          entry.bytes = Math.min(input.length, bytes.length);
+          if (!Buffer.isBuffer(result)) Object.assign(entry, result.entry);
+        }
+      }
+      if (manifest) writeFileSync(join(dir, manifestName), JSON.stringify(manifest));
+    },
     generateBundle() {
       // The baked terrain JSON is fetched, never imported: a 7–12 MB JSON module cost about 3 s to
       // compile in dev, where fetch and JSON.parse take a sixth of that. Which world files a build

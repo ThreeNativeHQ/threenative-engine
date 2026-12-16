@@ -16,6 +16,7 @@ Use the default WASM engine for the Strata forest loop at 1280×720. Track GPU p
 - [x] Remove repeated WASM geometry reads from impostor statistics. proof: the getter test went from one read per snapshot to zero. 237 focused tests passed, one skipped. Rebuilt after integrating develop a1a349a6a2. The normal walk passed with GPU p50 11.94 ms, p95 24.86 ms and zero late pipelines.
 - [x] Fix empty-batch pipeline preparation, share impostor shader names and limit custom attribute uploads to visible records. proof: three regressions reproduced and fixed. Five focused renderer tests passed. Independent visual verdict NEUTRAL on reveal, walk, turn and idle, two headed runs per arm. The stills cannot establish motion stability.
 - [x] Audit the asset and streaming path. proof: Chrome DevTools MCP measured 296 → 106 resource entries and 190,538,192 → 77,162,424 bytes cached at forest spawn. The demand-only loop passed with the cache enabled. Other biomes now fetch on first use. See the runtime record for the rejected compression trial.
+- [x] Fix packed Strata GLBs and verify the download contract on the rebuilt WASM engine. proof: 115/115 output lengths checked, 114 smaller. Chrome DevTools MCP verified all 39 spawn GLBs matched the built manifest. Both packed walks rendered on NVIDIA Turing. The second missed the pipeline target. Independent judge NEUTRAL at reveal, walk, turn and idle across two runs per arm. Stills do not verify motion.
 - [ ] Profile the dominant term. Change one engine mechanism, compare five interleaved pairs, require four wins beyond noise and no p95 regression. Verify visuals and the stream holdout before keeping a change. proof: the original build fails the zero-pipeline gate, and the long stream still builds pipelines. No throughput win accepted.
 
 ## Acceptance criteria
@@ -23,7 +24,7 @@ Use the default WASM engine for the Strata forest loop at 1280×720. Track GPU p
 
 ## Replay
 
-Use Node 24 and the built core, terrain and playtest packages. From `examples/strata-terrain-preview`, run `pnpm build:desktop` to stage the assets. Build the threaded WASM engine with the wasm-threads preset. This standalone preview needs the engine selector at build and serve time. Confirm nonzero wasmPlan samples. Do not count startup or a device loss as a frame measurement.
+Use Node 24 and the built assets, core, terrain and playtest packages. From `examples/strata-terrain-preview`, run `pnpm build:desktop` to stage the assets. Build the threaded WASM engine with the wasm-threads preset. This standalone preview needs the engine selector at build and serve time. Confirm nonzero wasmPlan samples. Do not count startup or a device loss as a frame measurement.
 
 The WASM benchmark uses the unchanged `loop.playtest.json`. Run in the same example directory. The dashboard reads each completed report on refresh. Keep the generated campaign record and raw directory together under the checkout serving the dashboard.
 

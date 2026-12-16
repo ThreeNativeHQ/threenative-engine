@@ -178,6 +178,14 @@ it("delivers flat descriptors, tables, raw masks and prop packages through Vite 
     for (const [name, content] of [...contents, [".bake-stamp", ".bake-stamp"] as const])
       writeFileSync(path.join(project, "src/world", name), content);
     const dependencies: Record<string, unknown> = {
+      "@threenative/assets": {
+        losslessWebModelPass: () => ({
+          apply: () => ({
+            buffer: Buffer.from("packed"),
+            entry: { extensions: ["EXT_meshopt_compression"] },
+          }),
+        }),
+      },
       "node:fs": fs,
       "node:path": path,
       "node:url": url,
@@ -222,20 +230,23 @@ it("delivers flat descriptors, tables, raw masks and prop packages through Vite 
       return exports;
     }
     const modules = new Map<string, Record<string, unknown>>();
-    const execute = async (relative: string) => {
+    const execute = async (relative: string, env: Record<string, string> = {}) => {
       const exports: Record<string, unknown> = {};
       await runInNewContext(`(async () => { ${transpile(relative)}\n })()`, {
         exports,
         console,
         Buffer,
         URL,
-        // The config picks its engine from `process.env.TN_ENGINE` (792b9fa7a); this case runs it
-        // the way CI does, with no native engine set.
-        process: { env: {} },
+        process: { env },
         require: (name: string) => requireFrom(name, relative),
       });
       modules.set(relative, exports);
-      return exports.default as { plugins: Array<{ generateBundle?: (this: unknown) => void }> };
+      return exports.default as {
+        plugins: Array<{
+          generateBundle?: (this: unknown) => void;
+          writeBundle?: (options: { dir: string }) => Promise<void>;
+        }>;
+      };
     };
     const config = await execute("vite.config.ts");
     const emit = () => {
@@ -284,6 +295,21 @@ it("delivers flat descriptors, tables, raw masks and prop packages through Vite 
       expect(readFileSync(path.join(project, "assets/world", name), "utf8")).toBe(
         contents.get(name),
       );
+    const web = await execute("vite.config.ts", { TN_ENGINE: "threenative" });
+    const dir = path.join(project, "dist");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "mannequin.glb"), "mannequin");
+    await web.plugins.find((plugin) => plugin.writeBundle)?.writeBundle?.({ dir });
+    expect(readFileSync(path.join(dir, "mannequin.glb"), "utf8")).toBe("packed");
+    const packed = JSON.parse(readFileSync(path.join(dir, "assets.manifest.json"), "utf8"));
+    expect(packed.entries["mannequin.glb"]).toEqual({
+      output: "mannequin.glb",
+      bytes: 6,
+      extensions: ["EXT_meshopt_compression"],
+    });
+    expect(
+      JSON.parse(readFileSync(path.join(project, "assets/assets.manifest.json"), "utf8")),
+    ).toEqual(manifest);
     // A file the manifest names but the bake did not write stops the build by name.
     rmSync(path.join(project, "src/world/forest.local-true.reach.bin"));
     expect(emit).toThrow("TN_STRATA_BUILD_MISSING forest.local-true.reach.bin");
