@@ -119,6 +119,34 @@ describe("load-bench startup critical path", () => {
     expect(path.unexplainedMs).toBe(150);
   });
 
+  it("unions overlapping required spans of the same stage instead of summing them", () => {
+    const path = startupCriticalPath(
+      [
+        required("model", 0, 300),
+        {
+          clock: "performance",
+          endMs: 250,
+          id: "parseA",
+          parent: "model",
+          stage: "parse",
+          startMs: 100,
+        },
+        {
+          clock: "performance",
+          endMs: 300,
+          id: "parseB",
+          parent: "model",
+          stage: "parse",
+          startMs: 200,
+        },
+      ],
+      500,
+    );
+    expect(path.stageMs.parse).toBe(200);
+    expect(path.stageMs.parse).toBeLessThanOrEqual(path.blockingMs);
+    expect(path.blockingMs).toBe(300);
+  });
+
   it("gives an equal background wait zero on the path to reveal", () => {
     const path = startupCriticalPath(
       [

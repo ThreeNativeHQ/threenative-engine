@@ -63,6 +63,24 @@ export interface IStartupCriticalPath {
 
 const roundMs = (value: number): number => Math.round(value * 1000) / 1000;
 
+/** Overlapping spans count once: sorted intervals whose gaps are not empty merge into one. */
+function unionIntervals(
+  intervals: readonly { endMs: number; startMs: number }[],
+): { endMs: number; startMs: number }[] {
+  const sorted = [...intervals].sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+  const merged: { endMs: number; startMs: number }[] = [];
+  for (const interval of sorted) {
+    const last = merged.at(-1);
+    if (last !== undefined && interval.startMs <= last.endMs)
+      last.endMs = Math.max(last.endMs, interval.endMs);
+    else merged.push({ ...interval });
+  }
+  return merged;
+}
+
+const intervalMs = (intervals: readonly { endMs: number; startMs: number }[]): number =>
+  intervals.reduce((sum, interval) => sum + (interval.endMs - interval.startMs), 0);
+
 /**
  * Union of the waits that hold startup readiness, clipped at the reveal. Overlapping and nested
  * waits count once; background waits, post-reveal upgrades and unknown clocks count zero.
@@ -123,7 +141,7 @@ export function startupCriticalPath(
   const postReveal: string[] = [];
   const unknown: string[] = [];
   const intervals: { endMs: number; startMs: number }[] = [];
-  const stageMs: Record<string, number> = {};
+  const stageIntervals = new Map<string, { endMs: number; startMs: number }[]>();
   for (const record of records) {
     const state = onPath(record.id, new Set());
     if (state === "background") {
@@ -143,20 +161,22 @@ export function startupCriticalPath(
     const startMs = Math.max(0, record.startMs);
     const endMs = Math.min(record.endMs as number, revealMs);
     if (endMs > startMs) {
-      intervals.push({ endMs, startMs });
+      const interval = { endMs, startMs };
+      intervals.push(interval);
       const stage = record.stage ?? "unknown";
-      stageMs[stage] = (stageMs[stage] ?? 0) + (endMs - startMs);
+      const spans = stageIntervals.get(stage) ?? [];
+      spans.push(interval);
+      stageIntervals.set(stage, spans);
     }
   }
-  intervals.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
-  const merged: { endMs: number; startMs: number }[] = [];
-  for (const interval of intervals) {
-    const last = merged.at(-1);
-    if (last !== undefined && interval.startMs <= last.endMs)
-      last.endMs = Math.max(last.endMs, interval.endMs);
-    else merged.push({ ...interval });
-  }
-  const blockingMs = merged.reduce((sum, interval) => sum + (interval.endMs - interval.startMs), 0);
+  const merged = unionIntervals(intervals);
+  const blockingMs = intervalMs(merged);
+  const stageMs = Object.fromEntries(
+    [...stageIntervals].map(([stage, spans]) => [
+      stage,
+      roundMs(intervalMs(unionIntervals(spans))),
+    ]),
+  );
   return {
     background,
     blockingMs: roundMs(blockingMs),
@@ -167,7 +187,7 @@ export function startupCriticalPath(
     postReveal,
     required,
     revealMs,
-    stageMs: Object.fromEntries(Object.entries(stageMs).map(([stage, ms]) => [stage, roundMs(ms)])),
+    stageMs,
     unexplainedMs: roundMs(Math.max(0, revealMs - blockingMs)),
     unknown,
   };
