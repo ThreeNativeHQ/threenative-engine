@@ -10,6 +10,10 @@
 #include <sstream>
 
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #include <process.h>
 #define TN_STORE_GETPID _getpid
 #else
@@ -234,7 +238,7 @@ DerivedAssetWriteResult DerivedAssetStore::write(const std::string& key, const v
         if (entryError) continue;
         entry.modified = it->last_write_time(entryError);
         if (entryError) entry.modified = fs::file_time_type{};
-        entry.isTarget = entry.path == target;
+        entry.isTarget = it->path().filename() == fs::path(target).filename();
         if (entry.isTarget) targetSize = entry.size;
         existingTotal += entry.size;
         entries.push_back(std::move(entry));
@@ -324,10 +328,9 @@ DerivedAssetWriteResult DerivedAssetStore::write(const std::string& key, const v
         out.flush();
         if (!out) return fail("write-failed");
     }
-    fs::remove(target, ec);
-    ec.clear();
-    fs::rename(temporary, target, ec);
-    if (ec) return fail("replace-failed");
+    if (!MoveFileExA(temporary.c_str(), target.c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        return fail("replace-failed");
 #endif
     result.status = DerivedAssetWriteResult::Status::Stored;
     result.bytes = size;

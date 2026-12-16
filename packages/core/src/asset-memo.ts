@@ -321,7 +321,10 @@ export function createAssetMemo(namespace: string): AssetMemo {
   const storage = cacheStorage();
   const scope = globalThis as Record<string, unknown>;
   const bridge = storage === undefined ? nativeBridge(scope) : undefined;
-  const rawId = bridge?.buildId ?? scope[BUILD_ID_GLOBAL];
+  // A native host owns its build identity: the production bundle injects
+  // globalThis.__TN_BUILD_ID__ = "native", which must never qualify a store entry. Without a
+  // host-supplied content id, fail safe and rebuild every run.
+  const rawId = bridge !== undefined ? bridge.buildId : scope[BUILD_ID_GLOBAL];
   const buildId = typeof rawId === "string" && rawId !== "" ? rawId : undefined;
   const reason =
     storage === undefined && bridge === undefined
@@ -329,7 +332,9 @@ export function createAssetMemo(namespace: string): AssetMemo {
         ? "native host has no Cache API: generated content rebuilds each run"
         : "cache API unavailable: generated content rebuilds each run"
       : buildId === undefined
-        ? "no build id (dev server or a page the web build did not write): generated content rebuilds each run"
+        ? bridge !== undefined
+          ? "native host has no content build id: generated content rebuilds each run"
+          : "no build id (dev server or a page the web build did not write): generated content rebuilds each run"
         : undefined;
   const prefix = buildId === undefined ? "" : `${MEMO_ORIGIN}${encodeURIComponent(buildId)}/`;
   const name = `${MEMO_CACHE}-${manifestFingerprint([{ url: namespace }]).slice(0, 8)}`;

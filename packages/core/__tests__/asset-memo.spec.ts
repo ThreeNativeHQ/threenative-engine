@@ -342,6 +342,31 @@ describe("ctx.assets.memo (PRD-860)", () => {
     expect(build).toHaveBeenCalledTimes(2);
   });
 
+  it("fails safe when a native bridge has no content build id instead of using __TN_BUILD_ID__", async () => {
+    Reflect.deleteProperty(scope, "caches");
+    scope.__TN_BUILD_ID__ = "native";
+    const calls: string[] = [];
+    scope.__tnAssetMemoRead = (key: string) => {
+      calls.push(`read:${key}`);
+      return { status: "miss" };
+    };
+    scope.__tnAssetMemoWrite = (key: string) => {
+      calls.push(`write:${key}`);
+      return { status: "stored", bytes: 0, evicted: 0 };
+    };
+    scope.__tnAssetMemoDelete = (key: string) => {
+      calls.push(`delete:${key}`);
+      return false;
+    };
+    const build = vi.fn(() => ({ v: new Uint8Array([1]) }));
+    const memo = createAssetMemo("native");
+    await memo("k", build);
+    await memo("k", build);
+    expect(build).toHaveBeenCalledTimes(2);
+    expect(calls).toEqual([]);
+    expect(reports().some((entry) => /build id/.test(String(entry.reason)))).toBe(true);
+  });
+
   it("uses the native host store when Cache API is absent and falls back safely", async () => {
     Reflect.deleteProperty(scope, "caches");
     const files = new Map<string, ArrayBuffer>();
