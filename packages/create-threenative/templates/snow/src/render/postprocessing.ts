@@ -1,4 +1,3 @@
-import type { ISceneResourceOptions } from "@threenative/core";
 import type { AutoExposureNode, OutputRenderer } from "@threenative/core";
 import { WorldEnvironment } from "@threenative/core";
 // Generated for you: ordinary Three.js; ThreeNative does not read this file.
@@ -13,6 +12,7 @@ import { WorldEnvironment } from "@threenative/core";
 // run — a desktop that is dropping frames, a capture you want to compare — pass it:
 // `setupPost(renderer, scene, camera, { tier: "low" })`. Overriding does not silence the report:
 // `TN_QUALITY_TIER` names the tier that ran either way.
+import type { ISceneResourceOptions } from "@threenative/core";
 import type { Camera, DirectionalLight, Scene } from "three";
 import { type QualityTier, qualityPreset, resolveQualityTier } from "./quality.js";
 

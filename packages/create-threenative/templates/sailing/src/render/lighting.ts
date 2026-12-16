@@ -1,5 +1,5 @@
-import type { ISceneResourceOptions } from "@threenative/core";
 // Generated for you. This is ordinary Three.js; tune the key for your sea.
+import type { ISceneResourceOptions } from "@threenative/core";
 import { Color, DirectionalLight, PCFShadowMap, type Scene, Vector3 } from "three";
 import { palette } from "./palette.js";
 import { SUN_DIRECTION } from "./sky.js";

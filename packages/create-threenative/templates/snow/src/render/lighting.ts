@@ -1,5 +1,5 @@
-import type { ISceneResourceOptions } from "@threenative/core";
 // Generated for you. This is ordinary Three.js; tune the sun and fill for your snow.
+import type { ISceneResourceOptions } from "@threenative/core";
 import { Color, DirectionalLight, HemisphereLight, PCFShadowMap, type Scene, Vector3 } from "three";
 import { palette } from "./palette.js";
 

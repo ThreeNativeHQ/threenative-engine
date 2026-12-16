@@ -1,4 +1,3 @@
-import type { ISceneResourceOptions } from "@threenative/core";
 import type { ChainStage, OutputRenderer } from "@threenative/core";
 import { WorldEnvironment } from "@threenative/core";
 // Generated for you: ordinary Three.js; ThreeNative does not read this file.
@@ -17,6 +16,7 @@ import { WorldEnvironment } from "@threenative/core";
 //
 // To change how the storm looks, edit the two `.frag` sources and run the generator. To change how
 // much of it there is, edit `quality.ts`.
+import type { ISceneResourceOptions } from "@threenative/core";
 import { type Camera, DoubleSide, Mesh, OrthographicCamera, PlaneGeometry, Scene } from "three";
 import { convertToTexture, positionGeometry, uv, vec4 } from "three/tsl";
 import { MeshBasicNodeMaterial, PassNode } from "three/webgpu";

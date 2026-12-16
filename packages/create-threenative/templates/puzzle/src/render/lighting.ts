@@ -1,4 +1,3 @@
-import type { ISceneResourceOptions } from "@threenative/core";
 // Generated for you. This is ordinary Three.js — edit or delete it freely.
 // ThreeNative does not read this file.
 //
@@ -7,6 +6,7 @@ import type { ISceneResourceOptions } from "@threenative/core";
 // bright because a named source is pointing at it, so the temptation to raise the fill until the
 // crates are comfortably visible has to be resisted: the moment the floor stops being near-black
 // the picture stops being a vault.
+import type { ISceneResourceOptions } from "@threenative/core";
 import { Color, DirectionalLight, HemisphereLight, PCFShadowMap, type Scene, Vector3 } from "three";
 
 type ShadowRenderer = { shadowMap: { enabled: boolean; type: number } };

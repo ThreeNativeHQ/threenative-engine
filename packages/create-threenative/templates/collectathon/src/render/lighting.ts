@@ -1,10 +1,10 @@
-import type { ISceneResourceOptions } from "@threenative/core";
 // Generated for you. This is ordinary Three.js — edit or delete it freely.
 // ThreeNative does not read this file.
 //
 // One sun, and the sky in `sky.ts` is the fill — a fresh Unreal level's directional light and sky
 // light, and nothing stacked on top. A hemisphere or ambient light next to an image-based
 // environment fills the same faces twice and flattens the shadow side the sun is there to make.
+import type { ISceneResourceOptions } from "@threenative/core";
 import { DirectionalLight, PCFShadowMap, type Scene, Vector3 } from "three";
 import { SUN_DIRECTION } from "./sky.js";
 

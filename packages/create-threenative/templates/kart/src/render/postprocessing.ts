@@ -1,4 +1,3 @@
-import type { ISceneResourceOptions } from "@threenative/core";
 // Generated for you. This file wires two things together and decides nothing itself.
 //
 // `quality.ts`, in this folder, owns which overrides each tier adds to the engine's look.
@@ -9,6 +8,7 @@ import type { ISceneResourceOptions } from "@threenative/core";
 // To force one tier for one run — a desktop that is dropping frames, a capture you want to
 // compare — pass it: `setupPost(renderer, scene, camera, { tier: "low" })`. Overriding does not
 // silence the report: `TN_QUALITY_TIER` names the tier that ran either way.
+import type { ISceneResourceOptions } from "@threenative/core";
 import { type OutputRenderer, WorldEnvironment } from "@threenative/core";
 import type { Camera, DirectionalLight, Scene } from "three";
 import { type QualityTier, qualityPreset, resolveQualityTier } from "./quality.js";

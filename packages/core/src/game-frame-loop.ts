@@ -528,8 +528,7 @@ export function startFrameLoop<TState extends object, TPhysics>(
           // Let a depth-coupled scene update its output node while the scene pass is still the
           // next render. Ordinary scenes keep the historical hook order and timing.
           const depthCoupledOutput = game.hasDepthCoupledOutput;
-          if (depthCoupledOutput && game.sceneEntered)
-            game.scene?.render(game.sceneScope?.ctx ?? ctx);
+          if (depthCoupledOutput && game.sceneEntered) game.scene?.render(ctx);
           // A depth-coupled scene may have ticked a rig while the scene pass was still the next
           // render; it is drawn this frame, not the next.
           if (depthCoupledOutput) flushAnimationTicks();
@@ -750,8 +749,7 @@ export function startFrameLoop<TState extends object, TPhysics>(
               });
             renderer.noteGpuMainMs?.(undefined);
           }
-          if (!depthCoupledOutput && game.sceneEntered)
-            game.scene?.render(game.sceneScope?.ctx ?? ctx);
+          if (!depthCoupledOutput && game.sceneEntered) game.scene?.render(ctx);
           if (game.sceneEntered) {
             if (!startup.worldRendered) gameLoop.clearRuntimeDiagnostics();
             startup.worldRendered = true;
@@ -871,16 +869,15 @@ export function startFrameLoop<TState extends object, TPhysics>(
       }
       const scene = game.scene;
       const frame = game.sceneFrame;
-      const sceneCtx = game.sceneScope?.ctx ?? ctx;
       if (game.sceneEntered && frame !== undefined) {
         if (debug)
           measureDebug(
             "sceneCallbacks",
             "update",
             `${scene?.constructor.name}.${frame.name || "frame"}`,
-            () => frame(sceneCtx, dt),
+            () => frame(ctx, dt),
           );
-        else frame(sceneCtx, dt);
+        else frame(ctx, dt);
         startup.updates += 1;
       }
       // An async goto() installs the incoming scene before its load resolves; until enter()
@@ -889,9 +886,9 @@ export function startFrameLoop<TState extends object, TPhysics>(
       else if (game.sceneEntered && scene !== undefined) {
         if (debug)
           measureDebug("sceneCallbacks", "update", `${scene.constructor.name}.update`, () =>
-            scene.update(sceneCtx, dt),
+            scene.update(ctx, dt),
           );
-        else scene.update(sceneCtx, dt);
+        else scene.update(ctx, dt);
         startup.updates += 1;
       }
       // A scene swap mid-update leaves rigs queued; they are advanced with the frame they belong to,

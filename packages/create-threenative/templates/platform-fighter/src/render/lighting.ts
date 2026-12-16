@@ -1,9 +1,9 @@
-import type { ISceneResourceOptions } from "@threenative/core";
 // Generated for you. This is ordinary Three.js — edit or delete it freely.
 // ThreeNative does not read this file.
 //
 // One sun. The sky in `sky.ts` is the fill light — its environment reaches every face the
 // sun misses — so there is no hemisphere or ambient light stacked on top to flatten the frame.
+import type { ISceneResourceOptions } from "@threenative/core";
 import { Color, DirectionalLight, Object3D, PCFShadowMap, type Scene, Vector3 } from "three";
 import {
   SUN_ILLUMINANCE,

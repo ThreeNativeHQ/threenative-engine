@@ -1,10 +1,10 @@
-import type { ISceneResourceOptions } from "@threenative/core";
 // Generated for you. This is ordinary Three.js — edit or delete it freely.
 // ThreeNative does not read this file.
 //
 // One sun, and the sky in `sky.ts` is the fill: no hemisphere or ambient light stacked on top to
 // flatten the shadow side. The dungeon is lit by its own torches (`torch` below), placed by
 // `level/Hollow.ts`; the sun's shadow map follows Wren, so it covers the room she is in.
+import type { ISceneResourceOptions } from "@threenative/core";
 import {
   type ColorRepresentation,
   DirectionalLight,

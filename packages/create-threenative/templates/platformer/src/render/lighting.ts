@@ -1,4 +1,3 @@
-import type { ISceneResourceOptions } from "@threenative/core";
 // Generated for you. This is ordinary Three.js — edit or delete it freely.
 // ThreeNative does not read this file.
 //
@@ -7,6 +6,7 @@ import type { ISceneResourceOptions } from "@threenative/core";
 // flattens exactly the shadow side the sun was there to make. The low-poly geometry keeps its own
 // separation through `flatShading` and baked vertex mottle, which is why this level reads as
 // facetted without a second light.
+import type { ISceneResourceOptions } from "@threenative/core";
 import { Color, DirectionalLight, PCFShadowMap, type Scene, Vector3 } from "three";
 import { SUN_DIRECTION } from "./sky.js";
 

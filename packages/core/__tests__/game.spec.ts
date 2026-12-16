@@ -2953,6 +2953,102 @@ describe("IGame", () => {
     expect(released).toEqual(["fast-0", "early", "late"]);
   });
 
+  it("gives frame, update and render the base context with the entered generation's resources", async () => {
+    const requestFrame = globalThis.requestAnimationFrame;
+    let renderFrame: ((time: number) => void) | undefined;
+    Object.defineProperty(globalThis, "requestAnimationFrame", {
+      configurable: true,
+      value: (callback: (time: number) => void) => {
+        renderFrame = callback;
+        return 1;
+      },
+    });
+    let advance: ((ticks: number) => number) | undefined;
+    const seen: Array<{ hook: string; ctx: ICtx; generation: number | undefined }> = [];
+    class Framed extends Scene {
+      static override readonly initialState = {};
+
+      override enter(): (frameCtx: ICtx, dt: number) => void {
+        return (frameCtx) => {
+          seen.push({
+            hook: "frame",
+            ctx: frameCtx,
+            generation: frameCtx.sceneResources?.generation,
+          });
+        };
+      }
+
+      override render(ctx: ICtx): void {
+        seen.push({ hook: "render", ctx, generation: ctx.sceneResources?.generation });
+      }
+    }
+    class Updated extends Scene {
+      override update(ctx: ICtx): void {
+        seen.push({ hook: "update", ctx, generation: ctx.sceneResources?.generation });
+      }
+
+      override render(ctx: ICtx): void {
+        seen.push({ hook: "render", ctx, generation: ctx.sceneResources?.generation });
+      }
+    }
+    const canvas = testCanvas();
+    const game = defineGame({
+      plugins: [
+        {
+          setup: (_ctx, runtime) => {
+            runtime?.freezeClock?.();
+            advance = runtime?.fixedStep;
+            return undefined;
+          },
+        },
+      ],
+      renderer: {
+        projection: false,
+        canvas,
+        preferWebGPU: false,
+        webgl2Factory: () => ({
+          dispose: () => undefined,
+          domElement: canvas,
+          info: { engine: {} },
+          render: () => undefined,
+          setSize: () => undefined,
+          shadowMap: { enabled: false, type: 0 },
+        }),
+      },
+      scenes: { framed: Framed, updated: Updated },
+      start: "framed",
+    });
+    try {
+      await game.start();
+      const base = game.ctx;
+      if (base === undefined) throw new Error("Game did not publish its base context.");
+      if (advance === undefined) throw new Error("Plugin did not receive the fixed-step runtime.");
+      if (renderFrame === undefined) throw new Error("Game did not schedule a frame.");
+      advance(1);
+      renderFrame(17);
+      const frame = seen.find((entry) => entry.hook === "frame");
+      const firstRender = seen.find((entry) => entry.hook === "render");
+      expect(frame?.ctx).toBe(base);
+      expect(frame?.generation).toBe(0);
+      expect(firstRender?.ctx).toBe(base);
+      expect(firstRender?.generation).toBe(0);
+      await game.goto("updated");
+      advance(1);
+      renderFrame(34);
+      const update = seen.find((entry) => entry.hook === "update");
+      expect(update?.ctx).toBe(base);
+      expect(update?.generation).toBe(1);
+      expect(base.sceneResources?.generation).toBe(1);
+      const lastRender = seen.filter((entry) => entry.hook === "render").at(-1);
+      expect(lastRender?.ctx).toBe(base);
+      expect(lastRender?.generation).toBe(1);
+    } finally {
+      game.stop();
+      if (requestFrame === undefined) Reflect.deleteProperty(globalThis, "requestAnimationFrame");
+      else Object.defineProperty(globalThis, "requestAnimationFrame", { value: requestFrame });
+    }
+  });
+
   it("cancels the startup stall watch when stopped before readiness", async () => {
     const realSetInterval = globalThis.setInterval;
     const realClearInterval = globalThis.clearInterval;

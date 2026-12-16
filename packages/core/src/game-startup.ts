@@ -862,6 +862,10 @@ export async function startGameWorld<TState extends object, TPhysics>(
     get frameTime() {
       return loopState.current?.frameTime ?? 0;
     },
+    /** The entered scene generation's resources; undefined while no scene is entered. */
+    get sceneResources() {
+      return game.sceneScope?.resources;
+    },
     get alpha() {
       return loopState.current?.alpha ?? 0;
     },
@@ -1002,8 +1006,8 @@ export async function startGameWorld<TState extends object, TPhysics>(
   // `document` it does not have. A runtime with neither has nothing to listen to.
   game.cleanup.push(
     installApplicationLifecycle({
-      paused: () => game.scene?.applicationPaused(game.sceneScope?.ctx ?? ctx),
-      resumed: () => game.scene?.applicationResumed(game.sceneScope?.ctx ?? ctx),
+      paused: () => game.scene?.applicationPaused(ctx),
+      resumed: () => game.scene?.applicationResumed(ctx),
     }),
   );
   // The scene-owned registries. Pushed after the autobatcher, so they empty before it resets (the

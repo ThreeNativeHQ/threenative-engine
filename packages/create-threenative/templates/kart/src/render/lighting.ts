@@ -1,4 +1,3 @@
-import type { ISceneResourceOptions } from "@threenative/core";
 // Generated for you. This is ordinary Three.js — edit or delete it freely.
 // ThreeNative does not read this file.
 //
@@ -6,6 +5,7 @@ import type { ISceneResourceOptions } from "@threenative/core";
 // light, and nothing stacked on top. A hemisphere or ambient light next to an image-based
 // environment fills the same faces twice and flattens the shadow side the sun is there to make.
 // The shadow is one map fitted to the road round the player's kart and travelling with it.
+import type { ISceneResourceOptions } from "@threenative/core";
 import { DirectionalLight, PCFShadowMap, type Scene, type Vector3 } from "three";
 import { SUN_DIRECTION } from "./sky.js";
 

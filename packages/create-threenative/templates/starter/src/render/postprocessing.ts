@@ -1,4 +1,3 @@
-import type { ISceneResourceOptions } from "@threenative/core";
 import { type OutputRenderer, WorldEnvironment } from "@threenative/core";
 // Generated for you: ordinary Three.js; ThreeNative does not read this file.
 // This file wires two things together and decides nothing itself. `quality.ts` owns which stages run at which
@@ -6,6 +5,7 @@ import { type OutputRenderer, WorldEnvironment } from "@threenative/core";
 // naming every stage as applied or refused **with a reason**.
 // To make the game cheaper or prettier everywhere, edit `quality.ts`. To force one tier for one run (a slow desktop,
 // a capture to compare), pass `setupPost(renderer, scene, camera, { tier: "low" })`; `TN_QUALITY_TIER` names it.
+import type { ISceneResourceOptions } from "@threenative/core";
 import { type Camera, type DirectionalLight, FloatType, type Scene } from "three";
 import { LUTCubeLoader } from "three/addons/loaders/LUTCubeLoader.js";
 import {

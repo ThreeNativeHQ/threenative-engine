@@ -1,4 +1,3 @@
-import type { ISceneResourceOptions } from "@threenative/core";
 // Generated for you. This is ordinary Three.js — edit or delete it freely.
 // ThreeNative does not read this file.
 //
@@ -10,6 +9,7 @@ import type { ISceneResourceOptions } from "@threenative/core";
 // The sun's shadow box travels with the runner. The track is endless, so a box left at the start
 // line covers the first stretch and nothing after it: past it the runner, the obstacles and the
 // rails cast no shadow at all. `follow` aims the box at the ground the chase camera sees.
+import type { ISceneResourceOptions } from "@threenative/core";
 import { Color, DirectionalLight, Matrix4, PCFShadowMap, type Scene, Vector3 } from "three";
 import {
   SUN_ILLUMINANCE,

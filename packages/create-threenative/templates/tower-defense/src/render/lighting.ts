@@ -1,4 +1,3 @@
-import type { ISceneResourceOptions } from "@threenative/core";
 // Generated for you. This is ordinary Three.js — edit or delete it freely.
 // ThreeNative does not read this file.
 //
@@ -6,6 +5,7 @@ import type { ISceneResourceOptions } from "@threenative/core";
 // cool sky-to-moss hemisphere that keeps the shaded sides from going black, and a faint cold rim from
 // behind that separates the towers from the slab. The photographed sky in `sky.ts` is the fourth
 // source: it is what metal reflects.
+import type { ISceneResourceOptions } from "@threenative/core";
 import { Color, DirectionalLight, HemisphereLight, PCFShadowMap, type Scene, Vector3 } from "three";
 
 type ShadowRenderer = { shadowMap: { enabled: boolean; type: number } };

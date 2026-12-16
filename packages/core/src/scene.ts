@@ -238,7 +238,10 @@ export interface ISceneResources {
 }
 
 export interface ICtx<TState extends object = Record<string, unknown>, TPhysics = undefined> {
-  /** Available on the context passed to scene hooks, including asynchronous load continuations. */
+  /**
+   * The current scene generation's resources, or undefined between scenes. Load and enter/exit hooks
+   * receive a generation-bound context whose `sceneResources` stays on that generation across awaits.
+   */
   readonly sceneResources?: ISceneResources;
   /** Fraction of the next simulation tick accumulated for the presented frame, in [0, 1). */
   readonly alpha: number;

@@ -268,6 +268,7 @@ export function drainCleanup(cleanup: Array<() => void>): unknown[] {
 
 export class SceneScope<TState extends object, TPhysics> {
   readonly ctx: ICtx<TState, TPhysics>;
+  readonly resources: ISceneResources;
   entered = false;
   #closed = false;
 
@@ -306,6 +307,7 @@ export class SceneScope<TState extends object, TPhysics> {
         return release;
       },
     };
+    this.resources = resources;
     // Keep the live boot context (including its mutable physics and timeScale seams), while
     // retaining this particular generation across awaits and callbacks.
     this.ctx = new Proxy(ctx, {
