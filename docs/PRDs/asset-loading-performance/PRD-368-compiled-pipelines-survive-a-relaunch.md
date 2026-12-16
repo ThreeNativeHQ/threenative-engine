@@ -1,10 +1,66 @@
 # PRD-368 — Compiled pipelines survive a relaunch
 
-**Status:** PARTIAL — persistence and paired-measurement implementation added on 2026-09-10; Linux/Android dependency reconstruction and filesystem contracts executed. Full host-lifecycle/shared gates are still being verified; physical Pixel 8 timing, visual acceptance, and independent review remain open. See the [current verification record](../../verification/prd-368-persistence-2026-09-10.md). **Layer:** native engine; only the host can persist backend compiler data.
-**Priority:** P1 — Open: Pixel 8 pairs meet the compile bar and corrupt caches still launch.
+**Status:** PARTIAL — on 2026-12-15 the Dawn desktop host persists compiled pipelines through Dawn's own blob cache. Relaunch, corrupt-cache and report boxes pass on an Intel Iris Xe laptop. The Pixel 8 timing pairs are BLOCKED on the device. The September wgpu-native record is the [earlier verification record](../../verification/prd-368-persistence-2026-09-10.md). **Layer:** native engine; only the host can persist backend compiler data.
+**Priority:** P1 — Open: Pixel 8 pairs meet the compile bar. Corrupt caches still launch on desktop Dawn (2026-12-15).
 **Complexity:** 3 (10+ files) + 2 (new cache lifecycle) + 2 (concurrency) = **7 → HIGH mode**.
 **Depends on:** [367](../assets/PRD-367-doctor-explains-shader-compilation.md) for measured acceptance and
 the [shared execution contract](../assets/README.md). Dependency feasibility can run first.
+
+## Backend reality check — 2026-12-15
+
+The September plan patched wgpu-native because that backend had no public cache API. The backend has
+changed, so the plan changed with it.
+
+| Host | WebGPU backend today | Pipeline persistence |
+| --- | --- | --- |
+| Windows, macOS, Linux legacy host | Dawn `d14ae3d9` (`v20260117.152313`, `native-deps.lock.json`) | Dawn's public device blob cache, used by this PRD from 2026-12-15 |
+| Android product build | wgpu-native `v25.0.2.2` (`CMakeLists.txt`, Android block) | The maintained patch from September. A stock prebuilt reports `unsupported`. |
+| Android Dawn spike (`MYSTRAL_WEBGPU_BACKEND=dawn`, PRD-329) | Dawn `d14ae3d9` | Same code path as desktop Dawn. Not built or executed in this lane. |
+| iOS | wgpu-native | None. Reports `unsupported`. |
+| Owned engine host (`tn-native-engine-host`) | Dawn, through `tn_host_services` | Not connected. It has no bindings state and no store. Follow-up work. |
+
+What Dawn offers: `WGPUDawnCacheDeviceDescriptor` in `include/dawn/webgpu.h`. Its fields are
+`isolationKey`, `loadDataFunction`, `storeDataFunction` and `functionUserdata`. Dawn calls the store
+function with every compiled shader blob and Vulkan pipeline-cache blob, keyed by a key that already
+includes adapter, driver and toggles. It calls the load function before the next compile of the same
+key. No dependency patch is needed. Dawn does not checksum a blob it gets back, so the host keeps the
+September envelope: identity, SHA-256 digest, size limit and atomic replacement.
+
+What the code already had: `PipelineCacheStore` (envelope, identity, private storage, atomic writes),
+`initPipelineCache`, `pollPipelineCachePersistence`, the `TN_PIPELINE_CACHE` report and the
+12-arm relaunch verifier. All of it assumed a `WGPUPipelineCache` handle, so Dawn reported
+`unsupported`.
+
+What changed: `context.cpp` chains the cache descriptor to every legacy-host Dawn device.
+`PipelineBlobCache` in `pipeline_cache.cpp` keeps the entries in memory and persists them as one
+envelope payload. `bindings_pipeline_cache.cpp` loads it at device init and saves it in the
+background after compiles settle. It reports `hits`, `misses` and `stores`. CMake compiles this
+only when the installed Dawn header declares the callbacks (`MYSTRAL_DAWN_BLOB_CACHE`).
+
+**Desktop relaunch proof (Intel Iris Xe, Mesa 25.0.7, Dawn Vulkan, 2026-12-15).** The subject is
+`examples/vfx-gallery` bundled for desktop and compiled into one embedded binary
+(`mystral compile`), so its cache identity qualifies. It was run three rounds of a cache-disabled
+control, an empty cache and its populated relaunch, on Xwayland. The host census
+(`TN_PIPELINE_EVENT`/`TN_PIPELINE_CHECKPOINT`, the native side of the #930 census) recorded 40
+requested and 40 emitted pipelines with 0 outstanding in all 18 runs. "Compile" is the summed
+`serviceMs` of those 40 creations.
+
+| Condition | Arm | Compile median | First playable median | Cache hits |
+| --- | --- | --- | --- | --- |
+| Mesa shader cache off | disabled control | 483.1 ms | 979.8 ms | 0 |
+| Mesa shader cache off | empty cache | 496.7 ms | 977.8 ms | 1 |
+| Mesa shader cache off | populated relaunch | 35.3 ms | 477.5 ms | 142 |
+| Mesa shader cache warm | disabled control (driver warming only) | 53.0 ms | 531.7 ms | 0 |
+| Mesa shader cache warm | empty cache | 56.4 ms | 554.3 ms | 1 |
+| Mesa shader cache warm | populated relaunch | 32.6 ms | 500.3 ms | 142 |
+
+The populated compile median is 7.1% of the empty median with the driver cache off. With a warm
+driver cache it is 61.5% of the driver-warming control. The application cache therefore helps on top
+of driver warming. A fresh visual judge compared two disabled and two populated frames: NEUTRAL on
+all four comparisons, with no missing, garbled or recolored effect. The frames are in
+`~/Downloads/prd368-visual-judge/` on the laptop. Decision: the Dawn cache stays on by default
+because it passes its correctness and benefit checks. `TN_PIPELINE_CACHE=0` and the app-private
+`pipeline-cache.disabled` file remain the named overrides.
 
 ## Current handoff — 2026-09-10
 
@@ -169,7 +225,7 @@ sequenceDiagram
 
 #### Phase 1: Reproducible patched dependency and linked API
 
-- [ ] Both pipeline creation paths use the pinned cache API through teardown. proof: `pnpm native:build && pnpm native:verify:desktop`
+- [x] Every host creation path on Dawn reaches the device blob cache through teardown. proof: `pnpm --filter @threenative/runtime-native native:test:cpp` ran `threenative-pipeline-cache-api-test`. Sync and worker render and compute creations (5 + 5) went through one cache and stored 35 entries (70,858 bytes). The `shutdown` and `device-lost` relaunch arms passed. Rewritten 2026-12-15: Dawn has no pinned patch (backend reality check above). `pnpm native:verify:desktop` was also run. It fails before this subject on this laptop because Intel Vulkan cannot present on Xvfb (`No DRI3 support`), so it is unverified here.
 
 Files: NEW `patches/wgpu-native@25.0.2.2.patch`; EDIT
 `packages/runtime-native/scripts/download-deps.mjs` (pinned source reconstruction/patch/build),
@@ -202,7 +258,7 @@ and shared gates. User verification: the host reports its actual cache mode and 
 
 #### Phase 2: Process restarts load validated app-private data
 
-- [ ] The host rejects invalid persisted data and launches with an empty cache. proof: `pnpm --filter @threenative/runtime-native native:test:cpp`
+- [x] The host rejects invalid persisted data and launches with an empty cache. proof: `pnpm --filter @threenative/runtime-native native:test:cpp` passed 61 of 62 tests, including `threenative-pipeline-cache-test` (8,275 checks) and the new `threenative-pipeline-cache-relaunch-test` (12 independent processes on Dawn, registered on Linux only). `threenative-pipeline-cache-api-test` also proves that a second sequential runtime with a missing cache starts with no entries and zero counters. Red: before `PipelineBlobCache::reset()` it failed with `releasing the runtime disarms and clears the process blob cache`. The one failure, `threenative-cli-network-fs-test`, fails the same way on base `2bf14d293` (`XIO: fatal IO error` at window teardown). Red: before the change the verifier stopped at `missing` (`requires the patched backend`). Revert control: with the payload decode removed, the `accepted` arm fails (`carried no compiled data`). Real game: a flipped payload byte was reported as `rejected`/`digest-mismatch`. The game still compiled and stored 40 pipelines, and the next relaunch was `accepted` with 142 hits.
 
 Files: EDIT `packages/runtime-native/src/webgpu/bindings.cpp` (device ownership),
 `packages/runtime-native/src/webgpu/bindings_pipelines.cpp` (pool lifetime integration),
@@ -221,7 +277,7 @@ bytes, relaunch successfully, observe rejection. Never clear unrelated app data 
 
 #### Phase 3: Pixel 8 repeat launches meet the measured bar
 
-- [ ] The launch report distinguishes application cache hits from driver warming. proof: `pnpm exec vitest run packages/playtest/__tests__/pipeline-cache-perf.spec.ts`
+- [x] The launch report distinguishes application cache hits from driver warming. proof: `pnpm exec vitest run packages/playtest/__tests__/pipeline-cache-perf.spec.ts` passed 16 tests. The red run failed 4 of them. The Dawn host reports `hits`, `misses` and `stores` per entry, and `playtest perf` prints them as application-cache hits. It names the cache-disabled control as the driver-warming measure. The desktop table above separates the two: 53.0 ms driver warming alone, 32.6 ms with the application cache.
 
 Files: EDIT `packages/runtime-native/scripts/measure-cold-start.mjs` (explicit cache-state records),
 `packages/playtest/src/runner/perf.ts` (cache outcomes in reports),
@@ -246,9 +302,14 @@ the PRD partial and record the measured result, without declaring earlier startu
 ## Acceptance criteria
 
 - [ ] Cache-capable C API, binary pin and selected platform builds are proven, with no inferred API. proof: `pnpm native:build`.
-- [ ] Both sync and async creation consume the same qualified cache and teardown is safe. proof: `node packages/runtime-native/scripts/verify-pipeline-cache-relaunch.mjs packages/runtime-native/build/prd368/threenative-pipeline-cache-api-test artifacts/pipeline-cache-hardware-relaunch`.
-- [ ] Corrupt/incompatible/missing/unwritable caches preserve launch with honest reason codes. proof: `pnpm --filter @threenative/runtime-native native:test:cpp`.
+  Linux only, 2026-12-15: CMake read `Dawn blob cache API: ON` from the installed `d14ae3d9` header. The host built with `TN_ENABLE_UI_OVERLAY=0 node scripts/native-build.mjs`, because the laptop lacks webkit2gtk development files for the overlay. macOS, Windows (Skia-bundled Dawn) and Android builds were not run.
+- [x] Both sync and async creation consume the same qualified cache and teardown is safe. proof: `node packages/runtime-native/scripts/verify-pipeline-cache-relaunch.mjs packages/runtime-native/build/tn-linux/threenative-pipeline-cache-api-test artifacts/pipeline-cache-hardware-relaunch` passed 12 arms on Intel Iris Xe hardware Vulkan through Dawn, with `compiledDataProof: true`. The accepted arm served 35 hits with 0 misses, and the cold arms stored 35 entries with 0 hits.
+- [x] Corrupt/incompatible/missing/unwritable caches preserve launch with honest reason codes. proof: `pnpm --filter @threenative/runtime-native native:test:cpp` relaunch arms passed with `missing`/`not-found`, `rejected`/`digest-mismatch`, `rejected`/`malformed-entries`, `rejected`/`identity-mismatch` and read-only `unavailable`. Each launch compiled normally. The suite exits 1 only for the pre-existing `threenative-cli-network-fs-test` failure noted in Phase 2.
 - [ ] Real Pixel 8 pairs meet the registered compile and playable bars; desktop/browser visuals remain correct and unsupported platform claims remain explicitly unverified. proof: `node packages/runtime-native/scripts/measure-cold-start.mjs --device "$serial" --config "$config" --pipeline-cache-pairs 3 --launches 3 --optimization -O2`.
+  BLOCKED on the device, 2026-12-15: the Pixel 8 is on the desktop network, not on this laptop. Nothing was measured. The Android product backend is still wgpu-native, so build the APK against the patched library first. Then run this from the repository root on the desktop:
+  `node packages/runtime-native/scripts/download-deps.mjs --only wgpu-android && node packages/runtime-native/scripts/download-deps.mjs --rebuild-wgpu-cache-api --wgpu-cache-target android-arm64`, build the subject's O2 APK, then
+  `node packages/runtime-native/scripts/measure-cold-start.mjs --device "$PIXEL_WIFI_ADB_SERIAL" --config "$CONFIG" --optimization -O2 --pipeline-cache-pairs 3 --startup-scenario "$STARTUP_SCENARIO" --report artifacts/pixel8-pipeline-cache-pairs.json`.
+  The protocol needs Wi-Fi ADB, a discharging battery at 50% or more, thermal status NONE and the screen on. The desktop half of this box has a NEUTRAL visual verdict (backend reality check above).
 
 **Verification notes**
 
@@ -258,3 +319,5 @@ Every phase has command/output/artifact, red/green, caller census, independent r
 ## Decisions
 
 2026-12-15 — The epic tracks verification instructions as notes under the repository filing rules. All product checks remain open.
+
+2026-12-15 — Desktop Dawn uses Dawn's public blob cache instead of a patched dependency, and the cache is on by default because it passed its relaunch, corruption and benefit checks. Android keeps the September wgpu-native patch route until the Pixel pairs run. The owned engine host is not connected yet.

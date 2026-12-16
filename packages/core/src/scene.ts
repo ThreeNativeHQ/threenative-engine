@@ -101,6 +101,8 @@ export interface IStartupStatus {
   useDomCover?(): boolean;
   /** The most recent warm-up accounting, when a warm-up has run. */
   readonly warmup?: {
+    readonly reason?: string;
+    readonly lateCreations?: number;
     readonly attempted?: number;
     readonly candidates?: number;
     readonly observed?: IWarmUpObservation;
