@@ -279,7 +279,7 @@
         {
           "name": "tracks",
           "type": "Array<{ name: string; times: number[]; values: number[]; ValueTypeName: string }>",
-          "mutable": false,
+          "mutable": true,
           "lifetime": "owned",
           "status": {
             "kind": "supported"
@@ -1465,8 +1465,7 @@
             }
           ],
           "status": {
-            "kind": "partial",
-            "gaps": ["native-not-bound"]
+            "kind": "supported"
           }
         },
         {
@@ -6951,7 +6950,17 @@
       },
       "extends": null,
       "constructor": [],
-      "fields": [],
+      "fields": [
+        {
+          "name": "planes",
+          "type": "Plane[]",
+          "mutable": false,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        }
+      ],
       "methods": [
         {
           "name": "clone",
@@ -8202,7 +8211,7 @@
         {
           "name": "morphTargetInfluences",
           "type": "number[] | undefined",
-          "mutable": false,
+          "mutable": true,
           "lifetime": "owned",
           "status": {
             "kind": "supported"
@@ -11533,8 +11542,7 @@
           "mutable": true,
           "lifetime": "owned",
           "status": {
-            "kind": "partial",
-            "gaps": ["native-not-bound"]
+            "kind": "supported"
           }
         }
       ],
@@ -11677,8 +11685,7 @@
           "mutable": true,
           "lifetime": "owned",
           "status": {
-            "kind": "partial",
-            "gaps": ["native-not-bound"]
+            "kind": "supported"
           }
         },
         {
@@ -12791,6 +12798,15 @@
         },
         {
           "name": "version",
+          "type": "number",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "aoMapIntensity",
           "type": "number",
           "mutable": true,
           "lifetime": "owned",
@@ -16612,8 +16628,7 @@
             }
           ],
           "status": {
-            "kind": "partial",
-            "gaps": ["native-not-bound"]
+            "kind": "supported"
           }
         },
         {
@@ -18700,7 +18715,7 @@
         {
           "name": "morphTargetInfluences",
           "type": "number[] | undefined",
-          "mutable": false,
+          "mutable": true,
           "lifetime": "owned",
           "status": {
             "kind": "supported"
@@ -21352,6 +21367,15 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "boneInverses",
+          "type": "Matrix4[]",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
         }
       ],
       "methods": [
@@ -21388,6 +21412,25 @@
             {
               "parameters": [],
               "returns": "void"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "getBoneByName",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "name",
+                  "type": "string",
+                  "optional": false
+                }
+              ],
+              "returns": "undefined | Bone"
             }
           ],
           "status": {
@@ -21614,8 +21657,7 @@
             }
           ],
           "status": {
-            "kind": "partial",
-            "gaps": ["native-not-bound"]
+            "kind": "supported"
           }
         },
         {
@@ -22215,7 +22257,7 @@
         {
           "name": "morphTargetInfluences",
           "type": "number[]",
-          "mutable": false,
+          "mutable": true,
           "lifetime": "owned",
           "status": {
             "kind": "supported"
@@ -28212,8 +28254,7 @@
             }
           ],
           "status": {
-            "kind": "partial",
-            "gaps": ["native-not-bound"]
+            "kind": "supported"
           }
         },
         {
@@ -31769,9 +31810,69 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "autoUpdate",
+          "type": "boolean",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "needsUpdate",
+          "type": "boolean",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "matrix",
+          "type": "Matrix4",
+          "mutable": false,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
         }
       ],
-      "methods": []
+      "methods": [
+        {
+          "name": "getFrustum",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
+              "returns": "Frustum"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "updateMatrices",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "light",
+                  "type": "Object3D",
+                  "optional": false
+                }
+              ],
+              "returns": "void"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        }
+      ]
     },
     {
       "name": "PointLightShadow",
@@ -31836,9 +31937,69 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "autoUpdate",
+          "type": "boolean",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "needsUpdate",
+          "type": "boolean",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "matrix",
+          "type": "Matrix4",
+          "mutable": false,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
         }
       ],
-      "methods": []
+      "methods": [
+        {
+          "name": "getFrustum",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
+              "returns": "Frustum"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "updateMatrices",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "light",
+                  "type": "Object3D",
+                  "optional": false
+                }
+              ],
+              "returns": "void"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        }
+      ]
     },
     {
       "name": "Source",
@@ -31954,9 +32115,69 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "autoUpdate",
+          "type": "boolean",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "needsUpdate",
+          "type": "boolean",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "matrix",
+          "type": "Matrix4",
+          "mutable": false,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
         }
       ],
-      "methods": []
+      "methods": [
+        {
+          "name": "getFrustum",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [],
+              "returns": "Frustum"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "updateMatrices",
+          "async": false,
+          "overloads": [
+            {
+              "parameters": [
+                {
+                  "name": "light",
+                  "type": "Object3D",
+                  "optional": false
+                }
+              ],
+              "returns": "void"
+            }
+          ],
+          "status": {
+            "kind": "supported"
+          }
+        }
+      ]
     },
     {
       "name": "PropertyBinding",

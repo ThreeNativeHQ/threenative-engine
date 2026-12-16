@@ -3648,8 +3648,11 @@ void tsl_bump_map() {
     const auto fragment = s::WgslEmitter::emit(standard.fragment, 1);
     CHECK(fragment.ok() && fragment.code.find("front_facing") != std::string::npos &&
           fragment.code.find("dpdx") != std::string::npos && fragment.code.find("t_relief") != std::string::npos);
+    // A non-texture height node takes its screen-space derivatives directly, as r187 accepts any height node.
+    const auto nodeHeight = tn::abi::tslCall("bumpMap", nullptr, {TslArg::of(g::swizzle(g::uv(), "x"))}, serial);
+    CHECK(nodeHeight != nullptr);
     bool refused = false;
-    try { tn::abi::tslCall("bumpMap", nullptr, {TslArg::of(g::float_(1))}, serial); } catch (const std::exception&) { refused = true; }
+    try { tn::abi::tslCall("bumpMap", nullptr, {}, serial); } catch (const std::exception&) { refused = true; }
     CHECK(refused);
     // texture(map, a) and texture(map, b) share one binding, as r187 merges TextureNodes by value.uuid; another
     // texture keeps its own.

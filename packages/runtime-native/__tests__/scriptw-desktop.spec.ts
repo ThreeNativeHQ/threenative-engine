@@ -292,7 +292,7 @@ it("keeps the start marker the HUD package stages around in a kit with plugin ho
     const core = readFileSync(kit.core, "utf8");
     expect(core).toContain("for(const plugin of game.config.hooks)");
     // player.mjs inserts the web HUD's ready intent before exactly this line.
-    expect(core).toContain("\n  ctx.goto(game.start);");
+    expect(core).toContain("\n  ctx.goto(game.startScene);");
   } finally {
     rmSync(out, { recursive: true, force: true });
   }

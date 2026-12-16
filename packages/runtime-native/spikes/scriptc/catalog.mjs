@@ -851,20 +851,20 @@ ${materialBranches}
     if (!ctor.test(block)) throw new Error("TN_SCRIPTW_BUFFER_ATTRIBUTE_CTOR");
     return block.replace(
       ctor,
-      `$&\n    if (!made) {\n      if (array instanceof Uint32Array) { this._uint32 = true; this._array = array; } else if (array instanceof Float32Array) { this._array = array; } else if (array instanceof Uint16Array || array instanceof Int32Array || array instanceof Uint8Array) { this._uint32 = true; } else if (array instanceof Int8Array || array instanceof Uint8ClampedArray || array instanceof Int16Array) { this._nonFloat32 = true; }\n    }`,
+      `$&\n    if (!made) {\n      if (array instanceof Uint32Array) { this._uint32 = true; this._array = array; } else if (array instanceof Float32Array) { this._array = array; } else if (array instanceof Uint16Array || array instanceof Int32Array || array instanceof Uint8Array) { this._uint32 = true; } else if (array instanceof Int8Array || array instanceof Uint8ClampedArray || array instanceof Int16Array) { this._nonFloat32 = true; }\n      if (this._array !== undefined) this._arrayWrites = this.__arrayWrites;\n    }`,
     );
   });
   section("export class Float32BufferAttribute extends BufferAttribute {", "\n}\n", (block) => {
     const ctor = /super\(undefined, undefined, undefined, made \?\? makeFloat32BufferAttribute\([^\n]+?\)\);/;
     if (!ctor.test(block)) throw new Error("TN_SCRIPTW_FLOAT32_ATTRIBUTE_CTOR");
-    return block.replace(ctor, `$&\n    if (!made && array instanceof Float32Array) this._array = array;`);
+    return block.replace(ctor, `$&\n    if (!made && array instanceof Float32Array) { this._array = array; this._arrayWrites = this.__arrayWrites; }`);
   });
   section("export class InstancedBufferAttribute extends BufferAttribute {", "\n}\n", (block) => {
     const ctor = /super\(undefined, undefined, undefined, made \?\? makeInstancedBufferAttribute\(array!, itemSize!, normalized, meshPerAttribute\)\);/;
     if (!ctor.test(block)) throw new Error("TN_SCRIPTW_INSTANCED_ATTRIBUTE_CTOR");
     return block.replace(
       ctor,
-      `$&\n    if (!made) {\n      if (array instanceof Uint32Array) { this._uint32 = true; this._array = array; } else if (array instanceof Float32Array) { this._array = array; } else if (array instanceof Uint16Array || array instanceof Int32Array || array instanceof Uint8Array) { this._uint32 = true; } else if (array instanceof Int8Array || array instanceof Uint8ClampedArray || array instanceof Int16Array) { this._nonFloat32 = true; }\n    }`,
+      `$&\n    if (!made) {\n      if (array instanceof Uint32Array) { this._uint32 = true; this._array = array; } else if (array instanceof Float32Array) { this._array = array; } else if (array instanceof Uint16Array || array instanceof Int32Array || array instanceof Uint8Array) { this._uint32 = true; } else if (array instanceof Int8Array || array instanceof Uint8ClampedArray || array instanceof Int16Array) { this._nonFloat32 = true; }\n      if (this._array !== undefined) this._arrayWrites = this.__arrayWrites;\n    }`,
     );
   });
   // three's Frustum exposes its six mutable planes as an array; native aliases keep mutations live.

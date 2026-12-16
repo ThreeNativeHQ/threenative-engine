@@ -44,7 +44,7 @@ async function enterScene(
   let transitions = 0;
   if (active !== null && active === held.scene) {
     held.scene = null;
-    active.frame = active.enter(ctx) as SceneFrame | undefined;
+    active.frame = active.enter(ctx);
     if (!ctx.next) {
       ctx.sceneLoad.progress = 1;
       // Native computeAsync dispatches the kernels at transition and again at startup.
@@ -90,7 +90,7 @@ async function enterScene(
       held.scene = active;
       return active;
     }
-    active.frame = active.enter(ctx) as SceneFrame | undefined;
+    active.frame = active.enter(ctx);
     // Game.#enterTransitionScene clears sceneEntered while compute pipelines warm.
     // The registered afterPhysics hooks run throughout this hold, including on a counted settle.
     held.warming = transitions > 1 && (game.hasWarmupNodes?.() ?? false);

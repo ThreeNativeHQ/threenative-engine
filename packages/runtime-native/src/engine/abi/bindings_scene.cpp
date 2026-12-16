@@ -3674,6 +3674,8 @@ void registerSceneBindings(Registry& classes) {
         auto& line = classes[name];
         registerMesh(line);
         line.methods.erase("getVertexPosition");  // three's Line is no Mesh: it has no vertex reader
+        line.getters.erase("count");
+        line.setters.erase("count");
         const bool segments = std::string_view(name) == "LineSegments";
         const bool loop = std::string_view(name) == "LineLoop";
         line.ctor = [segments, loop](const Args& a, Store& store) {
@@ -3695,6 +3697,8 @@ void registerSceneBindings(Registry& classes) {
         auto& points = classes["Points"];
         registerMesh(points);
         points.methods.erase("getVertexPosition");  // three's Points is no Mesh: it has no vertex reader
+        points.getters.erase("count");
+        points.setters.erase("count");
         points.ctor = [](const Args& a, Store& store) {
             auto geometry = !a.empty() && a.at(0).kind == Value::Kind::Ref ? geometryArg(store, a.at(0))
                                                                          : std::make_shared<BufferGeometry>();

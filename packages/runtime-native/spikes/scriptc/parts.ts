@@ -470,6 +470,7 @@ class BufferAttribute {
   _uint32 = false;
   _nonFloat32 = false;
   _array: Float32Array | Uint32Array | undefined = undefined;
+  _arrayWrites = -1;
   private _syncing = false;
   private static _recordDriver: InstancedBufferAttribute | null = null;
   private static _bulkWrite(target: BufferAttribute, array: Float32Array, len: number): void {
@@ -483,12 +484,18 @@ class BufferAttribute {
       driver = BufferAttribute._recordDriver;
     }
     driver.__tnRecords([target], [1, 0, 0, len, 0, 6, 0, 0, 0], array);
+    target._arrayWrites = target.__arrayWrites;
   }
   override itemNumber(item: number, at: number): number {
     return this.getComponent(item, at);
   }
   get array(): Float32Array | Uint32Array {
-    if (this._array === undefined || (this._uint32 && this._array instanceof Float32Array)) {
+    const writes = this.__arrayWrites;
+    if (
+      this._array === undefined ||
+      this._arrayWrites !== writes ||
+      (this._uint32 && this._array instanceof Float32Array)
+    ) {
       get(this.handle, "array");
       const values = resultNumbers();
       if (this._uint32) {
@@ -498,6 +505,7 @@ class BufferAttribute {
       } else {
         this._array = new Float32Array(values);
       }
+      this._arrayWrites = writes;
     }
     return this._array;
   }
@@ -548,6 +556,7 @@ class BufferAttribute {
           }
         }
         this.uploadArray(this._array);
+        this._arrayWrites = this.__arrayWrites;
       } finally {
         this._syncing = false;
       }
@@ -574,6 +583,7 @@ class BufferAttribute {
       }
     }
     this.uploadArray(array);
+    this._arrayWrites = this.__arrayWrites;
     this._syncing = true;
     try {
       this.needsUpdate = true;
