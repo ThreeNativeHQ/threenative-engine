@@ -45,6 +45,10 @@ describe("core constraints", () => {
         (file) =>
           file !== "config.ts" &&
           file !== "assets.ts" &&
+          // The model half of the loader, split out of `assets.ts` unchanged: it clones the decoded
+          // model's own materials by identity and constructs or configures none. The loader's
+          // appearance check below covers it too.
+          file !== "asset-model.ts" &&
           file !== "particles.ts" &&
           file !== "projection-plan.ts" &&
           file !== "projection-apply.ts" &&
@@ -395,10 +399,13 @@ describe("core constraints", () => {
     expect(toneMappingUses).toHaveLength(6);
     expect(toneMappingUses.join("\n")).not.toMatch(/ACES|AgX|Neutral|filmic|applyToneMapping/iu);
 
-    // `assets.ts` assigns compiler-produced textures to game-authored materials. It transports
-    // appearance data but originates none: no material, light, colour, or shader may be created.
-    const assets = readFileSync(path.join(sourceDirectory, "assets.ts"), "utf8");
-    expect(assets).not.toMatch(
+    // `assets.ts` and `asset-model.ts` assign compiler-produced textures to game-authored materials
+    // and clone a decoded model's materials. They transport appearance data but originate none: no
+    // material, light, colour, or shader may be created.
+    const loader = ["assets.ts", "asset-model.ts"]
+      .map((file) => readFileSync(path.join(sourceDirectory, file), "utf8"))
+      .join("\n");
+    expect(loader).not.toMatch(
       /new\s+\w*Material|new\s+\w*Light|new\s+Color|tonemapping|postprocessing|\.wgsl/iu,
     );
 
