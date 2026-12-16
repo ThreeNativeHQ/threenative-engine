@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-994 — Cook identical standalone textures and sounds once
 
-**Status:** DONE (2026-12-16) — phases 1–2 and AC-1/AC-2 verified locally on Node 20.19.6; `pnpm typecheck` exit 0 and `pnpm lint` exit 0.
+**Status:** DONE (2026-12-16)
 **Priority:** P2 — Duplicate source paths can pay for separate encodes and packaged files.
 **Complexity:** 3 (LOW) — 1–5 implementation files plus concurrent jobs. No risk override.
 **Depends on:** None

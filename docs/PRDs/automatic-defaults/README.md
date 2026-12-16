@@ -1,10 +1,10 @@
 # Work the engine can take off the developer
 
-Start with [994](PRD-994-standalone-asset-reuse.md). It has a deterministic test for saved work and needs no gameplay API. All four are independent proposals. The order reflects confidence in the benefit, not a dependency chain.
+Start with [994](../done/PRD-994-standalone-asset-reuse.md). It has a deterministic test for saved work and needs no gameplay API. All four are independent proposals. The order reflects confidence in the benefit, not a dependency chain.
 
 | Order | What a game author can stop doing | What proves the engine did it |
 | --- | --- | --- |
-| 1 · [994](PRD-994-standalone-asset-reuse.md) | Find identical images and sounds and rewrite references | One encode and one physical output per equivalent group |
+| 1 · [994](../done/PRD-994-standalone-asset-reuse.md) | Find identical images and sounds and rewrite references | One encode and one physical output per equivalent group |
 | 2 · [995](PRD-995-sky-preparation.md) | Prime cloud noise and maintain a cache key in each scene | Photo sky does zero cloud work. A repeat procedural launch skips generation on a valid hit |
 | 3 · [996](PRD-996-scene-cleanup.md) | Mirror every setup call in scene exit and error paths | Each owned resource released once even after a failed entry |
 | 4 · [997](PRD-997-model-alias-decode.md) | Track which model names share a file and manage a private cache | One decode for equivalent live aliases, independent mutable instances |

@@ -77,7 +77,6 @@ export function audioPass(options: IAudioPassOptions = {}): IAssetPass {
 }
 
 /** Every setting for one asset, after the first matching override won. */
-/** Every setting for one asset, after the first matching override won. */
 export interface IAudioPolicy {
   readonly conditioned: boolean;
   readonly crossFadeMs: number;
