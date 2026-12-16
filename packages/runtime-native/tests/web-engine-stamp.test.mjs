@@ -55,6 +55,20 @@ describe("web engine stamp", () => {
     expect(() => assertEngineStampCurrent(root)).toThrow(/TN_PACK_WEB_ENGINE_STALE: build\/web\/tn-native-engine-web-threads/u);
   });
 
+  it("hashes the same source identically across LF and CRLF checkouts", () => {
+    const lf = tree();
+    writeEngineStamp(lf);
+    const crlf = makeTempDirSync("tn-web-engine-stamp-crlf-");
+    for (const directory of ["src/engine/renderer", "include/threenative", "build/web"])
+      mkdirSync(join(crlf, directory), { recursive: true });
+    writeFileSync(join(crlf, "src/engine/renderer/plan.h"), "int decide();\r\n");
+    writeFileSync(join(crlf, "include/threenative/abi.h"), "#pragma once\r\n");
+    writeFileSync(join(crlf, "build/web/tn-native-engine-web.wasm"), "\0asm");
+    writeFileSync(join(crlf, "build/web/tn-native-engine-web.sources"), engineSourceHash(lf) + "\r\n");
+    expect(engineSourceHash(crlf)).toBe(engineSourceHash(lf));
+    expect(() => assertEngineStampCurrent(crlf)).not.toThrow();
+  });
+
   it("ignores the V8 player, which the web module does not compile", () => {
     const root = tree();
     const before = engineSourceHash(root);

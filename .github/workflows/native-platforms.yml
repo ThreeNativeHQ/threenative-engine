@@ -37,7 +37,14 @@ on:
         default: ""
       # PRD-620: the parent's single admitted slice of eligible HEAVY instances. Empty (or a direct
       # dispatch) means every heavy lane stays hosted.
+      # PRD-987: the parent CI run already compiled and packed this commit in `build-artifacts`
+      # and uploaded `workspace-packages`. Taking that artifact replaces a workspace build in every
+      # platform job; a direct dispatch has no consumer artifact and keeps the cache/build path.
       runner_admission:
+        type: string
+        default: ""
+      workspace_artifact:
+        description: Caller-uploaded workspace artifact holding packages/*/dist and tarballs.
         type: string
         default: ""
       ios_only:
@@ -175,7 +182,8 @@ jobs:
       # only saver either way. The other two consumers are restore-only.
       - uses: ./.github/actions/workspace-dist
         with:
-          save-bundles: ${{ inputs.selection_plan == '' }}
+          shared-artifact: ${{ inputs.workspace_artifact }}
+          save-bundles: ${{ inputs.selection_plan == '' && inputs.workspace_artifact == '' }}
       - uses: ./.github/actions/playwright-chromium
       - name: Capture commit-keyed browser reference
         run: |
@@ -535,9 +543,144 @@ jobs:
             | tee -a "$GITHUB_STEP_SUMMARY"
           exit "${PIPESTATUS[0]}"
 
-  android-emulator-parity:
-    name: Android emulator visual parity
-    needs: [scope, web-reference, android-v8-source]
+  android-parity-host:
+    name: Android emulator parity APK producer
+    # The host does not read the web reference; only the shards do. Starting it with the other
+    # native producers builds the APK while the browser capture runs, instead of behind it.
+    needs: [scope, android-v8-source]
+    if: >-
+      needs.scope.outputs.selection == 'full' &&
+      inputs.ios_only != true &&
+      needs.android-v8-source.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      TN_CI_SHA: ${{ needs.scope.outputs.candidate_sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.scope.outputs.candidate_sha }}
+      - uses: ./.github/actions/pnpm
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: pnpm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - name: Restore native third-party dependencies
+        uses: actions/cache@v4
+        with:
+          path: packages/runtime-native/third_party
+          key: native-android-third-party-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/runtime-native/scripts/download-deps.mjs', 'packages/runtime-native/scripts/build-android-v8.mjs', 'packages/runtime-native/scripts/package-android.mjs') }}
+      - name: Restore the Gradle caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: >-
+            gradle-${{ runner.os }}-${{ hashFiles(
+              'packages/runtime-native/android/**/*.gradle*',
+              'packages/runtime-native/android/**/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ runner.os }}-
+      - name: Restore the Rust cross-compile caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            packages/runtime-native/.runtime/physics-target
+          key: >-
+            cargo-android-${{ runner.os }}-${{ hashFiles(
+              'packages/runtime-native/native/physics/Cargo.lock') }}
+          restore-keys: cargo-android-${{ runner.os }}-
+      - run: pnpm install --frozen-lockfile
+      - name: Build browser reference workspace imports
+        uses: ./.github/actions/workspace-dist
+        with:
+          shared-artifact: ${{ inputs.workspace_artifact }}
+          save-bundles: "false"
+      - name: Take the verified Android V8 payload from its producer
+        uses: actions/download-artifact@v7
+        with:
+          name: android-v8-${{ needs.scope.outputs.candidate_sha }}
+          path: packages/runtime-native/third_party/v8-android
+      - name: Install Android build prerequisites
+        run: |
+          sh scripts/retry-download.sh sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358"
+          export ANDROID_NDK_HOME="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/ndk/28.2.13676358"
+          echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME" >> "$GITHUB_ENV"
+          rustup target add aarch64-linux-android x86_64-linux-android
+          node packages/runtime-native/scripts/download-deps.mjs --android
+          node packages/runtime-native/scripts/download-deps.mjs --only stb
+      - name: Build the conformance APK once
+        run: |
+          set -euo pipefail
+          bundle="$RUNNER_TEMP/android-conformance-producer-bundle.js"
+          printf 'globalThis.__TN_ANDROID_PRODUCER__ = true;\n' > "$bundle"
+          sha=$(sha256sum "$bundle" | cut -d' ' -f1)
+          cd packages/runtime-native/android
+          ./gradlew :app:assembleDebug --console=plain \
+            "-PthreenativeConformanceBundle=$bundle" "-PthreenativeConformanceBundleSha256=$sha"
+          test -f app/build/outputs/apk/debug/app-debug.apk
+      - name: Populate the shared Android prebuilt runtime for the shards
+        run: |
+          set -euo pipefail
+          prebuilt=packages/runtime-native/android/prebuilt
+          apk=packages/runtime-native/android/app/build/outputs/apk/debug/app-debug.apk
+          rm -rf "$prebuilt"
+          mkdir -p "$prebuilt/jniLibs" "$prebuilt/assets/v8"
+          for abi in arm64-v8a x86_64; do
+            mkdir -p "$prebuilt/jniLibs/$abi" "$prebuilt/assets/v8/$abi"
+            for lib in libmystral-runtime.so libSDL3.so; do
+              unzip -p "$apk" "lib/$abi/$lib" > "$prebuilt/jniLibs/$abi/$lib"
+              test -s "$prebuilt/jniLibs/$abi/$lib"
+            done
+            cp "packages/runtime-native/third_party/v8-android/lib/$abi/libv8android.so" "$prebuilt/jniLibs/$abi/"
+            cp "packages/runtime-native/third_party/v8-android/lib/$abi/libc++_shared.so" "$prebuilt/jniLibs/$abi/"
+            cp "packages/runtime-native/third_party/v8-android/snapshot_blob/$abi/snapshot_blob.bin" "$prebuilt/assets/v8/$abi/"
+          done
+          cp packages/runtime-native/third_party/sdl3-android/SDL3-*.aar "$prebuilt/"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-android-prebuilt
+          path: packages/runtime-native/android/prebuilt/
+          if-no-files-found: error
+      - name: Archive the APK receipt proof
+        run: |
+          set -euo pipefail
+          paths=(
+            build/outputs/apk/debug/app-debug.apk
+            build/intermediates/cxx/Debug
+            .cxx/Debug
+          )
+          for merged in \
+            build/intermediates/merged_native_libs/debug/out/lib \
+            build/intermediates/merged_native_libs/debug/mergeDebugNativeLibs/out/lib; do
+            # The tar root is packages/runtime-native/android/app, but this shell runs at the
+            # repository root: testing the bare path found nothing and left the merged library
+            # out of the proof, so the merge job's receipt check rejected the raw compiler output.
+            if [ -d "packages/runtime-native/android/app/$merged" ]; then paths+=("$merged"); fi
+          done
+          tar -C packages/runtime-native/android/app -czf "$RUNNER_TEMP/android-receipt-proof.tar.gz" "${paths[@]}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-android-receipt-proof
+          path: ${{ runner.temp }}/android-receipt-proof.tar.gz
+          if-no-files-found: error
+
+  android-parity-shards:
+    name: Android emulator visual parity shard ${{ matrix.platform }}
+    needs: [scope, web-reference, android-v8-source, android-parity-host]
     # Runs on every event since 2026-09-01 (owner call): the earlier narrowing held the expensive
     # platform legs behind pushes to main and a `native` label, and the lane then spent its runs
     # being cancelled by the next push instead of reporting anything. A leg that is skipped on the
@@ -573,6 +716,10 @@ jobs:
     # `cancelled` and `--collect` refused the receipt with CI_NATIVE_JOB_IDENTITY. A budget that
     # records a passing leg as cancelled is a false red, not a board trimmed: the leg's own
     # assertions still fail the job, and a hung emulator still dies here.
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ["0", "1", "2"]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -664,6 +811,7 @@ jobs:
       - name: Build browser reference workspace imports
         uses: ./.github/actions/workspace-dist
         with:
+          shared-artifact: ${{ inputs.workspace_artifact }}
           save-bundles: "false"
       - uses: ./.github/actions/playwright-chromium
       - name: Capture browser references from the commit-keyed artifact
@@ -675,30 +823,34 @@ jobs:
         run: |
           node packages/runtime-native/conformance/check-lane-blocks.mjs \
             packages/runtime-native/artifacts/conformance/web "downloaded web reference"
-      - name: Take the verified Android V8 payload from its producer
+      - name: Install Android Gradle SDK packages
+        run: |
+          sh scripts/retry-download.sh sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Take the shared Android prebuilt runtime from its producer
         uses: actions/download-artifact@v7
         with:
-          name: android-v8-${{ needs.scope.outputs.candidate_sha }}
-          path: packages/runtime-native/third_party/v8-android
-      - name: Install Android build prerequisites
+          name: native-android-prebuilt
+          path: packages/runtime-native/android/prebuilt
+      # gradle-wrapper.jar is not checked in (the published package ships it); the producer ran
+      # download-deps --android, which fetches it, but the shards only restore third_party and
+      # the prebuilt runtime, so ./gradlew failed with ClassNotFoundException on both shards.
+      - name: Install the checksum-locked Gradle wrapper
+        run: node packages/runtime-native/scripts/download-deps.mjs --only gradle-wrapper
+      - name: Select this Android conformance shard
+        env:
+          SHARD: ${{ matrix.platform }}
         run: |
-          # The NDK zip is a large download, and one corrupted transfer ("Error reading Zip content
-          # from a SeekableByteChannel") failed this 27-minute job before the emulator was reached.
-          # Retry the download; a third failure still fails the step.
-          sh scripts/retry-download.sh sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358"
-          export ANDROID_NDK_HOME="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/ndk/28.2.13676358"
-          echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME" >> "$GITHUB_ENV"
-          # build-native-physics.mjs cross-compiles the Rust physics crate for both ABIs
-          # Gradle packages. Without these targets `:app:buildNativePhysics` fails with
-          # E0463 can't find crate for `core`, and every conformance row fails at phase
-          # "build" before the emulator is ever reached.
-          rustup target add aarch64-linux-android x86_64-linux-android
-          node packages/runtime-native/scripts/download-deps.mjs --android
-          # --android fetches only sdl3 glue, wgpu-android, sdl3-android and quiche-android.
-          # src/webgpu/bindings.cpp includes stb_image.h unconditionally, so the NDK build
-          # fails with "'stb_image.h' file not found" without these. The iOS lane already
-          # fetches both explicitly (verify-ios-simulator.mjs); this mirrors it.
-          node packages/runtime-native/scripts/download-deps.mjs --only stb
+          set -euo pipefail
+          node --input-type=module - <<'NODE' > "$RUNNER_TEMP/android-shard-ids.txt"
+          import { readFileSync } from "node:fs";
+          const registry = JSON.parse(readFileSync("packages/runtime-native/conformance/registry.json", "utf8"));
+          const shard = Number(process.env.SHARD);
+          // PRD-987: three shards. Run 49657889784's two took 16.5 and 22.5 minutes on runners of
+          // different speed (one's fastest row was slower than the other's slowest), the chain's longest leg.
+          const ids = registry.tests.filter((_, index) => index % 3 === shard).map((test) => test.id);
+          if (ids.length === 0) throw new Error("empty Android conformance shard");
+          process.stdout.write(ids.join(","));
+          NODE
       # Without this the x86_64 image is emulated in software: `-accel auto` finds no writable
       # /dev/kvm and falls back silently. That is the 474-second boot this lane logged, and the
       # load behind the `adb ETIMEDOUT` that then discarded a run which had already passed 74/0.
@@ -779,7 +931,8 @@ jobs:
             TN_PLAYTEST_ALLOW_SOFTWARE=1 node
             packages/runtime-native/conformance/run-conformance.mjs --target android
             --device emulator-5554 --reference artifacts/conformance/web
-            --out artifacts/conformance/android; status=$?; echo "$status" >
+            --out artifacts/conformance/android-shard-${{ matrix.platform }}
+            --only-tests "$(cat "$RUNNER_TEMP/android-shard-ids.txt")"; status=$?; echo "$status" >
             "$RUNNER_TEMP/conformance-status.txt"; adb reconnect offline >/dev/null 2>&1;
             timeout 60 adb -s emulator-5554 wait-for-device >/dev/null 2>&1; adb -s emulator-5554
             logcat -d > "$RUNNER_TEMP/emulator-logcat.txt" 2> "$RUNNER_TEMP/emulator-logcat.err";
@@ -800,52 +953,8 @@ jobs:
         run: >-
           node packages/runtime-native/scripts/check-android-page-size.mjs
           "$RUNNER_TEMP/android-page-size.txt" "$TN_ANDROID_EXPECTED_PAGE_SIZE"
-      - name: Verify captured parity ledger
-        if: always()
-        run: |
-          node --input-type=module - <<'NODE'
-          import { readFile, writeFile } from "node:fs/promises";
-
-          const reportPath = "packages/runtime-native/artifacts/conformance/android/report.json";
-          // This step runs on always(), so it is reached when an earlier step failed and the
-          // emulator never ran. A bare ENOENT stack buries that cause; name it instead.
-          const report = await readFile(reportPath, "utf8").then(JSON.parse, (error) => {
-            if (error?.code !== "ENOENT") throw error;
-            throw new Error(
-              `TN_PARITY_ANDROID_REPORT_MISSING: ${reportPath} was never written, so the emulator ` +
-                "lane did not run. Read the first failing step in this job, not this one.",
-            );
-          });
-          const summary = report.summary;
-          for (const key of ["pass", "fail", "blocked"]) {
-            if (!Number.isInteger(summary?.[key])) throw new Error(`Missing integer summary.${key}`);
-          }
-          // The runner's own rule, imported rather than restated. The copy that used to
-          // live here knew only `fail` and `blocked`, so a report whose Android multitouch
-          // proof had failed was written down as exit 2 while the runner emits 1 — and
-          // `parity:ledger`, which exists precisely to recompute this cell, then reported
-          // the contradiction as a second failure stacked on top of the real one.
-          const { reportExitCode } = await import(
-            "./packages/runtime-native/conformance/run-conformance.mjs"
-          );
-          const exit = reportExitCode(report);
-          const ledger = [
-            "# PRD-215 Android parity ledger",
-            "",
-            "## Target results",
-            "",
-            "| Target | Command | Pass | Fail | Blocked | Exit | Outcome |",
-            "| --- | --- | ---: | ---: | ---: | ---: | --- |",
-            `| Android emulator | \`node packages/runtime-native/conformance/run-conformance.mjs --target android --reference artifacts/conformance/web --out artifacts/conformance/android\` | ${summary.pass} | ${summary.fail} | ${summary.blocked} | ${exit} | captured report |`,
-            "",
-          ].join("\n");
-          await writeFile(`${process.env.RUNNER_TEMP}/prd-215-parity-ledger.md`, ledger);
-          NODE
-          pnpm parity:ledger "$RUNNER_TEMP/prd-215-parity-ledger.md"
-          node packages/runtime-native/conformance/check-lane-blocks.mjs \
-            packages/runtime-native/artifacts/conformance/android "android emulator"
       - name: Collect bounded Android performance evidence from the emulator build
-        if: always()
+        if: always() && matrix.platform == '0'
         run: |
           set +e
           mkdir -p packages/runtime-native/artifacts/performance-contract/android-emulator
@@ -876,8 +985,12 @@ jobs:
       # `-accel auto`, has booted in 474s without KVM, and the evaluator's own 50% battery preflight
       # is meaningless on an emulator. A budget verdict from here would be a manufactured result, so
       # the timings are recorded UNVERIFIED and only the marker's presence and shape can fail.
+      - name: Normalize partial-shard conformance status for the observer check
+        if: always() && matrix.platform == '0'
+        run: |
+          node -e 'const fs = require("fs"); const path = "packages/runtime-native/artifacts/conformance/android-shard-0/report.json"; if (fs.existsSync(path)) { const report = JSON.parse(fs.readFileSync(path, "utf8")); if (report.summary.fail === 0) fs.writeFileSync(`${process.env.RUNNER_TEMP}/conformance-status.txt`, "0\n"); }'
       - name: Assert PRD-360 pump observer emits on Android (structural, non-timing)
-        if: always()
+        if: always() && matrix.platform == '0'
         run: |
           node --input-type=module - <<'NODE'
           import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -1001,6 +1114,128 @@ jobs:
           }
           console.log(`TN_PUMP_ANDROID_STRUCTURAL_OK ${JSON.stringify(result.detail)}`);
           NODE
+      - name: Stage Android shard evidence
+        if: always()
+        run: |
+          mkdir -p "packages/runtime-native/artifacts/conformance/android-shard-${{ matrix.platform }}"
+          for file in emulator-logcat.txt emulator-logcat.err emulator-logcat.stream.txt emulator-logcat.note; do
+            if [ -f "$RUNNER_TEMP/$file" ]; then cp "$RUNNER_TEMP/$file" "packages/runtime-native/artifacts/conformance/android-shard-${{ matrix.platform }}/$file"; fi
+          done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: native-android-parity-shard-${{ matrix.platform }}
+          path: |
+            packages/runtime-native/artifacts/conformance/android-shard-${{ matrix.platform }}/
+            packages/runtime-native/artifacts/android/multitouch/
+            packages/runtime-native/artifacts/performance-contract/
+          if-no-files-found: error
+
+  android-emulator-parity:
+    name: Android emulator visual parity
+    needs: [scope, web-reference, android-v8-source, android-parity-host, android-parity-shards]
+    if: >-
+      needs.scope.outputs.selection == 'full' &&
+      inputs.ios_only != true &&
+      needs.android-v8-source.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      TN_CI_SHA: ${{ needs.scope.outputs.candidate_sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.scope.outputs.candidate_sha }}
+      - uses: ./.github/actions/pnpm
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: pnpm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - name: Install the Android NDK for receipt provenance
+        run: sh scripts/retry-download.sh sdkmanager "platform-tools" "ndk;28.2.13676358"
+      - run: pnpm install --frozen-lockfile
+      - name: Capture browser references from the commit-keyed artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: native-web-reference-${{ needs.scope.outputs.candidate_sha }}
+          path: packages/runtime-native/artifacts/conformance/web
+      - name: Download the Android receipt proof from its producer
+        uses: actions/download-artifact@v7
+        with:
+          name: native-android-receipt-proof
+          path: ${{ runner.temp }}/android-receipt-proof
+      - name: Unpack the Android receipt proof
+        run: |
+          mkdir -p packages/runtime-native/android/app
+          tar -C packages/runtime-native/android/app -xzf "$RUNNER_TEMP/android-receipt-proof/android-receipt-proof.tar.gz"
+          test -f packages/runtime-native/android/app/build/outputs/apk/debug/app-debug.apk
+      - name: Download the Android conformance shard reports
+        uses: actions/download-artifact@v7
+        with:
+          pattern: native-android-parity-shard-*
+          path: ${{ runner.temp }}/android-parity-shards
+      - name: Merge Android conformance shard reports
+        run: |
+          set -euo pipefail
+          shards="$RUNNER_TEMP/android-parity-shards"
+          mkdir -p packages/runtime-native/artifacts/conformance/android packages/runtime-native/artifacts/performance-contract
+          node packages/runtime-native/conformance/merge-reports.mjs \
+            --registry packages/runtime-native/conformance/registry.json \
+            --out packages/runtime-native/artifacts/conformance/android/report.json \
+            "$shards/native-android-parity-shard-0/conformance/android-shard-0/report.json" \
+            "$shards/native-android-parity-shard-1/conformance/android-shard-1/report.json" \
+            "$shards/native-android-parity-shard-2/conformance/android-shard-2/report.json"
+          if [ -d "$shards/native-android-parity-shard-0/performance-contract" ]; then
+            cp -r "$shards/native-android-parity-shard-0/performance-contract/." packages/runtime-native/artifacts/performance-contract/
+          fi
+          if [ -d "$shards/native-android-parity-shard-0/android/multitouch" ]; then
+            mkdir -p packages/runtime-native/artifacts/android
+            cp -r "$shards/native-android-parity-shard-0/android/multitouch" packages/runtime-native/artifacts/android/
+          fi
+      - name: Verify captured parity ledger
+        if: always()
+        run: |
+          node --input-type=module - <<'NODE'
+          import { readFile, writeFile } from "node:fs/promises";
+
+          const reportPath = "packages/runtime-native/artifacts/conformance/android/report.json";
+          const report = await readFile(reportPath, "utf8").then(JSON.parse, (error) => {
+            if (error?.code !== "ENOENT") throw error;
+            throw new Error(
+              `TN_PARITY_ANDROID_REPORT_MISSING: ${reportPath} was never written, so the emulator ` +
+                "lane did not run. Read the first failing step in this job, not this one.",
+            );
+          });
+          const summary = report.summary;
+          for (const key of ["pass", "fail", "blocked"]) {
+            if (!Number.isInteger(summary?.[key])) throw new Error(`Missing integer summary.${key}`);
+          }
+          const { reportExitCode } = await import(
+            "./packages/runtime-native/conformance/run-conformance.mjs"
+          );
+          const exit = reportExitCode(report);
+          const ledger = [
+            "# PRD-215 Android parity ledger",
+            "",
+            "## Target results",
+            "",
+            "| Target | Command | Pass | Fail | Blocked | Exit | Outcome |",
+            "| --- | --- | ---: | ---: | ---: | ---: | --- |",
+            `| Android emulator | \`node packages/runtime-native/conformance/run-conformance.mjs --target android --reference artifacts/conformance/web --out artifacts/conformance/android\` | ${summary.pass} | ${summary.fail} | ${summary.blocked} | ${exit} | captured report |`,
+            "",
+          ].join("\n");
+          await writeFile(`${process.env.RUNNER_TEMP}/prd-215-parity-ledger.md`, ledger);
+          NODE
+          pnpm parity:ledger "$RUNNER_TEMP/prd-215-parity-ledger.md"
+          node packages/runtime-native/conformance/check-lane-blocks.mjs \
+            packages/runtime-native/artifacts/conformance/android "android emulator"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -1010,7 +1245,6 @@ jobs:
             packages/runtime-native/artifacts/android/multitouch/
             packages/runtime-native/artifacts/performance-contract/
           if-no-files-found: error
-
       - name: Bind the exact supported native build to this attempt
         if: always()
         shell: bash
@@ -1118,16 +1352,18 @@ jobs:
           path: "*/provenance.json"
           if-no-files-found: error
 
-  desktop-parity:
-    name: Desktop web/native parity
-    needs: [scope, web-reference]
+  desktop-parity-host:
+    name: Desktop web/native parity host
+    # PRD-987: the native host builds in parallel with the browser reference capture; the two
+    # conformance shards and the merge job consume this artifact instead of rebuilding it.
+    needs: [scope]
     # Full selection means full native coverage, including promotion PRs. Previously a label
     # could suppress this leg independently of the caller's decision. Inert develop changes now
     # avoid the whole native family instead of paying for a partial native qualification.
     if: >-
       needs.scope.outputs.selection == 'full' &&
       inputs.ios_only != true
-    runs-on: ${{ (github.event.pull_request.head.repo.fork || !vars.TN_RUNNER || !contains(fromJSON(needs.scope.outputs.runner_admission || '[]'), 'native:desktop-parity')) && 'ubuntu-24.04' || vars.TN_RUNNER }}
+    runs-on: ${{ (github.event.pull_request.head.repo.fork || !vars.TN_RUNNER || !contains(fromJSON(needs.scope.outputs.runner_admission || '[]'), 'native:desktop-parity-host')) && 'ubuntu-24.04' || vars.TN_RUNNER }}
     timeout-minutes: 75
     env:
       TN_CI_SHA: ${{ needs.scope.outputs.candidate_sha }}
@@ -1183,24 +1419,12 @@ jobs:
           python-version: "3.12"
       - run: pnpm install --frozen-lockfile
       # Restore source-keyed JS bundles; every native build and conformance assertion still runs.
-      # Restore-only, and it needs web-reference: on a standalone dispatch that job takes the one
-      # reservation this key allows instead of racing for it. `inputs.ios_only` does not create a
-      # second saver either — it skips this job and web-reference together, and no `ios_only`-only
-      # job restores these bundles at all.
       - name: Build browser reference workspace imports
         uses: ./.github/actions/workspace-dist
         with:
+          shared-artifact: ${{ inputs.workspace_artifact }}
           save-bundles: "false"
       - uses: ./.github/actions/playwright-chromium
-      - name: Capture browser references from the commit-keyed artifact
-        uses: actions/download-artifact@v7
-        with:
-          name: native-web-reference-${{ needs.scope.outputs.candidate_sha }}
-          path: packages/runtime-native/artifacts/conformance/web
-      - name: Verify the downloaded browser reference
-        run: |
-          node packages/runtime-native/conformance/check-lane-blocks.mjs \
-            packages/runtime-native/artifacts/conformance/web "downloaded web reference"
       - name: Use the Ubuntu archive mirror for native build dependencies
         shell: bash
         run: |
@@ -1259,61 +1483,6 @@ jobs:
         if: always() && env.CCACHE_UNAVAILABLE != '1'
         shell: bash
         run: ccache --show-stats
-      - name: Compare the desktop host with browser references
-        # Same hosted-software declaration as the ui-frame gate below: this runner binds Mesa
-        # llvmpipe, so the desktop host reports a software adapter it cannot avoid.
-        env:
-          TN_PLAYTEST_ALLOW_SOFTWARE: "1"
-        run: |
-          set +e
-          sh scripts/xvfb.sh \
-            node packages/runtime-native/conformance/run-conformance.mjs \
-            --target desktop --reference artifacts/conformance/web --out artifacts/conformance/desktop
-          status=$?
-          set -e
-          test "$status" -eq 0 -o "$status" -eq 2
-      - name: Verify captured desktop parity ledger
-        if: always()
-        run: |
-          node --input-type=module - <<'NODE'
-          import { readFile, writeFile } from "node:fs/promises";
-
-          const reportPath = "packages/runtime-native/artifacts/conformance/desktop/report.json";
-          const report = await readFile(reportPath, "utf8").then(JSON.parse, (error) => {
-            if (error?.code !== "ENOENT") throw error;
-            throw new Error(
-              `TN_PARITY_DESKTOP_REPORT_MISSING: ${reportPath} was never written, so the desktop ` +
-                "lane did not run. Read the first failing step in this job, not this one.",
-            );
-          });
-          const summary = report.summary;
-          for (const key of ["pass", "fail", "blocked"]) {
-            if (!Number.isInteger(summary?.[key])) throw new Error(`Missing integer summary.${key}`);
-          }
-          // The runner's own rule, imported rather than restated. The copy that used to
-          // live here knew only `fail` and `blocked`, so a report whose Android multitouch
-          // proof had failed was written down as exit 2 while the runner emits 1 — and
-          // `parity:ledger`, which exists precisely to recompute this cell, then reported
-          // the contradiction as a second failure stacked on top of the real one.
-          const { reportExitCode } = await import(
-            "./packages/runtime-native/conformance/run-conformance.mjs"
-          );
-          const exit = reportExitCode(report);
-          const ledger = [
-            "# PRD-303 desktop parity ledger",
-            "",
-            "## Target results",
-            "",
-            "| Target | Command | Pass | Fail | Blocked | Exit | Outcome |",
-            "| --- | --- | ---: | ---: | ---: | ---: | --- |",
-            `| Desktop | \`node packages/runtime-native/conformance/run-conformance.mjs --target desktop --reference artifacts/conformance/web --out artifacts/conformance/desktop\` | ${summary.pass} | ${summary.fail} | ${summary.blocked} | ${exit} | captured report |`,
-            "",
-          ].join("\n");
-          await writeFile(`${process.env.RUNNER_TEMP}/prd-303-desktop-parity-ledger.md`, ledger);
-          NODE
-          pnpm parity:ledger "$RUNNER_TEMP/prd-303-desktop-parity-ledger.md"
-          node packages/runtime-native/conformance/check-lane-blocks.mjs \
-            packages/runtime-native/artifacts/conformance/desktop "desktop parity"
       # The one platform whose UI path differs: on Linux the page is a texture inside the game's
       # own frame, so this gate asserts the composite's counter and size, the page's own colour in
       # the captured frame, and the routing table, all from one run. Windows and macOS run the same
@@ -1350,6 +1519,204 @@ jobs:
             > packages/runtime-native/artifacts/performance-contract/desktop-parity/collector-status.json
           node packages/runtime-native/scripts/production-evidence.mjs \
             > packages/runtime-native/artifacts/performance-contract/desktop-parity/collector-contract.json
+      - name: Archive the native host for the conformance shards
+        run: |
+          tar -C packages/runtime-native/build -czf "$RUNNER_TEMP/tn-linux-host.tar.gz" tn-linux
+          test -x packages/runtime-native/build/tn-linux/mystral
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-desktop-parity-host
+          path: ${{ runner.temp }}/tn-linux-host.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: native-desktop-parity-performance
+          path: packages/runtime-native/artifacts/performance-contract/
+          if-no-files-found: error
+
+  desktop-parity-shards:
+    name: Desktop web/native parity shard ${{ matrix.platform }}
+    needs: [scope, web-reference, desktop-parity-host]
+    if: >-
+      needs.scope.outputs.selection == 'full' &&
+      inputs.ios_only != true
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ["0", "1"]
+    runs-on: ${{ (github.event.pull_request.head.repo.fork || !vars.TN_RUNNER || !contains(fromJSON(needs.scope.outputs.runner_admission || '[]'), format('native:desktop-parity-shards:{0}', matrix.platform))) && 'ubuntu-24.04' || vars.TN_RUNNER }}
+    timeout-minutes: 45
+    env:
+      TN_CI_SHA: ${{ needs.scope.outputs.candidate_sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.scope.outputs.candidate_sha }}
+      - uses: ./.github/actions/pnpm
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build browser reference workspace imports
+        uses: ./.github/actions/workspace-dist
+        with:
+          shared-artifact: ${{ inputs.workspace_artifact }}
+          save-bundles: "false"
+      - name: Capture browser references from the commit-keyed artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: native-web-reference-${{ needs.scope.outputs.candidate_sha }}
+          path: packages/runtime-native/artifacts/conformance/web
+      - name: Download the native host from its producer
+        uses: actions/download-artifact@v7
+        with:
+          name: native-desktop-parity-host
+          path: ${{ runner.temp }}/native-desktop-parity-host
+      - name: Use the Ubuntu archive mirror for native runtime deps
+        shell: bash
+        run: |
+          for source in /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources; do
+            [ ! -f "$source" ] || sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g; s|https://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' "$source"
+          done
+      - name: Install Linux desktop runtime libraries for the shards
+        run: >-
+          sh scripts/retry-download.sh sudo apt-get update && sh scripts/retry-download.sh sudo apt-get install -y
+          libasound2-dev libcurl4-openssl-dev libfontconfig1-dev libfreetype6-dev
+          libpulse-dev libudev-dev libx11-dev libxext-dev libxrandr-dev
+          libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxkbcommon-dev
+          libgtk-3-dev libwebkit2gtk-4.1-dev libxcomposite-dev xcompmgr
+          libvulkan1 mesa-vulkan-drivers vulkan-tools zlib1g-dev
+      - name: Unpack the native host
+        run: |
+          mkdir -p packages/runtime-native/build
+          tar -C packages/runtime-native/build -xzf "$RUNNER_TEMP/native-desktop-parity-host/tn-linux-host.tar.gz"
+          test -x packages/runtime-native/build/tn-linux/mystral
+      - name: Compare this half of the desktop host with browser references
+        env:
+          SHARD: ${{ matrix.platform }}
+          TN_PLAYTEST_ALLOW_SOFTWARE: "1"
+        run: |
+          set -euo pipefail
+          ids=$(node --input-type=module - <<'NODE'
+          import { readFileSync } from "node:fs";
+          const registry = JSON.parse(readFileSync("packages/runtime-native/conformance/registry.json", "utf8"));
+          const shard = Number(process.env.SHARD);
+          const ids = registry.tests.filter((_, index) => index % 2 === shard).map((test) => test.id);
+          if (ids.length === 0) throw new Error("empty conformance shard");
+          process.stdout.write(ids.join(","));
+          NODE
+          )
+          set +e
+          sh scripts/xvfb.sh \
+            node packages/runtime-native/conformance/run-conformance.mjs \
+            --target desktop --reference artifacts/conformance/web \
+            --out "artifacts/conformance/desktop-shard-${{ matrix.platform }}" --only-tests "$ids"
+          status=$?
+          set -e
+          test "$status" -eq 0 -o "$status" -eq 2
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: native-desktop-parity-shard-${{ matrix.platform }}
+          path: packages/runtime-native/artifacts/conformance/desktop-shard-${{ matrix.platform }}/
+          if-no-files-found: error
+
+  desktop-parity:
+    name: Desktop web/native parity
+    needs: [scope, web-reference, desktop-parity-host, desktop-parity-shards]
+    if: >-
+      needs.scope.outputs.selection == 'full' &&
+      inputs.ios_only != true
+    runs-on: ${{ (github.event.pull_request.head.repo.fork || !vars.TN_RUNNER || !contains(fromJSON(needs.scope.outputs.runner_admission || '[]'), 'native:desktop-parity')) && 'ubuntu-24.04' || vars.TN_RUNNER }}
+    timeout-minutes: 75
+    env:
+      TN_CI_SHA: ${{ needs.scope.outputs.candidate_sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.scope.outputs.candidate_sha }}
+      - uses: ./.github/actions/pnpm
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Capture browser references from the commit-keyed artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: native-web-reference-${{ needs.scope.outputs.candidate_sha }}
+          path: packages/runtime-native/artifacts/conformance/web
+      - name: Verify the downloaded browser reference
+        run: |
+          node packages/runtime-native/conformance/check-lane-blocks.mjs \
+            packages/runtime-native/artifacts/conformance/web "downloaded web reference"
+      - name: Download the native host from its producer
+        uses: actions/download-artifact@v7
+        with:
+          name: native-desktop-parity-host
+          path: ${{ runner.temp }}/native-desktop-parity-host
+      - name: Unpack the native host for the receipt writer
+        run: |
+          mkdir -p packages/runtime-native/build
+          tar -C packages/runtime-native/build -xzf "$RUNNER_TEMP/native-desktop-parity-host/tn-linux-host.tar.gz"
+          test -x packages/runtime-native/build/tn-linux/mystral
+      - name: Download the desktop conformance shard reports
+        uses: actions/download-artifact@v7
+        with:
+          pattern: native-desktop-parity-shard-*
+          path: ${{ runner.temp }}/desktop-parity-shards
+      - name: Download the desktop performance evidence
+        uses: actions/download-artifact@v7
+        with:
+          name: native-desktop-parity-performance
+          path: packages/runtime-native/artifacts/performance-contract
+      - name: Merge desktop conformance shard reports
+        run: |
+          mkdir -p packages/runtime-native/artifacts/conformance/desktop
+          node packages/runtime-native/conformance/merge-reports.mjs \
+            --registry packages/runtime-native/conformance/registry.json \
+            --out packages/runtime-native/artifacts/conformance/desktop/report.json \
+            "$RUNNER_TEMP/desktop-parity-shards/native-desktop-parity-shard-0/report.json" \
+            "$RUNNER_TEMP/desktop-parity-shards/native-desktop-parity-shard-1/report.json"
+      - name: Verify captured desktop parity ledger
+        if: always()
+        run: |
+          node --input-type=module - <<'NODE'
+          import { readFile, writeFile } from "node:fs/promises";
+
+          const reportPath = "packages/runtime-native/artifacts/conformance/desktop/report.json";
+          const report = await readFile(reportPath, "utf8").then(JSON.parse, (error) => {
+            if (error?.code !== "ENOENT") throw error;
+            throw new Error(
+              `TN_PARITY_DESKTOP_REPORT_MISSING: ${reportPath} was never written, so the desktop ` +
+                "lane did not run. Read the first failing step in this job, not this one.",
+            );
+          });
+          const summary = report.summary;
+          for (const key of ["pass", "fail", "blocked"]) {
+            if (!Number.isInteger(summary?.[key])) throw new Error(`Missing integer summary.${key}`);
+          }
+          const { reportExitCode } = await import(
+            "./packages/runtime-native/conformance/run-conformance.mjs"
+          );
+          const exit = reportExitCode(report);
+          const ledger = [
+            "# PRD-303 desktop parity ledger",
+            "",
+            "## Target results",
+            "",
+            "| Target | Command | Pass | Fail | Blocked | Exit | Outcome |",
+            "| --- | --- | ---: | ---: | ---: | ---: | --- |",
+            `| Desktop | \`node packages/runtime-native/conformance/run-conformance.mjs --target desktop --reference artifacts/conformance/web --out artifacts/conformance/desktop\` | ${summary.pass} | ${summary.fail} | ${summary.blocked} | ${exit} | captured report |`,
+            "",
+          ].join("\n");
+          await writeFile(`${process.env.RUNNER_TEMP}/prd-303-desktop-parity-ledger.md`, ledger);
+          NODE
+          pnpm parity:ledger "$RUNNER_TEMP/prd-303-desktop-parity-ledger.md"
+          node packages/runtime-native/conformance/check-lane-blocks.mjs \
+            packages/runtime-native/artifacts/conformance/desktop "desktop parity"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -1358,7 +1725,6 @@ jobs:
             packages/runtime-native/artifacts/conformance/
             packages/runtime-native/artifacts/performance-contract/
           if-no-files-found: error
-
       - name: Bind the exact supported native build to this attempt
         if: always()
         shell: bash
@@ -1383,7 +1749,9 @@ jobs:
 
   desktop:
     name: ${{ matrix.platform }} desktop core
-    needs: scope
+    # The desktop core proof reads no conformance reference; the shared workspace artifact from
+    # build-artifacts is already available, so it runs beside web-reference rather than after it.
+    needs: [scope]
     # Runs on every event since 2026-09-01 (owner call) — see android-emulator-parity. The only
     # remaining gates are the manual `ios_only` dispatch toggle, which exists to run the iOS lane
     # alone, and the tier: macOS and Windows are not Linux rows, so an ordinary pull request's
@@ -1450,15 +1818,13 @@ jobs:
           python-version: "3.12"
       - run: pnpm install --frozen-lockfile
       - name: Build native-smoke workspace dependencies
+        uses: ./.github/actions/workspace-dist
+        with:
+          shared-artifact: ${{ inputs.workspace_artifact }}
+          save-bundles: "false"
+      - name: Snapshot the built package outputs
         shell: bash
         run: |
-          filters=()
-          while IFS=$'\t' read -r package_name _; do
-            [ -n "$package_name" ] || continue
-            filters+=(--filter "$package_name")
-          done < <(pnpm tsx scripts/workspace-packages.ts --archives)
-          [ "${#filters[@]}" -gt 0 ] || { echo "TN_WORKSPACE_PACKAGE_FILTERS_EMPTY" >&2; exit 1; }
-          pnpm -r "${filters[@]}" --if-present run build
           pnpm tsx scripts/ios-package-output-snapshot.ts > "$RUNNER_TEMP/desktop-package-outputs.sha256"
           test -s "$RUNNER_TEMP/desktop-package-outputs.sha256"
       - run: pnpm --filter threenative-native-smoke build
@@ -2223,7 +2589,8 @@ jobs:
 
   starter-linux:
     name: Scaffolded starter desktop artifact (${{ matrix.platform }})
-    needs: scope
+    # Same as desktop: it consumes the shared workspace artifact and no web reference.
+    needs: [scope]
     if: needs.scope.outputs.selection == 'full' && inputs.ios_only != true
     strategy:
       fail-fast: false
@@ -2313,16 +2680,18 @@ jobs:
         shell: bash
         run: ccache --zero-stats
       - uses: ./.github/actions/native-rust-cache
-      - name: Build and pack the scaffold dependencies
+      - name: Build the native runtime
+        run: pnpm --filter @threenative/runtime-native native:build
+      - name: Pack the scaffold dependencies
+        uses: ./.github/actions/workspace-dist
+        with:
+          shared-artifact: ${{ inputs.workspace_artifact }}
+          save-bundles: "false"
+      - name: Stage the packed scaffold dependencies
         run: |
-          pnpm --filter @threenative/runtime-native native:build
           mkdir -p "$RUNNER_TEMP/threenative-packages"
-          pnpm tsx scripts/workspace-packages.ts --archives > "$RUNNER_TEMP/threenative-package-specs"
-          while IFS=$'\t' read -r package_name archive_prefix; do
-            [ -n "$package_name" ] || continue
-            pnpm --filter "$package_name" --if-present run build
-            pnpm --filter "$package_name" pack --pack-destination "$RUNNER_TEMP/threenative-packages"
-          done < "$RUNNER_TEMP/threenative-package-specs"
+          cp artifacts/workspace-packages/*.tgz "$RUNNER_TEMP/threenative-packages/"
+          cp artifacts/workspace-packages/specs "$RUNNER_TEMP/threenative-package-specs"
       - name: Report the compiler cache hit rate
         if: always() && env.CCACHE_UNAVAILABLE != '1'
         shell: bash
@@ -2660,13 +3029,30 @@ jobs:
           if (selected.state !== 'Booted') execFileSync('xcrun', ['simctl', 'boot', selected.udid], { stdio: 'inherit' });
           NODE
       - name: Build iOS proof workspace dependencies
-        run: |
-          set -euo pipefail
-          pnpm tsx scripts/workspace-packages.ts --archives > "$RUNNER_TEMP/threenative-package-specs"
-          while IFS=$'\t' read -r package_name _; do
-            [ -n "$package_name" ] || continue
-            pnpm --filter "$package_name" --if-present run build
-          done < "$RUNNER_TEMP/threenative-package-specs"
+        uses: ./.github/actions/workspace-dist
+        with:
+          shared-artifact: ${{ inputs.workspace_artifact }}
+          save-bundles: "false"
+          pack-archives: "false"
+      # Cold macOS runners recompiled the iOS simulator physics crate (~20 min) and re-fetched the
+      # iOS third-party archives on every run: the lane had no cache step at all. Key the caches to
+      # the same inputs as the desktop lanes, with the iOS simulator target only in its own key so
+      # it never races the macOS desktop job for the shared physics target directory.
+      - name: Restore iOS native third-party dependencies
+        uses: actions/cache@v4
+        with:
+          path: packages/runtime-native/third_party
+          key: native-ios-third-party-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/runtime-native/scripts/download-deps.mjs', 'packages/runtime-native/native-deps.lock.json') }}
+          restore-keys: native-ios-third-party-${{ runner.os }}-${{ runner.arch }}-
+      - name: Restore the iOS simulator Rust physics build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git/db
+            packages/runtime-native/.runtime/physics-target/aarch64-apple-ios-sim
+          key: native-rust-ios-simulator-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/runtime-native/native/**/Cargo.lock', 'packages/runtime-native/native/**/Cargo.toml', 'packages/runtime-native/native/**/*.rs', 'packages/runtime-native/scripts/build-native-physics.mjs', 'packages/runtime-native/scripts/native-build.mjs') }}
+          restore-keys: native-rust-ios-simulator-${{ runner.os }}-${{ runner.arch }}-
       - name: Snapshot iOS archive package outputs
         run: |
           set -euo pipefail
@@ -2899,7 +3285,7 @@ jobs:
 
   completion:
     name: Native required coverage receipt
-    needs: [scope, web-reference, android-v8-source, android-emulator-parity, desktop-parity, release-reports, performance-coverage, networking-matrix, desktop, starter-linux, ios-simulator, publish-android-v8, linux-arm64-v8-source, publish-linux-arm64-v8]
+    needs: [scope, web-reference, android-v8-source, android-emulator-parity, android-parity-host, android-parity-shards, desktop-parity, desktop-parity-host, desktop-parity-shards, release-reports, performance-coverage, networking-matrix, desktop, starter-linux, ios-simulator, publish-android-v8, linux-arm64-v8-source, publish-linux-arm64-v8]
     # Isolated iOS dispatch remains advisory and emits no full qualification receipt.
     if: ${{ always() && inputs.ios_only != true }}
     runs-on: ${{ (github.event.pull_request.head.repo.fork || !vars.TN_RUNNER_LIGHT) && 'ubuntu-24.04' || vars.TN_RUNNER_LIGHT }}

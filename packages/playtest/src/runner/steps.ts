@@ -5,6 +5,7 @@ import { PNG } from "pngjs";
 import {
   evaluateRichPlaytestAssertions,
   loadPlaytestScenario,
+  PLAYTEST_SOFTWARE_FRAME_HEADROOM_MS,
   playtestDiagnostic,
   playtestStepHoldTicks,
   playtestStepWaitTicks,
@@ -31,7 +32,7 @@ import {
 } from "../capture.js";
 import { chromium, type Browser, type CDPSession, type Page } from "playwright";
 
-import { advanceTimeoutMs, connectPlaytestBridge, PlaytestBridgeError, type IPlaytestBridgeClient } from "./bridgeClient.js";
+import { advanceTimeoutMs, connectPlaytestBridge, PlaytestBridgeError, softwareAdvanceTimeoutMs, type IPlaytestBridgeClient } from "./bridgeClient.js";
 import { sampleElementVisibility } from "./sampling.js";
 import {
   PERFORMANCE_BROWSER_ARGS,
@@ -322,10 +323,14 @@ export async function runStep(
   sightLine?: { entity: string; samples: IPlaytestSightLineObservation[] },
   /** Scenario-level drawn-frame cadence: one rendered frame every this many of the step's ticks. */
   drawEvery?: number,
+  /** PRD-987: widen frame/advance hang detection on a declared software adapter (SwiftShader). */
+  software = false,
 ): Promise<IRunStepSamples> {
   // A step's own cadence: the count starts at zero here, so every step draws its first tick and
   // then every `drawEvery`th, whatever the step's length. Absent, ticks advance undrawn.
   const draw = drawEvery === undefined ? undefined : { every: drawEvery, ticks: 0 };
+  const wait = (frames: number) =>
+    waitFrames(page, frames, software ? softwareAdvanceTimeoutMs(frames) : undefined);
   if (step.waitForResource !== undefined) {
     if (bridge === undefined || movementSampleRequest === undefined) {
       throw new PlaytestBridgeError(playtestDiagnostic(
@@ -336,7 +341,12 @@ export async function runStep(
       ));
     }
     const wait = step.waitForResource;
-    const timeoutMs = step.timeoutMs;
+    // A declared software adapter has a frame budget far slower than a hardware GPU; a state
+    // transition that is only slower under SwiftShader must not fail the scenario's own wait.
+    const timeoutMs =
+      step.timeoutMs === undefined || !software
+        ? step.timeoutMs
+        : step.timeoutMs + PLAYTEST_SOFTWARE_FRAME_HEADROOM_MS;
     if (timeoutMs === undefined) {
       throw new PlaytestBridgeError(playtestDiagnostic(
         "TN_PLAYTEST_OBSERVATION_UNAVAILABLE",
@@ -346,7 +356,7 @@ export async function runStep(
     }
     const after = await waitForResource({
       advance: !liveClock && bridge.description.capabilities.includes("runtime.fixedStep")
-        ? async () => { await advanceFixedStep(page, bridge, 1, false, draw); }
+        ? async () => { await advanceFixedStep(page, bridge, 1, false, draw, undefined, undefined, software); }
         : undefined,
       id: wait.id,
       path: wait.path,
@@ -359,11 +369,12 @@ export async function runStep(
   }
   if (step.kind === "click") {
     await executeClickStep(page, bridge, step, viewport);
+    await waitForPointerLockSettle(page);
     const frames = Math.max(step.waitFrames ?? 0, step.waitTicks ?? 0, 1);
     if (bridge?.description.capabilities.includes("runtime.fixedStep") === true && step.waitTicks !== undefined) {
-      await advanceFixedStep(page, bridge, step.waitTicks, false, draw);
+      await advanceFixedStep(page, bridge, step.waitTicks, false, draw, undefined, undefined, software);
     } else {
-      await waitFrames(page, frames);
+      await wait(frames);
     }
     return { afterInput: undefined, afterStep: undefined, inputDriven: false };
   }
@@ -393,7 +404,7 @@ export async function runStep(
     await page.mouse.wheel(step.wheel.deltaX ?? 0, step.wheel.deltaY);
     // Chromium schedules the wheel DOM event for the next frame. Let that one Playwright
     // transport event reach the game's listener before deterministic ticks sample input.
-    await waitFrames(page, 1);
+    await wait(1);
   }
   if (step.gamepad !== undefined) {
     await setPlaytestGamepad(page, step.gamepad);
@@ -439,15 +450,18 @@ export async function runStep(
       throw new Error("TN_PLAYTEST_CPU_WINDOW_FAILED: measurement requires a fixed-step 1000-tick WAIT");
     }
     // Input-release ticks precede the WAIT window; its samples and release settling follow it.
-    if (ticks > 1000) await advanceFixedStep(page, bridge, ticks - 1000);
-    await cpuWindow(async () => { await advanceFixedStep(page, bridge, 1000, true); });
-    await waitFrames(page, 1);
+    if (ticks > 1000)
+      await advanceFixedStep(page, bridge, ticks - 1000, false, undefined, undefined, undefined, software);
+    await cpuWindow(async () => {
+      await advanceFixedStep(page, bridge, 1000, true, undefined, undefined, undefined, software);
+    });
+    await wait(1);
     await samplePathPosition(bridge, pathEntity, pathPositions);
     await sampleSightLine(bridge, sightLine);
   } else if (ticks > 0 && fixedStep) {
-    await advanceStepTicks(page, bridge!, step, ticks, draw, pathEntity, pathPositions, sightLine);
+    await advanceStepTicks(page, bridge!, step, ticks, draw, pathEntity, pathPositions, sightLine, software);
   } else {
-    await waitFrames(page, Math.max(frames, ticks, 1));
+    await wait(Math.max(frames, ticks, 1));
     await samplePathPosition(bridge, pathEntity, pathPositions);
     await sampleSightLine(bridge, sightLine);
   }
@@ -466,9 +480,9 @@ export async function runStep(
     // from one continuous hold to input latches.
     if (!finalStep) {
       if (bridge?.description.capabilities.includes("runtime.fixedStep") === true) {
-        await advanceFixedStep(page, bridge, 1, false, draw);
+        await advanceFixedStep(page, bridge, 1, false, draw, undefined, undefined, software);
       } else {
-        await waitFrames(page, 1);
+        await wait(1);
       }
       if (bridge !== undefined && movementSampleRequest !== undefined) {
         afterStep = await bridge.sample(movementSampleRequest);
@@ -481,9 +495,9 @@ export async function runStep(
   if (step.pointers !== undefined && step.release) {
     await setBrowserPointers(page, inputState, [], viewport);
     if (bridge?.description.capabilities.includes("runtime.fixedStep") === true) {
-      await advanceFixedStep(page, bridge, 1, false, draw);
+      await advanceFixedStep(page, bridge, 1, false, draw, undefined, undefined, software);
     } else {
-      await waitFrames(page, 1);
+      await wait(1);
     }
     if (bridge !== undefined && movementSampleRequest !== undefined) {
       afterStep = await bridge.sample(movementSampleRequest);
@@ -494,15 +508,45 @@ export async function runStep(
     // same device with nothing held, so a released button latches as `justReleased`, not as unplugged.
     await setPlaytestGamepad(page, { buttons: [], axes: [] });
     if (bridge?.description.capabilities.includes("runtime.fixedStep") === true) {
-      await advanceFixedStep(page, bridge, 1, false, draw);
+      await advanceFixedStep(page, bridge, 1, false, draw, undefined, undefined, software);
     } else {
-      await waitFrames(page, 1);
+      await wait(1);
     }
     if (bridge !== undefined && movementSampleRequest !== undefined) {
       afterStep = await bridge.sample(movementSampleRequest);
     }
   }
   return { afterInput, afterStep, inputDriven };
+}
+
+/**
+ * Pointer lock is granted asynchronously after the click that requests it. Fixed-step ticking can
+ * finish the step's `waitTicks` before the browser delivers `pointerlockchange`, so a following
+ * relative-mouse step arrives while `pointer.captured` is still false and the camera never turns.
+ * Let the browser settle the lock first; a click that requests no lock pays the bounded wait once.
+ */
+const POINTER_LOCK_SETTLE_MS = 250;
+
+async function waitForPointerLockSettle(page: Page): Promise<void> {
+  if (typeof page.evaluate !== "function") return;
+  await page
+    .evaluate(
+      (timeoutMs) =>
+        new Promise<void>((resolve) => {
+          if (document.pointerLockElement !== null) return resolve();
+          let settled = false;
+          const finish = (): void => {
+            if (settled) return;
+            settled = true;
+            document.removeEventListener("pointerlockchange", finish);
+            resolve();
+          };
+          document.addEventListener("pointerlockchange", finish);
+          setTimeout(finish, timeoutMs);
+        }),
+      POINTER_LOCK_SETTLE_MS,
+    )
+    .catch(() => undefined);
 }
 
 async function executeClickStep(
@@ -688,6 +732,7 @@ async function advanceStepTicks(
   pathEntity: string | undefined,
   pathPositions: PlaytestVec3[],
   sightLine: { entity: string; samples: IPlaytestSightLineObservation[] } | undefined,
+  software = false,
 ): Promise<void> {
   const batched = bridge.description.capabilities.includes("runtime.advanceBatch");
   const until = step.untilResource;
@@ -703,7 +748,16 @@ async function advanceStepTicks(
     // A loaded visual scene can compile or stream enough work during one tick to exceed a request's
     // bounded budget, so a bridge that cannot batch keeps a short request per sample point.
     for (let index = 0; index < ticks; index += PATH_SAMPLE_TICKS) {
-      await advanceFixedStep(page, bridge, Math.min(PATH_SAMPLE_TICKS, ticks - index), false, draw);
+      await advanceFixedStep(
+        page,
+        bridge,
+        Math.min(PATH_SAMPLE_TICKS, ticks - index),
+        false,
+        draw,
+        undefined,
+        undefined,
+        software,
+      );
       await samplePathPosition(bridge, pathEntity, pathPositions);
       await sampleSightLine(bridge, sightLine);
     }
@@ -728,7 +782,7 @@ async function advanceStepTicks(
           ...(sightLine === undefined ? {} : { sightLine: { entity: sightLine.entity } }),
         },
       };
-  const ran = await advanceFixedStep(page, bridge, ticks, false, draw, sample, until);
+  const ran = await advanceFixedStep(page, bridge, ticks, false, draw, sample, until, software);
   // The host-side loop sampled after its last, partial group too; a multiple of ten was sampled in the page.
   if (sampled && ran % PATH_SAMPLE_TICKS !== 0) {
     await samplePathPosition(bridge, pathEntity, pathPositions);
@@ -761,7 +815,9 @@ export async function advanceFixedStep(
   draw?: IFixedStepDraw,
   sample?: IFixedStepSample,
   untilResource?: IPlaytestResourceWait,
+  software = false,
 ): Promise<number> {
+  const frameBudget = software ? softwareAdvanceTimeoutMs(1) : undefined;
   if (!Number.isInteger(ticks) || ticks <= 0)
     throw new Error("advance ticks must be a positive integer.");
   // A measurement that couples updates to world draws asks for a drawn frame per tick and lets the
@@ -798,14 +854,14 @@ export async function advanceFixedStep(
           || attempt >= MAX_FIXED_STEP_STARTUP_RETRIES
         )
           throw error;
-        await waitFrames(page, 1);
+        await waitFrames(page, 1, frameBudget);
       }
     }
     tick += ran;
     if (draw !== undefined) draw.ticks += ran;
     // A short count under a resource stop is the predicate's tick: the step ends there.
     if (untilResource !== undefined && ran < request) return tick;
-    if (drawn && tick < ticks) await waitFrames(page, 1);
+    if (drawn && tick < ticks) await waitFrames(page, 1, frameBudget);
   }
   return ticks;
 }
@@ -974,11 +1030,13 @@ export async function sampleAfterTransition(
   page: Page,
   bridge: IPlaytestBridgeClient | undefined,
   request: IPlaytestSampleRequest,
+  software = false,
 ): Promise<IPlaytestObservationSnapshot | undefined> {
   if (bridge === undefined) return undefined;
   // UI intents cross a message boundary before the game performs its scene goto. Give that
   // boundary one rendered frame to settle before recording the terminal resources snapshot.
-  await waitFrames(page, 1);
+  // PRD-987: on a declared software adapter one rendered frame can take well over 20 s.
+  await waitFrames(page, 1, software ? softwareAdvanceTimeoutMs(1) : undefined);
   return bridge.sample(request);
 }
 

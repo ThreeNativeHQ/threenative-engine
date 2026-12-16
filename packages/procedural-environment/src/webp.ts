@@ -144,16 +144,20 @@ export async function webpImages(glb: Uint8Array): Promise<Uint8Array> {
 /** Each PNG or JPEG image's buffer view index and its WebP bytes; the images' mimeType is set. */
 async function recodeImages(json: IGlbJson, bin: Buffer): Promise<Map<number, Buffer>> {
   const recoded = new Map<number, Buffer>();
-  for (const image of json.images ?? []) {
-    const view = image.bufferView === undefined ? undefined : json.bufferViews?.[image.bufferView];
-    if (view === undefined || image.mimeType === "image/webp") continue;
-    const start = view.byteOffset ?? 0;
-    const webp = await sharp(bin.subarray(start, start + view.byteLength))
-      .webp({ alphaQuality: 100, effort: 4, quality: 80 })
-      .toBuffer();
-    recoded.set(image.bufferView as number, webp);
-    image.mimeType = "image/webp";
-  }
+  // Sharp already bounds its libvips queue; awaiting one image at a time left its threads idle.
+  await Promise.all(
+    (json.images ?? []).map(async (image) => {
+      const view =
+        image.bufferView === undefined ? undefined : json.bufferViews?.[image.bufferView];
+      if (view === undefined || image.mimeType === "image/webp") return;
+      const start = view.byteOffset ?? 0;
+      const webp = await sharp(bin.subarray(start, start + view.byteLength))
+        .webp({ alphaQuality: 100, effort: 4, quality: 80 })
+        .toBuffer();
+      recoded.set(image.bufferView as number, webp);
+      image.mimeType = "image/webp";
+    }),
+  );
   return recoded;
 }
 

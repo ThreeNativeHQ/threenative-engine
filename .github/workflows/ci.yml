@@ -331,6 +331,10 @@ jobs:
       # The orphan gate waits for Playwright's asynchronous profile cleanup; its 30s default is a
       # quiet-machine number and this job drives real browsers.
       TN_ORPHAN_SETTLE_SECONDS: 120
+      # Four glTF bake workers on a four-core hosted runner, beside three concurrent Vitest files
+      # and the terrain bake, exhausted the runner's memory and the OOM killer took both children
+      # (run 49646963767 shard 2/4). Two workers keep the dynamic queue fast without the spike.
+      TN_GLTF_VALID_WORKERS: "2"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -992,32 +996,30 @@ jobs:
     # Ran only on push/schedule until 2026-09-01 (owner call): every template now proves itself
     # non-visually on every PR too, so a template regression is reported by the PR that caused it
     # instead of by the merge that shipped it. `golden-path` above still owns the visual proof.
+    # PRD-987: one job per bucket of up to five kits (<= 8 buckets for the 37 shipped kits) shares
+    # one checkout/install/playwright setup; every selected kit still gets its own scaffold,
+    # pristine check, nonvisual scenarios and engine parity inside its bucket.
+    name: template-nonvisual (${{ matrix.bucket }})
     needs: [scope, build-artifacts]
     if: ${{ (needs.scope.outputs.selection == 'full' || needs.scope.outputs.selection == 'template') && !contains(fromJSON(needs.scope.outputs.plan).carriedJobs, 'template-nonvisual') }}
-    # One scaffold/install/typecheck/cook per selected kit; every nonvisual scenario still executes.
-    # Each leg routes to idle tn-local first with hosted fallback; no second workflow cap holds kits back.
+    # Varying bucket sizes cover every selected kit; no second workflow cap holds buckets back.
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.scope.outputs.plan).templateMatrix }}
-    # Racing and Rain can use the opt-in GPU pool; other legs use the shared CPU pool with hosted fallback.
-    # Forks always stay hosted, and snapshot fallback is best-effort.
-    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || ((matrix.template == 'racing' || matrix.template == 'rain') && ((!vars.TN_RUNNER_GPU_HEAD || (github.event.pull_request.head.sha || github.event.merge_group.head_sha || (github.event_name == 'push' && github.sha) || '') == vars.TN_RUNNER_GPU_HEAD) && vars.TN_RUNNER_GPU || '')) || ((!vars.TN_RUNNER || !contains(fromJSON(needs.scope.outputs.runner_admission || '[]'), format('ci:template-nonvisual:{0}', matrix.template))) && 'ubuntu-24.04' || vars.TN_RUNNER) }}
-    # Rain relaunches the page for each of its five nonvisual scenarios. On the hosted SwiftShader
-    # adapter each launch now takes about 7 minutes, against about 1 minute on develop (runs
-    # 38818830914 and 38824021621), so five launches exceed the 30-minute cap. Only rain gets the
-    # larger cap until that software launch cost is reduced; every other leg keeps 30 minutes.
-    # shooter took 77 to 95 minutes (runs 39888992001 and 39894129224), because its enemy
-    # scenarios set `subject: "enemy"` and the bridge could not observe the soldier: the runner
-    # then waited up to 30 display frames after every step for a position that never came, and one
-    # SwiftShader frame costs about a second. The core bridge now observes an entity's `group`
-    # (packages/core/src/playtest.ts), and the 26 scenarios pass in 18 minutes on a loaded 24-core
-    # desktop, which scales to about 31 minutes on this runner (hosted light scenarios ran 1.7 times
-    # slower than the desktop). The cap is 60 minutes until a CI run confirms that number. Every
-    # scenario and assertion stays.
-    timeout-minutes: ${{ matrix.template == 'shooter' && 60 || matrix.template == 'rain' && 60 || 30 }}
+      matrix: ${{ fromJSON(needs.scope.outputs.plan).templateBuckets }}
+    # A bucket holding Racing or Rain can use the opt-in GPU pool; other buckets use the shared
+    # CPU pool with hosted fallback. Forks always stay hosted, and snapshot fallback is best-effort.
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || ((contains(matrix.templates, 'racing') || contains(matrix.templates, 'rain')) && ((!vars.TN_RUNNER_GPU_HEAD || (github.event.pull_request.head.sha || github.event.merge_group.head_sha || (github.event_name == 'push' && github.sha) || '') == vars.TN_RUNNER_GPU_HEAD) && vars.TN_RUNNER_GPU || '')) || ((!vars.TN_RUNNER || !contains(fromJSON(needs.scope.outputs.runner_admission || '[]'), format('ci:template-nonvisual:{0}', matrix.bucket))) && 'ubuntu-24.04' || vars.TN_RUNNER) }}
+    # A bucket runs up to five kits one after another. Rain relaunches the page for each of its
+    # five nonvisual scenarios, and on hosted SwiftShader each launch takes about 7 minutes (runs
+    # 38818830914 and 38824021621); shooter's 26 enemy scenarios took 77-95 minutes before the core
+    # bridge observed an entity's `group` (packages/core/src/playtest.ts), and then 18 minutes on a
+    # loaded 24-core desktop. The cap is 60 minutes for any bucket until a CI run confirms the
+    # bucket wall time; every scenario and assertion stays.
+    timeout-minutes: 60
     env:
       TN_CI_SHA: ${{ needs.scope.outputs.candidate_sha }}
-      TN_PLAYTEST_ALLOW_SOFTWARE: ${{ (matrix.template == 'rain' && !github.event.pull_request.head.repo.fork && ((!vars.TN_RUNNER_GPU_HEAD || (github.event.pull_request.head.sha || github.event.merge_group.head_sha || (github.event_name == 'push' && github.sha) || '') == vars.TN_RUNNER_GPU_HEAD) && vars.TN_RUNNER_GPU) && '0') || '1' }}
+      TN_TEMPLATES: ${{ join(matrix.templates, ' ') }}
+      TN_PLAYTEST_ALLOW_SOFTWARE: ${{ (contains(matrix.templates, 'rain') && !github.event.pull_request.head.repo.fork && ((!vars.TN_RUNNER_GPU_HEAD || (github.event.pull_request.head.sha || github.event.merge_group.head_sha || (github.event_name == 'push' && github.sha) || '') == vars.TN_RUNNER_GPU_HEAD) && vars.TN_RUNNER_GPU) && '0') || '1' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -1042,151 +1044,132 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: workspace-packages
-      - name: Scaffold the template from local tarballs
+      - name: Scaffold the templates from local tarballs
         uses: ./.github/actions/scaffold-from-tarballs
         with:
           archives-directory: ${{ github.workspace }}/artifacts/workspace-packages
           specs-file: ${{ github.workspace }}/artifacts/workspace-packages/specs
-          target: ${{ runner.temp }}/threenative-${{ matrix.template }}
-          template: ${{ matrix.template }}
+          target: ${{ runner.temp }}
+          templates: ${{ join(matrix.templates, ' ') }}
       - uses: ./.github/actions/playwright-chromium
       - name: Check pristine template
         run: |
           set -euo pipefail
-          target="$RUNNER_TEMP/threenative-${{ matrix.template }}"
-          pnpm --dir "$target" install
-          pnpm --dir "$target" run check
+          for template in ${{ join(matrix.templates, ' ') }}; do
+            target="$RUNNER_TEMP/threenative-$template"
+            pnpm --dir "$target" install
+            pnpm --dir "$target" run check
+          done
       - name: Run the template's GPU-free scenarios
         # Owner cut (2026-11-01): the board plays the starter through golden-path and keeps its
         # pristine check above; its scenarios, 21 engine guards and parity pose run on the nightly.
-        if: matrix.template != 'starter' || github.event_name == 'schedule'
         run: |
           set -euo pipefail
-          target="$RUNNER_TEMP/threenative-${{ matrix.template }}"
-          # The starter ships three scenarios; its other 21 are the engine's own regression guards
-          # and live beside the template (PRD-449), so a scaffold no longer proves them. Copy them
-          # in, or this lane would quietly stop covering 21 scenarios it has always covered.
-          extras="$GITHUB_WORKSPACE/packages/create-threenative/template-playtests/${{ matrix.template }}"
-          if [ -d "$extras" ]; then cp -r "$extras/." "$target/playtests/"; fi
-          # The PRD-748 engine-cost row runs in `template-engine-cost`, beside this leg.
-          board=()
-          if [ "${{ github.event_name }}" != schedule ]; then board=(--board "${{ matrix.template }}"); fi
-          scenario_list=$(node "$GITHUB_WORKSPACE/scripts/non-visual-scenarios.mjs" "$target" "${board[@]}")
-          mapfile -t scenarios <<< "$scenario_list"
-          test "${#scenarios[@]}" -gt 0
-          echo "${{ matrix.template }}: ${#scenarios[@]} nonvisual scenarios"
-          scenario_args=()
-          for scenario in "${scenarios[@]}"; do scenario_args+=(--scenario "$scenario"); done
-          server_command='pnpm dev --host 127.0.0.1 --port $PORT --strictPort'
-          if [ "${{ matrix.template }}" = racing ]; then
-            # The cold racing asset build exceeded the server startup deadline in run 44355849518.
-            # Build first and use the same preview server as the kit's own test command.
-            pnpm --dir "$target" build:web
-            server_command='pnpm exec vite preview --host 127.0.0.1 --port $PORT --strictPort'
-          fi
-          # For dev servers, this allowance includes the initial watchAssets cook.
-          pnpm --dir "$target" exec threenative-playtest "${scenario_args[@]}" \
-            --browser-recipe webgpu --headed --no-screenshots --server-timeout 120000 \
-            --artifacts "$GITHUB_WORKSPACE/artifacts/template-nonvisual/${{ matrix.template }}" \
-            --server-command "$server_command"
+          for template in $TN_TEMPLATES; do
+            if [ "$template" = starter ] && [ "${{ github.event_name }}" != schedule ]; then continue; fi
+            target="$RUNNER_TEMP/threenative-$template"
+            # The starter ships three scenarios; its other 21 are the engine's own regression guards
+            # and live beside the template (PRD-449), so a scaffold no longer proves them. Copy them
+            # in, or this lane would quietly stop covering 21 scenarios it has always covered.
+            extras="$GITHUB_WORKSPACE/packages/create-threenative/template-playtests/$template"
+            if [ -d "$extras" ]; then cp -r "$extras/." "$target/playtests/"; fi
+            # PRD-987: the per-kit engine-cost row is retired; the GPU benchmark job covers cost.
+            board=()
+            if [ "${{ github.event_name }}" != schedule ]; then board=(--board "$template"); fi
+            scenario_list=$(node "$GITHUB_WORKSPACE/scripts/non-visual-scenarios.mjs" "$target" "${board[@]}")
+            mapfile -t scenarios <<< "$scenario_list"
+            test "${#scenarios[@]}" -gt 0
+            echo "$template: ${#scenarios[@]} nonvisual scenarios"
+            scenario_args=()
+            for scenario in "${scenarios[@]}"; do scenario_args+=(--scenario "$scenario"); done
+            server_command='pnpm dev --host 127.0.0.1 --port $PORT --strictPort'
+            if [ "$template" = racing ]; then
+              # The cold racing asset build exceeded the server startup deadline in run 44355849518.
+              # Build first and use the same preview server as the kit's own test command.
+              pnpm --dir "$target" build:web
+              server_command='pnpm exec vite preview --host 127.0.0.1 --port $PORT --strictPort'
+            fi
+            # For dev servers, this allowance includes the initial watchAssets cook.
+            pnpm --dir "$target" exec threenative-playtest "${scenario_args[@]}" \
+              --browser-recipe webgpu --headed --no-screenshots --server-timeout 120000 \
+              --artifacts "$GITHUB_WORKSPACE/artifacts/template-nonvisual/$template" \
+              --server-command "$server_command"
+          done
       - name: Retain failed template observations
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: template-nonvisual-${{ matrix.template }}-failure
-          path: artifacts/template-nonvisual/${{ matrix.template }}/
-# Engine parity guard: the same pose on engine "threejs" and on "threenative", compared by
+          name: template-nonvisual-${{ matrix.artifact }}-failure
+          path: artifacts/template-nonvisual/
+      # Engine parity guard: the same pose on engine "threejs" and on "threenative", compared by
       # 4x4 tile means (scripts/engine-parity.ts). Both arms share this runner's adapter, so a
       # software rasteriser still catches a wrong exposure, colour, fog or a missing object.
       - name: Compare the two engines on one pose
-        if: matrix.template != 'starter' || github.event_name == 'schedule'
-        run: >-
-          pnpm exec tsx scripts/engine-parity.ts
-          --project "$RUNNER_TEMP/threenative-${{ matrix.template }}"
-          --template ${{ matrix.template }}
-          --out artifacts/engine-parity/${{ matrix.template }}
+        run: |
+          set -euo pipefail
+          # PRD-987: parity was a serial 3-4 minute tail after the scenarios. Each kit owns its
+          # project and free port, and each run gets its own temp root (separate capture locks and
+          # a private Xvfb display), so kits can overlap. Two at a time: five concurrent SwiftShader
+          # WebGPU browsers on a four-core runner lost the device in run 49657889784
+          # (`TN_DEVICE_LOST: A valid external Instance reference no longer exists`).
+          PARALLEL_PARITY=2
+          pids=()
+          templates=()
+          status=0
+          wait_one() {
+            local finished=""
+            if ! wait -n -p finished; then
+              for i in "${!pids[@]}"; do
+                if [ "${pids[$i]}" = "$finished" ]; then
+                  echo "TN_ENGINE_PARITY_CAPTURE: ${templates[$i]} failed" >&2
+                  break
+                fi
+              done
+              status=1
+            fi
+            for i in "${!pids[@]}"; do
+              if [ "${pids[$i]}" = "$finished" ]; then
+                unset 'pids[i]' 'templates[i]'
+                break
+              fi
+            done
+            pids=("${pids[@]}")
+            templates=("${templates[@]}")
+          }
+          for template in $TN_TEMPLATES; do
+            if [ "$template" = starter ] && [ "${{ github.event_name }}" != schedule ]; then continue; fi
+            mkdir -p "$RUNNER_TEMP/engine-parity-$template"
+            TMPDIR="$RUNNER_TEMP/engine-parity-$template" pnpm exec tsx scripts/engine-parity.ts \
+              --project "$RUNNER_TEMP/threenative-$template" \
+              --template "$template" \
+              --out "artifacts/engine-parity/$template" &
+            pids+=("$!")
+            templates+=("$template")
+            sleep 2
+            while [ "${#pids[@]}" -ge "$PARALLEL_PARITY" ]; do wait_one; done
+          done
+          while [ "${#pids[@]}" -gt 0 ]; do wait_one; done
+          exit "$status"
       - name: Retain the engine parity frames
-        if: always() && (matrix.template != 'starter' || github.event_name == 'schedule')
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: engine-parity-${{ matrix.template }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: artifacts/engine-parity/${{ matrix.template }}
+          name: engine-parity-${{ matrix.artifact }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/engine-parity/
           if-no-files-found: warn
           retention-days: 7
       # The former second golden leg uniquely built platformer's production artifact. Retain that
       # proof on its already-installed scaffold, without repeating the generic install/dev journey.
       - name: Verify the platformer production artifact
-        if: matrix.template == 'platformer' && !contains(fromJSON(needs.scope.outputs.plan).goldenMatrix.template, 'platformer')
+        if: contains(matrix.templates, 'platformer') && !contains(fromJSON(needs.scope.outputs.plan).goldenMatrix.template, 'platformer')
         run: |
           target="$RUNNER_TEMP/threenative-platformer"
           pnpm --dir "$target" exec threenative build --target web
           test -s "$target/dist/index.html"
 
-  # PRD-748's engine-cost contract row, nightly only (owner, 2026-11-01), per kit. It draws all 1260
-  # ticks one by one for its four counter windows, and on hosted SwiftShader that alone took 14m51s
-  # (run 41170629638, adventure): inside a kit's 30-minute `template-nonvisual` leg it cancelled
-  # adventure and collectathon. It runs here in parallel, with the same scenario, bounds and ticks.
-  # A kit that opts out prints its reason and passes; `ci-required` gates the nightly's run.
-  template-engine-cost:
-    needs: [scope, build-artifacts]
-    if: ${{ github.event_name == 'schedule' && (needs.scope.outputs.selection == 'full' || needs.scope.outputs.selection == 'template') }}
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.scope.outputs.plan).templateMatrix }}
-    runs-on: ${{ (github.event.pull_request.head.repo.fork || !vars.TN_RUNNER || !contains(fromJSON(needs.scope.outputs.runner_admission || '[]'), format('ci:template-engine-cost:{0}', matrix.template))) && 'ubuntu-24.04' || vars.TN_RUNNER }}
-    # 45, owner-approved for this job only (2026-10-31): on 813c0166a the row step alone ran
-    # 964-1775+ s on hosted SwiftShader (VM speed spread 1.75x, 99% raster hostGap), and rain,
-    # adventure (twice) and shooter hit 30. Ticks, windows, bounds and every threshold are unchanged.
-    timeout-minutes: 45
-    env:
-      TN_CI_SHA: ${{ needs.scope.outputs.candidate_sha }}
-      TN_PLAYTEST_ALLOW_SOFTWARE: "1"
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.scope.outputs.candidate_sha || github.sha }}
-      - uses: ./.github/actions/pnpm
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 20
-          cache: pnpm
-          cache-dependency-path: |
-            pnpm-lock.yaml
-            packages/create-threenative/templates/*/package.json
-      - run: pnpm install --frozen-lockfile
-      # Before the row: its writer imports create-threenative, which needs this artifact's packages/*/dist.
-      - name: Take the packed workspace from build
-        uses: actions/download-artifact@v4
-        with:
-          name: workspace-packages
-      - name: Write the kit's engine-cost row
-        id: row
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/engine-cost-row"
-          pnpm exec tsx scripts/kit-contract-row.ts engine-cost "${{ matrix.template }}" "$RUNNER_TEMP/engine-cost-row"
-          if [ -f "$RUNNER_TEMP/engine-cost-row/contract-engine-cost.playtest.json" ]; then echo "applies=true" >> "$GITHUB_OUTPUT"; fi
-      - name: Scaffold the template from local tarballs
-        if: steps.row.outputs.applies == 'true'
-        uses: ./.github/actions/scaffold-from-tarballs
-        with:
-          archives-directory: ${{ github.workspace }}/artifacts/workspace-packages
-          specs-file: ${{ github.workspace }}/artifacts/workspace-packages/specs
-          target: ${{ runner.temp }}/threenative-${{ matrix.template }}
-          template: ${{ matrix.template }}
-      - uses: ./.github/actions/playwright-chromium
-        if: steps.row.outputs.applies == 'true'
-      - name: Run the engine-cost row
-        if: steps.row.outputs.applies == 'true'
-        run: |
-          set -euo pipefail
-          target="$RUNNER_TEMP/threenative-${{ matrix.template }}"
-          pnpm --dir "$target" install
-          cp "$RUNNER_TEMP/engine-cost-row/contract-engine-cost.playtest.json" "$target/playtests/"
-          # `--server-timeout` as in template-nonvisual: the first asset cook holds the dev port.
-          pnpm --dir "$target" exec threenative-playtest --scenario playtests/contract-engine-cost.playtest.json \
-            --browser-recipe webgpu --headed --no-screenshots --server-timeout 120000 \
-            --server-command "pnpm dev --host 127.0.0.1 --port \$PORT --strictPort"
+  # PRD-987 (Track B #1): the nightly per-kit engine-cost matrix was retired after staying 0%
+  # green on hosted SwiftShader (238.7 machine-min/night); the deterministic GPU `benchmark` job
+  # remains the engine-cost gate.
 
   # `golden-path` is a required status check in the `main protection` ruleset, and required checks
   # match the reported context by exact string. A matrix job does not report its own name — it
@@ -1519,7 +1502,12 @@ jobs:
   # delays the verdict nor burns runners. The scope plan decides which case this is and ci-required
   # enforces it — a required native run that is not `success` fails the verdict, an exempt skip passes.
   native-platforms:
-    needs: scope
+    # PRD-987: the caller's `build-artifacts` uploads the one compiled and packed workspace for
+    # this commit; the native jobs take it instead of each compiling the workspace again. They start
+    # beside it, not behind it: `workspace-dist` waits for the upload after each job's own setup, so
+    # the Android and desktop chains queue before the post-build fan-out (run 49657889784 lost 4.7
+    # minutes to this edge and 4-8 more queueing behind that fan-out).
+    needs: [scope]
     if: >-
       needs.scope.outputs.selection == 'full' &&
       fromJSON(needs.scope.outputs.plan).jobs['native-platforms'].required
@@ -1534,6 +1522,7 @@ jobs:
       selection_plan: ${{ needs.scope.outputs.plan }}
       candidate_sha: ${{ needs.scope.outputs.candidate_sha }}
       runner_admission: ${{ needs.scope.outputs.runner_admission }}
+      workspace_artifact: workspace-packages
 
   # PRD-573 slice 0b. A pull request that touches only the native engine's own tree
   # (`NATIVE_ENGINE_PATHS` in scripts/ci-change-scope.mjs) skips the 75-minute native-platforms
@@ -1751,45 +1740,13 @@ jobs:
         with:
           fail-on-severity: moderate
 
-  # PRD-731: the merge queue is where the full board runs, so its first red job is the cause worth
-  # naming. This job tells the pull request which job failed and cancels the rest of the run. It
-  # needs nothing, is no coverage and is not a `needs` of `ci-required`: a cancelled run reads as
-  # not green to the queue, which ejects the pull request.
-  queue-watch:
-    needs: scope
-    # PRD-782: a full board on a same-repository pull request or a manual run stops at its first
-    # red too. A develop push stays out: it has one concurrency slot and saves the caches.
-    if: ${{ github.event_name == 'merge_group' || (needs.scope.outputs.selection == 'full' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork))) }}
-    # Hosted on purpose: it waits for the whole run, and a local light slot held for an hour would
-    # queue the small joins behind it.
-    runs-on: ubuntu-24.04
-    # PRD-901: a promotion board now waits for every leg instead of stopping at the first red, so
-    # this is the whole board's ceiling. The reported worst board is 65 min, and 0.3.16 ran on a
-    # loaded pool; 120 is too close, so `main` gets double.
-    timeout-minutes: ${{ github.base_ref == 'main' && 240 || 120 }}
-    permissions:
-      actions: write
-      contents: read
-      issues: write
-      pull-requests: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.scope.outputs.candidate_sha || github.sha }}
-      - name: Name the red legs on the pull request and cancel the run at the first red job
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TN_CI_QUEUE_REF: ${{ github.event.merge_group.head_ref }}
-          # PRD-901: a pull request into `main` is a promotion board. It runs to its end and names
-          # every red leg in one comment, instead of hiding the others behind a cancel.
-          TN_CI_BASE_REF: ${{ github.base_ref }}
-          TN_CI_PULL_NUMBER: ${{ github.event.pull_request.number }}
-        run: node scripts/ci-queue-watch.mjs
+  # PRD-987: the polling `queue-watch` runner is retired. Red legs are reported after the run
+  # completes by `report-ci-reds` in ci-janitor.yml, which holds no runner while the board runs.
 
   # The only required context after protected-develop cutover. Explicit exemptions are not passes.
   # Legacy main contexts stay in place until the owner changes protection after full qualification.
   ci-required:
-    needs: [scope, integration, native-platforms, native-engine, typecheck, lint, test, test-unit, test-native, test-browser, test-playtest, strata, golden-path-template, template-nonvisual, template-engine-cost, golden-path, benchmark, build, build-artifacts, budgets, performance-contracts, supply-chain]
+    needs: [scope, integration, native-platforms, native-engine, typecheck, lint, test, test-unit, test-native, test-browser, test-playtest, strata, golden-path-template, template-nonvisual, golden-path, benchmark, build, build-artifacts, budgets, performance-contracts, supply-chain]
     if: ${{ always() && !github.event.pull_request.draft }}
     runs-on: ${{ (github.event.pull_request.head.repo.fork || !vars.TN_RUNNER_LIGHT) && 'ubuntu-24.04' || vars.TN_RUNNER_LIGHT }}
     # 15, not 5: `fetch-depth: 0` pulls every branch and tag, which takes over five minutes on a
@@ -1889,7 +1846,6 @@ jobs:
       - strata
       - golden-path-template
       - template-nonvisual
-      - template-engine-cost
       - golden-path
       - benchmark
       - build

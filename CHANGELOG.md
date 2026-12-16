@@ -96,6 +96,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- `@threenative/playtest/runner` adds optional trailing arguments (PRD-987): `advanceTimeoutMs` takes
+  `headroomMs`, and `bridgeWaitTimeoutMs`, `connectPlaytestBridge` and `connectPlaytestBridgeTransport`
+  take `software` to widen waits on a declared software adapter (SwiftShader). Existing callers keep
+  the previous defaults.
+
 - Game state types take any object type (PRD-973): `defineGame`, `Scene`, `replay`, `playtest`, `ICtx`, `IGame`,
   `GameStore` and `acceptHotUpdate` constrain `TState extends object` instead of
   `Record<string, unknown>`, so an `interface GameState { ... }` with no index signature compiles. Every

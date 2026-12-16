@@ -232,7 +232,13 @@ async function runDevicePlaytestInternal(
     metrics?.start();
     await target.driver.prepare(endpoint, config.mailboxRoot, scenario.viewport);
     await throwIfAborted(target);
-    bridge = await connectPlaytestBridgeTransport(transport, scenario, config.timeoutMs, target.name);
+    bridge = await connectPlaytestBridgeTransport(
+      transport,
+      scenario,
+      config.timeoutMs,
+      target.name,
+      config.allowSoftwareAdapter === true,
+    );
     await throwIfAborted(target);
     if (bridge === undefined) {
       return failureReport(config, scenario, playtestDiagnostic(

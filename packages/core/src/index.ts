@@ -1564,9 +1564,19 @@ export type {
   IGamePlatformSource,
 } from "./game.js";
 /**
+ * Upload local ripple height, slope and foam to a filtered GPU texture when the field changes.
+ * @situation render a RippleField in a WebGPU water material
+ * @constraint call upload after advancing the field and dispose when the material is removed
+ * @example const map = createRippleMap(ripples);
+ */
+export { createRippleMap } from "./ocean/interaction.js";
+export type { IOceanPhysicsOptions } from "./ocean/interaction.js";
+/**
  * Simulate a spectral ocean — cascaded wave spectra inverse-transformed on the GPU each frame.
  * @situation make an ocean whose surface is the view rather than a background
  * @situation float a boat on waves the GPU is drawing
+ * @situation opt into local wakes and impact splashes with FluidForce3D
+ * @constraint physics.enabled is off by default and requires height readback and explicit hull registration
  * @situation drive a water material from a wave simulation without writing an FFT
  * @situation sail a ship on simulated ocean waves with buoyancy
  * @constraint it draws nothing; the game supplies the mesh, the material and every colour

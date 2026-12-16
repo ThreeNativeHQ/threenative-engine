@@ -9,8 +9,8 @@
  * `defineGame({ telemetry: false })`, `telemetry: { crashReports: false }` in
  * `threenative.config.ts` (the Dev Dashboard's switch, written as `__THREENATIVE_TELEMETRY__`),
  * `TN_TELEMETRY=0` (environment, `?tnTelemetry=0`, `__THREENATIVE_TELEMETRY__`) and
- * `DO_NOT_TRACK=1`. A playtest runner's launch is off unless it asks with `tnTelemetry=1`. The one
- * boot line names the seam that turned it off.
+ * `DO_NOT_TRACK=1`. A playtest runner's or an automated browser's launch is off unless it asks with
+ * `tnTelemetry=1`. The one boot line names the seam that turned it off.
  *
  * What leaves is the event the PRD's schema spells: code, level, scrubbed message, game name, engine
  * version, platform, renderer engine, mode and a per-session id. Never a stack, a URL, a path or a
@@ -141,8 +141,9 @@ export function installTelemetry(options: ITelemetryOptions | undefined): void {
     console.info(`TN_TELEMETRY off (${override})`);
     return;
   }
-  if (playtestRunner() && !readLaunchFlag(ON_FLAG)) {
-    console.info("TN_TELEMETRY off (playtest)");
+  const runner = scriptedRun();
+  if (runner !== undefined && !readLaunchFlag(ON_FLAG)) {
+    console.info(`TN_TELEMETRY off (${runner})`);
     return;
   }
   const platform = telemetryPlatform();
@@ -278,6 +279,21 @@ function playtestRunner(): boolean {
     host.__THREENATIVE_PLAYTEST_RUNNER_EXPECTED__ === true ||
     host.TN_PLAYTEST_ENDPOINT !== undefined
   );
+}
+
+/**
+ * Whether WebDriver, Playwright or Puppeteer drives this page (`navigator.webdriver`, the W3C flag
+ * every one of them sets). Like a playtest runner it is not a player: Studio's build loop drove its
+ * previews on SwiftShader and its watchdog kills and startup timeouts ranked as top faults (0.3.42).
+ */
+function automatedBrowser(): boolean {
+  return (globalThis.navigator as { webdriver?: unknown } | undefined)?.webdriver === true;
+}
+
+/** The kind of scripted run driving this launch, which the boot line names, or undefined for a person. */
+function scriptedRun(): "playtest" | "automation" | undefined {
+  if (playtestRunner()) return "playtest";
+  return automatedBrowser() ? "automation" : undefined;
 }
 
 /**

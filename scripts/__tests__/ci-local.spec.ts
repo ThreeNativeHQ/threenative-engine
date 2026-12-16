@@ -181,6 +181,7 @@ describe("PRD-373 local selection", () => {
       "ci-change-scope.mjs",
       "ci-leg-carry.mjs",
       "ci/classify.mjs",
+      "ci/template-buckets.mjs",
       "ci/reuse.mjs",
       "lib/gh.mjs",
     ]) {
