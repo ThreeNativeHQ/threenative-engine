@@ -81,7 +81,7 @@ describe("run-arm.sh", () => {
       const stub = path.join(pkg, "bin", "leanpi.js");
       writeFileSync(
         stub,
-        `#!/bin/sh\n[ "$1" = trust ] && exit 0\necho "ARGS:$*" > ${seen}\n{ command -v node; command -v pnpm; node --version; pnpm --version; } >> ${seen} 2>&1\n`,
+        `#!/bin/sh\n[ "$1" = trust ] && exit 0\necho "ARGS:$*" > ${seen}\n{ command -v node; command -v pnpm; node --version; pnpm --version; Xvfb -help >/dev/null 2>&1 && echo XVFB:ok || echo XVFB:broken; } >> ${seen} 2>&1\n`,
       );
       chmodSync(stub, 0o755);
       mkdirSync(path.join(modules, ".bin"), { recursive: true });
@@ -118,6 +118,9 @@ describe("run-arm.sh", () => {
         expect(reported).toContain(
           execFileSync("pnpm", ["--version"], { encoding: "utf8" }).trim(),
         );
+        if (spawnSync("sh", ["-c", "command -v Xvfb"]).status === 0) {
+          expect(reported).toContain("XVFB:ok");
+        }
       } finally {
         rmSync(installRoot, { recursive: true, force: true });
       }

@@ -99,6 +99,18 @@ for tool in node pnpm; do
   tool_prefix="$(dirname "$tool_bin")"
   JAIL+=(--ro-bind-try "$tool_bin" "$tool_bin" --ro-bind-try "$tool_prefix" "$tool_prefix")
 done
+# Xvfb can live under a userland prefix as a symlink (~/.local/bin/Xvfb ->
+# ~/.local/opt/xvfb/usr/bin/Xvfb); without its target the arm's own headed playtests refuse to
+# start (wm-platformer-9 reported Xvfb not installed). Bind the shim dir and the real prefix.
+XVFB_PATH="$(command -v Xvfb 2>/dev/null || true)"
+if [ -n "$XVFB_PATH" ]; then
+  XVFB_REAL="$(readlink -f "$XVFB_PATH" 2>/dev/null || true)"
+  [ -n "$XVFB_REAL" ] || XVFB_REAL="$XVFB_PATH"
+  XVFB_DIR="$(dirname "$XVFB_REAL")"
+  XVFB_PREFIX="$(dirname "$XVFB_DIR")"
+  JAIL+=(--ro-bind-try "$(dirname "$XVFB_PATH")" "$(dirname "$XVFB_PATH")"
+    --ro-bind-try "$XVFB_DIR" "$XVFB_DIR" --ro-bind-try "$XVFB_PREFIX" "$XVFB_PREFIX")
+fi
 # The agent's own config, never its history: ~/.pi/agent also holds every past session of every project.
 # Without models-store.json and model.json the model loses its `max` thinking level (VOID run).
 for f in .pi/agent/settings.json .pi/agent/models-store.json .pi/agent/auth.json .pi/agent/trust.json \
