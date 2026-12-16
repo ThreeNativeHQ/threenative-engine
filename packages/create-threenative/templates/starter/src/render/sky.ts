@@ -10,6 +10,7 @@
 // Partly Cloudy (Pure Sky)" by Greg Zaal and Jarod Guest, CC0
 // (https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) — as background, environment and
 // fog colour, with the sun aimed at its photographed sun. `clouds: false` keeps a clear sky.
+import type { ISceneResourceOptions } from "@threenative/core";
 import {
   EquirectangularReflectionMapping,
   FogExp2,
@@ -82,7 +83,8 @@ function setupPhotoSky(scene: Scene, photo: Texture, software: boolean): void {
 
 /**
  * `photo` is only read when `SKY_OPTIONS.sky` is "photo". `fogged` false leaves the sky unfogged;
- * `clouds` false draws the clear atmosphere.
+ * `clouds` false draws the clear atmosphere. With `options.sceneResources`, the generated sky node and
+ * its environment texture are released with the scene generation, in reverse creation order.
  */
 export function setupSky(
   scene: Scene,
@@ -90,17 +92,28 @@ export function setupSky(
   software = false,
   fogged = true,
   clouds = SKY_OPTIONS.clouds,
-): void {
+  options: ISceneResourceOptions = {},
+): () => void {
   if (SKY_OPTIONS.sky === "photo") {
     if (photo === undefined) throw new Error('SKY_OPTIONS.sky "photo" needs assets/sky.jpg loaded');
     setupPhotoSky(scene, photo, software);
-    return;
+    const fog = scene.fog;
+    const fogNode = scene.fogNode;
+    // The photograph is a shared asset: clear the scene's references without disposing it.
+    const dispose = (): void => {
+      if (scene.background === photo) scene.background = null;
+      if (scene.environment === photo) scene.environment = null;
+      if (scene.fog === fog) scene.fog = null;
+      if (scene.fogNode === fogNode) scene.fogNode = null;
+    };
+    return options.sceneResources?.own("sky", dispose, options.ownership) ?? dispose;
   }
   // Height fog only; FogExp2 holds the colour `heightFogNode` reads, at zero density. `createGpuSky`
   // sets that colour from the sky and again whenever the sun moves.
   const fog = new FogExp2(0xffffff, 0);
+  const fogNode = heightFogNode(fog, { ...ATMOSPHERE_FOG }, SUN_DIRECTION);
   scene.fog = fog;
-  scene.fogNode = heightFogNode(fog, { ...ATMOSPHERE_FOG }, SUN_DIRECTION);
+  scene.fogNode = fogNode;
   const { node, environment } = createGpuSky(
     scene,
     SUN_DIRECTION,
@@ -113,10 +126,23 @@ export function setupSky(
   environment.colorSpace = SRGBColorSpace;
   // The analytic sky with its sun disc; a software adapter draws the 64 x 32 bake instead, with no
   // LUT or cloud passes at all.
+  const backgroundNode = software ? null : node.backgroundNode;
   scene.background = environment;
-  scene.backgroundNode = software ? null : node.backgroundNode;
+  scene.backgroundNode = backgroundNode;
   scene.backgroundIntensity = software ? ENVIRONMENT_RANGE : 1;
   // Unreal's sky light: the same sky, so the fill on every shaded face is the sky's colour.
   scene.environment = environment;
   scene.environmentIntensity = ENVIRONMENT_RANGE;
+  // A second setupSky on the same scene replaces these references; this one still disposes its own
+  // GPU targets, and leaves the newer sky's references alone.
+  const dispose = (): void => {
+    if (scene.background === environment) scene.background = null;
+    if (scene.environment === environment) scene.environment = null;
+    if (scene.backgroundNode === backgroundNode) scene.backgroundNode = null;
+    if (scene.fog === fog) scene.fog = null;
+    if (scene.fogNode === fogNode) scene.fogNode = null;
+    node.dispose();
+    environment.dispose();
+  };
+  return options.sceneResources?.own("sky", dispose, options.ownership) ?? dispose;
 }

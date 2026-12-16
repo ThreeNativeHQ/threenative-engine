@@ -36,13 +36,14 @@ Release after the scene's exit hook at the current safe disposal boundary. Drain
 **Status:** PARTIAL
 
 - [ ] Generated post and lighting setup releases correctly with the mirrored exit calls removed. proof: `pnpm exec vitest run packages/create-threenative/__tests__/starter-post-restart.spec.ts` and `pnpm test:templates` exercising migrated kits. Starter restart spec passed (2 tests). Template sweep pending.
+- [x] Starter's generated sky node is owned by the scene generation, registered from both `setupSky` calls in `load()` and `enter()`. proof: `pnpm exec vitest run packages/create-threenative/__tests__/atmosphere-sky.spec.ts` (2 new sky-ownership cases, 11 tests passed) and AC-1 below (20 restarts, VRAM peak 2392 MiB, no OOM).
 
 ## Acceptance Criteria
 
 Extend starter's restart-loading scenario with generation counters. After warmup compare live owned resources at the same frame after each restart. Apply the [visual check](README.md#how-to-qualify-a-default).
 
-- [ ] AC-1 [local] Browser returns to the same live count after each of 20 restarts. proof: `node packages/playtest/dist/runner/cli.js "$scenario" --url "$url" --browser-recipe webgpu --headed`.
-- [ ] AC-2 [local] Built desktop starter passes the same restart invariant. proof: `node packages/playtest/dist/runner/cli.js "$scenario" --target desktop`.
+- [x] AC-1 [local] Browser returns to the same live count after each of 20 restarts. proof: `node packages/playtest/dist/runner/cli.js "$scenario" --url "$url" --browser-recipe webgpu --headed`. `playtests/restart-loading.playtest.json` exit 0 on nvidia turing WebGPU (headed, adapter checked): `sceneGeneration` 0→20, `sceneResourcesLive`/`sceneResourcesTotalLive` 4 at `play-scene-loads` and every `restarted-N`, `loadLowest` 0, `status` playing ×20; VRAM peak 2392 MiB (origin/develop baseline: `TN_PLAYTEST_PAGE_CRASHED` at 7784 MiB). Visual check ([README](README.md#how-to-qualify-a-default)): two headed WebGPU runs per arm, adapter verified, fresh judge NEUTRAL for spawn and post-restart in both runs.
+- [x] AC-2 [local] Built desktop starter passes the same restart invariant. proof: `node packages/playtest/dist/runner/cli.js "$scenario" --target desktop`. `native-playtests/restart-loading.playtest.json` exit 0 on RTX 2080 (nvidia turing): `sceneGeneration` 0→20, `sceneResourcesLive`/`sceneResourcesTotalLive` 4 and `status` playing at every labelled step across 20 restarts.
 
 ## Non-Goals
 

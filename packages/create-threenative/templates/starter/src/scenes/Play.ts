@@ -112,7 +112,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     this.#sky = sky;
     // The cloud noise is the same every run of this build: generate it once, then read it back.
     primeCloudTextures(await ctx.assets.memo("clouds", () => cloudTextures()));
-    setupSky(ctx.scene, sky, ctx.renderer.softwareAdapter !== undefined);
+    setupSky(ctx.scene, sky, ctx.renderer.softwareAdapter !== undefined, undefined, undefined, ctx);
     this.#environmentSample = await sampleEnvironment(ctx.renderer.raw, ctx.scene, {
       web: getPlatform().runtime === "web",
       rendererKind: ctx.renderer.kind,
@@ -241,7 +241,14 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     const audio = ctx.entities.add("audio", new AudioBus({ camera: ctx.camera }));
     const pickupAudio = ctx.assets.audio("pickup.wav");
     void pickupAudio.catch(() => undefined);
-    setupSky(ctx.scene, this.#sky, ctx.renderer.softwareAdapter !== undefined);
+    setupSky(
+      ctx.scene,
+      this.#sky,
+      ctx.renderer.softwareAdapter !== undefined,
+      undefined,
+      undefined,
+      ctx,
+    );
     // isMobile() arrives as an argument because src/render/ imports no framework package:
     // the platform decision is made here, in portable game code, exactly like createRandom.
     const { key } = setupLighting(
