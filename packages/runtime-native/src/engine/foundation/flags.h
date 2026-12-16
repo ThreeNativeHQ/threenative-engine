@@ -62,7 +62,6 @@ inline constexpr Flag PlayerKeys{"TN_PLAYER_KEYS", Read::Live};
 inline constexpr Flag Home{"HOME", Read::Live};
 inline constexpr Flag PlayerMetrics{"TN_PLAYER_METRICS", Read::Live};
 inline constexpr Flag PlayerCountedStartup{"TN_PLAYER_COUNTED_STARTUP", Read::Live};
-inline constexpr Flag AssetMemo{"TN_ASSET_MEMO", Read::Live};  // `0` bypasses the derived-asset store
 inline constexpr Flag ReplayDrainStorage{"TN_REPLAY_DRAIN_STORAGE", Read::Live};
 inline constexpr Flag PlayerGpuTiming{"TN_PLAYER_GPU_TIMING", Read::Live};
 inline constexpr Flag PlayerMainThreadCpu{"TN_PLAYER_MAIN_THREAD_CPU", Read::Live};
