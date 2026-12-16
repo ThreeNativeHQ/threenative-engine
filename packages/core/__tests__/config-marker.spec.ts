@@ -40,11 +40,31 @@ describe("a game starts only when a supported route initialized it", () => {
     expect(assertThreeNativeInit().route).toBe("standalone");
   });
 
-  it("refuses a core-only page, naming the create-threenative command and the standalone route", () => {
+  it("refuses a core-only page, naming the create-threenative command and the one-file guides", () => {
     vi.stubGlobal("__TN_INIT__", undefined);
-    expect(() => assertThreeNativeInit()).toThrow(
-      /^TN_CONFIG_MISSING[\s\S]*npm create threenative@latest[\s\S]*threenative\(\)[\s\S]*route: "standalone"/u,
+    let message = "";
+    try {
+      assertThreeNativeInit();
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toMatch(
+      /^TN_CONFIG_MISSING[\s\S]*npm create threenative@latest[\s\S]*threenative\(\)[\s\S]*no-build\.md/u,
     );
+    // No line an agent on a core-only install could paste to skip the setup.
+    expect(message).not.toContain('route: "standalone"');
+  });
+
+  it("warns on each standalone start, past the quiet markers that hide TN_ info lines", async () => {
+    vi.stubGlobal("__TN_INIT__", { game: "one-file", route: "standalone" });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const game = defineGame({ initialState: {}, scenes: { idle: Idle }, start: "idle" });
+    // No renderer in node: the start fails after the gate, which is all this case needs.
+    await game.start().catch(() => undefined);
+    expect(warn.mock.calls.some(([line]) => String(line).startsWith("TN_CONFIG_STANDALONE"))).toBe(
+      true,
+    );
+    warn.mockRestore();
   });
 
   it("does not take a game name alone as initialization", () => {

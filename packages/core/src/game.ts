@@ -744,8 +744,10 @@ class GameImpl<TState extends object, TPhysics> implements IGame<TState, TPhysic
 
   async #launch(): Promise<void> {
     // Before any renderer, canvas or asset: a game that only installed core fails here, by name.
+    // A warning, like every other named override's report: quiet markers move TN_ info lines to
+    // console.debug, which would hide it.
     if (assertThreeNativeInit().route === "standalone")
-      console.info(
+      console.warn(
         "TN_CONFIG_STANDALONE: this page runs the standalone route, so no threenative.config.ts applies (no asset cook, no protected model names, no project settings). A project uses create-threenative instead.",
       );
     const startup = await startGameWorld(this.#boot);

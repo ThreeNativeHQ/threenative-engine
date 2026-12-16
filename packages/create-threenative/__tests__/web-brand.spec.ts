@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 import {
   createWebBrandPlugin,
+  withBootGlobals,
   withBootSplash,
   withBuildId,
   withEnginePreload,
@@ -300,6 +301,20 @@ describe("web branding adapter", () => {
       '<script>globalThis.__TN_INIT__ = {"route":"project","game":"Branded \\u003cQuest>"}; globalThis.__TN_GAME__ = "Branded \\u003cQuest>"; globalThis.__TN_ENGINE__ = "threenative"; </script>',
     );
     expect(html.indexOf("__TN_GAME__")).toBeLessThan(html.indexOf('type="module"'));
+  });
+
+  it("writes a game name with a replacement pattern in it as text, so the init record survives", () => {
+    const html = withBootGlobals(
+      '<head><script type="module" src="/src/main.ts"></script></head>',
+      {
+        app: { name: "Cash $'n $& Carry" } as never,
+        engine: "threenative",
+      },
+    );
+    expect(html).toContain(
+      'globalThis.__TN_INIT__ = {"route":"project","game":"Cash $\'n $& Carry"};',
+    );
+    expect(html.match(/<script/gu)).toHaveLength(2);
   });
 
   it("turns the dev-run crash reporter off when telemetry.crashReports is false (PRD-918)", async () => {

@@ -164,7 +164,8 @@ export async function bundleNativeEngine({ entry, outfile, boot = true, define =
   if (project !== undefined) {
     if (!existsSync(resolve(project, "threenative.config.ts")))
       throw new Error(`TN_CONFIG_MISSING: '${resolve(project)}' has no threenative.config.ts, and a game does not build or start without it. Scaffold one with \`npm create threenative@latest\` and build with \`threenative build\`.`);
-    gameName ??= JSON.parse(readFileSync(resolve(project, "package.json"), "utf8")).name ?? nodePath.basename(resolve(project));
+    const manifest = resolve(project, "package.json");
+    gameName ??= (existsSync(manifest) ? JSON.parse(readFileSync(manifest, "utf8")).name : undefined) ?? nodePath.basename(resolve(project));
   }
   // React and its reconciler branch on `process.env.NODE_ENV`; the player has no `process` (Vite defines it
   // on the desktop path, bundle.mjs). A caller's own define wins.

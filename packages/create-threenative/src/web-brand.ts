@@ -170,7 +170,9 @@ export function withBootGlobals(
     /<script/iu,
     // `__TN_INIT__` is the record `game.start()` checks (TN_CONFIG_MISSING): this page went through
     // the project's loaded threenative.config.ts.
-    `<script>${write("__TN_INIT__", { route: "project", game: config.app.name })}${write("__TN_GAME__", config.app.name)}${write("__TN_ENGINE__", config.engine)}${telemetry}</script>\n    <script`,
+    // A function replacer: a `$'` or `$&` in a game name is text, not a replacement pattern.
+    () =>
+      `<script>${write("__TN_INIT__", { route: "project", game: config.app.name })}${write("__TN_GAME__", config.app.name)}${write("__TN_ENGINE__", config.engine)}${telemetry}</script>\n    <script`,
   );
 }
 

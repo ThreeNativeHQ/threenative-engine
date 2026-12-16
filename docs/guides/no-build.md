@@ -183,7 +183,7 @@ slow network, ship a bundled build: `pnpm build:web` in a generated project.
 
 - `game.start()` refuses a page with no init record (`TN_CONFIG_MISSING`). A generated project and
   the Zero Build file write the record for you. This page has no project, so the one-line script in
-  `<head>` declares the standalone route. Keep it. Core reports each standalone start with
+  `<head>` declares the standalone route. Keep it. Each standalone start warns
   `TN_CONFIG_STANDALONE`: no `threenative.config.ts` applies, so assets are not cooked. A project
   installed from npm does not use this line; it uses `pnpm create threenative`.
 - The start scene declares `static initialState`. Without it, `defineGame` throws

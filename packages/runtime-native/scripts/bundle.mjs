@@ -251,7 +251,8 @@ async function bundleProject(project, entryPoint, outputPath, target, nativeBack
   if (brand.gameName === undefined) {
     // The config's own `app.name` defaults to the package name; this only labels telemetry and
     // writes the marker core's `game.start()` checks.
-    brand = { ...brand, gameName: JSON.parse(readFileSync(join(absoluteProject, 'package.json'), 'utf8')).name ?? basename(absoluteProject) };
+    const manifest = join(absoluteProject, 'package.json');
+    brand = { ...brand, gameName: (existsSync(manifest) ? JSON.parse(readFileSync(manifest, 'utf8')).name : undefined) ?? basename(absoluteProject) };
   }
   // Vite's CLI supplies this default; its JavaScript API does not. Native bundling uses the API,
   // so without an explicit default CommonJS packages such as React select their development
