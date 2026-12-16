@@ -1,5 +1,6 @@
 // The owned engine consumes verified TNPK entries, never browser loaders or network fallbacks.
 import { createAssetMemo } from "../../../../core/src/asset-memo.ts";
+import { assetTraceEnabled, nextAssetTraceId, traceAssetSpan, traceClockMs } from "../../../../core/src/asset-trace.ts";
 import { audio } from "./core-audio.mjs";
 
 // Desktop starts from its installed TNPK, so there is no browser manifest or raw ASTC probe.
@@ -42,18 +43,41 @@ export function createAssetLoader(options = {}) {
     if (!copy && cache.has(key)) return cache.get(key);
     progress.requested++;
     pending.add(path);
+    // PRD-991: core's opt-in TN_ASSET records, same shape as the web loader's. The package read and
+    // the C++ glTF decode run inside one synchronous loadAsset call, so the parse span ends there.
+    const traced = assetTraceEnabled();
+    const trace = traced ? { bytes: 0, id: nextAssetTraceId(), startMs: traceClockMs(), via: "unknown",
+      startup: globalThis.__TN_STARTUP_READY__ !== true } : undefined;
+    const child = (stage, startMs, endMs) => traceAssetSpan({ endMs, kind, path, stage, startMs,
+      ...(trace.startup ? { parent: trace.id } : {}) });
     const result = Promise.resolve().then(() => {
       const [record, via] = read(kind, path);
       if (kind === "model") {
         modelDecode.parses++;
         if (typeof record.modelDecodeMs === "number") modelDecode.parseMs += record.modelDecodeMs;
       }
+      if (trace) {
+        trace.bytes = record.bytes;
+        trace.via = via;
+        const readEnd = traceClockMs();
+        if (kind === "model" && typeof record.modelDecodeMs === "number")
+          child("parse", Math.max(trace.startMs, readEnd - record.modelDecodeMs), readEnd);
+      }
       progress.requestedBytes += record.bytes;
       progress.settledBytes += record.bytes;
       resolved.set(path, { url: record.url, via });
       // Audio is a Buffer entry of encoded bytes; the shared context decodes it, as three's AudioLoader does.
-      return kind === "audio" ? audio.AudioContext.getContext().decodeAudioData(record.value) : record.value;
-    }).finally(() => { pending.delete(path); progress.settled++; });
+      if (kind !== "audio") return record.value;
+      const decodeStart = trace ? traceClockMs() : 0;
+      const decoded = audio.AudioContext.getContext().decodeAudioData(record.value);
+      return trace ? Promise.resolve(decoded).then((buffer) => { child("decode", decodeStart, traceClockMs()); return buffer; }) : decoded;
+    }).finally(() => {
+      pending.delete(path);
+      progress.settled++;
+      // The installed package is the only byte source here: no persistent byte cache, so `off`.
+      if (trace) traceAssetSpan({ bytes: trace.bytes, cache: "off", endMs: traceClockMs(), id: trace.id, kind, path,
+        source: trace.via, stage: "asset", startMs: trace.startMs, ...(trace.startup ? { parent: "reveal" } : {}) });
+    });
     if (!copy) cache.set(key, result);
     result.catch(() => { if (cache.get(key) === result) cache.delete(key); });
     return result;

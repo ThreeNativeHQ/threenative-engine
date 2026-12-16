@@ -1,5 +1,6 @@
 import { type Object3D, Scene as ThreeScene, Vector2 } from "three";
 import { installApplicationLifecycle, quitGame } from "./app-lifecycle.js";
+import { assetTraceEnabled, traceAssetSpan } from "./asset-trace.js";
 import { createAssetLoader, manifestNeedsRawAstc, preloadAssetManifest } from "./assets.js";
 import { AutoBatch } from "./auto-batch.js";
 import { CanvasLayer } from "./canvas-layer.js";
@@ -786,6 +787,7 @@ export async function startGameWorld<TState extends object, TPhysics>(
     let failure: string | undefined;
     let heldFailure: unknown;
     let heldFailed = false;
+    const traceStart = assetTraceEnabled() ? now() : undefined;
     try {
       projection.reconcile();
       // The frame loop's own walk, run here too because the warm-up draws before that loop does.
@@ -834,6 +836,18 @@ export async function startGameWorld<TState extends object, TPhysics>(
       };
     }
     if (stamp) timeline.compileSettledMs ??= now();
+    // PRD-991: the pipeline compile as one span on the opt-in startup trace, so the readiness
+    // remainder names compile time instead of leaving it unexplained. A held pass still holds
+    // readiness on its completion; that wait is outside this span.
+    if (traceStart !== undefined)
+      traceAssetSpan({
+        endMs: now(),
+        kind: "pipeline",
+        ...(progress.projectionSettled ? {} : { parent: "reveal" as const }),
+        path: marker,
+        stage: "compile",
+        startMs: traceStart,
+      });
     console.log(
       `${marker}:${JSON.stringify(
         report === undefined
@@ -1345,6 +1359,7 @@ export async function startScenes<TState extends object, TPhysics>(
     // start, so the failure is reported and boot carries on.
     let report: IWarmUpReport | undefined;
     let failure: string | undefined;
+    const traceStart = assetTraceEnabled() ? now() : undefined;
     try {
       projection.reconcile();
       // Same walk as the held warm-up above: the explicit warm-up also draws before the frame
@@ -1363,6 +1378,16 @@ export async function startScenes<TState extends object, TPhysics>(
     }
     game.renderer.warmUpSettled?.();
     startup.warmUpStatus = startupWarmUpReport(report);
+    // PRD-991: the explicit warm-up runs before the loop starts, so readiness always waits on it.
+    if (traceStart !== undefined)
+      traceAssetSpan({
+        endMs: now(),
+        kind: "pipeline",
+        parent: "reveal",
+        path: "TN_WARMUP",
+        stage: "compile",
+        startMs: traceStart,
+      });
     // One greppable line on every platform, so a device lane reads what the warm-up did without
     // instrumenting anything -- including the cases where it could do nothing, ran out of
     // budget, or threw.

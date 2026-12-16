@@ -28,6 +28,12 @@ import {
   createAssetCache,
 } from "./asset-cache.js";
 import { type AssetMemo, createAssetMemo } from "./asset-memo.js";
+import {
+  type AssetTraceStage,
+  assetTraceEnabled,
+  nextAssetTraceId,
+  traceAssetSpan,
+} from "./asset-trace.js";
 import { TN_VIRTUAL_GEOMETRY, VirtualGeometryPlugin } from "./clustered-mesh.js";
 import { compressedFormatFor } from "./compressed-texture-preparation.js";
 import { localTrs } from "./engine-hooks.js";
@@ -922,6 +928,7 @@ async function loadBitmapTexture(
   cache: ReturnType<typeof createAssetCache>,
   expectedBytes: number | undefined,
   priority: AssetPriority,
+  onDecoded?: (startMs: number, endMs: number) => void,
 ): Promise<Texture> {
   let data: ArrayBuffer;
   try {
@@ -938,7 +945,7 @@ async function loadBitmapTexture(
     ((renderer as { isWebGPURenderer?: boolean }).isWebGPURenderer === true &&
       !isWebGLFallbackRenderer(renderer));
   const debug = debugRequested();
-  const start = debug ? performanceNow() : 0;
+  const start = debug || onDecoded !== undefined ? performanceNow() : 0;
   const pending = flipsAtUpload
     ? createImageBitmap(blob)
     : createImageBitmap(blob, { imageOrientation: "flipY" });
@@ -948,6 +955,7 @@ async function loadBitmapTexture(
     countDebug(`textureDecode.${url}DispatchMs`, elapsed, "loading", url, "ms");
   }
   const bitmap = await pending;
+  onDecoded?.(start, performanceNow());
   if (debug) {
     const caller = "loadBitmapTexture (all URLs)";
     const elapsed = performanceNow() - start;
@@ -962,19 +970,9 @@ async function loadBitmapTexture(
   return texture;
 }
 
-/** True when the caller asked for per-asset timing; read once per settle, not per frame. */
-function assetTraceEnabled(): boolean {
-  // quality-allow: the playtest runner sets this global by its exact name.
-  // biome-ignore lint/style/useNamingConvention: a global the playtest runner sets by this exact name.
-  return (globalThis as { __TN_ASSET_TRACE__?: unknown }).__TN_ASSET_TRACE__ === true;
-}
-
 function performanceNow(): number {
   return globalThis.performance?.now() ?? Date.now();
 }
-
-/** Request ids on the opt-in startup trace, unique across every loader in a scene. */
-let traceRequestId = 0;
 
 function resourcePathOf(url: string): string {
   const slash = url.lastIndexOf("/");
@@ -1704,11 +1702,18 @@ export function createAssetLoader(
     }
     entry.resident = entry.tail;
   };
-  const loadStreamedKtx2 = async (url: string, owner: IAssetEntry): Promise<Texture> => {
+  const loadStreamedKtx2 = async (
+    url: string,
+    owner: IAssetEntry,
+    path: string,
+  ): Promise<Texture> => {
     // The decoder's first use imports and probes it: overlap that with the first Range read.
     const opened = textureStream(url, owner);
     const [shared, stream] = await Promise.all([ktx2Decoder(url), opened]);
+    const decodeStart = performanceNow();
     let texture = await parseKtx2(shared, stream.file());
+    if (owner.traceId > 0)
+      traceChild(owner, "decode", "texture", path, decodeStart, performanceNow());
     assertAstcTexture(shared, texture, url);
     if (!stream.ranged || stream.residentLevels >= stream.index.levelCount) {
       // Nothing left to read: holding it would keep a second copy of the file for the session.
@@ -2251,6 +2256,28 @@ export function createAssetLoader(
     return files;
   };
 
+  /**
+   * A sub-stage span inside a traced request. Only a required startup request's span waits on its
+   * asset record; a background one stays parentless so it can never orphan a required parent.
+   */
+  const traceChild = (
+    owner: IAssetEntry,
+    stage: AssetTraceStage,
+    kind: string,
+    path: string,
+    startMs: number,
+    endMs: number,
+  ): void => {
+    traceAssetSpan({
+      endMs,
+      kind,
+      ...(owner.onStartupPath ? { parent: owner.traceId } : {}),
+      path,
+      stage,
+      startMs,
+    });
+  };
+
   const cached = <T>(
     kind: string,
     path: string,
@@ -2305,7 +2332,7 @@ export function createAssetLoader(
     // only place that sees every settle. Set `globalThis.__TN_ASSET_TRACE__ = true` before boot.
     const traced = assetTraceEnabled();
     const traceStart = traced ? performanceNow() : 0;
-    const traceId = traced ? ++traceRequestId : 0;
+    const traceId = traced ? nextAssetTraceId() : 0;
     const entry: IAssetEntry = {
       disposed: false,
       kind: kind as AssetKind,
@@ -2352,22 +2379,19 @@ export function createAssetLoader(
           });
       });
       if (traced) {
-        const traceEnd = performanceNow();
-        console.log(
-          `TN_ASSET:${JSON.stringify({
-            bytes: weight,
-            clock: "performance",
-            endMs: traceEnd,
-            id: traceId,
-            kind,
-            ms: Math.round((traceEnd - traceStart) * 10) / 10,
-            ...(entry.onStartupPath ? { parent: "reveal" } : {}),
-            path,
-            source: resolvedAssets.get(path)?.via ?? "unknown",
-            stage: "asset",
-            startMs: traceStart,
-          })}`,
-        );
+        const outcome = entry.url === undefined ? undefined : assetCache.outcomeOf(entry.url);
+        traceAssetSpan({
+          bytes: weight,
+          cache: outcome ?? (assetCache.enabled ? "unknown" : "off"),
+          endMs: performanceNow(),
+          id: traceId,
+          kind,
+          ...(entry.onStartupPath ? { parent: "reveal" as const } : {}),
+          path,
+          source: resolvedAssets.get(path)?.via ?? "unknown",
+          stage: "asset",
+          startMs: traceStart,
+        });
       }
     };
     entry.promise.then(note, note);
@@ -2667,23 +2691,17 @@ export function createAssetLoader(
             if (root !== undefined) widenNormalizedScalars(root);
             const parseEnd = performanceNow();
             modelDecode.parseMs += parseEnd - parseStart;
-            if (traceParse) {
-              console.log(
-                `TN_ASSET:${JSON.stringify({
-                  clock: "performance",
-                  endMs: parseEnd,
-                  id: ++traceRequestId,
-                  kind: "model",
-                  ms: Math.round((parseEnd - parseStart) * 10) / 10,
-                  // Only a required startup parse may wait on the asset record; a background or
-                  // post-reveal-upgrade parse stays parentless so it can never orphan a parent.
-                  ...(streamedUpgrade || !owner.onStartupPath ? {} : { parent: owner.traceId }),
-                  path,
-                  stage: "parse",
-                  startMs: parseStart,
-                })}`,
-              );
-            }
+            // A post-reveal upgrade's parse stays parentless, like any background span.
+            if (traceParse && !streamedUpgrade)
+              traceChild(owner, "parse", "model", path, parseStart, parseEnd);
+            else if (traceParse)
+              traceAssetSpan({
+                endMs: parseEnd,
+                kind: "model",
+                path,
+                stage: "parse",
+                startMs: parseStart,
+              });
             // Built here, after both widenings, so the derived levels share the widened base
             // attributes instead of pinning the quantized ones.
             if (root !== undefined && discreteLod !== undefined)
@@ -3022,7 +3040,7 @@ export function createAssetLoader(
         // or hash suffix included) goes through the shared KTX2 loader, everything else stays on
         // TextureLoader.
         if (/\.ktx2(?:$|[?#])/iu.test(url)) {
-          return streamTextures ? loadStreamedKtx2(url, owner) : loadCompiledKtx2(url);
+          return streamTextures ? loadStreamedKtx2(url, owner, path) : loadCompiledKtx2(url);
         }
         if (typeof createImageBitmap === "function") {
           const expected = await bytesOf(path);
@@ -3032,6 +3050,9 @@ export function createAssetLoader(
             assetCache,
             expected > 0 ? expected : undefined,
             priority,
+            owner.traceId > 0
+              ? (startMs, endMs) => traceChild(owner, "decode", "texture", path, startMs, endMs)
+              : undefined,
           );
         }
         const { TextureLoader: Loader } = await import("three");

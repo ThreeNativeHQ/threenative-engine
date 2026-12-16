@@ -242,6 +242,8 @@ describe("IAssetLoader", () => {
         path: "traced.glb",
         stage: "asset",
       });
+      // No byte cache in a bare node load: the outcome is `off`, never a guessed hit or miss.
+      expect(payload.cache).toBe("off");
       expect(payload.id).toBeTypeOf("number");
       expect(Number.isFinite(payload.ms)).toBe(true);
       expect(payload.endMs).toBeGreaterThanOrEqual(payload.startMs);
