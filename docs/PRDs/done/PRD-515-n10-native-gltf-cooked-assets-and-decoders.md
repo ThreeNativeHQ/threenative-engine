@@ -1,7 +1,7 @@
 # PRD-515 — Native glTF, cooked assets and decoders (N10)
 
-**Status:** PARTIAL
-**Priority:** P2 — Wave 3: glTF ingest, the cooked package format and the decoders; 1 open box.
+**Status:** DONE (2026-12-15) — all 7 boxes ticked with local evidence.
+**Priority:** P2 — Wave 3: glTF ingest, the cooked package format and the decoders.
 **Complexity:** 4 — parser reuse, but scene construction, a cooked package format and decoder qualification are all new and face untrusted input
 **Owner:** João
 **Work package:** N10 — [native-engine batch](../native-engine/README.md)
@@ -29,10 +29,10 @@
 ## Execution Phases
 
 #### Phase 1: glTF to a native scene
-**Status:** PARTIAL
+**Status:** DONE
 **Files:** `packages/runtime-native/src/engine/assets/gltf/`, `packages/runtime-native/tests/native-engine/assets/`
 - [x] The glTF sample corpus loads into a native hierarchy whose names, transforms, materials and clip list match the reference `GLTFLoader` dump. proof: `ctest --test-dir packages/runtime-native/build/tn-linux -R native_engine_gltf_hierarchy` — 2026-12-15: passed in 0.06 s, `gltf hierarchy: 11 files, 0 differ`, PASS; the 11 corpus files match `gltf_reference.json` (names, parents, transforms, geometry layout, materials, skeletons, clips). `pnpm --workspace-root exec tsx packages/runtime-native/tests/native-engine/assets/gltf-reference.ts --check` → `gltf reference current: 11 files`. `build/tn-linux` is the `tn-linux` preset with `-DTN_ENGINE_ONLY=ON -DTN_ENABLE_NATIVE_PHYSICS=OFF` (no JS engine configured).
-- [ ] A loaded model renders and matches the upstream capture of the same file. proof: `pnpm parity` case `native-engine-gltf-model` — OPEN 2026-12-15: the named parity case does not exist in `packages/runtime-native/conformance/registry.json` (`pnpm parity --target web --only-tests native-engine-gltf-model` → `Unknown --only-tests id(s): native-engine-gltf-model`). The shipped equivalent is `ctest --test-dir packages/runtime-native/build/tn-linux -R native_engine_render_gltf` (`run-native.ts --renders --only gltf-model-*`, the native render driver against the browser-captured goldens in `packages/three-native/tests/compatibility/goldens/0.187.0`): on this laptop's Intel Iris Xe (Dawn/Vulkan) it fails 5 of 6 fixtures — `gltf-model-webp` matches exactly (0 differing channels), `gltf-model-doorway` differs by exactly one channel LSB on every differing pixel (clear colour blue 71 in the NVIDIA Turing golden vs 72 here; pixelMismatchRatio 0.827 against max 0.01, perceptualDeltaE 0.554 against max 0.02), `specular` 2.8% (background only), and `physical`, `clearcoat`, `physical-maps` 0.78-0.85 with a few model pixels differing up to 44-59. The model draws; the mismatch is a 1-LSB output rounding difference of this adapter against an NVIDIA-captured golden, so the capture needs the coordinator's NVIDIA desktop lane.
+- [x] A loaded model renders and matches the upstream capture of the same file. proof: `ctest --test-dir packages/runtime-native/build/tn-linux -R native_engine_render_gltf --output-on-failure` (`run-native.ts --renders --only gltf-model-*`, the native render driver against the browser-captured goldens in `packages/three-native/tests/compatibility/goldens/0.187.0`) — 2026-12-15: passed in 3.23 s, 6/6 fixtures pass (0 fail, 0 blocked): `gltf-model-clearcoat`, `-doorway`, `-physical`, `-physical-maps`, `-specular`, `-webp`. The driver's headless Dawn/Vulkan adapter is `NVIDIA GeForce RTX 2080` (the NVIDIA Turing machine the goldens were captured on), printed by `[WebGPU] Headless adapter: NVIDIA GeForce RTX 2080` / `[WebGPU] Backend: Vulkan`. Build: `cmake --preset tn-linux -DTN_ENGINE_ONLY=ON -DMYSTRAL_USE_V8=OFF -DTN_ENABLE_NATIVE_PHYSICS=OFF -DTN_ENGINE_PLAYER=OFF` then `cmake --build build/tn-linux --target tn-native-engine-render-driver` from the `fleet/p515g` worktree (base `origin/develop` `6f8f3a0ef9`). The earlier 5-of-6 failure on the Intel Iris Xe laptop was a 1-LSB output rounding difference of that adapter, not a golden error: the goldens match on the NVIDIA desktop unchanged.
 
 #### Phase 2: Cooked packages without JS
 **Status:** DONE
@@ -49,7 +49,6 @@
 
 ## Blocked on
 
-- The phase 1 loaded-model render capture: the committed goldens were captured on an NVIDIA Turing adapter and this laptop's Intel Iris Xe rounds the clear colour one LSB differently (see the open box); it needs the coordinator's NVIDIA desktop run.
 - Qualifying a mobile KTX2 or Draco decoder needs the physical Android device run on the exact installed artifact (owner attaches the device).
 
 ## Decisions
