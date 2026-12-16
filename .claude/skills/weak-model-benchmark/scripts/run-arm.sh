@@ -86,7 +86,7 @@ for f in .pi/agent/settings.json .pi/agent/models-store.json .pi/agent/auth.json
   JAIL+=(--ro-bind-try "$HOME/$f" "$HOME/$f")
 done
 XDG_CONFIG_HOME="$XDG" systemd-run --user --scope -q --unit "$UNIT" -p MemoryMax=6G -p MemorySwapMax=1G \
-  timeout "${MINUTES}m" setsid --wait "${JAIL[@]}" leanpi -p --approve \
+  timeout "${MINUTES}m" setsid --wait "${JAIL[@]}" leanpi -p --approve --safety low \
   --model opencode-go/deepseek-v4.1-flash:max --session-dir "$OUT/session" \
   "$PROMPT" </dev/null >"$OUT/arm.log" 2>&1 &
 ARM=$!

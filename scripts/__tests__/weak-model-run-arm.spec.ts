@@ -73,7 +73,7 @@ describe("run-arm.sh", () => {
       const stub = path.join(pkg, "bin", "leanpi.js");
       writeFileSync(
         stub,
-        `#!/bin/sh\n[ "$1" = trust ] && exit 0\n{ command -v node; command -v pnpm; node --version; pnpm --version; } > ${seen} 2>&1\n`,
+        `#!/bin/sh\n[ "$1" = trust ] && exit 0\necho "ARGS:$*" > ${seen}\n{ command -v node; command -v pnpm; node --version; pnpm --version; } >> ${seen} 2>&1\n`,
       );
       chmodSync(stub, 0o755);
       mkdirSync(path.join(modules, ".bin"), { recursive: true });
@@ -96,6 +96,14 @@ describe("run-arm.sh", () => {
           encoding: "utf8",
         });
         const reported = readFileSync(seen, "utf8");
+        const args =
+          reported
+            .split("\n")[0]
+            ?.replace(/^ARGS:/u, "")
+            .split(" ") ?? [];
+        // leanpi 0.1.33's built-in permissions refuse every shell call in -p mode when the user
+        // defaults are empty; the arm research needs the no-prompt profile it used to inherit.
+        expect(args).toEqual(expect.arrayContaining(["-p", "--approve", "--safety", "low"]));
         expect(reported).toContain(
           execFileSync("node", ["--version"], { encoding: "utf8" }).trim(),
         );
