@@ -808,6 +808,30 @@ describe("perf-live", () => {
       expect(banner).not.toContain("WINNING");
     });
 
+    it("shows only verified Strata measurements and escapes run notes", async () => {
+      const record = {
+        schemaVersion: 1,
+        updated: "2026-12-15T00:00:00Z",
+        status: "blocked",
+        next: "<img>",
+        runs: [{ id: "walk", decision: "invalid", reason: "no hardware" }],
+      };
+      const tab = async (runs: unknown) =>
+        ledgerTab("strata", await ledgerFile(JSON.stringify({ ...record, runs })));
+      const pending = await tab(record.runs);
+      expect(pending).toContain("Baseline pending");
+      expect(pending).toContain("&lt;img&gt;");
+      expect(pending).toContain("no hardware");
+      const sample = { id: "A", decision: "baseline", reason: "walk passed", p50: 12, p95: 18 };
+      expect(await tab([sample])).toContain("18.00 ms");
+      expect(await tab([sample, { ...sample, id: "B", decision: "reject", p50: 15 }])).toContain(
+        "-25.0%",
+      );
+      expect(await tab([{ ...sample, p50: 0 }])).toContain("invalid");
+      expect(await tab([{ ...sample, p95: 9 }])).toContain("invalid");
+      expect(await ledgerTab("strata", "/nonexistent/results.json")).toContain("pending");
+    });
+
     it("renders the CI speed and asset perf ledgers live", async () => {
       const empty = '{"schemaVersion":1,"iterations":[]}';
       const ci = await ledgerTab("ci-speed", await ledgerFile(empty));
