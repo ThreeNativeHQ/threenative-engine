@@ -20,6 +20,8 @@ export interface IMemorySample {
   readonly rssBytes?: number;
   /** The host's own high-water mark (`VmHWM`), which sees peaks between two labelled steps. */
   readonly rssPeakBytes?: number;
+  /** Pages the kernel swapped out of the player: a resident set that read low. */
+  readonly swapBytes?: number;
 }
 
 export interface IRestartSummary {
@@ -67,6 +69,10 @@ export function restartSummary(samples: readonly IMemorySample[], key: MemoryKey
     return reading(sample);
   };
   const reading = (sample: IMemorySample): number => {
+    if (key === "rssBytes" && (sample.swapBytes ?? 0) > 0)
+      throw new Error(
+        `TN_RESTART_MEMORY_SWAPPED: ${sample.label} had ${sample.swapBytes} bytes swapped out, so its resident set reads low; rerun on a host with free memory.`,
+      );
     const value = sample[key];
     if (typeof value !== "number" || !Number.isFinite(value) || value <= 0)
       throw new Error(

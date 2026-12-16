@@ -17,6 +17,8 @@ export interface IMemorySample {
   readonly workerJsHeapBytes?: number;
   readonly rssBytes?: number;
   readonly rssPeakBytes?: number;
+  /** `VmSwap`: resident pages the kernel moved out, which make `rssBytes` read low. */
+  readonly swapBytes?: number;
 }
 
 const BYTES_PER_MB = 1024 * 1024;
@@ -33,8 +35,15 @@ export function recordMemorySample(file: string, sample: IMemorySample): void {
 
 /** The player process's `VmRSS` and `VmHWM`, read from `/proc/<pid>/status`. */
 export function rssSample(label: string, pid: number, procRoot = "/proc"): IMemorySample {
-  const { rssMb, rssPeakMb } = parseProcStatusMemory(readFileSync(`${procRoot}/${pid}/status`, "utf8"));
-  return { label, rssBytes: Math.round(rssMb * BYTES_PER_MB), rssPeakBytes: Math.round(rssPeakMb * BYTES_PER_MB) };
+  const text = readFileSync(`${procRoot}/${pid}/status`, "utf8");
+  const { rssMb, rssPeakMb } = parseProcStatusMemory(text);
+  const swapKb = /^VmSwap:\s+(\d+) kB$/mu.exec(text)?.[1];
+  return {
+    label,
+    rssBytes: Math.round(rssMb * BYTES_PER_MB),
+    rssPeakBytes: Math.round(rssPeakMb * BYTES_PER_MB),
+    ...(swapKb === undefined ? {} : { swapBytes: Number(swapKb) * 1024 }),
+  };
 }
 
 /**

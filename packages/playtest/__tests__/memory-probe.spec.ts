@@ -29,11 +29,12 @@ describe("playtest memory probe (PRD-1001)", () => {
   it("reads the player's resident set and high-water mark from /proc, in bytes", () => {
     dir = mkdtempSync(join(tmpdir(), "tn-memprobe-"));
     mkdirSync(join(dir, "42"));
-    writeFileSync(join(dir, "42", "status"), "Name:\tplayer\nVmHWM:\t  3072 kB\nVmRSS:\t  2048 kB\n");
+    writeFileSync(join(dir, "42", "status"), "Name:\tplayer\nVmHWM:\t  3072 kB\nVmRSS:\t  2048 kB\nVmSwap:\t     4 kB\n");
     expect(rssSample("restarted-3", 42, dir)).toEqual({
       label: "restarted-3",
       rssBytes: 2048 * 1024,
       rssPeakBytes: 3072 * 1024,
+      swapBytes: 4 * 1024,
     });
   });
 

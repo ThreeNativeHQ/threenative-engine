@@ -53,6 +53,20 @@ describe("restart memory summary (PRD-1001)", () => {
     expect(restartSummary(samples, "rssBytes").peak).toBe(9000);
   });
 
+  it("refuses a resident set the kernel was swapping", () => {
+    const samples = run((n) => 2000 + n, "rssBytes").map((sample, i) => ({
+      ...sample,
+      swapBytes: i === 6 ? 4096 : 0,
+    }));
+    expect(() => restartSummary(samples, "rssBytes")).toThrow(/TN_RESTART_MEMORY_SWAPPED/u);
+    expect(
+      restartSummary(
+        samples.map((sample) => ({ ...sample, swapBytes: 0 })),
+        "rssBytes",
+      ).peak,
+    ).toBe(2020);
+  });
+
   it("reads a JSONL log and refuses a damaged line", () => {
     expect(parseMemoryLog('{"label":"a","rssBytes":5}\n')).toEqual([{ label: "a", rssBytes: 5 }]);
     expect(() => parseMemoryLog("not json\n")).toThrow(/TN_RESTART_MEMORY_LOG/u);
