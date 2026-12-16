@@ -2,7 +2,35 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAssetMemo, decodeMemo, encodeMemo } from "../src/asset-memo.js";
 import { FakeCacheStorage } from "./fixtures/fake-cache.js";
 
-const scope = globalThis as { caches?: unknown; __TN_BUILD_ID__?: unknown };
+const scope = globalThis as {
+  caches?: unknown;
+  __TN_BUILD_ID__?: unknown;
+  __TN_ASSET_BUILD_ID__?: unknown;
+  __TN_ASSET_MEMO_BYPASS__?: unknown;
+  __tnAssetMemoRead?: unknown;
+  __tnAssetMemoWrite?: unknown;
+  __tnAssetMemoDelete?: unknown;
+};
+
+function reports(): Array<Record<string, unknown>> {
+  return vi
+    .mocked(console.info)
+    .mock.calls.map(([line]) => String(line))
+    .filter((line) => line.startsWith("TN_ASSET_MEMO:"))
+    .map((line) => JSON.parse(line.slice("TN_ASSET_MEMO:".length)) as Record<string, unknown>);
+}
+
+/** Recompute the envelope checksum over [0, 8) and [12, end), as the codec defines it. */
+function setChecksum(buffer: ArrayBuffer): void {
+  const bytes = new Uint8Array(buffer);
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < bytes.length; index += 1) {
+    if (index >= 8 && index < 12) continue;
+    hash ^= bytes[index] as number;
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  new DataView(buffer).setUint32(8, hash, true);
+}
 
 describe("ctx.assets.memo (PRD-860)", () => {
   let storage: FakeCacheStorage;
@@ -15,6 +43,11 @@ describe("ctx.assets.memo (PRD-860)", () => {
   afterEach(() => {
     Reflect.deleteProperty(scope, "caches");
     Reflect.deleteProperty(scope, "__TN_BUILD_ID__");
+    Reflect.deleteProperty(scope, "__TN_ASSET_BUILD_ID__");
+    Reflect.deleteProperty(scope, "__TN_ASSET_MEMO_BYPASS__");
+    Reflect.deleteProperty(scope, "__tnAssetMemoRead");
+    Reflect.deleteProperty(scope, "__tnAssetMemoWrite");
+    Reflect.deleteProperty(scope, "__tnAssetMemoDelete");
     vi.restoreAllMocks();
   });
 
@@ -32,6 +65,18 @@ describe("ctx.assets.memo (PRD-860)", () => {
     expect([...second.pixels]).toEqual([...first.pixels]);
     expect(second.at).toBeInstanceOf(Float32Array);
     expect([...second.at]).toEqual([0.5, -2]);
+  });
+
+  it("does not rebuild while the first build's cache write is still landing", async () => {
+    storage = new FakeCacheStorage({ putDelayMs: 20 });
+    scope.caches = storage;
+    const build = vi.fn(() => ({ v: new Uint8Array([4]) }));
+    const memo = createAssetMemo("game");
+    const first = await memo("k", build);
+    const second = await memo("k", build);
+    expect(build).toHaveBeenCalledTimes(1);
+    expect([...first.v]).toEqual([4]);
+    expect([...second.v]).toEqual([4]);
   });
 
   it("rebuilds after a new build and deletes the old build's entries", async () => {
@@ -112,5 +157,251 @@ describe("ctx.assets.memo (PRD-860)", () => {
       expect(decoded[name]?.constructor).toBe(array.constructor);
       expect([...(decoded[name] ?? [])]).toEqual([...array]);
     }
+  });
+
+  it("validates array types, lengths and the envelope checksum before use", () => {
+    const encoded = encodeMemo({ v: new Float32Array([1, 2]) });
+    expect([...(decodeMemo(encoded).v ?? [])]).toEqual([1, 2]);
+    const flipped = new Uint8Array(encoded.slice(0));
+    flipped[flipped.length - 1] = (flipped[flipped.length - 1] ?? 0) ^ 0xff;
+    expect(() => decodeMemo(flipped.buffer)).toThrow(/TN_ASSET_MEMO_INVALID/);
+    expect(() => decodeMemo(encoded.slice(0, encoded.byteLength - 4))).toThrow(
+      /TN_ASSET_MEMO_INVALID/,
+    );
+    const crafted = (headerJson: string): ArrayBuffer => {
+      const header = new TextEncoder().encode(headerJson);
+      const buffer = new ArrayBuffer(12 + header.byteLength + 8);
+      const view = new DataView(buffer);
+      view.setUint32(0, 0x324d4e54, true);
+      view.setUint32(4, header.byteLength, true);
+      new Uint8Array(buffer, 12, header.byteLength).set(header);
+      new Uint8Array(buffer, 12 + header.byteLength, 8).fill(0);
+      setChecksum(buffer);
+      return buffer;
+    };
+    expect(() =>
+      decodeMemo(crafted(JSON.stringify([{ kind: "Float32Array", length: 1000, name: "v" }]))),
+    ).toThrow(/TN_ASSET_MEMO_INVALID/);
+    expect(() =>
+      decodeMemo(crafted(JSON.stringify([{ kind: "BogusArray", length: 1, name: "v" }]))),
+    ).toThrow(/TN_ASSET_MEMO_INVALID/);
+    expect(() =>
+      decodeMemo(
+        crafted(
+          JSON.stringify([
+            { kind: "Uint8Array", length: 1, name: "v" },
+            { kind: "Uint8Array", length: 1, name: "v" },
+          ]),
+        ),
+      ),
+    ).toThrow(/TN_ASSET_MEMO_INVALID/);
+  });
+
+  it("shares one build between concurrent callers with the same inputs and retries a failed build", async () => {
+    const identity = {
+      content: "terrain",
+      version: 1,
+      seed: 6402,
+      params: { cells: 4, octaves: 3 },
+      layout: { heights: 4 },
+    };
+    let calls = 0;
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const build = vi.fn(async () => {
+      calls += 1;
+      await gate;
+      return { heights: new Float32Array([1, 2, 3, 4]) };
+    });
+    const memo = createAssetMemo("game");
+    const first = memo("terrain", build, { identity });
+    const second = memo("terrain", build, { identity });
+    release?.();
+    const [left, right] = await Promise.all([first, second]);
+    expect(calls).toBe(1);
+    expect(right).toBe(left);
+
+    let fail = true;
+    const flaky = vi.fn(async () => {
+      if (fail) {
+        fail = false;
+        throw new Error("generator failed");
+      }
+      return { values: new Int32Array([9]) };
+    });
+    await expect(createAssetMemo("game")("flaky", flaky)).rejects.toThrow("generator failed");
+    expect([...(await createAssetMemo("game")("flaky", flaky)).values]).toEqual([9]);
+    expect(flaky).toHaveBeenCalledTimes(2);
+  });
+
+  it("keys on content, version, seed, params and layout so only changed dependencies miss", async () => {
+    const base = {
+      content: "terrain",
+      version: 1,
+      seed: 6402,
+      params: { cells: 4, octaves: 3 },
+      layout: { heights: 4 },
+    };
+    const terrain = vi.fn(() => ({ heights: new Float32Array([1, 2, 3, 4]) }));
+    const planting = vi.fn(() => ({ trees: new Float64Array([9]) }));
+    const plantingIdentity = {
+      content: "planting",
+      version: 1,
+      seed: 6402,
+      params: { share: 1 },
+      layout: { trees: 1 },
+    };
+    await createAssetMemo("game")("terrain", terrain, { identity: base });
+    await createAssetMemo("game")("planting", planting, { identity: plantingIdentity });
+    expect(terrain).toHaveBeenCalledTimes(1);
+    // Identical inputs hit, even when the params object's keys arrive in another order.
+    await createAssetMemo("game")("terrain", terrain, {
+      identity: { ...base, params: { octaves: 3, cells: 4 } },
+    });
+    expect(terrain).toHaveBeenCalledTimes(1);
+    for (const [field, value] of [
+      ["content", "terrain-hd"],
+      ["version", 2],
+      ["seed", 6403],
+      ["params", { cells: 8, octaves: 3 }],
+      ["layout", { heights: 8 }],
+    ] as const) {
+      const changed = { ...base, [field]: value };
+      const before = terrain.mock.calls.length;
+      await createAssetMemo("game")("terrain", terrain, { identity: changed });
+      expect(terrain).toHaveBeenCalledTimes(before + 1);
+      await createAssetMemo("game")("terrain", terrain, { identity: changed });
+      expect(terrain).toHaveBeenCalledTimes(before + 1);
+    }
+    // The unrelated entry with unchanged inputs is still read from the store.
+    await createAssetMemo("game")("planting", planting, { identity: plantingIdentity });
+    expect(planting).toHaveBeenCalledTimes(1);
+  });
+
+  it("builds every call without touching the store when bypassed", async () => {
+    const build = vi.fn(() => ({ v: new Uint8Array([5]) }));
+    const memo = createAssetMemo("game");
+    await memo("k", build, { bypass: true });
+    await memo("k", build, { bypass: true });
+    expect(build).toHaveBeenCalledTimes(2);
+    expect(storage.caches.size).toBe(0);
+    expect(reports().at(-1)?.reason).toContain("bypass");
+    scope.__TN_ASSET_MEMO_BYPASS__ = true;
+    await memo("k2", build);
+    expect(build).toHaveBeenCalledTimes(3);
+    expect(storage.caches.size).toBe(0);
+  });
+
+  it("rejects corrupt entries, reports it, deletes them and rebuilds; reports read time, rebuilt bytes and hash", async () => {
+    const build = vi.fn(() => ({ v: new Float32Array([0.5, -1]) }));
+    await createAssetMemo("game")("k", build);
+    const cache = [...storage.caches.values()][0];
+    await vi.waitFor(async () => expect((await cache?.keys())?.length).toBe(1));
+    const url = (await cache?.keys())?.[0]?.url ?? "";
+    const miss = reports().find((entry) => entry.key === "k" && entry.hit === false);
+    expect(Number(miss?.rebuiltBytes)).toBeGreaterThan(0);
+    expect(typeof miss?.readMs).toBe("number");
+    const hash = miss?.hash;
+    await createAssetMemo("game")("k", build);
+    const hit = reports().find((entry) => entry.key === "k" && entry.hit === true);
+    expect(hit?.hash).toBe(hash);
+    expect(typeof hit?.readMs).toBe("number");
+    expect(build).toHaveBeenCalledTimes(1);
+
+    const good = new Uint8Array(
+      await ((await cache?.match(url))?.arrayBuffer() ?? new ArrayBuffer(0)),
+    );
+    const badChecksum = good.slice();
+    badChecksum[badChecksum.length - 1] = (badChecksum[badChecksum.length - 1] ?? 0) ^ 0xff;
+    await cache?.put(url, new Response(badChecksum));
+    await createAssetMemo("game")("k", build);
+    expect(build).toHaveBeenCalledTimes(2);
+    expect(reports().some((entry) => entry.key === "k" && entry.rejected === true)).toBe(true);
+
+    await cache?.put(url, new Response(good.slice(0, 20)));
+    await createAssetMemo("game")("k", build);
+    expect(build).toHaveBeenCalledTimes(3);
+    await createAssetMemo("game")("k", build);
+    expect(build).toHaveBeenCalledTimes(3);
+  });
+
+  it("reports a quota failure from the store and rebuilds safely next visit", async () => {
+    storage = new FakeCacheStorage({ failPuts: 1 });
+    scope.caches = storage;
+    const build = vi.fn(() => ({ v: new Float32Array([1, 2, 3]) }));
+    const value = await createAssetMemo("game")("k", build);
+    expect([...value.v]).toEqual([1, 2, 3]);
+    await vi.waitFor(() =>
+      expect(
+        reports().some((entry) => entry.stored === false && /quota/i.test(String(entry.reason))),
+      ).toBe(true),
+    );
+    await createAssetMemo("game")("k", build);
+    expect(build).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses the native host store when Cache API is absent and falls back safely", async () => {
+    Reflect.deleteProperty(scope, "caches");
+    const files = new Map<string, ArrayBuffer>();
+    const calls: Array<{ op: string; key: string }> = [];
+    let failWrite = false;
+    scope.__TN_ASSET_BUILD_ID__ = "native-build-hash";
+    scope.__tnAssetMemoRead = (key: string) => {
+      calls.push({ op: "read", key });
+      const bytes = files.get(key);
+      return bytes === undefined ? { status: "miss" } : { status: "hit", bytes: bytes.slice(0) };
+    };
+    scope.__tnAssetMemoWrite = (key: string, bytes: ArrayBuffer) => {
+      calls.push({ op: "write", key });
+      if (failWrite)
+        return { status: "unavailable", reason: "quota-exhausted", bytes: 0, evicted: 0 };
+      files.set(key, bytes.slice(0));
+      return { status: "stored", bytes: bytes.byteLength, evicted: 0 };
+    };
+    scope.__tnAssetMemoDelete = (key: string) => {
+      calls.push({ op: "delete", key });
+      return files.delete(key);
+    };
+    const identity = {
+      content: "terrain",
+      version: 3,
+      seed: 9,
+      params: { cells: 4 },
+      layout: { heights: 2 },
+    };
+    const build = vi.fn(() => ({ heights: new Float32Array([1, 2]) }));
+    const first = await createAssetMemo("native")("terrain", build, { identity });
+    expect([...first.heights]).toEqual([1, 2]);
+    expect(build).toHaveBeenCalledTimes(1);
+    const written = calls.find((call) => call.op === "write");
+    expect(written?.key).toContain("native-build-hash");
+    expect(written?.key).toContain("terrain");
+    expect(written?.key).toContain("version=3");
+    expect(written?.key).toContain("seed=9");
+    const second = await createAssetMemo("native")("terrain", build, { identity });
+    expect([...second.heights]).toEqual([1, 2]);
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(calls.some((call) => call.op === "read")).toBe(true);
+
+    for (const key of files.keys()) files.set(key, new Uint8Array([1, 2, 3]).buffer);
+    const third = await createAssetMemo("native")("terrain", build, { identity });
+    expect([...third.heights]).toEqual([1, 2]);
+    expect(build).toHaveBeenCalledTimes(2);
+    expect(reports().some((entry) => entry.rejected === true)).toBe(true);
+    expect(calls.some((call) => call.op === "delete")).toBe(true);
+
+    failWrite = true;
+    const fourth = await createAssetMemo("native")("other", build);
+    expect([...fourth.heights]).toEqual([1, 2]);
+    expect(
+      reports().some(
+        (entry) =>
+          entry.key === "other" &&
+          entry.stored === false &&
+          /quota-exhausted/.test(String(entry.reason)),
+      ),
+    ).toBe(true);
   });
 });
