@@ -9,7 +9,7 @@ export function stageGPUReadback(out,source) {
  const readback=part("GPUReadback");
  const code=readback.getText()
    .replace("#attribute: unknown;", "#attribute: InstancedBufferAttribute | undefined;")
-   .replace("request(renderer: IRendererLike)", "request()")
+   .replace("request(renderer: IRendererLike)", "request(_renderer?: IRendererLike)")
    .replace("this.#frame += 1;", "this.#frame += 1; this.#poll();")
    .replace(/ {4}renderer\s*\.readback[\s\S]*?\.catch\(\(\) => this\.#fail\(\)\);/, `    const attribute=this.#attribute;
     if(!attribute)throw new Error("TN_NATIVE_STORAGE_RELEASED");
@@ -36,7 +36,8 @@ export function stageGPUReadback(out,source) {
  if(!code.includes("playerGpuStorageRead("))throw new Error("Missing GPUReadback request");
  writeFileSync(join(out,"gpu-readback.ts"),[
   'import type {ComputeNode,InstancedBufferAttribute} from "three/webgpu";',
-  `let settling=false;
+  `interface IRendererLike { compute(node: ComputeNode): void; }
+let settling=false;
 export function setReadbackSettling(value:boolean):void{settling=value;}
 declare function playerGpuStorageRead(id:number):bigint;
 declare function playerGpuStoragePoll(ticket:bigint,output:Uint8Array):number;

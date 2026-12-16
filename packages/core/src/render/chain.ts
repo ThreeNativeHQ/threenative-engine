@@ -914,14 +914,15 @@ function resolveVelocity(
   required: boolean,
 ): IRenderChainVelocityReport {
   if (!required) return { provisioned: false, required: false, source: null };
-  const source =
-    request.source ??
-    (request.pass !== undefined || request.mrt === true || hasMrtVelocity(renderer.raw)
-      ? "mrt"
-      : undefined) ??
-    (request.objectFlags === true || request.perObject === true || hasObjectVelocityFlag(scene)
-      ? "per-object"
-      : null);
+  let source: RenderChainVelocitySource = request.source ?? null;
+  if (source === null) {
+    source =
+      request.pass !== undefined || request.mrt === true || hasMrtVelocity(renderer.raw)
+        ? "mrt"
+        : request.objectFlags === true || request.perObject === true || hasObjectVelocityFlag(scene)
+          ? "per-object"
+          : null;
+  }
   return { provisioned: source !== null, required: true, source };
 }
 

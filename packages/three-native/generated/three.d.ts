@@ -60,7 +60,7 @@ constructor(name?: string, duration?: number, tracks?: Array<NumberKeyframeTrack
 blendMode: number;
 duration: number;
 readonly name: string;
-readonly tracks: Array<{ name: string; times: number[]; values: number[]; ValueTypeName: string }>;
+tracks: Array<{ name: string; times: number[]; values: number[]; ValueTypeName: string }>;
 
   toJSON(): { name: string; duration: number; tracks: Array<{ name: string; times: number[]; values: number[]; interpolation?: number; type: string }>; blendMode: number };
 
@@ -468,6 +468,8 @@ readonly revision: number;
   scale(x: number, y: number, z: number): this;
 
   setAttribute(name: string, attribute: BufferAttribute): this;
+
+  copyAttributesFrom(source: BufferGeometry): void;
 
   setDrawRange(start: number, count: number): void;
 
@@ -903,6 +905,7 @@ export declare const FrontSide: 0;
 /** Catalog supported: three/webgpu/Frustum. */
 export declare class Frustum {
 constructor();
+readonly planes: Plane[];
 
   clone(): this;
 
@@ -1092,7 +1095,7 @@ export declare const LessStencilFunc: 513;
 /** Catalog supported: three/Line. */
 export declare class Line extends Object3D {
 constructor();
-readonly morphTargetInfluences: number[] | undefined;
+morphTargetInfluences: number[] | undefined;
 geometry: BufferGeometry;
 material: Material;
 
@@ -1609,6 +1612,7 @@ visible: boolean;
 maskShadowNode: Node | null;
 alphaToCoverage: boolean;
 version: number;
+aoMapIntensity: number;
 
   clone(): this;
 
@@ -2296,7 +2300,7 @@ sourceRadius: number;
 /** Catalog supported: three/Points. */
 export declare class Points extends Object3D {
 constructor();
-readonly morphTargetInfluences: number[] | undefined;
+morphTargetInfluences: number[] | undefined;
 geometry: BufferGeometry;
 material: Material;
 
@@ -2703,12 +2707,15 @@ export declare class Skeleton {
 constructor();
 readonly boneMatrices: Float32Array | null;
 readonly bones: Bone[];
+boneInverses: Matrix4[];
 
   calculateInverses(): void;
 
   pose(): void;
 
   update(): void;
+
+  getBoneByName(name: string): undefined | Bone;
 }
 
 /** Catalog supported: three/webgpu/SkinnedMesh. */
@@ -2804,7 +2811,7 @@ theta: number;
 export declare class Sprite extends Object3D {
 constructor();
 count: number;
-readonly morphTargetInfluences: number[];
+morphTargetInfluences: number[];
 geometry: BufferGeometry;
 material: SpriteMaterial;
 readonly center: Vector2;
@@ -3003,6 +3010,19 @@ readonly center: Vector2;
   /** callback listener: EventListener */
   removeEventListener(type: string, listener: EventListener): void;
 }
+
+/** Catalog supported: three/ToneMapping. */
+export declare const ToneMapping = {
+  NoToneMapping: 0,
+  LinearToneMapping: 1,
+  ReinhardToneMapping: 2,
+  CineonToneMapping: 3,
+  ACESFilmicToneMapping: 4,
+  CustomToneMapping: 5,
+  AgXToneMapping: 6,
+  NeutralToneMapping: 7,
+} as const;
+export type ToneMapping = (typeof ToneMapping)[keyof typeof ToneMapping];
 
 /** Catalog supported: three/webgpu/TorusGeometry. */
 export declare class TorusGeometry extends BufferGeometry {
@@ -3848,6 +3868,13 @@ normalBias: number;
 radius: number;
 readonly camera: OrthographicCamera;
 readonly mapSize: Vector2;
+autoUpdate: boolean;
+needsUpdate: boolean;
+readonly matrix: Matrix4;
+
+  getFrustum(): Frustum;
+
+  updateMatrices(light: Object3D): void;
 }
 
 /** Catalog supported: three/PointLightShadow. */
@@ -3859,6 +3886,13 @@ normalBias: number;
 radius: number;
 readonly camera: PerspectiveCamera;
 readonly mapSize: Vector2;
+autoUpdate: boolean;
+needsUpdate: boolean;
+readonly matrix: Matrix4;
+
+  getFrustum(): Frustum;
+
+  updateMatrices(light: Object3D): void;
 }
 
 /** Catalog supported: three/Source. */
@@ -3879,6 +3913,13 @@ normalBias: number;
 radius: number;
 readonly camera: PerspectiveCamera;
 readonly mapSize: Vector2;
+autoUpdate: boolean;
+needsUpdate: boolean;
+readonly matrix: Matrix4;
+
+  getFrustum(): Frustum;
+
+  updateMatrices(light: Object3D): void;
 }
 
 /** Catalog supported: three/PropertyBinding. */

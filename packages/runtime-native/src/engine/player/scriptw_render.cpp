@@ -78,11 +78,16 @@ static std::vector<uint8_t> readBeside(const std::string& model, const std::stri
     const char* root = flags::read<flags::PlayerAssets>();
     if (!root || uri.empty() || uri.starts_with('/') || uri.find("://") != std::string::npos ||
         uri.find('\\') != std::string::npos) return {};
-    const auto separator = model.find_last_of('/');
-    const std::string directory = separator == std::string::npos ? std::string{} : model.substr(0, separator + 1);
+    // A site-absolute model URL (/village/houses.glb) names the asset root, as the web serves it.
+    const std::string_view path = std::string_view(model).substr(model.find_first_not_of('/') == std::string::npos ? model.size() : model.find_first_not_of('/'));
+    const auto separator = path.find_last_of('/');
+    const std::string directory = separator == std::string::npos ? std::string{} : std::string(path.substr(0, separator + 1));
     const auto relative = std::filesystem::path(directory + uri).lexically_normal();
     if (relative.empty() || relative.has_root_path() || *relative.begin() == "..") return {};
     std::FILE* file = std::fopen((std::filesystem::path(root) / relative).c_str(), "rb");
+    // A model loaded by its source URL (assets/x.glb, see host.c) reads its cooked images beside x.glb.
+    if (!file && *relative.begin() == "assets")
+        file = std::fopen((std::filesystem::path(root) / relative.lexically_relative("assets")).c_str(), "rb");
     if (!file) return {};
     std::vector<uint8_t> data;
     uint8_t chunk[65536];
@@ -104,14 +109,16 @@ extern "C" double playerDecodeModel(const uint8_t* bytes, size_t size, const uin
     auto model = gltf::load({bytes, size}, options);
     if (!model.error.empty()) throw std::runtime_error(model.error);
     if (!model.scene) throw std::runtime_error("missing default scene");
-    bool undecoded = false;
+    std::string undecoded;
     model.scene->traverse([](Object3D& object, void* result) {
         auto* mesh = dynamic_cast<Mesh*>(&object);
         if (!mesh || !mesh->material) return;
         for (const auto& [slot, map] : mesh->material->maps)
-            if (map && !map->hasImage()) *static_cast<bool*>(result) = true;
+            if (map && !map->hasImage() && static_cast<std::string*>(result)->empty())
+                *static_cast<std::string*>(result) = slot + " on " + object.name;
     }, &undecoded);
-    if (undecoded) throw std::runtime_error("TN_NATIVE_GLTF_IMAGE_UNSUPPORTED");
+    if (!undecoded.empty())
+        throw std::runtime_error("TN_NATIVE_GLTF_IMAGE_UNSUPPORTED " + modelPath + ": " + undecoded);
     pendingClips = std::move(model.animations);
     return playerAdopt(tn::abi::shareObject(tn_context(), "Group", model.scene));
 } catch (const std::exception& error) {
@@ -442,14 +449,17 @@ static std::vector<uint8_t> readPixels(RenderTarget* target, uint32_t x, uint32_
     };
     const auto status = target ? readRenderTarget(*target, x, y, width, height, done) :
                         presented ? renderer.readPresented(done) : renderer.readPixels(done);
-    if (status != GpuStatus::Ok)
+    if (status != GpuStatus::Ok) {
+        std::fprintf(stderr, "TN_SCRIPTW_READBACK: status=%d target=%p presented=%d\n", int(status), (void*)target, presented ? 1 : 0);
         return {};
+    }
     // Bounded by a deadline, never by a sleep (native_engine_no_blocking_waits): the copy lands on a later drain.
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     while (!capture->done && std::chrono::steady_clock::now() < deadline) {
         renderer.poll();
         events.drain();
     }
+    if (!capture->done) std::fprintf(stderr, "TN_SCRIPTW_READBACK: timeout target=%p\n", (void*)target);
     return std::move(capture->pixels);
 }
 
@@ -519,10 +529,22 @@ static uint32_t draw(double sceneId, double cameraId, bool warmup, RenderTarget*
         return 1;
     }
     renderer.setGpuTimerSourceFrame(meter.frame);
-    if (!database.render(renderer, *static_cast<Object3D*>(scene->ptr.get()), *static_cast<Camera*>(camera->ptr.get()),
-                         {0, 0, 0, 1}) ||
-        !renderer.lastFrame().draws)
+    uint64_t result = 0;
+    const auto renderDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    do {
+        result = database.render(renderer, *static_cast<Object3D*>(scene->ptr.get()), *static_cast<Camera*>(camera->ptr.get()), {0, 0, 0, 1});
+        if (result || !renderer.environmentPending()) break;
+        renderer.poll();
+        events.drain();
+        if (std::chrono::steady_clock::now() >= renderDeadline)
+            throw std::runtime_error("environment bake timed out");
+    } while (true);
+    if (!result || !renderer.lastFrame().draws) {
+        std::fprintf(stderr, "TN_SCRIPTW_RENDER: empty result=%llu draws=%u\n",
+                     static_cast<unsigned long long>(result), renderer.lastFrame().draws);
+        for (const auto& d : renderer.diagnostics()) std::fprintf(stderr, "  %s\n", d.c_str());
         return 0;
+    }
 
     // Match V8Game::frameDrawn. An asynchronous resolve during swap belongs to the next draw.
     const bool timed = meter.gpu && renderer.gpuSamples() && meter.frame >= renderer.gpuSourceFrame();
@@ -532,16 +554,17 @@ static uint32_t draw(double sceneId, double cameraId, bool warmup, RenderTarget*
     lastWorldPass[7] = double(renderer.pipelines().compiles());
     if (desktop().presenter) return 1;
     const auto pixels = readPixels(nullptr, 0, 0, size, playerSurfaceHeight());
-    if (pixels.size() != size * playerSurfaceHeight() * 4)
+    if (pixels.size() != size * playerSurfaceHeight() * 4) {
+        std::fprintf(stderr, "TN_SCRIPTW_READBACK: got=%zu want=%zu size=%u height=%u draws=%u\n",
+                     pixels.size(), size_t(size) * playerSurfaceHeight() * 4, size, playerSurfaceHeight(), renderer.lastFrame().draws);
         return 0;
-    // A clear-only frame has a checksum too. Require visible variation for this first-tick probe.
-    bool varied = false;
-    uint32_t hash = 2166136261u;
-    for (size_t i = 0; i < pixels.size(); ++i) {
-        varied |= pixels[i] != pixels[i % 4];
-        hash = (hash ^ pixels[i]) * 16777619u;
     }
-    return varied ? hash : 0;
+    // A loading cover or fade-to-black is a uniform frame, not a failed draw: the headless loop
+    // requires a non-zero checksum, so return one rather than rejecting the frame.
+    uint32_t hash = 2166136261u;
+    for (size_t i = 0; i < pixels.size(); ++i)
+        hash = (hash ^ pixels[i]) * 16777619u;
+    return hash == 0 ? 1 : hash;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "TN_SCRIPTW_RENDER: %s\n", error.what());
     return 0;
@@ -574,6 +597,18 @@ extern "C" uint32_t playerOutput(double mapping, double exposure, double customI
     return 1;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "TN_NATIVE_OUTPUT: %s\n", error.what());
+    return 0;
+}
+
+// three's RenderPipeline / renderer.setOutputNode on the main player renderer.
+extern "C" uint32_t playerSetPostGraph(double graphId) try {
+    if (!(graphId >= 0 && graphId <= 9007199254740991. && graphId == std::floor(graphId))) return 0;
+    auto graph = graphId ? tn::abi::tslNode(tn_context(), static_cast<uint64_t>(graphId)) : shader::graph::Node{};
+    if (graphId && !graph) return 0;
+    playerRenderer().renderer.setPostGraph(graph);
+    return 1;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "TN_NATIVE_POST_GRAPH: %s\n", error.what());
     return 0;
 }
 

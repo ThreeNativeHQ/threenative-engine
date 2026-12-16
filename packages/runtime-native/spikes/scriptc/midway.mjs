@@ -134,8 +134,20 @@ export function stageMidway(file, edits) {
     edits.push([start, end + 2, "function jsonSafe<T>(value: T): T {\n  return value;\n}"]);
   }
   // Scriptw lowers no WeakSet. The set only remembers warmed hull meshes, which live until the scene exits.
-  if (file.fileName.endsWith("/render/world.ts"))
+  if (file.fileName.endsWith("/render/world.ts")) {
     swap("private readonly warmedHulls = new WeakSet<T.Object3D>();", "private readonly warmedHulls = new Set<T.Object3D>();");
+    // A guarded optional method call is typed func|undefined to Scriptw's lowerer; the non-null form is the func arm.
+    swap("await renderer.compileAsync(root, this.camera, this.scene);", "await renderer.compileAsync!(root, this.camera, this.scene);");
+    // Struct-casting userData bypasses stageUserData's side tables and rejects non-userData union members at runtime.
+    swap(
+      "const data = this.playerMesh?.userData as\n      | { cockpitInterior?: T.Object3D; cockpitShell?: T.Object3D[]; crew?: T.Object3D[] }\n      | undefined;\n    if (!data) return;",
+      "const mesh = this.playerMesh;\n    if (!mesh) return;",
+    );
+    swap(
+      "      data.cockpitInterior,\n      ...(data.cockpitShell ?? []),\n      ...(data.crew ?? []),",
+      "      userDataCockpitInterior.get(mesh),\n      ...(userDataCockpitShell.get(mesh) ?? []),\n      ...(userDataCrew.get(mesh) ?? []),",
+    );
+  }
   // Scriptw has no garbage-free union field before its first write. The scene assigns the shell's HUD in load();
   // until then it holds the inert HUD the game already ships.
   if (file.fileName.endsWith("/scenes/Midway.ts")) {

@@ -102,7 +102,9 @@
     "parity": "node conformance/run-conformance.mjs",
     "prepack": "node scripts/web-engine-stamp.mjs --check",
     "test": "vitest run --config vitest.config.ts && pnpm native:physics:parity && publint --strict",
-    "native:css:licenses": "node scripts/native-css-license-inventory.mjs"
+    "native:css:licenses": "node scripts/native-css-license-inventory.mjs",
+    "scriptw:compile": "node spikes/scriptc/check-compile.mjs",
+    "scriptw:audit": "node spikes/scriptc/audit-api-surface.mjs"
   },
   "devDependencies": {
     "@dimforge/rapier3d-compat": "catalog:",

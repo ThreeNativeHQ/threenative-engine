@@ -395,6 +395,8 @@ void registerBufferAttribute(ClassBinding& b, const char* cls) {
         return std::static_pointer_cast<void>(attribute);
     };
     b.getters["array"] = [](void* self) { return numbers(as<BufferAttribute>(self)->toNumbers()); };
+    // Internal: store write counter so a JS cache of `array` knows when to refresh.
+    b.getters["__arrayWrites"] = [](void* self) { return Value::of(static_cast<double>(as<BufferAttribute>(self)->store->writes())); };
     b.getters["array.length"] = [](void* self) {
         return Value::of(double(as<BufferAttribute>(self)->store->count()));
     };
@@ -587,12 +589,33 @@ void registerBufferGeometry(ClassBinding& b) {
             attributes.emplace_back(name, Value::array({shareAttribute(store, attribute), shapeOf(*attribute)}));
         return Value::record(std::move(attributes));
     };
+    b.setters["attributes"] = [](void* self, const Value& v, Store& store) {
+        if (v.kind != Value::Kind::Record) throw Unsupported{"geometry.attributes must be an object"};
+        auto* geometry = as<BufferGeometry>(self);
+        std::map<std::string, std::shared_ptr<BufferAttribute>> attributes;
+        for (const auto& [name, attribute] : v.fields) attributes[name] = sharedAttributeArg(store, attribute);
+        geometry->attributes = std::move(attributes);
+        geometry->bumpRevision();
+    };
     b.getters["parameters"] = [](void* self) {
         const std::string json = as<BufferGeometry>(self)->parametersJson();
         if (json.empty()) throw Unsupported{"this geometry has no parameters"};
         size_t at = 0;
         return parameterValue(json, at);
     };
+    for (const char* field : {"width", "height", "depth", "widthSegments", "heightSegments", "depthSegments",
+                              "radius", "radiusTop", "radiusBottom", "radialSegments", "segments",
+                              "openEnded", "phiStart", "phiLength", "thetaStart", "thetaLength",
+                              "thetaSegments", "phiSegments", "innerRadius", "outerRadius", "tube",
+                              "tubularSegments", "arc", "detail", "capSegments", "points", "p", "q"}) {
+        b.getters[std::string("parameters.") + field] = [field](void* self) {
+            const auto& parameters = as<BufferGeometry>(self)->parameters;
+            const auto found = parameters.find(field);
+            if (found == parameters.end()) return Value{};
+            size_t at = 0;
+            return parameterValue(found->second, at);
+        };
+    }
     b.getters["attributes.position.array"] = [](void* self) {
         return attributeArray(*as<BufferGeometry>(self), "position");
     };
@@ -754,6 +777,15 @@ void registerBufferGeometry(ClassBinding& b) {
         if (a.at(0).kind != Value::Kind::String) throw Unsupported{"setAttribute needs a name"};
         as<BufferGeometry>(self)->setAttribute(a.at(0).text, sharedAttributeArg(store, a.at(1)));
         return chain();
+    };
+    b.methods["copyAttributesFrom"] = [](void* self, const Args& a, Store& store) {
+        if (a.empty()) throw Unsupported{"copyAttributesFrom needs a BufferGeometry"};
+        Object* found = store.find(a.at(0));
+        if (found == nullptr || found->cls != "BufferGeometry") throw Unsupported{"argument is not a BufferGeometry"};
+        auto* geometry = as<BufferGeometry>(self);
+        geometry->attributes = static_cast<BufferGeometry*>(found->ptr.get())->attributes;
+        geometry->bumpRevision();
+        return Value::undefined();
     };
     // mergeGeometries' index and attributes in one call: (parts, indexed, attribute names), and
     // BufferGeometry::mergeFrom's answer. A merge in JS reads each part's arrays across the boundary.

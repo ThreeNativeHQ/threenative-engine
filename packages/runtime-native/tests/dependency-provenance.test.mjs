@@ -232,7 +232,9 @@ test('should print usage and exit without touching caches for --help', () => {
     syncBuiltinESMExports();
   `;
   const readOnly = [
-    '--experimental-permission', '--allow-fs-read=*',
+    // Node 23.5 renamed --experimental-permission to --permission; Node 24 rejects the old spelling.
+    process.allowedNodeEnvironmentFlags.has('--permission') ? '--permission' : '--experimental-permission',
+    '--allow-fs-read=*',
     '--import', `data:text/javascript,${encodeURIComponent(denyNetwork)}`,
   ];
   for (const flag of ['--help', '-h']) {

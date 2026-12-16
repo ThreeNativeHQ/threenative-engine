@@ -82,6 +82,18 @@ static void* loadAsset(void* request) {
     struct open_how how = {.flags = O_RDONLY | O_CLOEXEC | O_NONBLOCK,
                            .resolve = RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS};
     int file = dir < 0 ? -1 : syscall(SYS_openat2, dir, asset->path, &how, sizeof(how));
+    if (file < 0 && dir >= 0 && strncmp(asset->path, "public/", 7) != 0) {
+        char* fallback = malloc(strlen(asset->path) + 8);
+        if (fallback) {
+            sprintf(fallback, "public/%s", asset->path);
+            file = syscall(SYS_openat2, dir, fallback, &how, sizeof(how));
+            free(fallback);
+        }
+    }
+    // A source-relative URL (Vite's new URL('../assets/x', import.meta.url)) names the source file; the
+    // packaged cook stages it under its asset name x.
+    if (file < 0 && dir >= 0 && strncmp(asset->path, "assets/", 7) == 0)
+        file = syscall(SYS_openat2, dir, asset->path + 7, &how, sizeof(how));
     free(asset->path);
     if (dir >= 0)
         close(dir);

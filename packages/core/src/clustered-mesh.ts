@@ -512,6 +512,11 @@ export class ClusterWalk {
   }
 }
 
+/** Read a mesh's geometry; a plain read keeps the generic binding out of the JS check. */
+function geometryOf(object: Mesh): BufferGeometry {
+  return object.geometry;
+}
+
 export class ClusteredMesh extends Mesh {
   /** The baked payload. The bake is the only thing that writes it; a copy takes the source's. */
   table!: IClusterTable;
@@ -623,7 +628,7 @@ export class ClusteredMesh extends Mesh {
   override copy(source: this, recursive = true): this {
     super.copy(source, recursive);
     if (!(source instanceof ClusteredMesh)) return this;
-    const geometry = withOwnCut(source.geometry);
+    const geometry = withOwnCut(geometryOf(source));
     this.#load(source.table, geometry);
     this.geometry = geometry;
     this.errorPixels = source.errorPixels;
