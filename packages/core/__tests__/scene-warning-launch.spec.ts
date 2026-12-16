@@ -135,7 +135,7 @@ function launch(devMode: string | undefined): string[] {
     [
       "--input-type=module",
       "-e",
-      `globalThis.__TN_GAME__ = "scene-warning";\nconst core = await import(${JSON.stringify(dist)});\n${GAME}`,
+      `globalThis.__TN_INIT__ = { route: "project", game: "scene-warning" };\nconst core = await import(${JSON.stringify(dist)});\n${GAME}`,
     ],
     { encoding: "utf8", env },
   );

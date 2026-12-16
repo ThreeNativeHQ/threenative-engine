@@ -1,3 +1,4 @@
+import "../../../test-support/project-init.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { IGamePlatformSource } from "../src/game.js";
 import {
@@ -108,6 +109,39 @@ afterEach(() => {
 });
 
 describe("worker game host (PRD-752)", () => {
+  it("refuses an uninitialized page before it makes a canvas or posts to the worker (TN_CONFIG_MISSING)", () => {
+    const { worker, toWorker } = link();
+    const { container } = page();
+    vi.stubGlobal("__TN_INIT__", undefined);
+    expect(() =>
+      startWorkerGame(worker as unknown as Worker, container as unknown as HTMLElement),
+    ).toThrow(/^TN_CONFIG_MISSING/u);
+    expect(container.append).not.toHaveBeenCalled();
+    expect(toWorker).toEqual([]);
+  });
+
+  it("hands the page's init record to the worker realm, where the worker's game.start() checks it", async () => {
+    const { scope, toWorker, worker } = link();
+    const { container } = page();
+    const record = { game: "worker-fox", route: "project" };
+    vi.stubGlobal("__TN_INIT__", record);
+    serveWorkerGame({ start: async () => undefined }, scope);
+    const handle = startWorkerGame(
+      worker as unknown as Worker,
+      container as unknown as HTMLElement,
+    );
+    try {
+      await handle.ready;
+      const init = toWorker.find((message) => message.type === "tn-worker-init") as
+        | { globals: Record<string, unknown> }
+        | undefined;
+      expect(init?.globals.__TN_INIT__).toEqual(record);
+      expect(scope.__TN_INIT__).toEqual(record);
+    } finally {
+      handle.stop();
+    }
+  });
+
   it("keeps the DOM boot splash through worker start and removes it on world reveal", async () => {
     const { scope, worker } = link();
     const { container } = page();

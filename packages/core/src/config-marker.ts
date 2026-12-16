@@ -1,20 +1,58 @@
 /**
- * The marker a build writes when it ran through `threenative.config.ts` (owner,
- * 2026-12-15: "game shouldnt even start if it doesnt have this threenative.config.ts").
+ * The init record a game needs before it starts (owner, 2026-12-15: "game shouldnt even start if it
+ * doesnt have this threenative.config.ts").
  *
- * It is `__TN_GAME__`, the game's name from the loaded config. The `threenative()` Vite plugin
- * writes it onto every page (dev and build), the native bundlers write it into the bundle, and a
- * worker receives it with its first message. A game built any other way has no config, so every
- * tool took defaults in silence: its web build served raw models while a native bundle cooked
- * them, and the cook removed the named groups the game looked up.
+ * `globalThis.__TN_INIT__` says which supported route set the page up:
+ * - `{ route: "project", game }`: tooling that loaded `threenative.config.ts` wrote it. That is the
+ *   `threenative()` Vite plugin (dev and build), `threenative build`, and the native bundlers when
+ *   they are given the project directory.
+ * - `{ route: "standalone", game }`: a one-file page with no project. The Zero Build file
+ *   (`threenative.mjs`) writes it, and the no-build guide's page writes it by hand.
+ *
+ * It is a correctness check, not an authenticity check: JavaScript can write any global. It stops
+ * the accident the owner hit, a game that only installed `@threenative/core` and took every default
+ * in silence. `__TN_GAME__` alone is a telemetry name and does not count. A standalone start is
+ * reported on every launch, so a project cannot take that route in silence.
  */
-export const CONFIG_MARKER_GLOBAL = "__TN_GAME__";
+export const INIT_GLOBAL = "__TN_INIT__";
 
-/** Throws `TN_CONFIG_MISSING` unless the build wrote a non-empty game name. */
-export function assertThreeNativeConfig(): void {
-  const marker = (globalThis as Record<string, unknown>)[CONFIG_MARKER_GLOBAL];
-  if (typeof marker === "string" && marker.length > 0) return;
-  throw new Error(
-    "TN_CONFIG_MISSING: this game was not built through threenative.config.ts, so it does not start. Add threenative.config.ts at the project root (`npx create-threenative` scaffolds one) and put threenative() from the create-threenative package in the plugins of vite.config.ts. A native bundle gets the marker from `threenative build`.",
-  );
+export interface IThreeNativeInit {
+  readonly route: "project" | "standalone";
+  readonly game: string;
+}
+
+const FIX =
+  'Scaffold a project with `npm create threenative@latest my-game` (or `pnpm create threenative my-game`). An existing project needs threenative.config.ts at its root and threenative() (exported by the create-threenative package) first in the plugins of vite.config.ts, and a native build runs through `threenative build`. A one-file HTML page with no project loads the Zero Build file (docs/guides/zero-build.md), or declares the standalone route before the game module runs: globalThis.__TN_INIT__ = { route: "standalone", game: "my-game" } (docs/guides/no-build.md).';
+
+/** Returns the page's init record, or throws `TN_CONFIG_MISSING` / `TN_CONFIG_INIT_INVALID` with the fix. */
+export function assertThreeNativeInit(): IThreeNativeInit {
+  const scope = globalThis as Record<string, unknown>;
+  const record = scope[INIT_GLOBAL];
+  if (record === undefined || record === null) {
+    const named =
+      typeof scope.__TN_GAME__ === "string"
+        ? ` The page sets __TN_GAME__ (${JSON.stringify(scope.__TN_GAME__)}), which only names the game for telemetry and initializes nothing.`
+        : "";
+    throw new Error(
+      `TN_CONFIG_MISSING: this game was not initialized through create-threenative, so it does not start (no globalThis.${INIT_GLOBAL} record).${named} ${FIX}`,
+    );
+  }
+  const { route, game } = record as Partial<IThreeNativeInit>;
+  if (
+    typeof record !== "object" ||
+    (route !== "project" && route !== "standalone") ||
+    typeof game !== "string" ||
+    game.trim().length === 0
+  ) {
+    let shown: string;
+    try {
+      shown = JSON.stringify(record) ?? String(record);
+    } catch {
+      shown = String(record);
+    }
+    throw new Error(
+      `TN_CONFIG_INIT_INVALID: globalThis.${INIT_GLOBAL} is ${shown}, and it must be { route: "project" | "standalone", game: "<non-empty name>" }, so the game does not start. Do not write it by hand in a project: rebuild with threenative() in vite.config.ts or \`threenative build\`. ${FIX}`,
+    );
+  }
+  return { game, route };
 }

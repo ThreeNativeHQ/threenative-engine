@@ -1,3 +1,4 @@
+import "../../../test-support/project-init.js";
 import { describe, expect, it, vi } from "vitest";
 import { defineGame } from "../src/game.js";
 import { RESOLUTION_SCALER } from "../src/resolution-scaler.js";

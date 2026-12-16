@@ -263,6 +263,9 @@ graphics API, and with the module blocked.
   update function. Keep the status line for failures only.
 - `dt`, and the times you give `ctx.after`, `ctx.every` and `ctx.tween`, are seconds of game time.
 - `telemetry: false` turns off error reports.
+- Loading the file declares the standalone route, because this page has no project and no
+  `threenative.config.ts`. `game.start()` logs `TN_CONFIG_STANDALONE` once to say so. A page that
+  set `globalThis.__TN_INIT__` before the import keeps its own record.
 
 ## Next
 

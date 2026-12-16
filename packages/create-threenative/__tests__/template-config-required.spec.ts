@@ -7,7 +7,7 @@ import { createProject } from "../src/index.js";
 
 /**
  * A game starts only when it was built through `threenative.config.ts` (owner, 2026-12-15): the
- * `threenative()` Vite plugin loads the file and writes the `__TN_GAME__` marker core's
+ * `threenative()` Vite plugin loads the file and writes the `__TN_INIT__` record core's
  * `game.start()` checks. So every kit ships both, or its scaffold dies on first boot with
  * `TN_CONFIG_MISSING`.
  */

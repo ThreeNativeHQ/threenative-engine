@@ -745,6 +745,10 @@ test("project mode resolves the configured native entry and dry-bundles only tha
       JSON.stringify({ threenative: { nativeEntry: "src/portable.ts" } }),
     );
     writeFileSync(
+      join(dir, "threenative.config.ts"),
+      "export default {};\n",
+    );
+    writeFileSync(
       join(dir, "src/portable.ts"),
       "const isDev = import.meta.env?.DEV === true; export default { ctx: null, async start() { this.ctx = { renderer: { isDev }, scene: {}, camera: {} }; } };\n",
     );

@@ -315,10 +315,12 @@ export async function buildZeroBuild({ outdir = ZERO_BUILD_DIR } = {}) {
     entryNames: "threenative",
     outExtension: { ".js": ".mjs" },
     minify: true,
-    // `game.start()` refuses a game with no `threenative.config.ts` build behind it
-    // (TN_CONFIG_MISSING). This artifact is the no-project route, so it writes the mark itself; a
-    // page that set its own name first keeps it.
-    banner: { js: 'globalThis.__TN_GAME__ ??= "zero-build";' },
+    // `game.start()` refuses a page with no init record (TN_CONFIG_MISSING). This file is the
+    // official one-file route with no project, so loading it declares the standalone route, which
+    // core reports on each start (TN_CONFIG_STANDALONE). A record written first is kept.
+    banner: {
+      js: 'globalThis.__TN_INIT__ ??= { route: "standalone", game: globalThis.__TN_GAME__ ?? "zero-build" };',
+    },
     legalComments: "eof",
     metafile: true,
     logLevel: "warning",

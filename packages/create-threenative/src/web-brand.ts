@@ -158,7 +158,7 @@ export function withBootGlobals(
   config: Pick<IResolvedThreeNativeConfig, "app" | "engine"> &
     Partial<Pick<IResolvedThreeNativeConfig, "telemetry">>,
 ): string {
-  const write = (name: string, value: string): string =>
+  const write = (name: string, value: unknown): string =>
     `globalThis.${name} = ${JSON.stringify(value).replaceAll("<", "\\u003c")}; `;
   // `telemetry: { crashReports: false }` (PRD-918): the dev-run reporter's off switch; a launch
   // that asks with `?tnTelemetry=1` still turns it back on.
@@ -168,7 +168,9 @@ export function withBootGlobals(
       : "";
   return html.replace(
     /<script/iu,
-    `<script>${write("__TN_GAME__", config.app.name)}${write("__TN_ENGINE__", config.engine)}${telemetry}</script>\n    <script`,
+    // `__TN_INIT__` is the record `game.start()` checks (TN_CONFIG_MISSING): this page went through
+    // the project's loaded threenative.config.ts.
+    `<script>${write("__TN_INIT__", { route: "project", game: config.app.name })}${write("__TN_GAME__", config.app.name)}${write("__TN_ENGINE__", config.engine)}${telemetry}</script>\n    <script`,
   );
 }
 

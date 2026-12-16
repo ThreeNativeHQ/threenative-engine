@@ -1,7 +1,7 @@
 import type { IAssetLoaderOptions } from "./assets.js";
 import { type AudioBus, pauseAudioBuses } from "./audio.js";
 import type { IAutoBatchConfig } from "./auto-batch.js";
-import { assertThreeNativeConfig } from "./config-marker.js";
+import { assertThreeNativeInit } from "./config-marker.js";
 import type { IThreeNativeConfig } from "./config.js";
 import type { IFrameBudgetOptions, IFrameBudgetWindow } from "./frame-budget.js";
 import {
@@ -384,9 +384,11 @@ export interface IGame<TState extends object = Record<string, unknown>, TPhysics
   /**
    * Boots the renderer, the loop and the start scene.
    *
-   * Rejects with `TN_CONFIG_MISSING` when the build did not go through `threenative.config.ts` (the
-   * `threenative()` Vite plugin, or `threenative build`, writes the `__TN_GAME__` marker). A single
-   * page with no project sets `globalThis.__TN_GAME__ = "my-game"` itself; see the no-build guide.
+   * Rejects with `TN_CONFIG_MISSING` before any renderer exists when the page has no init record
+   * (`globalThis.__TN_INIT__`), and with `TN_CONFIG_INIT_INVALID` when the record is malformed. The
+   * `threenative()` Vite plugin and `threenative build` write the project record from
+   * `threenative.config.ts`; the Zero Build file writes the standalone record, and a one-file page
+   * with no project declares `{ route: "standalone", game }` itself (see the no-build guide).
    */
   start(): Promise<void>;
   /**
@@ -741,7 +743,11 @@ class GameImpl<TState extends object, TPhysics> implements IGame<TState, TPhysic
   }
 
   async #launch(): Promise<void> {
-    assertThreeNativeConfig();
+    // Before any renderer, canvas or asset: a game that only installed core fails here, by name.
+    if (assertThreeNativeInit().route === "standalone")
+      console.info(
+        "TN_CONFIG_STANDALONE: this page runs the standalone route, so no threenative.config.ts applies (no asset cook, no protected model names, no project settings). A project uses create-threenative instead.",
+      );
     const startup = await startGameWorld(this.#boot);
     if (startup === undefined) return;
     const frameLoop = startFrameLoop(startup);

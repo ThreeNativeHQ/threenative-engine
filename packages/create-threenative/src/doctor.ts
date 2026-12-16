@@ -1334,8 +1334,11 @@ function projectConfigCheck(snapshot: IProjectSnapshot): IDoctorCheck {
       status: "fail",
     };
   }
+  // Comments do not count, as in the dev shell check: a kit's own comment names `threenative()`.
   const vite = VITE_CONFIG_FILES.find((file) =>
-    /\b(?:threenative|createWebBrandPlugin)\(/u.test(snapshot.readText(file) ?? ""),
+    /\b(?:threenative|createWebBrandPlugin)\(/u.test(
+      (snapshot.readText(file) ?? "").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gmu, ""),
+    ),
   );
   if (vite === undefined) {
     return {
@@ -1344,6 +1347,17 @@ function projectConfigCheck(snapshot: IProjectSnapshot): IDoctorCheck {
       fix: "Put threenative() from 'create-threenative' first in the plugins of vite.config.ts, before react() and any plugin of your own.",
       name: "project config",
       status: "fail",
+    };
+  }
+  // The plugin writes the project's `__TN_INIT__` record ahead of the page's own scripts, so a
+  // record the page writes by hand replaces it (the no-build guide's standalone line, copied in).
+  if (/__TN_INIT__/u.test(snapshot.readText("index.html") ?? "")) {
+    return {
+      detail:
+        "index.html writes __TN_INIT__ by hand, which replaces the project record threenative() writes from threenative.config.ts",
+      fix: "Delete the __TN_INIT__ line from index.html: the standalone route is for a one-file page with no project.",
+      name: "project config",
+      status: "warn",
     };
   }
   return {

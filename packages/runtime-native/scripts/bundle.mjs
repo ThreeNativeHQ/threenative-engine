@@ -271,9 +271,10 @@ async function bundleProject(project, entryPoint, outputPath, target, nativeBack
   // as the IIFE's first statements, ahead of every game module. `JSON.stringify` escapes whatever
   // a name holds, and a native bundle is not HTML, so there is no tag for `<` to close.
   const brandGlobals = [
-    brand.gameName === undefined
-      ? undefined
-      : `globalThis.__TN_GAME__ = ${JSON.stringify(brand.gameName)};`,
+    // The init record `game.start()` checks (TN_CONFIG_MISSING): this bundle came from a project
+    // with a threenative.config.ts, checked above.
+    `globalThis.__TN_INIT__ = ${JSON.stringify({ route: 'project', game: brand.gameName })};`,
+    `globalThis.__TN_GAME__ = ${JSON.stringify(brand.gameName)};`,
     brand.engine === undefined
       ? undefined
       : `globalThis.__TN_ENGINE__ = ${JSON.stringify(brand.engine)};`,

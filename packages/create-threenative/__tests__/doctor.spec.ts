@@ -209,6 +209,21 @@ describe("threenative doctor", () => {
     });
     expect(noPlugin.status).toBe("fail");
     expect(noPlugin.fix).toContain("threenative()");
+    const commentedOut = run({
+      readText: (relative) =>
+        relative === "vite.config.ts"
+          ? "// threenative() goes first\nplugins: [react()]"
+          : HEALTHY.readText(relative),
+    });
+    expect(commentedOut.status).toBe("fail");
+    const handWritten = run({
+      readText: (relative) =>
+        relative === "index.html"
+          ? '<script>globalThis.__TN_INIT__ = { route: "standalone", game: "x" };</script>'
+          : HEALTHY.readText(relative),
+    });
+    expect(handWritten.status).toBe("warn");
+    expect(handWritten.fix).toContain("__TN_INIT__");
   });
 
   it("keeps the DEV pill in every kit: each template's vite.config passes the dev shell check", async () => {

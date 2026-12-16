@@ -297,7 +297,7 @@ describe("web branding adapter", () => {
       '<head>\n    <script type="module" src="/src/main.ts"></script>\n</head>',
     );
     expect(html).toContain(
-      '<script>globalThis.__TN_GAME__ = "Branded \\u003cQuest>"; globalThis.__TN_ENGINE__ = "threenative"; </script>',
+      '<script>globalThis.__TN_INIT__ = {"route":"project","game":"Branded \\u003cQuest>"}; globalThis.__TN_GAME__ = "Branded \\u003cQuest>"; globalThis.__TN_ENGINE__ = "threenative"; </script>',
     );
     expect(html.indexOf("__TN_GAME__")).toBeLessThan(html.indexOf('type="module"'));
   });

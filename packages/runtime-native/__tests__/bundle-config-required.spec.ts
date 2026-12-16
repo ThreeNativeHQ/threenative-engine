@@ -45,11 +45,11 @@ test("refuses to bundle a project that has no threenative.config.ts", async () =
   });
 }, 60_000);
 
-test("writes the config marker core's game.start() checks, from the package name when none is passed", async () => {
+test("writes the init record core's game.start() checks, from the package name when none is passed", async () => {
   const root = await project(true);
   await bundle(root);
   // The mobile and desktop bundles are minified, so the quote style is the minifier's.
   expect(await readFile(path.join(root, "dist/game.js"), "utf8")).toMatch(
-    /globalThis\.__TN_GAME__\s*=\s*["`]fox-game["`]/u,
+    /globalThis\.__TN_INIT__\s*=\s*\{\s*"?route"?\s*:\s*["`]project["`]\s*,\s*"?game"?\s*:\s*["`]fox-game["`]\s*\}/u,
   );
 }, 60_000);

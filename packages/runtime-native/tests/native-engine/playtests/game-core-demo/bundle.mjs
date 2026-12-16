@@ -17,8 +17,9 @@ const result = await build({
   target: "es2022",
   metafile: true,
   define: { "import.meta.env": "{}" },
-  // The marker a `threenative build` writes; `game.start()` refuses a bundle without it (TN_CONFIG_MISSING).
-  banner: { js: 'globalThis.__TN_GAME__ = "game-core-demo";' },
+  // `game.start()` refuses a bundle with no init record (TN_CONFIG_MISSING). This harness game has
+  // no project, so it declares the standalone route, as a one-file page does.
+  banner: { js: 'globalThis.__TN_INIT__ = { route: "standalone", game: "game-core-demo" }; globalThis.__TN_GAME__ = "game-core-demo";' },
   alias: {
     three: resolve(player, "core-three.mjs"),
     "three/webgpu": resolve(player, "core-webgpu.mjs"),

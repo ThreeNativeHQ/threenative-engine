@@ -58,6 +58,8 @@ describe("engine: native on desktop", () => {
           type: "module",
         }),
       );
+      // packageEngineDesktop bundles a project, which needs its config (TN_CONFIG_MISSING).
+      await writeFile(path.join(root, "threenative.config.ts"), "export default {};\n");
       if (state === "consumer-git" || state === "dirty-engine") {
         execFileSync("git", ["init", "--quiet", root]);
         execFileSync("git", ["add", "."], { cwd: root });

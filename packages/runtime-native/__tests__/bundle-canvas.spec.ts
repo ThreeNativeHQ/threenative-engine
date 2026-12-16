@@ -131,6 +131,8 @@ export default {
   // PRD-905: a native bundle names the game and the engine drawing it, ahead of every game module
   // and with a quote in the name escaped, so an event reported from it is not "unknown".
   expect(context.__TN_GAME__).toBe(GAME_NAME);
+  // The init record core's game.start() checks: this bundle came through the project's config.
+  expect(context.__TN_INIT__).toEqual({ game: GAME_NAME, route: "project" });
   expect(context.__TN_ENGINE__).toBe("threenative");
   expect(context.__TN_BUILD_ID__).toBe("native");
   expect(JSON.parse(String(context.tnThreeIdentity))).toEqual({

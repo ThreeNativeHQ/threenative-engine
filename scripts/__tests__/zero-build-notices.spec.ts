@@ -164,12 +164,23 @@ describe("noticeProblems (built and packed notices against the manifest)", () =>
 // The real graph on this checkout: needs core's built dist (`pnpm --filter @threenative/core build`).
 const CORE_DIST = path.resolve(import.meta.dirname, "../../packages/core/dist/index.js");
 describe.skipIf(!existsSync(CORE_DIST))("the real Zero Build", () => {
-  it("writes the config marker game.start() checks, because this route has no project", async () => {
+  it("declares the standalone init record game.start() checks, because this route has no project", async () => {
     const outdir = makeTempDirSync("tn-zero-build-marker-");
     await buildZeroBuild({ outdir });
     const entry = readFileSync(path.join(outdir, ZERO_BUILD_ENTRY), "utf8");
-    expect(entry).toMatch(/__TN_GAME__\s*\?\?=\s*"zero-build"/u);
+    // The banner is the file's first statement, ahead of every bundled module.
+    const banner = entry.split("\n")[0] ?? "";
+    expect(banner).toMatch(/^globalThis\.__TN_INIT__\s*\?\?=\s*\{\s*route:\s*"standalone"/u);
+    // Run it: an empty realm gets the standalone record, and a record the page wrote first is kept.
+    const fresh: Record<string, unknown> = {};
+    new Function("globalThis", banner)(fresh);
+    expect(fresh.__TN_INIT__).toEqual({ route: "standalone", game: "zero-build" });
+    const project = { route: "project", game: "fox" };
+    const kept: Record<string, unknown> = { __TN_INIT__: project };
+    new Function("globalThis", banner)(kept);
+    expect(kept.__TN_INIT__).toBe(project);
     expect(entry).toContain("TN_CONFIG_MISSING");
+    expect(entry).toContain("TN_CONFIG_STANDALONE");
   });
 
   it("packs every bundled package's full installed license text", async () => {

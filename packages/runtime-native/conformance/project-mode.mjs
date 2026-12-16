@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join, relative, resolve, sep } from "node:path";
+import { basename, join, relative, resolve, sep } from "node:path";
 
 function projectError(code, message) {
   return new Error(`${code}: ${message}`);
@@ -43,9 +43,15 @@ export function resolveParityProject(projectArgument) {
   if (!existsSync(entry) || !statSync(entry).isFile()) {
     throw projectError("TN_PARITY_NATIVE_ENTRY_MISSING", `native entry does not exist: ${entry}`);
   }
+  // The generated scene starts the project's game, and game.start() needs the init record the
+  // project's own build would write from its threenative.config.ts (TN_CONFIG_MISSING).
+  if (!existsSync(join(root, "threenative.config.ts"))) {
+    throw projectError("TN_CONFIG_MISSING", `threenative.config.ts is missing: ${root}`);
+  }
   return {
     root,
     entry,
+    game: typeof manifest.name === "string" && manifest.name ? manifest.name : basename(root),
     nativeEntry: relative(root, entry).replaceAll("\\", "/"),
     publicDir: join(root, "public"),
   };
@@ -53,6 +59,8 @@ export function resolveParityProject(projectArgument) {
 
 export function writeProjectScene(project, output) {
   const source = `import game from ${JSON.stringify(project.entry)};
+
+globalThis.__TN_INIT__ = ${JSON.stringify({ route: "project", game: project.game })};
 
 export async function startScene(canvas) {
   if (!game || typeof game.start !== "function") {

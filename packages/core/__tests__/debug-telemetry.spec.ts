@@ -1,3 +1,4 @@
+import "../../../test-support/project-init.js";
 import { Texture, TextureLoader } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAssetLoader } from "../src/assets.js";

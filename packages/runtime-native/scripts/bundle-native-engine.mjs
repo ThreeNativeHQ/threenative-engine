@@ -157,7 +157,15 @@ function unboundDiagnostic(specifier, name) {
 }
 
 /** Bundle the portable entry against native imports; publish nothing when a binding is absent. */
-export async function bundleNativeEngine({ entry, outfile, boot = true, define = {}, host = boot, gameName, engine, production = false }) {
+export async function bundleNativeEngine({ entry, outfile, boot = true, define = {}, host = boot, project, gameName, engine, production = false }) {
+  // `project` is the game's directory: the bundle then carries the init record `game.start()` checks
+  // (TN_CONFIG_MISSING). Without it a bundle that starts a game refuses at start, by name; a script
+  // entry that starts no game is unaffected.
+  if (project !== undefined) {
+    if (!existsSync(resolve(project, "threenative.config.ts")))
+      throw new Error(`TN_CONFIG_MISSING: '${resolve(project)}' has no threenative.config.ts, and a game does not build or start without it. Scaffold one with \`npm create threenative@latest\` and build with \`threenative build\`.`);
+    gameName ??= JSON.parse(readFileSync(resolve(project, "package.json"), "utf8")).name ?? nodePath.basename(resolve(project));
+  }
   // React and its reconciler branch on `process.env.NODE_ENV`; the player has no `process` (Vite defines it
   // on the desktop path, bundle.mjs). A caller's own define wins.
   define = { "process.env.NODE_ENV": JSON.stringify(process.env.NODE_ENV ?? "production"), ...define };
@@ -262,6 +270,7 @@ export async function bundleNativeEngine({ entry, outfile, boot = true, define =
   const brand = [
     // The V8 host also reads this first line before supplying a dev-only network binding.
     production ? 'globalThis.__TN_BUILD_ID__ = "desktop";' : undefined,
+    project === undefined ? undefined : `globalThis.__TN_INIT__ = ${JSON.stringify({ route: "project", game: gameName })};`,
     gameName === undefined ? undefined : `globalThis.__TN_GAME__ = ${JSON.stringify(gameName)};`,
     engine === undefined ? undefined : `globalThis.__TN_ENGINE__ = ${JSON.stringify(engine)};`,
   ].filter((line) => line !== undefined);
@@ -383,8 +392,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (flags.get("--engine") !== "native" || flags.get("--game-runtime") !== "v8" || !flags.get("--entry") || !flags.get("--out"))
     throw new Error("Usage: bundle-native-engine.mjs --engine native --game-runtime v8 --entry <src/game.ts> --out <game.js> [--assets <project dir> [--asset-source <dir>]] [--game-name <name> --engine-name <name>]");
   try {
+    // `--assets` names the project directory, so it also carries the project's init record.
     console.log(JSON.stringify(await bundleNativeEngine({ entry: flags.get("--entry"), outfile: flags.get("--out"),
-      gameName: flags.get("--game-name"), engine: flags.get("--engine-name") })));
+      project: flags.get("--assets"), gameName: flags.get("--game-name"), engine: flags.get("--engine-name") })));
     if (flags.has("--assets"))
       console.log(JSON.stringify({ assets: await cookNativeEngineAssets({ project: flags.get("--assets"), outfile: flags.get("--out"),
         source: flags.get("--asset-source") }) }));
