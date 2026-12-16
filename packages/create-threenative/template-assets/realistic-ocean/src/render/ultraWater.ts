@@ -41,6 +41,12 @@ export interface IWaterOptics {
   readonly turbidity: number;
 }
 export const WATER_PRESETS = {
+  sierra: {
+    absorption: [0.298, 0.058, 0.044],
+    scatter: [0.0015, 0.0098, 0.0068],
+    foam: [0.82, 0.91, 0.96],
+    turbidity: 0.22,
+  },
   clear: {
     absorption: [0.4, 0.062, 0.032],
     scatter: [0.0, 0.05, 0.08],

@@ -104,6 +104,47 @@ and a sand colour approximate the bed. For a sky mesh set `sky.visible = !sea.su
 each frame. The underwater mode restores prior fog and background on surfacing or disposal.
 The donor's WebGL rendering loop, post stack, GUI and island are outside the installer.
 
+## Sierra Water
+
+Use the same installer. Keep `src/render/SIERRA-WATER-LICENSE.txt` with the MIT adaptations
+of the wind spectrum, underwater light transport and polarizing filter from
+[Rehan’s Sierra Water](https://patch.gg/rehan/sierra-water) at `f154e614c21097bb628c3a3f6ab4616e44db8ed8`.
+
+```ts
+import { createSierraWater } from "./realisticOcean.js";
+
+const lake = createSierraWater(ctx, { wind: 0.94, direction: 0.48, polarizer: 0.2 });
+// Supply a lit bed and a scene environment for the transmitted and reflected light.
+lake.follow(x, z); // update when the camera moves
+lake.setConditions({ clarity: 1.2, sediment: 0.08, current: [0.38, 0.15] });
+// On teardown
+lake.dispose();
+```
+
+Wind (0–1.5) and direction (radians from +Z toward +X) set the spectrum at creation.
+Clarity (0.4–1.6), polarizer and sediment (0–1), and horizontal current in m/s can change live.
+The current moves the wave field and drives optional local physics unless you set
+`physics.ripple.current` separately. To drive a patch from an external Sierra hydro simulation,
+pass `{current: [sample.vx, sample.vz], sediment: sample.turbidity}` from its `sample(x, z)`
+to `setConditions`. This applies one flow across the lake. The upstream terrain erosion,
+river grid and artwork are outside this adaptation.
+
+The lake uses three 64² FFT grids, reuses the shortest grid for crossing ripples and skips
+persistent whitecap computation by default. Choose a positive `whitecapCoverage` for a rougher
+lake. The refraction capture still runs. Enable `reflection` for a planar pass or
+`physics: {enabled: true}` for local interaction. Both cost extra.
+
+Run the beach preview above with `/?sierra`. Keys 1–3 select the waterline, gravel and
+reflections. P enables the polarizer and O removes it. Try `/?sierra&dusk` for sunset,
+`/?sierra&current` for moving water with repeated ripple impulses, or `/?sierra&baseline`
+for Ultra Water with matched wave height. The preview downloads CC0 environments and surfaces
+from Poly Haven on demand. The installed game source makes no requests for them.
+
+- [Lago di Sola](https://polyhaven.com/a/lago_disola) by Andreas Mischok
+- [Lakes](https://polyhaven.com/a/lakes) by Sergej Majboroda
+- [Dry River Pebbles](https://polyhaven.com/a/dry_river_pebbles) by Amal Kumar
+- [Rock Boulder Dry](https://polyhaven.com/a/rock_boulder_dry) by Dimitrios Savva and Rico Cilliers
+
 ## Add a sea to any game
 
 ```ts

@@ -3,6 +3,7 @@ import { vec3 } from "three/tsl";
 import { describe, expect, it, vi } from "vitest";
 import {
   createRealisticOcean,
+  createSierraWater,
   createUltraWater,
 } from "../template-assets/realistic-ocean/src/realisticOcean.js";
 import {
@@ -13,6 +14,11 @@ import {
   createRealisticWaterMesh,
 } from "../template-assets/realistic-ocean/src/render/realisticSea.js";
 import { SeaMaps } from "../template-assets/realistic-ocean/src/render/realisticSeaMaps.js";
+import {
+  expectedVariance,
+  seaBands,
+} from "../template-assets/realistic-ocean/src/render/realisticSpectrum.js";
+import { sierraControls } from "../template-assets/realistic-ocean/src/render/sierraWater.js";
 
 // Real Three.js/engine nodes, not a fake shader API. This catches graph construction and lifecycle
 // errors; it does not compile WGSL or prove pixels without a WebGPU adapter.
@@ -384,4 +390,54 @@ it("keeps physics opt-in and follows the rendered patch without applying ripple 
   expect(fluid.sample(40, 0)?.height).not.toBe(2);
   water.dispose();
   expect(fluid.sample(40, 0)).toBeUndefined();
+});
+
+it("shares the lake clock and current between wave sampling and hull drag", () => {
+  const { ctx, tick } = fakeContext();
+  const lake = createSierraWater(ctx, {
+    physics: { enabled: true },
+    current: [2, -1],
+    caustics: 0,
+  });
+  expect(lake.ocean.resolution).toBe(64);
+  const probe = vi
+    .spyOn(lake.ocean, "sampleHeight")
+    .mockReturnValue({ height: 0.2, verticalVelocity: 0, staleFrames: 1 });
+  tick(0.5);
+  expect(lake.physics?.sample(3, 1)?.velocity).toEqual({ x: 2, z: -1 });
+  expect(probe).toHaveBeenLastCalledWith(2, 1.5);
+  expect(lake.maps.foamCascades).toHaveLength(0);
+  lake.setConditions({ current: [0, 1] });
+  expect(lake.physics?.sample(3, 1)?.velocity).toEqual({ x: 0, z: 1 });
+  expect(probe).toHaveBeenLastCalledWith(2, 1.5);
+  tick(0.5);
+  lake.sampleHeight(3, 1);
+  expect(probe).toHaveBeenLastCalledWith(2, 1);
+  expect(() => lake.setConditions({ current: [Number.POSITIVE_INFINITY, 0] })).toThrow();
+  lake.setConditions({ clarity: 1.5, polarizer: 1, sediment: 0.2 });
+  expect(() => lake.setConditions({ clarity: 0 })).toThrow();
+  lake.dispose();
+  expect(() => lake.setConditions({ polarizer: 0 })).toThrow();
+});
+it("rejects invalid lake controls before adding any scene nodes", () => {
+  const { ctx, scene } = fakeContext();
+  for (const options of [
+    { wind: Number.NaN },
+    { current: [Number.POSITIVE_INFINITY, 0] as const },
+    { polarizer: 1.1 },
+    { sediment: -1 },
+    { clarity: 0.2 },
+  ])
+    expect(() => createSierraWater(ctx, options)).toThrow();
+  expect(scene.children).toHaveLength(0);
+});
+it("resolves both wind bands at their specified RMS slope and allows whitecaps", () => {
+  const { energy } = sierraControls({ wind: 1 });
+  expect(
+    expectedVariance((a, b) => energy(a, b) * (a * a + b * b), 64, seaBands(64, [64, 26.4, 5.82])),
+  ).toBeCloseTo(0.081 ** 2 + 0.051 ** 2, 8);
+  expect(sierraControls({ wind: 0 }).energy(1, 1)).toBe(0);
+  const lake = createSierraWater(fakeContext().ctx, { whitecapCoverage: 0.2 });
+  expect(lake.maps.foamCascades.length).toBeGreaterThan(0);
+  lake.dispose();
 });

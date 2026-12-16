@@ -37,6 +37,7 @@ import {
   reference,
   roughness,
   saturate,
+  screenUV,
   smoothstep,
   texture,
   transformNormalToView,
@@ -56,6 +57,7 @@ import {
   seaEnergy,
   slopeVarianceTable,
 } from "./realisticSpectrum.js";
+import { type SierraControls, filmFresnel, lakeLight, lakePatches } from "./sierraWater.js";
 // Generated for you. The realistic sea's tuning and its entire look live in these files, and
 // ThreeNative does not read them. `SpectralOcean` runs the simulation and draws nothing; this file
 // is the mesh, the material, the colours and the shading decisions, and every number in it is yours
@@ -213,29 +215,34 @@ export function createRealisticSea(
   state: ISeaState = SEA_STATE,
   choppiness: number = SEA.choppiness,
   physics?: ISpectralOceanOptions["physics"],
+  lake?: SierraControls,
 ): SpectralOcean {
-  const patchSizes = SEA.cascades.map((cascade) => cascade.patchSize);
+  const cascades = lake ? lakePatches : SEA.cascades;
+  const resolution = lake?.resolution ?? SEA.resolution;
+  const patchSizes = cascades.map((cascade) => cascade.patchSize);
   return new SpectralOcean({
     ...SEA,
     physics,
     choppiness,
-    cascades: SEA.cascades,
+    cascades,
+    resolution,
+    readbackResolution: lake?.resolution ?? SEA.readbackResolution,
     windSpeed: state.wind.speed,
     windDirection: state.wind.direction,
     gravity: state.gravity,
     smallWaveCutoff: state.shortWaveCut,
-    energy: seaEnergy(state, SEA.resolution, patchSizes),
+    energy: lake?.energy ?? seaEnergy(state, resolution, patchSizes),
     capillaryWavenumber: capillaryCrossover(state.gravity, state.surfaceTension),
   });
 }
 
 /** The derivative and foam grids the material reads. Add it to the scene after the sea. */
-export function createRealisticMaps(ocean: SpectralOcean): SeaMaps {
+export function createRealisticMaps(ocean: SpectralOcean, whitecaps = true): SeaMaps {
   return new SeaMaps(ocean, {
     foamHalfLife: FOAM.halfLife,
     foamThreshold: FOAM.threshold,
     foamGain: FOAM.gain,
-    foamCascades: FOAM.cascades,
+    foamCascades: whitecaps ? FOAM.cascades : [],
   });
 }
 
@@ -284,10 +291,12 @@ function seaDisc(surf: boolean): BufferGeometry {
 class SeaLightingModel extends PhysicalLightingModel {
   /** Where the surface is foam, 0 to 1. */
   readonly #foam: Node<"float">;
+  readonly #filter?: Node<"float">;
 
-  constructor(foam: Node<"float">) {
+  constructor(foam: Node<"float">, filter?: Node<"float">) {
     super();
     this.#foam = foam;
+    this.#filter = filter;
   }
 
   override direct(light: Parameters<PhysicalLightingModel["direct"]>[0]): void {
@@ -323,7 +332,8 @@ class SeaLightingModel extends PhysicalLightingModel {
     const diffuseNL = mix(bodyNL, dotNL.mul(0.5), this.#foam);
     const lambert = BRDF_Lambert({ diffuseColor: diffuseColor.rgb }) as unknown as Node<"vec3">;
     reflected.directDiffuse.addAssign(lightColor.mul(diffuseNL).mul(lambert));
-    reflected.directSpecular.addAssign(irradiance.mul(fresnel.mul(beckmann).mul(visibility)));
+    const specular = irradiance.mul(fresnel.mul(beckmann).mul(visibility));
+    reflected.directSpecular.addAssign(this.#filter ? specular.mul(this.#filter) : specular);
   }
 
   override indirectSpecular(builder: NodeBuilder): void {
@@ -333,7 +343,8 @@ class SeaLightingModel extends PhysicalLightingModel {
     const { scene } = builder as unknown as { scene: Scene };
     const drawn = reference("backgroundIntensity", "float", scene);
     const fill = reference("environmentIntensity", "float", scene);
-    context.radiance = radiance.mul(drawn.div(fill.max(1e-4)));
+    const sky = radiance.mul(drawn.div(fill.max(1e-4)));
+    context.radiance = this.#filter ? sky.mul(this.#filter) : sky;
     // Foam is a layer of bubbles that scatters the whole sky into the eye, about twice what one
     // Lambert surface returns, and mostly grey: the sky's colour averages out between the bubbles.
     const scattered = mix(irradiance, vec3(luminance(irradiance)), 0.85).mul(2);
@@ -345,6 +356,7 @@ class SeaLightingModel extends PhysicalLightingModel {
 }
 
 export interface IRealisticWaterOptions {
+  readonly lake?: SierraControls;
   readonly capture?: {
     refractionAt(offset: Node<"vec2">): Node<"vec3">;
     thicknessAt(offset: Node<"vec2">): Node<"float">;
@@ -370,6 +382,7 @@ export function createRealisticWaterMesh(
   mirror: ISeaMirror | undefined,
   options: IRealisticWaterOptions = {},
 ): IRealisticWaterSurface {
+  const lake = options.lake;
   const cheap = options.software === true;
   const state = options.state ?? SEA_STATE;
   const colors = options.colors ?? LOOK;
@@ -401,11 +414,12 @@ export function createRealisticWaterMesh(
   // The glitter table: the slope carried by everything a pixel is too far away to resolve.
   const slopeTable = { ...LOOK.slopeTable, nearest: texel(cascadeCount - 1) };
   const table = slopeVarianceTable(
-    seaEnergy(
-      state,
-      size,
-      ocean.cascades.map((_, c) => patch(c)),
-    ),
+    lake?.energy ??
+      seaEnergy(
+        state,
+        size,
+        ocean.cascades.map((_, c) => patch(c)),
+      ),
     slopeTable,
   );
   // A uniform array, not a storage buffer: a device made with the default limits allows eight
@@ -419,14 +433,15 @@ export function createRealisticWaterMesh(
   const rest = varying(
     vec2(positionGeometry.x.add(seaOrigin.x), positionGeometry.z.add(seaOrigin.y)),
   );
-  const restX = rest.x;
-  const restZ = rest.y;
+  const coords = lake ? rest.sub(lake.offset) : rest;
+  const restX = coords.x;
+  const restZ = coords.y;
 
   // Geometry: the cascades the mesh can resolve. The finest is a few centimetres tall and only
   // matters beside the hull, so it fades out with distance rather than aliasing across the disc.
   const eye = cameraPosition.sub(positionWorld);
   const distance = eye.length();
-  const rangeToRest = cameraPosition.sub(vec3(restX, 0, restZ)).length();
+  const rangeToRest = cameraPosition.sub(vec3(rest.x, 0, rest.y)).length();
   const displacementAt = (c: number, weight: Node<"float">) =>
     sampleBilinear(ocean.cascadeDisplacement(c), size, patch(c), restX, restZ).xyz.mul(weight);
   let offset = displacementAt(0, float(1));
@@ -497,6 +512,24 @@ export function createRealisticWaterMesh(
   let worldSlope = coast
     ? surface.xy.mul(coast.surf.w.mul(0.59).add(0.41)).add(coast.surf.xy)
     : vec2(surface.x, surface.y);
+  if (lake) {
+    // Cross the short FFT band at Sierra's two oblique angles. Fade each out before
+    // its wavelength falls below a pixel, reusing the grid and its animated phase.
+    const band = maps.slope(cascadeCount - 1);
+    const fine = coords.add(worldSlope.mul(0.061));
+    const crossing = (x: number, z: number, period: number, gain: number) => {
+      const u = fine.x.mul(x).sub(fine.y.mul(z));
+      const v = fine.x.mul(z).add(fine.y.mul(x));
+      const h = sampleBilinear(band, size, period, u, v).xy;
+      const dx = period / size;
+      return vec2(h.x.mul(x).add(h.y.mul(z)), h.y.mul(x).sub(h.x.mul(z))).mul(
+        oneMinus(smoothstep(float(dx * 0.5), float(dx * 2.5), footprint)).mul(gain),
+      );
+    };
+    worldSlope = worldSlope
+      .add(crossing(0.891, 0.454, 0.962, 0.54))
+      .add(crossing(0.2079, 0.9781, 2.67, 0.74));
+  }
   if (local) worldSlope = worldSlope.add(local.yz);
   const jacobian = surface.z;
 
@@ -530,20 +563,12 @@ export function createRealisticWaterMesh(
 
   // Foam: persistent grids, near (fine) and far (coarse), thresholded by a tearing pattern so it is
   // patches with water between them rather than a decal.
-  const nearFoam = sampleBilinearFloat(
-    maps.foam(0),
-    size,
-    patch(FOAM.cascades[0] as number),
-    restX,
-    restZ,
-  );
-  const farFoam = sampleBilinearFloat(
-    maps.foam(1),
-    size,
-    patch(FOAM.cascades[1] as number),
-    restX,
-    restZ,
-  );
+  const nearFoam = !whitecapCoverage
+    ? float(0)
+    : sampleBilinearFloat(maps.foam(0), size, patch(FOAM.cascades[0] as number), restX, restZ);
+  const farFoam = !whitecapCoverage
+    ? float(0)
+    : sampleBilinearFloat(maps.foam(1), size, patch(FOAM.cascades[1] as number), restX, restZ);
   const foamBlend = smoothstep(float(60), float(220), distance);
   const fresh = saturate(float(FOAM.freshThreshold).sub(jacobian).mul(FOAM.gain));
   // Breaking water is on the crests: foam from the grids is gated to the part of the surface above
@@ -609,7 +634,7 @@ export function createRealisticWaterMesh(
     .mul(wakeStrength)
     .mul(tear);
   const broken = max(max(wake, bow), wash.mul(tear).mul(wakeStrength));
-  const caps = max(whitecap, broken);
+  const caps = whitecapCoverage ? max(whitecap, broken) : broken;
   let foamMask = caps;
   if (coast) {
     // OceanSurface.js: transport the whitewater at front speed with two cross-faded phases.
@@ -652,14 +677,39 @@ export function createRealisticWaterMesh(
   let refracted: Node<"vec3"> | undefined;
   if (optics) {
     const body = optics.scatter.mul(shade.add(1.32));
-    const shift = normalView.xy.mul(0.016);
+    // Remove the view tilt from the refraction bend. Taper before sampling beyond the viewport.
+    const edgeUV = screenUV.min(screenUV.oneMinus());
+    const shift = lake
+      ? normalView.xy
+          .sub(cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xy)
+          .mul(0.041)
+          .mul(smoothstep(float(0), float(0.055), edgeUV.x.min(edgeUV.y)))
+      : normalView.xy.mul(0.016);
     const path = coast
       ? coast.depth.mul(1.3).div(eye.normalize().y.abs().max(0.32))
       : (options.capture?.thicknessAt(shift) ?? float(64));
-    const transmission = optics.absorption.add(optics.turbidity).mul(path.negate()).exp();
+    // The water pass records view-space thickness. A refracted ray is shorter than a grazing sightline.
+    const viewY = eye.normalize().y.abs();
+    const drop = lake
+      ? (coast?.depth ??
+        mix(path.mul(viewY.max(0.04)), path, smoothstep(float(20), float(24), path)))
+      : path;
+    const inland = lake
+      ? lakeLight(
+          lake,
+          drop.div(viewY.pow(2).mul(0.56278).add(0.43722).sqrt()),
+          drop,
+          sunDirection,
+          optics.absorption,
+          optics.scatter,
+          optics.turbidity,
+        )
+      : undefined;
+    const transmission =
+      inland?.transmission ?? optics.absorption.add(optics.turbidity).mul(path.negate()).exp();
     if (options.capture) {
       material.transparent = true;
-      const depth = coast?.depth ?? path;
+      const depth = coast?.depth ?? drop;
       const bed = positionWorld.sub(
         eye.normalize().mul(depth.div(eye.normalize().y.abs().max(0.32))),
       );
@@ -674,7 +724,7 @@ export function createRealisticWaterMesh(
             .add(1)
             .max(0),
         );
-      water = body.mul(transmission.oneMinus());
+      water = inland?.body ?? body.mul(transmission.oneMinus());
     } else water = mix(body, vec3(0.48, 0.43, 0.31), transmission);
   }
   const toEye = eye.normalize();
@@ -685,7 +735,11 @@ export function createRealisticWaterMesh(
   // Light that enters the water is light the surface did not reflect: the body is lit by what
   // Fresnel leaves, so at a grazing view the sea is its reflection, not its colour. Taken from a
   // partly smoothed normal, because the ripples finer than a pixel still face the eye.
-  const transmitted = oneMinus(fresnelOf(mix(normalWorld, vec3(0, 1, 0), 0.45).normalize()));
+  const film = lake ? filmFresnel(lake) : undefined;
+  const filter = film?.div(fresnelOf(normalWorld).max(0.02)).clamp(0.04, 1.5);
+  const transmitted = oneMinus(
+    film ?? fresnelOf(mix(normalWorld, vec3(0, 1, 0), 0.45).normalize()),
+  );
   material.colorNode = cheap
     ? water
     : mix(water.mul(transmitted), optics ? optics.foam : color(colors.foam), foamMask.mul(0.95));
@@ -711,7 +765,7 @@ export function createRealisticWaterMesh(
 
     // The hull, the marks and the headland, in the water, sharp: the one thing a prefiltered
     // environment cannot do. Fresnel decides how much, as it does for the sky.
-    const fresnel = fresnelOf(normalWorld);
+    const fresnel = film ?? fresnelOf(normalWorld);
     emission =
       mirror === undefined
         ? subsurface
@@ -744,12 +798,22 @@ export function createRealisticWaterMesh(
   if (!cheap) {
     const { near, far, from, to } = LOOK.capillarySlope;
     const capillary = smoothstep(float(from), float(to), distance).mul(far).add(near);
-    const filtered = unresolved.max(0).add(capillary).sqrt().sqrt();
+    const variance = lake
+      ? normalView
+          .dFdx()
+          .length()
+          .pow(2)
+          .add(normalView.dFdy().length().pow(2))
+          .mul(0.039)
+          .min(0.0034)
+          .add(smoothstep(float(8), float(50), distance).mul(0.028).add(0.009).pow(2))
+      : capillary;
+    const filtered = unresolved.max(0).add(variance).sqrt().sqrt();
     material.roughnessNode = max(filtered, foamMask.mul(0.9));
   }
 
   // The sun's glint, the sky's mirror image and the foam's light are the sea's own; see the model.
-  material.setupLightingModel = () => new SeaLightingModel(foamMask);
+  material.setupLightingModel = () => new SeaLightingModel(foamMask, filter);
 
   const mesh = new Mesh(geometry, material);
   mesh.receiveShadow = true;

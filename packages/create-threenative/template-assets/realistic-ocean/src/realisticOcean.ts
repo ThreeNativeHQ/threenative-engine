@@ -10,6 +10,12 @@ import {
   createRealisticWaterMesh,
 } from "./render/realisticSea.js";
 import type { ISeaState } from "./render/realisticSpectrum.js";
+import {
+  type ISierraConditions,
+  type ISierraOptions,
+  type SierraControls,
+  sierraControls,
+} from "./render/sierraWater.js";
 import { waveCaustics } from "./render/ultraCaustics.js";
 
 import type { IRealisticWaterOptions } from "./render/realisticSea.js";
@@ -96,6 +102,56 @@ export function createUltraWater(
   ctx: OceanContext & Pick<ICtx, "beforeRender">,
   input: IUltraWaterOptions = {},
 ) {
+  return opticalWater(ctx, input);
+}
+
+export interface ISierraWaterOptions extends Omit<IUltraWaterOptions, "state">, ISierraOptions {}
+
+/** Inland wind spectrum and two-path optics on the same FFT, capture and physics lifecycle. */
+export function createSierraWater(
+  ctx: OceanContext & Pick<ICtx, "beforeRender">,
+  input: ISierraWaterOptions = {},
+) {
+  const lake = sierraControls(input);
+  const physics = input.physics;
+  const current = lake.current;
+  const water = opticalWater(
+    ctx,
+    {
+      preset: "sierra",
+      reflection: false,
+      caustics: 0.65,
+      choppiness: 0.68,
+      whitecapCoverage: 0,
+      ...input,
+      state: { ...SEA_STATE, waveHeight: 0.15 },
+      physics: physics?.enabled
+        ? {
+            ...physics,
+            ripple: {
+              ...physics.ripple,
+              current: physics.ripple?.current ?? { x: current.x, z: current.y },
+            },
+          }
+        : physics,
+    },
+    lake,
+  );
+  return Object.assign(water, {
+    setConditions(next: ISierraConditions) {
+      if (water.disposed) throw new Error("The Sierra water has been disposed.");
+      lake.set(next);
+      if (next.current && water.physics && !physics?.ripple?.current)
+        water.physics.ripples.current = { x: current.x, z: current.y };
+    },
+  });
+}
+
+function opticalWater(
+  ctx: OceanContext & Pick<ICtx, "beforeRender">,
+  input: IUltraWaterOptions,
+  lake?: SierraControls,
+) {
   const {
     spray = 0,
     spraySize = 0.03,
@@ -119,7 +175,7 @@ export function createUltraWater(
   )
     throw new RangeError("Invalid Ultra Water effects or missing spray shoreline");
   const controls = waterControls(resolveOptics(input));
-  const sea = buildOcean(ctx, input, controls);
+  const sea = buildOcean(ctx, input, controls, lake);
   return Object.assign(sea, {
     receiverLight: (point: Parameters<typeof receiverLight>[2]) =>
       receiverLight(controls, caustics, point),
@@ -134,6 +190,7 @@ function buildOcean(
   ctx: OceanContext & Partial<Pick<ICtx, "beforeRender">>,
   input: IUltraWaterOptions,
   optics?: ReturnType<typeof waterControls>,
+  lake?: SierraControls,
 ) {
   const renderer = ctx.renderer.raw;
   if (ctx.renderer.kind !== "webgpu" || !isWebGPURenderer(renderer)) {
@@ -152,13 +209,14 @@ function buildOcean(
         shore.waves.dispose();
         shore.foam.dispose();
       });
-    const ocean = ctx.add(createRealisticSea(state, input.choppiness, input.physics));
+    const ocean = ctx.add(createRealisticSea(state, input.choppiness, input.physics, lake));
     scope.defer(() => ocean.removeFromParent());
-    const maps = ctx.add(createRealisticMaps(ocean));
+    const maps = ctx.add(createRealisticMaps(ocean, input.whitecapCoverage !== 0));
     scope.defer(() => maps.removeFromParent());
-    const capture = input.caustics ? new WaterSurface3D({ level: 0, maxThickness: 24 }) : undefined;
+    const capture =
+      input.caustics || lake ? new WaterSurface3D({ level: 0, maxThickness: 24 }) : undefined;
     if (capture) scope.defer(() => capture.dispose());
-    if (capture && optics && ctx.beforeRender) {
+    if (input.caustics && capture && optics && ctx.beforeRender) {
       const light = waveCaustics(
         maps,
         ocean.resolution,
@@ -183,6 +241,7 @@ function buildOcean(
       surface = createRealisticWaterMesh(ocean, maps, mirror, {
         software: ctx.renderer.softwareAdapter !== undefined,
         state,
+        lake,
         optics,
         capture,
         caustics: input.caustics,
@@ -217,7 +276,9 @@ function buildOcean(
     const cameraPosition = new Vector3();
     let seconds = 0;
     function baseHeight(x: number, z: number) {
-      const sample = ocean.sampleHeight(x, z);
+      const sample = lake
+        ? ocean.sampleHeight(x - lake.offset.value.x, z - lake.offset.value.y)
+        : ocean.sampleHeight(x, z);
       if (!sample || !shore) return sample;
       const surf = shore.sample(x, z, seconds);
       return {
@@ -249,7 +310,9 @@ function buildOcean(
     }
     const tick = ctx.every((dt) => {
       if (scope.disposed) return;
-      seconds += dt * (input.timeScale ?? 1);
+      const elapsed = dt * (input.timeScale ?? 1);
+      seconds += elapsed;
+      if (lake) lake.offset.value.addScaledVector(lake.current, elapsed);
       if (spray) spray.seconds.value = seconds;
       if (burst?.cloud.visible) {
         burst.seconds.value += dt;
