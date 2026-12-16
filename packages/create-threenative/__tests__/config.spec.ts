@@ -1328,6 +1328,7 @@ const SEAM_SAMPLE = {
   audio: "none",
   budget: { uncooked: "none", total: 1000000 },
   concurrency: 2,
+  deduplicateStandalone: true,
   exclude: ["*.glb"],
   lod: false,
   models: {

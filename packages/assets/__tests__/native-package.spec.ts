@@ -577,3 +577,56 @@ describe("assets.nativePackage", () => {
     ).rejects.toThrow(/TN_ASSETS_CONFIG_INVALID: assets\.nativePackage must be a boolean/u);
   });
 });
+
+describe("content-identical standalone entries in the native package (PRD-994)", () => {
+  it("stores one payload per pair accessible by both names", async () => {
+    const root = await makeTempDir("threenative-native-package-standalone-dedupe-");
+    await mkdir(path.join(root, "assets/tex"), { recursive: true });
+    await mkdir(path.join(root, "assets/sfx"), { recursive: true });
+    const image = rgbaPng({ height: 4, width: 4 });
+    const sound = Buffer.from("shared-sound-bytes");
+    await writeFile(path.join(root, "assets/tex/a.png"), image);
+    await writeFile(path.join(root, "assets/tex/b.png"), image);
+    await writeFile(path.join(root, "assets/sfx/a.wav"), sound);
+    await writeFile(path.join(root, "assets/sfx/b.wav"), sound);
+
+    await compileAssets({
+      config: { audio: "none", models: "none", nativePackage: true, textures: "none" },
+      cwd: root,
+    });
+    const served = JSON.parse(
+      await readFile(path.join(root, "public", "assets.manifest.json"), "utf8"),
+    ) as { entries: Record<string, { output: string }> };
+    expect(served.entries["tex/a.png"]?.output).toBe(served.entries["tex/b.png"]?.output);
+    expect(served.entries["sfx/a.wav"]?.output).toBe(served.entries["sfx/b.wav"]?.output);
+
+    const bytes = await readFile(path.join(root, "public", "native", "assets.tnpk"));
+    const manifest = readNativePackageManifest(bytes);
+    expect(manifest.entries.map((entry) => entry.name)).toEqual([
+      "sfx/a.wav",
+      "sfx/b.wav",
+      "tex/a.png",
+      "tex/b.png",
+    ]);
+    const byName = Object.fromEntries(manifest.entries.map((entry) => [entry.name, entry]));
+    for (const pair of [
+      ["tex/a.png", "tex/b.png"],
+      ["sfx/a.wav", "sfx/b.wav"],
+    ] as const) {
+      const left = byName[pair[0]];
+      const right = byName[pair[1]];
+      expect(left?.kind).toBe(right?.kind);
+      expect(left?.size).toBe(right?.size);
+      expect(left?.offset).toBe(right?.offset);
+      expect(left?.hash).toEqual(right?.hash);
+    }
+    // One payload each: the file is the header, the table, and the two distinct payloads once.
+    const tableSize = Number(
+      new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getBigUint64(16, true),
+    );
+    const texturePayload = 12 + 4 * 4 * 4;
+    expect(bytes.length).toBe(
+      NATIVE_PACKAGE_HEADER_SIZE + tableSize + texturePayload + sound.length,
+    );
+  });
+});

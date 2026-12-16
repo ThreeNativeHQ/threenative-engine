@@ -10,6 +10,7 @@ export const ASSETS_CONFIG_KEYS: readonly string[] = [
   "budget",
   "exclude",
   "concurrency",
+  "deduplicateStandalone",
   "lod",
   "models",
   "nativePackage",

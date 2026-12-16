@@ -2268,6 +2268,7 @@
         "options.cache?: boolean",
         "options.backgroundFill?: boolean",
         "options.streamMeshes?: boolean",
+        "options.shareModelDecode?: boolean",
         "options.streamTextures?: boolean",
         "options.texturePoolBytes?: number",
         "startup?: { readonly manifest?: Promise<IAssetManifest | undefined>; readonly lazyKtx2?: boolean; }"
