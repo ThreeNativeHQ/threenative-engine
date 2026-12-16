@@ -22,7 +22,7 @@ The order sets priority. If a device or upstream failure blocks a check, record 
 | Order | PRD | Decision |
 | --- | --- | --- |
 | 7 | [991 · Startup critical path](PRD-991-startup-critical-path.md) | Identify which waits delay play on each target. Use the results to choose the first model and generated asset. |
-| 8 | [992 · Prepared static meshes](PRD-992-prepared-static-meshes.md) | Extend 515 only where 991 shows runtime mesh preparation matters. Compare with the existing compressed GLB path. |
+| 8 | [992 · Prepared static meshes](../BLOCKED/requires-measured-geometry-cost/PRD-992-prepared-static-meshes.md) | Deferred 2026-12-16: measured geometry saving is inside run-to-run noise (sailing 29,073 static vertices, geometry-only parse ≤ 30 ms cold against 77 ms spread; adventure 694 vertices, whole parse 105.5 ms against 208 ms spread). Reopen when a scene shows geometry work outside noise. |
 | 9 | [993 · Persistent derived assets](PRD-993-persistent-derived-assets.md) | Remeasure after 992. Persist only expensive work still repeated across launches. |
 
 Keep an experiment off by default if it misses its PRD's benefit or correctness checks. Record the result and the decision in that PRD. Do not trade faster reveal for a late stall or a larger mandatory download without measuring it.
