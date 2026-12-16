@@ -11,7 +11,7 @@ prd_contract: v1
 
 ## Context
 
-[PRD-942](../PRD-942-smaller-scaffold-download.md) measures the developer install. [PRD-991](../asset-loading-performance/PRD-991-startup-critical-path.md) measures readiness. A game can pass both while shipping a large desktop package or retaining memory across scene changes. [PRD-996](../automatic-defaults/PRD-996-scene-cleanup.md) counts live resources. One large surviving buffer and one small buffer count equally.
+[PRD-942](../PRD-942-smaller-scaffold-download.md) measures the developer install. [PRD-991](../asset-loading-performance/PRD-991-startup-critical-path.md) measures readiness. A game can pass both while shipping a large desktop package or retaining memory across scene changes. [PRD-996](../done/PRD-996-scene-cleanup.md) counts live resources. One large surviving buffer and one small buffer count equally.
 
 ## Solution
 
