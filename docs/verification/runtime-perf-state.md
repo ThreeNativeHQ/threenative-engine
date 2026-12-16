@@ -5447,7 +5447,7 @@ Recorded passes survive a camera turn. Judge: recording plus shadow encode CPU p
 
 ## Performance loop — PRD-994
 
-Strata forest, base `8286c50210`, RTX 2080 driver 620.85.02, 1280 × 720 private Xvfb. Freeze the Strata walk and loop scenarios, playtest runner, assets, camera, quality and frame meters. Only engine mechanisms may change after baseline qualification. Hold out the stream scenario. See [replay](../../packages/terrain/docs/PRDs/P1/PRD-994-strata-open-world-performance.md#replay).
+Strata forest, base `8286c50210`, RTX 2080 driver 620.85.02, 1280 × 720 private Xvfb. Freeze the Strata walk and loop scenarios, playtest runner, assets, camera, quality and frame meters. Only engine mechanisms may change after baseline qualification. Hold out the stream scenario. See [replay](../../packages/terrain/docs/PRDs/done/PRD-994-strata-open-world-performance.md#replay).
 
 | ID | Workload | Observation | Verdict |
 | --- | --- | --- | --- |
@@ -5459,14 +5459,14 @@ Strata forest, base `8286c50210`, RTX 2080 driver 620.85.02, 1280 × 720 private
 | L1-1 | Impostor shaders | WebGPU shader comparison found different varying names per atlas. Two baseline turns compiled 12 and 14 pipelines. With stable names and compact uploads, two turns compiled 2 each. | Diagnostic. No change to shading math or geometry. |
 | L1-2 | Compacted GPU vertex streams | DevTools MCP, six seconds holding W: 2,747,269,120 bytes in 655 writes to 4 MiB buffers; with a visible prefix, 7,187,952 bytes in 1,098 writes (201 and 333 ticks). | Different distances and load. Native test checks tint bytes and pixels. |
 | L1-3 | Zero-count warm draw | An empty batch returns before fetching its pipeline. Three passes, 0 late pipelines, GPU p95 31.12 / 35.55 / 25.00 ms, WASM plan 5.42 / 5.29 / 3.65 ms (was 13.36 / 12.73). | Correctness pass, no speed claim. |
-| L1-4 | Stream holdout | 2 km, 33 evictions, 0 load failures, 10 late pipelines. | Failed; see L1-5. |
 | L2-1 | Asset audit | DevTools saw all 115 GLBs, other biomes included. Demand caching fetched 39 for the forest, 77.16 MB cached versus 190.54 MB. | Separate workload. |
 | L2-2 | Lossless Meshopt and WebP | 115 GLBs 58,043,652 → 41,897,648 bytes, 114 smaller. A stale manifest size had caused a fallback and a needle opacity shader error; both fixed. Final build `9121d469`: DevTools MCP matched 39/39 spawn GLB sizes, 16,642,404 encoded bytes, no shader error or fallback. Judge NEUTRAL. | Kept. Originals unchanged. |
-| L1-5 | Stream late pipelines | Hidden precache behind the cover left 1 to 2 misses: one-instance `boulder:1` and `poppy:2` batches drew the uncull variant. GPU culling now takes any count. Native red-green test, 44 related cases pass. Two streams: 0 since reveal, 2,191 m. | Kept. The seam-validation bridge warning is fixed: one read per level per pass; both streams pass every gate (37fc37bf80). |
+| L1-5 | Stream late pipelines | 2 km holdout first had 10. Hidden precache left 1 to 2 misses: one-instance `boulder:1` and `poppy:2` batches drew the uncull variant. GPU culling now takes any count. Native red-green test, 44 related cases pass. Two streams: 0 since reveal, 2,191 m. | Kept. The seam-validation bridge warning is fixed: one read per level per pass; both streams pass every gate (37fc37bf80). |
 | L1-6 | Cull fix walks | Two fixed-LOD pairs, load 24 to 28. GPU p95 27.59 → 21.50 and 25.26 → 25.20 ms, 0 late pipelines. Judge NEUTRAL. | No regression, no speed claim. |
+| L1-7 | No-cast shadow tells | `cast: false` grass and fern told ~1,100 boxes/s; finest levels redrew 120-210 of 256 pages a second. Dropped: 4/5 pairs won, shadow p95 1-4 ms. | Kept; judge NEUTRAL. |
 
 WorldCells uses CPU cluster culling, authored LOD gates, temporal transitions, spruce impostors, budgeted admission and cached virtual shadows. The turn reached 25.7 M triangles. GPU Scene is incompatible with the LOD hysteresis, and no HLOD replacement or world bundle was active. Texture recooking, HLOD proxies and lossy simplification need separate quality checks. The optional rockface map is absent and foliage is unlit.
 
 Single walks under competing load gave GPU p95 24.86 ms (develop `a1a349a6a2`) and 38.61 to 40.59 ms (develop `24b3aa2651`, binary matched by SHA-256, eight workers). Forwarding the WASM main-pass timestamp restored adaptive LOD; `?tnAdaptiveLod=0` selects fixed LOD. Seam validation shares tile state within one read-only pass.
 
-Adaptive versus fixed LOD, five interleaved pairs at load 8 to 18: adaptive cut main triangles from 14.0 to 13.0 M but beat fixed GPU p95 beyond noise in 2 of 5 pairs (median 25.19 versus 25.02 ms). Adaptive stays the default with no throughput claim.
+Adaptive versus fixed LOD, five pairs at load 8 to 18: adaptive cut main triangles 14.0 to 13.0 M but won 2 of 5 pairs (median 25.19 vs 25.02 ms). Adaptive stays the default with no speed claim.
