@@ -13,6 +13,7 @@ import {
   STREAM_TILE,
   TILE_INSIDE_SQUARE,
   collarMorph,
+  reliefAtlas,
 } from "@threenative/terrain/starter";
 import {
   ClampToEdgeWrapping,
@@ -91,13 +92,7 @@ import {
   surfaceHeights,
 } from "../water/river.js";
 import { WORLD } from "../worldNames.js";
-import {
-  COLLAR_CURVE,
-  type IPackedMassif,
-  collarColors,
-  createHorizonCollar,
-  horizonSurroundings,
-} from "./horizon.js";
+import { COLLAR_CURVE, collarColors, createHorizonCollar, horizonSurroundings } from "./horizon.js";
 
 export interface IBakedWorld {
   size: number;
@@ -1707,15 +1702,10 @@ export function buildCollarRelief(name: string): ICollarRelief | undefined {
   const source = horizonSurroundings(name);
   if (source === undefined) return undefined;
   const n = source.resolution;
-  const massif = source.massif && decodeMassif(source.massif);
-  // One atlas, one binding (the ground already samples sixteen): the collar's cells on the left,
-  // a placed massif's own 4 m cells on the right, each read through its own clamped UV.
+  const massif = source.massif;
   const width = n + (massif?.columns ?? 0);
   const height = Math.max(n, massif?.rows ?? 0);
-  const pixels = new Uint16Array(width * height * 4);
-  writeRelief(pixels, width, 0, n, n, source.size / (n - 1), source.heights);
-  if (massif)
-    writeRelief(pixels, width, n, massif.columns, massif.rows, massif.spacing, massif.heights);
+  const pixels = reliefAtlas(source);
   const cooked = new DataTexture(pixels, width, height, RGBAFormat, HalfFloatType);
   cooked.minFilter = LinearFilter;
   cooked.magFilter = LinearFilter;
@@ -1756,89 +1746,6 @@ export function buildCollarRelief(name: string): ICollarRelief | undefined {
     hollow: sampled.b,
     scree: sampled.a,
   };
-}
-
-/** A massif's heights from `horizon.json`: int16 decimetres above `offset`, base64. */
-function decodeMassif(packed: IPackedMassif) {
-  const bytes = Uint8Array.from(atob(packed.heights), (c) => c.charCodeAt(0));
-  const raw = new Int16Array(bytes.buffer, 0, packed.columns * packed.rows);
-  return { ...packed, heights: Float32Array.from(raw, (dm) => packed.offset + dm / 10) };
-}
-
-/**
- * Normal, hollow and talus texels for a `columns` x `rows` height grid at `cell` metres, written
- * into the atlas from column `x0`. The talus and hollow reach are in metres, so a 4 m grid reads
- * the same landforms as the 9.8 m collar, only sharper.
- */
-function writeRelief(
-  pixels: Uint16Array,
-  width: number,
-  x0: number,
-  columns: number,
-  rows: number,
-  cell: number,
-  heights: ArrayLike<number>,
-): void {
-  const at = (row: number, column: number): number =>
-    heights[
-      Math.min(rows - 1, Math.max(0, row)) * columns + Math.min(columns - 1, Math.max(0, column))
-    ] as number;
-  const slopes = new Float32Array(columns * rows);
-  for (let row = 0; row < rows; row++)
-    for (let column = 0; column < columns; column++)
-      slopes[row * columns + column] = Math.atan(
-        Math.hypot(
-          (at(row, column + 1) - at(row, column - 1)) / (2 * cell),
-          (at(row + 1, column) - at(row - 1, column)) / (2 * cell),
-        ),
-      );
-  const slopeAt = (row: number, column: number): number =>
-    slopes[
-      Math.min(rows - 1, Math.max(0, row)) * columns + Math.min(columns - 1, Math.max(0, column))
-    ] as number;
-  const degrees = Math.PI / 180;
-  const band = (edge0: number, edge1: number, value: number): number => {
-    const t = Math.max(0, Math.min(1, (value - edge0) / (edge1 - edge0)));
-    return MathUtils.smoothstep(t, 0, 1);
-  };
-  // The 9.8 m collar measured a hollow across 2 cells and talus within 3 cells; keep those metres.
-  const span = Math.max(2, Math.round(19.6 / cell));
-  const step = Math.max(1, Math.round(9.8 / cell));
-  for (let row = 0; row < rows; row++)
-    for (let column = 0; column < columns; column++) {
-      const height = at(row, column);
-      const dx = (at(row, column + 1) - at(row, column - 1)) / (2 * cell);
-      const dz = (at(row + 1, column) - at(row - 1, column)) / (2 * cell);
-      const length = Math.hypot(dx, 1, dz);
-      // A gully 5 m deep across 20 m reads near +1.
-      const laplacian =
-        (at(row, column - span) +
-          at(row, column + span) +
-          at(row - span, column) +
-          at(row + span, column) -
-          4 * height) /
-        (span * cell) ** 2;
-      const slope = slopes[row * columns + column] as number;
-      const talus =
-        band(22 * degrees, 28 * degrees, slope) * (1 - band(38 * degrees, 44 * degrees, slope));
-      // Talus lies at 25-40 degrees under a face steeper than about 45 degrees within 30 m uphill.
-      // Off talus the product is 0 whatever the face: the 7x7 scan ran for every texel and cost most
-      // of 1.85 s of the forest load.
-      let cliffAbove = 0;
-      if (talus > 0)
-        for (let dr = -3; dr <= 3; dr++)
-          for (let dc = -3; dc <= 3; dc++)
-            if (at(row + dr * step, column + dc * step) > height + 8)
-              cliffAbove = Math.max(
-                cliffAbove,
-                band(42 * degrees, 50 * degrees, slopeAt(row + dr * step, column + dc * step)),
-              );
-      const texel = (row * width + x0 + column) * 4;
-      pixels[texel] = DataUtils.toHalfFloat(-dx / length);
-      pixels[texel + 1] = DataUtils.toHalfFloat(-dz / length);
-      pixels[texel + 2] = DataUtils.toHalfFloat(Math.max(-1, Math.min(1, laplacian * 20)));
-      pixels[texel + 3] = DataUtils.toHalfFloat(talus * cliffAbove);
-    }
 }
 
 async function get(

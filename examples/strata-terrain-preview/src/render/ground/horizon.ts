@@ -4,6 +4,7 @@ import {
   HeightfieldCollar,
   type IHeightfieldCollarSite,
 } from "@threenative/core/world";
+import { loadRelief } from "@threenative/terrain/starter";
 import { DataTexture, FloatType, NearestFilter, RedFormat } from "three";
 import {
   abs,
@@ -57,10 +58,17 @@ let sources: HorizonSurroundings = {};
  */
 let horizonLoad: Promise<void> | undefined;
 
-export function loadHorizonSurroundings(assets: Pick<IAssetLoader, "resolve">): Promise<void> {
+export function loadHorizonSurroundings(
+  assets: Pick<IAssetLoader, "resolve">,
+  world?: string,
+): Promise<void> {
   horizonLoad ??= fetchBakedFile(assets, "world/horizon.json")
     .then((response) => response.json())
-    .then((distant) => setHorizonSurroundings(distant as HorizonSurroundings))
+    .then(async (distant: HorizonSurroundings) => {
+      setHorizonSurroundings(distant);
+      const source = world === undefined ? Object.values(distant)[0] : distant[world];
+      if (source) await loadRelief(source, (path) => fetchBakedFile(assets, path));
+    })
     .catch((error: unknown) => {
       horizonLoad = undefined;
       throw error;

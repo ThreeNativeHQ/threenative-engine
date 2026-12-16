@@ -123,7 +123,7 @@ export function terrainScene(world: WorldName): new () => Scene<TerrainState, IP
         }
         return;
       }
-      const horizon = loadHorizonSurroundings(ctx.assets);
+      const horizon = loadHorizonSurroundings(ctx.assets, world);
       const [packageData, canopy, sky] = await Promise.all([
         loadPropPackage(ctx.assets, world),
         loadCanopy(ctx.assets, world),

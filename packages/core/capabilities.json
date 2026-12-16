@@ -18052,6 +18052,31 @@
     {
       "aliases": [],
       "constraints": [
+        "Offline only. Store bytes as world/<sha256>.relief.bin and include relief on the horizon field. Auto falls back to CPU. Explicit CUDA fails on missing tools or validation errors."
+      ],
+      "example": "const { bytes, relief } = bakeRelief(field, \"auto\");",
+      "importPath": "@threenative/terrain/kit",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/terrain",
+      "requires": ["npm i @threenative/terrain"],
+      "members": [
+        "source.resolution: number",
+        "source.size: number",
+        "source.heights: number[]",
+        "source.massif?: { columns: number; rows: number; spacing: number; offset: number; heights: string }",
+        "source.relief?: { source: string; sha256: string }",
+        "backend: \"auto\" | \"cuda\" | \"cpu\""
+      ],
+      "signature": "export function bakeRelief(source: IReliefField, backend: \"auto\" | \"cuda\" | \"cpu\" = \"auto\") { … }",
+      "situations": ["bake terrain collar relief and normals once for all devices"],
+      "summary": "Bake the two rectangles without atlas padding. The consumer only needs ordinary asset bytes.",
+      "supersedes": [],
+      "symbol": "bakeRelief"
+    },
+    {
+      "aliases": [],
+      "constraints": [
         "Node authoring only; verifies archive size and SHA256 before atomic extraction"
       ],
       "example": "const assets = await starterAssetsDir();",
@@ -18599,6 +18624,31 @@
     },
     {
       "aliases": [],
+      "constraints": [
+        "Pass the same immutable field object to reliefAtlas. Missing or invalid data uses WebGPU when available and otherwise CPU."
+      ],
+      "example": "await loadRelief(field, path => fetchAsset(assets, path));",
+      "importPath": "@threenative/terrain/starter",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/terrain",
+      "requires": ["npm i @threenative/terrain"],
+      "members": [
+        "source.resolution: number",
+        "source.size: number",
+        "source.heights: number[]",
+        "source.massif?: { columns: number; rows: number; spacing: number; offset: number; heights: string }",
+        "source.relief?: { source: string; sha256: string }",
+        "fetchFile: (path: string) => Promise<Response>"
+      ],
+      "signature": "export async function loadRelief( source: IReliefField, fetchFile: (path: string) => Promise<Response>, ) { … }",
+      "situations": ["load a baked terrain relief texture before building a survey collar"],
+      "summary": "Resolve an optional baked atlas through the game's asset roots. Old or edited worlds still work.",
+      "supersedes": [],
+      "symbol": "loadRelief"
+    },
+    {
+      "aliases": [],
       "constraints": [],
       "example": "const sky = await loadSky(assets, \"forest\");",
       "importPath": "@threenative/terrain/starter",
@@ -18963,6 +19013,30 @@
       "summary": "The transform an instance's current pose describes.",
       "supersedes": [],
       "symbol": "readPropTransform"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "Read-only RGBA16F bits. Width is resolution plus massif columns. Height is the larger row count."
+      ],
+      "example": "const pixels = reliefAtlas(field);",
+      "importPath": "@threenative/terrain/starter",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/terrain",
+      "requires": ["npm i @threenative/terrain"],
+      "members": [
+        "source.resolution: number",
+        "source.size: number",
+        "source.heights: number[]",
+        "source.massif?: { columns: number; rows: number; spacing: number; offset: number; heights: string }",
+        "source.relief?: { source: string; sha256: string }"
+      ],
+      "signature": "export function reliefAtlas(source: IReliefField): Uint16Array { … }",
+      "situations": ["get a loaded or CPU-generated survey relief atlas for a ground material"],
+      "summary": "Resolve the collar and the optional survey detail in a single RGBA16F texture.",
+      "supersedes": [],
+      "symbol": "reliefAtlas"
     },
     {
       "aliases": [],

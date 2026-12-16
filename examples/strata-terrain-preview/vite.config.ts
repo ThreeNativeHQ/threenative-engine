@@ -10,10 +10,11 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { terrainEditor } from "@threenative/terrain/editor/server";
-import { starterAssetsDir } from "@threenative/terrain/kit";
+import { bakeRelief, starterAssetsDir } from "@threenative/terrain/kit";
 import { createWebBrandPlugin } from "create-threenative";
 import { type Plugin, defineConfig } from "vite";
 import { worldFiles } from "./scripts/bake/world-files.mjs";
+import { BIOMES } from "./src/render/biomes.js";
 
 /**
  * The game's own licensed art, served beside the starter's.
@@ -149,12 +150,24 @@ function preparedAssets(): Plugin {
         fileName: "mannequin.glb",
         source: readFileSync(fileURLToPath(new URL(MANNEQUIN, import.meta.url))),
       });
-      for (const file of worldFiles(WORLD_DIR))
-        this.emitFile({
-          type: "asset",
-          fileName: `world/${file}`,
-          source: readFileSync(new URL(`./src/world/${file}`, import.meta.url)),
-        });
+      for (const file of worldFiles(WORLD_DIR)) {
+        let source = readFileSync(new URL(`./src/world/${file}`, import.meta.url));
+        if (file === "horizon.json") {
+          const fields = JSON.parse(source.toString());
+          for (const [name, field] of Object.entries(fields)) {
+            if (!BIOMES[name as keyof typeof BIOMES]?.surveyCollar) continue;
+            const { bytes, relief } = bakeRelief(field as Parameters<typeof bakeRelief>[0]);
+            fields[name].relief = relief;
+            this.emitFile({
+              type: "asset",
+              fileName: `world/${relief.sha256}.relief.bin`,
+              source: bytes,
+            });
+          }
+          source = Buffer.from(JSON.stringify(fields));
+        }
+        this.emitFile({ type: "asset", fileName: `world/${file}`, source });
+      }
     },
   };
 }

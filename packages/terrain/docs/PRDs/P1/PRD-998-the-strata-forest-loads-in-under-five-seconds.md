@@ -60,6 +60,8 @@ main thread busy for about 18 of 19.5 s, so every cut below is CPU time taken of
   the matrix-copy test failed before, then 170 focused terrain and preview tests passed.
   The median moved from 12,010 to 12,000 ms. This 11 ms difference (before rounding) is
   within the run-to-run spread. No independent speedup established.
+- [ ] Load a precomputed relief atlas in the preview and starter kits. The numerical checks
+  below pass. Cold load, walk and visual comparison against the new control remain open.
 - [ ] Hidden world draws. Rejected a gate based on WorldCells draw requests alone. It passed
   123 core checks but the combined run stalled before reveal. The terrain stream also needs
   `beforeRender` to admit its tiles and `warmUnculled` to finish. Removed the gate. The run
@@ -104,6 +106,38 @@ differed, so these profiles locate costs. The interleaved cold runs above measur
   on both reveals and both walks. Dense shade limits the visibility of individual roots.
   A second judge returned NEUTRAL on both pairs for `pack-1rrrr` and `pack-2`.
   Both comparisons used BEFORE and AFTER labels on the frames.
+
+### Relief bake and fallback checks
+
+The preview build and streamed kit bake emit packed RGBA16F rectangles under
+`world/<sha256>.relief.bin`. The game checks the versioned field digest, byte length and
+asset digest before restoring the padded atlas. The asset resolver uses the game's roots.
+This adds 9,547,152 bytes to the forest build. No generated binary is tracked.
+The shared Cloudflare catalog upload remains open. Its seeder takes model GLBs with previews
+and the publishing token is unavailable here.
+
+- Five independent CUDA processes matched the CPU SHA-256
+  `8a6eab93b5c0ae04cdb3bebae3879a397d014fefa492437e2aa8dfb4211883c6`.
+  The default compiler path also produced that digest. The earlier prototype took 417.16 ms
+  on CPU and 7.455 ms on warm CUDA, 426.36 and 208.717 ms cold, excluding compilation and
+  decoding. These are kernel measurements, not a game startup gain.
+- On display :0, headed Chromium on NVIDIA Turing reconstructed all 12,305,040 atlas bytes
+  exactly. With the asset removed, an initial WebGPU comparison found eight errors over
+  0.001 near the 8 m cliff threshold. Subtracting the stored float heights before comparison
+  fixed those errors. The final maximum absolute error across 6,152,520 channels was
+  0.00048828125, with 52,618 differing binary16 values. No other GPU vendor was tested.
+- `relief.spec.ts` covers a stale source, bad bytes, a missing file, wrong accelerator
+  output, missing CUDA and a missing WebGPU adapter. A requested CUDA bake fails on error.
+  Automatic baking falls back to CPU. The runtime can regenerate on WebGPU or CPU.
+- 19/19 focused tests passed, including two deterministic kit bakes with the CUDA tool
+  unavailable. Terrain and preview TypeScript checks passed. Rebuilding the workspace Vite
+  plugin resolved a missing startup marker after the branch update. The functional loop
+  `relnew-check` passed with zero late pipelines, 77 walk samples and 10.1 ms GPU p95.
+  Load 56.36 and 22 foreign GPU samples exclude it from timing acceptance. The holds all
+  settled, but this does not establish a held-compile overrun at load 108 for PRD-994.
+- Grounding still depends on posed geometry, live edits and collider queries. Far vegetation
+  consumes sequential random draws conditionally. Impostors already render through the GPU
+  and depend on the live materials. These paths and the existing lightmap backend are unchanged.
 
 ## Acceptance criteria
 
