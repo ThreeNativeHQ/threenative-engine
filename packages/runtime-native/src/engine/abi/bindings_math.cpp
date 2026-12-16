@@ -1578,6 +1578,13 @@ void registerFrustum(ClassBinding& b) {
         if (sprite == nullptr) throw Unsupported{"Frustum.intersectsSprite: expected a Sprite"};
         return Value::of(frustumIntersectsSprite(*as<Frustum>(self), *sprite));
     };
+    fixedMember(b, "planes", [](void* self, const Args&, Store& store) {
+        Frustum& frustum = *as<Frustum>(self);
+        std::vector<Value> planes;
+        for (int i = 0; i < 6; ++i)
+            planes.push_back(store.adoptAlias("Plane", &frustum.planes[i], self));
+        return Value::array(std::move(planes));
+    });
     for (int i = 0; i < 6; ++i) {
         const std::string prefix = "planes." + std::to_string(i) + ".";
         for (int axis = 0; axis < 3; ++axis) {

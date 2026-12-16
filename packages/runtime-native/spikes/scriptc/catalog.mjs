@@ -48,6 +48,7 @@ export function scriptwCatalog(out, three) {
   }
   // three tags each instanced attribute; finishCatalog answers it from the class, not the engine.
   entry("BufferAttribute").fields.push({ name: "isInstancedBufferAttribute", type: "boolean", mutable: false });
+  entry("BufferAttribute").fields.push({ name: "__arrayWrites", type: "number", mutable: false });
   const arg = (name, type = "number", optional = true) => ({ name, type, optional });
   entry("Texture").constructor = [
     arg("canvas", "HTMLCanvasElement | OffscreenCanvas | null"),
@@ -63,6 +64,23 @@ export function scriptwCatalog(out, three) {
     arg("colorSpace","string"),
   ];
   entry("Skeleton").constructor = [arg("bones", "number[]", false), arg("boneInverses", "Matrix4[]", false)];
+  for (const name of ["DirectionalLightShadow", "PointLightShadow", "SpotLightShadow"]) {
+    const methods = entry(name).methods;
+    if (!methods.some((method) => method.name === "updateMatrices"))
+      methods.push({
+        name: "updateMatrices",
+        async: false,
+        overloads: [{ parameters: [{ name: "light", type: "Object3D", optional: false }], returns: "void" }],
+        status: { kind: "supported" },
+      });
+    if (!methods.some((method) => method.name === "getFrustum"))
+      methods.push({
+        name: "getFrustum",
+        async: false,
+        overloads: [{ parameters: [], returns: "Frustum" }],
+        status: { kind: "supported" },
+      });
+  }
   entry("ShapeGeometry").constructor = [arg("shape", "Shape"), arg("curveSegments")];
   for (const name of ["Path", "Shape", "SplineCurve"])
     entry(name).constructor = [arg("points", "Vector2[]", false)];
@@ -191,6 +209,9 @@ export class Mesh$1 extends MeshBase {`)
     // Scriptw generic subclass instantiations drop inherited methods (Object3D.add calls
     // Mesh.dispatchEvent); emit one concrete, non-generic Mesh class.
     .replace(/export class Mesh(<.*>) extends MeshBase \{/, "export class Mesh extends MeshBase {")
+    // Three's Mesh.material is any Material; the generated getter was a generic parameter.
+    .replace("  get material(): TMaterial { return this.meshMaterial as TMaterial; }\n  set material(value: TMaterial) { this.meshMaterial = value; }",
+      "  get material(): Material {\n    const value = this.meshMaterial;\n    if (Array.isArray(value)) return value[0]!;\n    return value;\n  }\n  set material(value: Material | Material[] | undefined) { if (value !== undefined) this.meshMaterial = value; }")
     .replaceAll("TGeometry", "BufferGeometry")
     .replaceAll("TMaterial", "Material | Material[]");
 }
@@ -361,8 +382,25 @@ export function finishCatalog(gen) {
     source = source.slice(0, i) + after + source.slice(j);
   }
   source=deriveMeshSubclasses(source);
-  // GLBs arrive as native handles without an existing TS wrapper. A base
-  // Material would hide the actual colour and texture and fail checked casts.
+
+  // attribute.array is read every frame by terrain and noise code. Copying the whole typed array
+  // on each read made Omaha's ground() call dominate the load; cache until the store is written.
+  const arrayGetter = /  get array\(\): Float32Array \| Uint32Array \{\n    get\(this\.handle, (\d+)\);\n    return new Float32Array\(resultNumbers\(\)\);\n  \}/;
+  const arrayMatch = source.match(arrayGetter);
+  if (!arrayMatch) throw new Error("TN_SCRIPTW_ATTRIBUTE_ARRAY_GETTER");
+  const arraySlot = arrayMatch[1];
+  source = source.replace(arrayGetter, `  private _arrayCache: Float32Array | Uint32Array | null = null;
+  private _arrayCacheWrites = -1;
+  get array(): Float32Array | Uint32Array {
+    const writes = this.__arrayWrites;
+    const cached = this._arrayCache;
+    if (cached !== null && this._arrayCacheWrites === writes) return cached;
+    get(this.handle, ${arraySlot});
+    const copied = new Float32Array(resultNumbers());
+    this._arrayCache = copied;
+    this._arrayCacheWrites = writes;
+    return copied;
+  }`);
   const typeId=source.match(/export class Material extends [\s\S]*?get type\(\): string \{ get\(this.handle, (\d+)\);/)?.[1];
   if(!typeId)throw new Error("TN_PLAYER_MATERIAL_TYPE");
   section("function adoptMaterial(", "\n}", block=>block.replace(
@@ -526,6 +564,26 @@ export function finishCatalog(gen) {
     "get normalScale(): Vector2 {",
     "set normalScale(value: Vector2) { this.normalScale.copy(value); }\n  get normalScale(): Vector2 {",
   );
+  // three's Frustum exposes its six mutable planes as an array; native aliases keep mutations live.
+  if (!source.includes("  get planes(): Plane[] {")) {
+    const namesMatch = source.match(/names\("((?:[^"\\]|\\.)*)"\)/);
+    if (!namesMatch) throw new Error("TN_SCRIPTW_FRUSTUM_PLANES");
+    const planesSlot = namesMatch[1].split("\\u0000").length;
+    source = source.replace(/names\("((?:[^"\\]|\\.)*)"\)/, `names("$1\\u0000planes")`);
+    section("export class Frustum extends EngineObject {", "\n}\n", (block) =>
+      block.replace(
+        "  clone(): this {",
+        `  get planes(): Plane[] {
+    get(this.handle, ${planesSlot});
+    const ids = resultObjects();
+    const planes: Plane[] = [];
+    for (const id of ids) planes.push(present(adoptPlane(id), "Frustum.planes"));
+    return planes;
+  }
+  clone(): this {`,
+      ),
+    );
+  }
   // The native binding stores geometry groups as JSON text; web code reads an array.
   section("export class BufferGeometry extends EventDispatcher {", "\n}\n", (block) =>
     block.replace(
