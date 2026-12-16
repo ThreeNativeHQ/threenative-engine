@@ -7,7 +7,7 @@ prd_contract: v1
 **Status:** PARTIAL — Phase 1 and the web Phase 2 box landed; desktop two-process and Android eviction boxes remain open on unavailable hardware.
 **Priority:** P2 — Native launches rebuild generated arrays that the browser can already memoize.
 **Complexity:** 8 (HIGH) — 6–10 files, persistent storage, concurrent writers and native integration.
-**Depends on:** [991](PRD-991-startup-critical-path.md) and the [992](../BLOCKED/requires-measured-geometry-cost/PRD-992-prepared-static-meshes.md) measurements or documented deferral.
+**Depends on:** [991](../BLOCKED/requires-physical-device/PRD-991-startup-critical-path.md) and the [992](../BLOCKED/requires-measured-geometry-cost/PRD-992-prepared-static-meshes.md) measurements or documented deferral.
 
 ## Context
 
