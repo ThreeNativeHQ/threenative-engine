@@ -837,6 +837,11 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         tests/native-engine/player/gamepad_standard_test.cpp
         gamepad_standard=gamepad_standard)
     target_link_libraries(tn-native-engine-gamepad-standard-test PRIVATE tn_engine_player)
+    # Runners read a screenshot once its path exists, so the player replaces the destination whole.
+    tn_native_engine_test(tn-native-engine-mailbox-screenshot-test
+        tests/native-engine/player/mailbox_screenshot_test.cpp
+        native_engine_mailbox_screenshot_replaces_destination=screenshot_replaces_destination)
+    target_link_libraries(tn-native-engine-mailbox-screenshot-test PRIVATE tn_engine_player)
 endif()
 
 # PRD-528 boxes 53/54: native Rapier stepped by the engine's FixedStepClock, with every body's

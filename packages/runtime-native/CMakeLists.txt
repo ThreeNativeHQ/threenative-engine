@@ -727,6 +727,23 @@ if(MYSTRAL_USE_DAWN)
             add_compile_definitions(MYSTRAL_WEBGPU_DAWN)
             set(MYSTRAL_WEBGPU_BACKEND_SET ON)
             message(STATUS "Using Dawn as WebGPU backend")
+            # PRD-368. Dawn persists compiled pipelines through the device blob cache callbacks
+            # (`WGPUDawnCacheDeviceDescriptor`). Compile the host's use only where the installed
+            # header declares them, as the wgpu-native cache API is detected above.
+            set(MYSTRAL_DAWN_BLOB_CACHE OFF)
+            foreach(TN_DAWN_INCLUDE IN LISTS DAWN_INCLUDE_DIR)
+                if(NOT MYSTRAL_DAWN_BLOB_CACHE AND EXISTS ${TN_DAWN_INCLUDE}/dawn/webgpu.h)
+                    file(READ ${TN_DAWN_INCLUDE}/dawn/webgpu.h TN_DAWN_HEADER_TEXT)
+                    string(FIND "${TN_DAWN_HEADER_TEXT}" "WGPUDawnLoadCacheDataFunction loadDataFunction"
+                        TN_DAWN_BLOB_CACHE_DECLARED_AT)
+                    unset(TN_DAWN_HEADER_TEXT)
+                    if(NOT TN_DAWN_BLOB_CACHE_DECLARED_AT EQUAL -1)
+                        set(MYSTRAL_DAWN_BLOB_CACHE ON)
+                        add_compile_definitions(MYSTRAL_DAWN_BLOB_CACHE)
+                    endif()
+                endif()
+            endforeach()
+            message(STATUS "Dawn blob cache API: ${MYSTRAL_DAWN_BLOB_CACHE}")
         else()
             message(STATUS "Dawn found but wgpu-native already configured as WebGPU backend")
         endif()
@@ -2922,6 +2939,19 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     tn_register_contract_test(threenative-runtime-platform-comprehensive-test)
     tn_register_contract_test(threenative-canvas-audio-comprehensive-test)
     tn_register_contract_test(threenative-cli-network-fs-test)
+    # PRD-368: real independent relaunches through the host (missing, accepted, corrupt,
+    # malformed, changed source, read-only, device loss and both disabled controls).
+    # Linux only: the verifier drives XDG_DATA_HOME and POSIX permissions, and the host persists only
+    # Vulkan caches with POSIX storage, so macOS (Metal) and Windows (D3D12) would always fail it.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (MYSTRAL_DAWN_BLOB_CACHE OR MYSTRAL_WGPU_PIPELINE_CACHE))
+        find_program(TN_NODE_EXECUTABLE node REQUIRED)
+        add_test(NAME threenative-pipeline-cache-relaunch-test
+            COMMAND ${TN_NODE_EXECUTABLE} scripts/verify-pipeline-cache-relaunch.mjs
+                $<TARGET_FILE:threenative-pipeline-cache-api-test>
+                ${CMAKE_CURRENT_BINARY_DIR}/pipeline-cache-relaunch)
+        set_tests_properties(threenative-pipeline-cache-relaunch-test PROPERTIES
+            LABELS "native-contract" WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    endif()
     tn_mark_sanitizer_contract_test(threenative-bindings-creation-test)
     tn_mark_sanitizer_contract_test(threenative-dom-dispatch-lifetime-test)
     tn_mark_sanitizer_contract_test(threenative-frame-op-stream-replay-test)

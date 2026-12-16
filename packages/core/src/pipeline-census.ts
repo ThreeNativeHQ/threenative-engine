@@ -135,6 +135,8 @@ export interface IPipelineCensus {
     readonly boundaryMs: number;
     readonly eventsSettled: number;
   };
+  /** First accepted draw of the entered startup scene. Earlier covered draws can present. */
+  readonly firstSceneDraw?: { readonly boundaryMs: number; readonly eventsSettled: number };
   readonly warmUpSettled?: {
     readonly boundaryMs: number;
     readonly eventsSettled: number;
@@ -154,8 +156,15 @@ export interface IPipelineCensus {
   }[];
   readonly counts: IPipelineCensusCounts;
   readonly events: readonly IPipelineCensusEvent[];
+  /** False when this renderer has no Three NodeManager observation. */
+  readonly nodeBuildsObserved?: false;
   readonly nodeBuilds?: readonly IPipelineNodeBuild[];
   readonly incompleteReasons: readonly string[];
+}
+
+/** @internal The v1 creations counter includes requests that failed or are still pending. */
+export function successfulPipelineCreations(counts: IPipelineCensusCounts): number {
+  return counts.creations - counts.failures - counts.pending;
 }
 
 export interface IPipelineCensusOptions {
@@ -197,6 +206,8 @@ interface IBackendLike {
   get?: (value: unknown) => unknown;
   /** The GPU device the backend delegates to, absent until the backend has initialised. */
   device?: unknown;
+  /** Actual device when the backend's public device entry is a facade. */
+  pipelineCensusDevice?: unknown;
 }
 
 /** The device methods that turn a descriptor into a real GPU object. */
@@ -353,6 +364,7 @@ export class PipelineCensus {
   #unsupported = false;
   #firstPresentMs: number | undefined;
   #eventsSettledAtFirstPresent = 0;
+  #firstSceneDraw: IPipelineCensus["firstSceneDraw"];
   #warmUpSettledMs: number | undefined;
   #eventsSettledAtWarmUpSettled = 0;
   #nodeBuildsAtWarmUpSettled = 0;
@@ -365,6 +377,7 @@ export class PipelineCensus {
   #activeWarmUpScope: { label: string; boundaryMs: number } | undefined;
   #activeWorldFrame: { root: object } | undefined;
   #nodeBuilderObservationUnavailable = false;
+  #hasNodeBuilderObservation = false;
   #cleanup: (() => void) | undefined;
 
   constructor(options: IPipelineCensusOptions) {
@@ -411,9 +424,12 @@ export class PipelineCensus {
       installed.computeWrapper = wrapper;
       changed = true;
     }
-    if (!changed) this.#unsupported = true;
-    else this.#installed.push(installed);
     this.#ensureDevice(backend);
+    if (changed || this.#devices.some((entry) => entry.backend === backend)) {
+      this.#installed.push(installed);
+    } else {
+      this.#unsupported = true;
+    }
     return () => {
       this.#restoreDevices(backend);
       if (
@@ -445,8 +461,8 @@ export class PipelineCensus {
    * single render creation. A method the device does not have issues no work and is not missing.
    */
   #ensureDevice(backend: IBackendLike): void {
-    if (this.#kind !== "webgpu" || !isObject(backend.device)) return;
-    const device = backend.device;
+    const device = backend.pipelineCensusDevice ?? backend.device;
+    if (this.#kind !== "webgpu" || !isObject(device)) return;
     if (this.#devices.some((entry) => entry.device === device)) return;
     const restore: (() => void)[] = [];
     const refused: string[] = [];
@@ -658,6 +674,7 @@ export class PipelineCensus {
       this.#nodeBuilderObservationUnavailable = true;
       return () => undefined;
     }
+    this.#hasNodeBuilderObservation = true;
     return () => {
       for (const undo of restore.splice(0).reverse()) undo();
     };
@@ -734,6 +751,18 @@ export class PipelineCensus {
     this.#eventsSettledAtFirstPresent = this.#events.filter(
       (event) => event.settledMs !== undefined && event.settledMs <= boundaryMs,
     ).length;
+  }
+
+  /** Freeze the observed requests through the entered scene's first accepted draw. */
+  firstSceneDraw(): void {
+    if (this.#firstSceneDraw !== undefined) return;
+    const boundaryMs = this.#clock();
+    this.#firstSceneDraw = {
+      boundaryMs,
+      eventsSettled: this.#events.filter(
+        (event) => event.settledMs !== undefined && event.settledMs <= boundaryMs,
+      ).length,
+    };
   }
 
   /** Mark the explicit shader warm-up as settled before the first measured world pass. */
@@ -836,6 +865,9 @@ export class PipelineCensus {
               eventsSettled: this.#eventsSettledAtFirstPresent,
             },
           }),
+      ...(this.#firstSceneDraw === undefined
+        ? {}
+        : { firstSceneDraw: { ...this.#firstSceneDraw } }),
       ...(this.#warmUpSettledMs === undefined
         ? {}
         : {
@@ -871,6 +903,7 @@ export class PipelineCensus {
         ...this.#deviceCounts(),
       },
       events,
+      ...(this.#hasNodeBuilderObservation ? {} : { nodeBuildsObserved: false as const }),
       ...(this.#nodeBuildEvents.length === 0 && this.#nodeBuilds === 0
         ? {}
         : { nodeBuilds: this.#nodeBuildEvents.map((entry) => freezeNodeBuild(entry)) }),

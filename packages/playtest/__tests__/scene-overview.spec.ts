@@ -111,6 +111,27 @@ describe("scene overview", () => {
     expect(text.split("\n").length).toBeLessThan(16);
   });
 
+  it("reports a missing warm-up observation as unavailable on a startup-capable bridge", () => {
+    const overview = summariseScene({
+      ...OBSERVATION,
+      startup: { phase: "ready", progress: 1 },
+    });
+    expect(overview.startup?.warmup).toMatchObject({ status: "unavailable" });
+    expect(formatSceneOverview(overview)).toContain("warm-up unavailable");
+  });
+
+  it("fails closed if a completed startup report has no accompanying live census", () => {
+    const overview = summariseScene({
+      ...OBSERVATION,
+      startup: {
+        phase: "ready",
+        progress: 1,
+        warmup: { status: "complete", lateCreations: 0 },
+      },
+    });
+    expect(overview.startup?.warmup).toMatchObject({ status: "unavailable" });
+  });
+
   it("reports incomplete warm-up coverage instead of claiming pipeline completion", () => {
     const overview = summariseScene({
       ...OBSERVATION,
@@ -134,7 +155,9 @@ describe("scene overview", () => {
     });
     expect(overview.startup?.warmup?.observed?.created).toBe(4);
     expect(overview.warnings.join(" ")).toMatch(/pipeline completion is not proven/u);
-    expect(formatSceneOverview(overview)).toMatch(/warm-up incomplete: 4 created \/ 12 candidates/u);
+    expect(formatSceneOverview(overview)).toContain(
+      "12 candidates, 3 observed programs, 4 observed pipeline identities, 4 created pipelines",
+    );
   });
 });
 

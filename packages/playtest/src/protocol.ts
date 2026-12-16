@@ -128,6 +128,8 @@ export interface IPlaytestStartupObservation {
   progress: number;
   /** Candidate and backend observation counts from the most recent engine warm-up. */
   warmup?: {
+    reason?: string;
+    lateCreations?: number;
     attempted?: number;
     candidates?: number;
     observed?: {

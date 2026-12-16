@@ -605,9 +605,12 @@ struct AsyncPipelineCompiles {
  * where the honest answer is `mode == "unsupported"` and every other field stays zero. Every cast
  * back sits inside `MYSTRAL_WGPU_PIPELINE_CACHE` in `bindings_pipelines.cpp`.
  *
- * The counts are attachments, never hits. The backend reports no per-pipeline hit or miss, so the
+ * The counts are attachments, never hits. wgpu-native reports no per-pipeline hit or miss, so the
  * host may only say that a cache was supplied to a creation call and how many bytes it serialized
  * afterwards; calling that a cache hit would be a claim nothing here measured.
+ *
+ * Dawn has no handle: its cache is the device's blob cache callbacks, chained in `context.cpp` and
+ * served by `processPipelineBlobCache()`, which counts the entries it actually served (hits).
  */
 struct PipelineCacheState {
     void* handle = nullptr;

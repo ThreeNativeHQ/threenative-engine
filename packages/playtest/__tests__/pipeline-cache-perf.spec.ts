@@ -30,7 +30,16 @@ describe("native pipeline persistence observations", () => {
     expect(old[0]?.load).toBeUndefined();
     expect(formatPipelineCacheObservations(old)).toContain("load unreported");
   });
-  it.each(["{", "null", "[]", '{"version":9}', JSON.stringify({ ...record, load: "hit" }), JSON.stringify({ ...record, storedBytes: -1 }), JSON.stringify({ ...record, identity: "unknown" })])("refuses malformed data: %s", (json) => {
+  it("separates application cache hits from driver warming", () => {
+    const dawn = { ...record, backend: "dawn-blob-cache", hits: 35, misses: 0, stores: 0 };
+    const values = parsePipelineCacheObservations(`TN_PIPELINE_CACHE:${JSON.stringify(dawn)}`);
+    expect(values).toEqual([dawn]);
+    const text = formatPipelineCacheObservations(values);
+    expect(text).toContain("application cache 35 hits, 0 misses, 0 stores");
+    expect(text).toContain("a cache-disabled control measures driver warming alone");
+    expect(formatPipelineCacheObservations(parsePipelineCacheObservations(line))).not.toContain("application cache");
+  });
+  it.each(["{", "null", "[]", JSON.stringify({ ...record, hits: -1 }), JSON.stringify({ ...record, misses: "0" }), JSON.stringify({ ...record, backend: 7 }), '{"version":9}', JSON.stringify({ ...record, load: "hit" }), JSON.stringify({ ...record, storedBytes: -1 }), JSON.stringify({ ...record, identity: "unknown" })])("refuses malformed data: %s", (json) => {
     expect(() => parsePipelineCacheObservations(`TN_PIPELINE_CACHE:${json}`)).toThrow("TN_PERF_PIPELINE_CACHE_MALFORMED");
   });
 });
