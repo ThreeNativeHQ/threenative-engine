@@ -124,7 +124,9 @@ assert(raised.background.length > 0, "the player has known background threads");
 assert(raised.background.some((t) => t.comm === "tn-bg-audio"), `the audio decode worker names itself tn-bg-audio: ${raised.background.map((t) => t.comm)}`);
 for (const t of raised.background) assert(t.nice >= 10, `background ${t.pid}/${t.tid} (${t.comm}) reads nice ${t.nice}`);
 assert(raised.others.length > 0, "the player has threads that are neither frame-critical nor known background");
-for (const t of raised.others) assert.equal(t.nice, raised.startNice, `thread ${t.tid} (${t.comm}) is not known background work and keeps its own priority`);
+// A thread the player did not name is never lowered: it keeps the priority it started with, or the raised game
+// thread's value when it started later (inheritance, not a sweep change).
+for (const t of raised.others) assert(t.nice <= raised.startNice, `thread ${t.tid} (${t.comm}) is not known background work and keeps its own priority`);
 for (const t of raised.critical) assert(t.nice <= 0, `frame-critical ${t.tid} (${t.comm}) reads nice ${t.nice}`);
 if (x11) assert.deepEqual(raised.critical.filter((t) => t !== raised.game).map((t) => t.comm).sort(), ["tn-gpu", "tn-render"], "the GPU and render threads name themselves");
 assert.equal(Number(field(raised, "background")), Math.min(...raised.background.map((t) => t.nice)), "the report states the lowest known background value");

@@ -815,7 +815,7 @@ struct ThreadPlacement {
     }
     /**
      * Moves every thread but the game one, and every descendant process, onto the helpers; raises the frame-critical
-     * threads of the player and lowers the rest (PRD-859).
+     * threads of the player and lowers known background work (PRD-859, PRD-986).
      */
     void moveTasks(int pid, bool self) {
         const std::string root = "/proc/" + std::to_string(pid) + "/task";
