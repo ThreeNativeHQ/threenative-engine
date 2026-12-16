@@ -132,7 +132,7 @@ function launch(devMode: string | undefined): string[] {
   if (devMode !== undefined) env.DEV_MODE = devMode;
   const printed = execFileSync(
     process.execPath,
-    ["--input-type=module", "-e", `const core = await import(${JSON.stringify(dist)});\n${GAME}`],
+    ["--input-type=module", "-e", `globalThis.__TN_GAME__ = "scene-warning";\nconst core = await import(${JSON.stringify(dist)});\n${GAME}`],
     { encoding: "utf8", env },
   );
   const line = printed.split("\n").find((entry) => entry.startsWith("LAUNCH "));

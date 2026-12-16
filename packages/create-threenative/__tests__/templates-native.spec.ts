@@ -23,6 +23,7 @@ async function projectRoot(prefix: string): Promise<string> {
   await mkdir(path.join(project, "node_modules"), { recursive: true });
   await symlink(viteInstall, path.join(project, "node_modules/vite"));
   await writeFile(path.join(project, "package.json"), '{"name":"entry-proof","type":"module"}\n');
+  await writeFile(path.join(project, "threenative.config.ts"), "export default {};\n");
   return project;
 }
 
