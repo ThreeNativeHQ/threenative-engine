@@ -8,6 +8,7 @@
 
 #include "engine/player/mailbox.h"
 
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -41,7 +42,10 @@ void writeAll(const fs::path& path, const std::string& payload) {
 
 int screenshotReplacesDestination() {
     std::error_code ignored;
-    const fs::path root = fs::temp_directory_path() / "tn-mailbox-screenshot-test";
+    // A clock stamp keeps two concurrent runs of this binary out of each other's folder.
+    const fs::path root = fs::temp_directory_path() /
+                          ("tn-mailbox-screenshot-test-" +
+                           std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::remove_all(root, ignored);
     fs::create_directories(root);
     const fs::path destination = root / "capture.png";

@@ -22,12 +22,12 @@ targets could not be built and are named below.
 | `src/storage/` | 370 | 329 | 88.92% |
 | `src/utils/` | 0 | 0 | 0.00% |
 | `src/vfs/` | 267 | 223 | 83.52% |
-| `src/webgpu/` | 10064 | 7732 | 76.83% |
+| `src/webgpu/` | 10289 | 7915 | 76.93% |
 | `src/webtransport/` | 1391 | 1078 | 77.50% |
 | `src/workers/` | 615 | 527 | 85.69% |
-| **TOTAL** | **81559** | **66555** | **81.60%** |
+| **TOTAL** | **81784** | **66738** | **81.60%** |
 
-Source digest: `sha256:e1227872bd07f2c4eca0422ef4eda106a124921aa4ef2e2816d92a861b5caebe`
+Source digest: `sha256:e42c58662edfbb23d7f8aa3b0eb57c3ba2b5ec0a76973a464cea540670bfab3b`
 
 The default `pnpm budgets` gate reads this committed measurement without configuring or compiling
 the native host. Any native source, native C++ test, CTest registration, or coverage aggregation
@@ -50,7 +50,7 @@ change requires this opt-in command to refresh the record.
 | `src/storage/` | 86.54% |
 | `src/utils/` | 0.00% |
 | `src/vfs/` | 78.52% |
-| `src/webgpu/` | 72.01% |
+| `src/webgpu/` | 72.08% |
 | `src/webtransport/` | 73.22% |
 | `src/workers/` | 80.69% |
 
