@@ -173,7 +173,8 @@ function generate(out,entry,fast,{churn,paths,link}) {
   checked = false;
   disabled = false;
   style: { [key: string]: string } = {};
-  lastChild: HTMLCanvasElement | null = null;
+  private _lastChild: HTMLCanvasElement | null = null;
+  get lastChild(): HTMLCanvasElement | null { if (this._lastChild === null) this._lastChild = new HTMLCanvasElement(); return this._lastChild; }
   children: HTMLCanvasElement[] = [];
   onclick: (() => void) | undefined = undefined;
   append(..._nodes: (HTMLCanvasElement | string)[]): void {}

@@ -1189,7 +1189,13 @@ class HTMLCanvasElement {
   offsetHeight = 0;
   clientWidth = 0;
   clientHeight = 0;
-  lastChild: HTMLCanvasElement | null = null;
+  // Like querySelector on the native shell, a page element's last child is present: a page shell
+  // writes through it (Omaha's subtitles.lastChild!.textContent).
+  private _lastChild: HTMLCanvasElement | null = null;
+  get lastChild(): HTMLCanvasElement | null {
+    if (this._lastChild === null) this._lastChild = new HTMLCanvasElement();
+    return this._lastChild;
+  }
   children: HTMLCanvasElement[] = [];
   onclick: (() => void) | undefined = undefined;
   onchange: ((event: Event) => void) | undefined = undefined;
