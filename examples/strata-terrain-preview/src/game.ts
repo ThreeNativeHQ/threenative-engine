@@ -70,7 +70,7 @@ import { START_WORLD, WORLD_ORDER, WORLD_SELECT, loadBakedWorld } from "./worlds
  * The same rig's two swim clips (Universal Animation Library 1, CC0; see CREDITS.md). They are
  * authored with the root on the waterline, so a swimming figure's root rides the water surface.
  */
-const SWIM_CLIPS = new URL("./world/mannequin-swim.glb", import.meta.url).href;
+const SWIM_CLIPS = "mannequin-swim.glb";
 
 export function terrainScene(world: WorldName): new () => Scene<TerrainState, IPhysicsContext> {
   // What the game resolves this world from: its validated rules, and the look it is graded under.
@@ -123,7 +123,7 @@ export function terrainScene(world: WorldName): new () => Scene<TerrainState, IP
         }
         return;
       }
-      const horizon = loadHorizonSurroundings(ctx.assets);
+      const horizon = loadHorizonSurroundings(ctx.assets, world);
       const [packageData, canopy, sky] = await Promise.all([
         loadPropPackage(ctx.assets, world),
         loadCanopy(ctx.assets, world),
@@ -814,6 +814,8 @@ const waterProof = {
 };
 
 const game = defineGame<TerrainState, IPhysicsContext>({
+  // Each biome streams its own pack. Keep demand caching without fetching every other world at spawn.
+  assets: { backgroundFill: false },
   camera: { projection: "perspective", fov: 60, far: 5000 },
   initialState,
   input: {

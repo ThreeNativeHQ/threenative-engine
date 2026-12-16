@@ -56,10 +56,11 @@ export async function driveScenario(scenario, bridge, { timeoutScale = 1 } = {})
       if (step.pointerPosition !== undefined) {
         const previous = pointerButtons;
         pointerButtons = step.pointerPosition.buttons ?? pointerButtons;
-        if (pointerButtons !== 0) pointerHeld = true;
+        pointerHeld = pointerButtons !== 0;
         px = step.pointerPosition.x;
         py = step.pointerPosition.y;
-        await bridge.pointer(pointerButtons !== 0 && previous === 0 ? 0 : 1, px, py);
+        const kind = pointerButtons !== 0 && previous === 0 ? 0 : pointerButtons === 0 && previous !== 0 ? 2 : 1;
+        await bridge.pointer(kind, px, py, pointerButtons);
       }
       for (const key of keysOf(step.press)) held.add(key);
       const frames = Math.max(1, playtestStepHoldTicks(step,0) + playtestStepWaitTicks(step));
@@ -74,7 +75,7 @@ export async function driveScenario(scenario, bridge, { timeoutScale = 1 } = {})
     if (pointerHeld && step.release) {
       pointerButtons = 0;
       pointerHeld = false;
-      await bridge.pointer(2, px, py);
+      await bridge.pointer(2, px, py, 0);
     }
   }
   return { before, labels, after: await bridge.state() };
@@ -162,7 +163,7 @@ export async function runLockstep({ dir, scenario, env = {}, screenshot, beforeQ
   const bridge = {
     screenshot: name=>screenshot?.(child.pid,name),
     tick: (keys) => send(`T ${keys.join(",")}`),
-    pointer: (kind, x, y) => send(`P ${kind} ${x} ${y}`),
+    pointer: (kind, x, y, buttons) => send(buttons === undefined ? `P ${kind} ${x} ${y}` : `P ${kind} ${x} ${y} ${buttons}`),
     async state() {
       await send("S");
       while (!lines.length) {

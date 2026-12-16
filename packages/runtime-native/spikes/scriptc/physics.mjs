@@ -334,6 +334,7 @@ export function physicsEntry(out) {
       .replace("transform.decompose(", "new Matrix4().copy(transform).decompose(")
       .replaceAll("position === undefined", "position === null"),
     readFileSync(join(here, "physics-plugin.ts"), "utf8"),
+    'export function softBodyCollision(..._bodies: readonly RigidBody3D[]): undefined { return undefined; }',
   ]
     .join("\n")
     .replaceAll('Pick<Vector3, "x" | "y" | "z">', "IVector")

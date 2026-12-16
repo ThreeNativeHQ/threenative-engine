@@ -38,7 +38,7 @@ export interface ITextureOptions {
   readonly anisotropy?: number;
 }
 
-class Assets {
+export class Assets {
   async resolve(path: string): Promise<readonly string[]> {
     return [path];
   }
@@ -78,7 +78,9 @@ class Assets {
   }
   async load(path: string): Promise<Uint8Array> {
     this.requested++;
-    const asset = playerLoad(encoder.encode(path));
+    const assetPath = path.startsWith("/") ? path.slice(1) : path;
+    let asset = playerLoad(encoder.encode(assetPath));
+    if (asset === 0n) asset = playerLoad(encoder.encode(`public/${assetPath}`));
     if (asset === 0n) throw new Error(`TN_PLAYER_LOAD ${path}`);
     this.pending.push(path);
     for (;;) {

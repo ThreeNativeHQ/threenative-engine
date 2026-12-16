@@ -5444,3 +5444,29 @@ Recorded passes survive a camera turn. Judge: recording plus shadow encode CPU p
 | L1-10 | the web engine compiles the stable passes out | renderer.cpp/.h, render_database.cpp/.h, web_host.cpp | Wasm threads 4,268,326 → 4,193,163 bytes (limit 4,194,304) | web host ABI 6 → 5; native unchanged, ctest 88/88 related | keep | b5021ba1d |
 | L1-11 | a batch draw keeps its member's id (review: the group id moved three's coplanar tie-break on both builds) | render_database.cpp, renderer.cpp | Midway native 0.142 → 0.116 ms mean (18%, 3 pairs, load 6-18) | frame p50 50.2 → 50.3 ms, p95 64.3 → 60.7; `batch_keeps_member_id` red-green | keep | bdaf08599 |
 
+
+## Performance loop — PRD-994
+
+Strata forest, base `8286c50210`, RTX 2080 driver 620.85.02, 1280 × 720 private Xvfb. Freeze the Strata walk and loop scenarios, playtest runner, assets, camera, quality and frame meters. Only engine mechanisms may change after baseline qualification. Hold out the stream scenario. See [replay](../../packages/terrain/docs/PRDs/done/PRD-994-strata-open-world-performance.md#replay).
+
+| ID | Workload | Observation | Verdict |
+| --- | --- | --- | --- |
+| L0-1 | Native walk | Fixed swim clip key and absent player model. Host cff9251b reported 17 fragment textures over the 16 limit, then Vulkan device loss at present 775. | Invalid baseline |
+| L0-2 | Browser walk | Fixed-step 54.56 m passed. Wall clock had 462 contact samples before the 300-sample assertion. | Correctness only |
+| L0-3 | Three.js wall-clock loop | Three passes, 34 GPU readings each. GPU p50 25.15 / 28.27 / 33.15 ms, p95 30.97 / 35.77 / 43.81 ms. | Diagnostic only, 8.00 ms spread. Separate from WASM. |
+| L0-4 | Threaded WASM loop | Fresh build produced 12 pipelines after reveal. GPU p50 19.37 ms, p95 31.98 ms. | Failed turn gate. |
+| L0-5 | WASM empty batch precache | Native regression failed before and passed after. WASM still logged 15 late pipelines. GPU p50 13.63 ms, p95 29.30 ms. | Isolated correctness fix only. Variable host load, no speed claim. |
+| L1-1 | Impostor shaders | WebGPU shader comparison found different varying names per atlas. Two baseline turns compiled 12 and 14 pipelines. With stable names and compact uploads, two turns compiled 2 each. | Diagnostic. No change to shading math or geometry. |
+| L1-2 | Compacted GPU vertex streams | DevTools MCP, six seconds holding W: 2,747,269,120 bytes in 655 writes to 4 MiB buffers; with a visible prefix, 7,187,952 bytes in 1,098 writes (201 and 333 ticks). | Different distances and load. Native test checks tint bytes and pixels. |
+| L1-3 | Zero-count warm draw | An empty batch returns before fetching its pipeline. Three passes, 0 late pipelines, GPU p95 31.12 / 35.55 / 25.00 ms, WASM plan 5.42 / 5.29 / 3.65 ms (was 13.36 / 12.73). | Correctness pass, no speed claim. |
+| L2-1 | Asset audit | DevTools saw all 115 GLBs, other biomes included. Demand caching fetched 39 for the forest, 77.16 MB cached versus 190.54 MB. | Separate workload. |
+| L2-2 | Lossless Meshopt and WebP | 115 GLBs 58,043,652 → 41,897,648 bytes, 114 smaller. A stale manifest size had caused a fallback and a needle opacity shader error; both fixed. Final build `9121d469`: DevTools MCP matched 39/39 spawn GLB sizes, 16,642,404 encoded bytes, no shader error or fallback. Judge NEUTRAL. | Kept. Originals unchanged. |
+| L1-5 | Stream late pipelines | 2 km holdout first had 10. Hidden precache left 1 to 2 misses: one-instance `boulder:1` and `poppy:2` batches drew the uncull variant. GPU culling now takes any count. Native red-green test, 44 related cases pass. Two streams: 0 since reveal, 2,191 m. | Kept. The seam-validation bridge warning is fixed: one read per level per pass; both streams pass every gate (37fc37bf80). |
+| L1-6 | Cull fix walks | Two fixed-LOD pairs, load 24 to 28. GPU p95 27.59 → 21.50 and 25.26 → 25.20 ms, 0 late pipelines. Judge NEUTRAL. | No regression, no speed claim. |
+| L1-7 | No-cast shadow tells | `cast: false` grass and fern told ~1,100 boxes/s; finest levels redrew 120-210 of 256 pages a second. Dropped: 4/5 pairs won, shadow p95 1-4 ms. | Kept; judge NEUTRAL. |
+
+WorldCells uses CPU cluster culling, authored LOD gates, temporal transitions, spruce impostors, budgeted admission and cached virtual shadows. The turn reached 25.7 M triangles. GPU Scene is incompatible with the LOD hysteresis, and no HLOD replacement or world bundle was active. Texture recooking, HLOD proxies and lossy simplification need separate quality checks. The optional rockface map is absent and foliage is unlit.
+
+Single walks under competing load gave GPU p95 24.86 ms (develop `a1a349a6a2`) and 38.61 to 40.59 ms (develop `24b3aa2651`, binary matched by SHA-256, eight workers). Forwarding the WASM main-pass timestamp restored adaptive LOD; `?tnAdaptiveLod=0` selects fixed LOD. Seam validation shares tile state within one read-only pass.
+
+Adaptive versus fixed LOD, five pairs at load 8 to 18: adaptive cut main triangles 14.0 to 13.0 M but won 2 of 5 pairs (median 25.19 vs 25.02 ms). Adaptive stays the default with no speed claim.

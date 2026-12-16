@@ -1,6 +1,9 @@
-import { Data3DTexture, FloatType } from "three";
+import { Data3DTexture, FloatType, PerspectiveCamera, Scene } from "three";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { SceneScope } from "../../core/src/game-boot-phase.js";
+
+const releases: string[] = [];
 const applied: number[] = [];
 const loads: string[] = [];
 
@@ -22,11 +25,12 @@ vi.mock("@threenative/core", async (importOriginal) => ({
   WorldEnvironment: class {
     apply() {
       applied.push(applied.length);
-      return { dispose: () => undefined, dropped: [], stages: [] };
+      return { dispose: () => releases.push("post"), dropped: [], stages: [] };
     }
   },
 }));
 
+const { setupLighting } = await import("../templates/starter/src/render/lighting.js");
 const { setupPost } = await import("../templates/starter/src/render/postprocessing.js");
 
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
@@ -35,6 +39,7 @@ const post = (): ReturnType<typeof setupPost> =>
 
 describe("starter post chain across a restart (PRD-637)", () => {
   beforeEach(() => {
+    releases.length = 0;
     applied.length = 0;
     loads.length = 0;
   });
@@ -54,5 +59,40 @@ describe("starter post chain across a restart (PRD-637)", () => {
     expect(loads).toEqual([]);
     expect(applied).toHaveLength(1);
     second.dispose();
+  });
+
+  it("releases the generated post graph before its light and preserves caller ownership", async () => {
+    const stats = { live: 0 };
+    const scope = new SceneScope({} as never, 1, stats);
+    const scene = new Scene();
+    const renderer = { shadowMap: { enabled: false, type: 0 } };
+    const { key } = setupLighting(scene, renderer, false, undefined, undefined, scope.ctx);
+    const disposeLight = vi.spyOn(key, "dispose").mockImplementation(() => {
+      releases.push("light");
+    });
+    setupPost({ kind: "webgpu", raw: {} } as never, scene, new PerspectiveCamera(), {
+      tier: "low",
+      sceneResources: scope.ctx.sceneResources,
+      godraysLight: key,
+    });
+    await settle();
+    releases.length = 0;
+    expect(stats.live).toBe(2);
+    expect(scope.close()).toEqual([]);
+    expect(releases).toEqual(["post", "light"]);
+    expect(stats.live).toBe(0);
+    expect(scene.children).toHaveLength(0);
+    disposeLight.mockRestore();
+
+    const next = new SceneScope({} as never, 2, stats);
+    const manual = setupLighting(scene, renderer, false, undefined, undefined, {
+      sceneResources: next.ctx.sceneResources,
+      ownership: "caller",
+    });
+    next.close();
+    expect(scene.children).toEqual([manual.key]);
+    manual.dispose();
+    manual.dispose();
+    expect(scene.children).toHaveLength(0);
   });
 });

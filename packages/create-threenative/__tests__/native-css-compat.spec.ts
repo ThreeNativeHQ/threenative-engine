@@ -20,15 +20,14 @@ describe("native-css Core profile scan", () => {
     expect(scan(css)).toEqual([]);
   });
 
-  it("names each outside-profile property, at-rule and selector with its location", () => {
+  it("names each outside-profile property and at-rule with its location", () => {
     const css = [
       ".blur { backdrop-filter: blur(8px); }", //                    line 1
       ".pin { position: sticky; top: 0; }", //                       line 2
       ".spin { animation: spin 1s linear infinite; }", //            line 3
       "@keyframes spin { to { transform: rotate(360deg); } }", //    line 4
       ".tilt { transform: rotateX(20deg); }", //                     line 5
-      ".card:has(img) { color: red; }", //                           line 6
-      "@container (min-width: 400px) { .x { color: red; } }", //     line 7
+      "@container (min-width: 400px) { .x { color: red; } }", //     line 6
     ].join("\n");
     const found = scan(css).map((f) => [f.line, f.what.split(": ")[0]]);
     expect(found).toEqual([
@@ -37,10 +36,13 @@ describe("native-css Core profile scan", () => {
       [3, "animation"],
       [4, "@keyframes"],
       [5, "transform"],
-      [6, ":has()"],
-      [7, "@container"],
+      [6, "@container"],
     ]);
     expect(scan(css)[0]).toMatchObject({ file: "index.css", line: 1, column: 9 });
+  });
+
+  it("admits :has(), which css-ui now matches at runtime", () => {
+    expect(scan(".card:has(img) { color: red; }")).toEqual([]);
   });
 
   it("does not trust @supports, a custom property, a comment or a string", () => {

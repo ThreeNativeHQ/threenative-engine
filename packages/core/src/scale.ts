@@ -1,4 +1,4 @@
-import { Box3, type Object3D } from "three";
+import { Box3, Mesh, type Object3D } from "three";
 
 export type NormaliseAxis = "height" | "longest";
 
@@ -38,6 +38,48 @@ function measuredHeight(object: Object3D, requestedTop: Object3D | string | unde
   const top = resolveTop(object, requestedTop, skinned);
   if (top !== undefined) return top.matrixWorld.elements[13] - originY;
   if (skinned) return 0;
+
+  // Project rigid positions onto world Y directly. A precise Box3 calls getVertexPosition
+  // across the engine boundary for every vertex. Keep its semantics for nonstandard meshes.
+  let low = Number.POSITIVE_INFINITY;
+  let high = Number.NEGATIVE_INFINITY;
+  let fallback = false;
+  object.traverse((child) => {
+    if (fallback || !("geometry" in child)) return;
+    if (
+      !(child instanceof Mesh) ||
+      child.getVertexPosition !== Mesh.prototype.getVertexPosition ||
+      "isInstancedMesh" in child ||
+      "isBatchedMesh" in child ||
+      child.geometry.morphAttributes?.position?.length
+    ) {
+      fallback = true;
+      return;
+    }
+    const position = child.geometry.getAttribute("position");
+    if (
+      !position ||
+      position.normalized ||
+      position.itemSize !== 3 ||
+      "isInterleavedBufferAttribute" in position ||
+      !(position.array instanceof Float32Array)
+    ) {
+      fallback = true;
+      return;
+    }
+    const m = child.matrixWorld.elements;
+    const xyz = position.array;
+    for (let i = 0; i < xyz.length; i += 3) {
+      const y =
+        m[1] * (xyz[i] as number) +
+        m[5] * (xyz[i + 1] as number) +
+        m[9] * (xyz[i + 2] as number) +
+        m[13];
+      low = Math.min(low, y);
+      high = Math.max(high, y);
+    }
+  });
+  if (!fallback) return high < low ? 0 : high - low;
 
   const bounds = new Box3().setFromObject(object, true);
   return bounds.isEmpty() ? 0 : bounds.max.y - bounds.min.y;

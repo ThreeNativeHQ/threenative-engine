@@ -50,7 +50,7 @@ async function play(
   };
   const scene = (name: string) => ({
     name,
-    load() {
+    async load() {
       events.push(`load ${name}`);
     },
     enter() {
@@ -82,7 +82,7 @@ async function play(
     flushState() {
       order.push("flush");
     },
-    start: redirect ? "boot" : "play",
+    startScene: redirect ? "boot" : "play",
     scenes: [scene("boot"), scene("play")],
     physics: {
       exit() {},
@@ -231,5 +231,5 @@ it("publishes the frame's state after the world draw, as core's loop does", asyn
   expect(drawn).toBeGreaterThan(-1);
   expect(order.indexOf("flush")).toBeGreaterThan(drawn);
   // The publication belongs to the frame that drew, so it lands before that frame presents.
-  expect(order.slice(drawn, order.indexOf("present"))).toContain("flush");
+  expect(order.slice(drawn, order.indexOf("present", drawn))).toContain("flush");
 });

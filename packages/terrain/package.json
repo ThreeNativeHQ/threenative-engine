@@ -16,6 +16,7 @@
   "type": "module",
   "files": [
     "dist",
+    "src/cook/relief.cu",
     "starter/*/*.json",
     "starter/*/*.r16",
     "starter/*/*.mjs",

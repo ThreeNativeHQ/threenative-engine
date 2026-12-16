@@ -530,7 +530,14 @@ void registerVector4(ClassBinding& b) {
     members<Vector4>(b, {"x", "y", "z", "w"},
                     {&Vector4::x, &Vector4::y, &Vector4::z, &Vector4::w});
     b.getters["width"] = [](void* self) { return Value::of(as<Vector4>(self)->width()); };
+    b.setters["width"] = [](void* self, const Value& v) { as<Vector4>(self)->z = number(v); };
     b.getters["height"] = [](void* self) { return Value::of(as<Vector4>(self)->height()); };
+    b.setters["height"] = [](void* self, const Value& v) { as<Vector4>(self)->w = number(v); };
+    b.methods["random"] = [](void* self, const Args&, Store&) {
+        auto& v = *as<Vector4>(self);
+        v.x = unitRandom(); v.y = unitRandom(); v.z = unitRandom(); v.w = unitRandom();
+        return chain();
+    };
 
     chainFour<Vector4>(b, "set", &Vector4::set);
     chainOne<Vector4>(b, "setScalar", &Vector4::setScalar);
@@ -1106,6 +1113,7 @@ void registerBox3(ClassBinding& b) {
     b.methods["distanceToPoint"] = [](void* self, const Args& a, Store& d) {
         return Value::of(as<Box3>(self)->distanceToPoint(d.ref<Vector3>(a.at(0), "Vector3")));
     };
+    b.methods["clone"] = cloneAs<Box3>("Box3");
     b.methods["equals"] = [](void* self, const Args& a, Store& d) {
         return Value::of(as<Box3>(self)->equals(d.ref<Box3>(a.at(0), "Box3")));
     };
@@ -1165,6 +1173,7 @@ void registerSphere(ClassBinding& b) {
     b.methods["intersectsPlane"] = [](void* self, const Args& a, Store& d) {
         return Value::of(as<Sphere>(self)->intersectsPlane(d.ref<Plane>(a.at(0), "Plane")));
     };
+    b.methods["clone"] = cloneAs<Sphere>("Sphere");
     b.methods["equals"] = [](void* self, const Args& a, Store& d) {
         return Value::of(as<Sphere>(self)->equals(d.ref<Sphere>(a.at(0), "Sphere")));
     };
@@ -1578,6 +1587,13 @@ void registerFrustum(ClassBinding& b) {
         if (sprite == nullptr) throw Unsupported{"Frustum.intersectsSprite: expected a Sprite"};
         return Value::of(frustumIntersectsSprite(*as<Frustum>(self), *sprite));
     };
+    fixedMember(b, "planes", [](void* self, const Args&, Store& store) {
+        Frustum& frustum = *as<Frustum>(self);
+        std::vector<Value> planes;
+        for (int i = 0; i < 6; ++i)
+            planes.push_back(store.adoptAlias("Plane", &frustum.planes[i], self));
+        return Value::array(std::move(planes));
+    });
     for (int i = 0; i < 6; ++i) {
         const std::string prefix = "planes." + std::to_string(i) + ".";
         for (int axis = 0; axis < 3; ++axis) {

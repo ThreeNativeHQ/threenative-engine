@@ -218,10 +218,12 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
       isMobile(),
+      ctx,
     );
     // isMobile() arrives as an argument because src/render/ imports no framework package: the
     // platform decision is made here, in portable game code.
     this.#post = setupPost(ctx.renderer, ctx.scene, ctx.camera, {
+      sceneResources: ctx.sceneResources,
       godraysLight: sun,
       mobile: isMobile(),
       software: ctx.renderer.softwareAdapter !== undefined,
@@ -601,7 +603,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   override exit(ctx: GameCtx): void {
     this.#materialLighting?.dispose();
     this.#materialLighting = undefined;
-    this.#post?.dispose();
     this.#post = undefined;
 
     for (const body of this.#statics) body.dispose();

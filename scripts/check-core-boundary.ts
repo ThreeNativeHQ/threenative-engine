@@ -41,6 +41,8 @@ const RENDER_EXTENSIONS = new Set([".css", ".js", ".jsx", ".ts", ".tsx"]);
 // `quality.ts`, so the game can still change the look completely without editing package code.
 const RENDER_PORTABLE_CORE_SYMBOLS: ReadonlySet<string> = new Set([
   "IWorldEnvironmentOptions",
+  // PRD-996: scene lifetime options are type-only and carry no appearance settings.
+  "ISceneResourceOptions",
   "OutputRenderer",
   "QualityTier",
   "WorldEnvironment",

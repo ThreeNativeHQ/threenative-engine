@@ -320,7 +320,8 @@ export class LocalExposureNode extends Node<"float"> {
               .level(float(0));
             for (const [k, lane] of (["x", "y", "z", "w"] as const).entries()) {
               If(packed.mul(PACK).add(k).lessThan(half.x).and(y.lessThan(half.y)), () => {
-                const log = logs[lane];
+                const log =
+                  lane === "x" ? logs.x : lane === "y" ? logs.y : lane === "z" ? logs.z : logs.w;
                 const position = log
                   .sub(LOG_MIN)
                   .div(LOG_SPAN)

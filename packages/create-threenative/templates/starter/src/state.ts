@@ -30,6 +30,9 @@ export type GameState = {
   /** Runs saved by `applicationPaused`: a phone may reclaim a game while it is away. */
   saves: number;
   score: number;
+  sceneGeneration: number;
+  sceneResourcesLive: number;
+  sceneResourcesTotalLive: number;
   /** The run: "playing" until the flag is reached ("won") or the last life is gone ("lost"). */
   status: "lost" | "playing" | "won";
 };

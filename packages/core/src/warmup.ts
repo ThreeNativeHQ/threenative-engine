@@ -241,8 +241,10 @@ export async function warmUpSceneWithCompletion(
   scene: Object3D,
   camera: Camera,
   options: IWarmUpOptions = {},
+  /** The caller awaits `completion` behind its cover, so a covered pass the budget skipped runs inside it. */
+  joined = false,
 ): Promise<{ readonly report: IWarmUpReport; readonly completion: Promise<void> }> {
-  const report = await warmUpScene(renderer, scene, camera, options);
+  const report = await runWarmUp(renderer, scene, camera, options, joined);
   return { report, completion: warmUpCompletions.get(report) ?? Promise.resolve() };
 }
 
@@ -1078,6 +1080,16 @@ export async function warmUpScene(
   camera: Camera,
   options: IWarmUpOptions = {},
 ): Promise<IWarmUpReport> {
+  return runWarmUp(renderer, scene, camera, options, false);
+}
+
+async function runWarmUp(
+  renderer: IWarmUpRenderer,
+  scene: Object3D,
+  camera: Camera,
+  options: IWarmUpOptions,
+  joined: boolean,
+): Promise<IWarmUpReport> {
   const sliceSize = options.sliceSize ?? DEFAULT_SLICE_SIZE;
   if (!Number.isInteger(sliceSize) || sliceSize < 1) {
     throw new Error(
@@ -1278,7 +1290,7 @@ export async function warmUpScene(
     return compile
       .catch(() => undefined)
       .then(async () => {
-        const pass = await renderWarmPassesOnce();
+        const pass = await renderWarmPassesOnce(joined);
         if (pass === undefined) {
           // Skipped because the budget ran out first: lazy work, like any compile that never
           // started. Rejecting here failed a held startup whose compile merely ran long.
@@ -1359,11 +1371,13 @@ export async function warmUpScene(
   let passResult: IWarmPassRender | undefined;
   let passRendered = false;
   let passError: unknown;
-  const renderWarmPassesOnce = async (): Promise<IWarmPassRender | undefined> => {
+  // `pastBudget`: the compile that outran the budget is still joined behind the cover, so its
+  // covered pass runs there rather than leaving its pipelines to compile in play (PRD-994).
+  const renderWarmPassesOnce = async (pastBudget = false): Promise<IWarmPassRender | undefined> => {
     if (passRendered) return passResult;
+    if (!pastBudget && now() >= startedAt + budgetMs) return undefined;
     passRendered = true;
     if (environmentPreparationStarted && !environmentPrepared) return undefined;
-    if (now() >= startedAt + budgetMs) return undefined;
     try {
       passResult = await renderWarmPasses(
         renderer,

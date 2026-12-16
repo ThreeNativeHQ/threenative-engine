@@ -155,3 +155,62 @@ it("disposes nothing it never created when the grid is refused", () => {
   expect(() => addStreamedGround(options)).toThrow();
   expect(dispose).not.toHaveBeenCalled();
 });
+
+it("fills the spawn ring in fewer covered draws and keeps the visible streaming budget", async () => {
+  const callbacks: (() => void)[] = [];
+  const canvasLayer = { opaque: true };
+  const stream = { centre: { value: { set: vi.fn() } }, half: { value: 0 } };
+  let time = 0;
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => time);
+  const ground = addStreamedGround({
+    ctx: {
+      canvasLayer,
+      add: vi.fn(),
+      beforeRender: (callback: () => void) => callbacks.push(callback),
+    } as never,
+    size: SIZE,
+    resolution: RESOLUTION,
+    name: "test",
+    curve: CURVE,
+    reach: CURVE.reach,
+    collar: collar(),
+    height: () => {
+      time += 0.001;
+      return 0;
+    },
+    stream: stream as never,
+    surface: { dispose: vi.fn() } as never,
+    follow: { position: { x: 0, z: 0 } } as never,
+    report: vi.fn(),
+  });
+  try {
+    const draw = () => {
+      for (const callback of callbacks) callback();
+    };
+    draw();
+    const first = ground.tiles.residentTileCount;
+    canvasLayer.opaque = false;
+    draw();
+    const visible = ground.tiles.residentTileCount - first;
+    expect(visible).toBeGreaterThan(0);
+    expect(visible).toBeLessThanOrEqual(2);
+    expect(first).toBeGreaterThan(visible);
+    canvasLayer.opaque = true;
+    let draws = 2;
+    while (stream.half.value < 288 && draws < 60) {
+      draw();
+      draws++;
+    }
+    expect(stream.half.value).toBe(288);
+    expect(draws).toBeLessThanOrEqual(5);
+    expect(ground.tiles.frustumCulled).toBe(false);
+    draw();
+    expect(ground.tiles.frustumCulled).toBe(false);
+    draw();
+    await ground.ready;
+    expect(ground.tiles.frustumCulled).toBe(true);
+  } finally {
+    clock.mockRestore();
+    ground.dispose();
+  }
+});

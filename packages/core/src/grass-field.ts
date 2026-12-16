@@ -190,7 +190,6 @@ export class GrassField3D extends Group {
   thinEnd: number;
   farDensity: number;
   buildBudgetMs: number;
-  override receiveShadow: boolean;
   densityScale: number;
   cullDistanceScale: number;
   readonly #ring: TileRing<IChunk>;

@@ -161,6 +161,14 @@ export const STARTUP_HOLD_BUDGET_MS = 45_000;
 export const STARTUP_IMAGE_TIMEOUT_MS = 3_000;
 
 /** One registered hold: the game's own launch work, and the bounded wait for it. */
+/** One startup hold's timing: registration and settlement on `performance.now()`, `null` while pending. */
+export interface IStartupHoldTiming {
+  readonly label: string;
+  readonly startedMs: number;
+  readonly settledMs: number | null;
+  readonly expired: boolean;
+}
+
 interface IHold {
   readonly label: string;
   /** Polled for a predicate hold; absent for a promise hold or a failed-open predicate. */
@@ -171,6 +179,8 @@ interface IHold {
   expired: boolean;
   progress: (() => number) | undefined;
   completed: number;
+  readonly startedMs: number;
+  settledMs: number | null;
 }
 
 export class StartupReadiness {
@@ -335,6 +345,16 @@ export class StartupReadiness {
     return [...this.#holds.values()].map((hold) => ({ expired: hold.expired, label: hold.label }));
   }
 
+  /** Each hold's registration and settlement on `performance.now()`, so a launch names the hold it waited on. */
+  get holdTimings(): readonly IStartupHoldTiming[] {
+    return [...this.#holds.values()].map(({ label, startedMs, settledMs, expired }) => ({
+      label,
+      startedMs,
+      settledMs,
+      expired,
+    }));
+  }
+
   /**
    * Add the game's own launch work to the readiness gate.
    *
@@ -378,6 +398,8 @@ export class StartupReadiness {
       label,
       progress,
       settled: false,
+      settledMs: null,
+      startedMs: performance.now(),
       timer: undefined,
       ...(typeof work === "function" ? { ready: work } : {}),
     };
@@ -388,6 +410,7 @@ export class StartupReadiness {
       this.#sampleHold(hold);
       hold.progress = undefined;
       hold.settled = true;
+      hold.settledMs = performance.now();
       hold.expired = expired;
       if (hold.timer !== undefined) clearTimeout(hold.timer);
       hold.timer = undefined;

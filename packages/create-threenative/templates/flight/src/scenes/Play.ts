@@ -96,7 +96,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   };
 
   #mannequin: IMannequin | undefined;
-  #post: ReturnType<typeof setupPost> | undefined;
   #environmentSample: IEnvironmentSample | undefined;
   #materialLighting: ReturnType<typeof createMaterialLighting> | undefined;
 
@@ -125,6 +124,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
       isMobile(),
+      ctx,
     );
     const materialEnvironment = {
       mobile: isMobile(),
@@ -134,7 +134,8 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       webglFallback: isWebGLFallbackRenderer(ctx.renderer.raw),
     };
     let materialTier: QualityTier = "low";
-    this.#post = setupPost(ctx.renderer, ctx.scene, camera, {
+    setupPost(ctx.renderer, ctx.scene, camera, {
+      sceneResources: ctx.sceneResources,
       godraysLight: lighting.key,
       gpuClass: ctx.renderer.gpuClass?.class,
       mobile: isMobile(),
@@ -345,8 +346,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   override exit(): void {
     this.#materialLighting?.dispose();
     this.#materialLighting = undefined;
-    this.#post?.dispose();
-    this.#post = undefined;
     this.#environmentSample = undefined;
   }
 }

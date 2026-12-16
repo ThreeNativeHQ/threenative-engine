@@ -55,6 +55,10 @@ documented limit with its measured number and a named follow-up.** Family result
   therefore *permanently inactive* and are the only units outside the meter's denominator (507 units,
   503 scored). Every other exemption the scene names is *pending*: it stays in the denominator and
   counts as a failure until its owner PRD lands the device input or the control.
+- 2026-12-14 (PRD-985 follow-up, per the owner): `:has()` is now enabled in the vendored Stylo
+  (`parse_has` returns true), the compat row is deleted, and `selectors-has` proves matching against
+  Chromium; `tests/has.rs` proves restyling on class and tree changes through blitz-dom's
+  restyle-subtree path.
 
 ## Open
 

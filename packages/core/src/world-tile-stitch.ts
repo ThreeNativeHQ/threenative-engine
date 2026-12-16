@@ -20,7 +20,7 @@ import {
   terrainMesh,
 } from "./world-tile-geometry.js";
 import { opposingEdge, renderedLevel } from "./world-tile-observation.js";
-import type { IResidentTile, IStitchBridge, NeighborPair } from "./world-tiles.js";
+import type { ILevelGeometry, IResidentTile, IStitchBridge, NeighborPair } from "./world-tiles.js";
 /**
  * One pair's bridge, as the seam job carries it: the two edges it is made of, and what the bridge it
  * produces is called and keyed by.
@@ -114,15 +114,19 @@ export function neighborLodCorrection(
  * worker — and everything the bridge strip is made of is copied out as numbers. The strip itself is
  * built wherever the jobs run, so the main thread only swaps the attributes it gets back.
  */
-export function neighborBridgeRequest(pair: NeighborPair): IStitchRequest | undefined {
+export function neighborBridgeRequest(
+  pair: NeighborPair,
+  snapshots?: Map<ILevelGeometry, number[]>,
+): IStitchRequest | undefined {
   const [a, b] = pair;
   const [aSide, bSide] = opposingEdge(a, b);
   const aLevel = renderedLevel(a);
   const bLevel = renderedLevel(b);
   if (aLevel === undefined || bLevel === undefined)
     throw new Error("TerrainTiles cannot reconcile a neighbor with no rendered LOD level.");
-  restoreLevelEdge(a, aLevel, aSide);
-  restoreLevelEdge(b, bLevel, bSide);
+  // A restored edge moved its level's state, so the pass's snapshot of that level is stale.
+  if (restoreLevelEdge(a, aLevel, aSide)) snapshots?.delete(aLevel);
+  if (restoreLevelEdge(b, bLevel, bSide)) snapshots?.delete(bLevel);
   if (aLevel.resolution === bLevel.resolution) return undefined;
   const finerLevel = aLevel.resolution > bLevel.resolution ? aLevel : bLevel;
   return {

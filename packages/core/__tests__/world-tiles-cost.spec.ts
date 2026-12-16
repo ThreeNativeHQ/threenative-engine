@@ -9,6 +9,8 @@ import {
   Vector3,
 } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { seamState } from "../src/world-tile-observation.js";
+import type { IResidentTile } from "../src/world-tiles.js";
 import { TerrainTiles } from "../src/world-tiles.js";
 import { terrainValidationRequested } from "../src/world-validate.js";
 import { Heightfield } from "../src/world.js";
@@ -760,4 +762,72 @@ describe("TerrainTiles validation", () => {
       validated.dispose();
     }
   });
+});
+
+it("reads a shared tile once per seam observation pass and detects the next edit", () => {
+  const geometry = new BufferGeometry();
+  const positions = new BufferAttribute(new Float32Array(3), 3);
+  geometry.setAttribute("position", positions);
+  geometry.setAttribute("normal", new BufferAttribute(new Float32Array(3), 3));
+  const tile = {
+    levels: [{ geometry, mesh: new Mesh(geometry) }],
+    lodLevel: 0,
+  } as unknown as IResidentTile;
+  const read = vi.spyOn(geometry, "getAttribute");
+  const pass = new Map();
+  const before = seamState([tile, tile], undefined, true, pass);
+  expect(read).toHaveBeenCalledTimes(2);
+  positions.needsUpdate = true;
+  expect(seamState([tile, tile], undefined, true, new Map())).not.toEqual(before);
+});
+
+// PRD-994: under validation, the 2 km Strata stream read about 1,000 attribute versions again in
+// one frame (ring compare, observation, settled checks, signatures and settled ring each re-read the
+// same levels and bridges), and the WASM bridge meter failed the stream holdout on it. One seam pass
+// reads each unwritten version once; `follow` and `process` each run one, so an outside write
+// between them is still caught by `process`.
+it("reads each unwritten attribute version once per validating seam pass", () => {
+  const reads = new Map<object, number>();
+  const written = new Set<object>();
+  const values = new WeakMap<object, number>();
+  Object.defineProperty(BufferAttribute.prototype, "version", {
+    configurable: true,
+    get(this: object) {
+      reads.set(this, (reads.get(this) ?? 0) + 1);
+      return values.get(this) ?? 0;
+    },
+    set(this: object, value: number) {
+      written.add(this);
+      values.set(this, value);
+    },
+  });
+  const tiles = new TerrainTiles({
+    mergeTiles: false,
+    residentByteBudget: 100_000_000,
+    residentTileBudget: 25,
+    sampleHeight,
+    streamRadius: 2,
+    surface: new MeshBasicMaterial(),
+    tileResolution: 17,
+    tileSize: 64,
+    lodDistances: [48, 96],
+    validate: true,
+  });
+  try {
+    let worst = 0;
+    for (let frame = 0; frame < 40; frame += 1) {
+      for (const call of [() => tiles.follow({ x: frame * 6, z: 0 }), () => tiles.process()]) {
+        reads.clear();
+        written.clear();
+        call();
+        let repeated = 0;
+        for (const [attribute, count] of reads) if (!written.has(attribute)) repeated += count - 1;
+        worst = Math.max(worst, repeated);
+      }
+    }
+    expect(worst).toBe(0);
+  } finally {
+    tiles.dispose();
+    Reflect.deleteProperty(BufferAttribute.prototype, "version");
+  }
 });

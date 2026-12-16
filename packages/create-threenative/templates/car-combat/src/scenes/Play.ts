@@ -62,6 +62,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
       isMobile(),
+      ctx,
     );
     ctx.add(lighting.key.target);
     const materialEnvironment = {
@@ -72,6 +73,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       software: ctx.renderer.softwareAdapter !== undefined,
     };
     this.#post = setupPost(ctx.renderer, ctx.scene, ctx.camera, {
+      sceneResources: ctx.sceneResources,
       godraysLight: lighting.key,
       onTierChanged: (tier) =>
         this.#materialLighting?.setEnabled(materialLightingEnabled(tier, materialEnvironment)),
@@ -218,7 +220,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   override exit(): void {
     this.#materialLighting?.dispose();
     this.#materialLighting = undefined;
-    this.#post?.dispose();
     this.#post = undefined;
   }
 }

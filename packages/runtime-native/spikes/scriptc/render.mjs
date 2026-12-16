@@ -1,6 +1,6 @@
 // Linux headless renderer, configured with -DTN_ENGINE_ONLY=ON. The player already links core.
 import { execFileSync } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -44,6 +44,8 @@ export function buildRenderer(out, hud=false, audio=false) {
     }
     const fn=(name,params,returns="void")=>sound.push({name,symbol:name,params,returns});
     fn("playerAudioDecode",["bytes"],"u32");
+    fn("playerAudioCreate",["f64","u32","u32"],"u32");
+    fn("playerAudioFill",["u32","u32","bytes"]);
     fn("playerAudioBus",[],"u32");
     fn("playerAudioPlay",["u32","u32","bool","f64","f64","f64","bool","f64","bool","f64","f64"],"u32");
     fn("playerAudioTime",[],"f64");
@@ -67,7 +69,10 @@ export function buildRenderer(out, hud=false, audio=false) {
     const overlay = join(out,"overlay.o");
     execFileSync("clang++",[...flags,join(runtime,"src/platform/ui_overlay.cpp"),"-o",overlay]);
     objects.push(overlay);
-    extra.push(join(runtime,"native/css-ui/target/release/libthreenative_css_ui.a"));
+    const cssUi = process.env.SCRIPTW_CSS_UI ?? join(runtime,"native/css-ui/target/release/libthreenative_css_ui.a");
+    if (!existsSync(cssUi))
+      throw new Error(`TN_SCRIPTW_CSS_UI: missing ${cssUi}; build it with: node packages/runtime-native/scripts/build-native-css-ui.mjs`);
+    extra.push(cssUi);
   }
   execFileSync("clang++", [...flags,join(runtime,"src/engine/player/scriptw_render.cpp"),"-o",object]);
   execFileSync("ar", ["rcs", glue, ...objects]);
@@ -84,6 +89,7 @@ export function buildRenderer(out, hud=false, audio=false) {
       {name:"playerDecodeModel",symbol:"playerDecodeModel",params:["bytes","bytes"],returns:"f64"},
       {name:"playerModelClip",symbol:"playerModelClip",params:["u32"],returns:"f64"},
       {name:"playerOutput",symbol:"playerOutput",params:["f64","f64","f64"],returns:"u32"},
+      {name:"playerSetPostGraph",symbol:"playerSetPostGraph",params:["f64"],returns:"u32"},
       {name:"playerDrawTarget",symbol:"playerDrawTarget",params:["f64","f64","f64"],returns:"u32"},
       {name:"playerDrawMeter",symbol:"playerDrawMeter",params:["f64","f64","f64"],returns:"u32"},
       {name:"playerDrawPost",symbol:"playerDrawPost",params:["f64","f64","f64","f64","u32"],returns:"u32"},

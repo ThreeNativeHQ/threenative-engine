@@ -2785,21 +2785,110 @@ describe("IGame", () => {
     await expect(invalid.start()).rejects.toThrow("frame function");
   });
 
+  it("keeps a replacement alive when the initial load rejects after supersession", async () => {
+    let rejectLoad: (reason: Error) => void = () => undefined;
+    let signalLoading: () => void = () => undefined;
+    const loading = new Promise<void>((resolve) => {
+      signalLoading = resolve;
+    });
+    const released = vi.fn();
+    const replacementReleased = vi.fn();
+    class Initial extends Scene {
+      static override readonly initialState = {};
+      override load(ctx: ICtx): Promise<void> {
+        ctx.sceneResources?.own("initial", released);
+        return new Promise<void>((_resolve, reject) => {
+          rejectLoad = reject;
+          signalLoading();
+        });
+      }
+    }
+    class Replacement extends Scene {
+      override enter(ctx: ICtx): void {
+        ctx.sceneResources?.own("replacement", replacementReleased);
+      }
+    }
+    const game = defineGame({
+      renderer: renderer(testCanvas()),
+      scenes: { initial: Initial, replacement: Replacement },
+      start: "initial",
+    });
+    const started = game.start();
+    try {
+      await loading;
+      await game.goto("replacement");
+      rejectLoad(new Error("stale load failure"));
+      await expect(started).resolves.toBeUndefined();
+      expect(released).toHaveBeenCalledTimes(1);
+      expect(replacementReleased).not.toHaveBeenCalled();
+      expect(game.sceneName).toBe("replacement");
+    } finally {
+      game.stop();
+    }
+  });
+
+  it("preserves the entry error and releases everything acquired by a failed transition", async () => {
+    const entryError = new Error("entry failure");
+    const cleanupError = new Error("cleanup failure");
+    const releases: string[] = [];
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    class Healthy extends Scene {
+      static override readonly initialState = {};
+    }
+    class Fails extends Scene {
+      override async load(ctx: ICtx): Promise<void> {
+        await Promise.resolve();
+        ctx.sceneResources?.own("lighting", () => releases.push("lighting"));
+      }
+      override enter(ctx: ICtx): void {
+        ctx.sceneResources?.own("post", () => {
+          releases.push("post");
+          throw cleanupError;
+        });
+        throw entryError;
+      }
+    }
+    const game = defineGame({
+      renderer: renderer(testCanvas()),
+      scenes: { healthy: Healthy, fails: Fails },
+      start: "healthy",
+    });
+    await game.start();
+    try {
+      await expect(game.goto("fails")).rejects.toBe(entryError);
+      expect(releases).toEqual(["post", "lighting"]);
+      expect(errors).toHaveBeenCalledWith("TN_SCENE_CLEANUP_FAILED", {
+        generation: 1,
+        label: "post",
+        error: cleanupError,
+      });
+      await game.goto("healthy");
+    } finally {
+      game.stop();
+      errors.mockRestore();
+    }
+  });
+
   it("does not enter a scene whose load finished after a newer goto", async () => {
     const entered: string[] = [];
+    const released: string[] = [];
     let resolveSlow: () => void = () => undefined;
     class Fast extends Scene {
       static override readonly initialState = {};
-      override enter(): void {
+      override enter(ctx: ICtx): void {
+        const name = `fast-${entered.length}`;
+        ctx.sceneResources?.own(name, () => released.push(name));
         entered.push("fast");
       }
     }
     class Slow extends Scene {
       static override readonly initialState = {};
-      override load(): Promise<void> {
-        return new Promise<void>((resolve) => {
+      override async load(ctx: ICtx): Promise<void> {
+        ctx.sceneResources?.own("early", () => released.push("early"));
+        await new Promise<void>((resolve) => {
           resolveSlow = resolve;
         });
+        ctx.sceneResources?.own("late", () => released.push("late"));
       }
       override enter(): void {
         entered.push("slow");
@@ -2814,9 +2903,11 @@ describe("IGame", () => {
     try {
       const slow = game.goto("slow");
       await game.goto("fast");
+      expect(released).toEqual(["fast-0", "early"]);
       resolveSlow();
       await slow;
       expect(entered).toEqual(["fast", "fast"]);
+      expect(released).toEqual(["fast-0", "early", "late"]);
       expect(game.sceneName).toBe("fast");
     } finally {
       game.stop();
@@ -2825,19 +2916,24 @@ describe("IGame", () => {
 
   it("does not enter a scene whose load finishes after the game stopped", async () => {
     const entered: string[] = [];
+    const released: string[] = [];
     let resolveSlow: () => void = () => undefined;
     class Fast extends Scene {
       static override readonly initialState = {};
-      override enter(): void {
+      override enter(ctx: ICtx): void {
+        const name = `fast-${entered.length}`;
+        ctx.sceneResources?.own(name, () => released.push(name));
         entered.push("fast");
       }
     }
     class Slow extends Scene {
       static override readonly initialState = {};
-      override load(): Promise<void> {
-        return new Promise<void>((resolve) => {
+      override async load(ctx: ICtx): Promise<void> {
+        ctx.sceneResources?.own("early", () => released.push("early"));
+        await new Promise<void>((resolve) => {
           resolveSlow = resolve;
         });
+        ctx.sceneResources?.own("late", () => released.push("late"));
       }
       override enter(): void {
         entered.push("slow");
@@ -2854,6 +2950,103 @@ describe("IGame", () => {
     resolveSlow();
     await slow;
     expect(entered).toEqual(["fast"]);
+    expect(released).toEqual(["fast-0", "early", "late"]);
+  });
+
+  it("gives frame, update and render the base context with the entered generation's resources", async () => {
+    const requestFrame = globalThis.requestAnimationFrame;
+    let renderFrame: ((time: number) => void) | undefined;
+    Object.defineProperty(globalThis, "requestAnimationFrame", {
+      configurable: true,
+      value: (callback: (time: number) => void) => {
+        renderFrame = callback;
+        return 1;
+      },
+    });
+    let advance: ((ticks: number) => number) | undefined;
+    const seen: Array<{ hook: string; ctx: ICtx; generation: number | undefined }> = [];
+    class Framed extends Scene {
+      static override readonly initialState = {};
+
+      override enter(): (frameCtx: ICtx, dt: number) => void {
+        return (frameCtx) => {
+          seen.push({
+            hook: "frame",
+            ctx: frameCtx,
+            generation: frameCtx.sceneResources?.generation,
+          });
+        };
+      }
+
+      override render(ctx: ICtx): void {
+        seen.push({ hook: "render", ctx, generation: ctx.sceneResources?.generation });
+      }
+    }
+    class Updated extends Scene {
+      override update(ctx: ICtx): void {
+        seen.push({ hook: "update", ctx, generation: ctx.sceneResources?.generation });
+      }
+
+      override render(ctx: ICtx): void {
+        seen.push({ hook: "render", ctx, generation: ctx.sceneResources?.generation });
+      }
+    }
+    const canvas = testCanvas();
+    const game = defineGame({
+      plugins: [
+        {
+          setup: (_ctx, runtime) => {
+            runtime?.freezeClock?.();
+            advance = runtime?.fixedStep;
+            return undefined;
+          },
+        },
+      ],
+      renderer: {
+        projection: false,
+        canvas,
+        preferWebGPU: false,
+        webgl2Factory: () => ({
+          dispose: () => undefined,
+          domElement: canvas,
+          info: { engine: {} },
+          render: () => undefined,
+          setSize: () => undefined,
+          shadowMap: { enabled: false, type: 0 },
+        }),
+      },
+      scenes: { framed: Framed, updated: Updated },
+      start: "framed",
+    });
+    try {
+      await game.start();
+      const base = game.ctx;
+      if (base === undefined) throw new Error("Game did not publish its base context.");
+      if (advance === undefined) throw new Error("Plugin did not receive the fixed-step runtime.");
+      if (renderFrame === undefined) throw new Error("Game did not schedule a frame.");
+      advance(1);
+      renderFrame(17);
+      const frame = seen.find((entry) => entry.hook === "frame");
+      const firstRender = seen.find((entry) => entry.hook === "render");
+      expect(frame?.ctx).toBe(base);
+      expect(frame?.generation).toBe(0);
+      expect(firstRender?.ctx).toBe(base);
+      expect(firstRender?.generation).toBe(0);
+      await game.goto("updated");
+      advance(1);
+      renderFrame(34);
+      const update = seen.find((entry) => entry.hook === "update");
+      expect(update?.ctx).toBe(base);
+      expect(update?.generation).toBe(1);
+      expect(base.sceneResources?.generation).toBe(1);
+      const lastRender = seen.filter((entry) => entry.hook === "render").at(-1);
+      expect(lastRender?.ctx).toBe(base);
+      expect(lastRender?.generation).toBe(1);
+    } finally {
+      game.stop();
+      if (requestFrame === undefined) Reflect.deleteProperty(globalThis, "requestAnimationFrame");
+      else Object.defineProperty(globalThis, "requestAnimationFrame", { value: requestFrame });
+    }
   });
 
   it("cancels the startup stall watch when stopped before readiness", async () => {
