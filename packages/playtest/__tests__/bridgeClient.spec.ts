@@ -163,6 +163,7 @@ test("the WebGPU browser recipe expands to the sealed Chromium flags", () => {
     "--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling",
     "--enable-unsafe-webgpu",
     "--disable-gpu-sandbox",
+    "--disable-gpu-watchdog",
     "--ignore-gpu-blocklist",
     "--enable-features=Vulkan",
     ...(process.env.TN_PLAYTEST_HOST_DISPLAY === "1"

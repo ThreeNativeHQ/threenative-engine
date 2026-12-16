@@ -16,6 +16,10 @@ export const WEBGPU_BROWSER_ARGS = [
   ...UNTHROTTLED_WINDOW_ARGS,
   "--enable-unsafe-webgpu",
   "--disable-gpu-sandbox",
+  // SwiftShader compiles rain's startup pipelines for 15 s on a 4-vCPU runner. Chromium's GPU
+  // watchdog kills a GPU task past 10 s (exit RESULT_CODE_HUNG), the device is lost and the cover
+  // never lifts (run 49690075514). A real hang still ends in the runner's own operation timeout.
+  "--disable-gpu-watchdog",
   "--ignore-gpu-blocklist",
   // Keep Vulkan available on both hardware and software adapters.
   "--enable-features=Vulkan",
