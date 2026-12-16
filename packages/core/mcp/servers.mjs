@@ -76,6 +76,7 @@ export const MCP_PACKAGES = Object.freeze({
       "--chromeArg=--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling",
       "--chromeArg=--enable-unsafe-webgpu",
       "--chromeArg=--disable-gpu-sandbox",
+      "--chromeArg=--disable-gpu-watchdog",
       "--chromeArg=--ignore-gpu-blocklist",
       "--chromeArg=--enable-features=Vulkan",
     ]),
