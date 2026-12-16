@@ -57,6 +57,7 @@ Each lever lands only when the bench shows a gain above run noise on the paired 
 | Instance array writes | any game's `InstancedMesh.setMatrixAt`/`setColorAt` (`packages/three-native/src/browser-attribute-sync.ts` `writeItemAt`, routed in `browser-backend.ts`) | one engine call an instance; a bad index or the first colour keep it | Phase 2 |
 | Physics ready at enter | any game's `rapier()`/`recast()` with a runtime that offers `holdStart` (`packages/physics/src/plugin.ts` setup, `packages/core/src/game-startup.ts` start gates) | `setup` awaited the Wasm before `load()` began; a body built in `load()` now throws `TN_PHYSICS_NOT_READY` | AC-2 |
 | Shared-memory matrix view | any game's `Matrix4`/`Matrix3` `elements` on the threads build (`packages/three-native/src/browser-value-views.ts`) | the per-element Proxy write | Phase 2 |
+| Wasm response metadata for the V8 code cache | any game's startup watchdog fetch (`createWebEnginePlugin` → `__tnCountingFetch`, `packages/create-threenative/src/web-engine.ts`) | the `TransformStream` + `new Response` progress wrapper that dropped `response.url` | AC-1 |
 
 ## Decisions
 
