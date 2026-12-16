@@ -377,6 +377,15 @@ async function visit(
     let started = 0;
     const marks: string[] = [];
     const traceLines: string[] = [];
+    // A fresh profile's isolation service worker reloads once; only the final document's marks and
+    // trace records describe the run (the pre-reload document shares the profile but not the run).
+    page.on("framenavigated", (frame) => {
+      if (frame !== page.mainFrame()) return;
+      started = Date.now();
+      marks.length = 0;
+      traceLines.length = 0;
+      for (const key of Object.keys(stages)) delete stages[key];
+    });
     page.on("console", (message) => {
       const text = message.text();
       if (assetTrace && text.startsWith("TN_ASSET:"))
