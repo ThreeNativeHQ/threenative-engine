@@ -36,6 +36,12 @@ describe("every example that boots a core game ships its config and the brand pl
     for (const entry of await readdir(EXAMPLES, { withFileTypes: true })) {
       if (!entry.isDirectory() || entry.name === "abyss-vanilla") continue;
       if (!(await bootsACoreGame(entry.name).catch(() => false))) continue;
+      // `prd162-replay` pins the published 0.2.0 cohort: it runs that core, which has no guard.
+      const manifest = JSON.parse(
+        await readFile(path.join(EXAMPLES, entry.name, "package.json"), "utf8"),
+      ) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+      const core = { ...manifest.devDependencies, ...manifest.dependencies }["@threenative/core"];
+      if (core !== undefined && !core.startsWith("workspace:")) continue;
       checked += 1;
       const root = path.join(EXAMPLES, entry.name);
       const files = await readdir(root);

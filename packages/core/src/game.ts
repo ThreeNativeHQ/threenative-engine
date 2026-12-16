@@ -381,6 +381,13 @@ export interface IGame<TState extends object = Record<string, unknown>, TPhysics
    * `revealed`: the session already showed its HUD, so the restarted game keeps the cover lifted.
    */
   resumeScene(name: string, options?: { readonly revealed?: boolean }): void;
+  /**
+   * Boots the renderer, the loop and the start scene.
+   *
+   * Rejects with `TN_CONFIG_MISSING` when the build did not go through `threenative.config.ts` (the
+   * `threenative()` Vite plugin, or `threenative build`, writes the `__TN_GAME__` marker). A single
+   * page with no project sets `globalThis.__TN_GAME__ = "my-game"` itself; see the no-build guide.
+   */
   start(): Promise<void>;
   /**
    * Freezes the game, and silences the audio with it.
