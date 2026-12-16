@@ -775,14 +775,20 @@ export async function startGameWorld<TState extends object, TPhysics>(
       game.matrixWorld?.apply(projection.root);
       const options = game.warmUpOptions();
       const remember = stamp ? rememberWarmUp() : undefined;
-      const result = await warmUpSceneWithCompletion(renderer, projection.root, camera, {
-        afterCoveredDraw: repaintCover,
-        budgetMs,
-        computeNodes: game.computeDriven.warmupNodes,
-        renderPasses: options.renderPasses,
-        includeHidden: options.includeHidden,
-        yieldFrame: options.yieldFrame,
-      });
+      const result = await warmUpSceneWithCompletion(
+        renderer,
+        projection.root,
+        camera,
+        {
+          afterCoveredDraw: repaintCover,
+          budgetMs,
+          computeNodes: game.computeDriven.warmupNodes,
+          renderPasses: options.renderPasses,
+          includeHidden: options.includeHidden,
+          yieldFrame: options.yieldFrame,
+        },
+        !stamp,
+      );
       report = result.report;
       remember?.(report);
       if (!stamp) heldCompletion = result.completion;

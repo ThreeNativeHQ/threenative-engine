@@ -171,6 +171,65 @@ describe("scene warm-up", () => {
     }
   }, 10_000);
 
+  test("a joined completion still renders the covered pass the expired budget skipped", async () => {
+    // Under host load the held compile outran its 5 s budget, the covered pass was skipped, and the
+    // pipelines only it builds compiled after the reveal (PRD-994: one at the pointer-lock click).
+    // Startup joins this completion, so the pass belongs inside it, still behind the cover.
+    let clock = 0;
+    const time = vi.spyOn(performance, "now").mockImplementation(() => clock);
+    try {
+      let resolveCompile: () => void = () => undefined;
+      const warmUpWorldPass = vi.fn(() => ({
+        passes: ["main"],
+        created: 0,
+        elapsedMs: 0,
+        cullingForced: 0,
+        visibilityForced: 0,
+      }));
+      const renderer = {
+        compileAsync: () =>
+          new Promise<void>((resolve) => {
+            resolveCompile = resolve;
+          }),
+        warmUpWorldPass,
+      };
+      const options = {
+        budgetMs: 10,
+        granularity: "scene" as const,
+        yieldFrame: () => {
+          clock += 20;
+          return Promise.resolve();
+        },
+      };
+      const joined = await warmUpSceneWithCompletion(
+        renderer,
+        sceneOf(1) as never,
+        {} as never,
+        options,
+        true,
+      );
+      expect(joined.report.timedOut).toBe(true);
+      expect(warmUpWorldPass).not.toHaveBeenCalled();
+      resolveCompile();
+      await expect(joined.completion).resolves.toBeUndefined();
+      expect(warmUpWorldPass).toHaveBeenCalledTimes(1);
+
+      // Nobody joins a plain completion, so a pass past its budget could land after the reveal.
+      warmUpWorldPass.mockClear();
+      const plain = await warmUpSceneWithCompletion(
+        renderer,
+        sceneOf(1) as never,
+        {} as never,
+        options,
+      );
+      resolveCompile();
+      await expect(plain.completion).resolves.toBeUndefined();
+      expect(warmUpWorldPass).not.toHaveBeenCalled();
+    } finally {
+      time.mockRestore();
+    }
+  }, 10_000);
+
   test("settles a held completion whose covered pass the busy GPU declined", async () => {
     // A software adapter holds frames for seconds, so the covered draw waits out the frame gate and
     // throws TN_WARMUP_FRAME_GATE after the compile outran its budget. That is a busy GPU, not a broken
