@@ -299,6 +299,34 @@ describe("StartupReadiness holds", () => {
     }
   });
 
+  it("times each hold from registration to settlement", async () => {
+    // PRD-998: the forest spent 11 s of a 15 s load in its holds, and nothing said which one.
+    let clock = 1_000;
+    const time = vi.spyOn(performance, "now").mockImplementation(() => clock);
+    try {
+      const readiness = new StartupReadiness({ stableFrames: 1 });
+      let land: () => void = () => undefined;
+      readiness.hold("slow", new Promise<void>((resolve) => (land = resolve)));
+      clock = 1_400;
+      readiness.hold("never", new Promise<void>(() => undefined), 50);
+      expect(readiness.holdTimings).toEqual([
+        { label: "slow", startedMs: 1_000, settledMs: null, expired: false },
+        { label: "never", startedMs: 1_400, settledMs: null, expired: false },
+      ]);
+      clock = 4_200;
+      land();
+      for (let index = 0; index < 4; index += 1) await Promise.resolve();
+      expect(readiness.holdTimings[0]).toEqual({
+        label: "slow",
+        startedMs: 1_000,
+        settledMs: 4_200,
+        expired: false,
+      });
+    } finally {
+      time.mockRestore();
+    }
+  });
+
   it("keeps startup unresolved until the game's own work settles", async () => {
     const readiness = new StartupReadiness({ stableFrames: 3 });
     let ready = false;

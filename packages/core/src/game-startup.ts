@@ -689,6 +689,26 @@ export async function startGameWorld<TState extends object, TPhysics>(
       timeline.compileSettledMs ??= now();
       timeline.frameworkReadyMs ??= now();
       timeline.readyMs ??= now();
+      // Which hold the reveal waited on (PRD-998): each hold's span, and the wait after the last one.
+      const holds = startupReadiness.holdTimings;
+      if (holds.length > 0) {
+        const lastSettled = Math.max(
+          ...holds.map((hold) => hold.settledMs ?? timeline.readyMs ?? 0),
+        );
+        console.log(
+          `TN_STARTUP_HOLDS:${JSON.stringify({
+            frameworkReadyMs: Math.round(timeline.frameworkReadyMs),
+            readyMs: Math.round(timeline.readyMs),
+            afterLastHoldMs: Math.round(timeline.readyMs - lastSettled),
+            holds: holds.map((hold) => ({
+              label: hold.label,
+              startedMs: Math.round(hold.startedMs),
+              ms: hold.settledMs === null ? null : Math.round(hold.settledMs - hold.startedMs),
+              expired: hold.expired,
+            })),
+          })}`,
+        );
+      }
       progress.projectionSettled = true;
       // The first world frame the player sees is the next one this renderer draws, so the hold comes off
       // at readiness. A failed launch releases it through failStartup or teardown.
