@@ -212,6 +212,9 @@ export async function bindWebEngine(
         ...args: never[]
       ) => object)[],
       ...(classes.Shape === undefined ? {} : { shape: classes.Shape }),
+      ...(classes.BufferAttribute === undefined
+        ? {}
+        : { bufferAttribute: classes.BufferAttribute as never }),
       materials: extending("Material"),
     });
   // TSL through the engine's shared name table (tn_tsl_call), when the module carries it.

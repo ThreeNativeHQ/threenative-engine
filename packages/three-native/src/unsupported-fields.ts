@@ -4,11 +4,20 @@
  * which a game could not see. It now warns once per field per process, naming the field, and keeps
  * the value readable (a throw would crash games that also run on upstream three). The fields come
  * from `api/unsupported-fields.json`, which the sweep writes from the gaps upstream three answers
- * and the engine does not; `sweep.ts --check` fails when the file drifts from the baseline. A field the engine binds, or an own property an instance defines, is untouched.
+ * and the engine does not, keeping only fields three/webgpu reads (`unpackAlignment` and the line
+ * widths are ignored there too); `sweep.ts --check` fails when the file drifts from the baseline.
+ * A prototype accessor makes `"field" in object` true, so a write of undefined or of upstream's own
+ * default stays silent (`if ("wireframe" in material) material.wireframe = false` is not a use). A field the engine binds, or an own property an instance defines, is untouched.
  */
 
-/** `{ Class: [field, ...] }`: the fields a class has upstream and the renderer does not port. */
-export type UnsupportedFieldTable = Readonly<Record<string, readonly string[]>>;
+/**
+ * `{ Class: { field: default } }`: the fields a class has upstream, that three/webgpu reads, and the
+ * renderer does not port. `default` is upstream's value (`null` when it is an object or unknown): a
+ * write of it, or of undefined, changes nothing upstream either, so it stays silent.
+ */
+export type UnsupportedFieldTable = Readonly<
+  Record<string, Readonly<Record<string, boolean | number | string | null>>>
+>;
 
 type Prototype = Record<string, unknown> & object;
 
@@ -34,7 +43,7 @@ export function defineUnsupportedFieldWarnings(
   for (const [name, fields] of Object.entries(table)) {
     const prototype = (classes[name] as { prototype?: Prototype } | undefined)?.prototype;
     if (prototype === undefined) continue;
-    for (const field of fields) {
+    for (const [field, fallback] of Object.entries(fields)) {
       if (field in prototype) continue;
       const values = new WeakMap<object, unknown>();
       Object.defineProperty(prototype, field, {
@@ -44,10 +53,10 @@ export function defineUnsupportedFieldWarnings(
           return values.get(this);
         },
         set: function tnUnsupportedWrite(this: object, value: unknown) {
-          if (!warned.has(field)) {
+          if (value !== undefined && value !== fallback && !warned.has(field)) {
             warned.add(field);
             warn(
-              `TN_NATIVE_FIELD_UNSUPPORTED: ${name}.${field} is not rendered by the owned engine; the value is kept and has no effect. Set engine: "threejs" to render it.`,
+              `TN_NATIVE_FIELD_UNSUPPORTED: ${this.constructor?.name || name}.${field} is not rendered by the owned engine; the value is kept and has no effect. Set engine: "threejs" to render it.`,
             );
           }
           values.set(this, value);

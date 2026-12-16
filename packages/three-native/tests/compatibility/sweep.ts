@@ -16,7 +16,7 @@
  * and names every listed gap that now passes, so the fix removes it from the baseline.
  */
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -581,27 +581,61 @@ export function runCases(
 // ---------------------------------------------------------------------------------------------
 
 /**
- * The fields the renderer ignores (PRD-961), as `{ Class: [field, ...] }`: every `Class.field (read)`
- * gap on a material, texture or render target. The engine warns once when a game writes one
- * (`src/unsupported-fields.ts`), so the table is derived from the baseline and `--check` fails when
- * the committed file drifts from it.
+ * The fields the renderer ignores (PRD-961), as `{ Class: { field: upstream default } }`: every
+ * `Class.field (read)` gap on a material, texture or render target that three/webgpu reads (a field
+ * its renderer never mentions is ignored there too). The engine warns once when a game writes one
+ * (`src/unsupported-fields.ts`); `--check` fails when the committed file drifts from the live gaps.
  */
-export function unsupportedFieldTable(ids: readonly string[]): Record<string, string[]> {
-  const table: Record<string, string[]> = {};
-  for (const id of [...ids].sort()) {
-    const match = /^(\w+)\.(\w+) \(read\)$/.exec(id);
-    if (match === null || !/Material|Texture|RenderTarget/.test(match[1] ?? "")) continue;
-    if (/^is[A-Z]/.test(match[2] ?? "")) continue;
-    const fields = table[match[1] as string] ?? [];
-    fields.push(match[2] as string);
-    table[match[1] as string] = fields;
+export function unsupportedFieldTable(
+  gaps: readonly { id: string; detail: string }[],
+  reads: (field: string) => boolean,
+): Record<string, Record<string, boolean | number | string | null>> {
+  const table: Record<string, Record<string, boolean | number | string | null>> = {};
+  for (const gap of [...gaps].sort((a, b) => (a.id < b.id ? -1 : 1))) {
+    const match = /^(\w+)\.(\w+) \(read\)$/.exec(gap.id);
+    const [, name, field] = match ?? [];
+    if (name === undefined || field === undefined || !/Material|Texture|RenderTarget/.test(name))
+      continue;
+    if (/^is[A-Z]/.test(field) || !reads(field)) continue;
+    const fields = table[name] ?? {};
+    fields[field] = upstreamDefault(gap.detail);
+    table[name] = fields;
   }
   return table;
 }
 
+/** The value in "three <value>, engine undefined": a boolean, number or string; else null. */
+function upstreamDefault(detail: string): boolean | number | string | null {
+  const value = /^three (.*), engine undefined$/.exec(detail)?.[1];
+  if (value === undefined || value === "null" || value === "object") return null;
+  if (value === "true" || value === "false") return value === "true";
+  const number = Number(value);
+  return value !== "" && Number.isFinite(number) ? number : value === "Infinity" ? null : value;
+}
+
+/** Whether three/webgpu's renderer or node system mentions the field at all. */
+function upstreamReads(): (field: string) => boolean {
+  // three/webgpu resolves to <three>/build/three.webgpu.js.
+  const entry = createRequire(path.join(PACKAGE_ROOT, "..", "core", "package.json")).resolve(
+    "three/webgpu",
+  );
+  const root = path.join(path.dirname(path.dirname(entry)), "src");
+  let text = "";
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith(".js")) text += readFileSync(full, "utf8");
+    }
+  };
+  for (const dir of ["renderers/common", "renderers/webgpu", "nodes"]) walk(path.join(root, dir));
+  return (field) => new RegExp(`\\b${field}\\b`).test(text);
+}
+
 const FIELD_TABLE = path.join(PACKAGE_ROOT, "api", "unsupported-fields.json");
-const tableText = (ids: readonly string[]) =>
-  `${JSON.stringify(unsupportedFieldTable(ids), null, 2)}\n`;
+const BASELINE = path.join(import.meta.dirname, "sweep-baseline.json");
+const tableText = (gaps: readonly { id: string; detail: string }[]) =>
+  `${JSON.stringify(unsupportedFieldTable(gaps, upstreamReads()), null, 2)}\n`;
 
 /**
  * The ratchet: a gap the baseline does not list is new; a listed gap whose case ran and passed is
@@ -692,9 +726,9 @@ async function main(argv: readonly string[]): Promise<number> {
 
   const write = flag("--write-baseline");
   if (write !== null) {
-    const ids = gaps.map((gap) => gap.id).sort();
-    writeFileSync(write, `${JSON.stringify(ids, null, 2)}\n`);
-    writeFileSync(FIELD_TABLE, tableText(ids));
+    writeFileSync(write, `${JSON.stringify(gaps.map((gap) => gap.id).sort(), null, 2)}\n`);
+    // The committed table follows the committed baseline only.
+    if (path.resolve(write) === BASELINE) writeFileSync(FIELD_TABLE, tableText(gaps));
   }
 
   const check = flag("--check");
@@ -706,7 +740,7 @@ async function main(argv: readonly string[]): Promise<number> {
       process.stderr.write(`TN_SWEEP_FIXED ${id}: remove it from the baseline\n`);
     for (const id of unrun)
       process.stderr.write(`TN_SWEEP_UNRUN ${id}: the sweep no longer runs this case\n`);
-    const stale = readFileSync(FIELD_TABLE, "utf8") !== tableText(known);
+    const stale = readFileSync(FIELD_TABLE, "utf8") !== tableText(gaps);
     if (stale)
       process.stderr.write(
         "TN_SWEEP_FIELD_TABLE_STALE api/unsupported-fields.json differs from the baseline: rerun with --write-baseline\n",
