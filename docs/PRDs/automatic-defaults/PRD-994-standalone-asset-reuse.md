@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-994 — Cook identical standalone textures and sounds once
 
-**Status:** NOT STARTED
+**Status:** DONE (2026-12-16) — phases 1–2 and AC-1/AC-2 verified locally on Node 20.19.6; `pnpm typecheck` exit 0 and `pnpm lint` exit 0.
 **Priority:** P2 — Duplicate source paths can pay for separate encodes and packaged files.
 **Complexity:** 3 (LOW) — 1–5 implementation files plus concurrent jobs. No risk override.
 **Depends on:** None
@@ -26,21 +26,21 @@ Pick a stable representative before scheduling. Keep per-path metadata and last-
 ## Execution Phases
 
 #### Phase 1: Share only equivalent work
-**Status:** NOT STARTED
+**Status:** DONE (2026-12-16)
 
-- [ ] A cold build with two copies each of a PNG and WAV runs one encode per pair across worker counts. proof: `pnpm exec vitest run packages/assets/__tests__/compile.spec.ts` with pass counters and deterministic manifests.
-- [ ] Different normal, codec, loop or custom pass policies stay separate. proof: `pnpm exec vitest run packages/assets/__tests__/compile.spec.ts packages/assets/__tests__/audio-pass.spec.ts packages/assets/__tests__/texture-pass.spec.ts` with identical inputs under different names.
-- [ ] Editing or removing the representative leaves each surviving alias readable, including a failed recook. proof: `pnpm exec vitest run packages/assets/__tests__/watch.spec.ts`.
+- [x] A cold build with two copies each of a PNG and WAV runs one encode per pair across worker counts. proof: `pnpm exec vitest run packages/assets/__tests__/compile.spec.ts` — 85 passed (Node 20.19.6); the concurrency 1 and 4 pair runs emit byte-identical manifests, `ktx2` and `audio` pass rows show `ranInputs: 2, cachedInputs: 2`, and `public/` holds one `.ktx2` and one `.ogg` output.
+- [x] Different normal, codec, loop or custom pass policies stay separate. proof: `pnpm exec vitest run packages/assets/__tests__/compile.spec.ts packages/assets/__tests__/audio-pass.spec.ts packages/assets/__tests__/texture-pass.spec.ts` — 3 files passed, 167 passed / 1 skipped (pre-existing skip); normal-map + slot resize, `codec: "none"` override, audio loop override and a custom path-sensitive pass each keep distinct outputs for identical bytes.
+- [x] Editing or removing the representative leaves each surviving alias readable, including a failed recook. proof: `pnpm exec vitest run packages/assets/__tests__/watch.spec.ts` — 17 passed; edit, removal, rename and a failed alias recook after representative removal all keep the surviving name readable and the receipt owning its output.
 
 #### Phase 2: Ship the shared files
-**Status:** NOT STARTED
+**Status:** DONE (2026-12-16)
 
-- [ ] Native packaging stores one payload per pair accessible by both names. proof: `pnpm exec vitest run packages/assets/__tests__/native-package.spec.ts` inspecting actual package entries.
+- [x] Native packaging stores one payload per pair accessible by both names. proof: `pnpm exec vitest run packages/assets/__tests__/native-package.spec.ts` — 23 passed; the TNPK test asserts both names of a PNG pair and a WAV pair keep entries with the same offset, hash and size and the package length counts each payload once.
 
 ## Acceptance Criteria
 
-- [ ] AC-1 [local] A normal web build loads both names with the same bytes as bypass and saves exactly one encoded payload per pair. proof: `pnpm exec vitest run packages/create-threenative/__tests__/build-assets.spec.ts` comparing emitted files and manifest URLs.
-- [ ] AC-2 [local] A unique-only project incurs no additional whole-file read for grouping. proof: `pnpm exec vitest run packages/assets/__tests__/compile.spec.ts` with source read counts against bypass.
+- [x] AC-1 [local] A normal web build loads both names with the same bytes as bypass and saves exactly one encoded payload per pair. proof: `pnpm exec vitest run packages/create-threenative/__tests__/build-assets.spec.ts` — 7 passed; normal and `deduplicateStandalone: false` web builds produce byte-identical outputs per logical name, while `public/` holds one `.ktx2` and one `.ogg` for the normal build against two each for bypass.
+- [x] AC-2 [local] A unique-only project incurs no additional whole-file read for grouping. proof: `pnpm exec vitest run packages/assets/__tests__/compile.spec.ts` — 85 passed; the source read probe counts 2 whole-file reads for the two unique textures in both the deduplicated and bypass runs.
 
 ## Non-Goals
 

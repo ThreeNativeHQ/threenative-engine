@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { type IAssetPass, type IAssetPassOutput, classify } from "../compile-types.js";
 import type { IAudioRow } from "../report.js";
 import {
@@ -69,14 +70,15 @@ export function audioPass(options: IAudioPassOptions = {}): IAssetPass {
     },
     apply: async (input: Buffer, logicalPath: string): Promise<Buffer | IAssetPassOutput> => {
       if (classify(logicalPath) !== "audio") return input;
-      return await condition(input, logicalPath, resolve(logicalPath, options));
+      return await condition(input, logicalPath, audioPolicy(logicalPath, options));
     },
     name: "audio",
   };
 }
 
 /** Every setting for one asset, after the first matching override won. */
-interface IResolved {
+/** Every setting for one asset, after the first matching override won. */
+export interface IAudioPolicy {
   readonly conditioned: boolean;
   readonly crossFadeMs: number;
   readonly loop: boolean;
@@ -89,7 +91,8 @@ interface IResolved {
   readonly spliceToleranceMs: number;
 }
 
-function resolve(logicalPath: string, options: IAudioPassOptions): IResolved {
+/** The effective policy one clip resolves under `assets.audio`: every path-sensitive setting. */
+export function audioPolicy(logicalPath: string, options: IAudioPassOptions): IAudioPolicy {
   const override = (options.overrides ?? []).find((candidate) =>
     globMatch(candidate.glob, logicalPath),
   );
@@ -116,7 +119,7 @@ const FRAME_DRIFT_TOLERANCE = 1024;
 async function condition(
   input: Buffer,
   logicalPath: string,
-  declared: IResolved,
+  declared: IAudioPolicy,
 ): Promise<IAssetPassOutput> {
   // Decoded before anything else, so a container no native target reads fails the bake here —
   // naming the file while it is still cheap — instead of at package time or, worse, as silence
@@ -235,7 +238,7 @@ async function transform(
   input: Buffer,
   source: IDecodedAudio,
   logicalPath: string,
-  declared: IResolved,
+  declared: IAudioPolicy,
 ): Promise<IProduced> {
   let pcm: readonly Float32Array[] = declared.positional
     ? downmixToMono(source.channels)
@@ -285,7 +288,13 @@ async function transform(
   if (!changed && source.container === "Ogg Vorbis") {
     return { bytes: input, crossFadeFrames, decoded: source, reencoded: false };
   }
-  const bytes = await encodeVorbis(pcm, source.sampleRate, declared.quality, logicalPath);
+  const bytes = await encodeVorbis(
+    pcm,
+    source.sampleRate,
+    declared.quality,
+    logicalPath,
+    createHash("sha256").update(input).digest("hex"),
+  );
   return {
     bytes,
     crossFadeFrames,
@@ -336,7 +345,7 @@ function assertNoDrift(
  */
 function assertSeam(
   logicalPath: string,
-  declared: IResolved,
+  declared: IAudioPolicy,
   seam: ISeamMeasurement,
   crossFadeFrames: number,
   sampleRate: number,
@@ -356,7 +365,7 @@ function assertSeam(
  * gets deleted. Letting the splice move is a different kind of change: it does not move the bar, it
  * lets the pass find a join that genuinely measures clean.
  */
-function seamRemedy(declared: IResolved, crossFadeFrames: number, sampleRate: number): string {
+function seamRemedy(declared: IAudioPolicy, crossFadeFrames: number, sampleRate: number): string {
   const dontTune =
     "Raising seamMaxRatio, or walking crossFadeMs until this passes, tunes the gate rather than the audio.";
   if (crossFadeFrames === 0) {

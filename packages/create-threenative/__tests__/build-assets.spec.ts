@@ -1,23 +1,32 @@
 import type { SpawnSyncReturns } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { rgbaPng } from "../../../test-support/png.js";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
+import { sine, wavClip } from "../../assets/__tests__/audio-fixtures.js";
 import { build } from "../src/build.js";
 
-const { calls, compiled, spawned } = vi.hoisted(() => ({
+const { calls, compiled, spawned, realCompile } = vi.hoisted(() => ({
   calls: [] as string[],
   compiled: [] as Record<string, unknown>[],
   spawned: [] as (readonly string[])[],
+  realCompile: { enabled: false },
 }));
 
-vi.mock("@threenative/assets", () => ({
-  compileAssets: async (options: Record<string, unknown>) => {
-    compiled.push(options);
-    calls.push("compile");
-    return { skipped: 0, written: 0 };
-  },
-}));
+vi.mock("@threenative/assets", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@threenative/assets")>();
+  return {
+    ...actual,
+    compileAssets: async (options: Record<string, unknown>) => {
+      compiled.push(options);
+      calls.push("compile");
+      return realCompile.enabled
+        ? actual.compileAssets(options as Parameters<typeof actual.compileAssets>[0])
+        : { skipped: 0, written: 0 };
+    },
+  };
+});
 
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
@@ -56,6 +65,7 @@ afterEach(() => {
   calls.splice(0);
   compiled.splice(0);
   spawned.splice(0);
+  realCompile.enabled = false;
 });
 
 async function writeProject(root: string, engine = "threejs"): Promise<void> {
@@ -151,5 +161,125 @@ describe("threenative build asset compilation", () => {
     const args = spawned.find((argv) => path.basename(argv[0] ?? "") === "bundle.mjs") ?? [];
     expect(args[args.indexOf("--game-name") + 1]).toBe("asset-order");
     expect(args[args.indexOf("--engine-name") + 1]).toBe("threejs");
+  });
+});
+
+async function installThree(root: string): Promise<void> {
+  await mkdir(path.join(root, "node_modules"), { recursive: true });
+  await symlink(
+    path.resolve(import.meta.dirname, "../../core/node_modules/three"),
+    path.join(root, "node_modules/three"),
+  );
+}
+
+async function walkFiles(root: string, directory = ""): Promise<string[]> {
+  const found: string[] = [];
+  for (const item of await readdir(path.join(root, directory), { withFileTypes: true })) {
+    const relative = directory === "" ? item.name : `${directory}/${item.name}`;
+    if (item.isDirectory()) found.push(...(await walkFiles(root, relative)));
+    else found.push(relative);
+  }
+  return found;
+}
+
+describe("threenative build standalone asset reuse (PRD-994 AC-1)", () => {
+  async function buildProject(bypass: boolean) {
+    const root = await makeTempDir(
+      `threenative-build-standalone-${bypass ? "bypass" : "default"}-`,
+    );
+    await writeProject(root);
+    if (bypass) {
+      await writeFile(
+        path.join(root, "threenative.config.ts"),
+        'export default { engine: "threejs", assets: { deduplicateStandalone: false } };\n',
+      );
+    }
+    await installThree(root);
+    const png = rgbaPng({
+      blue: (x, y) => ((x + y) * 3) % 256,
+      green: (x, y) => (x * 7 + y * 29) % 256,
+      height: 128,
+      red: (x, y) => (x * 13 + y * 11) % 256,
+      width: 128,
+    });
+    const wav = wavClip({ frames: 4_410, sample: sine(440) });
+    for (const logical of ["textures/a/rock.png", "textures/b/rock.png"]) {
+      const target = path.join(root, "assets", logical);
+      await mkdir(path.dirname(target), { recursive: true });
+      await writeFile(target, png);
+    }
+    for (const logical of ["sounds/a/chime.wav", "sounds/b/chime.wav"]) {
+      const target = path.join(root, "assets", logical);
+      await mkdir(path.dirname(target), { recursive: true });
+      await writeFile(target, wav);
+    }
+    realCompile.enabled = true;
+    await build({ cwd: root, target: "web" });
+    const manifest = JSON.parse(
+      await readFile(path.join(root, "public", "assets.manifest.json"), "utf8"),
+    ) as { entries: Record<string, { bytes: number; output: string }> };
+    return {
+      entries: manifest.entries,
+      files: await walkFiles(path.join(root, "public")),
+      root,
+    };
+  }
+
+  it("loads both names with the same bytes as bypass and emits one encoded payload per pair", async () => {
+    const normal = await buildProject(false);
+    const bypass = await buildProject(true);
+    realCompile.enabled = false;
+
+    expect(normal.entries["textures/a/rock.png"]?.output).toBe(
+      normal.entries["textures/b/rock.png"]?.output,
+    );
+    expect(normal.entries["sounds/a/chime.wav"]?.output).toBe(
+      normal.entries["sounds/b/chime.wav"]?.output,
+    );
+    expect(bypass.entries["textures/a/rock.png"]?.output).not.toBe(
+      bypass.entries["textures/b/rock.png"]?.output,
+    );
+    expect(bypass.entries["sounds/a/chime.wav"]?.output).not.toBe(
+      bypass.entries["sounds/b/chime.wav"]?.output,
+    );
+    expect(normal.entries["textures/a/rock.png"]?.output).toMatch(
+      /^textures\/a\/rock\.[0-9a-f]{8}\.ktx2$/u,
+    );
+    expect(normal.entries["sounds/a/chime.wav"]?.output).toMatch(
+      /^sounds\/a\/chime\.[0-9a-f]{8}\.ogg$/u,
+    );
+
+    const ofExtension = (files: readonly string[], extension: string): readonly string[] =>
+      files.filter((file) => file.endsWith(extension));
+    expect(ofExtension(normal.files, ".ktx2")).toHaveLength(1);
+    expect(ofExtension(normal.files, ".ogg")).toHaveLength(1);
+    expect(ofExtension(bypass.files, ".ktx2")).toHaveLength(2);
+    expect(ofExtension(bypass.files, ".ogg")).toHaveLength(2);
+
+    for (const logical of [
+      "textures/a/rock.png",
+      "textures/b/rock.png",
+      "sounds/a/chime.wav",
+      "sounds/b/chime.wav",
+    ]) {
+      const normalEntry = normal.entries[logical];
+      const bypassEntry = bypass.entries[logical];
+      expect(normalEntry, logical).toBeDefined();
+      expect(bypassEntry, logical).toBeDefined();
+      const normalBytes = await readFile(
+        path.join(normal.root, "public", normalEntry?.output ?? "missing"),
+      );
+      const bypassBytes = await readFile(
+        path.join(bypass.root, "public", bypassEntry?.output ?? "missing"),
+      );
+      expect(normalBytes, logical).toEqual(bypassBytes);
+      expect(normalEntry?.bytes, logical).toBe(bypassEntry?.bytes);
+    }
+    expect(
+      compiled.some((options) => {
+        const config = options.config as { deduplicateStandalone?: boolean } | undefined;
+        return config?.deduplicateStandalone === false;
+      }),
+    ).toBe(true);
   });
 });

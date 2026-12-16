@@ -233,19 +233,21 @@ function sampleReaderFor(format: number, bits: number): SampleReader | undefined
 }
 
 /**
- * Encodes PCM to Ogg Vorbis with a serial number derived from the asset's own path.
+ * Encodes PCM to Ogg Vorbis with a serial number derived from the source bytes' digest.
  *
  * The serial number identifies a logical bitstream and every encoder picks it at random by
  * default. Left alone it puts fresh bytes in the output on every build: the manifest's byte counts
  * move, `sameEntry` never matches, and this repository's way of proving a change neutral — diffing
- * emitted output — reports every build as dirty. Deriving it from the logical path keeps it stable
- * across builds and distinct across assets.
+ * emitted output — reports every build as dirty. Deriving it from the source digest keeps it stable
+ * across builds and makes two identical sources under different names encode to identical bytes
+ * (PRD-994), so sharing one output matches the bypass build byte for byte.
  */
 export async function encodeVorbis(
   channels: readonly Float32Array[],
   sampleRate: number,
   quality: number,
   logicalPath: string,
+  serialSeed = logicalPath,
 ): Promise<Buffer> {
   if (channels.length !== 1 && channels.length !== 2) {
     throw new Error(
@@ -256,7 +258,7 @@ export async function encodeVorbis(
   const encoder = await createOggEncoder();
   encoder.configure({
     channels: channels.length,
-    oggSerialNo: serialFor(logicalPath),
+    oggSerialNo: serialFor(serialSeed),
     sampleRate,
     vbrQuality: quality,
   });
@@ -272,11 +274,11 @@ export async function encodeVorbis(
   return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)));
 }
 
-/** A stable positive 31-bit serial from the logical path; collisions across a bake are harmless. */
-function serialFor(logicalPath: string): number {
+/** A stable positive 31-bit serial from a seed; collisions across a bake are harmless. */
+function serialFor(seed: string): number {
   let hash = 2_166_136_261;
-  for (let index = 0; index < logicalPath.length; index += 1) {
-    hash ^= logicalPath.charCodeAt(index);
+  for (let index = 0; index < seed.length; index += 1) {
+    hash ^= seed.charCodeAt(index);
     hash = Math.imul(hash, 16_777_619);
   }
   return hash >>> 1 || 1;
