@@ -1,4 +1,5 @@
 import "../../../test-support/project-init.js";
+import { readFileSync } from "node:fs";
 import {
   type BufferGeometry,
   CylinderGeometry,
@@ -10,8 +11,11 @@ import {
   MeshStandardMaterial as StandardMaterial,
   Texture,
 } from "three";
-import { describe, expect, it } from "vitest";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createAssetLoader } from "../src/assets.js";
 import { defineGame } from "../src/game.js";
+import { GEOMETRY_ASSET_KEY } from "../src/geometry-capture.js";
 import { type ICtx, Scene } from "../src/scene.js";
 
 type State = { frames: number };
@@ -255,5 +259,75 @@ describe("asset lifetime across a scene change", () => {
       geometries: 12,
       textures: 3,
     });
+  });
+});
+
+describe("compiled model alias lifetime", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const paths = ["a/model.glb", "b/model.glb"] as const;
+  function serveAliases() {
+    const bytes = readFileSync(
+      new URL("../../../test-support/fixtures/native-proof.glb", import.meta.url),
+    );
+    const entry = { bytes: bytes.length, kind: "model", output: "a/model.01234567.glb" };
+    vi.stubGlobal("fetch", async (url: string) =>
+      url.endsWith(".json")
+        ? Response.json({ entries: { [paths[0]]: entry, [paths[1]]: entry }, version: 1 })
+        : new Response(new Uint8Array(bytes)),
+    );
+    return createAssetLoader();
+  }
+
+  it("isolates graph, material, attribute and provenance changes across aliases", async () => {
+    const assets = serveAliases();
+    const [a, b] = await Promise.all(paths.map((path) => assets.model<Model>(path)));
+    const first = a?.scene.children[0] as Mesh<BufferGeometry, MeshStandardMaterial>;
+    const second = b?.scene.children[0] as Mesh<BufferGeometry, MeshStandardMaterial>;
+    const x = second.geometry.getAttribute("position").getX(0);
+    first.position.x = 42;
+    first.geometry.getAttribute("position").setX(0, 42);
+    first.material.color.setHex(0);
+    expect(second.position.x).toBe(0);
+    expect(second.geometry.getAttribute("position").getX(0)).toBe(x);
+    expect(second.material.color.getHex()).not.toBe(0);
+    expect(a?.scene.userData[GEOMETRY_ASSET_KEY]).toBe(paths[0]);
+    expect(b?.scene.userData[GEOMETRY_ASSET_KEY]).toBe(paths[1]);
+    expect(first.geometry.userData[GEOMETRY_ASSET_KEY]).toBe(paths[0]);
+    expect(second.geometry.userData[GEOMETRY_ASSET_KEY]).toBe(paths[1]);
+    const dispose = vi.fn();
+    second.geometry.addEventListener("dispose", dispose);
+    expect(assets.release("model", paths[0])).toBe(true);
+    expect(dispose).not.toHaveBeenCalled();
+    assets.clear();
+    assets.dispose();
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
+  });
+
+  it("allows retry after an interrupted parse and retires a released in-flight payload", async () => {
+    const assets = serveAliases();
+    let fail: ((error: Error) => void) | undefined;
+    const parse = vi
+      .spyOn(GLTFLoader.prototype, "parse")
+      .mockImplementationOnce((_data, _path, _loaded, failed) => {
+        fail = failed;
+      });
+    const stale = assets.model(paths[0]);
+    const rejected = expect(stale).rejects.toThrow("decode interrupted");
+    await vi.waitFor(() => expect(fail).toBeDefined());
+    expect(assets.release("model", paths[0])).toBe(true);
+    const fresh = assets.model<Model>(paths[0]);
+    fail?.(new Error("decode interrupted"));
+    await rejected;
+    const loaded = await fresh;
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(await assets.model(paths[0])).toBe(loaded);
+    expect(assets.release("model", paths[0])).toBe(true);
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
+    assets.dispose();
   });
 });

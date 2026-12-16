@@ -20,6 +20,7 @@ export function createAssetLoader(options = {}) {
       catch { throw error; }
     }
   };
+  const modelDecode = { requests: 0, parses: 0, retainedBytes: 0 };
   const cache = new Map();
   const pending = new Set();
   const resolved = new Map();
@@ -34,6 +35,12 @@ export function createAssetLoader(options = {}) {
     pending.add(path);
     const result = Promise.resolve().then(() => {
       const [record, via] = read(kind, path);
+      if (kind === "model") {
+        modelDecode.parses++;
+        if (typeof record.modelDecodeMs === "number") {
+          modelDecode.parseMs = (modelDecode.parseMs ?? 0) + record.modelDecodeMs;
+        }
+      }
       progress.requestedBytes += record.bytes;
       progress.settledBytes += record.bytes;
       resolved.set(path, { url: record.url, via });
@@ -46,7 +53,8 @@ export function createAssetLoader(options = {}) {
   };
   return {
     progress, resolved,
-    model: (path) => load("model", path),
+    get modelDecode() { return { ...modelDecode }; },
+    model(path) { modelDecode.requests++; return load("model", path); },
     async texture(path, settings) {
       const value = await load("texture", path, settings !== undefined);
       if (settings === undefined) return value;

@@ -3548,3 +3548,41 @@ describe("fetchAsset", () => {
     }
   });
 });
+
+describe("compiled model parse diagnostics", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("counts logical requests and loader invocations separately from fetches", async () => {
+    const { readFileSync } = await import("node:fs");
+    const bytes = readFileSync(
+      new URL("../../../test-support/fixtures/native-proof.glb", import.meta.url),
+    );
+    const output = "a/model.01234567.glb";
+    const mesh = { bytes: bytes.length, kind: "model", output };
+    const fetch = vi.fn(async (url: string) =>
+      url.endsWith(".json")
+        ? Response.json({ entries: { "a/model.glb": mesh, "b/model.glb": mesh }, version: 1 })
+        : new Response(new Uint8Array(bytes)),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const parse = vi.spyOn(GLTFLoader.prototype, "parse");
+    const assets = createAssetLoader();
+    const first = assets.model("a/model.glb");
+    const second = assets.model("b/model.glb");
+    expect(assets.model("a/model.glb")).toBe(first);
+    await Promise.all([first, second]);
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(fetch.mock.calls.filter(([url]) => url === output)).toHaveLength(1);
+    expect(assets.modelDecode).toEqual({
+      parseMs: expect.any(Number),
+      parses: 2,
+      requests: 3,
+      retainedBytes: 0,
+    });
+    assets.clear();
+    assets.dispose();
+  });
+});

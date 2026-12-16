@@ -717,6 +717,7 @@ void V8Game::loadAsset(const v8::FunctionCallbackInfo<v8::Value>& info) {
     if (!entry) return refuse("TN_NATIVE_ASSET_MISSING: " + path + " in " + game.assetPath_);
     auto data = game.assets_.data(*entry);
     v8::Local<v8::Value> value;
+    double modelDecodeMs = 0;
     if (kind == "model") {
 #if TN_PLAYER_NATIVE_GLTF
         if (entry->kind != static_cast<uint16_t>(assets::EntryKind::Scene))
@@ -740,7 +741,10 @@ void V8Game::loadAsset(const v8::FunctionCallbackInfo<v8::Value>& info) {
             return {};
         };
         v8::Local<v8::Object> model;
+        const auto decodeStart = std::chrono::steady_clock::now();
         if (!game.shareGltf(gltf::load(data, options)).ToLocal(&model)) return;
+        modelDecodeMs = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - decodeStart).count();
         value = model;
 #else
         return refuse("TN_NATIVE_GLTF_UNAVAILABLE: this player was built without cgltf");
@@ -779,6 +783,8 @@ void V8Game::loadAsset(const v8::FunctionCallbackInfo<v8::Value>& info) {
     }
     auto record = v8::Object::New(isolate);
     record->Set(ctx, v8str(isolate, "value"), value).Check();
+    if (kind == "model")
+        record->Set(ctx, v8str(isolate, "modelDecodeMs"), v8::Number::New(isolate, modelDecodeMs)).Check();
     record->Set(ctx, v8str(isolate, "bytes"), v8::Number::New(isolate, static_cast<double>(entry->size))).Check();
     record->Set(ctx, v8str(isolate, "url"), v8str(isolate, game.assetPath_ + "#" + path)).Check();
     info.GetReturnValue().Set(record);

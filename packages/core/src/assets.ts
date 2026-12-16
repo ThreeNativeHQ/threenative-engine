@@ -329,6 +329,13 @@ function configuredTexture(texture: Texture, options: ITextureOptions): Texture 
 export interface IAssetLoader {
   readonly compressedTextures?: ICompressedTextureSupport;
   model<T = unknown>(path: string, options?: IAssetRequestOptions): Promise<T>;
+  /** Successful built-in model parses and the bytes held by any shared decode payload. */
+  readonly modelDecode?: {
+    readonly requests: number;
+    readonly parses: number;
+    readonly parseMs?: number;
+    readonly retainedBytes: number;
+  };
   /**
    * Load a texture, optionally configured in one call.
    *
@@ -1178,6 +1185,7 @@ export function createAssetLoader(
   },
 ): IAssetLoader {
   const debug = debugRequested();
+  const modelDecode = { parseMs: 0, parses: 0, requests: 0, retainedBytes: 0 };
   const basePath = options.basePath ?? "";
   const streamMeshes = options.streamMeshes !== false;
   if (!streamMeshes)
@@ -2296,8 +2304,12 @@ export function createAssetLoader(
         .catch(() => undefined);
     },
     ...(compressedTextures === undefined ? {} : { compressedTextures }),
-    model: <T = unknown>(path: string, request?: IAssetRequestOptions) =>
-      cached<T>(
+    get modelDecode() {
+      return { ...modelDecode };
+    },
+    model: <T = unknown>(path: string, request?: IAssetRequestOptions) => {
+      modelDecode.requests += 1;
+      return cached<T>(
         "model",
         path,
         async (url, priority, owner) => {
@@ -2447,7 +2459,7 @@ export function createAssetLoader(
               loader.setDRACOLoader(dracoLoader);
             }
             const traceParse = owner.traceId > 0;
-            const parseStart = traceParse ? performanceNow() : 0;
+            const parseStart = performanceNow();
             const value = await new Promise<T>((resolve, reject) =>
               loader.parse(data, resourcePathOf(fileUrl), resolve as never, reject),
             );
@@ -2457,8 +2469,10 @@ export function createAssetLoader(
             if (root !== undefined) widenQuantizedPositions(root);
             // And a normalized scalar is a trap for the WebGPU pipeline. See `widenNormalizedScalars`.
             if (root !== undefined) widenNormalizedScalars(root);
+            const parseEnd = performanceNow();
+            modelDecode.parses += 1;
+            modelDecode.parseMs += parseEnd - parseStart;
             if (traceParse) {
-              const parseEnd = performanceNow();
               console.log(
                 `TN_ASSET:${JSON.stringify({
                   clock: "performance",
@@ -2657,7 +2671,8 @@ export function createAssetLoader(
         },
         request?.priority ?? "now",
         request?.whole === true,
-      ),
+      );
+    },
     get cache() {
       return { ...assetCache.report, clear: () => assetCache.clear() };
     },
