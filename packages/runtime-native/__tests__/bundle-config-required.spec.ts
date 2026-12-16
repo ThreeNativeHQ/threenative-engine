@@ -198,3 +198,53 @@ describe("parity project mode", () => {
     expect((await loadParityProject(root)).game).toBe("Named Fox");
   }, 60_000);
 });
+
+describe("the loader itself", () => {
+  /** A project whose create-threenative is installed but is not a working loader. */
+  async function brokenLoader(source: string): Promise<string> {
+    const root = await project("export default {};\n", { loader: false });
+    const installed = path.join(root, "node_modules/create-threenative");
+    await mkdir(path.join(installed, "dist"), { recursive: true });
+    await writeFile(
+      path.join(installed, "package.json"),
+      JSON.stringify({
+        name: "create-threenative",
+        type: "module",
+        exports: { ".": { import: "./dist/index.js" }, "./package.json": "./package.json" },
+      }),
+    );
+    await writeFile(path.join(installed, "dist/index.js"), source);
+    return root;
+  }
+
+  test("a create-threenative that fails to import names its cause, not 'install it'", async () => {
+    const root = await brokenLoader('throw new Error("DIST_IMPORT_BROKE");\n');
+    await expect(bundle(root)).rejects.toMatchObject({
+      stderr: expect.stringMatching(/TN_CONFIG_LOADER_FAILED[\s\S]*DIST_IMPORT_BROKE/u),
+    });
+    expect(existsSync(path.join(root, "dist/game.js"))).toBe(false);
+  }, 60_000);
+
+  test("a create-threenative without loadConfig is named too old", async () => {
+    const root = await brokenLoader("export const threenative = () => ({});\n");
+    await expect(bundle(root)).rejects.toMatchObject({
+      stderr: expect.stringMatching(/TN_CONFIG_LOADER_MISSING[\s\S]*too old/u),
+    });
+  }, 60_000);
+
+  test("no create-threenative refuses every writer: engine API, CLI and parity", async () => {
+    const root = await project("export default {};\n", { loader: false });
+    const entry = path.join(root, "entry.ts");
+    await writeFile(entry, "export default { start: async () => {} };");
+    const outfile = path.join(root, "game.js");
+    await expect(
+      bundleNativeEngine({ entry, host: false, outfile, project: root }),
+    ).rejects.toThrow(/TN_CONFIG_LOADER_MISSING/u);
+    const args = [engineBundlerScript, "--engine", "native", "--game-runtime", "v8"];
+    await expect(
+      run(process.execPath, [...args, "--entry", entry, "--out", outfile, "--assets", root]),
+    ).rejects.toMatchObject({ stderr: expect.stringContaining("TN_CONFIG_LOADER_MISSING") });
+    await expect(loadParityProject(root)).rejects.toThrow(/TN_CONFIG_LOADER_MISSING/u);
+    expect(existsSync(outfile)).toBe(false);
+  }, 60_000);
+});

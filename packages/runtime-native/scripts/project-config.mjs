@@ -21,18 +21,30 @@ export async function loadProjectConfig(project) {
       `TN_CONFIG_MISSING: '${root}' has no threenative.config.ts, and a game does not build or start without it. Scaffold a project with \`npm create threenative@latest my-game\` and build with \`threenative build\`.`,
     );
   }
-  let loadConfig;
+  let manifestPath;
   try {
-    const manifestPath = createRequire(join(root, 'package.json')).resolve('create-threenative/package.json');
-    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-    const entry = manifest.exports?.['.']?.import ?? manifest.main;
-    ({ loadConfig } = await import(pathToFileURL(join(dirname(manifestPath), entry)).href));
+    manifestPath = createRequire(join(root, 'package.json')).resolve('create-threenative/package.json');
   } catch {
-    // Absent, or unreadable: the next check names the fix for both.
-  }
-  if (typeof loadConfig !== 'function') {
     throw new Error(
       `TN_CONFIG_LOADER_MISSING: '${root}' has a threenative.config.ts but no create-threenative that can load it, so the config cannot be validated. Install it in the project (\`npm install -D create-threenative@latest\`), or scaffold with \`npm create threenative@latest my-game\`, then build with \`threenative build\`.`,
+    );
+  }
+  // An installed but broken loader is its own failure, with its cause: "install it" would mislead.
+  let loader;
+  try {
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    const entry = manifest.exports?.['.']?.import ?? manifest.main;
+    loader = await import(pathToFileURL(join(dirname(manifestPath), entry)).href);
+  } catch (error) {
+    throw new Error(
+      `TN_CONFIG_LOADER_FAILED: the create-threenative at '${dirname(manifestPath)}' did not load, so '${root}/threenative.config.ts' cannot be validated: ${error instanceof Error ? error.message : String(error)}. Reinstall it (in an engine checkout, rebuild it: \`pnpm --filter create-threenative build\`).`,
+      { cause: error },
+    );
+  }
+  const { loadConfig } = loader;
+  if (typeof loadConfig !== 'function') {
+    throw new Error(
+      `TN_CONFIG_LOADER_MISSING: the create-threenative at '${dirname(manifestPath)}' exports no loadConfig, so it is too old to validate '${root}/threenative.config.ts' for a native build. Update it (\`npm install -D create-threenative@latest\`; in an engine checkout, \`pnpm --filter create-threenative build\`).`,
     );
   }
   return loadConfig(root);
