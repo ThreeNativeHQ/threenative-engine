@@ -1,21 +1,3 @@
-// Generated for you. The realistic sea's tuning and its entire look live in these files, and
-// ThreeNative does not read them. `SpectralOcean` runs the simulation and draws nothing; this file
-// is the mesh, the material, the colours and the shading decisions, and every number in it is yours
-// to change: the spectrum in `realisticSpectrum.ts`, the foam's memory in `realisticSeaMaps.ts`.
-//
-// What it adds to a plain spectral sea, each one adapted from web-ocean (MIT, Copyright (c) 2026
-// Maksymilian Dendura; see REALISTIC-OCEAN-LICENSE.txt):
-//  - a fetch-limited JONSWAP wind sea plus an independently directed swell, scaled to a target
-//    significant wave height, with capillary dispersion at the short end;
-//  - three cascades, so one frame holds a swell, a chop and a skin of ripples at once;
-//  - slope-moment filtering: the slope a pixel is too far away to resolve is not thrown away, it is
-//    spent as roughness, so the sun's glitter path widens with distance instead of vanishing or
-//    shimmering;
-//  - whitecaps that persist and age, from the Jacobian of the horizontal displacement;
-//  - light coming through backlit crests.
-//
-// It composes with the scene it is in. Light, shadow, image-based reflection, fog and tone mapping
-// are the scene's own: this is a standard node material, not a second lighting model.
 import { type ISpectralOceanOptions, SpectralOcean } from "@threenative/core";
 import {
   BufferGeometry,
@@ -70,6 +52,25 @@ import {
   seaEnergy,
   slopeVarianceTable,
 } from "./realisticSpectrum.js";
+// Generated for you. The realistic sea's tuning and its entire look live in these files, and
+// ThreeNative does not read them. `SpectralOcean` runs the simulation and draws nothing; this file
+// is the mesh, the material, the colours and the shading decisions, and every number in it is yours
+// to change: the spectrum in `realisticSpectrum.ts`, the foam's memory in `realisticSeaMaps.ts`.
+//
+// What it adds to a plain spectral sea, each one adapted from web-ocean (MIT, Copyright (c) 2026
+// Maksymilian Dendura; see REALISTIC-OCEAN-LICENSE.txt):
+//  - a fetch-limited JONSWAP wind sea plus an independently directed swell, scaled to a target
+//    significant wave height, with capillary dispersion at the short end;
+//  - three cascades, so one frame holds a swell, a chop and a skin of ripples at once;
+//  - slope-moment filtering: the slope a pixel is too far away to resolve is not thrown away, it is
+//    spent as roughness, so the sun's glitter path widens with distance instead of vanishing or
+//    shimmering;
+//  - whitecaps that persist and age, from the Jacobian of the horizontal displacement;
+//  - light coming through backlit crests.
+//
+// It composes with the scene it is in. Light, shadow, image-based reflection, fog and tone mapping
+// are the scene's own: this is a standard node material, not a second lighting model.
+import { type IWaterOptics, type bakeShore, shoreNodes } from "./ultraWater.js";
 
 /**
  * The sea state. Every number is this game's.
@@ -141,8 +142,8 @@ export const FOAM = {
 export const LOOK = {
   // web-ocean's coastal body colour (turbidity 1.6), lit the way a standard material lights it:
   // its scatter times 1.6 on the crests, half that in the troughs.
-  deep: 0x275a62,
-  shallow: 0x397d88,
+  deep: 0x123e54,
+  shallow: 0x368587,
   foam: 0xe6eef0,
   /** Light coming through a thin backlit crest, and how strongly. */
   subsurface: 0x356252,
@@ -159,7 +160,7 @@ export const LOOK = {
    * grows in with distance (`far`, from `from` to `to` metres). Without it a near pixel is a
    * mirror: the sun lands on a few facets as pinpoints and the glitter path never forms.
    */
-  capillarySlope: { near: 0.0048, far: 0.007, from: 30, to: 500 },
+  capillarySlope: { near: 0.0016, far: 0.009, from: 30, to: 500 },
   /**
    * Where the sea stops being a skin of ripples and becomes sub-pixel slope, in metres of pixel.
    * The nearest footprint is the finest cascade's texel, measured off the sea: a pixel finer than
@@ -332,6 +333,8 @@ class SeaLightingModel extends PhysicalLightingModel {
 }
 
 export interface IRealisticWaterOptions {
+  readonly shore?: ReturnType<typeof bakeShore>;
+  readonly optics?: IWaterOptics;
   /** A CPU rasteriser cannot draw the full graph fast enough for the height copy to land. */
   readonly software?: boolean;
   /** The spectrum the sea was built from, so the slope table matches it. Defaults to `SEA_STATE`. */
@@ -415,6 +418,14 @@ export function createRealisticWaterMesh(
       c === cascadeCount - 1 ? oneMinus(smoothstep(float(8), float(28), rangeToRest)) : float(1);
     offset = offset.add(displacementAt(c, fade));
   }
+  const coast = options.shore
+    ? shoreNodes(
+        options.shore,
+        vec2(positionGeometry.x, positionGeometry.z).add(seaOrigin),
+        seaTime,
+      )
+    : undefined;
+  if (coast) offset = offset.mul(coast.attenuation).add(coast.offset);
   material.positionNode = positionLocal.add(offset);
 
   // The pixel's size on the water as the square root of its area. At a grazing view a pixel is a
@@ -447,7 +458,9 @@ export function createRealisticWaterMesh(
     return vec3(slope.x.div(jx), slope.y.div(jz), jacobian);
   })().toVar();
 
-  const worldSlope = vec2(surface.x, surface.y);
+  const worldSlope = coast
+    ? surface.xy.mul(coast.surf.w).add(coast.surf.xy)
+    : vec2(surface.x, surface.y);
   const jacobian = surface.z;
 
   if (!cheap) {
@@ -509,13 +522,9 @@ export function createRealisticWaterMesh(
     mix(nearFoam, farFoam, foamBlend).mul(crestGate),
     fresh.mul(oneMinus(foamBlend)),
   ).mul(whitecapCoverage);
-  const pattern = Fn(() => {
-    const p = vec2(restX, restZ);
-    const a = mx_noise_float(vec3(p.mul(0.9), seaTime.mul(0.05)));
-    const b = mx_noise_float(vec3(p.mul(2.7), seaTime.mul(0.08)));
-    const c = mx_noise_float(vec3(p.mul(8.1), 0));
-    return a.mul(0.5).add(b.mul(0.3)).add(c.mul(0.2)).mul(0.5).add(0.5);
-  })();
+  const drift = vec2(restX, restZ).add(seaTime.mul(vec2(0.07, -0.04)));
+  const grain = mx_noise_float(drift.mul(5.3));
+  const pattern = mx_noise_float(drift.mul(0.86)).mul(0.33).add(grain.mul(0.18)).add(0.5);
   const edge = pattern.fwidth().add(0.03);
   const soft = float(0.05).add(oneMinus(saturate(cover)).mul(0.14));
   const whitecap = smoothstep(
@@ -557,14 +566,27 @@ export function createRealisticWaterMesh(
     .mul(wakeStrength)
     .mul(tear);
   const broken = max(max(wake, bow), wash.mul(tear).mul(wakeStrength));
-  const foamMask = max(whitecap, broken);
+  const caps = max(whitecap, broken);
+  const foamMask = coast
+    ? max(caps.mul(coast.surf.w), coast.surf.z.mul(smoothstep(float(0.15), float(0.68), pattern)))
+    : caps;
 
   // Colour by height, deep in the troughs and lit on the shoulders. These bands are metres of wave
   // height, so they move with `waveHeight`.
   const height = positionWorld.y;
   const reference = float(state.waveHeight ?? 1);
   const shade = smoothstep(reference.mul(-0.45), reference.mul(0.4), height);
-  const water = mix(color(colors.deep), color(colors.shallow), shade);
+  const optics = options.optics;
+  let water = mix(color(colors.deep), color(colors.shallow), shade);
+  if (optics) {
+    const body = vec3(...optics.scatter).mul(shade.add(0.85));
+    const path = (coast?.depth ?? float(64)).div(eye.normalize().y.abs().max(0.35));
+    const transmission = vec3(...optics.absorption)
+      .add(optics.turbidity)
+      .mul(path.negate())
+      .exp();
+    water = mix(body, vec3(0.48, 0.43, 0.31), transmission);
+  }
   const toEye = eye.normalize();
   const fresnelOf = (normal: Node<"vec3">) =>
     pow(oneMinus(saturate(dot(normal, toEye))), float(5))
@@ -576,7 +598,11 @@ export function createRealisticWaterMesh(
   const transmitted = oneMinus(fresnelOf(mix(normalWorld, vec3(0, 1, 0), 0.45).normalize()));
   material.colorNode = cheap
     ? water
-    : mix(water.mul(transmitted), color(colors.foam), foamMask.mul(0.95));
+    : mix(
+        water.mul(transmitted),
+        optics ? vec3(...optics.foam) : color(colors.foam),
+        foamMask.mul(0.95),
+      );
 
   if (!cheap) {
     // Light coming through a thin backlit crest: it needs a face turned away from the sun, a

@@ -66,7 +66,10 @@ export function createClearwaterCaustics(
     // WebGPURenderer still requires a projection-capable camera even though vertexNode emits clip space.
     const camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
     const center = vec2(options.center[0], options.center[1]);
-    const sourceXZ = attribute<"vec3">("position", "vec3").xy.add(center);
+    // Centre the ray footprint on the receiver even when the sun is low.
+    const flat = refract(sun.negate(), vec3(0, 1, 0), float(1 / options.ior));
+    const drift = flat.xz.mul(float(-options.depth).div(flat.y.min(-0.001)));
+    const sourceXZ = attribute<"vec3">("position", "vec3").xy.add(center).sub(drift);
     const sourcePosition = vec3(sourceXZ.x, level.add(field.heightAt(sourceXZ)), sourceXZ.y);
     const normal = field.normalAt(sourceXZ);
     const rayOrigin = varying(sourceXZ);
@@ -87,6 +90,8 @@ export function createClearwaterCaustics(
         transparent: true,
         blending: AdditiveBlending,
         side: DoubleSide,
+        // Flux adds in either winding order. A separate back-face draw doubles vertex work.
+        forceSinglePass: true,
         depthTest: false,
         depthWrite: false,
         toneMapped: false,

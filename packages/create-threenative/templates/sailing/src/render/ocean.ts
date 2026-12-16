@@ -31,7 +31,6 @@ import {
 } from "three";
 import {
   Fn,
-  If,
   abs,
   cameraPosition,
   color,
@@ -39,8 +38,8 @@ import {
   float,
   max,
   mix,
-  normalWorld,
   oneMinus,
+  positionGeometry,
   positionLocal,
   positionWorld,
   pow,
@@ -493,28 +492,21 @@ function surfaceSlope(ocean: SpectralOcean, x: Node<"float">, z: Node<"float">):
 
 /**
  * Two scrolling octaves of the ripple map, as a slope in the same units as `surfaceSlope`.
- *
- * Only ever called inside an `Fn`, because `If` needs a shader stage to build against — and it is
- * called from two of them, one per stage, which is why it returns a graph rather than a value.
  */
-function rippleSlope(ripples: DataTexture, time: Node<"float">, fade: Node<"float">): Node<"vec2"> {
-  const slope = vec2(0, 0).toVar();
-  If(fade.greaterThan(0.02), () => {
-    const micro = texture(
-      ripples,
-      vec2(positionWorld.x, positionWorld.z)
-        .mul(vec2(0.022, 0.045))
-        .add(time.mul(vec2(0.006, 0.003))),
-    );
-    const finer = texture(
-      ripples,
-      vec2(positionWorld.x, positionWorld.z)
-        .mul(vec2(0.1, 0.075))
-        .add(time.mul(vec2(-0.014, 0.009))),
-    );
-    slope.assign(micro.rg.mul(2).sub(1).add(finer.rg.mul(2).sub(1).mul(0.32)));
-  });
-  return slope;
+function rippleSlope(ripples: DataTexture, time: Node<"float">): Node<"vec2"> {
+  const micro = texture(
+    ripples,
+    vec2(positionWorld.x, positionWorld.z)
+      .mul(vec2(0.022, 0.045))
+      .add(time.mul(vec2(0.006, 0.003))),
+  );
+  const finer = texture(
+    ripples,
+    vec2(positionWorld.x, positionWorld.z)
+      .mul(vec2(0.44, 0.29))
+      .add(time.mul(vec2(-0.014, 0.009))),
+  );
+  return micro.rg.mul(2).sub(1).add(finer.rg.mul(2).sub(1).mul(0.64));
 }
 
 export function createWaterMesh(
@@ -566,8 +558,8 @@ export function createWaterMesh(
   // and is why every sea past a hundred metres was one even sheet of cloud.
   material.envMapIntensity = 0.32;
 
-  const worldX = positionLocal.x.add(seaOrigin.x);
-  const worldZ = positionLocal.z.add(seaOrigin.y);
+  const worldX = positionGeometry.x.add(seaOrigin.x);
+  const worldZ = positionGeometry.z.add(seaOrigin.y);
   const offset = displacementAt(ocean, worldX, worldZ);
   material.positionNode = positionLocal.add(offset);
 
@@ -586,15 +578,11 @@ export function createWaterMesh(
   const subpixel = smoothstep(0.4, 4, footprint);
   const detail = far.mul(oneMinus(subpixel));
 
-  // The swell's own slope, once, in the vertex stage. `transformNormalToView`, not the raw vector:
-  // `normalNode` overrides `normalView`, so a material handed a world-space normal lights the
-  // surface in the camera's frame instead of the world's — the sun's reflection stopped being a
-  // place on the sea and became a column of glare pointing at the camera.
-  if (!cheap)
-    material.normalNode = Fn(() => {
-      const slope = surfaceSlope(ocean, worldX, worldZ);
-      return transformNormalToView(vec3(slope.x.negate(), 1, slope.y.negate()).normalize());
-    })();
+  // Sample the four FFT neighbours once per vertex. Light and mirror share the same rippled normal.
+  const swell = surfaceSlope(ocean, worldX, worldZ).toVarying();
+  const slope = swell.add(rippleSlope(ripples, seaTime).mul(0.48).mul(detail));
+  const normal = vec3(slope.x.negate(), 1, slope.y.negate()).normalize();
+  if (!cheap) material.normalNode = transformNormalToView(normal);
 
   // Colour by height: deep blue-green in the troughs, lit water on the shoulders, foam on the
   // crests.
@@ -611,7 +599,7 @@ export function createWaterMesh(
   // crest and a ridge. It needs a face turned away from the sun and a height near the surface, so
   // it is the product of the two, and it is added rather than mixed so a deep trough stays deep.
   const through = saturate(
-    normalWorld.dot(vec3(SUN_DIRECTION.x, SUN_DIRECTION.y, SUN_DIRECTION.z).negate()),
+    normal.dot(vec3(SUN_DIRECTION.x, SUN_DIRECTION.y, SUN_DIRECTION.z).negate()),
   )
     .mul(shade)
     .mul(0.26);
@@ -713,15 +701,6 @@ export function createWaterMesh(
   // out as the eye comes down onto the water.
   if (!cheap)
     material.emissiveNode = Fn(() => {
-      // The interpolated vertex normal, which is the swell, plus this fragment's own ripple. Adding
-      // the ripple here rather than in the vertex stage is what makes it affordable: the swell's
-      // central difference is four cascade reads, and doing that per *fragment* on a full-screen sea
-      // cost sixteen texture fetches a pixel to arrive at a vector the vertex stage had already
-      // computed. The ripple is a texture read either way, and per fragment is finer, which is the
-      // whole point of a normal map.
-      const normal = normalWorld
-        .add(vec3(rippleSlope(ripples, seaTime, detail).mul(-0.47).mul(detail), 0))
-        .normalize();
       const facing = saturate(dot(normal, eye.normalize()));
       // Exponent five is water's own Schlick curve, and the 0.97963/0.02037 pair is its reflectance
       // at the horizon and at normal incidence.

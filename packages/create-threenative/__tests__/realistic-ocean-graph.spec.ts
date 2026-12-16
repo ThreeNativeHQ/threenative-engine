@@ -1,7 +1,10 @@
 import { Scene } from "three";
 import { vec3 } from "three/tsl";
 import { describe, expect, it, vi } from "vitest";
-import { createRealisticOcean } from "../template-assets/realistic-ocean/src/realisticOcean.js";
+import {
+  createRealisticOcean,
+  createUltraWater,
+} from "../template-assets/realistic-ocean/src/realisticOcean.js";
 import {
   SEA,
   SEA_STATE,
@@ -242,5 +245,47 @@ describe("realistic ocean lifecycle", () => {
     expect(SEA.readbackResolution).toBeGreaterThan(0);
     // The CPU height copy must be finer than a hull is long, over the broadest cascade.
     expect((SEA.cascades[0]?.patchSize ?? 0) / SEA.readbackResolution).toBeLessThanOrEqual(3);
+  });
+});
+
+describe("Ultra Water", () => {
+  it("damps buoyancy on land, keeps deep-water height and preserves readback age", () => {
+    const { ctx } = fakeContext();
+    const water = createUltraWater(ctx, {
+      shore: { extent: 64, resolution: 64, heightAt: (x) => -x },
+      reflection: false,
+    });
+    const sample = { height: 2, verticalVelocity: 3, staleFrames: 4 };
+    vi.spyOn(water.ocean, "sampleHeight").mockReturnValue(sample);
+    expect(water.sampleHeight(-3, 0)).toEqual({ height: 0, verticalVelocity: 0, staleFrames: 4 });
+    expect(water.sampleHeight(18, 0)).toEqual(sample);
+    expect(water.sampleHeight(1, 0)?.height).toBeLessThan(1);
+    water.dispose();
+  });
+  it("rejects malformed shores and optics before adding scene nodes", () => {
+    const { ctx, scene } = fakeContext();
+    expect(() =>
+      createUltraWater(ctx, { shore: { extent: 12, resolution: 8, heightAt: () => Number.NaN } }),
+    ).toThrow("finite");
+    expect(() => createUltraWater(ctx, { optics: { turbidity: -1 } })).toThrow("optics");
+    expect(() =>
+      createUltraWater(ctx, { shore: { extent: 64, resolution: 8, heightAt: () => -1 } }),
+    ).toThrow("land");
+    expect(scene.children).toHaveLength(0);
+  });
+  it("keeps the scene clock and disposes the shore field with the ocean", () => {
+    const { ctx, scene, cancelled } = fakeContext();
+    const water = createUltraWater(ctx, {
+      preset: "tropical",
+      shore: { extent: 64, resolution: 32, heightAt: (x) => -x },
+      reflection: false,
+    });
+    if (!water.shore) throw new Error("Missing shore bake");
+    const release = vi.spyOn(water.shore.texture, "dispose");
+    expect(scene.children).toHaveLength(3);
+    water.dispose();
+    expect(release).toHaveBeenCalledOnce();
+    expect(cancelled).toEqual([true]);
+    expect(scene.children).toHaveLength(0);
   });
 });

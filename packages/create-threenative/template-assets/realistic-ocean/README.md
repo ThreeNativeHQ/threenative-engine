@@ -28,6 +28,39 @@ by hand does exactly the same thing. **Keep `src/render/REALISTIC-OCEAN-LICENSE.
 
 To remove it, delete the files the installer added and undo your edits. Nothing else changed.
 
+## Ultra Water
+
+The same installer includes an editable WebGPU adaptation of
+[IanCadle/Ultra-Water](https://github.com/IanCadle/Ultra-Water/tree/30ea65ecb0a66b137aa200d099965634bdd84d51).
+Keep `src/render/ULTRA-WATER-LICENSE.txt` alongside it. Choose one factory per body of water.
+
+```ts
+import { createUltraWater } from "./realisticOcean.js";
+
+const sea = createUltraWater(ctx, {
+  preset: "tropical",
+  optics: { turbidity: 0.035 },
+  shore: {
+    extent: 160,
+    resolution: 256,
+    heightAt: (x, z) => -(x + 11 + Math.sin(z * 0.28) * 1.5) * 0.21,
+    amplitude: 0.55, wavelength: 30, speed: 1, steepness: 1,
+  },
+});
+```
+
+Use the terrain's own signed bed elevation in metres, relative to water at Y=0. The example
+describes a sloping beach. The square bake is centred at the world origin and needs both dry
+and wet samples. Omit `shore` for open water. Call `follow`, `wake`, `reflect`, `setSun`,
+`sampleHeight` and `dispose` as below. Buoyancy uses the asynchronous swell plus the local
+breaker at the query point, without horizontal displacement inversion.
+
+The six presets are clear, tropical, toxic green, purple, rust orange and murky brown.
+Override absorption, scatter and foam as linear RGB triples, or change turbidity independently.
+Pass `state` for wind, swell and wave height. The shoreline tint estimates the bed from depth
+and a sand colour. It does not sample submerged objects. This port does not install a WebGL loop,
+demo island, GUI or benchmark HUD.
+
 ## Add a sea to any game
 
 ```ts

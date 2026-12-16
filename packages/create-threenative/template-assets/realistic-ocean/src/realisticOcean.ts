@@ -11,6 +11,8 @@ import {
 } from "./render/realisticSea.js";
 import type { ISeaState } from "./render/realisticSpectrum.js";
 
+import type { IRealisticWaterOptions } from "./render/realisticSea.js";
+import { type IShore, type IWaterOptics, WATER_PRESETS, bakeShore } from "./render/ultraWater.js";
 type OceanContext = Pick<ICtx, "renderer" | "scene" | "camera" | "add" | "every">;
 
 export interface IRealisticOceanOptions {
@@ -44,6 +46,34 @@ function isWebGPURenderer(value: unknown): value is WebGPURenderer {
  * a second registration would dispatch the simulation twice.
  */
 export function createRealisticOcean(ctx: OceanContext, input: IRealisticOceanOptions = {}) {
+  return buildOcean(ctx, input);
+}
+
+export interface IUltraWaterOptions extends IRealisticOceanOptions {
+  readonly shore?: IShore;
+  readonly preset?: keyof typeof WATER_PRESETS;
+  readonly optics?: Partial<IWaterOptics>;
+  readonly whitecapCoverage?: number;
+  readonly hullWash?: IRealisticWaterOptions["hullWash"];
+}
+
+export function createUltraWater(ctx: OceanContext, input: IUltraWaterOptions = {}) {
+  const preset = WATER_PRESETS[input.preset ?? "clear"];
+  if (!Object.hasOwn(WATER_PRESETS, input.preset ?? "clear"))
+    throw new Error("Unknown Ultra Water preset");
+  const optics = { ...preset, ...input.optics };
+  if (
+    ![optics.absorption, optics.scatter, optics.foam].every(
+      (rgb) => rgb.length === 3 && rgb.every((v) => Number.isFinite(v) && v >= 0),
+    ) ||
+    !Number.isFinite(optics.turbidity) ||
+    optics.turbidity < 0
+  )
+    throw new RangeError("Invalid Ultra Water optics");
+  return buildOcean(ctx, input, optics);
+}
+
+function buildOcean(ctx: OceanContext, input: IUltraWaterOptions, optics?: IWaterOptics) {
   const renderer = ctx.renderer.raw;
   if (ctx.renderer.kind !== "webgpu" || !isWebGPURenderer(renderer)) {
     throw new Error(
@@ -54,6 +84,8 @@ export function createRealisticOcean(ctx: OceanContext, input: IRealisticOceanOp
   const layer = input.reflectionLayer ?? 1;
   const scope = new DisposalScope();
   try {
+    const shore = optics && input.shore ? bakeShore(input.shore) : undefined;
+    if (shore) scope.defer(() => shore.texture.dispose());
     const ocean = ctx.add(createRealisticSea(state));
     scope.defer(() => ocean.removeFromParent());
     const maps = ctx.add(createRealisticMaps(ocean));
@@ -72,6 +104,10 @@ export function createRealisticOcean(ctx: OceanContext, input: IRealisticOceanOp
       surface = createRealisticWaterMesh(ocean, maps, mirror, {
         software: ctx.renderer.softwareAdapter !== undefined,
         state,
+        optics,
+        shore,
+        whitecapCoverage: input.whitecapCoverage,
+        hullWash: input.hullWash,
       });
     } catch (error) {
       // No surface took the mirror, so nothing else will release its render target.
@@ -100,6 +136,7 @@ export function createRealisticOcean(ctx: OceanContext, input: IRealisticOceanOp
     };
     return {
       mesh: surface.mesh,
+      shore,
       ocean,
       maps,
       get disposed(): boolean {
@@ -134,7 +171,14 @@ export function createRealisticOcean(ctx: OceanContext, input: IRealisticOceanOp
        */
       sampleHeight(x: number, z: number) {
         assertLive();
-        return ocean.sampleHeight(x, z);
+        const sample = ocean.sampleHeight(x, z);
+        if (!sample || !shore) return sample;
+        const surf = shore.sample(x, z, seconds);
+        return {
+          ...sample,
+          height: sample.height * surf.attenuation + surf.height,
+          verticalVelocity: sample.verticalVelocity * surf.attenuation + surf.velocity,
+        };
       },
       dispose(): void {
         scope.dispose();

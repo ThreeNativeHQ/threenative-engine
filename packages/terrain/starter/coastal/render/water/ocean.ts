@@ -17,7 +17,6 @@ import {
   float,
   fwidth,
   mix,
-  mx_fractal_noise_float,
   mx_noise_float,
   normalize,
   positionLocal,
@@ -191,19 +190,12 @@ export function createWaterMesh(ocean: SpectralOcean, data: IBakedWorld): Mesh {
   const west = displacementAt(ocean, positionWorld.x.sub(step), positionWorld.z);
   const north = displacementAt(ocean, positionWorld.x, positionWorld.z.add(step));
   const south = displacementAt(ocean, positionWorld.x, positionWorld.z.sub(step));
-  // The river's noise-gradient detail has no directional period to read as corduroy.
-  const ripplePoint = vec3(
-    positionWorld.x.mul(0.85).sub(time.mul(0.22)),
-    positionWorld.z.mul(0.85).add(time.mul(0.11)),
-    time.mul(0.07),
-  );
-  const rippleHeight = (point: Node<"vec3">) =>
-    mx_fractal_noise_float(point, 3, 2.1, 0.48).mul(0.028);
-  const h = rippleHeight(ripplePoint);
+  // Two wind-aligned slope bands replace nine noise evaluations per fragment.
+  const drift = positionWorld.xz.mul(vec2(1.8, 3.2)).add(time.mul(vec2(-0.36, 0.21)));
   const ripple = vec3(
-    h.sub(rippleHeight(ripplePoint.add(vec3(0.12, 0, 0)))).div(0.12),
+    mx_noise_float(drift).mul(0.14),
     1,
-    h.sub(rippleHeight(ripplePoint.add(vec3(0, 0.12, 0)))).div(0.12),
+    mx_noise_float(drift.yx.mul(1.67).add(time.mul(0.43))).mul(0.19),
   );
   const shore = texture(heightTexture, shoreUV(positionWorld.x, positionWorld.z));
   const local = inside(positionWorld.x, positionWorld.z);
@@ -233,13 +225,13 @@ export function createWaterMesh(ocean: SpectralOcean, data: IBakedWorld): Mesh {
   const water = mix(
     OCEAN_LOOK.shallow,
     OCEAN_LOOK.deep,
-    smoothstep(deepDepth * 0.25, deepDepth, depth).pow(2),
+    float(1).sub(depth.mul(-3 / deepDepth).exp()),
   );
   const surfPoint = vec3(positionWorld.x, positionWorld.z, time.mul(0.45));
   const broadSurf = mx_noise_float(surfPoint.mul(vec3(0.18, 0.18, 0.3)))
     .mul(0.5)
     .add(0.5);
-  const surf = mx_noise_float(surfPoint.mul(vec3(0.9, 0.9, 1)))
+  const surf = mx_noise_float(surfPoint.mul(vec3(2.4, 2.4, 1)))
     .mul(0.5)
     .add(0.5);
   // A pixel covering a bubble fades it out; derivative-wide thresholds soften the remaining edges.
@@ -255,7 +247,13 @@ export function createWaterMesh(ocean: SpectralOcean, data: IBakedWorld): Mesh {
     .mul(shore.b.mul(0.65).add(0.35))
     .mul(local);
   const shoreFoam = float(1)
-    .sub(smoothstep(0.25, 1.8, depth.add(time.mul(0.85).sin().mul(0.18))))
+    .sub(
+      smoothstep(
+        0.25,
+        1.8,
+        depth.add(shore.g.mul(1.4).add(time.mul(1.8)).add(broadSurf).sin().mul(0.38)),
+      ),
+    )
     .mul(smoothstep(0.015, 0.08, depth))
     .mul(bubbles)
     .mul(broadSurf.mul(0.6).add(0.25))
@@ -269,7 +267,7 @@ export function createWaterMesh(ocean: SpectralOcean, data: IBakedWorld): Mesh {
   material.colorNode = mix(water, color(FOAM), shoreFoam.add(swash));
   material.opacityNode = smoothstep(0, Math.min(2.5, deepDepth), depth).max(shoreFoam.mul(0.9));
   material.roughnessNode = mix(
-    float(0.12).add(smoothstep(70, 700, eyeDistance).mul(0.07)),
+    float(0.16).add(smoothstep(18, 150, eyeDistance).mul(0.13)),
     float(0.7),
     shoreFoam,
   );
