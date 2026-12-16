@@ -80,7 +80,7 @@ export class Assets {
     this.requested++;
     const assetPath = path.startsWith("/") ? path.slice(1) : path;
     let asset = playerLoad(encoder.encode(assetPath));
-    if (asset === 0n) asset = playerLoad(encoder.encode("public/" + assetPath));
+    if (asset === 0n) asset = playerLoad(encoder.encode(`public/${assetPath}`));
     if (asset === 0n) throw new Error(`TN_PLAYER_LOAD ${path}`);
     this.pending.push(path);
     for (;;) {

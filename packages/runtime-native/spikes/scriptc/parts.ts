@@ -473,10 +473,15 @@ class BufferAttribute {
   private _syncing = false;
   private static _recordDriver: InstancedBufferAttribute | null = null;
   private static _bulkWrite(target: BufferAttribute, array: Float32Array, len: number): void {
-    const driver =
-      target instanceof InstancedBufferAttribute
-        ? target
-        : (BufferAttribute._recordDriver ??= new InstancedBufferAttribute(new Float32Array(1), 1));
+    let driver: InstancedBufferAttribute;
+    if (target instanceof InstancedBufferAttribute) {
+      driver = target;
+    } else {
+      if (BufferAttribute._recordDriver === null) {
+        BufferAttribute._recordDriver = new InstancedBufferAttribute(new Float32Array(1), 1);
+      }
+      driver = BufferAttribute._recordDriver;
+    }
     driver.__tnRecords([target], [1, 0, 0, len, 0, 6, 0, 0, 0], array);
   }
   override itemNumber(item: number, at: number): number {
@@ -515,7 +520,13 @@ class BufferAttribute {
     } else if (size === 4) {
       for (let i = 0; i < count; i++) {
         const base = i * 4;
-        this.setXYZW(i, array[base] ?? 0, array[base + 1] ?? 0, array[base + 2] ?? 0, array[base + 3] ?? 0);
+        this.setXYZW(
+          i,
+          array[base] ?? 0,
+          array[base + 1] ?? 0,
+          array[base + 2] ?? 0,
+          array[base + 3] ?? 0,
+        );
       }
     } else {
       for (let i = 0; i < count; i++) {
@@ -574,7 +585,11 @@ class BufferAttribute {
 }
 
 class InstancedBufferAttribute {
-  __tnRecords(attributes: readonly BufferAttribute[], ops: number[], payload: Float32Array): number[] {
+  __tnRecords(
+    attributes: readonly BufferAttribute[],
+    ops: number[],
+    payload: Float32Array,
+  ): number[] {
     pushAttributes(attributes);
     pushNumbers(ops);
     pushTexturePixels(payload);

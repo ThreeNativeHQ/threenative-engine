@@ -130,8 +130,18 @@ it("forwards explicit pointer button masks and emits a single up on zero-button 
   await driveScenario(
     {
       steps: [
-        { label: "rmb", pointerPosition: { x: 0.4, y: 0.6, buttons: 2 }, holdTicks: 2, release: false },
-        { label: "up", pointerPosition: { x: 0.4, y: 0.6, buttons: 0 }, holdTicks: 1, release: true },
+        {
+          label: "rmb",
+          pointerPosition: { x: 0.4, y: 0.6, buttons: 2 },
+          holdTicks: 2,
+          release: false,
+        },
+        {
+          label: "up",
+          pointerPosition: { x: 0.4, y: 0.6, buttons: 0 },
+          holdTicks: 1,
+          release: true,
+        },
       ],
     },
     bridge,
