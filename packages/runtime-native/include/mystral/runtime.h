@@ -36,10 +36,19 @@ struct RuntimeConfig {
     // The game entry path (or another stable game identity). Namespaces saved progress so two
     // games whose directories share a basename never read or overwrite each other's saves.
     std::string storageIdentity;
+    // Content digest of the packed game source, computed by the mobile host (Android/iOS) before
+    // runtime creation. Qualifies derived-asset cache entries so an app update never reuses old
+    // generated arrays. Empty means unqualified; never guess from a shim eval.
+    std::string assetBuildIdentity;
     // `display.backgroundMode`. Default pauses the loop off-screen; "continue" is the named
     // override, and it turns pausing off without turning the lifecycle markers off.
     platform::BackgroundMode backgroundMode = platform::BackgroundMode::Pause;
 };
+
+/**
+ * Stable content digest for a packed game bundle, used as the derived-asset build identity.
+ */
+std::string assetBuildIdentityDigest(const std::string& content);
 
 /**
  * Mystral Native Runtime

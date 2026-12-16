@@ -380,11 +380,14 @@ export interface IAssetLoader {
    */
   openTextureResidency?(): void;
   /**
-   * Generated content kept between runs (PRD-860): returns what `build` returned the last time this
-   * build of the game ran, read from disk, and calls `build` only when nothing is stored. Use it for
-   * seeded work that is the same every run, such as placement lists, painted sky pixels or terrain
-   * heights. The value is named typed arrays. A new build regenerates. On the dev server and on a
-   * native host `build` runs every time, and `TN_ASSET_MEMO` says why.
+   * Generated content kept between runs (PRD-860, PRD-993): returns what `build` returned the last
+   * time this build of the game ran, read from disk, and calls `build` only when nothing is stored.
+   * Use it for seeded work that is the same every run, such as placement lists, painted sky pixels
+   * or terrain heights. The value is named typed arrays. A new build regenerates. On the web the
+   * store is CacheStorage; on a native host it is a bounded app-private derived-asset store.
+   * `options.identity` keys a caller's dependencies, `options.bypass` (or `__TN_ASSET_MEMO_BYPASS__`,
+   * native `TN_ASSET_MEMO=0`) forces a rebuild, and `TN_ASSET_MEMO` reports every hit, miss,
+   * rejection or write failure.
    *
    * @example const { pixels } = await ctx.assets.memo("sky", () => ({ pixels: paintSky() }));
    */

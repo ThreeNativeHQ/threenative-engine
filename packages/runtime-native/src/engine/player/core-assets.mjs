@@ -1,4 +1,5 @@
 // The owned engine consumes verified TNPK entries, never browser loaders or network fallbacks.
+import { createAssetMemo } from "../../../../core/src/asset-memo.ts";
 import { audio } from "./core-audio.mjs";
 
 // Desktop starts from its installed TNPK, so there is no browser manifest or raw ASTC probe.
@@ -71,11 +72,9 @@ export function createAssetLoader(options = {}) {
     },
     prefetch: async () => ({ requested: 0, requestedBytes: 0, settled: 0, settledBytes: 0 }),
     startBackgroundFill: async () => {},
-    // core's memo (PRD-860) stores on the web Cache API; a native host has none, so `build` runs every time.
-    memo: async (key, build) => {
-      if (typeof key !== "string" || key === "") throw new Error("TN_ASSET_MEMO_INVALID: key must be a non-empty string.");
-      return build();
-    },
+    // PRD-993: generated arrays persist in the native host's bounded derived-asset store; without a
+    // usable store or build id, core's memo reports why and rebuilds every run.
+    memo: createAssetMemo("native"),
   };
 }
 
