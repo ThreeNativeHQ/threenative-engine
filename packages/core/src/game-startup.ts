@@ -731,6 +731,11 @@ export async function startGameWorld<TState extends object, TPhysics>(
       // than on five in-budget frames, so a fast 300-frame run finishes before the world is shown
       // and captures the loading state. The native screenshot path waits on this flag.
       (globalThis as Record<string, unknown>)[STARTUP_READY_GLOBAL] = true;
+      // PRD-991: the reveal on the trace's own clock, so a native player log needs no page clock.
+      if (assetTraceEnabled())
+        console.log(
+          `TN_ASSET_REVEAL:${JSON.stringify({ clock: "performance", readyMs: timeline.readyMs })}`,
+        );
       // Measurement only: what the reveal waited for that the spawn camera does not show. A throw
       // here must cost the report, never the game that is already ready.
       try {
