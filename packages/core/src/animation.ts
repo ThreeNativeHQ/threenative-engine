@@ -764,8 +764,12 @@ export class AnimationPlayer {
   }
 
   set updateRate(value: "auto" | number) {
-    if (value !== "auto" && (!Number.isSafeInteger(value) || value < 1))
+    if (typeof value === "number") {
+      if (!Number.isSafeInteger(value) || value < 1)
+        throw new Error("AnimationPlayer.updateRate requires 'auto' or a positive safe integer.");
+    } else if (value !== "auto") {
       throw new Error("AnimationPlayer.updateRate requires 'auto' or a positive safe integer.");
+    }
     this.#updateRate = value;
   }
 

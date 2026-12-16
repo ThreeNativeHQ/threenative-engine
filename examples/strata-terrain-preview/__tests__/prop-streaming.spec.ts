@@ -130,6 +130,7 @@ it("streams Strata's exact grounded transforms, seeded cover density and origina
   const ground = () => ({ height: 4, offset: 0 });
   const materials = { grass: material } as never;
   const follow = { position: new Vector3(-480, 5, 0) };
+  const load = vi.spyOn(WorldCells, "load");
   const streamed = await streamProps({
     placements,
     groundAt: ground,
@@ -139,6 +140,9 @@ it("streams Strata's exact grounded transforms, seeded cover density and origina
     size: 512,
     whileCurrent: () => true,
   });
+  const policies = load.mock.calls.map(([options]) => options.adaptiveLod);
+  load.mockRestore();
+  expect(policies).toEqual(streamed?.worlds.map(() => undefined));
   expect(streamed?.worlds[0]).toBeInstanceOf(WorldCells);
   if (!streamed) throw new Error("cancelled");
   try {

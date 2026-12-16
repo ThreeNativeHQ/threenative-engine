@@ -382,8 +382,8 @@ public:
         format = kTextureRGBAFormat;
         type = kTextureUnsignedByteType;
     }
-    /** Built as RedFormat: stored as RGBA, so `image.data` takes one lane per texel and widens it too. */
-    bool redSource = false;
+    /** Built as RedFormat or RGFormat: stored as RGBA, so `image.data` takes 1 or 2 lanes per texel and widens it too. */
+    uint8_t sourceLanes = 4;
 
     void setImage(const std::vector<double>& values, const std::string& arrayType, uint32_t w, uint32_t h,
                   uint16_t fmt, uint16_t dataType, bool bump = true) {

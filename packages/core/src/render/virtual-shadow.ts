@@ -1097,12 +1097,13 @@ export class VirtualShadowNode extends ShadowBaseNode {
         }
         // Urgent: this ask is made once per caster and not by a streamed burst, so the level does
         // not wait out `invalidationDelay` with the old shadow still standing in its map.
-        if (this.#levels.length === 0) {
-          // The first render draws every level anyway.
-        } else if (bounds === undefined) {
-          this.invalidateAll();
-        } else {
-          this.#regions.push({ ...bounds, urgent: true });
+        // The first render draws every level anyway.
+        if (this.#levels.length !== 0) {
+          if (bounds === undefined) {
+            this.invalidateAll();
+          } else {
+            this.#regions.push({ ...bounds, urgent: true });
+          }
         }
         if (state.phase === MOTION_STATIC) this.#holdMoverLayer(mesh);
         else this.#autoSettling.delete(mesh);

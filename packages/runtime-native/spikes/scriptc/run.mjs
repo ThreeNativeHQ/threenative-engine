@@ -22,6 +22,24 @@ import { appendFileSync, existsSync, mkdirSync, rmSync, readFileSync, writeFileS
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+// Node 20 cannot load the runner's .ts imports (tsx/esm/api); Node 23.6 is the floor.
+const [nodeMajor, nodeMinor] = process.versions.node.split(".").map(Number);
+if (nodeMajor < 23 || (nodeMajor === 23 && nodeMinor < 6))
+  throw new Error(
+    `TN_SCRIPTW_NODE: Node ${process.versions.node} is too old; Scriptw's runner needs Node >= 23.6`,
+  );
+
+// A build or run that throws reports its first TN_ code to engine telemetry before it exits (telemetry.mjs).
+const holes = await import("./telemetry.mjs");
+const failed = async (error) => {
+  process.exitCode = 1;
+  console.error(error);
+  holes.reportFailure(error, { game: holes.gameName(args.includes("--player") ? args[args.indexOf("--player") + 1] : undefined) });
+  await holes.flushHoles();
+  process.exit(1);
+};
+process.on("uncaughtException", failed);
+process.on("unhandledRejection", failed);
 const here = dirname(fileURLToPath(import.meta.url));
 const runtimeNative = resolve(here, "../..");
 const repo = resolve(runtimeNative, "../..");
@@ -85,6 +103,107 @@ function generate(out,entry,fast,{churn,paths,link}) {
   writeFileSync(join(out, "bindings.json"), JSON.stringify(absolute, null, 2));
   execFileSync(process.execPath, [join(src, "scripts/bindings/generate.mjs"), join(out, "bindings.json"), "--entry", entry, "--out", gen], { stdio: "inherit" });
   finishCatalog(gen);
+  if (player) {
+    const globalsFile = join(gen, "globals.ts");
+    if (existsSync(globalsFile)) {
+      const globals = readFileSync(globalsFile, "utf8")
+        .replace(/class EngineDocument \{[^\n]*\}/,
+          `class EngineDocument {
+  createElement<T = EngineHTMLCanvasElement>(_name: string): T { return new EngineHTMLCanvasElement() as unknown as T; }
+  querySelector<T = EngineHTMLCanvasElement>(_selector: string): T | null { return new EngineHTMLCanvasElement() as unknown as T; }
+  querySelectorAll<T = EngineHTMLCanvasElement>(_selector: string): T[] { return []; }
+  getElementById<T = EngineHTMLCanvasElement>(_id: string): T | null { return new EngineHTMLCanvasElement() as unknown as T; }
+  body: EngineHTMLCanvasElement = new EngineHTMLCanvasElement();
+  head: HTMLElement | null = null;
+  documentElement: HTMLElement | null = null;
+  activeElement: HTMLElement | null = null;
+  fullscreenElement: HTMLElement | null = null;
+  pointerLockElement: HTMLElement | null = null;
+  visibilityState = "visible";
+  hidden = false;
+  baseURI = "file:///";
+  exitFullscreen(): Promise<void> { return Promise.resolve(); }
+  addEventListener(_type: string, _listener: (event: MouseEvent) => void): void {}
+  removeEventListener(_type: string, _listener: (event: MouseEvent) => void): void {}
+  exitPointerLock(): void {}
+  requestPointerLock(): Promise<void> | void {}
+}`)
+        .replace("declare global {", `declare global {
+  interface MouseEvent { readonly movementX: number; readonly movementY: number; }
+  interface KeyboardEvent extends Event { readonly key: string; readonly code: string; readonly repeat?: boolean; }
+  type HTMLElement = EngineHTMLCanvasElement;
+  type HTMLButtonElement = EngineHTMLCanvasElement;
+  type HTMLInputElement = EngineHTMLCanvasElement;
+  type HTMLDivElement = EngineHTMLCanvasElement;
+  type HTMLSpanElement = EngineHTMLCanvasElement;
+  type HTMLFieldSetElement = EngineHTMLCanvasElement;
+  type HTMLLabelElement = EngineHTMLCanvasElement;
+  type HTMLSelectElement = EngineHTMLCanvasElement;
+  type HTMLTextAreaElement = EngineHTMLCanvasElement;
+  type SVGSVGElement = EngineHTMLCanvasElement;`);
+      writeFileSync(globalsFile, globals);
+    }
+    const bindingsFile = join(gen, "bindings.ts");
+    if (existsSync(bindingsFile)) {
+      let bindings = readFileSync(bindingsFile, "utf8");
+      // Three's own `instanceof Mesh` narrows to a mesh whose material is untyped; Scriptw's
+      // generated generic uses the union default, rejecting ordinary single-material access.
+      bindings = bindings.replace(
+        "get material(): TMaterial { return this.meshMaterial as TMaterial; }",
+        "get material(): Material { return this.meshMaterial as unknown as Material; }",
+      ).replace(
+        "set material(value: TMaterial) { this.meshMaterial = value; }",
+        "set material(value: Material | Material[] | undefined) { if (value !== undefined) this.meshMaterial = value; }",
+      );
+      const anchor = `  constructor(made?: Handle) {
+    super(made ?? construct(809, 0));
+  }`;
+      // Page elements on the native shell: document.createElement returns the canvas wrapper, and
+      // game UI code writes the ordinary HTMLElement surface onto it.
+      const canvasClass = "export class HTMLCanvasElement extends EngineObject {";
+      if (bindings.includes(canvasClass) && !bindings.includes("className = \"\"")) {
+        bindings = bindings.replace(canvasClass, `${canvasClass}
+  className = "";
+  hidden = false;
+  textContent: string | null = "";
+  innerHTML = "";
+  type = "";
+  name = "";
+  value = "";
+  checked = false;
+  disabled = false;
+  style: { [key: string]: string } = {};
+  private _lastChild: HTMLCanvasElement | null = null;
+  get lastChild(): HTMLCanvasElement | null { if (this._lastChild === null) this._lastChild = new HTMLCanvasElement(); return this._lastChild; }
+  children: HTMLCanvasElement[] = [];
+  onclick: (() => void) | undefined = undefined;
+  append(..._nodes: (HTMLCanvasElement | string)[]): void {}
+  setAttribute(_name: string, _value: string): void {}
+  getAttribute(_name: string): string | null { return null; }
+  removeAttribute(_name: string): void {}
+  focus(): void {}
+  blur(): void {}
+  click(): void { if (!this.disabled) this.onclick?.(); }
+  querySelector(_selector: string): HTMLCanvasElement | null { return new HTMLCanvasElement(); }
+  querySelectorAll(_selector: string): HTMLCanvasElement[] { return []; }
+  addEventListener(_type: string, _listener: EventListener): void {}
+  removeEventListener(_type: string, _listener: EventListener): void {}
+  requestPointerLock(): Promise<void> | void {}`);
+      }
+      if (bindings.includes(anchor) && !bindings.includes("ellipse(aX: number")) {
+        bindings = bindings.replace(anchor, `  ellipse(aX: number, aY: number, xRadius: number, yRadius: number, aStartAngle: number, aEndAngle: number, aClockwise?: boolean, aRotation?: number): void {
+    this.save();
+    this.translate(aX, aY);
+    if (aRotation) this.rotate(aRotation);
+    this.scale(1, yRadius / xRadius);
+    this.arc(0, 0, xRadius, aStartAngle, aEndAngle, aClockwise);
+    this.restore();
+  }
+${anchor}`);
+      }
+      writeFileSync(bindingsFile, bindings);
+    }
+  }
   if (tsl || player) appendFileSync(join(gen, "shim.c"), "\ndouble playerAdopt(tn_handle_t h) { return adopt(h); }\n");
 }
 
@@ -130,6 +249,30 @@ export function decodeModel(bytes:Uint8Array,path:string):GLTF {
   scene.readModelChildren();
   return {scene,animations};
 }
+declare function playerLoad(path: Uint8Array): bigint;
+declare function playerPoll(asset: bigint): number;
+declare function playerCopy(asset: bigint, out: Uint8Array): boolean;
+export class GLTFLoader {
+  setMeshoptDecoder(_decoder?: unknown): this { return this; }
+  setDRACOLoader(_decoder?: unknown): this { return this; }
+  setKTX2Loader(_decoder?: unknown): this { return this; }
+  async loadAsync(path:string):Promise<GLTF> {
+    const assetPath=path.startsWith("/") ? path.slice(1) : path;
+    let asset=playerLoad(new TextEncoder().encode(assetPath));
+    if(asset===0n) asset=playerLoad(new TextEncoder().encode("public/"+assetPath));
+    if(asset===0n) throw new Error("TN_PLAYER_LOAD "+path);
+    for(;;){
+      const size=playerPoll(asset);
+      if(size<0) throw new Error("TN_PLAYER_ASSET "+path);
+      if(size>0){
+        const out=new Uint8Array(size);
+        if(!playerCopy(asset,out)) throw new Error("TN_PLAYER_COPY "+path);
+        return decodeModel(out,assetPath);
+      }
+      await new Promise<void>((resolve)=>{ setTimeout(resolve,0); });
+    }
+  }
+}
 `);
   if (player) {
     // three's canvas accepts context attributes and a typed attribute takes an element count.
@@ -148,8 +291,18 @@ export function decodeModel(bytes:Uint8Array,path:string):GLTF {
     // array return, so staged sources that need the tuple call toTuple() (midway.mjs).
     const math = join(gen, "support.ts");
     const vector = readFileSync(math, "utf8");
-    const tuple = vector.replace("export class Vector3 extends SmallValue {", "$&\n  toTuple(): [number, number, number] { return [this.x, this.y, this.z]; }");
+    let tuple = vector.replace("export class Vector3 extends SmallValue {", "$&\n  toTuple(): [number, number, number] { return [this.x, this.y, this.z]; }");
     if (tuple === vector) throw new Error("TN_SCRIPTW_VECTOR3_TUPLE");
+    // Scriptw lowers every toArray overload to this one implementation; no-argument calls
+    // expect a number[] tuple, while callers handing a typed array still get that array back.
+    const arraySignature = "toArray(array: number[] | Float32Array | Float64Array = [], offset: number = 0): number[] | Float32Array | Float64Array {";
+    const arrayCount = tuple.split(arraySignature).length - 1;
+    if (!arrayCount) throw new Error("TN_SCRIPTW_TO_ARRAY");
+    tuple = tuple
+      .replaceAll("fromArray(array: number[] | Float32Array | Float64Array, offset: number = 0)",
+        "fromArray(array: readonly number[] | Float32Array | Float64Array, offset: number = 0)")
+      .replaceAll(arraySignature, "toArray(array: number[] | Float32Array | Float64Array = [], offset: number = 0): number[] {")
+      .replace(/(toArray\(array: number\[\] \| Float32Array \| Float64Array = \[\], offset: number = 0\): number\[\] \{[\s\S]*?)return array;/g, "$1return array as number[];");
     // Matrix4.decompose only reads the matrix. The generated method still writes the copy back, which an
     // engine-owned matrix (matrixWorld) refuses, so it returns without the write.
     const start = tuple.indexOf("  decompose(position: Vector3, quaternion: Quaternion, scale: Vector3): this {");
@@ -292,9 +445,14 @@ if (pack && binary) {
 }
 if (player && binary && args.includes("--compile-only")) process.exit(0);
 if (player || tsl || args.includes("--fixture")) {
-  const output = execFileSync(binary, [], {encoding:"utf8",stdio:["ignore","pipe","inherit"]});
-  process.stdout.write(output);
+  const r = spawnSync(binary, [], {encoding:"utf8",stdio:["ignore","pipe","pipe"],maxBuffer:1<<30});
+  process.stdout.write(r.stdout);
+  process.stderr.write(r.stderr);
+  holes.reportOutput(r.stderr, { game: holes.gameName(player) });
+  if (r.status !== 0) throw new Error(`TN_PLAYER_EXIT ${r.status ?? r.signal}`);
+  const output = r.stdout;
   if (player && !output.includes(`frame ${process.env.TN_PLAYER_FRAMES ?? frames} ${process.env.TN_SCRIPTW_WINDOW ? "presented" : "pixels "}`)) throw new Error("TN_PLAYER_INCOMPLETE");
+  await holes.flushHoles();
   process.exit(0);
 }
 const results = [];

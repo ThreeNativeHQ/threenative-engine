@@ -2,6 +2,8 @@ import { type IBaseRing, baseRingGap, footprintGap, staticLowestY } from "@three
 import { type BufferGeometry, type Material, Matrix4, Quaternion, Vector3 } from "three";
 import type { IPlacement, IPlacementOverride } from "../core/types.js";
 
+const fitsFloat32 = (value: number): boolean => Number.isFinite(Math.fround(value));
+
 /** The ground under a placement: the height at the query, and the authored offset to add. */
 export type PropGroundQuery = (
   placement: IPlacement,
@@ -169,39 +171,28 @@ export function preparePose(
   rules: IPropGroundRules,
   pose?: IPropPoseOverride,
 ): IPropPose {
-  // Plain math, not a Mesh: on the owned engine every Object3D is an engine object, and a detached
-  // Mesh per placement cost 30 s of the forest's load (218,816 placements, 0.14 ms each).
-  const model = {
-    position: new Vector3(),
-    quaternion: new Quaternion(),
-    scale: new Vector3(1, 1, 1),
-    matrix: new Matrix4(),
-    updateMatrix() {
-      this.matrix.compose(this.position, this.quaternion, this.scale);
-    },
-  };
-  model.position.fromArray(transform?.position ?? placement.position);
-  if (transform) {
-    model.quaternion.fromArray(transform.quaternion);
-    model.scale.fromArray(transform.scale);
-  } else {
-    model.quaternion.fromArray(pose?.quaternion ?? authoredQuaternion(placement));
-    model.scale.setScalar(placement.scale);
-  }
+  const position = new Vector3().fromArray(transform?.position ?? placement.position);
+  const quaternion = new Quaternion().fromArray(
+    transform?.quaternion ?? pose?.quaternion ?? authoredQuaternion(placement),
+  );
+  const scale = transform
+    ? new Vector3().fromArray(transform.scale)
+    : new Vector3().setScalar(placement.scale);
   const grounding = transform?.grounding ?? true;
-  const ground = groundAt(placement, model.position.toArray());
+  const ground = groundAt(placement, position.toArray());
+  // Every correction below is a world-space vertical translation. Keep the linear part intact.
+  const matrix = new Matrix4().compose(position, quaternion, scale);
   // GroundSnap's rule: the lowest posed point meets the surface, then the authored offset applies.
   let clearance: number | null = null;
   if (ground.height === null) {
     if (grounding)
       throw new Error(
-        `Missing terrain ground for '${placement.id}' at ${JSON.stringify(model.position.toArray())}`,
+        `Missing terrain ground for '${placement.id}' at ${JSON.stringify(position.toArray())}`,
       );
   } else {
-    model.updateMatrix();
-    clearance = staticLowestY(geometry, model.matrix) - ground.height;
+    clearance = staticLowestY(geometry, matrix) - ground.height;
     if (grounding) {
-      model.position.y += ground.offset - clearance;
+      matrix.elements[13] += ground.offset - clearance;
       clearance = ground.offset;
     }
   }
@@ -212,28 +203,26 @@ export function preparePose(
     geometry.computeBoundingBox();
     const box = geometry.boundingBox;
     if (box) {
-      model.updateMatrix();
       const height = burial.crag
-        ? box.clone().applyMatrix4(model.matrix).getSize(new Vector3()).y
-        : (box.max.y - box.min.y) * model.scale.y;
-      model.position.y -= burial.share * height;
+        ? box.clone().applyMatrix4(matrix).getSize(new Vector3()).y
+        : (box.max.y - box.min.y) * scale.y;
+      matrix.elements[13] -= burial.share * height;
     }
   }
   // Bury the flat footprint on the downhill side too; a centre-only snap leaves a visible lip.
   if (grounding && !transform && rules.footprint?.(placement)) {
-    model.updateMatrix();
     let gap: number;
     try {
       gap = footprintGap(
         geometry,
-        model.matrix,
+        matrix,
         (x, z) => groundAt(placement, [x, 0, z]).height,
         rules.footprintThreshold ?? 0.08,
       );
     } catch (error) {
       throw new Error(`Missing ground under rock '${placement.id}'`, { cause: error });
     }
-    model.position.y -= gap;
+    matrix.elements[13] -= gap;
   }
   let cragBaseClearance: number | undefined;
   let cragRingSamples: number | undefined;
@@ -241,10 +230,9 @@ export function preparePose(
     // Lowest rim vertex per angular sector: a narrow buried stem must not support a wide scan
     // collar hanging above the downhill ground.
     if (!geometry.boundingBox) throw new Error(`Crag '${placement.id}' has no bounds`);
-    model.updateMatrix();
     let ring: IBaseRing;
     try {
-      ring = baseRingGap(geometry, model.matrix, (x, z) => groundAt(placement, [x, 0, z]).height);
+      ring = baseRingGap(geometry, matrix, (x, z) => groundAt(placement, [x, 0, z]).height);
     } catch (error) {
       throw new Error(`Missing ground under crag ring '${placement.id}'`, { cause: error });
     }
@@ -252,14 +240,13 @@ export function preparePose(
     cragRingSamples = ring.samples;
     if (cragRingSamples < 4) throw new Error(`Incomplete base ring for crag '${placement.id}'`);
     const sink = Math.max(0, highestGap + (rules.baseRingClearance ?? 0.5));
-    model.position.y -= sink;
+    matrix.elements[13] -= sink;
     cragBaseClearance = highestGap - sink;
   }
-  model.updateMatrix();
-  if (!new Float32Array(model.matrix.elements).every(Number.isFinite))
+  if (!matrix.elements.every(fitsFloat32))
     throw new Error(`Transform exceeds the renderer range for '${placement.id}'`);
   return {
-    matrix: model.matrix.clone(),
+    matrix,
     grounding,
     clearance,
     cragBaseClearance,

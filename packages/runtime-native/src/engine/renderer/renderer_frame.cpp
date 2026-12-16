@@ -103,7 +103,7 @@ const DrawItem* Renderer::cullMainInstanceItem(const DrawItem& drawn, const Frus
                                                FrameJob& job, std::vector<std::pair<uint32_t, float>>& survivors,
                                                std::vector<uint32_t>& ordered) {
     if (!drawn.mainPass || drawn.transparent || drawn.indirect || drawn.boneMatrices || drawn.gpuJoints ||
-        drawn.morphGeometry || !drawn.instanceMatrices || drawn.instanceCount <= 1) {
+        drawn.morphGeometry || !drawn.instanceMatrices || drawn.instanceCount == 0) {
         return &drawn;
     }
     const bool hasDisp = bool(drawn.positionNode || drawn.nodes->shadowPositionNode());
@@ -321,6 +321,9 @@ const DrawItem* Renderer::cullMainInstanceItem(const DrawItem& drawn, const Frus
                 std::byte* dstBytes = dstStore->data();
                 for (std::size_t k = 0; k < ordered.size(); ++k)
                     std::memcpy(dstBytes + k * cs.stride, srcBytes + std::size_t(ordered[k]) * cs.stride, cs.stride);
+                // The compacted vertex stream draws only the survivors. Keep capacity for the next view.
+                dstStore->clearUpdateRanges();
+                dstStore->addUpdateRange(0, ordered.size() * cs.stride / scalarSize(dstStore->scalar()));
                 dstStore->needsUpdate();
                 cache.srcCustomStamps[ci] = storeStampOf(cs.store);
             }
@@ -1088,8 +1091,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     const bool useGpuInstanceCull = instanceCullEnabled() && gpuInstanceCullEnabled();
     const auto gpuCullEligible = [](const DrawItem& drawn, GpuCullLocal& local, bool checkMain = true) {
         if ((checkMain && (!drawn.mainPass || drawn.transparent)) || drawn.indirect || drawn.boneMatrices ||
-            drawn.gpuJoints || drawn.morphGeometry || !drawn.instanceMatrices || drawn.instanceCount <= 1)
-            return false;
+            drawn.gpuJoints || drawn.morphGeometry || !drawn.instanceMatrices)
+            return false;  // any count culls: a batch keeps one pipeline as it streams from 0 to 1 to many (PRD-994)
         if (drawn.instanceMatrices->count() < uint64_t{drawn.instanceCount} * 16) return false;
         if (drawn.instanceColors && drawn.instanceColors->count() < uint64_t{drawn.instanceCount} * 3) return false;
         if (drawn.attributes)
@@ -1109,7 +1112,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         }
         bool anyInstanced = false;
         for (const auto& entry : opaque) {
-            if (entry.second->instanceMatrices && entry.second->instanceCount > 1) {
+            if (entry.second->instanceMatrices) {
                 anyInstanced = true;
                 break;
             }
@@ -1955,11 +1958,19 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             cache->variant == variant) {
             built = static_cast<Program*>(cache->program);
         } else {
+            const uint64_t lateBefore = lateProgramBuilds_;
             built = this->program(item.kind, variant,
                                   !selective.empty()               ? selective
                                   : item.kind == MaterialKind::Basic ? ""
                                   : item.receiveShadow            ? lightKinds
                                                                   : unshadowedKinds);
+            // Debug runs name the object behind a late program, so prewarm can cover it.
+            if (lateProgramBuilds_ != lateBefore && waste::debugEnabled().load(std::memory_order_relaxed))
+                std::fprintf(stdout, "TN_PROGRAM_LATE_DRAW object=%s parent=%s count=%u visible=%d\n",
+                             item.shadowObject ? item.shadowObject->name.c_str() : "?",
+                             item.shadowObject && item.shadowObject->parent ? item.shadowObject->parent->name.c_str() : "?",
+                             static_cast<unsigned>(item.instanceCount),
+                             item.shadowObject ? int(item.shadowObject->visible()) : -1);
             if (!built) continue;
             if (cache) {
                 // The shadow pass caches its depth program on this record with `gpuCulled` clear, so a main variant
@@ -1978,7 +1989,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             }
         }
         Program& program = *built;
-        if (item.instanceCount == 0) continue;  // three draws nothing for count 0
+        if (!compilation && revealed_ && item.instanceCount == 0) continue;
         const bool lit = item.kind != MaterialKind::Basic;
         if (!item.positions || (lit && !item.normals && !item.flatShading) || !item.material) continue;
         PipelineTarget target = colourTarget(item, program);
@@ -2064,6 +2075,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 if (cache) cache->prepassPipeline = prepassPipeline;
             }
         }
+        if (item.instanceCount == 0) continue;  // World cells prewarm empty batches before reveal without drawing them.
         // Revert harmful transparent slotting if not needed, keep existing behaviour:
         // A transparent draw records in the tail bundle, which re-records on change anyway: its blocks are appended, so the
         // slots of draws out of view (a batch and its unbatched members) do not grow every frame's upload.
@@ -2383,7 +2395,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         // them in draw-list order. A page then reads its own few casters instead of the whole list: on a granting
         // frame in the stress lab the scan judged 259 pages x 1316 casters and 0.47% of them became a draw.
         const auto mayCast = [&](const DrawItem* drawn) {
-            if (!drawn->castShadow || drawn->instanceCount == 0 || !drawn->positions) return false;
+            if (!drawn->castShadow || (!compilation && drawn->instanceCount == 0) || !drawn->positions) return false;
             return (drawn->layers & (shadow.layersMask | (virtualMap ? (1u << 29) | (1u << 28) : 0u))) != 0;
         };
         // PRD-775 Phase 1: a virtual light's static pages are one batched pass driven by GPU records. Mover pages

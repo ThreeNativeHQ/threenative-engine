@@ -195,7 +195,7 @@ class RenderDatabase {
                              std::vector<std::shared_ptr<PipelineCompilation>>& compilations);
     std::unordered_map<const void*, ReflectionPass> reflections_;
     /**
-     * After the reveal, an idle precache of what the scene holds hidden. A game that warms only the subtrees it names
+     * Starting behind the loading cover, a budgeted precache of what the scene holds hidden. A game that warms only the subtrees it names
      * leaves the rest (a floatplane hidden until its launch) to build in the frame that first shows it; Unreal precaches
      * a primitive when it registers, with no visibility test (UE 5.8.3: Engine/Source/Runtime/Engine/Private/Components/
      * PrimitiveComponent.cpp:5407). A hidden root compiles once, in a database of its own so the frame's records and
