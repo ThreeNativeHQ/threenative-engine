@@ -7,7 +7,7 @@ prd_contract: v1
 **Status:** NOT STARTED
 **Priority:** P1 — Stage totals cannot explain overlapping startup work.
 **Complexity:** 6 (MEDIUM) — 6–10 files, concurrent events and a native boundary.
-**Depends on:** [962](PRD-962-instant-loading-screen-and-parallel-boot-waterfall.md), [964](PRD-964-parallel-wasm-asset-decode-and-amortized-gpu-uploads.md) and [370](PRD-370-warmup-counts-what-the-gpu-creates.md).
+**Depends on:** [962](PRD-962-instant-loading-screen-and-parallel-boot-waterfall.md), [964](../BLOCKED/requires-dependent-prds/PRD-964-parallel-wasm-asset-decode-and-amortized-gpu-uploads.md) and [370](PRD-370-warmup-counts-what-the-gpu-creates.md).
 
 ## Context
 
