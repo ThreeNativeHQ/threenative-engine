@@ -409,7 +409,7 @@
         "@threenative/core#withVelocityContext": "export function withVelocityContext<T>(node: T, source: Node): T { … }",
         "@threenative/core#WorldEnvironment": "export class WorldEnvironment { … }",
         "@threenative/core#zenithTransmittance": "export function zenithTransmittance( parameters: IAtmosphereParameters | IResolvedAtmosphereParameters, ): AtmosphereRgb { … }",
-        "src/assets.ts#ctx.assets.memo": "ctx.assets.memo<T>(key: string, build: () => T | Promise<T>): Promise<T>",
+        "src/assets.ts#ctx.assets.memo": "ctx.assets.memo<T>(key: string, build: () => T | Promise<T>, options?: IMemoOptions): Promise<T>",
         "src/game.ts#game.pause": "game.pause(options?: { readonly audio?: boolean }): void; game.resume(): void",
         "src/game.ts#renderer.matrixWorld": "renderer.matrixWorld?: \"visible\" | \"all\"",
         "src/game.ts#renderer.minimumProjectedPixels": "renderer.minimumProjectedPixels?: number | false",
