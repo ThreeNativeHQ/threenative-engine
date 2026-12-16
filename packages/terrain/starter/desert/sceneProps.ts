@@ -206,11 +206,16 @@ export function createMeadow(options: IMeadowOptions): IMeadow {
             targets: [mesh],
           })?.point.y ?? null;
       }
-      const physical = ctx.physics.directSpaceState.intersectRay({
-        collisionMask: 8,
-        from: { x, y: rayTop, z },
-        to: { x, y: -100, z },
-      });
+      // The collider ray only where the drawn ground has no answer: it cost 1.2 s of the forest load
+      // when it ran for every one of 502,713 placements and its result was then discarded.
+      const physical =
+        visual === null
+          ? ctx.physics.directSpaceState.intersectRay({
+              collisionMask: 8,
+              from: { x, y: rayTop, z },
+              to: { x, y: -100, z },
+            })
+          : null;
       let height = visual ?? physical?.position.y ?? collarGround.at(x, z) ?? null;
       if (
         height !== null &&

@@ -33,6 +33,16 @@ off screen.
 
 ### Phase 2: cut the measured costs in the engine
 
+A main-thread CPU profile of the load (`profile-load.mjs`, unminified build, real display) shows the
+main thread busy for about 18 of 19.5 s, so every cut below is CPU time taken off one serial path.
+
+- [x] The prop ground query casts its collider ray only where the drawn ground has no answer
+  (`sceneProps.ts`, example and the four starters that carry it). proof: `groundAt` inclusive CPU
+  2,027 -> 1,326 ms (`load2` -> `load3` profiles); kit specs 129/129 and preview specs 63/63 pass.
+- [x] The collar relief skips its 7x7 cliff scan off talus, where the talus product is 0 anyway
+  (`terrain.ts`, example and five starters). proof: a byte comparison of old and new `writeRelief`
+  on three synthetic grids with 1,100 talus texels finds 0 different lanes; `writeRelief` inclusive
+  CPU 1,483 -> 1,179 ms.
 - [ ] One box per measured cost, each with its red-green test and a before/after `timeToReadyMs`
   over 5 runs. Candidates to check against the measurement, not assumed: spawn admission of 502,713
   instances (`TN_ADD_SLICES` 3.26 s at 8 ms slices), awaited off-screen bytes, prop cell prewarm,

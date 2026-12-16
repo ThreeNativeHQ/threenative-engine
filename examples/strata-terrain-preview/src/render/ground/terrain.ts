@@ -1786,18 +1786,21 @@ function writeRelief(
           at(row + span, column) -
           4 * height) /
         (span * cell) ** 2;
-      // Talus lies at 25-40 degrees under a face steeper than about 45 degrees within 30 m uphill.
-      let cliffAbove = 0;
-      for (let dr = -3; dr <= 3; dr++)
-        for (let dc = -3; dc <= 3; dc++)
-          if (at(row + dr * step, column + dc * step) > height + 8)
-            cliffAbove = Math.max(
-              cliffAbove,
-              band(42 * degrees, 50 * degrees, slopeAt(row + dr * step, column + dc * step)),
-            );
       const slope = slopes[row * columns + column] as number;
       const talus =
         band(22 * degrees, 28 * degrees, slope) * (1 - band(38 * degrees, 44 * degrees, slope));
+      // Talus lies at 25-40 degrees under a face steeper than about 45 degrees within 30 m uphill.
+      // Off talus the product is 0 whatever the face: the 7x7 scan ran for every texel and cost most
+      // of 1.85 s of the forest load.
+      let cliffAbove = 0;
+      if (talus > 0)
+        for (let dr = -3; dr <= 3; dr++)
+          for (let dc = -3; dc <= 3; dc++)
+            if (at(row + dr * step, column + dc * step) > height + 8)
+              cliffAbove = Math.max(
+                cliffAbove,
+                band(42 * degrees, 50 * degrees, slopeAt(row + dr * step, column + dc * step)),
+              );
       const texel = (row * width + x0 + column) * 4;
       pixels[texel] = DataUtils.toHalfFloat(-dx / length);
       pixels[texel + 1] = DataUtils.toHalfFloat(-dz / length);
