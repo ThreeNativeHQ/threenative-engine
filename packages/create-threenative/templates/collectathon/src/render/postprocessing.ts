@@ -1,3 +1,4 @@
+import type { ISceneResourceOptions } from "@threenative/core";
 // Generated for you. This file wires two things together and decides nothing itself.
 //
 // `quality.ts`, in this folder, owns which overrides each tier adds to the engine's look.
@@ -47,7 +48,7 @@ export function setupPost(
   renderer: OutputRenderer,
   scene: Scene,
   camera: Camera,
-  environment: IPostEnvironment = {},
+  environment: ISceneResourceOptions & IPostEnvironment = {},
 ): { readonly tier: QualityTier; dispose(): void } {
   const hostedSoftware =
     (globalThis as ProfileGlobals).__THREENATIVE_PROFILE__?.hostedSoftware === true;
@@ -68,7 +69,7 @@ export function setupPost(
   });
   const applied = world.apply(renderer, scene, camera, { godraysLight: environment.godraysLight });
   let disposed = false;
-  return {
+  const controller = {
     tier,
     dispose(): void {
       if (disposed) return;
@@ -76,4 +77,8 @@ export function setupPost(
       applied.dispose?.();
     },
   };
+  controller.dispose =
+    environment.sceneResources?.own("post", controller.dispose, environment.ownership) ??
+    controller.dispose;
+  return controller;
 }

@@ -28,14 +28,14 @@ Release after the scene's exit hook at the current safe disposal boundary. Drain
 #### Phase 1: Close a generation safely
 **Status:** DONE
 
-- [x] Scene change and stop drain owned resources once in reverse dependency order even when a disposer throws. proof: `pnpm exec vitest run packages/core/__tests__/game-stop-order.spec.ts` with a release trace. Passed in the focused core run (104 tests across 3 files).
-- [x] A rejected or superseded load releases its late result without touching the replacement. proof: `pnpm exec vitest run packages/core/__tests__/game.spec.ts` with deferred promises. Passed in the focused core run (104 tests across 3 files).
-- [x] Shared and caller-owned resources remain usable after exit. proof: `pnpm exec vitest run packages/core/__tests__/asset-lifetime.spec.ts` with two consumers. Passed in the focused core run (104 tests across 3 files).
+- [x] Scene change and stop drain owned resources once in reverse dependency order even when a disposer throws. proof: `pnpm exec vitest run packages/core/__tests__/game-stop-order.spec.ts` with a release trace. Passed in the focused core run (106 tests across 3 files).
+- [x] A rejected or superseded load releases its late result without touching the replacement. proof: `pnpm exec vitest run packages/core/__tests__/game.spec.ts` with deferred promises. Passed in the focused core run (106 tests across 3 files).
+- [x] Shared and caller-owned resources remain usable after exit. proof: `pnpm exec vitest run packages/core/__tests__/asset-lifetime.spec.ts` with two consumers. Passed in the focused core run (106 tests across 3 files).
 
 #### Phase 2: Remove paired cleanup from kits
-**Status:** NOT STARTED
+**Status:** PARTIAL
 
-- [ ] Generated post and lighting setup releases correctly with the mirrored exit calls removed. proof: `pnpm exec vitest run packages/create-threenative/__tests__/starter-post-restart.spec.ts` and `pnpm test:templates` exercising migrated kits.
+- [ ] Generated post and lighting setup releases correctly with the mirrored exit calls removed. proof: `pnpm exec vitest run packages/create-threenative/__tests__/starter-post-restart.spec.ts` and `pnpm test:templates` exercising migrated kits. Starter restart spec passed (2 tests). Template sweep pending.
 
 ## Acceptance Criteria
 

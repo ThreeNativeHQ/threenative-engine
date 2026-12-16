@@ -1,3 +1,4 @@
+import type { ISceneResourceOptions } from "@threenative/core";
 // Generated for you. This is ordinary Three.js — edit or delete it freely.
 // ThreeNative does not read this file.
 //
@@ -20,6 +21,7 @@ export function setupLighting(
   scene: Scene,
   renderer: ShadowRenderer,
   castShadows: boolean,
+  options: ISceneResourceOptions = {},
 ): ILighting {
   // No caster draws until the renderer's own shadow map is on.
   renderer.shadowMap.enabled = castShadows;
@@ -47,6 +49,19 @@ export function setupLighting(
   scene.add(key);
   scene.add(key.target);
   const offset = SUN_DIRECTION.clone().multiplyScalar(60);
+  if (options.sceneResources !== undefined) {
+    const disposeKey = key.dispose.bind(key);
+    const keyTarget = key.target;
+    key.dispose = options.sceneResources.own(
+      "lighting",
+      () => {
+        key.removeFromParent();
+        keyTarget.removeFromParent();
+        disposeKey();
+      },
+      options.ownership,
+    );
+  }
   return {
     follow(target: Vector3): void {
       key.position.set(target.x + offset.x, target.y + offset.y, target.z + offset.z);

@@ -1,3 +1,4 @@
+import type { ISceneResourceOptions } from "@threenative/core";
 // Generated for you. This is ordinary Three.js; tune the key for your sea.
 import { Color, DirectionalLight, PCFShadowMap, type Scene, Vector3 } from "three";
 import { palette } from "./palette.js";
@@ -8,7 +9,11 @@ type ShadowRenderer = { shadowMap: { enabled: boolean; type: number } };
 /** How far from the ship the sun is placed. Its direction is the light; its place is not. */
 const SUN_DISTANCE = 30;
 
-export function setupLighting(scene: Scene, renderer: ShadowRenderer): DirectionalLight {
+export function setupLighting(
+  scene: Scene,
+  renderer: ShadowRenderer,
+  options: ISceneResourceOptions = {},
+): DirectionalLight {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
 
@@ -41,6 +46,19 @@ export function setupLighting(scene: Scene, renderer: ShadowRenderer): Direction
   // The target is added too — a directional light aims at `target`, and a target that is not in
   // the scene keeps its own transform but is never updated from the one that is.
   scene.add(key.target);
+  if (options.sceneResources !== undefined) {
+    const disposeKey = key.dispose.bind(key);
+    const keyTarget = key.target;
+    key.dispose = options.sceneResources.own(
+      "lighting",
+      () => {
+        key.removeFromParent();
+        keyTarget.removeFromParent();
+        disposeKey();
+      },
+      options.ownership,
+    );
+  }
   return key;
 }
 

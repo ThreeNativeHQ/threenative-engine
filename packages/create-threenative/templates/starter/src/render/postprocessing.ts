@@ -1,3 +1,4 @@
+import type { ISceneResourceOptions } from "@threenative/core";
 import { type OutputRenderer, WorldEnvironment } from "@threenative/core";
 // Generated for you: ordinary Three.js; ThreeNative does not read this file.
 // This file wires two things together and decides nothing itself. `quality.ts` owns which stages run at which
@@ -50,27 +51,28 @@ export function setupPost(
   renderer: OutputRenderer,
   scene: Scene,
   camera: Camera,
-  environment: IAdaptiveQualityOptions & {
-    godraysLight?: DirectionalLight;
-    mobile?: boolean;
-    /** The renderer named a software adapter; this game's answer is its `low` tier. */
-    software?: boolean;
-    /** The renderer's GPU family (`ctx.renderer.gpuClass?.class`); `quality.ts` maps it to a start tier. */
-    gpuClass?: string;
-    /** Forces a tier while keeping its costs observed. Unknown names throw. */
-    tier?: QualityTier;
-    /** Scene-owned material assignments follow the same resolved tier. */
-    onTierChanged?: (tier: QualityTier) => void;
-    shadows?: boolean; // on or off at every tier; omitted, the tier decides (`tierShadows` in `quality.ts`)
-    /**
-     * The bounded participating medium from `volumetricFog.ts`, built once per graph: a tier change
-     * replaces the graph, and a fog controller owns one graph, so it is released and rebuilt here
-     * rather than composed twice. Omit it and the chain starts from the beauty pass unchanged.
-     */
-    fog?: () => FogMedium | undefined;
-    /** `new TracedReflections(root)` once static meshes exist: chrome reflects the scene, not only the screen. */
-    reflectionTrace?: NonNullable<Parameters<WorldEnvironment["apply"]>[3]>["reflectionTrace"];
-  } = {},
+  environment: IAdaptiveQualityOptions &
+    ISceneResourceOptions & {
+      godraysLight?: DirectionalLight;
+      mobile?: boolean;
+      /** The renderer named a software adapter; this game's answer is its `low` tier. */
+      software?: boolean;
+      /** The renderer's GPU family (`ctx.renderer.gpuClass?.class`); `quality.ts` maps it to a start tier. */
+      gpuClass?: string;
+      /** Forces a tier while keeping its costs observed. Unknown names throw. */
+      tier?: QualityTier;
+      /** Scene-owned material assignments follow the same resolved tier. */
+      onTierChanged?: (tier: QualityTier) => void;
+      shadows?: boolean; // on or off at every tier; omitted, the tier decides (`tierShadows` in `quality.ts`)
+      /**
+       * The bounded participating medium from `volumetricFog.ts`, built once per graph: a tier change
+       * replaces the graph, and a fog controller owns one graph, so it is released and rebuilt here
+       * rather than composed twice. Omit it and the chain starts from the beauty pass unchanged.
+       */
+      fog?: () => FogMedium | undefined;
+      /** `new TracedReflections(root)` once static meshes exist: chrome reflects the scene, not only the screen. */
+      reflectionTrace?: NonNullable<Parameters<WorldEnvironment["apply"]>[3]>["reflectionTrace"];
+    } = {},
 ): IPostController {
   const policy = createAdaptiveQuality(environment, environment);
   active?.dispose();
@@ -195,5 +197,8 @@ export function setupPost(
     },
   };
   active = controller;
+  controller.dispose =
+    environment.sceneResources?.own("post", controller.dispose, environment.ownership) ??
+    controller.dispose;
   return controller;
 }

@@ -1,3 +1,4 @@
+import type { ISceneResourceOptions } from "@threenative/core";
 // Generated for you. This is ordinary Three.js — edit or delete it freely.
 // ThreeNative does not read this file.
 //
@@ -15,6 +16,7 @@ export function setupLighting(
   scene: Scene,
   renderer: ShadowRenderer,
   mobile = false,
+  options: ISceneResourceOptions = {},
 ): DirectionalLight {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
@@ -53,6 +55,26 @@ export function setupLighting(
   rim.position.set(9, 5, -7);
   scene.add(rim);
 
+  if (options.sceneResources !== undefined) {
+    const disposeKey = key.dispose.bind(key);
+    key.dispose = options.sceneResources.own(
+      "lighting",
+      () => {
+        key.removeFromParent();
+        disposeKey();
+      },
+      options.ownership,
+    );
+    const disposeRim = rim.dispose.bind(rim);
+    rim.dispose = options.sceneResources.own(
+      "lighting",
+      () => {
+        rim.removeFromParent();
+        disposeRim();
+      },
+      options.ownership,
+    );
+  }
   return key;
 }
 

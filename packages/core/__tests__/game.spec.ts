@@ -2785,6 +2785,90 @@ describe("IGame", () => {
     await expect(invalid.start()).rejects.toThrow("frame function");
   });
 
+  it("keeps a replacement alive when the initial load rejects after supersession", async () => {
+    let rejectLoad: (reason: Error) => void = () => undefined;
+    let signalLoading: () => void = () => undefined;
+    const loading = new Promise<void>((resolve) => {
+      signalLoading = resolve;
+    });
+    const released = vi.fn();
+    const replacementReleased = vi.fn();
+    class Initial extends Scene {
+      static override readonly initialState = {};
+      override load(ctx: ICtx): Promise<void> {
+        ctx.sceneResources?.own("initial", released);
+        return new Promise<void>((_resolve, reject) => {
+          rejectLoad = reject;
+          signalLoading();
+        });
+      }
+    }
+    class Replacement extends Scene {
+      override enter(ctx: ICtx): void {
+        ctx.sceneResources?.own("replacement", replacementReleased);
+      }
+    }
+    const game = defineGame({
+      renderer: renderer(testCanvas()),
+      scenes: { initial: Initial, replacement: Replacement },
+      start: "initial",
+    });
+    const started = game.start();
+    try {
+      await loading;
+      await game.goto("replacement");
+      rejectLoad(new Error("stale load failure"));
+      await expect(started).resolves.toBeUndefined();
+      expect(released).toHaveBeenCalledTimes(1);
+      expect(replacementReleased).not.toHaveBeenCalled();
+      expect(game.sceneName).toBe("replacement");
+    } finally {
+      game.stop();
+    }
+  });
+
+  it("preserves the entry error and releases everything acquired by a failed transition", async () => {
+    const entryError = new Error("entry failure");
+    const cleanupError = new Error("cleanup failure");
+    const releases: string[] = [];
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    class Healthy extends Scene {
+      static override readonly initialState = {};
+    }
+    class Fails extends Scene {
+      override async load(ctx: ICtx): Promise<void> {
+        await Promise.resolve();
+        ctx.sceneResources?.own("lighting", () => releases.push("lighting"));
+      }
+      override enter(ctx: ICtx): void {
+        ctx.sceneResources?.own("post", () => {
+          releases.push("post");
+          throw cleanupError;
+        });
+        throw entryError;
+      }
+    }
+    const game = defineGame({
+      renderer: renderer(testCanvas()),
+      scenes: { healthy: Healthy, fails: Fails },
+      start: "healthy",
+    });
+    await game.start();
+    try {
+      await expect(game.goto("fails")).rejects.toBe(entryError);
+      expect(releases).toEqual(["post", "lighting"]);
+      expect(errors).toHaveBeenCalledWith("TN_SCENE_CLEANUP_FAILED", {
+        generation: 1,
+        label: "post",
+        error: cleanupError,
+      });
+      await game.goto("healthy");
+    } finally {
+      game.stop();
+      errors.mockRestore();
+    }
+  });
+
   it("does not enter a scene whose load finished after a newer goto", async () => {
     const entered: string[] = [];
     const released: string[] = [];

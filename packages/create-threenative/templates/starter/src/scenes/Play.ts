@@ -82,6 +82,9 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     restored: false,
     saves: 0,
     score: 0,
+    sceneGeneration: -1,
+    sceneResourcesLive: 0,
+    sceneResourcesTotalLive: 0,
     status: "playing",
     uiReady: false,
   };
@@ -241,12 +244,14 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     setupSky(ctx.scene, this.#sky, ctx.renderer.softwareAdapter !== undefined);
     // isMobile() arrives as an argument because src/render/ imports no framework package:
     // the platform decision is made here, in portable game code, exactly like createRandom.
-    const { key, dispose: disposeLighting } = setupLighting(
+    const { key } = setupLighting(
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
       isMobile(),
+      undefined,
+      undefined,
+      ctx,
     );
-    this.#disposeLighting = disposeLighting;
     const materialEnvironment = {
       web: getPlatform().runtime === "web",
       rendererKind: ctx.renderer.kind,
@@ -257,6 +262,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     this.#post = ctx.entities.add(
       "quality",
       setupPost(ctx.renderer, ctx.scene, ctx.camera, {
+        sceneResources: ctx.sceneResources,
         godraysLight: key,
         onTierChanged: (tier) =>
           this.#materialLighting?.setEnabled(materialLightingEnabled(tier, materialEnvironment)),
@@ -420,6 +426,11 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     // -99 -> seeded transition, which made the assertion a race against boot time: it was sampled
     // at tick 6 on a workstation and tick 47 in CI, and only the slow sample missed the change.
     ctx.state.set({ levelX: seededLevelX });
+    ctx.state.set({
+      sceneGeneration: ctx.sceneResources?.generation ?? -1,
+      sceneResourcesLive: ctx.sceneResources?.live ?? 0,
+      sceneResourcesTotalLive: ctx.sceneResources?.totalLive ?? 0,
+    });
     const frameState: Partial<GameState> = {};
     // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: starter frame coordinates existing gameplay state transitions.
     return (frameCtx, dt) => {
@@ -487,7 +498,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   }
 
   #post: ReturnType<typeof setupPost> | undefined;
-  #disposeLighting: (() => void) | undefined;
   #materialLighting: ReturnType<typeof createMaterialLighting> | undefined;
 
   override render(): void {
@@ -510,12 +520,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     this.#observeMotion = undefined;
     this.#materialLighting?.dispose();
     this.#materialLighting = undefined;
-    // Also releases the medium `setupPost` built, with the graph it composed into.
-    this.#post?.dispose();
     this.#post = undefined;
-    // After the post graph, whose godrays stage reads the sun's shadow map.
-    this.#disposeLighting?.();
-    this.#disposeLighting = undefined;
     super.exit(ctx);
   }
 }

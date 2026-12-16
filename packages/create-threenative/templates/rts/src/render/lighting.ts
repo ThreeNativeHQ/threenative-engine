@@ -1,3 +1,4 @@
+import type { ISceneResourceOptions } from "@threenative/core";
 // Generated for you. This is ordinary Three.js — edit or delete it freely.
 // ThreeNative does not read this file.
 //
@@ -32,7 +33,12 @@ export interface ISun {
   readonly follow: (x: number, z: number, camera: Camera) => void;
 }
 
-export function setupLighting(scene: Scene, renderer: ShadowRenderer, mobile = false): ISun {
+export function setupLighting(
+  scene: Scene,
+  renderer: ShadowRenderer,
+  mobile = false,
+  options: ISceneResourceOptions = {},
+): ISun {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
 
@@ -67,6 +73,28 @@ export function setupLighting(scene: Scene, renderer: ShadowRenderer, mobile = f
   const target = new Object3D();
   scene.add(target);
   key.target = target;
+  if (options.sceneResources !== undefined) {
+    const disposeFill = fill.dispose.bind(fill);
+    fill.dispose = options.sceneResources.own(
+      "lighting",
+      () => {
+        fill.removeFromParent();
+        disposeFill();
+      },
+      options.ownership,
+    );
+    const disposeKey = key.dispose.bind(key);
+    const keyTarget = key.target;
+    key.dispose = options.sceneResources.own(
+      "lighting",
+      () => {
+        key.removeFromParent();
+        keyTarget.removeFromParent();
+        disposeKey();
+      },
+      options.ownership,
+    );
+  }
   return {
     key,
     follow: (x, z, camera) => {

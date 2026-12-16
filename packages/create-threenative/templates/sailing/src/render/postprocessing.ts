@@ -1,3 +1,4 @@
+import type { ISceneResourceOptions } from "@threenative/core";
 import type { OutputRenderer } from "@threenative/core";
 import { WorldEnvironment } from "@threenative/core";
 // Generated for you: ordinary Three.js; ThreeNative does not read this file.
@@ -19,7 +20,7 @@ export function setupPost(
   renderer: OutputRenderer,
   scene: Scene,
   camera: Camera,
-  environment: {
+  environment: ISceneResourceOptions & {
     godraysLight?: DirectionalLight;
     mobile?: boolean;
     /** The renderer named a software adapter; this game's answer is its `low` tier. */
@@ -45,9 +46,8 @@ export function setupPost(
   );
   const world = new WorldEnvironment(qualityPreset(tier));
   const applied = world.apply(renderer, scene, camera, { godraysLight: environment.godraysLight });
-  environment.onTierChanged?.(tier);
   let disposed = false;
-  return {
+  const controller = {
     tier,
     dispose(): void {
       if (disposed) return;
@@ -55,4 +55,9 @@ export function setupPost(
       applied.dispose?.();
     },
   };
+  controller.dispose =
+    environment.sceneResources?.own("post", controller.dispose, environment.ownership) ??
+    controller.dispose;
+  environment.onTierChanged?.(tier);
+  return controller;
 }

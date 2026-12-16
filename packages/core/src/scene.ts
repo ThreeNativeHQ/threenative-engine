@@ -218,6 +218,12 @@ export type SceneContext<
   TPhysics = undefined,
 > = ICtx<TState, TPhysics>;
 
+/** Options for a generated setup function that can hand its release to the scene. */
+export interface ISceneResourceOptions {
+  readonly sceneResources?: ISceneResources;
+  readonly ownership?: "scene" | "caller";
+}
+
 /** Explicit ownership for one scene generation. Shared assets and borrowed objects stay with their owners. */
 export interface ISceneResources {
   readonly generation: number;

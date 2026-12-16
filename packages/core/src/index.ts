@@ -2115,7 +2115,13 @@ export type { ITweenOptions, ScheduleHandle } from "./schedule.js";
  * @example ctx.beforeRender(() => packBatches()); // cleared on scene change and stop, like ctx.afterPhysics
  */
 export { Scene } from "./scene.js";
-export type { ICtx, ISceneResources, SceneContext, SceneFrame } from "./scene.js";
+export type {
+  ICtx,
+  ISceneResourceOptions,
+  ISceneResources,
+  SceneContext,
+  SceneFrame,
+} from "./scene.js";
 /**
  * Advance a game-owned non-uniform sprite atlas on the fixed step.
  * @situation play an animated pickup or sprite-sheet effect
