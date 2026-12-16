@@ -33,6 +33,8 @@ export interface ILoadRun {
   readonly stages: Readonly<Record<string, number>>;
   readonly blockingMs?: number;
   readonly unexplainedMs?: number;
+  /** Required pre-reveal model parse spans (GLB parse + accessor rebuild + meshopt), from the trace. */
+  readonly parseMs?: number;
 }
 
 /** One opt-in startup trace record; timestamps are on the page `performance` clock. */
@@ -55,9 +57,29 @@ export interface IStartupCriticalPath {
   readonly background: readonly string[];
   readonly postReveal: readonly string[];
   readonly unknown: readonly string[];
+  /** Clipped required time per record stage, so a sub-stage span (parse) is read on its own. */
+  readonly stageMs: Readonly<Record<string, number>>;
 }
 
 const roundMs = (value: number): number => Math.round(value * 1000) / 1000;
+
+/** Overlapping spans count once: sorted intervals whose gaps are not empty merge into one. */
+function unionIntervals(
+  intervals: readonly { endMs: number; startMs: number }[],
+): { endMs: number; startMs: number }[] {
+  const sorted = [...intervals].sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+  const merged: { endMs: number; startMs: number }[] = [];
+  for (const interval of sorted) {
+    const last = merged.at(-1);
+    if (last !== undefined && interval.startMs <= last.endMs)
+      last.endMs = Math.max(last.endMs, interval.endMs);
+    else merged.push({ ...interval });
+  }
+  return merged;
+}
+
+const intervalMs = (intervals: readonly { endMs: number; startMs: number }[]): number =>
+  intervals.reduce((sum, interval) => sum + (interval.endMs - interval.startMs), 0);
 
 /**
  * Union of the waits that hold startup readiness, clipped at the reveal. Overlapping and nested
@@ -119,6 +141,7 @@ export function startupCriticalPath(
   const postReveal: string[] = [];
   const unknown: string[] = [];
   const intervals: { endMs: number; startMs: number }[] = [];
+  const stageIntervals = new Map<string, { endMs: number; startMs: number }[]>();
   for (const record of records) {
     const state = onPath(record.id, new Set());
     if (state === "background") {
@@ -137,17 +160,23 @@ export function startupCriticalPath(
     required.push(record.id);
     const startMs = Math.max(0, record.startMs);
     const endMs = Math.min(record.endMs as number, revealMs);
-    if (endMs > startMs) intervals.push({ endMs, startMs });
+    if (endMs > startMs) {
+      const interval = { endMs, startMs };
+      intervals.push(interval);
+      const stage = record.stage ?? "unknown";
+      const spans = stageIntervals.get(stage) ?? [];
+      spans.push(interval);
+      stageIntervals.set(stage, spans);
+    }
   }
-  intervals.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
-  const merged: { endMs: number; startMs: number }[] = [];
-  for (const interval of intervals) {
-    const last = merged.at(-1);
-    if (last !== undefined && interval.startMs <= last.endMs)
-      last.endMs = Math.max(last.endMs, interval.endMs);
-    else merged.push({ ...interval });
-  }
-  const blockingMs = merged.reduce((sum, interval) => sum + (interval.endMs - interval.startMs), 0);
+  const merged = unionIntervals(intervals);
+  const blockingMs = intervalMs(merged);
+  const stageMs = Object.fromEntries(
+    [...stageIntervals].map(([stage, spans]) => [
+      stage,
+      roundMs(intervalMs(unionIntervals(spans))),
+    ]),
+  );
   return {
     background,
     blockingMs: roundMs(blockingMs),
@@ -158,6 +187,7 @@ export function startupCriticalPath(
     postReveal,
     required,
     revealMs,
+    stageMs,
     unexplainedMs: roundMs(Math.max(0, revealMs - blockingMs)),
     unknown,
   };
@@ -347,6 +377,15 @@ async function visit(
     let started = 0;
     const marks: string[] = [];
     const traceLines: string[] = [];
+    // A fresh profile's isolation service worker reloads once; only the final document's marks and
+    // trace records describe the run (the pre-reload document shares the profile but not the run).
+    page.on("framenavigated", (frame) => {
+      if (frame !== page.mainFrame()) return;
+      started = Date.now();
+      marks.length = 0;
+      traceLines.length = 0;
+      for (const key of Object.keys(stages)) delete stages[key];
+    });
     page.on("console", (message) => {
       const text = message.text();
       if (assetTrace && text.startsWith("TN_ASSET:"))
@@ -453,7 +492,11 @@ async function visit(
       arm,
       ...(criticalPath === undefined
         ? {}
-        : { blockingMs: criticalPath.blockingMs, unexplainedMs: criticalPath.unexplainedMs }),
+        : {
+            blockingMs: criticalPath.blockingMs,
+            parseMs: criticalPath.stageMs.parse ?? 0,
+            unexplainedMs: criticalPath.unexplainedMs,
+          }),
       readyMs,
       stages,
       ...traffic,
@@ -541,7 +584,7 @@ export async function measure(args: IArgs & { dist: string }) {
         .filter((ms): ms is number => ms !== undefined);
       return seen.length === own.length ? median(seen) : undefined;
     };
-    const traced = (field: "blockingMs" | "unexplainedMs") => {
+    const traced = (field: "blockingMs" | "parseMs" | "unexplainedMs") => {
       const seen = own.map((run) => run[field]).filter((ms): ms is number => ms !== undefined);
       return seen.length === own.length ? median(seen) : undefined;
     };
@@ -554,6 +597,7 @@ export async function measure(args: IArgs & { dist: string }) {
       runs: own.length,
       stagesMs: Object.fromEntries(STAGE_MARKERS.map((marker) => [marker, stage(marker)])),
       blockingMs: traced("blockingMs"),
+      parseMs: traced("parseMs"),
       unexplainedMs: traced("unexplainedMs"),
     };
   };
@@ -603,7 +647,7 @@ async function main(): Promise<void> {
     return;
   }
   const line = (name: string, arm: typeof result.first) =>
-    `${name}: median ${arm.medianReadyMs} ms (min ${arm.minReadyMs}, max ${arm.maxReadyMs}, n=${arm.runs}), ${arm.medianRequests} requests, ${arm.medianWireKB} KB on the wire, stages ${JSON.stringify(arm.stagesMs)}${arm.blockingMs === undefined ? "" : `, critical path ${arm.blockingMs} ms blocking + ${arm.unexplainedMs} ms unexplained`}`;
+    `${name}: median ${arm.medianReadyMs} ms (min ${arm.minReadyMs}, max ${arm.maxReadyMs}, n=${arm.runs}), ${arm.medianRequests} requests, ${arm.medianWireKB} KB on the wire, stages ${JSON.stringify(arm.stagesMs)}${arm.blockingMs === undefined ? "" : `, critical path ${arm.blockingMs} ms blocking (parse ${arm.parseMs} ms) + ${arm.unexplainedMs} ms unexplained`}`;
   process.stdout.write(
     `TN_LOAD_BENCH adapter=${result.adapter} network=${JSON.stringify(result.network)}\n` +
       `${line("first visit", result.first)}\n${line("repeat visit", result.repeat)}\n`,
