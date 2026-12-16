@@ -114,12 +114,28 @@ export function pushLevelState(state: number[], level: ILevelGeometry): void {
 }
 
 /** Whether both sides of a pair have a rendered level, which is what its state needs to exist. */
-export function pushPairState(state: number[], pair: NeighborPair): boolean {
+export function pushPairState(
+  state: number[],
+  pair: NeighborPair,
+  levels?: Map<ILevelGeometry, number[]>,
+): boolean {
   const aLevel = renderedLevel(pair[0]);
   const bLevel = renderedLevel(pair[1]);
   if (aLevel === undefined || bLevel === undefined) return false;
-  pushLevelState(state, aLevel);
-  pushLevelState(state, bLevel);
+  if (!levels) {
+    pushLevelState(state, aLevel);
+    pushLevelState(state, bLevel);
+    return true;
+  }
+  for (const level of [aLevel, bLevel]) {
+    let snapshot = levels.get(level);
+    if (!snapshot) {
+      snapshot = [];
+      pushLevelState(snapshot, level);
+      levels.set(level, snapshot);
+    }
+    state.push(...snapshot);
+  }
   return true;
 }
 
@@ -157,9 +173,10 @@ export function seamState(
   pair: NeighborPair,
   bridge: IStitchBridge | undefined,
   validate: boolean,
+  levels?: Map<ILevelGeometry, number[]>,
 ): number[] | undefined {
   const state: number[] = [];
-  if (!pushPairState(state, pair)) return undefined;
+  if (!pushPairState(state, pair, levels)) return undefined;
   if (bridge !== undefined) pushBridgeState(state, bridge, validate);
   return state;
 }

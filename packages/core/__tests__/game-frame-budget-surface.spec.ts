@@ -283,7 +283,15 @@ describe("the frame budget names the surface the game's own loop drew", () => {
           // Three's pool resolves the frames that recorded queries, keyed by the `info.frame` its
           // own animation loop would have advanced; the engine's wrapper is what advances it. This
           // device records on every frame, so a reading has no age.
-          const info = { frame: 0, render: { timestamp: 6.25 } };
+          const info = {
+            frame: 0,
+            render: { timestamp: 6.25 },
+            engine: {
+              get gpuSplit() {
+                return { frame: info.frame, main: 4, shadow: 2, other: 0.25 };
+              },
+            },
+          };
           return {
             domElement: canvas,
             info,
@@ -324,6 +332,7 @@ describe("the frame budget names the surface the game's own loop drew", () => {
       expect(JSON.parse(marker?.slice(FRAME_BUDGET_MARKER.length + 1) ?? "{}")).toMatchObject({
         gpuAgeFrames: 0,
       });
+      expect(game.ctx?.renderer.gpuMainMs?.()).toBe(4);
     } finally {
       await game.stop();
       nowSpy.mockRestore();

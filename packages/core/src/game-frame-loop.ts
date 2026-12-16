@@ -747,7 +747,7 @@ export function startFrameLoop<TState extends object, TPhysics>(
                 shadow: gpuSample.shadow,
                 other: gpuSample.other,
               });
-            renderer.noteGpuMainMs?.(undefined);
+            renderer.noteGpuMainMs?.(gpuSample?.main, gpuSample?.frame);
           }
           if (!depthCoupledOutput && game.sceneEntered) game.scene?.render(ctx);
           if (game.sceneEntered) {

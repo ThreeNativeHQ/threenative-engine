@@ -9,6 +9,8 @@ import {
   Vector3,
 } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { seamState } from "../src/world-tile-observation.js";
+import type { IResidentTile } from "../src/world-tiles.js";
 import { TerrainTiles } from "../src/world-tiles.js";
 import { terrainValidationRequested } from "../src/world-validate.js";
 import { Heightfield } from "../src/world.js";
@@ -760,4 +762,21 @@ describe("TerrainTiles validation", () => {
       validated.dispose();
     }
   });
+});
+
+it("reads a shared tile once per seam observation pass and detects the next edit", () => {
+  const geometry = new BufferGeometry();
+  const positions = new BufferAttribute(new Float32Array(3), 3);
+  geometry.setAttribute("position", positions);
+  geometry.setAttribute("normal", new BufferAttribute(new Float32Array(3), 3));
+  const tile = {
+    levels: [{ geometry, mesh: new Mesh(geometry) }],
+    lodLevel: 0,
+  } as unknown as IResidentTile;
+  const read = vi.spyOn(geometry, "getAttribute");
+  const pass = new Map();
+  const before = seamState([tile, tile], undefined, true, pass);
+  expect(read).toHaveBeenCalledTimes(2);
+  positions.needsUpdate = true;
+  expect(seamState([tile, tile], undefined, true, new Map())).not.toEqual(before);
 });

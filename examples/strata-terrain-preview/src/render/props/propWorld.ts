@@ -620,7 +620,6 @@ export async function streamProps(options: IPropWorldOptions) {
         // A whole-asset impostor is only authored for spruce. Other buckets retain their
         // authored scatter LODs without asking WorldCells to build a terminal atlas.
         impostors: farInstances > 0,
-        adaptiveLod: false,
         preserveAuthoredParts: true,
         lodHysteresis: LOD_BANDS.hysteresis,
         // A tree standing in a dithered distance band crawled under 4x MSAA as the player walked;

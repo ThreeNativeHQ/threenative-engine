@@ -1708,10 +1708,12 @@ export class TerrainTiles extends Object3D implements IComputeDriven {
     for (const key of this.#pairSignatures.keys()) {
       if (!active.has(key)) this.#pairSignatures.delete(key);
     }
+    // Share snapshots only inside a read-only pass. Reconciliation itself restores edges.
+    const levels = new Map<ILevelGeometry, number[]>();
     for (const pair of pairs) {
       const key = neighborPairKey(pair);
       if (!reconciled.has(key)) continue;
-      const state = seamState(pair, this.#stitches.get(key), this.#validate);
+      const state = seamState(pair, this.#stitches.get(key), this.#validate, levels);
       if (state === undefined) this.#pairSignatures.delete(key);
       else this.#pairSignatures.set(key, state);
     }
@@ -1978,6 +1980,7 @@ export class TerrainTiles extends Object3D implements IComputeDriven {
   #recordSeamDiagnostics(includeBridgeCoverage = true): void {
     this.#observationPass += 1;
     const pass = this.#observationPass;
+    const levels = new Map<ILevelGeometry, number[]>();
     for (const pair of collectNeighborPairs(this.#resident, this.#pairScratch)) {
       const key = neighborPairKey(pair);
       const bridge = this.#stitches.get(key);
@@ -1988,7 +1991,7 @@ export class TerrainTiles extends Object3D implements IComputeDriven {
       }
       if (includeBridgeCoverage) observed.seenCoverage = pass;
       else observed.seenPlain = pass;
-      const state = seamState(pair, bridge, this.#validate);
+      const state = seamState(pair, bridge, this.#validate, levels);
       if (sameState(state, includeBridgeCoverage ? observed.coverage : observed.plain)) continue;
       if (state === undefined) {
         if (includeBridgeCoverage) observed.coverage = undefined;
