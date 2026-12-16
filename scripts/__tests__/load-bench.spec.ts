@@ -74,6 +74,51 @@ describe("load-bench startup critical path", () => {
     });
   });
 
+  it("sums each required stage's own interval clipped at reveal, excluding background and late spans", () => {
+    const path = startupCriticalPath(
+      [
+        required("model", 100, 400),
+        {
+          clock: "performance",
+          endMs: 300,
+          id: "parse",
+          parent: "model",
+          stage: "parse",
+          startMs: 200,
+        },
+        { clock: "performance", endMs: 100, id: "bg", stage: "asset", startMs: 0 },
+        {
+          clock: "performance",
+          endMs: 50,
+          id: "bgParse",
+          parent: "bg",
+          stage: "parse",
+          startMs: 10,
+        },
+        {
+          clock: "performance",
+          endMs: 520,
+          id: "late",
+          parent: "model",
+          stage: "parse",
+          startMs: 500,
+        },
+        {
+          clock: "performance",
+          endMs: 700,
+          id: "cut",
+          parent: "model",
+          stage: "parse",
+          startMs: 450,
+        },
+      ],
+      500,
+    );
+    expect(path.stageMs).toEqual({ asset: 300, parse: 150 });
+    expect(path.blockingMs).toBe(350);
+    expect(path.unexplainedMs).toBe(150);
+  });
+
   it("gives an equal background wait zero on the path to reveal", () => {
     const path = startupCriticalPath(
       [
