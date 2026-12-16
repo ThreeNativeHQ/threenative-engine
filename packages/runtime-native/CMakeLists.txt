@@ -1651,6 +1651,7 @@ set(MYSTRAL_SOURCES
     src/audio/vorbis_impl.c
     src/vfs/embedded_bundle.cpp
     src/storage/local_storage.cpp
+    src/storage/derived_asset_store.cpp
     src/async/event_loop.cpp
 )
 
@@ -2705,6 +2706,15 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
             "-Wl,--wrap=close")
     endif()
 
+    # PRD-993: the app-private derived-asset store behind ctx.assets.memo on native hosts. Real
+    # filesystem faults: corrupt/truncated entries, partial writes, byte-budget eviction and a
+    # read-only directory must all fail soft while a valid entry stays readable.
+    add_executable(threenative-derived-asset-store-test EXCLUDE_FROM_ALL
+        tests/derived_asset_store_test.cpp)
+    target_include_directories(threenative-derived-asset-store-test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(threenative-derived-asset-store-test PRIVATE mystral-runtime)
+
     # Pure platform decisions (resize plan, font backend) that only a device would otherwise show.
     add_executable(threenative-platform-policy-test EXCLUDE_FROM_ALL
         tests/platform_policy_test.cpp)
@@ -2869,6 +2879,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     tn_register_contract_test(threenative-js-engine-contract-test)
     tn_register_contract_test(threenative-lifecycle-policy-test)
     tn_register_contract_test(threenative-local-storage-test)
+    tn_register_contract_test(threenative-derived-asset-store-test)
     if(TN_ENABLE_NATIVE_PHYSICS)
         tn_register_contract_test(threenative-physics-actuation-bindings-test)
     else()

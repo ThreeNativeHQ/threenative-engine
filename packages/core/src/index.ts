@@ -206,6 +206,7 @@ export type {
   ITextureOptions,
 } from "./assets.js";
 export type { AssetPriority, IAssetCacheReport } from "./asset-cache.js";
+export type { AssetMemo, IMemoIdentity, IMemoOptions } from "./asset-memo.js";
 export type {
   IAudioBusOptions,
   IAudioCompressorOptions,

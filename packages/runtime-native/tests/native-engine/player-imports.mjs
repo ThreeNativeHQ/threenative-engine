@@ -620,13 +620,25 @@ const loader = createAssetLoader({ cache: false, backgroundFill: false });
 check(loader.cache.enabled === false && loader.cache.reason === "native host reads installed files" &&
   loader.cache.bytesOnDisk === 0 && typeof loader.cache.clear === "function", "native asset cache report");
 check(typeof loader.prefetch === "function" && typeof loader.startBackgroundFill === "function", "native prefetch and fill");
-// ctx.assets.memo (PRD-860): no Cache API on native, so the build runs and its value comes back.
+// ctx.assets.memo (PRD-860, PRD-993): on a native host the generated arrays persist in the
+// app-private store, so the second call reads the first build back and never runs the second build.
 const memoValue = { pixels: new Uint8Array([7]) };
 // The bundle is an IIFE, so the check rides the promise instead of a top-level await.
 check(typeof loader.memo === "function", "native memo exists");
 loader.memo("sky", () => memoValue).then(
-  (value) => { if (value !== memoValue) globalThis.tn.__startupError = "native memo did not return its build"; },
-  (error) => { globalThis.tn.__startupError = "native memo refused: " + error.message; });
+  (value) => {
+    if (!(value.pixels instanceof Uint8Array) || value.pixels[0] !== 7)
+      globalThis.tn.__startupError = "native memo did not return its build";
+    return loader.memo("sky", () => ({ pixels: new Uint8Array([99]) }));
+  },
+  (error) => { globalThis.tn.__startupError = "native memo refused: " + error.message; },
+).then(
+  (value) => {
+    if (!(value.pixels instanceof Uint8Array) || value.pixels[0] !== 7)
+      globalThis.tn.__startupError = "native memo rebuilt instead of reading its store";
+  },
+  (error) => { globalThis.tn.__startupError = "native memo read refused: " + error.message; },
+);
 // A decode settles on the first tick's drain, which a check never runs: reaching the decoder leaves
 // both pending, and any refusal before it rejects inside this check's microtasks.
 // "audio/engine.ogg" is not a package name: core's source fallback finds it under assets/, as the

@@ -85,6 +85,7 @@ int main(int, char**) {
         }
 
         mystral::RuntimeConfig config;
+        config.assetBuildIdentity = mystral::assetBuildIdentityDigest(script);
         NSDictionary* info = NSBundle.mainBundle.infoDictionary;
         NSString* title = info[@"TNWindowTitle"] ?: info[@"CFBundleDisplayName"] ?: @"ThreeNative";
         const BOOL fullscreen = info[@"TNFullscreen"] == nil ? YES : [info[@"TNFullscreen"] boolValue];
