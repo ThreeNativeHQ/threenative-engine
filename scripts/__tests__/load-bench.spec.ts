@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { type IStartupTraceRecord, parseHeadersFile, startupCriticalPath } from "../load-bench.js";
+import {
+  type IStartupTraceRecord,
+  parseHeadersFile,
+  parseTracePayloads,
+  startupCriticalPath,
+} from "../load-bench.js";
 
 const required = (id: string, startMs: number, endMs: number): IStartupTraceRecord => ({
   clock: "performance",
@@ -26,6 +31,15 @@ describe("load-bench _headers parser", () => {
 
   it("fails on a header line with no path line above it", () => {
     expect(() => parseHeadersFile("  Cache-Control: no-cache\n")).toThrow("TN_LOAD_BENCH_HEADERS");
+  });
+});
+
+describe("load-bench TN_ASSET payload parser", () => {
+  it("parses every collected line and fails closed on malformed JSON", () => {
+    expect(parseTracePayloads(['{"id":1,"stage":"asset"}'])).toEqual([{ id: 1, stage: "asset" }]);
+    expect(() => parseTracePayloads(['{"id":1}', "{not json"])).toThrow(
+      "TN_LOAD_BENCH_TRACE_INVALID",
+    );
   });
 });
 

@@ -163,6 +163,16 @@ export function startupCriticalPath(
   };
 }
 
+export function parseTracePayloads(lines: readonly string[]): unknown[] {
+  return lines.map((line) => {
+    try {
+      return JSON.parse(line) as unknown;
+    } catch {
+      throw new Error("TN_LOAD_BENCH_TRACE_INVALID: TN_ASSET payload is not valid JSON.");
+    }
+  });
+}
+
 function traceRecordFromPayload(payload: unknown): IStartupTraceRecord {
   if (typeof payload !== "object" || payload === null)
     throw new Error("TN_LOAD_BENCH_TRACE_INVALID: TN_ASSET payload is not an object.");
@@ -336,11 +346,11 @@ async function visit(
     const stages: Record<string, number> = {};
     let started = 0;
     const marks: string[] = [];
-    const tracePayloads: unknown[] = [];
+    const traceLines: string[] = [];
     page.on("console", (message) => {
       const text = message.text();
       if (assetTrace && text.startsWith("TN_ASSET:"))
-        tracePayloads.push(JSON.parse(text.slice("TN_ASSET:".length)) as unknown);
+        traceLines.push(text.slice("TN_ASSET:".length));
       if (text.startsWith("TN_")) marks.push(`${Date.now() - started} ${text.slice(0, 240)}`);
       for (const marker of STAGE_MARKERS)
         if (text.startsWith(marker) && stages[marker] === undefined)
@@ -392,7 +402,7 @@ async function visit(
     const rawReadyMs = await ready.jsonValue();
     const readyMs = Math.round(rawReadyMs);
     const criticalPath = assetTrace
-      ? startupCriticalPath(tracePayloads.map(traceRecordFromPayload), rawReadyMs)
+      ? startupCriticalPath(parseTracePayloads(traceLines).map(traceRecordFromPayload), rawReadyMs)
       : undefined;
     // TN_LOAD_BENCH_SHOTS=<dir>: the ready frame of every visit, for a visual judge (PRD-860 AC-4).
     if (marksFile !== undefined && process.env.TN_LOAD_BENCH_SHOTS)

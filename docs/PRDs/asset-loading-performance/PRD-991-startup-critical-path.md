@@ -49,6 +49,10 @@ UE 5.8.3: Engine/Source/Runtime/Core/Private/IO/IoDispatcher.cpp:195–199 measu
 - [x] AC-2 Disabled tracing leaves Minimal within baseline run-to-run spread. proof: [paired benchmark](README.md#first-run) on unchanged hardware.
   — 2026-12-16: five alternating baseline/candidate groups per kit at 20000:40 on the Intel Iris Xe laptop (accepted runs sampled 1-min load 1.67–1.97 before, max 1.77–2.70 during; none above 3). Minimal baseline cold median 2,966 ms (2,835–3,018), repeat median 1,333 ms (1,255–1,435); candidate cold median 2,969 ms (2,799–3,037), repeat median 1,431 ms (1,405–1,475). Candidate medians are within the baseline run-to-run spread (cold +3 ms; repeat +98 ms against a 180 ms baseline range). Collectathon baseline 3,059/1,346 ms vs candidate 2,627/1,153 ms.
 
+## Follow-ups
+
+- [ ] Native `TN_ASSET` parity for the deferred Desktop/Android lanes (round 1 review item 4): add cache hit/miss outcome and sub-stage spans (`parse`, `decode`, `compile`) to `TN_ASSET` in `packages/core/src/assets.ts`, and mirror opt-in `TN_ASSET:` records from `packages/runtime-native/src/engine/player/core-assets.mjs` and native `PipelineCompilation` consumers before deciding PRD-992/993 from native traces. proof: `TN_ASSET` payloads include cache outcome and sub-stage spans and the Desktop/Android traces emit the same records on a suitable host/device.
+
 ## Non-Goals
 
 No cache policy changes or new profiling application.
