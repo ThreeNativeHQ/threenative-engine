@@ -80,6 +80,7 @@ inline constexpr Flag DebugStress{"TN_DEBUG_STRESS", Read::Live};
 inline constexpr Flag DebugMax{"TN_DEBUG_MAX", Read::Live};
 inline constexpr Flag PlayerCrossings{"TN_PLAYER_CROSSINGS", Read::Live};
 inline constexpr Flag FrameSpans{"TN_FRAME_SPANS", Read::Live};
+inline constexpr Flag AssetTrace{"TN_ASSET_TRACE", Read::Live};  // PRD-991: core's opt-in TN_ASSET records
 inline constexpr Flag EngineCost{"TN_ENGINE_COST", Read::Live};
 inline constexpr Flag UiRenderer{"TN_UI_RENDERER", Read::Live};
 inline constexpr Flag JsCpuProfileStartFrame{"TN_JS_CPU_PROFILE_START_FRAME", Read::Once};

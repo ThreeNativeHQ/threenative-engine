@@ -156,6 +156,7 @@ const ENGINE_FLAGS: Readonly<Record<string, "Once" | "Live">> = {
   TN_DEBUG_MAX: "Live",
   TN_PLAYER_CROSSINGS: "Live",
   TN_FRAME_SPANS: "Live",
+  TN_ASSET_TRACE: "Live",
   TN_ENGINE_COST: "Live",
   TN_UI_RENDERER: "Live",
   TN_JS_CPU_PROFILE_START_FRAME: "Once",
