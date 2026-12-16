@@ -43,10 +43,67 @@ main thread busy for about 18 of 19.5 s, so every cut below is CPU time taken of
   (`terrain.ts`, example and five starters). proof: a byte comparison of old and new `writeRelief`
   on three synthetic grids with 1,100 talus texels finds 0 different lanes; `writeRelief` inclusive
   CPU 1,483 -> 1,179 ms.
-- [ ] One box per measured cost, each with its red-green test and a before/after `timeToReadyMs`
-  over 5 runs. Candidates to check against the measurement, not assumed: spawn admission of 502,713
-  instances (`TN_ADD_SLICES` 3.26 s at 8 ms slices), awaited off-screen bytes, prop cell prewarm,
-  collar build, the image gate's stable-frame window.
+- [ ] Far canopy paint uses direct array writes on unnormalized attributes. Unit proof:
+  `far-field-paint.spec.ts` 2/2. The median rose from 12,607 to 12,933 ms. The direct write
+  removes the per-corner calls, but this comparison shows no ready-time gain.
+- [x] Rigid model height uses world Y projected from packed positions. Unit proof:
+  `scale.spec.ts` reproduced per-vertex reads on a rotated child. The scale, animation and
+  skinned grounding tests passed 78/78. The median fell from 12,933 to 12,732 ms, with
+  overlapping ranges.
+- [x] Avoid the terrain mesh ray beyond an upright field. The horizon disables picking.
+  Keep the collider and collar queries and use the ray for unsupported transforms.
+  Unit proof: `world-surface-sampler.spec.ts` failed before and passed 3/3 after.
+  Five cold runs per arm, interleaved: median 12,732 → 12,010 ms (`height` → `field`).
+  All ten walks passed. Field GPU p95 was 9.6, 9.9, 9.4, 9.6 and 9.5 ms. Judge NEUTRAL.
+- [ ] Pack grounded placements directly in record order. Keep independent pose matrices,
+  reuse the decomposition vectors and store the scale ratio once per model. Unit proof:
+  the matrix-copy test failed before, then 170 focused terrain and preview tests passed.
+  The median moved from 12,010 to 12,000 ms. This 11 ms difference (before rounding) is
+  within the run-to-run spread. No independent speedup established.
+- [ ] Hidden world draws. Rejected a gate based on WorldCells draw requests alone. It passed
+  123 core checks but the combined run stalled before reveal. The terrain stream also needs
+  `beforeRender` to admit its tiles and `warmUnculled` to finish. Removed the gate. The run
+  had foreign GPU samples and cannot support a timing claim.
+- [x] Measure the remaining costs of spawn grounding, admission, collar construction and entry.
+  proof: the final unminified CPU profile reached ready in 12.116 s on the real display
+  with no foreign samples. Inclusive CPU was 1,737 ms for world draws, 1,513 ms creating
+  terrain (1,155 ms building collar relief), 1,104 ms updating WorldCells and 1,049 ms
+  preparing poses. Framework ready on the median cold run was 3,308 ms. Nested costs overlap.
+  Raising covered admission from 8× to 64× did not help (14.6 and 13.5 s vs 13.3 and 14.1 s).
+
+### Cold runs on the RTX 2080
+
+Headed WebGPU, NVIDIA Turing, real display `:0`, x=1920, `?rd=1`, fresh profile per run.
+`tn998-<arm>-1..5` in the Strata loop, using `base-1r` and `pack-1rrrr` for the two retried
+first runs. Excluded runs with a foreign GPU sample. Each arm includes the previous change.
+
+| Arm | Ready times in ms | Median in ms |
+| --- | --- | ---: |
+| Control before paint | 12,607 / 12,830 / 12,530 / 13,370 / 12,540 | 12,607 |
+| Paint | 13,111 / 14,541 / 12,791 / 12,842 / 12,933 | 12,933 |
+| Height | 11,410 / 12,075 / 12,732 / 12,947 / 13,945 | 12,732 |
+| Field | 14,212 / 11,278 / 11,949 / 12,824 / 12,010 | 12,010 |
+| Pack | 13,001 / 11,794 / 12,000 / 13,011 / 11,693 | 12,000 |
+
+The combined change saved 608 ms before rounding (4.8%). All 25 eligible loop runs passed
+with zero pipelines since reveal. Walk GPU p95 was 9.2–13.0 ms across all arms and 9.6, 9.6,
+9.8, 9.7, 9.4 ms on the final arm. Each walk had 52–55 GPU samples. Ready is still 7.0 s over
+target. On the median pack run (`pack-3`), the framework was ready at 3,308 ms, the spawn hold
+lasted 7,966 ms and the gap after it was 1,465 ms. The 4,489 ms prop hold overlaps spawn.
+
+On the handoff profile (`load3`) and the final profile, inclusive CPU went from 881 to 20 ms
+for `paint`, 740 to 168 ms for `loadPack`, and 1,326 to 325 ms for `groundAt`. Host conditions
+differed, so these profiles locate costs. The interleaved cold runs above measure player wait.
+
+### Checks during Phase 2
+
+- The preview suite passed 302 tests with 3 skipped and 2 failures. The horizon digest differs
+  from the golden digest and the skyline fraction was 0.1131 against a limit of 0.1. The baseline
+  and candidate builds use the same horizon bytes (`e9ca917f…`). The goldens remain unchanged.
+- Visual judge for `base-1r` and `base-2` against `field-1` and `field-2` returned NEUTRAL
+  on both reveals and both walks. Dense shade limits the visibility of individual roots.
+  A second judge returned NEUTRAL on both pairs for `pack-1rrrr` and `pack-2`.
+  Both comparisons used BEFORE and AFTER labels on the frames.
 
 ## Acceptance criteria
 

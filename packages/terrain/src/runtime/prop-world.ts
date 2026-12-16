@@ -415,9 +415,22 @@ export async function streamProps(options: IPropWorldOptions) {
   ];
   const total = buckets.reduce((sum, bucket) => sum + bucket.records.length, 0);
 
-  const grouped = new Map<IPropBucketPackage, IGroundedRecord[]>(
-    buckets.map((bucket) => [bucket.plan, []]),
+  // Pack each pose in record order before reusing the decomposition scratch.
+  const grouped = new Map(
+    buckets.map(
+      ({ plan, records }) =>
+        [
+          plan,
+          {
+            list: [] as IGroundedRecord[],
+            placements: new Float32Array(records.length * 8),
+          },
+        ] as const,
+    ),
   );
+  const position = new Vector3();
+  const quaternion = new Quaternion();
+  const scale = new Vector3();
   const byId = new Map<string, IPropInstance>();
   const shapes = new Map<string, { parts: readonly IPropPart[]; ratio: Vector3 }>();
   startPhase("grounding", "", total);
@@ -440,25 +453,23 @@ export async function streamProps(options: IPropWorldOptions) {
         options.groundRules,
         { quaternion: record.quaternion },
       );
-      const position = new Vector3();
-      const quaternion = new Quaternion();
-      const scale = new Vector3();
       pose.matrix.decompose(position, quaternion, scale);
       const scalar = scale.x === 0 ? 1 : scale.x;
       // The container names one model per shape; the variant's own parts are what draw it.
-      const ratio = new Vector3().fromArray(propRatio(record.key));
-      shapes.set(record.key, { parts: chosen, ratio });
       const key = record.key;
-      const list = grouped.get(bucket);
-      if (!list) throw new Error(`Prop bucket '${bucket.bucket}' was not planned`);
-      list.push({
+      if (!shapes.has(key))
+        shapes.set(key, { parts: chosen, ratio: new Vector3().fromArray(propRatio(key)) });
+      const group = grouped.get(bucket);
+      if (!group) throw new Error(`Prop bucket '${bucket.bucket}' was not planned`);
+      const offset = group.list.length * 8;
+      position.toArray(group.placements, offset);
+      quaternion.toArray(group.placements, offset + 3);
+      group.placements[offset + 7] = scalar;
+      group.list.push({
         key,
         placement: record.placement,
-        pose,
         reach: record.reach,
-        ratio,
-        position,
-        quaternion,
+        y: position.y,
         scale: scalar,
       });
       byId.set(record.placement.id, {
@@ -475,12 +486,15 @@ export async function streamProps(options: IPropWorldOptions) {
     },
   );
   if (report.stopped || !options.whileCurrent()) return undefined;
-  const minGateScaleByVariant = gateScales([...grouped.values()].flat(), options);
+  const minGateScaleByVariant = gateScales(
+    [...grouped.values()].flatMap(({ list }) => list),
+    options,
+  );
 
   const cellSize = options.package?.cellSize ?? PROP_CELL_SIZE;
   const assets = options.assets ?? createAssetLoader();
   try {
-    for (const [plan, list] of grouped) {
+    for (const [plan, { list, placements }] of grouped) {
       if (!options.whileCurrent()) {
         for (const world of worlds) world.dispose();
         return undefined;
@@ -493,8 +507,8 @@ export async function streamProps(options: IPropWorldOptions) {
       const models = new Map<string, Group>();
       if (
         !(await compile(list, (record) => {
-          minY = Math.min(minY, record.position.y);
-          maxY = Math.max(maxY, record.position.y);
+          minY = Math.min(minY, record.y);
+          maxY = Math.max(maxY, record.y);
           maxReach = Math.max(maxReach, record.reach);
           if (definitions[record.key]) return;
           const shape = shapes.get(record.key);
@@ -556,15 +570,6 @@ export async function streamProps(options: IPropWorldOptions) {
         for (const world of worlds) world.dispose();
         return undefined;
       }
-      // The container holds the authored pose; the ground the props meet is this machine's, and the
-      // look steps that sink a stone into a slope are `preparePose`'s. So the record the engine
-      // draws is the grounded one, written in the container's own record order.
-      const placements = new Float32Array(list.length * 8);
-      for (const [index, record] of list.entries())
-        placements.set(
-          [...record.position.toArray(), ...record.quaternion.toArray(), record.scale],
-          index * 8,
-        );
       const manifest: IWorldPackage = {
         version: 1,
         extent: plan.extent,

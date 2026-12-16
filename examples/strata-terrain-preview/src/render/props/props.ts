@@ -691,7 +691,7 @@ export function preparePose(
   if (!new Float32Array(model.matrix.elements).every(Number.isFinite))
     throw new Error(`Transform exceeds the renderer range for '${placement.id}'`);
   return {
-    matrix: model.matrix.clone(),
+    matrix: model.matrix,
     grounding,
     clearance,
     cragBaseClearance,

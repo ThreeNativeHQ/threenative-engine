@@ -207,20 +207,22 @@ export function createMeadow(options: IMeadowOptions): IMeadow {
     if (ridges instanceof Mesh) ridges.geometry.computeBoundingBox();
     const rayTop =
       Math.max(top, ridges instanceof Mesh ? (ridges.geometry.boundingBox?.max.y ?? top) : top) + 2;
-    const groundSample = surfaceSampler(field, mesh.matrixWorld);
+    // The horizon disables picking. Outside the upright field only the collider and collar can answer.
+    const groundSample = surfaceSampler(
+      field,
+      mesh.matrixWorld,
+      (x, z) =>
+        ctx.raycast({
+          direction: new Vector3(0, -1, 0),
+          origin: new Vector3(x, top + 2, z),
+          targets: [mesh],
+        })?.point.y ?? null,
+    );
     // Past the walk band's collider the drawn collar is the ground (`farForest.ts`).
     const collarGround = collarSampler(collar);
     const groundAt: PropGroundQuery = (placement, at) => {
       const [x, , z] = at;
-      let visual = groundSample(x, z);
-      if (visual === null) {
-        visual =
-          ctx.raycast({
-            direction: new Vector3(0, -1, 0),
-            origin: new Vector3(x, top + 2, z),
-            targets: [mesh],
-          })?.point.y ?? null;
-      }
+      const visual = groundSample(x, z);
       // The collider ray only where the drawn ground has no answer: it cost 1.2 s of the forest load
       // when it ran for every one of 502,713 placements and its result was then discarded.
       const physical =
@@ -256,14 +258,7 @@ export function createMeadow(options: IMeadowOptions): IMeadow {
           ]) {
             const footX = x + (dx ?? 0);
             const footZ = z + (dz ?? 0);
-            const foot =
-              groundSample(footX, footZ) ??
-              ctx.raycast({
-                direction: new Vector3(0, -1, 0),
-                origin: new Vector3(footX, top + 2, footZ),
-                targets: [mesh],
-              })?.point.y ??
-              null;
+            const foot = groundSample(footX, footZ);
             if (foot !== null) height = Math.min(height, foot);
           }
           height -= (box.max.y - box.min.y) * placement.scale * look.stoneSinkShare;
