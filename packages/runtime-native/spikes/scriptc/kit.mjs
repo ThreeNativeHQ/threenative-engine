@@ -979,12 +979,13 @@ export function nativeKit(out, entry, packages, lifecycle) {
     code = code.replace(/(\b[A-Za-z_$][\w$]*)\s*!==\s*shadowMat\b/g, "$1.uuid !== shadowMat.uuid");
     // Generated node-material wrappers extend Material, not MeshStandardMaterial.
     code = code.replace(/\bconst source=mesh\.material;/g, "const source: Material = mesh.material;");
-    // Static Mesh has one concrete representation; explicit generic spellings instantiate
-    // separate classes that cannot flow into each other. Loading screens keep
-    // Mesh<PlaneGeometry, MeshBasicMaterial> to match loading.ts and stageMeshBaseTraversal.
-    if (!file.fileName.endsWith("/render/loading.ts")) {
-      code = code.replace(/\bMesh\s*<[^<>]*>/g, "Mesh");
-    }
+    // Static Mesh has one concrete, non-generic representation (catalog.mjs stageMesh): explicit
+    // generic spellings do not compile. The loading screen's Mesh<PlaneGeometry, MeshBasicMaterial>
+    // keeps its material type as a cast where it writes basic-material fields.
+    if (file.fileName.endsWith("/render/loading.ts"))
+      code = code.replace(/\b([A-Za-z_$][\w$]*)\.material\.(map|color|needsUpdate)\b/g, "($1.material as MeshBasicMaterial).$2")
+        .replaceAll("geometry: PlaneGeometry", 'geometry: import("three").BufferGeometry');
+    code = code.replace(/\bMesh\s*<[^<>]*>/g, "Mesh");
     // The JS route table is untyped; state the record fields the campaign map reads.
     code = code.replace("title:route[start][2],coord:route[start].slice(0,2)",
       "title:(route[start][2] as string),coord:(route[start].slice(0,2) as number[])");
