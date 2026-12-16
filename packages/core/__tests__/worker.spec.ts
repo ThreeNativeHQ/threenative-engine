@@ -118,6 +118,7 @@ describe("worker game host (PRD-752)", () => {
     ).toThrow(/^TN_CONFIG_MISSING/u);
     expect(container.append).not.toHaveBeenCalled();
     expect(toWorker).toEqual([]);
+    expect(worker.terminate).toHaveBeenCalledTimes(1);
   });
 
   it("hands the page's init record to the worker realm, where the worker's game.start() checks it", async () => {

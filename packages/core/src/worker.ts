@@ -617,9 +617,15 @@ export function startWorkerGame(
   if (documentHost === undefined || windowHost === undefined) {
     throw new Error("TN_WORKER_HOST_REQUIRED: startWorkerGame runs on a page.");
   }
-  // The worker's game checks the same record; checking it here first refuses before a canvas or a
-  // worker thread is set up for a page that was never initialized.
-  const init = assertThreeNativeInit();
+  // The worker's game checks the same record; checking it here first refuses before a canvas exists
+  // or the worker is fed, and ends the worker the page already made for a page never initialized.
+  let init: IThreeNativeInit;
+  try {
+    init = assertThreeNativeInit();
+  } catch (error) {
+    worker.terminate();
+    throw error;
+  }
   // quality-allow: the page host is read by key for the globals it forwards
   const page = windowHost as unknown as Record<string, unknown>;
 
