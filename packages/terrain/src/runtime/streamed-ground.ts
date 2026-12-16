@@ -23,6 +23,9 @@ const RADIUS = 4;
 const COLLIDER_RADIUS = 1;
 /** One frame's tile building, in milliseconds; the rest waits for the next frame. */
 const ADMISSION_MS = 2;
+// Like WorldCells, let the opaque loader spend one frame on admission. Each partially built
+// ring otherwise needs another whole world draw before follow can run again.
+const COVERED_ADMISSION_MS = 16;
 
 /** What one frame of streaming reports into the scene's own state. */
 export interface IStreamedGroundFacts {
@@ -130,7 +133,12 @@ export function addStreamedGround(options: IStreamedGroundOptions): {
   // moves; tile-to-tile seams are core's `maxSeamGap`.
   const collarSeam = { fold: 0, gap: 0, key: "" };
   ctx.beforeRender(() => {
-    tiles.follow(follow.position, new AdmissionBudget(ADMISSION_MS, () => performance.now()));
+    tiles.follow(
+      follow.position,
+      new AdmissionBudget(ctx.canvasLayer.opaque ? COVERED_ADMISSION_MS : ADMISSION_MS, () =>
+        performance.now(),
+      ),
+    );
     stream.centre.value.set(
       Math.floor((follow.position.x + STREAM_TILE / 2) / STREAM_TILE) * STREAM_TILE,
       Math.floor((follow.position.z + STREAM_TILE / 2) / STREAM_TILE) * STREAM_TILE,

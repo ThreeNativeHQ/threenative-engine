@@ -165,3 +165,34 @@ describe("the prop pose", () => {
     expect(crag.matrix.elements[13]).toBeCloseTo(0, 6);
   });
 });
+
+it("composes once even when the ground snap and burial both shift Y", () => {
+  const geometry = cube();
+  const compose = vi.spyOn(Matrix4.prototype, "compose");
+  try {
+    const result = preparePose(
+      geometry,
+      null as never,
+      placement(),
+      undefined,
+      AT_TEN,
+      GROUND_RULES,
+    );
+    expect(result.matrix.elements[13]).toBeCloseTo(9.6);
+    expect(compose).toHaveBeenCalledTimes(1);
+  } finally {
+    compose.mockRestore();
+  }
+});
+it("rejects finite doubles outside the renderer float range", () => {
+  expect(() =>
+    preparePose(
+      cube(),
+      null as never,
+      placement({ position: [1e39, 0, 0] }),
+      undefined,
+      AT_TEN,
+      GROUND_RULES,
+    ),
+  ).toThrow(/renderer range/);
+});

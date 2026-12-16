@@ -139,6 +139,32 @@ and the publishing token is unavailable here.
   consumes sequential random draws conditionally. Impostors already render through the GPU
   and depend on the live materials. These paths and the existing lightmap backend are unchanged.
 
+### Covered terrain and spawn grounding
+
+The preview uses the same ground streaming and placement code as the five starter kits.
+Terrain admission now spends up to 16 ms under the opaque layer and returns to 2 ms when
+visible. This is the separate tile stream, independent of the WorldCells prop budget.
+It keeps every world draw and both unculled warm-up passes.
+
+- With a simulated cost of 0.001 ms per height sample and one visible frame, the test ring
+  reached the full 288 m half-width on draw 4 instead of draw 17. The visible frame admitted
+  two tiles in both runs. This measures the tile queue in isolation. Prop prewarm can still
+  require more frames.
+- The shared pose code composes once and writes vertical corrections to the translation.
+  The snap and burial test went from three compositions to one. Across 431,949 decoded forest
+  records with box geometry and synthetic sloped ground, the old and new paths produced
+  identical matrix elements and clearances. Matrix compositions fell from 864,122 to
+  431,949. This check excludes live placements and uses test geometry.
+- Float32 range validation uses `Math.fround` without allocating a temporary typed array
+  per pose. The overflow test still rejects a finite double outside the renderer range.
+  The 11 focused suites passed 72 tests. The cold median and visual gate remain open.
+
+The PRD-994 held warm-up timeout reproduced in the real-display forest walk
+`pose998-check` at host load 65.79. The held compile timed out at 6,208 ms with 36
+pipelines pending. All startup holds settled, the walk passed with zero pipelines
+created after reveal and GPU p95 was 14.0 ms over 69 samples. This verifies timeout
+recovery under contention. It does not qualify for the load-under-16 comparison.
+
 ## Acceptance criteria
 
 - [ ] Median `timeToReadyMs` under 5,000 ms over 5 cold-profile real-display runs; every loop walk
