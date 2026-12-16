@@ -712,12 +712,14 @@ test("a uniform owned web capture fails the row and retains its receipt", () => 
   }
 });
 
-test("an owned-engine row whose scene needs an unbound import fails at the bundle, not as a pass", () => {
+test("an owned-engine row whose scene needs an unbound import fails at the bundle, not as a pass", async () => {
   const dir = makeTempDirSync("threenative-owned-conformance-");
   try {
     const id = projectId({ root: dir });
     const out = join(dir, "owned-report.json");
-    writeFileSync(join(dir, "package.json"), JSON.stringify({ threenative: { nativeEntry: "fixture.js" } }));
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "owned-conformance-fixture", threenative: { nativeEntry: "fixture.js" } }));
+    writeFileSync(join(dir, "threenative.config.ts"), "export default {};\n");
+    await linkConfigLoader(dir);
     writeFileSync(join(dir, "fixture.js"), 'import { UnboundFixture } from "three"; export default UnboundFixture;\n');
     mkdirSync(join(dir, "web"));
     writeFileSync(join(dir, `web/${id}.png`), PNG.sync.write(new PNG({ width: 2, height: 2 })));
@@ -1873,7 +1875,7 @@ test("a timeout preserves its primary error when compiler cleanup also fails", a
   } finally { rmSync(fixture.dir, { recursive: true, force: true }); }
 });
 
-for (const invalid of [false, true]) test(`the compiler service closes after terminal ${invalid ? "error" : "success"}`, () => {
+for (const invalid of [false, true]) test(`the compiler service closes after terminal ${invalid ? "error" : "success"}`, async () => {
   const dir = makeTempDirSync("threenative-service-cleanup-");
   const events = join(dir, "service-events.jsonl");
   const observer = join(dir, "observer.cjs");
@@ -1881,10 +1883,11 @@ for (const invalid of [false, true]) test(`the compiler service closes after ter
 const cp = require('node:child_process');
 const {appendFileSync} = require('node:fs');
 const {syncBuiltinESMExports} = require('node:module');
+const {isMainThread} = require('node:worker_threads');
 const original = cp.spawn;
 cp.spawn = function(command, args, options) {
   const child = original.apply(this, arguments);
-  if (args?.some(value => String(value).startsWith('--service='))) {
+  if (isMainThread && args?.some(value => String(value).startsWith('--service='))) {
     appendFileSync(${JSON.stringify(events)}, JSON.stringify({phase:'start',pid:child.pid})+'\\n');
     // Keep this test's observer alive until close: a missing terminal stop must be detected.
     child.unref = () => child;
@@ -1894,7 +1897,9 @@ cp.spawn = function(command, args, options) {
 };
 syncBuiltinESMExports();
 `);
-  writeFileSync(join(dir, "package.json"), JSON.stringify({ threenative: { nativeEntry: "game.ts" } }));
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "service-cleanup-fixture", threenative: { nativeEntry: "game.ts" } }));
+  writeFileSync(join(dir, "threenative.config.ts"), "export default {};\n");
+  await linkConfigLoader(dir);
   writeFileSync(join(dir, "game.ts"), invalid ? 'import missing from "cleanup-missing-package"; export default missing;' : 'export default { start() {} };');
   try {
     const proc = run(["--dry-run", "--project", dir, "--out", join(dir, "report.json")], {
