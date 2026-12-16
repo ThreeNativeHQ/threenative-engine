@@ -636,6 +636,8 @@ interface IAssetEntry {
   disposed: boolean;
   kind: AssetKind;
   loaded: boolean;
+  /** True while this request holds the startup path to reveal; a soon->now promotion sets it. */
+  onStartupPath: boolean;
   promise: Promise<unknown>;
   released: boolean;
   /** The most urgent priority any caller asked for; the download starts at it. */
@@ -809,6 +811,9 @@ function assetTraceEnabled(): boolean {
 function performanceNow(): number {
   return globalThis.performance?.now() ?? Date.now();
 }
+
+/** Request ids on the opt-in startup trace, unique across every loader in a scene. */
+let traceRequestId = 0;
 
 function resourcePathOf(url: string): string {
   const slash = url.lastIndexOf("/");
@@ -2055,6 +2060,7 @@ export function createAssetLoader(
       // the scene waits behind every queued prefetch.
       if (!existing.loaded && PRIORITY_ORDER[priority] < PRIORITY_ORDER[existing.priority]) {
         existing.priority = priority;
+        if (priority === "now" && revealedAtMs === undefined) existing.onStartupPath = true;
         if (existing.url !== undefined) assetCache.promote(existing.url, priority);
       }
       return wholeWhen(whole, existing.promise as Promise<T>);
@@ -2092,11 +2098,14 @@ export function createAssetLoader(
     // Opt-in per-asset timing, off by default and free when off: a launch that is slow because of
     // *which* asset is slow cannot be told from the group totals a game logs, and the engine is the
     // only place that sees every settle. Set `globalThis.__TN_ASSET_TRACE__ = true` before boot.
-    const traceStart = assetTraceEnabled() ? performanceNow() : 0;
+    const traced = assetTraceEnabled();
+    const traceStart = traced ? performanceNow() : 0;
+    const traceId = traced ? ++traceRequestId : 0;
     const entry: IAssetEntry = {
       disposed: false,
       kind: kind as AssetKind,
       loaded: false,
+      onStartupPath: traced && revealedAtMs === undefined && priority === "now",
       priority,
       promise: Promise.resolve()
         .then(() => resolveCandidates(path))
@@ -2136,13 +2145,21 @@ export function createAssetLoader(
             files: [{ bytes: weight, url: record.url }, ...auxiliary],
           });
       });
-      if (traceStart !== 0) {
+      if (traced) {
+        const traceEnd = performanceNow();
         console.log(
           `TN_ASSET:${JSON.stringify({
             bytes: weight,
+            clock: "performance",
+            endMs: traceEnd,
+            id: traceId,
             kind,
-            ms: Math.round((performanceNow() - traceStart) * 10) / 10,
+            ms: Math.round((traceEnd - traceStart) * 10) / 10,
+            ...(entry.onStartupPath ? { parent: "reveal" } : {}),
             path,
+            source: resolvedAssets.get(path)?.via ?? "unknown",
+            stage: "asset",
+            startMs: traceStart,
           })}`,
         );
       }

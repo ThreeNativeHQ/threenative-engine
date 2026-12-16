@@ -46,7 +46,7 @@ WGPURenderPipeline PipelineCompilation::get() const {
     return pipeline_;
 }
 
-void PipelineCompilation::complete(WGPURenderPipeline pipeline, const std::string& error, bool replace) {
+void PipelineCompilation::complete(WGPURenderPipeline pipeline, const std::string& error, bool replace, bool cancelled) {
 #ifndef __EMSCRIPTEN__
     std::lock_guard lock(completionMutex_);
 #endif
@@ -57,6 +57,9 @@ void PipelineCompilation::complete(WGPURenderPipeline pipeline, const std::strin
     if (pipeline_) wgpuRenderPipelineRelease(pipeline_);
     pipeline_ = pipeline;
     error_ = error;
+    if (replace) retried_.store(true, std::memory_order_release);
+    outcome_.store(cancelled ? Outcome::Cancelled : (pipeline && error.empty() ? Outcome::Created : Outcome::Refused),
+                   std::memory_order_release);
     status_.store(pipeline && error.empty() ? 1 : -1, std::memory_order_release);
 }
 
@@ -64,7 +67,8 @@ struct PipelineCache::Pending : PipelineCompilation {
     IdKey id;
     bool named;
     WGPUDevice device;
-    Pending(IdKey key, bool named, WGPUDevice device) : id(key), named(named), device(device) {
+    Pending(IdKey key, bool named, WGPUDevice device, uint64_t requestId)
+        : PipelineCompilation(requestId), id(key), named(named), device(device) {
         wgpuDeviceAddRef(device);
         if (id.target.layout) wgpuPipelineLayoutAddRef(id.target.layout);
     }
@@ -84,7 +88,7 @@ PipelineCache::~PipelineCache() {
     workReady_.notify_all();
     for (auto& worker : workers_) if (worker.joinable()) worker.join();
     for (auto& [key, request] : compiling_)
-        if (!request->ready()) request->complete(nullptr, "compile cancelled during shutdown");
+        if (!request->ready()) request->cancel("compile cancelled during shutdown");
 #endif
     for (auto& [key, pipeline] : pipelines_) {
         if (pipeline) wgpuRenderPipelineRelease(pipeline);
@@ -320,7 +324,7 @@ std::shared_ptr<PipelineCompilation> PipelineCache::getAsync(const shader::Stage
     const bool named = vertex.wgsl.id != 0 && (!fragment || fragment->wgsl.id != 0);
     const IdKey id = idKey(vertex, fragment, target);
     const auto ready = [id, named, this](WGPURenderPipeline pipeline) {
-        auto result = std::make_shared<Pending>(id, named, device_);
+        auto result = std::make_shared<Pending>(id, named, device_, nextRequestId_++);
         wgpuRenderPipelineAddRef(pipeline);
         result->complete(pipeline);
         return result;
@@ -334,7 +338,7 @@ std::shared_ptr<PipelineCompilation> PipelineCache::getAsync(const shader::Stage
         return ready(found->second);
     }
     if (const auto found = compiling_.find(key); found != compiling_.end()) return found->second;
-    auto pending = std::make_shared<Pending>(id, named, device_);
+    auto pending = std::make_shared<Pending>(id, named, device_, nextRequestId_++);
     compiling_.emplace(key, pending);
     ++compiles_;
     waste::debugAdd(waste::counters().pipelineCompiles);

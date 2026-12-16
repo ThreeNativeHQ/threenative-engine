@@ -5,7 +5,9 @@
  *
  *   pnpm bench:load --prepare <out> [--kit collectathon]   scaffold from local packages, build
  *   pnpm bench:load --dist <out>/dist [--runs 5] [--network 20000:40] [--json]
- *     [--cpu-profile <file.cpuprofile>]   the first repeat visit's main-thread CPU profile
+ *     [--cpu-profile <file.cpuprofile>] [--asset-trace]
+ *     the first repeat visit's main-thread CPU profile; --asset-trace reports the blocking
+ *     startup interval and its unexplained remainder from the opt-in TN_ASSET trace
  *
  * The server sends the build's `.br` copies with `Content-Encoding: br` and applies the
  * `_headers` file, so the result reads the bytes and cache rules a player gets, not a dev server's.
@@ -29,6 +31,161 @@ export interface ILoadRun {
   readonly requests: number;
   readonly wireBytes: number;
   readonly stages: Readonly<Record<string, number>>;
+  readonly blockingMs?: number;
+  readonly unexplainedMs?: number;
+}
+
+/** One opt-in startup trace record; timestamps are on the page `performance` clock. */
+export interface IStartupTraceRecord {
+  readonly id: string;
+  /** `"reveal"` when startup readiness waits on this record; absent for background work. */
+  readonly parent?: string;
+  readonly stage?: string;
+  readonly startMs: number;
+  readonly endMs?: number;
+  readonly clock?: string;
+}
+
+export interface IStartupCriticalPath {
+  readonly revealMs: number;
+  readonly blockingMs: number;
+  readonly unexplainedMs: number;
+  readonly intervals: readonly { readonly startMs: number; readonly endMs: number }[];
+  readonly required: readonly string[];
+  readonly background: readonly string[];
+  readonly postReveal: readonly string[];
+  readonly unknown: readonly string[];
+}
+
+const roundMs = (value: number): number => Math.round(value * 1000) / 1000;
+
+/**
+ * Union of the waits that hold startup readiness, clipped at the reveal. Overlapping and nested
+ * waits count once; background waits, post-reveal upgrades and unknown clocks count zero.
+ * Malformed records, missing end events and missing dependencies fail closed.
+ */
+export function startupCriticalPath(
+  records: readonly IStartupTraceRecord[],
+  revealMs: number,
+): IStartupCriticalPath {
+  if (!Number.isFinite(revealMs) || revealMs < 0)
+    throw new Error(`TN_LOAD_BENCH_TRACE_REVEAL: missing reveal timestamp (${revealMs}).`);
+  const byId = new Map<string, IStartupTraceRecord>();
+  for (const record of records) {
+    if (typeof record.id !== "string" || record.id === "")
+      throw new Error("TN_LOAD_BENCH_TRACE_INVALID: trace record has no id.");
+    if (byId.has(record.id))
+      throw new Error(`TN_LOAD_BENCH_TRACE_INVALID: duplicate trace record "${record.id}".`);
+    if (typeof record.startMs !== "number" || !Number.isFinite(record.startMs))
+      throw new Error(`TN_LOAD_BENCH_TRACE_MISSING: record "${record.id}" has no start event.`);
+    if (typeof record.endMs !== "number" || !Number.isFinite(record.endMs))
+      throw new Error(`TN_LOAD_BENCH_TRACE_MISSING: record "${record.id}" has no end event.`);
+    if (record.endMs < record.startMs)
+      throw new Error(`TN_LOAD_BENCH_TRACE_INVALID: record "${record.id}" ends before it starts.`);
+    if (record.clock === undefined)
+      throw new Error(`TN_LOAD_BENCH_TRACE_CLOCK: record "${record.id}" has no clock domain.`);
+    if (record.clock !== "performance" && record.clock !== "unknown")
+      throw new Error(
+        `TN_LOAD_BENCH_TRACE_CLOCK: record "${record.id}" is on unsupported clock "${record.clock}".`,
+      );
+    byId.set(record.id, record);
+  }
+  const states = new Map<string, "required" | "background">();
+  const onPath = (id: string, stack: Set<string>): "required" | "background" => {
+    const known = states.get(id);
+    if (known !== undefined) return known;
+    const record = byId.get(id);
+    if (record === undefined)
+      throw new Error(`TN_LOAD_BENCH_TRACE_MISSING: waited-on record "${id}" is missing.`);
+    if (stack.has(id))
+      throw new Error(`TN_LOAD_BENCH_TRACE_CYCLE: trace dependency cycle at "${id}".`);
+    stack.add(id);
+    let state: "required" | "background";
+    if (record.parent === "reveal") state = "required";
+    else if (record.parent === undefined) state = "background";
+    else {
+      if (!byId.has(record.parent))
+        throw new Error(
+          `TN_LOAD_BENCH_TRACE_MISSING: record "${id}" waits on missing record "${record.parent}".`,
+        );
+      state = onPath(record.parent, stack);
+    }
+    stack.delete(id);
+    states.set(id, state);
+    return state;
+  };
+  const required: string[] = [];
+  const background: string[] = [];
+  const postReveal: string[] = [];
+  const unknown: string[] = [];
+  const intervals: { endMs: number; startMs: number }[] = [];
+  for (const record of records) {
+    const state = onPath(record.id, new Set());
+    if (state === "background") {
+      background.push(record.id);
+      if (record.clock === "unknown") unknown.push(record.id);
+      continue;
+    }
+    if (record.clock === "unknown")
+      throw new Error(
+        `TN_LOAD_BENCH_TRACE_CLOCK: required record "${record.id}" has an unknown clock.`,
+      );
+    if (record.startMs >= revealMs) {
+      postReveal.push(record.id);
+      continue;
+    }
+    required.push(record.id);
+    const startMs = Math.max(0, record.startMs);
+    const endMs = Math.min(record.endMs as number, revealMs);
+    if (endMs > startMs) intervals.push({ endMs, startMs });
+  }
+  intervals.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+  const merged: { endMs: number; startMs: number }[] = [];
+  for (const interval of intervals) {
+    const last = merged.at(-1);
+    if (last !== undefined && interval.startMs <= last.endMs)
+      last.endMs = Math.max(last.endMs, interval.endMs);
+    else merged.push({ ...interval });
+  }
+  const blockingMs = merged.reduce((sum, interval) => sum + (interval.endMs - interval.startMs), 0);
+  return {
+    background,
+    blockingMs: roundMs(blockingMs),
+    intervals: merged.map((interval) => ({
+      endMs: roundMs(interval.endMs),
+      startMs: roundMs(interval.startMs),
+    })),
+    postReveal,
+    required,
+    revealMs,
+    unexplainedMs: roundMs(Math.max(0, revealMs - blockingMs)),
+    unknown,
+  };
+}
+
+export function parseTracePayloads(lines: readonly string[]): unknown[] {
+  return lines.map((line) => {
+    try {
+      return JSON.parse(line) as unknown;
+    } catch {
+      throw new Error("TN_LOAD_BENCH_TRACE_INVALID: TN_ASSET payload is not valid JSON.");
+    }
+  });
+}
+
+function traceRecordFromPayload(payload: unknown): IStartupTraceRecord {
+  if (typeof payload !== "object" || payload === null)
+    throw new Error("TN_LOAD_BENCH_TRACE_INVALID: TN_ASSET payload is not an object.");
+  const value = payload as Record<string, unknown>;
+  const parent = value.parent;
+  return {
+    clock: typeof value.clock === "string" ? value.clock : undefined,
+    endMs: typeof value.endMs === "number" ? value.endMs : undefined,
+    id: value.id === undefined ? "" : String(value.id),
+    ...(parent === undefined ? {} : { parent: String(parent) }),
+    stage: typeof value.stage === "string" ? value.stage : undefined,
+    startMs: typeof value.startMs === "number" ? value.startMs : Number.NaN,
+  };
 }
 
 interface IArgs {
@@ -39,6 +196,7 @@ interface IArgs {
   readonly network?: { readonly kbps: number; readonly latencyMs: number };
   readonly json: boolean;
   readonly cpuProfile?: string;
+  readonly assetTrace: boolean;
 }
 
 function parseArgs(argv: readonly string[]): IArgs {
@@ -62,6 +220,7 @@ function parseArgs(argv: readonly string[]): IArgs {
     network = { kbps, latencyMs };
   }
   const args = {
+    assetTrace: argv.includes("--asset-trace"),
     cpuProfile: value("--cpu-profile"),
     dist: value("--dist"),
     json: argv.includes("--json"),
@@ -165,6 +324,7 @@ async function visit(
   network: IArgs["network"],
   cpuProfile?: string,
   marksFile?: string,
+  assetTrace = false,
 ): Promise<ILoadRun & { adapter: string }> {
   const context = await chromium.launchPersistentContext(profile, {
     // TN_LOAD_BENCH_CHROME_ARGS adds browser switches for one experiment, e.g. a Dawn toggle.
@@ -179,13 +339,18 @@ async function visit(
   // logs a hash of every shader module), so a stage can be attributed without rebuilding the game.
   if (process.env.TN_LOAD_BENCH_INIT)
     await context.addInitScript({ path: process.env.TN_LOAD_BENCH_INIT });
+  // --asset-trace turns on the opt-in TN_ASSET correlated records for this visit only.
+  if (assetTrace) await context.addInitScript({ content: "globalThis.__TN_ASSET_TRACE__ = true;" });
   try {
     const page = await context.newPage();
     const stages: Record<string, number> = {};
     let started = 0;
     const marks: string[] = [];
+    const traceLines: string[] = [];
     page.on("console", (message) => {
       const text = message.text();
+      if (assetTrace && text.startsWith("TN_ASSET:"))
+        traceLines.push(text.slice("TN_ASSET:".length));
       if (text.startsWith("TN_")) marks.push(`${Date.now() - started} ${text.slice(0, 240)}`);
       for (const marker of STAGE_MARKERS)
         if (text.startsWith(marker) && stages[marker] === undefined)
@@ -234,7 +399,11 @@ async function visit(
       timeout: 180_000,
     });
     const traffic = { requests, wireBytes };
-    const readyMs = Math.round(await ready.jsonValue());
+    const rawReadyMs = await ready.jsonValue();
+    const readyMs = Math.round(rawReadyMs);
+    const criticalPath = assetTrace
+      ? startupCriticalPath(parseTracePayloads(traceLines).map(traceRecordFromPayload), rawReadyMs)
+      : undefined;
     // TN_LOAD_BENCH_SHOTS=<dir>: the ready frame of every visit, for a visual judge (PRD-860 AC-4).
     if (marksFile !== undefined && process.env.TN_LOAD_BENCH_SHOTS)
       await page.screenshot({
@@ -279,7 +448,16 @@ async function visit(
       if (found === null || found === undefined) return "none";
       return `${found.info?.vendor ?? "?"}/${found.info?.architecture ?? "?"}${found.isFallbackAdapter === true ? "/fallback" : ""}`;
     });
-    return { adapter, arm, readyMs, stages, ...traffic };
+    return {
+      adapter,
+      arm,
+      ...(criticalPath === undefined
+        ? {}
+        : { blockingMs: criticalPath.blockingMs, unexplainedMs: criticalPath.unexplainedMs }),
+      readyMs,
+      stages,
+      ...traffic,
+    };
   } finally {
     await context.close();
   }
@@ -318,6 +496,7 @@ export async function measure(args: IArgs & { dist: string }) {
             args.network,
             first ? profileOut : undefined,
             marks(0),
+            args.assetTrace,
           ),
         );
         runs.push(
@@ -328,9 +507,20 @@ export async function measure(args: IArgs & { dist: string }) {
             args.network,
             first ? undefined : profileOut,
             marks(1),
+            args.assetTrace,
           ),
         );
-        runs.push(await visit(server.url, profile, "repeat", args.network, undefined, marks(2)));
+        runs.push(
+          await visit(
+            server.url,
+            profile,
+            "repeat",
+            args.network,
+            undefined,
+            marks(2),
+            args.assetTrace,
+          ),
+        );
       } finally {
         await rm(profile, { force: true, recursive: true });
       }
@@ -351,6 +541,10 @@ export async function measure(args: IArgs & { dist: string }) {
         .filter((ms): ms is number => ms !== undefined);
       return seen.length === own.length ? median(seen) : undefined;
     };
+    const traced = (field: "blockingMs" | "unexplainedMs") => {
+      const seen = own.map((run) => run[field]).filter((ms): ms is number => ms !== undefined);
+      return seen.length === own.length ? median(seen) : undefined;
+    };
     return {
       medianReadyMs: median(own.map((run) => run.readyMs)),
       minReadyMs: Math.min(...own.map((run) => run.readyMs)),
@@ -359,6 +553,8 @@ export async function measure(args: IArgs & { dist: string }) {
       medianWireKB: Math.round(median(own.map((run) => run.wireBytes)) / 1024),
       runs: own.length,
       stagesMs: Object.fromEntries(STAGE_MARKERS.map((marker) => [marker, stage(marker)])),
+      blockingMs: traced("blockingMs"),
+      unexplainedMs: traced("unexplainedMs"),
     };
   };
   return {
@@ -407,8 +603,7 @@ async function main(): Promise<void> {
     return;
   }
   const line = (name: string, arm: typeof result.first) =>
-    `${name}: median ${arm.medianReadyMs} ms (min ${arm.minReadyMs}, max ${arm.maxReadyMs}, n=${arm.runs}), ` +
-    `${arm.medianRequests} requests, ${arm.medianWireKB} KB on the wire, stages ${JSON.stringify(arm.stagesMs)}`;
+    `${name}: median ${arm.medianReadyMs} ms (min ${arm.minReadyMs}, max ${arm.maxReadyMs}, n=${arm.runs}), ${arm.medianRequests} requests, ${arm.medianWireKB} KB on the wire, stages ${JSON.stringify(arm.stagesMs)}${arm.blockingMs === undefined ? "" : `, critical path ${arm.blockingMs} ms blocking + ${arm.unexplainedMs} ms unexplained`}`;
   process.stdout.write(
     `TN_LOAD_BENCH adapter=${result.adapter} network=${JSON.stringify(result.network)}\n` +
       `${line("first visit", result.first)}\n${line("repeat visit", result.repeat)}\n`,
