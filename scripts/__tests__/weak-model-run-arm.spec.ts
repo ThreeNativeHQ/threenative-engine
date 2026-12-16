@@ -1,5 +1,13 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { makeTempDirSync } from "../../test-support/temp-dir.js";
@@ -112,6 +120,55 @@ describe("run-arm.sh", () => {
         );
       } finally {
         rmSync(installRoot, { recursive: true, force: true });
+      }
+    },
+  );
+
+  // `pnpm test` runs `playwright install chromium`, which updates `.links` and removes stale builds.
+  // With the host cache read-only it hangs on a broken `.links`; with it writable the arm can delete
+  // the host's browsers. The jail gets a private writable root with the matching builds mounted ro.
+  it.skipIf(!canJailArm)(
+    "gives the arm a writable playwright cache without exposing the host's browsers",
+    () => {
+      root = makeTempDirSync("run-arm-");
+      const fakeHome = makeTempDirSync("run-arm-home-");
+      const seen = path.join(root, "game", "seen.txt");
+      const hostBrowser = path.join(fakeHome, ".cache", "ms-playwright", "chromium-1234");
+      mkdirSync(hostBrowser, { recursive: true });
+      writeFileSync(path.join(hostBrowser, "INSTALLATION_COMPLETE"), "ok\n");
+      const manifest = path.join(root, "game", "node_modules", "playwright-core", "browsers.json");
+      mkdirSync(path.dirname(manifest), { recursive: true });
+      writeFileSync(
+        manifest,
+        JSON.stringify({ browsers: [{ name: "chromium", revision: "1234" }] }),
+      );
+      const stub = path.join(root, "leanpi", "bin", "leanpi");
+      mkdirSync(path.dirname(stub), { recursive: true });
+      writeFileSync(
+        stub,
+        `#!/bin/sh\n[ "$1" = trust ] && exit 0\n{\n  test -f "$HOME/.cache/ms-playwright/chromium-1234/INSTALLATION_COMPLETE" && echo browser\n  echo probe > "$HOME/.cache/ms-playwright/probe" 2>/dev/null && echo writable\n  echo x 2>/dev/null >> "$HOME/.cache/ms-playwright/chromium-1234/INSTALLATION_COMPLETE" && echo host-writable || echo host-readonly\n} > ${seen} 2>&1\n`,
+      );
+      chmodSync(stub, 0o755);
+      mkdirSync(path.join(root, "xdg", "leanpi"), { recursive: true });
+      writeFileSync(path.join(root, "xdg", "leanpi", "leanpi.config.yaml"), "{}\n");
+      writeFileSync(path.join(root, "game", "package.json"), "{}");
+
+      try {
+        spawnSync("bash", [SCRIPT, path.join(root, "game"), path.join(root, "out")], {
+          env: {
+            ...process.env,
+            HOME: fakeHome,
+            PATH: `${path.dirname(stub)}:${process.env.PATH}`,
+            ...Object.fromEntries([["WM_XDG", path.join(root, "xdg")]]),
+          },
+          encoding: "utf8",
+        });
+        expect(readFileSync(seen, "utf8")).toBe("browser\nwritable\nhost-readonly\n");
+        expect(readFileSync(path.join(hostBrowser, "INSTALLATION_COMPLETE"), "utf8")).toBe("ok\n");
+        expect(existsSync(path.join(fakeHome, ".cache", "ms-playwright", "probe"))).toBe(false);
+        expect(existsSync(path.join(root, "out", "ms-playwright", "probe"))).toBe(true);
+      } finally {
+        rmSync(fakeHome, { recursive: true, force: true });
       }
     },
   );

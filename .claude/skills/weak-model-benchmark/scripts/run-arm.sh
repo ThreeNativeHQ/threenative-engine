@@ -51,6 +51,26 @@ IDLE="${WM_IDLE_SECONDS:-300}"
 command -v bwrap >/dev/null || { echo "bwrap is required: an arm never runs unisolated" >&2; exit 2; }
 SANDBOX="$(dirname "$GAME")"
 mkdir -p "$OUT/session"
+# Playwright's cache holds browsers a developer already downloaded. Inside the jail it must be
+# writable (`pnpm test` runs `playwright install chromium`, which updates `.links` and clears
+# stale builds) without letting the arm delete the host's browsers. Keep a private writable cache
+# root in the arm's out dir and bind only the browser builds this sandbox's Playwright names,
+# read-only, underneath it. A broken `.links` makes Playwright call every build stale and try to
+# remove the read-only cache, which hangs the install (wm-platformer-8).
+PW_CACHE="$OUT/ms-playwright"
+rm -rf "$PW_CACHE"
+mkdir -p "$PW_CACHE/.links"
+PW_MOUNTS=()
+PW_BROWSERS_JSON="$(find "$GAME/node_modules" -path '*/playwright-core/browsers.json' -print -quit 2>/dev/null || true)"
+if [ -n "$PW_BROWSERS_JSON" ]; then
+  printf '%s' "${PW_BROWSERS_JSON%/browsers.json}" > "$PW_CACHE/.links/threenative"
+  if [ -d "$HOME/.cache/ms-playwright" ]; then
+    for name in $(node -e 'const fs=require("fs");const j=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));const s=new Set();for(const b of j.browsers){const n=String(b.name).replace(/-/g,"_");for(const r of [b.revision,...Object.values(b.revisionOverrides??{})])s.add(n+"-"+r);}console.log([...s].join(" "));' "$PW_BROWSERS_JSON"); do
+      src="$HOME/.cache/ms-playwright/$name"
+      [ -d "$src" ] && PW_MOUNTS+=(--ro-bind-try "$src" "$HOME/.cache/ms-playwright/$name")
+    done
+  fi
+fi
 # ~/.local/bin/leanpi can be a symlink into an install tree under $HOME (a pnpm global, or
 # ~/.local/opt/leanpi). `--tmpfs "$HOME"` hides the target unless the install prefix comes back;
 # binding only the package leaves the .bin shim dangling. The arm also needs the host's node and
@@ -64,11 +84,11 @@ if [ "$(basename "$(dirname "$LEANPI_ROOT")")" = "node_modules" ]; then
 fi
 JAIL=(bwrap --die-with-parent --ro-bind / / --dev-bind /dev /dev --proc /proc --tmpfs /tmp --tmpfs "$HOME"
   "${PREFIX_BIND[@]}"
+  --bind "$PW_CACHE" "$HOME/.cache/ms-playwright" "${PW_MOUNTS[@]}"
   --bind "$LEANPI_ROOT" "$LEANPI_ROOT"
   --ro-bind "$(dirname "$(command -v leanpi)")" "$(dirname "$(command -v leanpi)")"
   --ro-bind-try "$HOME/.nvm" "$HOME/.nvm"
   --ro-bind-try "$HOME/.config/leanpi" "$HOME/.config/leanpi"
-  --ro-bind-try "$HOME/.cache/ms-playwright" "$HOME/.cache/ms-playwright"
   --bind-try "$HOME/.local/share/pnpm" "$HOME/.local/share/pnpm"
   --bind "$XDG" "$XDG" --bind "$SANDBOX" "$SANDBOX" --bind "$OUT/session" "$OUT/session"
   --chdir "$GAME")
