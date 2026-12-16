@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
+import { loadProjectConfig } from "../scripts/project-config.mjs";
 
 function projectError(code, message) {
   return new Error(`${code}: ${message}`);
@@ -51,8 +52,22 @@ export function resolveParityProject(projectArgument) {
   };
 }
 
+/**
+ * The parity project with its config loaded and validated by the project's own create-threenative,
+ * as its build does: the generated scene writes the init record game.start() checks only for that.
+ */
+export async function loadParityProject(projectArgument) {
+  const project = resolveParityProject(projectArgument);
+  return { ...project, game: (await loadProjectConfig(project.root)).app.name };
+}
+
 export function writeProjectScene(project, output) {
+  if (typeof project.game !== "string") {
+    throw projectError("TN_CONFIG_MISSING", "a parity scene starts only a project from loadParityProject");
+  }
   const source = `import game from ${JSON.stringify(project.entry)};
+
+globalThis.__TN_INIT__ = ${JSON.stringify({ route: "project", game: project.game })};
 
 export async function startScene(canvas) {
   if (!game || typeof game.start !== "function") {

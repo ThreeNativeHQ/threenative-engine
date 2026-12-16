@@ -104,7 +104,8 @@ test("should fail when a declared test target is not executed", () => {
   // MetaHuman facial rig bindings contract; +1 for VQ07's surface acquisition status contract.; +1 for the desktop CSS UI overlay contract.; +1 for PRD-645's ray-batch probe contract. +2 for PRD-842's host shim bootstrap, WebGPU wrapper and image decode teardown contracts.
   // Bump alongside any new add_executable contract target.
   // PRD-979 added a native HTTP stream queue contract alongside the transient attachment test.
-  assert.equal(discovered.length, 57);
+  // PRD-993 added the native derived-asset store contract.
+  assert.equal(discovered.length, 58);
   assert.ok(discovered.includes("threenative-http-stream-queue-test"));
   const missingExposure = { ...executionContracts };
   Reflect.deleteProperty(missingExposure, "threenative-exposure-graph-test");

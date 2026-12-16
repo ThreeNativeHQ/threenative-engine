@@ -1,3 +1,4 @@
+import "../../../test-support/project-init.js";
 import { readFileSync } from "node:fs";
 import { Group, PerspectiveCamera } from "three";
 import { Fn } from "three/tsl";

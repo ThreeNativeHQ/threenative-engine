@@ -1,3 +1,4 @@
+import "../../../test-support/project-init.js";
 import type { Vector2 } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { installApplicationLifecycle, quitGame } from "../src/app-lifecycle.js";

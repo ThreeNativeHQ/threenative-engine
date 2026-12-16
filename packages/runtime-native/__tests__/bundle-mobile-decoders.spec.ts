@@ -6,6 +6,7 @@ import { runInNewContext } from "node:vm";
 import { type CompressedTexture, RGBA_ASTC_4x4_Format } from "three";
 import type { KTX2Loader } from "three/addons/loaders/KTX2Loader.js";
 import { expect, test, vi } from "vitest";
+import { linkConfigLoader } from "../../../test-support/config-loader.js";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 
 const run = promisify(execFile);
@@ -21,6 +22,8 @@ async function project(): Promise<string> {
   await mkdir(path.join(three, "examples/jsm/libs"), { recursive: true });
   await symlink(viteInstall, path.join(root, "node_modules/vite"));
   await writeFile(path.join(root, "package.json"), '{"name":"decoders","type":"module"}\n');
+  await writeFile(path.join(root, "threenative.config.ts"), "export default {};\n");
+  await linkConfigLoader(root);
   await writeFile(path.join(three, "package.json"), '{"name":"three","type":"module"}\n');
   await writeFile(
     path.join(three, "examples/jsm/loaders/KTX2Loader.js"),

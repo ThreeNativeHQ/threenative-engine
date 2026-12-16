@@ -1,5 +1,6 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
+import { createWebBrandPlugin } from "create-threenative";
 import { defineConfig } from "vite";
 
 /**
@@ -10,5 +11,5 @@ import { defineConfig } from "vite";
  * `src/ui/Inventory.tsx` and the same `src/ui/hud.css`, so the CSS those two produce is one artifact.
  */
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [createWebBrandPlugin(), react(), tailwindcss()],
 });

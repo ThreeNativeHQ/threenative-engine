@@ -604,7 +604,7 @@
     {
       "id": "engine",
       "name": "Engine",
-      "default": "owned C++ engine",
+      "default": "owned C++ engine, set in `threenative.config.ts`, which every game needs (`TN_CONFIG_MISSING`)",
       "override": "`engine: \"threejs\"` only when the user asks",
       "marker": "TN_NATIVE_ENGINE_UNBOUND",
       "kits": "all"

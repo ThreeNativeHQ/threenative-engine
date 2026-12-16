@@ -488,7 +488,18 @@ async function importConfig(
     try {
       await access(sourcePath);
     } catch {
-      return undefined;
+      // A game with no config took every default in silence: its web build served raw models while
+      // the native bundle cooked them, and the cook's flatten pass removed the named groups the game
+      // looked up, because only the config's `assets.models.compact.protectedNames` guards a name.
+      configFailure(
+        "TN_CONFIG_MISSING",
+        loadingContext(
+          cwd,
+          sourcePath,
+          `create '${sourcePath}' with: import type { IThreeNativeConfig } from "@threenative/core"; const config: IThreeNativeConfig = {}; export default config; (or scaffold a project with 'npx create-threenative'); put threenative() from "create-threenative" in the plugins of vite.config.ts; then rerun ${CONFIG_BUILD_COMMAND}`,
+        ),
+        "threenative.config.ts is missing, and a game does not start or build without it.",
+      );
     }
   }
 

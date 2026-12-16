@@ -330,6 +330,7 @@ async function main(): Promise<void> {
     "scripts/fluid-collision-proof.ts",
     "scripts/verify-fluid-collision-native.ts",
     "packages/runtime-native/scripts/bundle.mjs",
+    "packages/runtime-native/scripts/project-config.mjs",
   ];
   execFileSync("git", ["ls-files", "--error-unmatch", "--", ...inputs], { cwd: root });
   assert.equal(

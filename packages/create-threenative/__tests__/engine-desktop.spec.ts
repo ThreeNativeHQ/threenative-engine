@@ -3,6 +3,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { copyFile, cp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { linkConfigLoader } from "../../../test-support/config-loader.js";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { bundleNativeEngine } from "../../runtime-native/scripts/bundle-native-engine.mjs";
 import {
@@ -42,7 +43,11 @@ describe("engine: native on desktop", () => {
       const root = await temp("threenative-installed-bundler-");
       const native = path.join(root, "packages/runtime-native");
       await mkdir(path.join(native, "scripts"), { recursive: true });
-      for (const name of ["bundle-native-engine.mjs", "package-engine-desktop.mjs"])
+      for (const name of [
+        "bundle-native-engine.mjs",
+        "package-engine-desktop.mjs",
+        "project-config.mjs",
+      ])
         await copyFile(
           path.resolve("packages/runtime-native/scripts", name),
           path.join(native, "scripts", name),
@@ -58,6 +63,9 @@ describe("engine: native on desktop", () => {
           type: "module",
         }),
       );
+      // packageEngineDesktop bundles a project, which needs a config its create-threenative loads.
+      await writeFile(path.join(root, "threenative.config.ts"), "export default {};\n");
+      await linkConfigLoader(root);
       if (state === "consumer-git" || state === "dirty-engine") {
         execFileSync("git", ["init", "--quiet", root]);
         execFileSync("git", ["add", "."], { cwd: root });
@@ -152,10 +160,11 @@ describe("engine: native on desktop", () => {
     const root = await temp("threenative-installed-facades-");
     const native = path.join(root, "node_modules/@threenative/runtime-native");
     await mkdir(path.join(native, "scripts"), { recursive: true });
-    await copyFile(
-      path.resolve("packages/runtime-native/scripts/bundle-native-engine.mjs"),
-      path.join(native, "scripts/bundle-native-engine.mjs"),
-    );
+    for (const name of ["bundle-native-engine.mjs", "project-config.mjs"])
+      await copyFile(
+        path.resolve("packages/runtime-native/scripts", name),
+        path.join(native, "scripts", name),
+      );
     await cp(
       path.resolve("packages/runtime-native/src/engine/player"),
       path.join(native, "src/engine/player"),

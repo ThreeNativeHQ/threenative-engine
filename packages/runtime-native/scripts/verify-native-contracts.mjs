@@ -138,6 +138,9 @@ export const executionContracts = {
   "threenative-local-storage-test": {
     invocations: [{ args: [], passLine: "local_storage bindings: all assertions passed" }],
   },
+  "threenative-derived-asset-store-test": {
+    invocations: [{ args: [], passLine: "native derived-asset store contract passed" }],
+  },
   "threenative-physics-actuation-bindings-test": {
     invocations: [{ args: [], passLine: "native physics actuation bindings passed" }],
   },

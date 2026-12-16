@@ -1,3 +1,4 @@
+import "../../../test-support/project-init.js";
 import { DirectionalLight, Mesh, MeshBasicMaterial, SphereGeometry } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 

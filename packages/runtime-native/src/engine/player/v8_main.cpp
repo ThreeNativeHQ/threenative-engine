@@ -56,6 +56,8 @@
 #include "engine/player/gamepads.h"
 #include "engine/player/run.h"
 #include "engine/player/replay_storage.h"
+#include "storage/derived_asset_store.h"
+#include "storage/local_storage.h"
 #include "runtime_scripts.h"
 #include "mystral/platform/input.h"
 #include "mystral/platform/crash_policy.h"
@@ -307,6 +309,7 @@ class V8Game {
     void deliverWindowInput(v8::Local<v8::Context> ctx);
     inspect::Endpoint* endpoint_ = nullptr;
     std::string assetPath_;
+    std::unique_ptr<mystral::storage::DerivedAssetStore> derivedAssets_;
     std::vector<uint8_t> assetBytes_;
     assets::Package assets_;
     shader::graph::Node post_;
@@ -352,6 +355,10 @@ class V8Game {
     static void setGpuTimer(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void setPresentationHeld(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void surfaceSize(const v8::FunctionCallbackInfo<v8::Value>& info);
+    /** PRD-993: the app-private memo store bridge behind core's ctx.assets.memo. */
+    static void assetMemoRead(const v8::FunctionCallbackInfo<v8::Value>& info);
+    static void assetMemoWrite(const v8::FunctionCallbackInfo<v8::Value>& info);
+    static void assetMemoDelete(const v8::FunctionCallbackInfo<v8::Value>& info);
     v8::Local<v8::Value> adapterValue();
   public:
     void setAdapter(std::vector<std::pair<std::string, std::string>> info) { adapterInfo_ = std::move(info); }
@@ -775,6 +782,97 @@ void V8Game::loadAsset(const v8::FunctionCallbackInfo<v8::Value>& info) {
     record->Set(ctx, v8str(isolate, "bytes"), v8::Number::New(isolate, static_cast<double>(entry->size))).Check();
     record->Set(ctx, v8str(isolate, "url"), v8str(isolate, game.assetPath_ + "#" + path)).Check();
     info.GetReturnValue().Set(record);
+}
+
+void V8Game::assetMemoRead(const v8::FunctionCallbackInfo<v8::Value>& info) {
+    auto& game = *static_cast<V8Game*>(info.Data().As<v8::External>()->Value());
+    auto* isolate = info.GetIsolate();
+    auto ctx = isolate->GetCurrentContext();
+    auto result = v8::Object::New(isolate);
+    const auto answer = [&](const char* status, const std::string& reason) {
+        result->Set(ctx, v8str(isolate, "status"), v8str(isolate, status)).Check();
+        if (!reason.empty())
+            result->Set(ctx, v8str(isolate, "reason"), v8str(isolate, reason)).Check();
+        info.GetReturnValue().Set(result);
+    };
+    if (info.Length() != 1 || !info[0]->IsString()) return answer("unavailable", "invalid-key");
+    if (!game.derivedAssets_) return answer("unavailable", "store-unavailable");
+    v8::String::Utf8Value keyValue(isolate, info[0]);
+    auto read = game.derivedAssets_->read(std::string(*keyValue, keyValue.length()));
+    switch (read.status) {
+        case mystral::storage::DerivedAssetReadResult::Status::Hit: {
+            auto buffer = v8::ArrayBuffer::New(isolate, read.bytes.size());
+            if (!read.bytes.empty()) std::memcpy(buffer->Data(), read.bytes.data(), read.bytes.size());
+            result->Set(ctx, v8str(isolate, "status"), v8str(isolate, "hit")).Check();
+            result->Set(ctx, v8str(isolate, "bytes"), buffer).Check();
+            break;
+        }
+        case mystral::storage::DerivedAssetReadResult::Status::Miss:
+            answer("miss", read.reason);
+            break;
+        case mystral::storage::DerivedAssetReadResult::Status::Rejected:
+            answer("rejected", read.reason);
+            break;
+        case mystral::storage::DerivedAssetReadResult::Status::Unavailable:
+            answer("unavailable", read.reason);
+            break;
+    }
+    info.GetReturnValue().Set(result);
+}
+
+void V8Game::assetMemoWrite(const v8::FunctionCallbackInfo<v8::Value>& info) {
+    auto& game = *static_cast<V8Game*>(info.Data().As<v8::External>()->Value());
+    auto* isolate = info.GetIsolate();
+    auto ctx = isolate->GetCurrentContext();
+    auto result = v8::Object::New(isolate);
+    const auto answer = [&](const char* status, const std::string& reason, size_t bytes, size_t evicted) {
+        result->Set(ctx, v8str(isolate, "status"), v8str(isolate, status)).Check();
+        result->Set(ctx, v8str(isolate, "bytes"), v8::Number::New(isolate, static_cast<double>(bytes))).Check();
+        result->Set(ctx, v8str(isolate, "evicted"), v8::Number::New(isolate, static_cast<double>(evicted))).Check();
+        if (!reason.empty())
+            result->Set(ctx, v8str(isolate, "reason"), v8str(isolate, reason)).Check();
+        info.GetReturnValue().Set(result);
+    };
+    if (info.Length() != 2 || !info[0]->IsString()) return answer("unavailable", "invalid-args", 0, 0);
+    if (!game.derivedAssets_) return answer("unavailable", "store-unavailable", 0, 0);
+    v8::String::Utf8Value keyValue(isolate, info[0]);
+    const std::string key(*keyValue, keyValue.length());
+    const void* data = nullptr;
+    size_t size = 0;
+    if (info[1]->IsArrayBuffer()) {
+        auto buffer = info[1].As<v8::ArrayBuffer>();
+        data = buffer->Data();
+        size = buffer->ByteLength();
+    } else if (info[1]->IsArrayBufferView()) {
+        auto view = info[1].As<v8::ArrayBufferView>();
+        data = static_cast<const uint8_t*>(view->Buffer()->Data()) + view->ByteOffset();
+        size = view->ByteLength();
+    } else {
+        return answer("unavailable", "invalid-bytes", 0, 0);
+    }
+    auto write = game.derivedAssets_->write(key, data, size);
+    switch (write.status) {
+        case mystral::storage::DerivedAssetWriteResult::Status::Stored:
+            answer("stored", "", write.bytes, write.evicted);
+            break;
+        case mystral::storage::DerivedAssetWriteResult::Status::OverBudget:
+            answer("over-budget", write.reason, write.bytes, write.evicted);
+            break;
+        case mystral::storage::DerivedAssetWriteResult::Status::Unavailable:
+            answer("unavailable", write.reason, write.bytes, write.evicted);
+            break;
+    }
+}
+
+void V8Game::assetMemoDelete(const v8::FunctionCallbackInfo<v8::Value>& info) {
+    auto& game = *static_cast<V8Game*>(info.Data().As<v8::External>()->Value());
+    auto* isolate = info.GetIsolate();
+    bool removed = false;
+    if (info.Length() == 1 && info[0]->IsString() && game.derivedAssets_) {
+        v8::String::Utf8Value keyValue(isolate, info[0]);
+        removed = game.derivedAssets_->remove(std::string(*keyValue, keyValue.length()));
+    }
+    info.GetReturnValue().Set(v8::Boolean::New(isolate, removed));
 }
 
 void V8Game::waitForRenderer(const v8::FunctionCallbackInfo<v8::Value>& info) {
@@ -1840,6 +1938,36 @@ bool V8Game::start(const std::string& path, std::string& error) {
               v8::Function::New(ctx, &setPresentationHeld, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "surfaceSize"), v8::Function::New(ctx, &surfaceSize, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "presentMode"), v8str(isolate_, player::presentModeName())).Check();
+    {
+        // PRD-993: the app-private derived-asset store under the platform storage directory, keyed
+        // by the game bundle's canonical path; the build identity is the bundle's content hash, so a
+        // new bundle never reads an old bundle's generated arrays.
+        std::error_code pathError;
+        const std::string canonical =
+            std::filesystem::weakly_canonical(path, pathError).string();
+        derivedAssets_ = std::make_unique<mystral::storage::DerivedAssetStore>(
+            mystral::storage::DerivedAssetStore::storageRoot(mystral::storage::LocalStorage::getStorageDirectory(),
+                                                    pathError ? path : canonical));
+        const std::string buildDigest = mystral::storage::DerivedAssetStore::digestHex(
+            mystral::storage::DerivedAssetStore::digest64(
+                reinterpret_cast<const uint8_t*>(bundleSource.data()), bundleSource.size()));
+        ctx->Global()
+            ->Set(ctx, v8str(isolate_, "__TN_ASSET_BUILD_ID__"),
+                  v8str(isolate_, "native-" + buildDigest))
+            .Check();
+        if (const char* memoSetting = flags::read<flags::AssetMemo>();
+            memoSetting != nullptr && std::string(memoSetting) == "0")
+            ctx->Global()
+                ->Set(ctx, v8str(isolate_, "__TN_ASSET_MEMO_BYPASS__"), v8::True(isolate_))
+                .Check();
+        for (const auto& [name, callback] : {std::pair{"__tnAssetMemoRead", &assetMemoRead},
+                                             std::pair{"__tnAssetMemoWrite", &assetMemoWrite},
+                                             std::pair{"__tnAssetMemoDelete", &assetMemoDelete}})
+            ctx->Global()
+                ->Set(ctx, v8str(isolate_, name),
+                      v8::Function::New(ctx, callback, self).ToLocalChecked())
+                .Check();
+    }
     v8::Local<v8::Script> script;
     v8::ScriptOrigin origin(
 #if V8_MAJOR_VERSION < 12

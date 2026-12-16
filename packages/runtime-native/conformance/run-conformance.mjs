@@ -47,7 +47,7 @@ import { runAndroidMultitouchProof, shouldRunAndroidMultitouch } from "./parity-
 import {
   createProjectRegistry,
   projectId,
-  resolveParityProject,
+  loadParityProject,
   writeProjectScene,
 } from "./project-mode.mjs";
 
@@ -2949,7 +2949,7 @@ async function main(argv = process.argv.slice(2)) {
     throw new Error(`Invalid conformance registry:\n- ${baseRegistryErrors.join("\n- ")}`);
   }
   const projectArgument = valueAfter(argv, "--project");
-  const project = projectArgument ? resolveParityProject(projectArgument) : null;
+  const project = projectArgument ? await loadParityProject(projectArgument) : null;
   const projectScene = join(
     runtimeRoot,
     `artifacts/conformance/project-scene${project ? `-${projectId(project)}` : ""}.js`,

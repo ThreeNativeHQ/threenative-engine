@@ -6,6 +6,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { runInNewContext } from "node:vm";
 import { expect, test } from "vitest";
+import { linkConfigLoader } from "../../../test-support/config-loader.js";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 
 const run = promisify(execFile);
@@ -65,6 +66,12 @@ test("bundles one copy of three when a linked package resolves its own", async (
     path.join(project, "package.json"),
     '{"name":"three-identity-proof","type":"module"}\n',
   );
+  // `threenative build` passes the config's `app.name` as `--game-name`; the record reads the config itself.
+  await writeFile(
+    path.join(project, "threenative.config.ts"),
+    `export default { app: { name: ${JSON.stringify(GAME_NAME)} } };\n`,
+  );
+  await linkConfigLoader(project);
   await writeFile(
     path.join(engine, "package.json"),
     '{"main":"index.js","name":"linked-render","type":"module"}\n',
@@ -130,6 +137,8 @@ export default {
   // PRD-905: a native bundle names the game and the engine drawing it, ahead of every game module
   // and with a quote in the name escaped, so an event reported from it is not "unknown".
   expect(context.__TN_GAME__).toBe(GAME_NAME);
+  // The init record core's game.start() checks: this bundle came through the project's config.
+  expect(context.__TN_INIT__).toEqual({ game: GAME_NAME, route: "project" });
   expect(context.__TN_ENGINE__).toBe("threenative");
   expect(context.__TN_BUILD_ID__).toBe("native");
   expect(JSON.parse(String(context.tnThreeIdentity))).toEqual({

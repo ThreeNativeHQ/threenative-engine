@@ -380,11 +380,14 @@ export interface IAssetLoader {
    */
   openTextureResidency?(): void;
   /**
-   * Generated content kept between runs (PRD-860): returns what `build` returned the last time this
-   * build of the game ran, read from disk, and calls `build` only when nothing is stored. Use it for
-   * seeded work that is the same every run, such as placement lists, painted sky pixels or terrain
-   * heights. The value is named typed arrays. A new build regenerates. On the dev server and on a
-   * native host `build` runs every time, and `TN_ASSET_MEMO` says why.
+   * Generated content kept between runs (PRD-860, PRD-993): returns what `build` returned the last
+   * time this build of the game ran, read from disk, and calls `build` only when nothing is stored.
+   * Use it for seeded work that is the same every run, such as placement lists, painted sky pixels
+   * or terrain heights. The value is named typed arrays. A new build regenerates. On the web the
+   * store is CacheStorage; on a native host it is a bounded app-private derived-asset store.
+   * `options.identity` keys a caller's dependencies, `options.bypass` (or `__TN_ASSET_MEMO_BYPASS__`,
+   * native `TN_ASSET_MEMO=0`) forces a rebuild, and `TN_ASSET_MEMO` reports every hit, miss,
+   * rejection or write failure.
    *
    * @example const { pixels } = await ctx.assets.memo("sky", () => ({ pixels: paintSky() }));
    */
@@ -647,6 +650,8 @@ interface IAssetEntry {
   value?: unknown;
   /** The `.ktx2` Range streams this asset opened or joined; each stays shared until no owner holds it. */
   streams?: Set<string>;
+  /** Opt-in startup trace id of this request; 0 when tracing is off. */
+  traceId: number;
 }
 
 /** The candidate urls for a logical path, and the pipeline that produced them. */
@@ -1985,8 +1990,8 @@ export function createAssetLoader(
     return typeof bytes === "number" && Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
   };
 
-  const MAX_COARSE_BYTE_RATIO = 0.75;
-  const MIN_COARSE_RATIO_BYTES = 65_536;
+  const maxCoarseByteRatio = 0.75;
+  const minCoarseRatioBytes = 65_536;
 
   /** A model's coarse companion (PRD-860 Phase 3), when the cook wrote one and streaming is on. */
   const coarseOf = async (path: string): Promise<{ bytes: number; url: string } | undefined> => {
@@ -2001,9 +2006,9 @@ export function createAssetLoader(
         ? entry.bytes
         : 0;
     if (
-      fullBytes >= MIN_COARSE_RATIO_BYTES &&
+      fullBytes >= minCoarseRatioBytes &&
       coarse.bytes > 0 &&
-      coarse.bytes >= fullBytes * MAX_COARSE_BYTE_RATIO
+      coarse.bytes >= fullBytes * maxCoarseByteRatio
     )
       return undefined;
     return { bytes: coarse.bytes, url: resolvePath(basePath, coarse.output) };
@@ -2116,6 +2121,7 @@ export function createAssetLoader(
           }),
         ),
       released: false,
+      traceId,
     };
     entry.promise = entry.promise.then((value) => {
       entry.loaded = true;
@@ -2440,6 +2446,8 @@ export function createAssetLoader(
               dracoLoader.setDecoderPath(resolvePath(basePath, "draco/"));
               loader.setDRACOLoader(dracoLoader);
             }
+            const traceParse = owner.traceId > 0;
+            const parseStart = traceParse ? performanceNow() : 0;
             const value = await new Promise<T>((resolve, reject) =>
               loader.parse(data, resourcePathOf(fileUrl), resolve as never, reject),
             );
@@ -2449,6 +2457,24 @@ export function createAssetLoader(
             if (root !== undefined) widenQuantizedPositions(root);
             // And a normalized scalar is a trap for the WebGPU pipeline. See `widenNormalizedScalars`.
             if (root !== undefined) widenNormalizedScalars(root);
+            if (traceParse) {
+              const parseEnd = performanceNow();
+              console.log(
+                `TN_ASSET:${JSON.stringify({
+                  clock: "performance",
+                  endMs: parseEnd,
+                  id: ++traceRequestId,
+                  kind: "model",
+                  ms: Math.round((parseEnd - parseStart) * 10) / 10,
+                  // Only a required startup parse may wait on the asset record; a background or
+                  // post-reveal-upgrade parse stays parentless so it can never orphan a parent.
+                  ...(streamedUpgrade || !owner.onStartupPath ? {} : { parent: owner.traceId }),
+                  path,
+                  stage: "parse",
+                  startMs: parseStart,
+                })}`,
+              );
+            }
             // Built here, after both widenings, so the derived levels share the widened base
             // attributes instead of pinning the quantized ones.
             if (root !== undefined && discreteLod !== undefined)

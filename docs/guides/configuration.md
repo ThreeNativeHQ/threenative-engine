@@ -4,6 +4,19 @@ Set your game's name, icon, display and renderer options, then build and check a
 
 ## Project config
 
+Every game has a `threenative.config.ts`, and `vite.config.ts` lists `threenative()` from
+`create-threenative` first in its plugins. A game without them does not build or start: the CLI
+fails with `TN_CONFIG_MISSING`. `game.start()` fails the same way, before it makes a renderer, when
+the page has no `__TN_INIT__` record. The plugin and `threenative build` write that record from the
+config. The native bundlers write it only after the project's own `create-threenative` loads and
+validates the config. A config that does not load or validate stops the build with its
+`TN_CONFIG_*` code, and a project with no `create-threenative` stops with `TN_CONFIG_LOADER_MISSING`.
+A project that only installed `@threenative/core` has no record. Every generated project
+already has both. To add them to an older project, create the file (`export default {}` is enough)
+and add the plugin. `threenative doctor` reports the `project config` check. A one-file HTML page
+with no project uses [Zero Build](zero-build.md), or declares the standalone route as the
+[no-build guide](no-build.md) shows.
+
 `threenative.config.ts` exports an `IThreeNativeConfig`, so your editor completes and type-checks
 it. The game reads renderer and display settings through `renderer: config.renderer` and
 `display: config.display`. These are the main fields from the generated file:
