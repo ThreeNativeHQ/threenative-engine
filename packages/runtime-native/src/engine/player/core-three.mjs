@@ -19,7 +19,7 @@ import { defineFloat16BufferAttribute, defineTypedBufferAttribute, defineUploadC
 import { defineEdgesGeometry } from "../../../../three-native/src/edges-geometry.ts";
 import { defineLayeredTargets } from "../../../../three-native/src/render-target.ts";
 import { defineUnsupportedFieldWarnings } from "../../../../three-native/src/unsupported-fields.ts";
-import unsupportedFields from "../../../../three-native/api/unsupported-fields.json" with { type: "json" };
+import { UNSUPPORTED_FIELDS } from "../../../../three-native/src/unsupported-field-table.ts";
 // Identity-preserving imports over the V8 adapter, never upstream Three.js.
 import { audio } from "./core-audio.mjs";
 export const {
@@ -450,7 +450,7 @@ export { Material };
 
 // A write to a renderer field the engine ignores warns once (TN_NATIVE_FIELD_UNSUPPORTED), as on Wasm. The
 // layered render targets are exports, not globals; core-webgpu.mjs covers the node materials.
-defineUnsupportedFieldWarnings(unsupportedFields, { __proto__: globalThis, CubeRenderTarget, RenderTarget3D });
+defineUnsupportedFieldWarnings(UNSUPPORTED_FIELDS, { __proto__: globalThis, CubeRenderTarget, RenderTarget3D });
 
 // three's blending constant "use the material's own blending" (constants.js). It is a value in three,
 // not an engine class, so it has no catalog entry; `new BlendMode(MaterialBlending)` names it.

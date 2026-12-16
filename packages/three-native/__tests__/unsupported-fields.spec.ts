@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { UNSUPPORTED_FIELDS } from "../src/unsupported-field-table.js";
 import {
   defineUnsupportedFieldWarnings,
   resetUnsupportedFieldWarnings,
@@ -16,11 +17,11 @@ describe("defineUnsupportedFieldWarnings", () => {
   beforeEach(resetUnsupportedFieldWarnings);
 
   // One class per group: a material, a texture and a render target.
-  const table = {
-    CubeRenderTarget: { samples: null },
-    DataTexture: { premultiplyAlpha: false },
-    MeshBasicMaterial: { alphaMap: null, wireframe: false },
-  };
+  const table = [
+    ["CubeRenderTarget", { samples: null }],
+    ["DataTexture", { premultiplyAlpha: false }],
+    ["MeshBasicMaterial", { alphaMap: null, wireframe: false }],
+  ] as const;
   const classes = () => ({
     CubeRenderTarget: class {},
     DataTexture: class {},
@@ -80,18 +81,15 @@ describe("defineUnsupportedFieldWarnings", () => {
   });
 
   it("skips a class the engine does not bind", () => {
-    expect(defineUnsupportedFieldWarnings({ Nope: { x: null } }, {}, vi.fn())).toEqual([]);
+    expect(defineUnsupportedFieldWarnings([["Nope", { x: null }]], {}, vi.fn())).toEqual([]);
   });
 });
 
-describe("api/unsupported-fields.json", () => {
+describe("src/unsupported-field-table.ts", () => {
   const baseline = new Set(
     JSON.parse(readFileSync(api("tests/compatibility/sweep-baseline.json"), "utf8")) as string[],
   );
-  const table = JSON.parse(readFileSync(api("api/unsupported-fields.json"), "utf8")) as Record<
-    string,
-    Record<string, unknown>
-  >;
+  const table: Record<string, Record<string, unknown>> = Object.fromEntries(UNSUPPORTED_FIELDS);
 
   it("lists only gaps the baseline holds, so a fixed field leaves the table", () => {
     for (const [name, fields] of Object.entries(table))
