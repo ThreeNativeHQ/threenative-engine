@@ -120,13 +120,14 @@ const assertReport = (run, name) => {
 // threads stay at or below 0; every other thread keeps the priority it started with (PRD-986).
 const raised = await placement(undefined);
 assertReport(raised, "default");
-assert(raised.background.length > 0, "the player has known background threads");
+assert(raised.others.length > 0, "the player has threads that are neither frame-critical nor known background");
+// The sweep lowers to nice +10: no thread the player did not name reads +10 (a library thread that lowers
+// itself, e.g. the engine's disk and trace queues at 19, keeps its own priority, not the sweep's).
+for (const t of raised.others)
+  assert(raised.startNice >= 10 || t.nice !== 10, `thread ${t.tid} (${t.comm}) is not known background work and keeps its own priority: reads nice ${t.nice}, started at ${raised.startNice}`);
+assert(raised.background.length > 0, `the player has known background threads: ${raised.others.map((t) => t.comm).join(",")}`);
 assert(raised.background.some((t) => t.comm === "tn-bg-audio"), `the audio decode worker names itself tn-bg-audio: ${raised.background.map((t) => t.comm)}`);
 for (const t of raised.background) assert(t.nice >= 10, `background ${t.pid}/${t.tid} (${t.comm}) reads nice ${t.nice}`);
-assert(raised.others.length > 0, "the player has threads that are neither frame-critical nor known background");
-// A thread the player did not name is never lowered: it keeps the priority it started with, or the raised game
-// thread's value when it started later (inheritance, not a sweep change).
-for (const t of raised.others) assert(t.nice <= raised.startNice, `thread ${t.tid} (${t.comm}) is not known background work and keeps its own priority`);
 for (const t of raised.critical) assert(t.nice <= 0, `frame-critical ${t.tid} (${t.comm}) reads nice ${t.nice}`);
 if (x11) assert.deepEqual(raised.critical.filter((t) => t !== raised.game).map((t) => t.comm).sort(), ["tn-gpu", "tn-render"], "the GPU and render threads name themselves");
 assert.equal(Number(field(raised, "background")), Math.min(...raised.background.map((t) => t.nice)), "the report states the lowest known background value");
@@ -157,5 +158,8 @@ pass("no raise route", refused);
 const normal = await placement(undefined, { env: { TN_PLAYER_PRIORITY: "normal" } });
 assertReport(normal, "override");
 assert.equal(field(normal, "override"), "normal");
-for (const t of [...normal.background, ...normal.others, ...normal.critical]) assert.equal(t.nice, normal.startNice, `${t.tid} (${t.comm}) keeps the OS default`);
+for (const t of [...normal.background, ...normal.critical]) assert.equal(t.nice, normal.startNice, `${t.tid} (${t.comm}) keeps the OS default`);
+// Threads the player never manages keep what the OS or their own library gave them (the engine's disk and trace
+// queues read 19); the sweep would leave any of them at +10.
+for (const t of normal.others) assert(normal.startNice >= 10 || t.nice !== 10, `${t.tid} (${t.comm}) was not moved by the override: reads ${t.nice}`);
 pass("TN_PLAYER_PRIORITY=normal", normal);
