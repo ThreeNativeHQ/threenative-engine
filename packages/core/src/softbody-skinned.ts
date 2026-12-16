@@ -981,7 +981,8 @@ export function createSkinnedCloth(
     for (let s = 0; s < pinCount; s++) {
       const lane = (["x", "y", "z", "w"] as const)[s % 4] as "x" | "y" | "z" | "w";
       const weights = s < 4 ? wa : wb;
-      const w = lane === "x" ? weights.x : lane === "y" ? weights.y : lane === "z" ? weights.z : weights.w;
+      const w =
+        lane === "x" ? weights.x : lane === "y" ? weights.y : lane === "z" ? weights.z : weights.w;
       const row = (r: number) =>
         mix(boneRows.element(s * 6 + r), boneRows.element(s * 6 + 3 + r), at);
       sum.addAssign(vec3(row(0).dot(p), row(1).dot(p), row(2).dot(p)).mul(w));

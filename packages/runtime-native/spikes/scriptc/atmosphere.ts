@@ -1,4 +1,11 @@
-import { ClampToEdgeWrapping, Group, HalfFloatType, LinearFilter, RGBAFormat, Vector3 } from "three";
+import {
+  ClampToEdgeWrapping,
+  Group,
+  HalfFloatType,
+  LinearFilter,
+  RGBAFormat,
+  Vector3,
+} from "three";
 import {
   Fn,
   exp,
@@ -172,10 +179,7 @@ export function directionalTransmittance(
   return new Vector3(zenith[0] ** airMass, zenith[1] ** airMass, zenith[2] ** airMass);
 }
 
-export function solarPosition(
-  input: ISolarPositionInput,
-  target?: ISolarPosition,
-): ISolarPosition {
+export function solarPosition(input: ISolarPositionInput, target?: ISolarPosition): ISolarPosition {
   if (!Number.isFinite(input.latitude) || input.latitude < -90 || input.latitude > 90)
     throw new Error("solarPosition.latitude must be between -90 and 90 degrees.");
   if (!Number.isFinite(input.longitude) || input.longitude < -180 || input.longitude > 180)
@@ -268,8 +272,16 @@ interface IParameterUniforms {
   readonly rayleigh: UniformNode<string, Vector3>;
 }
 
-function checkedResolution(value: IAtmosphereLutResolution, name: string): IAtmosphereLutResolution {
-  if (!Number.isInteger(value.width) || !Number.isInteger(value.height) || value.width <= 0 || value.height <= 0)
+function checkedResolution(
+  value: IAtmosphereLutResolution,
+  name: string,
+): IAtmosphereLutResolution {
+  if (
+    !Number.isInteger(value.width) ||
+    !Number.isInteger(value.height) ||
+    value.width <= 0 ||
+    value.height <= 0
+  )
     throw new Error(`Atmosphere.${name} resolution must contain positive integers.`);
   return { height: value.height, width: value.width };
 }
@@ -437,10 +449,7 @@ export class AtmosphereLuts {
   readonly uniforms: IParameterUniforms;
   #hash: string;
 
-  constructor(
-    parameters: IAtmosphereParameters,
-    resolutions?: Partial<IAtmosphereLutResolutions>,
-  ) {
+  constructor(parameters: IAtmosphereParameters, resolutions?: Partial<IAtmosphereLutResolutions>) {
     const resolved = resolveAtmosphereParameters(parameters);
     this.resolutions = resolveAtmosphereLutResolutions(resolutions);
     this.transmittance = storageTextureFor(this.resolutions.transmittance);
@@ -642,7 +651,10 @@ export class Atmosphere extends Group {
       const uv = vec2(normal.y.max(0.05), float(0.5));
       return this.luts.sampleTransmittance(uv).rgb;
     }
-    return directionalTransmittance(this.#parameters, asVector(direction as AtmosphereVector, "direction"));
+    return directionalTransmittance(
+      this.#parameters,
+      asVector(direction as AtmosphereVector, "direction"),
+    );
   }
 
   aerialPerspective(

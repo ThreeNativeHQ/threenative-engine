@@ -95,7 +95,7 @@ function generate(out,entry,fast,{churn,paths,link}) {
   if (player) {
     const globalsFile = join(gen, "globals.ts");
     if (existsSync(globalsFile)) {
-      let globals = readFileSync(globalsFile, "utf8")
+      const globals = readFileSync(globalsFile, "utf8")
         .replace(/class EngineDocument \{[^\n]*\}/,
           `class EngineDocument {
   createElement<T = EngineHTMLCanvasElement>(_name: string): T { return new EngineHTMLCanvasElement() as unknown as T; }
@@ -139,7 +139,7 @@ function generate(out,entry,fast,{churn,paths,link}) {
       // generated generic uses the union default, rejecting ordinary single-material access.
       bindings = bindings.replace(
         "get material(): TMaterial { return this.meshMaterial as TMaterial; }",
-        "get material(): MeshStandardMaterial { return this.meshMaterial as unknown as MeshStandardMaterial; }",
+        "get material(): Material { return this.meshMaterial as unknown as Material; }",
       ).replace(
         "set material(value: TMaterial) { this.meshMaterial = value; }",
         "set material(value: Material | Material[] | undefined) { if (value !== undefined) this.meshMaterial = value; }",

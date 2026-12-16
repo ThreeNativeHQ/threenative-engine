@@ -128,7 +128,7 @@ export function parseCanvasCpp(canvasCppPath = join(here, "canvas.cpp")) {
     return classes[name];
   };
   let activeClasses = [];
-  let varToClasses = new Map();
+  const varToClasses = new Map();
   // Walk bindCanvas statements sequentially
   for (const rawLine of src.split("\n")) {
     const line = rawLine.trim();
@@ -385,7 +385,7 @@ async function generateFullScriptwBindings(scriptwSrc, patchedEntries) {
       `  const m3 = new MeshPhysicalMaterial();`,
       `  const iba = new InstancedBufferAttribute(new Float32Array(4), 1);`,
       `  const mesh = new Mesh(new BoxGeometry(), m2);`,
-      `  return [c.getContext("2d"), o.getContext("2d"), p, sh, sc, lg, cr, eg, rt, dt, m1, m2, m3, iba, mesh, ${uniqueNames.join(", ")}];`,
+      `  return [c.getContext("2d"), o.getContext("2d"), p, sh, sc, lg, cr, eg, rt, dt, m1, m2, m3, iba, mesh, mesh.geometry.groups, ${uniqueNames.join(", ")}];`,
       `}`,
     ];
     writeFileSync(entry, lines.join("\n"));
@@ -579,22 +579,39 @@ async function auditLayer1(cppReg, scriptwSrc) {
   }
 
   // Check generated bindings.ts (when available) AND catalog.mjs Material field patches (always)
-  const parseMatSupportsMap = (bindingsText) => {
-    const body = /function __matSupportsMap\([^)]*\)\s*:\s*boolean\s*\{([\s\S]*?)\n\}/.exec(bindingsText)?.[1];
-    if (!body) return null;
-    const slots = {};
-    for (const slot of ["map", "normalMap"]) {
-      const m = new RegExp(`if\\s*\\(slot\\s*===\\s*["']${slot}["']\\)\\s*return\\s+([^;]+);`).exec(body);
-      if (m) slots[slot] = [...m[1].matchAll(/type\s*===\s*["']([^"']+)["']/g)].map((x) => x[1]);
+  const extractTypes = (expr) => [...expr.matchAll(/type\s*===\s*["']([^"']+)["']/g)].map((x) => x[1]);
+  const parseMatAllowlists = (bindingsText) => {
+    const allow = {};
+    const mapBody = /function __matSupportsMap\([^)]*\)\s*:\s*boolean\s*\{([\s\S]*?)\n\}/.exec(bindingsText)?.[1];
+    if (mapBody) {
+      for (const slot of ["map", "normalMap"]) {
+        const m = new RegExp(`if\\s*\\(slot\\s*===\\s*["']${slot}["']\\)\\s*return\\s+([^;]+);`).exec(mapBody);
+        if (m) allow[slot] = extractTypes(m[1]);
+      }
+      const retElse = /\n\s*return\s+([^;\n]+);\s*$/m.exec(mapBody);
+      const restTypes = retElse ? extractTypes(retElse[1]) : [];
+      for (const slot of ["roughnessMap", "metalnessMap", "aoMap", "emissiveMap"]) allow[slot] = restTypes;
     }
-    const retElse = /\n\s*return\s+([^;\n]+);\s*$/m.exec(body);
-    const restTypes = retElse ? [...retElse[1].matchAll(/type\s*===\s*["']([^"']+)["']/g)].map((x) => x[1]) : [];
-    for (const slot of ["roughnessMap", "metalnessMap", "aoMap", "emissiveMap"]) {
-      slots[slot] = restTypes;
+    const propBody = /function __matSupportsProp\([^)]*\)\s*:\s*boolean\s*\{([\s\S]*?)\n\}/.exec(bindingsText)?.[1];
+    if (propBody) {
+      for (const line of propBody.split("\n")) {
+        const ifMatch = /^\s*if\s*\(([^)]+)\)\s*return\s+([^;]+);/.exec(line);
+        if (ifMatch) {
+          const types = extractTypes(ifMatch[2]);
+          for (const pm of ifMatch[1].matchAll(/prop\s*===\s*["']([^"']+)["']/g)) {
+            allow[pm[1]] = types;
+          }
+        }
+      }
+      const retElse = /\n\s*return\s+([^;\n]+);\s*$/m.exec(propBody);
+      const restTypes = retElse ? extractTypes(retElse[1]) : [];
+      for (const prop of ["metalness", "roughness", "envMap", "envMapIntensity"]) {
+        if (!allow[prop]) allow[prop] = restTypes;
+      }
     }
-    return slots;
+    return Object.keys(allow).length > 0 ? allow : null;
   };
-  const matSlotAllowlists = generated?.bindings ? parseMatSupportsMap(generated.bindings) : null;
+  const matSlotAllowlists = generated?.bindings ? parseMatAllowlists(generated.bindings) : null;
   const bindingsMaterialBody = generated?.bindings
     ? /export class Material extends [\s\S]*?\n\}\n/.exec(generated.bindings)?.[0] ?? ""
     : "";
@@ -623,7 +640,7 @@ async function auditLayer1(cppReg, scriptwSrc) {
           cls === "Material" &&
           (kind === "get" || kind === "set") &&
           matSlotAllowlists?.[k] &&
-          new RegExp(`__matSupportsMap\\(this\\.type,\\s*["']${k}["']\\)`).test(bindingsMaterialBody)
+          new RegExp(`__matSupports(?:Map|Prop)\\(this\\.type,\\s*["']${k}["']\\)`).test(bindingsMaterialBody)
         ) {
           const allowed = matSlotAllowlists[k].filter((t) => cppClasses[t]);
           const missingAllowed = allowed.filter((s) => {
@@ -703,8 +720,8 @@ async function auditLayer1(cppReg, scriptwSrc) {
       new RegExp(`["']${f.name}["']\\s*,\\s*\\{\\s*get`).test(catalogSrc) ||
       new RegExp(`case\\s+["']${f.name}["']`).test(partsSrc) ||
       (Boolean(matSlotAllowlists?.[f.name]) &&
-        new RegExp(`__matSupportsMap\\(this\\.type,\\s*["']${f.name}["']\\)`).test(bindingsMaterialBody)) ||
-      new RegExp(`private _${f.name}:`).test(bindingsMaterialBody);
+        new RegExp(`__matSupports(?:Map|Prop)\\(this\\.type,\\s*["']${f.name}["']\\)`).test(bindingsMaterialBody)) ||
+      new RegExp(`private _${f.name}(?:\\s*[:=]|\\b)`).test(bindingsMaterialBody);
     if (guardedInFinish) continue;
     const missingSubs = matSubs.filter((s) => {
       const sc = cppClasses[s];
@@ -780,7 +797,7 @@ async function auditLayer1(cppReg, scriptwSrc) {
     }
   }
   const readChildrenSource = generated?.bindings ?? partsSrc;
-  const readChildrenSection = /readModelChildren\(\):[\s\S]*?\n  \}/m.exec(readChildrenSource)?.[0] ?? "";
+  const readChildrenSection = /readModelChildren\(\):[\s\S]*?\n {2}\}/m.exec(readChildrenSource)?.[0] ?? "";
   const hasSafeFallback = /else\s+child\s*=\s*new\s+Object3D/.test(readChildrenSection);
   for (const objCls of Object.keys(cppClasses).filter((c) => isObject3DSubclass(c))) {
     if (!new RegExp(`"${objCls}"`).test(readChildrenSection) && !hasSafeFallback) {
@@ -1045,11 +1062,11 @@ function auditLayer2() {
   const v8 = parseV8TslSurface();
   const sw = parseScriptwTslSurface();
 
-  const invalidScriptwOps_2A = [];
-  for (const c of sw.constants) if (!cpp.constants.has(c) && !cpp.functions.has(c)) invalidScriptwOps_2A.push({ kind: "constant", name: c });
-  for (const f of sw.functions) if (!cpp.functions.has(f) && !cpp.postEffects.has(f)) invalidScriptwOps_2A.push({ kind: "function", name: f });
+  const invalidScriptwOps2a = [];
+  for (const c of sw.constants) if (!cpp.constants.has(c) && !cpp.functions.has(c)) invalidScriptwOps2a.push({ kind: "constant", name: c });
+  for (const f of sw.functions) if (!cpp.functions.has(f) && !cpp.postEffects.has(f)) invalidScriptwOps2a.push({ kind: "function", name: f });
   for (const m of sw.methods) {
-    if (!cpp.methods.has(m)) invalidScriptwOps_2A.push({ kind: "method", name: m });
+    if (!cpp.methods.has(m)) invalidScriptwOps2a.push({ kind: "method", name: m });
   }
 
   const missingCppConstants = [...cpp.constants].filter((c) => !sw.exported.has(c) && !v8.refused.has(c));
@@ -1058,7 +1075,7 @@ function auditLayer2() {
   const missingV8Supported = [...v8.supported].filter((s) => !sw.exported.has(s) && !s.startsWith("tsl") && !["syncUniforms", "updateSecondaryPasses", "setGlobalUniforms", "depthTexture", "viewportDepthTexture"].includes(s) || false);
 
   return {
-    invalidScriptwOps_2A,
+    invalidScriptwOps_2A: invalidScriptwOps2a,
     missingFromScriptw_2B: {
       cppConstants: missingCppConstants.sort(),
       cppFunctionsAndEffects: missingCppFunctions.sort(),

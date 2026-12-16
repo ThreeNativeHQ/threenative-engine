@@ -15,16 +15,30 @@ export const MeshoptDecoder = {
 };
 
 export class DRACOLoader {
-  setDecoderPath(_path: string): this { return this; }
-  setDecoderConfig(_config: { [key: string]: string | number | boolean }): this { return this; }
-  setWorkerLimit(_limit: number): this { return this; }
-  preload(): this { return this; }
+  setDecoderPath(_path: string): this {
+    return this;
+  }
+  setDecoderConfig(_config: { [key: string]: string | number | boolean }): this {
+    return this;
+  }
+  setWorkerLimit(_limit: number): this {
+    return this;
+  }
+  preload(): this {
+    return this;
+  }
   dispose(): void {}
 }
 
 export class KTX2Loader {
-  setTranscoderPath(_path: string): this { return this; }
-  setWorkerLimit(_limit: number): this { return this; }
-  detectSupport(): this { return this; }
+  setTranscoderPath(_path: string): this {
+    return this;
+  }
+  setWorkerLimit(_limit: number): this {
+    return this;
+  }
+  detectSupport(): this {
+    return this;
+  }
   dispose(): void {}
 }

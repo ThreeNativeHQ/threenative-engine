@@ -1,45 +1,5 @@
 // Members by hand, copied from the scriptw fork (tests/link-engine/parts.ts, Apache-2.0): the hierarchy, whose edges the wrappers hold.
 // (Only the classes' members are read. This file is never compiled.)
-class BufferGeometry {
-  copyAttributesFrom(source: BufferGeometry): void {
-    pushObject(source);
-    invoke(this.handle, "copyAttributesFrom", 1);
-  }
-  get groups(): { start: number; count: number; materialIndex: number }[] {
-    get(this.handle, "groups");
-    const text = resultText();
-    const groups: { start: number; count: number; materialIndex: number }[] = [];
-    let start = 0, count = 0, materialIndex = 0, i = 0;
-    while (i < text.length) {
-      const ch = text.charAt(i);
-      if (ch === "{") {
-        start = 0;
-        count = 0;
-        materialIndex = 0;
-      } else if (ch === "}") {
-        groups.push({ start, count, materialIndex });
-      } else if (ch === '"') {
-        const keyEnd = text.indexOf('"', i + 1);
-        const key = text.slice(i + 1, keyEnd);
-        const colon = text.indexOf(":", keyEnd + 1);
-        let end = colon + 1;
-        while (end < text.length) {
-          const digit = text.charAt(end);
-          if (digit >= "0" && digit <= "9" || digit === "-" || digit === ".") end++;
-          else break;
-        }
-        const value = Number(text.slice(colon + 1, end));
-        if (key === "start") start = value;
-        else if (key === "count") count = value;
-        else if (key === "materialIndex") materialIndex = value;
-        i = end;
-        continue;
-      }
-      i++;
-    }
-    return groups;
-  }
-}
 
 class Camera {
   // Vector3.project and unproject use these live matrix views on EngineObject.
@@ -131,7 +91,8 @@ class Object3D {
   }
   private _normalMatrix: Matrix3 | null = null;
   get normalMatrix(): Matrix3 {
-    return this._normalMatrix ?? (this._normalMatrix = new Matrix3());
+    if (this._normalMatrix === null) this._normalMatrix = new Matrix3();
+    return this._normalMatrix;
   }
   private _customDepthMaterial: Material | null = null;
   get customDepthMaterial(): Material | undefined {
@@ -175,7 +136,24 @@ class Object3D {
       | Object3D[]
       | string[]
       | number[]
-      | { [key: string]: boolean | number | string | Color | Vector3 | Texture | Object3D | Object3D[] | string[] | number[] | null | undefined } | { color: Color; normal: number } | { color: Color; normal: number; roughness: number } | { color: Color; emissive: Color }
+      | {
+          [key: string]:
+            | boolean
+            | number
+            | string
+            | Color
+            | Vector3
+            | Texture
+            | Object3D
+            | Object3D[]
+            | string[]
+            | number[]
+            | null
+            | undefined;
+        }
+      | { color: Color; normal: number }
+      | { color: Color; normal: number; roughness: number }
+      | { color: Color; emissive: Color }
       | null
       | undefined;
   } = {};
@@ -254,22 +232,6 @@ class Object3D {
     visit(this);
     for (const child of this.children) child.traverse(visit);
   }
-  getObjectsByProperty(name: string, value: boolean | string | number, optionalTarget?: Object3D[]): Object3D[] {
-    const found: Object3D[] = optionalTarget ?? [];
-    this.traverse((object) => {
-      let match = false;
-      if (name === "name") match = typeof value === "string" && object.name === value;
-      else if (name === "type") match = typeof value === "string" && object.type === value;
-      else if (name === "visible") match = typeof value === "boolean" && object.visible === value;
-      else if (name === "isSkinnedMesh") match = typeof value === "boolean" && (object.type === "SkinnedMesh") === value;
-      else if (name === "isMesh") match = typeof value === "boolean" && (object.type === "Mesh" || object.type === "SkinnedMesh") === value;
-      else if (name === "isBone") match = typeof value === "boolean" && (object.type === "Bone") === value;
-      else if (name === "isGroup") match = typeof value === "boolean" && (object.type === "Group") === value;
-      else if (name === "isObject3D") match = typeof value === "boolean" && value === true;
-      if (match) found.push(object);
-    });
-    return found;
-  }
 }
 
 // EventDispatcher owns the language callbacks. Dispatch on a snapshot as listeners may unsubscribe.
@@ -314,6 +276,60 @@ class EventDispatcher {
 }
 
 class BufferGeometry {
+  copyAttributesFrom(source: BufferGeometry): void {
+    pushObject(source);
+    invoke(this.handle, "copyAttributesFrom", 1);
+  }
+  get groups(): { start: number; count: number; materialIndex: number }[] {
+    get(this.handle, "groups");
+    const text = resultText();
+    const groups: { start: number; count: number; materialIndex: number }[] = [];
+    let start = 0;
+    let count = 0;
+    let materialIndex = 0;
+    let i = 0;
+    while (i < text.length) {
+      const ch = text.charAt(i);
+      if (ch === "{") {
+        start = 0;
+        count = 0;
+        materialIndex = 0;
+      } else if (ch === "}") {
+        groups.push({ start, count, materialIndex });
+      } else if (ch === '"') {
+        const keyEnd = text.indexOf('"', i + 1);
+        const key = text.slice(i + 1, keyEnd);
+        const colon = text.indexOf(":", keyEnd + 1);
+        let end = colon + 1;
+        while (end < text.length) {
+          const digit = text.charAt(end);
+          if ((digit >= "0" && digit <= "9") || digit === "-" || digit === ".") end++;
+          else break;
+        }
+        const value = Number(text.slice(colon + 1, end));
+        if (key === "start") start = value;
+        else if (key === "count") count = value;
+        else if (key === "materialIndex") materialIndex = value;
+        i = end;
+        continue;
+      }
+      i++;
+    }
+    return groups;
+  }
+  set groups(value: readonly {
+    readonly start: number;
+    readonly count: number;
+    readonly materialIndex?: number;
+  }[]) {
+    invoke(this.handle, "clearGroups", 0);
+    for (const group of value) {
+      pushNumber(group.start);
+      pushNumber(group.count);
+      pushNumber(group.materialIndex ?? 0);
+      invoke(this.handle, "addGroup", 3);
+    }
+  }
   userData: {
     [key: string]:
       | boolean
@@ -321,7 +337,24 @@ class BufferGeometry {
       | string
       | string[]
       | number[]
-      | { [key: string]: boolean | number | string | Color | Vector3 | Texture | Object3D | Object3D[] | string[] | number[] | null | undefined } | { color: Color; normal: number } | { color: Color; normal: number; roughness: number } | { color: Color; emissive: Color }
+      | {
+          [key: string]:
+            | boolean
+            | number
+            | string
+            | Color
+            | Vector3
+            | Texture
+            | Object3D
+            | Object3D[]
+            | string[]
+            | number[]
+            | null
+            | undefined;
+        }
+      | { color: Color; normal: number }
+      | { color: Color; normal: number; roughness: number }
+      | { color: Color; emissive: Color }
       | undefined;
   } = {};
   dispose(): void {
@@ -375,25 +408,25 @@ class BufferGeometry {
       const iA = index.getX(i);
       const iB = index.getX(i + 1);
       const iC = index.getX(i + 2);
-      const x1 = pos.getX(iB) - pos.getX(iA),
-        y1 = pos.getY(iB) - pos.getY(iA),
-        z1 = pos.getZ(iB) - pos.getZ(iA);
-      const x2 = pos.getX(iC) - pos.getX(iA),
-        y2 = pos.getY(iC) - pos.getY(iA),
-        z2 = pos.getZ(iC) - pos.getZ(iA);
-      const s1 = uv.getX(iB) - uv.getX(iA),
-        t1 = uv.getY(iB) - uv.getY(iA);
-      const s2 = uv.getX(iC) - uv.getX(iA),
-        t2 = uv.getY(iC) - uv.getY(iA);
+      const x1 = pos.getX(iB) - pos.getX(iA);
+      const y1 = pos.getY(iB) - pos.getY(iA);
+      const z1 = pos.getZ(iB) - pos.getZ(iA);
+      const x2 = pos.getX(iC) - pos.getX(iA);
+      const y2 = pos.getY(iC) - pos.getY(iA);
+      const z2 = pos.getZ(iC) - pos.getZ(iA);
+      const s1 = uv.getX(iB) - uv.getX(iA);
+      const t1 = uv.getY(iB) - uv.getY(iA);
+      const s2 = uv.getX(iC) - uv.getX(iA);
+      const t2 = uv.getY(iC) - uv.getY(iA);
       const denom = s1 * t2 - s2 * t1;
       if (Math.abs(denom) < 1e-10) continue;
       const r = 1 / denom;
-      const sx = (t2 * x1 - t1 * x2) * r,
-        sy = (t2 * y1 - t1 * y2) * r,
-        sz = (t2 * z1 - t1 * z2) * r;
-      const tx = (s1 * x2 - s2 * x1) * r,
-        ty = (s1 * y2 - s2 * y1) * r,
-        tz = (s1 * z2 - s2 * z1) * r;
+      const sx = (t2 * x1 - t1 * x2) * r;
+      const sy = (t2 * y1 - t1 * y2) * r;
+      const sz = (t2 * z1 - t1 * z2) * r;
+      const tx = (s1 * x2 - s2 * x1) * r;
+      const ty = (s1 * y2 - s2 * y1) * r;
+      const tz = (s1 * z2 - s2 * z1) * r;
       for (const vi of [iA, iB, iC]) {
         const o = vi * 3;
         tan1[o] += sx;
@@ -406,23 +439,23 @@ class BufferGeometry {
     }
     const tangents = new Float32Array(nVerts * 4);
     for (let i = 0; i < nVerts; i++) {
-      const nx = norm.getX(i),
-        ny = norm.getY(i),
-        nz = norm.getZ(i);
-      const tx = tan1[i * 3],
-        ty = tan1[i * 3 + 1],
-        tz = tan1[i * 3 + 2];
+      const nx = norm.getX(i);
+      const ny = norm.getY(i);
+      const nz = norm.getZ(i);
+      const tx = tan1[i * 3];
+      const ty = tan1[i * 3 + 1];
+      const tz = tan1[i * 3 + 2];
       const dot = nx * tx + ny * ty + nz * tz;
-      let ox = tx - nx * dot,
-        oy = ty - ny * dot,
-        oz = tz - nz * dot;
+      let ox = tx - nx * dot;
+      let oy = ty - ny * dot;
+      let oz = tz - nz * dot;
       const len = Math.hypot(ox, oy, oz) || 1;
       ox /= len;
       oy /= len;
       oz /= len;
-      const cx = ny * tz - nz * ty,
-        cy = nz * tx - nx * tz,
-        cz = nx * ty - ny * tx;
+      const cx = ny * tz - nz * ty;
+      const cy = nz * tx - nx * tz;
+      const cz = nx * ty - ny * tx;
       const w = cx * tan2[i * 3] + cy * tan2[i * 3 + 1] + cz * tan2[i * 3 + 2] < 0 ? -1 : 1;
       tangents[i * 4] = ox;
       tangents[i * 4 + 1] = oy;
@@ -434,31 +467,119 @@ class BufferGeometry {
 }
 
 class BufferAttribute {
+  _uint32 = false;
+  _nonFloat32 = false;
+  _array: Float32Array | Uint32Array | undefined = undefined;
+  private _syncing = false;
+  private static _recordDriver: InstancedBufferAttribute | null = null;
+  private static _bulkWrite(target: BufferAttribute, array: Float32Array, len: number): void {
+    const driver =
+      target instanceof InstancedBufferAttribute
+        ? target
+        : (BufferAttribute._recordDriver ??= new InstancedBufferAttribute(new Float32Array(1), 1));
+    driver.__tnRecords([target], [1, 0, 0, len, 0, 6, 0, 0, 0], array);
+  }
   override itemNumber(item: number, at: number): number {
     return this.getComponent(item, at);
   }
   get array(): Float32Array | Uint32Array {
-    get(this.handle, "array");
-    return new Float32Array(resultNumbers());
+    if (this._array === undefined || (this._uint32 && this._array instanceof Float32Array)) {
+      get(this.handle, "array");
+      const values = resultNumbers();
+      if (this._uint32) {
+        const out = new Uint32Array(values.length);
+        for (let i = 0; i < values.length; i++) out[i] = values[i] ?? 0;
+        this._array = out;
+      } else {
+        this._array = new Float32Array(values);
+      }
+    }
+    return this._array;
   }
   dispose(): void {
     invoke(this.handle, "dispose", 0);
     this.dispatchEvent({ type: "dispose" });
   }
+  private uploadArray(array: ArrayLike<number>): void {
+    const size = this.itemSize;
+    const count = Math.min(this.count, Math.floor(array.length / size));
+    if (size === 1) {
+      for (let i = 0; i < count; i++) this.setX(i, array[i] ?? 0);
+    } else if (size === 2) {
+      for (let i = 0; i < count; i++) this.setXY(i, array[i * 2] ?? 0, array[i * 2 + 1] ?? 0);
+    } else if (size === 3) {
+      for (let i = 0; i < count; i++) {
+        const base = i * 3;
+        this.setXYZ(i, array[base] ?? 0, array[base + 1] ?? 0, array[base + 2] ?? 0);
+      }
+    } else if (size === 4) {
+      for (let i = 0; i < count; i++) {
+        const base = i * 4;
+        this.setXYZW(i, array[base] ?? 0, array[base + 1] ?? 0, array[base + 2] ?? 0, array[base + 3] ?? 0);
+      }
+    } else {
+      for (let i = 0; i < count; i++) {
+        for (let j = 0; j < size; j++) {
+          this.setComponent(i, j, array[i * size + j] ?? 0);
+        }
+      }
+    }
+  }
   set needsUpdate(value: boolean) {
+    if (value && !this._syncing && this._array !== undefined) {
+      this._syncing = true;
+      try {
+        if (!this._uint32 && !this._nonFloat32 && this._array instanceof Float32Array) {
+          const len = Math.min(this.count * this.itemSize, this._array.length);
+          if (len > 0) {
+            BufferAttribute._bulkWrite(this, this._array, len);
+            return;
+          }
+        }
+        this.uploadArray(this._array);
+      } finally {
+        this._syncing = false;
+      }
+    }
     pushBool(value);
     set(this.handle, "needsUpdate");
   }
   copyArray(array: ArrayLike<number>): this {
-    const size = this.itemSize;
-    const count = Math.min(this.count, Math.floor(array.length / size));
-    for (let i = 0; i < count; i++) {
-      for (let j = 0; j < size; j++) {
-        this.setComponent(i, j, array[i * size + j] ?? 0);
+    const cached = this._array;
+    if (cached !== undefined && array !== cached) {
+      const limit = Math.min(cached.length, array.length);
+      for (let i = 0; i < limit; i++) cached[i] = array[i] ?? 0;
+    }
+    if (!this._syncing && !this._uint32 && !this._nonFloat32 && array instanceof Float32Array) {
+      this._syncing = true;
+      try {
+        const len = Math.min(this.count * this.itemSize, array.length);
+        if (len > 0) {
+          BufferAttribute._bulkWrite(this, array, len);
+          return this;
+        }
+      } finally {
+        this._syncing = false;
       }
     }
-    this.needsUpdate = true;
+    this.uploadArray(array);
+    this._syncing = true;
+    try {
+      this.needsUpdate = true;
+    } finally {
+      this._syncing = false;
+    }
     return this;
+  }
+}
+
+class InstancedBufferAttribute {
+  __tnRecords(attributes: readonly BufferAttribute[], ops: number[], payload: Float32Array): number[] {
+    pushAttributes(attributes);
+    pushNumbers(ops);
+    pushTexturePixels(payload);
+    invoke(this.handle, "__tnRecords", 3);
+    return resultNumbers();
   }
 }
 
@@ -478,11 +599,14 @@ class Texture {
     if (this.$canvas !== null) return this.$canvas;
     return this.pixelImage();
   }
-  protected pixelImage(): { width: number; height: number; data: TexturePixels } {
+  pixelImage(): { width: number; height: number; data: TexturePixels } {
     // Keep image identity across reads, including when a render target resizes.
     this._image.width = getNumber(this.handle, "image.width");
     this._image.height = getNumber(this.handle, "image.height");
     return this._image;
+  }
+  canvasImage(): EngineObject | null {
+    return this.$canvas;
   }
   userData: {
     [key: string]:
@@ -493,7 +617,24 @@ class Texture {
       | number[]
       | Vector3
       | Texture
-      | { [key: string]: boolean | number | string | Color | Vector3 | Texture | Object3D | Object3D[] | string[] | number[] | null | undefined } | { color: Color; normal: number } | { color: Color; normal: number; roughness: number } | { color: Color; emissive: Color }
+      | {
+          [key: string]:
+            | boolean
+            | number
+            | string
+            | Color
+            | Vector3
+            | Texture
+            | Object3D
+            | Object3D[]
+            | string[]
+            | number[]
+            | null
+            | undefined;
+        }
+      | { color: Color; normal: number }
+      | { color: Color; normal: number; roughness: number }
+      | { color: Color; emissive: Color }
       | undefined;
   } = {};
   dispose(): void {
@@ -532,7 +673,24 @@ class Material {
       | number[]
       | Vector3
       | Texture
-      | { [key: string]: boolean | number | string | Color | Vector3 | Texture | Object3D | Object3D[] | string[] | number[] | null | undefined } | { color: Color; normal: number } | { color: Color; normal: number; roughness: number } | { color: Color; emissive: Color }
+      | {
+          [key: string]:
+            | boolean
+            | number
+            | string
+            | Color
+            | Vector3
+            | Texture
+            | Object3D
+            | Object3D[]
+            | string[]
+            | number[]
+            | null
+            | undefined;
+        }
+      | { color: Color; normal: number }
+      | { color: Color; normal: number; roughness: number }
+      | { color: Color; emissive: Color }
       | undefined;
   } = {};
   dispose(): void {
@@ -896,8 +1054,14 @@ class Raycaster {
 }
 
 class AnimationClip {
-  static findByName(clips: AnimationClip[], name: string): AnimationClip | null {
-    for (const clip of clips) if (clip.name === name) return clip;
+  static findByName(
+    objectOrClipArray: AnimationClip[] | { animations: AnimationClip[] },
+    name: string,
+  ): AnimationClip | null {
+    const list = Array.isArray(objectOrClipArray)
+      ? objectOrClipArray
+      : objectOrClipArray.animations;
+    for (const clip of list) if (clip.name === name) return clip;
     return null;
   }
   // Native track aliases live with the clip. Keep their wrappers alive across stride samples.
@@ -930,14 +1094,6 @@ class AnimationClip {
     pushTracks(value);
     set(this.handle, "tracks");
     this._tracks = undefined;
-  }
-  static findByName(
-    objectOrClipArray: AnimationClip[] | { animations: AnimationClip[] },
-    name: string,
-  ): AnimationClip | null {
-    const list = Array.isArray(objectOrClipArray) ? objectOrClipArray : objectOrClipArray.animations;
-    for (const clip of list) if (clip.name === name) return clip;
-    return null;
   }
 }
 
@@ -994,7 +1150,16 @@ class HTMLCanvasElement {
   disabled = false;
   style: { [key: string]: string } = {};
   dataset: { [key: string]: string } = {};
-  classList = { add(_name: string): void {}, remove(_name: string): void {}, toggle(_name: string, _force?: boolean): boolean { return _force ?? true; }, contains(_name: string): boolean { return false; } };
+  classList = {
+    add(_name: string): void {},
+    remove(_name: string): void {},
+    toggle(_name: string, _force?: boolean): boolean {
+      return _force ?? true;
+    },
+    contains(_name: string): boolean {
+      return false;
+    },
+  };
   offsetWidth = 0;
   offsetHeight = 0;
   clientWidth = 0;
@@ -1007,25 +1172,40 @@ class HTMLCanvasElement {
   before(..._nodes: (HTMLCanvasElement | string)[]): void {}
   after(..._nodes: (HTMLCanvasElement | string)[]): void {}
   replaceChildren(..._nodes: (HTMLCanvasElement | string)[]): void {}
-  animate(_frames: { readonly [key: string]: number }[], _options?: { readonly [key: string]: number }): void {}
+  animate(
+    _frames: { readonly [key: string]: number }[],
+    _options?: { readonly [key: string]: number },
+  ): void {}
   scrollIntoView(_options?: boolean): void {}
-  getBoundingClientRect(): { left: number; top: number; width: number; height: number } { return { left: 0, top: 0, width: 0, height: 0 }; }
+  getBoundingClientRect(): { left: number; top: number; width: number; height: number } {
+    return { left: 0, top: 0, width: 0, height: 0 };
+  }
   setAttribute(_name: string, _value: string): void {}
-  getAttribute(_name: string): string | null { return null; }
+  getAttribute(_name: string): string | null {
+    return null;
+  }
   removeAttribute(_name: string): void {}
   focus(): void {}
   blur(): void {}
   click(): void {}
-  querySelector(_selector: string): HTMLCanvasElement | null { return new HTMLCanvasElement(); }
-  querySelectorAll(_selector: string): HTMLCanvasElement[] { return []; }
+  querySelector(_selector: string): HTMLCanvasElement | null {
+    return new HTMLCanvasElement();
+  }
+  querySelectorAll(_selector: string): HTMLCanvasElement[] {
+    return [];
+  }
   addEventListener(_type: string, _listener: EventListener): void {}
   removeEventListener(_type: string, _listener: EventListener): void {}
-  dispatchEvent(_event: Event): boolean { return true; }
+  dispatchEvent(_event: Event): boolean {
+    return true;
+  }
   requestPointerLock(): Promise<void> | void {}
 }
 
 class PositionalAudio {
-  setVolume(_volume: number, _tau?: number): this { return this; }
+  setVolume(_volume: number, _tau?: number): this {
+    return this;
+  }
 }
 
 class DirectionalLightShadow {

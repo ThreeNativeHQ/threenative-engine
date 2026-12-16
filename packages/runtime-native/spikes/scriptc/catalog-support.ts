@@ -1,12 +1,17 @@
 import type {
   Bone as ScriptwBone,
+  BufferAttribute as ScriptwBufferAttribute,
+  Material as ScriptwMaterial,
   NumberKeyframeTrack as ScriptwNumberTrack,
   Object3D as ScriptwObject,
   QuaternionKeyframeTrack as ScriptwQuaternionTrack,
   VectorKeyframeTrack as ScriptwVectorTrack,
 } from "./bindings.js";
-import type { Material as ScriptwMaterial } from "./bindings.js";
 import { Lent, pushAllLent } from "./runtime.js";
+
+export function pushAttributes(attributes: readonly ScriptwBufferAttribute[]): void {
+  pushAllLent(attributes.map((attribute) => new Lent(attribute.handle.id, 0, null)));
+}
 
 export function pushBones(bones: ScriptwBone[]): void {
   pushAllLent(bones.map((bone) => new Lent(bone.handle.id, 0, null)));
@@ -64,8 +69,8 @@ export class ScriptImageData {
 export class Box2 {
   readonly isBox2 = true;
   constructor(
-    public min: Vector2 = new Vector2(Infinity, Infinity),
-    public max: Vector2 = new Vector2(-Infinity, -Infinity),
+    public min: Vector2 = new Vector2(Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY),
+    public max: Vector2 = new Vector2(Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY),
   ) {}
   set(min: Vector2, max: Vector2): this {
     this.min.copy(min);
@@ -74,7 +79,7 @@ export class Box2 {
   }
   setFromPoints(points: readonly Vector2[]): this {
     this.makeEmpty();
-    for (let i = 0; i < points.length; i++) this.expandByPoint(points[i]!);
+    for (const point of points) this.expandByPoint(point);
     return this;
   }
   setFromCenterAndSize(center: Vector2, size: Vector2): this {
@@ -93,18 +98,22 @@ export class Box2 {
     return this;
   }
   makeEmpty(): this {
-    this.min.x = this.min.y = Infinity;
-    this.max.x = this.max.y = -Infinity;
+    this.min.x = this.min.y = Number.POSITIVE_INFINITY;
+    this.max.x = this.max.y = Number.NEGATIVE_INFINITY;
     return this;
   }
   isEmpty(): boolean {
     return this.max.x < this.min.x || this.max.y < this.min.y;
   }
   getCenter(target: Vector2): Vector2 {
-    return this.isEmpty() ? target.set(0, 0) : target.set((this.min.x + this.max.x) * 0.5, (this.min.y + this.max.y) * 0.5);
+    return this.isEmpty()
+      ? target.set(0, 0)
+      : target.set((this.min.x + this.max.x) * 0.5, (this.min.y + this.max.y) * 0.5);
   }
   getSize(target: Vector2): Vector2 {
-    return this.isEmpty() ? target.set(0, 0) : target.set(this.max.x - this.min.x, this.max.y - this.min.y);
+    return this.isEmpty()
+      ? target.set(0, 0)
+      : target.set(this.max.x - this.min.x, this.max.y - this.min.y);
   }
   expandByPoint(point: Vector2): this {
     if (point.x < this.min.x) this.min.x = point.x;
@@ -128,10 +137,20 @@ export class Box2 {
     return this;
   }
   containsPoint(point: Vector2): boolean {
-    return point.x >= this.min.x && point.x <= this.max.x && point.y >= this.min.y && point.y <= this.max.y;
+    return (
+      point.x >= this.min.x &&
+      point.x <= this.max.x &&
+      point.y >= this.min.y &&
+      point.y <= this.max.y
+    );
   }
   containsBox(box: Box2): boolean {
-    return this.min.x <= box.min.x && box.max.x <= this.max.x && this.min.y <= box.min.y && box.max.y <= this.max.y;
+    return (
+      this.min.x <= box.min.x &&
+      box.max.x <= this.max.x &&
+      this.min.y <= box.min.y &&
+      box.max.y <= this.max.y
+    );
   }
   getParameter(point: Vector2, target: Vector2): Vector2 {
     return target.set(
@@ -140,7 +159,12 @@ export class Box2 {
     );
   }
   intersectsBox(box: Box2): boolean {
-    return !(box.max.x < this.min.x || box.min.x > this.max.x || box.max.y < this.min.y || box.min.y > this.max.y);
+    return !(
+      box.max.x < this.min.x ||
+      box.min.x > this.max.x ||
+      box.max.y < this.min.y ||
+      box.min.y > this.max.y
+    );
   }
   clampPoint(point: Vector2, target: Vector2): Vector2 {
     return target.set(
@@ -176,7 +200,12 @@ export class Box2 {
     return this;
   }
   equals(box: Box2): boolean {
-    return box.min.x === this.min.x && box.min.y === this.min.y && box.max.x === this.max.x && box.max.y === this.max.y;
+    return (
+      box.min.x === this.min.x &&
+      box.min.y === this.min.y &&
+      box.max.x === this.max.x &&
+      box.max.y === this.max.y
+    );
   }
 }
 
@@ -227,7 +256,9 @@ export class LoadingManager {
     return this;
   }
   removeHandler(regex: RegExp): this {
-    this.handlers = this.handlers.filter((h) => h.regex.source !== regex.source || h.regex.flags !== regex.flags);
+    this.handlers = this.handlers.filter(
+      (h) => h.regex.source !== regex.source || h.regex.flags !== regex.flags,
+    );
     return this;
   }
   getHandler(file: string): unknown {
@@ -297,15 +328,12 @@ export class ImageBitmapLoader {
 }
 
 export const AnimationUtils = {
-  convertArray(
-    array: ArrayLike<number>,
-    forceClone = false,
-  ): Float32Array {
+  convertArray(array: ArrayLike<number>, forceClone = false): Float32Array {
     if (!forceClone && array instanceof Float32Array) {
       return array;
     }
     const out = new Float32Array(array.length);
-    for (let i = 0; i < array.length; i++) out[i] = array[i]!;
+    for (let i = 0; i < array.length; i++) out[i] = array[i] ?? 0;
     return out;
   },
   isTypedArray(object: unknown): boolean {
@@ -314,15 +342,15 @@ export const AnimationUtils = {
   getKeyframeOrder(times: ArrayLike<number>): number[] {
     const order = new Array<number>(times.length);
     for (let i = 0; i < times.length; i++) order[i] = i;
-    order.sort((a, b) => times[a]! - times[b]!);
+    order.sort((a, b) => (times[a] ?? 0) - (times[b] ?? 0));
     return order;
   },
   sortedArray(values: ArrayLike<number>, stride: number, order: readonly number[]): Float32Array {
     const out = new Float32Array(values.length);
     for (let i = 0; i < order.length; i++) {
-      const srcOffset = order[i]! * stride;
+      const srcOffset = (order[i] ?? 0) * stride;
       const dstOffset = i * stride;
-      for (let j = 0; j < stride; j++) out[dstOffset + j] = values[srcOffset + j]!;
+      for (let j = 0; j < stride; j++) out[dstOffset + j] = values[srcOffset + j] ?? 0;
     }
     return out;
   },
@@ -347,12 +375,21 @@ export const AnimationUtils = {
     }
   },
   subclip<
-    TTrack extends { times: Float32Array; values: Float32Array; getValueSize(): number; trim?(startTime: number, endTime: number): unknown; shift?(offset: number): unknown; clone?(): TTrack },
+    TTrack extends {
+      times: Float32Array;
+      values: Float32Array;
+      getValueSize(): number;
+      trim?(startTime: number, endTime: number): unknown;
+      shift?(offset: number): unknown;
+      clone?(): TTrack;
+    },
     TClip extends { name: string; duration: number; tracks: TTrack[]; clone?(): TClip },
   >(sourceClip: TClip, name: string, startFrame: number, endFrame: number, fps = 30): TClip {
     const startTime = startFrame / fps;
     const endTime = endFrame / fps;
-    const clip = sourceClip.clone ? sourceClip.clone() : { ...sourceClip, tracks: sourceClip.tracks.map((t) => (t.clone ? t.clone() : t)) };
+    const clip = sourceClip.clone
+      ? sourceClip.clone()
+      : { ...sourceClip, tracks: sourceClip.tracks.map((t) => (t.clone ? t.clone() : t)) };
     clip.name = name;
     for (const track of clip.tracks) {
       track.trim?.(startTime, endTime);
@@ -361,12 +398,11 @@ export const AnimationUtils = {
     clip.duration = Math.max(0, endTime - startTime);
     return clip;
   },
-  makeClipAdditive<TClip extends { tracks: ArrayLike<{ times: Float32Array; values: Float32Array; getValueSize(): number }> }>(
-    targetClip: TClip,
-    _referenceFrame = 0,
-    _referenceClip: TClip = targetClip,
-    _fps = 30,
-  ): TClip {
+  makeClipAdditive<
+    TClip extends {
+      tracks: ArrayLike<{ times: Float32Array; values: Float32Array; getValueSize(): number }>;
+    },
+  >(targetClip: TClip, _referenceFrame = 0, _referenceClip: TClip = targetClip, _fps = 30): TClip {
     return targetClip;
   },
 };

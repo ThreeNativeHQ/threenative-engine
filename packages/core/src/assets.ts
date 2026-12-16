@@ -1989,8 +1989,8 @@ export function createAssetLoader(
     return typeof bytes === "number" && Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
   };
 
-  const MAX_COARSE_BYTE_RATIO = 0.75;
-  const MIN_COARSE_RATIO_BYTES = 65_536;
+  const maxCoarseByteRatio = 0.75;
+  const minCoarseRatioBytes = 65_536;
 
   /** A model's coarse companion (PRD-860 Phase 3), when the cook wrote one and streaming is on. */
   const coarseOf = async (path: string): Promise<{ bytes: number; url: string } | undefined> => {
@@ -2005,9 +2005,9 @@ export function createAssetLoader(
         ? entry.bytes
         : 0;
     if (
-      fullBytes >= MIN_COARSE_RATIO_BYTES &&
+      fullBytes >= minCoarseRatioBytes &&
       coarse.bytes > 0 &&
-      coarse.bytes >= fullBytes * MAX_COARSE_BYTE_RATIO
+      coarse.bytes >= fullBytes * maxCoarseByteRatio
     )
       return undefined;
     return { bytes: coarse.bytes, url: resolvePath(basePath, coarse.output) };

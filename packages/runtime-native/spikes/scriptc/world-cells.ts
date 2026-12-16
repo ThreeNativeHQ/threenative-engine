@@ -1,4 +1,4 @@
-import { Group, Matrix4, Object3D, Quaternion, Vector3 } from "three";
+import { Group, Matrix4, type Object3D, Quaternion, Vector3 } from "three";
 import { InstancedModel } from "./instanced-model.js";
 
 export interface IWorldCellsFollow {
@@ -77,8 +77,9 @@ export class WorldCells extends Group {
       throw new Error("TN_NATIVE_WORLD_DATA_UNSUPPORTED: WorldCells.load requires inline data");
     const manifest = options.data.manifest;
     const placements = options.data.placements;
-    if (manifest === undefined || placements === undefined) throw new Error("TN_NATIVE_WORLD_DATA_UNSUPPORTED");
-    if (manifest.version !== 1) throw new Error("TN_NATIVE_WORLD_VERSION " + manifest.version);
+    if (manifest === undefined || placements === undefined)
+      throw new Error("TN_NATIVE_WORLD_DATA_UNSUPPORTED");
+    if (manifest.version !== 1) throw new Error(`TN_NATIVE_WORLD_VERSION ${manifest.version}`);
     const records = new Float32Array(placements);
     const byAsset = new Map<string, Matrix4[]>();
     world._cellCount = manifest.cells.length;
@@ -93,7 +94,7 @@ export class WorldCells extends Group {
         const base = run.offset * 8;
         for (let i = 0; i < run.count; i += 1) {
           const at = base + i * 8;
-          if (at + 7 >= records.length) throw new Error("TN_NATIVE_WORLD_RUN_RANGE " + run.asset);
+          if (at + 7 >= records.length) throw new Error(`TN_NATIVE_WORLD_RUN_RANGE ${run.asset}`);
           const position = new Vector3(
             records[at] as number,
             records[at + 1] as number,
@@ -116,7 +117,7 @@ export class WorldCells extends Group {
     const receiveShadow = options.shadows?.receive ?? true;
     for (const [id, list] of byAsset) {
       const asset = manifest.assets[id];
-      if (asset === undefined) throw new Error("TN_NATIVE_WORLD_UNKNOWN_ASSET " + id);
+      if (asset === undefined) throw new Error(`TN_NATIVE_WORLD_UNKNOWN_ASSET ${id}`);
       if (list.length === 0) continue;
       const source = await loadModel(asset.glb);
       const model = new InstancedModel({ source, cellSize: false, autoLod: false });
@@ -125,7 +126,7 @@ export class WorldCells extends Group {
         castShadow,
         receiveShadow,
         parent: world,
-        name: "WorldCells:" + id,
+        name: `WorldCells:${id}`,
       });
       world._keys.push(id);
       world._instanceCount += list.length;

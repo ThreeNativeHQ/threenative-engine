@@ -20,6 +20,184 @@ function edit(text, edits) {
     .reduce((s, [a, b, v]) => s.slice(0, a) + v + s.slice(b), text);
 }
 
+function bindsWindowName(binding) {
+  if (!binding) return false;
+  if (ts.isIdentifier(binding)) return binding.text === "window";
+  if (ts.isObjectBindingPattern(binding) || ts.isArrayBindingPattern(binding)) {
+    return binding.elements.some((el) => ts.isBindingElement(el) && bindsWindowName(el.name));
+  }
+  return false;
+}
+
+function collectsHoistedVarWindow(node) {
+  if (ts.isVariableStatement(node) && !(node.declarationList.flags & ts.NodeFlags.BlockScoped)) {
+    if (node.declarationList.declarations.some((decl) => bindsWindowName(decl.name))) return true;
+  }
+  if (
+    ts.isFunctionLike(node) ||
+    ts.isClassDeclaration(node) ||
+    ts.isClassExpression(node) ||
+    ts.isClassStaticBlockDeclaration(node)
+  ) {
+    return false;
+  }
+  return ts.forEachChild(node, collectsHoistedVarWindow) ?? false;
+}
+
+function blockBindsWindow(statements) {
+  for (const stmt of statements) {
+    if (ts.isVariableStatement(stmt) && stmt.declarationList.flags & ts.NodeFlags.BlockScoped) {
+      if (stmt.declarationList.declarations.some((decl) => bindsWindowName(decl.name))) return true;
+    } else if (
+      (ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt) || ts.isEnumDeclaration(stmt)) &&
+      stmt.name?.text === "window"
+    ) {
+      return true;
+    } else if (ts.isImportDeclaration(stmt) && stmt.importClause) {
+      if (stmt.importClause.name?.text === "window") return true;
+      const nb = stmt.importClause.namedBindings;
+      if (nb && ts.isNamespaceImport(nb) && nb.name.text === "window") return true;
+      if (nb && ts.isNamedImports(nb) && nb.elements.some((el) => el.name.text === "window")) return true;
+    }
+  }
+  return false;
+}
+
+function rewriteWindowGlobals(filePath, code) {
+  if (!/\bwindow\b/.test(code)) return code;
+  const sf = ts.createSourceFile(filePath, code, ts.ScriptTarget.Latest, true);
+  const edits = [];
+  function visit(node, shadowed) {
+    if (
+      ts.isTypeNode(node) ||
+      ts.isInterfaceDeclaration(node) ||
+      ts.isTypeAliasDeclaration(node) ||
+      ts.isTypeParameterDeclaration(node)
+    ) {
+      return;
+    }
+    if (node === sf) {
+      const topShadow =
+        shadowed ||
+        blockBindsWindow(sf.statements) ||
+        sf.statements.some((stmt) => collectsHoistedVarWindow(stmt));
+      ts.forEachChild(node, (child) => visit(child, topShadow));
+      return;
+    }
+    if (ts.isBlock(node) || ts.isModuleBlock(node) || ts.isCaseBlock(node)) {
+      const stmts = node.statements ?? node.clauses?.flatMap((c) => c.statements) ?? [];
+      const blockShadow = shadowed || blockBindsWindow(stmts);
+      ts.forEachChild(node, (child) => visit(child, blockShadow));
+      return;
+    }
+    if (ts.isForStatement(node) || ts.isForInStatement(node) || ts.isForOfStatement(node)) {
+      let loopShadow = shadowed;
+      if (
+        node.initializer &&
+        ts.isVariableDeclarationList(node.initializer) &&
+        node.initializer.flags & ts.NodeFlags.BlockScoped
+      ) {
+        if (node.initializer.declarations.some((d) => bindsWindowName(d.name))) loopShadow = true;
+      }
+      ts.forEachChild(node, (child) => visit(child, loopShadow));
+      return;
+    }
+    if (ts.isCatchClause(node)) {
+      const catchShadow = shadowed || bindsWindowName(node.variableDeclaration?.name);
+      ts.forEachChild(node, (child) => visit(child, catchShadow));
+      return;
+    }
+    if (ts.isFunctionLike(node)) {
+      const fnNameShadow =
+        (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node)) && node.name?.text === "window";
+      const paramShadow = node.parameters.some((p) => bindsWindowName(p.name));
+      const varShadow = node.body
+        ? ts.isBlock(node.body)
+          ? node.body.statements.some((s) => collectsHoistedVarWindow(s))
+          : collectsHoistedVarWindow(node.body)
+        : false;
+      const fnShadow = shadowed || fnNameShadow || paramShadow || varShadow;
+      ts.forEachChild(node, (child) => visit(child, fnShadow));
+      return;
+    }
+    if ((ts.isClassDeclaration(node) || ts.isClassExpression(node)) && node.name?.text === "window") {
+      ts.forEachChild(node, (child) => visit(child, true));
+      return;
+    }
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      !node.questionDotToken &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "window" &&
+      node.name.text === "matchMedia" &&
+      ts.isCallExpression(node.parent) &&
+      node.parent.expression === node
+    ) {
+      if (!shadowed) edits.push([node.getStart(sf), node.end, "matchMedia"]);
+      return;
+    }
+    if (ts.isIdentifier(node) && node.text === "window") {
+      if (shadowed) return;
+      const p = node.parent;
+      if (ts.isPropertyAccessExpression(p) && p.name === node) return;
+      if (ts.isQualifiedName(p)) return;
+      if (ts.isPropertySignature(p) || ts.isMethodSignature(p)) return;
+      if (
+        (ts.isPropertyDeclaration(p) ||
+          ts.isMethodDeclaration(p) ||
+          ts.isGetAccessorDeclaration(p) ||
+          ts.isSetAccessorDeclaration(p) ||
+          ts.isEnumMember(p)) &&
+        p.name === node
+      ) {
+        return;
+      }
+      if (ts.isPropertyAssignment(p) && p.name === node) return;
+      if (ts.isBindingElement(p) && (p.name === node || p.propertyName === node)) return;
+      if (ts.isVariableDeclaration(p) && p.name === node) return;
+      if (ts.isParameter(p) && p.name === node) return;
+      if (
+        (ts.isFunctionDeclaration(p) ||
+          ts.isFunctionExpression(p) ||
+          ts.isClassDeclaration(p) ||
+          ts.isClassExpression(p) ||
+          ts.isInterfaceDeclaration(p) ||
+          ts.isTypeAliasDeclaration(p) ||
+          ts.isEnumDeclaration(p) ||
+          ts.isModuleDeclaration(p) ||
+          ts.isTypeParameterDeclaration(p)) &&
+        p.name === node
+      ) {
+        return;
+      }
+      if (
+        ts.isImportClause(p) ||
+        ts.isNamespaceImport(p) ||
+        ts.isImportSpecifier(p) ||
+        ts.isExportSpecifier(p) ||
+        ts.isImportEqualsDeclaration(p)
+      ) {
+        return;
+      }
+      if (
+        (ts.isLabeledStatement(p) || ts.isBreakStatement(p) || ts.isContinueStatement(p)) &&
+        p.label === node
+      ) {
+        return;
+      }
+      if (ts.isShorthandPropertyAssignment(p) && p.name === node) {
+        edits.push([node.getStart(sf), node.end, "window: globalThis"]);
+        return;
+      }
+      edits.push([node.getStart(sf), node.end, "globalThis"]);
+      return;
+    }
+    ts.forEachChild(node, (child) => visit(child, shadowed));
+  }
+  visit(sf, false);
+  return edits.length ? edit(code, edits) : code;
+}
+
 function field(obj, key) {
   if (!ts.isObjectLiteralExpression(obj))
     throw new Error(`TN_PLAYER_CONFIG expected a literal containing ${key}`);
@@ -631,8 +809,8 @@ function stageScene(file, assets, extra = []) {
     }
     const base = node.heritageClauses?.find((h) => h.token === ts.SyntaxKind.ExtendsKeyword)
       ?.types[0];
-    if (base?.expression.getText() !== "Scene" || !base.typeArguments) continue;
-    edits.push([base.expression.end, base.end, ""]);
+    if (base?.expression.getText() !== "Scene") continue;
+    if (base.typeArguments) edits.push([base.expression.end, base.end, ""]);
     // The lifecycle awaits every load. Give synchronous scene overrides the
     // promise signature of the native base without delaying their body.
     const load = node.members.find((m) => ts.isMethodDeclaration(m) && m.name.getText() === "load");
@@ -640,9 +818,9 @@ function stageScene(file, assets, extra = []) {
       edits.push([load.name.getStart(), load.name.getStart(), "async "], [load.type.getStart(), load.type.end, "Promise<void>"]);
     }
     const enter = node.members.find((m) => m.name?.text === "enter");
-    if (enter?.type && enter.body) {
+    if (enter?.body) {
       if (file.text.includes("new Sentry(")) stageTarget(enter,edits);
-      if (enter.type.kind === ts.SyntaxKind.VoidKeyword || enter.type.kind === ts.SyntaxKind.UndefinedKeyword) {
+      if (enter.type && (enter.type.kind === ts.SyntaxKind.VoidKeyword || enter.type.kind === ts.SyntaxKind.UndefinedKeyword)) {
         edits.push([
           enter.type.getStart(),
           enter.type.end,
@@ -650,10 +828,19 @@ function stageScene(file, assets, extra = []) {
         ]);
         if (enter.type.kind === ts.SyntaxKind.VoidKeyword) edits.push([enter.body.end - 1, enter.body.end - 1, "\nreturn undefined;\n"]);
       } else if (
+        enter.type &&
         ts.isTypeReferenceNode(enter.type) &&
         enter.type.typeName.getText() === "SceneFrame"
-      )
+      ) {
         edits.push([enter.type.end, enter.type.end, " | undefined"]);
+      } else if (!enter.type) {
+        const hasReturn = (n) => {
+          if (ts.isReturnStatement(n)) return true;
+          if (ts.isFunctionLike(n) && n !== enter) return false;
+          return ts.forEachChild(n, hasReturn) ?? false;
+        };
+        if (!hasReturn(enter.body)) edits.push([enter.body.end - 1, enter.body.end - 1, "\nreturn undefined;\n"]);
+      }
     }
   }
   return edit(file.text, edits);
@@ -784,7 +971,7 @@ export function nativeKit(out, entry, packages, lifecycle) {
       return parts.join(" ");
     });
     // A bare window reference is outside the module's declared globals on the native shell.
-    code = code.replace(/\bwindow\b/g, "globalThis");
+    code = rewriteWindowGlobals(target, code);
     // Geometry.index is nullable in the generated three surface; game code that already knows
     // the mesh is indexed can index it directly.
     code = code.replace(/\.geometry\.index\??\./g, ".geometry.index!.");
@@ -793,8 +980,11 @@ export function nativeKit(out, entry, packages, lifecycle) {
     // Generated node-material wrappers extend Material, not MeshStandardMaterial.
     code = code.replace(/\bconst source=mesh\.material;/g, "const source: Material = mesh.material;");
     // Static Mesh has one concrete representation; explicit generic spellings instantiate
-    // separate classes that cannot flow into each other.
-    code = code.replace(/\bMesh\s*<[^<>]*>/g, "Mesh");
+    // separate classes that cannot flow into each other. Loading screens keep
+    // Mesh<PlaneGeometry, MeshBasicMaterial> to match loading.ts and stageMeshBaseTraversal.
+    if (!file.fileName.endsWith("/render/loading.ts")) {
+      code = code.replace(/\bMesh\s*<[^<>]*>/g, "Mesh");
+    }
     // The JS route table is untyped; state the record fields the campaign map reads.
     code = code.replace("title:route[start][2],coord:route[start].slice(0,2)",
       "title:(route[start][2] as string),coord:(route[start].slice(0,2) as number[])");
@@ -829,7 +1019,7 @@ export function createCast(`)
     }
     if (file.fileName.endsWith('/main.ts')) {
       code = code.replace("type ICtx } from '@threenative/core'", "type ICtx, type SceneFrame } from '@threenative/core'")
-        .replace("  override enter() {", "  override enter(_ctx?: ICtx): SceneFrame | undefined | void {")
+        .replace("  override enter() {", "  override enter(_ctx: ICtx): SceneFrame | undefined {")
         .replace("  exit() {", "  exit(_ctx: ICtx): void {")
         .replace("if (pending !== undefined) pending.exit()",
           "if (pending !== undefined) pending.exit(undefined as unknown as ICtx)")
@@ -1430,6 +1620,7 @@ export class NativePicker {
           // V8 runs the frozen settle synchronously, before readback promises can land.
           .replace("if (settle === 0) ctx.beginDraw();", "setReadbackSettling(settle > 0); $& ctx.renderer.drawClock(clock ? 0 : ctx.time);")
           .replace("checkpoint++;", "captureScene(ctx,active.name,frame,frame > warmup ? game.probe : undefined); checkpoint++;")
+          .replace('console.log("TN_PLAYER_SCENE_STATE");', "ctx.scene.__tnUpdateMatrixWorld(false, true); captureScene(ctx,active.name,frame,frame > warmup ? game.probe : undefined);")
           .replace("else active.update(ctx, dt);", "$& flushAnimationTicks();")
           .replace("ctx.tick();",pointer?"$& ctx.picker.dispatch(ctx.pointer,ctx.input.raw.pointer.buttons,ctx.input.raw.pointer.position,ctx.input.raw.pointerEdges);":"$&")
           .replace("if (!game.paused) {", "if (!game.paused) { game.config.recorder?.beforeUpdate(ctx); ctx.interpolation.beginTick();")

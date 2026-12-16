@@ -64,7 +64,8 @@ export function stageSceneExtras(file,edits) {
     const used = [...new Set([...file.text.matchAll(usage)].map(x => x[1]))];
     let names = used;
     if (ds && ds[1] === ns) {
-      const brace = ds[0].indexOf("{"), close = ds[0].indexOf("}");
+      const brace = ds[0].indexOf("{");
+      const close = ds[0].indexOf("}");
       const listed = ds[0].slice(brace + 1, close).replace(/\/\/[^\n]*/g, "").split(",").map(x => x.trim()).filter(x => /^[A-Za-z_$][\w$]*$/.test(x));
       names = [...new Set([...listed, ...used])];
       edits.push([m.index, m.index + m[0].length, `import { ${names.join(", ")} } from "three/tsl";\n`]);
@@ -141,7 +142,7 @@ export function stageSceneExtras(file,edits) {
     for (const m of file.text.matchAll(/\b(godraysEnabled|sharpenEnabled|motionBlurEnabled|temporalAA): true/g))
       edits.push([m.index, m.index + m[0].length, m[0].replace(": true", ": false")]);
     if (file.text.includes("renderer.createRenderChain(")) {
-      const block = /if \(renderer\.createRenderChain === undefined\)[\s\S]*?renderer\.createRenderChain\(\{[\s\S]*?\n  \}\);[\s\S]?/.exec(file.text);
+      const block = /if \(renderer\.createRenderChain === undefined\)[\s\S]*?renderer\.createRenderChain\(\{[\s\S]*?\n {2}\}\);[\s\S]?/.exec(file.text);
       const bloomArgs = /bloom\(input as typeof output, ([^)]*)\)/.exec(file.text);
       if (!block || !bloomArgs) throw new Error("TN_SCRIPTW_RENDER_CHAIN");
       edits.push([block.index, block.index + block[0].length, `renderer.setOutputNode(output.add(bloom(output, ${bloomArgs[1]})));\n`]);
@@ -328,12 +329,10 @@ export function stageSceneExtras(file,edits) {
     swap("readonly shellOpacity: { value: number };", 'readonly shellOpacity: import("three/webgpu").UniformNode<"float", number>;');
   }
   if(file.fileName.endsWith("/render/railCamera.ts") && file.text.includes("...this.cockpitState")) {
-    const start=file.text.indexOf("readonly cockpitState: Record<string, number | boolean> = {");
-    const objStart=file.text.indexOf("{", start);
-    const objEnd=file.text.indexOf("};", objStart);
-    if(start<0 || objStart<0 || objEnd<0) throw new Error("TN_SCRIPTW_COCKPIT_STATE");
-    const keys=[...file.text.slice(objStart+1,objEnd).matchAll(/^\s*(\w+)\s*:/gm)].map(m=>m[1]);
-    swap("...this.cockpitState,", keys.map(k=>`${k}: this.cockpitState.${k},`).join("\n      "));
+    swap(
+      `    return {\n      position: this.camera.position.toArray(),\n      cockpit: this.cockpit,\n      ...this.cockpitState,\n      setback: this.#setback,\n      shaking: this.#shake.active,\n    };`,
+      `    const out: Record<string, unknown> = {\n      position: this.camera.position.toArray(),\n      cockpit: this.cockpit,\n    };\n    for (const [k, v] of Object.entries(this.cockpitState)) out[k] = v;\n    out.setback = this.#setback;\n    out.shaking = this.#shake.active;\n    return out;`,
+    );
   }
   if(file.fileName.endsWith("/render/fx.ts")) {
     swap("readonly mesh: Mesh<RingGeometry, MeshBasicNodeMaterial>;", "readonly mesh: Mesh;");
@@ -343,6 +342,8 @@ export function stageSceneExtras(file,edits) {
   }
   if(file.fileName.endsWith("/render/cockpitLook.ts")) {
     swap("const own: Array<{ dispose(): void }> = [];", 'const own: Array<import("three").Texture | import("three").Material | import("three").BufferGeometry> = [];');
+    swap("const FINISH: Record<string, IFinish> =", "const FINISH: Record<string, IFinish | undefined> =");
+    swap("const base = m.userData.lookBase as { color: Color; normal: number };", "const base = m.userData.lookBase as { roughness: number; normal: number; color: Color };");
   }
   if(file.fileName.endsWith("/render/rockScatter.ts")) {
     swap("return [];", "return [] as IBatch[];");
@@ -694,14 +695,147 @@ function stageMeshBaseTraversal(file,edits) {
   }
 }
 
+function rewriteArrayMaterialChecks(code, path) {
+  const sf = ts.createSourceFile(path, code, ts.ScriptTarget.Latest, true);
+  const edits = [];
+  const covered = new Set();
+  const unparens = (n) => {
+    let cur = n;
+    while (cur && ts.isParenthesizedExpression(cur)) cur = cur.expression;
+    return cur;
+  };
+  const isMaterialProp = (n, baseText) =>
+    Boolean(n) &&
+    ts.isPropertyAccessExpression(n) &&
+    n.name.text === "material" &&
+    (baseText === undefined || n.expression.getText(sf) === baseText);
+  const isWriteTarget = (n) =>
+    Boolean(n.parent) &&
+    ts.isBinaryExpression(n.parent) &&
+    n.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    n.parent.left === n;
+  const swapMaterialReads = (root, baseText) => {
+    (function walk(node) {
+      if (isMaterialProp(node, baseText) && !isWriteTarget(node)) {
+        const key = `${node.name.getStart(sf)}:${node.name.end}`;
+        if (!covered.has(key)) {
+          covered.add(key);
+          edits.push([node.name.getStart(sf), node.name.end, "meshMaterial"]);
+        }
+        return;
+      }
+      ts.forEachChild(node, walk);
+    })(root);
+  };
+  const isArrayMaterialCheck = (node) => {
+    if (!ts.isCallExpression(node) || node.arguments.length !== 1) return null;
+    const callee = node.expression;
+    if (
+      !ts.isPropertyAccessExpression(callee) ||
+      !ts.isIdentifier(callee.expression) ||
+      callee.expression.text !== "Array" ||
+      callee.name.text !== "isArray"
+    ) {
+      return null;
+    }
+    const arg = unparens(node.arguments[0]);
+    if (!isMaterialProp(arg)) return null;
+    const baseText = arg.expression.getText(sf);
+    if (!/^[A-Za-z_$][\w$.]*$/.test(baseText)) return null;
+    return { arg, baseText };
+  };
+  (function visit(node) {
+    const hit = isArrayMaterialCheck(node);
+    if (hit) {
+      const { arg, baseText } = hit;
+      const parent = node.parent;
+      if (ts.isConditionalExpression(parent) && parent.condition === node) {
+        const whenTrue = unparens(parent.whenTrue);
+        const whenFalse = unparens(parent.whenFalse);
+        if (
+          isMaterialProp(whenTrue, baseText) &&
+          ts.isArrayLiteralExpression(whenFalse) &&
+          whenFalse.elements.length === 1 &&
+          isMaterialProp(unparens(whenFalse.elements[0]), baseText)
+        ) {
+          edits.push([parent.getStart(sf), parent.end, `${baseText}.materialSlots()`]);
+          return;
+        }
+        if (
+          ts.isElementAccessExpression(whenTrue) &&
+          isMaterialProp(unparens(whenTrue.expression), baseText) &&
+          whenTrue.argumentExpression.getText(sf) === "0" &&
+          isMaterialProp(whenFalse, baseText)
+        ) {
+          edits.push([
+            parent.getStart(sf),
+            parent.end,
+            `(${baseText}.materialSlots()[0] ?? ${baseText}.material)`,
+          ]);
+          return;
+        }
+        swapMaterialReads(arg, baseText);
+        swapMaterialReads(parent.whenTrue, baseText);
+        visit(parent.whenFalse);
+        return;
+      }
+      swapMaterialReads(arg, baseText);
+      if (
+        ts.isBinaryExpression(parent) &&
+        parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
+        parent.left === node
+      ) {
+        swapMaterialReads(parent.right, baseText);
+      } else if (ts.isIfStatement(parent) && parent.expression === node) {
+        swapMaterialReads(parent.thenStatement, baseText);
+      }
+      return;
+    }
+    ts.forEachChild(node, visit);
+  })(sf);
+  if (!edits.length) return code;
+  edits.sort((a, b) => b[0] - a[0]);
+  let out = code;
+  for (const [start, end, replacement] of edits) {
+    out = out.slice(0, start) + replacement + out.slice(end);
+  }
+  return out;
+}
+
 export function finishMeshBaseTraversal(dir) {
   if (!existsSync(dir)) return;
-  for (const entry of readdirSync(dir,{withFileTypes:true,recursive:true})) {
+  for (const entry of readdirSync(dir, { withFileTypes: true, recursive: true })) {
     if (!entry.isFile() || !entry.name.endsWith(".ts")) continue;
-    const path=join(entry.parentPath,entry.name);
-    const code=readFileSync(path,"utf8");
-    if (!code.startsWith(MESH_BASE_IMPORT) && !code.includes("\n"+MESH_BASE_IMPORT)) continue;
-    writeFileSync(path,code.replace(MESH_BASE_IMPORT,'import { MeshBase as TnMeshBase } from "three";')
-      .replaceAll(".material"+MESH_SLOT,".meshMaterial").replaceAll(".geometry"+MESH_SLOT,".meshGeometry"));
+    const path = join(entry.parentPath, entry.name);
+    const code = readFileSync(path, "utf8");
+    let next = code;
+    if (next.startsWith(MESH_BASE_IMPORT) || next.includes(`\n${MESH_BASE_IMPORT}`)) {
+      next = next
+        .replace(MESH_BASE_IMPORT, 'import { MeshBase as TnMeshBase } from "three";')
+        .replaceAll(`.material${MESH_SLOT}`, ".meshMaterial")
+        .replaceAll(`.geometry${MESH_SLOT}`, ".meshGeometry");
+    }
+    if (next.includes("Array.isArray(") && next.includes(".material")) {
+      next = rewriteArrayMaterialChecks(next, path);
+    }
+    if (
+      next.includes("captureEnvironmentSnapshot(scene: Scene): IEnvironmentSourceSnapshot") &&
+      next.includes("image: source?.image ?? null,")
+    ) {
+      next = next
+        .replace(
+          "readonly image: unknown;",
+          'readonly image: { readonly canvas: ReturnType<Texture["canvasImage"]>; readonly pixels: ReturnType<Texture["pixelImage"]> | null } | null;',
+        )
+        .replace(
+          "image: source?.image ?? null,",
+          "image: source === null ? null : { canvas: source.canvasImage(), pixels: source.canvasImage() === null ? source.pixelImage() : null },",
+        )
+        .replace(
+          "(source?.image ?? null) === snapshot.image",
+          "(source === null ? snapshot.image === null : snapshot.image !== null && source.canvasImage() === snapshot.image.canvas && (source.canvasImage() !== null || source.pixelImage() === snapshot.image.pixels))",
+        );
+    }
+    if (next !== code) writeFileSync(path, next);
   }
 }

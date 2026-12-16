@@ -469,6 +469,8 @@ readonly revision: number;
 
   setAttribute(name: string, attribute: BufferAttribute): this;
 
+  copyAttributesFrom(source: BufferGeometry): void;
+
   setDrawRange(start: number, count: number): void;
 
   setFromPoints(points: Vector3[] | Vector2[]): this;
@@ -3003,6 +3005,19 @@ readonly center: Vector2;
   /** callback listener: EventListener */
   removeEventListener(type: string, listener: EventListener): void;
 }
+
+/** Catalog supported: three/ToneMapping. */
+export declare const ToneMapping = {
+  NoToneMapping: 0,
+  LinearToneMapping: 1,
+  ReinhardToneMapping: 2,
+  CineonToneMapping: 3,
+  ACESFilmicToneMapping: 4,
+  CustomToneMapping: 5,
+  AgXToneMapping: 6,
+  NeutralToneMapping: 7,
+} as const;
+export type ToneMapping = (typeof ToneMapping)[keyof typeof ToneMapping];
 
 /** Catalog supported: three/webgpu/TorusGeometry. */
 export declare class TorusGeometry extends BufferGeometry {

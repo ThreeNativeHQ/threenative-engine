@@ -407,7 +407,9 @@ function playerViewport(ctx: BaseContext) {
   return {
     size,
     safeArea,
-    onResize: (handler: (size: { width: number; height: number; aspect: number }) => void): (() => void) => {
+    onResize: (
+      handler: (size: { width: number; height: number; aspect: number }) => void,
+    ): (() => void) => {
       resizeHandlers.push(handler);
       return () => {
         const index = resizeHandlers.indexOf(handler);
@@ -475,7 +477,11 @@ export class WorldEnvironment {
     renderer: KitRenderer,
     _scene: import("three").Scene,
     _camera: Camera,
-    _target: { godraysLight?: DirectionalLight; baseColour?: (scenePass: PassNode) => TslNode; atmosphere?: unknown } = {},
+    _target: {
+      godraysLight?: DirectionalLight;
+      baseColour?: (scenePass: PassNode) => TslNode;
+      atmosphere?: unknown;
+    } = {},
   ) {
     const o = this.options;
     const preset = qualityPreset(
@@ -1218,7 +1224,7 @@ class ExposurePass {
 
 export class KitRenderer {
   readonly domElement = new RendererDomElement();
-  setSize(_width: number, _height: number, _updateStyle: boolean = true): void {}
+  setSize(_width: number, _height: number, _updateStyle = true): void {}
   /** Dispatch one compute node synchronously on the active decoder. */
   compute(node: TslNode): void {
     if (!playerCompute(node.nodeId)) throw new Error("TN_NATIVE_COMPUTE");
@@ -1445,7 +1451,9 @@ class KitContext extends BaseContext {
   }) {
     this.worldRay.set(ray.origin, ray.direction);
     this.worldRay.far = ray.far;
-    return this.worldRay.intersectObjects(ray.targets, true).filter((hit) => !hit.object.__autoBatchMerged);
+    return this.worldRay
+      .intersectObjects(ray.targets, true)
+      .filter((hit) => !hit.object.__autoBatchMerged);
   }
   readonly state: State;
   readonly physics: IPhysicsContext | undefined;

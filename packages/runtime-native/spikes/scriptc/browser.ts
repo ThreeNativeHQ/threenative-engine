@@ -20,10 +20,46 @@ declare global {
   var sceneLoading: (loading: boolean) => void;
   // Web-only globals core probes behind its typeof/instanceof guards. The native
   // player initializes safe host descriptors so runtime property reads do not throw.
-  var BroadcastChannel: any;
-  var Blob: any;
-  var createImageBitmap: any;
-  var EncodedAudioChunk: any;
+  var BroadcastChannel:
+    | (new (
+        channel: string,
+      ) => {
+        postMessage(message: unknown): void;
+        close(): void;
+        onmessage: ((event: { readonly data: unknown }) => void) | null;
+      })
+    | undefined;
+  var Blob:
+    | (new (
+        parts?: readonly unknown[],
+        options?: { readonly type?: string },
+      ) => {
+        readonly size: number;
+        readonly type: string;
+        arrayBuffer(): Promise<ArrayBuffer>;
+        text(): Promise<string>;
+      })
+    | undefined;
+  var createImageBitmap:
+    | ((
+        source: unknown,
+        options?: {
+          readonly imageOrientation?: string;
+          readonly premultiplyAlpha?: string;
+          readonly colorSpaceConversion?: string;
+        },
+      ) => Promise<{ readonly width: number; readonly height: number; close(): void }>)
+    | undefined;
+  var EncodedAudioChunk:
+    | (new (init: {
+        readonly data: unknown;
+        readonly timestamp: number;
+        readonly type: string;
+      }) => {
+        readonly timestamp: number;
+        readonly type: string;
+      })
+    | undefined;
   var navigator: {
     readonly userAgent: string;
     readonly platform: string;
@@ -57,8 +93,28 @@ declare global {
     dispatchEvent(): boolean;
   };
   var OffscreenCanvas: typeof import("three").OffscreenCanvas;
-  var PerformanceObserver: any;
-  var ResizeObserver: any;
+  var PerformanceObserver:
+    | {
+        new (
+          callback: (list: {
+            getEntries(): readonly { readonly duration: number }[];
+          }) => void,
+        ): {
+          observe(options: { readonly entryTypes: readonly string[] }): void;
+          disconnect(): void;
+        };
+        readonly supportedEntryTypes?: readonly string[];
+      }
+    | undefined;
+  var ResizeObserver:
+    | (new (
+        callback: (entries: readonly unknown[]) => void,
+      ) => {
+        observe(target: unknown): void;
+        unobserve(target: unknown): void;
+        disconnect(): void;
+      })
+    | undefined;
   var window: {
     readonly innerWidth: number;
     readonly innerHeight: number;
@@ -82,7 +138,16 @@ declare global {
     setTimeout(callback: () => void, ms?: number): number;
     clearTimeout(id?: number): void;
   };
-  var Worker: any;
+  var Worker:
+    | (new (
+        scriptUrl: string | URL,
+        options?: { readonly type?: string },
+      ) => {
+        postMessage(data: unknown, transfer?: unknown[]): void;
+        terminate(): void;
+        onmessage: ((event: { readonly data: unknown }) => void) | null;
+      })
+    | undefined;
   var __tnTimeOrigin: number;
   interface RequestInit {
     priority?: string;
@@ -119,9 +184,10 @@ const raf = (callback: (time: number) => void): number => {
 const caf = (id: number): void => {
   frameCallbacks.delete(id);
 };
-globalThis.addEventListener = (_type: string, _listener: EventListener) => {};
-globalThis.removeEventListener = (_type: string, _listener: EventListener) => {};
-globalThis.dispatchEvent = (_event: Event) => true;
+// Do not assign globalThis.addEventListener/removeEventListener/dispatchEvent: Scriptw's
+// collectVirtualJsMethods treats assignments matching class method names as dynamic overrides,
+// which lack prototype fallback on generic Object3D subclasses (Mesh<G, M>) in Object3D.add.
+// Window/document/canvas event targets live on tnWindow, EngineDocument, and HTMLCanvasElement.
 globalThis.requestAnimationFrame = raf;
 globalThis.cancelAnimationFrame = caf;
 globalThis.flushAnimationFrames = flush;

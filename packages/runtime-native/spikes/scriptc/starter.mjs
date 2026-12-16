@@ -38,6 +38,7 @@ function stageTimers(out,core,source){
       tween(target:Vector3|import("three").Euler,to:{x?:number;y?:number;z?:number},seconds:number,opts?:ITweenOptions){return this.scheduler.tween(target,to,seconds,opts);}
 `)
   .replace("this.ctx?.renderCallbacks.clear();","this.ctx?.scheduler.clear();this.ctx?.renderCallbacks.clear();")
+  .replace("while (!loadDone) {","while (!loadDone) { if (!game.paused) ctx.scheduler.tick(1 / 60);")
   .replace("ctx.tick();","ctx.tick();if(!game.paused)ctx.scheduler.tick(dt);")}`
   );
 }

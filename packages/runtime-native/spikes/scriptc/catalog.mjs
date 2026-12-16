@@ -216,6 +216,8 @@ function stageMesh(source) {
       const value=adoptMaterial(id);
       if(value!==null) values.push(value);
     }
+    if(values.length===1)this._material=values[0]!;
+    else if(values.length>1)this._material=values.slice();
     return values;
   }`);
   return block.replace(/export class Mesh(<.*>) extends Object3D \{/, `export class MeshBase extends Object3D {
@@ -330,14 +332,14 @@ export function stageKitMeshes(gen) {
       scene = scene
         .replace("  Mesh,\n  MeshLambertMaterial,", "  Mesh,\n  MeshBase,\n  MeshLambertMaterial,")
         .replace('const material = (object as Mesh).material as MeshStandardMaterial | undefined;\n      const f = material === undefined ? undefined : FINISH[material.name];',
-          'if (!(object instanceof MeshBase)) return;\n      const material = object.meshMaterial as MeshStandardMaterial | undefined;\n      const f = material === undefined ? undefined : FINISH[material.name];')
+          'if (!(object instanceof MeshBase)) return;\n      const raw = object.materialSlots()[0];\n      if (!(raw instanceof MeshStandardMaterial)) return;\n      const material = raw;\n      const f = FINISH[material.name];')
         .replace('const mesh = object as Mesh;\n    const geometry = mesh.geometry as BufferGeometry | undefined;\n    const f = FINISH[(mesh.material as MeshStandardMaterial | undefined)?.name ?? ""];\n    const uv1 = geometry?.getAttribute("uv1");\n    const color = geometry?.getAttribute("color");\n    if (geometry === undefined || f === undefined || !uv1 || !color || geometry.userData.worn)\n      return;',
-          'if (!(object instanceof MeshBase)) return;\n    const mesh = object;\n    const geometry = mesh.meshGeometry as BufferGeometry | undefined;\n    const f = FINISH[(mesh.meshMaterial as MeshStandardMaterial | undefined)?.name ?? ""];\n    if (geometry === undefined || f === undefined || !geometry.hasAttribute("uv1") || !geometry.hasAttribute("color") || geometry.userData.worn)\n      return;\n    const uv1 = geometry.getAttribute("uv1");\n    const color = geometry.getAttribute("color");')
+          'if (!(object instanceof MeshBase)) return;\n    const mesh = object;\n    const geometry = mesh.meshGeometry as BufferGeometry | undefined;\n    const f = FINISH[mesh.materialSlots()[0]?.name ?? ""];\n    if (geometry === undefined || f === undefined || !geometry.hasAttribute("uv1") || !geometry.hasAttribute("color") || geometry.userData.worn)\n      return;\n    const uv1 = geometry.getAttribute("uv1");\n    const color = geometry.getAttribute("color");')
         .replace('const mesh = object as Mesh;\n    const m = mesh.material as MeshStandardMaterial | undefined;\n    const f = m === undefined ? undefined : FINISH[m.name];\n    if (m === undefined || f === undefined) return;',
-          'if (!(object instanceof MeshBase)) return;\n    const mesh = object;\n    const m = mesh.meshMaterial as MeshStandardMaterial | undefined;\n    const f = m === undefined ? undefined : FINISH[m.name];\n    if (m === undefined || f === undefined) return;')
+          'if (!(object instanceof MeshBase)) return;\n    const mesh = object;\n    const raw = mesh.materialSlots()[0];\n    if (!(raw instanceof MeshStandardMaterial)) return;\n    const m: MeshStandardMaterial = raw;\n    const f = FINISH[m.name];\n    if (f === undefined) return;')
         .replace("    mesh.material = l;", "    mesh.meshMaterial = l;")
         .replace('const m = (object as Mesh).material as MeshStandardMaterial | undefined;\n    if (m?.name !== "Amber switch lights" || amber.includes(m)) return;',
-          'if (!(object instanceof MeshBase)) return;\n    const m = object.meshMaterial as MeshStandardMaterial | undefined;\n    if (m?.name !== "Amber switch lights" || amber.includes(m)) return;');
+          'if (!(object instanceof MeshBase)) return;\n    const raw = object.materialSlots()[0];\n    if (!(raw instanceof MeshStandardMaterial)) return;\n    const m: MeshStandardMaterial = raw;\n    if (m.name !== "Amber switch lights" || amber.includes(m)) return;');
       writeFileSync(cockpitLook, scene);
     }
   }
@@ -401,6 +403,12 @@ export function finishCatalog(gen) {
   if (slot === "map") return type === "SpriteMaterial" || type === "SpriteNodeMaterial" || type === "LineBasicMaterial" || type === "PointsMaterial" || type === "MeshBasicMaterial" || type === "MeshBasicNodeMaterial" || type === "MeshLambertMaterial" || type === "MeshPhongMaterial" || type === "MeshStandardMaterial" || type === "MeshStandardNodeMaterial" || type === "MeshPhysicalMaterial" || type === "MeshPhysicalNodeMaterial";
   if (slot === "normalMap") return type === "MeshLambertMaterial" || type === "MeshPhongMaterial" || type === "MeshStandardMaterial" || type === "MeshStandardNodeMaterial" || type === "MeshPhysicalMaterial" || type === "MeshPhysicalNodeMaterial";
   return type === "MeshStandardMaterial" || type === "MeshStandardNodeMaterial" || type === "MeshPhysicalMaterial" || type === "MeshPhysicalNodeMaterial";
+}
+function __matSupportsProp(type: string, prop: string): boolean {
+  if (prop === "color") return type === "SpriteMaterial" || type === "SpriteNodeMaterial" || type === "LineBasicMaterial" || type === "PointsMaterial" || type === "MeshBasicMaterial" || type === "MeshBasicNodeMaterial" || type === "MeshLambertMaterial" || type === "MeshPhongMaterial" || type === "MeshStandardMaterial" || type === "MeshStandardNodeMaterial" || type === "MeshPhysicalMaterial" || type === "MeshPhysicalNodeMaterial";
+  if (prop === "emissive" || prop === "normalScale" || prop === "emissiveIntensity") return type === "MeshLambertMaterial" || type === "MeshPhongMaterial" || type === "MeshStandardMaterial" || type === "MeshStandardNodeMaterial" || type === "MeshPhysicalMaterial" || type === "MeshPhysicalNodeMaterial";
+  if (prop === "aoMapIntensity") return type === "MeshBasicMaterial" || type === "MeshBasicNodeMaterial" || type === "MeshStandardMaterial" || type === "MeshStandardNodeMaterial" || type === "MeshPhysicalMaterial" || type === "MeshPhysicalNodeMaterial";
+  return type === "MeshStandardMaterial" || type === "MeshStandardNodeMaterial" || type === "MeshPhysicalMaterial" || type === "MeshPhysicalNodeMaterial";
 }\n`;
   const patchClassSection = (clsName, transform) => {
     const startMatch = new RegExp(`export class ${clsName}(?:<[^>]*>)? extends [^{]+ \\{`).exec(source);
@@ -419,13 +427,49 @@ export function finishCatalog(gen) {
       if (slotId < 0) continue;
       out = out
         .replace(
-          new RegExp(`get ${slot}\\(\\): Texture \\| null \\{[\\s\\S]*?\\n  \\}`),
+          new RegExp(`get ${slot}\\(\\): Texture \\| null \\{[\\s\\S]*?\\n {2}\\}`),
           `get ${slot}(): Texture | null {\n    if (this._${slot} === null && __matSupportsMap(this.type, "${slot}")) { get(this.handle, ${slotId}); this._${slot} = adoptTexture(resultObject()); }\n    return this._${slot} ?? null;\n  }`,
         )
         .replace(
           new RegExp(`set ${slot}\\(value: Texture \\| null\\) \\{[^\\n]*\\}`),
           `set ${slot}(value: Texture | null) { if (__matSupportsMap(this.type, "${slot}")) { if (value === null) pushNull(); else pushObject(value); set(this.handle, ${slotId}); } this._${slot} = value ?? null; }`,
         );
+    }
+    const envSlotId = nameIdOf("envMap");
+    if (envSlotId >= 0) {
+      out = out
+        .replace(
+          /get envMap\(\): Texture \| null \{[\s\S]*?\n {2}\}/,
+          `get envMap(): Texture | null {\n    if (this._envMap === null && __matSupportsProp(this.type, "envMap")) { get(this.handle, ${envSlotId}); this._envMap = adoptTexture(resultObject()); }\n    return this._envMap ?? null;\n  }`,
+        )
+        .replace(
+          /set envMap\(value: Texture \| null\) \{[^\n]*\}/,
+          `set envMap(value: Texture | null) { if (__matSupportsProp(this.type, "envMap")) { if (value === null) pushNull(); else pushObject(value); set(this.handle, ${envSlotId}); } this._envMap = value ?? null; }`,
+        );
+    }
+    for (const [vecProp, vecType, memberLen, fallbackExpr] of [
+      ["color", "Color", 3, "new Color(1, 1, 1)"],
+      ["emissive", "Color", 3, "new Color(0, 0, 0)"],
+      ["normalScale", "Vector2", 2, "new Vector2(1, 1)"],
+    ]) {
+      out = out.replace(
+        new RegExp(`get ${escapeRe(vecProp)}\\(\\): ${vecType} \\{\\n {4}const known = this\\._${escapeRe(vecProp)};\\n {4}return known !== null \\? known : \\(this\\._${escapeRe(vecProp)} = ${vecType}\\.over\\(memberNumbers\\(this\\.handle, (\\d+), ${memberLen}\\)\\)\\);\\n {2}\\}`),
+        (_m, id) =>
+          `get ${vecProp}(): ${vecType} {\n    const known = this._${vecProp};\n    return known !== null ? known : (this._${vecProp} = __matSupportsProp(this.type, "${vecProp}") ? ${vecType}.over(memberNumbers(this.handle, ${id}, ${memberLen})) : ${fallbackExpr});\n  }`,
+      );
+    }
+    for (const [numProp, defNum] of [
+      ["metalness", "0"],
+      ["roughness", "1"],
+      ["envMapIntensity", "1"],
+      ["emissiveIntensity", "1"],
+      ["aoMapIntensity", "1"],
+    ]) {
+      out = out.replace(
+        new RegExp(` {2}get ${escapeRe(numProp)}\\(\\): number \\{ return getNumber\\(this\\.handle, (\\d+)\\); \\}\\n {2}set ${escapeRe(numProp)}\\(value: number\\) \\{ setNumber\\(this\\.handle, (\\d+), value\\); \\}`),
+        (_m, getId, setId) =>
+          `  private _${numProp} = ${defNum};\n  get ${numProp}(): number { return __matSupportsProp(this.type, "${numProp}") ? getNumber(this.handle, ${getId}) : this._${numProp}; }\n  set ${numProp}(value: number) { if (__matSupportsProp(this.type, "${numProp}")) setNumber(this.handle, ${setId}, value); this._${numProp} = value; }`,
+      );
     }
     return out;
   });
@@ -558,7 +602,7 @@ export function finishCatalog(gen) {
     const clsRe = new RegExp(`export class ${escapeRe(clsName)}(?:<[^>]*>)? extends [^{]+\\{([\\s\\S]*?)\\n\\}`);
     const body = clsRe.exec(source)?.[1];
     if (!body) return null;
-    const ctors = [...body.matchAll(/^  constructor\(([^)]*)\)\s*\{/gm)];
+    const ctors = [...body.matchAll(/^ {2}constructor\(([^)]*)\)\s*\{/gm)];
     const impl = ctors.at(-1);
     if (!impl) return null;
     const params = impl[1].split(",").map((s) => s.trim()).filter(Boolean);
@@ -768,11 +812,42 @@ ${materialBranches}
     "get normalScale(): Vector2 {",
     "set normalScale(value: Vector2) { this.normalScale.copy(value); }\n  get normalScale(): Vector2 {",
   );
+  // Tag index attributes as unsigned ints and keep typed-array identity across ctor/getIndex reads.
+  section("export class BufferGeometry extends EventDispatcher {", "\n}\n", (block) => {
+    const indexGet = /( {2}getIndex\(\): BufferAttribute \| null \{\n {4}invoke\(this\.handle, \d+, 0\);\n {4})return adoptBufferAttribute\(resultObject\(\)\);/;
+    if (!indexGet.test(block)) throw new Error("TN_SCRIPTW_BUFFER_GEOMETRY_GET_INDEX");
+    return block.replace(
+      indexGet,
+      "$1const index = adoptBufferAttribute(resultObject());\n    if (index !== null) index._uint32 = true;\n    return index;",
+    );
+  });
+  section("export class BufferAttribute extends EventDispatcher {", "\n}\n", (block) => {
+    const ctor = /super\(made \?\? makeBufferAttribute\(array!, itemSize!, normalized\)\);/;
+    if (!ctor.test(block)) throw new Error("TN_SCRIPTW_BUFFER_ATTRIBUTE_CTOR");
+    return block.replace(
+      ctor,
+      `$&\n    if (!made) {\n      if (array instanceof Uint32Array) { this._uint32 = true; this._array = array; } else if (array instanceof Float32Array) { this._array = array; } else if (array instanceof Uint16Array || array instanceof Int32Array || array instanceof Uint8Array) { this._uint32 = true; } else if (array instanceof Int8Array || array instanceof Uint8ClampedArray || array instanceof Int16Array) { this._nonFloat32 = true; }\n    }`,
+    );
+  });
+  section("export class Float32BufferAttribute extends BufferAttribute {", "\n}\n", (block) => {
+    const ctor = /super\(undefined, undefined, undefined, made \?\? makeFloat32BufferAttribute\([^\n]+?\)\);/;
+    if (!ctor.test(block)) throw new Error("TN_SCRIPTW_FLOAT32_ATTRIBUTE_CTOR");
+    return block.replace(ctor, `$&\n    if (!made && array instanceof Float32Array) this._array = array;`);
+  });
+  section("export class InstancedBufferAttribute extends BufferAttribute {", "\n}\n", (block) => {
+    const ctor = /super\(undefined, undefined, undefined, made \?\? makeInstancedBufferAttribute\(array!, itemSize!, normalized, meshPerAttribute\)\);/;
+    if (!ctor.test(block)) throw new Error("TN_SCRIPTW_INSTANCED_ATTRIBUTE_CTOR");
+    return block.replace(
+      ctor,
+      `$&\n    if (!made) {\n      if (array instanceof Uint32Array) { this._uint32 = true; this._array = array; } else if (array instanceof Float32Array) { this._array = array; } else if (array instanceof Uint16Array || array instanceof Int32Array || array instanceof Uint8Array) { this._uint32 = true; } else if (array instanceof Int8Array || array instanceof Uint8ClampedArray || array instanceof Int16Array) { this._nonFloat32 = true; }\n    }`,
+    );
+  });
   // The native binding stores geometry groups as JSON text; web code reads an array.
-  section("export class BufferGeometry extends EventDispatcher {", "\n}\n", (block) =>
-    block.replace(
-      /  get groups\(\): string \{ get\(this\.handle, (\d+)\); return resultText\(\); \}\n  set groups\(value: string\) \{ pushText\(value\); set\(this\.handle, \d+\); \}/,
-      (_match, slot) => `  get groups(): { start: number; count: number; materialIndex: number }[] {
+  if (/ {2}get groups\(\): string \{/.test(source)) {
+    section("export class BufferGeometry extends EventDispatcher {", "\n}\n", (block) =>
+      block.replace(
+        / {2}get groups\(\): string \{ get\(this\.handle, (\d+)\); return resultText\(\); \}\n {2}set groups\(value: string\) \{ pushText\(value\); set\(this\.handle, \d+\); \}/,
+        (_match, slot) => `  get groups(): { start: number; count: number; materialIndex: number }[] {
     get(this.handle, ${slot});
     const text = resultText();
     const groups: { start: number; count: number; materialIndex: number }[] = [];
@@ -811,9 +886,19 @@ ${materialBranches}
     pushText(text);
     set(this.handle, ${slot});
   }`,
-    ),
+      ),
+    );
+  }
+  const importEnd = source.indexOf("\nnames(");
+  const importHead = importEnd >= 0 ? source.slice(0, importEnd) : source.slice(0, 1500);
+  const supportImportMatch = /from ["']\.\/support\.js["'];/.test(importHead)
+    ? importHead.match(/import \{[^}]*\} from ["']\.\/support\.js["'];/)?.[0] ?? ""
+    : "";
+  const neededSupport = ["pushAttributes", "pushBones", "pushMaterials", "pushTracks"].filter(
+    (name) => !new RegExp(`\\b${name}\\b`).test(supportImportMatch),
   );
-  writeFileSync(path, `import { pushBones, pushMaterials, pushTracks } from "./support.js";\n${source}`);
+  const supportPrefix = neededSupport.length > 0 ? `import { ${neededSupport.join(", ")} } from "./support.js";\n` : "";
+  writeFileSync(path, `${supportPrefix}${source}`);
   // three's Vector3 methods accept any Vector3Like structurally; the generated JS bodies
   // already read x/y/z, so widen the parameter contract to match the web build.
   for (const supportPath of [join(gen, "support.ts"), join(gen, "..", "support.ts")]) {

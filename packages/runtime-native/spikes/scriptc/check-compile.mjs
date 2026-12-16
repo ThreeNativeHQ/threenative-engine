@@ -69,8 +69,8 @@ const smokeGame = join(here, "api-surface-smoke.ts");
 if (!existsSync(smokeGame)) throw new Error(`TN_SCRIPTW_GATE: missing api-surface smoke at ${smokeGame}`);
 const smokeOut = mkdtempSync(join(tmpdir(), "tn-scriptw-smoke-"));
 try {
-  const smokeEnv = { ...process.env, SPIKE_OUT: smokeOut };
-  delete smokeEnv.TN_SCRIPTW_WINDOW;
+  const { TN_SCRIPTW_WINDOW: _ignored, ...restEnv } = process.env;
+  const smokeEnv = { ...restEnv, SPIKE_OUT: smokeOut };
   const result = spawnSync(
     process.execPath,
     [runner, "--player", smokeGame, "--canvas", "--frames", "5"],

@@ -114,3 +114,27 @@ it("checks the observed world, speech count, spacing and missing observations", 
   expect(() => evaluateResources({ assert: {} }, run)).toThrow();
   expect(() => evaluateResources({ assert: { world: { seed: null } } }, {})).toThrow();
 });
+
+it("forwards explicit pointer button masks and emits a single up on zero-button release", async () => {
+  const pointerLog: string[] = [];
+  let ticks = 0;
+  const bridge = {
+    tick: async () => {
+      ticks++;
+    },
+    pointer: async (kind: number, x: number, y: number, buttons?: number) => {
+      pointerLog.push(`P${kind}:${x},${y}:${buttons ?? "none"}`);
+    },
+    state: async () => ({ ticks }),
+  };
+  await driveScenario(
+    {
+      steps: [
+        { label: "rmb", pointerPosition: { x: 0.4, y: 0.6, buttons: 2 }, holdTicks: 2, release: false },
+        { label: "up", pointerPosition: { x: 0.4, y: 0.6, buttons: 0 }, holdTicks: 1, release: true },
+      ],
+    },
+    bridge,
+  );
+  expect(pointerLog).toEqual(["P0:0.4,0.6:2", "P2:0.4,0.6:0"]);
+});

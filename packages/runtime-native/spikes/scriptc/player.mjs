@@ -556,7 +556,10 @@ function meshSections(mesh: Mesh): IMeshSection[] {
  }
  const quality=source("look/quality").filter(s=>!ts.isImportDeclaration(s));
  const environment=(name)=>source(`render/environment/${name}`).filter(s=>!ts.isImportDeclaration(s));
- const snapshot=environment("environmentSnapshot").map(s=>s.getText().replace("image: unknown;",'image: Texture["image"] | null;'));
+ const snapshot=environment("environmentSnapshot").map(s=>s.getText()
+   .replace("readonly image: unknown;",'readonly image: { readonly canvas: ReturnType<Texture["canvasImage"]>; readonly pixels: ReturnType<Texture["pixelImage"]> | null } | null;')
+   .replace("image: source?.image ?? null,","image: source === null ? null : { canvas: source.canvasImage(), pixels: source.canvasImage() === null ? source.pixelImage() : null },")
+   .replace("(source?.image ?? null) === snapshot.image","(source === null ? snapshot.image === null : snapshot.image !== null && source.canvasImage() === snapshot.image.canvas && (source.canvasImage() !== null || source.pixelImage() === snapshot.image.pixels))"));
  const contribution=source("render/environment/environmentContribution").map(s=>s.getText());
  const sampling=environment("environmentSampling").find(s=>s.name?.text==="IEnvironmentSample");
  writeFileSync(join(out,"gate.ts"),[
