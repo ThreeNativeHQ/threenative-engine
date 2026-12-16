@@ -2,7 +2,7 @@
 # Native coverage — 2026-08-28
 
 Configuration: `tn-linux-coverage` with clang source-based coverage. Executed
-54 native contract targets; 3 configured
+55 native contract targets; 3 configured
 targets could not be built and are named below.
 
 | Subsystem | Instrumented lines | Covered | Line coverage |
@@ -17,17 +17,17 @@ targets could not be built and are named below.
 | `src/js/` | 2838 | 2230 | 78.58% |
 | `src/platform/` | 1639 | 1115 | 68.03% |
 | `src/raytracing/` | 643 | 543 | 84.45% |
-| `src/runtime.cpp` | 2578 | 1959 | 75.99% |
+| `src/runtime.cpp` | 2690 | 1994 | 74.13% |
 | `src/screenshot_gate.cpp` | 27 | 24 | 88.89% |
-| `src/storage/` | 370 | 329 | 88.92% |
+| `src/storage/` | 645 | 565 | 87.60% |
 | `src/utils/` | 0 | 0 | 0.00% |
 | `src/vfs/` | 267 | 223 | 83.52% |
-| `src/webgpu/` | 10289 | 7912 | 76.90% |
+| `src/webgpu/` | 10289 | 7921 | 76.99% |
 | `src/webtransport/` | 1391 | 1078 | 77.50% |
-| `src/workers/` | 615 | 527 | 85.69% |
-| **TOTAL** | **82124** | **66806** | **81.35%** |
+| `src/workers/` | 615 | 524 | 85.20% |
+| **TOTAL** | **82511** | **67083** | **81.30%** |
 
-Source digest: `sha256:bc3cb5f46205ccb0e2cd86292ac5ea4936582acbe4d49b52605ece2ef618072e`
+Source digest: `sha256:56fe0dc7d6059e775ea4cf325461cc04bb7045dde70df8d44a8cf37a563bc0ec`
 
 The default `pnpm budgets` gate reads this committed measurement without configuring or compiling
 the native host. Any native source, native C++ test, CTest registration, or coverage aggregation
