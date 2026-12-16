@@ -17,6 +17,8 @@ const result = await build({
   target: "es2022",
   metafile: true,
   define: { "import.meta.env": "{}" },
+  // The marker a `threenative build` writes; `game.start()` refuses a bundle without it (TN_CONFIG_MISSING).
+  banner: { js: 'globalThis.__TN_GAME__ = "game-core-demo";' },
   alias: {
     three: resolve(player, "core-three.mjs"),
     "three/webgpu": resolve(player, "core-webgpu.mjs"),

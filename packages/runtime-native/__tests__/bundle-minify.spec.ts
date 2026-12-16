@@ -45,6 +45,7 @@ test("the minified bundle drops formatting and comments but keeps class names", 
   await mkdir(path.join(project, "node_modules"), { recursive: true });
   await symlink(viteInstall, path.join(project, "node_modules/vite"));
   await writeFile(path.join(project, "package.json"), '{"name":"minify-proof","type":"module"}\n');
+  await writeFile(path.join(project, "threenative.config.ts"), "export default {};\n");
   await writeFile(
     path.join(project, "src/game.ts"),
     `class NamedThing {}

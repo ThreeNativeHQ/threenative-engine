@@ -235,10 +235,24 @@ function mobileDecoderStub(id, admitted) {
 /**
  * Main
  */
-async function bundleProject(project, entryPoint, outputPath, target, nativeBackend, decoders = [], brand = {}) {
+async function bundleProject(project, entryPoint, outputPath, target, nativeBackend, decoders = [], brandArg = {}) {
+  let brand = brandArg;
   const absoluteProject = resolve(project);
   const absoluteEntry = resolve(absoluteProject, entryPoint);
   const absoluteOutput = resolve(outputPath);
+  // A game builds through its `threenative.config.ts` or not at all (owner, 2026-12-15). Without it
+  // every tool took defaults in silence, and the cook removed groups the game looked up by name.
+  // `threenative build` loads the whole config and passes `--game-name`; a direct call still needs the file.
+  if (!existsSync(join(absoluteProject, 'threenative.config.ts'))) {
+    throw new Error(
+      `TN_CONFIG_MISSING: '${absoluteProject}' has no threenative.config.ts, and a game does not build or start without it. Add one (\`npx create-threenative\` scaffolds it) and build with \`threenative build\`.`,
+    );
+  }
+  if (brand.gameName === undefined) {
+    // The config's own `app.name` defaults to the package name; this only labels telemetry and
+    // writes the marker core's `game.start()` checks.
+    brand = { ...brand, gameName: JSON.parse(readFileSync(join(absoluteProject, 'package.json'), 'utf8')).name ?? basename(absoluteProject) };
+  }
   // Vite's CLI supplies this default; its JavaScript API does not. Native bundling uses the API,
   // so without an explicit default CommonJS packages such as React select their development
   // builds and every game has to repeat this platform seam in vite.config.ts. Preserve an

@@ -57,6 +57,7 @@ async function gameProject(prefix: string): Promise<string> {
     path.join(project, "node_modules/@threenative/core"),
   );
   await writeFile(path.join(project, "package.json"), '{"name":"ktx2-proof","type":"module"}\n');
+  await writeFile(path.join(project, "threenative.config.ts"), "export default {};\n");
   await writeFile(
     path.join(project, "src/game.ts"),
     `import { defineGame } from "@threenative/core";

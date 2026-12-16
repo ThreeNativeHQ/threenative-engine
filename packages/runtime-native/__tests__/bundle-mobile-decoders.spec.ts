@@ -21,6 +21,7 @@ async function project(): Promise<string> {
   await mkdir(path.join(three, "examples/jsm/libs"), { recursive: true });
   await symlink(viteInstall, path.join(root, "node_modules/vite"));
   await writeFile(path.join(root, "package.json"), '{"name":"decoders","type":"module"}\n');
+  await writeFile(path.join(root, "threenative.config.ts"), "export default {};\n");
   await writeFile(path.join(three, "package.json"), '{"name":"three","type":"module"}\n');
   await writeFile(
     path.join(three, "examples/jsm/loaders/KTX2Loader.js"),

@@ -1,6 +1,7 @@
 import type { IAssetLoaderOptions } from "./assets.js";
 import { type AudioBus, pauseAudioBuses } from "./audio.js";
 import type { IAutoBatchConfig } from "./auto-batch.js";
+import { assertThreeNativeConfig } from "./config-marker.js";
 import type { IThreeNativeConfig } from "./config.js";
 import type { IFrameBudgetOptions, IFrameBudgetWindow } from "./frame-budget.js";
 import {
@@ -733,6 +734,7 @@ class GameImpl<TState extends object, TPhysics> implements IGame<TState, TPhysic
   }
 
   async #launch(): Promise<void> {
+    assertThreeNativeConfig();
     const startup = await startGameWorld(this.#boot);
     if (startup === undefined) return;
     const frameLoop = startFrameLoop(startup);

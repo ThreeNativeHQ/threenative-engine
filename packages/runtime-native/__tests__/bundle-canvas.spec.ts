@@ -65,6 +65,7 @@ test("bundles one copy of three when a linked package resolves its own", async (
     path.join(project, "package.json"),
     '{"name":"three-identity-proof","type":"module"}\n',
   );
+  await writeFile(path.join(project, "threenative.config.ts"), "export default {};\n");
   await writeFile(
     path.join(engine, "package.json"),
     '{"main":"index.js","name":"linked-render","type":"module"}\n',

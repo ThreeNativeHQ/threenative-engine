@@ -257,6 +257,7 @@ describe("web branding adapter", () => {
       path.join(root, "package.json"),
       JSON.stringify({ name: "compute-probe", type: "module" }),
     );
+    await writeFile(path.join(root, "threenative.config.ts"), "export default {};\n");
     const plugin = createWebBrandPlugin();
     await plugin.configResolved({ root, command: "serve" });
     const html = plugin.transformIndexHtml(

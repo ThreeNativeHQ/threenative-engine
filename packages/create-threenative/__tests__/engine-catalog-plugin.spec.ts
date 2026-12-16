@@ -70,11 +70,12 @@ async function game(engine?: "threejs" | "threenative"): Promise<string> {
   roots.push(root);
   await mkdir(path.join(root, "src"), { recursive: true });
   await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "fox", type: "module" }));
-  if (engine !== undefined)
-    await writeFile(
-      path.join(root, "threenative.config.ts"),
-      `export default { engine: ${JSON.stringify(engine)} };\n`,
-    );
+  await writeFile(
+    path.join(root, "threenative.config.ts"),
+    engine === undefined
+      ? "export default {};\n"
+      : `export default { engine: ${JSON.stringify(engine)} };\n`,
+  );
   return root;
 }
 

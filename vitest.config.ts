@@ -38,6 +38,7 @@ export default defineConfig({
   ],
   test: {
     environment: "node",
+    setupFiles: ["./test-support/vitest-config-marker.ts"],
     // `scripts/lib/gh.mjs` backs off between read retries in real time; a spec with a failing fake
     // `gh` proves the attempt count, not the wait.
     env: { TN_GH_RETRY_DELAY_MS: "0" },
