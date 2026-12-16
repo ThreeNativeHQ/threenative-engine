@@ -36,9 +36,11 @@
 #include "include/core/SkImageInfo.h"
 #include "include/core/SkBitmap.h"
 #include "include/core/SkPixmap.h"
+#include "include/core/SkRRect.h"
 #include "include/core/SkImage.h"
 #include "include/effects/SkGradient.h"
 #include "include/effects/SkDashPathEffect.h"
+#include "include/effects/SkImageFilters.h"
 #include "include/utils/SkParse.h"
 
 // Platform-specific font manager
@@ -261,6 +263,11 @@ struct Canvas2DState {
     std::vector<float> lineDash;
     float globalAlpha = 1.0f;
     std::string composite = "source-over";
+    std::string shadowColor = "rgba(0, 0, 0, 0)";
+    Color shadowColorValue{0, 0, 0, 0};
+    float shadowBlur = 0.0f;
+    float shadowOffsetX = 0.0f;
+    float shadowOffsetY = 0.0f;
     std::string font = "10px sans-serif";
     std::string textAlign = "start";
     std::string textBaseline = "alphabetic";
@@ -439,6 +446,17 @@ struct Canvas2DContext::Impl {
         return found == modes.end() ? SkBlendMode::kSrcOver : found->second;
     }
 
+    void applyShadow(SkPaint& paint) {
+        if (currentState.shadowColorValue.a == 0) return;
+        if (currentState.shadowBlur <= 0.0f && currentState.shadowOffsetX == 0.0f && currentState.shadowOffsetY == 0.0f) return;
+        const float sigma = currentState.shadowBlur * 0.5f;
+        const SkColor shadowColor = SkColorSetARGB(
+            currentState.shadowColorValue.a, currentState.shadowColorValue.r,
+            currentState.shadowColorValue.g, currentState.shadowColorValue.b);
+        paint.setImageFilter(SkImageFilters::DropShadow(
+            currentState.shadowOffsetX, currentState.shadowOffsetY, sigma, sigma, shadowColor, nullptr));
+    }
+
     SkPaint makeFillPaint() {
         SkPaint paint;
         paint.setAntiAlias(true);
@@ -449,6 +467,7 @@ struct Canvas2DContext::Impl {
             c.r, c.g, c.b
         ));
         applyGradient(paint, currentState.fillGradient);
+        applyShadow(paint);
         paint.setBlendMode(blendMode(currentState.composite));
         return paint;
     }
@@ -473,6 +492,7 @@ struct Canvas2DContext::Impl {
             c.r, c.g, c.b
         ));
         applyGradient(paint, currentState.strokeGradient);
+        applyShadow(paint);
         paint.setBlendMode(blendMode(currentState.composite));
         return paint;
     }
@@ -688,6 +708,42 @@ void Canvas2DContext::setGlobalCompositeOperation(const std::string& operation) 
 
 std::string Canvas2DContext::getGlobalCompositeOperation() const {
     return impl_->currentState.composite;
+}
+
+void Canvas2DContext::setShadowColor(const std::string& color) {
+    bool valid = false;
+    const Color parsed = parseColor(color, &valid);
+    if (!valid) return;
+    impl_->currentState.shadowColor = color;
+    impl_->currentState.shadowColorValue = parsed;
+}
+
+std::string Canvas2DContext::getShadowColor() const {
+    return impl_->currentState.shadowColor;
+}
+
+void Canvas2DContext::setShadowBlur(float blur) {
+    if (std::isfinite(blur) && blur >= 0.0f) impl_->currentState.shadowBlur = blur;
+}
+
+float Canvas2DContext::getShadowBlur() const {
+    return impl_->currentState.shadowBlur;
+}
+
+void Canvas2DContext::setShadowOffsetX(float offset) {
+    if (std::isfinite(offset)) impl_->currentState.shadowOffsetX = offset;
+}
+
+float Canvas2DContext::getShadowOffsetX() const {
+    return impl_->currentState.shadowOffsetX;
+}
+
+void Canvas2DContext::setShadowOffsetY(float offset) {
+    if (std::isfinite(offset)) impl_->currentState.shadowOffsetY = offset;
+}
+
+float Canvas2DContext::getShadowOffsetY() const {
+    return impl_->currentState.shadowOffsetY;
 }
 
 std::string Canvas2DContext::getFillStyle() const {
@@ -992,6 +1048,13 @@ void Canvas2DContext::rect(float x, float y, float width, float height) {
 #endif
 }
 
+void Canvas2DContext::roundRect(float x, float y, float width, float height, float radii) {
+#if defined(MYSTRAL_HAS_SKIA)
+    const float r = std::max(0.0f, radii);
+    impl_->pathBuilder.addRRect(SkRRect::MakeRectXY(SkRect::MakeXYWH(x, y, width, height), r, r));
+#endif
+}
+
 void Canvas2DContext::fill() {
     markDirty();
 #if defined(MYSTRAL_HAS_SKIA)
@@ -1104,6 +1167,23 @@ void Canvas2DContext::putImageData(const ImageData& imageData, int x, int y) {
     bitmap.installPixels(info, const_cast<uint8_t*>(imageData.data.data()), imageData.width * 4);
 
     impl_->canvas->drawImage(bitmap.asImage(), x, y);
+#endif
+}
+
+void Canvas2DContext::drawImage(const Canvas2DContext& source, float sx, float sy, float sw, float sh,
+                                float dx, float dy, float dw, float dh) {
+    markDirty();
+#if defined(MYSTRAL_HAS_SKIA)
+    if (!impl_->canvas || !source.impl_ || !source.impl_->surface) return;
+    sk_sp<SkImage> image = source.impl_->surface->makeImageSnapshot();
+    if (!image) return;
+    SkPaint paint;
+    paint.setAlphaf(impl_->currentState.globalAlpha);
+    paint.setBlendMode(impl_->blendMode(impl_->currentState.composite));
+    impl_->applyShadow(paint);
+    impl_->canvas->drawImageRect(
+        image, SkRect::MakeXYWH(sx, sy, sw, sh), SkRect::MakeXYWH(dx, dy, dw, dh),
+        SkSamplingOptions(SkFilterMode::kLinear), &paint, SkCanvas::kFast_SrcRectConstraint);
 #endif
 }
 

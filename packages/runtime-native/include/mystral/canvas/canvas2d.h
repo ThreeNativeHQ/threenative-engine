@@ -100,6 +100,15 @@ public:
     void setGlobalCompositeOperation(const std::string& operation);
     std::string getGlobalCompositeOperation() const;
 
+    void setShadowColor(const std::string& color);
+    std::string getShadowColor() const;
+    void setShadowBlur(float blur);
+    float getShadowBlur() const;
+    void setShadowOffsetX(float offset);
+    float getShadowOffsetX() const;
+    void setShadowOffsetY(float offset);
+    float getShadowOffsetY() const;
+
     std::string getFillStyle() const;
     std::string getStrokeStyle() const;
     float getLineWidth() const;
@@ -142,6 +151,7 @@ public:
                  float startAngle, float endAngle, bool counterclockwise = false);
     void arcTo(float x1, float y1, float x2, float y2, float radius);
     void rect(float x, float y, float width, float height);
+    void roundRect(float x, float y, float width, float height, float radii);
 
     void fill();
     void stroke();
@@ -161,6 +171,8 @@ public:
     // ========================================================================
     ImageData getImageData(int x, int y, int width, int height);
     void putImageData(const ImageData& imageData, int x, int y);
+    void drawImage(const Canvas2DContext& source, float sx, float sy, float sw, float sh,
+                   float dx, float dy, float dw, float dh);
 
     // ========================================================================
     // Canvas Dimensions

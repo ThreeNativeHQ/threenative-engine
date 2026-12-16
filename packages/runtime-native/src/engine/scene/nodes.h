@@ -87,6 +87,8 @@ class Mesh : public Object3D {
                                                                      : geometry->morphNormals.size();
         morphTargetInfluences.assign(count, 0.0);
     }
+    /** three r185's Mesh.count: one draw for a plain mesh, overridden by InstancedMesh/Sprite instance counts. */
+    double count = 1;
     std::vector<double> morphTargetInfluences;
     virtual Vector3& getVertexPosition(uint64_t index, Vector3& target) const;
     /** Whether getVertexPosition moves stored positions past morphs (a SkinnedMesh's bones); raycast then

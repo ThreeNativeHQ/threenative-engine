@@ -647,10 +647,9 @@ export class GeometryCapture {
         // reports. The batch's own cost is derived from its members below, never guessed here.
         record.trianglesAvailable = false;
         record.unavailable.add("TN_GEOMETRY_BATCHED_MESH_SUBDRAWS");
-      } else if (!isTriangleObject(rendered)) {
+      } else if (isTriangleObject(rendered)) {
         // A line or a point submits a draw and no triangles. Counting its vertices as triangles is
         // how a total starts disagreeing with the renderer.
-      } else {
         const triangles = geometryTriangles(
           geometry as IGeometryLike | undefined,
           group as IGroupLike | undefined,

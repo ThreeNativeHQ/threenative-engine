@@ -31,6 +31,121 @@ function coreEntry(out,packages,typed,spells,tileFields) {
  };
  writeFileSync(join(out,"ui-layer.ts"),source("ui-bridge").find(s=>s.declarationList?.declarations[0].name.text==="UI_READY_INTENT").getText());
  stagePose(out,source);
+ writeFileSync(join(out,"animation-composer.ts"),`import { AnimationAction, AnimationClip, LoopRepeat, Object3D, Vector3 } from "three";
+import { AnimationPlayer } from "./pose.js";
+export interface IAnimationComposerOptions {
+  readonly root: Object3D;
+  readonly clips: readonly AnimationClip[];
+  readonly samples: readonly string[];
+  readonly layers?: readonly unknown[];
+  readonly rootMotion?: unknown;
+}
+interface IComposerSample { readonly clip: AnimationClip; readonly duration: number; readonly action: AnimationAction; }
+export class AnimationComposer {
+  readonly #player: AnimationPlayer;
+  readonly #samples: IComposerSample[] = [];
+  readonly #weights: number[];
+  readonly #targets: number[];
+  readonly #starts: number[];
+  #clock = 0;
+  #speed = 1;
+  #duration = 0;
+  #elapsed = 0;
+  #pending = false;
+  #tickDt = 0;
+  paused = false;
+  constructor(options: IAnimationComposerOptions) {
+    const sources: AnimationClip[] = [];
+    for (const name of options.samples) {
+      let found: AnimationClip | undefined = undefined;
+      for (const clip of options.clips) if (clip.name === name) found = clip;
+      if (found === undefined) throw new Error("AnimationComposer: missing clip '" + name + "'.");
+      sources.push(found);
+    }
+    if (options.rootMotion !== undefined) throw new Error("TN_NATIVE_ANIMATION_ROOT_MOTION_UNSUPPORTED");
+    if (options.layers !== undefined && options.layers.length > 0) throw new Error("TN_NATIVE_ANIMATION_LAYERS_UNSUPPORTED");
+    this.#player = new AnimationPlayer({ root: options.root, clips: sources, strideSync: false });
+    for (const clip of sources) {
+      const action = this.#player.mixer.clipAction(clip);
+      action.reset().setLoop(LoopRepeat, Number.POSITIVE_INFINITY).setEffectiveTimeScale(0).setEffectiveWeight(0).play();
+      this.#samples.push({ clip, duration: clip.duration, action });
+    }
+    this.#weights = new Array<number>(this.#samples.length).fill(0);
+    this.#targets = new Array<number>(this.#samples.length).fill(0);
+    this.#starts = new Array<number>(this.#samples.length).fill(0);
+    if (this.#weights.length > 0) { this.#weights[0] = 1; this.#targets[0] = 1; }
+  }
+  get mixer() { return this.#player.mixer; }
+  get root() { return this.#player.root; }
+  get phase(): number { return this.#clock % 1; }
+  get speed(): number { return this.#speed; }
+  set speed(value: number) {
+    if (!Number.isFinite(value) || value < 0) throw new Error("AnimationComposer: speed must be nonnegative.");
+    this.#speed = value;
+  }
+  get weights(): readonly number[] { return this.#weights.slice(); }
+  get sampleTimes(): readonly number[] { return this.#samples.map((sample) => sample.action.time); }
+  get resources() {
+    return { actions: this.#samples.length, bindings: 0, scratchBytes: this.#weights.length * 24, clipBuffers: 0, clipBufferBytes: 0, rootBuffers: 0, rootBufferBytes: 0 };
+  }
+  get motion() {
+    return { authority: "phase", requested: new Vector3(), requestedYaw: 0, accepted: new Vector3(), acceptedYaw: 0, blocked: false };
+  }
+  get blocked(): boolean { return false; }
+  setWeights(weights: ArrayLike<number>, transition = 0): void {
+    if (weights.length !== this.#weights.length) throw new Error("AnimationComposer: weight count differs from samples.");
+    if (!Number.isFinite(transition) || transition < 0) throw new Error("AnimationComposer: transition must be nonnegative.");
+    let sum = 0;
+    for (let i = 0; i < weights.length; i += 1) {
+      const weight = weights[i] as number;
+      if (!Number.isFinite(weight) || weight < 0) throw new Error("AnimationComposer: weights must be nonnegative.");
+      sum += weight;
+    }
+    if (!(sum > 0) || !Number.isFinite(sum)) throw new Error("AnimationComposer: weights must have a finite positive sum.");
+    for (let i = 0; i < weights.length; i += 1) this.#starts[i] = this.#weights[i] as number;
+    for (let i = 0; i < weights.length; i += 1) this.#targets[i] = (weights[i] as number) / sum;
+    this.#duration = transition;
+    this.#elapsed = 0;
+    if (transition === 0) for (let i = 0; i < weights.length; i += 1) this.#weights[i] = this.#targets[i] as number;
+  }
+  setLayerWeight(_name: string, _weight: number): void { throw new Error("TN_NATIVE_ANIMATION_LAYERS_UNSUPPORTED"); }
+  restartLayer(_name: string): void { throw new Error("TN_NATIVE_ANIMATION_LAYERS_UNSUPPORTED"); }
+  update(dt: number): void { this.advance(dt); this.finish(); }
+  advance(dt: number): { readonly translation: Vector3; readonly yaw: number } {
+    if (!Number.isFinite(dt) || dt < 0) throw new Error("AnimationComposer: dt must be nonnegative.");
+    if (this.#pending) throw new Error("AnimationComposer: finish the previous fixed tick before advance.");
+    const elapsed = this.paused ? 0 : dt;
+    this.#elapsed = Math.min(this.#duration, this.#elapsed + elapsed);
+    const progress = this.#duration > 0 ? this.#elapsed / this.#duration : 1;
+    let frequency = 0;
+    for (let i = 0; i < this.#samples.length; i += 1) {
+      this.#weights[i] = (this.#starts[i] as number) + ((this.#targets[i] as number) - (this.#starts[i] as number)) * progress;
+      const duration = (this.#samples[i] as IComposerSample).duration;
+      if (duration > 0) frequency += (this.#weights[i] as number) / duration;
+    }
+    const previous = this.#clock;
+    this.#clock = this.#clock + elapsed * this.#speed * frequency;
+    const rounded = Math.round(this.#clock);
+    if (Math.abs(this.#clock - rounded) < 1e-12) this.#clock = rounded;
+    this.#pending = true;
+    this.#tickDt = elapsed;
+    return { translation: new Vector3(), yaw: 0 };
+  }
+  finish(): void {
+    if (!this.#pending) throw new Error("AnimationComposer: advance must precede finish.");
+    for (let i = 0; i < this.#samples.length; i += 1) {
+      const sample = this.#samples[i] as IComposerSample;
+      sample.action.time = this.phase * sample.duration;
+      sample.action.setEffectiveWeight(this.#weights[i] as number);
+    }
+    this.#pending = false;
+    this.mixer.update(this.#tickDt);
+  }
+  dispose(): void {
+    for (const sample of this.#samples) sample.action.stop();
+  }
+}
+`);
  if(spells) stageSpells(out,source);
  // Scriptw cannot spread a record with unknown values. Copy each field explicitly.
  writeFileSync(join(out,"entity-snapshot.ts"),source("entity-snapshot").map(s=>s.getText()).join("\n")
@@ -51,7 +166,10 @@ function coreEntry(out,packages,typed,spells,tileFields) {
    'interface IEntityBounds {x:number;y:number;width:number;height:number}',
    'export '+bounds,
  ].join("\n"));
- writeFileSync(join(out,"world.ts"),stageWorld(source)+'\nexport * from "./world-warm.js";');
+ writeFileSync(join(out,"world-cells.ts"),readFileSync(new URL("world-cells.ts",import.meta.url),"utf8"));
+ writeFileSync(join(out,"world-collar.ts"),readFileSync(join(packages,"core/src/world-collar.ts"),"utf8"));
+ writeFileSync(join(out,"world.ts"),stageWorld(source)+'\nexport * from "./world-warm.js";\nexport * from "./world-cells.js";\nexport * from "./world-collar.js";');
+ writeFileSync(join(out,"animation-blend.ts"),readFileSync(join(packages,"core/src/animation-blend.ts"),"utf8"));
  for(const module of ["world-warm",...(tileFields?["grass-field","scatter-field","tile-ring"]:[])])
    writeFileSync(join(out,module+".ts"),source(module).map(s=>s.getText()).join("\n")
      .replace(/\bNode<"\w+">/g,'import("three").TslNode')
@@ -112,8 +230,9 @@ function coreEntry(out,packages,typed,spells,tileFields) {
   // Scriptw's native timer queue is the host turn, including during scene load.
   "declare function playerClock():number; const now=():number=>playerClock()*1000;",
   "const yieldSlice=():Promise<void>=>new Promise<void>((resolve)=>{setTimeout(resolve,0);});",
+  "const yieldToHost=yieldSlice;",
   "const sliceBudget=():number=>DEFAULT_SLICE_BUDGET_MS;",
-  ...streaming.filter(s=>["IAddInSlicesProgress","IAddInSlicesOptions","IAddInSlicesReport","assertWholeAtLeastOne","addInSlices","DEFAULT_SLICE_BUDGET_MS"].includes(s.name?.text??s.declarationList?.declarations[0].name.text))
+  ...streaming.filter(s=>["IAddInSlicesProgress","IAddInSlicesOptions","IAddInSlicesReport","ILoadAllProgress","ILoadAllOptions","assertWholeAtLeastOne","addInSlices","loadAll","DEFAULT_SLICE_BUDGET_MS","DEFAULT_CONCURRENCY"].includes(s.name?.text??s.declarationList?.declarations[0].name.text))
    .map(s=>s.getText().replace("objects: Iterable<T>","objects: readonly T[]")),
  ].join("\n"));
  const provenance=source("asset-provenance");
@@ -127,7 +246,6 @@ function coreEntry(out,packages,typed,spells,tileFields) {
    .replaceAll("IAttributeLike","BufferAttribute")
    .replace(/const morphArrays[\s\S]*?const hashMultiplier/, `for(const name of names){
       const attr=attrs[name]!;
-      if(attr.normalized)throw new Error("TN_NATIVE_WELD_NORMALIZED");
       arrays[name]=new Float32Array(attr.count*attr.itemSize);
     }
     const hashMultiplier`)
@@ -143,10 +261,32 @@ function coreEntry(out,packages,typed,spells,tileFields) {
  writeFileSync(join(out,"instances.ts"),[
   mergeVertices,
   'import {BufferAttribute,BufferGeometry,Color,type ColorRepresentation,InstancedMesh,Material,Matrix4,Mesh,Mesh as MeshBase,Object3D,Quaternion,SkinnedMesh,Vector3} from "three";',
+  `export function mergeAttributes(attributes:readonly BufferAttribute[]):BufferAttribute|null {
+    if (attributes.length === 0) return null;
+    let itemSize = 0;
+    let normalized = false;
+    let total = 0;
+    for (const attribute of attributes) {
+      if (itemSize === 0) { itemSize = attribute.itemSize; normalized = attribute.normalized; }
+      else if (itemSize !== attribute.itemSize || normalized !== attribute.normalized) return null;
+      total += attribute.count;
+    }
+    if (itemSize === 0) return null;
+    const values = new Float32Array(total * itemSize);
+    let offset = 0;
+    for (const attribute of attributes) {
+      for (let i = 0; i < attribute.count; i += 1)
+        for (let component = 0; component < itemSize; component += 1)
+          values[offset + i * itemSize + component] = attribute.getComponent(i, component);
+      offset += attribute.count * itemSize;
+    }
+    return new BufferAttribute(values, itemSize, normalized);
+  }`,
+  "function copyMatrixWorld(_object:Object3D,_target:Matrix4):boolean{return false}",
   // Use the portable snapshot path until Scriptw can pass arrays of Object3D handles.
   "const worldSilenced=new Set<Object3D>(), composeSilenced=new Set<Object3D>();",
   ...source("static-transform").filter(s=>["freeze","thaw","writeSnapshot","snapshotMatches","IFrozenRoot"].includes(s.name?.text)||
-    ["SNAPSHOT_LENGTH","IDENTITY","scratch","frozen"].includes(s.declarationList?.declarations[0].name.text))
+    ["SNAPSHOT_LENGTH","IDENTITY","scratch","frozen","parentWorldScratch"].includes(s.declarationList?.declarations[0].name.text))
     .map(s=>s.getText().replace("setThreeStatic(object, true);","object.static=true;")),
   `export function markStatic(root:Object3D):number {
     const existing=frozen.get(root);
@@ -180,13 +320,10 @@ function coreEntry(out,packages,typed,spells,tileFields) {
   ...batch.filter(s=>!ts.isImportDeclaration(s)).map(s=>s.getText()),
   ...merge.filter(s=>ts.isVariableStatement(s) || ["IMergePart","IMergePartsOptions","writeColour","IMergeByMaterialOptions","IMergeGroup","verticesOf","trianglesOf","mergeByMaterial"].includes(s.name?.text)).map(s=>s.getText()
    // A batch can include all native generic mesh specializations. Keep the common base.
-   .replace("sources: readonly Mesh[]",`sources: readonly MeshBase[]`)
-   .replace("readonly sources: Mesh[]",`readonly sources: MeshBase[]`)
-   .replace("source: Mesh,",`source: MeshBase,`)
    .replace("interface IMergeByMaterialOptions {",`interface IMergeByMaterialOptions { readonly batchMembers?: Set<MeshBase>;`)
    .replace("root.traverse((object) => {",`root.traverse((object) => {
     if (options.batchMembers !== undefined) {
-      if (!(object instanceof MeshBase) || !options.batchMembers.has(object)) return;
+      if (!(object instanceof Mesh) || !options.batchMembers.has(object)) return;
       const material=object.material;
       if(Array.isArray(material))throw new Error("TN_AUTO_BATCH_MATERIAL");
       const geometry=object.geometry;
@@ -201,6 +338,8 @@ function coreEntry(out,packages,typed,spells,tileFields) {
    .replace(/^(\s*)instanced,$/m, "$1renderable,")
    .replace("renderable as InstancedMesh","object as InstancedMesh")
    .replace("renderable.isInstancedMesh !== true","!(object instanceof InstancedMesh)")
+   .replace("if (Array.isArray(renderable.material) || options.skip?.(renderable) === true) return;",
+     "const renderableMaterial = renderable.material;\n    if (Array.isArray(renderableMaterial) || options.skip?.(renderable) === true) return;")
    .replace("piece.geometry.getAttribute(channel) !== undefined","piece.geometry.hasAttribute(channel)")),
   merge.find(s=>s.name?.text==="floatCopy").getText().replace("BufferAttribute | InterleavedBufferAttribute","BufferAttribute"),
   `declare function playerMerge(target:number,parts:Uint8Array,indexed:number,normal:number,uv:number,color:number):number;
@@ -284,7 +423,75 @@ function coreEntry(out,packages,typed,spells,tileFields) {
     }
   }`,
  ].join("\n"));
- const platform=source("platform").filter(s=>["IPlatformInfo","PlatformRuntime","PlatformOS","PlatformFormFactor","isMobile","isConsole","isTouchscreenAvailable"].includes(s.name?.text));
+ writeFileSync(join(out,"instanced-model.ts"),readFileSync(join(packages,"core/src/instanced-model.ts"),"utf8")
+  .replace('import {\n  type BufferGeometry,\n  type InstancedMesh,\n  type Material,\n  Matrix4,\n  type Mesh,\n  Object3D,\n} from "three";\n', 'import { BufferGeometry, InstancedMesh, Material, Matrix4, Mesh, Object3D, SkinnedMesh } from "three";\n')
+  .replace('import {\n  ancestorAssetProvenance,\n  readAssetProvenance,\n  writeAssetProvenance,\n} from "./asset-provenance.js";\n', 'import { ancestorAssetProvenance, readAssetProvenance, writeAssetProvenance } from "player-instances";\n')
+  .replace('import type { IInstancedLodOptions } from "./instanced-batch-lod.js";\n', 'import type { IInstancedLodOptions } from "player-instances";\n')
+  .replace('import { type IInstancedPlacement, InstancedBatch, composePlacement } from "./instanced-batch.js";\n', 'import { type IInstancedPlacement, InstancedBatch, composePlacement } from "player-instances";\n')
+  .replace('import { baseGeometryOf } from "./model-lod.js";\nimport { meshSections } from "./world-model-sections.js";\n', `function baseGeometryOf(mesh: Mesh): BufferGeometry { return mesh.geometry; }
+interface IMeshSection { readonly material: Material | undefined; readonly group?: { readonly start: number; readonly count: number }; }
+function meshSections(mesh: Mesh): IMeshSection[] {
+  const materials = mesh.material;
+  return Array.isArray(materials)
+    ? mesh.geometry.groups.map((group: { readonly start: number; readonly count: number; readonly materialIndex?: number }) => ({ material: materials[group.materialIndex ?? 0] as Material | undefined, group }))
+    : [{ material: materials }];
+}
+`)
+  .replace(`function extractLocalMatrices(
+  mesh: Mesh & { isInstancedMesh?: boolean },
+  toRoot: Matrix4,
+): Matrix4[] {
+  const baseMatrix = new Matrix4().multiplyMatrices(toRoot, mesh.matrixWorld);
+  if (mesh.isInstancedMesh !== true) return [baseMatrix];
+  const instanced = mesh as InstancedMesh;`, `function extractLocalMatrices(mesh: Mesh, toRoot: Matrix4): Matrix4[] {
+  const baseMatrix = new Matrix4().multiplyMatrices(toRoot, mesh.matrixWorld);
+  if (!(mesh instanceof InstancedMesh)) return [baseMatrix];
+  const instanced = mesh;`)
+  .replace(`function isStaticMesh(
+  mesh: Mesh & { isMesh?: boolean; isSkinnedMesh?: boolean },
+  skip: ((mesh: Mesh) => boolean) | undefined,
+): boolean {
+  return mesh.isMesh === true && mesh.isSkinnedMesh !== true && skip?.(mesh) !== true;
+}
+
+`, "")
+  .replace("    slice.userData = { ...slice.userData };", "    slice.userData = {};")
+  .replace(`  source.traverse((object) => {
+    const renderable = object as Mesh & {
+      isMesh?: boolean;
+      isSkinnedMesh?: boolean;
+      isInstancedMesh?: boolean;
+    };
+    if (!isStaticMesh(renderable, skip)) return;`, `  source.traverse((object) => {
+    if (!(object instanceof Mesh) || object instanceof SkinnedMesh) return;
+    if (skip !== undefined && skip(object)) return;
+    const renderable = object;`)
+  .replace(`      registerPart(
+        geometry,
+        section.material,
+        renderable.name || section.material.name,
+        localMatrices,
+        provenance,
+      );`, `      const material = section.material;
+      registerPart(geometry, material, renderable.name || material.name, localMatrices, provenance);`)
+  .replace(`  for (const target of [mesh, ...mesh.children]) {
+    writeAssetProvenance(target.userData, [...readAssetProvenance(target.userData), ...provenance]);
+  }`, `  writeAssetProvenance(mesh.userData, [...readAssetProvenance(mesh.userData), ...provenance]);
+  for (const child of mesh.children) {
+    writeAssetProvenance(child.userData, [...readAssetProvenance(child.userData), ...provenance]);
+  }`)
+  .replace(`        const batch = new InstancedBatch({
+          geometry: part.geometry,
+          material: part.material,
+          ...(this.#autoLod !== undefined ? { autoLod: this.#autoLod } : {}),
+        });`, `        const batchOptions: { geometry: BufferGeometry; material: Material; autoLod?: IInstancedLodOptions["autoLod"] } = {
+          geometry: part.geometry,
+          material: part.material,
+        };
+        if (this.#autoLod !== undefined) batchOptions.autoLod = this.#autoLod;
+        const batch = new InstancedBatch(batchOptions);`)
+  .replace("    return [...built];", "    return built.slice();"));
+ const platform=source("platform").filter(s=>["IPlatformInfo","PlatformRuntime","PlatformOS","PlatformFormFactor","isWeb","isMobile","isConsole","isTouchscreenAvailable"].includes(s.name?.text));
  const settings=source("look/exposure-settings").filter(s=>!ts.isImportDeclaration(s) && !ts.isFunctionDeclaration(s));
  if(typed) {
    stageAutoBatch(out,source);
@@ -292,6 +499,17 @@ function coreEntry(out,packages,typed,spells,tileFields) {
    stageParticles(out,source);
    writeFileSync(join(out,"tracers.ts"),source("tracers").map(s=>s.getText()).join("\n"));
    stageGPUReadback(out,source);
+   writeFileSync(join(out,"atmosphere.ts"),readFileSync(new URL("atmosphere.ts",import.meta.url),"utf8"));
+   const billboard=readFileSync(join(packages,"core/src/billboard.ts"),"utf8")
+     .replace(/import \{ billboardFace \} from "\.\/engine-hooks\.js";\n/,"")
+     .replace(/if \(\s*billboardFace\([\s\S]*?return this;/,"");
+   writeFileSync(join(out,"billboard.ts"),billboard);
+   const sprite=readFileSync(join(packages,"core/src/sprite-animator.ts"),"utf8")
+     .replace(/const image = options\.texture\.image as \{ height\?: unknown; width\?: unknown \} \| null \| undefined;/,
+       'const image = options.texture.image as { readonly height: number; readonly width: number } | null | undefined;')
+     .replace("return { ...frame };","return { duration: frame.duration, height: frame.height, width: frame.width, x: frame.x, y: frame.y };")
+     .replace("    this.texture.updateMatrix();\n","");
+   writeFileSync(join(out,"sprite-animator.ts"),sprite);
    stageSoftBody(out,source);
    stageWater(out,source);
    stageOcean(out,source);
@@ -337,7 +555,10 @@ function coreEntry(out,packages,typed,spells,tileFields) {
  }
  const quality=source("look/quality").filter(s=>!ts.isImportDeclaration(s));
  const environment=(name)=>source(`render/environment/${name}`).filter(s=>!ts.isImportDeclaration(s));
- const snapshot=environment("environmentSnapshot").map(s=>s.getText().replace("image: unknown;",'image: Texture["image"] | null;'));
+ const snapshot=environment("environmentSnapshot").map(s=>s.getText()
+   .replace("readonly image: unknown;",'readonly image: { readonly canvas: ReturnType<Texture["canvasImage"]>; readonly pixels: ReturnType<Texture["pixelImage"]> | null } | null;')
+   .replace("image: source?.image ?? null,","image: source === null ? null : { canvas: source.canvasImage(), pixels: source.canvasImage() === null ? source.pixelImage() : null },")
+   .replace("(source?.image ?? null) === snapshot.image","(source === null ? snapshot.image === null : snapshot.image !== null && source.canvasImage() === snapshot.image.canvas && (source.canvasImage() !== null || source.pixelImage() === snapshot.image.pixels))"));
  const contribution=source("render/environment/environmentContribution").map(s=>s.getText());
  const sampling=environment("environmentSampling").find(s=>s.name?.text==="IEnvironmentSample");
  writeFileSync(join(out,"gate.ts"),[
@@ -374,10 +595,18 @@ function coreEntry(out,packages,typed,spells,tileFields) {
   typed?'export * from "./tracers.js";export {softCircleDataTexture} from "./particles.js";import type {ColorGradeOptions} from "./filmic.js";':"",
   tileFields?'export * from "./grass-field.js"; export * from "./scatter-field.js";':"",
   'export * from "player-random";',
+  'export { reconcileMirroredClips } from "./mirror-clips.js";',
+  'export function debugValue(name: string): string | undefined { return debugFlag(name) ? "1" : undefined; }',
+  'export async function fetchAsset(assets: import("player-context").Assets, path: string): Promise<{ readonly ok: boolean; readonly status: number; json(): Promise<unknown>; arrayBuffer(): Promise<ArrayBuffer> }> { const bytes = await assets.load(path); let text = ""; for (let i = 0; i < bytes.length; i++) text += String.fromCharCode(bytes[i] ?? 0); return { ok: true, status: 200, json: async () => JSON.parse(text), arrayBuffer: async () => bytes.buffer as ArrayBuffer }; }',
   'export * from "player-flight";',
   'export * from "player-path";',
   'export * from "player-shake";',
   'export * from "./pose.js";',
+  'export { InstancedModel, INSTANCED_MODEL_DEFAULT_CELL_SIZE, type IInstancedModelOptions, type IInstancedModelBuildOptions } from "./instanced-model.js";',
+  'export { AnimationComposer, type IAnimationComposerOptions } from "./animation-composer.js";',
+  'export interface ILodChain { readonly levels: readonly import("three").BufferGeometry[]; }',
+  'export function lodChainOf(_geometry: import("three").BufferGeometry): ILodChain | undefined { return undefined; }',
+  'export * from "./animation-blend.js";',
   'export { WaveField } from "./wave-field.js";',
   'export { RippleField, type IRippleFieldFlow, type IRippleFieldOptions } from "player-ripple";',
   'export { onLaunchFailure, type ILaunchFailure } from "player-launch";',
@@ -395,7 +624,18 @@ function coreEntry(out,packages,typed,spells,tileFields) {
   // Same descriptor as the headless Linux host in v8_main.cpp.
   'const platform:Readonly<IPlatformInfo>={runtime:"native",os:"linux",formFactor:"desktop",maxTouchPoints:0};',
   'export function getPlatform():Readonly<IPlatformInfo>{ return platform; }',
+  'export function baseGeometryOf(mesh:{ readonly geometry: import("three").BufferGeometry }):import("three").BufferGeometry { return mesh.geometry; }',
+  'export interface IGame<TState = object, TPhysics = undefined> { readonly state: { getState(): TState }; }',
+  ...(typed?[
+    'export interface IComputeRenderer { compute(node: import("three/webgpu").TslNode): void; }',
+    'export interface IComputeDriven { readonly warmupNodes: readonly import("three/webgpu").ComputeNode[]; attachRenderer(renderer: IComputeRenderer): void; process(renderer: IComputeRenderer, camera?: import("three").Camera): void; detach(): void; readonly released: boolean; readonly processCadence?: "fixed" | "render"; }',
+    'export { GPUReadback } from "./gpu-readback.js";',
+    'export * from "./atmosphere.js";',
+    'export { Billboard3D, type BillboardLockAxis, type IBillboard3DOptions } from "./billboard.js";',
+    'export { SpriteAnimator3D, type ISpriteFrame3D, type ISpriteAnimator3DOptions, type SpritePlaybackMode } from "./sprite-animator.js";',
+  ]:[]),
   `export interface IWorldEnvironmentOptions { ${fields.join("\n")} }`,
+  `export interface IWorldEnvironmentStageContext { readonly depthNode: import("three/webgpu").TslNode; readonly tier: ChainTier; readonly camera: import("three").Camera; }`,
   typed ? 'export type { ChainStage } from "core-types";' : 'export type { OutputRenderer, ChainStage } from "core-types";',
   ...[...platform,...types,...settings,...quality].map(s=>s.getText()),
  ].join("\n"));
@@ -403,7 +643,7 @@ function coreEntry(out,packages,typed,spells,tileFields) {
 }
 
 // A kit with plugin hooks stages the start after its hook loop, at another indent.
-export const nativeStart="ctx.goto(game.start);";
+export const nativeStart="ctx.goto(game.startScene);";
 
 export function playerEntry(out,sourceGame,ffi,frames,hud){
  const packages=fileURLToPath(new URL("../../../",import.meta.url));
@@ -553,10 +793,214 @@ export type WebGLRenderer = import("player-lifecycle").RawRenderer;
   "three/addons/utils/BufferGeometryUtils.js":[join(out,"instances.ts")],
   "three/examples/jsm/utils/BufferGeometryUtils.js":[join(out,"instances.ts")],
   "three/addons/geometries/RoundedBoxGeometry.js":[join(out,"gen/bindings.ts")],
+  "three/addons/libs/meshopt_decoder.module.js":[join(packages,"runtime-native/spikes/scriptc/meshopt.ts")],
+  "three/addons/loaders/DRACOLoader.js":[join(packages,"runtime-native/spikes/scriptc/meshopt.ts")],
+  "three/addons/loaders/KTX2Loader.js":[join(packages,"runtime-native/spikes/scriptc/meshopt.ts")],
+  "three-mesh-bvh":[join(packages,"runtime-native/spikes/scriptc/bvh.ts")],
+  "three-mesh-bvh/webgpu":[join(packages,"runtime-native/spikes/scriptc/bvh.ts")],
+  "three/addons/tsl/display/GodraysNode.js":[join(out,"gen/support.ts")],
+  "three/addons/tsl/display/SharpenNode.js":[join(out,"gen/support.ts")],
   "three/addons/geometries/DecalGeometry.js":[join(out,"decal.ts")],
   "three/addons/tsl/display/TRAANode.js":[join(out,"gen/support.ts")],
+  "three/addons/tsl/display/BloomNode.js":[join(out,"gen/support.ts")],
+  "three/addons/tsl/display/DenoiseNode.js":[join(out,"gen/support.ts")],
+  "three/addons/tsl/display/GTAONode.js":[join(out,"gen/support.ts")],
+  "three/addons/tsl/display/SSRNode.js":[join(out,"gen/support.ts")],
+  "three/addons/tsl/display/SMAANode.js":[join(out,"gen/support.ts")],
+  "three/addons/tsl/display/FilmNode.js":[join(out,"gen/support.ts")],
+  "three/addons/tsl/display/Lut3DNode.js":[join(out,"gen/support.ts")],
+  "three/addons/tsl/display/SSGINode.js":[join(out,"gen/support.ts")],
+  "three/examples/jsm/tsl/display/TRAANode.js":[join(out,"gen/support.ts")],
+  "three/examples/jsm/tsl/display/BloomNode.js":[join(out,"gen/support.ts")],
+  "three/examples/jsm/tsl/display/DenoiseNode.js":[join(out,"gen/support.ts")],
+  "three/examples/jsm/tsl/display/GTAONode.js":[join(out,"gen/support.ts")],
+  "three/examples/jsm/tsl/display/SSRNode.js":[join(out,"gen/support.ts")],
+  "three/examples/jsm/tsl/display/SMAANode.js":[join(out,"gen/support.ts")],
+  "three/examples/jsm/tsl/display/FilmNode.js":[join(out,"gen/support.ts")],
+  "three/examples/jsm/tsl/display/Lut3DNode.js":[join(out,"gen/support.ts")],
+  "three/examples/jsm/tsl/display/SSGINode.js":[join(out,"gen/support.ts")],
+  "three/addons/loaders/LUTCubeLoader.js":[join(out,"lut-cube-loader.ts")],
+  "three/examples/jsm/loaders/LUTCubeLoader.js":[join(out,"lut-cube-loader.ts")],
+  "three/addons/controls/OrbitControls.js":[join(out,"orbit-controls.ts")],
+  "three/examples/jsm/controls/OrbitControls.js":[join(out,"orbit-controls.ts")],
+  "@threenative/core/hot":[join(out,"hot.ts")],
+  "@threenative/core/worker":[join(out,"worker.ts")],
+  "@threenative/playtest/three":[join(out,"playtest-three.ts")],
+  "@threenative/physics/navigation":[join(out,"navigation.ts")],
  };
+ writeFileSync(join(out,"lut-cube-loader.ts"),[
+  'import {Assets} from "player-context";',
+  'import {Data3DTexture,Vector3} from "three";',
+  'const lutDecoder = new TextDecoder();',
+  readFileSync(join(packages,"three-native/src/addons/lut-cube-loader.ts"),"utf8")
+   .replace(/interface ICubeClasses \{[\s\S]*?\n\}\n/u, "")
+   .replace(/export function defineLUTCubeLoader\([\s\S]*?\)\s*\{\s*\n\s*return class LUTCubeLoader \{/u, "export class LUTCubeLoader {")
+   .replaceAll("classes.textureClass", "Data3DTexture")
+   .replaceAll("classes.vectorClass", "Vector3")
+   .replaceAll("line.split(\"#\")[0]?.trim().split(/\\s+/u) ?? []", "(line.split(\"#\")[0] ?? \"\").trim().split(/\\s+/u)")
+   .replaceAll("const values = (target ? words.slice(1) : words).map(Number);", "const sliceWords = target !== undefined ? words.slice(1) : words;\n  const values = sliceWords.map(Number);")
+   .replaceAll("await read(resolved)", "lutDecoder.decode(await new Assets().load(resolved))")
+   .replaceAll("this.manager?.itemStart?.(resolved);", "{ const _m = this.manager; if (_m) { const _f = _m.itemStart; if (_f) _f(resolved); } }")
+   .replaceAll("this.manager?.itemError?.(resolved);", "{ const _m = this.manager; if (_m) { const _f = _m.itemError; if (_f) _f(resolved); } }")
+   .replaceAll("this.manager?.itemEnd?.(resolved);", "{ const _m = this.manager; if (_m) { const _f = _m.itemEnd; if (_f) _f(resolved); } }")
+   .replace(/Object\.assign\(texture3D,\s*\{([\s\S]*?)\}\);/u,
+     'texture3D.type=this.type;texture3D.magFilter=1006;texture3D.minFilter=1006;texture3D.wrapS=1001;texture3D.wrapT=1001;texture3D.wrapR=1001;texture3D.generateMipmaps=false;texture3D.needsUpdate=true;')
+   .replace(/\n\}\s*$/u, "\n"),
+ ].join("\n"));
+ writeFileSync(join(out,"orbit-controls.ts"),`import {EventDispatcher,type Camera,Spherical,Vector3} from "three";
+export class OrbitControls extends EventDispatcher {
+  target = new Vector3();
+  enabled = true;
+  enableDamping = false;
+  dampingFactor = 0.05;
+  enableZoom = true;
+  zoomSpeed = 1;
+  enableRotate = true;
+  rotateSpeed = 1;
+  enablePan = true;
+  panSpeed = 1;
+  autoRotate = false;
+  autoRotateSpeed = 2;
+  minDistance = 0;
+  maxDistance = Infinity;
+  minPolarAngle = 0;
+  maxPolarAngle = Math.PI;
+  minAzimuthAngle = -Infinity;
+  maxAzimuthAngle = Infinity;
+  private spherical = new Spherical();
+  private target0 = new Vector3();
+  private position0 = new Vector3();
+  constructor(public object: Camera, _domElement?: unknown) {
+    super();
+    this.saveState();
+  }
+  getPolarAngle(): number { return this.spherical.phi; }
+  getAzimuthalAngle(): number { return this.spherical.theta; }
+  getDistance(): number { return this.object.position.distanceTo(this.target); }
+  saveState(): void { this.target0.copy(this.target); this.position0.copy(this.object.position); }
+  reset(): void { this.target.copy(this.target0); this.object.position.copy(this.position0); this.update(); }
+  update(deltaTime = 1 / 60): boolean {
+    if (!this.enabled) return false;
+    const offset = new Vector3().copy(this.object.position).sub(this.target);
+    this.spherical.setFromVector3(offset);
+    if (this.autoRotate && deltaTime > 0) this.spherical.theta -= (2 * Math.PI / 60) * this.autoRotateSpeed * deltaTime;
+    this.spherical.phi = Math.max(this.minPolarAngle, Math.min(this.maxPolarAngle, this.spherical.phi));
+    this.spherical.radius = Math.max(this.minDistance, Math.min(this.maxDistance, this.spherical.radius));
+    offset.setFromSphericalCoords(this.spherical.radius, this.spherical.phi, this.spherical.theta);
+    this.object.position.copy(this.target).add(offset);
+    this.object.lookAt(this.target);
+    return true;
+  }
+  listenToKeyEvents(_domElement: unknown): void {}
+  stopListenToKeyEvents(): void {}
+  dispose(): void {}
+}
+`);
+ writeFileSync(join(out,"hot.ts"),`export interface IHotDiagnostics {
+  readonly reloads: number;
+  readonly entities: number;
+  readonly sceneObjects: number;
+  readonly canvases: number;
+}
+export function assertPortableState(_state: unknown): void {}
+export function acceptHotUpdate(_game: unknown, _hot?: unknown): void {}
+`);
+ writeFileSync(join(out,"worker.ts"),`export type WorkerScope = EventTarget & Record<string, unknown> & { postMessage(data: unknown): void };
+export function serveWorkerGame(..._args: unknown[]): never {
+  throw new Error("TN_NATIVE_WORKER_UNSUPPORTED: Web Workers are not used on the native Scriptw player");
+}
+export function startWorkerGame(..._args: unknown[]): never {
+  throw new Error("TN_NATIVE_WORKER_UNSUPPORTED: Web Workers are not used on the native Scriptw player");
+}
+`);
+ writeFileSync(join(out,"playtest-three.ts"),`export const SCENE_LIGHT_CAP = 32;
+export const SCENE_WALK_OBJECT_CAP = 2048;
+export const PLAYTEST_PHYSICS_BODY_LIMIT = 512;
+export const PLAYTEST_PHYSICS_SAMPLE_LIMIT = 4096;
+export interface IThreePlaytestBridgeInstallation { uninstall(): void; }
+export function installThreePlaytestBridge(_options?: unknown): IThreePlaytestBridgeInstallation {
+  return { uninstall(): void {} };
+}
+export function observeSceneResources(_scene?: unknown, _camera?: unknown): Record<string, unknown> { return {}; }
+export function adviseThreeRenderWorkload(_input?: unknown): Record<string, unknown> { return {}; }
+export function connectDevicePlaytestBridge(_bridge?: unknown, _endpoint?: unknown): { uninstall(): void } {
+  return { uninstall(): void {} };
+}
+export function readPlaytestEndpoint(): string | undefined { return undefined; }
+export class ThreePlaytestPhysicsRecorder {
+  constructor(_physics?: unknown) {}
+  record(): void {}
+  snapshot(): readonly unknown[] { return []; }
+}
+`);
+ writeFileSync(join(out,"navigation.ts"),`export interface INavigationContext { readonly regions: Set<unknown>; readonly agents: Set<unknown>; readonly obstacles: Set<unknown>; }
+export async function recast(): Promise<never> {
+  throw new Error("TN_NATIVE_UNSUPPORTED_NAVIGATION: recast-navigation WASM is not linked in Scriptw native host");
+}
+export class NavigationRegion3D {
+  constructor(_options?: unknown) {
+    throw new Error("TN_NATIVE_UNSUPPORTED_NAVIGATION: recast-navigation WASM is not linked in Scriptw native host");
+  }
+}
+export class NavigationAgent3D {
+  constructor(_options?: unknown) {
+    throw new Error("TN_NATIVE_UNSUPPORTED_NAVIGATION: recast-navigation WASM is not linked in Scriptw native host");
+  }
+}
+export class NavigationObstacle3D {
+  constructor(_options?: unknown) {
+    throw new Error("TN_NATIVE_UNSUPPORTED_NAVIGATION: recast-navigation WASM is not linked in Scriptw native host");
+  }
+}
+`);
  if(kit.audio) paths["player-audio"]=[join(packages,"runtime-native/spikes/scriptc/audio.ts")];
+ paths["@threenative/core/net"]=[join(packages,"runtime-native/spikes/scriptc/net.ts")];
+ writeFileSync(join(out,"mirror-clips.ts"),`import type { AnimationClip, Bone, Object3D } from "three";
+export function reconcileMirroredClips(root: Object3D, clips: readonly AnimationClip[]): boolean {
+  if (clips.length === 0) return false;
+  const bones = new Map<string, Bone>();
+  root.traverse((object) => {
+    if ((object as Bone).isBone === true) bones.set(object.name, object as Bone);
+  });
+  if (bones.size === 0) return false;
+  let voters = 0, mirrored = 0;
+  for (const clip of clips) {
+    for (const track of clip.tracks) {
+      const dot = track.name.lastIndexOf(".");
+      if (track.name.slice(dot + 1) !== "position") continue;
+      const bone = bones.get(track.name.slice(0, dot));
+      if (bone === undefined) continue;
+      const bindZ = bone.position.z;
+      if (Math.abs(bindZ) < 1e-6) continue;
+      const values = track.values;
+      let sum = 0, count = 0;
+      for (let index = 2; index < values.length; index += 3) { sum += values[index] ?? 0; count += 1; }
+      if (count === 0) continue;
+      const meanZ = sum / count;
+      if (Math.abs(meanZ) < Math.abs(bindZ) * 0.25) continue;
+      voters += 1;
+      if (Math.abs(meanZ + bindZ) < Math.abs(meanZ - bindZ)) mirrored += 1;
+    }
+  }
+  if (voters < 4 || mirrored / voters < 0.8) return false;
+  for (const clip of clips) {
+    for (const track of clip.tracks) {
+      const dot = track.name.lastIndexOf(".");
+      const property = track.name.slice(dot + 1);
+      const values = track.values;
+      if (property === "position") {
+        for (let index = 2; index < values.length; index += 3) values[index] = -(values[index] ?? 0);
+      } else if (property === "quaternion") {
+        for (let index = 0; index < values.length; index += 4) {
+          values[index] = -(values[index] ?? 0);
+          values[index + 1] = -(values[index + 1] ?? 0);
+        }
+      }
+    }
+  }
+  return true;
+}
+`);
  if(kit.spells) paths["@threenative/core/spells"]=[join(out,"spells/index.ts")];
  if(kit.storage) {
   const backend=join(packages,"backend/src");
@@ -577,9 +1021,12 @@ export type WebGLRenderer = import("player-lifecycle").RawRenderer;
  }
  const entry=join(out,"player.ts");
  if(!Number.isSafeInteger(frames)||frames<=0)throw new Error("Expected positive frame count");
- writeFileSync(entry,`
+ const gameImport = JSON.stringify(`./${relative(out,resolve(game)).replace(/\.ts$/, ".js")}`);
+const gameSource = readFileSync(resolve(game), "utf8");
+const namedGame = !/\bexport\s+default\b/.test(gameSource) && /\bexport\s+(?:async\s+)?function\s+createGame\b/.test(gameSource) ? "createGame" : null;
+writeFileSync(entry,`
 import "player-browser";
-import game from ${JSON.stringify(`./${relative(out,resolve(game)).replace(/\.ts$/, ".js")}`)};
+${namedGame ? `import { ${namedGame} } from ${gameImport};\nconst game = ${namedGame}();` : `import game from ${gameImport};`}
 import {runGame} from "@threenative/core";
 declare function playerRender(scene:number,camera:number):number;
 // The frame budget ends the run, as a closed page: a game timer (a HUD publish interval) must not hold it open.
