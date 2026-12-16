@@ -14,7 +14,6 @@ import { PLAYER_LAYER, SOLDIER_LAYER, Soldier, WORLD_LAYER } from "../entities/S
 import { ARENA, POSTS } from "../level.js";
 import { emitPlaytestEvent } from "../playtest-events.js";
 import { createArena } from "../render/arena.js";
-import { cloudTextures, primeCloudTextures } from "../render/clouds.js";
 import { setupLighting } from "../render/lighting.js";
 import { createLoadingScreen } from "../render/loading.js";
 import { createMaterialLighting } from "../render/materialLighting.js";
@@ -25,7 +24,7 @@ import {
   isWebGLFallbackRenderer,
   materialLightingEnabled,
 } from "../render/quality.js";
-import { setupSky } from "../render/sky.js";
+import { prepareSky, setupSky } from "../render/sky.js";
 import { createViewmodel } from "../render/viewmodel.js";
 import { HEALTH_MAX, SHIELD_MAX } from "../rules/vitals.js";
 import { RIFLE } from "../rules/weapon.js";
@@ -87,7 +86,8 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     // One rig for everyone: every soldier is the combat mannequin (Quaternius' Universal
     // Animation Library, CC0). The player is a pair of hands and a rifle, so it needs no rig.
     this.#mannequin = await ctx.assets.model<IMannequin>("mannequin-combat.glb");
-    primeCloudTextures(await ctx.assets.memo("clouds", () => cloudTextures()));
+    // Sky preparation stays behind the generated sky path, which knows which cloud data it needs.
+    await prepareSky(ctx.assets.memo);
     setupSky(ctx.scene, ctx.renderer.softwareAdapter !== undefined);
     this.#environmentSample = await sampleEnvironment(ctx.renderer.raw, ctx.scene, {
       web: getPlatform().runtime === "web",

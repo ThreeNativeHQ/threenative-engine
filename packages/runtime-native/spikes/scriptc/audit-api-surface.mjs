@@ -888,7 +888,6 @@ function parseCppTslSurface() {
     "setSampler",
     "textureValue",
     "sample",
-    "element",
     "setGroup",
     "setName",
     "dispose",

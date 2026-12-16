@@ -23,6 +23,10 @@ const allowedProductionCreators = new Map<string, string>([
     "A cook bakes its Arbor tree GLBs into one scratch folder, which the cooked world copies and the cook removes in finally.",
   ],
   [
+    "packages/terrain/src/cook/relief.ts",
+    "A relief bake compiles its CUDA kernel into one per-process scratch folder and removes it on process exit, or in the catch when the compile fails.",
+  ],
+  [
     "packages/terrain/src/kit.ts",
     "A kit bake stages the Arbor GLBs one kit row names in one scratch folder and removes it when the bake ends.",
   ],
