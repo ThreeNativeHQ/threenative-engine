@@ -152,7 +152,7 @@ export const COLLAR_UNDER_TILE = STREAM_TILE / 4;
  */
 export const TILE_INSIDE_SQUARE = 0.5;
 /** How the rings spread: ring `k` stands `(k / rings) ** 1.65` of the reach past the edge. */
-const HORIZON_POWER = 1.65;
+export const HORIZON_POWER = 1.65;
 
 /**
  * The far collar for one world: the square's edge continued onto that site's surveyed surroundings,
