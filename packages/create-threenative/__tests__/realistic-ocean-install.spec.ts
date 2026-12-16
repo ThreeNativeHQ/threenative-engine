@@ -18,6 +18,9 @@ it("installs source and license, then refuses to overwrite an edited game", asyn
     expect(
       await readFile(path.join(target, "src/render/REALISTIC-OCEAN-LICENSE.txt"), "utf8"),
     ).toContain("Copyright (c) 2026 Maksymilian Dendura");
+    expect(
+      await readFile(path.join(target, "src/render/SIERRA-WATER-LICENSE.txt"), "utf8"),
+    ).toContain("Rehan and Sierra Water contributors");
     await writeFile(path.join(target, "src/realisticOcean.ts"), "// game-owned edits\n");
     await expect(run(process.execPath, [path.join(bundle, "install.mjs"), target])).rejects.toThrow(
       "Refusing to overwrite",

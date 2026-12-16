@@ -40,7 +40,20 @@ export function createClearwater(ctx: WaterContext, input: IClearwaterOptions = 
   try {
     // Keep the simulation out of ctx.add(): this factory dispatches it once, immediately before
     // its caustic pass. Registering it with the engine as well would dispatch the FFT twice.
+    const rippleOptions = {
+      resolution: options.rippleResolution,
+      speed: 1.2,
+      damping: 0.9,
+      maxSteps: 8,
+    };
     const ocean = new SpectralOcean({
+      physics: input.physics?.enabled
+        ? {
+            ...input.physics,
+            simulationRadius: input.physics.simulationRadius ?? options.rippleSize / 2,
+            ripple: { ...rippleOptions, ...input.physics.ripple },
+          }
+        : undefined,
       resolution: options.resolution,
       cascades: [{ patchSize: 8 }, { patchSize: 2 }],
       amplitude: options.waveAmplitude,
@@ -56,13 +69,9 @@ export function createClearwater(ctx: WaterContext, input: IClearwaterOptions = 
       readbackEveryFrames: 3,
     });
     scope.defer(() => ocean.detach());
-    const ripples = new RippleField({
-      resolution: options.rippleResolution,
-      size: options.rippleSize,
-      speed: 1.2,
-      damping: 0.9,
-      maxSteps: 8,
-    });
+    const physics = ocean.physics;
+    const ripples =
+      physics?.ripples ?? new RippleField({ ...rippleOptions, size: options.rippleSize });
     ripples.recenter(options.center[0], options.center[1]);
     const surface = new WaterSurface3D({
       level: options.level,
@@ -77,6 +86,14 @@ export function createClearwater(ctx: WaterContext, input: IClearwaterOptions = 
     });
     scope.defer(() => surface.dispose());
     const appearance = createClearwaterAppearance(ocean, ripples, surface, options);
+    const outside = (x: number, z: number) =>
+      Math.abs(x - options.center[0]) > options.size / 2 ||
+      Math.abs(z - options.center[1]) > options.size / 2;
+    if (physics)
+      physics.surface = (x, z) => {
+        const h = ocean.sampleHeight(x, z)?.height;
+        return h === undefined || outside(x, z) ? undefined : h + appearance.level.value;
+      };
     scope.defer(() => appearance.dispose());
     scope.defer(() => appearance.mesh.removeFromParent());
     const onRemoved = () => scope.dispose();
@@ -87,7 +104,7 @@ export function createClearwater(ctx: WaterContext, input: IClearwaterOptions = 
       if (scope.disposed) return;
       seconds += dt;
       ocean.advance(seconds);
-      ripples.advance(dt);
+      if (!physics) ripples.advance(dt);
     });
     scope.defer(() => tick.cancel());
     const unhook = ctx.beforeRender(() => {
@@ -108,6 +125,7 @@ export function createClearwater(ctx: WaterContext, input: IClearwaterOptions = 
       causticsTexture: appearance.caustics?.texture,
       ocean,
       ripples,
+      physics,
       get disposed(): boolean {
         return scope.disposed;
       },
@@ -120,11 +138,7 @@ export function createClearwater(ctx: WaterContext, input: IClearwaterOptions = 
         finiteWaterNumber("disturb.strength", strength);
         if (radius <= 0 || Math.abs(strength) > 10)
           throw new RangeError("Clearwater disturbance needs radius > 0 and |strength| <= 10.");
-        if (
-          Math.abs(x - options.center[0]) > options.size / 2 ||
-          Math.abs(z - options.center[1]) > options.size / 2
-        )
-          return false;
+        if (outside(x, z)) return false;
         return ripples.impulse(x, z, radius, strength);
       },
       /** Keep the finite interaction grid near a character without tiling or wrapping old ripples. */
@@ -147,19 +161,10 @@ export function createClearwater(ctx: WaterContext, input: IClearwaterOptions = 
         assertLive();
         finiteWaterNumber("sampleHeight.x", x);
         finiteWaterNumber("sampleHeight.z", z);
-        if (
-          Math.abs(x - options.center[0]) > options.size / 2 ||
-          Math.abs(z - options.center[1]) > options.size / 2
-        )
-          return undefined;
+        if (outside(x, z)) return undefined;
         const sample = ocean.sampleHeight(x, z);
-        if (sample === undefined) return undefined;
-        // Match rippleAt()'s two-texel smoothstep in render/clearwater.ts, including after follow().
-        const edge =
-          0.5 -
-          Math.max(Math.abs(x - ripples.centerX), Math.abs(z - ripples.centerZ)) / ripples.size;
-        const t = Math.max(0, Math.min(1, (edge * ripples.resolution) / 2));
-        const rippleHeight = ripples.heightAt(x, z) * t * t * (3 - 2 * t);
+        if (!sample) return undefined;
+        const rippleHeight = ripples.surfaceOffset(x, z);
         return {
           height: appearance.level.value + sample.height + rippleHeight,
           staleFrames: sample.staleFrames,

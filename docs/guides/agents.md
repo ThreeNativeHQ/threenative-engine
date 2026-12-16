@@ -118,7 +118,7 @@ flags. With nothing installed, each one starts from npm at the version the engin
 | `threenative-sculpt` | `threenative-sculpt-mcp` | `npx -y threenative-sculpt-mcp@0.2.4` |
 | `threenative-animation` | `threenative-animation-mcp` | `npx -y threenative-animation-mcp@0.1.39` |
 | `threenative-terrain` | `@threenative/terrain` | `npx -y -p @threenative/terrain@0.1.38 terrain` |
-| `threenative-devtools` | `chrome-devtools-mcp` | `npx -y chrome-devtools-mcp@1.11.0 --isolated --no-usage-statistics --no-performance-crux --chromeArg=--ozone-platform=x11 --chromeArg=--enable-unsafe-webgpu --chromeArg=--disable-gpu-sandbox --chromeArg=--ignore-gpu-blocklist --chromeArg=--enable-features=Vulkan` |
+| `threenative-devtools` | `chrome-devtools-mcp` | `npx -y chrome-devtools-mcp@1.11.0 --isolated --no-usage-statistics --no-performance-crux --chromeArg=--ozone-platform=x11 --chromeArg=--disable-backgrounding-occluded-windows --chromeArg=--disable-renderer-backgrounding --chromeArg=--disable-background-timer-throttling --chromeArg=--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling --chromeArg=--enable-unsafe-webgpu --chromeArg=--disable-gpu-sandbox --chromeArg=--disable-gpu-watchdog --chromeArg=--ignore-gpu-blocklist --chromeArg=--enable-features=Vulkan` |
 
 The launcher in a generated project also sets `ASSET_DOWNLOAD_DIR=./public/assets` and
 `AUDIO_DOWNLOAD_DIR=./public/audio` for `threenative-assets`. Set them yourself when you start it with

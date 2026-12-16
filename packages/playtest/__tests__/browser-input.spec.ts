@@ -7,6 +7,7 @@ import {
   measurementBrowserArgs,
   PERFORMANCE_BROWSER_ARGS,
   reconcileBrowserPointers,
+  WEBGL_SOFTWARE_BROWSER_ARGS,
   WEBGPU_BROWSER_ARGS,
 } from "../src/runner/browser.js";
 
@@ -46,6 +47,15 @@ test("multi-pointer browser input releases missing pointers before adding new ar
 
 test("the webgpu recipe keeps Vulkan available", () => {
   expect(WEBGPU_BROWSER_ARGS).toContain("--enable-features=Vulkan");
+});
+
+test("both browser recipes keep overlapping batch windows rendering", () => {
+  for (const args of [WEBGPU_BROWSER_ARGS, WEBGL_SOFTWARE_BROWSER_ARGS]) {
+    expect(args).toContain("--disable-backgrounding-occluded-windows");
+    expect(args).toContain("--disable-renderer-backgrounding");
+    expect(args).toContain("--disable-background-timer-throttling");
+    expect(args).toContain("--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling");
+  }
 });
 
 test("performance probes can bypass the virtual display compositor cadence", () => {

@@ -1,15 +1,6 @@
+import { type RippleField, createRippleMap } from "@threenative/core";
 // Generated for you: the complete water appearance is editable here, not hidden in core.
-import {
-  DataTexture,
-  DataUtils,
-  HalfFloatType,
-  LinearFilter,
-  Mesh,
-  PlaneGeometry,
-  RGBAFormat,
-  Vector2,
-  Vector3,
-} from "three";
+import { Mesh, PlaneGeometry, Vector3 } from "three";
 import {
   cameraPosition,
   cameraProjectionMatrixInverse,
@@ -20,13 +11,15 @@ import {
   float,
   getViewPosition,
   mix,
+  mx_noise_vec3,
   positionLocal,
   positionWorld,
   screenUV,
   select,
-  texture,
+  time,
   transformNormalToView,
   uniform,
+  varying,
   vec2,
   vec3,
   vec4,
@@ -39,21 +32,13 @@ import { createClearwaterCaustics } from "./clearwaterCaustics.js";
 import { beerLambert, dielectricFresnel } from "./clearwaterOptics.js";
 import type { IResolvedClearwaterOptions } from "./clearwaterOptions.js";
 
-/** Structural inputs keep generated render code independent of framework imports. */
+/** Only the simulation channels this material reads. */
 export interface IClearwaterOceanSource {
+  readonly physics?: import("@threenative/core").SpectralOcean["physics"];
   readonly resolution: number;
   readonly cascades: readonly { readonly patchSize: number }[];
   cascadePatchSize(index: number): number;
   cascadeDisplacement(index: number): StorageBufferNode<"vec4">;
-}
-export interface IClearwaterRippleSource {
-  readonly resolution: number;
-  readonly size: number;
-  readonly dx: number;
-  readonly centerX: number;
-  readonly centerZ: number;
-  readonly version: number;
-  readonly height: Float32Array;
 }
 export interface IClearwaterSurfaceSource {
   reflectionAt(offset?: Node<"vec2">): Node<"vec3">;
@@ -63,7 +48,7 @@ export interface IClearwaterSurfaceSource {
 
 export function createClearwaterAppearance(
   ocean: IClearwaterOceanSource,
-  ripples: IClearwaterRippleSource,
+  ripples: RippleField,
   surface: IClearwaterSurfaceSource,
   options: IResolvedClearwaterOptions,
 ) {
@@ -71,66 +56,63 @@ export function createClearwaterAppearance(
   try {
     const level = uniform(options.level);
     const sunDirection = uniform(new Vector3(...options.sunDirection));
-    const rippleCenter = uniform(new Vector2(ripples.centerX, ripples.centerZ));
-    const pixels = new Uint16Array(ripples.resolution * ripples.resolution * 4);
-    const rippleTexture = new DataTexture(
-      pixels,
-      ripples.resolution,
-      ripples.resolution,
-      RGBAFormat,
-      HalfFloatType,
-    );
-    rippleTexture.minFilter = LinearFilter;
-    rippleTexture.magFilter = LinearFilter;
-    rippleTexture.generateMipmaps = false;
-    rippleTexture.needsUpdate = true;
-    scope.defer(() => rippleTexture.dispose());
-    const rippleImage = texture(rippleTexture);
-    let uploadedVersion = -1;
-
-    function rippleAt(xz: Node<"vec2">): Node<"vec4"> {
-      const uv = xz.sub(rippleCenter).div(ripples.size).add(0.5);
-      const edge = uv.min(uv.oneMinus());
-      const inside = edge.x.min(edge.y).smoothstep(0, 2 / ripples.resolution);
-      // Core stores endpoint samples, not texel-centre samples. Match its CPU heightAt convention.
-      const sampleUV = uv
-        .mul((ripples.resolution - 1) / ripples.resolution)
-        .add(0.5 / ripples.resolution);
-      return rippleImage.sample(sampleUV.clamp(0, 1)).level(float(0)).mul(inside);
-    }
-    function waveHeight(xz: Node<"vec2">): Node<"float"> {
+    const { rippleAt, upload, dispose } = ocean.physics?.map ?? createRippleMap(ripples);
+    if (!ocean.physics) scope.defer(dispose);
+    function waveSample(xz: Node<"vec2">) {
       let height: Node<"float"> = float(0);
+      let slope: Node<"vec2"> = vec2(0, 0);
       const grid = float(ocean.resolution);
       for (let index = 0; index < ocean.cascades.length; index += 1) {
-        const p = xz.div(ocean.cascadePatchSize(index)).mul(grid);
-        const base = p.floor();
+        const patch = ocean.cascadePatchSize(index);
+        const p = xz.div(patch).fract().mul(grid);
+        const base = p.add(0.5).floor();
         const f = p.sub(base);
         const buffer = ocean.cascadeDisplacement(index);
-        const wrap = (v: Node<"float">) => v.mod(grid).add(grid).mod(grid);
-        const read = (x: Node<"float">, z: Node<"float">) =>
-          buffer.element(wrap(z).mul(grid).add(wrap(x)).toUint()).y;
-        const near = mix(read(base.x, base.y), read(base.x.add(1), base.y), f.x);
-        const far = mix(read(base.x, base.y.add(1)), read(base.x.add(1), base.y.add(1)), f.x);
-        height = height.add(mix(near, far, f.y));
+        const wrap = (v: Node<"float">) =>
+          v.lessThan(0).select(v.add(grid), v.greaterThanEqual(grid).select(v.sub(grid), v));
+        // Quadratic B-spline weights and their derivatives give continuous slopes from nine texels.
+        const weights = (t: Node<"float">) =>
+          vec3(
+            t.sub(0.5).mul(t.sub(0.5)).mul(0.5),
+            float(0.75).sub(t.mul(t)),
+            t.add(0.5).pow(2).mul(0.5),
+          );
+        const derivative = (t: Node<"float">) => vec3(t.sub(0.5), t.mul(-2), t.add(0.5));
+        const row = (z: number) => {
+          const start = wrap(base.y.add(z)).mul(grid);
+          const read = (x: number) => buffer.element(start.add(wrap(base.x.add(x))).toUint()).y;
+          return vec3(read(-1), read(0), read(1));
+        };
+        const a = row(-1);
+        const b = row(0);
+        const c = row(1);
+        const wx = weights(f.x);
+        const wy = weights(f.y);
+        const rows = vec3(a.dot(wx), b.dot(wx), c.dot(wx));
+        height = height.add(rows.dot(wy));
+        const dx = derivative(f.x);
+        slope = slope.add(
+          vec2(vec3(a.dot(dx), b.dot(dx), c.dot(dx)).dot(wy), rows.dot(derivative(f.y))).mul(
+            ocean.resolution / patch,
+          ),
+        );
       }
-      return height;
+      return { height, slope };
     }
-    const step = Math.min(...ocean.cascades.map((cascade) => cascade.patchSize)) / ocean.resolution;
+    // Capillary waves below the caustic grid spacing give the sun a broken path.
+    function capillary(p: Node<"vec2">) {
+      const phase = p.mul(vec2(2.2, 3.1)).add(time.mul(vec2(0.57, -0.68)));
+      return mx_noise_vec3(phase).xy.mul(Math.min(0.044, Math.sqrt(options.waveAmplitude) * 3.1));
+    }
     const field = {
       heightAt(xz: Node<"vec2">): Node<"float"> {
-        return waveHeight(xz).add(rippleAt(xz).x);
+        return waveSample(xz).height.add(rippleAt(xz).x);
       },
       normalAt(xz: Node<"vec2">): Node<"vec3"> {
-        const ripple = rippleAt(xz);
-        const dx = waveHeight(xz.add(vec2(step, 0)))
-          .sub(waveHeight(xz.sub(vec2(step, 0))))
-          .div(2 * step)
-          .add(ripple.y);
-        const dz = waveHeight(xz.add(vec2(0, step)))
-          .sub(waveHeight(xz.sub(vec2(0, step))))
-          .div(2 * step)
-          .add(ripple.z);
-        return vec3(dx.negate(), 1, dz.negate()).normalize();
+        const slope = waveSample(xz)
+          .slope.add(rippleAt(xz).yz)
+          .add(capillary(xz.mul(0.53)));
+        return vec3(slope.x.negate(), 1, slope.y.negate()).normalize();
       },
     };
     const caustics = options.caustics
@@ -158,7 +140,11 @@ export function createClearwaterAppearance(
       level.add(field.heightAt(positionLocal.xz)),
       positionLocal.z,
     );
-    const normal = field.normalAt(positionWorld.xz);
+    const swell = varying(waveSample(positionLocal.xz).slope.add(capillary(positionLocal.xz)));
+    const slope = swell
+      .add(rippleAt(positionWorld.xz).yz)
+      .add(capillary(positionWorld.zx.mul(4.1)).mul(0.65));
+    const normal = vec3(slope.x.negate(), 1, slope.y.negate()).normalize();
     const view = cameraPosition.sub(positionWorld).normalize();
     const normalView = transformNormalToView(normal);
     const proposedOffset = normalView.xy.mul(options.distortion);
@@ -189,7 +175,11 @@ export function createClearwaterAppearance(
         .sub(verticalDepth.sub(options.depth).abs().div(options.depth))
         .clamp(0, 1);
       floorLight = floorLight.mul(
-        mix(vec3(1), caustics.at(receiver.xz), depthConfidence.mul(options.causticsStrength)),
+        mix(
+          vec3(1),
+          caustics.at(receiver.xz.add(slope.mul(verticalDepth.min(2)))),
+          depthConfidence.mul(options.causticsStrength),
+        ),
       );
     }
     const singleScatter = vec3(
@@ -199,14 +189,14 @@ export function createClearwaterAppearance(
     )
       .mul(transmittance.oneMinus())
       .mul(vec3(...options.sunColor))
-      .mul(0.08);
+      .mul(0.045);
     const under = floorLight.mul(transmittance).add(singleScatter);
     const facing = normal.dot(view).max(0.001);
     const fresnel = dielectricFresnel(facing, options.ior);
     // Reflection-off is an explicit performance/appearance choice, not a fake sky texture.
     const reflected = options.reflection
       ? surface.reflectionAt(normalView.xy.mul(options.distortion))
-      : vec3(0.11, 0.27, 0.62);
+      : mix(vec3(0.22, 0.46, 0.69), vec3(0.08, 0.23, 0.48), view.y.clamp());
     const half = view.add(sunDirection).normalize();
     const nh = normal.dot(half).clamp(0.001, 1);
     const nl = normal.dot(sunDirection).max(0);
@@ -234,6 +224,8 @@ export function createClearwaterAppearance(
     material.colorNode = mix(under, reflected, fresnel).add(
       vec3(...options.sunColor).mul(specular),
     );
+    if (ocean.physics)
+      material.colorNode = mix(material.colorNode, vec3(1), rippleAt(positionWorld.xz).w);
     const mesh = new Mesh(geometry, material);
     mesh.name = "clearwater-surface";
     mesh.frustumCulled = false;
@@ -246,22 +238,7 @@ export function createClearwaterAppearance(
       caustics,
       uploadRipples(): void {
         if (scope.disposed) return;
-        rippleCenter.value.set(ripples.centerX, ripples.centerZ);
-        if (uploadedVersion === ripples.version) return;
-        const n = ripples.resolution;
-        for (let z = 0; z < n; z += 1)
-          for (let x = 0; x < n; x += 1) {
-            const i = z * n + x;
-            const west = ripples.height[z * n + Math.max(0, x - 1)] ?? 0;
-            const east = ripples.height[z * n + Math.min(n - 1, x + 1)] ?? 0;
-            const north = ripples.height[Math.min(n - 1, z + 1) * n + x] ?? 0;
-            const south = ripples.height[Math.max(0, z - 1) * n + x] ?? 0;
-            pixels[i * 4] = DataUtils.toHalfFloat(ripples.height[i] ?? 0);
-            pixels[i * 4 + 1] = DataUtils.toHalfFloat((east - west) / (2 * ripples.dx));
-            pixels[i * 4 + 2] = DataUtils.toHalfFloat((north - south) / (2 * ripples.dx));
-          }
-        rippleTexture.needsUpdate = true;
-        uploadedVersion = ripples.version;
+        upload();
       },
       dispose(): void {
         scope.dispose();

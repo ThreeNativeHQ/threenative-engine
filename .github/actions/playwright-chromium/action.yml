@@ -57,7 +57,7 @@ runs:
         printf '%s\n' 'APT::Get::Download-Only "true";' > "$apt_download_config"
         sh scripts/retry-download.sh sudo timeout --kill-after=15 300 \
           env "PATH=$PATH" "APT_CONFIG=$apt_download_config" node_modules/.bin/playwright install-deps chromium
-        sudo env "PATH=$PATH" node_modules/.bin/playwright install-deps chromium
+        sh scripts/retry-download.sh sudo env "PATH=$PATH" node_modules/.bin/playwright install-deps chromium
     - name: Keep the packages apt fetched
       if: github.event_name == 'push' && steps.debs-restore.outputs.cache-hit != 'true'
       shell: bash

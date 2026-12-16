@@ -83,4 +83,26 @@ describe("PRD-630 the tag run finds the promotion proof of its tree", () => {
       true,
     );
   });
+
+  // PRD-987: a proof run can stay `in_progress` while a trailing advisory job finishes; its
+  // gating jobs are the proof, so an in-flight run with every proof job green is reusable.
+  it("takes a proof run whose gating jobs passed while a trailing job is still running", () => {
+    const jobs = [...GREEN, { name: "clean-consumer-ios", conclusion: null as unknown as string }];
+    expect(findProof(SHA, reader({ jobs }))).toEqual({ runId: 7 });
+  });
+
+  it("asks GitHub for in-flight proof runs, not only completed ones", () => {
+    const routes: string[] = [];
+    const base = reader();
+    findProof(SHA, {
+      ...base,
+      api: (route: string) => {
+        routes.push(route);
+        return base.api(route);
+      },
+    });
+    expect(routes.find((route) => route.startsWith("actions/workflows/"))).not.toContain(
+      "status=completed",
+    );
+  });
 });

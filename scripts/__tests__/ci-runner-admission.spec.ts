@@ -12,24 +12,30 @@ const {
   validateAdmissionPlan,
 } = await import(new URL("../ci-runner-admission.mjs", import.meta.url).href);
 
+const { gpuTemplateBucketInventory, templateBucketInventory } = await import(
+  new URL("../ci/template-buckets.mjs", import.meta.url).href
+);
+const bucketIds = templateBucketInventory();
+const gpuBuckets = gpuTemplateBucketInventory();
+
 const here = (namespace: string) =>
   ADMISSION_INVENTORY.filter((id: string) => id.startsWith(`${namespace}:`));
 
 const selected = [
   "ci:test-unit:1/4",
   "native:desktop-parity",
-  "integration:csg",
-  "ci:template-nonvisual:racing",
+  "integration:small",
+  `ci:template-nonvisual:${gpuBuckets[0]}`,
   "ci:typecheck",
 ];
 
-it("lists the 109 eligible HEAVY instances as 92 ci + 13 integration + 4 native", () => {
+it("lists the 41 eligible HEAVY instances as 26 ci + 8 integration + 7 native", () => {
   expect(ADMISSION_NAMESPACES).toEqual(["ci", "integration", "native"]);
-  expect(ADMISSION_INVENTORY).toHaveLength(109);
-  expect(here("ci")).toHaveLength(92);
-  expect(here("integration")).toHaveLength(13);
-  expect(here("native")).toHaveLength(4);
-  expect(new Set(ADMISSION_INVENTORY).size).toBe(109);
+  expect(ADMISSION_INVENTORY).toHaveLength(41);
+  expect(here("ci")).toHaveLength(26);
+  expect(here("integration")).toHaveLength(8);
+  expect(here("native")).toHaveLength(7);
+  expect(new Set(ADMISSION_INVENTORY).size).toBe(41);
 });
 
 it("counts each matrix leg as its own instance", () => {
@@ -37,8 +43,8 @@ it("counts each matrix leg as its own instance", () => {
     expect(ADMISSION_INVENTORY).toContain(`ci:test-unit:${leg}`);
   for (const leg of ["starter", "platformer"])
     expect(ADMISSION_INVENTORY).toContain(`ci:golden-path-template:${leg}`);
-  expect(ADMISSION_INVENTORY).toContain("ci:template-nonvisual:racing");
-  expect(ADMISSION_INVENTORY).toContain("ci:template-engine-cost:racing");
+  for (const bucket of bucketIds)
+    expect(ADMISSION_INVENTORY).toContain(`ci:template-nonvisual:${bucket}`);
   expect(ADMISSION_INVENTORY).toContain("native:starter-linux:linux-x64");
 });
 
@@ -57,7 +63,7 @@ it("admits at most the published slots, in the caller's order, across every work
   expect(admissionPlan(selected, 3)).toEqual([
     "ci:test-unit:1/4",
     "native:desktop-parity",
-    "integration:csg",
+    "integration:small",
   ]);
   expect(admissionPlan(selected, 1)).toEqual(["ci:test-unit:1/4"]);
 });
@@ -66,7 +72,7 @@ it("keeps GPU-designated instances out of CPU slots only when a GPU runner is co
   const selected = [
     "ci:test-unit:1/4",
     "ci:benchmark",
-    "ci:template-nonvisual:racing",
+    `ci:template-nonvisual:${gpuBuckets[0]}`,
     "ci:strata",
     "ci:typecheck",
   ];
@@ -88,12 +94,15 @@ it("keeps every template-nonvisual leg the workflow routes to the GPU runner out
   const job = workflow.slice(workflow.indexOf("\n  template-nonvisual:"));
   const runsOn = job.slice(job.indexOf("\n    runs-on:")).split("\n")[1];
   if (runsOn === undefined) throw new Error("template-nonvisual has no runs-on line in ci.yml");
-  const gpuTemplates = [...runsOn.matchAll(/matrix\.template == '([^']+)'/gu)].map((m) => m[1]);
+  const gpuTemplates = [...runsOn.matchAll(/contains\(matrix\.templates, '([^']+)'\)/gu)].map(
+    (m) => m[1],
+  );
   expect(gpuTemplates).toContain("racing");
   expect(gpuTemplates).toContain("rain");
-  for (const template of gpuTemplates)
+  expect(gpuBuckets.length).toBeGreaterThan(0);
+  for (const bucket of gpuBuckets)
     expect(
-      admissionPlan([`ci:template-nonvisual:${template}`, "ci:typecheck"], 5, {
+      admissionPlan([`ci:template-nonvisual:${bucket}`, "ci:typecheck"], 5, {
         gpuRunner: "tn-gpu",
       }),
     ).toEqual(["ci:typecheck"]);
@@ -156,14 +165,14 @@ it("selects only the plan-required instances, in the inventory's CPU-heavy order
     goldenMatrix: { template: [] },
     templateMatrix: { template: [] },
   };
-  expect(selectInstances(plan, { csg: true, ik: false })).toEqual([
+  expect(selectInstances(plan, { small: true, ik: false })).toEqual([
     "ci:test-unit:1/4",
     "ci:test-unit:2/4",
     "ci:typecheck",
     "ci:strata",
-    "integration:csg",
+    "integration:small",
   ]);
-  expect(selectInstances(plan, {})).not.toContain("integration:csg");
+  expect(selectInstances(plan, {})).not.toContain("integration:small");
 });
 
 it("keeps a plan-required instance with an unroutable matrix leg out of the selection", () => {
@@ -210,12 +219,12 @@ it("never emits a golden-path leg the inventory does not carry", () => {
   expect(admissionPlan(selectInstances(plan, {}), 4)).toEqual([]);
 });
 
-it("normalizes the two integration lanes whose output name differs from the job id", () => {
+it("normalizes the bundled standalone lanes and the capture lane to their job ids", () => {
   const lanes = integrationJobLanes({ "world-capture": true, "fluid-particles": true });
   expect(lanes.capture).toBe(true);
-  expect(lanes["fluid-collision"]).toBe(true);
-  expect(lanes.csg).toBe(false);
-  expect(integrationJobLanes(null).csg).toBe(false);
+  expect(lanes.small).toBe(true);
+  expect(lanes.tone).toBe(false);
+  expect(integrationJobLanes(null).small).toBe(false);
 });
 
 it("rejects malformed JSON, non-arrays, duplicates and unrecognized ids", () => {

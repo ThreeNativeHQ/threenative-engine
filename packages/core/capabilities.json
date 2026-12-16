@@ -2387,6 +2387,23 @@
     {
       "aliases": [],
       "constraints": [
+        "call upload after advancing the field and dispose when the material is removed"
+      ],
+      "example": "const map = createRippleMap(ripples);",
+      "importPath": "@threenative/core",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/core",
+      "members": ["ripples: RippleField"],
+      "signature": "export function createRippleMap(ripples: RippleField) { … }",
+      "situations": ["render a RippleField in a WebGPU water material"],
+      "summary": "Upload local ripple height, slope and foam to a filtered GPU texture when the field changes.",
+      "supersedes": [],
+      "symbol": "createRippleMap"
+    },
+    {
+      "aliases": [],
+      "constraints": [
         "add each object with ctx.add for GPU dispatch; use replay for bursts and dispose when finished"
       ],
       "example": "const effect = createVfxPreset(\"fire\", { scale: 1.5 }); for (const layer of effect.objects) ctx.add(layer);",
@@ -5427,9 +5444,9 @@
         "depositFoam(x: number, z: number, radius: number, amount: number): boolean",
         "advance(dt: number): number",
         "heightAt(x: number, z: number): number",
+        "surfaceOffset(x: number, z: number): number",
         "foamAt(x: number, z: number): number",
-        "flowAt(x: number, z: number, out: IRippleFieldFlow = { x: 0, z: 0 }): IRippleFieldFlow",
-        "+2 more in node_modules/@threenative/core/dist/ripple-field.d.ts"
+        "+3 more in node_modules/@threenative/core/dist/ripple-field.d.ts"
       ],
       "signature": "export class RippleField { … }",
       "situations": [
@@ -6327,6 +6344,7 @@
     {
       "aliases": [],
       "constraints": [
+        "physics.enabled is off by default and requires height readback and explicit hull registration",
         "it draws nothing; the game supplies the mesh, the material and every colour",
         "CPU height is a throttled copy carrying staleFrames, never this frame and never exact",
         "an exact free CPU height needs an analytic wave field instead; that is a different contract",
@@ -6338,6 +6356,7 @@
       "overrides": [],
       "package": "@threenative/core",
       "members": [
+        "options.physics?: IOceanPhysicsOptions",
         "options.resolution: number",
         "options.cascades: readonly ISpectralOceanCascade[]",
         "options.windSpeed: number",
@@ -6358,6 +6377,7 @@
         "processCadence: \"fixed\" | \"render\"",
         "warmupNodes: readonly ComputeNode[]",
         "readbackFloats: number",
+        "physics?: OceanPhysics",
         "released: boolean",
         "steps: number",
         "staleFrames: number | undefined",
@@ -6373,6 +6393,7 @@
       "situations": [
         "make an ocean whose surface is the view rather than a background",
         "float a boat on waves the GPU is drawing",
+        "opt into local wakes and impact splashes with FluidForce3D",
         "drive a water material from a wave simulation without writing an FFT",
         "sail a ship on simulated ocean waves with buoyancy"
       ],
@@ -12625,7 +12646,8 @@
         "render: boolean",
         "draw?: IFixedStepDraw",
         "sample?: IFixedStepSample",
-        "untilResource?: IPlaytestResourceWait"
+        "untilResource?: IPlaytestResourceWait",
+        "software: boolean"
       ],
       "signature": "export async function advanceFixedStep( page: Page, bridge: { … }",
       "situations": [
@@ -12644,8 +12666,8 @@
       "kind": "function",
       "overrides": [],
       "package": "@threenative/playtest",
-      "members": ["ticks: number", "perTickMs: number"],
-      "signature": "export function advanceTimeoutMs( ticks: number, perTickMs: number = PLAYTEST_ADVANCE_TICK_BUDGET_MS, ): number { … }",
+      "members": ["ticks: number", "perTickMs: number", "headroomMs: number"],
+      "signature": "export function advanceTimeoutMs( ticks: number, perTickMs: number = PLAYTEST_ADVANCE_TICK_BUDGET_MS, headroomMs = 0, ): number { … }",
       "situations": [
         "run a browser scenario against a game",
         "inspect bridge diagnostics from a runner"
@@ -12716,6 +12738,24 @@
       "kind": "function",
       "overrides": [],
       "package": "@threenative/playtest",
+      "members": ["scenario: Pick<IPlaytestScenario, \"steps\">"],
+      "signature": "export function batchScenarioUsesPointerLook(scenario: Pick<IPlaytestScenario, \"steps\">): boolean { … }",
+      "situations": [
+        "run a complete browser or device playtest",
+        "capture diagnostics and screenshots from a managed server"
+      ],
+      "summary": "Execute scenario steps, assertions, and evidence capture.",
+      "supersedes": [],
+      "symbol": "batchScenarioUsesPointerLook"
+    },
+    {
+      "aliases": [],
+      "constraints": ["missing observations and malformed assertions fail closed"],
+      "example": "const report = await runStandalonePlaytest(options);",
+      "importPath": "@threenative/playtest/runner",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/playtest",
       "members": ["step: Promise<unknown> | undefined", "timeoutMs: number"],
       "signature": "export async function boundedTeardownStep( step: Promise<unknown> | undefined, timeoutMs: number, ): Promise<boolean> { … }",
       "situations": [
@@ -12734,8 +12774,8 @@
       "kind": "function",
       "overrides": [],
       "package": "@threenative/playtest",
-      "members": ["operationMs: number"],
-      "signature": "export function bridgeWaitTimeoutMs( operationMs: number = PLAYTEST_PROTOCOL_LIMITS.operationTimeoutMs, ): number { … }",
+      "members": ["operationMs: number", "software: boolean"],
+      "signature": "export function bridgeWaitTimeoutMs( operationMs: number = PLAYTEST_PROTOCOL_LIMITS.operationTimeoutMs, software = false, ): number { … }",
       "situations": [
         "run a browser scenario against a game",
         "inspect bridge diagnostics from a runner"
@@ -12852,9 +12892,10 @@
         "scenario.target: PlaytestTarget",
         "scenario.viewport: IPlaytestViewport",
         "scenario.warmupFrames: number",
-        "timeoutMs: number"
+        "timeoutMs: number",
+        "software: boolean"
       ],
-      "signature": "export async function connectPlaytestBridge( page: Page, scenario: IPlaytestScenario, timeoutMs: number = PLAYTEST_PROTOCOL_LIMITS.operationTimeoutMs, ): Promise<IPlaytestBridgeClient | undefined> { … }",
+      "signature": "export async function connectPlaytestBridge( page: Page, scenario: IPlaytestScenario, timeoutMs: number = PLAYTEST_PROTOCOL_LIMITS.operationTimeoutMs, software = false, ): Promise<IPlaytestBridgeClient | undefined> { … }",
       "situations": [
         "run a browser scenario against a game",
         "inspect bridge diagnostics from a runner"
@@ -12898,9 +12939,10 @@
         "scenario.viewport: IPlaytestViewport",
         "scenario.warmupFrames: number",
         "timeoutMs: number",
-        "target?: string"
+        "target?: string",
+        "software: boolean"
       ],
-      "signature": "export async function connectPlaytestBridgeTransport( transport: IBridgeTransport, scenario: IPlaytestScenario, timeoutMs: number = bridgeWaitTimeoutMs(), target?: string, ): Promise<IPlaytestBridgeClient | undefined> { … }",
+      "signature": "export async function connectPlaytestBridgeTransport( transport: IBridgeTransport, scenario: IPlaytestScenario, timeoutMs: number = bridgeWaitTimeoutMs(), target?: string, software = false, ): Promise<IPlaytestBridgeClient | undefined> { … }",
       "situations": [
         "run a browser scenario against a game",
         "inspect bridge diagnostics from a runner"
@@ -14248,6 +14290,80 @@
       "summary": "Identify a software renderer in the fields reported by adapter.info.",
       "supersedes": [],
       "symbol": "softwareAdapterName"
+    },
+    {
+      "aliases": [],
+      "constraints": ["the bridge must answer the handshake or the run fails"],
+      "example": "const bridge = await connectPlaytestBridge(page, scenario);",
+      "importPath": "@threenative/playtest/runner",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/playtest",
+      "members": ["ticks: number"],
+      "signature": "export function softwareAdvanceTimeoutMs(ticks: number): number { … }",
+      "situations": [
+        "run a browser scenario against a game",
+        "inspect bridge diagnostics from a runner"
+      ],
+      "summary": "Connect a Playwright page to a playtest bridge.",
+      "supersedes": [],
+      "symbol": "softwareAdvanceTimeoutMs"
+    },
+    {
+      "aliases": [],
+      "constraints": ["missing observations and malformed assertions fail closed"],
+      "example": "const report = await runStandalonePlaytest(options);",
+      "importPath": "@threenative/playtest/runner",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/playtest",
+      "members": [
+        "config.allowSoftwareAdapter?: boolean",
+        "config.android?: { activity: string; packageName: string; user?: string }",
+        "config.adbPath?: string",
+        "config.touchRotation?: number",
+        "config.artifactPath?: string",
+        "config.artifactDirectory: string",
+        "config.buildReportPath?: string",
+        "config.captureArtifactScreenshots?: boolean",
+        "config.omitObservations?: boolean",
+        "config.fullReport?: boolean",
+        "config.outPath?: string",
+        "config.summary?: boolean",
+        "config.mode?: \"logic\"",
+        "config.logicPath?: string",
+        "config.browserArgs?: readonly string[]",
+        "config.browserRecipe?: BrowserRecipe",
+        "config.cpuProfilePath?: string",
+        "config.device?: string",
+        "config.desktop?: { executable: string; hostArgs?: readonly string[] }",
+        "config.endpoint?: string",
+        "config.headless: boolean",
+        "config.ios?: { appPath?: string; bundleId: string; transport: \"device\" | \"simulator\" }",
+        "config.judgeMarkerUrl?: string",
+        "config.liveClock?: boolean",
+        "config.mailboxRoot?: string",
+        "config.performanceBudget?: IPlaytestPerformanceAssertion",
+        "config.port?: number",
+        "config.projectPath: string",
+        "config.scenarioPath: string",
+        "config.scenarioPaths?: readonly string[]",
+        "config.server?: IPlaytestServerConfig",
+        "config.timeoutMs: number",
+        "config.target?: \"android\" | \"browser\" | \"desktop\" | \"ios\"",
+        "config.trace: boolean",
+        "config.url: string",
+        "config.xcrunPath?: string",
+        "scenarios: readonly IPlaytestScenario[]"
+      ],
+      "signature": "export function standaloneBatchConcurrency( config: IStandalonePlaytestConfig, scenarios: readonly IPlaytestScenario[], ): number { … }",
+      "situations": [
+        "run a complete browser or device playtest",
+        "capture diagnostics and screenshots from a managed server"
+      ],
+      "summary": "Execute scenario steps, assertions, and evidence capture.",
+      "supersedes": [],
+      "symbol": "standaloneBatchConcurrency"
     },
     {
       "aliases": [],

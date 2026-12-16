@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { buildReport } from "../src/runner/runner-support.js";
+import { buildReport, isSoftwareDeviceLossError } from "../src/runner/runner-support.js";
 import type { IPlaytestCaptureProvenance, IPlaytestScenario } from "../src/index.js";
 import type { IRunnerConsoleEntry } from "../src/runner/shared.js";
 
@@ -132,4 +132,12 @@ describe("a declared software lane reports a lost GPU device without failing noC
     expect(report.diagnostics.map(({ code }) => code)).toContain("TN_PLAYTEST_CONSOLE_ERROR");
     expect(report.observations?.console).toContainEqual(realError);
   });
+});
+
+test("a device loss thrown through a bridge call is recognised, an ordinary error is not", () => {
+  // Both thrown by shooter scenarios on run 49657889784; each ended the whole batch.
+  expect(isSoftwareDeviceLossError("page.evaluate: Error: Uncaught Error: TN_WASM_DEVICE_LOST: A valid external Instance reference no longer exists.")).toBe(true);
+  expect(isSoftwareDeviceLossError("page.evaluate: Error: Uncaught Error: TN_WASM_DEVICE_ERROR: [Invalid Texture] is invalid due to a previous error.\n - While calling [Invalid Texture].CreateView([TextureViewDescriptor]).")).toBe(true);
+  expect(isSoftwareDeviceLossError("TN_WASM_DEVICE_ERROR: Binding size is zero.")).toBe(false);
+  expect(isSoftwareDeviceLossError("Bridge operation 'ready' is unavailable.")).toBe(false);
 });

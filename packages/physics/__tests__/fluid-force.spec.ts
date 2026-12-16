@@ -3,7 +3,9 @@ import type { ICtx } from "@threenative/core";
 import { BoxGeometry, Mesh } from "three";
 import { beforeAll, describe, expect, it } from "vitest";
 import { FluidParticles3D } from "../../core/src/fluid-particles.js";
+import { SpectralOcean } from "../../core/src/ocean/spectral.js";
 import { ShallowWaterField } from "../../core/src/shallow-water-field.js";
+
 import "../src/index.js";
 import { CollisionShape3D } from "../src/CollisionShape3D.js";
 import { RigidBody3D } from "../src/RigidBody3D.js";
@@ -179,4 +181,66 @@ describe("FluidForce3D", () => {
       "FluidForce3D.displace",
     );
   });
+});
+
+it("floats a moving crate on the ocean and leaves a decaying wake only when enabled", async () => {
+  const { ctx, plugin } = await setup();
+  const { body, mesh } = crate(ctx, -3, 1.8, 500);
+  body.linearVelocity = { x: 4, y: -2, z: 0 };
+  const sea = new SpectralOcean({
+    cascades: [{ patchSize: 64 }],
+    amplitude: 0.0001,
+    directionality: 2,
+    gravity: 9.81,
+    seed: 1,
+    smallWaveCutoff: 0.4,
+    windDirection: 0,
+    windSpeed: 8,
+    choppiness: 1,
+    readbackEveryFrames: 3,
+    resolution: 32,
+    readbackResolution: 16,
+    physics: { enabled: true, simulationRadius: 12 },
+  });
+  const fluid = sea.physics;
+  if (!fluid) throw new Error("Missing ocean physics");
+  fluid.surface = () => 0;
+  const force = new FluidForce3D({ body, fluid, hullPoints: corners, drag: 3 });
+  let peak = 0;
+  for (let i = 1; i <= 360; i++) {
+    plugin.update?.(ctx, 1 / 60);
+    sea.advance(i / 60);
+    peak = Math.max(peak, fluid.ripples.energy());
+  }
+  expect(peak).toBeGreaterThan(0);
+  expect(Math.max(...fluid.ripples.foam)).toBeGreaterThan(0);
+  expect(Math.abs(body.linearVelocity.x)).toBeLessThan(0.3);
+  expect(Math.abs(mesh.position.y)).toBeLessThan(0.15);
+  expect(force.submergedFraction).toBeCloseTo(0.5, 1);
+  force.dispose();
+  const residual = fluid.ripples.energy();
+  for (let i = 361; i <= 540; i++) sea.advance(i / 60);
+  expect(fluid.ripples.energy()).toBeLessThan(residual);
+  sea.detach();
+  expect(fluid.sample(0, 0)).toBeUndefined();
+  plugin.dispose?.(ctx);
+});
+
+it.each([
+  { buoyancy: false, dragEnabled: true },
+  { buoyancy: true, dragEnabled: false },
+])("switches lift and drag independently %o", async (flags) => {
+  const { ctx, plugin } = await setup(0);
+  const { body } = crate(ctx, 0, -1, 500);
+  body.linearVelocity = { x: 3, y: 0, z: 0 };
+  const force = new FluidForce3D({
+    body,
+    fluid: { ...flags, sample: () => ({ height: 0 }) },
+    hullPoints: corners,
+  });
+  plugin.update?.(ctx, 1 / 60);
+  expect(body.linearVelocity.y > 0).toBe(flags.buoyancy);
+  expect(body.linearVelocity.x < 3).toBe(flags.dragEnabled);
+  force.dispose();
+  plugin.dispose?.(ctx);
 });

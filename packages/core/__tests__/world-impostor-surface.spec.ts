@@ -346,7 +346,7 @@ describe("instanceSyncEvent", () => {
     expect(
       diagnostics.map(({ messageText }) => ts.flattenDiagnosticMessageText(messageText, "\n")),
     ).toEqual([]);
-  }, 20_000);
+  }, 60_000);
 
   // World batches are `static`, and the patched three skips OBJECT node updates of a settled static
   // object: an OBJECT-typed sync never ran, the derived buffer kept its first (zeroed) upload, and

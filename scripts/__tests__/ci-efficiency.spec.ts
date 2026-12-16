@@ -153,23 +153,28 @@ describe("CI efficiency without lost evidence", () => {
     );
   });
 
-  it.each(["android-emulator-parity", "desktop-parity"])(
+  it.each([
+    ["android-emulator-parity", "android-parity-shards"],
+    ["desktop-parity", "desktop-parity-shards"],
+  ])(
     "%s restores the verified JS build without caching a native test verdict",
-    (name) => {
+    (name, shardName) => {
       const native = new Map(
         jobSections(
           readFileSync(path.join(repo, ".github/workflows/native-platforms.yml"), "utf8"),
         ),
       );
-      const section = native.get(name);
-      if (section === undefined) throw new Error(`Missing native job: ${name}`);
-      expect(section).toContain("uses: ./.github/actions/workspace-dist");
-      expect(section).not.toContain("pnpm tsx scripts/workspace-packages.ts build");
-      expect(section.indexOf("uses: ./.github/actions/workspace-dist")).toBeLessThan(
-        section.indexOf("name: Capture browser references"),
+      const shard = native.get(shardName);
+      const merged = native.get(name);
+      if (shard === undefined || merged === undefined)
+        throw new Error(`Missing native job: ${name} / ${shardName}`);
+      expect(shard).toContain("uses: ./.github/actions/workspace-dist");
+      expect(shard).not.toContain("pnpm tsx scripts/workspace-packages.ts build");
+      expect(shard.indexOf("uses: ./.github/actions/workspace-dist")).toBeLessThan(
+        shard.indexOf("name: Capture browser references"),
       );
-      expect(section).toContain("conformance/run-conformance.mjs");
-      expect(section).toContain("check-lane-blocks.mjs");
+      expect(shard).toContain("conformance/run-conformance.mjs");
+      expect(shard + merged).toContain("check-lane-blocks.mjs");
     },
   );
 });
@@ -562,10 +567,7 @@ describe("PRD-373 fail-closed required verdict", () => {
     // When the plan exempts it the job is skipped and ci-required.mjs treats an exempt skip as a
     // pass, so the merge waits only for the cases the classifier could not clear.
     expect(declaredNeeds(job("ci-required"))).toContain("native-platforms");
-    // Only the nightly's plan requires the engine-cost row, and the verdict needs it there too.
-    const requiredCoverage = coverage.filter(
-      (name) => jobs[name]?.required || name === "template-engine-cost",
-    );
+    const requiredCoverage = coverage.filter((name) => jobs[name]?.required);
     expect(
       declaredNeeds(job("ci-required"))
         .filter((name) => name !== "scope")

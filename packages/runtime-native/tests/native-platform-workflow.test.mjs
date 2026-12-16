@@ -84,7 +84,12 @@ test('green native platform lane is required by primary CI', () => {
   const nativeJob = ciWorkflow.match(
     /\n\x20{2}native-platforms:\n[\s\S]*?(?=\n\x20{2}[a-z0-9-]+:|\s*$)/u,
   )?.[0] ?? '';
-  expect(nativeJob).toContain('needs: scope');
+  // PRD-987: the native jobs start beside build-artifacts; workspace-dist waits for its upload.
+  expect(nativeJob).toContain('needs: [scope]');
+  expect(nativeJob).toContain('workspace_artifact: workspace-packages');
+  expect(
+    readFileSync(new URL('../../../.github/actions/workspace-dist/action.yml', import.meta.url), 'utf8'),
+  ).toContain('node scripts/ci/wait-for-artifact.mjs "${{ inputs.shared-artifact }}" build-artifacts');
   expect(nativeJob).toContain('uses: ./.github/workflows/native-platforms.yml');
   expect(nativeJob).not.toMatch(/^\s+continue-on-error:/mu);
   expect(workflow).toContain('workflow_call:');
@@ -187,13 +192,20 @@ test('Android V8 source is produced once and consumed as a verified artifact', (
   expect(producer).toContain('actions/upload-artifact@v7');
   expect(producer).toContain('name: android-v8-${{ needs.scope.outputs.candidate_sha }}');
   const android = workflow.match(
-    /\n\x20{2}android-emulator-parity:\n[\s\S]*?(?=\n\x20{2}[a-z0-9-]+:|\s*$)/u,
+    /\n\x20{2}android-parity-host:\n[\s\S]*?(?=\n\x20{2}[a-z0-9-]+:|\s*$)/u,
   )?.[0] ?? '';
-  expect(android).toContain('needs: [scope, web-reference, android-v8-source]');
+  expect(android).toContain('needs: [scope, android-v8-source]');
   expect(android).toContain('needs.android-v8-source.result == \'success\'');
   expect(android).toContain('actions/download-artifact@v7');
   expect(android).toContain('name: android-v8-${{ needs.scope.outputs.candidate_sha }}');
   expect(android).toContain('native-android-third-party-');
+  const androidShards = workflow.match(
+    /\n\x20{2}android-parity-shards:\n[\s\S]*?(?=\n\x20{2}[a-z0-9-]+:|\s*$)/u,
+  )?.[0] ?? '';
+  expect(androidShards).toContain(
+    'needs: [scope, web-reference, android-v8-source, android-parity-host]',
+  );
+  expect(androidShards).toContain('name: native-android-prebuilt');
 });
 
 test('Android V8 interruption leaves time to cache and resume Ninja state', () => {
@@ -297,14 +309,9 @@ test('desktop platform lanes build and retain executable evidence', () => {
     expect(workflow).toContain(token);
   }
   expect(workflow).toContain('scripts/workspace-packages.ts --archives');
-  expect(workflow.indexOf('scripts/workspace-packages.ts --archives')).toBeLessThan(
-    workflow.indexOf('pnpm --filter threenative-native-smoke build'),
-  );
-  // Every derived package is one `--filter` of one recursive run, so pnpm builds them
-  // topologically and in parallel instead of one process at a time (run 46504632654 spent 25.5
-  // minutes on this loop on a slow runner).
-  expect(workflow).toContain('filters+=(--filter "$package_name")');
-  expect(workflow).toContain('pnpm -r "${filters[@]}" --if-present run build');
+  const nativeSmokeBuild = workflow.indexOf('pnpm --filter threenative-native-smoke build');
+  expect(nativeSmokeBuild).toBeGreaterThan(-1);
+  expect(workflow.lastIndexOf('uses: ./.github/actions/workspace-dist', nativeSmokeBuild)).toBeGreaterThan(-1);
   for (const source of [workflow, releaseWorkflow]) {
     expect(source).toContain('libcurl4-openssl-dev');
     expect(source).toContain('libfontconfig1-dev');
