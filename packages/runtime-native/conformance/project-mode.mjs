@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { basename, join, relative, resolve, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
+import { loadProjectConfig } from "../scripts/project-config.mjs";
 
 function projectError(code, message) {
   return new Error(`${code}: ${message}`);
@@ -43,21 +44,27 @@ export function resolveParityProject(projectArgument) {
   if (!existsSync(entry) || !statSync(entry).isFile()) {
     throw projectError("TN_PARITY_NATIVE_ENTRY_MISSING", `native entry does not exist: ${entry}`);
   }
-  // The generated scene starts the project's game, and game.start() needs the init record the
-  // project's own build would write from its threenative.config.ts (TN_CONFIG_MISSING).
-  if (!existsSync(join(root, "threenative.config.ts"))) {
-    throw projectError("TN_CONFIG_MISSING", `threenative.config.ts is missing: ${root}`);
-  }
   return {
     root,
     entry,
-    game: typeof manifest.name === "string" && manifest.name ? manifest.name : basename(root),
     nativeEntry: relative(root, entry).replaceAll("\\", "/"),
     publicDir: join(root, "public"),
   };
 }
 
+/**
+ * The parity project with its config loaded and validated by the project's own create-threenative,
+ * as its build does: the generated scene writes the init record game.start() checks only for that.
+ */
+export async function loadParityProject(projectArgument) {
+  const project = resolveParityProject(projectArgument);
+  return { ...project, game: (await loadProjectConfig(project.root)).app.name };
+}
+
 export function writeProjectScene(project, output) {
+  if (typeof project.game !== "string") {
+    throw projectError("TN_CONFIG_MISSING", "a parity scene starts only a project from loadParityProject");
+  }
   const source = `import game from ${JSON.stringify(project.entry)};
 
 globalThis.__TN_INIT__ = ${JSON.stringify({ route: "project", game: project.game })};

@@ -7,6 +7,7 @@ import { readFile, mkdir, rm, writeFile, rename, unlink } from "node:fs/promises
 import { createRequire } from "node:module";
 import nodePath, { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { loadProjectConfig } from "./project-config.mjs";
 
 const native = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repo = resolve(native, "../..");
@@ -161,11 +162,11 @@ export async function bundleNativeEngine({ entry, outfile, boot = true, define =
   // `project` is the game's directory: the bundle then carries the init record `game.start()` checks
   // (TN_CONFIG_MISSING). Without it a bundle that starts a game refuses at start, by name; a script
   // entry that starts no game is unaffected.
+  // The record names the config's game only after create-threenative's loader validated it.
+  let initGame;
   if (project !== undefined) {
-    if (!existsSync(resolve(project, "threenative.config.ts")))
-      throw new Error(`TN_CONFIG_MISSING: '${resolve(project)}' has no threenative.config.ts, and a game does not build or start without it. Scaffold one with \`npm create threenative@latest\` and build with \`threenative build\`.`);
-    const manifest = resolve(project, "package.json");
-    gameName ??= (existsSync(manifest) ? JSON.parse(readFileSync(manifest, "utf8")).name : undefined) ?? nodePath.basename(resolve(project));
+    initGame = (await loadProjectConfig(project)).app.name;
+    gameName ??= initGame;
   }
   // React and its reconciler branch on `process.env.NODE_ENV`; the player has no `process` (Vite defines it
   // on the desktop path, bundle.mjs). A caller's own define wins.
@@ -271,7 +272,7 @@ export async function bundleNativeEngine({ entry, outfile, boot = true, define =
   const brand = [
     // The V8 host also reads this first line before supplying a dev-only network binding.
     production ? 'globalThis.__TN_BUILD_ID__ = "desktop";' : undefined,
-    project === undefined ? undefined : `globalThis.__TN_INIT__ = ${JSON.stringify({ route: "project", game: gameName })};`,
+    initGame === undefined ? undefined : `globalThis.__TN_INIT__ = ${JSON.stringify({ route: "project", game: initGame })};`,
     gameName === undefined ? undefined : `globalThis.__TN_GAME__ = ${JSON.stringify(gameName)};`,
     engine === undefined ? undefined : `globalThis.__TN_ENGINE__ = ${JSON.stringify(engine)};`,
   ].filter((line) => line !== undefined);

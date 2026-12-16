@@ -6,6 +6,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { runInNewContext } from "node:vm";
 import { expect, test } from "vitest";
+import { linkConfigLoader } from "../../../test-support/config-loader.js";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 
 const run = promisify(execFile);
@@ -65,7 +66,12 @@ test("bundles one copy of three when a linked package resolves its own", async (
     path.join(project, "package.json"),
     '{"name":"three-identity-proof","type":"module"}\n',
   );
-  await writeFile(path.join(project, "threenative.config.ts"), "export default {};\n");
+  // `threenative build` passes the config's `app.name` as `--game-name`; the record reads the config itself.
+  await writeFile(
+    path.join(project, "threenative.config.ts"),
+    `export default { app: { name: ${JSON.stringify(GAME_NAME)} } };\n`,
+  );
+  await linkConfigLoader(project);
   await writeFile(
     path.join(engine, "package.json"),
     '{"main":"index.js","name":"linked-render","type":"module"}\n',

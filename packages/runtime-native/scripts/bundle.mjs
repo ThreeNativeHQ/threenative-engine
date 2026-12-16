@@ -19,6 +19,7 @@ import { readFileSync, writeFileSync, writeSync, readdirSync, statSync, mkdirSyn
 import { createRequire } from 'node:module';
 import { join, dirname, basename, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { loadProjectConfig } from './project-config.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -242,18 +243,11 @@ async function bundleProject(project, entryPoint, outputPath, target, nativeBack
   const absoluteOutput = resolve(outputPath);
   // A game builds through its `threenative.config.ts` or not at all (owner, 2026-12-15). Without it
   // every tool took defaults in silence, and the cook removed groups the game looked up by name.
-  // `threenative build` loads the whole config and passes `--game-name`; a direct call still needs the file.
-  if (!existsSync(join(absoluteProject, 'threenative.config.ts'))) {
-    throw new Error(
-      `TN_CONFIG_MISSING: '${absoluteProject}' has no threenative.config.ts, and a game does not build or start without it. Add one (\`npx create-threenative\` scaffolds it) and build with \`threenative build\`.`,
-    );
-  }
-  if (brand.gameName === undefined) {
-    // The config's own `app.name` defaults to the package name; this only labels telemetry and
-    // writes the marker core's `game.start()` checks.
-    const manifest = join(absoluteProject, 'package.json');
-    brand = { ...brand, gameName: (existsSync(manifest) ? JSON.parse(readFileSync(manifest, 'utf8')).name : undefined) ?? basename(absoluteProject) };
-  }
+  // The config is loaded and validated by create-threenative's own loader, as `threenative build`
+  // does, so a file that only exists (a syntax error, a throw, an invalid field) stops here.
+  const config = await loadProjectConfig(absoluteProject);
+  // `--game-name` labels telemetry; the init record names the validated config's game, as the web page does.
+  brand = { ...brand, gameName: brand.gameName ?? config.app.name };
   // Vite's CLI supplies this default; its JavaScript API does not. Native bundling uses the API,
   // so without an explicit default CommonJS packages such as React select their development
   // builds and every game has to repeat this platform seam in vite.config.ts. Preserve an
@@ -273,8 +267,8 @@ async function bundleProject(project, entryPoint, outputPath, target, nativeBack
   // a name holds, and a native bundle is not HTML, so there is no tag for `<` to close.
   const brandGlobals = [
     // The init record `game.start()` checks (TN_CONFIG_MISSING): this bundle came from a project
-    // with a threenative.config.ts, checked above.
-    `globalThis.__TN_INIT__ = ${JSON.stringify({ route: 'project', game: brand.gameName })};`,
+    // whose threenative.config.ts loaded and validated above.
+    `globalThis.__TN_INIT__ = ${JSON.stringify({ route: 'project', game: config.app.name })};`,
     `globalThis.__TN_GAME__ = ${JSON.stringify(brand.gameName)};`,
     brand.engine === undefined
       ? undefined

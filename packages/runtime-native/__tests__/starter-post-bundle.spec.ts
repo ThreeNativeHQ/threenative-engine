@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it } from "vitest";
+import { linkConfigLoader } from "../../../test-support/config-loader.js";
 
 import { bundleNativeEngine, insideDirectory } from "../scripts/bundle-native-engine.mjs";
 
@@ -120,7 +121,7 @@ describe("starter post import bindings", () => {
     expect(bundle).toContain('globalThis.__TN_ENGINE__ = "threenative";');
   });
 
-  it("writes the init record only for a project with a threenative.config.ts (TN_CONFIG_MISSING)", async () => {
+  it("writes the init record only for a project whose threenative.config.ts loads (TN_CONFIG_MISSING)", async () => {
     const directory = await mkdtemp(path.resolve("packages/runtime-native/.starter-post-"));
     directories.push(directory);
     const entry = path.join(directory, "entry.ts");
@@ -131,6 +132,7 @@ describe("starter post import bindings", () => {
       bundleNativeEngine({ entry, host: false, outfile, project: directory }),
     ).rejects.toThrow(/^TN_CONFIG_MISSING/u);
     await writeFile(path.join(directory, "threenative.config.ts"), "export default {};");
+    await linkConfigLoader(directory);
     await bundleNativeEngine({ entry, host: false, outfile, project: directory });
     const realm: Record<string, unknown> = {};
     runInNewContext((await readFile(outfile, "utf8")).split("\n").slice(0, 2).join("\n"), realm);

@@ -65,6 +65,7 @@ import {
   validateRegistry,
   validateReport,
 } from "../conformance/run-conformance.mjs";
+import { linkConfigLoader } from "../../../test-support/config-loader.ts";
 import { SDL3_ANDROID_VERSION } from "../scripts/package-android.mjs";
 import {
   buildAndroidConformanceAsset,
@@ -736,18 +737,20 @@ test("an owned-engine row whose scene needs an unbound import fails at the bundl
   }
 }, 240_000);
 
-test("project mode resolves the configured native entry and dry-bundles only that project", () => {
+test("project mode resolves the configured native entry and dry-bundles only that project", async () => {
   const dir = makeTempDirSync("threenative-parity-project-");
   try {
     mkdirSync(join(dir, "src"));
     writeFileSync(
       join(dir, "package.json"),
-      JSON.stringify({ threenative: { nativeEntry: "src/portable.ts" } }),
+      JSON.stringify({ name: "parity-project", threenative: { nativeEntry: "src/portable.ts" } }),
     );
     writeFileSync(
       join(dir, "threenative.config.ts"),
       "export default {};\n",
     );
+    // The scene's init record comes from a config the project's own create-threenative loads.
+    await linkConfigLoader(dir);
     writeFileSync(
       join(dir, "src/portable.ts"),
       "const isDev = import.meta.env?.DEV === true; export default { ctx: null, async start() { this.ctx = { renderer: { isDev }, scene: {}, camera: {} }; } };\n",
