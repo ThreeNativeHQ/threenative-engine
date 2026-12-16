@@ -7,15 +7,19 @@ export type SurfaceSampler = (x: number, z: number) => number | null;
 /**
  * `Heightfield.surfaceAt` under the transform the game draws the field's mesh with, so a prop or a
  * player stands on the triangles the eye sees rather than on the bilinear field between them.
- * Answers `null` outside the field and for a transform it does not model (any rotation, or an
- * unequal scale), so the caller keeps its own fallback there.
+ * Answers `null` outside the field. A rotated or unevenly scaled mesh uses the optional
+ * `unsupportedTransform` sampler (for example a mesh ray), or returns `null` without one.
  *
  * @situation stand props or a player on the drawn terrain triangles under a moved or scaled mesh
  * @situation props float or sink where the terrain mesh is drawn under a transform
  * @constraint the mesh is `field.toGeometry()` drawn upright under a uniform scale; read `matrixWorld` after it settles
  * @example const ground = surfaceSampler(field, mesh.matrixWorld); const y = ground(x, z) ?? fallback;
  */
-export function surfaceSampler(field: Heightfield, matrixWorld: Matrix4): SurfaceSampler {
+export function surfaceSampler(
+  field: Heightfield,
+  matrixWorld: Matrix4,
+  unsupportedTransform?: SurfaceSampler,
+): SurfaceSampler {
   const translation = new Vector3();
   const rotation = new Quaternion();
   const scale = new Vector3();
@@ -28,7 +32,7 @@ export function surfaceSampler(field: Heightfield, matrixWorld: Matrix4): Surfac
     scale.x > 0 &&
     scale.x === scale.y &&
     scale.y === scale.z;
-  if (!upright) return () => null;
+  if (!upright) return unsupportedTransform ?? (() => null);
   const { origin, width, depth } = field;
   // A drawn vertex is float32 and the field's extent float64: the mesh's own edge can land a hair
   // outside the ground it was built from. That much is the same ground; further out is not.

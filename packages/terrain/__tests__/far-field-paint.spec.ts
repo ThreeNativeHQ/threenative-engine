@@ -27,7 +27,7 @@ it("paints a far tree's quad through the array, with no engine setX per corner",
     collar.index(quad.upper, quad.to),
   ];
   for (const index of corners) expect(canopy.getX(index)).toBe(0.75);
-  expect(canopy.array.reduce((sum, value) => sum + value, 0)).toBeCloseTo(
+  expect(Array.from(canopy.array).reduce((sum, value) => sum + value, 0)).toBeCloseTo(
     0.75 * new Set(corners).size,
   );
   expect(setX).not.toHaveBeenCalled();

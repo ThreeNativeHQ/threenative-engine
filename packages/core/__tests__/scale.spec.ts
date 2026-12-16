@@ -9,10 +9,23 @@ import {
   Skeleton,
   SkinnedMesh,
 } from "three";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { normaliseToMetres } from "../src/index.js";
 
 describe("normaliseToMetres", () => {
+  it("measures rigid height from the position array without engine calls per vertex", () => {
+    const geometry = new BufferGeometry();
+    geometry.setAttribute("position", new Float32BufferAttribute([0, 0, 0, 2, 0, 0, 0, 2, 0], 3));
+    const mesh = new Mesh(geometry);
+    const root = new Group();
+    root.add(mesh);
+    mesh.rotation.z = Math.PI / 4;
+    mesh.position.y = 7;
+    const vertex = vi.spyOn(geometry.getAttribute("position"), "getY");
+    expect(normaliseToMetres(root, { metres: 2, axis: "height" })).toBeCloseTo(Math.SQRT2, 6);
+    expect(vertex).not.toHaveBeenCalled();
+  });
+
   it("returns the applied factor and normalises a rigid object's longest axis", () => {
     const object = new Mesh(new BoxGeometry(2, 4, 2), new MeshBasicMaterial());
 

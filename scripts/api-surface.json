@@ -198,7 +198,7 @@
         "@threenative/core/world#snowDiscFootprint": "export function snowDiscFootprint( radius: number, options: ISnowDiscFootprintOptions = { … }",
         "@threenative/core/world#SnowField": "export class SnowField { … }",
         "@threenative/core/world#staticLowestY": "export function staticLowestY(geometry: BufferGeometry, matrix: Matrix4): number { … }",
-        "@threenative/core/world#surfaceSampler": "export function surfaceSampler(field: Heightfield, matrixWorld: Matrix4): SurfaceSampler { … }",
+        "@threenative/core/world#surfaceSampler": "export function surfaceSampler( field: Heightfield, matrixWorld: Matrix4, unsupportedTransform?: SurfaceSampler, ): SurfaceSampler { … }",
         "@threenative/core/world#TerrainTiles": "export class TerrainTiles extends Object3D implements IComputeDriven { … }",
         "@threenative/core/world#terrainValidationRequested": "export function terrainValidationRequested(): boolean { … }",
         "@threenative/core/world#validateWorldPackage": "export function validateWorldPackage( manifest: unknown, options: IWorldPackageValidationOptions, ): { … }",
