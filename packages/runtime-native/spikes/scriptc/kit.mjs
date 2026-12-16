@@ -1651,9 +1651,10 @@ export class NativePicker {
           .replace("ctx.tick();",pointer?"$& ctx.picker.dispatch(ctx.pointer,ctx.input.raw.pointer.buttons,ctx.input.raw.pointer.position,ctx.input.raw.pointerEdges);":"$&")
           .replace("if (!game.paused) {", "if (!game.paused) { game.config.recorder?.beforeUpdate(ctx); ctx.interpolation.beginTick();")
           .replace("tslRelease();", 'tslRelease(); const recording=game.config.recorder?.recording; if(recording!==undefined) console.log("TN_REPLAY "+JSON.stringify(recording));')
-          // Startup audio callbacks must run before a short headless loop can tear the scene down.
-          // Every enter path: a held redirect enters through its own line before the plain one.
-          .replaceAll("active.frame = active.enter(ctx);", audio?"active.frame = active.enter(ctx); await ctx.assets.waitAudio();":"active.frame = active.enter(ctx);")
+          // Startup audio callbacks must run before a short headless loop can tear the scene down. Wait
+          // at teardown, not after enter: frames keep ticking while audio decodes, as on the web, so a
+          // loading screen stays up for the frames it covers (Midway loading-frames).
+          .replace("  if (active !== null) {\n    active.frame = undefined;\n    phase.clear();\n    active.exit(ctx);\n    game.clearEntities?.();\n    game.physics?.exit();\n  }\n  game.physics?.dispose();", audio?"  await ctx.assets.waitAudio();\n$&":"$&")
           .replaceAll("active.frame = active.enter(ctx);", "$& if(!ctx.next) ctx.settleBatches(game.config.autoBatch);")
           .replaceAll("active.exit(ctx);","ctx.autoBatch?.reset(); active.exit(ctx);")
           .replaceAll("ctx.scene.__tnUpdateMatrixWorld(false, true);","ctx.autoBatch?.update(ticks); $&")
