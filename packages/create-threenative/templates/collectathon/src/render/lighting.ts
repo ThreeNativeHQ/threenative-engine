@@ -4,6 +4,7 @@
 // One sun, and the sky in `sky.ts` is the fill — a fresh Unreal level's directional light and sky
 // light, and nothing stacked on top. A hemisphere or ambient light next to an image-based
 // environment fills the same faces twice and flattens the shadow side the sun is there to make.
+import type { ISceneResourceOptions } from "@threenative/core";
 import { DirectionalLight, PCFShadowMap, type Scene, Vector3 } from "three";
 import { SUN_DIRECTION } from "./sky.js";
 
@@ -15,7 +16,12 @@ export interface ILighting {
   follow(target: Vector3, forward?: Vector3): void;
 }
 
-export function setupLighting(scene: Scene, renderer: ShadowRenderer, mobile = false): ILighting {
+export function setupLighting(
+  scene: Scene,
+  renderer: ShadowRenderer,
+  mobile = false,
+  options: ISceneResourceOptions = {},
+): ILighting {
   renderer.shadowMap.enabled = true;
   // PCF with a radius: three's soft variant ignores `shadow.radius` and leaves a hard edge.
   renderer.shadowMap.type = PCFShadowMap;
@@ -44,6 +50,19 @@ export function setupLighting(scene: Scene, renderer: ShadowRenderer, mobile = f
   scene.add(key.target);
   const offset = SUN_DIRECTION.clone().multiplyScalar(60);
   const ahead = new Vector3();
+  if (options.sceneResources !== undefined) {
+    const disposeKey = key.dispose.bind(key);
+    const keyTarget = key.target;
+    key.dispose = options.sceneResources.own(
+      "lighting",
+      () => {
+        key.removeFromParent();
+        keyTarget.removeFromParent();
+        disposeKey();
+      },
+      options.ownership,
+    );
+  }
   return {
     follow(target: Vector3, forward?: Vector3): void {
       ahead.set(0, 0, 0);

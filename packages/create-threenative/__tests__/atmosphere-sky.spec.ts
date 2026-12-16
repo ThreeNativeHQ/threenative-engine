@@ -4,6 +4,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { type DataTexture, type FogExp2, Scene, Texture } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { SceneScope } from "../../core/src/game-boot-phase.js";
 import { bakeSkyRadiance } from "../templates/starter/src/render/atmosphere.js";
 import { cloudTextures } from "../templates/starter/src/render/clouds.js";
 import { setupLighting } from "../templates/starter/src/render/lighting.js";
@@ -84,6 +85,47 @@ describe("starter atmosphere sky", () => {
     expect(scene.environment).toBe(photo);
     expect(setupLighting(new Scene(), renderer).key.color.getHex()).toBe(0xfff1e0);
     expect(() => setupSky(new Scene())).toThrow(/sky\.jpg/u);
+  });
+});
+
+describe("starter sky ownership", () => {
+  afterEach(() => {
+    SKY_OPTIONS.sky = "atmosphere";
+  });
+
+  it("registers its GPU sky with the scene generation and clears the scene on release", () => {
+    const stats = { live: 0 };
+    const scope = new SceneScope({} as never, 1, stats);
+    const scene = new Scene();
+    const release = setupSky(scene, undefined, false, true, false, scope.ctx);
+    expect(stats.live).toBe(1);
+    expect(scene.background).not.toBeNull();
+    expect(scene.environment).not.toBeNull();
+    scope.close();
+    expect(stats.live).toBe(0);
+    expect(scene.background).toBeNull();
+    expect(scene.environment).toBeNull();
+    expect(scene.backgroundNode).toBeNull();
+    expect(scene.fog).toBeNull();
+    expect(scene.fogNode).toBeNull();
+    expect(() => release()).not.toThrow();
+  });
+
+  it("keeps the shared photo texture alive but clears the scene when the photo sky releases", () => {
+    SKY_OPTIONS.sky = "photo";
+    const stats = { live: 0 };
+    const scope = new SceneScope({} as never, 1, stats);
+    const scene = new Scene();
+    const photo = new Texture();
+    const disposePhoto = vi.spyOn(photo, "dispose");
+    setupSky(scene, photo, false, true, undefined, scope.ctx);
+    scope.close();
+    expect(stats.live).toBe(0);
+    expect(disposePhoto).not.toHaveBeenCalled();
+    expect(scene.background).toBeNull();
+    expect(scene.environment).toBeNull();
+    expect(scene.fog).toBeNull();
+    expect(scene.fogNode).toBeNull();
   });
 });
 

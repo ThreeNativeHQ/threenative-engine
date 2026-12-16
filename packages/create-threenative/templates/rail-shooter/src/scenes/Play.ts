@@ -55,7 +55,6 @@ const round = (value: number, scale = 100): number => Math.round(value * scale) 
 export class Play extends Scene<GameState> {
   static override readonly initialState: GameState = INITIAL_STATE;
 
-  #post: ReturnType<typeof setupPost> | undefined;
   #environmentSample: IEnvironmentSample | undefined;
   #materialLighting: ReturnType<typeof createMaterialLighting> | undefined;
 
@@ -78,6 +77,7 @@ export class Play extends Scene<GameState> {
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
       isMobile(),
+      ctx,
     );
     const materialEnvironment = {
       web: getPlatform().runtime === "web",
@@ -87,7 +87,8 @@ export class Play extends Scene<GameState> {
       software: ctx.renderer.softwareAdapter !== undefined,
     };
     let materialTier: QualityTier = "low";
-    this.#post = setupPost(ctx.renderer, ctx.scene, camera, {
+    setupPost(ctx.renderer, ctx.scene, camera, {
+      sceneResources: ctx.sceneResources,
       onTierChanged: (tier) => {
         materialTier = tier;
         this.#materialLighting?.setEnabled(materialLightingEnabled(tier, materialEnvironment));
@@ -421,8 +422,6 @@ export class Play extends Scene<GameState> {
   override exit(): void {
     this.#materialLighting?.dispose();
     this.#materialLighting = undefined;
-    this.#post?.dispose();
-    this.#post = undefined;
     this.#environmentSample = undefined;
   }
 }

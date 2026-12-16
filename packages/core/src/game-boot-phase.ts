@@ -14,7 +14,7 @@ import type { PointerEvents3D } from "./pointer-events.js";
 import type { RenderCameraCull } from "./render-camera-cull.js";
 import type { SceneRenderProjection } from "./renderProjection.js";
 import type { IRendererLike } from "./renderer.js";
-import type { ICtx, ISceneLoadStatus, Scene, SceneFrame } from "./scene.js";
+import type { ICtx, ISceneLoadStatus, ISceneResources, Scene, SceneFrame } from "./scene.js";
 import type { Scheduler } from "./schedule.js";
 import type { GameStore } from "./state.js";
 import type { IUiBridge } from "./ui-bridge.js";
@@ -69,6 +69,8 @@ export interface IBootState<TState extends object, TPhysics> {
   renderMetricsEnabled: boolean;
   resumeScene: string | undefined;
   scene: Scene<TState, TPhysics> | undefined;
+  readonly sceneResourceStats: { live: number };
+  sceneScope: SceneScope<TState, TPhysics> | undefined;
   sceneEntered: boolean;
   sceneFrame: SceneFrame<TState, TPhysics> | undefined;
   /** Bumped on every scene change, so a row id is stable exactly as long as the scene is. */
@@ -144,6 +146,8 @@ export type ILoopPhase<TState extends object, TPhysics> = Pick<
   | "renderer"
   | "renderMetricsEnabled"
   | "scene"
+  | "sceneResourceStats"
+  | "sceneScope"
   | "sceneEntered"
   | "sceneFrame"
   | "sceneGeneration"
@@ -219,6 +223,8 @@ export function createBootGame<TState extends object, TPhysics>(
     renderMetricsEnabled: false,
     resumeScene: undefined,
     scene: undefined,
+    sceneResourceStats: { live: 0 },
+    sceneScope: undefined,
     sceneEntered: false,
     sceneFrame: undefined,
     sceneGeneration: 0,
@@ -258,6 +264,64 @@ export function throwFirst(failures: readonly unknown[]): void {
  */
 export function drainCleanup(cleanup: Array<() => void>): unknown[] {
   return runAll(cleanup.splice(0).reverse());
+}
+
+export class SceneScope<TState extends object, TPhysics> {
+  readonly ctx: ICtx<TState, TPhysics>;
+  readonly resources: ISceneResources;
+  entered = false;
+  #closed = false;
+
+  constructor(ctx: ICtx<TState, TPhysics>, generation: number, stats: { live: number }) {
+    const pending = new Set<() => void>();
+    this.#pending = pending;
+    const resources: ISceneResources = {
+      generation,
+      get live() {
+        return pending.size;
+      },
+      get totalLive() {
+        return stats.live;
+      },
+      own: (label, dispose, ownership = "scene") => {
+        let released = false;
+        const release = (): void => {
+          if (released) return;
+          released = true;
+          if (pending.delete(release)) stats.live--;
+          try {
+            dispose();
+          } catch (error) {
+            console.error("TN_SCENE_CLEANUP_FAILED", { generation, label, error });
+            throw error;
+          }
+        };
+        if (ownership === "caller") {
+          console.warn("TN_SCENE_CLEANUP_CALLER_OWNED", { generation, label });
+        } else if (this.#closed) {
+          release();
+        } else {
+          pending.add(release);
+          stats.live++;
+        }
+        return release;
+      },
+    };
+    this.resources = resources;
+    // Keep the live boot context (including its mutable physics and timeScale seams), while
+    // retaining this particular generation across awaits and callbacks.
+    this.ctx = new Proxy(ctx, {
+      get: (target, key) => (key === "sceneResources" ? resources : Reflect.get(target, key)),
+    });
+  }
+
+  readonly #pending: Set<() => void>;
+
+  close(): unknown[] {
+    if (this.#closed) return [];
+    this.#closed = true;
+    return drainCleanup([...this.#pending]);
+  }
 }
 
 /** Empties the authored scene and everything it was reading from. */

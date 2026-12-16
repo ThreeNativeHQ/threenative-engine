@@ -18102,6 +18102,7 @@
       "package": "@threenative/terrain",
       "requires": ["npm i -D @threenative/terrain"],
       "members": [
+        "ctx.sceneResources?: ISceneResources",
         "ctx.alpha: number",
         "ctx.frameTime: number",
         "ctx.interpolate: (object: Object3D) => () => void",
@@ -18140,8 +18141,7 @@
         "spec.edits?: IWorldPlacementEdits",
         "spec.groundCollisionLayer?: number",
         "spec.loadSurface: (ctx: StarterContext, url: string) => Promise<Material>",
-        "spec.lighting: { readonly sky: string; readonly lods: boolean; readonly dress: ( mesh: Mesh, sky: Texture, id: string, originals: ReadonlyMap<MeshStandardMaterial, { color: Color }>, ) => void; }",
-        "+4 more in node_modules/@threenative/terrain/dist/starter.d.ts"
+        "+5 more in node_modules/@threenative/terrain/dist/starter.d.ts"
       ],
       "signature": "export async function addStarterWorld<Extra extends { … }",
       "situations": [
@@ -18470,6 +18470,7 @@
       "package": "@threenative/terrain",
       "requires": ["npm i -D @threenative/terrain"],
       "members": [
+        "ctx.sceneResources?: ISceneResources",
         "ctx.alpha: number",
         "ctx.frameTime: number",
         "ctx.interpolate: (object: Object3D) => () => void",
@@ -18822,6 +18823,7 @@
       "package": "@threenative/terrain",
       "requires": ["npm i -D @threenative/terrain"],
       "members": [
+        "ctx.sceneResources?: ISceneResources",
         "ctx.alpha: number",
         "ctx.frameTime: number",
         "ctx.interpolate: (object: Object3D) => () => void",
@@ -18860,8 +18862,7 @@
         "manifest.assets: Readonly<Record<string, IWorldAsset>>",
         "manifest.placements: string",
         "manifest.placementIds?: string",
-        "manifest.cells: readonly IWorldCell[]",
-        "+11 more in node_modules/@threenative/terrain/dist/starter.d.ts"
+        "+12 more in node_modules/@threenative/terrain/dist/starter.d.ts"
       ],
       "signature": "export class PropColliders extends Object3D implements IComputeDriven { … }",
       "situations": ["attach nearby prop collision bodies from baked placement records"],

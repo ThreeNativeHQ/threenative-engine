@@ -8,6 +8,7 @@ import { Registry } from "./entities.js";
 import {
   type IBootPhase,
   type ILoopPhase,
+  SceneScope,
   clearScene,
   runAll,
   throwFirst,
@@ -887,6 +888,10 @@ export async function startGameWorld<TState extends object, TPhysics>(
     get frameTime() {
       return loopState.current?.frameTime ?? 0;
     },
+    /** The entered scene generation's resources; undefined while no scene is entered. */
+    get sceneResources() {
+      return game.sceneScope?.resources;
+    },
     get alpha() {
       return loopState.current?.alpha ?? 0;
     },
@@ -1208,15 +1213,30 @@ export async function startScenes<TState extends object, TPhysics>(
     );
   });
   game.cleanup.push(() => {
-    try {
-      if (game.sceneEntered) game.scene?.exit(ctx);
-    } finally {
-      game.sceneFrame = undefined;
-      game.sceneEntered = false;
-    }
+    const scope = game.sceneScope;
+    const entered = scope?.entered ?? game.sceneEntered;
+    game.sceneScope = undefined;
+    game.sceneFrame = undefined;
+    game.sceneEntered = false;
+    const failures = runAll([
+      () => {
+        if (entered) game.scene?.exit(scope?.ctx ?? ctx);
+      },
+    ]);
+    failures.push(...(scope?.close() ?? []));
+    throwFirst(failures);
   });
   // Pushed last of all, so the loop stops before anything it drives is released.
   game.cleanup.push(() => gameLoop.stop());
+  const scene = game.scene;
+  if (scene === undefined) {
+    game.teardown();
+    return;
+  }
+  const scope =
+    game.sceneScope ?? new SceneScope(ctx, game.sceneGeneration, game.sceneResourceStats);
+  const initialScope = game.sceneScope === undefined;
+  game.sceneScope = scope;
   // A boot that throws must end exactly like an aborted boot: every cleanup attempted, every
   // resource released — and the original error rethrown, not a teardown error standing in
   // for it. The abort branches below stay outside these guards: they tear down themselves.
@@ -1240,11 +1260,6 @@ export async function startScenes<TState extends object, TPhysics>(
     if (typeof plugin !== "function") game.activePlugins.push(plugin);
     if (cleanup !== undefined) pluginCleanups.push(cleanup);
   }
-  const scene = game.scene;
-  if (scene === undefined) {
-    game.teardown();
-    return;
-  }
   // Held: the loop renders every frame from here but steps nothing. On native the render loop
   // is the only thing that can put pixels on the screen, so an async load starts it before the
   // await; a synchronous load has already completed and starts it after the call. Holding rather
@@ -1256,18 +1271,19 @@ export async function startScenes<TState extends object, TPhysics>(
   };
   try {
     timeline.loadStartedMs ??= now();
-    const loaded = scene.load(ctx);
+    const loaded = initialScope && game.sceneScope === scope ? scene.load(scope.ctx) : undefined;
     startHeldLoop();
     if (loaded !== undefined) await loaded;
     settleLoaded();
   } catch (error) {
-    reportSceneLoadFailure(error);
-    settleLoaded(error);
-    // A runner's describe waits on these: answer it with the failure now, as every other start
-    // failure below does, instead of leaving it to run out its whole handshake budget.
-    for (const startGate of startGates) startGate.rejectEntered(error);
-    game.teardown();
-    throw error;
+    if (game.sceneScope === scope || game.aborted) {
+      reportSceneLoadFailure(error);
+      settleLoaded(error);
+      // The runner waits for the scene, so forward its load error before teardown.
+      for (const startGate of startGates) startGate.rejectEntered(error);
+      throw error;
+    }
+    settleLoaded();
   }
   if (game.aborted) {
     game.teardown();
@@ -1296,7 +1312,11 @@ export async function startScenes<TState extends object, TPhysics>(
     game.onStartSceneEntered = () => {
       for (const startGate of startGates) startGate.resolveEntered();
     };
-    game.enterScene(scene, ctx);
+    if (initialScope && game.sceneScope === scope) game.enterScene(scene, scope.ctx);
+    else if (game.sceneScope?.entered) {
+      game.onStartSceneEntered();
+      game.onStartSceneEntered = undefined;
+    }
     timeline.enteredMs ??= now();
     // The scene's loads are done: what the spawn camera sees refines behind the cover, so a
     // texture on screen at the reveal is not its mip tail (and exposure meters the real image).
@@ -1306,7 +1326,6 @@ export async function startScenes<TState extends object, TPhysics>(
     });
   } catch (error) {
     for (const startGate of startGates) startGate.rejectEntered(error);
-    game.teardown();
     throw error;
   }
   if (game.aborted) {
