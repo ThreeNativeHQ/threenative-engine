@@ -680,10 +680,13 @@ export function playerEntry(out,sourceGame,ffi,frames,hud){
    const pump=`for(let n=playerWebUiTake(webUiInbox);n!==-1;n=playerWebUiTake(webUiInbox)){
       if(n<-1){webUiInbox=new Uint8Array(-n-2);continue;}
       const intent=webUiIntent(webUiDecoder.decode(webUiInbox.subarray(0,n)));
-      if(intent==="tn:ready"){webUiReady=true;game.ui.connected=true;webUiLast="";webUiConnect();playerWebUi(webUiEncoder.encode('{"type":"tn:startup","phase":"ready"}'));}
+      if(intent==="tn:ready"){webUiReady=true;game.ui.connected=true;webUiLast="";webUiConnect();}
       else if(intent!==undefined)game.ui.send(intent);
     }
     if(webUiReady){
+      // core ui-bridge.ts: covered while any startup hold keeps the cover up, ready from its lift.
+      const phase=ctx.startup.phase==="ready"?"ready":"covered";
+      if(phase!==webUiPhase){webUiPhase=phase;playerWebUi(webUiEncoder.encode('{"type":"tn:startup","phase":"'+phase+'"}'));}
       const frame='{"type":"tn:state","state":'+JSON.stringify(ctx.state.getState())+'}';
       if(frame!==webUiLast){webUiLast=frame;if(!playerWebUi(webUiEncoder.encode(frame)))throw new Error("TN_SCRIPTW_WEB_UI_POST");}
     }
@@ -695,6 +698,7 @@ const webUiDecoder=new TextDecoder();
 let webUiInbox=new Uint8Array(4096);
 let webUiReady=false;
 let webUiLast="";
+let webUiPhase="";
 let webUiConnect:()=>void=()=>{};
 // ponytail: intent names only, as every bridge intent so far; a JSON payload needs JSON.parse in Scriptw.
 function webUiIntent(frame:string):string|undefined{

@@ -3284,7 +3284,9 @@ jobs:
           if-no-files-found: error
 
   # PRD-1003: the full ScriptW census. Every kit template and Midway pass every static ScriptW
-  # stage, then each packaged player runs 1800 frames; any hole in any game fails the job.
+  # stage, then each packaged player runs 1800 frames; any hole in any game fails the job. It is
+  # exempt from the required receipt until the kits are ported, so a hole shows red without
+  # blocking unrelated merges.
   scriptw-census:
     name: ScriptW census
     needs: scope
@@ -3315,20 +3317,29 @@ jobs:
         with:
           node-version: 24.22.1
           cache: pnpm
+      # ScriptW pins LLVM 22.1.8 and Zig 0.16.0; its own actions install both (Noble ships LLVM 18).
+      - uses: ./.cache/scriptw/.github/actions/llvm-linux
+      - uses: ./.cache/scriptw/.github/actions/zig
       - name: Install native build and display dependencies
         run: >-
           sh scripts/retry-download.sh sudo apt-get update && sh scripts/retry-download.sh sudo apt-get install -y
-          clang lld cmake ninja-build llvm-22-dev xvfb
+          clang lld cmake ninja-build xvfb
           libasound2-dev libcurl4-openssl-dev libfontconfig1-dev libfreetype6-dev
           libpulse-dev libudev-dev libx11-dev libxext-dev libxrandr-dev
           libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxkbcommon-dev
           libgtk-3-dev libwebkit2gtk-4.1-dev libxcomposite-dev
           libvulkan1 mesa-vulkan-drivers zlib1g-dev
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter ./packages/core... build
+      # check-compile.mjs scaffolds each kit with create-threenative's built CLI.
+      - run: pnpm --filter ./packages/core... --filter ./packages/create-threenative... build
       - name: Build ScriptW
         working-directory: .cache/scriptw
-        run: pnpm install --frozen-lockfile && pnpm -r build
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm -r build
+          pnpm --filter @scriptc/llvm-linux-x64-gnu build:native
+          CC=zig AR=zig pnpm --filter @scriptc/runtime-linux-x64-gnu build:native
+          node packages/runtime-linux-x64-gnu/scripts/verify.mjs
       - uses: ./.github/actions/native-rust-cache
       - name: Build the ScriptW engine libraries
         working-directory: packages/runtime-native
@@ -3344,7 +3355,7 @@ jobs:
 
   completion:
     name: Native required coverage receipt
-    needs: [scope, web-reference, android-v8-source, android-emulator-parity, android-parity-host, android-parity-shards, desktop-parity, desktop-parity-host, desktop-parity-shards, release-reports, performance-coverage, networking-matrix, desktop, starter-linux, ios-simulator, publish-android-v8, linux-arm64-v8-source, publish-linux-arm64-v8]
+    needs: [scope, web-reference, android-v8-source, android-emulator-parity, android-parity-host, android-parity-shards, desktop-parity, desktop-parity-host, desktop-parity-shards, release-reports, performance-coverage, networking-matrix, desktop, starter-linux, ios-simulator, publish-android-v8, linux-arm64-v8-source, publish-linux-arm64-v8, scriptw-census]
     # Isolated iOS dispatch remains advisory and emits no full qualification receipt.
     if: ${{ always() && inputs.ios_only != true }}
     runs-on: ${{ (github.event.pull_request.head.repo.fork || !vars.TN_RUNNER_LIGHT) && 'ubuntu-24.04' || vars.TN_RUNNER_LIGHT }}

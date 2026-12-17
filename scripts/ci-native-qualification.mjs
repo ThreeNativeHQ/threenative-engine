@@ -28,6 +28,8 @@ const EXEMPT = {
   "ios-simulator": "iOS simulator runtime and no-Xcode consumer handoff",
   "publish-android-v8": "Publish the Android V8 payload",
   "publish-linux-arm64-v8": "Publish the Linux arm64 V8 payload",
+  // PRD-1003: advisory until every kit ports; a hole shows red without blocking the receipt.
+  "scriptw-census": "ScriptW census",
   completion: "Native required coverage receipt",
 };
 const full = "needs.scope.outputs.selection == 'full' && inputs.ios_only != true";
@@ -48,6 +50,7 @@ const GATES = {
   "networking-matrix": "${{ always() && needs.scope.outputs.selection == 'full' }}",
   desktop: `${full} && needs.scope.outputs.native_tier == 'full'`,
   "starter-linux": full,
+  "scriptw-census": full,
   "ios-simulator":
     "needs.scope.outputs.selection == 'full' && needs.scope.outputs.native_tier == 'full'",
   "publish-android-v8":
@@ -114,6 +117,7 @@ export function validateNativeWorkflow(source) {
     "publish-android-v8",
     "linux-arm64-v8-source",
     "publish-linux-arm64-v8",
+    "scriptw-census",
   ].sort();
   const needs = /^ {4}needs: \[([^\]]+)\]$/mu
     .exec(jobs.get("completion"))?.[1]
