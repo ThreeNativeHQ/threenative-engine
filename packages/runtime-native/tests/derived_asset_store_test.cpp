@@ -18,6 +18,7 @@
 #define TN_TEST_GETPID _getpid
 #else
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #define TN_TEST_GETPID getpid
 #endif
@@ -241,6 +242,59 @@ void testNamespaceSeparation(const std::string& base) {
 
 }  // namespace
 
+#ifndef _WIN32
+// Two processes publish the same key at once while a third reads: every read is a whole entry from
+// one writer or a miss, never a torn or rejected file, and no temporary file survives.
+void testConcurrentWritersPublishWholeEntries(const std::string& root) {
+    const auto first = payload(64 * 1024, 11);
+    const auto second = payload(64 * 1024, 23);
+    pid_t writers[2] = {-1, -1};
+    for (int i = 0; i < 2; ++i) {
+        writers[i] = ::fork();
+        if (writers[i] == 0) {
+            DerivedAssetStore store(root);
+            const auto& bytes = i == 0 ? first : second;
+            bool stored = true;
+            for (int n = 0; n < 200; ++n)
+                stored = store.write("shared", bytes.data(), bytes.size()).status ==
+                             DerivedAssetWriteResult::Status::Stored && stored;
+            ::_exit(stored ? 0 : 1);
+        }
+    }
+    DerivedAssetStore reader(root);
+    int torn = 0;
+    int hits = 0;
+    int running = 2;
+    int status = 0;
+    bool writersOk = true;
+    while (running > 0) {
+        const auto read = reader.read("shared");
+        if (read.status == DerivedAssetReadResult::Status::Hit && (read.bytes == first || read.bytes == second))
+            hits += 1;
+        else if (read.status != DerivedAssetReadResult::Status::Miss)
+            torn += 1;
+        for (auto& pid : writers) {
+            if (pid > 0 && ::waitpid(pid, &status, WNOHANG) == pid) {
+                writersOk = writersOk && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+                pid = -1;
+                running -= 1;
+            }
+        }
+    }
+    expect(writersOk, "both concurrent writers publish every write");
+    expect(torn == 0, "a concurrent read never sees a torn or rejected entry (" + std::to_string(torn) + ")");
+    expect(hits > 0, "the reader saw a published entry while writers ran");
+    const auto final = reader.read("shared");
+    expect(final.status == DerivedAssetReadResult::Status::Hit && (final.bytes == first || final.bytes == second),
+           "the last publish is one writer's whole entry");
+    size_t temporaries = 0;
+    std::error_code ec;
+    for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec))
+        if (it->path().filename().string().find(".tmp.") != std::string::npos) temporaries += 1;
+    expect(temporaries == 0, "no temporary file survives concurrent writers");
+}
+#endif
+
 int main() {
     TempDir dir("all");
     const std::string root = (dir.path / "store").string();
@@ -251,6 +305,10 @@ int main() {
     testPartialWritesAreIgnored(root);
     fs::remove_all(root);
     testBudgetEvictsOldest(root);
+#ifndef _WIN32
+    fs::remove_all(root);
+    testConcurrentWritersPublishWholeEntries(root);
+#endif
     testReadOnlyDirectoryFailsSoft((dir.path / "readonly").string());
     testNamespaceSeparation((dir.path / "namespaces").string());
     if (failures == 0) std::cout << "native derived-asset store contract passed\n";

@@ -22,12 +22,12 @@ targets could not be built and are named below.
 | `src/storage/` | 645 | 565 | 87.60% |
 | `src/utils/` | 0 | 0 | 0.00% |
 | `src/vfs/` | 267 | 223 | 83.52% |
-| `src/webgpu/` | 10289 | 7924 | 77.01% |
+| `src/webgpu/` | 10289 | 7915 | 76.93% |
 | `src/webtransport/` | 1391 | 1078 | 77.50% |
 | `src/workers/` | 615 | 527 | 85.69% |
-| **TOTAL** | **82524** | **67098** | **81.31%** |
+| **TOTAL** | **82524** | **67089** | **81.30%** |
 
-Source digest: `sha256:86d475d5ec7f26117b960779adae01cdaa6720d5b89e7534f5c8e168a8b2b563`
+Source digest: `sha256:fb3b38faafded56e222aaecdfda4a4e23256bfba5a1898e4502049452d784622`
 
 The default `pnpm budgets` gate reads this committed measurement without configuring or compiling
 the native host. Any native source, native C++ test, CTest registration, or coverage aggregation
