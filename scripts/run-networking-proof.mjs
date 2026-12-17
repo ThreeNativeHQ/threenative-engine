@@ -21,6 +21,7 @@ const CLIENT_KEYS = new Set([
   "expectedTransport",
   "origin",
   "playerId",
+  "transport",
 ]);
 const SERVER_KEYS = new Set(["args", "command", "cwd", "env"]);
 const CONFIG_KEYS = new Set([
@@ -140,6 +141,11 @@ function validateClient(value, name) {
     client.expectedTransport !== "websocket"
   )
     invalid(`${name}.expectedTransport must be webtransport or websocket`);
+  if (
+    client.transport !== undefined &&
+    !["auto", "webtransport", "websocket"].includes(client.transport)
+  )
+    invalid(`${name}.transport must be auto, webtransport or websocket`);
   return {
     args: stringArray(client.args, `${name}.args`),
     assetDir: absolutePath(client.assetDir, `${name}.assetDir`),
@@ -153,6 +159,7 @@ function validateClient(value, name) {
     env: environment(client.env, `${name}.env`),
     ...(client.origin === undefined ? {} : { origin: nonEmpty(client.origin, `${name}.origin`) }),
     playerId,
+    ...(client.transport === undefined ? {} : { transport: client.transport }),
   };
 }
 
@@ -988,6 +995,7 @@ async function startClient(
         issuerUrl: tokens.ISSUER_URL,
         playerId: client.playerId,
         room: config.room,
+        ...(client.transport === undefined ? {} : { transport: client.transport }),
       },
       null,
       2,

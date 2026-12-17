@@ -139,6 +139,21 @@ describe("networking proof contract", () => {
     expect(() => validateNetworkingProofConfig(value)).toThrow(/expectedTransport/u);
   });
 
+  it("accepts a forced client transport and rejects an unknown one", () => {
+    const value = config({
+      subject: {
+        args: ["--scenario", "subject.playtest.json"],
+        assetDir: "/tmp/networking-subject",
+        expectedTransport: "websocket",
+        playerId: "alpha",
+        transport: "websocket",
+      },
+    });
+    expect(validateNetworkingProofConfig(value).subject.transport).toBe("websocket");
+    value.subject = { ...(value.subject as Record<string, unknown>), transport: "quic" };
+    expect(() => validateNetworkingProofConfig(value)).toThrow(/transport must be auto/u);
+  });
+
   it("parses real clock, age, action, drop, and JS CPU samples", () => {
     const log =
       'TN_NETWORK_METRICS:{"schemaVersion":3,"appliedStateAgeMs":[10,20,30],"actionAckLatencyMs":[4,8,12],"collectionDurationMs":60000,"clockProbes":[{"rttMs":4,"offsetMs":2,"uncertaintyMs":2}],"droppedDatagrams":3,"jsNetworkingCpuMs":[0.1,0.2,0.3],"unmatchedActionAckCount":0,"warmupMs":10000}';

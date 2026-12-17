@@ -6,6 +6,8 @@ export interface INetworkingConfig {
   readonly issuerUrl?: string;
   readonly room?: string;
   readonly playerId?: string;
+  /** core/net transport selection; omitted means "auto". */
+  readonly transport?: INetworkOptions["transport"];
 }
 
 export type NetworkingStatus = "disabled" | "connecting" | "connected" | "disconnected";
@@ -827,6 +829,7 @@ export function createNetworkingGame<TState extends INetworkingState>(
         applicationProtocol: APPLICATION_PROTOCOL,
         channels: CHANNELS,
         credential,
+        ...(config.transport === undefined ? {} : { transport: config.transport }),
       };
       return connect(config.endpoint, options);
     });

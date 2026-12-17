@@ -247,6 +247,9 @@ export const executionContracts = {
   "threenative-webtransport-surface-test": {
     invocations: [{ args: [], passLine: "native webtransport surface contract passed" }],
   },
+  "threenative-websocket-surface-test": {
+    invocations: [{ args: [], passLine: "native websocket surface contract passed" }],
+  },
   "threenative-webtransport-wire-test": {
     invocations: [{ args: [], passLine: "webtransport wire contract passed" }],
   },
