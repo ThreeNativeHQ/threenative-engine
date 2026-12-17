@@ -33,7 +33,8 @@ describe("playtest doctor", () => {
       throw new Error("adb was not found");
     });
     expect(environment.discoverAdbPath?.()).toBeUndefined();
-    const report = diagnoseHarness(environment);
+    // A developer machine may carry an adb of its own on PATH; the check is about one without it.
+    const report = diagnoseHarness({ ...environment, hasCommand: (command) => command !== "adb" });
     expect(check(report, "adb").status).toBe("warn");
   });
 
