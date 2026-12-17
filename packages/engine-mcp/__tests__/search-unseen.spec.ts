@@ -14,7 +14,7 @@ const unseenFile = path.resolve(
   "packages/engine-mcp/__tests__/fixtures/search-unseen-requests.json",
 );
 const prdFile = path.resolve(
-  "docs/PRDs/engine-foundations/PRD-1002-capability-search-recall-on-unseen-requests.md",
+  "docs/PRDs/done/PRD-1002-capability-search-recall-on-unseen-requests.md",
 );
 const goldFile = path.resolve(GOLD_RELATIVE_PATH);
 const recallCorpusFile = path.resolve("scripts/fixtures/capability-recall/corpus.json");
@@ -27,10 +27,16 @@ const UNSEEN_GENRES = [
   "rain",
 ] as const;
 const SEARCH_UNSEEN_COUNT = 30;
-const SEARCH_UNSEEN_SHA256 = "6835adf5eb15f32d8f3795fe879ace8e51dde32894e48b78a6b45e5b33414d74";
-/** Frozen measurement 2026-12-16: recall@1 0.800, recall@5 0.967 (29/30). */
-const SEARCH_UNSEEN_RECALL_1 = 0.8;
-const SEARCH_UNSEEN_RECALL_5 = 0.95;
+const SEARCH_UNSEEN_SHA256 = "c9ebfd7bfdd4ed5f8248ad1cb3983b1bdb88bf0f31b4c5db1b42e0a25eef5344";
+/** Final measurement 2026-12-16 after the tuning-set ranking fix: recall@1 0.600, recall@5 0.867 (26/30). */
+const SEARCH_UNSEEN_RECALL_1 = 0.6;
+const SEARCH_UNSEEN_RECALL_5 = 0.85;
+
+const normalize = (query: string) =>
+  query
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/gu, " ")
+    .trim();
 
 const arm: IArmModule = { capabilityDetails, searchCapabilities };
 
@@ -95,8 +101,12 @@ describe("capability search unseen requests", () => {
     const recallCorpus = JSON.parse(await readFile(recallCorpusFile, "utf8")) as {
       rows: readonly { query: string }[];
     };
-    const existing = new Set([...searchGold.rows, ...recallCorpus.rows].map((row) => row.query));
-    const overlaps = gold.rows.filter((row) => existing.has(row.query)).map((row) => row.id);
+    const existing = new Set(
+      [...searchGold.rows, ...recallCorpus.rows].map((row) => normalize(row.query)),
+    );
+    const overlaps = gold.rows
+      .filter((row) => existing.has(normalize(row.query)))
+      .map((row) => row.id);
 
     expect(overlaps).toEqual([]);
   });

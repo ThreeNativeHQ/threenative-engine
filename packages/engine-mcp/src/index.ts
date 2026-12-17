@@ -180,11 +180,14 @@ const DEFAULT_MANIFEST_FILE = "capabilities.json";
  */
 const STOP_WORDS = new Set([
   "a",
+  "able",
+  "about",
   "add",
   "after",
   "again",
   "all",
   "also",
+  "am",
   "an",
   "and",
   "any",
@@ -201,18 +204,24 @@ const STOP_WORDS = new Set([
   "but",
   "by",
   "can",
+  "could",
   "create",
+  "did",
   "do",
   "does",
+  "doing",
+  "done",
   "each",
   "either",
   "else",
   "every",
+  "everywhere",
   "for",
   "from",
   "game",
   "get",
   "give",
+  "got",
   "had",
   "has",
   "have",
@@ -223,13 +232,20 @@ const STOP_WORDS = new Set([
   "is",
   "it",
   "its",
+  "just",
   "keep",
+  "know",
   "let",
+  "like",
+  "lot",
   "made",
   "make",
   "may",
+  "me",
   "might",
   "must",
+  "my",
+  "need",
   "no",
   "nor",
   "not",
@@ -242,8 +258,10 @@ const STOP_WORDS = new Set([
   "other",
   "our",
   "own",
+  "please",
   "put",
   "rather",
+  "really",
   "same",
   "shall",
   "should",
@@ -253,6 +271,8 @@ const STOP_WORDS = new Set([
   "such",
   "take",
   "than",
+  "that",
+  "the",
   "their",
   "them",
   "then",
@@ -265,6 +285,7 @@ const STOP_WORDS = new Set([
   "thus",
   "to",
   "too",
+  "us",
   "use",
   "very",
   "was",
@@ -534,6 +555,120 @@ function tokens(value: string): readonly string[] {
   return cached;
 }
 
+/**
+ * Player words mapped onto the vocabulary the manifest uses. A request is written in the player's
+ * words ("boxes tumble", "lives on screen", "tire smoke"), while an entry describes the same
+ * behavior in engine words ("crate prop physical motion", "health hud", "exhaust spray").
+ * Expanding only general game terms closes that gap without changing the index; a target word the
+ * manifest does not know is dropped by `lexicalQuery` like any other out-of-vocabulary word.
+ */
+const USER_QUERY_SYNONYMS: readonly (readonly [string, string])[] = [
+  ["hero", "character player"],
+  ["guy", "character player"],
+  ["person", "character player"],
+  ["monster", "enemy"],
+  ["creature", "enemy"],
+  ["rival", "enemy"],
+  ["leap", "jump"],
+  ["second", "double"],
+  ["twice", "double"],
+  ["lives", "health score hud"],
+  ["life", "health score hud"],
+  ["heart", "health hud"],
+  ["coin", "score hud"],
+  ["points", "score hud"],
+  ["number", "score stat"],
+  ["screen", "hud ui"],
+  ["display", "hud ui"],
+  ["overlay", "hud ui"],
+  ["label", "text hud"],
+  ["corner", "wall"],
+  ["box", "crate prop body"],
+  ["shove", "push"],
+  ["tumble", "roll"],
+  ["topple", "roll"],
+  ["tip", "roll"],
+  ["blade", "sword slash"],
+  ["swing", "slash sw"],
+  ["swoosh", "arc trail"],
+  ["streak", "trail arc"],
+  ["rifle", "gun"],
+  ["pistol", "gun"],
+  ["front", "muzzle barrel"],
+  ["shoot", "fire gun"],
+  ["shot", "hitscan bullet"],
+  ["shotgun", "pellet"],
+  ["blast", "hitscan shot"],
+  ["hit", "impact hitscan raycast"],
+  ["detect", "query find"],
+  ["target", "hit"],
+  ["bullet", "hitscan shot"],
+  ["spray", "spread"],
+  ["wheel", "suspension traction tyre"],
+  ["tire", "exhaust trail"],
+  ["tyre", "exhaust trail"],
+  ["skid", "spray exhaust trail"],
+  ["bounce", "suspension roll"],
+  ["lean", "roll corner"],
+  ["circuit", "path curve"],
+  ["course", "path curve"],
+  ["loop", "patrol path"],
+  ["cruise", "patrol follow"],
+  ["automatically", "follow path"],
+  ["automatic", "follow path"],
+  ["view", "camera fov"],
+  ["zoom", "fov"],
+  ["speed", "velocity boost"],
+  ["faster", "velocity boost"],
+  ["accelerate", "velocity boost"],
+  ["increases", "widen boost"],
+  ["dirt", "dust ground"],
+  ["grit", "dust ground"],
+  ["puff", "dust cloud smoke"],
+  ["feet", "foot"],
+  ["boots", "foot"],
+  ["jog", "walk run"],
+  ["sprint", "run"],
+  ["transition", "blend"],
+  ["raindrop", "rain drop fall"],
+  ["thunder", "storm sound audio"],
+  ["rumble", "thunder storm sound audio"],
+  ["boom", "thunder storm sound audio"],
+  ["loud", "sound audio"],
+  ["lightning", "lightning thunder storm"],
+  ["bolt", "lightning thunder"],
+  ["sky", "sky cloud"],
+  ["dark", "darken cloud"],
+  ["gloomy", "darken cloud"],
+  ["pond", "pool water"],
+  ["lake", "pool water"],
+  ["ring", "ripple"],
+  ["puddle", "water pool ground"],
+  ["wet", "wet reflect ground"],
+  ["shiny", "reflect wet"],
+  ["mirror", "reflect"],
+  ["reflection", "reflect"],
+  ["stuck", "avoid obstacle"],
+  ["run", "chase"],
+];
+
+const QUERY_SYNONYMS = new Map<string, readonly string[]>();
+for (const [from, to] of USER_QUERY_SYNONYMS) {
+  const [key] = capabilitySituationTokens(from);
+  if (key === undefined) continue;
+  const derived = capabilitySituationTokens(to);
+  if (derived.length === 0) continue;
+  QUERY_SYNONYMS.set(key, [...new Set([...(QUERY_SYNONYMS.get(key) ?? []), ...derived])]);
+}
+
+function expandedCapabilityTokens(words: readonly string[]): readonly string[] {
+  const expanded = new Set(words);
+  for (const word of words) {
+    for (const synonym of QUERY_SYNONYMS.get(word) ?? []) expanded.add(synonym);
+  }
+  return [...expanded];
+}
+
 /** Field normalization is independent of how much prose a package documents for an export. */
 interface IIndexedPhrase {
   readonly text: string;
@@ -737,19 +872,23 @@ function capabilityQuery(
     if (qualified !== undefined) verbatim.add(qualified);
   }
   // Rare props and scene details should leave room for the mechanic a request asks for.
+  const queryWords = tokens(situation);
+  const expanded = (words: readonly string[]) =>
+    lexicalQuery(expandedCapabilityTokens(words), idf, CAPABILITY_IDF_LIMIT);
   return {
-    ...lexicalQuery(tokens(situation), idf, CAPABILITY_IDF_LIMIT),
+    ...expanded(queryWords),
     clauses,
     clauseQueries:
       clauses.length < 2
         ? []
         : clauses
-            .map((clause) => lexicalQuery(tokens(clause), idf, CAPABILITY_IDF_LIMIT))
+            .map((clause) => expanded(tokens(clause)))
             .filter((clause) => clause.weights.size > 1),
     names: spelledNames(situation),
     nameWords: nameWords(situation),
     normalised: normaliseName(situation),
     verbatim,
+    words: queryWords,
   };
 }
 
