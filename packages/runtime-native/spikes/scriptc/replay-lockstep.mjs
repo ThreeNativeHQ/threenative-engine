@@ -216,7 +216,8 @@ export async function runLockstep({ dir, scenario, env = {}, screenshot, beforeQ
       if(row.state===undefined)throw new Error("TN_LOCKSTEP_STATE");
       seed=row.seed;
       // The web \`audio\` resource: plays per cue so far. Cue lines precede this row on stdout.
-      const cues={},buses=new Map();
+      const cues={};
+      const buses=new Map();
       for(const line of log){
         const [kind,name,mode]=line.split(" ");
         if(kind==="TN_AUDIO_CUE")cues[name]=(cues[name]??0)+1;

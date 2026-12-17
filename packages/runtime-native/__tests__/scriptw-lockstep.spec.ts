@@ -1,6 +1,11 @@
 import { expect, it } from "vitest";
 // @ts-expect-error The spike has no declarations.
-import { AUDIO, driveScenario, evaluateResources, waitHolds } from "../spikes/scriptc/replay-lockstep.mjs";
+import {
+  AUDIO,
+  driveScenario,
+  evaluateResources,
+  waitHolds,
+} from "../spikes/scriptc/replay-lockstep.mjs";
 
 // A fake player: the state changes only when a click lands on the button (0.2, 0.8) of the window.
 function fake() {
@@ -165,7 +170,9 @@ it("clicks at a viewport pixel with the left button, then waits the step's ticks
   await driveScenario(
     {
       viewport: { width: 1280, height: 720 },
-      steps: [{ kind: "click", label: "move", at: { x: 256, y: 576 }, waitTicks: 3, release: true }],
+      steps: [
+        { kind: "click", label: "move", at: { x: 256, y: 576 }, waitTicks: 3, release: true },
+      ],
     },
     bridge,
   );
@@ -184,8 +191,18 @@ it("ends a wait step on the tick its untilResource holds, or after its ticks", a
   const run = await driveScenario(
     {
       steps: [
-        { kind: "wait", label: "five", waitTicks: 50, untilResource: { id: "state", path: "ticks", gte: 5 } },
-        { kind: "wait", label: "never", waitTicks: 7, untilResource: { id: "state", path: "ticks", lte: 0 } },
+        {
+          kind: "wait",
+          label: "five",
+          waitTicks: 50,
+          untilResource: { id: "state", path: "ticks", gte: 5 },
+        },
+        {
+          kind: "wait",
+          label: "never",
+          waitTicks: 7,
+          untilResource: { id: "state", path: "ticks", lte: 0 },
+        },
       ],
     },
     bridge,
@@ -210,7 +227,9 @@ it("checks signals, diagnostics and gte/lte at steps from the player's log", () 
           { entity: "titan", name: "salvo", minCount: 1 },
         ],
         diagnostics: { noConsoleErrors: true, noRuntimeDiagnostics: true, runtimeReady: true },
-        resources: [{ id: "state", path: "gold", atSteps: [{ label: "bought", gte: 200, lte: 300 }] }],
+        resources: [
+          { id: "state", path: "gold", atSteps: [{ label: "bought", gte: 200, lte: 300 }] },
+        ],
       },
     },
     run,
@@ -245,13 +264,28 @@ it("passes a signal capped at zero that never fired, as the web runner's minCoun
 
 it("reads the audio resource's cue counts at a step", () => {
   const labels = new Map([["hit", { [AUDIO]: { cues: { zap: 1 } } }]]);
-  const scenario = { assert: { resources: [{ id: "audio", path: "cues.zap", atSteps: [{ label: "hit", equals: 1 }] }] } };
-  expect(evaluateResources(scenario, { labels, log: [] }).every((check: { pass: boolean }) => check.pass)).toBe(true);
+  const scenario = {
+    assert: {
+      resources: [{ id: "audio", path: "cues.zap", atSteps: [{ label: "hit", equals: 1 }] }],
+    },
+  };
+  expect(
+    evaluateResources(scenario, { labels, log: [] }).every(
+      (check: { pass: boolean }) => check.pass,
+    ),
+  ).toBe(true);
 });
 
 it("reads audio.silent as every live bus paused, never true with no bus", () => {
-  const at = (silent: boolean | undefined) => ({ labels: new Map([["s", { [AUDIO]: { cues: {}, silent } }]]), log: [] });
-  const scenario = { assert: { resources: [{ id: "audio", path: "silent", atSteps: [{ label: "s", equals: false }] }] } };
+  const at = (silent: boolean | undefined) => ({
+    labels: new Map([["s", { [AUDIO]: { cues: {}, silent } }]]),
+    log: [],
+  });
+  const scenario = {
+    assert: {
+      resources: [{ id: "audio", path: "silent", atSteps: [{ label: "s", equals: false }] }],
+    },
+  };
   expect(evaluateResources(scenario, at(false))[0].pass).toBe(true);
   expect(evaluateResources(scenario, at(undefined))[0].pass).toBe(false);
 });

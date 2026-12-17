@@ -387,7 +387,8 @@ export async function runGame(
     } else if (layer.scene.children.length) {
       // core game-frame-loop.ts: a transparent layer (a canvas HUD) composites over the world frame.
       layer.scene.updateMatrixWorld();
-      if (!playerRenderOverlay(layer.scene.handle.id, layer.camera.handle.id)) throw new Error("TN_PLAYER_OVERLAY");
+      if (!playerRenderOverlay(layer.scene.handle.id, layer.camera.handle.id))
+        throw new Error("TN_PLAYER_OVERLAY");
     }
     if (!pixels) throw new Error("TN_PLAYER_RENDER");
     const presented = playerPresent();
