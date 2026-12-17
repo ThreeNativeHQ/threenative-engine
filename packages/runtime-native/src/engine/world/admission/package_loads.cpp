@@ -26,7 +26,7 @@ PackageLoads::PackageLoads(CompletionQueue& completions, GpuResources& gpu, uint
     try {
         for (uint32_t i = 0; i < concurrency; ++i)
             workers_.emplace_back([this, poster = poster_]() {
-                mystral::platform::nameBackgroundThread("tn-bg-load");  // PRD-986: known background work
+                mystral::platform::nameThread("tn-bg-load");  // PRD-986: known background work
                 for (;;) {
                     uint64_t id;
                     std::string path;

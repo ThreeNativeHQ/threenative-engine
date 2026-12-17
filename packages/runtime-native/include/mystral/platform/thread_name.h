@@ -7,13 +7,15 @@
 namespace mystral::platform {
 
 /**
- * PRD-986: a background worker names itself with this prefix, so the Linux priority sweep (ThreadPlacement in
- * engine/player/run.cpp) lowers only work the player knows is background: asset loads, decodes, shader compiles
- * and telemetry. The name is /proc/<pid>/task/<tid>/comm, which the kernel truncates past 15 bytes.
+ * PRD-986: threads name themselves so the Linux priority sweep (ThreadPlacement in engine/player/run.cpp) knows
+ * what they are. `tn-bg...` is background work the sweep lowers at nice +10 (asset loads, decodes, shader
+ * compiles, telemetry); `tn-jobs` is the engine fork-join pool, which runs inside the frame and is raised with
+ * the frame-critical threads. The name is /proc/<pid>/task/<tid>/comm, which the kernel truncates past 15 bytes.
  */
 inline constexpr const char* kBackgroundThreadPrefix = "tn-bg";
+inline constexpr const char* kFrameJobThreadName = "tn-jobs";
 
-inline void nameBackgroundThread(const char* name) {
+inline void nameThread(const char* name) {
 #if defined(__linux__) && !defined(__ANDROID__)
     pthread_setname_np(pthread_self(), name);
 #else

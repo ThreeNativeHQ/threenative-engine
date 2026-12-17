@@ -1,11 +1,11 @@
 // PRD-610: the player's game thread keeps its own cores (one L3 domain, or one physical core under a single
 // L3) and every other player thread runs on the remaining CPUs (Linux desktop). On Midway a busy-waiting present worker sharing
 // the game thread's core cost it 15 to 30% of its IPC. Placement is always on; the environment cannot opt out.
-// PRD-859: the game thread wins the CPU. The frame-critical threads (game, `tn-render`, `tn-gpu`) ask for nice -10
-// (setpriority, else rtkit). PRD-986: only known background work yields at nice +10 — the player's own `tn-bg`
-// workers and child processes; every other thread (V8's worker pool, Dawn's swapchain queues, the engine job pool)
-// keeps its own priority, since lowering those stretched the loaded frame tail. A refused raise is reported, never
-// fatal, and TN_PLAYER_PRIORITY=normal keeps the OS default. Values are read back from /proc (stat field 19).
+// PRD-859: the game thread wins the CPU. The frame-critical threads (game, `tn-render`, `tn-gpu`, `tn-jobs`) ask for
+// nice -10 (setpriority, else rtkit). PRD-986: only known background work yields at nice +10 — the player's own
+// `tn-bg` workers and child processes; every other thread (V8's worker pool, Dawn's swapchain queues) keeps its own
+// priority, since lowering those stretched the loaded frame tail. A refused raise is reported, never fatal, and
+// TN_PLAYER_PRIORITY=normal keeps the OS default. Values are read back from /proc (stat field 19).
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
@@ -37,9 +37,14 @@ process.once("exit", () => rmSync(work, { recursive: true, force: true }));
 const entry = resolve(work, "game.ts");
 const outfile = resolve(work, "game.js");
 await writeFile(entry, `
-import { Scene, PerspectiveCamera } from "three";
+import { Scene, PerspectiveCamera, Object3D } from "three";
 globalThis.tn.scene = new Scene();
 globalThis.tn.camera = new PerspectiveCamera();
+// PRD-986: the module starts the engine fork-join pool (tn-jobs) at load, before the player's first sweep: the
+// game thread is raised before the bundle runs, so its pool threads inherit that nice value.
+for (let i = 0; i < 1100; i++) { const node = new Object3D(); node.position.x = i * 0.01; globalThis.tn.scene.add(node); }
+globalThis.tn.scene.__tnUpdateMatrixWorld(true, false);
+globalThis.tn.scene.__tnUpdateMatrixWorld(true, false);
 // PRD-986: the audio decode worker names itself tn-bg-audio; invalid bytes still start its thread.
 try { void new AudioContext().decodeAudioData(new ArrayBuffer(8)).catch(() => {}); } catch {}
 let frames = 0;
@@ -82,7 +87,7 @@ async function placement(setting, { env: extra = {}, wrap = [] } = {}) {
   child.kill("SIGTERM");
   await closed; clearTimeout(timer);
   const game = threads.find((t) => t.tid === child.pid);
-  const critical = (t) => t === game || (t.pid === child.pid && (t.comm === "tn-render" || t.comm === "tn-gpu"));
+  const critical = (t) => t === game || (t.pid === child.pid && (t.comm === "tn-render" || t.comm === "tn-gpu" || t.comm === "tn-jobs"));
   // PRD-986: known background work is a `tn-bg` worker the player named and a descendant process (the WebKit HUD).
   const background = (t) => !critical(t) && (t.pid !== child.pid || t.comm.startsWith("tn-bg"));
   // SDL raises its own audio device threads; the player leaves them as SDL set them.
@@ -109,9 +114,12 @@ const pass = (name, run) => { console.log(`PASS ${name}: ${run.report}`); };
 const field = (run, key) => new RegExp(`(?:^| )${key}=(\\S+)`).exec(run.report)?.[1];
 const assertReport = (run, name) => {
   assert(run.report, `${name}: no TN_PROCESS_PRIORITY line: ${run.output.slice(-2000)}`);
-  // The line states what the OS applied: each frame-critical value matches /proc.
+  // The line states what the OS applied: each frame-critical value matches /proc (the job pool states its worst).
   assert.equal(Number(field(run, "game")), run.game.nice, `${name}: the report's game value is what /proc reads`);
-  for (const t of run.critical.filter((c) => c !== run.game))
+  const pool = run.critical.filter((t) => t.comm === "tn-jobs");
+  if (pool.length > 0)
+    assert.equal(Number(field(run, "jobs")), Math.max(...pool.map((t) => t.nice)), `${name}: the report's jobs value is the job pool's worst /proc nice`);
+  for (const t of run.critical.filter((c) => c.comm === "tn-gpu" || c.comm === "tn-render"))
     assert.equal(Number(field(run, t.comm === "tn-gpu" ? "present" : "render")), t.nice, `${name}: the report's ${t.comm} value is what /proc reads`);
 };
 
@@ -129,7 +137,12 @@ assert(raised.background.length > 0, `the player has known background threads: $
 assert(raised.background.some((t) => t.comm === "tn-bg-audio"), `the audio decode worker names itself tn-bg-audio: ${raised.background.map((t) => t.comm)}`);
 for (const t of raised.background) assert(t.nice >= 10, `background ${t.pid}/${t.tid} (${t.comm}) reads nice ${t.nice}`);
 for (const t of raised.critical) assert(t.nice <= 0, `frame-critical ${t.tid} (${t.comm}) reads nice ${t.nice}`);
-if (x11) assert.deepEqual(raised.critical.filter((t) => t !== raised.game).map((t) => t.comm).sort(), ["tn-gpu", "tn-render"], "the GPU and render threads name themselves");
+assert(raised.critical.some((t) => t.comm === "tn-jobs"), `the scene walk started the job pool: ${raised.critical.map((t) => t.comm)}`);
+// The pool's workers follow the game thread's raise: when the raise route worked and no thread was refused
+// (rtkit rate-limits repeated bursts and the player logs TN_PROCESS_PRIORITY_RAISE_REFUSED), the pool reads -10 too.
+if (field(raised, "source") !== "none" && !raised.output.includes("TN_PROCESS_PRIORITY_RAISE_REFUSED"))
+  for (const t of raised.critical.filter((c) => c.comm === "tn-jobs")) assert.equal(t.nice, -10, `job pool ${t.tid} reads nice ${t.nice}`);
+if (x11) assert.deepEqual(raised.critical.filter((t) => t !== raised.game && t.comm !== "tn-jobs").map((t) => t.comm).sort(), ["tn-gpu", "tn-render"], "the GPU and render threads name themselves");
 assert.equal(Number(field(raised, "background")), Math.min(...raised.background.map((t) => t.nice)), "the report states the lowest known background value");
 assert(Number(field(raised, "background")) >= 10, "the report states the lowest background value, at least 10");
 assert.equal(field(raised, "override"), "none");

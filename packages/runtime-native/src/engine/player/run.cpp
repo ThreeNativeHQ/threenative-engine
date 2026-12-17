@@ -684,13 +684,12 @@ struct ThreadPlacement {
     }
     /**
      * PRD-859: the game thread wins the CPU. The frame-critical threads (the game thread, and the threads that name
-     * themselves `tn-gpu` and `tn-render`) ask for nice -10 (Unreal's TPri_AboveNormal on Unix), through setpriority
-     * when RLIMIT_NICE allows it, else rtkit. PRD-986: only known background work yields at nice +10 (TPri_Lowest) —
-     * the player's own `tn-bg` workers (asset loads, decodes, shader compiles, telemetry) and child processes (the
-     * WebKit HUD). Every other thread (V8's worker pool, Dawn's swapchain queues, the engine job pool, SDL's audio
-     * device) keeps its own priority: lowering those stretched the loaded frame tail on the real shooter. A sweep a
-     * second reaches threads started later. TN_PLAYER_PRIORITY=normal turns both off. A failed raise is reported,
-     * never fatal.
+     * themselves `tn-render`, `tn-gpu` and `tn-jobs`) ask for nice -10 (Unreal's TPri_AboveNormal on Unix), through
+     * setpriority when RLIMIT_NICE allows it, else rtkit. PRD-986: only known background work yields at nice +10
+     * (TPri_Lowest) — the player's own `tn-bg` workers (asset loads, decodes, shader compiles, telemetry) and child
+     * processes (the WebKit HUD). Every other thread (V8's worker pool, Dawn's swapchain queues, SDL's audio device)
+     * keeps its own priority: lowering those stretched the loaded frame tail on the real shooter. A sweep a second
+     * reaches threads started later. TN_PLAYER_PRIORITY=normal turns both off. A failed raise is reported, never fatal.
      */
     static constexpr int kRaised = -10, kLowered = 10;
     /** Known background work: a thread the player itself named `tn-bg...` (PRD-986). */
@@ -701,7 +700,7 @@ struct ThreadPlacement {
     pid_t game = 0;
     std::set<int> tried;              // tids a raise was asked for, once each
     std::string source = "none", reason, rtkitProblem, reported;
-    struct Readout { int game = INT_MIN, render = INT_MIN, present = INT_MIN, background = INT_MAX; };
+    struct Readout { int game = INT_MIN, render = INT_MIN, present = INT_MIN, jobs = INT_MIN, background = INT_MAX; };
     Readout readout;
 
     static int niceOf(int tid) {
@@ -760,13 +759,16 @@ struct ThreadPlacement {
     }
     /** Background work yields: nice +10, set only while lower, so a repeated sweep makes no extra syscall. */
     void lower(int tid) {
-        if (const int value = niceOf(tid); value != INT_MIN && value < kLowered) setpriority(PRIO_PROCESS, static_cast<id_t>(tid), kLowered);
+        const int value = niceOf(tid);
+        if (value == INT_MIN) return;  // the thread exited between readdir and getpriority
+        if (value < kLowered) setpriority(PRIO_PROCESS, static_cast<id_t>(tid), kLowered);
         readout.background = std::min(readout.background, niceOf(tid));
     }
     void report() {
         const auto value = [](int nice) { return nice == INT_MIN || nice == INT_MAX ? std::string("none") : std::to_string(nice); };
         std::string line = "game=" + value(readout.game) + " render=" + value(readout.render) + " present=" + value(readout.present) +
-                           " background=" + value(readout.background) + " source=" + (priority ? source : "none");
+                           " jobs=" + value(readout.jobs) + " background=" + value(readout.background) +
+                           " source=" + (priority ? source : "none");
         if (priority && source == "none" && !reason.empty()) line += " reason=" + reason + " rtkit=" + rtkitProblem;
         line += priority ? " override=none" : " override=normal";
         if (line == reported) return;
@@ -827,14 +829,17 @@ struct ThreadPlacement {
             if (placed && (!self || tid != game)) sched_setaffinity(tid, sizeof helpers, &helpers);
             const std::string name = self ? commOf(pid, entry->d_name) : std::string();
             int* critical = !self ? nullptr : tid == game ? &readout.game : name == "tn-render" ? &readout.render
-                                                         : name == "tn-gpu" ? &readout.present : nullptr;
+                                                         : name == "tn-gpu" ? &readout.present
+                                                         : name == mystral::platform::kFrameJobThreadName ? &readout.jobs
+                                                                           : nullptr;
             if (critical) {
                 if (priority) raise(tid);
-                *critical = niceOf(tid);
+                // The worst value in the class: the job pool has several threads and reports the least raised.
+                if (const int value = niceOf(tid); value != INT_MIN && value > *critical) *critical = value;
             } else if (!self || knownBackground(name)) {
                 // A descendant process (the WebKit HUD) or one of the player's own `tn-bg` workers: background work.
                 if (priority) lower(tid);
-                else readout.background = std::min(readout.background, niceOf(tid));
+                else if (const int value = niceOf(tid); value != INT_MIN) readout.background = std::min(readout.background, value);
             }
             // Any other thread keeps its own priority (PRD-986): an unnamed thread is not known background work.
             // Children are listed per thread; WebKit's processes hang off the overlay's thread.

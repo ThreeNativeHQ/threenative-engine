@@ -350,7 +350,7 @@ std::shared_ptr<PipelineCompilation> PipelineCache::getAsync(const shader::Stage
     for (auto& worker : workers_) {
         if (worker.joinable()) continue;
         worker = std::thread([this] {
-            mystral::platform::nameBackgroundThread("tn-bg-pipe");  // PRD-986: known background work
+            mystral::platform::nameThread("tn-bg-pipe");  // PRD-986: known background work
             for (;;) {
                 std::function<void()> job;
                 {

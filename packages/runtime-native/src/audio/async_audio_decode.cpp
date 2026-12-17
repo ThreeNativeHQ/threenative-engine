@@ -48,7 +48,7 @@ struct AsyncAudioDecoder::Impl {
     void startWorker() {
         try {
             worker = std::thread([this] {
-                mystral::platform::nameBackgroundThread("tn-bg-audio");  // PRD-986: known background work
+                mystral::platform::nameThread("tn-bg-audio");  // PRD-986: known background work
                 work();
             });
         } catch (const std::exception& error) {

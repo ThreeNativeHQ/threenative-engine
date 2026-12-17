@@ -99,7 +99,7 @@ private:
     unsigned int queued_ = 0;
     bool stopping_ = false;
     std::thread worker_{[this] {
-        nameBackgroundThread("tn-bg-tele");  // PRD-986: known background work
+        nameThread("tn-bg-tele");  // PRD-986: known background work
         run();
     }};
 
