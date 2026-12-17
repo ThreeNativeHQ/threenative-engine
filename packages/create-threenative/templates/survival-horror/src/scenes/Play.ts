@@ -40,7 +40,6 @@ import {
 } from "../level.js";
 import { emitPlaytestEvent } from "../playtest-events.js";
 import { createFixedCamera } from "../render/camera.js";
-import { cloudTextures, primeCloudTextures } from "../render/clouds.js";
 import { setupLighting } from "../render/lighting.js";
 import { createLoadingScreen } from "../render/loading.js";
 import { createHandgun, createMansion } from "../render/mansion.js";
@@ -52,7 +51,7 @@ import {
   isWebGLFallbackRenderer,
   materialLightingEnabled,
 } from "../render/quality.js";
-import { setupSky } from "../render/sky.js";
+import { prepareSky, setupSky } from "../render/sky.js";
 import { TouchControls } from "../render/touch-controls.js";
 import type { GameState, Menu, SlotView } from "../state.js";
 
@@ -167,7 +166,8 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     // One rig for every figure: Quaternius' Universal Animation Library combat mannequin (CC0).
     // The survivor and the dead are the same asset in two materials.
     this.#mannequin = await ctx.assets.model<IMannequin>("mannequin-combat.glb");
-    primeCloudTextures(await ctx.assets.memo("clouds", () => cloudTextures()));
+    // Sky preparation stays behind the generated sky path, which knows which cloud data it needs.
+    await prepareSky(ctx.assets.memo);
     setupSky(ctx.scene, ctx.renderer.softwareAdapter !== undefined);
     this.#environmentSample = await sampleEnvironment(ctx.renderer.raw, ctx.scene, {
       web: getPlatform().runtime === "web",

@@ -43,7 +43,7 @@
     "resources": [
       {
         "id": "state",
-        "path": "finished",
+        "path": "goalReached",
         "equals": true,
         "changed": true
       },

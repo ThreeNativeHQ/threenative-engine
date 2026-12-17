@@ -218,21 +218,24 @@ g::Node tslCall(const std::string& name, const TslArg* receiver, const std::vect
         throw std::runtime_error("struct:get: unknown member " + text(args[0]));
     }
 
-    if (method && name == "element") {
-        arity(1);
+    // three's `element` is both a method (`node.element(i)`) and a plain function
+    // (`element(node, i)`); the free form is the same node, indexed.
+    if (name == "element") {
+        arity(method ? 1 : 2);
         const auto matrix = lhs();
+        const TslArg& indexed = method ? args[0] : args[1];
         if (matrix->kind == g::Kind::WorkgroupArray) {
             auto element = std::make_shared<g::NodeData>();
             element->kind = g::Kind::WorkgroupElement;
             element->type = matrix->type;
-            element->args = {arg(0), matrix};
+            element->args = {input(indexed), matrix};
             return element;
         }
         if (matrix->type != Type::mat(4, 4)) throw std::runtime_error("element needs a mat4 node");
-        if (args[0].kind == TslArg::Kind::Number &&
-            (number(args[0]) < 0 || number(args[0]) > 3 || number(args[0]) != std::floor(number(args[0]))))
+        if (indexed.kind == TslArg::Kind::Number &&
+            (number(indexed) < 0 || number(indexed) > 3 || number(indexed) != std::floor(number(indexed))))
             throw std::runtime_error("mat4 element index must be an integer in [0, 3]");
-        const auto index = g::uint_(arg(0));
+        const auto index = g::uint_(input(indexed));
         const auto lane = [&](uint32_t column) {
             return g::select(g::equal(index, g::uint_(column)), g::float_(1), g::float_(0));
         };

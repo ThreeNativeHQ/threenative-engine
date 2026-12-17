@@ -1,4 +1,5 @@
 import { completionWindowEnvironment, completionWindowLabel, measureCompletionWindow, type ICompletionWindow } from "./steps.js";
+import { memoryOutFile, recordMemorySample, rssSample } from "./memory-probe.js";
 import { cpuWindowLabels, measureCpuWindow, type ICpuWindow } from "./linuxCpuWindow.js";
 import type { IPlaytestToneAssertion } from "../scenario/schema-base.js";
 import type { IPlaytestToneCaptureObservation } from "../tone.js";
@@ -536,6 +537,12 @@ async function runDevicePlaytestInternal(
           ? await bridge.drainEvents()
           : [];
         labeledSamples.push({ label: step.label, signals, snapshot });
+        const memoryOut = memoryOutFile();
+        if (memoryOut !== undefined && target.name === "desktop") {
+          const pid = target.driver.processId;
+          if (pid === undefined) throw new Error("TN_PLAYTEST_MEMORY_FAILED: native child PID unavailable");
+          recordMemorySample(memoryOut, rssSample(step.label, pid));
+        }
       }
       const wantsStepTone = step.label !== undefined && scenario.assert?.tone?.some(({ atStep }) => atStep === step.label) === true;
       if (step.screenshot !== undefined || wantsStepTone) {

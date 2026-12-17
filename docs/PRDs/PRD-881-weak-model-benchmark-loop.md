@@ -1,7 +1,7 @@
 # PRD-881 — A weak model builds the sealed platformer and fps briefs
 
-**Status:** PARTIAL — phase 1 in progress
-**Priority:** P1 — remote sessions run DeepSeek V4.1 Flash on leanpi, and a cold scaffold gave it no engine tool (Phase 1 open boxes).
+**Status:** PARTIAL — platformer floor met; fps GPU proof blocked
+**Priority:** P1 — remote sessions run DeepSeek V4.1 Flash on leanpi; the platformer floor is met and the remaining FPS GPU proof is blocked on supported hardware.
 
 The `weak-model-benchmark` skill (`.claude/skills/weak-model-benchmark/SKILL.md`) runs DeepSeek V4.1
 Flash max on leanpi against a sealed brief in a user-like sandbox. This PRD owns that loop for the
@@ -28,15 +28,18 @@ without a cached schema (`select.ts` `hydrate`). A `tools` hint alone fills only
   capability searches 1 and 3, 0 tool errors. It grants project trust (`/permissions trust
   project`), stops leanpi once the session ends on `stop` and goes idle, and friction counts the
   `mcp/call.mjs` shell route as a capability search.
-- [ ] A fresh scaffold searches before it writes. proof: `friction.json`
-  `capabilitySearchesBeforeFirstWrite >= 1` on `wm-platformer-1`, with no hand edit to the scaffold.
+- [x] A fresh scaffold searches before it writes. proof: `wm-platformer-12` `friction.json`
+  `capabilitySearchesBeforeFirstWrite: 1` on a fresh scaffold, no hand edit to it (`wm-platformer-1`
+  had 0; the jailed 12 is the first fresh-scaffold round after the control fix).
 
 ### Phase 2 — platformer floor
 
-- [ ] Two consecutive VALID platformer runs pass the full sealed proof. proof: `pnpm sweep:proof`
-  on each `wm-platformer-<n>` archive.
-  0 of 2: `wm-platformer-2` passed 2/2 but is VOID — it read the sealed proof from a repo checkout on
-  this disk. Arms from `wm-platformer-4` on run jailed.
+- [x] Two consecutive VALID platformer runs pass the full sealed proof. proof: headed
+  `pnpm sweep:capture` (display `:0`) on `wm-platformer-12` and `wm-platformer-13`: both 2/2,
+  `goalReached=true`, `playerX=91.32`, `coins=23`, `respawns=3`, zero diagnostics. Both friction
+  reports VALID at `max` (12: call 142, $0.171; 13: call 61, $0.055). `wm-platformer-2` passed 2/2
+  but is VOID — it read the sealed proof from a repo checkout on this disk. Arms from
+  `wm-platformer-4` on run jailed; `wm-platformer-7`–`11` were harness aborts.
 - [x] The proof reads a game that took the `engine: "threejs"` override. proof: `pnpm exec vitest run
   packages/playtest/__tests__/sampling.spec.ts packages/playtest/__tests__/provenance.spec.ts` —
   RED `TN_PLAYTEST_CAPTURE_PROVENANCE_MISSING` → GREEN 39/39; `wm-platformer-2` 0/2 → 2/2 on the same
@@ -84,7 +87,8 @@ without a cached schema (`select.ts` `hydrate`). A `tools` hint alone fills only
 
 ## Acceptance criteria
 
-- [ ] Skill stop rule 1 holds for platformer: two VALID runs in a row pass the full sealed proof. proof: the Rounds table.
+- [x] Skill stop rule 1 holds for platformer: two VALID runs in a row pass the full sealed proof. proof: the Rounds table (`wm-platformer-12`, `wm-platformer-13`); cost per successful game
+  $0.226 for the pair ($0.171 + $0.055).
 - [ ] Skill stop rule 1 holds for fps: two VALID runs in a row pass the full sealed proof. proof: the Rounds table.
 
 ## Rounds
@@ -97,7 +101,15 @@ without a cached schema (`select.ts` `hydrate`). A `tools` hint alone fills only
 | wm-platformer-4 | VOID: thinking `high` (leanpi replaced the CLI `:max` with its compiled effort 7 ms after start); jailed | 1/2 (laptop Iris Xe): run fails `goalReached` | call 37 | 0 | 4 | 4 | 0 / 31 | $0.052 | leanpi 0.1.24 holds an explicit CLI level |
 | wm-platformer-5 | VALID, jailed, leanpi 0.1.26, `max` held | 1/2 (laptop Iris Xe): run fails `goalReached` | call 50 | 1 | 4 | 11 | 6 / 48 | $0.114 | first VALID round with a capability search and typecheck runs |
 | wm-platformer-6 | VALID, jailed, leanpi 0.1.26, `max` held | 1/2 (laptop Iris Xe): run fails `goalReached` (x 38.7, 10 coins, 1 respawn) | call 40 | 0 | 5 | 12 | 6 / 23 | $0.090 | same failure as round 5; round budget spent, loop stops |
-| control (pristine kit) | n/a | 1/2: run fails `coins` trivial, `goalReached` false | - | - | - | - | - | - | - |
+| control (pristine kit) | n/a | 1/2: run fails `coins` trivial, `goalReached` false | - | - | - | - | - | - |
+| wm-platformer-7 (aborted) | VOID: leanpi 0.1.33 refused every shell call in `-p` (empty user permission defaults; 3 refusals before first write) | not run | — | 0 | 3 | 8 | 0 / 0 | $0.061 | `run-arm.sh` passes `--safety low` |
+| wm-platformer-8 (aborted) | VOID: `pnpm test` pretest `playwright install chromium` hung on the read-only cache with a broken `.links` | not run | — | 0 | 0 | 0 | 1 / 0 | $0.010 | private writable Playwright cache in the jail; host browsers read-only |
+| wm-platformer-9 (aborted) | VOID: own headed playtests could not find Xvfb (`~/.local/bin/Xvfb` target hidden); also saw another lane's process in `/proc` and stopped to inspect it | not run | — | 0 | 5 | 16 | 1 / 31 | $0.044 | bind Xvfb's real prefix in the jail; `--unshare-pid` hides host processes |
+| wm-platformer-10 (aborted) | VOID: under Xvfb, Chrome's SwiftShader WebGPU process spun forever, so each headed playtest hung for minutes and the arm never edited | not run | — | 0 | 0 | 0 | 1 / 7 | $0.011 | pass the logged-in X display and `/tmp/.X11-unix` into the jail |
+| wm-platformer-11 (aborted) | VOID: our 30-minute cap expired while `jobs attach` waited on the full baseline `pnpm test` (21 headed scenarios; `checkpoint-smoke` alone 130 s); it made no edits | not run | — | 0 | 4 | 0 | 1 / 18 | $0.030 | use `run-arm.sh`'s default 90-minute cap, not 30 |
+| wm-platformer-12 | VALID, jailed, leanpi 0.1.33, `max` held | 2/2 (`pnpm sweep:capture`, headed display `:0`; `goalReached=true`, `playerX=91.32`, 23 coins, 3 respawns, zero diagnostics) | call 142 | 1 | 7 | 19 | 2 / 61 | $0.171 | playtest scene walk crashed on wasm `Mesh.count` (`world.playtest.json`); fixed in `scene-nodes.ts` |
+| wm-platformer-13 | VALID, jailed, leanpi 0.1.33, `max` held | 2/2 (`pnpm sweep:capture`, headed display `:0`; `goalReached=true`, `playerX=91.32`, 23 coins, 3 respawns, zero diagnostics) | call 61 | 0 | 6 | 0 | 3 / 39 | $0.055 | `world.playtest` passes with `scene-nodes.ts` fix; only host `production-performance` (5–10 fps) fails, not in sealed proof |
+| control (pristine kit, fixed) | n/a | 2/2: run passes `goalReached` at x 91.32, 23 coins, 3 respawns, zero diagnostics | — | — | — | — | 0 / 0 | — | kit publishes `state.goalReached`; run proof holds until flag (SHA `7627b158d0a5…`) |
 
 ## Decisions
 
@@ -128,7 +140,76 @@ without a cached schema (`select.ts` `hydrate`). A `tools` hint alone fills only
 - 2026-11-13 (lead): the control fails `goalReached` because the kit names that state `finished`.
   The arm renamed it from the brief. The kit is not renamed to the sealed key.
 
+- 2026-12-16: the lane brief asked for the pristine platformer control to pass the full sealed
+  proof, superseding the 2026-11-13 open decision. Root causes were on the kit and proof: the brief
+  names `state.goalReached` while the kit published `finished`, and the sealed run proof held
+  `ArrowRight` for 360 ticks (6 s) on a 97 m route (9.5 m/s plus falls) so it stopped at x 38.875
+  before the flag. The kit state, HUD, kit playtests and contract now use `goalReached`; the run
+  proof holds 1800 ticks with `untilResource` on `state.goalReached === true`. Red/green:
+  `platformer.spec.ts` (sealed-brief state contract) and `proof-set.spec.ts` (run proof budget and
+  untilResource). Pristine control before: 1/2 (`goalReached` false, playerX 38.875); after: 2/2
+  (`goalReached` true, playerX 91.32, coins 23, respawns 3), proof SHA `7627b158d0a5…`.
+
+- 2026-12-16: pristine FPS control on cachyos-laptop's Intel HD 620 exposed two harness gaps before
+  the GPU failed: the shooter's first asset cook outlived the proof runner's 30 s server-ready
+  timeout (raised to 120 s, `PROOF_SERVER_TIMEOUT_MS`, `sweep-proof.spec.ts`), and
+  `readHarnessEnvironment`'s `discoverAdb` threw during a failed report's doctor pass when Android
+  platform-tools are absent, leaving `runner-report.json` empty (now returns undefined; doctor test).
+  With both fixed, both FPS scenarios lose the Wasm Vulkan device (`TN_WASM_DEVICE_LOST: vkQueueSubmit
+  failed with VK_ERROR_DEVICE_LOST`) and the kernel logs `i915 ... GPU HANG: ecode 9:1:85d7fffb`;
+  the Debian laptop Iris Xe lane is unreachable from this host (`ssh joao@192.168.1.125` → Permission
+  denied), so FPS GPU proof stays blocked.
+
+- 2026-12-16: `run-arm.sh` jail fixes found while trying to run the round on cachyos-laptop:
+  `--tmpfs $HOME` hid the leanpi install prefix behind `~/.local/bin/leanpi` and the host node/pnpm
+  under `~/.local/opt` (now bound read-only; test), leanpi 0.1.33 with empty user permissions
+  refuses every shell call in `-p` (now passes `--safety low`; test pins the arg), and `pnpm test`'s
+  `playwright install chromium` hung on a read-only `~/.cache/ms-playwright` with a broken `.links`
+  while a writable host cache lets the arm delete host browsers (now a private writable cache root
+  with only matching host browser builds read-only; test), and the userland `~/.local/bin/Xvfb`
+  symlink pointed at `~/.local/opt/xvfb/usr/bin/Xvfb`, which `--tmpfs $HOME` hid, so the arm's
+  headed playtests refused to start with "Xvfb is not installed" (now binds the shim dir and the
+  real prefix; test). The jail also lacked a PID namespace: `wm-platformer-9` saw another lane's
+  template playtest in `/proc` and stopped to investigate it (now `--unshare-pid`; test spawns a
+  marked host process and asserts the arm cannot see it). Once Xvfb was reachable, the arm's own
+  headed playtest (`--browser-recipe webgpu --headed`) hung for minutes because Chrome's SwiftShader
+  WebGPU GPU process spins forever under Xvfb, so the arm never edited (`wm-platformer-10`). The
+  jail now detects the logged-in Xwayland display the way `offload.sh` GPU jobs do, exports
+  `DISPLAY`/`XAUTHORITY`/`TN_PLAYTEST_HOST_DISPLAY=1`, and binds `/tmp/.X11-unix` read-only (test
+  asserts the stub sees the display and its socket).
+
+- 2026-12-16: the 2026-11-13 platformer rounds ran against the failing pristine control, which
+  invalidates attribution to the model; this lane starts new rounds after the control fix.
+  wm-platformer-7 through wm-platformer-11 were harness aborts, not model rounds. `wm-platformer-11`
+  hit a 30-minute cap we passed instead of `run-arm.sh`'s 90-minute default while its full baseline
+  `pnpm test` (21 headed scenarios) was still running; remaining arms use the default cap.
+
+- 2026-12-16: the pristine kit's `world.playtest.json` fails on the wasm engine with
+  `TN_ABI_6: get count: TN_NATIVE_UNSUPPORTED Mesh.count`: the playtest scene-node walk read
+  `.count` off every node and the wasm `Mesh` wrapper throws for it. `scene-nodes.ts` now reads it
+  defensively (`instancesOf`), with red/green tests in `scene-nodes-walk.spec.ts` (10/10). The
+  kit's `production-performance` scenario also fails on this host's HD 620 (p95 138 ms, 8.56 fps
+  vs 30 fps floor); that is the slow local GPU, not a framework gap, and the sealed proof does not
+  run that scenario.
+
+- 2026-12-16 (review round 1 fixes): `run-arm.sh` read-only tool/prefix mounts now resolve
+  `node`/`pnpm`/`Xvfb` symlinks, bind only paths hidden by the home/tmp tmpfs (strictly inside
+  `$HOME/` or `/tmp/`), skip ancestors of the writable sandbox/out/config roots, and all mount
+  before the writable binds (so a `$HOME/bin/pnpm` shim cannot ro-bind over `$HOME`, the sandbox or
+  pnpm's store); `XAUTHORITY` is bound read-only after the tmpfs mounts. Regression test:
+  `keeps $HOME hidden while a pnpm shim under $HOME/bin leaves pnpm and the sandbox writable`.
+  The scope-cleanup test now starts a marked long-lived shell (writing a ready file before
+  `sleep 300; exit 0`, so bash cannot tail-exec away the marker) and finds it in the host's
+  `/proc` instead of trusting a namespace-local `$!`; the PID-isolation test keeps a marked
+  long-lived node process alive and asserts the host sees it before invoking the arm. Full
+  `weak-model-run-arm.spec.ts` 6/6.
+
 ## Blocked on
+
+- FPS GPU proof (phase 3 and the fps acceptance criterion): on cachyos-laptop's Intel HD 620 both
+  FPS proof scenarios lose the Wasm Vulkan device and hit `i915 ... GPU HANG: ecode 9:1:85d7fffb`;
+  the Debian laptop Iris Xe lane used by earlier rounds is unreachable from this host (SSH
+  publickey denied). Needs the Iris Xe laptop lane or another supported GPU host.
 
 - lean-pi: `leanpi -p` never calls `McpPool.disconnectAll()` (`src/mcp/client.ts:490` has no
   caller), so a run that connected an MCP server idles to its cap after the last answer (probe:

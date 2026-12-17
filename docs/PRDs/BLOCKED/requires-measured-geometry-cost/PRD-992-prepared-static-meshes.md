@@ -7,7 +7,7 @@ prd_contract: v1
 **Status:** BLOCKED — the 2026-12-16 measurement found the maximum geometry saving inside benchmark noise; reopen when a shipped scene shows it outside noise.
 **Priority:** P1 — Repeated geometry reconstruction can delay the first scene.
 **Complexity:** 8 (HIGH) — 6–10 files, binary layout, ownership and cross-build compatibility.
-**Depends on:** [515](../../done/PRD-515-n10-native-gltf-cooked-assets-and-decoders.md) and [991](../../asset-loading-performance/PRD-991-startup-critical-path.md).
+**Depends on:** [515](../../done/PRD-515-n10-native-gltf-cooked-assets-and-decoders.md) and [991](../requires-physical-device/PRD-991-startup-critical-path.md).
 
 ## Context
 

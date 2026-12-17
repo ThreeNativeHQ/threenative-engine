@@ -1,6 +1,7 @@
 import {
   BoxGeometry,
   Group,
+  InstancedMesh,
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
@@ -58,6 +59,32 @@ describe("the scene-node walk reports what the renderer will act on", () => {
     expect(node?.bounds?.min[1]).toBeCloseTo(0.5, 5);
     expect(node?.geometry?.triangles).toBe(12);
     expect(node?.geometry?.attributes).toContain("uv");
+  });
+
+  test("a mesh whose engine wrapper throws on count is reported without instances, not a runner crash", () => {
+    const { camera, crate, scene } = sceneWithCrate();
+    Object.defineProperty(crate, "count", {
+      get() {
+        throw new Error("TN_ABI_6: get count: TN_NATIVE_UNSUPPORTED Mesh.count");
+      },
+    });
+    const [observed] = observeSceneNodes(scene, camera, [{ name: "crate" }]);
+    expect(observed?.matched).toBe(1);
+    expect(observed?.nodes[0]?.instances).toBeUndefined();
+  });
+
+  test("an instanced mesh still reports its instance count", () => {
+    const scene = new Scene();
+    const instanced = new InstancedMesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial(), 3);
+    instanced.name = "copies";
+    scene.add(instanced);
+    const camera = new PerspectiveCamera(60, 16 / 9, 0.1, 100);
+    camera.position.set(0, 2, 8);
+    camera.lookAt(0, 0, 0);
+    scene.updateMatrixWorld(true);
+    camera.updateMatrixWorld(true);
+    const [observed] = observeSceneNodes(scene, camera, [{ name: "copies" }]);
+    expect(observed?.nodes[0]?.instances).toBe(3);
   });
 
   test("a hidden parent makes a visible mesh invisible, and the walk says so", () => {

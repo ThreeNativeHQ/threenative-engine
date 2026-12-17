@@ -1570,6 +1570,7 @@ set(TN_RUNTIME_SCRIPT_NAMES
     image-bitmap-polyfill
     webtransport-polyfill
     webtransport-stub
+    websocket-polyfill
     install-async-audio-decode
     webcodecs-audio-decoder
     audio-context-constructor
@@ -1643,6 +1644,7 @@ set(MYSTRAL_SOURCES
     src/http/http_client.cpp
     src/http/async_http_client.cpp
     src/webtransport/webtransport.cpp
+    src/websocket/websocket.cpp
     src/fs/async_file.cpp
     src/fs/file_watcher.cpp
     src/audio/audio_context.cpp
@@ -2593,6 +2595,16 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         # same contract `tn_register_blocked_test` already carries for the video recorder.
         tn_register_blocked_test(threenative-webtransport-wire-test "quiche not found")
         tn_register_blocked_test(threenative-webtransport-surface-test "quiche not found")
+    endif()
+
+    # PRD-989: the WebSocket global against an in-process loopback server (POSIX sockets).
+    if(NOT WIN32)
+        add_executable(threenative-websocket-surface-test EXCLUDE_FROM_ALL
+            tests/websocket_surface_test.cpp)
+        target_link_libraries(threenative-websocket-surface-test PRIVATE mystral-runtime)
+        tn_register_contract_test(threenative-websocket-surface-test)
+    else()
+        tn_register_blocked_test(threenative-websocket-surface-test "loopback server uses POSIX sockets")
     endif()
 
     add_executable(threenative-webgpu-bindings-reentrancy-test EXCLUDE_FROM_ALL

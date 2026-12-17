@@ -1,0 +1,276 @@
+{
+  "version": 1,
+  "heldoutSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+  "rows": [
+    {
+      "id": "tuning.platformer.1",
+      "genre": "platformer",
+      "query": "make a side-scrolling platformer game",
+      "kind": "request",
+      "split": "dev",
+      "expect": ["platformer"],
+      "source": "hand-labeled"
+    },
+    {
+      "id": "tuning.platformer.2",
+      "genre": "platformer",
+      "query": "my hero should be able to leap twice before touching the ground",
+      "kind": "mechanic",
+      "split": "dev",
+      "expect": ["CharacterBody3D"],
+      "source": "hand-labeled"
+    },
+    {
+      "id": "tuning.platformer.3",
+      "genre": "platformer",
+      "query": "show my lives as little hearts in the top left corner",
+      "kind": "mechanic",
+      "split": "dev",
+      "expect": ["publishUiState", "Text"],
+      "source": "hand-labeled"
+    },
+    {
+      "id": "tuning.platformer.4",
+      "genre": "platformer",
+      "query": "the camera jams against the wall when I back into a corner",
+      "kind": "mechanic",
+      "split": "dev",
+      "expect": ["SpringArm3D", "FollowCamera3D"],
+      "source": "hand-labeled"
+    },
+    {
+      "id": "tuning.platformer.5",
+      "genre": "platformer",
+      "query": "a burst of dirt when my boots hit the floor",
+      "kind": "mechanic",
+      "split": "dev",
+      "expect": ["createDustCloud", "GPUParticles3D"],
+      "source": "hand-labeled"
+    },
+    {
+      "id": "tuning.platformer.6",
+      "genre": "platformer",
+      "query": "boxes should tumble down the stairs when pushed",
+      "kind": "mechanic",
+      "split": "dev",
+      "expect": ["RigidBody3D"],
+      "source": "hand-labeled"
+    },
+    {
+      "id": "tuning.shooter.1",
+      "genre": "shooter/fps",
+      "query": "make me a battle royale shooter on a big island",
+      "kind": "request",
+      "split": "dev",
+      "expect": ["shooter"],
+      "source": "hand-labeled"
+    },
+    {
+      "id": "tuning.shooter.2",
+      "genre": "shooter/fps",
+      "query": "the cursor should disappear and stay in the window when aiming",
+      "kind": "mechanic",
+      "split": "dev",
+      "expect": ["captureMouse"],
+      "source": "hand-labeled"
+    },
+    {
+      "id": "tuning.shooter.3",
+      "genre": "shooter/fps",
+      "query": "sparks fly from the front of my rifle when I shoot",
+      "kind": "mechanic",
+      "split": "dev",
+      "expect": ["createMuzzleFlash"],
+      "source": "hand-labeled"
+    },
+    {
+      "id": "tuning.shooter.4",
+      "genre": "shooter/fps",
+      "query": "I want glowing lines showing where my bullets traveled",
+      "kind": "mechanic",
+      "split": "dev",
+      "expect": ["TracerPool3D"],
+      "source": "hand-labeled"
+    },
+    {
+      "id": "tuning.shooter.5",
+      "genre": "shooter/fps",
+      "query": "when my shotgun blasts, I need to detect which targets got hit",
+      "kind": "mechanic",
+      "split": "dev",
+      "expect": ["PhysicsDirectSpaceState3D"],
+      "source": "hand-labeled"
+    },
+    {
+      "id": "tuning.shooter.6",
+      "genre": "shooter/fps",
+      "query": "enemies should find their way to me without getting caught on the scenery",
+      "kind": "mechanic",
+      "split": "dev",
+      "expect": ["NavigationAgent3D"],
+      "source": "hand-labeled"
+    },
+    {
+      "id": "tuning.kart.1",
+      "genre": "kart/racing",
+      "query": "make me a Formula 1 style racing game",
+      "kind": "request",
+      "split": "dev",
+      "expect": ["racing"],
+      "source": "hand-labeled"
+    },
+    {
+      "id": "tuning.kart.2",
+      "genre": "kart/racing",
+      "query": "the car should bounce and lean on its wheels when turning",
+      "kind": "mechanic",
+      "split": "dev",
+      "expect": ["VehicleBody3D"],
+      "source": "hand-labeled"
+    },
+    {
+      "id": "tuning.kart.3",
+      "genre": "kart/racing",
+      "query": "the view should zoom out as my speed increases",
+      "kind": "mechanic",
+      "split": "dev",
+      "expect": ["FollowCamera3D"],
+      "source": "hand-labeled"
+    },
+    {
+      "id": "tuning.kart.4",
+      "genre": "kart/racing",
+      "query": "tire smoke should pour out when the car skids",
+      "kind": "mechanic",
+      "split": "dev",
+      "expect": ["GPUParticles3D"],
+      "source": "hand-labeled"
+    },
+    {
+      "id": "tuning.kart.5",
+      "genre": "kart/racing",
+      "query": "a 60 second timer that ends the race",
+      "kind": "mechanic",
+      "split": "dev",
+      "expect": ["Scheduler"],
+      "source": "hand-labeled"
+    },
+    {
+      "id": "tuning.kart.6",
+      "genre": "kart/racing",
+      "query": "rival cars should cruise around the circuit automatically",
+      "kind": "mechanic",
+      "split": "dev",
+      "expect": ["PathFollow3D"],
+      "source": "hand-labeled"
+    },
+    {
+      "id": "tuning.collectathon.1",
+      "genre": "collectathon/adventure",
+      "query": "make me an open collectathon with lots of hidden treasure",
+      "kind": "request",
+      "split": "dev",
+      "expect": ["collectathon"],
+      "source": "hand-labeled"
+    },
+    {
+      "id": "tuning.collectathon.2",
+      "genre": "collectathon/adventure",
+      "query": "make me a fantasy adventure game in the style of Zelda",
+      "kind": "request",
+      "split": "dev",
+      "expect": ["adventure"],
+      "source": "hand-labeled"
+    },
+    {
+      "id": "tuning.collectathon.3",
+      "genre": "collectathon/adventure",
+      "query": "the weapon should leave a blue swoosh behind when I attack",
+      "kind": "mechanic",
+      "split": "dev",
+      "expect": ["createSlashArc"],
+      "source": "hand-labeled"
+    },
+    {
+      "id": "tuning.collectathon.4",
+      "genre": "collectathon/adventure",
+      "query": "a gate that revolves around its hinge when unlocked",
+      "kind": "mechanic",
+      "split": "dev",
+      "expect": ["Joint3D"],
+      "source": "hand-labeled"
+    },
+    {
+      "id": "tuning.collectathon.5",
+      "genre": "collectathon/adventure",
+      "query": "clicking on a chest should open it and let me drag items out",
+      "kind": "mechanic",
+      "split": "dev",
+      "expect": ["PointerEvents3D"],
+      "source": "hand-labeled"
+    },
+    {
+      "id": "tuning.collectathon.6",
+      "genre": "collectathon/adventure",
+      "query": "the character should transition smoothly from jogging to sprinting",
+      "kind": "mechanic",
+      "split": "dev",
+      "expect": ["AnimationComposer"],
+      "source": "hand-labeled"
+    },
+    {
+      "id": "tuning.rain.1",
+      "genre": "rain",
+      "query": "make me a game set in heavy rain",
+      "kind": "request",
+      "split": "dev",
+      "expect": ["rain"],
+      "source": "hand-labeled"
+    },
+    {
+      "id": "tuning.rain.2",
+      "genre": "rain",
+      "query": "raindrops should fall everywhere in my scene",
+      "kind": "mechanic",
+      "split": "dev",
+      "expect": ["createRain", "createStormRain"],
+      "source": "hand-labeled"
+    },
+    {
+      "id": "tuning.rain.3",
+      "genre": "rain",
+      "query": "the sky should go dark and gloomy with a storm",
+      "kind": "mechanic",
+      "split": "dev",
+      "expect": ["createWeatherWorld"],
+      "source": "hand-labeled"
+    },
+    {
+      "id": "tuning.rain.4",
+      "genre": "rain",
+      "query": "a jagged bolt should flash in the clouds during the storm",
+      "kind": "mechanic",
+      "split": "dev",
+      "expect": ["createStormLightning"],
+      "source": "hand-labeled"
+    },
+    {
+      "id": "tuning.rain.5",
+      "genre": "rain",
+      "query": "I want a loud rumble after each lightning bolt",
+      "kind": "mechanic",
+      "split": "dev",
+      "expect": ["createStormAudio"],
+      "source": "hand-labeled"
+    },
+    {
+      "id": "tuning.rain.6",
+      "genre": "rain",
+      "query": "water rings should spread on the pond when a rock drops in",
+      "kind": "mechanic",
+      "split": "dev",
+      "expect": ["RippleField"],
+      "source": "hand-labeled"
+    }
+  ]
+}

@@ -1,5 +1,7 @@
 #include "engine/world/admission/package_loads.h"
 
+#include "mystral/platform/thread_name.h"
+
 #include <algorithm>
 #include <fstream>
 #include <iterator>
@@ -24,6 +26,7 @@ PackageLoads::PackageLoads(CompletionQueue& completions, GpuResources& gpu, uint
     try {
         for (uint32_t i = 0; i < concurrency; ++i)
             workers_.emplace_back([this, poster = poster_]() {
+                mystral::platform::nameThread("tn-bg-load");  // PRD-986: known background work
                 for (;;) {
                     uint64_t id;
                     std::string path;

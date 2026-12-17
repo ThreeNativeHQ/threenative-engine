@@ -20,7 +20,6 @@ import { describeDrops, rollDrops } from "../loot/drops.js";
 import { emitPlaytestEvent } from "../playtest-events.js";
 import { hydrateProgress, loadProgress, saveProgress } from "../progress.js";
 import { createDungeonCamera } from "../render/camera.js";
-import { cloudTextures, primeCloudTextures } from "../render/clouds.js";
 import { createDungeon, isSolid } from "../render/dungeon.js";
 import { setupLighting } from "../render/lighting.js";
 import { createLoadingScreen } from "../render/loading.js";
@@ -32,7 +31,7 @@ import {
   isWebGLFallbackRenderer,
   materialLightingEnabled,
 } from "../render/quality.js";
-import { SKY_OPTIONS, setupSky } from "../render/sky.js";
+import { SKY_OPTIONS, prepareSky, setupSky } from "../render/sky.js";
 import { TouchControls } from "../render/touch-controls.js";
 import {
   type IActionRpgVfxOptions,
@@ -114,8 +113,8 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       SKY_OPTIONS.sky === "photo" ? ctx.assets.texture("sky.jpg") : undefined,
       hydrateProgress(Play.initialState),
     ]);
-    // The cloud noise is the same every run of this build: generate it once, then read it back.
-    primeCloudTextures(await ctx.assets.memo("clouds", () => cloudTextures()));
+    // Sky preparation stays behind the generated sky path, which knows which cloud data it needs.
+    await prepareSky(ctx.assets.memo);
     setupSky(ctx.scene, this.#sky, ctx.renderer.softwareAdapter !== undefined);
     this.#environmentSample = await sampleEnvironment(ctx.renderer.raw, ctx.scene, {
       web: getPlatform().runtime === "web",

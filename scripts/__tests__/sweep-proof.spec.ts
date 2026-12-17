@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { makeTempDir } from "../../test-support/temp-dir.js";
 import { sealedProofHash } from "../make-sandbox";
 import {
+  PROOF_SERVER_TIMEOUT_MS,
   SWEEP_PROOF_REPORT_MAX_BYTES,
   ensureArchiveIndex,
   proofArtifactDirectory,
@@ -46,6 +47,12 @@ async function manifestRoot(
 }
 
 describe("sealed proof runner", () => {
+  it("gives a fresh scaffold's first asset cook time to open its dev server", () => {
+    // The shooter kit's first `pnpm dev` cooks its GLBs and textures before Vite accepts a
+    // connection; a 30 s server-ready timeout killed the pristine control before its first frame.
+    expect(PROOF_SERVER_TIMEOUT_MS).toBeGreaterThanOrEqual(120_000);
+  });
+
   it("keeps proof artifacts under the source with one directory per scenario", async () => {
     const root = await makeTempDir("threenative-proof-artifacts-");
     temporaryRoots.push(root);

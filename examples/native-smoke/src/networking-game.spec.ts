@@ -202,11 +202,13 @@ describe("native-smoke networking snapshot publication", () => {
       endpoint: "wss://game.example.test/connect",
       issuerUrl: "https://issuer.example.test/token",
       playerId: "local-player",
+      transport: "websocket",
     });
 
     try {
       game.enter(store);
       await vi.waitFor(() => expect(state.networkConnected).toBe(true));
+      expect(connectMock.mock.calls.at(-1)?.[1]).toMatchObject({ transport: "websocket" });
       expect(state.networkTransport).toBe("websocket");
       expect(state.networkPeerObserved).toBeUndefined();
       game.update(store);

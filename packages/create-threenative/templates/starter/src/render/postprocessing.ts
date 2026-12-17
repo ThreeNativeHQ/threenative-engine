@@ -35,11 +35,9 @@ interface IPostController {
 const GRADE_TABLE_URL = "grade.cube";
 
 let active: IPostController | undefined;
-/**
- * The table, kept for the page's life. Every scene entry builds a controller, and a restart is an
+/** The table, kept for the page's life. Every scene entry builds a controller, and a restart is an
  * entry: fetching the file again and rebuilding the chain around it compiled the whole graph
- * twice, and the world stayed black behind the HUD for both compiles.
- */
+ * twice, and the world stayed black behind the HUD for both compiles. */
 let cachedTable: IGradeTable | undefined;
 
 /** The starter's game.ts connects its existing completed frame-window callback here. */
@@ -64,11 +62,9 @@ export function setupPost(
       /** Scene-owned material assignments follow the same resolved tier. */
       onTierChanged?: (tier: QualityTier) => void;
       shadows?: boolean; // on or off at every tier; omitted, the tier decides (`tierShadows` in `quality.ts`)
-      /**
-       * The bounded participating medium from `volumetricFog.ts`, built once per graph: a tier change
+      /** The bounded participating medium from `volumetricFog.ts`, built once per graph: a tier change
        * replaces the graph, and a fog controller owns one graph, so it is released and rebuilt here
-       * rather than composed twice. Omit it and the chain starts from the beauty pass unchanged.
-       */
+       * rather than composed twice. Omit it and the chain starts from the beauty pass unchanged. */
       fog?: () => FogMedium | undefined;
       /** `new TracedReflections(root)` once static meshes exist: chrome reflects the scene, not only the screen. */
       reflectionTrace?: NonNullable<Parameters<WorldEnvironment["apply"]>[3]>["reflectionTrace"];
@@ -85,10 +81,8 @@ export function setupPost(
   let temporal: TemporalAAProvider | undefined;
   // The chain's own temporal AA (`temporalAA` in `quality.ts`) reads the engine's live frame, history and jitter.
   let engineTemporal: (() => Record<string, unknown>) | undefined;
-  let observation: Record<string, unknown> = {
-    tier: policy.tier,
-    source: policy.pinned ? "pinned" : "auto",
-  };
+  const initialSource = policy.pinned ? "pinned" : "auto";
+  let observation: Record<string, unknown> = { tier: policy.tier, source: initialSource };
   function apply(): void {
     // Replacement is serialized: no old graph or subscription remains alive beside the new one.
     disposeGraph?.();

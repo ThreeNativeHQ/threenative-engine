@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  type IDeliverySample,
   type IStartupTraceRecord,
+  deliverySpread,
+  logCriticalPath,
   parseHeadersFile,
   parseTracePayloads,
   startupCriticalPath,
@@ -238,5 +241,108 @@ describe("load-bench startup critical path", () => {
     );
     expect(background.blockingMs).toBe(base.blockingMs);
     expect(background.unexplainedMs).toBe(base.unexplainedMs);
+  });
+});
+
+describe("load-bench delivery budgets (PRD-1001)", () => {
+  const identity = {
+    adapter: "nvidia/turing",
+    commit: "246dc4b72d",
+    distSha256: "aaaaaaaaaaaa",
+    host: "desktop",
+    kit: "starter",
+    network: "20000:40",
+    viewport: "1280x720",
+  };
+  const visit = (bodyBytes: number) => ({
+    bodyBytes,
+    pendingBytes: 0,
+    pendingRequests: 0,
+    requests: 12,
+    serverBytes: bodyBytes,
+  });
+  const sample = (first: number, repeat: number, over: Partial<typeof identity> = {}) =>
+    ({
+      first: visit(first),
+      identity: { ...identity, ...over },
+      repeat: visit(repeat),
+    }) satisfies IDeliverySample;
+  const pairs = (): [IDeliverySample, IDeliverySample][] =>
+    [0, 1, 2, 3, 4].map((n) => [sample(1000 + n, 40), sample(1000 + n + (n % 2), 40 + n)]);
+
+  it("pins the median and the largest same-build difference per metric", () => {
+    const spread = deliverySpread(pairs());
+    expect(spread.first.bodyBytes).toEqual({ median: 1002, spread: 1 });
+    expect(spread.repeat.bodyBytes).toEqual({ median: 40, spread: 4 });
+  });
+
+  it("refuses fewer than five pairs and a pair with a missing sample", () => {
+    expect(() => deliverySpread(pairs().slice(0, 4))).toThrow(/TN_LOAD_BENCH_PAIRS/u);
+    const truncated = pairs();
+    truncated[2] = [truncated[2]?.[0] as IDeliverySample, {} as IDeliverySample];
+    expect(() => deliverySpread(truncated)).toThrow(/TN_LOAD_BENCH_SAMPLE/u);
+    const noRepeat = pairs();
+    (noRepeat[1]?.[1] as { repeat?: unknown }).repeat = undefined;
+    expect(() => deliverySpread(noRepeat)).toThrow(/TN_LOAD_BENCH_SAMPLE/u);
+  });
+
+  it("refuses a non-finite byte count instead of reading it as zero", () => {
+    const bad = pairs();
+    (bad[0]?.[0] as { first: { bodyBytes: number } }).first.bodyBytes = Number.NaN;
+    expect(() => deliverySpread(bad)).toThrow(/TN_LOAD_BENCH_SAMPLE/u);
+  });
+
+  it("refuses a control pair whose build or conditions differ", () => {
+    for (const field of ["distSha256", "commit", "adapter", "network", "kit", "host"] as const) {
+      const mismatched = pairs();
+      mismatched[3] = [sample(1000, 40), sample(1000, 40, { [field]: "other" })];
+      expect(() => deliverySpread(mismatched), field).toThrow(/TN_LOAD_BENCH_IDENTITY/u);
+    }
+  });
+
+  it("refuses pairs measured on different builds", () => {
+    const drift = pairs();
+    drift[4] = [
+      sample(1000, 40, { distSha256: "bbbbbbbbbbbb" }),
+      sample(1000, 40, { distSha256: "bbbbbbbbbbbb" }),
+    ];
+    expect(() => deliverySpread(drift)).toThrow(/TN_LOAD_BENCH_IDENTITY/u);
+  });
+
+  it("refuses a visit whose client bytes disagree with the server request log", () => {
+    const off = pairs();
+    (off[0]?.[0] as { first: { serverBytes: number } }).first.serverBytes = 5;
+    expect(() => deliverySpread(off)).toThrow(/TN_LOAD_BENCH_RECONCILE/u);
+  });
+});
+
+describe("load-bench native player log", () => {
+  const line = (record: Record<string, unknown>) =>
+    `TN_ASSET:${JSON.stringify({ clock: "performance", ...record })}`;
+
+  it("reads TN_ASSET records and the TN_ASSET_REVEAL marker from one player log", () => {
+    const log = [
+      "TN_PLAYER boot",
+      line({ endMs: 300, id: 1, parent: "reveal", stage: "asset", startMs: 100 }),
+      line({ endMs: 250, id: 2, parent: 1, stage: "parse", startMs: 200 }),
+      line({ endMs: 700, id: 3, parent: "reveal", stage: "compile", startMs: 500 }),
+      line({ endMs: 2000, id: 4, stage: "asset", startMs: 1500 }),
+      `TN_ASSET_REVEAL:${JSON.stringify({ clock: "performance", readyMs: 1000 })}`,
+    ].join("\n");
+    expect(logCriticalPath(log)).toMatchObject({
+      blockingMs: 400,
+      revealMs: 1000,
+      stageMs: { asset: 200, compile: 200, parse: 50 },
+      unexplainedMs: 600,
+    });
+  });
+
+  it("fails closed on a log without a reveal or without trace records", () => {
+    expect(() => logCriticalPath(line({ endMs: 2, id: 1, startMs: 1 }))).toThrow(
+      /TN_LOAD_BENCH_TRACE_REVEAL/,
+    );
+    expect(() => logCriticalPath('TN_ASSET_REVEAL:{"clock":"performance","readyMs":5}')).toThrow(
+      /TN_LOAD_BENCH_TRACE_MISSING/,
+    );
   });
 });

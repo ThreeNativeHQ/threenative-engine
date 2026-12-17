@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 const {
   countEvaluatedAssertions,
   addBrowserProcessMarker,
+  nativeHostOutput,
   parseNetworkingCpuSamples,
   parseNetworkingMetrics,
   summarizeCombinedNetworkingCpu,
@@ -74,6 +75,18 @@ describe("networking proof contract", () => {
     ]);
   });
 
+  it("reads native transport samples from the decoded host console, not the escaped report", () => {
+    const raw =
+      'TN_HOST_GAP:{"frames":2,"samples":[{"frame":11,"webtransportMs":0.25},{"frame":12,"webtransportMs":0.5}]}';
+    // The desktop playtest CLI prints its report on stdout, and the report quotes console lines.
+    const stdout = JSON.stringify({ console: [{ text: raw }] }, null, 2);
+    const output = nativeHostOutput({ stderr: "", stdout }, raw);
+    expect(parseNetworkingCpuSamples(output, "subject")).toHaveLength(2);
+    expect(
+      parseNetworkingCpuSamples(nativeHostOutput({ stderr: "", stdout: raw }, ""), "s"),
+    ).toHaveLength(2);
+  });
+
   it("rejects missing or duplicated frame samples", () => {
     expect(() =>
       parseNetworkingCpuSamples(
@@ -137,6 +150,21 @@ describe("networking proof contract", () => {
       expectedTransport: "quic",
     };
     expect(() => validateNetworkingProofConfig(value)).toThrow(/expectedTransport/u);
+  });
+
+  it("accepts a forced client transport and rejects an unknown one", () => {
+    const value = config({
+      subject: {
+        args: ["--scenario", "subject.playtest.json"],
+        assetDir: "/tmp/networking-subject",
+        expectedTransport: "websocket",
+        playerId: "alpha",
+        transport: "websocket",
+      },
+    });
+    expect(validateNetworkingProofConfig(value).subject.transport).toBe("websocket");
+    value.subject = { ...(value.subject as Record<string, unknown>), transport: "quic" };
+    expect(() => validateNetworkingProofConfig(value)).toThrow(/transport must be auto/u);
   });
 
   it("parses real clock, age, action, drop, and JS CPU samples", () => {

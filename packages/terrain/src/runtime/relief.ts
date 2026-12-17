@@ -112,6 +112,59 @@ function assemble(source: IReliefField, packed?: Uint16Array) {
   }
   return pixels;
 }
+const DEGREES = Math.PI / 180;
+
+function clamp(value: number, limit: number): number {
+  return Math.min(limit - 1, Math.max(0, value));
+}
+
+function band(edge0: number, edge1: number, value: number): number {
+  const t = Math.max(0, Math.min(1, (value - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/** Slope in radians at every cell of a `columns` x `rows` grid at `cell` metres. */
+function slopesOf(
+  at: (row: number, column: number) => number,
+  columns: number,
+  rows: number,
+  cell: number,
+): Float32Array {
+  const slopes = new Float32Array(columns * rows);
+  for (let row = 0; row < rows; row++)
+    for (let column = 0; column < columns; column++)
+      slopes[row * columns + column] = Math.atan(
+        Math.hypot(
+          (at(row, column + 1) - at(row, column - 1)) / (2 * cell),
+          (at(row + 1, column) - at(row - 1, column)) / (2 * cell),
+        ),
+      );
+  return slopes;
+}
+
+/**
+ * The steepness of the highest ground within 3 `step` cells of (row, column) that stands 8 m above
+ * `height`: talus under a face steeper than about 45 degrees within 30 m uphill.
+ */
+function faceAbove(
+  at: (row: number, column: number) => number,
+  slopeOf: (row: number, column: number) => number,
+  row: number,
+  column: number,
+  step: number,
+  height: number,
+): number {
+  let cliff = 0;
+  for (let dr = -3; dr <= 3; dr++)
+    for (let dc = -3; dc <= 3; dc++)
+      if (at(row + dr * step, column + dc * step) > height + 8)
+        cliff = Math.max(
+          cliff,
+          band(42 * DEGREES, 50 * DEGREES, slopeOf(row + dr * step, column + dc * step)),
+        );
+  return cliff;
+}
+
 /**
  * Normal, hollow and talus texels for a `columns` x `rows` height grid at `cell` metres, written
  * into the atlas from column `x0`. The talus and hollow reach are in metres, so a 4 m grid reads
@@ -127,27 +180,10 @@ export function writeRelief(
   heights: ArrayLike<number>,
 ): void {
   const at = (row: number, column: number): number =>
-    heights[
-      Math.min(rows - 1, Math.max(0, row)) * columns + Math.min(columns - 1, Math.max(0, column))
-    ] as number;
-  const slopes = new Float32Array(columns * rows);
-  for (let row = 0; row < rows; row++)
-    for (let column = 0; column < columns; column++)
-      slopes[row * columns + column] = Math.atan(
-        Math.hypot(
-          (at(row, column + 1) - at(row, column - 1)) / (2 * cell),
-          (at(row + 1, column) - at(row - 1, column)) / (2 * cell),
-        ),
-      );
-  const slopeAt = (row: number, column: number): number =>
-    slopes[
-      Math.min(rows - 1, Math.max(0, row)) * columns + Math.min(columns - 1, Math.max(0, column))
-    ] as number;
-  const degrees = Math.PI / 180;
-  const band = (edge0: number, edge1: number, value: number): number => {
-    const t = Math.max(0, Math.min(1, (value - edge0) / (edge1 - edge0)));
-    return t * t * (3 - 2 * t);
-  };
+    heights[clamp(row, rows) * columns + clamp(column, columns)] as number;
+  const slopes = slopesOf(at, columns, rows, cell);
+  const slopeOf = (row: number, column: number): number =>
+    slopes[clamp(row, rows) * columns + clamp(column, columns)] as number;
   // The 9.8 m collar measured a hollow across 2 cells and talus within 3 cells; keep those metres.
   const span = Math.max(2, Math.round(19.6 / cell));
   const step = Math.max(1, Math.round(9.8 / cell));
@@ -165,27 +201,67 @@ export function writeRelief(
           at(row + span, column) -
           4 * height) /
         (span * cell) ** 2;
-      const slope = slopes[row * columns + column] as number;
+      const slope = slopeOf(row, column);
       const talus =
-        band(22 * degrees, 28 * degrees, slope) * (1 - band(38 * degrees, 44 * degrees, slope));
-      // Talus lies at 25-40 degrees under a face steeper than about 45 degrees within 30 m uphill.
+        band(22 * DEGREES, 28 * DEGREES, slope) * (1 - band(38 * DEGREES, 44 * DEGREES, slope));
       // Off talus the product is 0 whatever the face: the 7x7 scan ran for every texel and cost most
       // of 1.85 s of the forest load.
-      let cliffAbove = 0;
-      if (talus > 0)
-        for (let dr = -3; dr <= 3; dr++)
-          for (let dc = -3; dc <= 3; dc++)
-            if (at(row + dr * step, column + dc * step) > height + 8)
-              cliffAbove = Math.max(
-                cliffAbove,
-                band(42 * degrees, 50 * degrees, slopeAt(row + dr * step, column + dc * step)),
-              );
+      const cliff = talus > 0 ? faceAbove(at, slopeOf, row, column, step, height) : 0;
       const texel = (row * width + x0 + column) * 4;
       pixels[texel] = DataUtils.toHalfFloat(-dx / length);
       pixels[texel + 1] = DataUtils.toHalfFloat(-dz / length);
       pixels[texel + 2] = DataUtils.toHalfFloat(Math.max(-1, Math.min(1, laplacian * 20)));
-      pixels[texel + 3] = DataUtils.toHalfFloat(talus * cliffAbove);
+      pixels[texel + 3] = DataUtils.toHalfFloat(talus * cliff);
     }
+}
+
+/** The clamped `radius` neighbourhood of (x, y), with the cell offsets it starts at. */
+function windowOf(
+  heights: ArrayLike<number>,
+  columns: number,
+  rows: number,
+  cell: number,
+  x: number,
+  y: number,
+  radius: number,
+) {
+  const left = Math.max(0, x - radius);
+  const top = Math.max(0, y - radius);
+  const width = Math.min(columns, x + radius + 1) - left;
+  const height = Math.min(rows, y + radius + 1) - top;
+  const window = Float64Array.from(
+    { length: width * height },
+    (_, i) => heights[(top + Math.floor(i / width)) * columns + left + (i % width)] as number,
+  );
+  return { window, width, height, cell, left, top };
+}
+
+function closeEnough(a: number, b: number, tolerance: number): boolean {
+  return (
+    a === b ||
+    (tolerance > 0 &&
+      Math.abs(DataUtils.fromHalfFloat(a) - DataUtils.fromHalfFloat(b)) <= tolerance)
+  );
+}
+
+function compareRelief(
+  pixels: Uint16Array,
+  base: number,
+  columns: number,
+  x: number,
+  y: number,
+  expected: Uint16Array,
+  width: number,
+  left: number,
+  top: number,
+  tolerance: number,
+): void {
+  for (let channel = 0; channel < 4; channel++) {
+    const actual = pixels[base + 4 * (y * columns + x) + channel];
+    const wanted = expected[4 * ((y - top) * width + x - left) + channel];
+    if (actual === undefined || wanted === undefined || !closeEnough(actual, wanted, tolerance))
+      throw new Error(`Relief mismatch at ${x},${y} channel ${channel}`);
+  }
 }
 
 // Compare a 3x3 spread including the clamped edges, retaining the full slope and talus neighbourhood.
@@ -203,30 +279,18 @@ export function checkRelief(
     );
     for (const y of [0, rows >> 1, rows - 1])
       for (const x of [0, columns >> 1, columns - 1]) {
-        const left = Math.max(0, x - radius);
-        const top = Math.max(0, y - radius);
-        const w = Math.min(columns, x + radius + 1) - left;
-        const h = Math.min(rows, y + radius + 1) - top;
-        const window = Float64Array.from(
-          { length: w * h },
-          (_, i) => heights[(top + Math.floor(i / w)) * columns + left + (i % w)] as number,
+        const { window, width, height, left, top } = windowOf(
+          heights,
+          columns,
+          rows,
+          cell,
+          x,
+          y,
+          radius,
         );
-        const expected = new Uint16Array(4 * w * h);
-        writeRelief(expected, w, 0, w, h, cell, window);
-        for (let c = 0; c < 4; c++) {
-          const a = pixels[base + 4 * (y * columns + x) + c];
-          const b = expected[4 * ((y - top) * w + x - left) + c];
-          if (
-            a === undefined ||
-            b === undefined ||
-            (a !== b &&
-              !(
-                tolerance > 0 &&
-                Math.abs(DataUtils.fromHalfFloat(a) - DataUtils.fromHalfFloat(b)) <= tolerance
-              ))
-          )
-            throw new Error(`Relief mismatch at ${x},${y} channel ${c}`);
-        }
+        const expected = new Uint16Array(4 * width * height);
+        writeRelief(expected, width, 0, width, height, cell, window);
+        compareRelief(pixels, base, columns, x, y, expected, width, left, top, tolerance);
       }
     base += 4 * columns * rows;
   }
