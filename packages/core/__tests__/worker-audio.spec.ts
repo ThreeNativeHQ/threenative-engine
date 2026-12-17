@@ -283,10 +283,12 @@ describe("remote audio for a worker game (PRD-752)", () => {
     expect(gain.value).toBe(1);
     expect(gain.defaultValue).toBe(1);
     gain.value = 0.75;
-    await tick();
-    expect(gain.value).toBe(0.75);
-    expect(gain.minValue).toBe(-2);
-    expect(gain.maxValue).toBe(2);
+    // The page's param bounds cross the port after the get; a loaded runner can take longer than one tick.
+    await vi.waitFor(() => {
+      expect(gain.value).toBe(0.75);
+      expect(gain.minValue).toBe(-2);
+      expect(gain.maxValue).toBe(2);
+    });
     expect(() => Reflect.get(gain, "missingScalar")).toThrow(/unknown.*missingScalar/i);
   });
 

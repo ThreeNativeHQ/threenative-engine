@@ -24,5 +24,7 @@ describe("Scriptw native API parity audit", () => {
       expect(report.summary.layer1C_downcastAndNullTraps).toBe(0);
       expect(report.summary.layer2A_invalidTslOps).toBe(0);
     }
-  }, 30_000);
+    // The audit walks the native TSL surface; a quiet tn-local run measured 28 s, so 30 s was a
+    // schedule and one loaded runner timed it out. Keep headroom for the hang detector.
+  }, 180_000);
 });
