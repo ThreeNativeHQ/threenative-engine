@@ -1,6 +1,12 @@
 /**
  * WebSocket API (native client). See mystral/websocket/websocket.h.
  *
+ * The `__ws*` bridge, the event queue and JS dispatch are shared. A backend owns
+ * the sockets and feeds that queue; processEvents dispatches it on the main thread.
+ *
+ * Android backend: `TnWebSocket.java` (RFC 6455 over the platform's TLS), reached
+ * over JNI; its threads report through a locked queue drained here (PRD-989 phase 2).
+ *
  * Desktop backend: libcurl WebSocket. Each socket is one easy handle with
  * CURLOPT_CONNECT_ONLY = 2 on a shared multi handle, so DNS, TCP, TLS and the
  * HTTP upgrade run without blocking the game thread. libcurl requires a
@@ -10,13 +16,22 @@
 
 #include "mystral/websocket/websocket.h"
 
-#if !defined(MYSTRAL_HTTP_FOUNDATION) && !defined(MYSTRAL_HTTP_ANDROID)
+#if !defined(MYSTRAL_HTTP_FOUNDATION)
 
 #include "mystral/js/engine.h"
 #include "runtime_scripts.h"
 
-#include <curl/curl.h>
+#if defined(MYSTRAL_HTTP_ANDROID)
+#include <SDL3/SDL_system.h>
+#include <jni.h>
 
+#include <functional>
+#include <mutex>
+#else
+#include <curl/curl.h>
+#endif
+
+#include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <cstdint>
@@ -43,8 +58,6 @@ constexpr int kCloseTooBig = 1009;
 constexpr auto kCloseHandshakeTimeout = std::chrono::seconds(3);
 // One received message may not grow past this; the socket closes with 1009 instead.
 constexpr size_t kMaxMessageBytes = 16u * 1024u * 1024u;
-// Bounded receive work per socket per frame, so a flood cannot stall a frame.
-constexpr int kRecvCallsPerTick = 512;
 
 enum class EventType { Open, Message, Error, Close };
 
@@ -56,6 +69,21 @@ struct Event {
     int code = 0;
     std::string text;   // Open: protocol. Error: message. Close: reason.
 };
+
+std::deque<Event> g_events;  // main thread only
+uint32_t g_nextId = 1;
+
+js::Engine* g_engine = nullptr;
+js::JSValueHandle g_dispatch{};
+bool g_hasDispatch = false;
+
+#if !defined(MYSTRAL_HTTP_ANDROID)
+// ---------------------------------------------------------------------------
+// Desktop backend: libcurl
+// ---------------------------------------------------------------------------
+
+// Bounded receive work per socket per frame, so a flood cannot stall a frame.
+constexpr int kRecvCallsPerTick = 512;
 
 struct Outbound {
     std::vector<uint8_t> bytes;
@@ -85,13 +113,7 @@ struct Socket {
 
 CURLM* g_multi = nullptr;
 std::map<uint32_t, std::unique_ptr<Socket>> g_sockets;
-std::deque<Event> g_events;
-uint32_t g_nextId = 1;
 bool g_curlHasWs = false;
-
-js::Engine* g_engine = nullptr;
-js::JSValueHandle g_dispatch{};
-bool g_hasDispatch = false;
 
 bool curlSupportsWebSocket() {
     const curl_version_info_data* info = curl_version_info(CURLVERSION_NOW);
@@ -286,41 +308,19 @@ void releaseSocket(Socket& s) {
     s.easy = nullptr;
 }
 
-void dispatch(const Event& e) {
-    if (!g_engine || !g_hasDispatch) return;
-    std::vector<js::JSValueHandle> args;
-    args.push_back(g_engine->newNumber(e.id));
-    switch (e.type) {
-        case EventType::Open:
-            args.push_back(g_engine->newString("open"));
-            args.push_back(g_engine->newString(e.text.c_str()));
-            break;
-        case EventType::Message:
-            args.push_back(g_engine->newString("message"));
-            args.push_back(g_engine->createUint8Array(e.data.data(), e.data.size()));
-            args.push_back(g_engine->newBoolean(e.flag));
-            break;
-        case EventType::Error:
-            args.push_back(g_engine->newString("error"));
-            args.push_back(g_engine->newString(e.text.c_str()));
-            break;
-        case EventType::Close:
-            args.push_back(g_engine->newString("close"));
-            args.push_back(g_engine->newNumber(e.code));
-            args.push_back(g_engine->newString(e.text.c_str()));
-            args.push_back(g_engine->newBoolean(e.flag));
-            break;
-    }
-    js::JSValueGuard receiver(*g_engine, g_engine->newUndefined());
-    js::JSValueGuard result(*g_engine, g_engine->call(g_dispatch, receiver.get(), args));
-    for (auto argument : args) g_engine->freeHandle(argument);
-    if (g_engine->hasException())
-        std::cerr << "[WebSocket] dispatch threw: " << g_engine->getException() << std::endl;
+bool backendAvailable() {
+    g_curlHasWs = curlSupportsWebSocket();
+    if (!g_curlHasWs)
+        std::cout << "[WebSocket] libcurl has no ws/wss support; WebSocket not installed" << std::endl;
+    return g_curlHasWs;
 }
 
-}  // namespace
+size_t bufferedAmount(uint32_t id) {
+    auto it = g_sockets.find(id);
+    return it == g_sockets.end() ? 0 : it->second->queuedPayloadBytes;
+}
 
-void processEvents() {
+void backendPoll() {
     if (g_multi && !g_sockets.empty()) {
         int running = 0;
         curl_multi_perform(g_multi, &running);
@@ -366,22 +366,208 @@ void processEvents() {
             ++it;
         }
     }
+}
+
+bool backendActive() { return !g_sockets.empty(); }
+
+void backendShutdown() {
+    for (auto& [id, sp] : g_sockets) releaseSocket(*sp);
+    g_sockets.clear();
+    if (g_multi) {
+        curl_multi_cleanup(g_multi);
+        g_multi = nullptr;
+    }
+}
+
+#else
+// ---------------------------------------------------------------------------
+// Android backend: TnWebSocket.java over JNI
+// ---------------------------------------------------------------------------
+
+struct AndroidSocket {
+    bool open = false;
+    bool closeRequested = false;
+    size_t queuedPayloadBytes = 0;  // bufferedAmount: sent by JS, not yet written by Java
+};
+
+/** Process-lifetime: Java threads may still report after the runtime shut down. */
+struct AndroidState {
+    std::mutex mutex;
+    std::deque<Event> pending;  // written by Java threads, drained on the main thread
+    std::map<uint32_t, AndroidSocket> sockets;
+};
+
+AndroidState& android() {
+    static auto* state = new AndroidState();
+    return *state;
+}
+
+/** Calls `MystralActivity.<name>` on the runtime thread; false when the JVM is unreachable. */
+bool callActivity(const char* name, const char* signature,
+                  const std::function<void(JNIEnv*, jobject, jmethodID)>& call) {
+    auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
+    if (env == nullptr || activity == nullptr) return false;
+    jclass type = env->GetObjectClass(activity);
+    jmethodID method = type == nullptr ? nullptr : env->GetMethodID(type, name, signature);
+    bool ok = false;
+    if (method != nullptr) {
+        call(env, activity, method);
+        ok = env->ExceptionCheck() == JNI_FALSE;
+    }
+    if (env->ExceptionCheck() != JNI_FALSE) env->ExceptionClear();
+    if (type != nullptr) env->DeleteLocalRef(type);
+    env->DeleteLocalRef(activity);
+    return ok;
+}
+
+void pushEvent(Event event) {
+    std::lock_guard lock(android().mutex);
+    android().pending.push_back(std::move(event));
+}
+
+uint32_t connectSocket(const std::string& url, const std::string& protocols) {
+    if (url.rfind("ws://", 0) != 0 && url.rfind("wss://", 0) != 0) return 0;
+    const uint32_t id = g_nextId++;
+    {
+        std::lock_guard lock(android().mutex);
+        android().sockets[id] = {};
+    }
+    const bool started = callActivity("openWebSocket", "(ILjava/lang/String;Ljava/lang/String;)V",
+        [&](JNIEnv* env, jobject activity, jmethodID method) {
+            jstring urlText = env->NewStringUTF(url.c_str());
+            jstring protocolText = env->NewStringUTF(protocols.c_str());
+            env->CallVoidMethod(activity, method, static_cast<jint>(id), urlText, protocolText);
+            env->DeleteLocalRef(protocolText);
+            env->DeleteLocalRef(urlText);
+        });
+    if (!started) {
+        pushEvent({id, EventType::Error, {}, false, 0, "the Android WebSocket bridge is unavailable"});
+        pushEvent({id, EventType::Close, {}, false, kCloseAbnormal, ""});
+    }
+    return id;
+}
+
+int sendMessage(uint32_t id, const uint8_t* data, size_t length, bool text) {
+    {
+        std::lock_guard lock(android().mutex);
+        auto it = android().sockets.find(id);
+        if (it == android().sockets.end() || !it->second.open || it->second.closeRequested) return -1;
+        it->second.queuedPayloadBytes += length;
+    }
+    callActivity("sendWebSocket", "(I[BZ)V", [&](JNIEnv* env, jobject activity, jmethodID method) {
+        jbyteArray payload = env->NewByteArray(static_cast<jsize>(length));
+        env->SetByteArrayRegion(payload, 0, static_cast<jsize>(length), reinterpret_cast<const jbyte*>(data));
+        env->CallVoidMethod(activity, method, static_cast<jint>(id), payload, text ? JNI_TRUE : JNI_FALSE);
+        env->DeleteLocalRef(payload);
+    });
+    return 0;
+}
+
+void closeSocket(uint32_t id, int code, const std::string& reason) {
+    {
+        std::lock_guard lock(android().mutex);
+        auto it = android().sockets.find(id);
+        if (it == android().sockets.end() || it->second.closeRequested) return;
+        it->second.closeRequested = true;
+    }
+    callActivity("closeWebSocket", "(IILjava/lang/String;)V", [&](JNIEnv* env, jobject activity, jmethodID method) {
+        jstring reasonText = env->NewStringUTF(reason.c_str());
+        env->CallVoidMethod(activity, method, static_cast<jint>(id), static_cast<jint>(code), reasonText);
+        env->DeleteLocalRef(reasonText);
+    });
+}
+
+bool backendAvailable() { return true; }
+
+size_t bufferedAmount(uint32_t id) {
+    std::lock_guard lock(android().mutex);
+    auto it = android().sockets.find(id);
+    return it == android().sockets.end() ? 0 : it->second.queuedPayloadBytes;
+}
+
+void backendPoll() {
+    std::lock_guard lock(android().mutex);
+    for (Event& e : android().pending) {
+        auto it = android().sockets.find(e.id);
+        if (it == android().sockets.end()) continue;
+        if (e.type == EventType::Open) it->second.open = true;
+        if (e.type == EventType::Close) android().sockets.erase(it);
+        g_events.push_back(std::move(e));
+    }
+    android().pending.clear();
+}
+
+bool backendActive() {
+    std::lock_guard lock(android().mutex);
+    return !android().sockets.empty();
+}
+
+void backendShutdown() {
+    callActivity("closeAllWebSockets", "()V", [](JNIEnv* env, jobject activity, jmethodID method) {
+        env->CallVoidMethod(activity, method);
+    });
+    std::lock_guard lock(android().mutex);
+    android().sockets.clear();
+    android().pending.clear();
+}
+
+std::string javaString(JNIEnv* env, jstring value) {
+    if (value == nullptr) return {};
+    const char* chars = env->GetStringUTFChars(value, nullptr);
+    std::string text = chars == nullptr ? "" : chars;
+    if (chars != nullptr) env->ReleaseStringUTFChars(value, chars);
+    return text;
+}
+#endif  // backend
+
+void dispatch(const Event& e) {
+    if (!g_engine || !g_hasDispatch) return;
+    std::vector<js::JSValueHandle> args;
+    args.push_back(g_engine->newNumber(e.id));
+    switch (e.type) {
+        case EventType::Open:
+            args.push_back(g_engine->newString("open"));
+            args.push_back(g_engine->newString(e.text.c_str()));
+            break;
+        case EventType::Message:
+            args.push_back(g_engine->newString("message"));
+            args.push_back(g_engine->createUint8Array(e.data.data(), e.data.size()));
+            args.push_back(g_engine->newBoolean(e.flag));
+            break;
+        case EventType::Error:
+            args.push_back(g_engine->newString("error"));
+            args.push_back(g_engine->newString(e.text.c_str()));
+            break;
+        case EventType::Close:
+            args.push_back(g_engine->newString("close"));
+            args.push_back(g_engine->newNumber(e.code));
+            args.push_back(g_engine->newString(e.text.c_str()));
+            args.push_back(g_engine->newBoolean(e.flag));
+            break;
+    }
+    js::JSValueGuard receiver(*g_engine, g_engine->newUndefined());
+    js::JSValueGuard result(*g_engine, g_engine->call(g_dispatch, receiver.get(), args));
+    for (auto argument : args) g_engine->freeHandle(argument);
+    if (g_engine->hasException())
+        std::cerr << "[WebSocket] dispatch threw: " << g_engine->getException() << std::endl;
+}
+
+}  // namespace
+
+void processEvents() {
+    backendPoll();
     // Dispatch after the backend pass: listeners may send or close re-entrantly.
     std::deque<Event> events;
     events.swap(g_events);
     for (const Event& e : events) dispatch(e);
 }
 
-bool hasActiveSessions() { return !g_sockets.empty(); }
+bool hasActiveSessions() { return backendActive(); }
 
 void shutdown() {
-    for (auto& [id, sp] : g_sockets) releaseSocket(*sp);
-    g_sockets.clear();
+    backendShutdown();
     g_events.clear();
-    if (g_multi) {
-        curl_multi_cleanup(g_multi);
-        g_multi = nullptr;
-    }
     if (g_hasDispatch && g_engine) {
         g_engine->freeHandle(g_dispatch);
         g_hasDispatch = false;
@@ -390,12 +576,8 @@ void shutdown() {
 
 bool initBindings(js::Engine* engine) {
     g_engine = engine;
-    g_curlHasWs = curlSupportsWebSocket();
-    if (!g_curlHasWs) {
-        // No backend: install no global, so core/net keeps its WebTransport-only path.
-        std::cout << "[WebSocket] libcurl has no ws/wss support; WebSocket not installed" << std::endl;
-        return true;
-    }
+    // No backend: install no global, so core/net keeps its WebTransport-only path.
+    if (!backendAvailable()) return true;
 
     engine->setGlobalProperty("__wsConnect",
         engine->newFunction("__wsConnect", [](void*, const std::vector<js::JSValueHandle>& args) {
@@ -417,9 +599,8 @@ bool initBindings(js::Engine* engine) {
     engine->setGlobalProperty("__wsBufferedAmount",
         engine->newFunction("__wsBufferedAmount", [](void*, const std::vector<js::JSValueHandle>& args) {
             if (args.empty()) return g_engine->newNumber(0);
-            auto it = g_sockets.find(static_cast<uint32_t>(g_engine->toNumber(args[0])));
             return g_engine->newNumber(
-                it == g_sockets.end() ? 0.0 : static_cast<double>(it->second->queuedPayloadBytes));
+                static_cast<double>(bufferedAmount(static_cast<uint32_t>(g_engine->toNumber(args[0])))));
         }));
 
     engine->setGlobalProperty("__wsClose",
@@ -450,7 +631,47 @@ bool initBindings(js::Engine* engine) {
 }  // namespace websocket
 }  // namespace mystral
 
-#else  // mobile: no backend yet
+#if defined(MYSTRAL_HTTP_ANDROID)
+// Called on TnWebSocket's reader and writer threads; they only enqueue.
+extern "C" {
+
+JNIEXPORT void JNICALL Java_com_threenative_runtime_TnWebSocket_nativeOpen(
+    JNIEnv* env, jclass, jint id, jstring protocol) {
+    using namespace mystral::websocket;
+    pushEvent({static_cast<uint32_t>(id), EventType::Open, {}, false, 0, javaString(env, protocol)});
+}
+
+JNIEXPORT void JNICALL Java_com_threenative_runtime_TnWebSocket_nativeMessage(
+    JNIEnv* env, jclass, jint id, jbyteArray data, jboolean text) {
+    using namespace mystral::websocket;
+    std::vector<uint8_t> bytes(static_cast<size_t>(env->GetArrayLength(data)));
+    env->GetByteArrayRegion(data, 0, static_cast<jsize>(bytes.size()), reinterpret_cast<jbyte*>(bytes.data()));
+    pushEvent({static_cast<uint32_t>(id), EventType::Message, std::move(bytes), text == JNI_TRUE, 0, {}});
+}
+
+JNIEXPORT void JNICALL Java_com_threenative_runtime_TnWebSocket_nativeDrained(
+    JNIEnv*, jclass, jint id, jint bytes) {
+    using namespace mystral::websocket;
+    std::lock_guard lock(android().mutex);
+    auto it = android().sockets.find(static_cast<uint32_t>(id));
+    if (it == android().sockets.end()) return;
+    const auto drained = static_cast<size_t>(bytes);
+    it->second.queuedPayloadBytes -= std::min(drained, it->second.queuedPayloadBytes);
+}
+
+JNIEXPORT void JNICALL Java_com_threenative_runtime_TnWebSocket_nativeClosed(
+    JNIEnv* env, jclass, jint id, jint code, jstring reason, jboolean clean, jstring error) {
+    using namespace mystral::websocket;
+    const auto socket = static_cast<uint32_t>(id);
+    const std::string message = javaString(env, error);
+    if (!message.empty()) pushEvent({socket, EventType::Error, {}, false, 0, message});
+    pushEvent({socket, EventType::Close, {}, clean == JNI_TRUE, static_cast<int>(code), javaString(env, reason)});
+}
+
+}  // extern "C"
+#endif
+
+#else  // iOS: NSURLSessionWebSocketTask stays deferred by the owner (PRD-359)
 
 namespace mystral {
 namespace websocket {

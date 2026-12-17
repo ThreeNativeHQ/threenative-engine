@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 const {
   countEvaluatedAssertions,
   addBrowserProcessMarker,
+  nativeHostOutput,
   parseNetworkingCpuSamples,
   parseNetworkingMetrics,
   summarizeCombinedNetworkingCpu,
@@ -72,6 +73,18 @@ describe("networking proof contract", () => {
       { frame: 11, webtransportMs: 0.25 },
       { frame: 12, webtransportMs: 0.5 },
     ]);
+  });
+
+  it("reads native transport samples from the decoded host console, not the escaped report", () => {
+    const raw =
+      'TN_HOST_GAP:{"frames":2,"samples":[{"frame":11,"webtransportMs":0.25},{"frame":12,"webtransportMs":0.5}]}';
+    // The desktop playtest CLI prints its report on stdout, and the report quotes console lines.
+    const stdout = JSON.stringify({ console: [{ text: raw }] }, null, 2);
+    const output = nativeHostOutput({ stderr: "", stdout }, raw);
+    expect(parseNetworkingCpuSamples(output, "subject")).toHaveLength(2);
+    expect(
+      parseNetworkingCpuSamples(nativeHostOutput({ stderr: "", stdout: raw }, ""), "s"),
+    ).toHaveLength(2);
   });
 
   it("rejects missing or duplicated frame samples", () => {
