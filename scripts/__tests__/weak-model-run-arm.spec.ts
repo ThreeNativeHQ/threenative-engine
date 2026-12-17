@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -19,13 +20,19 @@ const canJailArm =
   spawnSync("systemd-run", ["--user", "--scope", "-q", "true"]).status === 0 &&
   spawnSync("bwrap", ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "true"]).status ===
     0;
-const alive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
+const pidsWithMarker = (marker: string): number[] => {
+  const found: number[] = [];
+  for (const entry of readdirSync("/proc")) {
+    if (!/^[0-9]+$/u.test(entry)) continue;
+    try {
+      if (readFileSync(`/proc/${entry}/cmdline`, "utf8").includes(marker)) {
+        found.push(Number(entry));
+      }
+    } catch {
+      // The process exited between listing /proc and reading its cmdline.
+    }
   }
+  return found;
 };
 
 describe("run-arm.sh", () => {
@@ -36,13 +43,15 @@ describe("run-arm.sh", () => {
   // beside them (wm-platformer-2, 2026-11-13). The arm is over only when its whole scope is gone.
   it.skipIf(!canJailArm)("stops every process the arm started before it returns", () => {
     root = makeTempDirSync("run-arm-");
-    const pidFile = path.join(root, "child.pid");
+    // Inside --unshare-pid a recorded $! is namespace-local, not a host PID; mark the child's
+    // command line and look for that marker in the host's own /proc instead.
+    const marker = `tn-run-arm-child-${process.pid}-${Date.now()}`;
     mkdirSync(path.join(root, "leanpi", "bin"), { recursive: true });
     writeFileSync(path.join(root, "leanpi", "package.json"), "{}");
     const stub = path.join(root, "leanpi", "bin", "leanpi");
     writeFileSync(
       stub,
-      `#!/bin/sh\n[ "$1" = trust ] && exit 0\nsleep 300 &\necho $! > ${pidFile}\n`,
+      `#!/bin/sh\n[ "$1" = trust ] && exit 0\nsh -c 'sleep 300' ${marker} &\nexit 0\n`,
     );
     chmodSync(stub, 0o755);
     mkdirSync(path.join(root, "xdg", "leanpi"), { recursive: true });
@@ -50,19 +59,33 @@ describe("run-arm.sh", () => {
     mkdirSync(path.join(root, "game"));
     writeFileSync(path.join(root, "game", "package.json"), "{}");
 
-    spawnSync("bash", [SCRIPT, path.join(root, "game"), path.join(root, "out")], {
-      env: {
-        ...process.env,
-        PATH: `${path.join(root, "leanpi", "bin")}:${process.env.PATH}`,
-        ...Object.fromEntries([["WM_XDG", path.join(root, "xdg")]]),
-      },
-      encoding: "utf8",
-    });
-
-    const child = Number(readFileSync(pidFile, "utf8"));
-    const left = alive(child);
-    if (left) execFileSync("kill", [String(child)]);
-    expect(left).toBe(false);
+    try {
+      spawnSync("bash", [SCRIPT, path.join(root, "game"), path.join(root, "out")], {
+        env: {
+          ...process.env,
+          PATH: `${path.join(root, "leanpi", "bin")}:${process.env.PATH}`,
+          ...Object.fromEntries([["WM_XDG", path.join(root, "xdg")]]),
+        },
+        encoding: "utf8",
+      });
+      const leaked = pidsWithMarker(marker);
+      for (const pid of leaked) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          // Already exited.
+        }
+      }
+      expect(leaked).toEqual([]);
+    } finally {
+      for (const pid of pidsWithMarker(marker)) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          // Already exited.
+        }
+      }
+    }
   });
 
   // A real leanpi is a shim in ~/.local/bin pointing into its install tree under $HOME, and the
@@ -178,6 +201,67 @@ describe("run-arm.sh", () => {
         expect(readFileSync(path.join(hostBrowser, "INSTALLATION_COMPLETE"), "utf8")).toBe("ok\n");
         expect(existsSync(path.join(fakeHome, ".cache", "ms-playwright", "probe"))).toBe(false);
         expect(existsSync(path.join(root, "out", "ms-playwright", "probe"))).toBe(true);
+      } finally {
+        rmSync(fakeHome, { recursive: true, force: true });
+      }
+    },
+  );
+
+  // A tool shim in $HOME/bin or $HOME/.local/share/pnpm must not turn the whole home into a
+  // read-only bind over the writable mounts: that would leak a secret in $HOME and make pnpm's
+  // store or the sandbox read-only (review round 1).
+  it.skipIf(!canJailArm)(
+    "keeps $HOME hidden while a pnpm shim under $HOME/bin leaves pnpm and the sandbox writable",
+    () => {
+      root = makeTempDirSync("run-arm-");
+      const fakeHome = makeTempDirSync("run-arm-home-");
+      const sandbox = path.join(fakeHome, "projects");
+      const game = path.join(sandbox, "game");
+      const seen = path.join(game, "seen.txt");
+      const modules = path.join(fakeHome, ".local", "opt", "leanpi", "node_modules");
+      const pkg = path.join(modules, "leanpi");
+      mkdirSync(path.join(pkg, "bin"), { recursive: true });
+      writeFileSync(path.join(pkg, "package.json"), "{}");
+      const leanpi = path.join(pkg, "bin", "leanpi.js");
+      writeFileSync(
+        leanpi,
+        `#!/bin/sh\n[ "$1" = trust ] && exit 0\n{\n  test -e "$HOME/secret-proof.txt" && echo secret-leaked || echo secret-hidden\n  command -v pnpm >/dev/null 2>&1 && echo pnpm-found || echo pnpm-missing\n  echo ok > "$HOME/.local/share/pnpm/written.txt" 2>/dev/null && echo pnpm-writable || echo pnpm-readonly\n  echo ok > "${sandbox}/written.txt" 2>/dev/null && echo sandbox-writable || echo sandbox-readonly\n} > ${seen} 2>&1\n`,
+      );
+      chmodSync(leanpi, 0o755);
+      mkdirSync(path.join(modules, ".bin"), { recursive: true });
+      symlinkSync("../leanpi/bin/leanpi.js", path.join(modules, ".bin", "leanpi"));
+      const localBin = path.join(fakeHome, ".local", "bin");
+      mkdirSync(localBin, { recursive: true });
+      symlinkSync(path.join(modules, ".bin", "leanpi"), path.join(localBin, "leanpi"));
+      const homeBin = path.join(fakeHome, "bin");
+      mkdirSync(homeBin, { recursive: true });
+      const pnpmShim = path.join(homeBin, "pnpm");
+      writeFileSync(pnpmShim, "#!/bin/sh\necho fake-pnpm\n");
+      chmodSync(pnpmShim, 0o755);
+      mkdirSync(path.join(fakeHome, ".local", "share", "pnpm"), { recursive: true });
+      writeFileSync(path.join(fakeHome, "secret-proof.txt"), "sealed\n");
+      mkdirSync(game, { recursive: true });
+      writeFileSync(path.join(game, "package.json"), "{}");
+      mkdirSync(path.join(root, "xdg", "leanpi"), { recursive: true });
+      writeFileSync(path.join(root, "xdg", "leanpi", "leanpi.config.yaml"), "{}\n");
+
+      try {
+        spawnSync("bash", [SCRIPT, game, path.join(root, "out")], {
+          env: {
+            ...process.env,
+            HOME: fakeHome,
+            PATH: `${homeBin}:${localBin}:${process.env.PATH}`,
+            ...Object.fromEntries([["WM_XDG", path.join(root, "xdg")]]),
+          },
+          encoding: "utf8",
+        });
+        expect(readFileSync(seen, "utf8")).toBe(
+          "secret-hidden\npnpm-found\npnpm-writable\nsandbox-writable\n",
+        );
+        expect(existsSync(path.join(fakeHome, ".local", "share", "pnpm", "written.txt"))).toBe(
+          true,
+        );
+        expect(existsSync(path.join(sandbox, "written.txt"))).toBe(true);
       } finally {
         rmSync(fakeHome, { recursive: true, force: true });
       }

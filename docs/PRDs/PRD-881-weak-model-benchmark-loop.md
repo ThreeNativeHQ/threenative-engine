@@ -1,7 +1,7 @@
 # PRD-881 — A weak model builds the sealed platformer and fps briefs
 
 **Status:** PARTIAL — platformer floor met; fps GPU proof blocked
-**Priority:** P1 — remote sessions run DeepSeek V4.1 Flash on leanpi, and a cold scaffold gave it no engine tool (Phase 1 open boxes).
+**Priority:** P1 — remote sessions run DeepSeek V4.1 Flash on leanpi; the platformer floor is met and the remaining FPS GPU proof is blocked on supported hardware.
 
 The `weak-model-benchmark` skill (`.claude/skills/weak-model-benchmark/SKILL.md`) runs DeepSeek V4.1
 Flash max on leanpi against a sealed brief in a user-like sandbox. This PRD owns that loop for the
@@ -191,6 +191,15 @@ without a cached schema (`select.ts` `hydrate`). A `tools` hint alone fills only
   kit's `production-performance` scenario also fails on this host's HD 620 (p95 138 ms, 8.56 fps
   vs 30 fps floor); that is the slow local GPU, not a framework gap, and the sealed proof does not
   run that scenario.
+
+- 2026-12-16 (review round 1 fixes): `run-arm.sh` read-only tool/prefix mounts now resolve
+  `node`/`pnpm`/`Xvfb` symlinks, bind only paths hidden by the home/tmp tmpfs (strictly inside
+  `$HOME/` or `/tmp/`), skip ancestors of the writable sandbox/out/config roots, and all mount
+  before the writable binds (so a `$HOME/bin/pnpm` shim cannot ro-bind over `$HOME`, the sandbox or
+  pnpm's store); `XAUTHORITY` is bound read-only after the tmpfs mounts. Regression test:
+  `keeps $HOME hidden while a pnpm shim under $HOME/bin leaves pnpm and the sandbox writable`.
+  The scope-cleanup test now finds a marked child in the host's `/proc` instead of trusting a
+  namespace-local `$!`; full `weak-model-run-arm.spec.ts` 6/6.
 
 ## Blocked on
 
