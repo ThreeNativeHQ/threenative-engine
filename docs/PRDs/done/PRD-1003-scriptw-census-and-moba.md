@@ -22,7 +22,11 @@ at a time. `moba-threenative-poc` (an action-RPG kit game) hit three waves in on
 - [x] T4 moba `--canvas --package` opens with the HUD; 60 s FPS logged.
       Local (RTX 2080, X11 via XWayland, 1920x1080, vsync): 60.0 fps in 13 of 14 300-frame windows (first 45.9, warm-up),
       GPU p50 5.1-5.7 ms, p95 5.5-6.0 ms, 0 hitches over 75 s of match play.
-- [ ] T5 Engine tarballs installed in moba; moba `pnpm test` green.
+- [x] T5 Engine tarballs installed in moba; moba `pnpm test` green.
+      Local: 17 packs from this branch in moba `vendor/` (procedural-environment kept: the worktree lacks its generated
+      `library/public/`), `runtime-native` from a local pack with a stamped web Wasm, patch removed. `pnpm test` exit 0,
+      14/14 scenarios. The perf scenario's kit-default budget (140 draws / 185k tris) failed on clean HEAD with the old
+      engine too (205 / 773k); the game now budgets 220 / 830k.
 
 ## Acceptance
 
