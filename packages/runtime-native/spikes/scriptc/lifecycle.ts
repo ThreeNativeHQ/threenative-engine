@@ -327,10 +327,11 @@ export async function runGame(
       let steps = 1;
       if (!clock) {
         const now = playerClock();
-        // The first live frame banks one step: with nothing banked it ran none and presented the
-        // world before its first tick (bind poses, the unfollowed camera) once the cover lifted.
-        banked +=
-          lastClock < 0 ? dt : Math.min(Math.max(0, now - lastClock), MAX_PHYSICS_DELTA_SECONDS);
+        // As core loop.ts: the first live frame banks no time, so it runs no step.
+        banked += Math.min(
+          Math.max(0, now - (lastClock < 0 ? now : lastClock)),
+          MAX_PHYSICS_DELTA_SECONDS,
+        );
         lastClock = now;
         steps = 0;
         while (banked + Number.EPSILON >= dt && steps < MAX_STEPS) {
