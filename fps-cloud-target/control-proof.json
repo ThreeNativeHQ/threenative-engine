@@ -1,0 +1,168 @@
+{
+  "arm": "framework",
+  "genre": "fps",
+  "passed": 2,
+  "proofHash": "921cae06752253247a2db15436d548088ecf62c4b9fa0ad9503eb6a296259b9d",
+  "scenarios": [
+    {
+      "assertions": [
+        {
+          "id": "visual.0.frameDiff",
+          "pass": true,
+          "details": {
+            "after": true,
+            "changedPixelRatio": 0.0587615966796875,
+            "comparisonSource": "before-after",
+            "expected": {
+              "equals": true
+            },
+            "minChangedPixelRatio": 0.001
+          }
+        },
+        {
+          "details": {
+            "after": 4,
+            "before": 0,
+            "expected": {
+              "gte": 1,
+              "changed": true
+            },
+            "id": "state",
+            "path": "shots",
+            "trivial": false
+          },
+          "id": "resource.state.shots",
+          "pass": true
+        },
+        {
+          "details": {
+            "after": 1,
+            "before": 0,
+            "expected": {
+              "gte": 1,
+              "changed": true
+            },
+            "id": "state",
+            "path": "reloads",
+            "trivial": false
+          },
+          "id": "resource.state.reloads",
+          "pass": true
+        },
+        {
+          "details": {
+            "after": 86,
+            "before": 90,
+            "expected": {
+              "changed": true
+            },
+            "id": "state",
+            "path": "reserve",
+            "trivial": false
+          },
+          "id": "resource.state.reserve",
+          "pass": true
+        },
+        {
+          "details": {
+            "consoleErrors": 0,
+            "networkErrors": 0,
+            "policy": {
+              "noConsoleErrors": true,
+              "noNetworkErrors": true,
+              "noRuntimeDiagnostics": true,
+              "runtimeReady": true
+            },
+            "runtimeDiagnostics": 0
+          },
+          "id": "diagnostics",
+          "pass": true
+        }
+      ],
+      "diagnostics": [],
+      "name": "fps-fire-and-reload-proof",
+      "verdict": "pass"
+    },
+    {
+      "assertions": [
+        {
+          "id": "visual.0.frameDiff",
+          "pass": true,
+          "details": {
+            "after": true,
+            "changedPixelRatio": 0.4877789815266927,
+            "comparisonSource": "before-after",
+            "expected": {
+              "equals": true
+            },
+            "minChangedPixelRatio": 0.001
+          }
+        },
+        {
+          "details": {
+            "after": 2.188850508673633,
+            "before": 0.0000028554399875702074,
+            "expected": {
+              "gte": 1,
+              "changed": true
+            },
+            "id": "state",
+            "path": "distanceMoved",
+            "trivial": false
+          },
+          "id": "resource.state.distanceMoved",
+          "pass": true
+        },
+        {
+          "details": {
+            "after": 1,
+            "before": 0,
+            "expected": {
+              "gte": 1,
+              "changed": true
+            },
+            "id": "state",
+            "path": "targetsHit",
+            "trivial": false
+          },
+          "id": "resource.state.targetsHit",
+          "pass": true
+        },
+        {
+          "details": {
+            "after": 400,
+            "before": 0,
+            "expected": {
+              "gte": 1,
+              "changed": true
+            },
+            "id": "state",
+            "path": "score",
+            "trivial": false
+          },
+          "id": "resource.state.score",
+          "pass": true
+        },
+        {
+          "details": {
+            "consoleErrors": 0,
+            "networkErrors": 0,
+            "policy": {
+              "noConsoleErrors": true,
+              "noNetworkErrors": true,
+              "noRuntimeDiagnostics": true,
+              "runtimeReady": true
+            },
+            "runtimeDiagnostics": 0
+          },
+          "id": "diagnostics",
+          "pass": true
+        }
+      ],
+      "diagnostics": [],
+      "name": "fps-move-and-hit-proof",
+      "verdict": "pass"
+    }
+  ],
+  "total": 2
+}
