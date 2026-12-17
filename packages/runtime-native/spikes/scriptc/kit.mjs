@@ -925,6 +925,7 @@ export function nativeKit(out, entry, packages, lifecycle) {
   mkdirSync(dest, { recursive: true });
   const assets = assetBuilders(game.fileName, packages);
   let spells=false;
+  let vfx=false;
   let fields=false;
   let storage=false;
   let audio=false;let timers=false;
@@ -1404,6 +1405,7 @@ export function createCast(`)
     for (const item of file.statements) {
       const path = item.moduleSpecifier?.text;
       if(path==="@threenative/core/spells") spells=true;
+      if(path==="@threenative/core/vfx") vfx=true;
       if(file.text.includes("localStorage.") || path==="@threenative/backend") storage=true;
       if (!path?.startsWith(".")) continue;
       if (/\.(?:css|json|glb|png|jpe?g|webp|ktx2|wav|mp3|ogg)$/i.test(path)) continue;
@@ -1493,7 +1495,10 @@ ${audio ? `export class AudioLoader {
   ` : "";
   const imports='import {decodeModel} from "./gen/bindings.js";\n'+
     (audio ? 'import {AudioBuffer,decodeAudio} from "player-audio";\n' : "");
-  writeFileSync(context, imports + scriptw.text.replace(/(?:export\s+)?class Assets \{/, "export class Assets {\n"+sound+"async model<T>(path:string,_options?:{ readonly priority?: string; readonly whole?: boolean }):Promise<T>{return decodeModel(await this.load(path),path) as T;}\n" + [...assets.builders.values()].join("\n")));
+  writeFileSync(context, imports + scriptw.text.replace(/(?:export\s+)?class Assets \{/, "export class Assets {\n"+sound+"async model<T>(path:string,_options?:{ readonly priority?: string; readonly whole?: boolean }):Promise<T>{return decodeModel(await this.load(path),path) as T;}\n" + [...assets.builders.values()].join("\n") +
+    // PRD-1003: a memo passed as a value (\`prepareSky(ctx.assets.memo)\`) has no native store: the
+    // game's own \`memo === undefined\` branch rebuilds locally, as web does on a store miss.
+    (assets.builders.has("memo") ? "" : "\nreadonly memo: undefined = undefined;\n")));
   const scene = scriptw.statements.find((s) => s.name?.text === "Scene");
   const loop = parse(lifecycle);
   // Reuse core's portable transform history. The linked player has no JS
@@ -1707,7 +1712,7 @@ ${observations.getText()}
       .replaceAll("active.exit(ctx);","active.exit(ctx);for(const hook of game.config.hooks)hook.sceneExit?.(ctx);")
       .replace("game.physics?.dispose();","for(const hook of game.config.hooks)hook.dispose?.(ctx);for(const done of cleanup.reverse())done();game.physics?.dispose();"));
   }
-  return { game: join(dest, basename(entry)), core, context, storage, spells, fields, audio };
+  return { game: join(dest, basename(entry)), core, context, storage, spells, vfx, fields, audio };
 }
 
 // Scriptw requires concrete class layouts, callable record fields and static patch keys.

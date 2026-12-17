@@ -105,10 +105,15 @@ export async function packagePlayer(out, sourceGame, binary, hud) {
       // popup select). They join the temporary copy of the sheet, so the web build is untouched.
       const layout=join(work,"src/ui-css/layout.css");
       writeFileSync(sheet,existsSync(layout)?style+"\n"+readFileSync(layout,"utf8"):style);
-      const ui=await buildUi(work,{ui:{renderer:"native-css"}});
-      const styles=join(work,"ui-css");
-      await extractUiStylesheets(ui,styles,work,"scriptw");
-      cpSync(styles,join(target,"ui"),{recursive:true});
+      if(hud.overlay){
+        // PRD-1003: the web-overlay route ships the game's own built web UI, as the V8 package does.
+        cpSync(await buildUi(work,{ui:{renderer:"web"}}),join(target,"ui"),{recursive:true});
+      }else{
+        const ui=await buildUi(work,{ui:{renderer:"native-css"}});
+        const styles=join(work,"ui-css");
+        await extractUiStylesheets(ui,styles,work,"scriptw");
+        cpSync(styles,join(target,"ui"),{recursive:true});
+      }
     }
     // The native cook decodes textures without the browser's Basis JS/Wasm loader. The player's
     // loaders fall back to public/ under TN_PLAYER_ASSETS, as the web serves it from the root.
@@ -121,7 +126,8 @@ export async function packagePlayer(out, sourceGame, binary, hud) {
     const player=join(target,"tn-scriptw-player");
     cpSync(binary,player);
     const inspect=fileURLToPath(new URL("../../scripts/inspect-js-free.mjs",import.meta.url));
-    execFileSync(process.execPath,[inspect,"--binary",player,"--resources",target],{stdio:"inherit"});
+    if(hud?.overlay)console.log("TN_SCRIPTW_WEB_UI: game logic is Scriptw-native; the HUD runs in WebKit, so this package is not JS-free (Gate E skipped)");
+    else execFileSync(process.execPath,[inspect,"--binary",player,"--resources",target],{stdio:"inherit"});
     const launcher=join(target,"play");
     writeFileSync(launcher,`#!/bin/sh
 set -eu

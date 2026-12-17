@@ -245,6 +245,10 @@ struct Desktop {
             return;
         }
         SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "x11");
+#ifdef TN_SCRIPTW_WEB_UI
+        // As the V8 player: the web view attaches to an X11 surface, so GTK takes X11 too.
+        setenv("GDK_BACKEND", "x11", 1);
+#endif
         if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) throw std::runtime_error(SDL_GetError());
         const auto size = playerSurfaceSize();
         SDL_WindowFlags flags = SDL_WINDOW_VULKAN;
@@ -271,8 +275,15 @@ struct Desktop {
 #ifdef TN_SCRIPTW_HUD
         mystral::platform::setUiOverlayWindow(window);
         const char* dir = flags::read<flags::ScriptwUi>();
+#ifdef TN_SCRIPTW_WEB_UI
+        // PRD-1003: the game's own web UI in the WebKit overlay the V8 player uses, fed tn:state frames.
+        if (!dir || !mystral::platform::attachDesktopUiOverlay(dir))
+            throw std::runtime_error("TN_SCRIPTW_HUD_ATTACH");
+        hudActive = true;
+#else
         if (!dir || !mystral::platform::attachDesktopCssUi(dir))
             throw std::runtime_error("TN_SCRIPTW_HUD_ATTACH");
+#endif
         if (tn_css_ui_backdrop(playerBackdrop) != 1)
             throw std::runtime_error("TN_SCRIPTW_HUD_BACKDROP");
 #endif
@@ -910,6 +921,26 @@ extern "C" int32_t playerHudSetFullscreen(bool enabled) {
 
 extern "C" int tn_css_ui_canvas(uint32_t id, uint32_t width, uint32_t height, const uint8_t* pixels, size_t size);
 extern "C" int tn_css_ui_canvas_pointer(uint32_t kind, float x, float y, uint32_t button);
+#ifdef TN_SCRIPTW_WEB_UI
+// The WebKit page paints its own canvases and backdrop; the native-css hooks have nothing to do.
+extern "C" int tn_css_ui_backdrop(int (*)(uint8_t*, size_t)) { return 1; }
+extern "C" int tn_css_ui_canvas(uint32_t, uint32_t, uint32_t, const uint8_t*, size_t) { return 1; }
+extern "C" int tn_css_ui_canvas_pointer(uint32_t, float, float, uint32_t) { return 0; }
+// The game posts tn:state frames and reads tn:intent / tn:ready frames back, as core's UI bridge does.
+extern "C" uint32_t playerWebUi(const uint8_t* bytes, size_t length) {
+    if (!bytes || !length || std::memchr(bytes, 0, length)) return 0;
+    return mystral::platform::postUiMessage(std::string(reinterpret_cast<const char*>(bytes), length)) ? 1 : 0;
+}
+extern "C" int32_t playerWebUiTake(uint8_t* out, size_t capacity) {
+    static std::string held;
+    if (held.empty() && !mystral::platform::takeUiMessage(held)) return -1;
+    if (held.size() > capacity) return -static_cast<int32_t>(held.size()) - 2;
+    std::memcpy(out, held.data(), held.size());
+    const auto size = static_cast<int32_t>(held.size());
+    held.clear();
+    return size;
+}
+#endif
 
 // A first paint and its CSS element can arrive together. Hold each raster
 // until the batch has mounted the element in the CSS document.
@@ -1096,8 +1127,14 @@ extern "C" uint32_t playerPresent() try {
     if (app.hudActive) {
         mystral::platform::pumpUiOverlay();
         mystral::platform::UiOverlayFrame ui;
+#ifdef TN_SCRIPTW_WEB_UI
+        // WebKit paints on its own thread: compose its newest frame when there is one, as V8 does.
+        if (mystral::platform::uiOverlayFrame(ui))
+            playerRenderer().renderer.setOverlay(ui.pixels, ui.width, ui.height, ui.counter, ui.stride, !ui.isRgba);
+#else
         if (!mystral::platform::uiOverlayFrame(ui)) return 0;
         playerRenderer().renderer.setOverlay(ui.pixels, ui.width, ui.height, ui.counter, ui.stride, !ui.isRgba);
+#endif
     }
 #endif
     if (!app.presenter->begin(frame)) return 0;

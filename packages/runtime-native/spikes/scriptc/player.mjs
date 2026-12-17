@@ -9,7 +9,7 @@ import {stageSoftBody} from "./softbody.mjs";
 import {stageWater} from "./water.mjs";
 import {stageFilmic} from "./filmic.mjs";
 import {stageBloom} from "./bloom.mjs";
-import {stageSpells} from "./spells.mjs";
+import {stageSpells,stageVfx} from "./spells.mjs";
 import {census,censusMode} from "./census.mjs";
 import {stagePose} from "./pose.mjs";
 import {nativeKit} from "./kit.mjs";
@@ -646,23 +646,62 @@ function meshSections(mesh: Mesh): IMeshSection[] {
 // A kit with plugin hooks stages the start after its hook loop, at another indent.
 export const nativeStart="ctx.goto(game.startScene);";
 
-export function playerEntry(out,sourceGame,ffi,frames,stagedHud){
- let hud=stagedHud;
+export function playerEntry(out,sourceGame,ffi,frames,hud){
  const packages=fileURLToPath(new URL("../../../",import.meta.url));
  ffi.functions.push({name:"playerMerge",symbol:"playerMerge",params:["f64","bytes","u32","u32","u32","u32"],returns:"f64"});
  const kit=nativeKit(out,sourceGame,packages,join(packages,"runtime-native/spikes/scriptc/lifecycle.ts"));
  const core=kit.core;
- if (hud && censusMode()) {
-   // A half-lowered HUD would add false type errors: list its holes, then build without it.
-   try { hud(out,resolve(sourceGame)); } catch (error) {
-     const frame=/hud[\w-]*\.mjs:\d+/u.exec(String(error?.stack))?.[0] ?? "";
-     census.hole("hud","TN_HUD_CENSUS_STOPPED",frame,String(error?.message ?? error).split("\n")[0].slice(0,160));
-   }
-   hud = undefined;
- }
+ // PRD-1003: try the native-css lowering first. A HUD it rejects runs as the game's own web UI in
+ // the WebKit overlay the V8 player uses (Linux), fed tn:state frames, so no game hits this wall.
+ let overlay=false;
+ let lowered;
  if (hud) {
    if (!kit.context) throw new Error("TN_SCRIPTW_HUD requires a typed game entry");
-   const {interactive,range,weather,web}=hud(out,resolve(sourceGame));
+   const before=census.count;
+   try { lowered=hud(out,resolve(sourceGame)); } catch (error) {
+     const message=String(error?.message ?? error);
+     if (!censusMode() && !message.startsWith("TN_HUD_")) throw error;
+     overlay=true;
+   }
+   if (censusMode() && census.count>before) overlay=true;
+ }
+ if (overlay) {
+   if (process.platform!=="linux") throw new Error("TN_SCRIPTW_WEB_UI: the web-overlay HUD route is Linux only");
+   const rejected=census.drop("hud");
+   console.log(`TN_SCRIPTW_HUD_ROUTE web-overlay${rejected?` (${rejected} native-css lowering rejections)`:""}`);
+   hud.overlay=true;
+   const present="const presented = playerPresent();";
+   const staged=readFileSync(core,"utf8");
+   if(!staged.includes(present))throw new Error("Missing native presentation");
+   writeFileSync(core,`declare function playerWebUi(frame:Uint8Array):number;
+declare function playerWebUiTake(into:Uint8Array):number;
+const webUiEncoder=new TextEncoder();
+const webUiDecoder=new TextDecoder();
+let webUiInbox=new Uint8Array(4096);
+let webUiReady=false;
+let webUiLast="";
+// ponytail: intent names only, as every bridge intent so far; a JSON payload needs JSON.parse in Scriptw.
+function webUiIntent(frame:string):string|undefined{
+  const key='"intent":"';
+  const at=frame.indexOf(key);
+  if(at<0)return undefined;
+  const end=frame.indexOf('"',at+key.length);
+  return end<0?undefined:frame.slice(at+key.length,end);
+}
+`+staged.replace(present,`for(let n=playerWebUiTake(webUiInbox);n!==-1;n=playerWebUiTake(webUiInbox)){
+      if(n<-1){webUiInbox=new Uint8Array(-n-2);continue;}
+      const intent=webUiIntent(webUiDecoder.decode(webUiInbox.subarray(0,n)));
+      if(intent==="tn:ready"){webUiReady=true;game.ui.connected=true;webUiLast="";playerWebUi(webUiEncoder.encode('{"type":"tn:startup","phase":"ready"}'));}
+      else if(intent!==undefined)game.ui.send(intent);
+    }
+    if(webUiReady){
+      const frame='{"type":"tn:state","state":'+JSON.stringify(ctx.state.getState())+'}';
+      if(frame!==webUiLast){webUiLast=frame;if(!playerWebUi(webUiEncoder.encode(frame)))throw new Error("TN_SCRIPTW_WEB_UI_POST");}
+    }
+    ${present}`));
+ }
+ if (hud && !overlay) {
+   const {interactive,range,weather,web}=lowered;
    if(range){
      ffi.functions.push({name:"playerHudValue",symbol:"playerHudValue",params:[],returns:"f64"});
      ffi.functions.push({name:"playerHudDragging",symbol:"playerHudDragging",params:[],returns:"u32"});
@@ -1012,6 +1051,7 @@ export function reconcileMirroredClips(root: Object3D, clips: readonly Animation
 }
 `);
  if(kit.spells) paths["@threenative/core/spells"]=[join(out,"spells/index.ts")];
+ if(kit.vfx){stageVfx(out,packages);paths["@threenative/core/vfx"]=[join(out,"vfx/index.ts")];}
  if(kit.storage) {
   const backend=join(packages,"backend/src");
   const select=(name,keys)=>ts.createSourceFile(name,readFileSync(join(backend,name+".ts"),"utf8"),ts.ScriptTarget.Latest,true)
@@ -1023,7 +1063,7 @@ export function reconcileMirroredClips(root: Object3D, clips: readonly Animation
   paths["@threenative/backend"]=[join(packages,"runtime-native/spikes/scriptc/backend.ts")];
   paths["player-cache"]=[join(out,"cache.ts")];
  }
- for(const lib of [buildHost(out,kit.storage?resolve(sourceGame):undefined),buildPhysics(out),buildRenderer(out,Boolean(hud),kit.audio)]){
+ for(const lib of [buildHost(out,kit.storage?resolve(sourceGame):undefined),buildPhysics(out),buildRenderer(out,hud?(overlay?"web":true):false,kit.audio)]){
   ffi.ffi_format=lib.ffi_format??ffi.ffi_format;
   ffi.functions.push(...lib.functions);
   ffi.libraries.splice(1,0,...lib.libraries);

@@ -1,6 +1,6 @@
 // Stage core spells against native particle buffers and TSL node handles.
 // Use a keyed channel table because ReactionField allocates its arrays in a loop.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 export function stageSpells(out, source) {
   const dir = join(out, "spells");
@@ -38,4 +38,19 @@ export function stageSpells(out, source) {
       .replace("three/src/nodes/Nodes.js", "three/webgpu")
       .replace(/\bNode<"[^"]+">/g, 'import("three").TslNode'),
   );
+}
+
+// PRD-1003: `@threenative/core/vfx` recipes are particle data over GPUParticles3D. Stage the recipes,
+// their particle builder and the donor table; the portal ribbon field (a compute pass) stays out.
+export function stageVfx(out, packages) {
+  const dir = join(out, "vfx");
+  mkdirSync(dir, { recursive: true });
+  const vfx = join(packages, "core/src/vfx");
+  for (const name of ["particles", "presets"])
+    writeFileSync(join(dir, `${name}.ts`), readFileSync(join(vfx, `${name}.ts`), "utf8"));
+  const index = readFileSync(join(vfx, "index.ts"), "utf8")
+    .replace(/^export \{ RibbonField \} from "\.\/portal\.js";\n/mu, "")
+    .replace(/^export (?:type )?\{ (?:createPortalVortex|IPortalVortex) \} from "\.\/portal\.js";\n/gmu, "");
+  if (index.includes("portal.js")) throw new Error("TN_SCRIPTW_VFX_STAGE: portal export left in vfx/index.ts");
+  writeFileSync(join(dir, "index.ts"), index);
 }

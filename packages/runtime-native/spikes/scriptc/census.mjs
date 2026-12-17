@@ -11,6 +11,12 @@ export class Census {
     const key = [stage, code, where, detail].join("\u0000");
     if (!this.#holes.has(key)) this.#holes.set(key, { stage, code, where, detail });
   }
+  /** Forget a stage's rows (the HUD rows once the web-overlay route takes the HUD). */
+  drop(stage) {
+    let dropped = 0;
+    for (const [key, row] of this.#holes) if (row.stage === stage && this.#holes.delete(key)) dropped++;
+    return dropped;
+  }
   get count() {
     return this.#holes.size;
   }

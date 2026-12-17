@@ -44,7 +44,13 @@ export function stagePose(out, source) {
     .map((s) => s.getText())
     .join("\n")
     .replace("(child as { isSkinnedMesh?: boolean })", "child")
-    .replace("(child as { isBone?: boolean })", "child");
+    .replace("(child as { isBone?: boolean })", "child")
+    // PRD-1003: native meshes have no overridable getVertexPosition, and `in` narrows a bound Mesh to never.
+    .replace(
+      /if \(fallback \|\| !\("geometry" in child\)\) return;\s*if \(\s*!\(child instanceof Mesh\) \|\|\s*child\.getVertexPosition !== Mesh\.prototype\.getVertexPosition \|\|\s*"isInstancedMesh" in child \|\|\s*"isBatchedMesh" in child \|\|/u,
+      'if (fallback) return;\n    if (!(child instanceof Mesh)) { if ("geometry" in child) fallback = true; return; }\n    if (child instanceof InstancedMesh || child instanceof BatchedMesh ||',
+    );
+  if (scale.includes("Mesh.prototype.getVertexPosition")) throw new Error("TN_SCRIPTW_POSE_STAGE: scale.ts rigid-bounds guard changed");
   const snap = source("grounding")
     .filter((s) => !s.getText().startsWith("import "))
     .map((s) => s.getText())
@@ -75,7 +81,7 @@ export function stagePose(out, source) {
   writeFileSync(
     join(out, "pose.ts"),
     `
- import {Quaternion,Bone,Box3,BufferAttribute,Matrix4,Mesh,Object3D,SkinnedMesh,Vector3} from "three";
+ import {Quaternion,BatchedMesh,Bone,Box3,BufferAttribute,InstancedMesh,Matrix4,Mesh,Object3D,SkinnedMesh,Vector3} from "three";
  function copyMatrixWorld(_object:Object3D,_target:Matrix4):boolean{return false}
  function asMesh(object:Object3D):Mesh|undefined {return object instanceof Mesh?object:undefined}
  function syncSkinBindings(root:Object3D):void{
