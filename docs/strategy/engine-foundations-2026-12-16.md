@@ -2,7 +2,7 @@
 
 **Health 73/100 · Optimization opportunity 79/100**
 
-**Start with [PRD-991](../PRDs/asset-loading-performance/PRD-991-startup-critical-path.md).** In the Strata baseline, roughly four fifths of the wait for a playable scene came after the framework was ready. Find the last blocking dependency before changing the asset format or adding more workers.
+**Start with [PRD-991](../PRDs/BLOCKED/requires-physical-device/PRD-991-startup-critical-path.md).** In the Strata baseline, roughly four fifths of the wait for a playable scene came after the framework was ready. Find the last blocking dependency before changing the asset format or adding more workers.
 
 ThreeNative already delivers competitive browser throughput on a matched workload. Its biggest weakness is predictability. A scene can pass its functional checks while missing its frame budget, an API can behave differently across runtimes, and an agent can produce a game that builds but cannot finish its own scenario.
 
@@ -18,7 +18,7 @@ Both headline grades are rounded, equal-weight means across 15 pillars. Individu
 | --- | ---: | ---: | --- |
 | ✅ Scene lifecycle and game loop | 85 | 71 | Lifecycle and progress tests passed. An Object3D binding accounted for 6.3% of CPU samples. Identify its caller under [PRD-771](../PRDs/performance/stress-lab-2026-10-30/PRD-771-render-phase-cpu-attribution.md) before changing transform behavior under [PRD-508](../PRDs/native-engine/PRD-508-n06-native-scene-graph-transforms-cameras-geometry.md). |
 | ❌ Three.js compatibility | 61 | 95 | 815 known sweep entries include 472 on material classes. Prioritize fields used by shipped kits under [PRD-961](../PRDs/PRD-961-owned-engine-renderer-fields-and-remaining-api-gaps.md) and [PRD-952](../PRDs/PRD-952-telemetry-owned-engine-threejs-api-parity-gaps.md). See proposal A. |
-| ⚠️ Web runtime and renderer | 73 | 94 | Both Extended candidate runs missed the 20 ms frame-start p95 target. Profile submission and shadows under [PRD-978](../PRDs/performance/PRD-978-stresslab-extended-60-30-fps.md). Preserve WebGPU selection under [PRD-984](../PRDs/PRD-984-webgl2-only-when-webgpu-is-absent.md). |
+| ⚠️ Web runtime and renderer | 73 | 94 | Both Extended candidate runs missed the 20 ms frame-start p95 target. Profile submission and shadows under [PRD-978](../PRDs/done/PRD-978-stresslab-extended-60-30-fps.md). Preserve WebGPU selection under [PRD-984](../PRDs/PRD-984-webgl2-only-when-webgpu-is-absent.md). |
 | ❌ Desktop native runtime | 69 | 91 | Linux shooter p99 rose 23.5% under load against a 15% limit. Test thread priorities under [PRD-986](../PRDs/native/PRD-986-native-player-holds-frame-pacing-under-os-load.md) before pursuing [PRD-945](../PRDs/performance/stress-lab-2026-10-30/PRD-945-stress-lab-matched-runtime-wins.md) throughput gains. |
 | ⚠️ Android and iOS | 52 | 89 | Android emulator evidence covers specific features. Refresh [PRD-066](../PRDs/performance/PRD-066-android-device-frame-rate.md) on hardware and complete physical qualification under [PRD-056](../PRDs/BLOCKED/requires-physical-device/PRD-056-physical-mobile-qualification.md) and iOS checks under [PRD-065](../PRDs/BLOCKED/requires-ios-ecossystem/PRD-065-ios-evidence-lane.md). Confidence is lowest here. |
 
@@ -26,9 +26,9 @@ Both headline grades are rounded, equal-weight means across 15 pillars. Individu
 
 | Pillar | Health | Opportunity | Evidence and next decision |
 | --- | ---: | ---: | --- |
-| ⚠️ Startup and asset delivery | 70 | 98 | Strata takes about 12 seconds from scene load to ready. Trace blocking holds under [PRD-991](../PRDs/asset-loading-performance/PRD-991-startup-critical-path.md), building on [PRD-962](../PRDs/asset-loading-performance/PRD-962-instant-loading-screen-and-parallel-boot-waterfall.md). Gate [PRD-992](../PRDs/asset-loading-performance/PRD-992-prepared-static-meshes.md) and [PRD-993](../PRDs/asset-loading-performance/PRD-993-persistent-derived-assets.md) on measured costs. |
+| ⚠️ Startup and asset delivery | 70 | 98 | Strata takes about 12 seconds from scene load to ready. Trace blocking holds under [PRD-991](../PRDs/BLOCKED/requires-physical-device/PRD-991-startup-critical-path.md), building on [PRD-962](../PRDs/asset-loading-performance/PRD-962-instant-loading-screen-and-parallel-boot-waterfall.md). Gate [PRD-992](../PRDs/BLOCKED/requires-measured-geometry-cost/PRD-992-prepared-static-meshes.md) and [PRD-993](../PRDs/done/PRD-993-persistent-derived-assets.md) on measured costs. |
 | ✅ Asset cooking and import | 84 | 65 | [PRD-515](../PRDs/done/PRD-515-n10-native-gltf-cooked-assets-and-decoders.md) covers native decoding and [PRD-964](../PRDs/BLOCKED/requires-dependent-prds/PRD-964-parallel-wasm-asset-decode-and-amortized-gpu-uploads.md) gained conformance passes. Keep lossless model checks from [PRD-980](../PRDs/done/PRD-980-lossless-web-models.md). Only prepare meshes ahead of time when reconstruction delays play. |
-| ✅ Terrain, LOD and streaming | 81 | 83 | All 25 selected forest scenarios passed. A separate 2 km stream recorded 33 evictions. Check tile lifetime under [PRD-975](../PRDs/done/PRD-975-streaming-failure-and-release.md) and profile spawn work under [PRD-991](../PRDs/asset-loading-performance/PRD-991-startup-critical-path.md) before reducing detail. |
+| ✅ Terrain, LOD and streaming | 81 | 83 | All 25 selected forest scenarios passed. A separate 2 km stream recorded 33 evictions. Check tile lifetime under [PRD-975](../PRDs/done/PRD-975-streaming-failure-and-release.md) and profile spawn work under [PRD-991](../PRDs/BLOCKED/requires-physical-device/PRD-991-startup-critical-path.md) before reducing detail. |
 | ⚠️ Physics and navigation | 76 | 67 | Restart determinism and navigation tests passed. [PRD-899](../PRDs/done/PRD-899-web-physics-calls-rapier-without-javascript-glue.md) measured 51.6% less physics CPU time during forest load. Measure pose publication in mostly sleeping worlds before [PRD-763](../PRDs/engine-performance-architecture-2026-10-28/PRD-763-physics-publishes-only-changed-poses.md). Native navigation remains unverified. |
 | ⚠️ Animation and skinning | 72 | 74 | Root motion passed locally. Skeleton update took 3.2% of CPU samples. Preserve mixer behavior under [PRD-516](../PRDs/native-engine/N11-native-animation/PRD-516-n11a-animation-mixer-semantics-in-native.md) and measure crowd scaling under [PRD-881 crowds](../PRDs/performance/PRD-881-the-crowds-engine-stages-fit-2-5-ms.md). |
 
@@ -57,13 +57,13 @@ The [startup contract](../../packages/core/src/scene.ts) separates framework rea
 
 The reports flag 3.21 MB of 24.07 MB awaited as potentially offscreen. Merged geometry can lose source attribution. Verify each candidate against the spawn view before deferring it. In contrast, the [PRD-962](../PRDs/asset-loading-performance/PRD-962-instant-loading-screen-and-parallel-boot-waterfall.md) Collectathon repeat trace transferred only 526 bytes before ready and still took 1.46 seconds.
 
-**[PRD-991](../PRDs/asset-loading-performance/PRD-991-startup-critical-path.md)** should record the last blocking dependency, its exclusive wait and the first interactive frame. Compare five interleaved pairs at fixed quality. Require a gain beyond baseline noise with unchanged spawn visibility, collision readiness and first movement. Pursue [PRD-992](../PRDs/asset-loading-performance/PRD-992-prepared-static-meshes.md) for measured mesh reconstruction or [PRD-993](../PRDs/asset-loading-performance/PRD-993-persistent-derived-assets.md) for costly repeat generation.
+**[PRD-991](../PRDs/BLOCKED/requires-physical-device/PRD-991-startup-critical-path.md)** should record the last blocking dependency, its exclusive wait and the first interactive frame. Compare five interleaved pairs at fixed quality. Require a gain beyond baseline noise with unchanged spawn visibility, collision readiness and first movement. Pursue [PRD-992](../PRDs/BLOCKED/requires-measured-geometry-cost/PRD-992-prepared-static-meshes.md) for measured mesh reconstruction or [PRD-993](../PRDs/done/PRD-993-persistent-derived-assets.md) for costly repeat generation.
 
 ### 2. Budget the slow frames separately from average FPS
 
 The December 14 RTX 2080 StressLab Extended reports show why average throughput alone is risky. Each mean averages two run statistics, including for percentiles.
 
-| Metric | Baseline mean | Candidate 1 | Candidate 2 | Candidate mean | [PRD-978](../PRDs/performance/PRD-978-stresslab-extended-60-30-fps.md) target |
+| Metric | Baseline mean | Candidate 1 | Candidate 2 | Candidate mean | [PRD-978](../PRDs/done/PRD-978-stresslab-extended-60-30-fps.md) target |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Drawn FPS | 41.86 | 70.47 | 47.26 | 58.87 | ≥60 |
 | Frame-start p95, ms | 41.31 | 24.09 | 37.17 | 30.63 | ≤20 |
@@ -76,7 +76,7 @@ The candidate removed about 84% of shadow draws, yet even the 70 FPS run missed 
 
 I counted 32,999 samples in the separate named CPU profile. Leading leaf functions included renderPrepared (7.36%), an Object3D binding (6.32%), RenderDatabase projection (3.30%), skeleton update (3.20%) and writeBuffer (2.68%). These shares identify where to investigate. They do not predict frame-time savings.
 
-**[PRD-771](../PRDs/performance/stress-lab-2026-10-30/PRD-771-render-phase-cpu-attribution.md) and [PRD-978](../PRDs/performance/PRD-978-stresslab-extended-60-30-fps.md)** should repeat same-build noise and candidate tests on quiet hosts. Trace CPU submission on RTX and shadow GPU time on Iris separately. Preserve quality and include worst-frame counts. Under [PRD-964](../PRDs/BLOCKED/requires-dependent-prds/PRD-964-parallel-wasm-asset-decode-and-amortized-gpu-uploads.md) the Iris flythrough met the 33 ms maximum in only 3 of 11 runs despite ten runs at 16.700 ms p95.
+**[PRD-771](../PRDs/performance/stress-lab-2026-10-30/PRD-771-render-phase-cpu-attribution.md) and [PRD-978](../PRDs/done/PRD-978-stresslab-extended-60-30-fps.md)** should repeat same-build noise and candidate tests on quiet hosts. Trace CPU submission on RTX and shadow GPU time on Iris separately. Preserve quality and include worst-frame counts. Under [PRD-964](../PRDs/BLOCKED/requires-dependent-prds/PRD-964-parallel-wasm-asset-decode-and-amortized-gpu-uploads.md) the Iris flythrough met the 33 ms maximum in only 3 of 11 runs despite ten runs at 16.700 ms p95.
 
 ### 3. Make portability a release metric
 
@@ -114,7 +114,7 @@ No numbers reserved. Extend the linked PRD where it can own the acceptance crite
 | --- | --- | --- |
 | **A · Cross-runtime failure inventory** | [PRD-964](../PRDs/BLOCKED/requires-dependent-prds/PRD-964-parallel-wasm-asset-decode-and-amortized-gpu-uploads.md) and [PRD-961](../PRDs/PRD-961-owned-engine-renderer-fields-and-remaining-api-gaps.md) | Reproduce failed and blocked rows at one revision. Separate reference, harness, unsupported and engine outcomes. Group by root cause and affected kit, prevent new failures and close the largest shared engine cluster with a real-game replay. |
 | **B · From player request to playable kit** | [PRD-865](../PRDs/done/PRD-865-capability-search-finds-by-name-and-answers-in-one-call.md) and [PRD-881](../PRDs/PRD-881-weak-model-benchmark-loop.md) | Freeze at least 30 unseen broad requests across five genres. Require 80% top-five recall on this subset and two consecutive passes per sealed brief with a green pristine control. Record time, calls and cost per successful game. |
-| **C · Lightweight runtime budget** | [PRD-942](../PRDs/PRD-942-smaller-scaffold-download.md) and [PRD-991](../PRDs/asset-loading-performance/PRD-991-startup-critical-path.md) | Pin one minimal kit and one dense world. Measure cold transfer, installed native size, peak resident and GPU memory, and retained memory after ten reloads on web, desktop, Android and iOS. Establish noise before setting limits. Mark unavailable counters explicitly. |
+| **C · Lightweight runtime budget** | [PRD-942](../PRDs/PRD-942-smaller-scaffold-download.md) and [PRD-991](../PRDs/BLOCKED/requires-physical-device/PRD-991-startup-critical-path.md) | Pin one minimal kit and one dense world. Measure cold transfer, installed native size, peak resident and GPU memory, and retained memory after ten reloads on web, desktop, Android and iOS. Establish noise before setting limits. Mark unavailable counters explicitly. |
 
 ## Audit scope
 
