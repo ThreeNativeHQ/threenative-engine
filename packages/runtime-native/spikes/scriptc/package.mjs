@@ -99,7 +99,7 @@ export async function packagePlayer(out, sourceGame, binary, hud) {
       });
       writeFileSync(join(work,"src/ui-classes.txt"),candidates.join("\n"));
       const style=readFileSync(sheet,"utf8")
-        .replace('@import "tailwindcss";','@import "tailwindcss" source(none);\n@source "./ui-classes.txt";')
+        .replace(/@import "tailwindcss"(?: source\(none\))?;/, '@import "tailwindcss" source(none);\n@source "./ui-classes.txt";')
         .replace('@source "./";',"");
       // A game with a native-css UI source ships the rules Blitz needs beside it (no transform, no
       // popup select). They join the temporary copy of the sheet, so the web build is untouched.
