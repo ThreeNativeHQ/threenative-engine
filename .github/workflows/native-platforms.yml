@@ -3306,7 +3306,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: knervous/scriptc
-          ref: 1372cc9
+          ref: 1372cc95b1bf4e4d555b7d060f61cadad8500360
           path: .cache/scriptw
       - uses: actions/checkout@v7
         with:

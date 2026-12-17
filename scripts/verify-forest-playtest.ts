@@ -25,7 +25,7 @@ const LIGHTING_ANCHOR = `    const { key } = setupLighting(
       isMobile(),
       undefined,
       undefined,
-      ctx,
+      { sceneResources: ctx.sceneResources },
     );
 `;
 const MATERIAL_ANCHOR = "    const materialEnvironment = {\n";
@@ -87,7 +87,7 @@ export function insertWorldLoad(source: string, lines: readonly string[]): strin
       isMobile(),
       [terrainShadowExtent / 16, terrainShadowExtent / 4, terrainShadowExtent].filter((extent) => extent > 14),
       VirtualShadowNode,
-      ctx,
+      { sceneResources: ctx.sceneResources },
     );
 `,
     )

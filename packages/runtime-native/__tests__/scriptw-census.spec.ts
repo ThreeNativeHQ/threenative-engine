@@ -1,8 +1,7 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-// @ts-expect-error The spike runner is plain ESM JavaScript without declarations.
+import { makeTempDirSync } from "../../../test-support/temp-dir.js";
 import {
   Census,
   bindingHoles,
@@ -14,6 +13,7 @@ import {
   runHoles,
   runtimeHoles,
   unmappedImportHoles,
+  // @ts-expect-error The spike runner is plain ESM JavaScript without declarations.
 } from "../spikes/scriptc/census.mjs";
 // @ts-expect-error The spike runner is plain ESM JavaScript without declarations.
 import { stageHud } from "../spikes/scriptc/hud.mjs";
@@ -112,7 +112,7 @@ it("counts a player run's uncaught errors, unported faults and parity gaps once 
 });
 
 it("reads only the game files the entry reaches, not a staged file a rewrite left behind", () => {
-  const dir = mkdtempSync(join(tmpdir(), "tn-census-reach-"));
+  const dir = makeTempDirSync("tn-census-reach-");
   try {
     mkdirSync(join(dir, "render"));
     writeFileSync(
@@ -428,7 +428,7 @@ it("fails closed on player faults, sanitizers, panics, WebGPU errors, signals an
 });
 
 it("resolves index.tsx and jsx files in reachableGameFiles", () => {
-  const dir = mkdtempSync(join(tmpdir(), "tn-census-files-"));
+  const dir = makeTempDirSync("tn-census-files-");
   try {
     mkdirSync(join(dir, "sub"));
     writeFileSync(join(dir, "game.ts"), 'import { view } from "./sub";');
@@ -627,7 +627,7 @@ p.getTextureNode("bogus");`,
 });
 
 it("records TN_HUD_UNSUPPORTED in stageHud censusMode when encountering useEffect without throwing", () => {
-  const dir = mkdtempSync(join(tmpdir(), "tn-hud-census-"));
+  const dir = makeTempDirSync("tn-hud-census-");
   const prevCensus = process.env.TN_SCRIPTW_CENSUS;
   try {
     const src = join(dir, "src");

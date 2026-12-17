@@ -644,6 +644,9 @@ describe("PRD-373 fixed full candidates and current package products", () => {
             expect(step, `${relative}: ${name}`).toContain(`ref: ${STRATA_STARTUP_BASELINE_SHA}`);
             continue;
           }
+          // A checkout that names another repository cannot pin this repository's candidate SHA;
+          // its own ref is that repository's commit.
+          if (step.includes("repository:")) continue;
           expect(step, `${relative}: ${name}`).toContain(
             "ref: ${{ needs.scope.outputs.candidate_sha",
           );

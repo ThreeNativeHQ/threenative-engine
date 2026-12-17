@@ -1,10 +1,10 @@
 import { expect, it } from "vitest";
-// @ts-expect-error The spike has no declarations.
 import {
   AUDIO,
   driveScenario,
   evaluateResources,
   waitHolds,
+  // @ts-expect-error The spike has no declarations.
 } from "../spikes/scriptc/replay-lockstep.mjs";
 
 // A fake player: the state changes only when a click lands on the button (0.2, 0.8) of the window.
