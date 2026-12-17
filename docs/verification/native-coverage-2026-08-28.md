@@ -2,32 +2,33 @@
 # Native coverage — 2026-08-28
 
 Configuration: `tn-linux-coverage` with clang source-based coverage. Executed
-55 native contract targets; 3 configured
+56 native contract targets; 3 configured
 targets could not be built and are named below.
 
 | Subsystem | Instrumented lines | Covered | Line coverage |
 | --- | ---: | ---: | ---: |
 | `src/async/` | 73 | 60 | 82.19% |
-| `src/audio/` | 1841 | 1603 | 87.07% |
+| `src/audio/` | 1845 | 1617 | 87.64% |
 | `src/canvas/` | 1438 | 1143 | 79.49% |
 | `src/cli/` | 1691 | 1243 | 73.51% |
-| `src/engine/` | 55571 | 46048 | 82.86% |
+| `src/engine/` | 55582 | 46053 | 82.86% |
 | `src/fs/` | 236 | 197 | 83.47% |
 | `src/http/` | 630 | 581 | 92.22% |
 | `src/js/` | 2838 | 2232 | 78.65% |
 | `src/platform/` | 1639 | 1115 | 68.03% |
 | `src/raytracing/` | 643 | 543 | 84.45% |
-| `src/runtime.cpp` | 2690 | 1994 | 74.13% |
+| `src/runtime.cpp` | 2696 | 1997 | 74.07% |
 | `src/screenshot_gate.cpp` | 27 | 24 | 88.89% |
 | `src/storage/` | 645 | 565 | 87.60% |
 | `src/utils/` | 0 | 0 | 0.00% |
 | `src/vfs/` | 267 | 223 | 83.52% |
-| `src/webgpu/` | 10204 | 7825 | 76.69% |
+| `src/webgpu/` | 10204 | 7837 | 76.80% |
+| `src/websocket/` | 491 | 444 | 90.43% |
 | `src/webtransport/` | 1391 | 1078 | 77.50% |
-| `src/workers/` | 615 | 527 | 85.69% |
-| **TOTAL** | **82524** | **67089** | **81.30%** |
+| `src/workers/` | 615 | 524 | 85.20% |
+| **TOTAL** | **82951** | **67476** | **81.34%** |
 
-Source digest: `sha256:fb3b38faafded56e222aaecdfda4a4e23256bfba5a1898e4502049452d784622`
+Source digest: `sha256:04d74b762c6e307d0cf5cb1ac41039a98fa775d305da5b615e041c005cde5fad`
 
 The default `pnpm budgets` gate reads this committed measurement without configuring or compiling
 the native host. Any native source, native C++ test, CTest registration, or coverage aggregation
@@ -51,6 +52,7 @@ change requires this opt-in command to refresh the record.
 | `src/utils/` | 0.00% |
 | `src/vfs/` | 78.52% |
 | `src/webgpu/` | 72.08% |
+| `src/websocket/` | 90.43% |
 | `src/webtransport/` | 73.22% |
 | `src/workers/` | 80.69% |
 
