@@ -117,6 +117,24 @@ function named(node, gameText) {
   return false;
 }
 
+/** A parameter, or a local bound to one (`const o = this.options`); not a value the shim computed (`authored[0]`). */
+function optionLike(identifier, from) {
+  for (let at = from; at; at = at.parent) {
+    if (!ts.isFunctionLike(at) && !ts.isBlock(at) && !ts.isSourceFile(at)) continue;
+    let bound;
+    ts.forEachChild(at.body ?? at, function find(n) {
+      if (bound === undefined && ts.isVariableDeclaration(n) && n.name.getText() === identifier.text) bound = n;
+      else if (!ts.isFunctionLike(n)) ts.forEachChild(n, find);
+    });
+    if (bound) {
+      const init = bound.initializer;
+      return !!init && (ts.isIdentifier(init) || (ts.isPropertyAccessExpression(init) && init.expression.kind === ts.SyntaxKind.ThisKeyword));
+    }
+    if (ts.isFunctionLike(at) && at.parameters.some((p) => p.name.getText() === identifier.text)) return true;
+  }
+  return true;
+}
+
 function reachable(node, gameText) {
   // A guarded throw (`if (options.rootMotion !== undefined)`) needs the game to pass that option.
   for (let at = node.parent; at; at = at.parent) {
@@ -124,7 +142,8 @@ function reachable(node, gameText) {
       const read = new Set();
       // Only names read off an identifier (`options.layers`), never `.length` on the value.
       const collect = (n) => {
-        if (ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.expression)) read.add(n.name.text);
+        if (ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.expression) && optionLike(n.expression, at))
+          read.add(n.name.text);
         ts.forEachChild(n, collect);
       };
       collect(at.expression);

@@ -31,6 +31,7 @@ import {
   Line,
   NeutralToneMapping,
   NoToneMapping,
+  Plane,
   PointLight,
   Points,
   Quaternion,
@@ -50,6 +51,7 @@ import {
   Raycaster,
   RenderTarget,
   UnsignedByteType,
+  Vector2,
   Vector3,
   Scene as World,
 } from "three";
@@ -119,6 +121,16 @@ export type { Assets as IAssetLoader } from "player-context";
 export { afterPhysics } from "player-loop";
 export type ICtx<S = GameState, P = IPhysicsContext> = KitContext;
 export type SceneFrame<S = GameState, P = IPhysicsContext> = (ctx: KitContext, dt: number) => void;
+
+/** Options for a generated setup function that can hand its release to the scene. */
+export interface ISceneResourceOptions {
+  readonly sceneResources?: ISceneResources;
+  readonly ownership?: "scene" | "caller";
+}
+
+/** Explicit ownership for one scene generation. Scriptw has no class-to-record conversion, so the
+ * interface is the scope class itself: `generation`, `live`, `totalLive`, `own(label, dispose, ownership)`. */
+export type ISceneResources = SceneResourceScope;
 
 interface IProbe {
   events: () => { entity: string; name: string }[];
@@ -294,6 +306,7 @@ class Game {
   }
   clearEntities(): void {
     if (this.ctx) {
+      this.ctx.releaseSceneResources();
       for (const emitter of this.ctx.particles) emitter.detach();
       this.ctx.particles.clear();
       for (const cloth of this.ctx.cloths) cloth.detach();
@@ -398,6 +411,11 @@ export function defineGame(config: IConfig): Game {
 }
 declare function playerSurfaceSize(): number;
 declare function playerSurfaceHeight(): number;
+const viewportRay = new Raycaster();
+const viewportNdc = new Vector2();
+const viewportPlane = new Plane(new Vector3(0, 0, 1));
+const viewportProjected = new Vector3();
+const viewportUnprojected = new Vector3();
 function playerViewport(ctx: BaseContext) {
   const width = playerSurfaceSize();
   const height = playerSurfaceHeight();
@@ -434,6 +452,24 @@ function playerViewport(ctx: BaseContext) {
         camera.updateProjectionMatrix();
       }
       for (const handler of [...resizeHandlers]) handler(size);
+    },
+    projectPosition: (screen: Vector2, z = 0, target?: Vector3): Vector3 => {
+      if (!Number.isFinite(z)) throw new Error("Viewport.projectPosition z must be finite.");
+      viewportNdc.set((screen.x / size.width) * 2 - 1, -((screen.y / size.height) * 2 - 1));
+      viewportRay.setFromCamera(viewportNdc, ctx.camera);
+      viewportPlane.constant = -z;
+      const point = viewportRay.ray.intersectPlane(viewportPlane, viewportProjected);
+      if (point === null)
+        throw new Error("Viewport.projectPosition cannot reach the requested z plane.");
+      return target?.copy(point) ?? point.clone();
+    },
+    unprojectPosition: (world: Vector3, target?: Vector2): Vector2 => {
+      viewportUnprojected.copy(world).project(ctx.camera);
+      const result = target ?? new Vector2();
+      return result.set(
+        ((viewportUnprojected.x + 1) / 2) * size.width,
+        ((1 - viewportUnprojected.y) / 2) * size.height,
+      );
     },
   };
 }
@@ -497,14 +533,16 @@ export class WorldEnvironment {
     const gi =
       o.ssgiEnabled ?? (o.finalGatherMethod ?? preset.finalGatherMethod) === "screenProbeGather";
     const reflection = o.ssrEnabled ?? preset.ssrEnabled ?? true;
-    if (
-      (gi && (o.ssgiScreenProbes || o.ssgiTimedPass !== undefined)) ||
-      o.godraysEnabled ||
-      o.sharpenEnabled ||
-      o.motionBlurEnabled ||
-      o.temporalAA
-    )
+    if (gi && (o.ssgiScreenProbes || o.ssgiTimedPass !== undefined))
       throw new Error("TN_NATIVE_POST_UNSUPPORTED renderChain");
+    // Look-only stages the native chain lacks: the frame stays correct without them, so skip, not abort.
+    const skipped = [
+      o.godraysEnabled ? "godrays" : "",
+      o.sharpenEnabled ? "sharpen" : "",
+      o.motionBlurEnabled ? "motionBlur" : "",
+      o.temporalAA ? "temporalAA" : "",
+    ].filter((stage) => stage !== "");
+    if (skipped.length > 0) console.warn(`TN_NATIVE_POST_STAGE_SKIPPED ${skipped.join(",")}`);
     const authored = o.authoredStages?.() ?? [];
     const last = authored[0];
     if (
@@ -1402,6 +1440,47 @@ export class KitRenderer {
   }
 }
 
+export class SceneResourceScope {
+  private readonly pending = new Set<() => void>();
+  private closed = false;
+  constructor(
+    readonly generation: number,
+    private readonly stats: { live: number },
+  ) {}
+  get live(): number {
+    return this.pending.size;
+  }
+  get totalLive(): number {
+    return this.stats.live;
+  }
+  own(label: string, dispose: () => void, ownership: "scene" | "caller" = "scene"): () => void {
+    let released = false;
+    const release = (): void => {
+      if (released) return;
+      released = true;
+      if (this.pending.delete(release)) this.stats.live--;
+      try {
+        dispose();
+      } catch (error) {
+        console.error(`TN_SCENE_CLEANUP_FAILED ${this.generation} ${label}: ${String(error)}`);
+      }
+    };
+    if (ownership === "caller") {
+      console.warn(`TN_SCENE_CLEANUP_CALLER_OWNED ${this.generation} ${label}`);
+    } else if (this.closed) {
+      release();
+    } else {
+      this.pending.add(release);
+      this.stats.live++;
+    }
+    return release;
+  }
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    for (const release of [...this.pending].reverse()) release();
+  }
+}
 class KitContext extends BaseContext {
   readonly renderCallbacks = new Set<() => void>();
   beforeRender(callback: () => void): () => void {
@@ -1414,6 +1493,21 @@ class KitContext extends BaseContext {
   readonly randomState: () => number;
   readonly renderer = new KitRenderer(this.startup);
   readonly viewport = playerViewport(this);
+  private readonly sceneResourceStats = { live: 0 };
+  private sceneGeneration = 1;
+  private sceneScope: SceneResourceScope | undefined = undefined;
+  get sceneResources(): ISceneResources {
+    if (this.sceneScope === undefined)
+      this.sceneScope = new SceneResourceScope(this.sceneGeneration, this.sceneResourceStats);
+    return this.sceneScope;
+  }
+  /** The lifecycle calls this after the active scene's exit; the next scene gets a fresh generation. */
+  releaseSceneResources(): void {
+    this.sceneGeneration++;
+    const scope = this.sceneScope;
+    this.sceneScope = undefined;
+    scope?.close();
+  }
   get frameTime(): number {
     return this.time * 1000;
   }

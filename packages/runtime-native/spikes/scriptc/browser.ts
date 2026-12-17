@@ -9,10 +9,25 @@ declare global {
     readonly clientX?: number;
     readonly clientY?: number;
   }
+  interface WheelEvent extends Event {
+    readonly deltaX: number;
+    readonly deltaY: number;
+    readonly deltaZ: number;
+    readonly deltaMode: number;
+    preventDefault(): void;
+  }
   var requestAnimationFrame: (callback: (time: number) => void) => number;
   var cancelAnimationFrame: (id: number) => void;
-  var addEventListener: (type: string, listener: EventListener) => void;
-  var removeEventListener: (type: string, listener: EventListener) => void;
+  var addEventListener: <T extends Event>(
+    type: string,
+    listener: (event: T) => void,
+    options?: unknown,
+  ) => void;
+  var removeEventListener: <T extends Event>(
+    type: string,
+    listener: (event: T) => void,
+    options?: unknown,
+  ) => void;
   var dispatchEvent: (event: Event) => boolean;
   /** Called by the lifecycle after each presented frame, as a page runs its frame callbacks. */
   var flushAnimationFrames: (time: number) => void;
@@ -88,8 +103,8 @@ declare global {
     readonly onchange: null;
     addListener(listener: unknown): void;
     removeListener(listener: unknown): void;
-    addEventListener(type: string, listener: unknown): void;
-    removeEventListener(type: string, listener: unknown): void;
+    addEventListener(type: string, listener: unknown, options?: unknown): void;
+    removeEventListener(type: string, listener: unknown, options?: unknown): void;
     dispatchEvent(): boolean;
   };
   var OffscreenCanvas: typeof import("three").OffscreenCanvas;
@@ -121,16 +136,16 @@ declare global {
     readonly devicePixelRatio: number;
     readonly location: typeof location;
     readonly navigator: typeof navigator;
-    addEventListener(type: string, listener: unknown): void;
-    removeEventListener(type: string, listener: unknown): void;
+    addEventListener(type: string, listener: unknown, options?: unknown): void;
+    removeEventListener(type: string, listener: unknown, options?: unknown): void;
     matchMedia(query: string): {
       readonly matches: boolean;
       readonly media: string;
       readonly onchange: null;
       addListener(listener: unknown): void;
       removeListener(listener: unknown): void;
-      addEventListener(type: string, listener: unknown): void;
-      removeEventListener(type: string, listener: unknown): void;
+      addEventListener(type: string, listener: unknown, options?: unknown): void;
+      removeEventListener(type: string, listener: unknown, options?: unknown): void;
       dispatchEvent(): boolean;
     };
     requestAnimationFrame(callback: (time: number) => void): number;
@@ -226,8 +241,8 @@ const tnMatchMedia = (query: string) => ({
   onchange: null,
   addListener(_listener: unknown): void {},
   removeListener(_listener: unknown): void {},
-  addEventListener(_type: string, _listener: unknown): void {},
-  removeEventListener(_type: string, _listener: unknown): void {},
+  addEventListener(_type: string, _listener: unknown, _options?: unknown): void {},
+  removeEventListener(_type: string, _listener: unknown, _options?: unknown): void {},
   dispatchEvent(): boolean {
     return false;
   },
@@ -238,8 +253,8 @@ const tnWindow = {
   devicePixelRatio: 1,
   location: tnLocation,
   navigator: tnNavigator,
-  addEventListener(_type: string, _listener: unknown): void {},
-  removeEventListener(_type: string, _listener: unknown): void {},
+  addEventListener(_type: string, _listener: unknown, _options?: unknown): void {},
+  removeEventListener(_type: string, _listener: unknown, _options?: unknown): void {},
   dispatchEvent(_event: Event): boolean {
     return true;
   },

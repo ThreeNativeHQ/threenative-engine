@@ -25,8 +25,7 @@ export function stageSpells(out, source) {
         .replace("../camera-shake.js", "player-shake")
         .replaceAll("Record<ReactionChannel, Float32Array>", "Record<string, Float32Array>")
         .replaceAll("camera: { readonly position: Vector3 }", 'camera: import("three").Camera')
-        .replace("camera?: { position: Vector3 }", 'camera?: import("three").Camera')
-        .replace("origin: at }", "origin: {x:at.x,y:at.y,z:at.z} }"),
+        .replace("camera?: { position: Vector3 }", 'camera?: import("three").Camera'),
     );
   writeFileSync(
     join(dir, "index.ts"),
@@ -47,7 +46,11 @@ export function stageVfx(out, packages) {
   mkdirSync(dir, { recursive: true });
   const vfx = join(packages, "core/src/vfx");
   for (const name of ["particles", "presets"])
-    writeFileSync(join(dir, `${name}.ts`), readFileSync(join(vfx, `${name}.ts`), "utf8"));
+    writeFileSync(
+      join(dir, `${name}.ts`),
+      // The particle-kinds rewrite: Scriptw binds one TSL node type, not core's swizzle generics.
+      readFileSync(join(vfx, `${name}.ts`), "utf8").replace(/\bNode<"[^"]+">/g, 'import("three").TslNode'),
+    );
   const index = readFileSync(join(vfx, "index.ts"), "utf8")
     .replace(/^export \{ RibbonField \} from "\.\/portal\.js";\n/mu, "")
     .replace(/^export (?:type )?\{ (?:createPortalVortex|IPortalVortex) \} from "\.\/portal\.js";\n/gmu, "");

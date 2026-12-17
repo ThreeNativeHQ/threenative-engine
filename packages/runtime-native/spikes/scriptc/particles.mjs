@@ -57,9 +57,12 @@ export function stageParticles(out, source) {
       part("IGPUParticles3DRuntime").getText().replaceAll('Node<"float">', "TslNode"),
       part("IGPUParticles3DBaseOptions").getText(),
       part("IGPUParticles3DClosedFormOptions").getText(),
-      ...["IGPUParticles3DSpawnRequest","IGPUParticles3DSpawnBuffers","IGPUParticles3DSpawnOptions","IGPUParticles3DOptions","IEmitParticleRequest","IGPUParticles3DStats","ISpawnState","finite"].map(name => part(name).getText().replace( /\bNode<"float">/g, "TslNode")),
+      ...["IGPUParticles3DSpawnRequest","IGPUParticles3DSpawnBuffers","IGPUParticles3DSpawnOptions","IGPUParticles3DOptions","IEmitParticleRequest","IGPUParticles3DStats","ISpawnState","finite"].map(name => part(name).getText()
+        // Scriptw has no structural records for classes: a burst origin is the Vector3 games pass (`hit.position`).
+        .replaceAll("?: { readonly x: number; readonly y: number; readonly z: number }", "?: Vector3").replace( /\bNode<"float">/g, "TslNode")),
       // Vector mutations precede immediate dispatch, before the render-time uniform refresh.
       part("setVector").getText()
+        .replace("v: { readonly x: number; readonly y: number; readonly z: number } | undefined", "v: Vector3 | undefined")
         .replace("return void target.set(0, 0, 0);", "target.set(0, 0, 0); else")
         .replace(/}$/, "  uniformNode.value = target;\n}"),
       particles.find(s => ts.isVariableStatement(s) && s.declarationList.declarations[0].name.getText()==="DEAD_BIRTH").getText(),

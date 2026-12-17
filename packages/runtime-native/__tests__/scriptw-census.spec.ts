@@ -56,11 +56,14 @@ it("flags a runtime unsupported throw only when the game can reach it", () => {
   constructor(options: { rootMotion?: unknown; layers?: unknown[] }) {
     if (options.rootMotion !== undefined) throw new Error("TN_NATIVE_ANIMATION_ROOT_MOTION_UNSUPPORTED");
     if (options.layers !== undefined) throw new Error("TN_NATIVE_ANIMATION_LAYERS_UNSUPPORTED");
+    const o = options;
+    const last = o.layers?.[0];
+    if (last && last.name) throw new Error("TN_NATIVE_DERIVED_UNSUPPORTED");
   }
 }
 export function neverCalled() { throw new Error("TN_NATIVE_NEVER_UNSUPPORTED"); }
 export function calledBare() { throw new Error("TN_NATIVE_BARE_UNSUPPORTED"); }`;
-  const game = `const c = new AnimationComposer({ root, clips, samples, rootMotion: { bone: "hips" } }); calledBare();`;
+  const game = `const c = new AnimationComposer({ root, clips, samples, rootMotion: { bone: "hips" } }); calledBare(); const hero = { name: "x" };`;
   expect(
     runtimeHoles([{ file: "shim/composer.ts", text: shim }], game).map(
       (h: { code: string }) => h.code,

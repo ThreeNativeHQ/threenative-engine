@@ -46,6 +46,9 @@ declare function playerAudioHold(bus: number, paused: boolean): void;
 declare function playerAudioStop(bus: number, voice: number): boolean;
 declare function playerAudioRate(voice: number, rate: number): void;
 declare function playerAudioDispose(bus: number): void;
+declare function playerLoad(path: Uint8Array): bigint;
+declare function playerPoll(asset: bigint): number;
+declare function playerCopy(asset: bigint, out: Uint8Array): boolean;
 export declare function playerAudioPaused(paused: boolean): void;
 export declare function playerAudioClose(): void;
 
@@ -106,6 +109,26 @@ export function decodeAudio(bytes: Uint8Array, path: string): AudioBuffer {
   const id = playerAudioDecode(bytes);
   if (!id) throw new Error(`TN_PLAYER_AUDIO_DECODE ${path}`);
   return new AudioBuffer(id);
+}
+/** Native has no streaming decoder: the whole file through the asset loader, decoded once. */
+async function loadAudio(source: string): Promise<AudioBuffer> {
+  const encoder = new TextEncoder();
+  const path = source.startsWith("/") ? source.slice(1) : source;
+  let asset = playerLoad(encoder.encode(path));
+  if (asset === 0n) asset = playerLoad(encoder.encode(`public/${path}`));
+  if (asset === 0n) throw new Error(`TN_PLAYER_LOAD ${source}`);
+  for (;;) {
+    const size = playerPoll(asset);
+    if (size < 0) throw new Error(`TN_PLAYER_ASSET ${source}`);
+    if (size > 0) {
+      const bytes = new Uint8Array(size);
+      if (!playerCopy(asset, bytes)) throw new Error(`TN_PLAYER_COPY ${source}`);
+      return decodeAudio(bytes, source);
+    }
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
+  }
 }
 
 function checkGain(value: number) {
@@ -389,6 +412,35 @@ export class AudioBus {
   }
   music(buffer: AudioBuffer, options: IAudioOptions = {}): Audio {
     return this.start(buffer, { ...options, loop: options.loop ?? true }, false);
+  }
+  /** Whole-file playback in place of core's Vorbis stream: loops by default, finishes on stop. */
+  stream(
+    source: string,
+    options: { volume?: number; loop?: boolean } = {},
+  ): { finished: Promise<void>; stop(): void } {
+    let stopped = false;
+    let finish = (): void => {};
+    const finished = loadAudio(source).then((buffer) => {
+      if (stopped) return;
+      const voice = this.start(
+        buffer,
+        { loop: options.loop ?? true, volume: options.volume ?? 1 },
+        false,
+      );
+      return new Promise<void>((resolve) => {
+        finish = () => {
+          this.stopVoice(voice);
+          resolve();
+        };
+      });
+    });
+    return {
+      finished,
+      stop: () => {
+        stopped = true;
+        finish();
+      },
+    };
   }
   private start(buffer: AudioBuffer, options: IAudioOptions, positional: boolean): Audio {
     const volume = options.volume ?? 1;
