@@ -111,6 +111,7 @@ without a cached schema (`select.ts` `hydrate`). A `tools` hint alone fills only
 | wm-platformer-13 | VALID, jailed, leanpi 0.1.33, `max` held | 2/2 (`pnpm sweep:capture`, headed display `:0`; `goalReached=true`, `playerX=91.32`, 23 coins, 3 respawns, zero diagnostics) | call 61 | 0 | 6 | 0 | 3 / 39 | $0.055 | `world.playtest` passes with `scene-nodes.ts` fix; only host `production-performance` (5–10 fps) fails, not in sealed proof |
 | control (pristine kit, fixed) | n/a | 2/2: run passes `goalReached` at x 91.32, 23 coins, 3 respawns, zero diagnostics | — | — | — | — | 0 / 0 | — | kit publishes `state.goalReached`; run proof holds until flag (SHA `7627b158d0a5…`) |
 | control (pristine shooter kit, fixed) | n/a | 2/2 twice in a row (`pnpm sweep:capture`, 4/4 scenarios): fire/reload and move/hit pass, zero diagnostics, zero GPU hangs | — | — | — | — | 0 / 0 | — | Tailwind proof-artifact ignores + 2048x1024 cloud target cap; visual judge NEUTRAL |
+| wm-fps-1 | VALID, jailed, leanpi 0.1.33, `max` held | 2/2 (`pnpm sweep:capture`, headed display `:0`; fire/reload: shots 1, reloads 1, reserve 90→89; move/hit: distance 2.27 m, targetsHit 1, score 150; zero diagnostics) | call 79 | 0 | 10 | 1 | 2 / 15 | $0.208 | no framework fix needed: the sealed proof passes on the fixed kit; arm used the photo-sky override |
 
 ## Decisions
 
