@@ -3332,9 +3332,9 @@ jobs:
           libvulkan1 mesa-vulkan-drivers zlib1g-dev
       - run: pnpm install --frozen-lockfile
       # check-compile.mjs scaffolds each kit with create-threenative's built CLI; kit HUDs import ui.
-      # core's playtest entry imports @threenative/playtest's dist types, and it is a peer/dev
-      # dependency, so the core `...` filter would not build it first.
-      - run: pnpm --filter ./packages/playtest... --filter ./packages/core... --filter ./packages/create-threenative... --filter ./packages/ui... build
+      # The canonical workspace build orders core's peer/dev build prerequisites (playtest,
+      # engine-mcp, animation-mcp) before core, which a core-only --filter closure omits.
+      - run: pnpm tsx scripts/workspace-packages.ts build
       - name: Build ScriptW
         working-directory: .cache/scriptw
         run: |
