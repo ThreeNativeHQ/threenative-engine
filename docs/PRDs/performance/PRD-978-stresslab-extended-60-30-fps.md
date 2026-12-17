@@ -113,7 +113,7 @@ Full scene memory and timing guards remain open. A 20-minute Iris quiet wait wit
 `--condition 45` timed out before opening the scene while `oha` was active.
 
 - [ ] AC-1 [local, benchmark agent] Establish separate reproducible A/A baselines and noise margins on RTX 2080 and Iris Xe. proof: `pnpm stress:loop fair` using the two orders above on each host.
-  Iris Xe done 2026-12-16: base `ded8c7a220` (served twice, JS/Wasm build `2b229fe3d980`), `--qualify aa --condition 45 --host-warmup 30 --settle 75`, tags `iris-aa3-abba`, `iris-aa3-baab`, 8 valid runs on `intel / gen-12lp`, load peak 3.77. Centers and noise: FPS 21.6 (3%), CPU frame p50 8.27 ms (3.75%), frame p95 23.03 ms (3%), frame p99 27.42 ms (9.96%), GPU p50 44.58 ms (3%), GPU p95 46.20 ms (3.05%), presented p95 23.91 ms (4.12%), presented p99 28.33 ms (10.24%). RTX open: on 2026-12-16 the desktop quiet hold failed for 60 minutes (load 14 to 55 from the CI runner pool and other lanes, 2 to 9 unrelated busy cores, CPU at 90 °C), so no RTX run started; a 180-minute retry is running.
+  Iris Xe done 2026-12-16: base `ded8c7a220` (served twice, JS/Wasm build `2b229fe3d980`), `--qualify aa --condition 45 --host-warmup 30 --settle 75`, tags `iris-aa3-abba`, `iris-aa3-baab`, 8 valid runs on `intel / gen-12lp`, load peak 3.77. Centers and noise: FPS 21.6 (3%), CPU frame p50 8.27 ms (3.75%), frame p95 23.03 ms (3%), frame p99 27.42 ms (9.96%), GPU p50 44.58 ms (3%), GPU p95 46.20 ms (3.05%), presented p95 23.91 ms (4.12%), presented p99 28.33 ms (10.24%). RTX open: on 2026-12-16 no RTX run started. The desktop quiet hold failed for 60 minutes, then a second wait of about 3 hours never held (load 11 to 56 from the CI runner pool and other lanes, 2 to 9 unrelated busy cores, CPU 90 °C thermal rejections). The owner closed PRD-978 on 2026-12-16 and the wait was stopped.
 
 #### Phase 1: Reduce the cost of a complete frame
 
@@ -177,5 +177,13 @@ budget); GPU p50 44.6 -> 22.4 ms (median -49.5%); GPU p95 -28.1%; frame p95 +1.4
 no regression); presented p95 +2.1% (inside noise). Passes (ABBA block): shadow 19.98 -> 3.75 ms, main 9.58 -> 8.38 ms,
 other 14.27 -> 10.20 ms; shadow draws 515 -> 74. The harness flags CPU frame p50 (8.27 -> 13.7 ms) and render p50
 (2.9 -> 13.0 ms) because the GPU-bound base skipped 74% of its renders (`renderSkipPct`) against 46% on develop, so its
-CPU medians cover mostly skipped frames. The `&load=0.1` and `&max` control blocks and the `--memory` blocks are queued;
-AC-4 and AC-8 stay open until those guards pass.
+CPU medians cover mostly skipped frames.
+
+**Iris control guards (2026-12-16).** `&load=0.1`: A/A on base (tags `iris-load01-aa-abba`, `-baab`) and A/B against
+develop (`iris-load01-ab-abba`, `-baab`), read with `--compare` over all four. No regression: FPS 48.95 center (3% noise)
+-> median +18.9%, CPU frame p50 +11.0%, frame p95 +16.8%, frame p99 +19.7%, render p50 +19.4%, GPU p50 +17.4%, GPU p95
++16.1% (all improve in both orders, above noise); presented p95 and p99 +0.2% and +0.1% (inside 3% noise). `&max`: the
+A/A ABBA block measured base at 11.29, 11.07, 11.09 and 11.20 FPS (frame p50 70 to 74 ms, GPU p95 89 to 92 ms), then the
+harness rejected it ("ABBA run 1: short measurement"); no `&max` A/B and no `--memory` block ran. The owner closed
+PRD-978 on 2026-12-16 and the chain was stopped. AC-4 and AC-8 stay open: the `&max` control and the memory guard are
+unmeasured.
