@@ -1,7 +1,7 @@
 # PRD-881 — A weak model builds the sealed platformer and fps briefs
 
-**Status:** PARTIAL — platformer floor met; fps GPU proof blocked
-**Priority:** P1 — remote sessions run DeepSeek V4.1 Flash on leanpi; the platformer floor is met and the remaining FPS GPU proof is blocked on supported hardware.
+**Status:** PARTIAL — platformer floor met; fps control green, arms pending
+**Priority:** P1 — remote sessions run DeepSeek V4.1 Flash on leanpi; the platformer floor is met and the pristine shooter control now passes its sealed proof on the local HD 620.
 
 The `weak-model-benchmark` skill (`.claude/skills/weak-model-benchmark/SKILL.md`) runs DeepSeek V4.1
 Flash max on leanpi against a sealed brief in a user-like sandbox. This PRD owns that loop for the
@@ -110,6 +110,8 @@ without a cached schema (`select.ts` `hydrate`). A `tools` hint alone fills only
 | wm-platformer-12 | VALID, jailed, leanpi 0.1.33, `max` held | 2/2 (`pnpm sweep:capture`, headed display `:0`; `goalReached=true`, `playerX=91.32`, 23 coins, 3 respawns, zero diagnostics) | call 142 | 1 | 7 | 19 | 2 / 61 | $0.171 | playtest scene walk crashed on wasm `Mesh.count` (`world.playtest.json`); fixed in `scene-nodes.ts` |
 | wm-platformer-13 | VALID, jailed, leanpi 0.1.33, `max` held | 2/2 (`pnpm sweep:capture`, headed display `:0`; `goalReached=true`, `playerX=91.32`, 23 coins, 3 respawns, zero diagnostics) | call 61 | 0 | 6 | 0 | 3 / 39 | $0.055 | `world.playtest` passes with `scene-nodes.ts` fix; only host `production-performance` (5–10 fps) fails, not in sealed proof |
 | control (pristine kit, fixed) | n/a | 2/2: run passes `goalReached` at x 91.32, 23 coins, 3 respawns, zero diagnostics | — | — | — | — | 0 / 0 | — | kit publishes `state.goalReached`; run proof holds until flag (SHA `7627b158d0a5…`) |
+| control (pristine shooter kit, fixed) | n/a | 2/2 twice in a row (`pnpm sweep:capture`, 4/4 scenarios): fire/reload and move/hit pass, zero diagnostics, zero GPU hangs | — | — | — | — | 0 / 0 | — | Tailwind proof-artifact ignores + 2048x1024 cloud target cap; visual judge NEUTRAL |
+| wm-fps-1 | VALID, jailed, leanpi 0.1.33, `max` held | 2/2 (`pnpm sweep:capture`, headed display `:0`; fire/reload: shots 1, reloads 1, reserve 90→89; move/hit: distance 2.27 m, targetsHit 1, score 150; zero diagnostics) | call 79 | 0 | 10 | 1 | 2 / 15 | $0.208 | no framework fix needed: the sealed proof passes on the fixed kit; arm used the photo-sky override |
 
 ## Decisions
 
@@ -204,12 +206,23 @@ without a cached schema (`select.ts` `hydrate`). A `tools` hint alone fills only
   long-lived node process alive and asserts the host sees it before invoking the arm. Full
   `weak-model-run-arm.spec.ts` 6/6.
 
-## Blocked on
+- 2026-12-16 (fps control): two defects made the pristine shooter control fail on cachyos.
+  (1) Tailwind's automatic source detection scanned `proof-artifacts/` and `captures/`; writing a
+  capture JSON while the proof ran sent a Vite full reload and crashed the Playwright page. Fixed
+  in `create-threenative`: every Tailwind template imports `"tailwindcss" source(none)` with
+  explicit `@source "../index.html"` and `@source "./"` (minus `render/`), and
+  `threenative-kit-defaults` ignores both output directories in `server.watch.ignored`. Tests:
+  `template-vite-plugins.spec.ts` 10/10, including a red/green behavioral test that reproduces the
+  full-reload on a proof artifact write. (2) A 4096x2048 volumetric cloud target is one long GPU
+  draw that triggers i915 `GPU HANG` (ecode 9:1:85d77ffb) and `VK_ERROR_DEVICE_LOST` on the HD 620
+  under Dawn/Vulkan: 4 GPU hangs in 8 direct scenario runs at 4096x2048, 0 in 14 scenario runs
+  after capping to 2048x1024. All 27 kits carrying the shared `gpuSky.ts` now render clouds at
+  2048x1024; `atmosphere-sky.spec.ts` cloud target budget test red on all 27 before, 13/13 after.
+  Fresh fixed control: two consecutive `pnpm sweep:capture` runs both 2/2 (4/4 scenarios, zero
+  diagnostics and zero GPU hangs). Visual judge (fresh Claude read-only, 2 runs/arm BEFORE/AFTER):
+  NEUTRAL on all four pose sheets.
 
-- FPS GPU proof (phase 3 and the fps acceptance criterion): on cachyos-laptop's Intel HD 620 both
-  FPS proof scenarios lose the Wasm Vulkan device and hit `i915 ... GPU HANG: ecode 9:1:85d7fffb`;
-  the Debian laptop Iris Xe lane used by earlier rounds is unreachable from this host (SSH
-  publickey denied). Needs the Iris Xe laptop lane or another supported GPU host.
+## Blocked on
 
 - lean-pi: `leanpi -p` never calls `McpPool.disconnectAll()` (`src/mcp/client.ts:490` has no
   caller), so a run that connected an MCP server idles to its cap after the last answer (probe:

@@ -1,6 +1,7 @@
-import { readFile, readdir, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { build } from "vite";
+import tailwindcss from "@tailwindcss/vite";
+import { build, createServer } from "vite";
 import { describe, expect, it } from "vitest";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { threenative } from "../src/kit-plugins.js";
@@ -133,7 +134,85 @@ describe("template vite configs", () => {
   });
 });
 
+function tailwindSourceProblems(template: string, source: string): string[] {
+  if (!source.includes('@import "tailwindcss"')) return [];
+  const problems: string[] = [];
+  if (!source.includes('@import "tailwindcss" source(none);'))
+    problems.push(`${template}: automatic source detection still scans the project root`);
+  for (const declaration of ['@source "../index.html";', '@source "./";'])
+    if (!source.includes(declaration)) problems.push(`${template}: missing ${declaration}`);
+  return problems;
+}
+
+async function proofArtifactProject(): Promise<string> {
+  const root = await makeTempDir("tn-proof-artifact-reload-");
+  await mkdir(path.join(root, "src"), { recursive: true });
+  await mkdir(path.join(root, "proof-artifacts", "0"), { recursive: true });
+  await writeFile(
+    path.join(root, "package.json"),
+    JSON.stringify({ name: "proof-reload", type: "module" }),
+  );
+  await writeFile(
+    path.join(root, "index.html"),
+    '<script type="module" src="/src/main.js"></script>',
+  );
+  await writeFile(path.join(root, "src/main.js"), 'import "./style.css";\n');
+  await writeFile(path.join(root, "proof-artifacts", "0", "capture.json"), '{"probe":1}\n');
+  await copyFile(
+    path.join(TEMPLATE_ROOT, "shooter", "src", "style.css"),
+    path.join(root, "src", "style.css"),
+  );
+  return root;
+}
+
 describe("template stylesheets", () => {
+  it("ignores playtest proof output in the dev server watcher", () => {
+    const defaults = threenative().find((plugin) => plugin.name === "threenative-kit-defaults");
+    const config = (defaults?.config as ((user: Record<string, unknown>) => unknown) | undefined)?.(
+      {},
+    );
+    const ignored = (config as { server?: { watch?: { ignored?: readonly string[] } } } | undefined)
+      ?.server?.watch?.ignored;
+    expect(ignored).toEqual(expect.arrayContaining(["**/proof-artifacts/**", "**/captures/**"]));
+  });
+
+  it("pins Tailwind to the game's own sources so a playtest artifact cannot reload the page", async () => {
+    const missing: string[] = [];
+    for (const template of await templates()) {
+      const stylesheet = path.join(TEMPLATE_ROOT, template, "src", "style.css");
+      const source = await readFile(stylesheet, "utf8").catch(() => null);
+      if (source !== null) missing.push(...tailwindSourceProblems(template, source));
+    }
+    expect(missing).toEqual([]);
+  });
+
+  it("never reloads the page when a proof artifact changes under a kit's dev server", async () => {
+    const root = await proofArtifactProject();
+    const server = await createServer({
+      root,
+      configFile: false,
+      logLevel: "silent",
+      plugins: [tailwindcss()],
+      server: { port: 0, strictPort: false, watch: { usePolling: true, interval: 50 } },
+    });
+    try {
+      await server.listen();
+      await server.transformRequest("/src/style.css");
+      const reloads: unknown[] = [];
+      const hot = server.environments.client.hot;
+      const send = hot.send.bind(hot);
+      hot.send = ((payload: { type?: string }) => {
+        if (payload?.type === "full-reload") reloads.push(payload);
+        send(payload as never);
+      }) as typeof hot.send;
+      await writeFile(path.join(root, "proof-artifacts", "0", "capture.json"), '{"probe":2}\n');
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      expect(reloads).toEqual([]);
+    } finally {
+      await server.close();
+    }
+  });
+
   it("never paints a background on body, in a stylesheet the UI layer imports", async () => {
     const painted: string[] = [];
     for (const template of await templates()) {
