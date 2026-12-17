@@ -3,14 +3,8 @@
 An opt-in, editable open-ocean composition adapted from
 [Noniv/web-ocean](https://github.com/Noniv/web-ocean) (MIT, pinned at
 `a07c7fd522ef0a897601c114f927a49d93d95520`). It reuses ThreeNative's `SpectralOcean`
-FFT, `WaterSurface3D` mirror and compute lifecycle. It does not embed web-ocean's separate raw-WebGPU
-device, canvas or render loop, and it changes no shipping default: the sailing kit's sea, `WaveField`,
-Clearwater and coastal water are untouched.
-
-**Requirements:** `@threenative/core` with the `SpectralOcean` `energy` and `capillaryWavenumber` options (an older core ignores them and builds a plain Phillips sea without an error), and `engine: "threejs"` in `threenative.config.ts`: the sailing kit pins it because the owned engine does not bind `vertexIndex` yet, and every run listed in PRD-648 used that engine.
-
-**Qualification:** see PRD-648 for what was executed and where. Nothing here claims a platform that
-did not run.
+FFT, `WaterSurface3D` mirror and compute lifecycle. Local fluid interaction is off by default.
+Use a matching version of `@threenative/core` for the ripple map and physics options.
 
 ## Install into an existing game
 
@@ -27,6 +21,129 @@ exists. There is no runtime dependency and no new `threenative` command. Copying
 by hand does exactly the same thing. **Keep `src/render/REALISTIC-OCEAN-LICENSE.txt` with the source.**
 
 To remove it, delete the files the installer added and undo your edits. Nothing else changed.
+
+## Ultra Water
+
+The same installer includes an editable WebGPU adaptation of
+[IanCadle/Ultra-Water](https://github.com/IanCadle/Ultra-Water/tree/30ea65ecb0a66b137aa200d099965634bdd84d51).
+Keep `src/render/ULTRA-WATER-LICENSE.txt` alongside it. Choose one factory per body of water.
+
+### Float a body
+
+Append `?physics=1` to the beach URL to drop a striped buoy. In a game with the existing
+`rapier()` plugin, register each dynamic body once. Use local hull points in metres and a
+mass in kilograms. Keep `Buoyancy3D` off for that hull so lift is applied once.
+
+```ts
+import { FluidForce3D } from "@threenative/physics";
+import { createUltraWater } from "./realisticOcean.js";
+
+const sea = createUltraWater(ctx, {
+  preset: "tropical",
+  physics: { enabled: true, simulationRadius: 30 },
+});
+if (sea.physics) {
+  const coupling = new FluidForce3D({
+    body, fluid: sea.physics, drag: 1.5,
+    hullPoints: [{ position: [0, 0, 0], spacing: 1.2 }],
+  });
+  // Call coupling.dispose() when removing this hull.
+}
+```
+
+Use `sea.follow(x, z)` to centre the patch. Wait for a valid `sea.physics?.sample(x,z)` before
+releasing a body. No force acts outside the radius, over dry shore or before the first FFT copy.
+`buoyancy`, `drag`, `wakes`, `impactSplashes` and `twoWayInteraction` default to true when enabled.
+Set `twoWayInteraction: false` to read waves without disturbing them. Use `physics.ripple` for
+resolution, damping, current and foam lifetime. The solver models surface waves and flow in a
+local height field. Ultra Water and Realistic Ocean reuse one spray burst for the latest impact.
+
+Clearwater shares its existing ripple grid. Sailing and coastal water accept the same physics
+options directly in `createOcean(options)` and expose `ocean.physics`. Use the third argument of
+`addCoastalSea` for the coastal starter. Keep the existing ocean clock running in each case.
+
+### Run the captured beach
+
+From the repository root run `pnpm --dir packages/create-threenative exec vite template-assets/realistic-ocean`.
+Open the local URL in a WebGPU browser. Keys 1–5 select beach, dive, shallows, open ocean and sunset.
+R switches to rust orange and T restores tropical. The preview in [beach.js](beach.js) imports the
+same factory the installer copies. Its camera, lights, sky, rocks, terrain and fixed 1280 × 720
+canvas belong to the preview. Inside a game use the scene context directly.
+
+```ts
+import { createUltraWater } from "./realisticOcean.js";
+import { SEA_STATE } from "./render/realisticSea.js";
+
+// Use the same bed function when building the terrain mesh.
+const bed = (x: number, z: number) => (x - 19 + 2 * Math.sin(z * 0.14)) * 0.066;
+const sea = createUltraWater(ctx, {
+  preset: "tropical", sun: [-5, 4, 3], reflection: false,
+  state: { ...SEA_STATE, waveHeight: 1.55 },
+  underwater: true, spray: 9000, spraySize: 0.022, caustics: 1.28,
+  shore: { extent: 260, resolution: 512, heightAt: bed, amplitude: 0.5, wavelength: 21 },
+});
+ctx.every(() => sea.follow(ctx.camera.position.x, ctx.camera.position.z));
+// To light the seabed during a dive, multiply its base colour node by sea.receiverLight(positionWorld).
+```
+
+The signed bed elevation is in metres relative to Y=0. The square bake is centred at the world
+origin and needs dry and wet samples. An optional `shore.obstacle(x,z)` raises the bed for ray
+travel and shelter only. The preview uses this for the surf rock. Omit `shore` and `spray`
+for open water. At 512 samples or more the disc gains extra rings and segments for breaking crests.
+Buoyancy combines the delayed spectral height with both breaker trains at the query position.
+It does not invert horizontal displacement.
+
+Use `sea.setPreset("clear", { turbidity: 0.035 })` to update optics without rebuilding waves.
+Presets are clear, tropical, toxic green, purple, rust orange and murky brown. Absorption, scatter
+and foam use linear RGB triples. Set wind, swell and wave height through `state`. The options
+`choppiness`, `timeScale`, `reflectionScale`, `shore.speed` and `shore.steepness` are independent.
+
+Spray, underwater fog and caustics default off. Positive `caustics` (up to 2) enables opaque
+colour refraction and a refracted FFT grid at 1.5, 4 and 10 metres. With the pass off, depth
+and a sand colour approximate the bed. For a sky mesh set `sky.visible = !sea.submerged`
+each frame. The underwater mode restores prior fog and background on surfacing or disposal.
+The donor's WebGL rendering loop, post stack, GUI and island are outside the installer.
+
+## Sierra Water
+
+Use the same installer. Keep `src/render/SIERRA-WATER-LICENSE.txt` with the MIT adaptations
+of the wind spectrum, underwater light transport and polarizing filter from
+[Rehan’s Sierra Water](https://patch.gg/rehan/sierra-water) at `f154e614c21097bb628c3a3f6ab4616e44db8ed8`.
+
+```ts
+import { createSierraWater } from "./realisticOcean.js";
+
+const lake = createSierraWater(ctx, { wind: 0.94, direction: 0.48, polarizer: 0.2 });
+// Supply a lit bed and a scene environment for the transmitted and reflected light.
+lake.follow(x, z); // update when the camera moves
+lake.setConditions({ clarity: 1.2, sediment: 0.08, current: [0.38, 0.15] });
+// On teardown
+lake.dispose();
+```
+
+Wind (0–1.5) and direction (radians from +Z toward +X) set the spectrum at creation.
+Clarity (0.4–1.6), polarizer and sediment (0–1), and horizontal current in m/s can change live.
+The current moves the wave field and drives optional local physics unless you set
+`physics.ripple.current` separately. To drive a patch from an external Sierra hydro simulation,
+pass `{current: [sample.vx, sample.vz], sediment: sample.turbidity}` from its `sample(x, z)`
+to `setConditions`. This applies one flow across the lake. The upstream terrain erosion,
+river grid and artwork are outside this adaptation.
+
+The lake uses three 64² FFT grids, reuses the shortest grid for crossing ripples and skips
+persistent whitecap computation by default. Choose a positive `whitecapCoverage` for a rougher
+lake. The refraction capture still runs. Enable `reflection` for a planar pass or
+`physics: {enabled: true}` for local interaction. Both cost extra.
+
+Run the beach preview above with `/?sierra`. Keys 1–3 select the waterline, gravel and
+reflections. P enables the polarizer and O removes it. Try `/?sierra&dusk` for sunset,
+`/?sierra&current` for moving water with repeated ripple impulses, or `/?sierra&baseline`
+for Ultra Water with matched wave height. The preview downloads CC0 environments and surfaces
+from Poly Haven on demand. The installed game source makes no requests for them.
+
+- [Lago di Sola](https://polyhaven.com/a/lago_disola) by Andreas Mischok
+- [Lakes](https://polyhaven.com/a/lakes) by Sergej Majboroda
+- [Dry River Pebbles](https://polyhaven.com/a/dry_river_pebbles) by Amal Kumar
+- [Rock Boulder Dry](https://polyhaven.com/a/rock_boulder_dry) by Dimitrios Savva and Rico Cilliers
 
 ## Add a sea to any game
 
@@ -90,10 +207,9 @@ scaffold, and reverses them byte for byte.
 - A standard node material, so the scene's own light, shadow, environment reflection, fog and tone
   mapping apply. Nothing here installs a sky, fog, exposure, bloom or tone mapping.
 
-## What it does not do
+## Limits of createRealisticOcean
 
-No shoreline or surf model, no underwater camera, no volumetric transmission, no pixel-identical copy
-of the upstream demo, and no anisotropic glitter lobe (the filtered roughness is isotropic). Foam
+Use createUltraWater for shoreline surf and underwater views. Neither factory provides volumetric transmission or an anisotropic glitter lobe (the filtered roughness is isotropic). Foam
 repeats with its cascade's patch. A software rasteriser gets a cheap material with no shading
 detail, so its height copy lands.
 

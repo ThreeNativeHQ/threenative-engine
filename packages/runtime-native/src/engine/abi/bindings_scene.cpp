@@ -940,6 +940,40 @@ void registerObject3D(ClassBinding& b) {
         Object3D* found = as<Object3D>(self)->getObjectByName(a.at(0).text);
         return found ? foundObject(store, found) : Value::undefined();
     };
+    b.methods["getObjectsByProperty"] = [](void* self, const Args& a, Store& store) {
+        if (a.size() < 2 || a.at(0).kind != Value::Kind::String)
+            throw Unsupported{"getObjectsByProperty needs a property name and value"};
+        const std::string& prop = a.at(0).text;
+        const Value& target = a.at(1);
+        struct CollectCtx {
+            std::string_view prop;
+            const Value* target;
+            std::vector<Object3D*> out;
+        } ctx{prop, &target, {}};
+        as<Object3D>(self)->traverse(
+            [](Object3D& obj, void* raw) {
+                auto& c = *static_cast<CollectCtx*>(raw);
+                const Value& v = *c.target;
+                bool matched = false;
+                if (c.prop == "name" && v.kind == Value::Kind::String) matched = (obj.name == v.text);
+                else if (c.prop == "type" && v.kind == Value::Kind::String) matched = (obj.type() == v.text);
+                else if (c.prop == "visible" && v.kind == Value::Kind::Bool) matched = (obj.authoredVisible() == v.flag);
+                else if (c.prop == "castShadow" && v.kind == Value::Kind::Bool) matched = (obj.castShadow() == v.flag);
+                else if (c.prop == "receiveShadow" && v.kind == Value::Kind::Bool) matched = (obj.receiveShadow() == v.flag);
+                else if (c.prop == "renderOrder" && v.kind == Value::Kind::Number) matched = (double(obj.renderOrder()) == v.number);
+                else if (c.prop == "id" && v.kind == Value::Kind::Number) matched = (double(obj.id()) == v.number);
+                else if (c.prop == "isMesh" && v.kind == Value::Kind::Bool) matched = ((dynamic_cast<Mesh*>(&obj) != nullptr) == v.flag);
+                else if (c.prop == "isBone" && v.kind == Value::Kind::Bool) matched = ((dynamic_cast<const Bone*>(&obj) != nullptr) == v.flag);
+                else if (c.prop == "isLight" && v.kind == Value::Kind::Bool) matched = (obj.isLight() == v.flag);
+                else if (c.prop == "isCamera" && v.kind == Value::Kind::Bool) matched = (obj.isCamera() == v.flag);
+                if (matched) c.out.push_back(&obj);
+            },
+            &ctx);
+        std::vector<Value> results;
+        results.reserve(ctx.out.size());
+        for (Object3D* obj : ctx.out) results.push_back(foundObject(store, obj));
+        return Value::array(std::move(results));
+    };
     b.ctor = [](const Args&, Store&) { return makeNode(); };
 
     // The renderer's flat inputs. Every setter that bumps `revision` is one of these.
@@ -2569,11 +2603,31 @@ void registerMesh(ClassBinding& b) {
         as<Mesh>(self)->geometry = geometryArg(store, value);
     };
     // morphTargetInfluences: a plain array three sizes from the geometry's morph targets.
+    b.getters["count"] = [](void* self) { return Value::of(as<Mesh>(self)->count); };
+    b.setters["count"] = [](void* self, const Value& v) { as<Mesh>(self)->count = number(v); };
     b.methods["updateMorphTargets"] = [](void* self, const Args&, Store&) {
         as<Mesh>(self)->updateMorphTargets();
         return Value{};
     };
     b.getters["morphTargetInfluences"] = [](void* self) { return Value::list(as<Mesh>(self)->morphTargetInfluences); };
+    b.setters["morphTargetInfluences"] = [](void* self, const Value& v) {
+        auto& influences = as<Mesh>(self)->morphTargetInfluences;
+        if (v.kind == Value::Kind::Null || v.kind == Value::Kind::Undefined) {
+            influences.clear();
+            return;
+        }
+        if (v.kind == Value::Kind::Numbers) {
+            influences = v.numbers;
+            return;
+        }
+        if (v.kind == Value::Kind::Array) {
+            influences.clear();
+            influences.reserve(v.items.size());
+            for (const auto& item : v.items) influences.push_back(number(item));
+            return;
+        }
+        throw Unsupported{"morphTargetInfluences must be an array of numbers"};
+    };
     for (int i = 0; i < 64; ++i) {
         const std::string path = "morphTargetInfluences." + std::to_string(i);
         b.getters[path] = [i](void* self) {
@@ -2648,6 +2702,35 @@ void registerSkeleton(ClassBinding& b) {
         return Value::array(std::move(bones));
     };
     b.getters["bones.length"] = [](void* self) { return Value::of(double(as<Skeleton>(self)->bones.size())); };
+    // Flat column-major matrices for the scriptw facade's `boneInverses` field.
+    b.getters["__boneInverses"] = [](void* self) {
+        const auto& skeleton = *as<Skeleton>(self);
+        std::vector<double> values;
+        values.reserve(skeleton.boneInverses.size() * 16);
+        for (const Matrix4& matrix : skeleton.boneInverses)
+            values.insert(values.end(), matrix.elements.begin(), matrix.elements.end());
+        return Value::list(std::move(values));
+    };
+    b.methods["getBoneByName"] = [](void* self, const Args& a, Store& store) {
+        if (a.empty() || a.at(0).kind != Value::Kind::String) throw Unsupported{"getBoneByName needs a name"};
+        Bone* bone = as<Skeleton>(self)->getBoneByName(a.at(0).text);
+        return bone ? foundObject(store, bone) : Value::undefined();
+    };
+    b.members["boneInverses"] = [](void* self, const Args&, Store& store) {
+        const auto& inverses = as<Skeleton>(self)->boneInverses;
+        std::vector<Value> out;
+        out.reserve(inverses.size());
+        for (const Matrix4& inv : inverses) out.push_back(store.adopt("Matrix4", std::make_shared<Matrix4>(inv)));
+        return Value::array(std::move(out));
+    };
+    b.setters["boneInverses"] = [](void* self, const Value& v, Store& store) {
+        if (v.kind != Value::Kind::Refs && v.kind != Value::Kind::Array &&
+            !(v.kind == Value::Kind::Numbers && v.numbers.empty()))
+            throw Unsupported{"Skeleton.boneInverses must be an array of Matrix4"};
+        std::vector<Matrix4> inverses;
+        for (const Value& ref : refsOf(v)) inverses.push_back(store.ref<Matrix4>(ref, "Matrix4"));
+        as<Skeleton>(self)->boneInverses = std::move(inverses);
+    };
 }
 
 template <typename T>
@@ -3273,6 +3356,19 @@ void registerAnimationClip(ClassBinding& b) {
         for (auto& track : as<AnimationClip>(self)->tracks) tracks.push_back(store.adoptAlias(trackClass(track.type), &track, self));
         return Value::array(std::move(tracks));
     };
+    b.setters["tracks"] = [](void* self, const Value& v, Store& store) {
+        std::vector<KeyframeTrack> tracks;
+        if (v.kind != Value::Kind::Undefined && v.kind != Value::Kind::Null) {
+            for (const Value& ref : refsOf(v)) {
+                Object* found = store.find(ref);
+                if (found == nullptr || (found->cls != "QuaternionKeyframeTrack" && found->cls != "VectorKeyframeTrack" &&
+                                         found->cls != "NumberKeyframeTrack"))
+                    throw Unsupported{"an AnimationClip's tracks must be keyframe tracks"};
+                tracks.push_back(*static_cast<KeyframeTrack*>(found->ptr.get()));
+            }
+        }
+        as<AnimationClip>(self)->tracks = std::move(tracks);
+    };
     // three's clip.toJSON: KeyframeTrack.toJSON per track, the interpolation only where it is not the default.
     // ponytail: no uuid or userData; the engine clip carries neither.
     b.methods["toJSON"] = [](void* self, const Args&, Store&) {
@@ -3578,6 +3674,8 @@ void registerSceneBindings(Registry& classes) {
         auto& line = classes[name];
         registerMesh(line);
         line.methods.erase("getVertexPosition");  // three's Line is no Mesh: it has no vertex reader
+        line.getters.erase("count");
+        line.setters.erase("count");
         const bool segments = std::string_view(name) == "LineSegments";
         const bool loop = std::string_view(name) == "LineLoop";
         line.ctor = [segments, loop](const Args& a, Store& store) {
@@ -3599,6 +3697,8 @@ void registerSceneBindings(Registry& classes) {
         auto& points = classes["Points"];
         registerMesh(points);
         points.methods.erase("getVertexPosition");  // three's Points is no Mesh: it has no vertex reader
+        points.getters.erase("count");
+        points.setters.erase("count");
         points.ctor = [](const Args& a, Store& store) {
             auto geometry = !a.empty() && a.at(0).kind == Value::Kind::Ref ? geometryArg(store, a.at(0))
                                                                          : std::make_shared<BufferGeometry>();

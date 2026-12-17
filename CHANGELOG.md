@@ -96,6 +96,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- `@threenative/core`'s `ctx.assets.memo` takes an optional trailing `options?: IMemoOptions`
+  (PRD-993): `identity` adds content, version, seed, params and layout to the key, and `bypass`
+  forces a rebuild for paired measurements. Existing two-argument calls keep the build-identity key
+  and behavior; native hosts now persist the stored arrays in a bounded app-private store.
+- `@threenative/core/world` adds an optional third argument to `surfaceSampler` (PRD-998).
+  The fallback handles rotated or unevenly scaled meshes. Existing two-argument calls keep
+  returning `null` for unsupported transforms and for points outside the field.
+
 - `@threenative/playtest/runner` adds optional trailing arguments (PRD-987): `advanceTimeoutMs` takes
   `headroomMs`, and `bridgeWaitTimeoutMs`, `connectPlaytestBridge` and `connectPlaytestBridgeTransport`
   take `software` to widen waits on a declared software adapter (SwiftShader). Existing callers keep

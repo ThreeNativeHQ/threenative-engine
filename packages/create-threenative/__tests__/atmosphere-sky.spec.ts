@@ -4,6 +4,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { type DataTexture, type FogExp2, Scene, Texture } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { SceneScope } from "../../core/src/game-boot-phase.js";
 import { bakeSkyRadiance } from "../templates/starter/src/render/atmosphere.js";
 import { cloudTextures } from "../templates/starter/src/render/clouds.js";
 import { setupLighting } from "../templates/starter/src/render/lighting.js";
@@ -87,6 +88,47 @@ describe("starter atmosphere sky", () => {
   });
 });
 
+describe("starter sky ownership", () => {
+  afterEach(() => {
+    SKY_OPTIONS.sky = "atmosphere";
+  });
+
+  it("registers its GPU sky with the scene generation and clears the scene on release", () => {
+    const stats = { live: 0 };
+    const scope = new SceneScope({} as never, 1, stats);
+    const scene = new Scene();
+    const release = setupSky(scene, undefined, false, true, false, scope.ctx);
+    expect(stats.live).toBe(1);
+    expect(scene.background).not.toBeNull();
+    expect(scene.environment).not.toBeNull();
+    scope.close();
+    expect(stats.live).toBe(0);
+    expect(scene.background).toBeNull();
+    expect(scene.environment).toBeNull();
+    expect(scene.backgroundNode).toBeNull();
+    expect(scene.fog).toBeNull();
+    expect(scene.fogNode).toBeNull();
+    expect(() => release()).not.toThrow();
+  });
+
+  it("keeps the shared photo texture alive but clears the scene when the photo sky releases", () => {
+    SKY_OPTIONS.sky = "photo";
+    const stats = { live: 0 };
+    const scope = new SceneScope({} as never, 1, stats);
+    const scene = new Scene();
+    const photo = new Texture();
+    const disposePhoto = vi.spyOn(photo, "dispose");
+    setupSky(scene, photo, false, true, undefined, scope.ctx);
+    scope.close();
+    expect(stats.live).toBe(0);
+    expect(disposePhoto).not.toHaveBeenCalled();
+    expect(scene.background).toBeNull();
+    expect(scene.environment).toBeNull();
+    expect(scene.fog).toBeNull();
+    expect(scene.fogNode).toBeNull();
+  });
+});
+
 describe("atmosphere CPU bake cost", () => {
   afterEach(() => {
     SUN_DIRECTION.copy(defaultSun);
@@ -166,5 +208,31 @@ describe("atmosphere kits on a software adapter", () => {
     }
     expect(calls.length).toBeGreaterThan(10);
     for (const call of calls) expect(call, call).toMatch(/softwareAdapter/u);
+  });
+});
+
+describe("atmosphere kits prepare clouds behind the sky path", () => {
+  it("uses prepareSky from every scene that sets the sky up and never primes clouds from a scene", () => {
+    const root = path.join(import.meta.dirname, "..", "templates");
+    const kits = readdirSync(root).filter((kit) =>
+      existsSync(path.join(root, kit, "src/render/atmosphere.ts")),
+    );
+    expect(kits.length).toBeGreaterThan(20);
+    for (const kit of kits) {
+      const sky = readFileSync(path.join(root, kit, "src/render/sky.ts"), "utf8");
+      expect(sky, `${kit}/sky.ts`).toContain("export async function prepareSky");
+      expect(sky, `${kit}/sky.ts`).toContain("memoizeClouds: true");
+      expect(sky, `${kit}/sky.ts`).toContain(
+        "prepareCloudTextures(memo, CLOUD_SEED, !SKY_OPTIONS.memoizeClouds)",
+      );
+      const scenes = path.join(root, kit, "src/scenes");
+      for (const file of readdirSync(scenes).filter((name) => name.endsWith(".ts"))) {
+        const source = readFileSync(path.join(scenes, file), "utf8");
+        expect(source, `${kit}/${file}`).not.toContain("primeCloudTextures");
+        expect(source, `${kit}/${file}`).not.toContain('ctx.assets.memo("clouds"');
+        if (source.includes("setupSky("))
+          expect(source, `${kit}/${file}`).toContain("prepareSky(ctx.assets.memo)");
+      }
+    }
   });
 });

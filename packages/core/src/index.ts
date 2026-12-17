@@ -206,6 +206,7 @@ export type {
   ITextureOptions,
 } from "./assets.js";
 export type { AssetPriority, IAssetCacheReport } from "./asset-cache.js";
+export type { AssetMemo, IMemoIdentity, IMemoOptions } from "./asset-memo.js";
 export type {
   IAudioBusOptions,
   IAudioCompressorOptions,
@@ -1564,9 +1565,19 @@ export type {
   IGamePlatformSource,
 } from "./game.js";
 /**
+ * Upload local ripple height, slope and foam to a filtered GPU texture when the field changes.
+ * @situation render a RippleField in a WebGPU water material
+ * @constraint call upload after advancing the field and dispose when the material is removed
+ * @example const map = createRippleMap(ripples);
+ */
+export { createRippleMap } from "./ocean/interaction.js";
+export type { IOceanPhysicsOptions } from "./ocean/interaction.js";
+/**
  * Simulate a spectral ocean — cascaded wave spectra inverse-transformed on the GPU each frame.
  * @situation make an ocean whose surface is the view rather than a background
  * @situation float a boat on waves the GPU is drawing
+ * @situation opt into local wakes and impact splashes with FluidForce3D
+ * @constraint physics.enabled is off by default and requires height readback and explicit hull registration
  * @situation drive a water material from a wave simulation without writing an FFT
  * @situation sail a ship on simulated ocean waves with buoyancy
  * @constraint it draws nothing; the game supplies the mesh, the material and every colour
@@ -2104,7 +2115,13 @@ export type { ITweenOptions, ScheduleHandle } from "./schedule.js";
  * @example ctx.beforeRender(() => packBatches()); // cleared on scene change and stop, like ctx.afterPhysics
  */
 export { Scene } from "./scene.js";
-export type { ICtx, SceneContext, SceneFrame } from "./scene.js";
+export type {
+  ICtx,
+  ISceneResourceOptions,
+  ISceneResources,
+  SceneContext,
+  SceneFrame,
+} from "./scene.js";
 /**
  * Advance a game-owned non-uniform sprite atlas on the fixed step.
  * @situation play an animated pickup or sprite-sheet effect

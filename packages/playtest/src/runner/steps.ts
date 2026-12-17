@@ -5,6 +5,7 @@ import { PNG } from "pngjs";
 import {
   evaluateRichPlaytestAssertions,
   loadPlaytestScenario,
+  PLAYTEST_SOFTWARE_FRAME_HEADROOM_MS,
   playtestDiagnostic,
   playtestStepHoldTicks,
   playtestStepWaitTicks,
@@ -340,7 +341,12 @@ export async function runStep(
       ));
     }
     const wait = step.waitForResource;
-    const timeoutMs = step.timeoutMs;
+    // A declared software adapter has a frame budget far slower than a hardware GPU; a state
+    // transition that is only slower under SwiftShader must not fail the scenario's own wait.
+    const timeoutMs =
+      step.timeoutMs === undefined || !software
+        ? step.timeoutMs
+        : step.timeoutMs + PLAYTEST_SOFTWARE_FRAME_HEADROOM_MS;
     if (timeoutMs === undefined) {
       throw new PlaytestBridgeError(playtestDiagnostic(
         "TN_PLAYTEST_OBSERVATION_UNAVAILABLE",
@@ -363,6 +369,7 @@ export async function runStep(
   }
   if (step.kind === "click") {
     await executeClickStep(page, bridge, step, viewport);
+    await waitForPointerLockSettle(page);
     const frames = Math.max(step.waitFrames ?? 0, step.waitTicks ?? 0, 1);
     if (bridge?.description.capabilities.includes("runtime.fixedStep") === true && step.waitTicks !== undefined) {
       await advanceFixedStep(page, bridge, step.waitTicks, false, draw, undefined, undefined, software);
@@ -510,6 +517,36 @@ export async function runStep(
     }
   }
   return { afterInput, afterStep, inputDriven };
+}
+
+/**
+ * Pointer lock is granted asynchronously after the click that requests it. Fixed-step ticking can
+ * finish the step's `waitTicks` before the browser delivers `pointerlockchange`, so a following
+ * relative-mouse step arrives while `pointer.captured` is still false and the camera never turns.
+ * Let the browser settle the lock first; a click that requests no lock pays the bounded wait once.
+ */
+const POINTER_LOCK_SETTLE_MS = 250;
+
+async function waitForPointerLockSettle(page: Page): Promise<void> {
+  if (typeof page.evaluate !== "function") return;
+  await page
+    .evaluate(
+      (timeoutMs) =>
+        new Promise<void>((resolve) => {
+          if (document.pointerLockElement !== null) return resolve();
+          let settled = false;
+          const finish = (): void => {
+            if (settled) return;
+            settled = true;
+            document.removeEventListener("pointerlockchange", finish);
+            resolve();
+          };
+          document.addEventListener("pointerlockchange", finish);
+          setTimeout(finish, timeoutMs);
+        }),
+      POINTER_LOCK_SETTLE_MS,
+    )
+    .catch(() => undefined);
 }
 
 async function executeClickStep(
@@ -993,11 +1030,13 @@ export async function sampleAfterTransition(
   page: Page,
   bridge: IPlaytestBridgeClient | undefined,
   request: IPlaytestSampleRequest,
+  software = false,
 ): Promise<IPlaytestObservationSnapshot | undefined> {
   if (bridge === undefined) return undefined;
   // UI intents cross a message boundary before the game performs its scene goto. Give that
   // boundary one rendered frame to settle before recording the terminal resources snapshot.
-  await waitFrames(page, 1);
+  // PRD-987: on a declared software adapter one rendered frame can take well over 20 s.
+  await waitFrames(page, 1, software ? softwareAdvanceTimeoutMs(1) : undefined);
   return bridge.sample(request);
 }
 

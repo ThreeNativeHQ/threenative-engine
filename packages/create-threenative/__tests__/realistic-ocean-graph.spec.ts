@@ -1,7 +1,11 @@
-import { Scene } from "three";
+import { PerspectiveCamera, Scene } from "three";
 import { vec3 } from "three/tsl";
 import { describe, expect, it, vi } from "vitest";
-import { createRealisticOcean } from "../template-assets/realistic-ocean/src/realisticOcean.js";
+import {
+  createRealisticOcean,
+  createSierraWater,
+  createUltraWater,
+} from "../template-assets/realistic-ocean/src/realisticOcean.js";
 import {
   SEA,
   SEA_STATE,
@@ -10,6 +14,11 @@ import {
   createRealisticWaterMesh,
 } from "../template-assets/realistic-ocean/src/render/realisticSea.js";
 import { SeaMaps } from "../template-assets/realistic-ocean/src/render/realisticSeaMaps.js";
+import {
+  expectedVariance,
+  seaBands,
+} from "../template-assets/realistic-ocean/src/render/realisticSpectrum.js";
+import { sierraControls } from "../template-assets/realistic-ocean/src/render/sierraWater.js";
 
 // Real Three.js/engine nodes, not a fake shader API. This catches graph construction and lifecycle
 // errors; it does not compile WGSL or prove pixels without a WebGPU adapter.
@@ -24,8 +33,10 @@ function fakeContext(options: { failOnAdd?: number } = {}) {
   const scene = new Scene();
   const cancelled: boolean[] = [];
   const dispatched: unknown[][] = [];
+  let advance = (_dt: number) => {};
   let adds = 0;
   const ctx = {
+    beforeRender: () => () => {},
     renderer: {
       kind: "webgpu",
       raw: { isWebGPURenderer: true },
@@ -33,8 +44,9 @@ function fakeContext(options: { failOnAdd?: number } = {}) {
       compute: (nodes: unknown) => dispatched.push(Array.isArray(nodes) ? nodes : [nodes]),
     },
     scene,
-    camera: undefined,
-    every: () => {
+    camera: new PerspectiveCamera(),
+    every: (callback: (dt: number) => void) => {
+      advance = callback;
       const index = cancelled.push(false) - 1;
       return {
         cancel: () => {
@@ -48,8 +60,8 @@ function fakeContext(options: { failOnAdd?: number } = {}) {
       scene.add(object);
       return object;
     },
-  } as unknown as Parameters<typeof createRealisticOcean>[0];
-  return { ctx, scene, cancelled, dispatched };
+  } as unknown as Parameters<typeof createUltraWater>[0];
+  return { ctx, scene, cancelled, dispatched, tick: (dt: number) => advance(dt) };
 }
 
 describe("realistic ocean graph", () => {
@@ -243,4 +255,189 @@ describe("realistic ocean lifecycle", () => {
     // The CPU height copy must be finer than a hull is long, over the broadest cascade.
     expect((SEA.cascades[0]?.patchSize ?? 0) / SEA.readbackResolution).toBeLessThanOrEqual(3);
   });
+});
+
+describe("Ultra Water", () => {
+  it("damps buoyancy on land, keeps deep-water height and preserves readback age", () => {
+    const { ctx } = fakeContext();
+    const water = createUltraWater(ctx, {
+      shore: { extent: 64, resolution: 64, heightAt: (x) => -x },
+      reflection: false,
+    });
+    const sample = { height: 2, verticalVelocity: 3, staleFrames: 4 };
+    vi.spyOn(water.ocean, "sampleHeight").mockReturnValue(sample);
+    expect(water.sampleHeight(-3, 0)).toEqual({ height: 0, verticalVelocity: 0, staleFrames: 4 });
+    expect(water.sampleHeight(18, 0)).toEqual(sample);
+    expect(water.sampleHeight(1, 0)?.height).toBeLessThan(1);
+    water.dispose();
+  });
+  it("rejects malformed shores and optics before adding scene nodes", () => {
+    const { ctx, scene } = fakeContext();
+    expect(() =>
+      createUltraWater(ctx, { shore: { extent: 12, resolution: 8, heightAt: () => Number.NaN } }),
+    ).toThrow("finite");
+    expect(() => createUltraWater(ctx, { optics: { turbidity: -1 } })).toThrow("optics");
+    expect(() =>
+      createUltraWater(ctx, { shore: { extent: 64, resolution: 8, heightAt: () => -1 } }),
+    ).toThrow("land");
+    expect(scene.children).toHaveLength(0);
+  });
+  it("keeps the scene clock and disposes the shore field with the ocean", () => {
+    const { ctx, scene, cancelled } = fakeContext();
+    const water = createUltraWater(ctx, {
+      preset: "tropical",
+      shore: { extent: 64, resolution: 32, heightAt: (x) => -x },
+      reflection: false,
+    });
+    if (!water.shore) throw new Error("Missing shore bake");
+    const release = vi.spyOn(water.shore.texture, "dispose");
+    expect(scene.children).toHaveLength(3);
+    water.dispose();
+    expect(release).toHaveBeenCalledOnce();
+    expect(cancelled).toEqual([true]);
+    expect(scene.children).toHaveLength(0);
+  });
+});
+
+it("restores the scene after a dive, surfacing, and removal underwater", () => {
+  const { ctx, scene, tick } = fakeContext();
+  const water = createUltraWater(ctx, {
+    underwater: true,
+    spray: 128,
+    caustics: 1,
+    reflection: false,
+    shore: { extent: 32, resolution: 32, heightAt: (x) => -x },
+  });
+  expect(scene.children).toHaveLength(4);
+  ctx.camera.position.y = -2;
+  tick(1 / 60);
+  expect(scene.fog).not.toBeNull();
+  expect(water.submerged).toBe(true);
+  ctx.camera.position.y = 2;
+  tick(1 / 60);
+  expect(scene.fog).toBeNull();
+  expect(water.submerged).toBe(false);
+  ctx.camera.position.y = -2;
+  tick(1 / 60);
+  water.dispose();
+  expect(water.submerged).toBe(false);
+  expect(scene.fog).toBeNull();
+  expect(scene.background).toBeNull();
+  expect(scene.children).toHaveLength(0);
+});
+
+it("keeps waves live across preset changes and runs up above mean sea level", () => {
+  const { ctx } = fakeContext();
+  const sea = createUltraWater(ctx, {
+    reflection: false,
+    shore: { extent: 64, resolution: 128, heightAt: (x) => -x * 0.12 },
+  });
+  const original = sea.mesh.material;
+  sea.setPreset("rust orange", { turbidity: 0.08 });
+  expect(sea.mesh.material).toBe(original);
+  expect(() => sea.setPreset("clear", { absorption: [1, -1, 0] })).toThrow("optics");
+  const heights = Array.from(
+    { length: 60 },
+    (_, i) => sea.shore?.sample(-0.25, 0, i / 10).height ?? 0,
+  );
+  expect(Math.max(...heights)).toBeGreaterThan(0.03);
+  expect(Math.min(...heights)).toBeLessThan(0.03);
+  sea.dispose();
+  expect(() => sea.setPreset("tropical")).toThrow("disposed");
+});
+
+it("routes incoming waves around obstacles while keeping the bed and disposes every shore texture", () => {
+  const { ctx } = fakeContext();
+  const shore = { extent: 80, resolution: 64, heightAt: (x: number) => -x * 0.12 };
+  const beach = createUltraWater(ctx, { reflection: false, shore });
+  const reef = createUltraWater(ctx, {
+    reflection: false,
+    shore: { ...shore, obstacle: (x, z) => 1 - 0.1 * ((x - 12) ** 2 + z * z) },
+  });
+  if (!beach.shore || !reef.shore) throw new Error("missing wave field");
+  const a = beach.shore.texture.image.data;
+  const b = reef.shore.texture.image.data;
+  if (!a || !b) throw new Error("missing shore data");
+  expect(a.filter((_, i) => i % 4 === 0)).toEqual(b.filter((_, i) => i % 4 === 0));
+  expect(a.some((v, i) => i % 4 === 1 && b[i] !== v)).toBe(true);
+  const textures = [reef.shore.texture, reef.shore.waves, reef.shore.foam].map((t) =>
+    vi.spyOn(t, "dispose"),
+  );
+  beach.dispose();
+  reef.dispose();
+  for (const release of textures) expect(release).toHaveBeenCalledTimes(1);
+});
+
+it("keeps physics opt-in and follows the rendered patch without applying ripple height twice", () => {
+  const { ctx, tick } = fakeContext();
+  const off = createUltraWater(ctx, { physics: { enabled: false } });
+  expect(off.physics).toBeUndefined();
+  off.dispose();
+  const water = createUltraWater(ctx, { physics: { enabled: true, simulationRadius: 10 } });
+  const fluid = water.physics;
+  if (!fluid) throw new Error("Missing ocean physics");
+  expect(fluid.sample(0, 0)).toBeUndefined();
+  vi.spyOn(water.ocean, "sampleHeight").mockReturnValue({
+    height: 2,
+    verticalVelocity: 0,
+    staleFrames: 1,
+  });
+  water.follow(40, 0);
+  expect(fluid.sample(0, 0)).toBeUndefined();
+  fluid.ripples.impulse(40, 0, 1, 0.3);
+  tick(1 / 60);
+  expect(fluid.sample(40, 0)?.height).toBe(water.sampleHeight(40, 0)?.height);
+  expect(fluid.sample(40, 0)?.height).not.toBe(2);
+  water.dispose();
+  expect(fluid.sample(40, 0)).toBeUndefined();
+});
+
+it("shares the lake clock and current between wave sampling and hull drag", () => {
+  const { ctx, tick } = fakeContext();
+  const lake = createSierraWater(ctx, {
+    physics: { enabled: true },
+    current: [2, -1],
+    caustics: 0,
+  });
+  expect(lake.ocean.resolution).toBe(64);
+  const probe = vi
+    .spyOn(lake.ocean, "sampleHeight")
+    .mockReturnValue({ height: 0.2, verticalVelocity: 0, staleFrames: 1 });
+  tick(0.5);
+  expect(lake.physics?.sample(3, 1)?.velocity).toEqual({ x: 2, z: -1 });
+  expect(probe).toHaveBeenLastCalledWith(2, 1.5);
+  expect(lake.maps.foamCascades).toHaveLength(0);
+  lake.setConditions({ current: [0, 1] });
+  expect(lake.physics?.sample(3, 1)?.velocity).toEqual({ x: 0, z: 1 });
+  expect(probe).toHaveBeenLastCalledWith(2, 1.5);
+  tick(0.5);
+  lake.sampleHeight(3, 1);
+  expect(probe).toHaveBeenLastCalledWith(2, 1);
+  expect(() => lake.setConditions({ current: [Number.POSITIVE_INFINITY, 0] })).toThrow();
+  lake.setConditions({ clarity: 1.5, polarizer: 1, sediment: 0.2 });
+  expect(() => lake.setConditions({ clarity: 0 })).toThrow();
+  lake.dispose();
+  expect(() => lake.setConditions({ polarizer: 0 })).toThrow();
+});
+it("rejects invalid lake controls before adding any scene nodes", () => {
+  const { ctx, scene } = fakeContext();
+  for (const options of [
+    { wind: Number.NaN },
+    { current: [Number.POSITIVE_INFINITY, 0] as const },
+    { polarizer: 1.1 },
+    { sediment: -1 },
+    { clarity: 0.2 },
+  ])
+    expect(() => createSierraWater(ctx, options)).toThrow();
+  expect(scene.children).toHaveLength(0);
+});
+it("resolves both wind bands at their specified RMS slope and allows whitecaps", () => {
+  const { energy } = sierraControls({ wind: 1 });
+  expect(
+    expectedVariance((a, b) => energy(a, b) * (a * a + b * b), 64, seaBands(64, [64, 26.4, 5.82])),
+  ).toBeCloseTo(0.081 ** 2 + 0.051 ** 2, 8);
+  expect(sierraControls({ wind: 0 }).energy(1, 1)).toBe(0);
+  const lake = createSierraWater(fakeContext().ctx, { whitecapCoverage: 0.2 });
+  expect(lake.maps.foamCascades.length).toBeGreaterThan(0);
+  lake.dispose();
 });

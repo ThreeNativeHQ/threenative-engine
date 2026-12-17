@@ -98,6 +98,23 @@ public class MystralActivity extends SDLActivity {
         TnHttpStream.cancel(id);
     }
 
+    /** `WebSocket` (PRD-989): called over JNI from the runtime thread; see `TnWebSocket`. */
+    public void openWebSocket(int id, String url, String protocols) {
+        TnWebSocket.open(id, url, protocols);
+    }
+
+    public void sendWebSocket(int id, byte[] data, boolean text) {
+        TnWebSocket.send(id, data, text);
+    }
+
+    public void closeWebSocket(int id, int code, String reason) {
+        TnWebSocket.close(id, code, reason);
+    }
+
+    public void closeAllWebSockets() {
+        TnWebSocket.closeAll();
+    }
+
     /**
      * Return top, right, bottom and left display cutout/system-bar insets in drawable pixels.
      * Native refreshes this coarse value when SDL reports a resize or system-bar change.

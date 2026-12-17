@@ -13,7 +13,6 @@ import { Rope } from "../minigames/rope.js";
 import { emitPlaytestEvent } from "../playtest-events.js";
 import { type IBoardView, SURFACE, createBoard } from "../render/board.js";
 import { createCamera } from "../render/camera.js";
-import { cloudTextures, primeCloudTextures } from "../render/clouds.js";
 import { setupLighting } from "../render/lighting.js";
 import { createLoadingScreen } from "../render/loading.js";
 import { createMaterialLighting } from "../render/materialLighting.js";
@@ -23,7 +22,7 @@ import {
   isWebGLFallbackRenderer,
   materialLightingEnabled,
 } from "../render/quality.js";
-import { setupSky } from "../render/sky.js";
+import { prepareSky, setupSky } from "../render/sky.js";
 import type { GameState, PlayerRow, TurnPhase } from "../state.js";
 import { STATIONS, STATION_NAMES } from "../stations.js";
 
@@ -76,7 +75,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   };
 
   #mannequin: IMannequin | undefined;
-  #post: ReturnType<typeof setupPost> | undefined;
   #environmentSample: IEnvironmentSample | undefined;
   #materialLighting: ReturnType<typeof createMaterialLighting> | undefined;
 
@@ -84,7 +82,8 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     // One rig for everyone: all four seats are the combat mannequin (Quaternius' Universal
     // Animation Library, CC0), dressed apart by a material swap.
     this.#mannequin = await ctx.assets.model<IMannequin>("mannequin-combat.glb");
-    primeCloudTextures(await ctx.assets.memo("clouds", () => cloudTextures()));
+    // Sky preparation stays behind the generated sky path, which knows which cloud data it needs.
+    await prepareSky(ctx.assets.memo);
     setupSky(ctx.scene, ctx.renderer.softwareAdapter !== undefined);
     this.#environmentSample = await sampleEnvironment(ctx.renderer.raw, ctx.scene, {
       web: getPlatform().runtime === "web",
@@ -105,6 +104,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
       isMobile(),
+      ctx,
     );
     const materialEnvironment = {
       web: getPlatform().runtime === "web",
@@ -114,7 +114,8 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       software: ctx.renderer.softwareAdapter !== undefined,
     };
     let materialTier: QualityTier = "low";
-    this.#post = setupPost(ctx.renderer, ctx.scene, camera, {
+    setupPost(ctx.renderer, ctx.scene, camera, {
+      sceneResources: ctx.sceneResources,
       onTierChanged: (tier) => {
         materialTier = tier;
         this.#materialLighting?.setEnabled(materialLightingEnabled(tier, materialEnvironment));
@@ -301,8 +302,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   override exit(): void {
     this.#materialLighting?.dispose();
     this.#materialLighting = undefined;
-    this.#post?.dispose();
-    this.#post = undefined;
     this.#environmentSample = undefined;
   }
 }

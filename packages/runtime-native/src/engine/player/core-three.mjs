@@ -18,6 +18,8 @@ import { defineBox2 } from "../../../../three-native/src/box2.ts";
 import { defineFloat16BufferAttribute, defineTypedBufferAttribute, defineUploadCallbacks } from "../../../../three-native/src/buffer-attributes.ts";
 import { defineEdgesGeometry } from "../../../../three-native/src/edges-geometry.ts";
 import { defineLayeredTargets } from "../../../../three-native/src/render-target.ts";
+import { defineUnsupportedFieldWarnings } from "../../../../three-native/src/unsupported-fields.ts";
+import { UNSUPPORTED_FIELDS } from "../../../../three-native/src/unsupported-field-table.ts";
 // Identity-preserving imports over the V8 adapter, never upstream Three.js.
 import { audio } from "./core-audio.mjs";
 export const {
@@ -430,6 +432,7 @@ CatmullRomCurve3.prototype.isCatmullRomCurve3 = true;
 // attributes/groups, shape.holes and the abstract Material: shared with the Wasm back end.
 defineObjectSurface({
   bufferGeometry: BufferGeometry,
+  bufferAttribute: BufferAttribute,
   geometries,
   shape: Shape,
   materials: [
@@ -444,6 +447,10 @@ defineObjectSurface({
   ],
 });
 export { Material };
+
+// A write to a renderer field the engine ignores warns once (TN_NATIVE_FIELD_UNSUPPORTED), as on Wasm. The
+// layered render targets are exports, not globals; core-webgpu.mjs covers the node materials.
+defineUnsupportedFieldWarnings(UNSUPPORTED_FIELDS, { __proto__: globalThis, CubeRenderTarget, RenderTarget3D });
 
 // three's blending constant "use the material's own blending" (constants.js). It is a value in three,
 // not an engine class, so it has no catalog entry; `new BlendMode(MaterialBlending)` names it.

@@ -133,7 +133,6 @@ export class Race extends Scene<GameState> {
   #field: IEntrant[] = [];
   #items: CourseItem[] = [];
   #boxes: ItemBoxes | undefined;
-  #post: ReturnType<typeof setupPost> | undefined;
 
   /**
    * Everything a scenario can place is built and registered here: `setup.place` is applied after
@@ -314,8 +313,10 @@ export class Race extends Scene<GameState> {
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
       shadows,
+      ctx,
     );
-    this.#post = setupPost(ctx.renderer, ctx.scene, ctx.camera, {
+    setupPost(ctx.renderer, ctx.scene, ctx.camera, {
+      sceneResources: ctx.sceneResources,
       ...environment,
       godraysLight: lighting.key,
     });
@@ -849,8 +850,6 @@ export class Race extends Scene<GameState> {
   }
 
   override exit(ctx: GameCtx): void {
-    this.#post?.dispose();
-    this.#post = undefined;
     this.#field = [];
     this.#items = [];
     super.exit(ctx);

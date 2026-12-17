@@ -545,6 +545,8 @@ jobs:
 
   android-parity-host:
     name: Android emulator parity APK producer
+    # The host does not read the web reference; only the shards do. Starting it with the other
+    # native producers builds the APK while the browser capture runs, instead of behind it.
     needs: [scope, android-v8-source]
     if: >-
       needs.scope.outputs.selection == 'full' &&
@@ -656,11 +658,20 @@ jobs:
       - name: Archive the APK receipt proof
         run: |
           set -euo pipefail
-          tar -C packages/runtime-native/android/app -czf "$RUNNER_TEMP/android-receipt-proof.tar.gz" \
-            build/outputs/apk/debug/app-debug.apk \
-            build/intermediates/merged_native_libs/debug/out/lib \
-            build/intermediates/cxx/Debug \
+          paths=(
+            build/outputs/apk/debug/app-debug.apk
+            build/intermediates/cxx/Debug
             .cxx/Debug
+          )
+          for merged in \
+            build/intermediates/merged_native_libs/debug/out/lib \
+            build/intermediates/merged_native_libs/debug/mergeDebugNativeLibs/out/lib; do
+            # The tar root is packages/runtime-native/android/app, but this shell runs at the
+            # repository root: testing the bare path found nothing and left the merged library
+            # out of the proof, so the merge job's receipt check rejected the raw compiler output.
+            if [ -d "packages/runtime-native/android/app/$merged" ]; then paths+=("$merged"); fi
+          done
+          tar -C packages/runtime-native/android/app -czf "$RUNNER_TEMP/android-receipt-proof.tar.gz" "${paths[@]}"
       - uses: actions/upload-artifact@v7
         with:
           name: native-android-receipt-proof
@@ -708,7 +719,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: ["0", "1"]
+        platform: ["0", "1", "2"]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -820,6 +831,11 @@ jobs:
         with:
           name: native-android-prebuilt
           path: packages/runtime-native/android/prebuilt
+      # gradle-wrapper.jar is not checked in (the published package ships it); the producer ran
+      # download-deps --android, which fetches it, but the shards only restore third_party and
+      # the prebuilt runtime, so ./gradlew failed with ClassNotFoundException on both shards.
+      - name: Install the checksum-locked Gradle wrapper
+        run: node packages/runtime-native/scripts/download-deps.mjs --only gradle-wrapper
       - name: Select this Android conformance shard
         env:
           SHARD: ${{ matrix.platform }}
@@ -829,7 +845,9 @@ jobs:
           import { readFileSync } from "node:fs";
           const registry = JSON.parse(readFileSync("packages/runtime-native/conformance/registry.json", "utf8"));
           const shard = Number(process.env.SHARD);
-          const ids = registry.tests.filter((_, index) => index % 2 === shard).map((test) => test.id);
+          // PRD-987: three shards. Run 49657889784's two took 16.5 and 22.5 minutes on runners of
+          // different speed (one's fastest row was slower than the other's slowest), the chain's longest leg.
+          const ids = registry.tests.filter((_, index) => index % 3 === shard).map((test) => test.id);
           if (ids.length === 0) throw new Error("empty Android conformance shard");
           process.stdout.write(ids.join(","));
           NODE
@@ -1172,7 +1190,8 @@ jobs:
             --registry packages/runtime-native/conformance/registry.json \
             --out packages/runtime-native/artifacts/conformance/android/report.json \
             "$shards/native-android-parity-shard-0/conformance/android-shard-0/report.json" \
-            "$shards/native-android-parity-shard-1/conformance/android-shard-1/report.json"
+            "$shards/native-android-parity-shard-1/conformance/android-shard-1/report.json" \
+            "$shards/native-android-parity-shard-2/conformance/android-shard-2/report.json"
           if [ -d "$shards/native-android-parity-shard-0/performance-contract" ]; then
             cp -r "$shards/native-android-parity-shard-0/performance-contract/." packages/runtime-native/artifacts/performance-contract/
           fi
@@ -1555,6 +1574,20 @@ jobs:
         with:
           name: native-desktop-parity-host
           path: ${{ runner.temp }}/native-desktop-parity-host
+      - name: Use the Ubuntu archive mirror for native runtime deps
+        shell: bash
+        run: |
+          for source in /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources; do
+            [ ! -f "$source" ] || sudo sed -i 's|http://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g; s|https://azure.archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g' "$source"
+          done
+      - name: Install Linux desktop runtime libraries for the shards
+        run: >-
+          sh scripts/retry-download.sh sudo apt-get update && sh scripts/retry-download.sh sudo apt-get install -y
+          libasound2-dev libcurl4-openssl-dev libfontconfig1-dev libfreetype6-dev
+          libpulse-dev libudev-dev libx11-dev libxext-dev libxrandr-dev
+          libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxkbcommon-dev
+          libgtk-3-dev libwebkit2gtk-4.1-dev libxcomposite-dev xcompmgr
+          libvulkan1 mesa-vulkan-drivers vulkan-tools zlib1g-dev
       - name: Unpack the native host
         run: |
           mkdir -p packages/runtime-native/build
@@ -1716,7 +1749,9 @@ jobs:
 
   desktop:
     name: ${{ matrix.platform }} desktop core
-    needs: scope
+    # The desktop core proof reads no conformance reference; the shared workspace artifact from
+    # build-artifacts is already available, so it runs beside web-reference rather than after it.
+    needs: [scope]
     # Runs on every event since 2026-09-01 (owner call) — see android-emulator-parity. The only
     # remaining gates are the manual `ios_only` dispatch toggle, which exists to run the iOS lane
     # alone, and the tier: macOS and Windows are not Linux rows, so an ordinary pull request's
@@ -2554,7 +2589,8 @@ jobs:
 
   starter-linux:
     name: Scaffolded starter desktop artifact (${{ matrix.platform }})
-    needs: scope
+    # Same as desktop: it consumes the shared workspace artifact and no web reference.
+    needs: [scope]
     if: needs.scope.outputs.selection == 'full' && inputs.ios_only != true
     strategy:
       fail-fast: false
@@ -2997,6 +3033,26 @@ jobs:
         with:
           shared-artifact: ${{ inputs.workspace_artifact }}
           save-bundles: "false"
+          pack-archives: "false"
+      # Cold macOS runners recompiled the iOS simulator physics crate (~20 min) and re-fetched the
+      # iOS third-party archives on every run: the lane had no cache step at all. Key the caches to
+      # the same inputs as the desktop lanes, with the iOS simulator target only in its own key so
+      # it never races the macOS desktop job for the shared physics target directory.
+      - name: Restore iOS native third-party dependencies
+        uses: actions/cache@v4
+        with:
+          path: packages/runtime-native/third_party
+          key: native-ios-third-party-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/runtime-native/scripts/download-deps.mjs', 'packages/runtime-native/native-deps.lock.json') }}
+          restore-keys: native-ios-third-party-${{ runner.os }}-${{ runner.arch }}-
+      - name: Restore the iOS simulator Rust physics build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git/db
+            packages/runtime-native/.runtime/physics-target/aarch64-apple-ios-sim
+          key: native-rust-ios-simulator-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/runtime-native/native/**/Cargo.lock', 'packages/runtime-native/native/**/Cargo.toml', 'packages/runtime-native/native/**/*.rs', 'packages/runtime-native/scripts/build-native-physics.mjs', 'packages/runtime-native/scripts/native-build.mjs') }}
+          restore-keys: native-rust-ios-simulator-${{ runner.os }}-${{ runner.arch }}-
       - name: Snapshot iOS archive package outputs
         run: |
           set -euo pipefail

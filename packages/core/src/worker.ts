@@ -7,6 +7,7 @@
  * their own ports: the game's start is slow, and a HUD that mounts first must not wait for it.
  */
 
+import { INIT_GLOBAL, type IThreeNativeInit, assertThreeNativeInit } from "./config-marker.js";
 import { readLaunchValue } from "./debug.js";
 import type { IGamePlatformSource } from "./game.js";
 import {
@@ -36,7 +37,7 @@ interface IWorkerInitMessage {
   height: number;
   dpr: number;
   pageUrl: string;
-  globals: Record<string, string | number | boolean>;
+  globals: Record<string, string | number | boolean | IThreeNativeInit>;
   /** The page's navigator facts: a WorkerNavigator has no maxTouchPoints, so a phone read as touchless. */
   navigator: Record<string, unknown>;
   ui: MessagePort;
@@ -616,6 +617,15 @@ export function startWorkerGame(
   if (documentHost === undefined || windowHost === undefined) {
     throw new Error("TN_WORKER_HOST_REQUIRED: startWorkerGame runs on a page.");
   }
+  // The worker's game checks the same record; checking it here first refuses before a canvas exists
+  // or the worker is fed, and ends the worker the page already made for a page never initialized.
+  let init: IThreeNativeInit;
+  try {
+    init = assertThreeNativeInit();
+  } catch (error) {
+    worker.terminate();
+    throw error;
+  }
   // quality-allow: the page host is read by key for the globals it forwards
   const page = windowHost as unknown as Record<string, unknown>;
 
@@ -834,8 +844,8 @@ export function startWorkerGame(
     };
   };
 
-  const pageGlobals = (): Record<string, string | number | boolean> => {
-    const globals: Record<string, string | number | boolean> = {};
+  const pageGlobals = (): IWorkerInitMessage["globals"] => {
+    const globals: IWorkerInitMessage["globals"] = { [INIT_GLOBAL]: init };
     for (const key of Object.keys(page)) {
       if (!key.startsWith("__THREENATIVE_")) continue;
       const value = page[key];

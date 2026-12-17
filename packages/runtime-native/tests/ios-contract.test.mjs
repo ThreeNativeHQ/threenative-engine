@@ -143,14 +143,25 @@ test('iOS executable verifier builds and exercises native physics fail closed', 
   assert.match(verifier, /TN_PLAYTEST_MOVEMENT_ASSERTION_FAILED/u);
 });
 
-test('iOS proof refreshes the generated bundle after every incremental app rebuild', () => {
+test('iOS proof compiles the app once and refreshes the generated bundle for every variant', () => {
   const verifier = readFileSync(join(root, 'scripts/verify-ios-simulator.mjs'), 'utf8');
-  const rebuild = verifier.slice(
-    verifier.indexOf('const rebuildApp ='),
-    verifier.indexOf('const rebuildProof ='),
+  const build = verifier.slice(
+    verifier.indexOf('const buildApp ='),
+    verifier.indexOf('const syncBundle ='),
   );
-  assert.match(rebuild, /const app = findApp\(buildRoot\);/u);
-  assert.match(rebuild, /copyFileSync\(bundle, join\(app, 'native-smoke\.js'\)\);/u);
+  assert.match(build, /cmake', \['--build', buildRoot/u);
+  assert.match(build, /const built = findApp\(buildRoot\);/u);
+  const sync = verifier.slice(
+    verifier.indexOf('const syncBundle ='),
+    verifier.indexOf('const app = buildApp\(\)'),
+  );
+  assert.match(sync, /copyFileSync\(bundle, join\(appDirectory, 'native-smoke\.js'\)\);/u);
+  const rebuild = verifier.slice(
+    verifier.indexOf('const rebuildProof ='),
+    verifier.indexOf('if (!existsSync(join(app, \'native-smoke.js\')))'),
+  );
+  assert.match(rebuild, /syncBundle\(app\);/u);
+  assert.doesNotMatch(rebuild, /cmake/u);
 });
 
 // The iOS leg failed on a launch, not a build: `simctl install` had put the app on disk and

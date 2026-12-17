@@ -59,6 +59,11 @@ function mirror(source, target) {
 }
 
 mkdirSync(out, { recursive: true });
+// Match the player model served by vite.config.ts alongside the starter assets.
+const player = "mannequin.glb";
+const source = join(here, "../../packages/create-threenative/template-assets/assets", player);
+copyFileSync(source, join(out, player));
+entries[player] = { output: player, bytes: statSync(source).size };
 for (const root of roots) {
   if (!existsSync(root.dir)) {
     // Licensed roots are absent in the fallback arm; the public starter set never is.

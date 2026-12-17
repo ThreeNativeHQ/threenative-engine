@@ -158,11 +158,7 @@ export function texturePass(options: ITexturePassOptions = {}): IAssetPass {
       const { data, resized, target } = resizeForEncoding(
         decoded,
         choice.normalMap,
-        resolveTextureMaxSize(
-          options.maxSize,
-          [choice.normalMap ? "normalTexture" : "baseColorTexture"],
-          Number.POSITIVE_INFINITY,
-        ),
+        choice.maxSize,
       );
       // Decided before `encodeToKTX2`, because Basis accepts an unaligned source and stamps the
       // odd size into the KTX2 header: that silence is how this reached a draw call.
@@ -292,7 +288,8 @@ export function textureResizePass(options: ITextureResizeOptions): IAssetPass {
     name: "texture-resize",
     apply: async (input: Buffer, logicalPath: string): Promise<Buffer | IAssetPassOutput> => {
       if (classify(logicalPath) !== "texture") return input;
-      if (matchingOverride(logicalPath, options.overrides)?.codec === "none") return input;
+      const policy = textureResizePolicy(logicalPath, options);
+      if (policy.excluded) return input;
       const stats = textureStats(input);
       let decoded: { data: Uint8Array; height: number; width: number } | undefined;
       if (stats.width <= 0 || stats.height <= 0) {
@@ -304,13 +301,8 @@ export function textureResizePass(options: ITextureResizeOptions): IAssetPass {
       }
       const width = decoded?.width ?? stats.width;
       const height = decoded?.height ?? stats.height;
-      const normalMap = NORMAL_MAP_BASENAME.test(baseNameOf(logicalPath));
-      const cap = resolveTextureMaxSize(
-        maxSize,
-        [normalMap ? "normalTexture" : "baseColorTexture"],
-        Number.POSITIVE_INFINITY,
-      );
-      const target = cappedSize(width, height, cap);
+      const { normalMap } = policy;
+      const target = cappedSize(width, height, policy.maxSize);
       if (target.width === width && target.height === height) return input;
       const source = decoded ?? (await decodeForResize(input, logicalPath));
       const data = resampleRgba(
@@ -426,22 +418,32 @@ function unalignedOutcome(
   return { buffer: input, entry: { compressionSkipped: "block-size" } };
 }
 
-interface IChosenCodec {
+/** The effective policy one standalone texture resolves to: every path-sensitive decision. */
+export interface ITexturePolicy {
   readonly codec: TextureCodec;
   /** True when an override named this codec, so the pass may not quietly substitute another. */
   readonly explicit: boolean;
+  /** Resolved longest-edge cap; `Infinity` when none applies. */
+  readonly maxSize: number;
   readonly normalMap: boolean;
   readonly quality: number;
 }
 
-function texturePolicy(logicalPath: string, options: ITexturePassOptions): IChosenCodec {
+/** The effective policy one texture resolves under `assets.textures`: codec, normal map, resize. */
+export function texturePolicy(logicalPath: string, options: ITexturePassOptions): ITexturePolicy {
   const normalMap = NORMAL_MAP_BASENAME.test(baseNameOf(logicalPath));
+  const maxSize = resolveTextureMaxSize(
+    options.maxSize,
+    [normalMap ? "normalTexture" : "baseColorTexture"],
+    Number.POSITIVE_INFINITY,
+  );
   const fallbackQuality = options.quality ?? DEFAULT_ETC1S_QUALITY;
   const override = matchingOverride(logicalPath, options.overrides);
   if (override !== undefined) {
     return {
       codec: override.codec,
       explicit: true,
+      maxSize,
       normalMap,
       quality: clampQuality(override.quality ?? fallbackQuality),
     };
@@ -449,8 +451,32 @@ function texturePolicy(logicalPath: string, options: ITexturePassOptions): IChos
   return {
     codec: codecLadder([normalMap ? "normalTexture" : "baseColorTexture"])[0]?.codec ?? "none",
     explicit: false,
+    maxSize,
     normalMap,
     quality: clampQuality(fallbackQuality),
+  };
+}
+
+/** The effective policy one decoder-free resize resolves to; `excluded` ships bytes untouched. */
+export interface ITextureResizePolicy {
+  readonly excluded: boolean;
+  readonly maxSize: number;
+  readonly normalMap: boolean;
+}
+
+export function textureResizePolicy(
+  logicalPath: string,
+  options: ITextureResizeOptions,
+): ITextureResizePolicy {
+  const normalMap = NORMAL_MAP_BASENAME.test(baseNameOf(logicalPath));
+  return {
+    excluded: matchingOverride(logicalPath, options.overrides)?.codec === "none",
+    maxSize: resolveTextureMaxSize(
+      options.maxSize,
+      [normalMap ? "normalTexture" : "baseColorTexture"],
+      Number.POSITIVE_INFINITY,
+    ),
+    normalMap,
   };
 }
 

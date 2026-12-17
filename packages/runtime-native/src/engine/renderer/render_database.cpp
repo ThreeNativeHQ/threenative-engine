@@ -2811,10 +2811,14 @@ std::size_t nodeCount(const Object3D& node, std::size_t cap) {
  * The hidden subtrees not compiled yet. A hidden group too big for one frame's budget gives its children instead, so
  * no unit is a whole ship; a mesh stays one unit with its children. An AutoBatch source is skipped, as its merge draws it.
  */
-void hiddenRoots(Object3D& node, bool hidden, const std::unordered_set<uint64_t>& done, std::vector<Object3D*>& out) {
+void hiddenRoots(Object3D& node, bool hidden, bool warming, const std::unordered_set<uint64_t>& done, std::vector<Object3D*>& out) {
     if (node.batchHidden()) return;
     hidden = hidden || !node.visible();
     if (hidden) {
+        // An emptied batch has no draw. Speculatively compiling it after reveal builds the
+        // zero-count variant without instance culling. Keep explicit and startup prewarm intact.
+        if (!warming && node.children.empty() && typeid(node) == typeid(InstancedMesh) &&
+            static_cast<const InstancedMesh&>(node).count == 0) return;
         if (done.contains(node.id())) return;
         constexpr std::size_t kUnitNodes = 48;
         const bool group = typeid(node) == typeid(Group) || typeid(node) == typeid(Object3D);
@@ -2823,7 +2827,7 @@ void hiddenRoots(Object3D& node, bool hidden, const std::unordered_set<uint64_t>
             return;
         }
     }
-    for (Object3D* child : node.children) hiddenRoots(*child, hidden, done, out);
+    for (Object3D* child : node.children) hiddenRoots(*child, hidden, warming, done, out);
 }
 }  // namespace
 
@@ -2832,7 +2836,7 @@ void RenderDatabase::precacheHidden(Renderer& renderer, Object3D& scene, Camera&
     if (!hiddenPending_ && version == hiddenScanVersion_) return;
     hiddenScanVersion_ = version;
     std::vector<Object3D*> roots;
-    hiddenRoots(scene, false, hiddenPrecached_, roots);
+    hiddenRoots(scene, false, !renderer.precachesAfterReveal(), hiddenPrecached_, roots);
     hiddenPending_ = false;
     if (roots.empty()) return;
     if (!hiddenPrecache_) hiddenPrecache_ = std::make_unique<RenderDatabase>(features_);
@@ -2855,7 +2859,7 @@ uint64_t RenderDatabase::render(Renderer& renderer, Object3D& scene, Camera& cam
     // Planning rewrites the draws a pending encode reads, so a second frame in flight is refused first.
     if (renderer.framePending())
         throw std::logic_error("TN_RENDER_THREAD_BATON: a frame was planned before the previous one was encoded");
-    if (!reflecting_ && renderer.precachesAfterReveal()) precacheHidden(renderer, scene, camera);
+    if (!reflecting_ && renderer.defersUncompiledDraws()) precacheHidden(renderer, scene, camera);
     using Clock = std::chrono::steady_clock;
     const auto start = (cpuMs || profiling) ? Clock::now() : Clock::time_point{};
     const bool metered = renderer.metered();

@@ -1,4 +1,6 @@
 // The owned engine consumes verified TNPK entries, never browser loaders or network fallbacks.
+import { createAssetMemo } from "../../../../core/src/asset-memo.ts";
+import { assetTraceEnabled, nextAssetTraceId, traceAssetSpan, traceClockMs } from "../../../../core/src/asset-trace.ts";
 import { audio } from "./core-audio.mjs";
 
 // Desktop starts from its installed TNPK, so there is no browser manifest or raw ASTC probe.
@@ -6,8 +8,13 @@ export async function preloadAssetManifest() {}
 export async function manifestNeedsRawAstc() { return false; }
 
 export function createAssetLoader(options = {}) {
-  if (Object.keys(options).some((key) => !["renderer", "basePath", "manifest", "sourcePath", "cache", "backgroundFill"].includes(key)))
+  if (Object.keys(options).some((key) => !["renderer", "basePath", "manifest", "sourcePath", "cache", "backgroundFill", "shareModelDecode"].includes(key)))
     throw new Error("TN_NATIVE_ASSET_OPTIONS_UNSUPPORTED: this player accepts cooked package paths only");
+  if (options.shareModelDecode !== undefined && typeof options.shareModelDecode !== "boolean")
+    throw new TypeError("assets.shareModelDecode must be a boolean");
+  // PRD-997: measured five paired runs on the owned loader showed one decode + twelve isolated
+  // clones was slower than per-name decodes (the C++ glTF loader decodes cheaply and copies
+  // attributes directly), so the existing per-path decode path stays default on this backend.
   // core's fallback for a game without a manifest: the verbatim path, then `<sourcePath>/<path>`.
   const sourcePath = (options.sourcePath ?? "assets").replace(/^\/+|\/+$/g, "");
   const read = (kind, path) => {
@@ -19,6 +26,11 @@ export function createAssetLoader(options = {}) {
       catch { throw error; }
     }
   };
+  const modelDecode = { instantiateMs: 0, parseMs: 0, parses: 0, requests: 0, retainedBytes: 0 };
+  if (options.shareModelDecode === false) {
+    modelDecode.reason = "assets.shareModelDecode is false";
+    console.info(`TN_ASSETS_MODEL_DECODE_OFF: ${modelDecode.reason}`);
+  }
   const cache = new Map();
   const pending = new Set();
   const resolved = new Map();
@@ -31,21 +43,49 @@ export function createAssetLoader(options = {}) {
     if (!copy && cache.has(key)) return cache.get(key);
     progress.requested++;
     pending.add(path);
+    // PRD-991: core's opt-in TN_ASSET records, same shape as the web loader's. The package read and
+    // the C++ glTF decode run inside one synchronous loadAsset call, so the parse span ends there.
+    const traced = assetTraceEnabled();
+    const trace = traced ? { bytes: 0, id: nextAssetTraceId(), startMs: traceClockMs(), via: "unknown",
+      startup: globalThis.__TN_STARTUP_READY__ !== true } : undefined;
+    const child = (stage, startMs, endMs) => traceAssetSpan({ endMs, kind, path, stage, startMs,
+      ...(trace.startup ? { parent: trace.id } : {}) });
     const result = Promise.resolve().then(() => {
       const [record, via] = read(kind, path);
+      if (kind === "model") {
+        modelDecode.parses++;
+        if (typeof record.modelDecodeMs === "number") modelDecode.parseMs += record.modelDecodeMs;
+      }
+      if (trace) {
+        trace.bytes = record.bytes;
+        trace.via = via;
+        const readEnd = traceClockMs();
+        if (kind === "model" && typeof record.modelDecodeMs === "number")
+          child("parse", Math.max(trace.startMs, readEnd - record.modelDecodeMs), readEnd);
+      }
       progress.requestedBytes += record.bytes;
       progress.settledBytes += record.bytes;
       resolved.set(path, { url: record.url, via });
       // Audio is a Buffer entry of encoded bytes; the shared context decodes it, as three's AudioLoader does.
-      return kind === "audio" ? audio.AudioContext.getContext().decodeAudioData(record.value) : record.value;
-    }).finally(() => { pending.delete(path); progress.settled++; });
+      if (kind !== "audio") return record.value;
+      const decodeStart = trace ? traceClockMs() : 0;
+      const decoded = audio.AudioContext.getContext().decodeAudioData(record.value);
+      return trace ? Promise.resolve(decoded).then((buffer) => { child("decode", decodeStart, traceClockMs()); return buffer; }) : decoded;
+    }).finally(() => {
+      pending.delete(path);
+      progress.settled++;
+      // The installed package is the only byte source here: no persistent byte cache, so `off`.
+      if (trace) traceAssetSpan({ bytes: trace.bytes, cache: "off", endMs: traceClockMs(), id: trace.id, kind, path,
+        source: trace.via, stage: "asset", startMs: trace.startMs, ...(trace.startup ? { parent: "reveal" } : {}) });
+    });
     if (!copy) cache.set(key, result);
     result.catch(() => { if (cache.get(key) === result) cache.delete(key); });
     return result;
   };
   return {
     progress, resolved,
-    model: (path) => load("model", path),
+    get modelDecode() { return { ...modelDecode }; },
+    model(path) { modelDecode.requests++; return load("model", path); },
     async texture(path, settings) {
       const value = await load("texture", path, settings !== undefined);
       if (settings === undefined) return value;
@@ -71,11 +111,9 @@ export function createAssetLoader(options = {}) {
     },
     prefetch: async () => ({ requested: 0, requestedBytes: 0, settled: 0, settledBytes: 0 }),
     startBackgroundFill: async () => {},
-    // core's memo (PRD-860) stores on the web Cache API; a native host has none, so `build` runs every time.
-    memo: async (key, build) => {
-      if (typeof key !== "string" || key === "") throw new Error("TN_ASSET_MEMO_INVALID: key must be a non-empty string.");
-      return build();
-    },
+    // PRD-993: generated arrays persist in the native host's bounded derived-asset store; without a
+    // usable store or build id, core's memo reports why and rebuilds every run.
+    memo: createAssetMemo("native"),
   };
 }
 

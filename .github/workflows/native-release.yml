@@ -290,6 +290,7 @@ jobs:
         include:
           - key: linux-x64
             published: true
+            platform: Linux
             runner: ubuntu-24.04
             preset: tn-linux
             executable: mystral
@@ -300,6 +301,7 @@ jobs:
             player_ui: "ON"
           - key: darwin-arm64
             published: false
+            platform: macOS
             runner: macos-15
             preset: tn-macos
             executable: mystral
@@ -310,6 +312,7 @@ jobs:
             player_ui: "OFF"
           - key: win32-x64
             published: true
+            platform: Windows
             runner: windows-2025
             preset: tn-windows
             executable: mystral.exe
@@ -320,8 +323,28 @@ jobs:
             player_ui: "ON"
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
+    env:
+      # Same compiler cache namespace as native-platforms' desktop matrix, so a promotion PR
+      # restores the caches the base branch's CI already proved useful.
+      CCACHE_DIR: ${{ github.workspace }}/.cache/ccache
+      CCACHE_MAXSIZE: 900M
+      CCACHE_COMPRESS: "1"
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
     steps:
       - uses: actions/checkout@v7
+      - name: Restore native third-party dependencies
+        uses: actions/cache@v4
+        with:
+          path: packages/runtime-native/third_party
+          key: native-third-party-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/runtime-native/scripts/download-deps.mjs', 'packages/runtime-native/scripts/package-android.mjs') }}
+      - name: Restore native compiler cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.cache/ccache
+          key: native-ccache-${{ runner.os }}-${{ runner.arch }}-${{ matrix.platform }}-${{ hashFiles('packages/runtime-native/CMakeLists.txt', 'packages/runtime-native/CMakePresets.json', 'packages/runtime-native/**/*.cmake') }}-${{ github.run_id }}
+          restore-keys: native-ccache-${{ runner.os }}-${{ runner.arch }}-${{ matrix.platform }}-
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -340,6 +363,7 @@ jobs:
         if: runner.os == 'Linux'
         run: >-
           sh scripts/retry-download.sh sudo apt-get update && sh scripts/retry-download.sh sudo apt-get install -y
+          ccache
           libasound2-dev libcurl4-openssl-dev libfontconfig1-dev libfreetype6-dev
           libpulse-dev libudev-dev libx11-dev libxext-dev libxrandr-dev
           libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxkbcommon-dev
@@ -351,6 +375,41 @@ jobs:
         run: >-
           & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install
           "curl:x64-windows-static" "zlib:x64-windows-static"
+      - name: Install ccache on macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          ccache --version 2>/dev/null && exit 0
+          for attempt in 1 2 3; do
+            brew install ccache && ccache --version && exit 0
+            echo "brew install ccache failed (attempt $attempt)"
+            sleep $((attempt * 15))
+          done
+          echo "CCACHE_UNAVAILABLE=1" >> "$GITHUB_ENV"
+          echo "::warning::ccache unavailable after 3 attempts; building without the compiler cache"
+      - name: Install ccache on Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          ccache --version 2>/dev/null && exit 0
+          for attempt in 1 2 3; do
+            choco install ccache --yes --no-progress && ccache --version && exit 0
+            echo "choco install ccache failed (attempt $attempt)"
+            sleep $((attempt * 15))
+          done
+          echo "CCACHE_UNAVAILABLE=1" >> "$GITHUB_ENV"
+          echo "::warning::ccache unavailable after 3 attempts; building without the compiler cache"
+      - name: Drop the compiler launcher when ccache is unavailable
+        if: env.CCACHE_UNAVAILABLE == '1'
+        shell: bash
+        run: |
+          echo "CMAKE_C_COMPILER_LAUNCHER=" >> "$GITHUB_ENV"
+          echo "CMAKE_CXX_COMPILER_LAUNCHER=" >> "$GITHUB_ENV"
+      - name: Zero the compiler cache counters
+        if: env.CCACHE_UNAVAILABLE != '1'
+        shell: bash
+        run: ccache --zero-stats
+      - uses: ./.github/actions/native-rust-cache
       - name: Build native runtime with MSVC
         if: runner.os == 'Windows'
         shell: cmd
@@ -413,8 +472,16 @@ jobs:
       #
       # Enter the developer environment here too, rather than exporting it through GITHUB_ENV: that
       # would put a Windows-style PATH in front of every later step, including the bash ones.
+      - name: Report the compiler cache hit rate
+        if: always() && env.CCACHE_UNAVAILABLE != '1'
+        shell: bash
+        run: ccache --show-stats
+      # A promotion PR runs the full desktop suite in ci.yml's native-platforms desktop matrix on
+      # the same commit; the proof's own build job only needs the release binaries to start and
+      # render (PRD-987 Track B #2, revisited after the measured proof ran ~46 min). A tag rebuild
+      # or any other route still runs the full suite.
       - name: Verify the desktop runtime with MSVC
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && (github.event_name != 'pull_request' || github.base_ref != 'main')
         shell: cmd
         env:
           # Hosted runners have no GPU (WARP / llvmpipe); the loading proof fails closed unless declared.
@@ -427,10 +494,15 @@ jobs:
           set "CXX=cl"
           set "VCPKG_ROOT=%VCPKG_INSTALLATION_ROOT%"
           pnpm --filter @threenative/runtime-native native:verify:desktop
-      - if: runner.os != 'Windows'
+      - if: runner.os != 'Windows' && (github.event_name != 'pull_request' || github.base_ref != 'main')
         env:
           TN_PLAYTEST_ALLOW_SOFTWARE: "1"
         run: pnpm --filter @threenative/runtime-native native:verify:desktop
+      - name: Smoke the release desktop binaries
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        env:
+          TN_PLAYTEST_ALLOW_SOFTWARE: "1"
+        run: pnpm --filter @threenative/runtime-native native:verify:desktop:smoke
       - name: Stage the verified runtime
         shell: bash
         env:
@@ -625,6 +697,23 @@ jobs:
           name: native-workspace-packages
           path: .
       - run: rustup target add aarch64-apple-ios-sim
+      # Same caches as the ci.yml iOS lane: the proof run used to compile the iOS simulator physics
+      # crate and re-fetch the iOS archives from scratch on every promotion.
+      - name: Restore iOS native third-party dependencies
+        uses: actions/cache@v4
+        with:
+          path: packages/runtime-native/third_party
+          key: native-ios-third-party-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/runtime-native/scripts/download-deps.mjs', 'packages/runtime-native/native-deps.lock.json') }}
+          restore-keys: native-ios-third-party-${{ runner.os }}-${{ runner.arch }}-
+      - name: Restore the iOS simulator Rust physics build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git/db
+            packages/runtime-native/.runtime/physics-target/aarch64-apple-ios-sim
+          key: native-rust-ios-simulator-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/runtime-native/native/**/Cargo.lock', 'packages/runtime-native/native/**/Cargo.toml', 'packages/runtime-native/native/**/*.rs', 'packages/runtime-native/scripts/build-native-physics.mjs', 'packages/runtime-native/scripts/native-build.mjs') }}
+          restore-keys: native-rust-ios-simulator-${{ runner.os }}-${{ runner.arch }}-
       # A step timeout fails the step and lets the `!cancelled()` evidence upload below run; the
       # job's own limit is reported as cancelled, which skipped that upload and kept no log at all.
       - run: node packages/runtime-native/scripts/verify-ios-simulator.mjs

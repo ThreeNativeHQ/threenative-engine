@@ -42,7 +42,8 @@ export const CTX_MANIFEST_ENTRIES: readonly ICapabilityManifestEntry[] = [
   member({
     symbol: "ctx.assets.memo",
     importPath: "src/assets.ts",
-    signature: "ctx.assets.memo<T>(key: string, build: () => T | Promise<T>): Promise<T>",
+    signature:
+      "ctx.assets.memo<T>(key: string, build: () => T | Promise<T>, options?: IMemoOptions): Promise<T>",
     summary:
       "Returns what `build` returned the last time this build of the game ran, read back from disk, and calls `build` only when nothing is stored. Use it for seeded work that is the same every run: placement lists, painted sky pixels, terrain heights, a generated stage.",
     situations: [
@@ -54,12 +55,15 @@ export const CTX_MANIFEST_ENTRIES: readonly ICapabilityManifestEntry[] = [
     ],
     constraints: [
       "The value is named typed arrays; a map of names to typed arrays is what is stored.",
-      "On the dev server and on a native host `build` runs every time, and `TN_ASSET_MEMO` reports why: the cache is a build artifact, not a substitute for authoring.",
-      "A new build of the game regenerates: the key alone does not pin a value across a rebuild.",
+      "A new build regenerates: the key pins a value within one build; `options.identity` adds content, version, seed, params and layout so changed inputs invalidate only dependent entries.",
+      "On the dev server, without a store or build identity, or with `options.bypass`, `__TN_ASSET_MEMO_BYPASS__` or native `TN_ASSET_MEMO=0`, `build` runs every time and `TN_ASSET_MEMO` reports why.",
+      "Native hosts persist into a bounded app-private derived-asset store (64 MiB default, evicting oldest entries); a corrupt or truncated entry is rejected, deleted and rebuilt.",
       "A game that drives a loader outside `defineGame` may call it whenever it likes; the reveal is not waited on.",
     ],
     example: 'const { pixels } = await ctx.assets.memo("sky", () => ({ pixels: paintSky() }));',
-    overrides: ["TN_ASSET_MEMO reports why a run rebuilt instead of reading the store"],
+    overrides: [
+      "TN_ASSET_MEMO reports hit/miss/read/rebuild ms, bytes, checksum, and rejection or write-failure reasons",
+    ],
   }),
   member({
     symbol: "ctx.startup.progress",

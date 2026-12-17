@@ -2268,6 +2268,7 @@
         "options.cache?: boolean",
         "options.backgroundFill?: boolean",
         "options.streamMeshes?: boolean",
+        "options.shareModelDecode?: boolean",
         "options.streamTextures?: boolean",
         "options.texturePoolBytes?: number",
         "startup?: { readonly manifest?: Promise<IAssetManifest | undefined>; readonly lazyKtx2?: boolean; }"
@@ -2383,6 +2384,23 @@
       "summary": "Record or replay deterministic game input and state.",
       "supersedes": [],
       "symbol": "createReplayDriver"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "call upload after advancing the field and dispose when the material is removed"
+      ],
+      "example": "const map = createRippleMap(ripples);",
+      "importPath": "@threenative/core",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/core",
+      "members": ["ripples: RippleField"],
+      "signature": "export function createRippleMap(ripples: RippleField) { … }",
+      "situations": ["render a RippleField in a WebGPU water material"],
+      "summary": "Upload local ripple height, slope and foam to a filtered GPU texture when the field changes.",
+      "supersedes": [],
+      "symbol": "createRippleMap"
     },
     {
       "aliases": [],
@@ -3708,7 +3726,7 @@
         "maxSlope: number",
         "slopeFade: number",
         "minAltitude: number",
-        "+17 more in node_modules/@threenative/core/dist/grass-field.d.ts"
+        "+16 more in node_modules/@threenative/core/dist/grass-field.d.ts"
       ],
       "signature": "export class GrassField3D extends Group { … }",
       "situations": [
@@ -5427,9 +5445,9 @@
         "depositFoam(x: number, z: number, radius: number, amount: number): boolean",
         "advance(dt: number): number",
         "heightAt(x: number, z: number): number",
+        "surfaceOffset(x: number, z: number): number",
         "foamAt(x: number, z: number): number",
-        "flowAt(x: number, z: number, out: IRippleFieldFlow = { x: 0, z: 0 }): IRippleFieldFlow",
-        "+2 more in node_modules/@threenative/core/dist/ripple-field.d.ts"
+        "+3 more in node_modules/@threenative/core/dist/ripple-field.d.ts"
       ],
       "signature": "export class RippleField { … }",
       "situations": [
@@ -5500,7 +5518,7 @@
         "maxAltitude: number",
         "drawDistance: number",
         "lodDistances: readonly number[]",
-        "+14 more in node_modules/@threenative/core/dist/scatter-field.d.ts"
+        "+12 more in node_modules/@threenative/core/dist/scatter-field.d.ts"
       ],
       "signature": "export class ScatterField3D extends Group { … }",
       "situations": [
@@ -6327,6 +6345,7 @@
     {
       "aliases": [],
       "constraints": [
+        "physics.enabled is off by default and requires height readback and explicit hull registration",
         "it draws nothing; the game supplies the mesh, the material and every colour",
         "CPU height is a throttled copy carrying staleFrames, never this frame and never exact",
         "an exact free CPU height needs an analytic wave field instead; that is a different contract",
@@ -6338,6 +6357,7 @@
       "overrides": [],
       "package": "@threenative/core",
       "members": [
+        "options.physics?: IOceanPhysicsOptions",
         "options.resolution: number",
         "options.cascades: readonly ISpectralOceanCascade[]",
         "options.windSpeed: number",
@@ -6358,6 +6378,7 @@
         "processCadence: \"fixed\" | \"render\"",
         "warmupNodes: readonly ComputeNode[]",
         "readbackFloats: number",
+        "physics?: OceanPhysics",
         "released: boolean",
         "steps: number",
         "staleFrames: number | undefined",
@@ -6373,6 +6394,7 @@
       "situations": [
         "make an ocean whose surface is the view rather than a background",
         "float a boat on waves the GPU is drawing",
+        "opt into local wakes and impact splashes with FluidForce3D",
         "drive a water material from a wave simulation without writing an FFT",
         "sail a ship on simulated ocean waves with buoyancy"
       ],
@@ -10656,13 +10678,17 @@
       "kind": "function",
       "overrides": [],
       "package": "@threenative/core",
-      "members": ["field: Heightfield", "matrixWorld: Matrix4"],
-      "signature": "export function surfaceSampler(field: Heightfield, matrixWorld: Matrix4): SurfaceSampler { … }",
+      "members": [
+        "field: Heightfield",
+        "matrixWorld: Matrix4",
+        "unsupportedTransform?: SurfaceSampler"
+      ],
+      "signature": "export function surfaceSampler( field: Heightfield, matrixWorld: Matrix4, unsupportedTransform?: SurfaceSampler, ): SurfaceSampler { … }",
       "situations": [
         "stand props or a player on the drawn terrain triangles under a moved or scaled mesh",
         "props float or sink where the terrain mesh is drawn under a transform"
       ],
-      "summary": "`Heightfield.surfaceAt` under the transform the game draws the field's mesh with, so a prop or a player stands on the triangles the eye sees rather than on the bilinear field between them. Answers `null` outside the field and for a transform it does not model (any rotation, or an unequal scale), so the caller keeps its own fallback there.",
+      "summary": "`Heightfield.surfaceAt` under the transform the game draws the field's mesh with, so a prop or a player stands on the triangles the eye sees rather than on the bilinear field between them. Answers `null` outside the field. A rotated or unevenly scaled mesh uses the optional `unsupportedTransform` sampler (for example a mesh ray), or returns `null` without one.",
       "supersedes": [],
       "symbol": "surfaceSampler"
     },
@@ -12708,6 +12734,24 @@
       "summary": "Execute scenario steps, assertions, and evidence capture.",
       "supersedes": [],
       "symbol": "batchArtifactDirectory"
+    },
+    {
+      "aliases": [],
+      "constraints": ["missing observations and malformed assertions fail closed"],
+      "example": "const report = await runStandalonePlaytest(options);",
+      "importPath": "@threenative/playtest/runner",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/playtest",
+      "members": ["scenario: Pick<IPlaytestScenario, \"steps\">"],
+      "signature": "export function batchScenarioUsesPointerLook(scenario: Pick<IPlaytestScenario, \"steps\">): boolean { … }",
+      "situations": [
+        "run a complete browser or device playtest",
+        "capture diagnostics and screenshots from a managed server"
+      ],
+      "summary": "Execute scenario steps, assertions, and evidence capture.",
+      "supersedes": [],
+      "symbol": "batchScenarioUsesPointerLook"
     },
     {
       "aliases": [],
@@ -18009,6 +18053,31 @@
     {
       "aliases": [],
       "constraints": [
+        "Offline only. Store bytes as world/<sha256>.relief.bin and include relief on the horizon field. Auto falls back to CPU. Explicit CUDA fails on missing tools or validation errors."
+      ],
+      "example": "const { bytes, relief } = bakeRelief(field, \"auto\");",
+      "importPath": "@threenative/terrain/kit",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/terrain",
+      "requires": ["npm i @threenative/terrain"],
+      "members": [
+        "source.resolution: number",
+        "source.size: number",
+        "source.heights: number[]",
+        "source.massif?: { columns: number; rows: number; spacing: number; offset: number; heights: string }",
+        "source.relief?: { source: string; sha256: string }",
+        "backend: \"auto\" | \"cuda\" | \"cpu\""
+      ],
+      "signature": "export function bakeRelief(source: IReliefField, backend: \"auto\" | \"cuda\" | \"cpu\" = \"auto\") { … }",
+      "situations": ["bake terrain collar relief and normals once for all devices"],
+      "summary": "Bake the two rectangles without atlas padding. The consumer only needs ordinary asset bytes.",
+      "supersedes": [],
+      "symbol": "bakeRelief"
+    },
+    {
+      "aliases": [],
+      "constraints": [
         "Node authoring only; verifies archive size and SHA256 before atomic extraction"
       ],
       "example": "const assets = await starterAssetsDir();",
@@ -18033,6 +18102,7 @@
       "package": "@threenative/terrain",
       "requires": ["npm i -D @threenative/terrain"],
       "members": [
+        "ctx.sceneResources?: ISceneResources",
         "ctx.alpha: number",
         "ctx.frameTime: number",
         "ctx.interpolate: (object: Object3D) => () => void",
@@ -18071,8 +18141,7 @@
         "spec.edits?: IWorldPlacementEdits",
         "spec.groundCollisionLayer?: number",
         "spec.loadSurface: (ctx: StarterContext, url: string) => Promise<Material>",
-        "spec.lighting: { readonly sky: string; readonly lods: boolean; readonly dress: ( mesh: Mesh, sky: Texture, id: string, originals: ReadonlyMap<MeshStandardMaterial, { color: Color }>, ) => void; }",
-        "+4 more in node_modules/@threenative/terrain/dist/starter.d.ts"
+        "+5 more in node_modules/@threenative/terrain/dist/starter.d.ts"
       ],
       "signature": "export async function addStarterWorld<Extra extends { … }",
       "situations": [
@@ -18401,6 +18470,7 @@
       "package": "@threenative/terrain",
       "requires": ["npm i -D @threenative/terrain"],
       "members": [
+        "ctx.sceneResources?: ISceneResources",
         "ctx.alpha: number",
         "ctx.frameTime: number",
         "ctx.interpolate: (object: Object3D) => () => void",
@@ -18553,6 +18623,31 @@
       "summary": "The baked prop package of one world, fetched as the bake wrote it. The files are the bake's output, not the game's: the manifest names one container, one reach array and one placement-ID list per streamed world, and nothing here derives a placement.",
       "supersedes": [],
       "symbol": "loadPropPackage"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "Pass the same immutable field object to reliefAtlas. Missing or invalid data uses WebGPU when available and otherwise CPU."
+      ],
+      "example": "await loadRelief(field, path => fetchAsset(assets, path));",
+      "importPath": "@threenative/terrain/starter",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/terrain",
+      "requires": ["npm i @threenative/terrain"],
+      "members": [
+        "source.resolution: number",
+        "source.size: number",
+        "source.heights: number[]",
+        "source.massif?: { columns: number; rows: number; spacing: number; offset: number; heights: string }",
+        "source.relief?: { source: string; sha256: string }",
+        "fetchFile: (path: string) => Promise<Response>"
+      ],
+      "signature": "export async function loadRelief( source: IReliefField, fetchFile: (path: string) => Promise<Response>, ) { … }",
+      "situations": ["load a baked terrain relief texture before building a survey collar"],
+      "summary": "Resolve an optional baked atlas through the game's asset roots. Old or edited worlds still work.",
+      "supersedes": [],
+      "symbol": "loadRelief"
     },
     {
       "aliases": [],
@@ -18728,6 +18823,7 @@
       "package": "@threenative/terrain",
       "requires": ["npm i -D @threenative/terrain"],
       "members": [
+        "ctx.sceneResources?: ISceneResources",
         "ctx.alpha: number",
         "ctx.frameTime: number",
         "ctx.interpolate: (object: Object3D) => () => void",
@@ -18766,8 +18862,7 @@
         "manifest.assets: Readonly<Record<string, IWorldAsset>>",
         "manifest.placements: string",
         "manifest.placementIds?: string",
-        "manifest.cells: readonly IWorldCell[]",
-        "+11 more in node_modules/@threenative/terrain/dist/starter.d.ts"
+        "+12 more in node_modules/@threenative/terrain/dist/starter.d.ts"
       ],
       "signature": "export class PropColliders extends Object3D implements IComputeDriven { … }",
       "situations": ["attach nearby prop collision bodies from baked placement records"],
@@ -18920,6 +19015,30 @@
       "summary": "The transform an instance's current pose describes.",
       "supersedes": [],
       "symbol": "readPropTransform"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "Read-only RGBA16F bits. Width is resolution plus massif columns. Height is the larger row count."
+      ],
+      "example": "const pixels = reliefAtlas(field);",
+      "importPath": "@threenative/terrain/starter",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/terrain",
+      "requires": ["npm i @threenative/terrain"],
+      "members": [
+        "source.resolution: number",
+        "source.size: number",
+        "source.heights: number[]",
+        "source.massif?: { columns: number; rows: number; spacing: number; offset: number; heights: string }",
+        "source.relief?: { source: string; sha256: string }"
+      ],
+      "signature": "export function reliefAtlas(source: IReliefField): Uint16Array { … }",
+      "situations": ["get a loaded or CPU-generated survey relief atlas for a ground material"],
+      "summary": "Resolve the collar and the optional survey detail in a single RGBA16F texture.",
+      "supersedes": [],
+      "symbol": "reliefAtlas"
     },
     {
       "aliases": [],
@@ -19498,7 +19617,7 @@
       "package": "@threenative/core",
       "importPath": "src/assets.ts",
       "kind": "function",
-      "signature": "ctx.assets.memo<T>(key: string, build: () => T | Promise<T>): Promise<T>",
+      "signature": "ctx.assets.memo<T>(key: string, build: () => T | Promise<T>, options?: IMemoOptions): Promise<T>",
       "summary": "Returns what `build` returned the last time this build of the game ran, read back from disk, and calls `build` only when nothing is stored. Use it for seeded work that is the same every run: placement lists, painted sky pixels, terrain heights, a generated stage.",
       "situations": [
         "cache generated geometry between page loads",
@@ -19511,11 +19630,14 @@
       "example": "const { pixels } = await ctx.assets.memo(\"sky\", () => ({ pixels: paintSky() }));",
       "constraints": [
         "The value is named typed arrays; a map of names to typed arrays is what is stored.",
-        "On the dev server and on a native host `build` runs every time, and `TN_ASSET_MEMO` reports why: the cache is a build artifact, not a substitute for authoring.",
-        "A new build of the game regenerates: the key alone does not pin a value across a rebuild.",
+        "A new build regenerates: the key pins a value within one build; `options.identity` adds content, version, seed, params and layout so changed inputs invalidate only dependent entries.",
+        "On the dev server, without a store or build identity, or with `options.bypass`, `__TN_ASSET_MEMO_BYPASS__` or native `TN_ASSET_MEMO=0`, `build` runs every time and `TN_ASSET_MEMO` reports why.",
+        "Native hosts persist into a bounded app-private derived-asset store (64 MiB default, evicting oldest entries); a corrupt or truncated entry is rejected, deleted and rebuilt.",
         "A game that drives a loader outside `defineGame` may call it whenever it likes; the reveal is not waited on."
       ],
-      "overrides": ["TN_ASSET_MEMO reports why a run rebuilt instead of reading the store"],
+      "overrides": [
+        "TN_ASSET_MEMO reports hit/miss/read/rebuild ms, bytes, checksum, and rejection or write-failure reasons"
+      ],
       "supersedes": []
     },
     {

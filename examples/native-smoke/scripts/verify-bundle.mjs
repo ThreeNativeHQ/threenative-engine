@@ -10,6 +10,7 @@ if (scripts.length !== 1 || scripts[0] !== "native-smoke.js") {
 
 const bundle = readFileSync(resolve(dist, scripts[0]), "utf8");
 for (const marker of [
+  "globalThis.__TN_INIT__",
   "globalThis.canvas",
   "queueFree",
   "TN_NATIVE_SMOKE_READY",

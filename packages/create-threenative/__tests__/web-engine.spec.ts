@@ -51,6 +51,7 @@ async function project(withWasm: boolean): Promise<string> {
       );
   }
   await writeFile(path.join(root, "package.json"), '{"name":"game","type":"module"}');
+  await writeFile(path.join(root, "threenative.config.ts"), "export default {};\n");
   await writeFile(
     path.join(root, "index.html"),
     '<script type="module" src="/game.js"></script>\n',

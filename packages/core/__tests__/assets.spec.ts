@@ -1,3 +1,5 @@
+import "../../../test-support/project-init.js";
+import { readFileSync } from "node:fs";
 import {
   Bone,
   Box3,
@@ -26,6 +28,7 @@ import {
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KTX2Loader } from "three/addons/loaders/KTX2Loader.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { type IStartupTraceRecord, startupCriticalPath } from "../../../scripts/load-bench.js";
 import { createAssetLoader, preloadAssetManifest, streamedTextureOf } from "../src/assets.js";
 import { defineGame } from "../src/game.js";
 import { type ICtx, Scene } from "../src/scene.js";
@@ -232,9 +235,211 @@ describe("IAssetLoader", () => {
       const marker = logged.find((line) => line.startsWith("TN_ASSET:"));
       expect(marker).toBeDefined();
       const payload = JSON.parse((marker as string).slice("TN_ASSET:".length));
-      expect(payload).toMatchObject({ kind: "model", path: "traced.glb" });
+      expect(payload).toMatchObject({
+        clock: "performance",
+        kind: "model",
+        parent: "reveal",
+        path: "traced.glb",
+        stage: "asset",
+      });
+      // No byte cache in a bare node load: the outcome is `off`, never a guessed hit or miss.
+      expect(payload.cache).toBe("off");
+      expect(payload.id).toBeTypeOf("number");
       expect(Number.isFinite(payload.ms)).toBe(true);
+      expect(payload.endMs).toBeGreaterThanOrEqual(payload.startMs);
+      expect(JSON.stringify(payload)).not.toContain("http");
     } finally {
+      Reflect.deleteProperty(globalThis, "__TN_ASSET_TRACE__");
+      spy.mockRestore();
+    }
+  });
+
+  it("records a model's GLB parse span under the asset record only when traced", async () => {
+    const logged: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      logged.push(args.map(String).join(" "));
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL | RequestInfo) =>
+        String(url).endsWith(".glb")
+          ? new Response(JSON.stringify({ asset: { version: "2.0" } }))
+          : new Response("gone", { status: 404 }),
+      ),
+    );
+    vi.spyOn(GLTFLoader.prototype, "parse").mockImplementation(function (
+      this: GLTFLoader,
+      _data: ArrayBuffer,
+      _path: string,
+      onLoad: never,
+    ) {
+      (onLoad as (value: unknown) => void)({ scene: new Group() });
+      return this;
+    } as never);
+    const payloads = () =>
+      logged
+        .filter((line) => line.startsWith("TN_ASSET:"))
+        .map((line) => JSON.parse(line.slice("TN_ASSET:".length)) as Record<string, unknown>);
+    try {
+      const quiet = createAssetLoader({ basePath: "/assets" });
+      await quiet.model("quiet.glb");
+      expect(payloads()).toEqual([]);
+
+      vi.stubGlobal("__TN_ASSET_TRACE__", true);
+      const traced = createAssetLoader({ basePath: "/assets" });
+      await traced.model("traced.glb");
+      const records = payloads();
+      const asset = records.find((record) => record.stage === "asset");
+      const parse = records.find((record) => record.stage === "parse");
+      expect(asset).toBeDefined();
+      expect(parse).toMatchObject({
+        clock: "performance",
+        kind: "model",
+        parent: asset?.id,
+        path: "traced.glb",
+        stage: "parse",
+      });
+      expect(parse?.id).not.toBe(asset?.id);
+      expect(parse?.startMs as number).toBeGreaterThanOrEqual(asset?.startMs as number);
+      expect(parse?.endMs as number).toBeLessThanOrEqual(asset?.endMs as number);
+      expect(parse?.ms as number).toBeCloseTo(
+        (parse?.endMs as number) - (parse?.startMs as number),
+        1,
+      );
+    } finally {
+      Reflect.deleteProperty(globalThis, "__TN_ASSET_TRACE__");
+      spy.mockRestore();
+    }
+  });
+
+  it("leaves a background model's parse span parentless so it never orphans a required parent", async () => {
+    const logged: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      logged.push(args.map(String).join(" "));
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL | RequestInfo) =>
+        String(url).endsWith(".glb")
+          ? new Response(JSON.stringify({ asset: { version: "2.0" } }))
+          : new Response("gone", { status: 404 }),
+      ),
+    );
+    vi.spyOn(GLTFLoader.prototype, "parse").mockImplementation(function (
+      this: GLTFLoader,
+      _data: ArrayBuffer,
+      _path: string,
+      onLoad: never,
+    ) {
+      (onLoad as (value: unknown) => void)({ scene: new Group() });
+      return this;
+    } as never);
+    const payloads = () =>
+      logged
+        .filter((line) => line.startsWith("TN_ASSET:"))
+        .map((line) => JSON.parse(line.slice("TN_ASSET:".length)) as Record<string, unknown>);
+    try {
+      vi.stubGlobal("__TN_ASSET_TRACE__", true);
+      const traced = createAssetLoader({ basePath: "/assets" });
+      await traced.model("background.glb", { priority: "soon" });
+      const records = payloads();
+      const asset = records.find((record) => record.stage === "asset");
+      const parse = records.find((record) => record.stage === "parse");
+      expect(asset).toBeDefined();
+      expect(asset?.parent).toBeUndefined();
+      expect(parse).toBeDefined();
+      expect(parse?.parent).toBeUndefined();
+      expect(parse?.path).toBe("background.glb");
+    } finally {
+      Reflect.deleteProperty(globalThis, "__TN_ASSET_TRACE__");
+      spy.mockRestore();
+    }
+  });
+
+  it("gives separate asset loaders unique trace ids that startupCriticalPath accepts", async () => {
+    const logged: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      logged.push(args.map(String).join(" "));
+    });
+    try {
+      vi.stubGlobal("__TN_ASSET_TRACE__", true);
+      const first = createAssetLoader({ model: async () => ({ scene: new Group() }) });
+      const second = createAssetLoader({ model: async () => ({ scene: new Group() }) });
+      await Promise.all([first.model("first.glb"), second.model("second.glb")]);
+      const payloads = logged
+        .filter((line) => line.startsWith("TN_ASSET:"))
+        .map((line) => JSON.parse(line.slice("TN_ASSET:".length)) as Record<string, unknown>);
+      expect(payloads).toHaveLength(2);
+      expect(new Set(payloads.map((payload) => payload.id)).size).toBe(2);
+      const records: IStartupTraceRecord[] = payloads.map((payload) => ({
+        clock: payload.clock as string,
+        endMs: payload.endMs as number,
+        id: String(payload.id),
+        parent: payload.parent as string,
+        stage: payload.stage as string,
+        startMs: payload.startMs as number,
+      }));
+      const ready = Math.max(...records.map((record) => record.endMs ?? 0)) + 1;
+      expect(startupCriticalPath(records, ready).required).toHaveLength(2);
+    } finally {
+      Reflect.deleteProperty(globalThis, "__TN_ASSET_TRACE__");
+      spy.mockRestore();
+    }
+  });
+
+  it("keeps a soon load promoted to now on the startup path before reveal", async () => {
+    const logged: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      logged.push(args.map(String).join(" "));
+    });
+    let settle: (() => void) | undefined;
+    try {
+      vi.stubGlobal("__TN_ASSET_TRACE__", true);
+      const assets = createAssetLoader({
+        model: async () => {
+          await new Promise<void>((resolve) => {
+            settle = resolve;
+          });
+          return { scene: new Group() };
+        },
+      });
+      const soon = assets.model("promoted.glb", { priority: "soon" });
+      await vi.waitUntil(() => settle !== undefined);
+      const now = assets.model("promoted.glb", { priority: "now" });
+      (settle as () => void)();
+      await Promise.all([soon, now]);
+      const marker = logged.find((line) => line.startsWith("TN_ASSET:"));
+      expect(marker).toBeDefined();
+      const payload = JSON.parse((marker as string).slice("TN_ASSET:".length));
+      expect(payload).toMatchObject({ parent: "reveal", path: "promoted.glb" });
+    } finally {
+      Reflect.deleteProperty(globalThis, "__TN_ASSET_TRACE__");
+      spy.mockRestore();
+    }
+  });
+
+  it("emits the startup trace record when traced and the clock reads zero", async () => {
+    const logged: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      logged.push(args.map(String).join(" "));
+    });
+    const nowSpy = vi.spyOn(performance, "now").mockReturnValue(0);
+    try {
+      vi.stubGlobal("__TN_ASSET_TRACE__", true);
+      const assets = createAssetLoader({ model: async () => ({ scene: new Group() }) });
+      await assets.model("zero.glb");
+      const marker = logged.find((line) => line.startsWith("TN_ASSET:"));
+      expect(marker).toBeDefined();
+      const payload = JSON.parse((marker as string).slice("TN_ASSET:".length));
+      expect(payload).toMatchObject({
+        clock: "performance",
+        endMs: 0,
+        parent: "reveal",
+        path: "zero.glb",
+        startMs: 0,
+      });
+    } finally {
+      nowSpy.mockRestore();
       Reflect.deleteProperty(globalThis, "__TN_ASSET_TRACE__");
       spy.mockRestore();
     }
@@ -3344,5 +3549,237 @@ describe("fetchAsset", () => {
     } finally {
       globalThis.fetch = original;
     }
+  });
+});
+
+describe("compiled model aliases", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const glb = readFileSync(
+    new URL("../../../test-support/fixtures/native-proof.glb", import.meta.url),
+  );
+  const output = "a/model.01234567.glb";
+  const modelEntry = { bytes: glb.length, kind: "model", output };
+  type AliasModel = { scene: Group; scenes?: Group[] };
+  function liveDecodedBytes(models: readonly AliasModel[]): number {
+    const seen = new Set<ArrayBufferLike>();
+    let bytes = 0;
+    for (const model of models) {
+      const roots = new Set<Group>([model.scene, ...(model.scenes ?? [])]);
+      for (const root of roots)
+        root.traverse((object) => {
+          if (!(object instanceof Mesh)) return;
+          for (const attribute of [
+            object.geometry.index,
+            ...Object.values(object.geometry.attributes),
+          ]) {
+            const array = (attribute as { array?: ArrayBufferView } | undefined)?.array;
+            if (array === undefined || seen.has(array.buffer)) continue;
+            seen.add(array.buffer);
+            bytes += array.buffer.byteLength;
+          }
+        });
+    }
+    return bytes;
+  }
+
+  function serveManifest(
+    entries: Record<string, unknown>,
+    body: Uint8Array = new Uint8Array(glb),
+  ): ReturnType<typeof vi.fn> {
+    const fetch = vi.fn(async (url: string) =>
+      url.endsWith(".json")
+        ? Response.json({ entries, version: 1 })
+        : new Response(new Uint8Array(body)),
+    );
+    vi.stubGlobal("fetch", fetch);
+    return fetch;
+  }
+
+  it("shares one decode across concurrent compiled aliases while keeping distinct instances", async () => {
+    const fetch = serveManifest({ "a/model.glb": modelEntry, "b/model.glb": modelEntry });
+    const parse = vi.spyOn(GLTFLoader.prototype, "parse");
+    const assets = createAssetLoader();
+    const first = assets.model<{ scene: Group }>("a/model.glb");
+    const second = assets.model<{ scene: Group }>("b/model.glb");
+    expect(assets.model("a/model.glb")).toBe(first);
+    const [a, b] = await Promise.all([first, second]);
+    expect(parse).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls.filter(([url]) => url === output)).toHaveLength(1);
+    expect(a).not.toBe(b);
+    expect(a.scene).not.toBe(b.scene);
+    const firstMesh = a.scene.children[0] as Mesh;
+    const secondMesh = b.scene.children[0] as Mesh;
+    expect(firstMesh.geometry).not.toBe(secondMesh.geometry);
+    expect(firstMesh.material).not.toBe(secondMesh.material);
+    expect(assets.modelDecode).toEqual({
+      instantiateMs: expect.any(Number),
+      parseMs: expect.any(Number),
+      parses: 1,
+      requests: 3,
+      retainedBytes: 0,
+    });
+    expect(assets.release("model", "a/model.glb")).toBe(true);
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
+    expect(assets.release("model", "b/model.glb")).toBe(true);
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
+    assets.dispose();
+  });
+
+  it("holds only the two alias copies like bypass and parses a later alias again", async () => {
+    serveManifest({
+      "a/model.glb": modelEntry,
+      "b/model.glb": modelEntry,
+      "c/model.glb": modelEntry,
+    });
+    const parse = vi.spyOn(GLTFLoader.prototype, "parse");
+    const shared = createAssetLoader();
+    const [a, b] = await Promise.all([
+      shared.model<AliasModel>("a/model.glb"),
+      shared.model<AliasModel>("b/model.glb"),
+    ]);
+    expect(parse).toHaveBeenCalledTimes(1);
+    expect(shared.modelDecode?.retainedBytes).toBe(0);
+    const one = liveDecodedBytes([a]);
+    const sharedTwo = liveDecodedBytes([a, b]);
+    expect(one).toBeGreaterThan(0);
+    expect(sharedTwo).toBe(one * 2);
+    const c = await shared.model<AliasModel>("c/model.glb");
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(liveDecodedBytes([a, b, c])).toBe(one * 3);
+    expect(shared.modelDecode?.retainedBytes).toBe(0);
+    parse.mockClear();
+    const bypass = createAssetLoader({ shareModelDecode: false });
+    const [ba, bb] = await Promise.all([
+      bypass.model<AliasModel>("a/model.glb"),
+      bypass.model<AliasModel>("b/model.glb"),
+    ]);
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(liveDecodedBytes([ba, bb])).toBe(sharedTwo);
+    expect(bypass.modelDecode?.retainedBytes).toBe(0);
+    shared.clear();
+    bypass.clear();
+    shared.dispose();
+    bypass.dispose();
+  });
+
+  it("keeps incompatible requests on their current paths", async () => {
+    const seen: string[] = [];
+    const custom = createAssetLoader({
+      model: async (url) => {
+        seen.push(url);
+        return { scene: new Group() };
+      },
+    });
+    await Promise.all([custom.model("a/model.glb"), custom.model("b/model.glb")]);
+    expect(seen).toHaveLength(2);
+    expect(custom.modelDecode).toEqual({
+      instantiateMs: 0,
+      parseMs: 0,
+      parses: 0,
+      requests: 2,
+      retainedBytes: 0,
+    });
+
+    const fetch = serveManifest({
+      "a/model.glb": {
+        ...modelEntry,
+        sharedImages: [{ bytes: 1, output: "shared/images/x.png" }],
+      },
+      "b/model.glb": modelEntry,
+    });
+    const parse = vi.spyOn(GLTFLoader.prototype, "parse");
+    const assets = createAssetLoader();
+    await Promise.all([assets.model("a/model.glb"), assets.model("b/model.glb")]);
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalled();
+    expect(assets.modelDecode?.parses).toBe(2);
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
+    assets.clear();
+    assets.dispose();
+  });
+
+  it("leaves unique compiled models on their original parse count with no retained copy", async () => {
+    const fetch = serveManifest({
+      "a/model.glb": modelEntry,
+      "b/model.glb": { ...modelEntry, output: "b/model.89abcdef.glb" },
+    });
+    const parse = vi.spyOn(GLTFLoader.prototype, "parse");
+    const assets = createAssetLoader();
+    await Promise.all([assets.model("a/model.glb"), assets.model("b/model.glb")]);
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(fetch.mock.calls.filter(([url]) => url.endsWith(".glb"))).toHaveLength(2);
+    expect(assets.modelDecode?.parses).toBe(2);
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
+    assets.clear();
+    assets.dispose();
+  });
+
+  it("validates the bypass and keeps one parse per logical name when it is off", async () => {
+    expect(() => createAssetLoader({ shareModelDecode: "no" as never })).toThrow(TypeError);
+    const logged: string[] = [];
+    const info = vi.spyOn(console, "info").mockImplementation((...args: unknown[]) => {
+      logged.push(args.map(String).join(" "));
+    });
+    serveManifest({ "a/model.glb": modelEntry, "b/model.glb": modelEntry });
+    const parse = vi.spyOn(GLTFLoader.prototype, "parse");
+    const assets = createAssetLoader({ shareModelDecode: false });
+    await Promise.all([assets.model("a/model.glb"), assets.model("b/model.glb")]);
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(assets.modelDecode).toEqual({
+      instantiateMs: 0,
+      parseMs: expect.any(Number),
+      parses: 2,
+      reason: "assets.shareModelDecode is false",
+      requests: 2,
+      retainedBytes: 0,
+    });
+    expect(logged.filter((line) => line.startsWith("TN_ASSETS_MODEL_DECODE_OFF"))).toEqual([
+      "TN_ASSETS_MODEL_DECODE_OFF: assets.shareModelDecode is false",
+    ]);
+    assets.clear();
+    assets.dispose();
+  });
+
+  it("rejects malformed inputs as today and evicts a failed shared decode for retry", async () => {
+    serveManifest(
+      { "a/model.glb": modelEntry, "b/model.glb": modelEntry },
+      new Uint8Array([1, 2, 3]),
+    );
+    const malformedParse = vi.spyOn(GLTFLoader.prototype, "parse");
+    const broken = createAssetLoader();
+    await expect(
+      Promise.all([broken.model("a/model.glb"), broken.model("b/model.glb")]),
+    ).rejects.toThrow();
+    expect(malformedParse).toHaveBeenCalledTimes(2);
+    expect(broken.modelDecode?.retainedBytes).toBe(0);
+    broken.dispose();
+
+    malformedParse.mockRestore();
+    serveManifest({ "a/model.glb": modelEntry, "b/model.glb": modelEntry });
+    const failed = vi.spyOn(GLTFLoader.prototype, "parse").mockImplementationOnce(function (
+      this: GLTFLoader,
+      _data: ArrayBuffer,
+      _path: string,
+      _loaded: unknown,
+      error: (reason: Error) => void,
+    ) {
+      error(new Error("shared decode failed"));
+      return this;
+    } as never);
+    const assets = createAssetLoader();
+    await expect(assets.model("a/model.glb")).rejects.toThrow("shared decode failed");
+    expect(assets.modelDecode?.parses).toBe(1);
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
+    failed.mockRestore();
+    const retried = await assets.model<{ scene: Group }>("a/model.glb");
+    expect(retried.scene).toBeInstanceOf(Group);
+    expect(assets.modelDecode?.parses).toBe(2);
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
+    assets.clear();
+    assets.dispose();
   });
 });

@@ -18,7 +18,7 @@ every glyph advance to a whole pixel and the engine does not.
 | Area | Proven | Fixtures |
 | --- | --- | --- |
 | Elements | `div`, `section`, `aside`, `header`, `footer`, `main`, `nav`, `article`, `h1`–`h6`, `p`, `span`, `button`, `img`, `ul`/`ol`/`li`, `a`, inline emphasis tags, text and mixed inline runs | `ua-defaults`, `inline-runs`, `images-object-fit` |
-| Selectors and cascade | type, class, id, attribute, descendant/child/sibling combinators; `:is`, `:where`, `:not`, `:first-child`, `:last-child`, `:nth-child`; `@layer`; `!important`; custom properties incl. `calc()` and cyclic references; inline styles | `cascade-order-and-importance`, `selectors-structural`, `variables-and-inheritance` |
+| Selectors and cascade | type, class, id, attribute, descendant/child/sibling combinators; `:is`, `:where`, `:not`, `:first-child`, `:last-child`, `:nth-child`, `:has()`; `@layer`; `!important`; custom properties incl. `calc()` and cyclic references; inline styles | `cascade-order-and-importance`, `selectors-structural`, `selectors-has`, `variables-and-inheritance` |
 | Box layout | block and inline flow, box-sizing, per-edge margin/padding/border, auto/min/max/percentage/`fit-content`/`min-content`/`max-content` sizing, `aspect-ratio`, negative and auto margins, static/relative/absolute/fixed positioning, `z-index` stacking, `rem`/`vw`/`vh`/`clamp()`/`min()`/`max()` | `box-model-and-sizing`, `positioning`, `units-rem-vw-vh-calc`, `intrinsic-sizing-and-margins` |
 | Flexbox | row/column, wrap, gap, basis/grow/shrink, order, auto margins, alignment, intrinsic interactions | `flex-shrink-wrap-align`, `intrinsic-sizing-and-margins` |
 | Grid | explicit and repeated tracks, `fr`, `minmax()`, `auto-fill`, spans, row/column gaps, auto-placement | `grid-tracks-and-placement`, `breakpoints-wide`, `breakpoints-narrow` |
@@ -65,7 +65,7 @@ and writing `.threenative/build/native-css-compat.json` (empty when clean):
 | `float` other than `none`, `columns`/`column-*`, `display: table*`, `position: sticky`, `writing-mode` other than `horizontal-tb`, `subgrid`, `masonry` | not in the Core layout profile |
 | `animation`/`animation-name`/`@keyframes` | keyframes are not Core (transitions are) |
 | `perspective`, `transform-style: preserve-3d`, 3D transform functions | not in the Core paint profile |
-| `scroll-snap-*`, `@container`, `:has()`, `@page`, `@namespace`, `@counter-style` | not in the Core profile |
+| `scroll-snap-*`, `@container`, `@page`, `@namespace`, `@counter-style` | not in the Core profile |
 
 `@supports` is **not trusted**: the engine answers it by parse-ability, not by what it paints, so a
 listed feature fails the build even inside an `@supports` branch. A property absent from the table is

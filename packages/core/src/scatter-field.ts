@@ -176,8 +176,6 @@ export class ScatterField3D extends Group {
   farDensity: number;
   buildBudgetMs: number;
   alignToGround: boolean;
-  override receiveShadow: boolean;
-  override castShadow: boolean;
   densityScale: number;
   cullDistanceScale: number;
   readonly #ring: TileRing<IScatterTile>;

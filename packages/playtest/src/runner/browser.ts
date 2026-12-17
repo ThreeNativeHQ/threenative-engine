@@ -1,9 +1,25 @@
 import type { IPlaytestPointer } from "../scenario.js";
 
+// Several scenarios in one batch open overlapping browser windows on one virtual display. Chromium
+// treats the covered windows as occluded and throttles their rAF to ~1 Hz, so a startup gate that
+// waits for sustained frames never reveals inside its deadline (survival-horror hit 180 s on three
+// of four parallel scenarios while the top window passed in 41 s). Keep every window rendering.
+const UNTHROTTLED_WINDOW_ARGS = [
+  "--disable-backgrounding-occluded-windows",
+  "--disable-renderer-backgrounding",
+  "--disable-background-timer-throttling",
+  "--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling",
+] as const;
+
 export const WEBGPU_BROWSER_ARGS = [
   "--ozone-platform=x11",
+  ...UNTHROTTLED_WINDOW_ARGS,
   "--enable-unsafe-webgpu",
   "--disable-gpu-sandbox",
+  // SwiftShader compiles rain's startup pipelines for 15 s on a 4-vCPU runner. Chromium's GPU
+  // watchdog kills a GPU task past 10 s (exit RESULT_CODE_HUNG), the device is lost and the cover
+  // never lifts (run 49690075514). A real hang still ends in the runner's own operation timeout.
+  "--disable-gpu-watchdog",
   "--ignore-gpu-blocklist",
   // Keep Vulkan available on both hardware and software adapters.
   "--enable-features=Vulkan",
@@ -33,6 +49,7 @@ export const WEBGPU_BROWSER_ARGS = [
  */
 export const WEBGL_SOFTWARE_BROWSER_ARGS = [
   "--ozone-platform=x11",
+  ...UNTHROTTLED_WINDOW_ARGS,
   "--use-gl=angle",
   "--use-angle=swiftshader",
   "--enable-unsafe-swiftshader",

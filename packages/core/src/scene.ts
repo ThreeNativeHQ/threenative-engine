@@ -218,7 +218,31 @@ export type SceneContext<
   TPhysics = undefined,
 > = ICtx<TState, TPhysics>;
 
+/** Options for a generated setup function that can hand its release to the scene. */
+export interface ISceneResourceOptions {
+  readonly sceneResources?: ISceneResources;
+  readonly ownership?: "scene" | "caller";
+}
+
+/** Explicit ownership for one scene generation. Shared assets and borrowed objects stay with their owners. */
+export interface ISceneResources {
+  readonly generation: number;
+  readonly live: number;
+  /** Live registered releases across every generation of this game. */
+  readonly totalLive: number;
+  /**
+   * Own a synchronous release until scene exit. Call the returned function for early disposal.
+   * Registrations after exit release immediately. Use `ownership: "caller"` for a manual lifetime.
+   */
+  own(label: string, dispose: () => void, ownership?: "scene" | "caller"): () => void;
+}
+
 export interface ICtx<TState extends object = Record<string, unknown>, TPhysics = undefined> {
+  /**
+   * The current scene generation's resources, or undefined between scenes. Load and enter/exit hooks
+   * receive a generation-bound context whose `sceneResources` stays on that generation across awaits.
+   */
+  readonly sceneResources?: ISceneResources;
   /** Fraction of the next simulation tick accumulated for the presented frame, in [0, 1). */
   readonly alpha: number;
   /** The current frame callback timestamp in milliseconds, shared by web and native. */

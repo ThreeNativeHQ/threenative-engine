@@ -51,6 +51,10 @@ async function installed(bytes = packed) {
     bytes: archive.bytes.length,
   };
   await writeFile(join(dir, "starter-assets.json"), JSON.stringify(manifest));
+  // `three` is the terrain package's peer, so an install has it beside the package: the copied
+  // kit reads three's half-float helpers from it.
+  await mkdir(join(dir, "node_modules"), { recursive: true });
+  await symlink(join(root, "node_modules", "three"), join(dir, "node_modules", "three"));
   vi.stubEnv("XDG_CACHE_HOME", join(dir, "cache"));
   vi.stubEnv("THREENATIVE_TERRAIN_ASSETS_URL", pathToFileURL(archive.file).href);
   const module = await import(pathToFileURL(join(dir, "dist/kit.js")).href);

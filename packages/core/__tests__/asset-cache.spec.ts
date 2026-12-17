@@ -816,6 +816,43 @@ describe("asset loader disk cache", () => {
     expect(assets.cache).toMatchObject({ enabled: true, hits: 1, misses: 1 });
   });
 
+  it("should trace each texture's cache outcome and decode span only when traced (PRD-991)", async () => {
+    stubStorage();
+    vi.stubGlobal("fetch", assetFetch());
+    stubBitmap();
+    const logged: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      logged.push(args.map(String).join(" "));
+    });
+    const records = () =>
+      logged
+        .filter((line) => line.startsWith("TN_ASSET:"))
+        .map((line) => JSON.parse(line.slice("TN_ASSET:".length)) as Record<string, unknown>);
+    try {
+      vi.stubGlobal("__TN_ASSET_TRACE__", true);
+      const first = createAssetLoader({ manifest: "m.json" });
+      await first.texture("rock.png");
+      // A second loader in the same page reads the same file from disk: a persisted reuse.
+      const second = createAssetLoader({ manifest: "m.json" });
+      await second.texture("rock.png");
+      const assets = records().filter((record) => record.stage === "asset");
+      expect(assets.map((record) => record.cache)).toEqual(["miss", "hit"]);
+      const decodes = records().filter((record) => record.stage === "decode");
+      expect(decodes).toHaveLength(2);
+      for (const [index, decode] of decodes.entries()) {
+        expect(decode).toMatchObject({
+          kind: "texture",
+          parent: assets[index]?.id,
+          path: "rock.png",
+        });
+        expect(decode.startMs as number).toBeGreaterThanOrEqual(assets[index]?.startMs as number);
+        expect(decode.endMs as number).toBeLessThanOrEqual(assets[index]?.endMs as number);
+      }
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("should not download a path the manifest does not list, since the disk could not keep it", async () => {
     stubStorage();
     const fetchMock = assetFetch();

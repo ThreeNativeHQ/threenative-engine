@@ -49,8 +49,8 @@ type Fnode = Node<"float">;
  * Bilinear read of a periodic storage grid at a world position.
  *
  * Nearest-texel reads make the shaded normal piecewise constant, and the sun's reflection then
- * breaks into axis-aligned rectangles; the two `mod`s are not redundant, because the first is still
- * negative left of the origin and a negative index reads whatever sits behind the buffer.
+ * breaks into axis-aligned rectangles. Fract wraps negative world positions too. Only the
+ * upper neighbour at the seam still needs wrapping.
  */
 function bilinear(
   read: (index: Fnode) => Node<"vec4">,
@@ -60,11 +60,11 @@ function bilinear(
   z: Fnode,
 ): Node<"vec4"> {
   const grid = float(resolution);
-  const u = x.div(patchSize).mul(grid);
-  const v = z.div(patchSize).mul(grid);
+  const u = x.div(patchSize).fract().mul(grid);
+  const v = z.div(patchSize).fract().mul(grid);
   const u0 = u.floor();
   const v0 = v.floor();
-  const wrap = (value: Fnode): Fnode => value.mod(grid).add(grid).mod(grid);
+  const wrap = (value: Fnode): Fnode => value.greaterThanEqual(grid).select(value.sub(grid), value);
   const at = (cx: Fnode, cz: Fnode) => read(wrap(cz).mul(grid).add(wrap(cx)));
   const near = mix(at(u0, v0), at(u0.add(1), v0), u.sub(u0));
   const far = mix(at(u0, v0.add(1)), at(u0.add(1), v0.add(1)), u.sub(u0));

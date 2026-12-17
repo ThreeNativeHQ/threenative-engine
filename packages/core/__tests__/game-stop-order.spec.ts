@@ -1,3 +1,4 @@
+import "../../../test-support/project-init.js";
 import { describe, expect, it, vi } from "vitest";
 import { type IGame, defineGame } from "../src/game.js";
 import type { ICtx, Scene } from "../src/scene.js";
@@ -27,6 +28,8 @@ function testCanvas(): HTMLCanvasElement {
 const EXPECTED_ORDER = [
   "loop",
   "scene-exit",
+  "post",
+  "lighting",
   "plugin-dispose",
   "cleanup",
   "input",
@@ -91,6 +94,13 @@ describe("IGame.stop release order", () => {
     const order: string[] = [];
     class Leaves extends SceneBase {
       static override readonly initialState = {};
+      override enter(ctx: ICtx): void {
+        ctx.sceneResources?.own("lighting", () => order.push("lighting"));
+        const manual = ctx.sceneResources?.own("manual", () => order.push("manual"));
+        manual?.();
+        manual?.();
+        ctx.sceneResources?.own("post", () => order.push("post"));
+      }
       override exit(_ctx: ICtx): void {
         order.push("scene-exit");
       }
@@ -108,7 +118,7 @@ describe("IGame.stop release order", () => {
     try {
       wrapReleaseHandles(game, order);
       game.stop();
-      expect(order).toEqual(EXPECTED_ORDER);
+      expect(order).toEqual(["manual", ...EXPECTED_ORDER]);
     } finally {
       game.stop();
       vi.unstubAllGlobals();
@@ -298,6 +308,13 @@ describe("IGame.stop release order", () => {
     const order: string[] = [];
     class Throws extends SceneBase {
       static override readonly initialState = {};
+      override enter(ctx: ICtx): void {
+        ctx.sceneResources?.own("lighting", () => order.push("lighting"));
+        ctx.sceneResources?.own("post", () => {
+          order.push("post");
+          throw new Error("post disposal failed");
+        });
+      }
       override exit(_ctx: ICtx): void {
         order.push("scene-exit");
         throw new Error("scene exit failed");

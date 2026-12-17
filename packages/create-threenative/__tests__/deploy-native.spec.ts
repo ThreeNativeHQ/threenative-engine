@@ -32,6 +32,7 @@ async function fakeStoreFile(): Promise<{ bin: string; log: string; dir: string 
 async function game(extra: Record<string, unknown> = {}): Promise<string> {
   const cwd = await makeTempDir("tn-native-");
   await writeFile(path.join(cwd, "package.json"), JSON.stringify({ name: "game", ...extra }));
+  await writeFile(path.join(cwd, "threenative.config.ts"), "export default {};\n");
   await writeFile(path.join(cwd, "cover.png"), "png");
   return cwd;
 }

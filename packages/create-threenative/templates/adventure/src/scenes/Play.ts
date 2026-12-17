@@ -146,7 +146,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   #warden: Warden | undefined;
   #block: Block | undefined;
   #chests: Chest[] = [];
-  #post: ReturnType<typeof setupPost> | undefined;
 
   /**
    * Both places are built here, and everything a scenario can place is registered here:
@@ -320,8 +319,10 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
       isMobile(),
+      ctx,
     );
-    this.#post = setupPost(ctx.renderer, ctx.scene, ctx.camera, {
+    setupPost(ctx.renderer, ctx.scene, ctx.camera, {
+      sceneResources: ctx.sceneResources,
       godraysLight: lighting.key,
       gpuClass: ctx.renderer.gpuClass?.class,
       mobile: isMobile(),
@@ -1042,8 +1043,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   }
 
   override exit(ctx: GameCtx): void {
-    this.#post?.dispose();
-    this.#post = undefined;
     this.#dummies = [];
     this.#mosslings = [];
     this.#flickers = [];

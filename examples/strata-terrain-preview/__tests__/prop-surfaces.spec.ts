@@ -128,6 +128,7 @@ describe("procedural foliage lighting", () => {
     const surfaces = await createPropSurfaces(assets);
     try {
       const crown = surfaces.materials.crown as MeshStandardNodeMaterial;
+      expect(crown.opacityNode).toBeTruthy();
       // The bent crown normal is the geometry's own; the relief bump perturbs it, so the two are one
       // node. A bare geometry normal drops the relief and the needles shade as flat card.
       const paths = [...sampledTextures(crown.normalNode)].map((texture) => texture.userData.path);

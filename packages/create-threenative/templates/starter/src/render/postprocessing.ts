@@ -5,6 +5,7 @@ import { type OutputRenderer, WorldEnvironment } from "@threenative/core";
 // naming every stage as applied or refused **with a reason**.
 // To make the game cheaper or prettier everywhere, edit `quality.ts`. To force one tier for one run (a slow desktop,
 // a capture to compare), pass `setupPost(renderer, scene, camera, { tier: "low" })`; `TN_QUALITY_TIER` names it.
+import type { ISceneResourceOptions } from "@threenative/core";
 import { type Camera, type DirectionalLight, FloatType, type Scene } from "three";
 import { LUTCubeLoader } from "three/addons/loaders/LUTCubeLoader.js";
 import {
@@ -34,11 +35,9 @@ interface IPostController {
 const GRADE_TABLE_URL = "grade.cube";
 
 let active: IPostController | undefined;
-/**
- * The table, kept for the page's life. Every scene entry builds a controller, and a restart is an
+/** The table, kept for the page's life. Every scene entry builds a controller, and a restart is an
  * entry: fetching the file again and rebuilding the chain around it compiled the whole graph
- * twice, and the world stayed black behind the HUD for both compiles.
- */
+ * twice, and the world stayed black behind the HUD for both compiles. */
 let cachedTable: IGradeTable | undefined;
 
 /** The starter's game.ts connects its existing completed frame-window callback here. */
@@ -50,27 +49,26 @@ export function setupPost(
   renderer: OutputRenderer,
   scene: Scene,
   camera: Camera,
-  environment: IAdaptiveQualityOptions & {
-    godraysLight?: DirectionalLight;
-    mobile?: boolean;
-    /** The renderer named a software adapter; this game's answer is its `low` tier. */
-    software?: boolean;
-    /** The renderer's GPU family (`ctx.renderer.gpuClass?.class`); `quality.ts` maps it to a start tier. */
-    gpuClass?: string;
-    /** Forces a tier while keeping its costs observed. Unknown names throw. */
-    tier?: QualityTier;
-    /** Scene-owned material assignments follow the same resolved tier. */
-    onTierChanged?: (tier: QualityTier) => void;
-    shadows?: boolean; // on or off at every tier; omitted, the tier decides (`tierShadows` in `quality.ts`)
-    /**
-     * The bounded participating medium from `volumetricFog.ts`, built once per graph: a tier change
-     * replaces the graph, and a fog controller owns one graph, so it is released and rebuilt here
-     * rather than composed twice. Omit it and the chain starts from the beauty pass unchanged.
-     */
-    fog?: () => FogMedium | undefined;
-    /** `new TracedReflections(root)` once static meshes exist: chrome reflects the scene, not only the screen. */
-    reflectionTrace?: NonNullable<Parameters<WorldEnvironment["apply"]>[3]>["reflectionTrace"];
-  } = {},
+  environment: IAdaptiveQualityOptions &
+    ISceneResourceOptions & {
+      godraysLight?: DirectionalLight;
+      mobile?: boolean;
+      /** The renderer named a software adapter; this game's answer is its `low` tier. */
+      software?: boolean;
+      /** The renderer's GPU family (`ctx.renderer.gpuClass?.class`); `quality.ts` maps it to a start tier. */
+      gpuClass?: string;
+      /** Forces a tier while keeping its costs observed. Unknown names throw. */
+      tier?: QualityTier;
+      /** Scene-owned material assignments follow the same resolved tier. */
+      onTierChanged?: (tier: QualityTier) => void;
+      shadows?: boolean; // on or off at every tier; omitted, the tier decides (`tierShadows` in `quality.ts`)
+      /** The bounded participating medium from `volumetricFog.ts`, built once per graph: a tier change
+       * replaces the graph, and a fog controller owns one graph, so it is released and rebuilt here
+       * rather than composed twice. Omit it and the chain starts from the beauty pass unchanged. */
+      fog?: () => FogMedium | undefined;
+      /** `new TracedReflections(root)` once static meshes exist: chrome reflects the scene, not only the screen. */
+      reflectionTrace?: NonNullable<Parameters<WorldEnvironment["apply"]>[3]>["reflectionTrace"];
+    } = {},
 ): IPostController {
   const policy = createAdaptiveQuality(environment, environment);
   active?.dispose();
@@ -83,10 +81,8 @@ export function setupPost(
   let temporal: TemporalAAProvider | undefined;
   // The chain's own temporal AA (`temporalAA` in `quality.ts`) reads the engine's live frame, history and jitter.
   let engineTemporal: (() => Record<string, unknown>) | undefined;
-  let observation: Record<string, unknown> = {
-    tier: policy.tier,
-    source: policy.pinned ? "pinned" : "auto",
-  };
+  const initialSource = policy.pinned ? "pinned" : "auto";
+  let observation: Record<string, unknown> = { tier: policy.tier, source: initialSource };
   function apply(): void {
     // Replacement is serialized: no old graph or subscription remains alive beside the new one.
     disposeGraph?.();
@@ -195,5 +191,8 @@ export function setupPost(
     },
   };
   active = controller;
+  controller.dispose =
+    environment.sceneResources?.own("post", controller.dispose, environment.ownership) ??
+    controller.dispose;
   return controller;
 }

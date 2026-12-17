@@ -1312,6 +1312,61 @@ function dependencyChecks(snapshot: IProjectSnapshot): IDoctorCheck[] {
   ];
 }
 
+const VITE_CONFIG_FILES = [
+  "vite.config.ts",
+  "vite.config.js",
+  "vite.config.mjs",
+  "vite.config.mts",
+];
+
+/**
+ * A game builds and starts only through `threenative.config.ts` and a Vite config that mounts the
+ * plugin that loads it. Without either, every tool takes defaults in silence and the page never
+ * gets the marker `game.start()` checks (TN_CONFIG_MISSING).
+ */
+function projectConfigCheck(snapshot: IProjectSnapshot): IDoctorCheck {
+  if (!snapshot.files.has("threenative.config.ts")) {
+    return {
+      detail:
+        "no threenative.config.ts, so the game does not build or start (TN_CONFIG_MISSING), and every tool would take defaults",
+      fix: "Create threenative.config.ts (export default {} is enough to start), or scaffold a project with 'npx create-threenative'.",
+      name: "project config",
+      status: "fail",
+    };
+  }
+  // Comments do not count, as in the dev shell check: a kit's own comment names `threenative()`.
+  const vite = VITE_CONFIG_FILES.find((file) =>
+    /\b(?:threenative|createWebBrandPlugin)\(/u.test(
+      (snapshot.readText(file) ?? "").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gmu, ""),
+    ),
+  );
+  if (vite === undefined) {
+    return {
+      detail:
+        "no vite.config mounts threenative(), so the page gets no config marker and game.start() refuses with TN_CONFIG_MISSING",
+      fix: "Put threenative() from 'create-threenative' first in the plugins of vite.config.ts, before react() and any plugin of your own.",
+      name: "project config",
+      status: "fail",
+    };
+  }
+  // The plugin writes the project's `__TN_INIT__` record ahead of the page's own scripts, so a
+  // record the page writes by hand replaces it (the no-build guide's standalone line, copied in).
+  if (/__TN_INIT__/u.test(snapshot.readText("index.html") ?? "")) {
+    return {
+      detail:
+        "index.html writes __TN_INIT__ by hand, which replaces the project record threenative() writes from threenative.config.ts",
+      fix: "Delete the __TN_INIT__ line from index.html: the standalone route is for a one-file page with no project.",
+      name: "project config",
+      status: "warn",
+    };
+  }
+  return {
+    detail: `threenative.config.ts exists and ${vite} mounts it`,
+    name: "project config",
+    status: "ok",
+  };
+}
+
 function nativeEntryCheck(snapshot: IProjectSnapshot): IDoctorCheck {
   const entry = nativeEntryFrom(snapshot.config);
   if (!snapshot.files.has(entry)) {
@@ -2554,6 +2609,7 @@ export function diagnoseProject(
   const checks: IDoctorCheck[] = [
     { detail: "readable", name: "package.json", status: "ok" },
     ...dependencyChecks(snapshot),
+    projectConfigCheck(snapshot),
     nativeEntryCheck(snapshot),
     ...(pinnedManifest === undefined ? [] : [pinnedManifest]),
     nativeRuntime,

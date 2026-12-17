@@ -97,7 +97,11 @@ export class Sailing extends Scene<GameState, IPhysicsContext> {
     const shipModel = getShipModel();
     const software = ctx.renderer.softwareAdapter !== undefined;
     setupSky(ctx.scene, { software });
-    const sun = setupLighting(ctx.scene, ctx.renderer.raw as Parameters<typeof setupLighting>[1]);
+    const sun = setupLighting(
+      ctx.scene,
+      ctx.renderer.raw as Parameters<typeof setupLighting>[1],
+      ctx,
+    );
     const materialEnvironment = {
       web: getPlatform().runtime === "web",
       rendererKind: ctx.renderer.kind,
@@ -106,6 +110,7 @@ export class Sailing extends Scene<GameState, IPhysicsContext> {
       software: ctx.renderer.softwareAdapter !== undefined,
     };
     this.#post = setupPost(ctx.renderer, ctx.scene, ctx.camera, {
+      sceneResources: ctx.sceneResources,
       onTierChanged: (tier) =>
         this.#materialLighting?.setEnabled(materialLightingEnabled(tier, materialEnvironment)),
       godraysLight: sun,
@@ -347,7 +352,6 @@ export class Sailing extends Scene<GameState, IPhysicsContext> {
     this.#observeRender = undefined;
     this.#materialLighting?.dispose();
     this.#materialLighting = undefined;
-    this.#post?.dispose();
     this.#post = undefined;
     this.#stopOceanReadiness?.();
     this.#stopOceanReadiness = undefined;

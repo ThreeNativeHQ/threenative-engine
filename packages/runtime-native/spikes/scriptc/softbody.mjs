@@ -39,13 +39,13 @@ export function stageSoftBody(out,source) {
    .replace("readonly collision?: ISoftBodyCollision;", "readonly collision?: never;"),
   pass,
   `function positionedMaterial(mesh:Mesh, node:TslNode):Material {
-    const source=mesh.material;
+    const source:Material=mesh.material;
     if(source instanceof MeshBasicNodeMaterial){const m=source.clone();m.positionNode=node;return m;}
     if(source instanceof MeshStandardNodeMaterial){const m=source.clone();m.positionNode=node;return m;}
     if(source instanceof NodeMaterial){const m=source.clone();m.positionNode=node;return m;}
     throw new Error("SoftBody3D mesh must use one game-owned Three.js node material.");
   }
-  export class SoftBody3D extends Mesh<BufferGeometry, Material> {
+  export class SoftBody3D extends Mesh {
     ${["processCadence","warmupNodes","stiffness","damping","timeStep","gravity","wind","uniqueVertexCount","springCount","#readback","#released","#steps","released","steps","sample","takeSamples"].map(member).join("\n")}
     readonly #buffers:IClothBuffers;
     readonly #ownedMaterial:Material;

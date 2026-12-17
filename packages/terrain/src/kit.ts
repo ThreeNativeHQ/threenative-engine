@@ -1,3 +1,4 @@
+export { bakeRelief } from "./cook/relief.js";
 // Offline kit authoring; recipes, assets and sky choices remain in the copied game source.
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";

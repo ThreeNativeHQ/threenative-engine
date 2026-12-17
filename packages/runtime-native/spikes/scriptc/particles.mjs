@@ -211,4 +211,6 @@ export class GPUParticles3D extends Sprite {
 }`,
     ].join("\n"),
   );
+  const staged = join(out, "particles.ts");
+  writeFileSync(staged, readFileSync(staged, "utf8").replace("options.bounds.isBox3 !== true", "!(options.bounds instanceof Box3)"));
 }

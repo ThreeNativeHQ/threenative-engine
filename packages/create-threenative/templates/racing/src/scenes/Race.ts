@@ -24,7 +24,6 @@ import { RIVALS, Rival } from "../entities/Rival.js";
 import { Gauges } from "../gauges.js";
 import { emitPlaytestEvent } from "../playtest-events.js";
 import { BASE_FOV, createChaseCamera, setupCamera } from "../render/camera.js";
-import { cloudTextures, primeCloudTextures } from "../render/clouds.js";
 import { BURSTS, EFFECTS } from "../render/effects.js";
 import { setupLighting } from "../render/lighting.js";
 import { createLoadingScreen } from "../render/loading.js";
@@ -38,7 +37,7 @@ import {
 } from "../render/quality.js";
 import { EXHAUST } from "../render/shapes.js";
 import { SkidMarks } from "../render/skids.js";
-import { SKY_OPTIONS, SUN_DIRECTION, setupSky } from "../render/sky.js";
+import { SKY_OPTIONS, SUN_DIRECTION, prepareSky, setupSky } from "../render/sky.js";
 import { TouchControls } from "../render/touch-controls.js";
 import { type GameState, type RaceStatus, resolveRaceStatus } from "../state.js";
 import { Lap } from "../track/Lap.js";
@@ -192,7 +191,6 @@ export class Race extends Scene<GameState, IPhysicsContext> {
    * adapter let the photograph land before the first render. Applied before the first frame the
    * same texture draws, and parity scores 0.001.
    */
-  #post: ReturnType<typeof setupPost> | undefined;
   #environmentSample: IEnvironmentSample | undefined;
   #materialLighting: ReturnType<typeof createMaterialLighting> | undefined;
   #lightingGeneration = 0;
@@ -207,8 +205,8 @@ export class Race extends Scene<GameState, IPhysicsContext> {
     this.#sky = texture;
     const scene = ctx.scene;
     if (scene === undefined) return;
-    // The cloud noise is the same every run of this build: generate it once, then read it back.
-    primeCloudTextures(await ctx.assets.memo("clouds", () => cloudTextures()));
+    // Sky preparation stays behind the generated sky path, which knows which cloud data it needs.
+    await prepareSky(ctx.assets.memo);
     setupSky(scene, texture, ctx.renderer.softwareAdapter !== undefined);
     // The measurement is not awaited: it reads the GPU back and must not hold the first frame.
     void this.#sampleSky(ctx, scene, generation);
@@ -251,6 +249,7 @@ export class Race extends Scene<GameState, IPhysicsContext> {
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
       isMobile(),
+      ctx,
     );
     // isMobile() arrives as an argument because src/render/ imports no framework package: the
     // platform decision is made here, in portable game code, exactly like createRandom.
@@ -262,7 +261,8 @@ export class Race extends Scene<GameState, IPhysicsContext> {
       software: ctx.renderer.softwareAdapter !== undefined,
     };
     let materialTier: QualityTier = "low";
-    this.#post = setupPost(ctx.renderer, ctx.scene, ctx.camera, {
+    setupPost(ctx.renderer, ctx.scene, ctx.camera, {
+      sceneResources: ctx.sceneResources,
       onTierChanged: (tier) => {
         materialTier = tier;
         this.#materialLighting?.setEnabled(materialLightingEnabled(tier, materialEnvironment));
@@ -614,8 +614,6 @@ export class Race extends Scene<GameState, IPhysicsContext> {
     this.#audio = undefined;
     this.#materialLighting?.dispose();
     this.#materialLighting = undefined;
-    this.#post?.dispose();
-    this.#post = undefined;
     this.#environmentSample = undefined;
     this.#lightingGeneration += 1;
     super.exit(ctx);

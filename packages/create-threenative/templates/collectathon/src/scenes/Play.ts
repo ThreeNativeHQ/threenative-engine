@@ -77,7 +77,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   #hero: Hero | undefined;
   #pickups: Pickup[] = [];
   #walkers: Walker[] = [];
-  #post: ReturnType<typeof setupPost> | undefined;
   #loading: ReturnType<typeof createLoadingScreen> | undefined;
 
   /**
@@ -194,8 +193,10 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
       isMobile(),
+      ctx,
     );
-    this.#post = setupPost(ctx.renderer, ctx.scene, ctx.camera, {
+    setupPost(ctx.renderer, ctx.scene, ctx.camera, {
+      sceneResources: ctx.sceneResources,
       godraysLight: lighting.key,
       gpuClass: ctx.renderer.gpuClass?.class,
       mobile: isMobile(),
@@ -485,8 +486,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   }
 
   override exit(ctx: GameCtx): void {
-    this.#post?.dispose();
-    this.#post = undefined;
     this.#pickups = [];
     this.#walkers = [];
     super.exit(ctx);

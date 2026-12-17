@@ -1,16 +1,22 @@
+import "../../../test-support/project-init.js";
+import { readFileSync } from "node:fs";
 import {
   type BufferGeometry,
   CylinderGeometry,
   Group,
   Mesh,
+  MeshBasicMaterial,
   type MeshStandardMaterial,
   type Object3D,
   PlaneGeometry,
   MeshStandardMaterial as StandardMaterial,
   Texture,
 } from "three";
-import { describe, expect, it } from "vitest";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createAssetLoader } from "../src/assets.js";
 import { defineGame } from "../src/game.js";
+import { GEOMETRY_ASSET_KEY } from "../src/geometry-capture.js";
 import { type ICtx, Scene } from "../src/scene.js";
 
 type State = { frames: number };
@@ -246,6 +252,56 @@ describe("asset lifetime across a scene change", () => {
     });
   });
 
+  it("keeps borrowed textures and caller-owned releases available to both consumers", async () => {
+    const shared = new Texture();
+    const releaseShared = vi.spyOn(shared, "dispose");
+    const releaseOwned = vi.fn();
+    const releaseCaller = vi.fn();
+    const report = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const canvas = testCanvas();
+    const consumers: MeshBasicMaterial[] = [];
+    class Consumer extends Scene {
+      static override readonly initialState = {};
+      override async load(ctx: ICtx): Promise<void> {
+        const borrowed = await ctx.assets.texture("shared.png");
+        consumers.push(new MeshBasicMaterial({ map: borrowed }));
+        ctx.sceneResources?.own("consumer", releaseOwned);
+        ctx.sceneResources?.own("manual", releaseCaller, "caller");
+      }
+    }
+    const game = defineGame({
+      assets: { texture: async () => shared },
+      renderer: {
+        canvas,
+        preferWebGPU: false,
+        webgl2Factory: () => ({
+          domElement: canvas,
+          render: () => undefined,
+          setSize: () => undefined,
+        }),
+      },
+      scenes: { first: Consumer, second: Consumer },
+      start: "first",
+    });
+    try {
+      await game.start();
+      await game.goto("second");
+      expect(consumers.map((consumer) => consumer.map)).toEqual([shared, shared]);
+      expect(releaseShared).not.toHaveBeenCalled();
+      expect(releaseOwned).toHaveBeenCalledTimes(1);
+      expect(releaseCaller).not.toHaveBeenCalled();
+      expect(report).toHaveBeenCalledWith("TN_SCENE_CLEANUP_CALLER_OWNED", {
+        generation: 1,
+        label: "manual",
+      });
+    } finally {
+      game.stop();
+      for (const consumer of consumers) consumer.dispose();
+      releaseShared.mockRestore();
+      report.mockRestore();
+    }
+  });
+
   it("sees the growth an exit path that does not release leaves behind", async () => {
     // Without this the guard above could pass by never measuring anything.
     const { live, ...growth } = await countLiveAcrossCycles(false);
@@ -254,5 +310,185 @@ describe("asset lifetime across a scene change", () => {
       geometries: 12,
       textures: 3,
     });
+  });
+});
+
+describe("compiled model alias lifetime", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const paths = ["a/model.glb", "b/model.glb"] as const;
+  const glb = readFileSync(
+    new URL("../../../test-support/fixtures/native-proof.glb", import.meta.url),
+  );
+  const aliasEntry = { bytes: glb.length, kind: "model", output: "a/model.01234567.glb" };
+  function liveDecodedBytes(models: readonly Model[]): number {
+    const seen = new Set<ArrayBufferLike>();
+    let bytes = 0;
+    for (const model of models) {
+      const roots = new Set<Object3D>([
+        model.scene,
+        ...("scenes" in model ? (model.scenes as Object3D[]) : []),
+      ]);
+      for (const root of roots)
+        root.traverse((object) => {
+          if (!(object instanceof Mesh)) return;
+          for (const attribute of [
+            object.geometry.index,
+            ...Object.values(object.geometry.attributes),
+          ]) {
+            const array = (attribute as { array?: ArrayBufferView } | undefined)?.array;
+            if (array === undefined || seen.has(array.buffer)) continue;
+            seen.add(array.buffer);
+            bytes += array.buffer.byteLength;
+          }
+        });
+    }
+    return bytes;
+  }
+  function serveAliases() {
+    const entry = aliasEntry;
+    vi.stubGlobal("fetch", async (url: string) =>
+      url.endsWith(".json")
+        ? Response.json({ entries: { [paths[0]]: entry, [paths[1]]: entry }, version: 1 })
+        : new Response(new Uint8Array(glb)),
+    );
+    return createAssetLoader();
+  }
+
+  it("isolates graph, material, attribute and provenance changes across aliases", async () => {
+    const assets = serveAliases();
+    const [a, b] = await Promise.all(paths.map((path) => assets.model<Model>(path)));
+    if (a === undefined || b === undefined) throw new Error("Missing alias model");
+    const first = a.scene.children[0] as Mesh<BufferGeometry, MeshStandardMaterial>;
+    const second = b.scene.children[0] as Mesh<BufferGeometry, MeshStandardMaterial>;
+    const x = second.geometry.getAttribute("position").getX(0);
+    first.position.x = 42;
+    first.geometry.getAttribute("position").setX(0, 42);
+    first.material.color.setHex(0);
+    a.scene.userData.edited = true;
+    expect(second.position.x).toBe(0);
+    expect(second.geometry.getAttribute("position").getX(0)).toBe(x);
+    expect(second.material.color.getHex()).not.toBe(0);
+    expect(b.scene.userData.edited).toBeUndefined();
+    expect(a?.scene.userData[GEOMETRY_ASSET_KEY]).toBe(paths[0]);
+    expect(b?.scene.userData[GEOMETRY_ASSET_KEY]).toBe(paths[1]);
+    expect(first.geometry.userData[GEOMETRY_ASSET_KEY]).toBe(paths[0]);
+    expect(second.geometry.userData[GEOMETRY_ASSET_KEY]).toBe(paths[1]);
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
+    const dispose = vi.fn();
+    second.geometry.addEventListener("dispose", dispose);
+    expect(assets.release("model", paths[0])).toBe(true);
+    expect(dispose).not.toHaveBeenCalled();
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
+    expect(assets.release("model", paths[1])).toBe(true);
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
+    assets.clear();
+    assets.dispose();
+  });
+
+  it("keeps two concurrent alias copies equal to bypass and reparses a later alias", async () => {
+    const entry = aliasEntry;
+    vi.stubGlobal("fetch", async (url: string) =>
+      url.endsWith(".json")
+        ? Response.json({
+            entries: { [paths[0]]: entry, [paths[1]]: entry, "c/model.glb": entry },
+            version: 1,
+          })
+        : new Response(new Uint8Array(glb)),
+    );
+    const parse = vi.spyOn(GLTFLoader.prototype, "parse");
+    const assets = createAssetLoader();
+    const [a, b] = await Promise.all(paths.map((path) => assets.model<Model>(path)));
+    if (a === undefined || b === undefined) throw new Error("Missing alias model");
+    expect(parse).toHaveBeenCalledTimes(1);
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
+    const one = liveDecodedBytes([a]);
+    expect(one).toBeGreaterThan(0);
+    const sharedTwo = liveDecodedBytes([a, b]);
+    expect(sharedTwo).toBe(one * 2);
+    const c = await assets.model<Model>("c/model.glb");
+    if (c === undefined) throw new Error("Missing later alias model");
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(liveDecodedBytes([a, b, c])).toBe(one * 3);
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
+    parse.mockClear();
+    const bypass = createAssetLoader({ shareModelDecode: false });
+    const [ba, bb] = await Promise.all(paths.map((path) => bypass.model<Model>(path)));
+    if (ba === undefined || bb === undefined) throw new Error("Missing bypass alias model");
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(liveDecodedBytes([ba, bb])).toBe(sharedTwo);
+    expect(bypass.modelDecode?.retainedBytes).toBe(0);
+    assets.clear();
+    bypass.clear();
+    assets.dispose();
+    bypass.dispose();
+  });
+
+  it("allows retry after an interrupted parse and retires a released in-flight payload", async () => {
+    const assets = serveAliases();
+    let fail: ((event: unknown) => void) | undefined;
+    const parse = vi
+      .spyOn(GLTFLoader.prototype, "parse")
+      .mockImplementationOnce((_data, _path, _loaded, failed) => {
+        fail = (event) => failed?.(event as ErrorEvent);
+      });
+    const stale = assets.model(paths[0]);
+    const rejected = expect(stale).rejects.toThrow("decode interrupted");
+    await vi.waitFor(() => expect(fail).toBeDefined());
+    expect(assets.release("model", paths[0])).toBe(true);
+    const fresh = assets.model<Model>(paths[0]);
+    fail?.(new Error("decode interrupted"));
+    await rejected;
+    const loaded = await fresh;
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(await assets.model(paths[0])).toBe(loaded);
+    expect(assets.release("model", paths[0])).toBe(true);
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
+    assets.dispose();
+  });
+
+  it("frees a shared payload whose consumers all release mid-load and retries cleanly", async () => {
+    const assets = serveAliases();
+    let pending: (() => void) | undefined;
+    let deferred = true;
+    let templateGeometry: PlaneGeometry | undefined;
+    const parse = vi.spyOn(GLTFLoader.prototype, "parse").mockImplementation(function (
+      this: GLTFLoader,
+      _data: ArrayBuffer,
+      _path: string,
+      onLoad: (value: unknown) => void,
+    ) {
+      const geometry = new PlaneGeometry(1, 1);
+      templateGeometry = geometry;
+      const scene = new Group().add(new Mesh(geometry, new StandardMaterial()));
+      const model = { scene, scenes: [scene] };
+      if (deferred) pending = () => onLoad(model);
+      else onLoad(model);
+      return this;
+    } as never);
+    const first = assets.model<Model>(paths[0]);
+    const second = assets.model<Model>(paths[1]);
+    await vi.waitFor(() => expect(pending).toBeDefined());
+    const disposedTemplate = vi.fn();
+    templateGeometry?.addEventListener("dispose", disposedTemplate);
+    expect(assets.release("model", paths[0])).toBe(true);
+    expect(assets.release("model", paths[1])).toBe(true);
+    pending?.();
+    await Promise.allSettled([first, second]);
+    expect(parse).toHaveBeenCalledTimes(1);
+    expect(disposedTemplate).toHaveBeenCalledOnce();
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
+    deferred = false;
+    const retried = await assets.model<Model>(paths[0]);
+    expect(retried.scene.children[0]).toBeInstanceOf(Mesh);
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
+    assets.clear();
+    assets.dispose();
+    expect(assets.modelDecode?.retainedBytes).toBe(0);
   });
 });

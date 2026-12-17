@@ -544,6 +544,12 @@ export class RippleField {
     return this.#sample(x, z, this.height);
   }
 
+  /** Match the GPU patch fade across its last two texels. */
+  surfaceOffset(x: number, z: number): number {
+    const edge = 0.5 - Math.max(Math.abs(x - this.centerX), Math.abs(z - this.centerZ)) / this.size;
+    const t = Math.max(0, Math.min(1, (edge * this.resolution) / 2));
+    return this.heightAt(x, z) * t * t * (3 - 2 * t);
+  }
   /** Foam density in 0..1 at a world point. */
   foamAt(x: number, z: number): number {
     return this.#sample(x, z, this.foam);

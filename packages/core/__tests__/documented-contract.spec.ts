@@ -1,3 +1,4 @@
+import "../../../test-support/project-init.js";
 import { type IPlaytestBridgeV1, PLAYTEST_BRIDGE_GLOBAL } from "@threenative/playtest";
 import type { Vector2 } from "three";
 import { describe, expect, it, vi } from "vitest";

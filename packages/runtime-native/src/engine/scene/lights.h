@@ -51,6 +51,11 @@ public:
     Vector2 mapSize{512, 512};
     double focus = 1;  // SpotLightShadow: the share of the cone the shadow camera's fov covers
     double aspect = 1; // SpotLightShadow: a factor on the map's aspect
+    bool autoUpdate = true;
+    bool needsUpdate = false;
+    /** three's LightShadow.updateMatrices products, read by getFrustum() and matrix. */
+    Frustum frustum;
+    Matrix4 matrix;
 };
 
 /**

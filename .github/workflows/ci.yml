@@ -316,7 +316,7 @@ jobs:
     needs: [scope, build-artifacts]
     if: ${{ ((needs.scope.outputs.selection == 'full' || needs.scope.outputs.selection == 'template' || needs.scope.outputs.selection == 'review') || needs.scope.outputs.selection == 'ci') && !contains(fromJSON(needs.scope.outputs.plan).carriedJobs, 'test-unit') }}
     runs-on: ${{ (github.event.pull_request.head.repo.fork || !vars.TN_RUNNER || !contains(fromJSON(needs.scope.outputs.runner_admission || '[]'), format('ci:test-unit:{0}', matrix.shard))) && 'ubuntu-24.04' || vars.TN_RUNNER }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.scope.outputs.plan).unitMatrix }}
@@ -331,6 +331,10 @@ jobs:
       # The orphan gate waits for Playwright's asynchronous profile cleanup; its 30s default is a
       # quiet-machine number and this job drives real browsers.
       TN_ORPHAN_SETTLE_SECONDS: 120
+      # Four glTF bake workers on a four-core hosted runner, beside three concurrent Vitest files
+      # and the terrain bake, exhausted the runner's memory and the OOM killer took both children
+      # (run 49646963767 shard 2/4). Two workers keep the dynamic queue fast without the spike.
+      TN_GLTF_VALID_WORKERS: "2"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -490,6 +494,17 @@ jobs:
           node-version: 20
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The contract tests import the compiled workspace — `production-profile.test.mjs` loads
+      # `@threenative/playtest` to run its generated workload through the validator, and the
+      # conformance dry run bundles rows through the same path. The CMake V8 contract build also
+      # bundles the auto-exposure native contract through `bundle.mjs --project`, which loads the
+      # project's own create-threenative loader. Build it before the native contract executables.
+      - uses: ./.github/actions/workspace-dist
+        with:
+          # Compiled once by build-artifacts and downloaded rather than rebuilt: this job is
+          # ordered behind it above, so the upload always exists and the cache key never misses.
+          shared-artifact: workspace-packages
+          save-bundles: "false"
       - uses: ./.github/actions/playwright-chromium
       # The runtime-native contract tests execute real binaries and refuse to skip when one is
       # missing — an unbuilt executable is unexecuted, and a silent skip would read as a pass. CI
@@ -637,19 +652,6 @@ jobs:
         if: always()
         shell: bash
         run: ccache --show-stats
-      # The contract tests import the compiled workspace — `production-profile.test.mjs` loads
-      # `@threenative/playtest` to run its generated workload through the validator, and the
-      # conformance dry run bundles rows through the same path. `pnpm test` used to build this for
-      # them inside its own `build` phase; now that this job no longer runs `pnpm test`, it builds
-      # what it imports. Run 33702063755 is what skipping it looks like:
-      #   Cannot find module '.../packages/playtest/dist/index.js'
-      #     imported from '.../packages/runtime-native/tests/production-profile.test.mjs'
-      - uses: ./.github/actions/workspace-dist
-        with:
-          # Compiled once by build-artifacts and downloaded rather than rebuilt: this job is
-          # ordered behind it above, so the upload always exists and the cache key never misses.
-          shared-artifact: workspace-packages
-          save-bundles: "false"
       # The pump-silence observer drives the real host with the public native-smoke bundle. Keep
       # this explicit because the shared action only builds packages/*/dist, not examples/*/dist.
       - name: Build the native-smoke host fixture
@@ -1095,7 +1097,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: template-nonvisual-${{ matrix.bucket }}-failure
+          name: template-nonvisual-${{ matrix.artifact }}-failure
           path: artifacts/template-nonvisual/
       # Engine parity guard: the same pose on engine "threejs" and on "threenative", compared by
       # 4x4 tile means (scripts/engine-parity.ts). Both arms share this runner's adapter, so a
@@ -1103,18 +1105,54 @@ jobs:
       - name: Compare the two engines on one pose
         run: |
           set -euo pipefail
+          # PRD-987: parity was a serial 3-4 minute tail after the scenarios. Each kit owns its
+          # project and free port, and each run gets its own temp root (separate capture locks and
+          # a private Xvfb display), so kits can overlap. Two at a time: five concurrent SwiftShader
+          # WebGPU browsers on a four-core runner lost the device in run 49657889784
+          # (`TN_DEVICE_LOST: A valid external Instance reference no longer exists`).
+          PARALLEL_PARITY=2
+          pids=()
+          templates=()
+          status=0
+          wait_one() {
+            local finished=""
+            if ! wait -n -p finished; then
+              for i in "${!pids[@]}"; do
+                if [ "${pids[$i]}" = "$finished" ]; then
+                  echo "TN_ENGINE_PARITY_CAPTURE: ${templates[$i]} failed" >&2
+                  break
+                fi
+              done
+              status=1
+            fi
+            for i in "${!pids[@]}"; do
+              if [ "${pids[$i]}" = "$finished" ]; then
+                unset 'pids[i]' 'templates[i]'
+                break
+              fi
+            done
+            pids=("${pids[@]}")
+            templates=("${templates[@]}")
+          }
           for template in $TN_TEMPLATES; do
             if [ "$template" = starter ] && [ "${{ github.event_name }}" != schedule ]; then continue; fi
-            pnpm exec tsx scripts/engine-parity.ts \
+            mkdir -p "$RUNNER_TEMP/engine-parity-$template"
+            TMPDIR="$RUNNER_TEMP/engine-parity-$template" pnpm exec tsx scripts/engine-parity.ts \
               --project "$RUNNER_TEMP/threenative-$template" \
               --template "$template" \
-              --out "artifacts/engine-parity/$template"
+              --out "artifacts/engine-parity/$template" &
+            pids+=("$!")
+            templates+=("$template")
+            sleep 2
+            while [ "${#pids[@]}" -ge "$PARALLEL_PARITY" ]; do wait_one; done
           done
+          while [ "${#pids[@]}" -gt 0 ]; do wait_one; done
+          exit "$status"
       - name: Retain the engine parity frames
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: engine-parity-${{ matrix.bucket }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: engine-parity-${{ matrix.artifact }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/engine-parity/
           if-no-files-found: warn
           retention-days: 7
@@ -1463,8 +1501,11 @@ jobs:
   # enforces it — a required native run that is not `success` fails the verdict, an exempt skip passes.
   native-platforms:
     # PRD-987: the caller's `build-artifacts` uploads the one compiled and packed workspace for
-    # this commit; the native jobs take it instead of each compiling the workspace again.
-    needs: [scope, build-artifacts]
+    # this commit; the native jobs take it instead of each compiling the workspace again. They start
+    # beside it, not behind it: `workspace-dist` waits for the upload after each job's own setup, so
+    # the Android and desktop chains queue before the post-build fan-out (run 49657889784 lost 4.7
+    # minutes to this edge and 4-8 more queueing behind that fan-out).
+    needs: [scope]
     if: >-
       needs.scope.outputs.selection == 'full' &&
       fromJSON(needs.scope.outputs.plan).jobs['native-platforms'].required

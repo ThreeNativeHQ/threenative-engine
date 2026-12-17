@@ -579,6 +579,7 @@ describe("opt-in Linux arm64 V8 auxiliary producer", () => {
       "android-parity-host",
       "android-parity-shards:0",
       "android-parity-shards:1",
+      "android-parity-shards:2",
       "desktop-parity",
       "desktop-parity-host",
       "desktop-parity-shards:0",

@@ -154,7 +154,11 @@ function validateEntries(entries: readonly IEncodedNativeEntry[]): void {
   }
 }
 
-/** Serializes `entries` into a TNPK v1 package, data in entry order right after the table. */
+/**
+ * Serializes `entries` into a TNPK v1 package, data after the table in first-seen entry order.
+ * Entries carrying identical payload bytes (two logical names over one shared output) point at
+ * the same data offset, so the payload is stored once while both names stay addressable.
+ */
 export function writeNativePackage(entries: readonly INativePackageEntry[]): Uint8Array {
   const encoded = entries.map((entry) => ({
     data: entry.data,
@@ -170,7 +174,37 @@ export function writeNativePackage(entries: readonly INativePackageEntry[]): Uin
     tableSize += 2 + entry.name.length + 2 + 4 + 8 + 8 + 8 + 32 + 4 + 4 * entry.dependencies.length;
   }
   const dataStart = NATIVE_PACKAGE_HEADER_SIZE + tableSize;
-  const total = encoded.reduce((sum, entry) => sum + entry.data.length, dataStart);
+  // Identical payloads are written once: a digest match is confirmed byte for byte first.
+  const hashes = encoded.map((entry) => createHash("sha256").update(entry.data).digest());
+  const payloads: Uint8Array[] = [];
+  const payloadOf: number[] = [];
+  const payloadByHash = new Map<string, number[]>();
+  for (const [index, entry] of encoded.entries()) {
+    const hash = hashes[index] as Buffer;
+    const key = hash.toString("hex");
+    const candidates = payloadByHash.get(key) ?? [];
+    let payload = candidates.find((candidate) => {
+      const existing = payloads[candidate];
+      if (existing === undefined || existing.length !== entry.data.length) return false;
+      for (let byte = 0; byte < existing.length; byte += 1) {
+        if (existing[byte] !== entry.data[byte]) return false;
+      }
+      return true;
+    });
+    if (payload === undefined) {
+      payload = payloads.length;
+      payloads.push(entry.data);
+      candidates.push(payload);
+      payloadByHash.set(key, candidates);
+    }
+    payloadOf[index] = payload;
+  }
+  const payloadOffsets: number[] = [];
+  let total = dataStart;
+  for (const payload of payloads) {
+    payloadOffsets.push(total);
+    total += payload.length;
+  }
   const bytes = new Uint8Array(total);
   const view = new DataView(bytes.buffer);
   bytes.set([0x54, 0x4e, 0x50, 0x4b], 0); // "TNPK"
@@ -180,8 +214,7 @@ export function writeNativePackage(entries: readonly INativePackageEntry[]): Uin
   view.setBigUint64(16, BigInt(tableSize), true);
 
   let at = NATIVE_PACKAGE_HEADER_SIZE;
-  let offset = dataStart;
-  for (const entry of encoded) {
+  for (const [index, entry] of encoded.entries()) {
     view.setUint16(at, entry.name.length, true);
     at += 2;
     bytes.set(entry.name, at);
@@ -190,13 +223,13 @@ export function writeNativePackage(entries: readonly INativePackageEntry[]): Uin
     at += 2;
     view.setUint32(at, entry.decoders, true);
     at += 4;
-    view.setBigUint64(at, BigInt(offset), true);
+    view.setBigUint64(at, BigInt(payloadOffsets[payloadOf[index] as number] as number), true);
     at += 8;
     view.setBigUint64(at, BigInt(entry.data.length), true);
     at += 8;
     view.setBigUint64(at, BigInt(entry.uploadSize), true);
     at += 8;
-    bytes.set(createHash("sha256").update(entry.data).digest(), at);
+    bytes.set(hashes[index] as Buffer, at);
     at += 32;
     view.setUint32(at, entry.dependencies.length, true);
     at += 4;
@@ -204,11 +237,10 @@ export function writeNativePackage(entries: readonly INativePackageEntry[]): Uin
       view.setUint32(at, dependency, true);
       at += 4;
     }
-    offset += entry.data.length;
   }
-  for (const entry of encoded) {
-    bytes.set(entry.data, at);
-    at += entry.data.length;
+  for (const payload of payloads) {
+    bytes.set(payload, at);
+    at += payload.length;
   }
   return bytes;
 }

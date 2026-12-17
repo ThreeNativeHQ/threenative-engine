@@ -544,7 +544,7 @@
       "resets": [
         {
           "id": "state",
-          "path": "finished",
+          "path": "goalReached",
           "equals": false
         },
         {

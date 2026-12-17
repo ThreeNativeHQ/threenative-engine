@@ -1,0 +1,306 @@
+{
+  "version": 1,
+  "heldoutSha256": "c9ebfd7bfdd4ed5f8248ad1cb3983b1bdb88bf0f31b4c5db1b42e0a25eef5344",
+  "rows": [
+    {
+      "id": "unseen.platformer.1",
+      "genre": "platformer",
+      "query": "make me a Mario-style 3D platformer",
+      "kind": "request",
+      "split": "heldout",
+      "expect": ["platformer"],
+      "source": "hand-labeled",
+      "note": "whole-game ask answered by the platformer starter kit"
+    },
+    {
+      "id": "unseen.platformer.2",
+      "genre": "platformer",
+      "query": "my character can only jump once, I want a second jump in the air",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["CharacterBody3D"],
+      "source": "hand-labeled",
+      "note": "character movement body"
+    },
+    {
+      "id": "unseen.platformer.3",
+      "genre": "platformer",
+      "query": "when the player backs up to a wall the camera clips inside it",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["SpringArm3D", "FollowCamera3D"],
+      "source": "hand-labeled",
+      "note": "camera collision arm and follow camera"
+    },
+    {
+      "id": "unseen.platformer.4",
+      "genre": "platformer",
+      "query": "put the number of coins I have in the corner of the screen",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["publishUiState", "Text"],
+      "source": "hand-labeled",
+      "note": "game-to-UI state publication and HUD text"
+    },
+    {
+      "id": "unseen.platformer.5",
+      "genre": "platformer",
+      "query": "a puff of grit appears under my feet when I land from a jump",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["createDustCloud", "GPUParticles3D"],
+      "source": "hand-labeled",
+      "note": "stock dust effect and particle system"
+    },
+    {
+      "id": "unseen.platformer.6",
+      "genre": "platformer",
+      "query": "I want crates that tip over and slide when I shove them",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["RigidBody3D"],
+      "source": "hand-labeled",
+      "note": "simulated rigid body"
+    },
+    {
+      "id": "unseen.shooter.1",
+      "genre": "shooter/fps",
+      "query": "make me a sci-fi shooter where I blast aliens with a plasma gun",
+      "kind": "request",
+      "split": "heldout",
+      "expect": ["shooter"],
+      "source": "hand-labeled",
+      "note": "whole-game ask answered by the shooter starter kit"
+    },
+    {
+      "id": "unseen.shooter.2",
+      "genre": "shooter/fps",
+      "query": "turning the mouse should look around and the cursor should stay off the screen",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["captureMouse"],
+      "source": "hand-labeled",
+      "note": "pointer capture for first-person aiming"
+    },
+    {
+      "id": "unseen.shooter.3",
+      "genre": "shooter/fps",
+      "query": "a bright spark at the tip of my gun every time I pull the trigger",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["createMuzzleFlash"],
+      "source": "hand-labeled",
+      "note": "stock gun-fire flash"
+    },
+    {
+      "id": "unseen.shooter.4",
+      "genre": "shooter/fps",
+      "query": "I want to see a line streak through the air where each shot goes",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["TracerPool3D"],
+      "source": "hand-labeled",
+      "note": "pooled bullet-streak meshes"
+    },
+    {
+      "id": "unseen.shooter.5",
+      "genre": "shooter/fps",
+      "query": "my shotgun sprays eight shots at once and I need to know what each one hit",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["PhysicsDirectSpaceState3D"],
+      "source": "hand-labeled",
+      "note": "physics world queries for per-shot hits"
+    },
+    {
+      "id": "unseen.shooter.6",
+      "genre": "shooter/fps",
+      "query": "the monsters keep getting stuck behind corners instead of running at me",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["NavigationAgent3D"],
+      "source": "hand-labeled",
+      "note": "navmesh navigation agent"
+    },
+    {
+      "id": "unseen.kart.1",
+      "genre": "kart/racing",
+      "query": "a kart racing game with power slides and speed boosts",
+      "kind": "request",
+      "split": "heldout",
+      "expect": ["kart"],
+      "source": "hand-labeled",
+      "note": "whole-game ask answered by the kart starter kit"
+    },
+    {
+      "id": "unseen.kart.2",
+      "genre": "kart/racing",
+      "query": "my car should have real wheel physics and not just slide around like a brick",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["VehicleBody3D"],
+      "source": "hand-labeled",
+      "note": "ray-cast vehicle dynamics"
+    },
+    {
+      "id": "unseen.kart.3",
+      "genre": "kart/racing",
+      "query": "when the car speeds up the camera should pull back a bit",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["FollowCamera3D"],
+      "source": "hand-labeled",
+      "note": "follow camera with speed-based framing"
+    },
+    {
+      "id": "unseen.kart.4",
+      "genre": "kart/racing",
+      "query": "orange sparks shower off the wheels when I take a corner sideways",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["GPUParticles3D", "createSparkStreaks"],
+      "source": "hand-labeled",
+      "note": "particle system and stock spark-streak effect"
+    },
+    {
+      "id": "unseen.kart.5",
+      "genre": "kart/racing",
+      "query": "at the start of a race, count 3 2 1 and keep my car frozen until zero",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["Scheduler"],
+      "source": "hand-labeled",
+      "note": "timed callback scheduling"
+    },
+    {
+      "id": "unseen.kart.6",
+      "genre": "kart/racing",
+      "query": "have the other cars loop around the track on their own",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["PathFollow3D"],
+      "source": "hand-labeled",
+      "note": "curve-following path motion"
+    },
+    {
+      "id": "unseen.collectathon.1",
+      "genre": "collectathon/adventure",
+      "query": "make me a collectathon in a magical garden",
+      "kind": "request",
+      "split": "heldout",
+      "expect": ["collectathon"],
+      "source": "hand-labeled",
+      "note": "whole-game ask answered by the collectathon starter kit"
+    },
+    {
+      "id": "unseen.collectathon.2",
+      "genre": "collectathon/adventure",
+      "query": "my kid wants a game just like Zelda with puzzles in dungeons",
+      "kind": "request",
+      "split": "heldout",
+      "expect": ["adventure"],
+      "source": "hand-labeled",
+      "note": "whole-game ask answered by the adventure starter kit"
+    },
+    {
+      "id": "unseen.collectathon.3",
+      "genre": "collectathon/adventure",
+      "query": "each attack with my blade should leave a glowing streak in the air",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["createSlashArc"],
+      "source": "hand-labeled",
+      "note": "stock weapon-swing arc effect"
+    },
+    {
+      "id": "unseen.collectathon.4",
+      "genre": "collectathon/adventure",
+      "query": "a wooden trapdoor with a hinge that flips open when stepped on",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["Joint3D"],
+      "source": "hand-labeled",
+      "note": "physics joint constraint"
+    },
+    {
+      "id": "unseen.collectathon.5",
+      "genre": "collectathon/adventure",
+      "query": "let me drag the furniture around by clicking and holding on it",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["PointerEvents3D"],
+      "source": "hand-labeled",
+      "note": "world object pointer events"
+    },
+    {
+      "id": "unseen.collectathon.6",
+      "genre": "collectathon/adventure",
+      "query": "the character's run should flow into the walk without snapping",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["AnimationComposer"],
+      "source": "hand-labeled",
+      "note": "locomotion animation composition"
+    },
+    {
+      "id": "unseen.rain.1",
+      "genre": "rain",
+      "query": "make me a game where it's pouring rain with thunder and lightning",
+      "kind": "request",
+      "split": "heldout",
+      "expect": ["rain"],
+      "source": "hand-labeled",
+      "note": "whole-game ask answered by the rain starter kit"
+    },
+    {
+      "id": "unseen.rain.2",
+      "genre": "rain",
+      "query": "I want it to rain across the entire map",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["createRain", "createStormRain"],
+      "source": "hand-labeled",
+      "note": "stock rain effect or generated storm rain source"
+    },
+    {
+      "id": "unseen.rain.3",
+      "genre": "rain",
+      "query": "make the whole scene look like a hurricane rolled in, with lamps mirrored in puddles",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["createWeatherWorld"],
+      "source": "hand-labeled",
+      "note": "generated storm-world look and wet ground reflections"
+    },
+    {
+      "id": "unseen.rain.4",
+      "genre": "rain",
+      "query": "lightning should fork across the sky and turn it white for a split second",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["createStormLightning"],
+      "source": "hand-labeled",
+      "note": "generated branching lightning strike"
+    },
+    {
+      "id": "unseen.rain.5",
+      "genre": "rain",
+      "query": "the boom should reach me a few seconds after the bright flash, like a real storm",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["createStormAudio"],
+      "source": "hand-labeled",
+      "note": "storm audio with delayed thunder"
+    },
+    {
+      "id": "unseen.rain.6",
+      "genre": "rain",
+      "query": "the lake surface should wobble and spread rings when something jumps in",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["RippleField"],
+      "source": "hand-labeled",
+      "note": "water surface disturbance field"
+    }
+  ]
+}

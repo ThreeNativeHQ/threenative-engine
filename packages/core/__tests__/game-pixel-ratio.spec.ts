@@ -1,3 +1,4 @@
+import "../../../test-support/project-init.js";
 import { describe, expect, it } from "vitest";
 import { defineGame } from "../src/game.js";
 import { Scene } from "../src/scene.js";

@@ -37,4 +37,14 @@ describe("partitionByWeight", () => {
       expect(shard.filter((id) => otherHeavy.includes(id)).length).toBeLessThanOrEqual(2);
     expect(shards.flat().filter((id) => otherHeavy.includes(id))).toHaveLength(4);
   });
+
+  it("gives the same partition whatever order file discovery returned", () => {
+    const reversed = [...files].reverse();
+    const rotated = [...files.slice(7), ...files.slice(0, 7)];
+    for (let index = 1; index <= 4; index += 1) {
+      const expected = partitionByWeight(files, index, 4).map((spec) => spec.moduleId);
+      expect(partitionByWeight(reversed, index, 4).map((spec) => spec.moduleId)).toEqual(expected);
+      expect(partitionByWeight(rotated, index, 4).map((spec) => spec.moduleId)).toEqual(expected);
+    }
+  });
 });

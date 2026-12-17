@@ -28,6 +28,28 @@ import {
   createAssetCache,
 } from "./asset-cache.js";
 import { type AssetMemo, createAssetMemo } from "./asset-memo.js";
+import {
+  DRACO_EXTENSION,
+  type ISharedModelDecode,
+  MESHOPT_EXTENSIONS,
+  assignImage,
+  declaredExtensions,
+  instantiateStaticModel,
+  meshesOf,
+  modelClips,
+  modelRoot,
+  reconcileMirroredClips,
+  shareableStaticGlb,
+  widenNormalizedScalars,
+  widenQuantizedPositions,
+} from "./asset-model.js";
+export { reconcileMirroredClips } from "./asset-model.js";
+import {
+  type AssetTraceStage,
+  assetTraceEnabled,
+  nextAssetTraceId,
+  traceAssetSpan,
+} from "./asset-trace.js";
 import { TN_VIRTUAL_GEOMETRY, VirtualGeometryPlugin } from "./clustered-mesh.js";
 import { compressedFormatFor } from "./compressed-texture-preparation.js";
 import { localTrs } from "./engine-hooks.js";
@@ -95,6 +117,12 @@ export interface IAssetLoaderOptions {
    * `TN_ASSETS_STREAM_MESHES_OFF`.
    */
   readonly streamMeshes?: boolean;
+  /**
+   * Decode an eligible compiled model once across logical names in this service (PRD-997). On by
+   * default; `false` is the named override, reported once as `TN_ASSETS_MODEL_DECODE_OFF` and in
+   * `modelDecode.reason`, and every logical name keeps its own parse.
+   */
+  readonly shareModelDecode?: boolean;
   /**
    * Draw a streamed model's KTX2 textures with their resident mips first, and the whole files when
    * they land (PRD-860), and read a standalone `texture()` `.ktx2` through the same `Range` stream
@@ -329,6 +357,15 @@ function configuredTexture(texture: Texture, options: ITextureOptions): Texture 
 export interface IAssetLoader {
   readonly compressedTextures?: ICompressedTextureSupport;
   model<T = unknown>(path: string, options?: IAssetRequestOptions): Promise<T>;
+  /** Built-in model loader calls, timings and the bytes held by any shared decode payload. */
+  readonly modelDecode?: {
+    readonly requests: number;
+    readonly parses: number;
+    readonly parseMs: number;
+    readonly instantiateMs: number;
+    readonly retainedBytes: number;
+    readonly reason?: string;
+  };
   /**
    * Load a texture, optionally configured in one call.
    *
@@ -380,11 +417,14 @@ export interface IAssetLoader {
    */
   openTextureResidency?(): void;
   /**
-   * Generated content kept between runs (PRD-860): returns what `build` returned the last time this
-   * build of the game ran, read from disk, and calls `build` only when nothing is stored. Use it for
-   * seeded work that is the same every run, such as placement lists, painted sky pixels or terrain
-   * heights. The value is named typed arrays. A new build regenerates. On the dev server and on a
-   * native host `build` runs every time, and `TN_ASSET_MEMO` says why.
+   * Generated content kept between runs (PRD-860, PRD-993): returns what `build` returned the last
+   * time this build of the game ran, read from disk, and calls `build` only when nothing is stored.
+   * Use it for seeded work that is the same every run, such as placement lists, painted sky pixels
+   * or terrain heights. The value is named typed arrays. A new build regenerates. On the web the
+   * store is CacheStorage; on a native host it is a bounded app-private derived-asset store.
+   * `options.identity` keys a caller's dependencies, `options.bypass` (or `__TN_ASSET_MEMO_BYPASS__`,
+   * native `TN_ASSET_MEMO=0`) forces a rebuild, and `TN_ASSET_MEMO` reports every hit, miss,
+   * rejection or write failure.
    *
    * @example const { pixels } = await ctx.assets.memo("sky", () => ({ pixels: paintSky() }));
    */
@@ -636,8 +676,12 @@ interface IAssetEntry {
   disposed: boolean;
   kind: AssetKind;
   loaded: boolean;
+  /** True while this request holds the startup path to reveal; a soon->now promotion sets it. */
+  onStartupPath: boolean;
   promise: Promise<unknown>;
   released: boolean;
+  /** Drop this logical handle from an in-flight shared model decode, if it waits on one. */
+  releaseDecode?: () => void;
   /** The most urgent priority any caller asked for; the download starts at it. */
   priority: AssetPriority;
   /** The candidate url the load is downloading, so a later, more urgent caller can promote it. */
@@ -645,6 +689,8 @@ interface IAssetEntry {
   value?: unknown;
   /** The `.ktx2` Range streams this asset opened or joined; each stays shared until no owner holds it. */
   streams?: Set<string>;
+  /** Opt-in startup trace id of this request; 0 when tracing is off. */
+  traceId: number;
 }
 
 /** The candidate urls for a logical path, and the pipeline that produced them. */
@@ -675,48 +721,6 @@ function parseKtx2(loader: IKTX2LoaderLike, bytes: Uint8Array): Promise<Texture>
     bytes.byteOffset + bytes.byteLength,
   ) as ArrayBuffer;
   return new Promise<Texture>((resolve, reject) => loader.parse(buffer, resolve, reject));
-}
-
-/**
- * Extensions whose presence in a model's `extensionsUsed`/`extensionsRequired` triggers lazy
- * decoder wiring. Read off the fetched bytes rather than out of the compile step's manifest
- * so uncompiled paths and compiled outputs take exactly one code path.
- */
-const MESHOPT_EXTENSIONS: readonly string[] = [
-  "EXT_meshopt_compression",
-  "KHR_meshopt_compression",
-];
-const DRACO_EXTENSION = "KHR_draco_mesh_compression";
-
-/**
- * Reads `extensionsUsed`/`extensionsRequired` from a `.glb` or `.gltf` payload without full
- * parsing. Malformed input yields an empty set here; GLTFLoader itself fails on it with its
- * own error moments later.
- */
-function declaredExtensions(data: ArrayBuffer): {
-  used: ReadonlySet<string>;
-  required: ReadonlySet<string>;
-} {
-  try {
-    const bytes = new Uint8Array(data);
-    const magic = String.fromCharCode(bytes[0] ?? 0, bytes[1] ?? 0, bytes[2] ?? 0, bytes[3] ?? 0);
-    const json =
-      magic === "glTF"
-        ? JSON.parse(
-            new TextDecoder().decode(
-              bytes.subarray(20, 20 + new DataView(data).getUint32(12, true)),
-            ),
-          )
-        : JSON.parse(new TextDecoder().decode(bytes));
-    const required = new Set<string>(
-      Array.isArray(json.extensionsRequired) ? json.extensionsRequired : [],
-    );
-    const used = new Set<string>(Array.isArray(json.extensionsUsed) ? json.extensionsUsed : []);
-    for (const extension of required) used.add(extension);
-    return { used, required };
-  } catch {
-    return { used: new Set(), required: new Set() };
-  }
 }
 
 async function fetchModelBytes(
@@ -759,6 +763,7 @@ async function loadBitmapTexture(
   cache: ReturnType<typeof createAssetCache>,
   expectedBytes: number | undefined,
   priority: AssetPriority,
+  onDecoded?: (startMs: number, endMs: number) => void,
 ): Promise<Texture> {
   let data: ArrayBuffer;
   try {
@@ -775,7 +780,7 @@ async function loadBitmapTexture(
     ((renderer as { isWebGPURenderer?: boolean }).isWebGPURenderer === true &&
       !isWebGLFallbackRenderer(renderer));
   const debug = debugRequested();
-  const start = debug ? performanceNow() : 0;
+  const start = debug || onDecoded !== undefined ? performanceNow() : 0;
   const pending = flipsAtUpload
     ? createImageBitmap(blob)
     : createImageBitmap(blob, { imageOrientation: "flipY" });
@@ -785,6 +790,7 @@ async function loadBitmapTexture(
     countDebug(`textureDecode.${url}DispatchMs`, elapsed, "loading", url, "ms");
   }
   const bitmap = await pending;
+  onDecoded?.(start, performanceNow());
   if (debug) {
     const caller = "loadBitmapTexture (all URLs)";
     const elapsed = performanceNow() - start;
@@ -797,13 +803,6 @@ async function loadBitmapTexture(
   texture.flipY = flipsAtUpload;
   texture.needsUpdate = true;
   return texture;
-}
-
-/** True when the caller asked for per-asset timing; read once per settle, not per frame. */
-function assetTraceEnabled(): boolean {
-  // quality-allow: the playtest runner sets this global by its exact name.
-  // biome-ignore lint/style/useNamingConvention: a global the playtest runner sets by this exact name.
-  return (globalThis as { __TN_ASSET_TRACE__?: unknown }).__TN_ASSET_TRACE__ === true;
 }
 
 function performanceNow(): number {
@@ -935,211 +934,6 @@ async function prepareCompressedTextures(
   if (Object.values(manifest?.entries ?? {}).some(entryUsesKtx2)) await load();
 }
 
-/** three's `denormalize` divisor and floor for each normalized integer array type. */
-const DENORMALIZE: ReadonlyArray<readonly [new (n: number) => ArrayLike<number>, number, number]> =
-  [
-    [Int8Array, 127, -1],
-    [Uint8Array, 255, 0],
-    [Int16Array, 32_767, -1],
-    [Uint16Array, 65_535, 0],
-    [Int32Array, 2_147_483_647, -1],
-    [Uint32Array, 4_294_967_295, 0],
-  ];
-
-/**
- * The first `size` components of every vertex as floats, read from the backing array once. On the owned
- * engine each `getX` is one engine call, and a streamed Midway carrier spent ~80 ms of main thread on them
- * mid-flight. The values are exactly `getX`'s; an attribute whose array cannot be read falls back to it.
- */
-function readFloats(
-  attribute: BufferAttribute | InterleavedBufferAttribute,
-  size: number,
-): Float32Array {
-  const values = new Float32Array(attribute.count * size);
-  const interleaved =
-    (attribute as InterleavedBufferAttribute).isInterleavedBufferAttribute === true;
-  const data = interleaved ? (attribute as InterleavedBufferAttribute).data : undefined;
-  const array: ArrayLike<number> | undefined = interleaved
-    ? data?.array
-    : (attribute as BufferAttribute).array;
-  const stride = interleaved ? data?.stride : attribute.itemSize;
-  const offset = interleaved ? (attribute as InterleavedBufferAttribute).offset : 0;
-  const scale =
-    !attribute.normalized || array instanceof Float32Array
-      ? ([undefined, 1, Number.NEGATIVE_INFINITY] as const)
-      : DENORMALIZE.find(([type]) => array instanceof type);
-  const [, divisor, floor] = scale ?? [];
-  for (let i = 0; i < values.length; i += 1) {
-    const index = Math.floor(i / size);
-    const c = i % size;
-    values[i] =
-      array === undefined || stride === undefined || divisor === undefined || floor === undefined
-        ? attribute.getComponent(index, c)
-        : Math.max((array[offset + index * stride + c] as number) / divisor, floor);
-  }
-  return values;
-}
-
-/**
- * Widen every quantized `POSITION` a loaded model carries back to float32.
- *
- * The asset pipeline emits `KHR_mesh_quantization`, so positions arrive as *normalized* int16:
- * each component encodes a value in [-1, 1] and the real metre scale lives on the node (or, for a
- * skinned mesh, in the inverse bind matrices). That is a correct glTF file and three renders it
- * correctly — but it is a landmine for the game, because three's own geometry helpers write back
- * through `BufferAttribute.setXYZ`, which **re-normalizes and clamps to +/-1**. `applyMatrix4`,
- * `translate`, `scale`, `rotateX/Y/Z`, `center` and `toNonIndexed` all take that path. A game that
- * bakes a node transform into an imported prop — the most ordinary thing there is to do with one —
- * gets every vertex past 1 unit slammed onto the faces of the unit cube, with no error, no warning
- * and a perfectly valid draw of ruined geometry. Wildwood lost 99.7% of a pine's canopy that way.
- *
- * Widening costs 2 bytes per component in RAM and changes nothing on screen: the values written are
- * exactly what `getX/getY/getZ` already returned. The wire payload keeps the pipeline's win.
- *
- * Meshopt-compressed models decode to `InterleavedBufferAttribute`, which is not a `BufferAttribute`
- * at all — an `instanceof BufferAttribute` guard here silently skips every compressed model, which
- * is most of them. Read through the attribute interface both types share instead.
- */
-function widenQuantizedPositions(root: Object3D): void {
-  const widened = new Set<BufferGeometry>();
-  root.traverse((object) => {
-    if (!(object instanceof Mesh)) return;
-    const geometry = object.geometry as BufferGeometry;
-    if (widened.has(geometry)) return;
-    const position = geometry.getAttribute("position");
-    if (position === undefined) return;
-    const plain = position instanceof BufferAttribute;
-    if (plain && !position.normalized && position.array instanceof Float32Array) return;
-    geometry.setAttribute("position", new BufferAttribute(readFloats(position, 3), 3));
-    widened.add(geometry);
-  });
-}
-
-/**
- * Widens every normalized one-component integer attribute to float. three picks a one-component
- * WebGPU vertex format from the array type alone and ignores `normalized`, so a cooked scalar in
- * [0, 1] — a baked wind weight, say — reaches the pipeline as `uint16` where a TSL float attribute
- * expects a float, and the pipeline fails to build. Same values, read through `getX`, so a meshopt
- * interleaved attribute widens too.
- */
-function widenNormalizedScalars(root: Object3D): void {
-  const widened = new Set<BufferGeometry>();
-  root.traverse((object) => {
-    if (!(object instanceof Mesh)) return;
-    const geometry = object.geometry as BufferGeometry;
-    if (widened.has(geometry)) return;
-    widened.add(geometry);
-    for (const [name, attribute] of Object.entries(geometry.attributes)) {
-      if (attribute.itemSize !== 1 || !attribute.normalized) continue;
-      geometry.setAttribute(name, new BufferAttribute(readFloats(attribute, 1), 1));
-    }
-  });
-}
-
-/** The `{ scene }` a GLTF result carries, when it carries one. */
-/** A loaded model's meshes in traversal order: the coarse companion and the full model list them alike. */
-function meshesOf(value: unknown): Mesh[] {
-  const meshes: Mesh[] = [];
-  modelRoot(value)?.traverse((object) => {
-    if ((object as Mesh).isMesh === true) meshes.push(object as Mesh);
-  });
-  return meshes;
-}
-
-function modelRoot(value: unknown): Object3D | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
-  const scene = (value as { scene?: unknown }).scene;
-  return scene instanceof Object3D ? scene : undefined;
-}
-
-/** The `{ animations }` a GLTF result carries, when it carries well-formed ones. */
-function modelClips(value: unknown): readonly AnimationClip[] {
-  if (typeof value !== "object" || value === null) return [];
-  const animations = (value as { animations?: unknown }).animations;
-  return Array.isArray(animations) ? (animations as AnimationClip[]) : [];
-}
-
-/** Below this a bone's bind translation along Z carries no vote: there is nothing to negate. */
-const MIRROR_VOTE_FLOOR = 1e-6;
-/** A translation track must actually hold the offset for its vote to count, not pass through zero. */
-const MIRROR_VOTE_HOLD = 0.25;
-/** The share of voting bones that must read mirrored before the loader repairs the clips. */
-const MIRROR_VOTE_SHARE = 0.8;
-/** Fewer voting bones than this cannot carry the decision, whatever they read. */
-const MIRROR_VOTE_MINIMUM = 4;
-
-/**
- * Repair an exported rig whose clips are Z-mirrored against its own bind pose, in place.
- *
- * The signature (PRD-324, the whole Wildwood animal pack): the file's bind faces its own +Z, but
- * every animation track is expressed in a Z-mirrored frame — position tracks hold `(x, y, −z)`
- * where the bind holds `(x, y, z)`, and quaternion tracks hold `(−x, −y, z, w)`, the conjugation
- * of the same mirror. Played as authored, every animal faces backwards with its spine folded:
- * head behind pelvis, healthy bone lengths, zero errors anywhere.
- *
- * An exporter writes exactly this when it converts a rig's bind to one convention and forgets its
- * animation tracks. The loader repairs it before the game ever sees it: detection votes per
- * tracked bone on whether the clip's translation Z sits negated against the bind, and only an
- * overwhelming vote (at least `MIRROR_VOTE_MINIMUM` bones, `MIRROR_VOTE_SHARE` of them) converts
- * every track — positions negate Z, quaternions negate X and Y, once, across all clips. A file
- * that does not carry the signature is left byte-identical.
- */
-export function reconcileMirroredClips(root: Object3D, clips: readonly AnimationClip[]): boolean {
-  if (clips.length === 0) return false;
-  const bones = new Map<string, Bone>();
-  root.traverse((object) => {
-    if ((object as Bone).isBone === true) bones.set(object.name, object as Bone);
-  });
-  if (bones.size === 0) return false;
-
-  let voters = 0;
-  let mirrored = 0;
-  for (const clip of clips) {
-    for (const track of clip.tracks) {
-      const dot = track.name.lastIndexOf(".");
-      if (track.name.slice(dot + 1) !== "position") continue;
-      const bone = bones.get(track.name.slice(0, dot));
-      if (bone === undefined) continue;
-      const trs = localTrs(bone);
-      const bindZ = trs !== undefined ? (trs[2] as number) : bone.position.z;
-      if (Math.abs(bindZ) < MIRROR_VOTE_FLOOR) continue;
-      const values = track.values;
-      let sum = 0;
-      let count = 0;
-      for (let index = 2; index < values.length; index += 3) {
-        sum += values[index] ?? 0;
-        count += 1;
-      }
-      if (count === 0) continue;
-      const meanZ = sum / count;
-      // A track that never holds the offset votes neither way.
-      if (Math.abs(meanZ) < Math.abs(bindZ) * MIRROR_VOTE_HOLD) continue;
-      voters += 1;
-      if (Math.abs(meanZ + bindZ) < Math.abs(meanZ - bindZ)) mirrored += 1;
-    }
-  }
-  if (voters < MIRROR_VOTE_MINIMUM || mirrored / voters < MIRROR_VOTE_SHARE) return false;
-
-  for (const clip of clips) {
-    for (const track of clip.tracks) {
-      const dot = track.name.lastIndexOf(".");
-      const property = track.name.slice(dot + 1);
-      const values = track.values;
-      if (property === "position") {
-        for (let index = 2; index < values.length; index += 3) {
-          values[index] = -(values[index] ?? 0);
-        }
-      } else if (property === "quaternion") {
-        for (let index = 0; index < values.length; index += 4) {
-          values[index] = -(values[index] ?? 0);
-          values[index + 1] = -(values[index + 1] ?? 0);
-        }
-      }
-    }
-  }
-  return true;
-}
-
 function assetManifestUrl(options?: IAssetLoaderOptions): string {
   return resolvePath(options?.basePath ?? "", options?.manifest ?? "assets.manifest.json");
 }
@@ -1168,6 +962,20 @@ export function createAssetLoader(
   },
 ): IAssetLoader {
   const debug = debugRequested();
+  if (options.shareModelDecode !== undefined && typeof options.shareModelDecode !== "boolean")
+    throw new TypeError("assets.shareModelDecode must be a boolean");
+  const modelDecode: {
+    instantiateMs: number;
+    parseMs: number;
+    parses: number;
+    requests: number;
+    retainedBytes: number;
+    reason?: string;
+  } = { instantiateMs: 0, parseMs: 0, parses: 0, requests: 0, retainedBytes: 0 };
+  if (options.shareModelDecode === false) {
+    modelDecode.reason = "assets.shareModelDecode is false";
+    console.info(`TN_ASSETS_MODEL_DECODE_OFF: ${modelDecode.reason}`);
+  }
   const basePath = options.basePath ?? "";
   const streamMeshes = options.streamMeshes !== false;
   if (!streamMeshes)
@@ -1317,6 +1125,18 @@ export function createAssetLoader(
     }
     return [...byUrl.values()];
   };
+  const sharedModelDecodes = new Map<string, ISharedModelDecode>();
+  const aliasedModelOutputs = new Set<string>();
+  const aliasOutput = (entry: unknown): string | undefined =>
+    isRecord(entry) &&
+    entry.kind === "model" &&
+    typeof entry.output === "string" &&
+    /\.[0-9a-f]{8}\.glb$/u.test(entry.output) &&
+    [entry.lightmaps, entry.sharedImages, entry.streamedLods].every(
+      (rows) => rows === undefined || (Array.isArray(rows) && rows.length === 0),
+    )
+      ? entry.output
+      : undefined;
   let manifestRequest: Promise<IAssetManifest | undefined> | undefined;
   const manifestOnce = (): Promise<IAssetManifest | undefined> => {
     if (manifestRequest === undefined) {
@@ -1329,6 +1149,15 @@ export function createAssetLoader(
         })
         .then((manifest) => {
           if (manifest !== undefined) {
+            if (options.shareModelDecode !== false && options.model === undefined) {
+              const outputs = new Set<string>();
+              for (const entry of Object.values(manifest.entries)) {
+                const output = aliasOutput(entry);
+                if (output === undefined) continue;
+                if (outputs.has(output)) aliasedModelOutputs.add(output);
+                outputs.add(output);
+              }
+            }
             const entries = fillEntries(manifest);
             assetCache.setManifest(entries);
           } else {
@@ -1488,17 +1317,24 @@ export function createAssetLoader(
           trimmingCopy = false;
         }
         copy.mipmaps = mipmaps;
-        copy.image = { ...copy.image, height: mipmaps[0]?.height, width: mipmaps[0]?.width };
+        assignImage(copy, { ...copy.image, height: mipmaps[0]?.height, width: mipmaps[0]?.width });
         copy.needsUpdate = true;
       }
     }
     entry.resident = entry.tail;
   };
-  const loadStreamedKtx2 = async (url: string, owner: IAssetEntry): Promise<Texture> => {
+  const loadStreamedKtx2 = async (
+    url: string,
+    owner: IAssetEntry,
+    path: string,
+  ): Promise<Texture> => {
     // The decoder's first use imports and probes it: overlap that with the first Range read.
     const opened = textureStream(url, owner);
     const [shared, stream] = await Promise.all([ktx2Decoder(url), opened]);
+    const decodeStart = performanceNow();
     let texture = await parseKtx2(shared, stream.file());
+    if (owner.traceId > 0)
+      traceChild(owner, "decode", "texture", path, decodeStart, performanceNow());
     assertAstcTexture(shared, texture, url);
     if (!stream.ranged || stream.residentLevels >= stream.index.levelCount) {
       // Nothing left to read: holding it would keep a second copy of the file for the session.
@@ -1712,7 +1548,7 @@ export function createAssetLoader(
               (copy as IStreamedModelTexture).__tnStreamKtx2Mip = encoded;
             } else if (copy instanceof CompressedTexture && entry.mips !== undefined) {
               copy.mipmaps = entry.native ? entry.mips : entry.mips.slice(index);
-              if (!entry.native) copy.image = { ...copy.image, height, width };
+              if (!entry.native) assignImage(copy, { ...copy.image, height, width });
               copy.needsUpdate = true;
             }
           }
@@ -1980,8 +1816,8 @@ export function createAssetLoader(
     return typeof bytes === "number" && Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
   };
 
-  const MAX_COARSE_BYTE_RATIO = 0.75;
-  const MIN_COARSE_RATIO_BYTES = 65_536;
+  const maxCoarseByteRatio = 0.75;
+  const minCoarseRatioBytes = 65_536;
 
   /** A model's coarse companion (PRD-860 Phase 3), when the cook wrote one and streaming is on. */
   const coarseOf = async (path: string): Promise<{ bytes: number; url: string } | undefined> => {
@@ -1996,9 +1832,9 @@ export function createAssetLoader(
         ? entry.bytes
         : 0;
     if (
-      fullBytes >= MIN_COARSE_RATIO_BYTES &&
+      fullBytes >= minCoarseRatioBytes &&
       coarse.bytes > 0 &&
-      coarse.bytes >= fullBytes * MAX_COARSE_BYTE_RATIO
+      coarse.bytes >= fullBytes * maxCoarseByteRatio
     )
       return undefined;
     return { bytes: coarse.bytes, url: resolvePath(basePath, coarse.output) };
@@ -2041,6 +1877,28 @@ export function createAssetLoader(
     return files;
   };
 
+  /**
+   * A sub-stage span inside a traced request. Only a required startup request's span waits on its
+   * asset record; a background one stays parentless so it can never orphan a required parent.
+   */
+  const traceChild = (
+    owner: IAssetEntry,
+    stage: AssetTraceStage,
+    kind: string,
+    path: string,
+    startMs: number,
+    endMs: number,
+  ): void => {
+    traceAssetSpan({
+      endMs,
+      kind,
+      ...(owner.onStartupPath ? { parent: owner.traceId } : {}),
+      path,
+      stage,
+      startMs,
+    });
+  };
+
   const cached = <T>(
     kind: string,
     path: string,
@@ -2055,6 +1913,7 @@ export function createAssetLoader(
       // the scene waits behind every queued prefetch.
       if (!existing.loaded && PRIORITY_ORDER[priority] < PRIORITY_ORDER[existing.priority]) {
         existing.priority = priority;
+        if (priority === "now" && revealedAtMs === undefined) existing.onStartupPath = true;
         if (existing.url !== undefined) assetCache.promote(existing.url, priority);
       }
       return wholeWhen(whole, existing.promise as Promise<T>);
@@ -2092,11 +1951,14 @@ export function createAssetLoader(
     // Opt-in per-asset timing, off by default and free when off: a launch that is slow because of
     // *which* asset is slow cannot be told from the group totals a game logs, and the engine is the
     // only place that sees every settle. Set `globalThis.__TN_ASSET_TRACE__ = true` before boot.
-    const traceStart = assetTraceEnabled() ? performanceNow() : 0;
+    const traced = assetTraceEnabled();
+    const traceStart = traced ? performanceNow() : 0;
+    const traceId = traced ? nextAssetTraceId() : 0;
     const entry: IAssetEntry = {
       disposed: false,
       kind: kind as AssetKind,
       loaded: false,
+      onStartupPath: traced && revealedAtMs === undefined && priority === "now",
       priority,
       promise: Promise.resolve()
         .then(() => resolveCandidates(path))
@@ -2107,6 +1969,7 @@ export function createAssetLoader(
           }),
         ),
       released: false,
+      traceId,
     };
     entry.promise = entry.promise.then((value) => {
       entry.loaded = true;
@@ -2136,15 +1999,20 @@ export function createAssetLoader(
             files: [{ bytes: weight, url: record.url }, ...auxiliary],
           });
       });
-      if (traceStart !== 0) {
-        console.log(
-          `TN_ASSET:${JSON.stringify({
-            bytes: weight,
-            kind,
-            ms: Math.round((performanceNow() - traceStart) * 10) / 10,
-            path,
-          })}`,
-        );
+      if (traced) {
+        const outcome = entry.url === undefined ? undefined : assetCache.outcomeOf(entry.url);
+        traceAssetSpan({
+          bytes: weight,
+          cache: outcome ?? (assetCache.enabled ? "unknown" : "off"),
+          endMs: performanceNow(),
+          id: traceId,
+          kind,
+          ...(entry.onStartupPath ? { parent: "reveal" as const } : {}),
+          path,
+          source: resolvedAssets.get(path)?.via ?? "unknown",
+          stage: "asset",
+          startMs: traceStart,
+        });
       }
     };
     entry.promise.then(note, note);
@@ -2154,6 +2022,8 @@ export function createAssetLoader(
 
   const releaseEntry = (entry: IAssetEntry): void => {
     entry.released = true;
+    entry.releaseDecode?.();
+    entry.releaseDecode = undefined;
     if (entry.loaded) disposeEntry(entry, disposed);
     else
       void entry.promise.then(
@@ -2273,8 +2143,12 @@ export function createAssetLoader(
         .catch(() => undefined);
     },
     ...(compressedTextures === undefined ? {} : { compressedTextures }),
-    model: <T = unknown>(path: string, request?: IAssetRequestOptions) =>
-      cached<T>(
+    get modelDecode() {
+      return { ...modelDecode };
+    },
+    model: <T = unknown>(path: string, request?: IAssetRequestOptions) => {
+      modelDecode.requests += 1;
+      return cached<T>(
         "model",
         path,
         async (url, priority, owner) => {
@@ -2291,17 +2165,15 @@ export function createAssetLoader(
             at: AssetPriority,
             resident?: IResidentImages,
             streamedUpgrade = false,
+            prefetched?: ArrayBuffer,
           ): Promise<T> => {
             // Fetched here rather than through the loader so the declared extensions decide which
             // decoders load: a game never pays for a codec its assets do not use, and no WASM is
             // instantiated on platforms that never load a compressed model. Both the compiled and
             // the uncompiled path take this one code path.
-            const data = await fetchModelBytes(
-              fileUrl,
-              assetCache,
-              expected > 0 ? expected : undefined,
-              at,
-            );
+            const data =
+              prefetched ??
+              (await fetchModelBytes(fileUrl, assetCache, expected > 0 ? expected : undefined, at));
             const { used: extensions, required } = declaredExtensions(data);
             const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
             const loader = new GLTFLoader();
@@ -2423,15 +2295,34 @@ export function createAssetLoader(
               dracoLoader.setDecoderPath(resolvePath(basePath, "draco/"));
               loader.setDRACOLoader(dracoLoader);
             }
+            const traceParse = owner.traceId > 0;
+            const parseStart = performanceNow();
+            modelDecode.parses += 1;
             const value = await new Promise<T>((resolve, reject) =>
               loader.parse(data, resourcePathOf(fileUrl), resolve as never, reject),
-            );
+            ).catch((error: unknown) => {
+              modelDecode.parseMs += performanceNow() - parseStart;
+              throw error;
+            });
             // Before the game ever sees it: a quantized POSITION is a trap for every ordinary
             // three.js geometry call. See `widenQuantizedPositions`.
             const root = modelRoot(value);
             if (root !== undefined) widenQuantizedPositions(root);
             // And a normalized scalar is a trap for the WebGPU pipeline. See `widenNormalizedScalars`.
             if (root !== undefined) widenNormalizedScalars(root);
+            const parseEnd = performanceNow();
+            modelDecode.parseMs += parseEnd - parseStart;
+            // A post-reveal upgrade's parse stays parentless, like any background span.
+            if (traceParse && !streamedUpgrade)
+              traceChild(owner, "parse", "model", path, parseStart, parseEnd);
+            else if (traceParse)
+              traceAssetSpan({
+                endMs: parseEnd,
+                kind: "model",
+                path,
+                stage: "parse",
+                startMs: parseStart,
+              });
             // Built here, after both widenings, so the derived levels share the widened base
             // attributes instead of pinning the quantized ones.
             if (root !== undefined && discreteLod !== undefined)
@@ -2483,12 +2374,117 @@ export function createAssetLoader(
               !warmed.has(path) &&
               residentState !== undefined &&
               (await hasKtx2SharedImages(path));
-            value = await parse(
-              url,
-              await bytesOf(path),
-              priority,
-              streamDirectKtx2 ? residentState : undefined,
-            );
+            const expected = await bytesOf(path);
+            const listed =
+              aliasedModelOutputs.size === 0 || isExternalAssetPath(path)
+                ? undefined
+                : aliasOutput((await manifestOnce())?.entries[path]);
+            if (
+              !coarseFailed &&
+              !streamDirectKtx2 &&
+              listed !== undefined &&
+              aliasedModelOutputs.has(listed)
+            ) {
+              let shared = sharedModelDecodes.get(url);
+              if (shared === undefined) {
+                const entry: ISharedModelDecode = {
+                  promise: Promise.resolve(),
+                  settled: false,
+                  waiters: 0,
+                };
+                entry.promise = Promise.resolve()
+                  .then(async () => {
+                    const data = await fetchModelBytes(
+                      url,
+                      assetCache,
+                      expected > 0 ? expected : undefined,
+                      owner.priority,
+                    );
+                    if (!shareableStaticGlb(data)) return undefined;
+                    return await parse(url, expected, owner.priority, undefined, false, data);
+                  })
+                  .then(
+                    (template) => {
+                      entry.settled = true;
+                      if (sharedModelDecodes.get(url) === entry) sharedModelDecodes.delete(url);
+                      if (template === undefined) return undefined;
+                      if (entry.waiters === 0) {
+                        disposeModel(template, disposed);
+                        return undefined;
+                      }
+                      entry.template = template;
+                      return template;
+                    },
+                    (error: unknown) => {
+                      entry.settled = true;
+                      if (sharedModelDecodes.get(url) === entry) sharedModelDecodes.delete(url);
+                      throw error;
+                    },
+                  );
+                shared = entry;
+                sharedModelDecodes.set(url, entry);
+              } else {
+                assetCache.promote(url, owner.priority);
+              }
+              const active = shared;
+              active.waiters += 1;
+              let left = false;
+              const leave = (): void => {
+                if (owner.releaseDecode !== leave) return;
+                owner.releaseDecode = undefined;
+                if (left) return;
+                left = true;
+                active.waiters -= 1;
+                if (active.waiters !== 0) return;
+                if (sharedModelDecodes.get(url) === active) sharedModelDecodes.delete(url);
+                if (active.settled && active.template !== undefined) {
+                  const template = active.template;
+                  active.template = undefined;
+                  disposeModel(template, disposed);
+                }
+              };
+              owner.releaseDecode = leave;
+              if (owner.released) leave();
+              let template: unknown;
+              try {
+                template = await active.promise;
+              } catch (error) {
+                leave();
+                throw error;
+              }
+              if (left) return undefined as T;
+              if (template === undefined) {
+                leave();
+                value = await parse(
+                  url,
+                  expected,
+                  owner.priority,
+                  streamDirectKtx2 ? residentState : undefined,
+                );
+              } else {
+                owner.releaseDecode = undefined;
+                active.waiters -= 1;
+                let parsedForMe: unknown;
+                if (active.waiters === 0) {
+                  parsedForMe = active.template;
+                  active.template = undefined;
+                }
+                if (parsedForMe !== undefined) {
+                  value = parsedForMe as T;
+                } else {
+                  const start = performanceNow();
+                  value = instantiateStaticModel(template as T);
+                  modelDecode.instantiateMs += performanceNow() - start;
+                }
+              }
+            } else {
+              value = await parse(
+                url,
+                expected,
+                priority,
+                streamDirectKtx2 ? residentState : undefined,
+              );
+            }
           }
           if (
             usedCoarse ||
@@ -2614,7 +2610,8 @@ export function createAssetLoader(
         },
         request?.priority ?? "now",
         request?.whole === true,
-      ),
+      );
+    },
     get cache() {
       return { ...assetCache.report, clear: () => assetCache.clear() };
     },
@@ -2664,7 +2661,7 @@ export function createAssetLoader(
         // or hash suffix included) goes through the shared KTX2 loader, everything else stays on
         // TextureLoader.
         if (/\.ktx2(?:$|[?#])/iu.test(url)) {
-          return streamTextures ? loadStreamedKtx2(url, owner) : loadCompiledKtx2(url);
+          return streamTextures ? loadStreamedKtx2(url, owner, path) : loadCompiledKtx2(url);
         }
         if (typeof createImageBitmap === "function") {
           const expected = await bytesOf(path);
@@ -2674,6 +2671,9 @@ export function createAssetLoader(
             assetCache,
             expected > 0 ? expected : undefined,
             priority,
+            owner.traceId > 0
+              ? (startMs, endMs) => traceChild(owner, "decode", "texture", path, startMs, endMs)
+              : undefined,
           );
         }
         const { TextureLoader: Loader } = await import("three");

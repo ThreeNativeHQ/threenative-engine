@@ -42,6 +42,8 @@ android/local.properties
 android/app/src/main/assets/scripts/main.js
 android/app/src/main/assets/scripts/main.js.meta.json
 android/gradle/wrapper/gradle-wrapper.jar
+# CI shards download the producer's prebuilt runtime here; untracked, it marks parity reports dirty.
+android/prebuilt/
 *.apk
 *.aab
 

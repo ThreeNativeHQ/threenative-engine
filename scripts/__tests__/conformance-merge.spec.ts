@@ -80,7 +80,7 @@ describe("mergeConformanceReports", () => {
       ["b", "pass"],
       ["c", "blocked"],
     ]);
-    expect(merged.results[2].blockedReason).toBe("TN_PARITY_ROW_EXCLUDED: excluded");
+    expect(merged.results[2]?.blockedReason).toBe("TN_PARITY_ROW_EXCLUDED: excluded");
     expect(merged.summary).toEqual({ pass: 2, fail: 0, blocked: 1, planned: 0, validated: 0 });
   });
 

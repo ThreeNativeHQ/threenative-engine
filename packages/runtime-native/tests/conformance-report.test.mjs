@@ -194,7 +194,10 @@ test("APK verification records the library digests read from the checksum-locked
   writeFileSync(bundle, "fixture bundle");
   try {
     const libraries = verifyApkBundle("fixture.apk", bundle, "fixture-java", (command, args, options) => {
-      assert.ok(args.includes("lib"));
+      assert.ok(args.includes("assets/scripts/main.js"));
+      assert.ok(args.includes("lib/x86_64/libmystral-runtime.so"));
+      assert.ok(args.includes("lib/arm64-v8a/libmystral-runtime.so"));
+      assert.ok(!args.includes("lib"));
       mkdirSync(join(options.cwd, "assets/scripts"), { recursive: true });
       writeFileSync(join(options.cwd, "assets/scripts/main.js"), "fixture bundle");
       for (const abi of ["x86_64", "arm64-v8a"]) {
@@ -203,6 +206,19 @@ test("APK verification records the library digests read from the checksum-locked
       }
       return { status: 0 };
     });
+    // A single-ABI build only needs and verifies its own runtime library.
+    const single = verifyApkBundle("fixture.apk", bundle, "fixture-java", (command, args, options) => {
+      assert.deepEqual(args.slice(-2), [
+        "assets/scripts/main.js",
+        "lib/x86_64/libmystral-runtime.so",
+      ]);
+      mkdirSync(join(options.cwd, "assets/scripts"), { recursive: true });
+      writeFileSync(join(options.cwd, "assets/scripts/main.js"), "fixture bundle");
+      mkdirSync(join(options.cwd, "lib", "x86_64"), { recursive: true });
+      writeFileSync(join(options.cwd, "lib", "x86_64", "libmystral-runtime.so"), "x86_64");
+      return { status: 0 };
+    }, ["x86_64"]);
+    assert.deepEqual(Object.keys(single), ["x86_64"]);
     assert.match(libraries.x86_64, /^[0-9a-f]{64}$/u);
     assert.match(libraries["arm64-v8a"], /^[0-9a-f]{64}$/u);
     assert.notEqual(libraries.x86_64, libraries["arm64-v8a"]);

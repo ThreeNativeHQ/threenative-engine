@@ -535,7 +535,7 @@ async function probeEngineServer(target: string): Promise<void> {
     expect(detail.constraints.join(" ")).toContain("queues");
     expect(detail.overrides).toEqual(
       expect.arrayContaining([
-        "connectTimeoutMs, maxReliableMessageBytes, maxQueuedReliableBytes, and maxQueuedDatagrams are named per-connection limits",
+        "transport, connectTimeoutMs, maxReliableMessageBytes, maxQueuedReliableBytes, and maxQueuedDatagrams are named per-connection limits",
       ]),
     );
   } finally {

@@ -53,6 +53,11 @@ export interface IAssetCache {
   readonly report: IAssetCacheReport;
   /** Bytes for `url`, from disk when present and from the network otherwise. */
   fetchBytes(url: string, priority?: AssetPriority, expectedBytes?: number): Promise<ArrayBuffer>;
+  /**
+   * Whether `url`'s last read came from disk (`hit`) or the network after a lookup (`miss`);
+   * undefined when this cache never looked it up (disabled, or a read it did not serve).
+   */
+  outcomeOf(url: string): "hit" | "miss" | undefined;
   /** Raise a download still in flight to `priority`. A url with no download in flight is a no-op. */
   promote(url: string, priority: AssetPriority): void;
   /** Warm the disk with these files. Resolves when every request settles. */
@@ -245,6 +250,8 @@ export function createAssetCache(options: IAssetCacheOptions = {}): IAssetCache 
   let persistAsked = false;
   let hits = 0;
   let misses = 0;
+  /** The last lookup per canonical url, for the opt-in startup trace (PRD-991). One entry a file. */
+  const outcomes = new Map<string, "hit" | "miss">();
   let bytesOnDisk = 0;
   let measured = false;
   let bytesTotal = 0;
@@ -480,6 +487,7 @@ export function createAssetCache(options: IAssetCacheOptions = {}): IAssetCache 
         const cached = await readWhole(cache, url, expectedBytes, key);
         if (cached !== undefined) {
           hits += 1;
+          outcomes.set(key, "hit");
           return cached;
         }
       } catch {
@@ -489,6 +497,7 @@ export function createAssetCache(options: IAssetCacheOptions = {}): IAssetCache 
       }
     }
     misses += 1;
+    outcomes.set(key, "miss");
     // Read at enqueue time, not at call time: a `now` caller may have promoted this request while
     // it was still reading the disk.
     const buffer = await enqueue(url, request.priority, expectedBytes);
@@ -762,6 +771,7 @@ export function createAssetCache(options: IAssetCacheOptions = {}): IAssetCache 
       };
     },
     fetchBytes,
+    outcomeOf: (url) => outcomes.get(canonicalUrl(url)),
     promote: (url, priority) => {
       if (requests.has(canonicalUrl(url))) void fetchBytes(url, priority).catch(() => undefined);
     },

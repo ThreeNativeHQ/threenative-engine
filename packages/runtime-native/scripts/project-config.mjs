@@ -1,0 +1,69 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+/** Finds the create-threenative package.json in the project's own node_modules chain. */
+function findThreenativeManifest(root) {
+  // Search the project's node_modules chain only: `createRequire(...).resolve` also sees the
+  // build host's NODE_PATH, so a checkout's hoisted package could validate a project that has none.
+  for (let directory = root; ; directory = dirname(directory)) {
+    const candidate = join(directory, 'node_modules', 'create-threenative', 'package.json');
+    if (existsSync(candidate)) return candidate;
+    // A fixture that lives inside this package resolves create-threenative through Node's package
+    // self-reference; that is the project's own node_modules chain, not the build host's.
+    const own = join(directory, 'package.json');
+    if (existsSync(own)) {
+      try {
+        if (JSON.parse(readFileSync(own, 'utf8')).name === 'create-threenative') return own;
+      } catch {
+        // A malformed ancestor manifest is not this project's loader; keep walking.
+      }
+    }
+    if (dirname(directory) === directory) return undefined;
+  }
+}
+
+/**
+ * Loads a game project's `threenative.config.ts` through the loader `threenative build`, the Vite
+ * plugin and `threenative doctor` use: `loadConfig` from the project's own `create-threenative`.
+ * A native bundle writes the project init record (`globalThis.__TN_INIT__`, which `game.start()`
+ * checks) only from the config this returns. A file that exists but fails to parse, throws, or
+ * fails validation stops the build with that loader's `TN_CONFIG_*` error.
+ *
+ * The loader is resolved from the project, not imported by this package: create-threenative
+ * already runs these scripts, and a dependency back would be a cycle. A project with no
+ * create-threenative is not a create-threenative project, so it is refused by name.
+ */
+export async function loadProjectConfig(project) {
+  const root = resolve(project);
+  if (!existsSync(join(root, 'threenative.config.ts'))) {
+    throw new Error(
+      `TN_CONFIG_MISSING: '${root}' has no threenative.config.ts, and a game does not build or start without it. Scaffold a project with \`npm create threenative@latest my-game\` and build with \`threenative build\`.`,
+    );
+  }
+  const manifestPath = findThreenativeManifest(root);
+  if (manifestPath === undefined) {
+    throw new Error(
+      `TN_CONFIG_LOADER_MISSING: '${root}' has a threenative.config.ts but no create-threenative that can load it, so the config cannot be validated. Install it in the project (\`npm install -D create-threenative@latest\`), or scaffold with \`npm create threenative@latest my-game\`, then build with \`threenative build\`.`,
+    );
+  }
+  // An installed but broken loader is its own failure, with its cause: "install it" would mislead.
+  let loader;
+  try {
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    const entry = manifest.exports?.['.']?.import ?? manifest.main;
+    loader = await import(pathToFileURL(join(dirname(manifestPath), entry)).href);
+  } catch (error) {
+    throw new Error(
+      `TN_CONFIG_LOADER_FAILED: the create-threenative at '${dirname(manifestPath)}' did not load, so '${root}/threenative.config.ts' cannot be validated: ${error instanceof Error ? error.message : String(error)}. Reinstall it (in an engine checkout, rebuild it: \`pnpm --filter create-threenative build\`).`,
+      { cause: error },
+    );
+  }
+  const { loadConfig } = loader;
+  if (typeof loadConfig !== 'function') {
+    throw new Error(
+      `TN_CONFIG_LOADER_MISSING: the create-threenative at '${dirname(manifestPath)}' exports no loadConfig, so it is too old to validate '${root}/threenative.config.ts' for a native build. Update it (\`npm install -D create-threenative@latest\`; in an engine checkout, \`pnpm --filter create-threenative build\`).`,
+    );
+  }
+  return loadConfig(root);
+}

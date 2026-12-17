@@ -1875,6 +1875,19 @@
       "required": true
     },
     {
+      "id": "renderer-compat-surface",
+      "title": "a write to an unported renderer field warns once and keeps the value; computeTangents answers",
+      "category": "runtime",
+      "status": "implemented",
+      "scene": "conformance/scenes/shared/renderer-compat-surface.js",
+      "tolerance": {
+        "pixelMismatchRatio": 0.01,
+        "perceptualDeltaE": 3.0
+      },
+      "desktopGate": true,
+      "required": true
+    },
+    {
       "id": "91-frame-upload-stream",
       "title": "steady-state frame upload stream",
       "category": "runtime",

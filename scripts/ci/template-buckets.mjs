@@ -7,49 +7,55 @@ import { templateNames } from "../lib/repo-inventory.mjs";
 
 export const MAX_TEMPLATE_BUCKETS = 8;
 const TARGET_TEMPLATES_PER_BUCKET = 5;
-// Setup cost of scaffolding/checking/parity one kit, on top of its scenario files. A kit missing
-// from the table below counts as setup only.
-const KIT_SETUP_WEIGHT = 4;
-// Playtest files each shipped kit carried at 2026-12; only balances wall time across buckets and
-// never decides what runs, so a stale entry costs seconds, not coverage.
+// Setup cost of scaffolding/checking/parity one kit, plus its share of the bucket's shared setup.
+// Measured across the 2026-12 template boards: parity is ~50-60 s per kit and checkout/install/
+// scaffold/check ~90 s per bucket, so 80 s per kit balances the per-kit overhead against the
+// scenario wall time below.
+const KIT_SETUP_WEIGHT = 80;
+// Measured nonvisual scenario wall seconds per kit at the batch pool's four concurrent contexts
+// (sum of each scenario's `totalMs` / 4, from the 2026-12 template boards: run 49646963767 and the
+// preceding board). Counting scenario files under-weighted a few heavy kits (shooter/farming/
+// collectathon held 10-20 min each while light kits held 1-3 min) and left 25-33 minute buckets.
+// This only balances wall time across buckets and never decides what runs, so a stale entry costs
+// seconds, not coverage.
 const KIT_SCENARIO_WEIGHT = {
-  shooter: 39,
-  "platform-fighter": 31,
-  starter: 27,
-  collectathon: 24,
-  rpg: 22,
-  "survival-crafting": 22,
-  platformer: 21,
-  "survival-horror": 21,
-  "car-combat": 19,
-  "open-world": 19,
-  racing: 19,
-  adventure: 18,
-  farming: 18,
-  flight: 17,
-  rain: 17,
-  "tomb-explorer": 17,
-  kart: 16,
-  puzzle: 16,
-  rhythm: 16,
-  "board-party": 15,
-  "arena-fighter": 14,
-  metroidvania: 14,
-  "turn-based-tactics": 14,
-  "military-shooter": 13,
-  "rail-shooter": 13,
-  roguelike: 13,
-  "tower-defense": 13,
-  "action-rpg": 12,
-  "planet-platformer": 12,
-  "squad-commander": 12,
-  stealth: 11,
-  "portal-puzzle": 11,
-  rts: 10,
-  sailing: 9,
-  minimal: 8,
-  snow: 7,
-  runner: 6,
+  shooter: 607,
+  farming: 484,
+  collectathon: 476,
+  "platform-fighter": 402,
+  flight: 305,
+  rhythm: 291,
+  "open-world": 289,
+  "survival-crafting": 288,
+  "survival-horror": 277,
+  rpg: 275,
+  "car-combat": 236,
+  racing: 210,
+  "board-party": 201,
+  metroidvania: 195,
+  "turn-based-tactics": 191,
+  "tomb-explorer": 190,
+  platformer: 189,
+  kart: 182,
+  adventure: 175,
+  "arena-fighter": 168,
+  "military-shooter": 163,
+  "squad-commander": 145,
+  rts: 124,
+  stealth: 123,
+  puzzle: 118,
+  "action-rpg": 117,
+  "planet-platformer": 110,
+  "tower-defense": 83,
+  "portal-puzzle": 76,
+  "rail-shooter": 73,
+  roguelike: 66,
+  runner: 33,
+  rain: 31,
+  minimal: 23,
+  snow: 18,
+  sailing: 14,
+  starter: 10,
 };
 
 function templateWeight(template) {
@@ -131,6 +137,8 @@ export function templateBucketsFor(templates) {
   const include = section()
     .include.map((entry) => ({
       bucket: entry.bucket,
+      // Artifact names reject `/`; keep the job-name bucket id and give uploads a safe sibling.
+      artifact: entry.bucket.replace("/", "-"),
       templates: entry.templates.filter((template) => owed.has(template)),
     }))
     .filter((entry) => entry.templates.length > 0);
