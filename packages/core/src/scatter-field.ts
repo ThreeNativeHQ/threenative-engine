@@ -444,7 +444,7 @@ export class ScatterField3D extends Group {
           `ScatterField3D.place returned scale ${out.scale} and yaw ${out.yaw} at (${wx}, ${wz}); both must be finite and the scale positive.`,
         );
       priority[k] = q / total;
-      scratchPosition.set(out.x, out.y, out.z);
+      scratchPosition.set(out.x - ox, out.y, out.z - oz);
       scratchScale.setScalar(out.scale);
       if (this.alignToGround) {
         normal.set(-dx, 1, -dz).normalize();
