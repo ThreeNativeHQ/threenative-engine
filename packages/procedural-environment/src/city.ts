@@ -236,11 +236,46 @@ function apex(errors: string[] = [], hostArrays = false): IApex {
 /** Export a static kit mesh with the isolated Node-compatible exporter, without loading city maps. */
 export async function exportStaticGlb(group: Object3D): Promise<Uint8Array> {
   const errors: string[] = [];
+  shareEquivalentMaterials(group);
   // The exporter uses instanceof to choose the glTF accessor type.
   const kit = apex(errors, true);
   const bytes = await new kit.GLTFExporter().parseAsync(group, { binary: true });
   if (errors.length) throw new Error(`Could not export "${group.name}": ${errors.join("; ")}`);
   return new Uint8Array(bytes);
+}
+
+/**
+ * Repeated pieces carry a material per copy: the riverside district holds 641 materials for 40
+ * looks, and the exporter merges metalness/roughness maps and encodes textures once per material
+ * object (847 canvases, 6.3 GB of its export's 7.9 GB peak). Materials that export identically are
+ * shared before export, so one look costs one merge and one encode.
+ */
+function shareEquivalentMaterials(group: Object3D): void {
+  const textureIds = new Map<object, number>();
+  const textureId = (texture: IVmTexture | null | undefined): number | null => {
+    if (texture === null || texture === undefined) return null;
+    let id = textureIds.get(texture);
+    if (id === undefined) {
+      id = textureIds.size;
+      textureIds.set(texture, id);
+    }
+    return id;
+  };
+  const canonical = new Map<string, IVmMaterial>();
+  const share = (material: IVmMaterial): IVmMaterial => {
+    const key = materialSignature(material, textureId);
+    const existing = canonical.get(key);
+    if (existing !== undefined) return existing;
+    canonical.set(key, material);
+    return material;
+  };
+  group.traverse((object) => {
+    const mesh = object as IVmMesh;
+    if (mesh.isMesh !== true || mesh.material === undefined) return;
+    mesh.material = Array.isArray(mesh.material)
+      ? mesh.material.map((material) => share(material))
+      : share(mesh.material);
+  });
 }
 
 /** The 75 modules of the vendored Apex City Kit, in the page's order. */
