@@ -78,7 +78,7 @@ else()
     target_compile_options(tn_engine_foundation PUBLIC -fwasm-exceptions)
     target_link_options(tn_engine_foundation PUBLIC -fwasm-exceptions)
 endif()
-target_include_directories(tn_engine_foundation PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(tn_engine_foundation PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
 # Scene graph, transforms and cameras (PRD-508 phases 1-2): Object3D, the node classes and the two
 # projection cameras, on the ported math classes. Portable, so it joins the Wasm core.
