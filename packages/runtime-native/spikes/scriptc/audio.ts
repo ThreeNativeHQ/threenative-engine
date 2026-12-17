@@ -297,11 +297,13 @@ export class AudioBus {
   pause(): void {
     this.held = true;
     playerAudioHold(this.id, true);
+    console.log(`TN_AUDIO_BUS ${this.id} paused`);
   }
   resume(): void {
     this.held = false;
     this.pending.clear();
     playerAudioHold(this.id, false);
+    console.log(`TN_AUDIO_BUS ${this.id} live`);
   }
   stop(): void {
     this.pending.clear();
@@ -342,6 +344,8 @@ export class AudioBus {
     this.compressor = c;
     this.id = playerAudioBus();
     if (!this.id) throw new Error("TN_PLAYER_AUDIO_DEVICE");
+    // The lockstep runner's \`audio.silent\`: every live bus paused, and at least one bus.
+    console.log(`TN_AUDIO_BUS ${this.id} live`);
     if (c) playerAudioCompress(this.id, c.threshold, c.knee, c.ratio, c.attack, c.release);
     this.setCamera(options.camera);
     buses.add(this);
@@ -502,7 +506,10 @@ export class AudioBus {
     buses.delete(this);
     this.live = [];
     this.pending.clear();
-    if (this.id) playerAudioDispose(this.id);
+    if (this.id) {
+      playerAudioDispose(this.id);
+      console.log(`TN_AUDIO_BUS ${this.id} gone`);
+    }
     this.id = 0;
   }
 }

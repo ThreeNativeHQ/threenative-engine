@@ -15,19 +15,22 @@ function linkEntries(source, destination) {
   }
 }
 
-export async function packageHud(sourceGame) {
-  const root=resolve(sourceGame,"../..");
+async function gameConfig(root) {
   const {loadConfig}=await tsImport("../../../create-threenative/src/config.ts",import.meta.url);
   // loadConfig generates an ESM file beside the config. Keep the original
   // scaffold read-only while preserving its relative imports.
   const mirror=mkdtempSync(join(tmpdir(),"tn-scriptw-config-"));
-  let config;
   try {
     linkEntries(root,mirror);
-    config=await loadConfig(mirror);
+    return await loadConfig(mirror);
   } finally {
     rmSync(mirror,{recursive:true,force:true});
   }
+}
+
+export async function packageHud(sourceGame) {
+  const root=resolve(sourceGame,"../..");
+  const config=await gameConfig(root);
   if(config.ui.renderer==="native"){
     // A configured native game can still have a separate UI. Do not omit it.
     if(existsSync(join(root,"src/ui"))){
@@ -142,6 +145,10 @@ export TN_SCRIPTW_WINDOW="${"${TN_SCRIPTW_WINDOW:-1920x1080}"}"
 ${hud ? 'export TN_SCRIPTW_UI="$dir/ui"' : "unset TN_SCRIPTW_UI"}
 export TN_PLAYER_ASSETS="$dir/assets"
 export TN_GAME='${gameName(sourceGame).replace(/[^\w@./-]/g,"")}'
+# As the V8 launcher: fullscreen unless \`display.fullscreen: false\`; --fullscreen and --windowed win.
+: "\${TN_PLAYER_FULLSCREEN:=${(await gameConfig(root)).display?.fullscreen===false?0:1}}"
+for arg in "$@"; do case $arg in --fullscreen) TN_PLAYER_FULLSCREEN=1;; --windowed) TN_PLAYER_FULLSCREEN=0;; esac; done
+export TN_PLAYER_FULLSCREEN
 exec "$dir/tn-scriptw-player"
 `,{mode:0o755});
     return launcher;

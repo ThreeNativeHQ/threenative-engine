@@ -39,13 +39,15 @@ extern "C" tn_handle_t bind_handle(double id);
 
 using namespace tn::engine;
 
-// The two qualification surfaces are fixed for the lifetime of the player.
+// The surface is fixed for the lifetime of the player: any 16:9 size, as a playtest viewport asks.
 extern "C" uint32_t playerSurfaceSize() {
     const char* mode = flags::read<flags::ScriptwWindow>();
     if (!mode) return 128;
-    if (!std::strcmp(mode, "1920x1080")) return 1920;
-    if (!std::strcmp(mode, "1280x720")) return 1280;
-    std::fprintf(stderr, "TN_SCRIPTW_WINDOW expects 1920x1080 or 1280x720\n");
+    unsigned width = 0, height = 0;
+    char tail = 0;
+    if (std::sscanf(mode, "%ux%u%c", &width, &height, &tail) == 2 && width >= 64 && width <= 16384 &&
+        width % 16 == 0 && height == width * 9 / 16) return width;
+    std::fprintf(stderr, "TN_SCRIPTW_WINDOW expects a 16:9 WIDTHxHEIGHT with WIDTH a multiple of 16, got %s\n", mode);
     std::exit(2);
 }
 extern "C" uint32_t playerSurfaceHeight() {
@@ -260,6 +262,11 @@ struct Desktop {
             if (mode && mode->w == static_cast<int>(size) && mode->h == static_cast<int>(playerSurfaceHeight()))
                 flags |= SDL_WINDOW_FULLSCREEN;
         }
+        // TN_PLAYER_FULLSCREEN, as the V8 player reads it (run.cpp): the launcher sets it from
+        // `display.fullscreen`, and --fullscreen or --windowed override it.
+        if (const char* full = flags::read<flags::PlayerFullscreen>();
+            full && (std::strcmp(full, "1") == 0 || std::strcmp(full, "on") == 0))
+            flags |= SDL_WINDOW_FULLSCREEN;
         window = SDL_CreateWindow("ThreeNative Scriptw", size, playerSurfaceHeight(), flags);
         if (!window) throw std::runtime_error(SDL_GetError());
         if (flags & SDL_WINDOW_FULLSCREEN) SDL_SyncWindow(window);
@@ -952,7 +959,12 @@ extern "C" uint32_t playerWebUi(const uint8_t* bytes, size_t length) {
 }
 extern "C" int32_t playerWebUiTake(uint8_t* out, size_t capacity) {
     static std::string held;
-    if (held.empty() && !mystral::platform::takeUiMessage(held)) return -1;
+    // The host's own frames stay here, as in the V8 player: hit regions decide which clicks the
+    // page gets, so a page whose regions never land here can never be clicked.
+    while (held.empty()) {
+        if (!mystral::platform::takeUiMessage(held)) return -1;
+        if (mystral::platform::applyUiHitRegionsFrame(held) || mystral::platform::applyUiFullscreenFrame(held)) held.clear();
+    }
     if (held.size() > capacity) return -static_cast<int32_t>(held.size()) - 2;
     std::memcpy(out, held.data(), held.size());
     const auto size = static_cast<int32_t>(held.size());
@@ -1148,8 +1160,29 @@ extern "C" uint32_t playerPresent() try {
         mystral::platform::UiOverlayFrame ui;
 #ifdef TN_SCRIPTW_WEB_UI
         // WebKit paints on its own thread: compose its newest frame when there is one, as V8 does.
-        if (mystral::platform::uiOverlayFrame(ui))
+        static uint64_t uiCounter = 0, readyCounter = 0;
+        static bool armed = false, revealed = false;
+        static std::chrono::steady_clock::time_point readyAt;
+        if (mystral::platform::uiOverlayFrame(ui)) {
             playerRenderer().renderer.setOverlay(ui.pixels, ui.width, ui.height, ui.counter, ui.stride, !ui.isRgba);
+            uiCounter = ui.counter;
+        }
+        // On the web the page is the first paint, so the world never shows without its UI. Hold the
+        // window until the page has said tn:ready and a frame painted after that is composed. The
+        // 500 ms fallback keeps a page that paints nothing new from holding the window forever.
+        if (!revealed) {
+            const auto now = std::chrono::steady_clock::now();
+            if (!armed && mystral::platform::uiReadyIntentReceived()) {
+                armed = true;
+                readyCounter = uiCounter;
+                readyAt = now;
+            }
+            revealed = armed && (uiCounter > readyCounter || now - readyAt > std::chrono::milliseconds(500));
+            if (!revealed) {
+                SDL_Delay(4);
+                return 1;
+            }
+        }
 #else
         if (!mystral::platform::uiOverlayFrame(ui)) return 0;
         playerRenderer().renderer.setOverlay(ui.pixels, ui.width, ui.height, ui.counter, ui.stride, !ui.isRgba);
