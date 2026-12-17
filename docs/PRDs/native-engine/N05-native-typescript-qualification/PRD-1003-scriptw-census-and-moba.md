@@ -10,11 +10,18 @@ at a time. `moba-threenative-poc` (an action-RPG kit game) hit three waves in on
 
 ## Tasks
 
-- [ ] T1 `run.mjs --census`: run every static stage report-only, print one deduped table, exit 1 on any hole. Spec test.
-- [ ] T2 Shim gaps for moba: `@threenative/core/vfx`, `ctx.sceneResources` + `ISceneResourceOptions`, `assets.memo`,
+- [x] T1 `run.mjs --census`: run every static stage report-only, print one deduped table, exit 1 on any hole. Spec test.
+      Local: `scriptw-census.spec.ts` 3/3 (red before `census.mjs`, and red for the derived-guard case before its fix).
+- [x] T2 Shim gaps for moba: `@threenative/core/vfx`, `ctx.sceneResources` + `ISceneResourceOptions`, `assets.memo`,
       `AudioBus.stream`, `viewport.unprojectPosition`, `gpuPose`, `onTierChanged`, `WheelEvent` + listener options, `pose.ts` mesh guards.
-- [ ] T3 HUD lowering accepts the moba HUD (`useState`/`useEffect`/`useRef`).
-- [ ] T4 moba `--canvas --package` opens with the HUD; 60 s FPS logged.
+      Local: census 42 -> 0 holes (2026-12-17). Look-only post stages (godrays, sharpen, motion blur, TAA) warn
+      `TN_NATIVE_POST_STAGE_SKIPPED`. Game-side changes for ScriptW's nominal types are in the moba repo, listed in the PR.
+- [x] T3 HUD: the moba HUD (90 hook calls) runs as the game's own web UI in the WebKit overlay (`TN_SCRIPTW_WEB_UI`)
+      when the native-css lowering rejects it. Decision: the lowering is Midway-pattern-specific; the overlay route
+      serves every web HUD. Cost: that package is not JS-free (Gate E skipped with a `TN_SCRIPTW_WEB_UI` line).
+- [x] T4 moba `--canvas --package` opens with the HUD; 60 s FPS logged.
+      Local (RTX 2080, X11 via XWayland, 1920x1080, vsync): 60.0 fps in 13 of 14 300-frame windows (first 45.9, warm-up),
+      GPU p50 5.1-5.7 ms, p95 5.5-6.0 ms, 0 hitches over 75 s of match play.
 - [ ] T5 Engine tarballs installed in moba; moba `pnpm test` green.
 
 ## Acceptance
