@@ -44,14 +44,17 @@ describe("run-arm.sh", () => {
   it.skipIf(!canJailArm)("stops every process the arm started before it returns", () => {
     root = makeTempDirSync("run-arm-");
     // Inside --unshare-pid a recorded $! is namespace-local, not a host PID; mark the child's
-    // command line and look for that marker in the host's own /proc instead.
+    // command line and look for that marker in the host's own /proc instead. The child writes a
+    // ready file so the stub exits only after a long-lived shell carrying ${marker} is running;
+    // `sh -c 'sleep 300'` would tail-exec sleep and drop the marker from its cmdline.
     const marker = `tn-run-arm-child-${process.pid}-${Date.now()}`;
+    const ready = path.join(root, "game", "child-ready");
     mkdirSync(path.join(root, "leanpi", "bin"), { recursive: true });
     writeFileSync(path.join(root, "leanpi", "package.json"), "{}");
     const stub = path.join(root, "leanpi", "bin", "leanpi");
     writeFileSync(
       stub,
-      `#!/bin/sh\n[ "$1" = trust ] && exit 0\nsh -c 'sleep 300' ${marker} &\nexit 0\n`,
+      `#!/bin/sh\n[ "$1" = trust ] && exit 0\nsh -c 'echo ready > "${ready}"; sleep 300; exit 0' ${marker} &\nuntil [ -f "${ready}" ]; do :; done\nexit 0\n`,
     );
     chmodSync(stub, 0o755);
     mkdirSync(path.join(root, "xdg", "leanpi"), { recursive: true });
@@ -271,10 +274,14 @@ describe("run-arm.sh", () => {
   // Without a PID namespace the arm's `/proc` lists host processes and their command lines, including
   // other lanes' checkouts and proof runs (wm-platformer-9 saw prd996-template's playtests and got
   // distracted). `--unshare-pid` gives the jail a /proc of only its own processes.
-  it.skipIf(!canJailArm)("hides host processes from the arm", () => {
+  it.skipIf(!canJailArm)("hides host processes from the arm", async () => {
     root = makeTempDirSync("run-arm-");
     const marker = `tn-run-arm-process-${process.pid}`;
-    const outside = spawn("sleep", ["300", marker], { stdio: "ignore" });
+    // GNU sleep rejects a trailing marker as an invalid duration and exits at once; keep a
+    // long-lived node process whose own argv carries the marker.
+    const outside = spawn(process.execPath, ["-e", "setTimeout(() => {}, 300_000)", marker], {
+      stdio: "ignore",
+    });
     const seen = path.join(root, "game", "seen.txt");
     const stub = path.join(root, "leanpi", "bin", "leanpi");
     mkdirSync(path.dirname(stub), { recursive: true });
@@ -289,6 +296,11 @@ describe("run-arm.sh", () => {
     writeFileSync(path.join(root, "game", "package.json"), "{}");
 
     try {
+      for (let i = 0; i < 100 && pidsWithMarker(marker).length === 0; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(outside.exitCode).toBeNull();
+      expect(pidsWithMarker(marker)).not.toEqual([]);
       spawnSync("bash", [SCRIPT, path.join(root, "game"), path.join(root, "out")], {
         env: {
           ...process.env,
