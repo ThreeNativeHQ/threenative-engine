@@ -21,7 +21,7 @@ Use core's existing `ctx.assets.memo` for storage. Derive identity from generato
 
 ## Integration Ledger
 
-Generated scene load → sky setup → `packages/core/src/asset-memo.ts` → cloud textures → first environment sample and restart. Leave appearance in generated render source. [993](../asset-loading-performance/PRD-993-persistent-derived-assets.md) separately owns native persistence.
+Generated scene load → sky setup → `packages/core/src/asset-memo.ts` → cloud textures → first environment sample and restart. Leave appearance in generated render source. [993](../done/PRD-993-persistent-derived-assets.md) separately owns native persistence.
 
 ## Execution Phases
 
