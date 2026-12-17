@@ -1,6 +1,6 @@
 # Engine foundations epic
 
-**Start with [PRD-991](../BLOCKED/requires-physical-device/PRD-991-startup-critical-path.md) on native and [PRD-1001](../done/PRD-1001-player-footprint.md) phase 1 on web.** Reserve the first quiet RTX and Iris slots for [PRD-978](../performance/PRD-978-stresslab-extended-60-30-fps.md). Run the [AI control](../PRD-881-weak-model-benchmark-loop.md) on another available host.
+**Start with [PRD-991](../BLOCKED/requires-physical-device/PRD-991-startup-critical-path.md) on native and [PRD-1001](../done/PRD-1001-player-footprint.md) phase 1 on web.** Reserve the first quiet RTX and Iris slots for [PRD-978](../done/PRD-978-stresslab-extended-60-30-fps.md). Run the [AI control](../PRD-881-weak-model-benchmark-loop.md) on another available host.
 
 The goal is a lightweight engine that starts quickly, sustains its frame budget and lets an agent deliver the same playable game on web and native. This index selects existing PRDs without moving them. Their checkboxes remain authoritative. The new footprint PRD lives here.
 
@@ -18,7 +18,7 @@ Order reflects dependencies and scarce hardware. Independent work can proceed to
 | --- | --- | --- | --- |
 | 1 | [991 · Startup attribution](../BLOCKED/requires-physical-device/PRD-991-startup-critical-path.md) | Add cache outcome and parse, decode and compile spans to native asset records. Reuse the landed web trace on a dense scene. | A desktop trace explains the blocking interval and remainder. Verify restart versus persistent reuse separately on Android. |
 | 2 | [1001 · Player footprint](../done/PRD-1001-player-footprint.md) · new | Establish cold and repeat bytes for Starter and Collectathon. Measure shipped Linux packages separately. | Delivery budgets are repeatable. Finish phase 2 after the restart scenario below is available. |
-| 3 | [978 · Sustained web performance](../performance/PRD-978-stresslab-extended-60-30-fps.md) | Qualify same-build noise before the candidate on both GPUs. Trace render submission on RTX and shadow GPU time on Iris. | Meet the full fixed-quality criteria including 60/30 FPS, RTX frame-start p95 ≤20 ms and unchanged replay. The earlier 58.87/35.28 FPS trial was unqualified. |
+| 3 | [978 · Sustained web performance](../done/PRD-978-stresslab-extended-60-30-fps.md) | Qualify same-build noise before the candidate on both GPUs. Trace render submission on RTX and shadow GPU time on Iris. | Meet the full fixed-quality criteria including 60/30 FPS, RTX frame-start p95 ≤20 ms and unchanged replay. The earlier 58.87/35.28 FPS trial was unqualified. |
 | 4 | [881 · AI-built games](../PRD-881-weak-model-benchmark-loop.md) | Reproduce the platformer goal on an untouched kit before scoring the model. Run the sealed FPS brief separately. | Two consecutive valid full passes per brief. Track cost per successful game. A failing pristine control invalidates attribution to the agent. |
 | 5 | [986 · Native pacing](../native/PRD-986-native-player-holds-frame-pacing-under-os-load.md) · source P2 | Recheck the Linux shooter with priority lowering limited to known background work. | Loaded p99 ≤1.15× idle without worsening idle beyond noise. The recorded real-game ratio of 1.235 justifies earlier scheduling. Keep the source Windows work open until tested. |
 

@@ -1,6 +1,6 @@
 # PRD-978 — StressLab Extended at 60 FPS on RTX 2080 and 30 FPS on Iris Xe
 
-**Status:** IN PROGRESS — paired Extended runs measured; the formal `--qualify aa/ab` blocks (AC-1, AC-2, AC-3, AC-4, AC-6, AC-7, AC-8) remain open.
+**Status:** CLOSED by the owner on 2026-12-16, targets not met — AC-5 ticked; AC-1 to AC-4 and AC-6 to AC-8 stay open with their measured results beside them. RTX frame attribution and Iris A/A noise are recorded.
 **Priority:** P1 — Extended misses both throughput targets and the RTX frame-time budget.
 **Complexity:** 6 (MEDIUM)
 **Owner:** João · 2026-12-12
@@ -162,6 +162,10 @@ and a fresh visual judge. Geometry, motion, lighting, contact shadows and HUD mu
 intact. Record the verdict and link the PR captures. A throughput win cannot waive a failure.
 
 - [x] AC-5 [local, engine agent] The matched replay preserves gameplay and appearance through motion and camera return. proof: `node packages/playtest/dist/runner/cli.js "$SCENARIO" --url "$URL" --browser-recipe webgpu` on both builds with the Extended replay, matching state assertions and a NEUTRAL or IMPROVEMENT verdict. 2026-12-14: `stress-lab/playtests/extended-replay.playtest.json` (1280x720, `drawEvery: 1`, warmup 60 ticks, `extended-motion` at tick 300 and `extended-return` at tick 2700, asserts `stressTick >= 2700`, preset `real`, viewport 1280x720) passed on base `ded8c7a220` and cand-final `9f1b936261`, two headed WebGPU runs each (`nvidia / turing`). Fresh read-only judge: NEUTRAL on both poses, geometry, shadows, light pools and HUD intact; between-arm mean luma delta 0.006/255 (motion) and 0.03/255 (return), below the arms' own run-to-run spread (base-vs-cand meanAbs 1.325 / 1.316 versus run-to-run 0.015-0.107). Captures, contact sheets and determinism: the `prd-978-screenshots` branch (`8df770f9ff`).
+
+## Decisions
+
+- 2026-12-16, owner (João): close PRD-978 now and archive it without meeting the 60/30 FPS targets. The open boxes stay unticked as the honest record. The desktop could not hold a quiet window for the RTX A/A run (load 14 to 55 for 60 minutes). A new PRD reopens this work if StressLab throughput becomes a priority again.
 
 ## Acceptance Criteria
 
