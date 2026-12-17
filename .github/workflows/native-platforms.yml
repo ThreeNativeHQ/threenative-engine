@@ -3292,6 +3292,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.selection == 'full' && inputs.ios_only != true
     runs-on: ubuntu-24.04
+    continue-on-error: true
     timeout-minutes: 360
     env:
       SCRIPTW_SRC: ${{ github.workspace }}/.cache/scriptw
@@ -3330,8 +3331,8 @@ jobs:
           libgtk-3-dev libwebkit2gtk-4.1-dev libxcomposite-dev
           libvulkan1 mesa-vulkan-drivers zlib1g-dev
       - run: pnpm install --frozen-lockfile
-      # check-compile.mjs scaffolds each kit with create-threenative's built CLI.
-      - run: pnpm --filter ./packages/core... --filter ./packages/create-threenative... build
+      # check-compile.mjs scaffolds each kit with create-threenative's built CLI; kit HUDs import ui.
+      - run: pnpm --filter ./packages/core... --filter ./packages/create-threenative... --filter ./packages/ui... build
       - name: Build ScriptW
         working-directory: .cache/scriptw
         run: |

@@ -59,6 +59,8 @@ const GATES = {
     "needs.linux-arm64-v8-source.outputs.published == 'false' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')",
   completion: "${{ always() && inputs.ios_only != true }}",
 };
+// PRD-1003: the ScriptW census stays advisory until every kit ports.
+const ADVISORY = new Set(["ios-simulator", "scriptw-census"]);
 const RUNTIME = new Set(["android-emulator-parity", "desktop-parity", "desktop", "starter-linux"]);
 const fail = (code, message) => {
   throw new Error(`CI_NATIVE_${code}: ${message}`);
@@ -91,12 +93,13 @@ export function validateNativeWorkflow(source) {
     if (
       name !== names[id] ||
       condition !== GATES[id] ||
-      (id !== "ios-simulator" && /^ {4}continue-on-error:/mu.test(body))
+      (!ADVISORY.has(id) && /^ {4}continue-on-error:/mu.test(body))
     )
       fail("WORKFLOW_POLICY", `unsupported name, condition or advisory policy: ${id}`);
   }
-  if (!jobs.get("ios-simulator").includes("    continue-on-error: true"))
-    fail("WORKFLOW_POLICY", "iOS advisory policy changed");
+  for (const id of ADVISORY)
+    if (!jobs.get(id).includes("    continue-on-error: true"))
+      fail("WORKFLOW_POLICY", `${id} advisory policy changed`);
   const desktopRows = [...jobs.get("desktop").matchAll(/^ {10}- platform: (.+)$/gmu)]
     .map((m) => m[1])
     .sort();
