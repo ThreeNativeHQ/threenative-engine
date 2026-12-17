@@ -646,7 +646,8 @@ function meshSections(mesh: Mesh): IMeshSection[] {
 // A kit with plugin hooks stages the start after its hook loop, at another indent.
 export const nativeStart="ctx.goto(game.startScene);";
 
-export function playerEntry(out,sourceGame,ffi,frames,hud){
+export function playerEntry(out,sourceGame,ffi,frames,stagedHud){
+ let hud=stagedHud;
  const packages=fileURLToPath(new URL("../../../",import.meta.url));
  ffi.functions.push({name:"playerMerge",symbol:"playerMerge",params:["f64","bytes","u32","u32","u32","u32"],returns:"f64"});
  const kit=nativeKit(out,sourceGame,packages,join(packages,"runtime-native/spikes/scriptc/lifecycle.ts"));

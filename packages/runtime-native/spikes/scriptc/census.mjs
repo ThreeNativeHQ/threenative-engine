@@ -100,13 +100,13 @@ function owner(node) {
   return undefined;
 }
 
-const escape = (name) => name.replace(/[$]/gu, "\\$");
+const regexSafe = (name) => name.replace(/[$]/gu, "\\$");
 const calls = (text, pattern) => new RegExp(pattern, "u").test(text);
 
 /** The game names the class or function that owns the throw. */
 function named(node, gameText) {
   for (let at = node.parent; at; at = at.parent)
-    if ((ts.isClassLike(at) || ts.isFunctionDeclaration(at)) && at.name && calls(gameText, `\\b${escape(at.name.text)}\\b`))
+    if ((ts.isClassLike(at) || ts.isFunctionDeclaration(at)) && at.name && calls(gameText, `\\b${regexSafe(at.name.text)}\\b`))
       return true;
   return false;
 }
@@ -122,7 +122,7 @@ function reachable(node, gameText) {
         ts.forEachChild(n, collect);
       };
       collect(at.expression);
-      const passed = [...read].some((name) => calls(gameText, `\\b${escape(name)}\\s*:`));
+      const passed = [...read].some((name) => calls(gameText, `\\b${regexSafe(name)}\\s*:`));
       return passed && named(node, gameText);
     }
     if (ts.isFunctionLike(at)) break;
@@ -131,9 +131,9 @@ function reachable(node, gameText) {
   let fn;
   for (let at = node.parent; at && !fn; at = at.parent) if (ts.isFunctionLike(at)) fn = at;
   const cls = fn && ts.isClassLike(fn.parent) ? fn.parent.name?.text : undefined;
-  if (fn && ts.isConstructorDeclaration(fn)) return !!cls && calls(gameText, `\\bnew\\s+${escape(cls)}\\b`);
+  if (fn && ts.isConstructorDeclaration(fn)) return !!cls && calls(gameText, `\\bnew\\s+${regexSafe(cls)}\\b`);
   const name = fn?.name && ts.isIdentifier(fn.name) ? fn.name.text : undefined;
   if (!name) return false;
-  if (cls) return calls(gameText, `\\b${escape(cls)}\\b`) && calls(gameText, `\\.${escape(name)}\\s*\\(`);
-  return calls(gameText, `(?<![.\\w$])${escape(name)}\\s*\\(`);
+  if (cls) return calls(gameText, `\\b${regexSafe(cls)}\\b`) && calls(gameText, `\\.${regexSafe(name)}\\s*\\(`);
+  return calls(gameText, `(?<![.\\w$])${regexSafe(name)}\\s*\\(`);
 }

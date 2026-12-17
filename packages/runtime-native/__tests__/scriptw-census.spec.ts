@@ -9,16 +9,41 @@ it("parses every bindings hole the generator prints, not only the first", () => 
     "261 catalog names not bound (--list)",
   ].join("\n");
   expect(bindingHoles(stderr)).toEqual([
-    { stage: "bindings", code: "TN_NATIVE_UNSUPPORTED_ANIMATION_CLIP", where: "kit/src/render/units.ts:127", detail: "three#Group.animations" },
-    { stage: "bindings", code: "TN_NATIVE_TS_UNSUPPORTED_EXPORT", where: "kit/src/render/lighting.ts:98", detail: "three#DirectionalLight.dispose" },
+    {
+      stage: "bindings",
+      code: "TN_NATIVE_UNSUPPORTED_ANIMATION_CLIP",
+      where: "kit/src/render/units.ts:127",
+      detail: "three#Group.animations",
+    },
+    {
+      stage: "bindings",
+      code: "TN_NATIVE_TS_UNSUPPORTED_EXPORT",
+      where: "kit/src/render/lighting.ts:98",
+      detail: "three#DirectionalLight.dispose",
+    },
   ]);
 });
 
 it("dedupes holes across stages and counts them", () => {
   const census = new Census();
-  census.hole("types", "SC0001", "kit/src/a.ts:1", "Property 'memo' does not exist on type 'Assets'.");
-  census.hole("types", "SC0001", "kit/src/a.ts:1", "Property 'memo' does not exist on type 'Assets'.");
-  census.hole("hud", "TN_HUD_UNSUPPORTED", "src/ui/Hud.tsx:1", 'import { useEffect, useRef, useState } from "react";');
+  census.hole(
+    "types",
+    "SC0001",
+    "kit/src/a.ts:1",
+    "Property 'memo' does not exist on type 'Assets'.",
+  );
+  census.hole(
+    "types",
+    "SC0001",
+    "kit/src/a.ts:1",
+    "Property 'memo' does not exist on type 'Assets'.",
+  );
+  census.hole(
+    "hud",
+    "TN_HUD_UNSUPPORTED",
+    "src/ui/Hud.tsx:1",
+    'import { useEffect, useRef, useState } from "react";',
+  );
   expect(census.count).toBe(2);
   const table = census.table();
   expect(table).toContain("TN_SCRIPTW_CENSUS 2 hole(s)");
@@ -36,8 +61,9 @@ it("flags a runtime unsupported throw only when the game can reach it", () => {
 export function neverCalled() { throw new Error("TN_NATIVE_NEVER_UNSUPPORTED"); }
 export function calledBare() { throw new Error("TN_NATIVE_BARE_UNSUPPORTED"); }`;
   const game = `const c = new AnimationComposer({ root, clips, samples, rootMotion: { bone: "hips" } }); calledBare();`;
-  expect(runtimeHoles([{ file: "shim/composer.ts", text: shim }], game).map((h: { code: string }) => h.code)).toEqual([
-    "TN_NATIVE_ANIMATION_ROOT_MOTION_UNSUPPORTED",
-    "TN_NATIVE_BARE_UNSUPPORTED",
-  ]);
+  expect(
+    runtimeHoles([{ file: "shim/composer.ts", text: shim }], game).map(
+      (h: { code: string }) => h.code,
+    ),
+  ).toEqual(["TN_NATIVE_ANIMATION_ROOT_MOTION_UNSUPPORTED", "TN_NATIVE_BARE_UNSUPPORTED"]);
 });
