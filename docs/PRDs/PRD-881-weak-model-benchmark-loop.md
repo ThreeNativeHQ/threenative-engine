@@ -198,8 +198,11 @@ without a cached schema (`select.ts` `hydrate`). A `tools` hint alone fills only
   before the writable binds (so a `$HOME/bin/pnpm` shim cannot ro-bind over `$HOME`, the sandbox or
   pnpm's store); `XAUTHORITY` is bound read-only after the tmpfs mounts. Regression test:
   `keeps $HOME hidden while a pnpm shim under $HOME/bin leaves pnpm and the sandbox writable`.
-  The scope-cleanup test now finds a marked child in the host's `/proc` instead of trusting a
-  namespace-local `$!`; full `weak-model-run-arm.spec.ts` 6/6.
+  The scope-cleanup test now starts a marked long-lived shell (writing a ready file before
+  `sleep 300; exit 0`, so bash cannot tail-exec away the marker) and finds it in the host's
+  `/proc` instead of trusting a namespace-local `$!`; the PID-isolation test keeps a marked
+  long-lived node process alive and asserts the host sees it before invoking the arm. Full
+  `weak-model-run-arm.spec.ts` 6/6.
 
 ## Blocked on
 
