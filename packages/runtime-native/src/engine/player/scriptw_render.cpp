@@ -588,6 +588,25 @@ extern "C" uint32_t playerCompileIn(double rootId, double cameraId, double scene
 }
 extern "C" uint32_t playerRender(double sceneId, double cameraId) { return draw(sceneId, cameraId, false); }
 
+// core's transparent canvas layer (a canvas HUD) over this frame's output, as v8_main.cpp drawOverlay
+// draws it: its own renderer and database, no clear, no post, no tone curve.
+extern "C" uint32_t playerRenderOverlay(double sceneId, double cameraId) try {
+    auto* scene = tn::abi::objectOf(bind_handle(sceneId));
+    auto* camera = tn::abi::objectOf(bind_handle(cameraId));
+    if (!scene || !tn::binding::isObject3DClass(scene->cls) || !camera || camera->cls != "OrthographicCamera") return 0;
+    auto& renderer = playerRenderer().renderer;
+    if (!renderer.outputColorView()) return 0;
+    static RenderDatabase overlayDatabase;
+    Renderer& target = renderer.overlayRenderer();
+    Renderer::PresentScope present(target, renderer.outputColorView(), WGPUTextureFormat_RGBA8Unorm);
+    overlayDatabase.render(target, *static_cast<Object3D*>(scene->ptr.get()), *static_cast<Camera*>(camera->ptr.get()), {0, 0, 0, 0});
+    for (const auto& diagnostic : overlayDatabase.diagnostics()) std::fprintf(stderr, "TN_SCRIPTW_OVERLAY: %s\n", diagnostic.c_str());
+    return 1;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "TN_SCRIPTW_OVERLAY: %s\n", error.what());
+    return 0;
+}
+
 extern "C" uint32_t playerDrawTarget(double targetId, double rootId, double cameraId) try {
     auto* target = targetOf(targetId);
     return target ? draw(rootId, cameraId, false, target) : 0;

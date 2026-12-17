@@ -126,6 +126,7 @@ export function buildRenderer(out, hud=false, audio=false) {
       { name: "playerReplayPointer", symbol: "playerReplayPointer", params: ["u32", "f64", "f64"], returns: "u32" },
       { name: "playerSurfaceSize", symbol: "playerSurfaceSize", params: [], returns: "u32" },
       { name: "playerRender", symbol: "playerRender", params: ["f64", "f64"], returns: "u32" },
+      { name: "playerRenderOverlay", symbol: "playerRenderOverlay", params: ["f64", "f64"], returns: "u32" },
     ],
     libraries: [
       glue, ...extra,
