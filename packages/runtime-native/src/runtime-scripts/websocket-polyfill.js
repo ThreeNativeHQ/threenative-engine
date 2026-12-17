@@ -37,8 +37,9 @@
   class WebSocket {
     constructor(url, protocols) {
       let href = String(url);
-      // The WHATWG constructor maps http(s) to ws(s), rejects anything else and fragments.
-      href = href.replace(/^http(s?):/i, 'ws$1:');
+      // The WHATWG constructor maps http(s) to ws(s), rejects anything else and fragments;
+      // the scheme is serialized lowercase, as the native side expects.
+      href = href.replace(/^(?:http|ws)(s?):/i, (_match, tls) => (tls ? 'wss:' : 'ws:'));
       if (!/^wss?:\/\/[^/?#]+/i.test(href)) {
         throw domError('SyntaxError', `Failed to construct 'WebSocket': The URL '${url}' is invalid.`);
       }

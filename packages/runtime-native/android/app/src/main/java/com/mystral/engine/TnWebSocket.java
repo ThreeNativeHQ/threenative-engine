@@ -62,7 +62,10 @@ final class TnWebSocket {
 
     private final int id;
     private final LinkedBlockingQueue<Frame> outbox = new LinkedBlockingQueue<>();
+    /** The connection from TCP connect on, so finish() can abort a handshake in flight. */
     private volatile Socket socket;
+    /** The upgrade succeeded and open was reported; guarded by `this` with `finished`. */
+    private volatile boolean opened;
     private volatile boolean closeSent;
     private volatile boolean finished;
 
@@ -86,11 +89,12 @@ final class TnWebSocket {
     static void close(int id, int code, String reason) {
         TnWebSocket ws = OPEN.get(id);
         if (ws == null) return;
-        if (ws.socket == null || ws.closeSent) {
+        if (!ws.opened) {
             // close() while CONNECTING fails the connection (WHATWG WebSocket close step 2).
             ws.finish(1006, "", false, "WebSocket is closed before the connection is established.");
             return;
         }
+        // A close already under way (ours or the peer's) keeps its own outcome.
         ws.queueClose(code, reason);
     }
 
@@ -132,31 +136,42 @@ final class TnWebSocket {
         try {
             URI uri = new URI(url);
             boolean secure = "wss".equalsIgnoreCase(uri.getScheme());
-            String host = uri.getHost();
-            if (host == null) throw new IOException("WebSocket URL has no host");
+            // URI keeps an IPv6 literal in brackets: the Host header wants them, a socket address not.
+            String hostHeader = uri.getHost();
+            if (hostHeader == null) throw new IOException("WebSocket URL has no host");
+            String host = hostHeader.startsWith("[") ? hostHeader.substring(1, hostHeader.length() - 1) : hostHeader;
             int port = uri.getPort() != -1 ? uri.getPort() : secure ? 443 : 80;
             if (!secure && !NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted(host)) {
                 throw new IOException("cleartext WebSocket to " + host + " is not permitted by the app's network security policy");
             }
             Socket raw = new Socket();
+            socket = raw;
+            if (finished) return;
             raw.connect(new InetSocketAddress(host, port), CONNECT_TIMEOUT_MS);
             raw.setTcpNoDelay(true);
+            // A peer that stalls in TLS or the upgrade must not hold this thread forever.
+            raw.setSoTimeout(CONNECT_TIMEOUT_MS);
             Socket s = raw;
             if (secure) {
                 SSLSocket tls = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault())
                         .createSocket(raw, host, port, true);
+                socket = tls;
                 SSLParameters parameters = tls.getSSLParameters();
                 parameters.setEndpointIdentificationAlgorithm("HTTPS");
                 tls.setSSLParameters(parameters);
                 tls.startHandshake();
                 s = tls;
             }
-            if (finished) {
-                s.close();
-                return;
+            String protocol = handshake(s, uri, hostHeader, port, secure, protocols);
+            s.setSoTimeout(0);
+            synchronized (this) {
+                // close() during the handshake already reported the failure; drop the connection.
+                if (finished) {
+                    closeQuietly();
+                    return;
+                }
+                opened = true;
             }
-            String protocol = handshake(s, uri, host, port, secure, protocols);
-            socket = s;
             Thread writer = new Thread(this::writeLoop, "tn-ws-write-" + id);
             writer.setDaemon(true);
             writer.start();
@@ -164,7 +179,7 @@ final class TnWebSocket {
             readLoop(s.getInputStream());
         } catch (Exception exception) {
             String message = exception.getMessage() == null ? exception.getClass().getSimpleName() : exception.getMessage();
-            if (socket == null) finish(1006, "", false, "WebSocket connection failed: " + message);
+            if (!opened) finish(1006, "", false, "WebSocket connection failed: " + message);
             else if (exception instanceof EOFException) finish(1006, "", false, "");
             else finish(1006, "", false, "WebSocket receive failed: " + message);
         }
@@ -179,7 +194,7 @@ final class TnWebSocket {
         boolean defaultPort = port == (secure ? 443 : 80);
         StringBuilder request = new StringBuilder()
                 .append("GET ").append(path).append(" HTTP/1.1\r\n")
-                .append("Host: ").append(host.contains(":") ? "[" + host + "]" : host)
+                .append("Host: ").append(host)
                 .append(defaultPort ? "" : ":" + port).append("\r\n")
                 .append("Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n")
                 .append("Sec-WebSocket-Key: ").append(key).append("\r\n");
@@ -272,6 +287,10 @@ final class TnWebSocket {
             boolean fin = (header[0] & 0x80) != 0;
             int opcode = header[0] & 0x0f;
             long length = header[1] & 0x7f;
+            if ((header[0] & 0x70) != 0) {
+                protocolError("reserved bits set without an extension");
+                return;
+            }
             if ((header[1] & 0x80) != 0) {
                 protocolError("server frames must not be masked");
                 return;
@@ -283,6 +302,15 @@ final class TnWebSocket {
                 readFully(in, header, 8);
                 length = 0;
                 for (int i = 0; i < 8; ++i) length = (length << 8) | (header[i] & 0xff);
+                // The most significant bit must be 0 (RFC 6455 5.2); as a signed long it reads negative.
+                if (length < 0) {
+                    protocolError("frame length has the reserved high bit set");
+                    return;
+                }
+            }
+            if (opcode >= 0x8 && (!fin || length > 125)) {
+                protocolError("fragmented or oversized control frame");
+                return;
             }
             if (length > MAX_MESSAGE_BYTES || message.size() + length > MAX_MESSAGE_BYTES) {
                 queueClose(1009, "message too big");
@@ -292,6 +320,10 @@ final class TnWebSocket {
             byte[] payload = new byte[(int) length];
             readFully(in, payload, payload.length);
             if (opcode == 0x8) {
+                if (payload.length == 1) {
+                    protocolError("close frame with a one-byte payload");
+                    return;
+                }
                 int code = payload.length >= 2 ? ((payload[0] & 0xff) << 8) | (payload[1] & 0xff) : 1005;
                 String reason = payload.length > 2 ? new String(payload, 2, payload.length - 2, StandardCharsets.UTF_8) : "";
                 // Answer the peer's close (RFC 6455 5.5.1) unless ours already went out.
@@ -361,7 +393,7 @@ final class TnWebSocket {
     }
 
     private void closeQuietly() {
-        Socket s = socket;
+        Socket s = socket;  // the raw socket while connecting, else the TLS or plain connection
         if (s == null) return;
         try {
             s.close();

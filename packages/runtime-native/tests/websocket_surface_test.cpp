@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <csignal>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -92,7 +93,7 @@ bool readExact(int fd, uint8_t* p, size_t n) {
 
 bool writeAll(int fd, const uint8_t* p, size_t n) {
     while (n > 0) {
-        const ssize_t r = ::send(fd, p, n, MSG_NOSIGNAL);
+        const ssize_t r = ::send(fd, p, n, 0);  // SIGPIPE is ignored in main (macOS has no MSG_NOSIGNAL)
         if (r <= 0) return false;
         p += r;
         n -= static_cast<size_t>(r);
@@ -175,6 +176,14 @@ void serveConnection(int fd) {
             break;
         }
         if (opcode == 0x1 && text == "drop") break;  // no close frame: abnormal closure
+        if (opcode == 0x1 && text == "huge-length") {
+            // A 64-bit length with the reserved high bit set (RFC 6455 5.2): the client must
+            // fail the connection, not allocate it.
+            const uint8_t frame[] = {0x82, 0x7f, 0x80, 0, 0, 0, 0x7f, 0xff, 0xff, 0xff};
+            writeAll(fd, frame, sizeof(frame));
+            readFrame(fd, opcode, payload);  // the client's 1002 close, if any
+            break;
+        }
         if (opcode == 0x1 || opcode == 0x2) sendFrame(fd, opcode, payload);
     }
     ::close(fd);
@@ -251,6 +260,11 @@ constexpr const char* kScript = R"JS((async () => {
   check('text', (await textEcho).data === 'héllo');
 
   // bufferedAmount: grows synchronously with an 8 MiB send, drains to zero once echoed.
+  // bufferedAmount falls between tasks, never inside send(), even when the bytes left at once.
+  const smallEcho = next(ws, 'message');
+  ws.send(new Uint8Array(10));
+  check('buffered-sync', ws.bufferedAmount === 10);
+  await smallEcho;
   const big = new Uint8Array(8 * 1024 * 1024);
   for (let i = 0; i < big.length; i += 4096) big[i] = (i / 4096) & 0xff;
   const bigEcho = next(ws, 'message');
@@ -289,6 +303,15 @@ constexpr const char* kScript = R"JS((async () => {
   const ce3 = await closed3;
   check('abnormal-close', ce3.code === 1006 && ce3.wasClean === false);
 
+  // A frame length with the reserved high bit set fails the connection: error, then 1006.
+  const ws5 = await open(base + '/echo');
+  const order5 = [];
+  ws5.onerror = () => order5.push('error');
+  const closed5 = next(ws5, 'close');
+  ws5.send('huge-length');
+  const ce5 = await closed5;
+  check('huge-length', ce5.code === 1006 && ce5.wasClean === false && order5.join(',') === 'error');
+
   // send() before open throws; a refused connect reports error then close 1006.
   const refused = new WebSocket(`ws://127.0.0.1:${globalThis.__wsClosedPort}/`);
   check('send-connecting', throwsName(() => refused.send('x'), 'InvalidStateError'));
@@ -305,6 +328,7 @@ constexpr const char* kScript = R"JS((async () => {
 }  // namespace
 
 int main() {
+    std::signal(SIGPIPE, SIG_IGN);  // a peer that hangs up must not kill the test
     const int port = startServer();
     if (port == 0) {
         std::cerr << "could not start loopback websocket server\n";

@@ -7,11 +7,13 @@
  * Android backend: `TnWebSocket.java` (RFC 6455 over the platform's TLS), reached
  * over JNI; its threads report through a locked queue drained here (PRD-989 phase 2).
  *
- * Desktop backend: libcurl WebSocket. Each socket is one easy handle with
- * CURLOPT_CONNECT_ONLY = 2 on a shared multi handle, so DNS, TCP, TLS and the
- * HTTP upgrade run without blocking the game thread. libcurl requires a
- * connect-only handle to stay on the multi handle while curl_ws_send and
- * curl_ws_recv use it, so a handle leaves only when its socket finishes.
+ * Desktop backend: RFC 6455 framing over a libcurl connection. Each socket is
+ * one easy handle with CURLOPT_CONNECT_ONLY = 1 on a shared multi handle, so
+ * DNS, TCP and TLS (certificate and host checks included) run without blocking
+ * the game thread; the HTTP upgrade and the frames then go through
+ * curl_easy_send and curl_easy_recv. libcurl's own ws API is not used: the
+ * libcurl the Linux and macOS builds link (Ubuntu 24.04 8.5.0, Apple 8.7.1) is
+ * built without it.
  */
 
 #include "mystral/websocket/websocket.h"
@@ -32,6 +34,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <cstdint>
@@ -41,6 +44,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -79,51 +83,128 @@ bool g_hasDispatch = false;
 
 #if !defined(MYSTRAL_HTTP_ANDROID)
 // ---------------------------------------------------------------------------
-// Desktop backend: libcurl
+// Desktop backend: RFC 6455 over a libcurl connection
 // ---------------------------------------------------------------------------
 
 // Bounded receive work per socket per frame, so a flood cannot stall a frame.
-constexpr int kRecvCallsPerTick = 512;
+constexpr int kRecvCallsPerTick = 64;
+constexpr size_t kRecvChunkBytes = 64u * 1024u;
+constexpr size_t kMaxHandshakeBytes = 16u * 1024u;
+// The HTTP upgrade must finish this long after TCP and TLS are up.
+constexpr auto kUpgradeTimeout = std::chrono::seconds(30);
+constexpr char kAcceptGuid[] = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+
+enum class Phase { Connecting, Upgrading, Open };
 
 struct Outbound {
-    std::vector<uint8_t> bytes;
-    unsigned flags;
+    std::vector<uint8_t> bytes;  // a whole frame, or the raw upgrade request
+    size_t payload = 0;          // bytes of it counted in bufferedAmount
     size_t offset = 0;
 };
 
 struct Socket {
     CURL* easy = nullptr;
-    curl_slist* headers = nullptr;
-    bool open = false;
-    bool closeQueued = false;     // our close frame is queued or sent; sends are refused
+    Phase phase = Phase::Connecting;
+    bool closeQueued = false;  // our close frame is queued or sent; sends are refused
     bool done = false;
-    Clock::time_point closeDeadline{};
+    Clock::time_point deadline{};  // upgrade deadline, then close-handshake deadline
     std::deque<Outbound> out;
-    size_t queuedPayloadBytes = 0;  // bufferedAmount: data bytes not yet taken by libcurl
+    size_t queuedPayloadBytes = 0;   // bufferedAmount
+    size_t drainedPayloadBytes = 0;  // sent since the last poll; bufferedAmount drops only between tasks
+    std::vector<uint8_t> in;  // received bytes not yet parsed
     std::vector<uint8_t> message;
-    bool messageText = false;
-    std::vector<uint8_t> closePayload;
-    std::string requested;  // the client's protocol list, ", "-joined
-    std::string protocol;  // the server's Sec-WebSocket-Protocol, captured during the upgrade
-
-    ~Socket() {
-        if (headers) curl_slist_free_all(headers);
-    }
+    int messageOpcode = 0;    // opcode of the message being reassembled, 0 = none
+    std::string key, requested, protocol, hostHeader, target;
 };
 
 CURLM* g_multi = nullptr;
 std::map<uint32_t, std::unique_ptr<Socket>> g_sockets;
-bool g_curlHasWs = false;
 
-bool curlSupportsWebSocket() {
-    const curl_version_info_data* info = curl_version_info(CURLVERSION_NOW);
-    if (!info || !info->protocols) return false;
-    bool ws = false, wss = false;
-    for (const char* const* p = info->protocols; *p; ++p) {
-        if (std::strcmp(*p, "ws") == 0) ws = true;
-        if (std::strcmp(*p, "wss") == 0) wss = true;
+std::array<uint8_t, 20> sha1(const std::string& text) {
+    uint32_t h[5] = {0x67452301u, 0xEFCDAB89u, 0x98BADCFEu, 0x10325476u, 0xC3D2E1F0u};
+    std::vector<uint8_t> m(text.begin(), text.end());
+    const uint64_t bits = static_cast<uint64_t>(m.size()) * 8u;
+    m.push_back(0x80);
+    while (m.size() % 64 != 56) m.push_back(0);
+    for (int i = 7; i >= 0; --i) m.push_back(static_cast<uint8_t>(bits >> (i * 8)));
+    const auto rol = [](uint32_t v, int n) { return (v << n) | (v >> (32 - n)); };
+    for (size_t c = 0; c < m.size(); c += 64) {
+        uint32_t w[80];
+        for (int i = 0; i < 16; ++i)
+            w[i] = (uint32_t{m[c + 4 * i]} << 24) | (uint32_t{m[c + 4 * i + 1]} << 16) |
+                   (uint32_t{m[c + 4 * i + 2]} << 8) | m[c + 4 * i + 3];
+        for (int i = 16; i < 80; ++i) w[i] = rol(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+        uint32_t a = h[0], b = h[1], cc = h[2], d = h[3], e = h[4];
+        for (int i = 0; i < 80; ++i) {
+            uint32_t f, k;
+            if (i < 20) { f = (b & cc) | (~b & d); k = 0x5A827999u; }
+            else if (i < 40) { f = b ^ cc ^ d; k = 0x6ED9EBA1u; }
+            else if (i < 60) { f = (b & cc) | (b & d) | (cc & d); k = 0x8F1BBCDCu; }
+            else { f = b ^ cc ^ d; k = 0xCA62C1D6u; }
+            const uint32_t t = rol(a, 5) + f + e + k + w[i];
+            e = d; d = cc; cc = rol(b, 30); b = a; a = t;
+        }
+        h[0] += a; h[1] += b; h[2] += cc; h[3] += d; h[4] += e;
     }
-    return ws && wss;
+    std::array<uint8_t, 20> digest{};
+    for (int i = 0; i < 20; ++i) digest[i] = static_cast<uint8_t>(h[i / 4] >> (24 - 8 * (i % 4)));
+    return digest;
+}
+
+std::string base64(const uint8_t* data, size_t length) {
+    static constexpr char kTable[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string text;
+    for (size_t i = 0; i < length; i += 3) {
+        const uint32_t n = (uint32_t{data[i]} << 16) | (i + 1 < length ? uint32_t{data[i + 1]} << 8 : 0u) |
+                           (i + 2 < length ? uint32_t{data[i + 2]} : 0u);
+        text += kTable[(n >> 18) & 63];
+        text += kTable[(n >> 12) & 63];
+        text += i + 1 < length ? kTable[(n >> 6) & 63] : '=';
+        text += i + 2 < length ? kTable[n & 63] : '=';
+    }
+    return text;
+}
+
+void randomBytes(uint8_t* out, size_t length) {
+    static std::random_device device;  // the OS entropy source: masking keys must be unpredictable
+    for (size_t i = 0; i < length; i += 4) {
+        const uint32_t value = device();
+        for (size_t j = 0; j < 4 && i + j < length; ++j) out[i + j] = static_cast<uint8_t>(value >> (8 * j));
+    }
+}
+
+std::string lower(std::string text) {
+    for (char& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return text;
+}
+
+std::string trim(const std::string& text) {
+    const size_t first = text.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) return {};
+    return text.substr(first, text.find_last_not_of(" \t\r\n") - first + 1);
+}
+
+// A client frame: FIN set, masked (RFC 6455 5.3).
+std::vector<uint8_t> encodeFrame(int opcode, const uint8_t* data, size_t length) {
+    std::vector<uint8_t> frame;
+    frame.reserve(length + 14);
+    frame.push_back(static_cast<uint8_t>(0x80 | opcode));
+    if (length < 126) {
+        frame.push_back(static_cast<uint8_t>(0x80 | length));
+    } else if (length < 65536) {
+        frame.push_back(0x80 | 126);
+        frame.push_back(static_cast<uint8_t>(length >> 8));
+        frame.push_back(static_cast<uint8_t>(length));
+    } else {
+        frame.push_back(0x80 | 127);
+        for (int shift = 56; shift >= 0; shift -= 8)
+            frame.push_back(static_cast<uint8_t>(static_cast<uint64_t>(length) >> shift));
+    }
+    uint8_t mask[4];
+    randomBytes(mask, 4);
+    frame.insert(frame.end(), mask, mask + 4);
+    for (size_t i = 0; i < length; ++i) frame.push_back(static_cast<uint8_t>(data[i] ^ mask[i & 3]));
+    return frame;
 }
 
 void finish(uint32_t id, Socket& s, int code, const std::string& reason, bool clean) {
@@ -139,63 +220,126 @@ void fail(uint32_t id, Socket& s, const std::string& message) {
 }
 
 void queueClose(Socket& s, int code, const std::string& reason) {
-    Outbound frame{{}, CURLWS_CLOSE};
+    std::vector<uint8_t> payload;
     if (code != 0) {
-        frame.bytes.push_back(static_cast<uint8_t>((code >> 8) & 0xff));
-        frame.bytes.push_back(static_cast<uint8_t>(code & 0xff));
-        frame.bytes.insert(frame.bytes.end(), reason.begin(), reason.end());
+        payload.push_back(static_cast<uint8_t>((code >> 8) & 0xff));
+        payload.push_back(static_cast<uint8_t>(code & 0xff));
+        payload.insert(payload.end(), reason.begin(), reason.end());
     }
-    s.out.push_back(std::move(frame));
+    s.out.push_back({encodeFrame(0x8, payload.data(), payload.size())});
     s.closeQueued = true;
-    s.closeDeadline = Clock::now() + kCloseHandshakeTimeout;
+    s.deadline = Clock::now() + kCloseHandshakeTimeout;
 }
 
-// Hands queued frames to libcurl until it would block. A partial send continues
-// the same frame on the next call, as curl_ws_send documents.
+// Hands queued bytes to libcurl until it would block; a partial send resumes next call.
 void pump(uint32_t id, Socket& s) {
-    while (s.open && !s.done && !s.out.empty()) {
+    while (s.phase != Phase::Connecting && !s.done && !s.out.empty()) {
         Outbound& o = s.out.front();
         size_t sent = 0;
-        const CURLcode rc = curl_ws_send(s.easy, o.bytes.data() + o.offset,
-                                         o.bytes.size() - o.offset, &sent, 0, o.flags);
+        const CURLcode rc = curl_easy_send(s.easy, o.bytes.data() + o.offset, o.bytes.size() - o.offset, &sent);
         if (rc == CURLE_AGAIN) return;
         if (rc != CURLE_OK) {
             fail(id, s, std::string("WebSocket send failed: ") + curl_easy_strerror(rc));
             return;
         }
         o.offset += sent;
-        if (!(o.flags & CURLWS_CLOSE)) s.queuedPayloadBytes -= sent;
         if (o.offset < o.bytes.size()) {
             if (sent == 0) return;
             continue;
         }
+        s.drainedPayloadBytes += o.payload;
         s.out.pop_front();
     }
 }
 
-void receive(uint32_t id, Socket& s) {
-    uint8_t buffer[64 * 1024];
-    for (int call = 0; call < kRecvCallsPerTick && s.open && !s.done; ++call) {
-        size_t n = 0;
-        const curl_ws_frame* meta = nullptr;
-        const CURLcode rc = curl_ws_recv(s.easy, buffer, sizeof(buffer), &n, &meta);
-        if (rc == CURLE_AGAIN) return;
-        if (rc != CURLE_OK || !meta) {
-            // The peer dropped TCP without a close frame (or TLS failed mid-stream).
-            if (rc == CURLE_GOT_NOTHING) finish(id, s, kCloseAbnormal, "", false);
-            else fail(id, s, std::string("WebSocket receive failed: ") + curl_easy_strerror(rc));
+// Fails the connection after a framing error (RFC 6455 7.1.7), telling the peer why first.
+void protocolError(uint32_t id, Socket& s, const std::string& message) {
+    if (!s.closeQueued) queueClose(s, 1002, "protocol error");
+    pump(id, s);
+    fail(id, s, "WebSocket protocol error: " + message);
+}
+
+// Validates the 101 response once its head is complete. Returns false while bytes are missing.
+bool parseUpgrade(uint32_t id, Socket& s) {
+    static constexpr char kEnd[] = "\r\n\r\n";
+    const auto end = std::search(s.in.begin(), s.in.end(), kEnd, kEnd + 4);
+    if (end == s.in.end()) {
+        if (s.in.size() > kMaxHandshakeBytes) fail(id, s, "WebSocket handshake response is too large");
+        return false;
+    }
+    const std::string head(s.in.begin(), end);
+    s.in.erase(s.in.begin(), end + 4);
+    size_t lineEnd = head.find("\r\n");
+    const std::string status = head.substr(0, lineEnd);
+    if (status.rfind("HTTP/1.1 101", 0) != 0) {
+        fail(id, s, "WebSocket upgrade refused: " + status);
+        return false;
+    }
+    std::string accept;
+    while (lineEnd != std::string::npos) {
+        const size_t start = lineEnd + 2;
+        lineEnd = head.find("\r\n", start);
+        const std::string line = head.substr(start, lineEnd == std::string::npos ? std::string::npos : lineEnd - start);
+        const size_t colon = line.find(':');
+        if (colon == std::string::npos || colon == 0) continue;
+        const std::string name = lower(trim(line.substr(0, colon)));
+        if (name == "sec-websocket-accept") accept = trim(line.substr(colon + 1));
+        if (name == "sec-websocket-protocol") s.protocol = trim(line.substr(colon + 1));
+    }
+    const auto digest = sha1(s.key + kAcceptGuid);
+    if (accept != base64(digest.data(), digest.size())) {
+        fail(id, s, "WebSocket server sent a wrong Sec-WebSocket-Accept");
+        return false;
+    }
+    // A server may pick only a protocol the client offered (RFC 6455 4.1, step 6).
+    if (!s.protocol.empty() && (", " + s.requested + ",").find(", " + s.protocol + ",") == std::string::npos) {
+        fail(id, s, "WebSocket server selected an unrequested subprotocol: " + s.protocol);
+        return false;
+    }
+    s.phase = Phase::Open;
+    g_events.push_back({id, EventType::Open, {}, false, 0, s.protocol});
+    return true;
+}
+
+// Consumes every complete frame in the receive buffer.
+void parseFrames(uint32_t id, Socket& s) {
+    size_t at = 0;
+    while (!s.done && s.in.size() - at >= 2) {
+        const uint8_t* p = s.in.data() + at;
+        const size_t available = s.in.size() - at;
+        const bool fin = (p[0] & 0x80) != 0;
+        const int opcode = p[0] & 0x0f;
+        if ((p[0] & 0x70) != 0) return protocolError(id, s, "reserved bits set without an extension");
+        if ((p[1] & 0x80) != 0) return protocolError(id, s, "server frames must not be masked");
+        uint64_t length = p[1] & 0x7f;
+        size_t header = 2;
+        if (length == 126) {
+            if (available < 4) break;
+            length = (uint64_t{p[2]} << 8) | p[3];
+            header = 4;
+        } else if (length == 127) {
+            if (available < 10) break;
+            length = 0;
+            for (int i = 0; i < 8; ++i) length = (length << 8) | p[2 + i];
+            header = 10;
+            // The most significant bit must be 0 (RFC 6455 5.2).
+            if (length >> 63) return protocolError(id, s, "frame length has the reserved high bit set");
+        }
+        if (opcode >= 0x8 && (!fin || length > 125)) return protocolError(id, s, "fragmented or oversized control frame");
+        if (length > kMaxMessageBytes || s.message.size() + length > kMaxMessageBytes) {
+            queueClose(s, kCloseTooBig, "message too big");
+            pump(id, s);
+            finish(id, s, kCloseTooBig, "message too big", false);
             return;
         }
-        const bool last = meta->bytesleft == 0 && !(meta->flags & CURLWS_CONT);
-        if (meta->flags & CURLWS_CLOSE) {
-            s.closePayload.insert(s.closePayload.end(), buffer, buffer + n);
-            if (meta->bytesleft != 0) continue;
-            int code = kCloseNoStatus;
-            std::string reason;
-            if (s.closePayload.size() >= 2) {
-                code = (s.closePayload[0] << 8) | s.closePayload[1];
-                reason.assign(s.closePayload.begin() + 2, s.closePayload.end());
-            }
+        if (available - header < length) break;  // wait for the rest of the frame
+        const uint8_t* payload = p + header;
+        const auto n = static_cast<size_t>(length);
+        at += header + n;
+        if (opcode == 0x8) {
+            if (n == 1) return protocolError(id, s, "close frame with a one-byte payload");
+            const int code = n >= 2 ? (payload[0] << 8) | payload[1] : kCloseNoStatus;
+            const std::string reason = n > 2 ? std::string(payload + 2, payload + n) : "";
             // Answer the peer's close (RFC 6455 5.5.1) unless ours already went out.
             if (!s.closeQueued) {
                 queueClose(s, code == kCloseNoStatus ? 0 : code, "");
@@ -204,54 +348,94 @@ void receive(uint32_t id, Socket& s) {
             finish(id, s, code, reason, true);
             return;
         }
-        if (meta->flags & (CURLWS_PING | CURLWS_PONG)) continue;  // libcurl answers pings
-        if (meta->flags & (CURLWS_TEXT | CURLWS_BINARY)) {
-            if (meta->offset == 0 && s.message.empty()) s.messageText = (meta->flags & CURLWS_TEXT) != 0;
+        if (opcode == 0x9) {
+            if (!s.closeQueued) s.out.push_back({encodeFrame(0xA, payload, n)});
+            continue;
         }
-        if (s.message.size() + n > kMaxMessageBytes) {
-            queueClose(s, kCloseTooBig, "message too big");
-            pump(id, s);
-            finish(id, s, kCloseTooBig, "message too big", false);
+        if (opcode == 0xA) continue;
+        if (opcode == 0x1 || opcode == 0x2) {
+            if (s.messageOpcode != 0) return protocolError(id, s, "new message before the previous one finished");
+            s.messageOpcode = opcode;
+        } else if (opcode != 0x0 || s.messageOpcode == 0) {
+            return protocolError(id, s, "unexpected opcode " + std::to_string(opcode));
+        }
+        s.message.insert(s.message.end(), payload, payload + n);
+        if (fin) {
+            g_events.push_back({id, EventType::Message, std::move(s.message), s.messageOpcode == 0x1, 0, {}});
+            s.message.clear();
+            s.messageOpcode = 0;
+        }
+    }
+    s.in.erase(s.in.begin(), s.in.begin() + static_cast<std::ptrdiff_t>(std::min(at, s.in.size())));
+}
+
+void receive(uint32_t id, Socket& s) {
+    std::vector<uint8_t> buffer(kRecvChunkBytes);
+    for (int call = 0; call < kRecvCallsPerTick && !s.done; ++call) {
+        size_t n = 0;
+        const CURLcode rc = curl_easy_recv(s.easy, buffer.data(), buffer.size(), &n);
+        if (rc == CURLE_AGAIN) return;
+        if (rc != CURLE_OK) {
+            fail(id, s, std::string("WebSocket receive failed: ") + curl_easy_strerror(rc));
             return;
         }
-        s.message.insert(s.message.end(), buffer, buffer + n);
-        if (last) {
-            g_events.push_back({id, EventType::Message, std::move(s.message), s.messageText, 0, {}});
-            s.message.clear();
+        if (n == 0) {
+            // The peer dropped TCP without a close frame.
+            if (s.phase == Phase::Upgrading) fail(id, s, "connection closed during the WebSocket handshake");
+            else finish(id, s, kCloseAbnormal, "", false);
+            return;
         }
+        s.in.insert(s.in.end(), buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(n));
+        if (s.phase == Phase::Upgrading && !parseUpgrade(id, s)) continue;
+        parseFrames(id, s);
     }
 }
 
-// Captures the upgrade response's Sec-WebSocket-Protocol (header names are case-insensitive).
-size_t onHeader(char* data, size_t size, size_t count, void* user) {
-    const size_t n = size * count;
-    static constexpr char kName[] = "sec-websocket-protocol:";
-    constexpr size_t kLen = sizeof(kName) - 1;
-    if (n > kLen) {
-        bool match = true;
-        for (size_t i = 0; i < kLen && match; ++i)
-            match = static_cast<char>(std::tolower(static_cast<unsigned char>(data[i]))) == kName[i];
-        if (match) {
-            std::string value(data + kLen, n - kLen);
-            const size_t first = value.find_first_not_of(" \t");
-            const size_t last = value.find_last_not_of(" \t\r\n");
-            static_cast<Socket*>(user)->protocol =
-                first == std::string::npos ? "" : value.substr(first, last - first + 1);
-        }
+// Splits a ws/wss URL with libcurl's parser; the http(s) scheme keeps libcurl builds without ws support working.
+bool parseTarget(const std::string& url, Socket& s, std::string& connectUrl) {
+    const bool secure = url.rfind("wss://", 0) == 0;
+    if (!secure && url.rfind("ws://", 0) != 0) return false;
+    const std::string httpUrl = (secure ? "https://" : "http://") + url.substr(secure ? 6 : 5);
+    CURLU* parsed = curl_url();
+    if (!parsed) return false;
+    char* host = nullptr;
+    char* port = nullptr;
+    char* path = nullptr;
+    char* query = nullptr;
+    bool ok = curl_url_set(parsed, CURLUPART_URL, httpUrl.c_str(), 0) == CURLUE_OK &&
+              curl_url_get(parsed, CURLUPART_HOST, &host, 0) == CURLUE_OK &&
+              curl_url_get(parsed, CURLUPART_PORT, &port, CURLU_DEFAULT_PORT) == CURLUE_OK &&
+              curl_url_get(parsed, CURLUPART_PATH, &path, 0) == CURLUE_OK;
+    if (ok) {
+        curl_url_get(parsed, CURLUPART_QUERY, &query, 0);
+        const bool defaultPort = std::string(port) == (secure ? "443" : "80");
+        s.hostHeader = std::string(host) + (defaultPort ? "" : ":" + std::string(port));
+        s.target = std::string(path) + (query ? "?" + std::string(query) : "");
+        connectUrl = (secure ? "https://" : "http://") + std::string(host) + ":" + port + "/";
     }
-    return n;
+    curl_free(host);
+    curl_free(port);
+    curl_free(path);
+    curl_free(query);
+    curl_url_cleanup(parsed);
+    return ok;
 }
 
 uint32_t connectSocket(const std::string& url, const std::string& protocols) {
-    if (!g_curlHasWs) return 0;
-    if (url.rfind("ws://", 0) != 0 && url.rfind("wss://", 0) != 0) return 0;
+    auto s = std::make_unique<Socket>();
+    std::string connectUrl;
+    if (!parseTarget(url, *s, connectUrl)) return 0;
     if (!g_multi) g_multi = curl_multi_init();
     if (!g_multi) return 0;
-    auto s = std::make_unique<Socket>();
     s->easy = curl_easy_init();
     if (!s->easy) return 0;
-    curl_easy_setopt(s->easy, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(s->easy, CURLOPT_CONNECT_ONLY, 2L);
+    // CONNECT_ONLY = 1: libcurl runs DNS, TCP and TLS (with certificate and host checks), then
+    // hands over the connection; the upgrade and the framing are ours.
+    curl_easy_setopt(s->easy, CURLOPT_URL, connectUrl.c_str());
+    curl_easy_setopt(s->easy, CURLOPT_CONNECT_ONLY, 1L);
+    // The upgrade is HTTP/1.1 (RFC 6455 4.1): offer only http/1.1 in TLS ALPN, or an h2 server
+    // answers in HTTP/2 and never sees the Connection: Upgrade request.
+    curl_easy_setopt(s->easy, CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_1_1));
     curl_easy_setopt(s->easy, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(s->easy, CURLOPT_CONNECTTIMEOUT_MS, 30000L);
     curl_easy_setopt(s->easy, CURLOPT_SSL_VERIFYPEER, 1L);
@@ -259,29 +443,37 @@ uint32_t connectSocket(const std::string& url, const std::string& protocols) {
     // The same process-local trust anchor the HTTP client and WebTransport honor.
     if (const char* trust = std::getenv("SSL_CERT_FILE"); trust && *trust)
         curl_easy_setopt(s->easy, CURLOPT_CAINFO, trust);
-    curl_easy_setopt(s->easy, CURLOPT_HEADERFUNCTION, onHeader);
-    curl_easy_setopt(s->easy, CURLOPT_HEADERDATA, s.get());
     s->requested = protocols;
-    if (!protocols.empty()) {
-        s->headers = curl_slist_append(nullptr, ("Sec-WebSocket-Protocol: " + protocols).c_str());
-        curl_easy_setopt(s->easy, CURLOPT_HTTPHEADER, s->headers);
-    }
+    uint8_t nonce[16];
+    randomBytes(nonce, sizeof(nonce));
+    s->key = base64(nonce, sizeof(nonce));
     const uint32_t id = g_nextId++;
+    curl_easy_setopt(s->easy, CURLOPT_PRIVATE, reinterpret_cast<void*>(static_cast<uintptr_t>(id)));
     if (curl_multi_add_handle(g_multi, s->easy) != CURLM_OK) {
         curl_easy_cleanup(s->easy);
         return 0;
     }
-    curl_easy_setopt(s->easy, CURLOPT_PRIVATE, reinterpret_cast<void*>(static_cast<uintptr_t>(id)));
     g_sockets.emplace(id, std::move(s));
     return id;
+}
+
+void startUpgrade(Socket& s) {
+    std::string request = "GET " + s.target + " HTTP/1.1\r\nHost: " + s.hostHeader +
+                          "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
+                          "Sec-WebSocket-Key: " + s.key + "\r\n";
+    if (!s.requested.empty()) request += "Sec-WebSocket-Protocol: " + s.requested + "\r\n";
+    request += "\r\n";
+    s.out.push_back({std::vector<uint8_t>(request.begin(), request.end())});
+    s.phase = Phase::Upgrading;
+    s.deadline = Clock::now() + kUpgradeTimeout;
 }
 
 int sendMessage(uint32_t id, const uint8_t* data, size_t length, bool text) {
     auto it = g_sockets.find(id);
     if (it == g_sockets.end()) return -1;
     Socket& s = *it->second;
-    if (!s.open || s.done || s.closeQueued) return -1;
-    s.out.push_back({std::vector<uint8_t>(data, data + length), static_cast<unsigned>(text ? CURLWS_TEXT : CURLWS_BINARY)});
+    if (s.phase != Phase::Open || s.done || s.closeQueued) return -1;
+    s.out.push_back({encodeFrame(text ? 0x1 : 0x2, data, length), length});
     s.queuedPayloadBytes += length;
     pump(id, s);
     return 0;
@@ -292,7 +484,7 @@ void closeSocket(uint32_t id, int code, const std::string& reason) {
     if (it == g_sockets.end()) return;
     Socket& s = *it->second;
     if (s.done || s.closeQueued) return;
-    if (!s.open) {
+    if (s.phase != Phase::Open) {
         // close() while CONNECTING fails the connection (WHATWG WebSocket close step 2).
         fail(id, s, "WebSocket is closed before the connection is established.");
         return;
@@ -308,12 +500,7 @@ void releaseSocket(Socket& s) {
     s.easy = nullptr;
 }
 
-bool backendAvailable() {
-    g_curlHasWs = curlSupportsWebSocket();
-    if (!g_curlHasWs)
-        std::cout << "[WebSocket] libcurl has no ws/wss support; WebSocket not installed" << std::endl;
-    return g_curlHasWs;
-}
+bool backendAvailable() { return true; }
 
 size_t bufferedAmount(uint32_t id) {
     auto it = g_sockets.find(id);
@@ -329,33 +516,28 @@ void backendPoll() {
             if (msg->msg != CURLMSG_DONE) continue;
             void* priv = nullptr;
             curl_easy_getinfo(msg->easy_handle, CURLINFO_PRIVATE, &priv);
-            const auto id = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(priv));
-            auto it = g_sockets.find(id);
-            if (it == g_sockets.end() || it->second->open || it->second->done) continue;
-            Socket& s = *it->second;
+            auto it = g_sockets.find(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(priv)));
+            if (it == g_sockets.end() || it->second->phase != Phase::Connecting || it->second->done) continue;
             if (msg->data.result != CURLE_OK) {
-                fail(id, s, std::string("WebSocket connection failed: ") +
-                                curl_easy_strerror(msg->data.result));
+                fail(it->first, *it->second,
+                     std::string("WebSocket connection failed: ") + curl_easy_strerror(msg->data.result));
                 continue;
             }
-            // A server may pick only a protocol the client offered (RFC 6455 4.1, step 6).
-            if (!s.protocol.empty() &&
-                (", " + s.requested + ",").find(", " + s.protocol + ",") == std::string::npos) {
-                fail(id, s, "WebSocket server selected an unrequested subprotocol: " + s.protocol);
-                continue;
-            }
-            s.open = true;
-            g_events.push_back({id, EventType::Open, {}, false, 0, s.protocol});
+            startUpgrade(*it->second);
         }
     }
     const auto now = Clock::now();
     for (auto& [id, sp] : g_sockets) {
         Socket& s = *sp;
-        if (s.done) continue;
+        if (s.done || s.phase == Phase::Connecting) continue;
         pump(id, s);
         receive(id, s);
-        if (!s.done && s.closeQueued && now >= s.closeDeadline)
-            finish(id, s, kCloseAbnormal, "", false);
+        // As in browsers, bufferedAmount falls from the event loop, never inside send().
+        s.queuedPayloadBytes -= s.drainedPayloadBytes;
+        s.drainedPayloadBytes = 0;
+        if (s.done) continue;
+        if (s.phase == Phase::Upgrading && now >= s.deadline) fail(id, s, "WebSocket handshake timed out");
+        else if (s.closeQueued && now >= s.deadline) finish(id, s, kCloseAbnormal, "", false);
     }
     // Release finished handles before JS runs, so a close listener sees no active session.
     for (auto it = g_sockets.begin(); it != g_sockets.end();) {
@@ -387,7 +569,8 @@ void backendShutdown() {
 struct AndroidSocket {
     bool open = false;
     bool closeRequested = false;
-    size_t queuedPayloadBytes = 0;  // bufferedAmount: sent by JS, not yet written by Java
+    size_t queuedPayloadBytes = 0;   // bufferedAmount: sent by JS, not yet written by Java
+    size_t drainedPayloadBytes = 0;  // written by Java since the last poll
 };
 
 /** Process-lifetime: Java threads may still report after the runtime shut down. */
@@ -457,7 +640,9 @@ int sendMessage(uint32_t id, const uint8_t* data, size_t length, bool text) {
     }
     callActivity("sendWebSocket", "(I[BZ)V", [&](JNIEnv* env, jobject activity, jmethodID method) {
         jbyteArray payload = env->NewByteArray(static_cast<jsize>(length));
-        env->SetByteArrayRegion(payload, 0, static_cast<jsize>(length), reinterpret_cast<const jbyte*>(data));
+        if (payload == nullptr) return;  // OutOfMemoryError is pending; callActivity clears it
+        if (length > 0)
+            env->SetByteArrayRegion(payload, 0, static_cast<jsize>(length), reinterpret_cast<const jbyte*>(data));
         env->CallVoidMethod(activity, method, static_cast<jint>(id), payload, text ? JNI_TRUE : JNI_FALSE);
         env->DeleteLocalRef(payload);
     });
@@ -488,6 +673,11 @@ size_t bufferedAmount(uint32_t id) {
 
 void backendPoll() {
     std::lock_guard lock(android().mutex);
+    // As in browsers, bufferedAmount falls from the event loop, never inside send().
+    for (auto& [id, socket] : android().sockets) {
+        socket.queuedPayloadBytes -= std::min(socket.drainedPayloadBytes, socket.queuedPayloadBytes);
+        socket.drainedPayloadBytes = 0;
+    }
     for (Event& e : android().pending) {
         auto it = android().sockets.find(e.id);
         if (it == android().sockets.end()) continue;
@@ -655,8 +845,7 @@ JNIEXPORT void JNICALL Java_com_threenative_runtime_TnWebSocket_nativeDrained(
     std::lock_guard lock(android().mutex);
     auto it = android().sockets.find(static_cast<uint32_t>(id));
     if (it == android().sockets.end()) return;
-    const auto drained = static_cast<size_t>(bytes);
-    it->second.queuedPayloadBytes -= std::min(drained, it->second.queuedPayloadBytes);
+    it->second.drainedPayloadBytes += static_cast<size_t>(bytes);
 }
 
 JNIEXPORT void JNICALL Java_com_threenative_runtime_TnWebSocket_nativeClosed(

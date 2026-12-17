@@ -94,6 +94,14 @@ test("bufferedAmount reads the native queue and counts sends after close", () =>
   assert.equal(ws.bufferedAmount, 10);
 });
 
+test("schemes of any case reach the native side lowercased", () => {
+  const { bridge, WebSocket } = install();
+  new WebSocket("WSS://h.example/x");
+  assert.equal(bridge.url, "wss://h.example/x");
+  new WebSocket("HTTP://h.example/x");
+  assert.equal(bridge.url, "ws://h.example/x");
+});
+
 test("close codes: guards, native close event, error before abnormal close", () => {
   const { bridge, WebSocket, dispatch } = install();
   const ws = new WebSocket("http://127.0.0.1:9/game");

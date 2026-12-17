@@ -248,6 +248,8 @@ export const executionContracts = {
     invocations: [{ args: [], passLine: "native webtransport surface contract passed" }],
   },
   "threenative-websocket-surface-test": {
+    // CMake builds it only off Windows: its loopback server uses POSIX sockets.
+    platforms: ["darwin", "linux"],
     invocations: [{ args: [], passLine: "native websocket surface contract passed" }],
   },
   "threenative-webtransport-wire-test": {
