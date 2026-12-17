@@ -1242,6 +1242,14 @@ class PositionalAudio {
   }
 }
 
+class DirectionalLight {
+  // three's Light.dispose frees the shadow map's render target. Native shadow maps belong to the
+  // engine's renderer, so V8 native's call frees nothing either; only the event remains.
+  dispose(): void {
+    this.dispatchEvent({ type: "dispose" });
+  }
+}
+
 class DirectionalLightShadow {
   autoUpdate = true;
   needsUpdate = false;

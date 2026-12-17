@@ -1,0 +1,690 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+// @ts-expect-error The spike runner is plain ESM JavaScript without declarations.
+import {
+  Census,
+  bindingHoles,
+  bindingProcessHoles,
+  census,
+  crashHoles,
+  reachableGame,
+  reachableGameFiles,
+  runHoles,
+  runtimeHoles,
+  unmappedImportHoles,
+} from "../spikes/scriptc/census.mjs";
+// @ts-expect-error The spike runner is plain ESM JavaScript without declarations.
+import { stageHud } from "../spikes/scriptc/hud.mjs";
+
+it("parses every bindings hole the generator prints, not only the first", () => {
+  const stderr = [
+    "TN_NATIVE_UNSUPPORTED_ANIMATION_CLIP three#Group.animations (/out/player/kit/src/render/units.ts:127): TN_NATIVE_UNSUPPORTED_ANIMATION_CLIP",
+    "TN_NATIVE_TS_UNSUPPORTED_EXPORT three#DirectionalLight.dispose (/out/player/kit/src/render/lighting.ts:98): not in the catalog",
+    "261 catalog names not bound (--list)",
+  ].join("\n");
+  expect(bindingHoles(stderr)).toEqual([
+    {
+      stage: "bindings",
+      code: "TN_NATIVE_UNSUPPORTED_ANIMATION_CLIP",
+      where: "kit/src/render/units.ts:127",
+      detail: "three#Group.animations",
+    },
+    {
+      stage: "bindings",
+      code: "TN_NATIVE_TS_UNSUPPORTED_EXPORT",
+      where: "kit/src/render/lighting.ts:98",
+      detail: "three#DirectionalLight.dispose",
+    },
+  ]);
+});
+
+it("dedupes holes across stages and counts them", () => {
+  const census = new Census();
+  census.hole(
+    "types",
+    "SC0001",
+    "kit/src/a.ts:1",
+    "Property 'memo' does not exist on type 'Assets'.",
+  );
+  census.hole(
+    "types",
+    "SC0001",
+    "kit/src/a.ts:1",
+    "Property 'memo' does not exist on type 'Assets'.",
+  );
+  census.hole(
+    "hud",
+    "TN_HUD_UNSUPPORTED",
+    "src/ui/Hud.tsx:1",
+    'import { useEffect, useRef, useState } from "react";',
+  );
+  expect(census.count).toBe(2);
+  const table = census.table();
+  expect(table).toContain("TN_SCRIPTW_CENSUS 2 hole(s)");
+  expect(table).toContain("types");
+  expect(table).toContain("hud");
+});
+
+it("flags a runtime unsupported throw only when the game can reach it", () => {
+  const shim = `export class AnimationComposer {
+  constructor(options: { rootMotion?: unknown; layers?: unknown[] }) {
+    if (options.rootMotion !== undefined) throw new Error("TN_NATIVE_ANIMATION_ROOT_MOTION_UNSUPPORTED");
+    if (options.layers !== undefined) throw new Error("TN_NATIVE_ANIMATION_LAYERS_UNSUPPORTED");
+    const o = options;
+    const last = o.layers?.[0];
+    if (last && last.name) throw new Error("TN_NATIVE_DERIVED_UNSUPPORTED");
+  }
+}
+export function neverCalled() { throw new Error("TN_NATIVE_NEVER_UNSUPPORTED"); }
+export function calledBare() { throw new Error("TN_NATIVE_BARE_UNSUPPORTED"); }
+export function declaredOnly() { throw new Error("TN_NATIVE_DECLARED_UNSUPPORTED"); }`;
+  // A game's own getter, method or function of the same name is not a call into the shim.
+  const game = `const c = new AnimationComposer({ root, clips, samples, rootMotion: { bone: "hips" } }); calledBare(); const hero = { name: "x" };
+class Player { get declaredOnly(): number { return 1; } declaredOnly(): void {} }
+function declaredOnly() {}`;
+  expect(
+    runtimeHoles([{ file: "shim/composer.ts", text: shim }], game).map(
+      (h: { code: string }) => h.code,
+    ),
+  ).toEqual(["TN_NATIVE_ANIMATION_ROOT_MOTION_UNSUPPORTED", "TN_NATIVE_BARE_UNSUPPORTED"]);
+});
+
+it("counts a player run's uncaught errors, unported faults and parity gaps once each, not shared notes", () => {
+  const output = [
+    "TN_POST_NORMAL_SKIPPED: transparent draws write no normal (depth-derived there)",
+    "TN_NATIVE_POST_STAGE_SKIPPED godrays",
+    "TN_NATIVE_POST_STAGE_SKIPPED godrays",
+    "Unhandled promise rejection: TypeError: a '{ x: number }' value is not representable in the target union",
+    "frame 600 pixels",
+  ].join("\n");
+  const codes = runHoles(output, { status: 0, expected: 600, reached: 600 }).map(
+    (h: { code: string }) => h.code,
+  );
+  expect(codes).toEqual(["TN_NATIVE_POST_STAGE_SKIPPED", "TN_SCRIPTW_UNCAUGHT"]);
+  expect(
+    runHoles("", { status: 0, expected: 600, reached: 12 }).map((h: { code: string }) => h.code),
+  ).toEqual(["TN_PLAYER_INCOMPLETE"]);
+  expect(
+    runHoles("", { status: 1, expected: 600, reached: 0 }).map((h: { code: string }) => h.code),
+  ).toEqual(["TN_PLAYER_EXIT"]);
+});
+
+it("reads only the game files the entry reaches, not a staged file a rewrite left behind", () => {
+  const dir = mkdtempSync(join(tmpdir(), "tn-census-reach-"));
+  try {
+    mkdirSync(join(dir, "render"));
+    writeFileSync(
+      join(dir, "game.ts"),
+      'import { hud } from "./render/hud.js";\nimport type { T } from "./types.js";',
+    );
+    writeFileSync(join(dir, "render/hud.tsx"), "export const hud = live();");
+    writeFileSync(join(dir, "types.ts"), "export type T = number;");
+    writeFileSync(join(dir, "render/dead.ts"), "context();");
+    const text = reachableGame(join(dir, "game.ts"));
+    expect(text).toContain("live()");
+    expect(text).toContain("export type T");
+    expect(text).not.toContain("context()");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("leaves a throw whose guard checks values to the run stage, and keeps a presence guard definite", () => {
+  const shim = `export class Chain {
+  apply(o: { stages?: string[]; bloom?: boolean }) {
+    if (o.bloom !== undefined) throw new Error("TN_NATIVE_BLOOM_UNSUPPORTED");
+    if (o.stages !== undefined && o.stages.length > 1) throw new Error("TN_NATIVE_STAGES_UNSUPPORTED");
+  }
+}`;
+  const game = `const chain = new Chain(); chain.apply({ stages: ["one"], bloom: true });`;
+  expect(
+    runtimeHoles([{ file: "shim/chain.ts", text: shim }], game).map(
+      (h: { code: string; conditional?: boolean }) => [h.code, h.conditional === true],
+    ),
+  ).toEqual([
+    ["TN_NATIVE_BLOOM_UNSUPPORTED", false],
+    ["TN_NATIVE_STAGES_UNSUPPORTED", true],
+  ]);
+});
+
+it("captures uncatalogued top-level exports without a trailing reason and binding process crashes", () => {
+  const stderr = [
+    "TN_NATIVE_TS_UNSUPPORTED_EXPORT three#Raycaster (/out/player/kit/src/game.ts:14)",
+    "TN_NATIVE_TS_UNSUPPORTED_EXPORT three#Box3.intersectBox (/out/player/kit/src/game.ts:22): reason",
+  ].join("\n");
+  expect(bindingHoles(stderr)).toEqual([
+    {
+      stage: "bindings",
+      code: "TN_NATIVE_TS_UNSUPPORTED_EXPORT",
+      where: "kit/src/game.ts:14",
+      detail: "three#Raycaster",
+    },
+    {
+      stage: "bindings",
+      code: "TN_NATIVE_TS_UNSUPPORTED_EXPORT",
+      where: "kit/src/game.ts:22",
+      detail: "three#Box3.intersectBox",
+    },
+  ]);
+  expect(
+    bindingProcessHoles({ status: 1, stderr: "TypeError: exploded in generator\nstack" }),
+  ).toEqual([
+    {
+      stage: "bindings",
+      code: "TN_SCRIPTW_BINDINGS_FAILED",
+      where: "bindings",
+      detail: "TypeError: exploded in generator",
+    },
+  ]);
+});
+
+it("flags unmapped value imports in reachable game files and renders all stages in table()", () => {
+  const files = [
+    {
+      file: "/out/player/kit/src/game.ts",
+      text: [
+        'import type { GameUi } from "@threenative/ui";',
+        'import { Vector3, type SomeType } from "three";',
+        'import { foo } from "@threenative/missing";',
+        'import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";',
+        'import { MeshBVH } from "three-mesh-bvh";',
+        'export * from "three/examples/jsm/postprocessing/Pass.js";',
+        'import { loadConfig } from "three/addons/loaders/MappedLoader.js";',
+        'const x = import("node:fs");',
+      ].join("\n"),
+    },
+  ];
+  expect(
+    unmappedImportHoles(files, {
+      "three/addons/loaders/MappedLoader.js": ["/out/player/loader.ts"],
+    }),
+  ).toEqual([
+    {
+      stage: "bindings",
+      code: "TN_SCRIPTW_SHIM_GAP",
+      where: "kit/src/game.ts:3",
+      detail: "@threenative/missing",
+    },
+    {
+      stage: "bindings",
+      code: "TN_SCRIPTW_SHIM_GAP",
+      where: "kit/src/game.ts:4",
+      detail: "three/addons/postprocessing/EffectComposer.js",
+    },
+    {
+      stage: "bindings",
+      code: "TN_SCRIPTW_SHIM_GAP",
+      where: "kit/src/game.ts:5",
+      detail: "three-mesh-bvh",
+    },
+    {
+      stage: "bindings",
+      code: "TN_SCRIPTW_SHIM_GAP",
+      where: "kit/src/game.ts:6",
+      detail: "three/examples/jsm/postprocessing/Pass.js",
+    },
+    {
+      stage: "bindings",
+      code: "TN_SCRIPTW_SHIM_GAP",
+      where: "kit/src/game.ts:8",
+      detail: "node:fs",
+    },
+  ]);
+
+  const c = new Census();
+  c.hole("stage", "TN_SCRIPTW_STAGE_FAILED", "playerEntry", "stage boom");
+  c.hole("crash", "TN_SCRIPTW_UNSAFE_DOWNCAST", "kit/src/a.ts:9", "p as Mesh");
+  c.hole("package", "TN_SCRIPTW_PACKAGE_FAILED", "package", "pack boom");
+  const table = c.table();
+  expect(table).toContain("## stage (1)");
+  expect(table).toContain("## crash (1)");
+  expect(table).toContain("## package (1)");
+});
+
+it("detects template literals, distinct tags, non-throw faults, IIFEs, setters, object methods, aliases, intra-shim calls and guard edge cases in runtimeHoles", () => {
+  const shim = [
+    {
+      file: "/out/player/loaders.ts",
+      text: `
+export class ImageBitmapLoader {
+  loadAsync(url: string) {
+    return Promise.reject(new Error(\`TN_NATIVE_UNSUPPORTED ImageBitmapLoader: \${url}\`));
+  }
+}
+export class Material {
+  set onBeforeCompile(_fn: unknown) {
+    console.warn("TN_SCRIPTW_UNSUPPORTED Material.onBeforeCompile");
+  }
+}
+export class BadBase {
+  constructor(made?: number) {
+    const _x = made ?? ((() => { throw new Error("TN_NATIVE_UNSUPPORTED BadBase"); })());
+  }
+}
+export const MeshoptDecoder = {
+  async decodeGltfBuffer() {
+    throw new Error("TN_NATIVE_UNSUPPORTED MeshoptDecoder.decodeGltfBuffer");
+  },
+};`,
+    },
+    {
+      file: "/out/player/env.ts",
+      text: `
+export class WorldEnvironment {
+  apply(opts: { renderChain?: unknown; authoredStages?: string[]; aa?: string; data?: unknown }) {
+    if (opts.renderChain !== undefined) throw new Error("TN_NATIVE_UNSUPPORTED renderChain");
+    if (opts.authoredStages !== undefined) throw new Error("TN_NATIVE_UNSUPPORTED authoredStages");
+    const aaMode = opts.aa ?? "smaa";
+    if (aaMode === "fxaa") console.warn("TN_NATIVE_POST_STAGE_SKIPPED fxaa");
+    const skipped: string[] = [];
+    if (opts.renderChain !== undefined) skipped.push("chain");
+    if (skipped.length > 0) console.warn("TN_NATIVE_POST_STAGE_SKIPPED skipped");
+    if (opts.data === undefined) throw new Error("TN_NATIVE_DATA_UNSUPPORTED");
+  }
+}
+export function attachInstancedLod(opts: { lods?: unknown[]; rootMotion?: boolean }) {
+  if (opts.lods !== undefined) throw new Error("TN_NATIVE_UNSUPPORTED InstancedLod");
+  if (opts.rootMotion) throw new Error("TN_NATIVE_UNSUPPORTED ShorthandRootMotion");
+}
+export class InstancedBatch {
+  constructor(opts: { lods?: unknown[]; rootMotion?: boolean }) {
+    attachInstancedLod(opts);
+  }
+}
+export class InstancedModel {
+  constructor(opts: { lods?: unknown[]; rootMotion?: boolean }) {
+    new InstancedBatch(opts);
+  }
+}
+export function connect(url?: string) {
+  if (!url) throw new Error("TN_NET_UNAVAILABLE missing url");
+}
+export function elseBranch(opts: { ok?: boolean }) {
+  if (opts.ok) return 1;
+  else throw new Error("TN_NATIVE_ELSE_UNSUPPORTED");
+}`,
+    },
+  ];
+  const game = `
+import { connect as openNet } from "@threenative/core/net";
+const loader = new ImageBitmapLoader();
+loader.loadAsync("a.png");
+const m = new Material();
+m.onBeforeCompile = () => {};
+new BadBase();
+MeshoptDecoder.decodeGltfBuffer();
+const env = new WorldEnvironment();
+env.apply({ renderChain: [], authoredStages: ["a"], aa: "fxaa" });
+const rootMotion = true;
+new InstancedModel({ lods: [1], rootMotion });
+declare const netTarget: string | undefined;
+openNet(netTarget);
+elseBranch({ ok: true });
+`;
+  const holes = runtimeHoles(shim, game);
+  const codes = holes.map((h: { code: string; detail: string; conditional?: boolean }) => [
+    h.code,
+    h.detail,
+    h.conditional === true,
+  ]);
+  expect(codes).toEqual([
+    ["TN_NATIVE_UNSUPPORTED", "ImageBitmapLoader.loadAsync: ImageBitmapLoader", false],
+    ["TN_SCRIPTW_UNSUPPORTED", "Material.set onBeforeCompile: Material.onBeforeCompile", false],
+    ["TN_NATIVE_UNSUPPORTED", "BadBase.constructor: BadBase", false],
+    ["TN_NATIVE_UNSUPPORTED", "MeshoptDecoder.decodeGltfBuffer", false],
+    ["TN_NATIVE_UNSUPPORTED", "WorldEnvironment.apply: renderChain", false],
+    ["TN_NATIVE_UNSUPPORTED", "WorldEnvironment.apply: authoredStages", false],
+    ["TN_NATIVE_POST_STAGE_SKIPPED", "WorldEnvironment.apply: fxaa", true],
+    ["TN_NATIVE_POST_STAGE_SKIPPED", "WorldEnvironment.apply: skipped", true],
+    ["TN_NATIVE_DATA_UNSUPPORTED", "WorldEnvironment.apply", false],
+    ["TN_NATIVE_UNSUPPORTED", "attachInstancedLod: InstancedLod", false],
+    ["TN_NATIVE_UNSUPPORTED", "attachInstancedLod: ShorthandRootMotion", false],
+    ["TN_NET_UNAVAILABLE", "connect: missing url", true],
+  ]);
+});
+
+it("detects unsafe static downcasts in crashHoles and ignores instanceof-guarded casts", () => {
+  const holes = crashHoles([
+    {
+      file: "/out/player/kit/src/bad.ts",
+      text: `
+function inspect(object: Object3D, root: Object3D, mat: Material | null) {
+  if (!(object as Mesh).isMesh) return;
+  if ((mat as MeshStandardMaterial | null)?.type === "MeshStandardMaterial") {}
+  root.traverse((p) => {
+    const skinned = p as SkinnedMesh;
+    if (skinned.isSkinnedMesh === true) skinned.castShadow = true;
+  });
+  root.traverse((ok) => {
+    if (!(ok instanceof Mesh)) return;
+    (ok as Mesh).castShadow = false;
+  });
+  if (object instanceof Mesh) {
+    const safe = object as Mesh;
+    if (safe.isMesh) return;
+  }
+}`,
+    },
+  ]);
+  expect(holes.map((h: { where: string; detail: string }) => [h.where, h.detail])).toEqual([
+    ["kit/src/bad.ts:3", "object as Mesh (checked via .isMesh without instanceof Mesh)"],
+    [
+      "kit/src/bad.ts:4",
+      "mat as MeshStandardMaterial (checked via .type without instanceof MeshStandardMaterial)",
+    ],
+    [
+      "kit/src/bad.ts:6",
+      "p as SkinnedMesh (checked via .isSkinnedMesh without instanceof SkinnedMesh)",
+    ],
+  ]);
+});
+
+it("fails closed on player faults, sanitizers, panics, WebGPU errors, signals and duplicate differentiation", () => {
+  const output = [
+    "TN_FRAME_BUDGET 16.6ms ok",
+    "TN_SCRIPTW_CAPTURE /tmp/shot.png 20480 bytes",
+    "TN_SCRIPTW_CAPTURE failed: permission denied",
+    "TN_NATIVE_GLTF failed a.glb",
+    "TN_NATIVE_GLTF failed b.glb",
+    "[frame 1] Error: mesh broken at 0x1234",
+    "[frame 2] Error: mesh broken at 0x5678",
+    "scriptc: runtime trap: invalid cast",
+    "thread 'main' panicked at crates/ui/src/lib.rs:42",
+    "ERROR: AddressSanitizer: heap-use-after-free",
+    "Validation Error: BindGroup mismatch",
+    "TN_SCENE_WARNING missing shadow target",
+    "frame 10 pixels 100",
+  ].join("\n");
+  const holes = runHoles(output, {
+    status: null,
+    signal: "SIGSEGV",
+    expected: 60,
+    reached: 10,
+  });
+  expect(holes.map((h: { code: string }) => h.code)).toEqual([
+    "TN_SCRIPTW_CAPTURE",
+    "TN_NATIVE_GLTF",
+    "TN_NATIVE_GLTF",
+    "TN_SCRIPTW_UNCAUGHT",
+    "TN_SCRIPTW_TRAP",
+    "TN_NATIVE_PANIC",
+    "TN_NATIVE_CRASH",
+    "TN_WEBGPU_ERROR",
+    "TN_SCENE_WARNING",
+    "TN_PLAYER_SIGNAL",
+  ]);
+
+  expect(
+    runHoles("", {
+      status: null,
+      signal: "SIGTERM",
+      error: Object.assign(new Error("timed out"), { code: "ETIMEDOUT" }),
+      expected: 100,
+      reached: 0,
+    }).map((h: { code: string }) => h.code),
+  ).toEqual(["TN_PLAYER_TIMEOUT"]);
+});
+
+it("resolves index.tsx and jsx files in reachableGameFiles", () => {
+  const dir = mkdtempSync(join(tmpdir(), "tn-census-files-"));
+  try {
+    mkdirSync(join(dir, "sub"));
+    writeFileSync(join(dir, "game.ts"), 'import { view } from "./sub";');
+    writeFileSync(join(dir, "sub/index.tsx"), "export const view = 1;");
+    const files = reachableGameFiles(join(dir, "game.ts"));
+    expect(files.map((f: { file: string }) => f.file)).toEqual([
+      join(dir, "game.ts"),
+      join(dir, "sub/index.tsx"),
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("scopes out threenative.config manifests and unrelated option literals via call-site scoping", () => {
+  const shim = [
+    {
+      file: "/out/player/gate.ts",
+      text: `export function sampleEnvironment(_r: unknown, _s: unknown, environment: { web?: boolean }) {
+  if (environment.web) throw new Error("TN_NATIVE_WEB_RENDERER");
+}`,
+    },
+  ];
+  const manifest = {
+    file: "/out/player/kit/threenative.config.ts",
+    text: 'export default { icons: { web: { favicon: "public/favicon.svg" } } };',
+  };
+  const safeGame = [
+    manifest,
+    {
+      file: "/out/player/kit/src/game.ts",
+      text: `const unrelated = { web: { title: "x" } }; sampleEnvironment(r, s, { web: getPlatform().runtime === "web" }); void unrelated;`,
+    },
+  ];
+  expect(runtimeHoles(shim, safeGame)).toEqual([]);
+
+  const badGame = [
+    manifest,
+    {
+      file: "/out/player/kit/src/game.ts",
+      text: "sampleEnvironment(r, s, { web: true });",
+    },
+  ];
+  expect(runtimeHoles(shim, badGame).map((h: { code: string }) => h.code)).toEqual([
+    "TN_NATIVE_WEB_RENDERER",
+  ]);
+});
+
+it("ignores non-imported identifier arguments like .assign(velocity) while flagging imported velocity", () => {
+  const shim = [
+    {
+      file: "/out/player/tsl.ts",
+      text: `export const velocity = (): unknown => { throw new Error("TN_NATIVE_UNSUPPORTED_VELOCITY"); };`,
+    },
+  ];
+  const localVarGame = [
+    {
+      file: "/out/player/kit/src/game.ts",
+      text: `export function step(velocity: number, velocities: { element: (i: number) => { assign: (v: number) => void } }) {
+  velocities.element(0).assign(velocity);
+}`,
+    },
+  ];
+  expect(runtimeHoles(shim, localVarGame)).toEqual([]);
+
+  const importedCallGame = [
+    {
+      file: "/out/player/kit/src/game.ts",
+      text: `import { velocity } from "three/tsl"; export function f() { return velocity(); }`,
+    },
+  ];
+  expect(runtimeHoles(shim, importedCallGame).map((h: { code: string }) => h.code)).toEqual([
+    "TN_NATIVE_UNSUPPORTED_VELOCITY",
+  ]);
+
+  const importedCallbackGame = [
+    {
+      file: "/out/player/kit/src/game.ts",
+      text: `import { velocity as vel } from "three/tsl"; declare function use(fn: unknown): void; use(vel);`,
+    },
+  ];
+  expect(runtimeHoles(shim, importedCallbackGame).map((h: { code: string }) => h.code)).toEqual([
+    "TN_NATIVE_UNSUPPORTED_VELOCITY",
+  ]);
+});
+
+it("tracks non-nullish ?? guards across adoptAnimationAction while catching direct new AnimationAction", () => {
+  const shim = [
+    {
+      file: "/out/player/gen/runtime.ts",
+      text: `export class Handle {}
+export function handleOf(id: number): Handle { return new Handle(); }
+export class EngineObject { constructor(public handle: Handle) {} }`,
+    },
+    {
+      file: "/out/player/gen/bindings.ts",
+      text: `import { EngineObject, Handle, handleOf } from "./runtime.js";
+function makeAnimationAction(_m: unknown, _c: unknown): Handle {
+  throw new Error("TN_NATIVE_UNSUPPORTED AnimationAction: use AnimationMixer.clipAction");
+}
+export class AnimationAction extends EngineObject {
+  constructor(mixer?: unknown, clip?: unknown, made?: Handle) {
+    super(made ?? makeAnimationAction(mixer, clip));
+  }
+}
+function adoptAnimationAction(id: number): AnimationAction | null {
+  if (id === 0) return null;
+  return new AnimationAction(undefined, undefined, handleOf(id));
+}
+export class AnimationMixer {
+  clipAction(): AnimationAction | null { return adoptAnimationAction(1); }
+}`,
+    },
+  ];
+  const safeMixerGame = [
+    {
+      file: "/out/player/kit/src/game.ts",
+      text: `import { AnimationMixer } from "three"; const mixer = new AnimationMixer(); mixer.clipAction();`,
+    },
+  ];
+  expect(runtimeHoles(shim, safeMixerGame)).toEqual([]);
+
+  const badDirectGame = [
+    {
+      file: "/out/player/kit/src/game.ts",
+      text: `import { AnimationAction } from "three"; new AnimationAction({}, {});`,
+    },
+  ];
+  expect(runtimeHoles(shim, badDirectGame).map((h: { code: string }) => h.code)).toEqual([
+    "TN_NATIVE_UNSUPPORTED",
+  ]);
+});
+
+it("tracks early-exit siblings, PassNode static constants, subclass ctors, default params, and conditional args", () => {
+  const shim = [
+    {
+      file: "/out/player/tsl.ts",
+      text: `export class PassNode {
+  static readonly COLOR = "color";
+  constructor(scope: string, _scene: unknown, _camera: unknown, options?: { depthBuffer?: boolean; samples?: number }) {
+    if (scope === "frame") return;
+    if (scope !== PassNode.COLOR || options?.samples) throw new Error("TN_NATIVE_PASS_UNSUPPORTED");
+  }
+  getTextureNode(name: string = "output") {
+    if (name !== "output" && name !== "depth") throw new Error("TN_NATIVE_PASS_TEXTURE_UNSUPPORTED");
+    return postTexture(name === "output" ? "scene" : name);
+  }
+}
+export function postTexture(name: string) {
+  if (name !== "scene" && name !== "depth") throw new Error("TN_NATIVE_PASS_TEXTURE_UNSUPPORTED");
+  return name;
+}
+export function pass(scene: unknown, camera: unknown) {
+  return new PassNode("frame", scene, camera);
+}`,
+    },
+  ];
+  const safeGame = [
+    {
+      file: "/out/player/kit/src/game.ts",
+      text: `import { PassNode, pass } from "three/tsl";
+class TablePass extends PassNode {}
+const frame = pass({}, {});
+const bloom = new PassNode(PassNode.COLOR, {}, {});
+const table = new TablePass(PassNode.COLOR, {}, {}, { depthBuffer: false, samples: 0 });
+frame.getTextureNode();
+bloom.getTextureNode();
+table.getTextureNode();`,
+    },
+  ];
+  expect(runtimeHoles(shim, safeGame)).toEqual([]);
+
+  const badScopeGame = [
+    {
+      file: "/out/player/kit/src/game.ts",
+      text: `import { PassNode } from "three/tsl";
+const p = new PassNode("bad", {}, {});
+p.getTextureNode("bogus");`,
+    },
+  ];
+  expect(runtimeHoles(shim, badScopeGame).map((h: { code: string }) => h.code)).toEqual([
+    "TN_NATIVE_PASS_UNSUPPORTED",
+    "TN_NATIVE_PASS_TEXTURE_UNSUPPORTED",
+    "TN_NATIVE_PASS_TEXTURE_UNSUPPORTED",
+  ]);
+
+  const badSamplesGame = [
+    {
+      file: "/out/player/kit/src/game.ts",
+      text: `import { PassNode } from "three/tsl"; new PassNode(PassNode.COLOR, {}, {}, { samples: 4 });`,
+    },
+  ];
+  expect(runtimeHoles(shim, badSamplesGame).map((h: { code: string }) => h.code)).toEqual([
+    "TN_NATIVE_PASS_UNSUPPORTED",
+  ]);
+});
+
+it("records TN_HUD_UNSUPPORTED in stageHud censusMode when encountering useEffect without throwing", () => {
+  const dir = mkdtempSync(join(tmpdir(), "tn-hud-census-"));
+  const prevCensus = process.env.TN_SCRIPTW_CENSUS;
+  try {
+    const src = join(dir, "src");
+    const ui = join(src, "ui");
+    const out = join(dir, "out");
+    mkdirSync(ui, { recursive: true });
+    mkdirSync(out, { recursive: true });
+    writeFileSync(join(src, "game.ts"), "export const game = {};");
+    writeFileSync(
+      join(ui, "Hud.tsx"),
+      `import { useEffect } from "react";
+export function Hud() {
+  useEffect(() => {}, []);
+  return <div><span>ok</span></div>;
+}`,
+    );
+    process.env.TN_SCRIPTW_CENSUS = "1";
+    census.drop("hud");
+    const result = stageHud(out, join(src, "game.ts"), false);
+    expect(result).toBeTruthy();
+    const table = census.table();
+    expect(table).toContain("## hud");
+    expect(table).toContain("TN_HUD_UNSUPPORTED");
+  } finally {
+    census.drop("hud");
+    if (prevCensus === undefined) Reflect.deleteProperty(process.env, "TN_SCRIPTW_CENSUS");
+    else process.env.TN_SCRIPTW_CENSUS = prevCensus;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("accepts healthy player telemetry lines while still rejecting TN_UI_OVERLAY attach failures", () => {
+  const healthy = [
+    '[WebGPU] TN_WEBGPU_FEATURES:{"timestamp-query":true}',
+    'TN_COLD_START:{"segment":"ui_overlay_attached","atMs":0.000}',
+    'TN_UI_OVERLAY:{"attached":true,"renderer":"native-css"}',
+    'TN_GPU_CLASS:{"class":"discrete","fields":{"vendor":"nvidia"}}',
+    'TN_CLOUD_TEXTURES:{"generation":1,"seed":631}',
+    'TN_UI_SNAPSHOT:{"requests":13,"counter":2}',
+    'TN_RENDER_CHAIN_COST_OVERRIDE {"tier":"high"}',
+    'TN_RENDER_CHAIN:{"applied":{"stages":["antialias"],"dropped":[]}}',
+    'TN_AUTO_BATCH:{"enabled":true,"meshes":4,"draws":2}',
+    "TN_SCRIPTW_BACKDROP 1280x720",
+    'TN_STATIC_COLLIDERS:{"count":33}',
+    'TN_STAGE_COLLAPSE:{"merged":24,"from":1302}',
+    'TN_REPLAY {"input":[]}',
+    "TN_AUDIO_BUS 1 live",
+    'TN_LOAD_STEP:{"label":"ready","ms":100.0}',
+  ].join("\n");
+  expect(runHoles(healthy, { status: 0, expected: 60, reached: 60 })).toEqual([]);
+
+  const faults = [
+    'TN_UI_OVERLAY:{"attached":false,"reason":"missing webkit"}',
+    'TN_STARTUP_SETTLEMENT:{"failedAtMs":12}',
+    "TN_VIRTUAL_GEOMETRY_SKIPPED hero.glb: no cluster plugin",
+  ].join("\n");
+  expect(
+    runHoles(faults, { status: 0, expected: 60, reached: 60 }).map((h: { code: string }) => h.code),
+  ).toEqual(["TN_UI_OVERLAY", "TN_STARTUP_SETTLEMENT", "TN_VIRTUAL_GEOMETRY_SKIPPED"]);
+});

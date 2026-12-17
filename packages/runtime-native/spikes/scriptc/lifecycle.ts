@@ -105,6 +105,7 @@ async function enterScene(
 }
 declare function playerBeginFrame(frame: number): number;
 declare function playerPresent(): number;
+declare function playerRenderOverlay(scene: number, camera: number): number;
 declare function playerClock(): number;
 declare function playerLaunchOption(which: number, out: Uint8Array): number;
 declare function playerDriverLine(out: Uint8Array): number;
@@ -212,10 +213,20 @@ export async function runGame(
         // Startup holds can depend on presented frames. Keep their draws out of the input and capture clocks.
         while (ctx.startup.phase !== "ready") {
           await new Promise<void>((done) => setTimeout(done, 0));
+          // Readiness can land during that turn and lift the cover: a draw now would present the
+          // world before its first tick, and it stayed up for the ~1 s the first live frame takes.
+          if (ctx.startup.phase === "ready") break;
           if (!playerBeginFrame(0)) throw new Error("TN_PLAYER_METRICS");
           game.beforeRender?.();
           ctx.scene.__tnUpdateMatrixWorld(false, true);
           render(ctx.scene, ctx.camera);
+          // The loading cover draws over startup frames as over every later one: without it the
+          // player watches the scene before its first tick (bind poses, no shadows) while web is covered.
+          const cover = ctx.canvasLayer;
+          if (cover.opaque) {
+            cover.scene.updateMatrixWorld();
+            render(cover.scene, cover.camera);
+          }
           const startupPresent = playerPresent();
           if (!startupPresent || startupPresent === 3) throw new Error("TN_PLAYER_PRESENT");
           flushAnimationFrames(playerClock() * 1000);
@@ -316,6 +327,7 @@ export async function runGame(
       let steps = 1;
       if (!clock) {
         const now = playerClock();
+        // As core loop.ts: the first live frame banks no time, so it runs no step.
         banked += Math.min(
           Math.max(0, now - (lastClock < 0 ? now : lastClock)),
           MAX_PHYSICS_DELTA_SECONDS,
@@ -373,7 +385,12 @@ export async function runGame(
     if (layer.opaque) {
       layer.scene.updateMatrixWorld();
       pixels = render(layer.scene, layer.camera);
-    } else if (layer.scene.children.length) throw new Error("TN_PLAYER_TRANSPARENT_OVERLAY");
+    } else if (layer.scene.children.length) {
+      // core game-frame-loop.ts: a transparent layer (a canvas HUD) composites over the world frame.
+      layer.scene.updateMatrixWorld();
+      if (!playerRenderOverlay(layer.scene.handle.id, layer.camera.handle.id))
+        throw new Error("TN_PLAYER_OVERLAY");
+    }
     if (!pixels) throw new Error("TN_PLAYER_RENDER");
     const presented = playerPresent();
     if (presented === 3) break;

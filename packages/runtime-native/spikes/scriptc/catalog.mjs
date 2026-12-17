@@ -322,7 +322,8 @@ export function stageKitMeshes(gen) {
   if (existsSync(pose)) {
     writeFileSync(pose, readFileSync(pose, "utf8")
       .replace(",Mesh,Object3D", ",MeshBase as Mesh,Object3D")
-      .replaceAll("mesh.geometry", "mesh.meshGeometry"));
+      .replaceAll("mesh.geometry", "mesh.meshGeometry")
+      .replaceAll("child.geometry", "child.meshGeometry"));
   }
   const models = join(gen, "../kit/src/render/models.ts");
   if (existsSync(models)) {

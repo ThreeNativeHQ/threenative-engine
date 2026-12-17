@@ -104,6 +104,7 @@
     "test": "vitest run --config vitest.config.ts && pnpm native:physics:parity && publint --strict",
     "native:css:licenses": "node scripts/native-css-license-inventory.mjs",
     "scriptw:compile": "node spikes/scriptc/check-compile.mjs",
+    "scriptw:census": "node spikes/scriptc/check-compile.mjs --census",
     "scriptw:audit": "node spikes/scriptc/audit-api-surface.mjs"
   },
   "devDependencies": {

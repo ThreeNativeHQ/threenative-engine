@@ -64,7 +64,19 @@ export function buildRenderer(out, hud=false, audio=false) {
     fn("playerAudioPaused",["bool"]);
     fn("playerAudioClose",[]);
   }
-  if (hud) {
+  const system = [];
+  if (hud === "web") {
+    // PRD-1003: the game's web UI in WebKit (the V8 player's overlay), not lowered to native CSS.
+    flags.push("-DTN_SCRIPTW_HUD", "-DTN_SCRIPTW_WEB_UI", "-DTN_ENABLE_UI_OVERLAY=1");
+    const overlay = join(out,"overlay.o");
+    execFileSync("clang++",[...flags,join(runtime,"src/platform/ui_overlay.cpp"),"-o",overlay]);
+    objects.push(overlay);
+    const webUi = join(runtime,"native/ui-overlay/target/release/libthreenative_ui_overlay.a");
+    if (!existsSync(webUi))
+      throw new Error(`TN_SCRIPTW_WEB_UI: missing ${webUi}; build it with: node packages/runtime-native/scripts/build-native-ui-overlay.mjs`);
+    extra.push(webUi);
+    system.push(...execFileSync("pkg-config",["--libs-only-l","webkit2gtk-4.1"],{encoding:"utf8"}).trim().split(/\s+/u).map(lib=>lib.slice(2)));
+  } else if (hud) {
     flags.push("-DTN_SCRIPTW_HUD", "-DTN_ENABLE_CSS_UI=1");
     const overlay = join(out,"overlay.o");
     execFileSync("clang++",[...flags,join(runtime,"src/platform/ui_overlay.cpp"),"-o",overlay]);
@@ -87,6 +99,10 @@ export function buildRenderer(out, hud=false, audio=false) {
       { name:"playerComputeBatch", symbol:"playerComputeBatch", params:["bytes"], returns:"u32" },
       { name: "playerCompute", symbol: "playerCompute", params: ["f64"], returns: "u32" },
       {name:"playerDecodeModel",symbol:"playerDecodeModel",params:["bytes","bytes"],returns:"f64"},
+      ...(hud === "web" ? [
+        {name:"playerWebUi",symbol:"playerWebUi",params:["bytes"],returns:"u32"},
+        {name:"playerWebUiTake",symbol:"playerWebUiTake",params:["mutable-bytes"],returns:"i32"},
+      ] : []),
       {name:"playerModelClip",symbol:"playerModelClip",params:["u32"],returns:"f64"},
       {name:"playerOutput",symbol:"playerOutput",params:["f64","f64","f64"],returns:"u32"},
       {name:"playerSetPostGraph",symbol:"playerSetPostGraph",params:["f64"],returns:"u32"},
@@ -110,6 +126,7 @@ export function buildRenderer(out, hud=false, audio=false) {
       { name: "playerReplayPointer", symbol: "playerReplayPointer", params: ["u32", "f64", "f64"], returns: "u32" },
       { name: "playerSurfaceSize", symbol: "playerSurfaceSize", params: [], returns: "u32" },
       { name: "playerRender", symbol: "playerRender", params: ["f64", "f64"], returns: "u32" },
+      { name: "playerRenderOverlay", symbol: "playerRenderOverlay", params: ["f64", "f64"], returns: "u32" },
     ],
     libraries: [
       glue, ...extra,
@@ -128,6 +145,6 @@ export function buildRenderer(out, hud=false, audio=false) {
       join(libs, "sdl3-build/libSDL3.a"),
       join(root, dawn[0], "lib64/libwebgpu_dawn.a"),
     ],
-    system_libraries: ["dl", "pthread", "stdc++", "m"],
+    system_libraries: ["dl", "pthread", "stdc++", "m", ...system],
   };
 }

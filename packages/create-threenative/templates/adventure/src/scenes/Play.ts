@@ -319,7 +319,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
       isMobile(),
-      ctx,
+      { sceneResources: ctx.sceneResources },
     );
     setupPost(ctx.renderer, ctx.scene, ctx.camera, {
       sceneResources: ctx.sceneResources,
@@ -358,12 +358,14 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       spark: ctx.add(new GPUParticles3D(EFFECTS.spark())),
       wisp: ctx.add(new GPUParticles3D(EFFECTS.wisp())),
     };
+    // Scratch vectors: the native compiler (ScriptW) takes a burst's origin and direction as Vector3.
+    const burstDirection = new Vector3();
     const burst = (kind: keyof typeof BURSTS, at: Vector3): void => {
       const { count, emitter, shape } = BURSTS[kind];
       emitters[emitter].emitParticle({
         count,
-        direction: { x: shape[0], y: shape[1], z: shape[2] },
-        origin: { x: at.x, y: at.y, z: at.z },
+        direction: burstDirection.set(shape[0], shape[1], shape[2]),
+        origin: at,
       });
     };
     ctx.entities.add("effects", {

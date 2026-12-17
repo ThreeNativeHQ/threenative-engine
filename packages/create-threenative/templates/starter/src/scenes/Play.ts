@@ -111,7 +111,9 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     this.#sky = sky;
     // Sky preparation stays behind the generated sky path, which knows which cloud data it needs.
     await prepareSky(ctx.assets.memo);
-    setupSky(ctx.scene, sky, ctx.renderer.softwareAdapter !== undefined, undefined, undefined, ctx);
+    setupSky(ctx.scene, sky, ctx.renderer.softwareAdapter !== undefined, undefined, undefined, {
+      sceneResources: ctx.sceneResources,
+    });
     this.#environmentSample = await sampleEnvironment(ctx.renderer.raw, ctx.scene, {
       web: getPlatform().runtime === "web",
       rendererKind: ctx.renderer.kind,
@@ -246,7 +248,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       ctx.renderer.softwareAdapter !== undefined,
       undefined,
       undefined,
-      ctx,
+      { sceneResources: ctx.sceneResources },
     );
     // isMobile() arrives as an argument because src/render/ imports no framework package:
     // the platform decision is made here, in portable game code, exactly like createRandom.
@@ -256,7 +258,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       isMobile(),
       undefined,
       undefined,
-      ctx,
+      { sceneResources: ctx.sceneResources },
     );
     const materialEnvironment = {
       web: getPlatform().runtime === "web",

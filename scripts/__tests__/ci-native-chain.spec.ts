@@ -610,7 +610,12 @@ describe("opt-in Linux arm64 V8 auxiliary producer", () => {
       "inputs.build_linux_arm64_v8 != false",
     ],
     ["producer registration", "  linux-arm64-v8-source:\n", "  unknown-cache-producer:\n"],
-    ["completion join", ", linux-arm64-v8-source, publish-linux-arm64-v8]", "]"],
+    ["completion join", ", linux-arm64-v8-source, publish-linux-arm64-v8, scriptw-census]", "]"],
+    [
+      "ScriptW census advisory",
+      "    runs-on: ubuntu-24.04\n    continue-on-error: true\n    timeout-minutes: 360\n    env:\n      SCRIPTW_SRC",
+      "    runs-on: ubuntu-24.04\n    timeout-minutes: 360\n    env:\n      SCRIPTW_SRC",
+    ],
   ])("rejects a changed %s", (_label, before, after) => {
     expect(workflow).toContain(before);
     expect(() => validateNativeWorkflow(workflow.replace(before, after))).toThrow(

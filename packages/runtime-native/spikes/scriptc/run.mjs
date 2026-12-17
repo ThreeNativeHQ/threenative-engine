@@ -18,7 +18,7 @@
 // --fast turns on the generator's numbered calls and leased Object3D transforms.
 import { buildCanvas, finishCatalog, scriptwCatalog } from "./catalog.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -63,9 +63,24 @@ if (args.includes("--build") || args.includes("--replay") || args.includes("--in
 }
 const player = flag("--player", null);
 const pack = args.includes("--package");
+// PRD-1003: report-only through every static stage, one table at the end.
+const censusRun = args.includes("--census");
+if (censusRun && !player) throw new Error("--census requires --player <src/game.ts>");
+if (censusRun) process.env.TN_SCRIPTW_CENSUS = "1";
+const { census, bindingHoles, bindingProcessHoles, crashHoles, reachableGameFiles, runHoles, runtimeHoles, typeHole, unmappedImportHoles } = await import("./census.mjs");
+const errorCodeOf = (error, fallback) => /^(TN_[A-Z0-9_]+)/u.exec(String(error?.message ?? error))?.[1] ?? fallback;
+const errorDetailOf = (error) => String(error?.message ?? error).split("\n")[0].slice(0, 160);
 if (pack && (!player || !args.includes("--canvas") || args.includes("--web") || args.includes("--compile-only")))
   throw new Error("--package requires --player <src/game.ts> --canvas on Linux");
-const hud = pack ? await (await import("./package.mjs")).packageHud(player) : undefined;
+let hud;
+if (pack || censusRun) {
+  try {
+    hud = await (await import("./package.mjs")).packageHud(player);
+  } catch (error) {
+    if (!censusRun) throw error;
+    census.hole("hud", errorCodeOf(error, "TN_HUD_UNSUPPORTED"), "src/ui", errorDetailOf(error));
+  }
+}
 const frames = Number(flag("--frames",pack ? "2147483647" : "1"));
 const tsl = flag("--tsl", null);
 const ENGINE_LIBS = ["abi", "bindings", "shader", "scene", "animation", "lod", "vsm", "foundation"];
@@ -101,8 +116,22 @@ function generate(out,entry,fast,{churn,paths,link}) {
     },
   };
   writeFileSync(join(out, "bindings.json"), JSON.stringify(absolute, null, 2));
-  execFileSync(process.execPath, [join(src, "scripts/bindings/generate.mjs"), join(out, "bindings.json"), "--entry", entry, "--out", gen], { stdio: "inherit" });
-  finishCatalog(gen);
+  const generator = [join(src, "scripts/bindings/generate.mjs"), join(out, "bindings.json"), "--entry", entry, "--out", gen];
+  let hadTopLevelBindingHoles = false;
+  if (censusRun) {
+    // The generator writes every file before it reports holes, so the type stage still runs.
+    const r = spawnSync(process.execPath, generator, { encoding: "utf8", maxBuffer: 1 << 28 });
+    const holes = bindingProcessHoles(r);
+    for (const h of holes) census.hole(h.stage, h.code, h.where, h.detail);
+    hadTopLevelBindingHoles = holes.some((h) => h.detail.includes("#") && !h.detail.includes("."));
+  } else execFileSync(process.execPath, generator, { stdio: "inherit" });
+  if (censusRun && !existsSync(join(gen, "bindings.ts"))) return { hadTopLevelBindingHoles };
+  try {
+    finishCatalog(gen);
+  } catch (error) {
+    if (!censusRun) throw error;
+    census.hole("stage", errorCodeOf(error, "TN_SCRIPTW_CATALOG_PATCH"), "gen/bindings.ts", errorDetailOf(error));
+  }
   if (player) {
     const globalsFile = join(gen, "globals.ts");
     if (existsSync(globalsFile)) {
@@ -205,7 +234,10 @@ ${anchor}`);
     }
   }
   if (tsl || player) appendFileSync(join(gen, "shim.c"), "\ndouble playerAdopt(tn_handle_t h) { return adopt(h); }\n");
+  return { hadTopLevelBindingHoles };
 }
+
+let censusBuildMeta = null;
 
 async function buildScriptw(fast, churn) {
   const src = need("SCRIPTW_SRC");
@@ -214,7 +246,13 @@ async function buildScriptw(fast, churn) {
   const gen = join(out, "gen");
   mkdirSync(gen, { recursive: true });
   const three = resolve(repo, "packages/core/node_modules/three");
-  execFileSync(process.execPath, [join(src, "scripts/bindings/three-math.mjs"), three, join(out, "support.ts")], { stdio: "inherit" });
+  try {
+    execFileSync(process.execPath, [join(src, "scripts/bindings/three-math.mjs"), three, join(out, "support.ts")], censusRun ? { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] } : { stdio: "inherit" });
+  } catch (error) {
+    if (!censusRun) throw error;
+    census.hole("stage", "TN_SCRIPTW_MATH_BUILD", "support.ts", errorDetailOf(error));
+    return null;
+  }
   const ffi = {
     functions: churn ? [{ name: "spikeRss", symbol: "spike_rss", params: [], returns: "f64" }] : [],
     libraries: [join(gen, "libengine.a"), ...ENGINE_LIBS.map((name) => join(libs, `libtn_engine_${name}.a`))],
@@ -224,12 +262,40 @@ async function buildScriptw(fast, churn) {
   if (!player && existsSync(join(libs, "libtn_engine_gltf.a"))) {
     ffi.libraries.push(...["libtn_engine_gltf.a", "libtn_engine_basisu.a", "libwebp-build/libwebp.a", "libwebp-build/libsharpyuv.a"].map(name => join(libs, name)));
   }
-  const game = player ? (await import("./player.mjs")).playerEntry(out, player, ffi, frames,hud) : null;
-  if (tsl || player) (await import("./tsl.mjs")).addTsl(out, ffi, tsl ?? player);
-  const canvas = args.includes("--canvas") ? buildCanvas(runtimeNative, gen, ffi) : [];
+  let game = null;
+  if (player) {
+    try {
+      game = (await import("./player.mjs")).playerEntry(out, player, ffi, frames, hud);
+    } catch (error) {
+      if (!censusRun) throw error;
+      census.hole("stage", errorCodeOf(error, "TN_SCRIPTW_STAGE_FAILED"), "playerEntry", errorDetailOf(error));
+      return null;
+    }
+  }
+  censusBuildMeta = game ? { paths: game.paths, gameEntry: game.gameEntry } : null;
+  if (tsl || player) {
+    try {
+      (await import("./tsl.mjs")).addTsl(out, ffi, tsl ?? player);
+    } catch (error) {
+      if (!censusRun) throw error;
+      census.hole("stage", errorCodeOf(error, "TN_SCRIPTW_STAGE_FAILED"), "tsl", errorDetailOf(error));
+      return null;
+    }
+  }
+  let canvas = [];
+  if (args.includes("--canvas")) {
+    try {
+      canvas = buildCanvas(runtimeNative, gen, ffi);
+    } catch (error) {
+      if (!censusRun) throw error;
+      census.hole("stage", errorCodeOf(error, "TN_SCRIPTW_STAGE_FAILED"), "canvas", errorDetailOf(error));
+      return null;
+    }
+  }
   writeFileSync(join(out, "engine.ffi.json"), JSON.stringify(ffi, null, 2));
   const entry=game?.entry ?? flag("--fixture", tsl) ?? join(here, churn ? "churn.ts" : "game.ts");
-  generate(out,entry,fast,{churn,paths:game?.paths});
+  const { hadTopLevelBindingHoles } = generate(out,entry,fast,{churn,paths:game?.paths});
+  if (censusRun && !existsSync(join(gen, "bindings.ts"))) return null;
   if (player) appendFileSync(join(gen, "bindings.ts"), `
 declare function playerDecodeModel(bytes:Uint8Array,path:Uint8Array):number;
 declare function playerModelClip(index:number):number;
@@ -285,47 +351,105 @@ export class GLTFLoader {
       // Material parameters take a ColorRepresentation; every one reaches Color.set, which parses CSS strings.
       .replace(/export interface \w+MaterialParameters \{[^}]*\}/g, (block) => block.replaceAll("?: Color | number;", "?: Color | number | string;"))
       .replace("made ?? makeFloat32BufferAttribute(array!, itemSize!, normalized)", 'made ?? makeFloat32BufferAttribute(typeof array === "number" ? new Float32Array(array) : array!, itemSize!, normalized)');
-    if (patched === text) throw new Error("TN_SCRIPTW_BINDINGS_PATCH");
-    writeFileSync(bindings, patched);
+    if (patched === text) {
+      if (!censusRun) throw new Error("TN_SCRIPTW_BINDINGS_PATCH");
+      census.hole("stage", "TN_SCRIPTW_BINDINGS_PATCH", "gen/bindings.ts", "bindings patch did not match");
+    } else {
+      writeFileSync(bindings, patched);
+    }
+    if (censusRun && hadTopLevelBindingHoles && existsSync(bindings) && existsSync(join(gen, "tsconfig.json"))) {
+      const [{ default: ts }, { missingMembers }] = await Promise.all([
+        import("typescript"),
+        import(pathToFileURL(join(src, "scripts/bindings/used-imports.mjs")).href),
+      ]);
+      const tsconfig = JSON.parse(readFileSync(join(gen, "tsconfig.json"), "utf8"));
+      const options = ts.parseJsonConfigFileContent({ compilerOptions: tsconfig.compilerOptions }, ts.sys, gen).options;
+      const own = ["bindings.ts", "runtime.ts", "support.ts", "globals.ts", "entry.ts"].map((f) => join(gen, f));
+      const globals = existsSync(join(gen, "globals.ts")) ? [join(gen, "globals.ts")] : [];
+      const bindingsText = readFileSync(bindings, "utf8");
+      const constructible = (name) => {
+        const esc = name.replace(/[$()*+.?[\\\]^{|}]/gu, "\\$&");
+        return !new RegExp(`export class ${esc}(?:<[^>]*>)? extends [^{]+\\{\\s*constructor\\(made: Handle\\)`, "u").test(bindingsText);
+      };
+      const cfg = JSON.parse(readFileSync(join(here, "bindings.json"), "utf8"));
+      const diagCode = cfg.diagnostic ?? "TN_NATIVE_TS_UNSUPPORTED_EXPORT";
+      const spec = cfg.specifiers?.[0] ?? "three";
+      const lines = missingMembers({ ts, entry: resolve(entry), options, module: bindings, bindings: own, globals, constructible })
+        .map((m) => `${diagCode} ${spec}#${m.owner}.${m.name} (${m.file}:${m.line}): not in the catalog`);
+      for (const h of bindingHoles(lines.join("\n"))) census.hole(h.stage, h.code, h.where, h.detail);
+    }
     // three's Vector3.toArray() is a Vector3Tuple. Scriptw lowers the overloaded generated method with one
     // array return, so staged sources that need the tuple call toTuple() (midway.mjs).
     const math = join(gen, "support.ts");
     const vector = readFileSync(math, "utf8");
     let tuple = vector.replace("export class Vector3 extends SmallValue {", "$&\n  toTuple(): [number, number, number] { return [this.x, this.y, this.z]; }");
-    if (tuple === vector) throw new Error("TN_SCRIPTW_VECTOR3_TUPLE");
+    if (tuple === vector) {
+      if (!censusRun) throw new Error("TN_SCRIPTW_VECTOR3_TUPLE");
+      census.hole("stage", "TN_SCRIPTW_VECTOR3_TUPLE", "gen/support.ts", "Vector3 patch did not match");
+    }
     // Scriptw lowers every toArray overload to this one implementation; no-argument calls
     // expect a number[] tuple, while callers handing a typed array still get that array back.
     const arraySignature = "toArray(array: number[] | Float32Array | Float64Array = [], offset: number = 0): number[] | Float32Array | Float64Array {";
     const arrayCount = tuple.split(arraySignature).length - 1;
-    if (!arrayCount) throw new Error("TN_SCRIPTW_TO_ARRAY");
-    tuple = tuple
-      .replaceAll("fromArray(array: number[] | Float32Array | Float64Array, offset: number = 0)",
-        "fromArray(array: readonly number[] | Float32Array | Float64Array, offset: number = 0)")
-      .replaceAll(arraySignature, "toArray(array: number[] | Float32Array | Float64Array = [], offset: number = 0): number[] {")
-      .replace(/(toArray\(array: number\[\] \| Float32Array \| Float64Array = \[\], offset: number = 0\): number\[\] \{[\s\S]*?)return array;/g, "$1return array as number[];");
+    if (!arrayCount) {
+      if (!censusRun) throw new Error("TN_SCRIPTW_TO_ARRAY");
+      census.hole("stage", "TN_SCRIPTW_TO_ARRAY", "gen/support.ts", "toArray patch did not match");
+    } else {
+      tuple = tuple
+        .replaceAll("fromArray(array: number[] | Float32Array | Float64Array, offset: number = 0)",
+          "fromArray(array: readonly number[] | Float32Array | Float64Array, offset: number = 0)")
+        .replaceAll(arraySignature, "toArray(array: number[] | Float32Array | Float64Array = [], offset: number = 0): number[] {")
+        .replace(/(toArray\(array: number\[\] \| Float32Array \| Float64Array = \[\], offset: number = 0\): number\[\] \{[\s\S]*?)return array;/g, "$1return array as number[];");
+    }
     // Matrix4.decompose only reads the matrix. The generated method still writes the copy back, which an
     // engine-owned matrix (matrixWorld) refuses, so it returns without the write.
     const start = tuple.indexOf("  decompose(position: Vector3, quaternion: Quaternion, scale: Vector3): this {");
     const end = tuple.indexOf("\n  makePerspective(", start);
-    if (start < 0 || end < 0) throw new Error("TN_SCRIPTW_MATRIX4_DECOMPOSE");
-    writeFileSync(math, tuple.slice(0, start) + tuple.slice(start, end).replaceAll("return this.stored();", "return this;") + tuple.slice(end));
+    if (start < 0 || end < 0) {
+      if (!censusRun) throw new Error("TN_SCRIPTW_MATRIX4_DECOMPOSE");
+      census.hole("stage", "TN_SCRIPTW_MATRIX4_DECOMPOSE", "gen/support.ts", "Matrix4.decompose patch did not match");
+      writeFileSync(math, tuple);
+    } else {
+      writeFileSync(math, tuple.slice(0, start) + tuple.slice(start, end).replaceAll("return this.stored();", "return this;") + tuple.slice(end));
+    }
   }
-  const objects = [join(gen, "shim.c"), join(here, "context.c"), ...(tsl || player ? [join(here,"tsl.c")] : [])].map((source, i) => {
-    const object = join(gen, `${i}.o`);
-    execFileSync("clang", ["-std=c11", ...(canvas.length ? ["-DSCRIPTW_CANVAS"] : []), "-O2", "-Wall", "-Wextra", "-I", include, "-I", gen, "-c", source, "-o", object]);
-    return object;
-  });
-  // Scriptw 0.5.1 misses promise adapters emitted for deferred record materialization.
-  // Archive the matching runtime object so the linker pulls it only on demand.
-  if (player) objects.push(join(src,"packages/runtime-linux-x64-gnu/artifacts/release/runtime/default/scr_async_dyn.o"));
-  rmSync(join(gen, "libengine.a"), {force:true});
-  execFileSync("ar", ["rcs", join(gen, "libengine.a"), ...objects, ...canvas]);
+  let objects;
+  try {
+    objects = [join(gen, "shim.c"), join(here, "context.c"), ...(tsl || player ? [join(here,"tsl.c")] : [])].map((source, i) => {
+      const object = join(gen, `${i}.o`);
+      execFileSync("clang", ["-std=c11", ...(canvas.length ? ["-DSCRIPTW_CANVAS"] : []), "-O2", "-Wall", "-Wextra", "-I", include, "-I", gen, "-c", source, "-o", object], censusRun ? { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] } : undefined);
+      return object;
+    });
+    // Scriptw 0.5.1 misses promise adapters emitted for deferred record materialization.
+    // Archive the matching runtime object so the linker pulls it only on demand.
+    if (player) objects.push(join(src,"packages/runtime-linux-x64-gnu/artifacts/release/runtime/default/scr_async_dyn.o"));
+    rmSync(join(gen, "libengine.a"), {force:true});
+    execFileSync("ar", ["rcs", join(gen, "libengine.a"), ...objects, ...canvas], censusRun ? { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] } : undefined);
+  } catch (error) {
+    if (!censusRun) throw error;
+    const detail = `${error?.stderr ?? error?.message ?? error}`.split("\n").find((l) => l.trim())?.slice(0, 160) ?? "native archive build failed";
+    census.hole("stage", "TN_SCRIPTW_NATIVE_BUILD_FAILED", "gen/libengine.a", detail);
+    return null;
+  }
   const { compile } = await import(pathToFileURL(join(src, "packages/compiler/dist/index.js")).href);
   const bin = join(out, "bin");
-  const result = await compile(join(gen, "entry.ts"), {
-    outDir: bin, outPath: join(bin, "game"), outputKind: "exe", backend: "llvm", conditions: ["wasmgc"], ffiProfilePath: join(gen, "ffi.json"),
-    nativeExports: [{ name: "dispatch", symbol: "bind_dispatch", params: ["f64", "f64"], returns: "f64" }],
-  });
+  let result;
+  try {
+    result = await compile(join(gen, "entry.ts"), {
+      outDir: bin, outPath: join(bin, "game"), outputKind: "exe", backend: "llvm", conditions: ["wasmgc"], ffiProfilePath: join(gen, "ffi.json"),
+      nativeExports: [{ name: "dispatch", symbol: "bind_dispatch", params: ["f64", "f64"], returns: "f64" }],
+    });
+  } catch (error) {
+    if (!censusRun) throw error;
+    census.hole("types", "TN_SCRIPTW_COMPILE_FAILED", "entry.ts", errorDetailOf(error));
+    return null;
+  }
+  if (!result.ok && censusRun) {
+    const read = (file) => { try { return readFileSync(file, "utf8"); } catch { return undefined; } };
+    if (result.diagnostics.length === 0) census.hole("types", "TN_SCRIPTW_COMPILE_FAILED", "entry.ts", "compile failed without diagnostics");
+    else for (const d of result.diagnostics) { const h = typeHole(d, read); census.hole(h.stage, h.code, h.where, h.detail); }
+    return null;
+  }
   if (!result.ok) throw new Error(result.diagnostics.map((d) => `${d.code}: ${d.message}${d.loc?.file ? " (" + d.loc.file + "@" + d.loc.start + ")" : ""}`).join("\n"));
   return result.binaryPath;
 }
@@ -438,6 +562,87 @@ if (args.includes("--web")) {
   process.exit(seen.size === 1 ? 0 : 1);
 }
 const binary = arm === "scriptw" ? await buildScriptw(Boolean(player) || args.includes("--fast"), false) : null;
+if (censusRun) {
+  const staged = join(need("SPIKE_OUT"), "player");
+  const all = existsSync(staged)
+    ? readdirSync(staged, { recursive: true }).filter((name) => /\.tsx?$/u.test(name) && !name.endsWith(".d.ts"))
+    : [];
+  const defaultGameEntry = join(staged, "kit/src/game.ts");
+  const gameEntry = censusBuildMeta?.gameEntry && existsSync(censusBuildMeta.gameEntry)
+    ? censusBuildMeta.gameEntry
+    : existsSync(defaultGameEntry)
+      ? defaultGameEntry
+      : player;
+  const gameFiles = gameEntry ? reachableGameFiles(gameEntry) : [];
+  const gameFileSet = new Set(gameFiles.map((f) => resolve(f.file)));
+  const shimByPath = new Map();
+  const addShim = (filePath) => {
+    const abs = resolve(filePath);
+    if (shimByPath.has(abs) || gameFileSet.has(abs) || !existsSync(abs) || !/\.tsx?$/u.test(abs) || abs.endsWith(".d.ts")) return;
+    shimByPath.set(abs, { file: abs, text: readFileSync(abs, "utf8") });
+  };
+  for (const name of all) {
+    if (!name.startsWith("kit/src/")) addShim(join(staged, name));
+  }
+  for (const list of Object.values(censusBuildMeta?.paths ?? {})) {
+    for (const p of list) addShim(p);
+  }
+  const shim = [...shimByPath.values()];
+  for (const gf of gameFiles) {
+    if (/TN_(?:NATIVE|SCRIPTW|NET)_[A-Z0-9_]*(?:UNSUPPORTED|STAGE_SKIPPED|UNAVAILABLE|WELD_MORPH|WEB_RENDERER)/u.test(gf.text)) {
+      shim.push(gf);
+    }
+  }
+  if (censusBuildMeta?.paths) {
+    const cfgSpecifiers = JSON.parse(readFileSync(join(here, "bindings.json"), "utf8")).specifiers ?? ["three", "three/webgpu", "three/tsl"];
+    const allowedSpecifiers = [...cfgSpecifiers, "scriptw/weak", "scriptw/math3d"];
+    for (const h of unmappedImportHoles(gameFiles, censusBuildMeta.paths, allowedSpecifiers))
+      census.hole(h.stage, h.code, h.where, h.detail);
+  }
+  for (const h of crashHoles(gameFiles)) census.hole(h.stage, h.code, h.where, h.detail);
+  const runFrames = Number(flag("--census-frames", "1800"));
+  // A value-guarded throw is a hole only if a frame reaches it: with a run stage, that stage decides.
+  const deferred = Boolean(binary) && runFrames > 0;
+  for (const h of runtimeHoles(shim, gameFiles))
+    if (h.conditional && deferred) console.log(`TN_SCRIPTW_CENSUS_CONDITIONAL ${h.code} ${h.where} ${h.detail}`);
+    else census.hole(h.stage, h.code, h.where, h.detail);
+  // The run stage: a static census cannot see a value trap or a refused stage that only a frame reaches.
+  if (binary && runFrames > 0) {
+    // It runs the package a player gets (cooked assets, built UI), in a window: headless has no
+    // GPU adapter. CI runs this under xvfb-run.
+    const { packagePlayer } = await import("./package.mjs");
+    let packaged = false;
+    try {
+      await packagePlayer(need("SPIKE_OUT"), player, binary, hud);
+      packaged = true;
+    } catch (error) {
+      const code = errorCodeOf(error, "TN_SCRIPTW_PACKAGE_FAILED");
+      const stage = code.startsWith("TN_HUD_") || code.startsWith("TN_SCRIPTW_UI_") ? "hud" : "package";
+      census.hole(stage, code, "package", errorDetailOf(error));
+    }
+    if (packaged) {
+      const linux = join(need("SPIKE_OUT"), "linux");
+      const env = { ...process.env, TN_PLAYER_FRAMES: String(runFrames), TN_DEBUG_AUTOSTART: "1", TN_PLAYER_ASSETS: join(linux, "assets"), TN_SCRIPTW_UI: join(linux, "ui") };
+      env.TN_SCRIPTW_WINDOW ??= "1280x720";
+      env.SDL_VIDEODRIVER ??= "x11";
+      const r = spawnSync(join(linux, "tn-scriptw-player"), [], { encoding: "utf8", env, maxBuffer: 1 << 30, timeout: 900000 });
+      const reached = Math.max(0, ...[...`${r.stdout}`.matchAll(/^frame (\d+) /gmu)].map((m) => Number(m[1])));
+      writeFileSync(join(need("SPIKE_OUT"), "census-run.log"), `${r.stdout}\n${r.stderr}`);
+      console.log(`TN_SCRIPTW_CENSUS_RUN frames ${reached}/${runFrames} exit ${r.status ?? r.signal} log ${join(need("SPIKE_OUT"), "census-run.log")}`);
+      for (const h of runHoles(`${r.stdout}\n${r.stderr}`, { status: r.status, signal: r.signal, error: r.error, expected: runFrames, reached }))
+        census.hole(h.stage, h.code, h.where, h.detail);
+    }
+  } else if (hud?.overlay) {
+    const { validateHudBuild } = await import("./package.mjs");
+    try {
+      await validateHudBuild(need("SPIKE_OUT"), player, hud);
+    } catch (error) {
+      census.hole("hud", errorCodeOf(error, "TN_SCRIPTW_UI_BUILD_FAILED"), "src/ui", errorDetailOf(error));
+    }
+  }
+  console.log(census.table());
+  process.exit(census.count ? 1 : 0);
+}
 if (pack && binary) {
   const {packagePlayer}=await import("./package.mjs");
   console.log(await packagePlayer(need("SPIKE_OUT"),player,binary,hud));

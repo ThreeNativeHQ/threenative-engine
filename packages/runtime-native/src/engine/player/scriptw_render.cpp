@@ -39,13 +39,15 @@ extern "C" tn_handle_t bind_handle(double id);
 
 using namespace tn::engine;
 
-// The two qualification surfaces are fixed for the lifetime of the player.
+// The surface is fixed for the lifetime of the player: any 16:9 size, as a playtest viewport asks.
 extern "C" uint32_t playerSurfaceSize() {
     const char* mode = flags::read<flags::ScriptwWindow>();
     if (!mode) return 128;
-    if (!std::strcmp(mode, "1920x1080")) return 1920;
-    if (!std::strcmp(mode, "1280x720")) return 1280;
-    std::fprintf(stderr, "TN_SCRIPTW_WINDOW expects 1920x1080 or 1280x720\n");
+    unsigned width = 0, height = 0;
+    char tail = 0;
+    if (std::sscanf(mode, "%ux%u%c", &width, &height, &tail) == 2 && width >= 64 && width <= 16384 &&
+        width % 16 == 0 && height == width * 9 / 16) return width;
+    std::fprintf(stderr, "TN_SCRIPTW_WINDOW expects a 16:9 WIDTHxHEIGHT with WIDTH a multiple of 16, got %s\n", mode);
     std::exit(2);
 }
 extern "C" uint32_t playerSurfaceHeight() {
@@ -245,6 +247,10 @@ struct Desktop {
             return;
         }
         SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "x11");
+#ifdef TN_SCRIPTW_WEB_UI
+        // As the V8 player: the web view attaches to an X11 surface, so GTK takes X11 too.
+        setenv("GDK_BACKEND", "x11", 1);
+#endif
         if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) throw std::runtime_error(SDL_GetError());
         const auto size = playerSurfaceSize();
         SDL_WindowFlags flags = SDL_WINDOW_VULKAN;
@@ -256,6 +262,11 @@ struct Desktop {
             if (mode && mode->w == static_cast<int>(size) && mode->h == static_cast<int>(playerSurfaceHeight()))
                 flags |= SDL_WINDOW_FULLSCREEN;
         }
+        // TN_PLAYER_FULLSCREEN, as the V8 player reads it (run.cpp): the launcher sets it from
+        // `display.fullscreen`, and --fullscreen or --windowed override it.
+        if (const char* full = flags::read<flags::PlayerFullscreen>();
+            full && (std::strcmp(full, "1") == 0 || std::strcmp(full, "on") == 0))
+            flags |= SDL_WINDOW_FULLSCREEN;
         window = SDL_CreateWindow("ThreeNative Scriptw", size, playerSurfaceHeight(), flags);
         if (!window) throw std::runtime_error(SDL_GetError());
         if (flags & SDL_WINDOW_FULLSCREEN) SDL_SyncWindow(window);
@@ -271,8 +282,15 @@ struct Desktop {
 #ifdef TN_SCRIPTW_HUD
         mystral::platform::setUiOverlayWindow(window);
         const char* dir = flags::read<flags::ScriptwUi>();
+#ifdef TN_SCRIPTW_WEB_UI
+        // PRD-1003: the game's own web UI in the WebKit overlay the V8 player uses, fed tn:state frames.
+        if (!dir || !mystral::platform::attachDesktopUiOverlay(dir))
+            throw std::runtime_error("TN_SCRIPTW_HUD_ATTACH");
+        hudActive = true;
+#else
         if (!dir || !mystral::platform::attachDesktopCssUi(dir))
             throw std::runtime_error("TN_SCRIPTW_HUD_ATTACH");
+#endif
         if (tn_css_ui_backdrop(playerBackdrop) != 1)
             throw std::runtime_error("TN_SCRIPTW_HUD_BACKDROP");
 #endif
@@ -576,6 +594,25 @@ extern "C" uint32_t playerCompileIn(double rootId, double cameraId, double scene
     return draw(rootId, cameraId, true, nullptr, sceneId);
 }
 extern "C" uint32_t playerRender(double sceneId, double cameraId) { return draw(sceneId, cameraId, false); }
+
+// core's transparent canvas layer (a canvas HUD) over this frame's output, as v8_main.cpp drawOverlay
+// draws it: its own renderer and database, no clear, no post, no tone curve.
+extern "C" uint32_t playerRenderOverlay(double sceneId, double cameraId) try {
+    auto* scene = tn::abi::objectOf(bind_handle(sceneId));
+    auto* camera = tn::abi::objectOf(bind_handle(cameraId));
+    if (!scene || !tn::binding::isObject3DClass(scene->cls) || !camera || camera->cls != "OrthographicCamera") return 0;
+    auto& renderer = playerRenderer().renderer;
+    if (!renderer.outputColorView()) return 0;
+    static RenderDatabase overlayDatabase;
+    Renderer& target = renderer.overlayRenderer();
+    Renderer::PresentScope present(target, renderer.outputColorView(), WGPUTextureFormat_RGBA8Unorm);
+    overlayDatabase.render(target, *static_cast<Object3D*>(scene->ptr.get()), *static_cast<Camera*>(camera->ptr.get()), {0, 0, 0, 0});
+    for (const auto& diagnostic : overlayDatabase.diagnostics()) std::fprintf(stderr, "TN_SCRIPTW_OVERLAY: %s\n", diagnostic.c_str());
+    return 1;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "TN_SCRIPTW_OVERLAY: %s\n", error.what());
+    return 0;
+}
 
 extern "C" uint32_t playerDrawTarget(double targetId, double rootId, double cameraId) try {
     auto* target = targetOf(targetId);
@@ -910,6 +947,31 @@ extern "C" int32_t playerHudSetFullscreen(bool enabled) {
 
 extern "C" int tn_css_ui_canvas(uint32_t id, uint32_t width, uint32_t height, const uint8_t* pixels, size_t size);
 extern "C" int tn_css_ui_canvas_pointer(uint32_t kind, float x, float y, uint32_t button);
+#ifdef TN_SCRIPTW_WEB_UI
+// The WebKit page paints its own canvases and backdrop; the native-css hooks have nothing to do.
+extern "C" int tn_css_ui_backdrop(int (*)(uint8_t*, size_t)) { return 1; }
+extern "C" int tn_css_ui_canvas(uint32_t, uint32_t, uint32_t, const uint8_t*, size_t) { return 1; }
+extern "C" int tn_css_ui_canvas_pointer(uint32_t, float, float, uint32_t) { return 0; }
+// The game posts tn:state frames and reads tn:intent / tn:ready frames back, as core's UI bridge does.
+extern "C" uint32_t playerWebUi(const uint8_t* bytes, size_t length) {
+    if (!bytes || !length || std::memchr(bytes, 0, length)) return 0;
+    return mystral::platform::postUiMessage(std::string(reinterpret_cast<const char*>(bytes), length)) ? 1 : 0;
+}
+extern "C" int32_t playerWebUiTake(uint8_t* out, size_t capacity) {
+    static std::string held;
+    // The host's own frames stay here, as in the V8 player: hit regions decide which clicks the
+    // page gets, so a page whose regions never land here can never be clicked.
+    while (held.empty()) {
+        if (!mystral::platform::takeUiMessage(held)) return -1;
+        if (mystral::platform::applyUiHitRegionsFrame(held) || mystral::platform::applyUiFullscreenFrame(held)) held.clear();
+    }
+    if (held.size() > capacity) return -static_cast<int32_t>(held.size()) - 2;
+    std::memcpy(out, held.data(), held.size());
+    const auto size = static_cast<int32_t>(held.size());
+    held.clear();
+    return size;
+}
+#endif
 
 // A first paint and its CSS element can arrive together. Hold each raster
 // until the batch has mounted the element in the CSS document.
@@ -1096,8 +1158,35 @@ extern "C" uint32_t playerPresent() try {
     if (app.hudActive) {
         mystral::platform::pumpUiOverlay();
         mystral::platform::UiOverlayFrame ui;
+#ifdef TN_SCRIPTW_WEB_UI
+        // WebKit paints on its own thread: compose its newest frame when there is one, as V8 does.
+        static uint64_t uiCounter = 0, readyCounter = 0;
+        static bool armed = false, revealed = false;
+        static std::chrono::steady_clock::time_point readyAt;
+        if (mystral::platform::uiOverlayFrame(ui)) {
+            playerRenderer().renderer.setOverlay(ui.pixels, ui.width, ui.height, ui.counter, ui.stride, !ui.isRgba);
+            uiCounter = ui.counter;
+        }
+        // On the web the page is the first paint, so the world never shows without its UI. Hold the
+        // window until the page has said tn:ready and a frame painted after that is composed. The
+        // 500 ms fallback keeps a page that paints nothing new from holding the window forever.
+        if (!revealed) {
+            const auto now = std::chrono::steady_clock::now();
+            if (!armed && mystral::platform::uiReadyIntentReceived()) {
+                armed = true;
+                readyCounter = uiCounter;
+                readyAt = now;
+            }
+            revealed = armed && (uiCounter > readyCounter || now - readyAt > std::chrono::milliseconds(500));
+            if (!revealed) {
+                SDL_Delay(4);
+                return 1;
+            }
+        }
+#else
         if (!mystral::platform::uiOverlayFrame(ui)) return 0;
         playerRenderer().renderer.setOverlay(ui.pixels, ui.width, ui.height, ui.counter, ui.stride, !ui.isRgba);
+#endif
     }
 #endif
     if (!app.presenter->begin(frame)) return 0;

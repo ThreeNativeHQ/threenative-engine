@@ -28,6 +28,8 @@ const EXEMPT = {
   "ios-simulator": "iOS simulator runtime and no-Xcode consumer handoff",
   "publish-android-v8": "Publish the Android V8 payload",
   "publish-linux-arm64-v8": "Publish the Linux arm64 V8 payload",
+  // PRD-1003: advisory until every kit ports; a hole shows red without blocking the receipt.
+  "scriptw-census": "ScriptW census",
   completion: "Native required coverage receipt",
 };
 const full = "needs.scope.outputs.selection == 'full' && inputs.ios_only != true";
@@ -48,6 +50,7 @@ const GATES = {
   "networking-matrix": "${{ always() && needs.scope.outputs.selection == 'full' }}",
   desktop: `${full} && needs.scope.outputs.native_tier == 'full'`,
   "starter-linux": full,
+  "scriptw-census": full,
   "ios-simulator":
     "needs.scope.outputs.selection == 'full' && needs.scope.outputs.native_tier == 'full'",
   "publish-android-v8":
@@ -56,6 +59,8 @@ const GATES = {
     "needs.linux-arm64-v8-source.outputs.published == 'false' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')",
   completion: "${{ always() && inputs.ios_only != true }}",
 };
+// PRD-1003: the ScriptW census stays advisory until every kit ports.
+const ADVISORY = new Set(["ios-simulator", "scriptw-census"]);
 const RUNTIME = new Set(["android-emulator-parity", "desktop-parity", "desktop", "starter-linux"]);
 const fail = (code, message) => {
   throw new Error(`CI_NATIVE_${code}: ${message}`);
@@ -88,12 +93,13 @@ export function validateNativeWorkflow(source) {
     if (
       name !== names[id] ||
       condition !== GATES[id] ||
-      (id !== "ios-simulator" && /^ {4}continue-on-error:/mu.test(body))
+      (!ADVISORY.has(id) && /^ {4}continue-on-error:/mu.test(body))
     )
       fail("WORKFLOW_POLICY", `unsupported name, condition or advisory policy: ${id}`);
   }
-  if (!jobs.get("ios-simulator").includes("    continue-on-error: true"))
-    fail("WORKFLOW_POLICY", "iOS advisory policy changed");
+  for (const id of ADVISORY)
+    if (!jobs.get(id).includes("    continue-on-error: true"))
+      fail("WORKFLOW_POLICY", `${id} advisory policy changed`);
   const desktopRows = [...jobs.get("desktop").matchAll(/^ {10}- platform: (.+)$/gmu)]
     .map((m) => m[1])
     .sort();
@@ -114,6 +120,7 @@ export function validateNativeWorkflow(source) {
     "publish-android-v8",
     "linux-arm64-v8-source",
     "publish-linux-arm64-v8",
+    "scriptw-census",
   ].sort();
   const needs = /^ {4}needs: \[([^\]]+)\]$/mu
     .exec(jobs.get("completion"))?.[1]

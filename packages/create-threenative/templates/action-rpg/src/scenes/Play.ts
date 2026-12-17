@@ -140,7 +140,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
       isMobile(),
-      ctx,
+      { sceneResources: ctx.sceneResources },
     );
     // isMobile() arrives as an argument because src/render/ imports no framework package: the
     // platform decision is made here, in portable game code, exactly like createRandom.
@@ -249,12 +249,17 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     const spellObservations = { casts: 0 };
     ctx.entities.add("spell", spellObservations);
     // A burst is a request: the engine gives it its own slots, so an older burst keeps flying where it began.
+    // Scratch vectors: the native compiler (ScriptW) takes a burst's origin and direction as Vector3.
+    const burstAt = new Vector3();
     const burst = (
       vfx: ReturnType<typeof emitter>,
       position: { readonly x: number; readonly y: number; readonly z: number },
       name: string,
     ): void => {
-      vfx.particles.emitParticle({ count: vfx.count, origin: position });
+      vfx.particles.emitParticle({
+        count: vfx.count,
+        origin: burstAt.set(position.x, position.y, position.z),
+      });
       emitPlaytestEvent({ entity: "player", name });
     };
 

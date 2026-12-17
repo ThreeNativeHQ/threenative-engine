@@ -118,7 +118,7 @@ export class Snow extends Scene<GameState, IPhysicsContext> {
     const lights = setupLighting(
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
-      ctx,
+      { sceneResources: ctx.sceneResources },
     );
     const materialEnvironment = {
       web: getPlatform().runtime === "web",

@@ -33,7 +33,7 @@ export function createVolumetricFog(scene:Scene,camera:PerspectiveCamera,supplie
       .replaceAll("policy.tier","policy.tier()")
       .replace("fog?: () => FogMedium | undefined;","fog?: () => undefined;")
       .replace(/reflectionTrace\?: NonNullable.*?;/,"")
-      .replace(/let medium:[\s\S]*?let observation:/,"let observation:")
+      .replace(/let medium:[\s\S]*?(?=const initialSource|let observation:)/,"")
       .replace(/medium\?\.dispose\(\);\s*medium = environment\.fog\?\.\(\);\s*const composed = medium;/,"environment.fog?.();")
       .replace(/const detail = temporalDetailRequested[\s\S]*?disposeGraph = applied.dispose;/,`const grade=gradePreset(policy.tier());
     const dropped:{name:string;reason:string}[]=[];
@@ -58,7 +58,7 @@ export function createVolumetricFog(scene:Scene,camera:PerspectiveCamera,supplie
   // light, and is released there. Disable casting before the wrapper is dropped.
   if(file.fileName.endsWith("/render/lighting.ts") && code.includes("key.removeFromParent()"))
     code=code.replace("key.dispose();","key.castShadow=false;")
-        .replace("<T extends Node = never>","").replace("VirtualShadowNode?: VirtualShadowClass<T>,","").replace("shadows?: T;","")
+        .replace("<T extends Node = never>","").replace("VirtualShadowNode?: VirtualShadowClass<T>,","_virtualShadowNode?: object,").replace("shadows?: T;","")
         .replace(/let shadows: T \| undefined;[\s\S]*?scene.add\(key\);/,'if(shadowExtents!==undefined)throw new Error("TN_NATIVE_POST_UNSUPPORTED VirtualShadowNode"); scene.add(key);')
         .replace("    shadows,","").replace("      shadows?.dispose();","");
   if(code.includes("object.meshMaterial.map") || code.includes("object.material/*tn-mesh-slot*/.map"))
