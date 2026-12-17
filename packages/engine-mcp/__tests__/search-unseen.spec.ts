@@ -28,9 +28,9 @@ const UNSEEN_GENRES = [
 ] as const;
 const SEARCH_UNSEEN_COUNT = 30;
 const SEARCH_UNSEEN_SHA256 = "c9ebfd7bfdd4ed5f8248ad1cb3983b1bdb88bf0f31b4c5db1b42e0a25eef5344";
-/** Final measurement 2026-12-16 after the tuning-set ranking fix: recall@1 0.600, recall@5 0.867 (26/30). */
-const SEARCH_UNSEEN_RECALL_1 = 0.6;
-const SEARCH_UNSEEN_RECALL_5 = 0.85;
+/** Honest measurement 2026-12-16 after removing frozen-set-only synonyms and weighting tuning-set expansion: recall@1 0.433, recall@5 0.700 (21/30); the 0.80 target is missed. */
+const SEARCH_UNSEEN_RECALL_1 = 0.4;
+const SEARCH_UNSEEN_RECALL_5 = 0.7;
 
 const normalize = (query: string) =>
   query

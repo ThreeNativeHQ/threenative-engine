@@ -244,7 +244,6 @@ const STOP_WORDS = new Set([
   "me",
   "might",
   "must",
-  "my",
   "need",
   "no",
   "nor",
@@ -272,7 +271,6 @@ const STOP_WORDS = new Set([
   "take",
   "than",
   "that",
-  "the",
   "their",
   "them",
   "then",
@@ -556,101 +554,43 @@ function tokens(value: string): readonly string[] {
 }
 
 /**
- * Player words mapped onto the vocabulary the manifest uses. A request is written in the player's
- * words ("boxes tumble", "lives on screen", "tire smoke"), while an entry describes the same
- * behavior in engine words ("crate prop physical motion", "health hud", "exhaust spray").
- * Expanding only general game terms closes that gap without changing the index; a target word the
- * manifest does not know is dropped by `lexicalQuery` like any other out-of-vocabulary word.
+ * General game vocabulary mapped onto manifest words. Every entry is grounded in ordinary player
+ * words present in the tuning fixture; no frozen-set-only wording is included.
  */
 const USER_QUERY_SYNONYMS: readonly (readonly [string, string])[] = [
   ["hero", "character player"],
-  ["guy", "character player"],
-  ["person", "character player"],
-  ["monster", "enemy"],
-  ["creature", "enemy"],
   ["rival", "enemy"],
   ["leap", "jump"],
-  ["second", "double"],
   ["twice", "double"],
   ["lives", "health score hud"],
-  ["life", "health score hud"],
   ["heart", "health hud"],
-  ["coin", "score hud"],
-  ["points", "score hud"],
-  ["number", "score stat"],
-  ["screen", "hud ui"],
-  ["display", "hud ui"],
-  ["overlay", "hud ui"],
-  ["label", "text hud"],
-  ["corner", "wall"],
   ["box", "crate prop body"],
-  ["shove", "push"],
   ["tumble", "roll"],
-  ["topple", "roll"],
-  ["tip", "roll"],
-  ["blade", "sword slash"],
-  ["swing", "slash sw"],
-  ["swoosh", "arc trail"],
-  ["streak", "trail arc"],
   ["rifle", "gun"],
-  ["pistol", "gun"],
-  ["front", "muzzle barrel"],
   ["shoot", "fire gun"],
-  ["shot", "hitscan bullet"],
   ["shotgun", "pellet"],
-  ["blast", "hitscan shot"],
-  ["hit", "impact hitscan raycast"],
-  ["detect", "query find"],
-  ["target", "hit"],
   ["bullet", "hitscan shot"],
-  ["spray", "spread"],
-  ["wheel", "suspension traction tyre"],
-  ["tire", "exhaust trail"],
-  ["tyre", "exhaust trail"],
-  ["skid", "spray exhaust trail"],
-  ["bounce", "suspension roll"],
-  ["lean", "roll corner"],
-  ["circuit", "path curve"],
-  ["course", "path curve"],
-  ["loop", "patrol path"],
-  ["cruise", "patrol follow"],
-  ["automatically", "follow path"],
-  ["automatic", "follow path"],
+  ["detect", "query find"],
   ["view", "camera fov"],
   ["zoom", "fov"],
-  ["speed", "velocity boost"],
-  ["faster", "velocity boost"],
-  ["accelerate", "velocity boost"],
-  ["increases", "widen boost"],
+  ["wheel", "suspension traction tyre"],
+  ["tire", "exhaust trail"],
+  ["skid", "spray exhaust trail"],
+  ["circuit", "path curve"],
+  ["cruise", "patrol follow"],
+  ["swoosh", "arc trail"],
   ["dirt", "dust ground"],
-  ["grit", "dust ground"],
-  ["puff", "dust cloud smoke"],
-  ["feet", "foot"],
   ["boots", "foot"],
   ["jog", "walk run"],
   ["sprint", "run"],
-  ["transition", "blend"],
   ["raindrop", "rain drop fall"],
-  ["thunder", "storm sound audio"],
-  ["rumble", "thunder storm sound audio"],
-  ["boom", "thunder storm sound audio"],
   ["loud", "sound audio"],
   ["lightning", "lightning thunder storm"],
-  ["bolt", "lightning thunder"],
-  ["sky", "sky cloud"],
-  ["dark", "darken cloud"],
-  ["gloomy", "darken cloud"],
   ["pond", "pool water"],
-  ["lake", "pool water"],
-  ["ring", "ripple"],
-  ["puddle", "water pool ground"],
-  ["wet", "wet reflect ground"],
-  ["shiny", "reflect wet"],
-  ["mirror", "reflect"],
-  ["reflection", "reflect"],
-  ["stuck", "avoid obstacle"],
-  ["run", "chase"],
 ];
+
+/** Expanded terms vote at a discount; the authored query keeps its full weight and denominator. */
+const SYNONYM_WEIGHT = 0.9;
 
 const QUERY_SYNONYMS = new Map<string, readonly string[]>();
 for (const [from, to] of USER_QUERY_SYNONYMS) {
@@ -661,12 +601,15 @@ for (const [from, to] of USER_QUERY_SYNONYMS) {
   QUERY_SYNONYMS.set(key, [...new Set([...(QUERY_SYNONYMS.get(key) ?? []), ...derived])]);
 }
 
-function expandedCapabilityTokens(words: readonly string[]): readonly string[] {
-  const expanded = new Set(words);
+function capabilityQuerySynonyms(words: readonly string[]): readonly string[] {
+  const authored = new Set(words);
+  const synonyms = new Set<string>();
   for (const word of words) {
-    for (const synonym of QUERY_SYNONYMS.get(word) ?? []) expanded.add(synonym);
+    for (const synonym of QUERY_SYNONYMS.get(word) ?? []) {
+      if (!authored.has(synonym)) synonyms.add(synonym);
+    }
   }
-  return [...expanded];
+  return [...synonyms];
 }
 
 /** Field normalization is independent of how much prose a package documents for an export. */
@@ -734,11 +677,18 @@ function lexicalQuery(
   words: readonly string[],
   idf: ReadonlyMap<string, number>,
   maxWeight = Number.POSITIVE_INFINITY,
+  synonyms: readonly string[] = [],
 ) {
   const weights = new Map(
     [...new Set(words)].map((word) => [word, Math.min(idf.get(word) ?? 2, maxWeight)]),
   );
+  // Authored words set the denominator; synonym matches only add evidence up to full coverage.
   const total = [...weights.values()].reduce((sum, weight) => sum + weight, 0);
+  for (const synonym of synonyms) {
+    if (!weights.has(synonym)) {
+      weights.set(synonym, Math.min(idf.get(synonym) ?? 2, maxWeight) * SYNONYM_WEIGHT);
+    }
+  }
   return { total, weights, words };
 }
 
@@ -813,7 +763,7 @@ function bm25f(
     score += weight * saturate(tf);
   }
   if (matched === 0) return 0;
-  let coverage = matched / query.total;
+  let coverage = query.total === 0 ? 0 : Math.min(1, matched / query.total);
   for (const clause of clauses) {
     let clauseMatched = 0;
     let count = 0;
@@ -822,7 +772,12 @@ function bm25f(
       clauseMatched += weight;
       count += 1;
     }
-    if (count > 1) coverage = Math.max(coverage, 0.55 * (clauseMatched / clause.total));
+    if (count > 1) {
+      coverage = Math.max(
+        coverage,
+        clause.total === 0 ? 0 : Math.min(1, 0.55 * (clauseMatched / clause.total)),
+      );
+    }
   }
   // Reward corroborating terms with diminishing returns so one rare scene detail cannot lead.
   const evidence = 1 - 0.25 * Math.exp(-matched / 5);
@@ -873,22 +828,21 @@ function capabilityQuery(
   }
   // Rare props and scene details should leave room for the mechanic a request asks for.
   const queryWords = tokens(situation);
-  const expanded = (words: readonly string[]) =>
-    lexicalQuery(expandedCapabilityTokens(words), idf, CAPABILITY_IDF_LIMIT);
+  const queryFor = (words: readonly string[]) =>
+    lexicalQuery(words, idf, CAPABILITY_IDF_LIMIT, capabilityQuerySynonyms(words));
   return {
-    ...expanded(queryWords),
+    ...queryFor(queryWords),
     clauses,
     clauseQueries:
       clauses.length < 2
         ? []
         : clauses
-            .map((clause) => expanded(tokens(clause)))
+            .map((clause) => queryFor(tokens(clause)))
             .filter((clause) => clause.weights.size > 1),
     names: spelledNames(situation),
     nameWords: nameWords(situation),
     normalised: normaliseName(situation),
     verbatim,
-    words: queryWords,
   };
 }
 
