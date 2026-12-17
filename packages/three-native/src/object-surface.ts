@@ -4,6 +4,8 @@
  * abstract `Material` base. The engine owns the data; these are views over its bindings.
  */
 
+import { makeComputeTangents } from "./compute-tangents.js";
+
 type Constructor = abstract new (...args: never[]) => object;
 type Prototype = Record<string, unknown> & object;
 
@@ -12,6 +14,11 @@ export interface ISurfaceClasses {
   readonly bufferGeometry: Constructor;
   readonly geometries: readonly Constructor[];
   readonly shape?: Constructor;
+  /** The back end's BufferAttribute, which `computeTangents` builds the tangent attribute from. */
+  readonly bufferAttribute?: new (
+    array: Float32Array,
+    itemSize: number,
+  ) => unknown;
   readonly materials: readonly Constructor[];
 }
 
@@ -46,7 +53,10 @@ const undefinedOnMissing = new WeakSet<object>();
 function defineGeometrySurface(
   BufferGeometry: Constructor,
   geometries: readonly Constructor[],
+  bufferAttribute?: ISurfaceClasses["bufferAttribute"],
 ): void {
+  const computeTangents =
+    bufferAttribute === undefined ? undefined : makeComputeTangents(bufferAttribute);
   const attributeViews = new WeakMap<object, object>();
   for (const geometry of [BufferGeometry, ...geometries]) {
     const prototype = geometry.prototype as Prototype & IGeometry;
@@ -101,6 +111,14 @@ function defineGeometrySurface(
         writable: true,
       });
     }
+    // three's computeTangents, over the attribute views below, where the engine has none of its own.
+    if (computeTangents !== undefined && typeof prototype.computeTangents !== "function")
+      Object.defineProperty(prototype, "computeTangents", {
+        configurable: true,
+        enumerable: false,
+        value: computeTangents,
+        writable: true,
+      });
     // Each geometry class carries its own `attributes` accessor, so every one gets the view.
     Object.defineProperty(prototype, "attributes", {
       configurable: true,
@@ -204,7 +222,7 @@ export class Material {
 
 /** Attaches the shared views to a back end's engine classes. */
 export function defineObjectSurface(classes: ISurfaceClasses): void {
-  defineGeometrySurface(classes.bufferGeometry, classes.geometries);
+  defineGeometrySurface(classes.bufferGeometry, classes.geometries, classes.bufferAttribute);
   if (classes.shape !== undefined) defineShapeHoles(classes.shape);
   for (const material of classes.materials) {
     Object.setPrototypeOf(material.prototype, Material.prototype);
