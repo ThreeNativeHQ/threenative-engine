@@ -3,6 +3,7 @@ import {canvasEffect,canvasElement} from "./hud-canvas.mjs";
 import { copyFileSync,mkdirSync,existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import ts from "typescript";
+import { census, censusMode } from "./census.mjs";
 import { CSS_UI_MESSAGE, CSS_UI_SVG_ATTRIBUTES, CSS_UI_TAGS } from "../../../core/dist/react-css.js";
 
 // TypeScript owns JSX whitespace, entities and fragments. Lower only the
@@ -24,7 +25,19 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
   return ts.createSourceFile(file+".js",result.outputText,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
   }
   const source=parse(file);
-  const fail=node=>{throw new Error("TN_HUD_UNSUPPORTED "+file+" "+(node?.getText().slice(0,100)??"missing Hud"));};
+  const fail=node=>{
+    const detail=node?.getText().slice(0,100).replace(/\s+/gu," ")??"missing Hud";
+    // PRD-1003: record and keep lowering, so one census run lists every construct.
+    if(censusMode()){
+      const tsx=node?.getSourceFile().fileName.replace(/\.js$/u,"")??file;
+      // The node comes from the transpiled module: find its first line in the authored file.
+      const authored=existsSync(tsx)?readFileSync(tsx,"utf8"):"";
+      const at=authored.indexOf(detail.split(" ").slice(0,4).join(" "));
+      census.hole("hud","TN_HUD_UNSUPPORTED",relative(dirname(sourceGame),tsx)+(at<0?"":":"+authored.slice(0,at).split("\n").length),detail);
+      return;
+    }
+    throw new Error("TN_HUD_UNSUPPORTED "+file+" "+detail);
+  };
   const entry=wholeUi?parse(join(dirname(file),"GameUi.tsx")):source;
   if(wholeUi){
     const main=parse(join(dirname(file),"main.tsx"));

@@ -1,0 +1,43 @@
+import { expect, it } from "vitest";
+// @ts-expect-error The spike runner is plain ESM JavaScript without declarations.
+import { Census, bindingHoles, runtimeHoles } from "../spikes/scriptc/census.mjs";
+
+it("parses every bindings hole the generator prints, not only the first", () => {
+  const stderr = [
+    "TN_NATIVE_UNSUPPORTED_ANIMATION_CLIP three#Group.animations (/out/player/kit/src/render/units.ts:127): TN_NATIVE_UNSUPPORTED_ANIMATION_CLIP",
+    "TN_NATIVE_TS_UNSUPPORTED_EXPORT three#DirectionalLight.dispose (/out/player/kit/src/render/lighting.ts:98): not in the catalog",
+    "261 catalog names not bound (--list)",
+  ].join("\n");
+  expect(bindingHoles(stderr)).toEqual([
+    { stage: "bindings", code: "TN_NATIVE_UNSUPPORTED_ANIMATION_CLIP", where: "kit/src/render/units.ts:127", detail: "three#Group.animations" },
+    { stage: "bindings", code: "TN_NATIVE_TS_UNSUPPORTED_EXPORT", where: "kit/src/render/lighting.ts:98", detail: "three#DirectionalLight.dispose" },
+  ]);
+});
+
+it("dedupes holes across stages and counts them", () => {
+  const census = new Census();
+  census.hole("types", "SC0001", "kit/src/a.ts:1", "Property 'memo' does not exist on type 'Assets'.");
+  census.hole("types", "SC0001", "kit/src/a.ts:1", "Property 'memo' does not exist on type 'Assets'.");
+  census.hole("hud", "TN_HUD_UNSUPPORTED", "src/ui/Hud.tsx:1", 'import { useEffect, useRef, useState } from "react";');
+  expect(census.count).toBe(2);
+  const table = census.table();
+  expect(table).toContain("TN_SCRIPTW_CENSUS 2 hole(s)");
+  expect(table).toContain("types");
+  expect(table).toContain("hud");
+});
+
+it("flags a runtime unsupported throw only when the game can reach it", () => {
+  const shim = `export class AnimationComposer {
+  constructor(options: { rootMotion?: unknown; layers?: unknown[] }) {
+    if (options.rootMotion !== undefined) throw new Error("TN_NATIVE_ANIMATION_ROOT_MOTION_UNSUPPORTED");
+    if (options.layers !== undefined) throw new Error("TN_NATIVE_ANIMATION_LAYERS_UNSUPPORTED");
+  }
+}
+export function neverCalled() { throw new Error("TN_NATIVE_NEVER_UNSUPPORTED"); }
+export function calledBare() { throw new Error("TN_NATIVE_BARE_UNSUPPORTED"); }`;
+  const game = `const c = new AnimationComposer({ root, clips, samples, rootMotion: { bone: "hips" } }); calledBare();`;
+  expect(runtimeHoles([{ file: "shim/composer.ts", text: shim }], game).map((h: { code: string }) => h.code)).toEqual([
+    "TN_NATIVE_ANIMATION_ROOT_MOTION_UNSUPPORTED",
+    "TN_NATIVE_BARE_UNSUPPORTED",
+  ]);
+});

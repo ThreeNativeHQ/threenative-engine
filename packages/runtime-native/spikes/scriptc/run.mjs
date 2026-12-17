@@ -18,7 +18,7 @@
 // --fast turns on the generator's numbered calls and leased Object3D transforms.
 import { buildCanvas, finishCatalog, scriptwCatalog } from "./catalog.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -63,9 +63,14 @@ if (args.includes("--build") || args.includes("--replay") || args.includes("--in
 }
 const player = flag("--player", null);
 const pack = args.includes("--package");
+// PRD-1003: report-only through every static stage, one table at the end.
+const censusRun = args.includes("--census");
+if (censusRun && !player) throw new Error("--census requires --player <src/game.ts>");
+if (censusRun) process.env.TN_SCRIPTW_CENSUS = "1";
+const { census, bindingHoles, runtimeHoles, typeHole } = await import("./census.mjs");
 if (pack && (!player || !args.includes("--canvas") || args.includes("--web") || args.includes("--compile-only")))
   throw new Error("--package requires --player <src/game.ts> --canvas on Linux");
-const hud = pack ? await (await import("./package.mjs")).packageHud(player) : undefined;
+const hud = pack || censusRun ? await (await import("./package.mjs")).packageHud(player) : undefined;
 const frames = Number(flag("--frames",pack ? "2147483647" : "1"));
 const tsl = flag("--tsl", null);
 const ENGINE_LIBS = ["abi", "bindings", "shader", "scene", "animation", "lod", "vsm", "foundation"];
@@ -101,7 +106,12 @@ function generate(out,entry,fast,{churn,paths,link}) {
     },
   };
   writeFileSync(join(out, "bindings.json"), JSON.stringify(absolute, null, 2));
-  execFileSync(process.execPath, [join(src, "scripts/bindings/generate.mjs"), join(out, "bindings.json"), "--entry", entry, "--out", gen], { stdio: "inherit" });
+  const generator = [join(src, "scripts/bindings/generate.mjs"), join(out, "bindings.json"), "--entry", entry, "--out", gen];
+  if (censusRun) {
+    // The generator writes every file before it reports holes, so the type stage still runs.
+    const r = spawnSync(process.execPath, generator, { encoding: "utf8", maxBuffer: 1 << 28 });
+    for (const h of bindingHoles(r.stderr)) census.hole(h.stage, h.code, h.where, h.detail);
+  } else execFileSync(process.execPath, generator, { stdio: "inherit" });
   finishCatalog(gen);
   if (player) {
     const globalsFile = join(gen, "globals.ts");
@@ -326,6 +336,11 @@ export class GLTFLoader {
     outDir: bin, outPath: join(bin, "game"), outputKind: "exe", backend: "llvm", conditions: ["wasmgc"], ffiProfilePath: join(gen, "ffi.json"),
     nativeExports: [{ name: "dispatch", symbol: "bind_dispatch", params: ["f64", "f64"], returns: "f64" }],
   });
+  if (!result.ok && censusRun) {
+    const read = (file) => { try { return readFileSync(file, "utf8"); } catch { return undefined; } };
+    for (const d of result.diagnostics) { const h = typeHole(d, read); census.hole(h.stage, h.code, h.where, h.detail); }
+    return null;
+  }
   if (!result.ok) throw new Error(result.diagnostics.map((d) => `${d.code}: ${d.message}${d.loc?.file ? " (" + d.loc.file + "@" + d.loc.start + ")" : ""}`).join("\n"));
   return result.binaryPath;
 }
@@ -438,6 +453,15 @@ if (args.includes("--web")) {
   process.exit(seen.size === 1 ? 0 : 1);
 }
 const binary = arm === "scriptw" ? await buildScriptw(Boolean(player) || args.includes("--fast"), false) : null;
+if (censusRun) {
+  const staged = join(need("SPIKE_OUT"), "player");
+  const all = readdirSync(staged, { recursive: true }).filter((name) => /\.ts$/u.test(name) && !name.endsWith(".d.ts"));
+  const game = all.filter((name) => name.startsWith("kit/src/")).map((name) => readFileSync(join(staged, name), "utf8")).join("\n");
+  const shim = all.filter((name) => !name.startsWith("kit/src/")).map((name) => ({ file: join(staged, name), text: readFileSync(join(staged, name), "utf8") }));
+  for (const h of runtimeHoles(shim, game)) census.hole(h.stage, h.code, h.where, h.detail);
+  console.log(census.table());
+  process.exit(census.count ? 1 : 0);
+}
 if (pack && binary) {
   const {packagePlayer}=await import("./package.mjs");
   console.log(await packagePlayer(need("SPIKE_OUT"),player,binary,hud));

@@ -10,6 +10,7 @@ import {stageWater} from "./water.mjs";
 import {stageFilmic} from "./filmic.mjs";
 import {stageBloom} from "./bloom.mjs";
 import {stageSpells} from "./spells.mjs";
+import {census,censusMode} from "./census.mjs";
 import {stagePose} from "./pose.mjs";
 import {nativeKit} from "./kit.mjs";
 import {stageWorld} from "./world.mjs";
@@ -650,6 +651,14 @@ export function playerEntry(out,sourceGame,ffi,frames,hud){
  ffi.functions.push({name:"playerMerge",symbol:"playerMerge",params:["f64","bytes","u32","u32","u32","u32"],returns:"f64"});
  const kit=nativeKit(out,sourceGame,packages,join(packages,"runtime-native/spikes/scriptc/lifecycle.ts"));
  const core=kit.core;
+ if (hud && censusMode()) {
+   // A half-lowered HUD would add false type errors: list its holes, then build without it.
+   try { hud(out,resolve(sourceGame)); } catch (error) {
+     const frame=/hud[\w-]*\.mjs:\d+/u.exec(String(error?.stack))?.[0] ?? "";
+     census.hole("hud","TN_HUD_CENSUS_STOPPED",frame,String(error?.message ?? error).split("\n")[0].slice(0,160));
+   }
+   hud = undefined;
+ }
  if (hud) {
    if (!kit.context) throw new Error("TN_SCRIPTW_HUD requires a typed game entry");
    const {interactive,range,weather,web}=hud(out,resolve(sourceGame));
