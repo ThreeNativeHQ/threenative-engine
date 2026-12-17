@@ -89,7 +89,9 @@ const GPU_SKY_SIZES = {
   transmittance: [256, 64],
   multi: [32, 32],
   sky: [192, 108],
-  clouds: [4096, 2048],
+  // 2048x1024, not 4096x2048: the full-resolution cloud march is one long GPU draw that hangs
+  // Intel i915 (GPU HANG, VK_ERROR_DEVICE_LOST on an HD 620) — a quarter of the fragment work.
+  clouds: [2048, 1024],
 } as const;
 const GPU_CLOUD_STEPS = {
   view: CLOUD_MODEL.maxViewSteps,

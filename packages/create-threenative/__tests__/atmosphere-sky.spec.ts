@@ -172,6 +172,21 @@ describe("atmosphere CPU bake cost", () => {
   });
 });
 
+describe("atmosphere cloud target budget", () => {
+  it("keeps every kit's GPU cloud target at or below 2048x1024", () => {
+    const root = path.join(import.meta.dirname, "..", "templates");
+    const over: string[] = [];
+    for (const kit of readdirSync(root)) {
+      const file = path.join(root, kit, "src/render/gpuSky.ts");
+      if (!existsSync(file)) continue;
+      const match = /clouds:\s*\[(\d+),\s*(\d+)\]/u.exec(readFileSync(file, "utf8"));
+      if (match === null || Number(match[1]) > 2048 || Number(match[2]) > 1024)
+        over.push(`${kit}: ${match?.[0] ?? "missing clouds target"}`);
+    }
+    expect(over).toEqual([]);
+  });
+});
+
 describe("atmosphere model copies", () => {
   it("ships the starter's model files byte for byte in every kit that has them", () => {
     const root = path.join(import.meta.dirname, "..", "templates");
