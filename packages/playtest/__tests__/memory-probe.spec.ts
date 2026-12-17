@@ -1,7 +1,7 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { makeTempDirSync } from "../../../test-support/temp-dir.js";
 import { memoryOutFile, recordMemorySample, rssSample } from "../src/runner/memory-probe.js";
 
 let dir = "";
@@ -14,7 +14,7 @@ describe("playtest memory probe (PRD-1001)", () => {
   });
 
   it("appends one JSON line per labelled sample", () => {
-    dir = mkdtempSync(join(tmpdir(), "tn-memprobe-"));
+    dir = makeTempDirSync("tn-memprobe-");
     const file = join(dir, "m.jsonl");
     recordMemorySample(file, { label: "restarted-1", rssBytes: 5 });
     recordMemorySample(file, { jsHeapBytes: 7, label: "restarted-2" });
@@ -27,7 +27,7 @@ describe("playtest memory probe (PRD-1001)", () => {
   });
 
   it("reads the player's resident set and high-water mark from /proc, in bytes", () => {
-    dir = mkdtempSync(join(tmpdir(), "tn-memprobe-"));
+    dir = makeTempDirSync("tn-memprobe-");
     mkdirSync(join(dir, "42"));
     writeFileSync(join(dir, "42", "status"), "Name:\tplayer\nVmHWM:\t  3072 kB\nVmRSS:\t  2048 kB\nVmSwap:\t     4 kB\n");
     expect(rssSample("restarted-3", 42, dir)).toEqual({
@@ -39,7 +39,7 @@ describe("playtest memory probe (PRD-1001)", () => {
   });
 
   it("fails closed when the process is gone or reports no memory", () => {
-    dir = mkdtempSync(join(tmpdir(), "tn-memprobe-"));
+    dir = makeTempDirSync("tn-memprobe-");
     expect(() => rssSample("restarted-3", 99, dir)).toThrow();
     mkdirSync(join(dir, "7"));
     writeFileSync(join(dir, "7", "status"), "Name:\tplayer\n");

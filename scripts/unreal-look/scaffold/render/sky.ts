@@ -65,6 +65,15 @@ export const SKY_OPTIONS: { sky: "atmosphere" | "photo"; clouds: boolean; ground
 export const SUN_DIRECTION = new Vector3(0.555, 0.742, 0.38).normalize();
 
 /**
+ * The overlay's sky bakes on the CPU with nothing to prepare; the template's Play awaits this before
+ * `setupSky`, so the tuned arm keeps the call and waits for nothing.
+ */
+export async function prepareSky(memo?: unknown, clouds = SKY_OPTIONS.clouds): Promise<void> {
+  void memo;
+  void clouds;
+}
+
+/**
  * The reference level's fog, converted from Unreal's units (density and falloff are per 1000 cm,
  * so x0.1 per metre; the height is the fog actor's z, 68.5 m under the floor). Inscattering and
  * start distance are Unreal's defaults (black, 0).

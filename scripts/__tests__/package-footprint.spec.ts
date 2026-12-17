@@ -1,14 +1,14 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { makeTempDirSync } from "../../test-support/temp-dir.js";
 import { packageFootprint } from "../package-footprint.js";
 
 let root = "";
 afterEach(() => rmSync(root, { force: true, recursive: true }));
 
 function build(files: Record<string, number>): string {
-  root = mkdtempSync(path.join(tmpdir(), "tn-footprint-"));
+  root = makeTempDirSync("tn-footprint-");
   for (const [name, size] of Object.entries(files)) {
     mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
     writeFileSync(path.join(root, name), Buffer.alloc(size, 1));
