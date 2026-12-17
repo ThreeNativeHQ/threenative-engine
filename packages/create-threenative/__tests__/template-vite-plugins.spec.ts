@@ -167,10 +167,10 @@ async function proofArtifactProject(): Promise<string> {
 
 describe("template stylesheets", () => {
   it("ignores playtest proof output in the dev server watcher", () => {
-    const defaults = threenative().find((plugin) => plugin.name === "threenative-kit-defaults");
-    const config = (defaults?.config as ((user: Record<string, unknown>) => unknown) | undefined)?.(
-      {},
-    );
+    const defaults = threenative().find((plugin) => plugin.name === "threenative-kit-defaults") as
+      | { readonly config?: (user: Record<string, unknown>) => unknown }
+      | undefined;
+    const config = defaults?.config?.({});
     const ignored = (config as { server?: { watch?: { ignored?: readonly string[] } } } | undefined)
       ?.server?.watch?.ignored;
     expect(ignored).toEqual(expect.arrayContaining(["**/proof-artifacts/**", "**/captures/**"]));
