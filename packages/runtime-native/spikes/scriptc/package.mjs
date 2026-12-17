@@ -73,57 +73,81 @@ export async function stageCookedAssets(root,cook,target){
   }
 }
 
+async function stageAndVerifyHud(root, work, uiOutDir, hud) {
+  const {buildUi,extractUiStylesheets}=await tsImport("../../../create-threenative/src/build.ts",import.meta.url);
+  for(const dir of ["assets","public"])if(existsSync(join(root,dir)))symlinkSync(join(root,dir),join(work,dir));
+  for(const path of ["src","index.html","vite.config.ts","threenative.config.ts","tailwind.config.ts","package.json"])
+    if(path!=="tailwind.config.ts"||existsSync(join(root,path)))cpSync(join(root,path),join(work,path),{recursive:true});
+  // This workspace example installs the kits' UI and Vite dependencies.
+  // Keep Vite's .vite-temp in scratch even for installed projects.
+  const installed=join(root,"node_modules");
+  const workspace=fileURLToPath(new URL("../../../../examples/abyss-framework/node_modules",import.meta.url));
+  const modules=join(work,"node_modules");
+  mkdirSync(modules);
+  linkEntries(existsSync(installed) ? installed : workspace,modules);
+  const sheet=join(work,"src/style.css");
+  // Tailwind scans comments too. Give it a comment-free copy of the UI
+  // without changing the code Vite builds or the incoming project.
+  const dir=join(work,"src/ui");
+  if(existsSync(dir)){
+    const printer=ts.createPrinter({removeComments:true});
+    const candidates=readdirSync(dir,{recursive:true}).filter(name=>/\.tsx?$/u.test(name)).map(name=>{
+      const file=join(dir,name);
+      return printer.printFile(ts.createSourceFile(file,readFileSync(file,"utf8"),ts.ScriptTarget.Latest));
+    });
+    writeFileSync(join(work,"src/ui-classes.txt"),candidates.join("\n"));
+    const style=readFileSync(sheet,"utf8")
+      // Templates already write `source(none)`; either spelling gets the comment-free class list.
+      .replace(/@import "tailwindcss"(?: source\(none\))?;/u,'@import "tailwindcss" source(none);\n@source "./ui-classes.txt";')
+      .replace('@source "./";',"");
+    // A game with a native-css UI source ships the rules Blitz needs beside it (no transform, no
+    // popup select). They join the temporary copy of the sheet, so the web build is untouched.
+    const layout=join(work,"src/ui-css/layout.css");
+    writeFileSync(sheet,existsSync(layout)?style+"\n"+readFileSync(layout,"utf8"):style);
+    if(hud.overlay){
+      // PRD-1003: the web-overlay route ships the game's own built web UI, as the V8 package does.
+      cpSync(await buildUi(work,{ui:{renderer:"web"}}),uiOutDir,{recursive:true});
+    }else{
+      const ui=await buildUi(work,{ui:{renderer:"native-css"}});
+      const styles=join(work,"ui-css");
+      await extractUiStylesheets(ui,styles,work,"scriptw");
+      cpSync(styles,uiOutDir,{recursive:true});
+    }
+    // Tailwind with no source still builds: zero utilities, and the HUD draws as bare text.
+    const used=new Set(candidates.join("\n").match(/className=\{?["'`][^"'`]+/gu)?.flatMap(m=>m.replace(/^className=\{?["'`]/u,"").split(/\s+/u)).filter(c=>/^[a-z][a-z0-9-]*$/u.test(c)) ?? []);
+    const css=readdirSync(uiOutDir,{recursive:true}).filter(f=>String(f).endsWith(".css")).map(f=>readFileSync(join(uiOutDir,String(f)),"utf8")).join("\n");
+    if(used.size>0 && ![...used].some(c=>css.includes(`.${c}`)))
+      throw new Error(`TN_SCRIPTW_UI_UNSTYLED: the built HUD stylesheet has none of its ${used.size} classes (${[...used].slice(0,3).join(" ")})`);
+    return;
+  }
+  if(hud.overlay){
+    cpSync(await buildUi(work,{ui:{renderer:"web"}}),uiOutDir,{recursive:true});
+  }else{
+    const ui=await buildUi(work,{ui:{renderer:"native-css"}});
+    const styles=join(work,"ui-css");
+    await extractUiStylesheets(ui,styles,work,"scriptw");
+    cpSync(styles,uiOutDir,{recursive:true});
+  }
+}
+
+export async function validateHudBuild(out, sourceGame, hud) {
+  if (!hud) return;
+  const root=resolve(sourceGame,"../..");
+  const work=mkdtempSync(join(out,"hud-check-"));
+  try {
+    await stageAndVerifyHud(root, work, join(work, "ui-out"), hud);
+  } finally {
+    rmSync(work,{recursive:true,force:true});
+  }
+}
+
 export async function packagePlayer(out, sourceGame, binary, hud) {
   const root=resolve(sourceGame,"../..");
   const work=mkdtempSync(join(out,"styles-"));
   const target=join(out,"linux");
   try {
     mkdirSync(target);
-    if(hud){
-      const {buildUi,extractUiStylesheets}=await tsImport("../../../create-threenative/src/build.ts",import.meta.url);
-      for(const dir of ["assets","public"])if(existsSync(join(root,dir)))symlinkSync(join(root,dir),join(work,dir));
-      for(const path of ["src","index.html","vite.config.ts","threenative.config.ts","tailwind.config.ts","package.json"])
-        cpSync(join(root,path),join(work,path),{recursive:true});
-      // This workspace example installs the kits' UI and Vite dependencies.
-      // Keep Vite's .vite-temp in scratch even for installed projects.
-      const installed=join(root,"node_modules");
-      const workspace=fileURLToPath(new URL("../../../../examples/abyss-framework/node_modules",import.meta.url));
-      const modules=join(work,"node_modules");
-      mkdirSync(modules);
-      linkEntries(existsSync(installed) ? installed : workspace,modules);
-      const sheet=join(work,"src/style.css");
-      // Tailwind scans comments too. Give it a comment-free copy of the UI
-      // without changing the code Vite builds or the incoming project.
-      const dir=join(work,"src/ui");
-      const printer=ts.createPrinter({removeComments:true});
-      const candidates=readdirSync(dir,{recursive:true}).filter(name=>/\.tsx?$/u.test(name)).map(name=>{
-        const file=join(dir,name);
-        return printer.printFile(ts.createSourceFile(file,readFileSync(file,"utf8"),ts.ScriptTarget.Latest));
-      });
-      writeFileSync(join(work,"src/ui-classes.txt"),candidates.join("\n"));
-      const style=readFileSync(sheet,"utf8")
-        // Templates already write `source(none)`; either spelling gets the comment-free class list.
-        .replace(/@import "tailwindcss"(?: source\(none\))?;/u,'@import "tailwindcss" source(none);\n@source "./ui-classes.txt";')
-        .replace('@source "./";',"");
-      // A game with a native-css UI source ships the rules Blitz needs beside it (no transform, no
-      // popup select). They join the temporary copy of the sheet, so the web build is untouched.
-      const layout=join(work,"src/ui-css/layout.css");
-      writeFileSync(sheet,existsSync(layout)?style+"\n"+readFileSync(layout,"utf8"):style);
-      if(hud.overlay){
-        // PRD-1003: the web-overlay route ships the game's own built web UI, as the V8 package does.
-        cpSync(await buildUi(work,{ui:{renderer:"web"}}),join(target,"ui"),{recursive:true});
-      }else{
-        const ui=await buildUi(work,{ui:{renderer:"native-css"}});
-        const styles=join(work,"ui-css");
-        await extractUiStylesheets(ui,styles,work,"scriptw");
-        cpSync(styles,join(target,"ui"),{recursive:true});
-      }
-      // Tailwind with no source still builds: zero utilities, and the HUD draws as bare text.
-      const used=new Set(candidates.join("\n").match(/className=\{?["'`][^"'`]+/gu)?.flatMap(m=>m.replace(/^className=\{?["'`]/u,"").split(/\s+/u)).filter(c=>/^[a-z][a-z0-9-]*$/u.test(c)) ?? []);
-      const css=readdirSync(join(target,"ui"),{recursive:true}).filter(f=>String(f).endsWith(".css")).map(f=>readFileSync(join(target,"ui",String(f)),"utf8")).join("\n");
-      if(used.size>0 && ![...used].some(c=>css.includes(`.${c}`)))
-        throw new Error(`TN_SCRIPTW_UI_UNSTYLED: the built HUD stylesheet has none of its ${used.size} classes (${[...used].slice(0,3).join(" ")})`);
-    }
+    if(hud) await stageAndVerifyHud(root,work,join(target,"ui"),hud);
     // The native cook decodes textures without the browser's Basis JS/Wasm loader. The player's
     // loaders fall back to public/ under TN_PLAYER_ASSETS, as the web serves it from the root.
     const assets=join(root,"public");
