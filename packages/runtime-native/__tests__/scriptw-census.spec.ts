@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 // @ts-expect-error The spike runner is plain ESM JavaScript without declarations.
-import { Census, bindingHoles, runtimeHoles } from "../spikes/scriptc/census.mjs";
+import { Census, bindingHoles, runHoles, runtimeHoles } from "../spikes/scriptc/census.mjs";
 
 it("parses every bindings hole the generator prints, not only the first", () => {
   const stderr = [
@@ -69,4 +69,24 @@ export function calledBare() { throw new Error("TN_NATIVE_BARE_UNSUPPORTED"); }`
       (h: { code: string }) => h.code,
     ),
   ).toEqual(["TN_NATIVE_ANIMATION_ROOT_MOTION_UNSUPPORTED", "TN_NATIVE_BARE_UNSUPPORTED"]);
+});
+
+it("counts a player run's uncaught errors, unported faults and parity gaps once each, not shared notes", () => {
+  const output = [
+    "TN_POST_NORMAL_SKIPPED: transparent draws write no normal (depth-derived there)",
+    "TN_NATIVE_POST_STAGE_SKIPPED godrays",
+    "TN_NATIVE_POST_STAGE_SKIPPED godrays",
+    "Unhandled promise rejection: TypeError: a '{ x: number }' value is not representable in the target union",
+    "frame 600 pixels",
+  ].join("\n");
+  const codes = runHoles(output, { status: 0, expected: 600, reached: 600 }).map(
+    (h: { code: string }) => h.code,
+  );
+  expect(codes).toEqual(["TN_NATIVE_POST_STAGE_SKIPPED", "TN_SCRIPTW_UNCAUGHT"]);
+  expect(
+    runHoles("", { status: 0, expected: 600, reached: 12 }).map((h: { code: string }) => h.code),
+  ).toEqual(["TN_PLAYER_INCOMPLETE"]);
+  expect(
+    runHoles("", { status: 1, expected: 600, reached: 0 }).map((h: { code: string }) => h.code),
+  ).toEqual(["TN_PLAYER_EXIT"]);
 });

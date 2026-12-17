@@ -212,10 +212,20 @@ export async function runGame(
         // Startup holds can depend on presented frames. Keep their draws out of the input and capture clocks.
         while (ctx.startup.phase !== "ready") {
           await new Promise<void>((done) => setTimeout(done, 0));
+          // Readiness can land during that turn and lift the cover: a draw now would present the
+          // world before its first tick, and it stayed up for the ~1 s the first live frame takes.
+          if (ctx.startup.phase === "ready") break;
           if (!playerBeginFrame(0)) throw new Error("TN_PLAYER_METRICS");
           game.beforeRender?.();
           ctx.scene.__tnUpdateMatrixWorld(false, true);
           render(ctx.scene, ctx.camera);
+          // The loading cover draws over startup frames as over every later one: without it the
+          // player watches the scene before its first tick (bind poses, no shadows) while web is covered.
+          const cover = ctx.canvasLayer;
+          if (cover.opaque) {
+            cover.scene.updateMatrixWorld();
+            render(cover.scene, cover.camera);
+          }
           const startupPresent = playerPresent();
           if (!startupPresent || startupPresent === 3) throw new Error("TN_PLAYER_PRESENT");
           flushAnimationFrames(playerClock() * 1000);
@@ -316,10 +326,10 @@ export async function runGame(
       let steps = 1;
       if (!clock) {
         const now = playerClock();
-        banked += Math.min(
-          Math.max(0, now - (lastClock < 0 ? now : lastClock)),
-          MAX_PHYSICS_DELTA_SECONDS,
-        );
+        // The first live frame banks one step: with nothing banked it ran none and presented the
+        // world before its first tick (bind poses, the unfollowed camera) once the cover lifted.
+        banked +=
+          lastClock < 0 ? dt : Math.min(Math.max(0, now - lastClock), MAX_PHYSICS_DELTA_SECONDS);
         lastClock = now;
         steps = 0;
         while (banked + Number.EPSILON >= dt && steps < MAX_STEPS) {

@@ -154,6 +154,28 @@ export function publishUiState<T>(
 }
 
 /**
+ * A native overlay decodes each frame from JSON, so every object in it is new. Keep the previous
+ * reference of each top-level value that did not change, as the web store does: a selector over an
+ * unchanged array then returns the same value and its component does not re-render every frame.
+ */
+function shareUnchanged(previous: object, next: object): object {
+  const before = previous as Record<string, unknown>;
+  const shared: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(next)) {
+    const old = before[key];
+    shared[key] =
+      old !== value &&
+      typeof value === "object" &&
+      value !== null &&
+      typeof old === "object" &&
+      JSON.stringify(old) === JSON.stringify(value)
+        ? old
+        : value;
+  }
+  return shared;
+}
+
+/**
  * Mirror the game's published state on the UI end.
  *
  * Fail closed: a `tn:state` frame with no `state` object throws rather than leaving the mirror
@@ -185,7 +207,7 @@ export function subscribeUiState<T>(bridge: IUiBridge): IUiStateMirror<T> {
     if (typeof state !== "object" || state === null || Array.isArray(state)) {
       throw new Error("TN_UI_STATE_FRAME_INVALID: a published state frame must carry an object.");
     }
-    current = state as T;
+    current = (current === undefined ? state : shareUnchanged(current as object, state)) as T;
     for (const listener of [...listeners]) listener();
   });
   return {

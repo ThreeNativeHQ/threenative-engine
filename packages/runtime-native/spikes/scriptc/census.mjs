@@ -23,7 +23,7 @@ export class Census {
   table() {
     const rows = [...this.#holes.values()];
     const lines = [`TN_SCRIPTW_CENSUS ${rows.length} hole(s)`];
-    for (const stage of ["bindings", "hud", "types", "runtime"]) {
+    for (const stage of ["bindings", "hud", "types", "runtime", "run"]) {
       const group = rows.filter((row) => row.stage === stage);
       if (!group.length) continue;
       lines.push(`\n## ${stage} (${group.length})`);
@@ -66,6 +66,31 @@ const UNSUPPORTED = /^TN_NATIVE_[A-Z0-9_]*UNSUPPORTED[A-Z0-9_]*$/u;
  * writes a name its guard reads (`options.rootMotion` and a `rootMotion:` key); an unguarded throw
  * counts when the game names its enclosing function, method or class.
  */
+// What a census run of the built player counts: an uncaught error is a hole; so is a TN_ fault that
+// names an unported or refused path, and a stage native drops that web draws (a parity gap). Notes
+// both targets print, such as TN_POST_NORMAL_SKIPPED, are not holes.
+const RUN_FAULT = /\bTN_[A-Z0-9_]*(?:UNSUPPORTED|REFUSED|FAILED|MISSING|STAGE_SKIPPED|EXPIRED)[A-Z0-9_]*/u;
+const RUN_UNCAUGHT = /^(?:Unhandled promise rejection: |Uncaught (?:exception: )?|(?:Type|Range|Reference)Error: )(.*)$/u;
+
+/** Holes in one census run of the built player: its output, exit status and frames reached. */
+export function runHoles(output, { status, expected, reached }) {
+  const holes = [];
+  const seen = new Set();
+  for (const raw of output.split("\n")) {
+    const line = raw.trim();
+    const uncaught = RUN_UNCAUGHT.exec(line);
+    const code = uncaught ? (/\bTN_[A-Z0-9_]+/u.exec(line)?.[0] ?? "TN_SCRIPTW_UNCAUGHT") : RUN_FAULT.exec(line)?.[0];
+    // One row per code: a per-frame fault would otherwise print thousands of times.
+    if (code && !seen.has(code)) {
+      seen.add(code);
+      holes.push({ stage: "run", code, where: "player", detail: line.slice(0, 160) });
+    }
+  }
+  if (status !== 0) holes.push({ stage: "run", code: "TN_PLAYER_EXIT", where: "player", detail: `exit ${status}` });
+  else if (reached < expected) holes.push({ stage: "run", code: "TN_PLAYER_INCOMPLETE", where: "player", detail: `frame ${reached} of ${expected}` });
+  return holes;
+}
+
 export function runtimeHoles(files, gameText) {
   const seen = new Set();
   const holes = [];

@@ -671,8 +671,23 @@ export function playerEntry(out,sourceGame,ffi,frames,hud){
    console.log(`TN_SCRIPTW_HUD_ROUTE web-overlay${rejected?` (${rejected} native-css lowering rejections)`:""}`);
    hud.overlay=true;
    const present="const presented = playerPresent();";
+   const startupPresent="const startupPresent = playerPresent();";
+   const contextLine="const ctx = createContext(game, phase);";
    const staged=readFileSync(core,"utf8");
-   if(!staged.includes(present))throw new Error("Missing native presentation");
+   if(!staged.includes(present)||!staged.includes(startupPresent)||!staged.includes(contextLine))throw new Error("Missing native presentation");
+   // The overlay is drained before every present, the startup frames' too: on the web the HUD is in
+   // the page when the world shows, so the reveal waits for the overlay's tn:ready (45 s budget).
+   const pump=`for(let n=playerWebUiTake(webUiInbox);n!==-1;n=playerWebUiTake(webUiInbox)){
+      if(n<-1){webUiInbox=new Uint8Array(-n-2);continue;}
+      const intent=webUiIntent(webUiDecoder.decode(webUiInbox.subarray(0,n)));
+      if(intent==="tn:ready"){webUiReady=true;game.ui.connected=true;webUiLast="";webUiConnect();playerWebUi(webUiEncoder.encode('{"type":"tn:startup","phase":"ready"}'));}
+      else if(intent!==undefined)game.ui.send(intent);
+    }
+    if(webUiReady){
+      const frame='{"type":"tn:state","state":'+JSON.stringify(ctx.state.getState())+'}';
+      if(frame!==webUiLast){webUiLast=frame;if(!playerWebUi(webUiEncoder.encode(frame)))throw new Error("TN_SCRIPTW_WEB_UI_POST");}
+    }
+    `;
    writeFileSync(core,`declare function playerWebUi(frame:Uint8Array):number;
 declare function playerWebUiTake(into:Uint8Array):number;
 const webUiEncoder=new TextEncoder();
@@ -680,6 +695,7 @@ const webUiDecoder=new TextDecoder();
 let webUiInbox=new Uint8Array(4096);
 let webUiReady=false;
 let webUiLast="";
+let webUiConnect:()=>void=()=>{};
 // ponytail: intent names only, as every bridge intent so far; a JSON payload needs JSON.parse in Scriptw.
 function webUiIntent(frame:string):string|undefined{
   const key='"intent":"';
@@ -688,17 +704,9 @@ function webUiIntent(frame:string):string|undefined{
   const end=frame.indexOf('"',at+key.length);
   return end<0?undefined:frame.slice(at+key.length,end);
 }
-`+staged.replace(present,`for(let n=playerWebUiTake(webUiInbox);n!==-1;n=playerWebUiTake(webUiInbox)){
-      if(n<-1){webUiInbox=new Uint8Array(-n-2);continue;}
-      const intent=webUiIntent(webUiDecoder.decode(webUiInbox.subarray(0,n)));
-      if(intent==="tn:ready"){webUiReady=true;game.ui.connected=true;webUiLast="";playerWebUi(webUiEncoder.encode('{"type":"tn:startup","phase":"ready"}'));}
-      else if(intent!==undefined)game.ui.send(intent);
-    }
-    if(webUiReady){
-      const frame='{"type":"tn:state","state":'+JSON.stringify(ctx.state.getState())+'}';
-      if(frame!==webUiLast){webUiLast=frame;if(!playerWebUi(webUiEncoder.encode(frame)))throw new Error("TN_SCRIPTW_WEB_UI_POST");}
-    }
-    ${present}`));
+`+staged.replace(present,pump+present).replace(startupPresent,pump+startupPresent)
+  .replace(contextLine,`${contextLine}
+  ctx.startup.hold("ui-overlay",new Promise<void>((done)=>{webUiConnect=done;}));`));
  }
  if (hud && !overlay) {
    const {interactive,range,weather,web}=lowered;

@@ -80,12 +80,15 @@ const SERVICE_INTERVAL: Duration = Duration::from_millis(8);
 /// WebKitGTK's compositor hands the host a buffer holding only the region it repainted when the
 /// view background is not opaque, so a frame is complete only if the whole surface was damaged. This
 /// layer is that damage: `will-change: transform` makes it a layer of its own and the `data-tn-fx`
-/// attribute moves it by 0.01 px, which repaints the surface each time `COMPOSITOR_NUDGE` runs. An
+/// attribute moves it by 0.01 px, which repaints the surface each time `COMPOSITOR_NUDGE` runs. It
+/// overhangs the surface by 1 px: at `inset:0` the moved layer left pixel (0,0) uncovered, every
+/// second capture read as partial, and three in a row dropped the overlay to `get_snapshot` for
+/// good (about 200 ms a frame, measured on a HUD). An
 /// attribute rather than a class or a custom property, because a page that rewrites `className`
 /// drops a class and a custom property on the root does not repaint the layer. Every pixel the
 /// layer covers is non-zero, so a zero word in a buffer means the buffer is partial. It sits over
 /// everything and takes no input.
-const COMPOSITOR_STYLE: &str = "html::before{content:'';position:fixed;inset:0;pointer-events:none;\
+const COMPOSITOR_STYLE: &str = "html::before{content:'';position:fixed;inset:-1px;pointer-events:none;\
 background:rgba(0,0,0,.004);will-change:transform;z-index:2147483647}\
 html[data-tn-fx]::before{transform:translateX(.01px)}";
 

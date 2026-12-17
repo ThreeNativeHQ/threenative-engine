@@ -125,6 +125,23 @@ describe("published state", () => {
     expect(mirror.get()).toEqual({ score: 10 });
   });
 
+  test("should keep an unchanged value's reference across decoded frames", () => {
+    // A native overlay decodes every frame from JSON, so each array arrives as a new object. The
+    // mirror keeps the previous reference of a value that did not change, as the web store does:
+    // otherwise a selector over it re-renders its component on every frame.
+    const scope: Scope = {};
+    const game = connectUiBridge({ end: "game", scope });
+    const ui = connectUiBridge({ end: "ui", scope });
+    const mirror = subscribeUiState<{ slots: number[]; x: number }>(ui);
+    game.post({ type: GAME_STATE_MESSAGE, state: JSON.parse('{"slots":[1,2],"x":0}') });
+    const first = mirror.get()?.slots;
+    game.post({ type: GAME_STATE_MESSAGE, state: JSON.parse('{"slots":[1,2],"x":1}') });
+    expect(mirror.get()?.slots).toBe(first);
+    expect(mirror.get()?.x).toBe(1);
+    game.post({ type: GAME_STATE_MESSAGE, state: JSON.parse('{"slots":[1,3],"x":1}') });
+    expect(mirror.get()?.slots).toEqual([1, 3]);
+  });
+
   test("should publish nothing while no overlay is attached", () => {
     // A `renderer: "native"` game on a native host: the runtime installed `__tnUiPost`, and no
     // overlay ever came up. Serialising the whole store ten times a second for no reader is the

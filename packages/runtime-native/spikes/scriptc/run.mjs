@@ -67,7 +67,7 @@ const pack = args.includes("--package");
 const censusRun = args.includes("--census");
 if (censusRun && !player) throw new Error("--census requires --player <src/game.ts>");
 if (censusRun) process.env.TN_SCRIPTW_CENSUS = "1";
-const { census, bindingHoles, runtimeHoles, typeHole } = await import("./census.mjs");
+const { census, bindingHoles, runHoles, runtimeHoles, typeHole } = await import("./census.mjs");
 if (pack && (!player || !args.includes("--canvas") || args.includes("--web") || args.includes("--compile-only")))
   throw new Error("--package requires --player <src/game.ts> --canvas on Linux");
 const hud = pack || censusRun ? await (await import("./package.mjs")).packageHud(player) : undefined;
@@ -459,6 +459,24 @@ if (censusRun) {
   const game = all.filter((name) => name.startsWith("kit/src/")).map((name) => readFileSync(join(staged, name), "utf8")).join("\n");
   const shim = all.filter((name) => !name.startsWith("kit/src/")).map((name) => ({ file: join(staged, name), text: readFileSync(join(staged, name), "utf8") }));
   for (const h of runtimeHoles(shim, game)) census.hole(h.stage, h.code, h.where, h.detail);
+  // The run stage: a static census cannot see a value trap or a refused stage that only a frame reaches.
+  const runFrames = Number(flag("--census-frames", "1800"));
+  if (binary && runFrames > 0) {
+    // It runs the package a player gets (cooked assets, built UI), in a window: headless has no
+    // GPU adapter. CI runs this under xvfb-run.
+    const { packagePlayer } = await import("./package.mjs");
+    await packagePlayer(need("SPIKE_OUT"), player, binary, hud);
+    const linux = join(need("SPIKE_OUT"), "linux");
+    const env = { ...process.env, TN_PLAYER_FRAMES: String(runFrames), TN_DEBUG_AUTOSTART: "1", TN_PLAYER_ASSETS: join(linux, "assets"), TN_SCRIPTW_UI: join(linux, "ui") };
+    env.TN_SCRIPTW_WINDOW ??= "1280x720";
+    env.SDL_VIDEODRIVER ??= "x11";
+    const r = spawnSync(join(linux, "tn-scriptw-player"), [], { encoding: "utf8", env, maxBuffer: 1 << 30, timeout: 900000 });
+    const reached = Math.max(0, ...[...`${r.stdout}`.matchAll(/^frame (\d+) /gmu)].map((m) => Number(m[1])));
+    writeFileSync(join(need("SPIKE_OUT"), "census-run.log"), `${r.stdout}\n${r.stderr}`);
+    console.log(`TN_SCRIPTW_CENSUS_RUN frames ${reached}/${runFrames} exit ${r.status ?? r.signal} log ${join(need("SPIKE_OUT"), "census-run.log")}`);
+    for (const h of runHoles(`${r.stdout}\n${r.stderr}`, { status: r.status, expected: runFrames, reached }))
+      census.hole(h.stage, h.code, h.where, h.detail);
+  }
   console.log(census.table());
   process.exit(census.count ? 1 : 0);
 }
