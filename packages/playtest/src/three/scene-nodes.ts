@@ -225,6 +225,16 @@ function selectorMatches(
   return true;
 }
 
+function instancesOf(object: Object3D): number | undefined {
+  try {
+    return finite((object as { count?: unknown }).count);
+  } catch {
+    // Engine wrappers can expose a count getter that throws for unsupported mesh kinds
+    // (TN_NATIVE_UNSUPPORTED Mesh.count); an unsupported count is absent, not a crash.
+    return undefined;
+  }
+}
+
 function nodeObservation(
   object: Object3D,
   path: string,
@@ -239,7 +249,7 @@ function nodeObservation(
         max: [box.max.x, box.max.y, box.max.z] as [number, number, number],
         min: [box.min.x, box.min.y, box.min.z] as [number, number, number],
       };
-  const instances = finite((object as { count?: unknown }).count);
+  const instances = instancesOf(object);
   const skeleton = (object as { skeleton?: { bones?: unknown } }).skeleton;
   const bones = Array.isArray(skeleton?.bones) ? skeleton.bones.length : undefined;
   const materials = materialsOf(object);
