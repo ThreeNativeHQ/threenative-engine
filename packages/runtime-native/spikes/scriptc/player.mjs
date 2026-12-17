@@ -656,17 +656,29 @@ export function playerEntry(out,sourceGame,ffi,frames,hud){
  let overlay=false;
  let lowered;
  if (hud) {
-   if (!kit.context) throw new Error("TN_SCRIPTW_HUD requires a typed game entry");
-   const before=census.count;
-   try { lowered=hud(out,resolve(sourceGame)); } catch (error) {
-     const message=String(error?.message ?? error);
-     if (!censusMode() && !message.startsWith("TN_HUD_")) throw error;
-     overlay=true;
+   if (!kit.context) {
+     if (censusMode()) census.hole("hud", "TN_SCRIPTW_HUD", relative(resolve(sourceGame,"../.."), resolve(sourceGame)), "TN_SCRIPTW_HUD requires a typed game entry");
+     else throw new Error("TN_SCRIPTW_HUD requires a typed game entry");
+   } else {
+     const before=census.count;
+     try { lowered=hud(out,resolve(sourceGame)); } catch (error) {
+       const message=String(error?.message ?? error);
+       if (message.startsWith("TN_HUD_UNSUPPORTED")) overlay=true;
+       else if (censusMode()) census.hole("hud", /^(TN_[A-Z0-9_]+)/u.exec(message)?.[1] ?? "TN_HUD_FAILED", "hud", message.slice(0, 160));
+       else throw error;
+     }
+     if (!overlay && lowered!==undefined && censusMode() && census.count>before) overlay=true;
    }
-   if (censusMode() && census.count>before) overlay=true;
+ }
+ if (overlay && process.platform!=="linux") {
+   if (censusMode()) {
+     census.hole("hud", "TN_SCRIPTW_WEB_UI", "hud", "the web-overlay HUD route is Linux only");
+     overlay=false;
+   } else {
+     throw new Error("TN_SCRIPTW_WEB_UI: the web-overlay HUD route is Linux only");
+   }
  }
  if (overlay) {
-   if (process.platform!=="linux") throw new Error("TN_SCRIPTW_WEB_UI: the web-overlay HUD route is Linux only");
    const rejected=census.drop("hud");
    console.log(`TN_SCRIPTW_HUD_ROUTE web-overlay${rejected?` (${rejected} native-css lowering rejections)`:""}`);
    hud.overlay=true;
@@ -712,7 +724,7 @@ function webUiIntent(frame:string):string|undefined{
   .replace(contextLine,`${contextLine}
   ctx.startup.hold("ui-overlay",new Promise<void>((done)=>{webUiConnect=done;}));`));
  }
- if (hud && !overlay) {
+ if (hud && !overlay && lowered) {
    const {interactive,range,weather,web}=lowered;
    if(range){
      ffi.functions.push({name:"playerHudValue",symbol:"playerHudValue",params:[],returns:"f64"});
@@ -1075,7 +1087,7 @@ export function reconcileMirroredClips(root: Object3D, clips: readonly Animation
   paths["@threenative/backend"]=[join(packages,"runtime-native/spikes/scriptc/backend.ts")];
   paths["player-cache"]=[join(out,"cache.ts")];
  }
- for(const lib of [buildHost(out,kit.storage?resolve(sourceGame):undefined),buildPhysics(out),buildRenderer(out,hud?(overlay?"web":true):false,kit.audio)]){
+ for(const lib of [buildHost(out,kit.storage?resolve(sourceGame):undefined),buildPhysics(out),buildRenderer(out,hud?(overlay?"web":Boolean(lowered)):false,kit.audio)]){
   ffi.ffi_format=lib.ffi_format??ffi.ffi_format;
   ffi.functions.push(...lib.functions);
   ffi.libraries.splice(1,0,...lib.libraries);
@@ -1094,5 +1106,5 @@ declare function playerRender(scene:number,camera:number):number;
 // The frame budget ends the run, as a closed page: a game timer (a HUD publish interval) must not hold it open.
 runGame(game,${frames},(scene,camera)=>playerRender(scene.handle.id,camera.handle.id)).then(()=>process.exit(0));
 `);
- return {entry,paths};
+ return {entry,paths,gameEntry:game};
 }

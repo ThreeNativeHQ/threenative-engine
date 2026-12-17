@@ -642,20 +642,55 @@ function stageHandles(file, edits) {
 }
 
 // A game types TSL values as three's Node<kind>, and every TSL call returns the player's one node class.
-// A type-only Node import names that class (TslNodeOf); a value import still extends Node.
+// Type-only `Node` maps to `TslNodeOf`; value `Node` maps to the non-generic `TslNode` base class so
+// subclasses (e.g. `GpuSkyNode extends Node`) keep shared prototype methods like `dispose()` when replaced elsewhere.
 function stageNodeTypes(file, edits) {
+  const pushSafe = (start, end, replacement) => {
+    if (!edits.some(([s, e]) => s < end && start < e)) edits.push([start, end, replacement]);
+  };
+  const valueNodeNames = new Set();
   for (const statement of file.statements) {
     if (!ts.isImportDeclaration(statement) || statement.moduleSpecifier.text !== "three/webgpu") continue;
     const clause = statement.importClause;
     if (!clause?.namedBindings || !ts.isNamedImports(clause.namedBindings)) continue;
-    for (const element of clause.namedBindings.elements)
-      if (element.name.text === "Node" && !element.propertyName && (element.isTypeOnly || clause.isTypeOnly))
-        edits.push([element.name.getStart(file), element.name.end, "TslNodeOf as Node"]);
+    const typeOnlyClause = Boolean(clause.isTypeOnly);
+    for (const element of clause.namedBindings.elements) {
+      const isTypeOnly = typeOnlyClause || Boolean(element.isTypeOnly);
+      const importedName = element.propertyName?.text ?? element.name.text;
+      if (importedName !== "Node") continue;
+      if (isTypeOnly) {
+        if (element.propertyName) pushSafe(element.propertyName.getStart(file), element.propertyName.end, "TslNodeOf");
+        else pushSafe(element.name.getStart(file), element.name.end, "TslNodeOf as Node");
+      } else {
+        if (element.propertyName) pushSafe(element.propertyName.getStart(file), element.propertyName.end, "TslNode");
+        else pushSafe(element.name.getStart(file), element.name.end, "TslNode as Node");
+        valueNodeNames.add(element.name.text);
+      }
+    }
   }
+  if (valueNodeNames.size === 0) return;
+  const stripTypeArgs = (node) => {
+    if (
+      ts.isExpressionWithTypeArguments(node) &&
+      ts.isIdentifier(node.expression) &&
+      valueNodeNames.has(node.expression.text) &&
+      node.typeArguments?.length
+    ) {
+      pushSafe(node.getStart(file), node.end, node.expression.text);
+    } else if (
+      ts.isTypeReferenceNode(node) &&
+      ts.isIdentifier(node.typeName) &&
+      valueNodeNames.has(node.typeName.text) &&
+      node.typeArguments?.length
+    ) {
+      pushSafe(node.getStart(file), node.end, node.typeName.text);
+    }
+    ts.forEachChild(node, stripTypeArgs);
+  };
+  stripTypeArgs(file);
 }
 function stageScene(file, assets, extra = []) {
   const edits = [...extra];
-  stageNodeTypes(file,edits);
   specializeNamespace(file,edits);
   stageFlight(file,edits);
   stageSnowSurface(file,edits);
@@ -695,6 +730,7 @@ function stageScene(file, assets, extra = []) {
   }
   stageHandles(file,edits);
   assets.specialize(file,edits);
+  stageNodeTypes(file, edits);
   const sunShape="{ color: { setRGB(r: number, g: number, b: number): unknown } }";
   const slot=file.text.indexOf(sunShape);
   if (slot>=0 && file.text.includes("sunLight")) edits.push([slot,slot+sunShape.length,'import("three").DirectionalLight']);
@@ -1465,7 +1501,9 @@ export class TextureLoader {
   }
 }
 ${audio ? `export class AudioLoader {
-  load(_url: string, _onLoad?: (buffer: AudioBuffer) => void, _onProgress?: unknown, _onError?: (error: unknown) => void): void {}
+  load(url: string, onLoad?: (buffer: AudioBuffer) => void, _onProgress?: unknown, onError?: (error: unknown) => void): void {
+    void this.loadAsync(url).then((buffer) => { if (onLoad) onLoad(buffer); }, (error) => { if (onError) onError(error); });
+  }
   async loadAsync(url: string): Promise<AudioBuffer> {
     const bytes = await readAsset(url);
     return decodeAudio(bytes, url);

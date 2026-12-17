@@ -14,6 +14,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runHoles } from "./census.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, "../../../..");
@@ -42,7 +43,11 @@ const targets = [
   },
 ];
 const censusRun = process.argv.includes("--census");
-const censusFrames = process.argv[process.argv.indexOf("--census-frames") + 1];
+const framesFlagAt = process.argv.indexOf("--census-frames");
+const censusFrames = framesFlagAt >= 0 ? process.argv[framesFlagAt + 1] : undefined;
+if (framesFlagAt >= 0 && (!censusFrames || !/^\d+$/u.test(censusFrames))) {
+  throw new Error(`TN_SCRIPTW_GATE: --census-frames expects a non-negative integer, got ${JSON.stringify(censusFrames)}`);
+}
 if (censusRun) {
   const kits = join(repo, "packages/create-threenative/templates");
   // A template builds only once scaffolded (tokens, icon), so each kit is censused as a user gets
@@ -71,7 +76,7 @@ for (const target of targets) {
   try {
     const result = spawnSync(
       process.execPath,
-      [runner, "--player", target.game, "--canvas", ...(censusRun ? ["--census", ...(process.argv.includes("--census-frames") ? ["--census-frames", censusFrames] : [])] : ["--compile-only"])],
+      [runner, "--player", target.game, "--canvas", ...(censusRun ? ["--census", ...(framesFlagAt >= 0 ? ["--census-frames", censusFrames] : [])] : ["--compile-only"])],
       { encoding: "utf8", env: { ...process.env, SPIKE_OUT: out }, maxBuffer: 1 << 30 },
     );
     if (censusRun) {
@@ -109,9 +114,18 @@ try {
     { encoding: "utf8", env: smokeEnv },
   );
   const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
-  if (result.status !== 0 || !/frame \d+ pixels /u.test(output) || output.includes("TN_ERROR_UNSUPPORTED")) {
+  const reached = Math.max(0, ...[...`${result.stdout ?? ""}`.matchAll(/^frame (\d+) /gmu)].map((m) => Number(m[1])));
+  const smokeHoles = runHoles(output, {
+    status: result.status,
+    signal: result.signal,
+    error: result.error,
+    expected: 5,
+    reached,
+  });
+  if (result.status !== 0 || !/frame \d+ pixels /u.test(output) || smokeHoles.length > 0) {
     failed = true;
     console.log("FAIL api-surface smoke");
+    if (smokeHoles.length > 0) console.log(smokeHoles.map((h) => `${h.code}  ${h.detail}`).join("\n"));
     console.log(output.slice(-2000));
   } else {
     console.log("ok   api-surface smoke");
