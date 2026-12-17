@@ -1,0 +1,306 @@
+{
+  "version": 1,
+  "heldoutSha256": "6835adf5eb15f32d8f3795fe879ace8e51dde32894e48b78a6b45e5b33414d74",
+  "rows": [
+    {
+      "id": "unseen.platformer.1",
+      "genre": "platformer",
+      "query": "make me a game like Crash Bandicoot",
+      "kind": "request",
+      "split": "heldout",
+      "expect": ["platformer"],
+      "source": "hand-labeled",
+      "note": "whole-game ask; starter kit platformer words include crash-bandicoot"
+    },
+    {
+      "id": "unseen.platformer.2",
+      "genre": "platformer",
+      "query": "add a double jump so the player can jump again in mid-air",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["CharacterBody3D"],
+      "source": "hand-labeled",
+      "note": "collision-aware character movement owns jump state"
+    },
+    {
+      "id": "unseen.platformer.3",
+      "genre": "platformer",
+      "query": "camera follows behind the player and pulls in when a wall is in the way",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["FollowCamera3D", "SpringArm3D"],
+      "source": "hand-labeled",
+      "note": "follow camera trails the player; spring arm shortens against walls"
+    },
+    {
+      "id": "unseen.platformer.4",
+      "genre": "platformer",
+      "query": "show the coin count and lives at the top of the screen",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["publishUiState", "Text"],
+      "source": "hand-labeled",
+      "note": "publishUiState situations name a score or health UI; Text draws React HUD text"
+    },
+    {
+      "id": "unseen.platformer.5",
+      "genre": "platformer",
+      "query": "a dust puff on the ground when the player lands a jump",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["createDustCloud", "GPUParticles3D"],
+      "source": "hand-labeled",
+      "note": "createDustCloud situations name a landing dust cloud; GPUParticles3D is the particle mechanism"
+    },
+    {
+      "id": "unseen.platformer.6",
+      "genre": "platformer",
+      "query": "a wooden crate the player can push around and that collides with walls",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["RigidBody3D"],
+      "source": "hand-labeled",
+      "note": "RigidBody3D situations include a crate or prop with physical motion"
+    },
+    {
+      "id": "unseen.shooter.1",
+      "genre": "shooter/fps",
+      "query": "build me an arena FPS with a rifle and targets",
+      "kind": "request",
+      "split": "heldout",
+      "expect": ["shooter"],
+      "source": "hand-labeled",
+      "note": "whole-game ask; starter kit shooter words include fps"
+    },
+    {
+      "id": "unseen.shooter.2",
+      "genre": "shooter/fps",
+      "query": "keep the cursor hidden and captured while aiming in first person",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["captureMouse"],
+      "source": "hand-labeled",
+      "note": "captureMouse situations name locking the pointer for first-person mouse look"
+    },
+    {
+      "id": "unseen.shooter.3",
+      "genre": "shooter/fps",
+      "query": "a flash at the barrel when the gun fires",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["createMuzzleFlash"],
+      "source": "hand-labeled",
+      "note": "createMuzzleFlash is the stock flash at a muzzle"
+    },
+    {
+      "id": "unseen.shooter.4",
+      "genre": "shooter/fps",
+      "query": "draw a tracer streak for every bullet from the rifle",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["TracerPool3D"],
+      "source": "hand-labeled",
+      "note": "TracerPool3D pools bullet-streak meshes for hitscan shots"
+    },
+    {
+      "id": "unseen.shooter.5",
+      "genre": "shooter/fps",
+      "query": "cast a ray for each shotgun pellet to see what it hits",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["PhysicsDirectSpaceState3D"],
+      "source": "hand-labeled",
+      "note": "PhysicsDirectSpaceState3D situations include a hitscan ray per shotgun pellet"
+    },
+    {
+      "id": "unseen.shooter.6",
+      "genre": "shooter/fps",
+      "query": "enemies run around walls to chase the player",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["NavigationAgent3D"],
+      "source": "hand-labeled",
+      "note": "NavigationAgent3D situations name an enemy walking around a wall and chasing"
+    },
+    {
+      "id": "unseen.kart.1",
+      "genre": "kart/racing",
+      "query": "make me a kart racer like Mario Kart",
+      "kind": "request",
+      "split": "heldout",
+      "expect": ["kart"],
+      "source": "hand-labeled",
+      "note": "whole-game ask; starter kit kart words include mario-kart"
+    },
+    {
+      "id": "unseen.kart.2",
+      "genre": "kart/racing",
+      "query": "a car that drives on suspension and rolls over kerbs",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["VehicleBody3D"],
+      "source": "hand-labeled",
+      "note": "VehicleBody3D situations name a ray-cast suspension vehicle rolling over kerbs"
+    },
+    {
+      "id": "unseen.kart.3",
+      "genre": "kart/racing",
+      "query": "chase camera behind the race car that widens the view on a boost",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["FollowCamera3D"],
+      "source": "hand-labeled",
+      "note": "FollowCamera3D situations name the chase camera behind a boosting race car"
+    },
+    {
+      "id": "unseen.kart.4",
+      "genre": "kart/racing",
+      "query": "sparks flying out from the tyres when the car drifts",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["GPUParticles3D", "createSparkStreaks"],
+      "source": "hand-labeled",
+      "note": "GPUParticles3D emits transient sparks; createSparkStreaks is the stock spark-streak effect"
+    },
+    {
+      "id": "unseen.kart.5",
+      "genre": "kart/racing",
+      "query": "a three second countdown before the race starts that unlocks the controls on go",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["Scheduler"],
+      "source": "hand-labeled",
+      "note": "Scheduler situations name a race start countdown that unlocks controls on GO"
+    },
+    {
+      "id": "unseen.kart.6",
+      "genre": "kart/racing",
+      "query": "move traffic cars along a racing line",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["PathFollow3D"],
+      "source": "hand-labeled",
+      "note": "PathFollow3D situations include sampling a racing line from a curve"
+    },
+    {
+      "id": "unseen.collectathon.1",
+      "genre": "collectathon/adventure",
+      "query": "make me a collectathon where I gather everything in a garden",
+      "kind": "request",
+      "split": "heldout",
+      "expect": ["collectathon"],
+      "source": "hand-labeled",
+      "note": "whole-game ask; starter kit collectathon words include collectathon"
+    },
+    {
+      "id": "unseen.collectathon.2",
+      "genre": "collectathon/adventure",
+      "query": "make a Zelda-style adventure game with sword fights and dungeons",
+      "kind": "request",
+      "split": "heldout",
+      "expect": ["adventure"],
+      "source": "hand-labeled",
+      "note": "whole-game ask; starter kit adventure words include zelda and adventure"
+    },
+    {
+      "id": "unseen.collectathon.3",
+      "genre": "collectathon/adventure",
+      "query": "a curved trail that follows the sword when I swing it",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["createSlashArc"],
+      "source": "hand-labeled",
+      "note": "createSlashArc situations name a sword slash or melee swing trail"
+    },
+    {
+      "id": "unseen.collectathon.4",
+      "genre": "collectathon/adventure",
+      "query": "a door that swings on a hinge when pushed",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["Joint3D"],
+      "source": "hand-labeled",
+      "note": "Joint3D situations include a hinged door swinging on a joint"
+    },
+    {
+      "id": "unseen.collectathon.5",
+      "genre": "collectathon/adventure",
+      "query": "let the player click a point of interest in the world to inspect it",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["PointerEvents3D"],
+      "source": "hand-labeled",
+      "note": "PointerEvents3D situations name clicking points of interest to inspect them"
+    },
+    {
+      "id": "unseen.collectathon.6",
+      "genre": "collectathon/adventure",
+      "query": "blend the hero's walking and running animations smoothly",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["AnimationComposer"],
+      "source": "hand-labeled",
+      "note": "AnimationComposer situations name blending walking and running clips on a rig"
+    },
+    {
+      "id": "unseen.rain.1",
+      "genre": "rain",
+      "query": "make me a stormy weather game like the rain template",
+      "kind": "request",
+      "split": "heldout",
+      "expect": ["rain"],
+      "source": "hand-labeled",
+      "note": "whole-game ask; starter kit rain words include rain"
+    },
+    {
+      "id": "unseen.rain.2",
+      "genre": "rain",
+      "query": "make it rain over the whole level",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["createRain"],
+      "source": "hand-labeled",
+      "note": "createRain is the stock falling-rain effect over an area"
+    },
+    {
+      "id": "unseen.rain.3",
+      "genre": "rain",
+      "query": "a dark storm sky over the coast with wet reflections on the road",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["createWeatherWorld"],
+      "source": "hand-labeled",
+      "note": "createWeatherWorld situations name a procedural storm coast and wet reflections"
+    },
+    {
+      "id": "unseen.rain.4",
+      "genre": "rain",
+      "query": "branching lightning bolts that light up the whole scene",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["createStormLightning"],
+      "source": "hand-labeled",
+      "note": "createStormLightning is the branching lightning bolt that flashes the scene"
+    },
+    {
+      "id": "unseen.rain.5",
+      "genre": "rain",
+      "query": "thunder that arrives a few seconds after the flash depending on distance",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["createStormAudio"],
+      "source": "hand-labeled",
+      "note": "createStormAudio delays thunder by the distance it was struck"
+    },
+    {
+      "id": "unseen.rain.6",
+      "genre": "rain",
+      "query": "make a splash ripple outward across the water",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["RippleField"],
+      "source": "hand-labeled",
+      "note": "RippleField situations name a splash rippling outward across water"
+    }
+  ]
+}
