@@ -237,6 +237,7 @@ constexpr const char* kScript = R"JS((async () => {
   // Binary round trip, ArrayBuffer and view offsets, text, subprotocol.
   const ws = await open(base + '/echo', 'tn.v1');
   check('open-state', ws.readyState === WebSocket.OPEN && ws.protocol === 'tn.v1');
+  if (!results['open-state']) console.log('open-state: readyState=' + ws.readyState + ' protocol=' + JSON.stringify(ws.protocol));
   const backing = new Uint8Array([9, 1, 2, 3, 255, 9]);
   const echoed = next(ws, 'message');
   ws.send(new Uint8Array(backing.buffer, 1, 4));

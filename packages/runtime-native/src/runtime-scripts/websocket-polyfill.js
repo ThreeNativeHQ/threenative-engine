@@ -10,10 +10,11 @@
 
   const sockets = new Map();
   globalThis.__wsSockets = sockets;
-  const CONNECTING = 0;
-  const OPEN = 1;
-  const CLOSING = 2;
-  const CLOSED = 3;
+  const readyStates = { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 };
+  const connecting = readyStates.CONNECTING;
+  const open = readyStates.OPEN;
+  const closing = readyStates.CLOSING;
+  const closed = readyStates.CLOSED;
 
   function domError(name, message) {
     if (typeof globalThis.DOMException === 'function') return new DOMException(message, name);
@@ -56,7 +57,7 @@
       this.onmessage = null;
       this.onerror = null;
       this.onclose = null;
-      this._readyState = CONNECTING;
+      this._readyState = connecting;
       this._listeners = new Map();
       this._discarded = 0;
       this._id = __wsConnect(href, list.join(', '));
@@ -71,7 +72,7 @@
     get readyState() { return this._readyState; }
 
     get bufferedAmount() {
-      const queued = this._id !== 0 && this._readyState !== CLOSED ? __wsBufferedAmount(this._id) : 0;
+      const queued = this._id !== 0 && this._readyState !== closed ? __wsBufferedAmount(this._id) : 0;
       return queued + this._discarded;
     }
 
@@ -81,7 +82,7 @@
     }
 
     send(data) {
-      if (this._readyState === CONNECTING) {
+      if (this._readyState === connecting) {
         throw domError('InvalidStateError', "Failed to execute 'send' on 'WebSocket': Still in CONNECTING state.");
       }
       let bytes;
@@ -99,24 +100,22 @@
         }
       }
       // Per spec a send after close only grows bufferedAmount; the bytes are discarded.
-      if (this._readyState !== OPEN || __wsSend(this._id, bytes, text) !== 0) {
+      if (this._readyState !== open || __wsSend(this._id, bytes, text) !== 0) {
         this._discarded += bytes.byteLength;
       }
     }
 
-    close(code, reason) {
-      if (code !== undefined) {
-        code = Number(code);
-        if (!(code === 1000 || (code >= 3000 && code <= 4999)) || !Number.isInteger(code)) {
-          throw domError('InvalidAccessError', `Failed to execute 'close' on 'WebSocket': The close code must be either 1000, or between 3000 and 4999. ${code} is neither.`);
-        }
+    close(rawCode, reason) {
+      const code = rawCode === undefined ? undefined : Number(rawCode);
+      if (code !== undefined && !(code === 1000 || (code >= 3000 && code <= 4999 && Number.isInteger(code)))) {
+        throw domError('InvalidAccessError', `Failed to execute 'close' on 'WebSocket': The close code must be either 1000, or between 3000 and 4999. ${rawCode} is neither.`);
       }
       const reasonText = reason === undefined ? '' : String(reason);
       if (new TextEncoder().encode(reasonText).byteLength > 123) {
         throw domError('SyntaxError', "Failed to execute 'close' on 'WebSocket': The close reason must not be greater than 123 UTF-8 bytes.");
       }
-      if (this._readyState === CLOSING || this._readyState === CLOSED) return;
-      this._readyState = CLOSING;
+      if (this._readyState === closing || this._readyState === closed) return;
+      this._readyState = closing;
       if (this._id !== 0) __wsClose(this._id, code ?? 0, reasonText);
     }
 
@@ -137,7 +136,7 @@
     dispatchEvent(event) {
       event.target = this;
       event.currentTarget = this;
-      const handler = this['on' + event.type];
+      const handler = this[`on${event.type}`];
       const report = (error) => console.error('[WebSocket] listener threw:', error?.stack ?? String(error));
       if (typeof handler === 'function') {
         try { handler.call(this, event); } catch (error) { report(error); }
@@ -153,20 +152,20 @@
     }
 
     _fail(message, code) {
-      if (this._readyState === CLOSED) return;
+      if (this._readyState === closed) return;
       this.dispatchEvent(makeEvent('error', { message }));
       this._closed(code, '', false);
     }
 
     _closed(code, reason, wasClean) {
-      if (this._readyState === CLOSED) return;
-      this._readyState = CLOSED;
+      if (this._readyState === closed) return;
+      this._readyState = closed;
       sockets.delete(this._id);
       this.dispatchEvent(makeEvent('close', { code, reason, wasClean }));
     }
   }
 
-  for (const [name, value] of Object.entries({ CONNECTING, OPEN, CLOSING, CLOSED })) {
+  for (const [name, value] of Object.entries(readyStates)) {
     Object.defineProperty(WebSocket, name, { value, enumerable: true });
     Object.defineProperty(WebSocket.prototype, name, { value, enumerable: true });
   }
@@ -177,12 +176,12 @@
     const socket = sockets.get(id);
     if (!socket) return;
     if (type === 'open') {
-      if (socket._readyState !== CONNECTING) return;
-      socket._readyState = OPEN;
+      if (socket._readyState !== connecting) return;
+      socket._readyState = open;
       socket.protocol = a || '';
       socket.dispatchEvent(makeEvent('open', {}));
     } else if (type === 'message') {
-      if (socket._readyState !== OPEN) return;
+      if (socket._readyState !== open) return;
       let data;
       if (b) data = new TextDecoder().decode(a);
       else if (socket._binaryType === 'arraybuffer' || typeof Blob !== 'function') {

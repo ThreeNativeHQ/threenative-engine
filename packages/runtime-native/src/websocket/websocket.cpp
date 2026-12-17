@@ -17,6 +17,7 @@
 
 #include <curl/curl.h>
 
+#include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -74,6 +75,8 @@ struct Socket {
     std::vector<uint8_t> message;
     bool messageText = false;
     std::vector<uint8_t> closePayload;
+    std::string requested;  // the client's protocol list, ", "-joined
+    std::string protocol;  // the server's Sec-WebSocket-Protocol, captured during the upgrade
 
     ~Socket() {
         if (headers) curl_slist_free_all(headers);
@@ -197,6 +200,26 @@ void receive(uint32_t id, Socket& s) {
     }
 }
 
+// Captures the upgrade response's Sec-WebSocket-Protocol (header names are case-insensitive).
+size_t onHeader(char* data, size_t size, size_t count, void* user) {
+    const size_t n = size * count;
+    static constexpr char kName[] = "sec-websocket-protocol:";
+    constexpr size_t kLen = sizeof(kName) - 1;
+    if (n > kLen) {
+        bool match = true;
+        for (size_t i = 0; i < kLen && match; ++i)
+            match = static_cast<char>(std::tolower(static_cast<unsigned char>(data[i]))) == kName[i];
+        if (match) {
+            std::string value(data + kLen, n - kLen);
+            const size_t first = value.find_first_not_of(" \t");
+            const size_t last = value.find_last_not_of(" \t\r\n");
+            static_cast<Socket*>(user)->protocol =
+                first == std::string::npos ? "" : value.substr(first, last - first + 1);
+        }
+    }
+    return n;
+}
+
 uint32_t connectSocket(const std::string& url, const std::string& protocols) {
     if (!g_curlHasWs) return 0;
     if (url.rfind("ws://", 0) != 0 && url.rfind("wss://", 0) != 0) return 0;
@@ -214,6 +237,9 @@ uint32_t connectSocket(const std::string& url, const std::string& protocols) {
     // The same process-local trust anchor the HTTP client and WebTransport honor.
     if (const char* trust = std::getenv("SSL_CERT_FILE"); trust && *trust)
         curl_easy_setopt(s->easy, CURLOPT_CAINFO, trust);
+    curl_easy_setopt(s->easy, CURLOPT_HEADERFUNCTION, onHeader);
+    curl_easy_setopt(s->easy, CURLOPT_HEADERDATA, s.get());
+    s->requested = protocols;
     if (!protocols.empty()) {
         s->headers = curl_slist_append(nullptr, ("Sec-WebSocket-Protocol: " + protocols).c_str());
         curl_easy_setopt(s->easy, CURLOPT_HTTPHEADER, s->headers);
@@ -233,7 +259,7 @@ int sendMessage(uint32_t id, const uint8_t* data, size_t length, bool text) {
     if (it == g_sockets.end()) return -1;
     Socket& s = *it->second;
     if (!s.open || s.done || s.closeQueued) return -1;
-    s.out.push_back({std::vector<uint8_t>(data, data + length), text ? CURLWS_TEXT : CURLWS_BINARY});
+    s.out.push_back({std::vector<uint8_t>(data, data + length), static_cast<unsigned>(text ? CURLWS_TEXT : CURLWS_BINARY)});
     s.queuedPayloadBytes += length;
     pump(id, s);
     return 0;
@@ -312,13 +338,14 @@ void processEvents() {
                                 curl_easy_strerror(msg->data.result));
                 continue;
             }
+            // A server may pick only a protocol the client offered (RFC 6455 4.1, step 6).
+            if (!s.protocol.empty() &&
+                (", " + s.requested + ",").find(", " + s.protocol + ",") == std::string::npos) {
+                fail(id, s, "WebSocket server selected an unrequested subprotocol: " + s.protocol);
+                continue;
+            }
             s.open = true;
-            std::string protocol;
-            curl_header* header = nullptr;
-            if (curl_easy_header(s.easy, "Sec-WebSocket-Protocol", 0, CURLH_HEADER, -1, &header) ==
-                    CURLHE_OK && header && header->value)
-                protocol = header->value;
-            g_events.push_back({id, EventType::Open, {}, false, 0, protocol});
+            g_events.push_back({id, EventType::Open, {}, false, 0, s.protocol});
         }
     }
     const auto now = Clock::now();
