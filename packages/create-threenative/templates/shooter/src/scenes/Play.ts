@@ -184,7 +184,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
       TOWN_HALF,
       mobile,
-      ctx,
+      { sceneResources: ctx.sceneResources },
     );
     const materialEnvironment = {
       web: getPlatform().runtime === "web",

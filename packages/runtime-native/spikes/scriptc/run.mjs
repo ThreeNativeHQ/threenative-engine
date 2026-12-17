@@ -67,7 +67,7 @@ const pack = args.includes("--package");
 const censusRun = args.includes("--census");
 if (censusRun && !player) throw new Error("--census requires --player <src/game.ts>");
 if (censusRun) process.env.TN_SCRIPTW_CENSUS = "1";
-const { census, bindingHoles, runHoles, runtimeHoles, typeHole } = await import("./census.mjs");
+const { census, bindingHoles, reachableGame, runHoles, runtimeHoles, typeHole } = await import("./census.mjs");
 if (pack && (!player || !args.includes("--canvas") || args.includes("--web") || args.includes("--compile-only")))
   throw new Error("--package requires --player <src/game.ts> --canvas on Linux");
 const hud = pack || censusRun ? await (await import("./package.mjs")).packageHud(player) : undefined;
@@ -456,11 +456,15 @@ const binary = arm === "scriptw" ? await buildScriptw(Boolean(player) || args.in
 if (censusRun) {
   const staged = join(need("SPIKE_OUT"), "player");
   const all = readdirSync(staged, { recursive: true }).filter((name) => /\.ts$/u.test(name) && !name.endsWith(".d.ts"));
-  const game = all.filter((name) => name.startsWith("kit/src/")).map((name) => readFileSync(join(staged, name), "utf8")).join("\n");
+  const game = reachableGame(join(staged, "kit/src/game.ts"));
   const shim = all.filter((name) => !name.startsWith("kit/src/")).map((name) => ({ file: join(staged, name), text: readFileSync(join(staged, name), "utf8") }));
-  for (const h of runtimeHoles(shim, game)) census.hole(h.stage, h.code, h.where, h.detail);
-  // The run stage: a static census cannot see a value trap or a refused stage that only a frame reaches.
   const runFrames = Number(flag("--census-frames", "1800"));
+  // A value-guarded throw is a hole only if a frame reaches it: with a run stage, that stage decides.
+  const deferred = Boolean(binary) && runFrames > 0;
+  for (const h of runtimeHoles(shim, game))
+    if (h.conditional && deferred) console.log(`TN_SCRIPTW_CENSUS_CONDITIONAL ${h.code} ${h.where} ${h.detail}`);
+    else census.hole(h.stage, h.code, h.where, h.detail);
+  // The run stage: a static census cannot see a value trap or a refused stage that only a frame reaches.
   if (binary && runFrames > 0) {
     // It runs the package a player gets (cooked assets, built UI), in a window: headless has no
     // GPU adapter. CI runs this under xvfb-run.

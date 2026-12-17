@@ -99,7 +99,8 @@ export async function packagePlayer(out, sourceGame, binary, hud) {
       });
       writeFileSync(join(work,"src/ui-classes.txt"),candidates.join("\n"));
       const style=readFileSync(sheet,"utf8")
-        .replace('@import "tailwindcss";','@import "tailwindcss" source(none);\n@source "./ui-classes.txt";')
+        // Templates already write `source(none)`; either spelling gets the comment-free class list.
+        .replace(/@import "tailwindcss"(?: source\(none\))?;/u,'@import "tailwindcss" source(none);\n@source "./ui-classes.txt";')
         .replace('@source "./";',"");
       // A game with a native-css UI source ships the rules Blitz needs beside it (no transform, no
       // popup select). They join the temporary copy of the sheet, so the web build is untouched.
@@ -114,6 +115,11 @@ export async function packagePlayer(out, sourceGame, binary, hud) {
         await extractUiStylesheets(ui,styles,work,"scriptw");
         cpSync(styles,join(target,"ui"),{recursive:true});
       }
+      // Tailwind with no source still builds: zero utilities, and the HUD draws as bare text.
+      const used=new Set(candidates.join("\n").match(/className=\{?["'`][^"'`]+/gu)?.flatMap(m=>m.replace(/^className=\{?["'`]/u,"").split(/\s+/u)).filter(c=>/^[a-z][a-z0-9-]*$/u.test(c)) ?? []);
+      const css=readdirSync(join(target,"ui"),{recursive:true}).filter(f=>String(f).endsWith(".css")).map(f=>readFileSync(join(target,"ui",String(f)),"utf8")).join("\n");
+      if(used.size>0 && ![...used].some(c=>css.includes(`.${c}`)))
+        throw new Error(`TN_SCRIPTW_UI_UNSTYLED: the built HUD stylesheet has none of its ${used.size} classes (${[...used].slice(0,3).join(" ")})`);
     }
     // The native cook decodes textures without the browser's Basis JS/Wasm loader. The player's
     // loaders fall back to public/ under TN_PLAYER_ASSETS, as the web serves it from the root.

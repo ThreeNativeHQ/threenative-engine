@@ -288,18 +288,22 @@ export interface ICloudTextures {
 }
 /** The subset of `ctx.assets.memo` the generated cloud path needs; core's memo satisfies it. */
 export interface ICloudMemoOptions {
+  // Concrete shapes, not core's `unknown`: the native compiler (ScriptW) needs a fixed layout.
   readonly identity?: {
     readonly content: string;
-    readonly version: string | number;
-    readonly seed?: string | number;
-    readonly params?: unknown;
-    readonly layout?: unknown;
+    readonly version: number;
+    readonly seed?: number;
+    readonly params?: { readonly patternSize: number; readonly volumeSize: number };
+    readonly layout?: {
+      readonly pattern: { readonly kind: string; readonly length: number };
+      readonly volume: { readonly kind: string; readonly length: number };
+    };
   };
   readonly bypass?: boolean;
 }
 export type CloudMemo = (
   key: string,
-  build: () => ICloudTextures | Promise<ICloudTextures>,
+  build: () => ICloudTextures,
   options?: ICloudMemoOptions,
 ) => Promise<ICloudTextures>;
 

@@ -204,7 +204,7 @@ export class Play extends Scene<GameState, undefined> {
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
       isMobile(),
-      ctx,
+      { sceneResources: ctx.sceneResources },
     );
     this.#sun = sun;
     // isMobile() arrives as an argument because src/render/ imports no framework package: the

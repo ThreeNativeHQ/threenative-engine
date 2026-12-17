@@ -97,11 +97,9 @@ export class Sailing extends Scene<GameState, IPhysicsContext> {
     const shipModel = getShipModel();
     const software = ctx.renderer.softwareAdapter !== undefined;
     setupSky(ctx.scene, { software });
-    const sun = setupLighting(
-      ctx.scene,
-      ctx.renderer.raw as Parameters<typeof setupLighting>[1],
-      ctx,
-    );
+    const sun = setupLighting(ctx.scene, ctx.renderer.raw as Parameters<typeof setupLighting>[1], {
+      sceneResources: ctx.sceneResources,
+    });
     const materialEnvironment = {
       web: getPlatform().runtime === "web",
       rendererKind: ctx.renderer.kind,

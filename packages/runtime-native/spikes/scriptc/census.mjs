@@ -1,5 +1,7 @@
 // PRD-1003: `run.mjs --census` runs every static Scriptw stage report-only and prints one table,
 // so a new game finds all its holes in one run instead of one stage at a time.
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import ts from "typescript";
 
 /** Census mode is process-wide: run.mjs sets it before the stage modules run. */
@@ -101,10 +103,12 @@ export function runtimeHoles(files, gameText) {
         const literal = node.expression && findLiteral(node.expression);
         // Generated glue repeats a shim body (gen/support.ts beside support.ts): one row per throw.
         const key = literal && `${literal}\u0000${owner(node)}`;
-        if (literal && UNSUPPORTED.test(literal) && !seen.has(key) && reachable(node, gameText)) {
+        const reach = literal && UNSUPPORTED.test(literal) && !seen.has(key) && reachable(node, gameText);
+        if (reach) {
           seen.add(key);
           const line = source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
-          holes.push({ stage: "runtime", code: literal, where: `${local(file)}:${line}`, detail: owner(node) ?? "" });
+          const hole = { stage: "runtime", code: literal, where: `${local(file)}:${line}`, detail: owner(node) ?? "" };
+          holes.push(reach === "conditional" ? { ...hole, conditional: true } : hole);
         }
       }
       ts.forEachChild(node, visit);
@@ -173,7 +177,10 @@ function reachable(node, gameText) {
       };
       collect(at.expression);
       const passed = [...read].some((name) => calls(gameText, `\\b${regexSafe(name)}\\s*:`));
-      return passed && named(node, gameText);
+      if (!passed || !named(node, gameText)) return false;
+      // Passing the option is enough when the guard only asks whether it is there. A guard that also
+      // checks values (`authored.length > 1`, `scope !== COLOR`) is decided by the run stage.
+      return presenceOnly(at.expression, at) ? true : "conditional";
     }
     if (ts.isFunctionLike(at)) break;
   }
@@ -185,5 +192,61 @@ function reachable(node, gameText) {
   const name = fn?.name && ts.isIdentifier(fn.name) ? fn.name.text : undefined;
   if (!name) return false;
   if (cls) return calls(gameText, `\\b${regexSafe(cls)}\\b`) && calls(gameText, `\\.${regexSafe(name)}\\s*\\(`);
-  return calls(gameText, `(?<![.\\w$])${regexSafe(name)}\\s*\\(`);
+  // The text match is a cheap filter; a game's own `get velocity()` or method of that name is not a call.
+  return calls(gameText, `(?<![.\\w$])${regexSafe(name)}\\s*\\(`) && callsBare(gameText, name);
+}
+
+function presenceOnly(expr, at) {
+  const K = ts.SyntaxKind;
+  const option = (n) => ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.expression) && optionLike(n.expression, at);
+  const nil = (n) => n.kind === K.NullKeyword || (ts.isIdentifier(n) && n.text === "undefined");
+  if (ts.isParenthesizedExpression(expr)) return presenceOnly(expr.expression, at);
+  if (ts.isPrefixUnaryExpression(expr) && expr.operator === K.ExclamationToken) return presenceOnly(expr.operand, at);
+  if (ts.isBinaryExpression(expr)) {
+    const op = expr.operatorToken.kind;
+    if (op === K.AmpersandAmpersandToken || op === K.BarBarToken)
+      return presenceOnly(expr.left, at) && presenceOnly(expr.right, at);
+    if ([K.EqualsEqualsEqualsToken, K.ExclamationEqualsEqualsToken, K.EqualsEqualsToken, K.ExclamationEqualsToken].includes(op))
+      return (nil(expr.right) && option(expr.left)) || (nil(expr.left) && option(expr.right));
+    return false;
+  }
+  return option(expr);
+}
+
+let parsed;
+function callsBare(gameText, name) {
+  if (parsed?.text !== gameText)
+    parsed = { text: gameText, source: ts.createSourceFile("game.ts", gameText, ts.ScriptTarget.Latest, true) };
+  let found = false;
+  const visit = (n) => {
+    if (found) return;
+    if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === name) found = true;
+    else ts.forEachChild(n, visit);
+  };
+  visit(parsed.source);
+  return found;
+}
+
+/**
+ * The game text a runtime throw is matched against: the files `entry` reaches through relative
+ * imports (type-only ones included), not every staged file. A stage rewrite that drops an import
+ * leaves its file staged but unreachable, and its calls are not the game's.
+ */
+export function reachableGame(entry) {
+  const seen = new Set();
+  const texts = [];
+  const visit = (file) => {
+    if (seen.has(file) || !existsSync(file)) return;
+    seen.add(file);
+    const text = readFileSync(file, "utf8");
+    texts.push(text);
+    for (const ref of ts.preProcessFile(text, true, true).importedFiles)
+      if (ref.fileName.startsWith(".")) {
+        const base = join(dirname(file), ref.fileName.replace(/\.(?:js|jsx|ts|tsx)$/u, ""));
+        const found = [".ts", ".tsx", "/index.ts"].map((ext) => base + ext).find((f) => existsSync(f));
+        if (found) visit(found);
+      }
+  };
+  visit(entry);
+  return texts.join("\n");
 }

@@ -249,7 +249,7 @@ export class Race extends Scene<GameState, IPhysicsContext> {
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
       isMobile(),
-      ctx,
+      { sceneResources: ctx.sceneResources },
     );
     // isMobile() arrives as an argument because src/render/ imports no framework package: the
     // platform decision is made here, in portable game code, exactly like createRandom.
@@ -421,8 +421,9 @@ export class Race extends Scene<GameState, IPhysicsContext> {
       return emitter;
     };
     const emitters = { nitro: make("nitro"), smoke: make("smoke") };
-    const burstOrigin = { x: 0, y: 0, z: 0 };
-    const burstShape = { x: 0, y: 0, z: 0 };
+    // Scratch vectors: the native compiler (ScriptW) takes a burst's origin and direction as Vector3.
+    const burstOrigin = new Vector3();
+    const burstShape = new Vector3();
     const burst = (kind: keyof typeof BURSTS, at: Vector3): void => {
       const { count, emitter, shape } = BURSTS[kind];
       burstOrigin.x = at.x;

@@ -1,6 +1,15 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, it } from "vitest";
 // @ts-expect-error The spike runner is plain ESM JavaScript without declarations.
-import { Census, bindingHoles, runHoles, runtimeHoles } from "../spikes/scriptc/census.mjs";
+import {
+  Census,
+  bindingHoles,
+  reachableGame,
+  runHoles,
+  runtimeHoles,
+} from "../spikes/scriptc/census.mjs";
 
 it("parses every bindings hole the generator prints, not only the first", () => {
   const stderr = [
@@ -62,8 +71,12 @@ it("flags a runtime unsupported throw only when the game can reach it", () => {
   }
 }
 export function neverCalled() { throw new Error("TN_NATIVE_NEVER_UNSUPPORTED"); }
-export function calledBare() { throw new Error("TN_NATIVE_BARE_UNSUPPORTED"); }`;
-  const game = `const c = new AnimationComposer({ root, clips, samples, rootMotion: { bone: "hips" } }); calledBare(); const hero = { name: "x" };`;
+export function calledBare() { throw new Error("TN_NATIVE_BARE_UNSUPPORTED"); }
+export function declaredOnly() { throw new Error("TN_NATIVE_DECLARED_UNSUPPORTED"); }`;
+  // A game's own getter, method or function of the same name is not a call into the shim.
+  const game = `const c = new AnimationComposer({ root, clips, samples, rootMotion: { bone: "hips" } }); calledBare(); const hero = { name: "x" };
+class Player { get declaredOnly(): number { return 1; } declaredOnly(): void {} }
+function declaredOnly() {}`;
   expect(
     runtimeHoles([{ file: "shim/composer.ts", text: shim }], game).map(
       (h: { code: string }) => h.code,
@@ -89,4 +102,42 @@ it("counts a player run's uncaught errors, unported faults and parity gaps once 
   expect(
     runHoles("", { status: 1, expected: 600, reached: 0 }).map((h: { code: string }) => h.code),
   ).toEqual(["TN_PLAYER_EXIT"]);
+});
+
+it("reads only the game files the entry reaches, not a staged file a rewrite left behind", () => {
+  const dir = mkdtempSync(join(tmpdir(), "tn-census-reach-"));
+  try {
+    mkdirSync(join(dir, "render"));
+    writeFileSync(
+      join(dir, "game.ts"),
+      'import { hud } from "./render/hud.js";\nimport type { T } from "./types.js";',
+    );
+    writeFileSync(join(dir, "render/hud.tsx"), "export const hud = live();");
+    writeFileSync(join(dir, "types.ts"), "export type T = number;");
+    writeFileSync(join(dir, "render/dead.ts"), "context();");
+    const text = reachableGame(join(dir, "game.ts"));
+    expect(text).toContain("live()");
+    expect(text).toContain("export type T");
+    expect(text).not.toContain("context()");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("leaves a throw whose guard checks values to the run stage, and keeps a presence guard definite", () => {
+  const shim = `export class Chain {
+  apply(o: { stages?: string[]; bloom?: boolean }) {
+    if (o.bloom !== undefined) throw new Error("TN_NATIVE_BLOOM_UNSUPPORTED");
+    if (o.stages !== undefined && o.stages.length > 1) throw new Error("TN_NATIVE_STAGES_UNSUPPORTED");
+  }
+}`;
+  const game = `const chain = new Chain(); chain.apply({ stages: ["one"], bloom: true });`;
+  expect(
+    runtimeHoles([{ file: "shim/chain.ts", text: shim }], game).map(
+      (h: { code: string; conditional?: boolean }) => [h.code, h.conditional === true],
+    ),
+  ).toEqual([
+    ["TN_NATIVE_BLOOM_UNSUPPORTED", false],
+    ["TN_NATIVE_STAGES_UNSUPPORTED", true],
+  ]);
 });
