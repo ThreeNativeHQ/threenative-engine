@@ -30,6 +30,10 @@
 #include <functional>
 #include <mutex>
 #else
+// <curl/curl.h> pulls in <windows.h> on Windows, whose min/max macros break std::min.
+#if defined(_WIN32) && !defined(NOMINMAX)
+#define NOMINMAX
+#endif
 #include <curl/curl.h>
 #endif
 
@@ -366,7 +370,7 @@ void parseFrames(uint32_t id, Socket& s) {
             s.messageOpcode = 0;
         }
     }
-    s.in.erase(s.in.begin(), s.in.begin() + static_cast<std::ptrdiff_t>(std::min(at, s.in.size())));
+    s.in.erase(s.in.begin(), s.in.begin() + static_cast<std::ptrdiff_t>((std::min)(at, s.in.size())));
 }
 
 void receive(uint32_t id, Socket& s) {
@@ -675,7 +679,7 @@ void backendPoll() {
     std::lock_guard lock(android().mutex);
     // As in browsers, bufferedAmount falls from the event loop, never inside send().
     for (auto& [id, socket] : android().sockets) {
-        socket.queuedPayloadBytes -= std::min(socket.drainedPayloadBytes, socket.queuedPayloadBytes);
+        socket.queuedPayloadBytes -= (std::min)(socket.drainedPayloadBytes, socket.queuedPayloadBytes);
         socket.drainedPayloadBytes = 0;
     }
     for (Event& e : android().pending) {
