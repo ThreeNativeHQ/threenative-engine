@@ -131,6 +131,10 @@
       "evidence": "packages/runtime-native/src/runtime-scripts/url-worker-polyfill.js"
     },
     {
+      "name": "WebSocket",
+      "evidence": "packages/runtime-native/src/runtime-scripts/websocket-polyfill.js"
+    },
+    {
       "name": "WheelEvent",
       "evidence": "packages/runtime-native/src/runtime-scripts/event-constructors-setup.js"
     },

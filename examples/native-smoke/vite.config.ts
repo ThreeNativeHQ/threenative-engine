@@ -10,9 +10,18 @@ interface IViteNetworkingConfig {
   issuerUrl?: string;
   room?: string;
   playerId?: string;
+  transport?: "auto" | "webtransport" | "websocket";
 }
 
-const NETWORKING_CONFIG_KEYS = new Set(["enabled", "endpoint", "issuerUrl", "room", "playerId"]);
+const NETWORKING_CONFIG_KEYS = new Set([
+  "enabled",
+  "endpoint",
+  "issuerUrl",
+  "room",
+  "playerId",
+  "transport",
+]);
+const NETWORKING_TRANSPORTS = new Set(["auto", "webtransport", "websocket"]);
 
 function networkingString(value: unknown, name: string): string {
   if (typeof value !== "string" || value.trim().length === 0)
@@ -59,12 +68,19 @@ function readNetworkingConfig(): IViteNetworkingConfig {
   if (typeof record.enabled !== "boolean")
     throw new Error("THREENATIVE_NETWORKING_CONFIG: enabled must be boolean");
   if (!record.enabled) return { enabled: false };
+  if (record.transport !== undefined && !NETWORKING_TRANSPORTS.has(record.transport as string))
+    throw new Error(
+      "THREENATIVE_NETWORKING_CONFIG: transport must be auto, webtransport or websocket",
+    );
   return {
     enabled: true,
     endpoint: networkingUrl(record.endpoint, "endpoint"),
     issuerUrl: networkingUrl(record.issuerUrl, "issuerUrl"),
     playerId: networkingString(record.playerId, "playerId"),
     room: networkingString(record.room, "room"),
+    ...(record.transport === undefined
+      ? {}
+      : { transport: record.transport as IViteNetworkingConfig["transport"] }),
   };
 }
 

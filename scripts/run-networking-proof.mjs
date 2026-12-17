@@ -21,6 +21,7 @@ const CLIENT_KEYS = new Set([
   "expectedTransport",
   "origin",
   "playerId",
+  "transport",
 ]);
 const SERVER_KEYS = new Set(["args", "command", "cwd", "env"]);
 const CONFIG_KEYS = new Set([
@@ -140,6 +141,11 @@ function validateClient(value, name) {
     client.expectedTransport !== "websocket"
   )
     invalid(`${name}.expectedTransport must be webtransport or websocket`);
+  if (
+    client.transport !== undefined &&
+    !["auto", "webtransport", "websocket"].includes(client.transport)
+  )
+    invalid(`${name}.transport must be auto, webtransport or websocket`);
   return {
     args: stringArray(client.args, `${name}.args`),
     assetDir: absolutePath(client.assetDir, `${name}.assetDir`),
@@ -153,6 +159,7 @@ function validateClient(value, name) {
     env: environment(client.env, `${name}.env`),
     ...(client.origin === undefined ? {} : { origin: nonEmpty(client.origin, `${name}.origin`) }),
     playerId,
+    ...(client.transport === undefined ? {} : { transport: client.transport }),
   };
 }
 
@@ -436,6 +443,16 @@ function appendNetworkingCpuSample(sample, name, frames, samples) {
   if (webtransportMs < 0) throw new Error(`${name}.webtransportMs cannot be negative`);
   frames.add(sample.frame);
   samples.push({ frame: sample.frame, webtransportMs });
+}
+
+/**
+ * The native host's own output. The desktop playtest CLI captures host stdout into its console
+ * artifact and prints a report on stdout that quotes console lines JSON-escaped, so the decoded
+ * console is the host log whenever it exists; a client without one is read from its own streams.
+ */
+export function nativeHostOutput(processState, consoleOutput) {
+  if (consoleOutput !== "") return `${consoleOutput}\n${processState.stderr}`;
+  return `${processState.stdout}\n${processState.stderr}`;
 }
 
 export function parseNetworkingCpuSamples(log, name = "native") {
@@ -988,6 +1005,7 @@ async function startClient(
         issuerUrl: tokens.ISSUER_URL,
         playerId: client.playerId,
         room: config.room,
+        ...(client.transport === undefined ? {} : { transport: client.transport }),
       },
       null,
       2,
@@ -1067,6 +1085,7 @@ async function collectClient(config, client, label, root, secrets, started) {
       browserProcessMarker: started.browserProcessMarker,
       metricArtifactSha256: consoleArtifact?.sha256 ?? stdoutArtifact.sha256,
       metricOutput: `${processState.stdout}\n${processState.stderr}\n${consoleOutput}`,
+      hostOutput: nativeHostOutput(processState, consoleOutput),
       exitCode,
       processState,
       ...(report === undefined ? {} : { report }),
@@ -1384,14 +1403,8 @@ function collectClientMetricSummaries(config, subject, partner) {
 
 function attachNetworkingCpuMetrics(config, metrics, subject, partner, clientMetrics) {
   if (config.buildHashes.nativeBinaryHash !== null) {
-    const subjectSamples = parseNetworkingCpuSamples(
-      `${subject.processState.stdout}\n${subject.processState.stderr}`,
-      "subject",
-    );
-    const partnerSamples = parseNetworkingCpuSamples(
-      `${partner.processState.stdout}\n${partner.processState.stderr}`,
-      "partner",
-    );
+    const subjectSamples = parseNetworkingCpuSamples(subject.hostOutput, "subject");
+    const partnerSamples = parseNetworkingCpuSamples(partner.hostOutput, "partner");
     metrics.nativeNetworkingCpu = {
       partner: summarizeNetworkingCpu(partnerSamples),
       subject: summarizeNetworkingCpu(subjectSamples),

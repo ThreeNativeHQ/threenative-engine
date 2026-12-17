@@ -105,7 +105,8 @@ test("should fail when a declared test target is not executed", () => {
   // Bump alongside any new add_executable contract target.
   // PRD-979 added a native HTTP stream queue contract alongside the transient attachment test.
   // PRD-993 added the native derived-asset store contract.
-  assert.equal(discovered.length, 58);
+  // PRD-989 added the native WebSocket surface contract.
+  assert.equal(discovered.length, 59);
   assert.ok(discovered.includes("threenative-http-stream-queue-test"));
   const missingExposure = { ...executionContracts };
   Reflect.deleteProperty(missingExposure, "threenative-exposure-graph-test");

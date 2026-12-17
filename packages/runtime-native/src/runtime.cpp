@@ -21,6 +21,7 @@
 #include "mystral/http/http_client.h"
 #include "mystral/http/async_http_client.h"
 #include "mystral/webtransport/webtransport.h"
+#include "mystral/websocket/websocket.h"
 #include "mystral/fs/async_file.h"
 #include "mystral/fs/file_watcher.h"
 #include "mystral/audio/audio_bindings.h"
@@ -837,6 +838,12 @@ public:
             return false;
         }
 
+        // Set up the WebSocket client (core/net's fallback; libcurl on desktop)
+        if (!websocket::initBindings(jsEngine_.get())) {
+            std::cerr << "[Mystral] Failed to install WebSocket runtime script" << std::endl;
+            return false;
+        }
+
         // Set up URL parsing and the native-backed standard Worker facade.
         if (!setupURL()) {
             std::cerr << "[Mystral] Failed to install URL/Worker runtime script" << std::endl;
@@ -973,6 +980,7 @@ public:
 
         // Shut down WebTransport sessions (closes QUIC connections + uv handles)
         webtransport::shutdown();
+        websocket::shutdown();
 
 #ifdef MYSTRAL_USE_LIBUV_TIMERS
         // Clean up libuv timers before shutting down the event loop
@@ -1318,7 +1326,7 @@ public:
             // In no-SDL (headless) mode, exit when there's no more work to do
             if (config_.noSdl) {
                 bool hasWork = !rafCallbacks_.empty() || !schedulerCallbacks_.empty() || hasActiveTimers() ||
-                               webtransport::hasActiveSessions();
+                               webtransport::hasActiveSessions() || websocket::hasActiveSessions();
                 if (!hasWork) {
                     idleFrames++;
                     if (idleFrames >= maxIdleFrames) {
@@ -1674,6 +1682,8 @@ public:
             }
         }
         webtransport::processEvents();
+        // The WebSocket fallback is charged to the same networking segment.
+        websocket::processEvents();
         hostGapMeter_.end(HostGapMeter::kWebTransport);
 
         // Process completed async file reads (queues their callbacks)
