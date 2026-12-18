@@ -77,3 +77,50 @@ SOFTWARE.
 - What was taken: `src/hair-shader.js`, vendored byte for byte as
   `packages/create-threenative/templates/starter/src/render/effects/vendor/hair-shader.js` below its full
   licence header. It is generated user source, so every generated project carries the notice too.
+
+## Humanoit
+
+- Upstream: <https://github.com/azakhary/humanoit>
+- Pinned commit: `577032eaa` (2026-12-18)
+- Licence: MIT, Copyright (c) 2026 Avetis Zakharyan and Humanoit contributors
+- Used by: `@threenative/metahuman/dna` (PRD-1004)
+- What was ported, behaviour only:
+  - `src/math/mesh.js`: welded/expanded mesh utilities, CSR triangle-edge topology, `applySkin4` and
+    smoothstep, rebuilt in `packages/metahuman/src/dna/mesh.ts` and `geometry.ts`.
+  - `src/dna/{archive,format,geometry,rig,posed-rig,identity,compatibility,fixed-hashes,state}.js`:
+    the big-endian DNA 2.5 layer codec, barycentric TBN LOD transfer, pre-slice polygon normals,
+    12/8/8/4 skin reduction, 72-solver RBF regression, FixedCompatibility hashes and Cholesky
+    `estimatePrior` / 20-ring Dirichlet `fillHead`, rebuilt in `packages/metahuman/src/dna/`.
+  - `src/state/{binary,body,face,normals}.js`: the little-endian Creator `.body`/`.face` Eigen layouts,
+    quaternion hemisphere alignment, byte-preserving passthrough and 4-LOD normal recomputation,
+    rebuilt in `packages/metahuman/src/dna/state/`.
+- What was not ported: `src/dna/face.js` is a clean-room implementation from the PRD and published
+  OpenRigLogic DNA 2.5 layout notes (`packages/metahuman/src/dna/face-dna.ts` and
+  `eye-seam-fit.ts`), and no code was copied from the provenance-flagged files. No upstream binary
+  assets are included.
+
+Full upstream licence text follows.
+
+```
+MIT License
+
+Copyright (c) 2026 Avetis Zakharyan and Humanoit contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
