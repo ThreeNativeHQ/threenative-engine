@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1009 — Articulated Extremities, Soft Contact & Raised Nail Plates
 
-**Status:** IN PROGRESS (2026-12-18) — Phases 1–2 TypeScript verified. Phase 3 ships in a later wave.
+**Status:** IN PROGRESS (2026-12-18) — Phases 1–2 TypeScript and Phase 3 Linux desktop geometry verified. Phase 3 template and visual work remains open.
 **Priority:** P2 — Absorbs articulated hand/foot sculpting, virtual lesser-toe DIP & plantar/interdigital soft contact, dorsal veins/tendons, and raised fingernails/toenails with viewport-only local subdivision.
 **Complexity:** 7 (HIGH) — 11+ implementation files (+3), unilateral BVH interdigital soft contact + virtual DIP + quadratic-bed nail generation (+2), shared vertex-attribute GPU packing + viewport-only subdivision isolation (+2). Risk override: Must strictly keep adaptive nail-seat/toe subdivision out of simulation/export base vertex IDs.
 **Owner:** unassigned
@@ -65,13 +65,16 @@ Absorb all extremity mechanics into `@threenative/metahuman/extremities` (`packa
 - [x] Viewport-only nail-seat subdivision leaves base simulation/export vertex counts and indices invariant (`54,412` / MHR counts unchanged). proof: `pnpm exec vitest run packages/metahuman/__tests__/extremities-nails.spec.ts` — 4/4 passed.
 
 #### Phase 3: Editable TSL extremity/nail shaders, portable enamel bake & dual-platform playtest
-**Status:** DEFERRED — generated TSL, portable enamel baking and native/browser playtests are assigned to a later wave.
-**Files:** `packages/create-threenative/templates/starter/src/render/character/extremities.ts`, `packages/metahuman/src/extremities/{foot-skin,hand-skin,hand-color,toe-enamel,finger-nail-film,enamel-light}.ts`, `examples/metahuman-extremities/`.
+**Status:** PARTIAL (2026-12-18) — Linux desktop V8 geometry parity passed. Generated TSL, portable enamel baking and native/browser playtests are assigned to the visual wave.
+**Files:** `packages/runtime-native/src/metahuman/extremities.{h,cpp}`, `packages/metahuman/scripts/verify-native-extremities.ts`, `packages/create-threenative/templates/starter/src/render/character/extremities.ts`, `packages/metahuman/src/extremities/{foot-skin,hand-skin,hand-color,toe-enamel,finger-nail-film,enamel-light}.ts`, `examples/metahuman-extremities/`.
 **Implementation:** Author generated TSL shader hooks for analytical Jacobian veins, lateral/ankle slopes, Beer-Lambert keratin transmission + 128² profilometry normal/roughness, `palmPhase` bounce, `nailContact` pad occlusion, `enamel-light` catchlights, and `portableNailFilm` glTF baking; prove on WebGPU and desktop host.
+- [x] Linux desktop V8 uses native phalanx rotation, plantar compression and unilateral BVH contact from `evaluateExtremities`. proof: `CMAKE_BUILD_PARALLEL_LEVEL=6 nice -n 10 node packages/runtime-native/scripts/verify-desktop-metahuman.mjs` — 7/7 synthetic frames matched TypeScript positions, pressure and normals within `1e-6`, and 2/2 malformed inputs were rejected.
 - [ ] Template lint (`check-core-boundary`), typecheck, and `pnpm budgets` pass cleanly after adding `extremities.ts`. proof: `pnpm typecheck && pnpm budgets`
+  - Pending generated shader source in the visual wave.
 - [ ] Shared WebGPU and native desktop playtests capture close-up hand fan + tiptoe foot poses verifying raised nail plates, keratin sheen, and non-zero plantar/dorsal relief. proof: `node packages/playtest/dist/runner/cli.js examples/metahuman-extremities/playtests/extremities.playtest.json --browser-recipe webgpu && node packages/playtest/dist/runner/cli.js examples/metahuman-extremities/playtests/extremities.playtest.json --target desktop`
+  - Pending close-up browser and desktop playtests with visual judgment.
 
 ## Acceptance criteria
 
 - [x] AC-1 [local]: Articulated hands/feet, virtual lesser-toe DIP, unilateral BVH toe contact, raised fingernails/toenails, and viewport-only nail-seat subdivision pass all geometric and invariant checks with zero base-topology mutation. proof: `pnpm exec vitest run packages/metahuman/__tests__/extremities-contact.spec.ts packages/metahuman/__tests__/extremities-nails.spec.ts` — Evidence: 14/14 passed across both specs, including bilateral fan and palm/sole sculpt regressions.
-- [ ] AC-2 [local]: Generated `extremities.ts` TSL shader (veins, analytical contours, keratin transmission, nail-groove AO, studio catchlights) and portable glTF nail bake pass both WebGPU and desktop native playtests. proof: `node packages/playtest/dist/runner/cli.js examples/metahuman-extremities/playtests/extremities.playtest.json --target desktop && pnpm budgets` — Evidence: deferred with Phase 3.
+- [ ] AC-2 [local]: Generated `extremities.ts` TSL shader (veins, analytical contours, keratin transmission, nail-groove AO, studio catchlights) and portable glTF nail bake pass both WebGPU and desktop native playtests. proof: `node packages/playtest/dist/runner/cli.js examples/metahuman-extremities/playtests/extremities.playtest.json --target desktop && pnpm budgets` — Evidence: shader and glTF proof pending the visual wave.

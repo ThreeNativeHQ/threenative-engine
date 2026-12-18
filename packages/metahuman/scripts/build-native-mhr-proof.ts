@@ -22,6 +22,7 @@ if (!output) throw new Error("Expected an output path for the native MHR proof")
 await build({
   stdin: {
     contents: `
+      import { verifyNativeExtremities } from "./verify-native-extremities.ts";
       import { verifyNativeHeadKernels } from "./verify-native-head-kernels.ts";
       import { verifyNativeMomentum } from "./verify-native-mhr.ts";
       import { verifyNativeBody, startBodyWorker, bodyWorkerProof } from "./verify-native-body.ts";
@@ -32,7 +33,7 @@ await build({
         const proof = bodyWorkerProof();
         globalThis.__tnBodyRequests = proof.messages;
         globalThis.__tnVerifyBodyReplies = replies => __tnMhrReport(proof.verify(replies));
-        __tnMhrReport(mhrReport + "\\n" + "native metahuman " + verifyNativeHeadKernels());
+        __tnMhrReport(mhrReport + "\\n" + "native metahuman " + verifyNativeHeadKernels() + "\\n" + "native metahuman " + verifyNativeExtremities());
       } else {
         startBodyWorker();
       }

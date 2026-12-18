@@ -673,6 +673,8 @@ The Humanoit MIT notice above applies to the extremity controls, mirrored
 gestures, capture conversion, digit frames, plantar and interdigital contact,
 local normal recomputation, dorsal vein and tendon chart data, disk occlusion,
 nail geometry and viewport subdivision adapted from commit `577032eaa`.
+The same notice covers the PRD-1009 desktop C++ articulation and soft contact
+kernels in `packages/runtime-native/src/metahuman/extremities.cpp`.
 
 PRD-1007 Phase 3 also adapts Humanoit's MIT neck coupling, landmark-frame
 recovery, RF proportion geometry and damped balance solver at `577032eaa`.

@@ -9,6 +9,7 @@
 
 #include "body_eval.h"
 #include "dna_interchange.h"
+#include "extremities.h"
 #include "head_tissue.h"
 #include "mhr_solver.h"
 
@@ -257,6 +258,40 @@ void installHead(js::Engine* engine, js::JSValueHandle metahumanHost) {
     engine->setProperty(metahumanHost, "head", host);
 }
 
+void installExtremities(js::Engine* engine, js::JSValueHandle metahumanHost) {
+    constexpr auto error = "TN_NATIVE_EXTREMITIES_ARGUMENT";
+    const auto host = engine->newObject();
+    engine->setProperty(host, "articulate", engine->newFunction("articulate", [engine](void*, const std::vector<js::JSValueHandle>& args) {
+        if (args.size() != 3)
+            return fail(engine, "TN_NATIVE_EXTREMITIES_ARGUMENT: expected points, axes and rotations");
+        return callTypedBuffers<double, double, double>(
+            engine, args, {"Float64Array", "Float64Array", "Float64Array"}, error,
+            [&](auto points, auto axes, auto rotations) {
+                const auto result = extremities::articulate(points, axes, rotations);
+                return engine->newArrayBuffer(reinterpret_cast<const uint8_t*>(result.data()),
+                                              result.size() * sizeof(double));
+            });
+    }));
+    engine->setProperty(host, "contact", engine->newFunction("contact", [engine](void*, const std::vector<js::JSValueHandle>& args) {
+        if (args.size() != 7 || !engine->isNumber(args[4]) || !engine->isNumber(args[5]) ||
+            (!engine->isUndefined(args[6]) && !engine->isNumber(args[6])))
+            return fail(engine, "TN_NATIVE_EXTREMITIES_ARGUMENT: expected a frame, groups, pins, loads and optional floor");
+        const double softness = engine->toNumber(args[4]), compression = engine->toNumber(args[5]);
+        const bool grounded = !engine->isUndefined(args[6]);
+        const double floor = grounded ? engine->toNumber(args[6]) : 0;
+        return callTypedBuffers<float, float, uint32_t, uint8_t>(
+            engine, args, {"Float32Array", "Float32Array", "Uint32Array", "Uint8Array"}, error,
+            [&](auto positions, auto pressure, auto groups, auto pins) {
+                const auto result = extremities::contact(positions, pressure, groups, pins, softness, compression, grounded, floor);
+                const auto frame = engine->newObject();
+                engine->setProperty(frame, "positions", engine->createFloat32Array(result.positions.data(), result.positions.size()));
+                engine->setProperty(frame, "pressure", engine->createFloat32Array(result.pressure.data(), result.pressure.size()));
+                return frame;
+            });
+    }));
+    engine->setProperty(metahumanHost, "extremities", host);
+}
+
 /** The `id` and a `kind` selector, which every counting and naming call shares. */
 bool readIdAndKind(js::Engine *engine, const std::vector<js::JSValueHandle> &args,
                    uint32_t &id, int32_t &kind) {
@@ -476,6 +511,7 @@ bool initializeNativeMetaHumanBindings(js::Engine *engine) {
   installMhr(engine, metahumanHost);
   installBody(engine, metahumanHost);
   installHead(engine, metahumanHost);
+  installExtremities(engine, metahumanHost);
   engine->setProperty(nativeHost, "metahuman", metahumanHost);
   return engine->setGlobalProperty("__THREENATIVE_NATIVE__", nativeHost);
 }
@@ -486,6 +522,7 @@ bool initializeNativeBodyWorkerBindings(js::Engine* engine) {
     installMhr(engine, metahumanHost);
     installBody(engine, metahumanHost);
     installHead(engine, metahumanHost);
+    installExtremities(engine, metahumanHost);
     engine->setProperty(nativeHost, "metahuman", metahumanHost);
     return engine->setGlobalProperty("__THREENATIVE_NATIVE__", nativeHost);
 }

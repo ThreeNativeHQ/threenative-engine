@@ -70,7 +70,7 @@ function runMetaHumanBindings() {
 ${log}`);
   if (!log.includes("native metahuman MHR parity passed"))
     throw new Error(`native MHR proof did not report a pass:\n${log}`);
-  for (const proof of ["body evaluation and tape parity", "body worker parity", "head tissue/RBF parity"]) {
+  for (const proof of ["body evaluation and tape parity", "body worker parity", "head tissue/RBF parity", "extremity articulation/contact parity"]) {
     if (!log.includes(`native metahuman ${proof} passed`))
       throw new Error(`native ${proof} did not report a pass:\n${log}`);
   }

@@ -448,3 +448,16 @@ codecs used by the main isolate.
 on Linux V8. FMR1 and synthetic FRMA body evaluation matched TypeScript
 byte for byte across all five tape kinds. The native worker completed all
 20 fits queued before table readiness, in order, with bit-identical results.
+
+## PRD-1009 extremity articulation and soft contact
+
+With `TN_ENABLE_METAHUMAN`, the desktop V8 host exposes
+`__THREENATIVE_NATIVE__.metahuman.extremities`. The TypeScript evaluator
+prepares the welded digit charts, performs rest sculpting and spacing, and
+updates local normals. The C++ kernels apply weighted phalanx rotations,
+including virtual lesser-toe DIP, and solve plantar and adjacent-toe contact.
+
+`CMAKE_BUILD_PARALLEL_LEVEL=6 nice -n 10 node packages/runtime-native/scripts/verify-desktop-metahuman.mjs`
+passed seven synthetic frames, with positions, pressure and normals within
+`1e-6` of TypeScript, and rejected both malformed input fixtures. The
+contract ran headless on Linux V8.

@@ -6,6 +6,7 @@ import { type IContactRay, plantarContact, toeContact } from "./contact.js";
 import { type IExtremityControls, controlsFor } from "./controls.js";
 import { type IDigitFrame, digitFrame, toeIndex } from "./digit-frame.js";
 import { createLocalNormals } from "./local-normals.js";
+import { nativeExtremityKernels } from "./native.js";
 import { separateToes } from "./toe-spacing.js";
 
 export interface IExtremityContact {
@@ -23,6 +24,7 @@ function deformRay(
   digit: IDigitFrame,
   settings: IExtremityControls,
   angles: DigitAngles,
+  native: ReturnType<typeof nativeExtremityKernels>,
 ) {
   const { origin, forward, across, dorsal, length, stations } = digitFrame(digit);
   const { id, side } = digit;
@@ -64,12 +66,34 @@ function deformRay(
           0.52,
         ),
     );
+  // Distal rotations run first so each proximal joint carries its descendants.
+  const rotations = pivots.reverse().map((pivot, n) => {
+    const j = pivots.length - 1 - n;
+    const [roll, spread, flex] = joint(j);
+    return {
+      pivot,
+      station: pivot.clone().sub(origin).dot(forward) / (length * lengthGain),
+      roll: mirror * MathUtils.degToRad(roll),
+      spread: mirror * MathUtils.degToRad(spread),
+      flex: j === 2 && toe > 0 ? dip : MathUtils.degToRad(toe < 0 ? flex : -flex),
+    };
+  });
   const rotated = new Vector3();
   const p = new Vector3();
   const shaft = new Vector3();
   const offset = new Vector3();
   const thumbPlacement = s?.thumbPlacement ?? 0;
-  for (const i of digit.vertices) {
+  const points = native ? new Float64Array(4 * digit.vertices.length) : undefined;
+  const fan = MathUtils.degToRad(control("metatarsalFan")) * (toe - 2);
+  const finish = (i: number, t: number, foldDepth: number) => {
+    if (toe >= 0) {
+      p.addScaledVector(across, mirror * Math.sin(fan) * t * length);
+      p.addScaledVector(dorsal, foldDepth);
+    }
+    p.toArray(output, 3 * i);
+  };
+  const folds = points && toe >= 0 ? new Float64Array(digit.vertices.length) : undefined;
+  for (const [n, i] of digit.vertices.entries()) {
     p.fromArray(output, 3 * i).sub(origin);
     const t = p.dot(forward) / length;
     let segment = 0;
@@ -119,36 +143,51 @@ function deformRay(
     );
     p.add(origin);
 
-    // Apply distal rotations first so each proximal rotation carries its descendants.
-    for (let j = pivots.length - 1; j >= 0; j--) {
-      const pivot = pivots[j] as Vector3;
-      const [roll, spread, flex] = joint(j);
-      const position = pivot.clone().sub(origin).dot(forward) / (length * lengthGain);
-      const weight = j === 0 ? root : smooth(position - 0.12, position + 0.14, t);
+    const foldDepth =
+      -control("plantarFolds") *
+      0.000006 *
+      jointFullness *
+      Math.max(0, -offset.dot(dorsal) / 0.004);
+    if (points) {
+      p.toArray(points, 4 * n);
+      points[4 * n + 3] = t;
+      if (folds) folds[n] = foldDepth;
+      continue;
+    }
+    for (const [index, { pivot, station, roll, spread, flex }] of rotations.entries()) {
+      const weight =
+        index === rotations.length - 1 ? root : smooth(station - 0.12, station + 0.14, t);
       if (!weight) continue;
       rotated
         .copy(p)
         .sub(pivot)
-        .applyAxisAngle(forward, mirror * MathUtils.degToRad(roll) * weight)
-        .applyAxisAngle(dorsal, mirror * MathUtils.degToRad(spread) * weight)
-        .applyAxisAngle(
-          across,
-          (j === 2 && toe > 0 ? dip : MathUtils.degToRad(toe < 0 ? flex : -flex)) * weight,
-        );
+        .applyAxisAngle(forward, roll * weight)
+        .applyAxisAngle(dorsal, spread * weight)
+        .applyAxisAngle(across, flex * weight);
       p.copy(rotated).add(pivot);
     }
-    if (toe >= 0) {
-      const fan = MathUtils.degToRad(control("metatarsalFan")) * (toe - 2);
-      p.addScaledVector(across, mirror * Math.sin(fan) * t * length);
-      p.addScaledVector(
-        dorsal,
-        -control("plantarFolds") *
-          0.000006 *
-          jointFullness *
-          Math.max(0, -offset.dot(dorsal) / 0.004),
-      );
+    finish(i, t, foldDepth);
+  }
+  if (native && points && points.length) {
+    const posed = new Float64Array(
+      native.articulate(
+        points,
+        Float64Array.of(...forward.toArray(), ...dorsal.toArray(), ...across.toArray()),
+        Float64Array.from(
+          rotations.flatMap(({ pivot, station, roll, spread, flex }) => [
+            ...pivot.toArray(),
+            station,
+            roll,
+            spread,
+            flex,
+          ]),
+        ),
+      ),
+    );
+    for (const [n, i] of digit.vertices.entries()) {
+      p.fromArray(posed, 3 * n);
+      finish(i, points[4 * n + 3] as number, folds?.[n] ?? 0);
     }
-    p.toArray(output, 3 * i);
   }
 }
 
@@ -177,8 +216,9 @@ export function evaluateExtremities(
     (nailPins && nailPins.length !== vertexCount)
   )
     throw new RangeError("Invalid extremity frame");
-  const result = positions.slice();
-  const pressure = new Float32Array(vertexCount);
+  const native = nativeExtremityKernels();
+  let result = positions.slice();
+  let pressure = new Float32Array(vertexCount);
   const owners = new Int32Array(vertexCount).fill(-1);
   const angles = digitAngles(settings);
   const keys = new Set<string>();
@@ -191,7 +231,7 @@ export function evaluateExtremities(
         throw new RangeError("Overlapping or invalid digit chart");
       owners[i] = n;
     }
-    deformRay(result, digit, settings, angles);
+    deformRay(result, digit, settings, angles, native);
   });
   const faces = digits.map((): number[] => []);
   for (let f = 0; f < triangles.length; f += 3) {
@@ -226,13 +266,34 @@ export function evaluateExtremities(
       throw new RangeError("Invalid plantar zones");
     for (const ids of pads) for (const i of ids) changed.add(i);
     const surfaces = rays.map((ray) => ray ?? { vertices: empty, triangles: empty });
-    if (floor !== undefined) {
-      const load = 0.01 * (pose?.padCompression ?? 0);
-      if (load) plantarContact(result, pads, load, floor, pressure);
-      for (const ids of pads)
-        for (const i of ids) result[3 * i + 1] = Math.max(floor, result[3 * i + 1] as number);
+    const load = 0.01 * (pose?.padCompression ?? 0);
+    if (native && (floor !== undefined || softness)) {
+      const lists = [...pads, ...surfaces.map((ray) => ray.triangles)];
+      const groups = new Uint32Array(1 + lists.reduce((size, ids) => size + 1 + ids.length, 0));
+      groups[0] = pads.length;
+      let cursor = 1;
+      for (const ids of lists) {
+        groups[cursor++] = ids.length;
+        groups.set(ids, cursor);
+        cursor += ids.length;
+      }
+      ({ positions: result, pressure } = native.contact(
+        result,
+        pressure,
+        groups,
+        nailPins?.slice() ?? new Uint8Array(0),
+        softness,
+        load,
+        floor,
+      ));
+    } else {
+      if (floor !== undefined) {
+        if (load) plantarContact(result, pads, load, floor, pressure);
+        for (const ids of pads)
+          for (const i of ids) result[3 * i + 1] = Math.max(floor, result[3 * i + 1] as number);
+      }
+      toeContact(result, surfaces, softness, floor, nailPins);
     }
-    toeContact(result, surfaces, softness, floor, nailPins);
   }
   return {
     positions: result,

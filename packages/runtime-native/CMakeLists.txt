@@ -1732,12 +1732,13 @@ if(TN_ENABLE_METAHUMAN)
         src/metahuman/anyhair_bindings.cpp
         src/metahuman/mhr_solver.cpp
         src/metahuman/body_eval.cpp
-        src/metahuman/head_tissue.cpp)
+        src/metahuman/head_tissue.cpp
+        src/metahuman/extremities.cpp)
     # Match the TypeScript tape and normal reduction order on CPUs with FMA.
     if(MSVC)
-        set_source_files_properties(src/metahuman/body_eval.cpp src/metahuman/head_tissue.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict")
+        set_source_files_properties(src/metahuman/body_eval.cpp src/metahuman/head_tissue.cpp src/metahuman/extremities.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict")
     else()
-        set_source_files_properties(src/metahuman/body_eval.cpp src/metahuman/head_tissue.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+        set_source_files_properties(src/metahuman/body_eval.cpp src/metahuman/head_tissue.cpp src/metahuman/extremities.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
     endif()
 endif()
 
