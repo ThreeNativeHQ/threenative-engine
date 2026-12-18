@@ -1011,6 +1011,21 @@ describe("watchAssets keeps content-identical standalone aliases readable (PRD-9
       expect(
         await readFile(path.join(publicDirectory, requireEntry(afterRename, "c.wav").output)),
       ).toEqual(originalCooked);
+      // The manifest is published before the receipt and the pending journal is cleared last, so a
+      // test that watches only the manifest can read the half-published bake the ownership check
+      // rejects.
+      await waitUntil("the renamed alias's receipt owns its output", async () => {
+        const entries = await readManifestEntries(manifestPath);
+        const output = entries["c.wav"]?.output;
+        const receipt = JSON.parse(
+          await readFile(path.join(publicDirectory, "bake.receipt.json"), "utf8"),
+        ) as { outputs?: readonly { path: string }[] };
+        return (
+          output !== undefined &&
+          (receipt.outputs ?? []).some((entry) => entry.path === output) &&
+          !(await readdir(publicDirectory)).includes(".bake.pending-receipt.json")
+        );
+      });
       await expectOnlyOwnedOutputs(publicDirectory, []);
     } finally {
       stderrSpy.mockRestore();
