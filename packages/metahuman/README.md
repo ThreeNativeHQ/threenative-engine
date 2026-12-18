@@ -192,3 +192,26 @@ pnpm --filter @threenative/metahuman stage:character verify /path/to/UnrealEngin
 Staging checks the source and output SHA-256 pins and writes `provenance.json` after the five stages
 succeed. The two baked vertex maps use CUDA when the compiler and device are available, with
 CPU workers as the fallback. Keep the generated character files local.
+
+### Mesh-to-groom authoring
+
+Import `solveMeshToGroom` from `@threenative/metahuman/hair`. Pass an indexed hair
+sculpture in ThreeNative Y-up metres and an optional indexed collision head in
+`options.head`. The result uses Blender Z-up metres and can go straight to
+`exportAnyHairAlembicBytes`. The default render budget is 20,000 strands, with a
+1.5 mm non-pin head clearance. Browsers download the verified solver when called
+and use one module worker on origins without COOP/COEP. Desktop bundles select
+the resident compiled with `TN_ENABLE_METAHUMAN`. Fetch its pinned source with
+`node packages/runtime-native/scripts/download-deps.mjs --only anyhair`.
+
+The SAFE-Hair bridge is available from the source checkout for local noncommercial
+research. Pass a local SHF1 transfer and a scalp radius in millimetres.
+
+```sh
+node packages/metahuman/scripts/safe-hair-bridge.mjs --allow-noncommercial-research \
+  /path/to/fitted.shf /path/to/new-research-output 95
+```
+
+Use a new output directory outside a Git worktree. The bridge writes marked
+research data, a neutral preview and both terms files. Install any research
+tooling and weights separately under their original terms.

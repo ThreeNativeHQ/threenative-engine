@@ -186,6 +186,9 @@ function configureMetaHumanBuild(cmake, suffix, cacheVariables) {
   run(process.execPath, [join(runtimeRoot, "scripts", "download-deps.mjs"), "--only", "openriglogic"], {
     timeout: 1_800_000,
   });
+  run(process.execPath, [join(runtimeRoot, "scripts", "download-deps.mjs"), "--only", "anyhair"], {
+    timeout: 1_800_000,
+  });
   return configureVerificationBuild(cmake, suffix, cacheVariables);
 }
 

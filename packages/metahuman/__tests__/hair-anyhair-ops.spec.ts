@@ -1,5 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { Color, Matrix4 } from "three";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   hairStations as N,
   applyBrushEdit,
@@ -561,4 +563,124 @@ describe("lock refinement, pins, dye, groups and reset", () => {
     expect(recipe.rootOffsets).toBeUndefined();
     expect(recipe.guideWidths).toBeUndefined();
   });
+});
+
+describe("AnyHair mesh-to-groom solver", () => {
+  it("converts a synthetic cap into bounded strands and rejects bad mesh indices", async () => {
+    const { solveMeshToGroom } = await import("../src/hair/mesh-solve.js");
+    const { hairCap, capOptions, solveCap } = await import("./hair-anyhair-cap.js");
+    const groom = await solveCap(solveMeshToGroom);
+    expect(groom.renderCount).toBeGreaterThan(0);
+    expect(groom.renderCount).toBeLessThanOrEqual(256);
+    expect(groom.renderPositions.every(Number.isFinite)).toBe(true);
+    const { exportAnyHairAlembicBytes } = await import("../src/hair/index.js");
+    const alembic = exportAnyHairAlembicBytes(groom);
+    expect(new TextDecoder().decode(alembic.subarray(0, 5))).toBe("Ogawa");
+    const cap = hairCap();
+    cap.indices[0] = -1;
+    await expect(solveMeshToGroom(cap, capOptions())).rejects.toThrow("Invalid AnyHair mesh");
+    let minimum = Number.POSITIVE_INFINITY;
+    for (const [positions, offsets] of [
+      [groom.renderPositions, groom.renderOffsets],
+      [groom.guidePositions, groom.guideOffsets],
+    ] as const) {
+      for (let curve = 0; curve < offsets.length - 1; curve++) {
+        for (
+          let point = (offsets[curve] as number) + 1;
+          point < (offsets[curve + 1] as number);
+          point++
+        ) {
+          const i = point * 3;
+          const radius = Math.hypot(
+            positions[i] as number,
+            positions[i + 1] as number,
+            positions[i + 2] as number,
+          );
+          minimum = Math.min(minimum, radius - 0.095);
+        }
+      }
+    }
+    expect(minimum * 1000, "non-pin clearance in millimetres").toBeGreaterThanOrEqual(1.5);
+  });
+
+  it("rejects a corrupt binary before instantiating the non-isolated WASM", async () => {
+    vi.resetModules();
+    const fetchAsset = vi.fn(async (url: URL) => {
+      if (url.pathname.endsWith(".wasm")) return new Response(new Uint8Array([0, 1, 2]));
+      return new Response(await readFile(url));
+    });
+    vi.stubGlobal("fetch", fetchAsset);
+    vi.stubGlobal("crossOriginIsolated", false);
+    const instantiate = vi.spyOn(WebAssembly, "instantiate");
+    try {
+      const { solveMeshToGroom } = await import("../src/hair/mesh-solve.js");
+      expect(fetchAsset).not.toHaveBeenCalled();
+      const { hairCap, capOptions } = await import("./hair-anyhair-cap.js");
+      await expect(solveMeshToGroom(hairCap(), capOptions())).rejects.toThrow(
+        "TN_MH_WASM_CHECKSUM",
+      );
+      expect(instantiate).not.toHaveBeenCalled();
+      expect(fetchAsset.mock.calls.map(([url]) => url.pathname.split("/").at(-1)).sort()).toEqual([
+        "checksums.json",
+        "mesh_to_groom.wasm",
+      ]);
+    } finally {
+      instantiate.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.skipIf(!process.env.TN_ANYHAIR_CONTRACT)(
+    "matches desktop C++ positions within 0.1 mm",
+    async () => {
+      const { solveMeshToGroom } = await import("../src/hair/mesh-solve.js");
+      const { solveMeshToGroom: nativeSolve } = await import("../src/hair/native.js");
+      const { hairCap, capOptions, solveCap } = await import("./hair-anyhair-cap.js");
+      const nativeExec = process.env.TN_ANYHAIR_CONTRACT as string;
+      const wasm = await solveCap(solveMeshToGroom);
+      await expect(nativeSolve(hairCap(), capOptions())).rejects.toThrow(
+        "TN_NATIVE_ANYHAIR_MISSING",
+      );
+      const solveAnyHair = vi.fn((request: ArrayBuffer) => {
+        const result = execFileSync(nativeExec, [], {
+          input: new Uint8Array(request),
+          maxBuffer: 128 * 1024 * 1024,
+        });
+        return Uint8Array.from(result).buffer;
+      });
+      vi.stubGlobal("__THREENATIVE_NATIVE__", { metahuman: { solveAnyHair } });
+      try {
+        const native = await nativeSolve(hairCap(), capOptions());
+        const desktop = await solveMeshToGroom(hairCap(), capOptions());
+        expect(solveAnyHair).toHaveBeenCalledTimes(2);
+        expect(desktop.renderPositions).toEqual(native.renderPositions);
+        expect(native.renderOffsets).toEqual(wasm.renderOffsets);
+        expect(native.guideOffsets).toEqual(wasm.guideOffsets);
+        expect(native.renderLockId).toEqual(wasm.renderLockId);
+        expect(native.guideLockId).toEqual(wasm.guideLockId);
+        let worst = 0;
+        for (const [a, b] of [
+          [native.renderPositions, wasm.renderPositions],
+          [native.guidePositions, wasm.guidePositions],
+        ] as const) {
+          for (let i = 0; i < a.length; i += 3) {
+            worst = Math.max(
+              worst,
+              Math.hypot(
+                (a[i] as number) - (b[i] as number),
+                (a[i + 1] as number) - (b[i + 1] as number),
+                (a[i + 2] as number) - (b[i + 2] as number),
+              ),
+            );
+          }
+        }
+        expect(worst * 1000, "largest point delta in millimetres").toBeLessThanOrEqual(0.1);
+        console.info(
+          `AnyHair: ${wasm.guideCount} guides, ${wasm.renderCount} strands, max delta ${(worst * 1000).toFixed(6)} mm`,
+        );
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
 });

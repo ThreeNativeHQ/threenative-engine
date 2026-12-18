@@ -1300,6 +1300,30 @@
       ]
     },
     {
+      "name": "anyhair",
+      "version": "cd15edd88e174b45b95415b825800dbc7daa8569",
+      "source": {
+        "repository": "baitouwuya/any-hair",
+        "revision": "cd15edd88e174b45b95415b825800dbc7daa8569"
+      },
+      "license": {
+        "spdx": "Apache-2.0",
+        "evidence": {
+          "url": "https://github.com/baitouwuya/any-hair/blob/cd15edd88e174b45b95415b825800dbc7daa8569/LICENSE"
+        }
+      },
+      "payloads": [
+        {
+          "id": "anyhair-source",
+          "url": "https://codeload.github.com/baitouwuya/any-hair/tar.gz/cd15edd88e174b45b95415b825800dbc7daa8569",
+          "sha256": "c0240110915f7f015fd90b934c47ae56f468c38b7b0637006ec969186f1d7e61",
+          "bytes": 343234154,
+          "targets": ["desktop-metahuman"],
+          "bootstrap": "download-sha256-2026-12-18"
+        }
+      ]
+    },
+    {
       "name": "openriglogic",
       "version": "7b9e7a88898f51f29aa308acb4877276f27e1507",
       "source": {

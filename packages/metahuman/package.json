@@ -44,6 +44,7 @@
     },
     "./hair": {
       "types": "./dist/hair/index.d.ts",
+      "threenative-native": "./dist/hair/native.js",
       "import": "./dist/hair/index.js"
     },
     "./clothing": {

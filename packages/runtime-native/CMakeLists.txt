@@ -1724,9 +1724,11 @@ if(TN_ENABLE_METAHUMAN)
     target_include_directories(threenative-native-metahuman PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/../metahuman/cpp")
     target_link_libraries(threenative-native-metahuman PUBLIC riglogic4)
+    add_subdirectory(cmake/anyhair)
     list(APPEND MYSTRAL_SOURCES
         src/metahuman/native_bindings.cpp
-        src/metahuman/dna_interchange.cpp)
+        src/metahuman/dna_interchange.cpp
+        src/metahuman/anyhair_bindings.cpp)
 endif()
 
 if(TN_ENABLE_UI_OVERLAY)
@@ -1960,7 +1962,7 @@ if(TN_ENABLE_NATIVE_PHYSICS)
 endif()
 
 if(TN_ENABLE_METAHUMAN)
-    target_link_libraries(mystral-runtime PRIVATE threenative-native-metahuman)
+    target_link_libraries(mystral-runtime PRIVATE threenative-native-metahuman threenative-native-anyhair)
 endif()
 
 # Platform-specific sources

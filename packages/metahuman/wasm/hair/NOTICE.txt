@@ -1,0 +1,7 @@
+AnyHair by DSH Studio. Copyright 2026 DSH Studio.
+https://github.com/baitouwuya/any-hair/tree/cd15edd88e174b45b95415b825800dbc7daa8569
+Apache License 2.0, included in LICENSE. Solver code and WASM from web/public/wasm.
+Humanoit modified solver-worker.js and mesh_to_groom.js for single-worker execution in non-isolated browsers. The WASM and mesh_to_groom_64.js are unmodified.
+The application also uses the same revision's web/src/alembicExport.ts and types.ts.
+ThreeNative compiles both variants from the pinned C++ source with its own
+groom ABI and a non-pthread wasm32 build. The Humanoit glue is not shipped.

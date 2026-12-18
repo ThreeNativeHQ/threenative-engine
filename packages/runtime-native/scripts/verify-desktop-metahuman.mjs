@@ -18,6 +18,7 @@ import {
   buildNativeTarget,
   configureMetaHumanSanitizerVerificationBuild,
   configureMetaHumanVerificationBuild,
+  desktopBuildDirectory,
   nativeTestExecutable,
   resolveCmake,
   run,
@@ -79,8 +80,29 @@ ${log}`);
   return log;
 }
 
-const log = runMetaHumanBindings();
-for (const line of log.split("\n")) {
-  if (line.startsWith("native metahuman ")) console.info(line);
+if (process.argv.includes("--anyhair")) {
+  // The authoring solver has no window, GPU or OpenRigLogic dependency.
+  const cmake = resolveCmake();
+  const buildDirectory = desktopBuildDirectory("contracts-anyhair");
+  const solverTarget = "threenative-anyhair-contract";
+  run(process.execPath, [join(runtimeRoot, "scripts/download-deps.mjs"), "--only", "anyhair"], {
+    timeout: 1_800_000,
+  });
+  run(cmake, [
+    "-S", join(runtimeRoot, "cmake/anyhair"), "-B", buildDirectory, "-G", "Ninja",
+    "-DCMAKE_BUILD_TYPE=Release",
+  ]);
+  buildNativeTarget(cmake, buildDirectory, solverTarget);
+  console.info(run("pnpm", [
+    "exec", "vitest", "run", "packages/metahuman/__tests__/hair-anyhair-ops.spec.ts",
+  ], {
+    cwd: join(runtimeRoot, "../.."),
+    env: { ...process.env, TN_ANYHAIR_CONTRACT: nativeTestExecutable(buildDirectory, solverTarget) },
+  }));
+} else {
+  const log = runMetaHumanBindings();
+  for (const line of log.split("\n")) {
+    if (line.startsWith("native metahuman ")) console.info(line);
+  }
+  console.info(`desktop metahuman bindings proof passed${sanitize ? " under ASan and UBSan" : ""}`);
 }
-console.info(`desktop metahuman bindings proof passed${sanitize ? " under ASan and UBSan" : ""}`);

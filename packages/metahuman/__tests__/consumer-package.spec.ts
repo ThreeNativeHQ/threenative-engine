@@ -149,9 +149,23 @@ describe("packed @threenative/metahuman", () => {
   });
 
   it("should keep sources, build scripts, fixtures and specimen assets out of the archive", async () => {
+    for (const name of [
+      "dist/hair/mesh-worker.js",
+      "dist/hair/native.js",
+      "wasm/hair/LICENSE",
+      "wasm/hair/NOTICE.txt",
+      "wasm/hair/checksums.json",
+      "wasm/hair/mesh_to_groom.wasm",
+      "wasm/hair/mesh_to_groom_64.wasm",
+    ]) {
+      expect(packed.entries).toContain(`package/${name}`);
+    }
+    expect(await read("dist/hair/native.js")).not.toMatch(/mesh-worker|mesh_to_groom|WebAssembly/u);
     for (const entry of packed.entries) {
       expect(entry, entry).not.toMatch(/^package\/(?:cpp|fixtures|scripts|__tests__)\//u);
-      expect(entry, entry).not.toMatch(/\.(?:dna|glb|gltf|png|jpeg|jpg|ktx2|hdr|exr)$/u);
+      expect(entry, entry).not.toMatch(
+        /\.(?:dna|glb|gltf|png|jpeg|jpg|ktx2|hdr|exr|shf|safetensors|ckpt|pth|onnx)$/u,
+      );
     }
   });
 

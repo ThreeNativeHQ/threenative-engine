@@ -13015,6 +13015,22 @@
     {
       "aliases": [],
       "constraints": [],
+      "example": "const bytes = exportAnyHairAlembicBytes(await solveMeshToGroom(mesh));",
+      "importPath": "@threenative/metahuman/hair",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["groom: AnyHairGroom", "guidesOnly: boolean"],
+      "signature": "export function exportAnyHairAlembicBytes(groom: AnyHairGroom, guidesOnly = false): Uint8Array { … }",
+      "situations": ["export a mesh-to-groom result to Unreal or a DCC"],
+      "summary": "Write the guides and render strands from an AnyHair solve to Ogawa Alembic.",
+      "supersedes": [],
+      "symbol": "exportAnyHairAlembicBytes"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
       "example": "const abc = exportGroomAlembicBytes(groomBuffers); writeFileSync(\"groom.abc\", abc);",
       "importPath": "@threenative/metahuman/hair",
       "kind": "function",
@@ -14638,6 +14654,36 @@
       "summary": "Dampen a velocity discontinuity across four samples at the join of a motion loop.",
       "supersedes": [],
       "symbol": "smoothLockSeam"
+    },
+    {
+      "aliases": [],
+      "constraints": ["input is +Y-up metres, output is Blender +Z-up metres"],
+      "example": "const groom = await solveMeshToGroom(mesh, { head, strandCount: 20000 });",
+      "importPath": "@threenative/metahuman/hair",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "mesh.positions: Float32Array",
+        "mesh.indices: Int32Array | Uint32Array",
+        "mesh.triangleUv?: Float32Array",
+        "options.head?: IAnyHairMesh",
+        "options.strandCount?: number",
+        "options.seed?: number",
+        "options.frontAxis?: 0 | 1 | 2 | 3 | 4",
+        "options.parting?: 0 | 1 | 2 | 3 | 4",
+        "options.flowPrecision?: 0 | 1 | 2 | 3",
+        "options.headClearanceMm?: number",
+        "options.signal?: AbortSignal"
+      ],
+      "signature": "export async function solveMeshToGroom(mesh: IAnyHairMesh, options: IAnyHairOptions = { … }",
+      "situations": [
+        "derive an editable or Alembic-ready groom from a hair cap and optional head barrier"
+      ],
+      "summary": "Convert an indexed hair sculpture to guide and render curves using AnyHair.",
+      "supersedes": [],
+      "symbol": "solveMeshToGroom"
     },
     {
       "aliases": [],

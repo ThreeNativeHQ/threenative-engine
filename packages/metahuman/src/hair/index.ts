@@ -700,3 +700,21 @@ export type { HairLockKind, ILockFrictionSample } from "./groom/friction.js";
 export type { IGroomGarment, ILockField } from "./groom/field.js";
 export type { IGroomCapsule, ILockMotionOptions } from "./groom/motion.js";
 export type { IDenseGroomOptions } from "./groom/dynamics.js";
+
+/**
+ * Convert an indexed hair sculpture to guide and render curves using AnyHair.
+ * @requires npm i @threenative/metahuman
+ * @situation derive an editable or Alembic-ready groom from a hair cap and optional head barrier
+ * @constraint input is +Y-up metres, output is Blender +Z-up metres
+ * @example const groom = await solveMeshToGroom(mesh, { head, strandCount: 20000 });
+ */
+export { solveMeshToGroom } from "./mesh-solve.js";
+export type { AnyHairGroom, IAnyHairMesh, IAnyHairOptions } from "./mesh-wire.js";
+
+/**
+ * Write the guides and render strands from an AnyHair solve to Ogawa Alembic.
+ * @requires npm i @threenative/metahuman
+ * @situation export a mesh-to-groom result to Unreal or a DCC
+ * @example const bytes = exportAnyHairAlembicBytes(await solveMeshToGroom(mesh));
+ */
+export { exportAnyHairAlembicBytes } from "./alembic-export.js";

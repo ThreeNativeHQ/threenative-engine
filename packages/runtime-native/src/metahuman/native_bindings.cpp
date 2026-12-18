@@ -24,6 +24,8 @@
 #endif
 
 namespace mystral::metahuman {
+void installAnyHairBinding(js::Engine *engine, js::JSValueHandle host);
+
 namespace {
 
 // The largest id a double represents exactly, so a JS number can never round onto a live
@@ -115,6 +117,7 @@ bool initializeNativeMetaHumanBindings(js::Engine *engine) {
   if (engine->isUndefined(nativeHost))
     nativeHost = engine->newObject();
   auto metahumanHost = engine->newObject();
+  installAnyHairBinding(engine, metahumanHost);
   engine->setProperty(metahumanHost, "version", engine->newString(kVersion));
 
   engine->setProperty(

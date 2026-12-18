@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1012 — Hair Groom Authoring, AnyHair WASM/Native & Alembic `.abc`
 
-**Status:** PARTIAL — Phase 1 and the TypeScript half of Phase 2 complete; AnyHair WASM/native solver and Phase 3 deferred to a later wave.
+**Status:** PARTIAL — Phase 1 and Phase 2 complete. The local Phase 3 adapter is implemented. The coordinator owns the desktop native coverage refresh at integration.
 **Priority:** P2 — Provides procedural hair cuts, Apache-2.0 AnyHair mesh-to-groom WASM solver, depth-tested strand sculpting/trimming/tinting, headwear compression, and Ogawa Alembic `.abc` export.
 **Complexity:** 7 (HIGH) — 11+ implementation files (+3), dual WASM/native AnyHair + Ogawa `.abc` + 3D EDT wig-fit + polar scalp/body contact fields (+2), lazy WASM loading & non-COOP/COEP Memory64 gating (+2). Risk override: Strict quarantine of non-commercial `SAFE-Hair` photo pipeline so commercial MIT/Apache core never contaminates.
 **Owner:** unassigned
@@ -52,6 +52,8 @@ Add `@threenative/metahuman/hair` (`packages/metahuman/src/hair/`) for groom aut
 - **2026-12-18 (Quarantine SAFE-Hair strictly):** Keep SAFE-Hair weights/USC templates out of npm, git, and CF R2; provide only an opt-in local BYO script gated by `--allow-noncommercial-research` + `TERMS.txt` emission so commercial games cannot accidentally embed non-commercial strands.
 - **2026-12-18 (Lazy AnyHair WASM):** Keep the `~1.4 MB` AnyHair WASM artifacts lazily fetched/loaded via `@threenative/metahuman/hair` rather than static imports so apps without hair authoring incur zero download cost.
 
+- **2026-12-18 (Build AnyHair from pinned source):** Emscripten 6.0.11 builds wasm32 without pthreads and shared Memory64 with four pthread workers from AnyHair `cd15edd88e174b45b95415b825800dbc7daa8569`. Both ship with SHA-256 hashes and Apache-2.0 notices. Native uses the same source and shared groom ABI. Root pins follow AnyHair's scalp binding contract, with the 1.5 mm clearance tested on non-pin points.
+
 ## Execution Phases
 
 #### Phase 1: `HAI1`–`5` codecs, 7 procedural cuts, EDT `wig-fit`, contact/scalp fields & Ogawa `.abc`
@@ -62,23 +64,23 @@ Add `@threenative/metahuman/hair` (`packages/metahuman/src/hair/`) for groom aut
 - [x] `pnpm budgets` verifies zero `webEngineBytes` growth and Apache-2.0 / DSH Studio notice compliance. proof: `pnpm typecheck && pnpm budgets` — Result: exit 0; budgets ok (18 packages, recall 0.9600 144/150), web engine size budget skipped (Wasm engine not built), no core/WASM engine files touched; Humanoit MIT and DSH Studio Apache-2.0 notices appended to `THIRD_PARTY_NOTICES.md`.
 
 #### Phase 2: Strand authoring operators, depth-aware picking & lazy AnyHair WASM + native parity
-**Status:** PARTIAL — TypeScript authoring operators complete; AnyHair WASM/native solver deferred to a later wave.
+**Status:** COMPLETE
 **Files:** `packages/metahuman/src/hair/{brush,sculpt,shape-stroke,lock-shape,lock-picker,lock-groups,lock-refine,scissors,trim,root-line,root-pigment,balance-pins,guide-width,reset-edits,mesh-solve}.ts`, `packages/metahuman/wasm/hair/*`, `packages/runtime-native/src/metahuman/anyhair_bindings.cpp`, `packages/metahuman/__tests__/hair-anyhair-ops.spec.ts`.
 **Implementation:** Port headless/viewport depth-aware authoring ops (Comb/Grab/Puff/Smooth/Grow/Pin/Part/Shape/Cut/Scissors/Tint/Roots/Lock-Refine/Guide-Width), lazy checksum-verified AnyHair WASM worker (Memory64 with non-COOP 32-bit fallback), and native C++ `AnyHair` parity hook (`TN_ENABLE_METAHUMAN`).
 - [x] Scissors knot redistribution, `root-line` smoothstep inverse, `guide-width` float packing, and `Shape` 0.01 mm deltas stay stable across repeated edit/reset cycles. proof: `pnpm exec vitest run packages/metahuman/__tests__/hair-anyhair-ops.spec.ts` — Result: 9/9 passed.
-- [ ] AnyHair mesh-to-groom solver converts a synthetic hair cap mesh into `<= 20,000` head-clearing strands (`clearance >= 1.5 mm`) identically via browser WASM and native C++ contract. proof: `pnpm exec vitest run packages/metahuman/__tests__/hair-anyhair-ops.spec.ts && node packages/runtime-native/scripts/verify-desktop-metahuman.mjs` — Not in scope for lane hm1012: AnyHair WASM/native solver deferred to a later wave.
+- [x] AnyHair mesh-to-groom solver converts a synthetic hair cap into at most 20,000 render strands with at least 1.5 mm non-pin clearance and matches desktop C++. proof: `CMAKE_BUILD_PARALLEL_LEVEL=8 nice -n 10 node packages/runtime-native/scripts/verify-desktop-metahuman.mjs --anyhair` — 12/12 passed, 193 guides and 256 render strands, maximum point difference 0.001069 mm. Chromium loaded the expected variant on both origin types with no solver fetches before invocation. The isolated worker produced 20,000 render strands at the default budget and returned all 256 strands when the test grew shared memory before reading the result.
 
 #### Phase 3: Quarantined BYO research adapter & bust/CF pipeline
-**Status:** NOT STARTED — out of scope for lane hm1012.
+**Status:** PARTIAL — local quarantine and thumbnail complete. Cloudflare R2 publication is outside this wave.
 **Files:** `packages/metahuman/scripts/safe-hair-bridge.mjs`, `packages/metahuman/src/hair/{safe-hair,export-terms,library,mannequin}.ts`, `packages/metahuman/__tests__/hair-provenance.spec.ts`.
 **Implementation:** Implement strict non-commercial quarantine wrapper for local BYO `SAFE-Hair` (`SHF1` + `PIG1` parser, `--allow-noncommercial-research` flag, automatic `TERMS.txt` injection, `hideResearchHair` filter, `strandSha256` exemption for commercial procedural library grooms), plus neutral bust thumbnail generator.
-- [ ] Attempting to import or export `SHF1` research hair without `--allow-noncommercial-research` fails closed, while flagged runs emit `TERMS.txt` and apply 6-DOF scalp registration cleanly. proof: `pnpm exec vitest run packages/metahuman/__tests__/hair-provenance.spec.ts` — Not started: Phase 3 is out of scope for lane hm1012.
-- [ ] Package provenance & documentation link checks pass cleanly with zero non-commercial weights in repo/CF manifests. proof: `pnpm check:docs && pnpm budgets` — Not started: Phase 3 is out of scope for lane hm1012.
+- [x] Attempting to import or export `SHF1` research hair without `--allow-noncommercial-research` fails closed, while flagged runs emit `TERMS.txt` and apply 6-DOF scalp registration cleanly. proof: `pnpm exec vitest run packages/metahuman/__tests__/hair-provenance.spec.ts` — 2/2 passed, including malformed PIG1 rejection and SHA-256 allowlist checks.
+- [ ] Package provenance & documentation link checks pass cleanly with zero non-commercial weights in repo/CF manifests. proof: `pnpm check:docs && pnpm budgets` — `pnpm check:docs` passed (4,742 links), and the consumer-package tests passed. `pnpm budgets` exited 1 for a stale native coverage report. The laptop refresh hit 23 existing owned-engine test failures. The coordinator will refresh native coverage on the desktop at integration.
 
 ## Acceptance criteria
 
 - [x] AC-1 [local]: `HAI1`–`5`, 7 procedural cuts, EDT `wig-fit`, contact/scalp fields, depth-tested sculpting ops, and Apache-2.0 Ogawa `.abc` export pass all unit & Blender/structural validation tests. proof: `pnpm exec vitest run packages/metahuman/__tests__/hair-authoring.spec.ts packages/metahuman/__tests__/hair-anyhair-ops.spec.ts` — Evidence: 2 files, 24/24 tests passed; Ogawa structural validation done, optional Blender cross-check blocked on host without `blender`.
-- [ ] AC-2 [local]: AnyHair WASM (with non-COOP fallback) and native C++ parity match within `0.1 mm` on synthetic cap-to-groom conversion, and SAFE-Hair non-commercial quarantine rejects unflagged commercial exports cleanly. proof: `pnpm exec vitest run packages/metahuman/__tests__/hair-provenance.spec.ts && node packages/runtime-native/scripts/verify-desktop-metahuman.mjs && pnpm budgets` — Evidence: pending; not in scope for lane hm1012 (AnyHair WASM/native and SAFE-Hair quarantine deferred).
+- [ ] AC-2 [local]: AnyHair WASM (with non-COOP fallback) and native C++ parity match within `0.1 mm` on synthetic cap-to-groom conversion, and SAFE-Hair non-commercial quarantine rejects unflagged commercial exports cleanly. proof: `pnpm exec vitest run packages/metahuman/__tests__/hair-provenance.spec.ts && node packages/runtime-native/scripts/verify-desktop-metahuman.mjs --anyhair && pnpm budgets` — Quarantine 2/2 and cap parity 12/12 passed, with a 0.001069 mm maximum difference. The budget gate exited 1 for the stale native coverage report. The coordinator will refresh it on the desktop at integration.
 
 ## Blocked on
 

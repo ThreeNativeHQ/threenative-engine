@@ -602,3 +602,10 @@ Full upstream licence text follows.
    See the License for the specific language governing permissions and
    limitations under the License.
 ```
+
+PRD-1012's solver wave builds the pinned AnyHair C++ source for both WASM
+variants and the opt-in desktop target. The package carries Apache-2.0 and the
+upstream notice in `packages/metahuman/wasm/hair/`. ThreeNative supplies the
+shared C++ bridge and TypeScript worker. The local SAFE-Hair SHF1/PIG1 adapter
+adapts Humanoit's MIT parser and scalp-fitting algorithm. Research models,
+templates and datasets are excluded.

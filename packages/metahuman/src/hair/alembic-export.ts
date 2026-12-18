@@ -2,6 +2,7 @@
  * Pure TypeScript Ogawa v1 Alembic (.abc) static Groom writer.
  * Zero external SDK dependencies — exports directly in the browser or Node.
  */
+import type { AnyHairGroom } from "./mesh-wire.js";
 import type { IGroomBuffers } from "./types.js";
 
 export const DATA_BIT = 1n << 63n;
@@ -388,6 +389,10 @@ function writeCurveObject(
 }
 
 export function exportGroomAlembicBytes(groom: IGroomBuffers, guidesOnly = false): Uint8Array {
+  return exportAnyHairAlembicBytes(groom, guidesOnly);
+}
+
+export function exportAnyHairAlembicBytes(groom: AnyHairGroom, guidesOnly = false): Uint8Array {
   const w = new OgawaWriter();
   const guidesPayload = buildPayload(
     groom.guideOffsets,

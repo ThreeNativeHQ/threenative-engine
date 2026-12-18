@@ -475,6 +475,12 @@ const DEPS = {
     getUrl: () => `https://github.com/libuv/libuv/archive/refs/tags/v${DEPS['libuv-source'].version}.tar.gz`,
     extractTo: 'libuv-src',
   },
+  anyhair: {
+    version: 'cd15edd88e174b45b95415b825800dbc7daa8569',
+    getUrl: () => `https://codeload.github.com/baitouwuya/any-hair/tar.gz/${DEPS.anyhair.version}`,
+    archiveName: 'any-hair-cd15edd88e174b45b95415b825800dbc7daa8569.tar.gz',
+    extractTo: 'anyhair',
+  },
   openriglogic: {
     // OpenRigLogic (RigLogic) source for TN_ENABLE_METAHUMAN, pinned to the commit rather than
     // to the 5.8 branch so the archive can never move under a review. codeload answers a commit
@@ -1678,7 +1684,7 @@ async function main() {
   const allDeps = [...new Set([...desktopDeps, ...iosDeps, ...androidDeps, ...windowsDeps])];
   // gradle-wrapper is one checksummed file the published package ships in `files`; the release packs
   // without any Android payload, so it is reachable on its own.
-  const availableDeps = [...new Set([...allDeps, ...sourceBuildDeps, 'openriglogic', 'gradle-wrapper'])];
+  const availableDeps = [...new Set([...allDeps, ...sourceBuildDeps, 'openriglogic', 'anyhair', 'gradle-wrapper'])];
 
   let depsToDownload;
   if (onlyIndex !== -1) {
