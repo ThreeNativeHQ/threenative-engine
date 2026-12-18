@@ -317,3 +317,17 @@ export { thinFoliageCards } from "./lod/generate.js";
 
 /** Cache compatibility version for callers that transport cooked assets. */
 export { PIPELINE_VERSION } from "./compile-rows.js";
+
+export type { IPatchPreview, IPatchPreviewLevel } from "./lod/patch-preview.js";
+/**
+ * Build independent preview index levels in 2,048-triangle material patches.
+ * @situation simplify a garment preview while keeping master export topology
+ * @example const patches = await buildPatchPreview(positions, indices, groups);
+ */
+export { buildPatchPreview } from "./lod/patch-preview.js";
+/**
+ * Select a preview patch level using screen-space error and 20% hysteresis.
+ * @situation avoid garment LOD flicker as the camera crosses a patch threshold
+ * @example const level = choosePatchPreview(patch, pixelsPerMetre, 0.38, previousLevel);
+ */
+export { choosePatchPreview } from "./lod/patch-preview.js";

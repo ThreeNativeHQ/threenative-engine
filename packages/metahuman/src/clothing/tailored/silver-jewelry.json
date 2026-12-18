@@ -1,0 +1,143 @@
+{
+  "format": "humanoit-accessories-1",
+  "id": "silver-jewelry",
+  "version": 1,
+  "title": "Silver jewelry",
+  "designs": [
+    {
+      "id": "diamondCuff",
+      "fitSpan": 0.67,
+      "name": "Diamond anklet",
+      "side": "right",
+      "fit": {
+        "thickness": 2.35,
+        "roundness": 86,
+        "height": 29,
+        "scale": 100,
+        "turn": 14,
+        "clearance": 0.72
+      },
+      "finish": {
+        "color": "#edece9",
+        "metalness": 0.96,
+        "roughness": 0.22
+      },
+      "gauge": 6,
+      "paths": [
+        {
+          "points": [[-35, 6], [0, 30], [36, 6], [0, -24]],
+          "width": 6.1,
+          "closed": true,
+          "lift": 1
+        },
+        { "points": [[0, 29], [0, -23]], "width": 4.5, "lift": 1 },
+        {
+          "points": [[-15, -14], [-44, -14], [0, -54], [44, -14], [15, -14]],
+          "width": 6.3,
+          "lift": 0.3
+        },
+        { "points": [[-263.89378290154264, 30], [-28, 30], [-58, 6]], "width": 6 },
+        { "points": [[-263.89378290154264, 6], [-35, 6]], "width": 6 },
+        { "points": [[-263.89378290154264, -31], [-25, -31]], "width": 6 },
+        { "points": [[-77, 6], [-103, -31]], "width": 6 },
+        { "points": [[-119, 30], [-96, 6]], "width": 6 },
+        { "points": [[-190, -31], [-211, 6], [-190, 30]], "width": 6 },
+        { "points": [[-257.89378290154264, 30], [-257.89378290154264, -31]], "width": 4.4 },
+        { "points": [[263.89378290154264, 30], [28, 30], [58, 6]], "width": 6 },
+        { "points": [[263.89378290154264, 6], [35, 6]], "width": 6 },
+        { "points": [[263.89378290154264, -31], [25, -31]], "width": 6 },
+        { "points": [[77, 6], [103, -31]], "width": 6 },
+        { "points": [[119, 30], [96, 6]], "width": 6 },
+        { "points": [[190, -31], [211, 6], [190, 30]], "width": 6 },
+        { "points": [[257.89378290154264, 30], [257.89378290154264, -31]], "width": 4.4 }
+      ]
+    },
+    {
+      "id": "railCuff",
+      "fitSpan": 0.67,
+      "name": "Rail anklet",
+      "side": "left",
+      "fit": {
+        "thickness": 2.05,
+        "roundness": 88,
+        "height": 33,
+        "scale": 100,
+        "turn": -7,
+        "clearance": 0.72
+      },
+      "finish": {
+        "color": "#edece9",
+        "metalness": 0.96,
+        "roughness": 0.22
+      },
+      "gauge": 5.1,
+      "paths": [
+        { "points": [[0, 28], [-263.89378290154264, 28]], "width": 5.1 },
+        { "points": [[0, -28], [-263.89378290154264, -28]], "width": 5.1 },
+        { "points": [[0, -9], [-48, -9], [-81, -28]], "width": 5.1 },
+        { "points": [[-63, 0], [-81, -9], [-263.89378290154264, -9]], "width": 5.1 },
+        { "points": [[0, 9], [-48, 9], [-81, 28]], "width": 5.1 },
+        { "points": [[-63, 0], [-81, 9], [-263.89378290154264, 9]], "width": 5.1 },
+        { "points": [[-48, 9], [-63, 0], [-48, -9]], "width": 5.1 },
+        { "points": [[-116, 28], [-116, -28]], "width": 5.1 },
+        { "points": [[-188, 28], [-205, 0], [-188, -28]], "width": 5.1 },
+        { "points": [[0, 28], [263.89378290154264, 28]], "width": 5.1 },
+        { "points": [[0, -28], [263.89378290154264, -28]], "width": 5.1 },
+        { "points": [[0, -9], [48, -9], [81, -28]], "width": 5.1 },
+        { "points": [[63, 0], [81, -9], [263.89378290154264, -9]], "width": 5.1 },
+        { "points": [[0, 9], [48, 9], [81, 28]], "width": 5.1 },
+        { "points": [[63, 0], [81, 9], [263.89378290154264, 9]], "width": 5.1 },
+        { "points": [[48, 9], [63, 0], [48, -9]], "width": 5.1 },
+        { "points": [[116, 28], [116, -28]], "width": 5.1 },
+        { "points": [[188, 28], [205, 0], [188, -28]], "width": 5.1 },
+        { "points": [[-21, 28], [-21, -28]], "width": 4.4, "lift": 0.7 },
+        { "points": [[263.89378290154264, 28], [263.89378290154264, -28]], "width": 6 }
+      ]
+    },
+    {
+      "id": "silverStack",
+      "fitSpan": 0.7,
+      "name": "Four-band stack",
+      "side": "right",
+      "digit": "bigtoe",
+      "fit": {
+        "thickness": 1.95,
+        "roundness": 90,
+        "height": 48,
+        "scale": 110,
+        "clearance": 0.18
+      },
+      "finish": {
+        "color": "#edece9",
+        "metalness": 0.96,
+        "roughness": 0.19
+      },
+      "bands": [
+        { "y": -46.5, "width": 24 },
+        { "y": -15.5, "width": 24 },
+        { "y": 15.5, "width": 24 },
+        { "y": 46.5, "width": 24 }
+      ]
+    },
+    {
+      "id": "silverRing",
+      "fitSpan": 0.27,
+      "name": "Silver band",
+      "side": "right",
+      "digit": "indextoe",
+      "fit": {
+        "thickness": 1.75,
+        "roundness": 83,
+        "height": 30,
+        "scale": 112,
+        "clearance": 0.18
+      },
+      "finish": {
+        "color": "#edece9",
+        "metalness": 0.96,
+        "roughness": 0.19
+      },
+      "bands": [{ "y": 0, "width": 45 }]
+    }
+  ]
+}

@@ -493,3 +493,35 @@ feature, set it to the original landmark index. It loads the pinned MediaPipe
 SDK and verified model weights on first
 use. Call `close()` when finished with the detector. The solvers also accept
 observations generated offline.
+
+## Tailored wardrobe
+
+The `@threenative/metahuman/clothing` entry exposes the headless wardrobe
+catalog, editable material slots, and neutral-space garment fitting. Set a
+finish through its slot while keeping the same mesh and fit anchors.
+
+```ts
+import {
+  describeTailoredGarment,
+  fitTailoredGarment,
+  garmentBinder,
+} from "@threenative/metahuman/clothing";
+
+const recipe = describeTailoredGarment("jacket");
+const jacket = fitTailoredGarment(recipe.id, neutralBody, {
+  ease: 0.01,
+  materials: { shell: { color: "#37314b", roughness: 0.72 } },
+});
+const posedParts = jacket.pose(posedBodyPositions);
+const bytes = garmentBinder(neutralBody, jacket.parts, bones);
+```
+
+The binary exporter embeds the scalar PBR factors and skin palette. Material
+map references remain available on the returned bake parts for a caller's
+texture pipeline. The custom GLB conformer reads mesh coordinates, triangles
+and UVs from a self-contained file.
+
+`wardrobeAssetCatalog()` supplies Asset Library descriptors for each preset,
+with grouped fit controls, per-slot finish controls, and copyable bake calls.
+For shoes, pass left and right ankle/shin frames to `pose` on a fitted
+footwear cut, using rotations relative to its bind pose.

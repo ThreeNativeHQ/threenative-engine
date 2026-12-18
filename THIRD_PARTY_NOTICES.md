@@ -713,3 +713,12 @@ The Humanoit MIT notice above also covers the C++ adaptation of the Wave 2
 Gaussian swing and Z-twist correctives and full-body PBIK contract in
 `packages/runtime-native/src/metahuman/rig_pbik.cpp`. The desktop proof
 generates its driver coefficients and skeletons in code.
+
+## Humanoit (tailored wardrobe and mandrel jewelry)
+
+The Humanoit MIT notice above covers the PRD-1015 TypeScript adaptations from
+commit `577032eaa`: the After Hours preset IDs and outfit ordering, triangle-frame
+wardrobe binding, toe support directions and ankle wale strain, mandrel sweeps,
+and screen-space patch simplification. It also covers the four editable recipes
+from `src/content/silver-jewelry.json`. The knit and damage atlases are generated
+procedurally from code.

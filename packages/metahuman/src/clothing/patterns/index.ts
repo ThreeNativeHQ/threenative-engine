@@ -211,3 +211,5 @@ export type { IDisplaySurface } from "./loose-surface.js";
 export type { IPleatItem } from "./pleated-skirt.js";
 
 export * from "../couture/index.js";
+
+export * from "../tailored/index.js";
