@@ -150,6 +150,8 @@ function guildOf(view: GuildViewProto): Guild {
 const PREFIX = "mmo.social.";
 
 /**
+ * Friends, parties, guilds and presence over a joined full-host session.
+ *
  * @situation manage friends, parties and guilds through the full host
  * @requires npm i @threenative/backend
  * @example session.social.on("presence", (change) => console.log(change));

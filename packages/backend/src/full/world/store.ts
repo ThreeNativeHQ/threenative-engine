@@ -125,6 +125,8 @@ class StoredEntity implements Entity {
 }
 
 /**
+ * Entities visible to a full-host world session, with their interpolation samples.
+ *
  * @situation hold the entities a full-host world session can see
  * @requires npm i @threenative/backend
  * @example const entities = new EntityStore();

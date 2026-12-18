@@ -101,6 +101,8 @@ const POLL_MS = 20;
 const SERVICE_ERROR = "mmo.common.ServiceError";
 
 /**
+ * A joined full-host world session: channels, world state and automatic reconnect.
+ *
  * @situation play in a joined full-host world session that survives reconnects
  * @requires npm i @threenative/backend
  * @example const session = await client.join(characterId);

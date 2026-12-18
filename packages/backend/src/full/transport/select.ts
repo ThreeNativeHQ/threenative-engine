@@ -17,6 +17,8 @@ export interface MmoNetworkOptions extends INetworkOptions {
 const WEBTRANSPORT_TIMEOUT_MS = 3000;
 
 /**
+ * Opens a gateway connection over WebTransport, with the WebSocket fallback.
+ *
  * @situation open a WebTransport connection to the full host's gateway with a WebSocket fallback
  * @requires npm i @threenative/backend
  * @example const connection = await connectTransport(gatewayUrl, options);

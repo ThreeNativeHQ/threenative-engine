@@ -980,7 +980,7 @@
       ],
       "signature": "export class Auction { … }",
       "situations": ["list, search and buy items on the auction house of a full-host game"],
-      "summary": "Auction",
+      "summary": "Auction house HTTP API on the full host: search, list, buy and cancel listings.",
       "supersedes": [],
       "symbol": "Auction"
     },
@@ -1012,7 +1012,7 @@
       "situations": [
         "register, log in and manage a player account on the ThreeNative Backend full host"
       ],
-      "summary": "Auth",
+      "summary": "Player account on the full host: register, log in, verify email and manage the password.",
       "supersedes": [],
       "symbol": "Auth"
     },
@@ -1036,7 +1036,7 @@
       ],
       "signature": "export class Characters { … }",
       "situations": ["list, create and delete a player's characters on the full host"],
-      "summary": "Characters",
+      "summary": "Character list on the full host: list, create, delete and mint join tokens.",
       "supersedes": [],
       "symbol": "Characters"
     },
@@ -1057,7 +1057,7 @@
       ],
       "signature": "export class Chat extends Emitter<ChatEvents> { … }",
       "situations": ["send and receive chat messages in a full-host game session"],
-      "summary": "Chat",
+      "summary": "Chat channel of a joined full-host session: sends messages and emits received ones.",
       "supersedes": [],
       "symbol": "Chat"
     },
@@ -1083,7 +1083,7 @@
       ],
       "signature": "export class ChatState { … }",
       "situations": ["keep chat tabs and history for a full-host chat window"],
-      "summary": "ChatState",
+      "summary": "Chat window state: tabs, history and unread counts from full-host chat events.",
       "supersedes": [],
       "symbol": "ChatState"
     },
@@ -1105,7 +1105,7 @@
       ],
       "signature": "export class Combat extends Emitter<CombatEvents> { … }",
       "situations": ["cast abilities and react to hits, auras and deaths from the full host"],
-      "summary": "Combat",
+      "summary": "Combat channel of a joined full-host session: casts and hit, aura and death events.",
       "supersedes": [],
       "symbol": "Combat"
     },
@@ -1134,7 +1134,7 @@
       "situations": [
         "open a WebTransport connection to the full host's gateway with a WebSocket fallback"
       ],
-      "summary": "connectTransport",
+      "summary": "Opens a gateway connection over WebTransport, with the WebSocket fallback.",
       "supersedes": [],
       "symbol": "connectTransport"
     },
@@ -1182,7 +1182,7 @@
       "situations": [
         "connect a game to the ThreeNative Backend full host for accounts, characters and world sessions"
       ],
-      "summary": "createMmoClient",
+      "summary": "Creates the full-host client: account, characters, store and the joined world session.",
       "supersedes": [],
       "symbol": "createMmoClient"
     },
@@ -1209,7 +1209,7 @@
       ],
       "signature": "export class EntityStore { … }",
       "situations": ["hold the entities a full-host world session can see"],
-      "summary": "EntityStore",
+      "summary": "Entities visible to a full-host world session, with their interpolation samples.",
       "supersedes": [],
       "symbol": "EntityStore"
     },
@@ -1229,7 +1229,7 @@
       ],
       "signature": "export class Game extends Emitter<Record<string, GameMessage>> { … }",
       "situations": ["exchange game-defined messages with the full host over a joined session"],
-      "summary": "Game",
+      "summary": "Game-defined messages in both directions over a joined full-host session.",
       "supersedes": [],
       "symbol": "Game"
     },
@@ -1275,7 +1275,7 @@
       ],
       "signature": "export class Inventory extends Emitter<InventoryEvents> { … }",
       "situations": ["move, use and equip items that the full host owns"],
-      "summary": "Inventory",
+      "summary": "Inventory channel of a joined full-host session: item calls and changed deltas.",
       "supersedes": [],
       "symbol": "Inventory"
     },
@@ -1306,7 +1306,7 @@
       ],
       "signature": "export class InventoryState extends Emitter<InventoryStateEvents> { … }",
       "situations": ["keep an inventory window in step with the full host's inventory deltas"],
-      "summary": "InventoryState",
+      "summary": "Inventory window state kept in step with full-host inventory deltas.",
       "supersedes": [],
       "symbol": "InventoryState"
     },
@@ -1337,7 +1337,7 @@
       ],
       "signature": "export class LocalMovement { … }",
       "situations": ["predict local player movement and accept full-host corrections"],
-      "summary": "LocalMovement",
+      "summary": "Client-side prediction of the local character, reconciled with full-host corrections.",
       "supersedes": [],
       "symbol": "LocalMovement"
     },
@@ -1362,7 +1362,7 @@
       ],
       "signature": "export class Mail extends Emitter<MailEvents> { … }",
       "situations": ["send and read in-game mail with attachments on the full host"],
-      "summary": "Mail",
+      "summary": "In-game mail over a joined full-host session: send, read and receive.",
       "supersedes": [],
       "symbol": "Mail"
     },
@@ -1411,7 +1411,7 @@
       ],
       "signature": "export class Notifications { … }",
       "situations": ["register a push device and set notification preferences on the full host"],
-      "summary": "Notifications",
+      "summary": "Push devices and notification preferences on the full host.",
       "supersedes": [],
       "symbol": "Notifications"
     },
@@ -1492,7 +1492,7 @@
       ],
       "signature": "export class ServerClock { … }",
       "situations": ["estimate the full host's world tick from snapshots"],
-      "summary": "ServerClock",
+      "summary": "Estimates the full host's world tick from snapshot timing.",
       "supersedes": [],
       "symbol": "ServerClock"
     },
@@ -1534,7 +1534,7 @@
       ],
       "signature": "export class Session { … }",
       "situations": ["play in a joined full-host world session that survives reconnects"],
-      "summary": "Session",
+      "summary": "A joined full-host world session: channels, world state and automatic reconnect.",
       "supersedes": [],
       "symbol": "Session"
     },
@@ -1559,7 +1559,7 @@
       ],
       "signature": "export class SnapshotStream { … }",
       "situations": ["decode the full host's world snapshots with baselines"],
-      "summary": "SnapshotStream",
+      "summary": "Decodes full-host world snapshots against their baselines into the entity store.",
       "supersedes": [],
       "symbol": "SnapshotStream"
     },
@@ -1600,7 +1600,7 @@
       ],
       "signature": "export class Social extends Emitter<SocialEvents> { … }",
       "situations": ["manage friends, parties and guilds through the full host"],
-      "summary": "Social",
+      "summary": "Friends, parties, guilds and presence over a joined full-host session.",
       "supersedes": [],
       "symbol": "Social"
     },
@@ -1623,7 +1623,7 @@
       ],
       "signature": "export class Store { … }",
       "situations": ["sell real-money products with the full host's Stripe store"],
-      "summary": "Store",
+      "summary": "Stripe store HTTP API on the full host: products, checkout, orders and entitlements.",
       "supersedes": [],
       "symbol": "Store"
     },
@@ -1662,7 +1662,7 @@
       ],
       "signature": "export class Tasks extends Emitter<TasksEvents> { … }",
       "situations": ["show and claim daily tasks that the full host tracks"],
-      "summary": "Tasks",
+      "summary": "Daily tasks on the full host: list, claim and live updates.",
       "supersedes": [],
       "symbol": "Tasks"
     },
@@ -1686,7 +1686,7 @@
       ],
       "signature": "export class Trade extends Emitter<TradeEvents> { … }",
       "situations": ["trade items between two players with the full host's trade window"],
-      "summary": "Trade",
+      "summary": "Player-to-player trade over a joined full-host session.",
       "supersedes": [],
       "symbol": "Trade"
     },
@@ -1714,7 +1714,7 @@
       ],
       "signature": "export class TradeState { … }",
       "situations": ["drive a trade window from the full host's trade events"],
-      "summary": "TradeState",
+      "summary": "Trade window state driven by full-host trade events.",
       "supersedes": [],
       "symbol": "TradeState"
     },
@@ -1742,8 +1742,8 @@
         "reset(): void"
       ],
       "signature": "export class WorldClient { … }",
-      "situations": ["read a full-host world session's entities, clock and movement in one object"],
-      "summary": "The world view a game renders: `store.get(id).renderTransform(now)` for remote entities and `own` for the local character. The SDK never touches a renderer (PRD-081).",
+      "situations": ["render remote and local characters from one full-host world session"],
+      "summary": "The world view a game renders: `store.get(id).renderTransform(now)` for remote characters and `own` for the local character. The SDK never touches a renderer (PRD-081).",
       "supersedes": [],
       "symbol": "WorldClient"
     },
@@ -1766,7 +1766,7 @@
       ],
       "signature": "export class ZoneObjects extends Emitter<ObjectEvents> { … }",
       "situations": ["track interactive world objects that the full host streams"],
-      "summary": "ZoneObjects",
+      "summary": "Interactive world objects that the full host streams to a session.",
       "supersedes": [],
       "symbol": "ZoneObjects"
     },

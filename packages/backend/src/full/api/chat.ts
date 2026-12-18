@@ -34,6 +34,8 @@ export interface ChatEvents {
 }
 
 /**
+ * Chat channel of a joined full-host session: sends messages and emits received ones.
+ *
  * @situation send and receive chat messages in a full-host game session
  * @requires npm i @threenative/backend
  * @example session.chat.send(ChatChannel.SAY, "hello");

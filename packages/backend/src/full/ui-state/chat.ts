@@ -87,6 +87,8 @@ function splitFirst(value: string): [string, string] {
 }
 
 /**
+ * Chat window state: tabs, history and unread counts from full-host chat events.
+ *
  * @situation keep chat tabs and history for a full-host chat window
  * @requires npm i @threenative/backend
  * @example const chat = new ChatState();

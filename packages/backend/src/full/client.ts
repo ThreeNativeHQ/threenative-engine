@@ -38,6 +38,8 @@ export interface MmoClient {
 }
 
 /**
+ * Creates the full-host client: account, characters, store and the joined world session.
+ *
  * @situation connect a game to the ThreeNative Backend full host for accounts, characters and world sessions
  * @requires npm i @threenative/backend
  * @example const client = createMmoClient({ apiUrl, gatewayUrl });

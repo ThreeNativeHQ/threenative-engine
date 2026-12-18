@@ -18,10 +18,10 @@ export interface WorldOptions {
 
 /**
  * The world view a game renders: `store.get(id).renderTransform(now)` for
- * remote entities and `own` for the local character. The SDK never touches a
+ * remote characters and `own` for the local character. The SDK never touches a
  * renderer (PRD-081).
  *
- * @situation read a full-host world session's entities, clock and movement in one object
+ * @situation render remote and local characters from one full-host world session
  * @requires npm i @threenative/backend
  * @example const entities = session.world.store;
  */

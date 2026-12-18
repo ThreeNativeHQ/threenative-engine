@@ -101,6 +101,8 @@ function taskOfProto(task: TaskViewProto): TaskView {
 const UPDATED = "mmo.tasks.TaskUpdated";
 
 /**
+ * Daily tasks on the full host: list, claim and live updates.
+ *
  * @situation show and claim daily tasks that the full host tracks
  * @requires npm i @threenative/backend
  * @example session.tasks.on("updated", (task) => console.log(task));

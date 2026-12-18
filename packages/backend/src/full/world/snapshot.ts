@@ -36,6 +36,8 @@ interface Quantized {
 }
 
 /**
+ * Decodes full-host world snapshots against their baselines into the entity store.
+ *
  * @situation decode the full host's world snapshots with baselines
  * @requires npm i @threenative/backend
  * @example const stream = new SnapshotStream(store, clock); // a WorldClient owns one

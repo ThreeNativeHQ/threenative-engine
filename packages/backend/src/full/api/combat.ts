@@ -76,6 +76,8 @@ export interface CombatEvents {
 const PREFIX = "mmo.combat.";
 
 /**
+ * Combat channel of a joined full-host session: casts and hit, aura and death events.
+ *
  * @situation cast abilities and react to hits, auras and deaths from the full host
  * @requires npm i @threenative/backend
  * @example session.combat.on("death", (event) => console.log(event));

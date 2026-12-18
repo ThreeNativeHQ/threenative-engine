@@ -101,6 +101,8 @@ function preferencesJson(preferences: NotificationPreferences): PreferencesJson 
 }
 
 /**
+ * Push devices and notification preferences on the full host.
+ *
  * @situation register a push device and set notification preferences on the full host
  * @requires npm i @threenative/backend
  * @example const preferences = await client.notifications.getPreferences();

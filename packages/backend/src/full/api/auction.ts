@@ -112,6 +112,8 @@ function listingOf(json: ListingJson): AuctionListing {
 }
 
 /**
+ * Auction house HTTP API on the full host: search, list, buy and cancel listings.
+ *
  * @situation list, search and buy items on the auction house of a full-host game
  * @requires npm i @threenative/backend
  * @example const listings = await client.auction.search();

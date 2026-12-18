@@ -60,6 +60,8 @@ function operationKey(op: string): string {
 }
 
 /**
+ * In-game mail over a joined full-host session: send, read and receive.
+ *
  * @situation send and read in-game mail with attachments on the full host
  * @requires npm i @threenative/backend
  * @example session.mail.on("received", (mail) => console.log(mail));

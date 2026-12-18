@@ -27,6 +27,8 @@ export interface ObjectEvents {
 const STATE = "mmo.gameplay.ObjectState";
 
 /**
+ * Interactive world objects that the full host streams to a session.
+ *
  * @situation track interactive world objects that the full host streams
  * @requires npm i @threenative/backend
  * @example session.objects.on("changed", (object) => console.log(object));

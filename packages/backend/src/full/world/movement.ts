@@ -35,6 +35,8 @@ export interface LocalMovementOptions {
 }
 
 /**
+ * Client-side prediction of the local character, reconciled with full-host corrections.
+ *
  * @situation predict local player movement and accept full-host corrections
  * @requires npm i @threenative/backend
  * @example const movement = new LocalMovement(options); // a WorldClient owns one

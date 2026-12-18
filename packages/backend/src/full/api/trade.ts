@@ -52,6 +52,8 @@ function sideOf(side: TradeSideProto | undefined): TradeSide {
 const PREFIX = "mmo.gameplay.";
 
 /**
+ * Player-to-player trade over a joined full-host session.
+ *
  * @situation trade items between two players with the full host's trade window
  * @requires npm i @threenative/backend
  * @example session.trade.request(targetId);

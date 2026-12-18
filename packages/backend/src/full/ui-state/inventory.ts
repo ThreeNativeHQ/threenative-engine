@@ -37,6 +37,8 @@ export interface InventoryStateEvents {
 }
 
 /**
+ * Inventory window state kept in step with full-host inventory deltas.
+ *
  * @situation keep an inventory window in step with the full host's inventory deltas
  * @requires npm i @threenative/backend
  * @example const inventory = new InventoryState();

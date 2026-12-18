@@ -88,6 +88,8 @@ function operationKey(op: string): string {
 }
 
 /**
+ * Inventory channel of a joined full-host session: item calls and changed deltas.
+ *
  * @situation move, use and equip items that the full host owns
  * @requires npm i @threenative/backend
  * @example session.inventory.on("changed", (delta) => console.log(delta));

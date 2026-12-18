@@ -122,6 +122,8 @@ function toCharacterRecord(row: CharacterJson): CharacterRecord {
 }
 
 /**
+ * Character list on the full host: list, create, delete and mint join tokens.
+ *
  * @situation list, create and delete a player's characters on the full host
  * @requires npm i @threenative/backend
  * @example const characters = await client.characters.list();

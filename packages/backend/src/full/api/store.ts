@@ -79,6 +79,8 @@ interface EntitlementJson {
 }
 
 /**
+ * Stripe store HTTP API on the full host: products, checkout, orders and entitlements.
+ *
  * @situation sell real-money products with the full host's Stripe store
  * @requires npm i @threenative/backend
  * @example const products = await client.store.listProducts();

@@ -6,6 +6,8 @@
 export const TICK_MS = 50;
 
 /**
+ * Estimates the full host's world tick from snapshot timing.
+ *
  * @situation estimate the full host's world tick from snapshots
  * @requires npm i @threenative/backend
  * @example const clock = new ServerClock();

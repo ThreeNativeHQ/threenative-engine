@@ -42,6 +42,8 @@ function lockedOrConfirmed(side: TradeSide): boolean {
 }
 
 /**
+ * Trade window state driven by full-host trade events.
+ *
  * @situation drive a trade window from the full host's trade events
  * @requires npm i @threenative/backend
  * @example const trade = new TradeState();

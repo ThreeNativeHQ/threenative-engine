@@ -16,6 +16,8 @@ export interface GameMessage {
 }
 
 /**
+ * Game-defined messages in both directions over a joined full-host session.
+ *
  * @situation exchange game-defined messages with the full host over a joined session
  * @requires npm i @threenative/backend
  * @example session.game.on("quest", (message) => console.log(message));

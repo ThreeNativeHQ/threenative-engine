@@ -18,6 +18,8 @@ interface LoggedIn {
 }
 
 /**
+ * Player account on the full host: register, log in, verify email and manage the password.
+ *
  * @situation register, log in and manage a player account on the ThreeNative Backend full host
  * @requires npm i @threenative/backend
  * @example await client.auth.login(email, password);
