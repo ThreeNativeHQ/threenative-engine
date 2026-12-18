@@ -404,8 +404,8 @@ describe("texture-layer packers and R2 staging", () => {
     expect(packed.size).toBe(8);
     expect(packed.depth).toBe(8);
     expect(packed.data).toHaveLength(8 * 8 * 4 * 8);
-    expect(packed.indices["mapChestCavity"]).toBe(2);
-    expect(packed.indices["mapChestUnderwearNormal"]).toBe(7);
+    expect(packed.indices.mapChestCavity).toBe(2);
+    expect(packed.indices.mapChestUnderwearNormal).toBe(7);
     for (const [index, layer] of layers.entries()) {
       const slice = packed.data.subarray(index * 8 * 8 * 4, (index + 1) * 8 * 8 * 4);
       expect(slice).toEqual(layer.data);
