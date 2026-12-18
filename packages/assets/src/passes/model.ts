@@ -92,6 +92,7 @@ import {
   sharedImageUri,
   writeSharedGlb,
 } from "./shared-images.js";
+import { compactSparseMorphs } from "./sparse-morphs.js";
 
 export {
   assertNoTextureDrift,
@@ -150,6 +151,8 @@ export interface IModelPassesOptions {
   readonly reorder?: boolean;
   /** Drop animation tracks that only hold the pose their node already has. Default true. */
   readonly restTracks?: boolean;
+  /** Compact sparse VEC3 morph targets and deduplicate identical animation clocks. Default true. */
+  readonly sparseMorphs?: boolean;
 }
 
 export interface IModelQuantizeOptions {
@@ -858,6 +861,7 @@ export function modelPass(options: IModelPassOptions = {}): IAssetPass {
         quantize: options.passes?.quantize ?? true,
         reorder: options.passes?.reorder ?? true,
         restTracks: options.passes?.restTracks ?? true,
+        sparseMorphs: options.passes?.sparseMorphs ?? true,
       },
       ...(options.vertexLayout === undefined ? {} : { vertexLayout: options.vertexLayout }),
       quantize: {
@@ -941,6 +945,7 @@ export function modelPass(options: IModelPassOptions = {}): IAssetPass {
         quantize: passes.quantize ?? true,
         reorder: passes.reorder ?? true,
         restTracks: passes.restTracks ?? true,
+        sparseMorphs: passes.sparseMorphs ?? true,
       };
       // Embedded-texture compression and simplification are switched separately from the
       // geometry sub-passes: a model whose geometry is already final still ships images.
@@ -1075,6 +1080,7 @@ export function modelPass(options: IModelPassOptions = {}): IAssetPass {
           })(document);
         });
       }
+      if (enabled.sparseMorphs) compactSparseMorphs(document);
       // Taken after every geometry stage and before compression, so what it proves is that
       // *this* stage plus the writer preserved each binding — prune's documented drops of
       // unreferenced material are already settled by then.

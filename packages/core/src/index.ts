@@ -120,6 +120,29 @@ export { BlendSpace1D, BlendSpace2D } from "./animation-blend.js";
 export { SkeletalMesh3D } from "./skeletal-mesh.js";
 export type { ISkeletalMesh3DOptions } from "./skeletal-mesh.js";
 /**
+ * Enable full multi-weight glTF skinning on a loaded character scene.
+ *
+ * Three.js reads only `JOINTS_0`/`WEIGHTS_0`. A mesh whose geometry also carries `joints_1` and
+ * `weights_1` (and higher sets) gets every influence evaluated in the colour pass, the shadow
+ * depth and distance passes, and CPU `applyBoneTransform()` bounds/raycasts.
+ * @situation load a character GLB whose vertices carry more than four influences
+ * @situation skin all JOINTS_0..N weights on web WebGPU and native
+ * @situation fix neck or face seam distortion caused by four-bone truncation
+ * @constraint call it once on the loaded scene root before the first render; calling it again on the same meshes returns 0
+ * @constraint non-finite, negative or over-budget GLB weights throw; a material with its own positionNode or castShadowPositionNode throws TN_MULTI_SKIN_POSITION_NODE
+ * @constraint the mesh material, depth material and distance material are cloned per mesh; nothing is disposed for you at teardown
+ * @example import { enableFullSkin } from "@threenative/core";
+ * const patched = enableFullSkin(gltf.scene);
+ */
+export { enableFullSkin } from "./multi-skin.js";
+/**
+ * Applies all skin influences to a vertex target on the CPU.
+ * @situation evaluate a multi-weight vertex for posed bounds or raycasting
+ * @constraint enable full skinning on the mesh before calling this function
+ * @example const posed = applyMultiWeightBoneTransform(mesh, vertex, target);
+ */
+export { applyMultiWeightBoneTransform } from "./multi-skin.js";
+/**
  * Face a game-owned object toward a perspective or orthographic camera.
  * @situation keep a world-space marker or nameplate facing the camera
  * @situation billboard a tree, label, or effect under a rotated parent

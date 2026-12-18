@@ -104,6 +104,8 @@ export interface IThreeNativeModelPassesConfig {
   readonly prune?: boolean;
   readonly quantize?: boolean;
   readonly reorder?: boolean;
+  /** Compact sparse morph targets and deduplicate identical animation clocks. */
+  readonly sparseMorphs?: boolean;
 }
 
 /** Model optimization options for the asset compile step; `"none"` ships sources verbatim. */

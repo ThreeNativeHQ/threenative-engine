@@ -1348,6 +1348,7 @@ const SEAM_SAMPLE = {
       quantize: true,
       reorder: false,
       restTracks: false,
+      sparseMorphs: false,
     },
     quantize: { normalBits: 8, positionBits: 12, uvBits: 12 },
     sharedImages: true,

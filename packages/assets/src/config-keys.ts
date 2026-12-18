@@ -50,6 +50,7 @@ export const MODEL_PASS_KEYS: readonly string[] = [
   "quantize",
   "reorder",
   "restTracks",
+  "sparseMorphs",
 ];
 
 /** Every `assets.models.quantize` key this package parses. The loader must accept the same set. */

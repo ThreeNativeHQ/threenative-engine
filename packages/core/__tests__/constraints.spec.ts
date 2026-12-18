@@ -55,6 +55,10 @@ describe("core constraints", () => {
           // The skinned lane draws a node twin of the game's material; every value on it is copied
           // from the game's own material each frame. Its tighter check is below.
           file !== "projection-skinned.ts" &&
+          // Multi-weight skinning patches the game's own material clones and builds the standard
+          // depth/distance materials the shadow passes need; it constructs no visible surface and
+          // chooses no look colour. The tighter assertion below keeps that true.
+          file !== "multi-skin.ts" &&
           file !== "renderProjection.ts" &&
           file !== "renderer.ts" &&
           file !== "react-host.ts" &&
@@ -629,6 +633,9 @@ describe("core constraints", () => {
     // that recolouring the original recolours the batch; every light in the mirror is a clone of a
     // light the game built, kept in step with it. Constructing either would be the framework
     // deciding how a game looks, which no amount of performance buys back.
+    const multiSkin = readFileSync(path.join(sourceDirectory, "multi-skin.ts"), "utf8");
+    expect(multiSkin).not.toMatch(/new\s+Color|tonemapping|postprocessing|\.wgsl/iu);
+
     const projection = readFileSync(path.join(sourceDirectory, "renderProjection.ts"), "utf8");
     expect(projection).not.toMatch(
       /new\s+\w*Material|new\s+\w*Light|new\s+Color|tonemapping|postprocessing|\.wgsl/iu,

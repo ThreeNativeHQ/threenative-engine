@@ -55,6 +55,57 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Humanoit
+
+- Upstream: <https://github.com/azakhary/humanoit>
+- Pinned commit: `577032eaa` (2026)
+- Licence: MIT, Copyright (c) 2026 Avetis Zakharyan and Humanoit contributors
+- Used by: PRD-1017 (`@threenative/metahuman/rig`, `@threenative/core` multi-weight skinning,
+  `@threenative/assets` sparse morph compaction)
+- What was ported, behaviour only:
+  - `src/rig/reduce.js`: the exact Schur-complement branch-and-bound QP `bestFour` four-influence
+    reducer, the `24`-influence workspace, the `250` neck-seam regularisation penalty and the
+    `0.02 mm` displacement gate. Rebuilt in `packages/metahuman/src/rig/reduce.ts`.
+  - `src/rig/multi.js`: body-ancestor facial weight budgets and `JOINTS_0..N`/`WEIGHTS_0..N`
+    attribute-set layout. Rebuilt in `packages/metahuman/src/rig/multi.ts`.
+  - `src/rig/morphs.js` and the vertex-count constants it reads from `src/head/archive.js`: the
+    `ARK1` 51-ARKit shape archive, its `0.4 m` peak guard and sub-micrometre noise filter.
+    Rebuilt in `packages/metahuman/src/rig/morphs.ts`.
+  - `src/rig/sparse.js`: skinned-root hoisting, glTF 2.0 sparse `VEC3` morph accessors and
+    identical animation clock aliasing. Rebuilt in `packages/metahuman/src/rig/sparse.ts` and
+    wired into `packages/assets/src/passes/sparse-morphs.ts`.
+  - `src/rig/influences.js`: full multi-weight `JOINTS_0..N`/`WEIGHTS_0..N` skinning on the
+    Three.js adapter, including the shadow depth/distance materials and `applyBoneTransform()`.
+    Rebuilt for WebGPU TSL plus classic chunks in `packages/core/src/multi-skin.ts`.
+- What was not ported: the MetaHuman/DNA asset pipeline, Epic/UE tables, and every upstream
+  file outside the rig helpers named above.
+
+Full upstream licence text follows.
+
+```
+MIT License
+
+Copyright (c) 2026 Avetis Zakharyan and Humanoit contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## frostbitten-hair-webgpu
 
 - Upstream: <https://github.com/Scthe/frostbitten-hair-webgpu>

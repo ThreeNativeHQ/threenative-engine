@@ -922,6 +922,7 @@ describe("model compaction", () => {
         quantize: false,
         reorder: false,
         restTracks: false,
+        sparseMorphs: false,
       },
       textures: "none",
       virtual: "none",

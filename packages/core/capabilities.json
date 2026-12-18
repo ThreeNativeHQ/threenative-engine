@@ -563,6 +563,26 @@
     {
       "aliases": [],
       "constraints": [
+        "only accessors whose sparse encoding is smaller are marked; identical animation clocks collapse to one accessor and samples are never resampled",
+        "a model with nothing to compact returns its original bytes untouched; an unreadable model throws TN_ASSETS_MODEL_UNREADABLE"
+      ],
+      "example": "const pass = sparseMorphsPass();",
+      "importPath": "@threenative/assets",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/assets",
+      "signature": "export function sparseMorphsPass(): IAssetPass { … }",
+      "situations": [
+        "shrink a skinned model's morph target accessors and repeated animation clocks during the asset cook",
+        "shrink a skinned model's morph targets and repeated animation clocks in the asset cook"
+      ],
+      "summary": "Compacts sparse `VEC3` morph targets and deduplicates identical animation clocks in a model.",
+      "supersedes": [],
+      "symbol": "sparseMorphsPass"
+    },
+    {
+      "aliases": [],
+      "constraints": [
         "compressed source width and height must each be divisible by 4; automatic cooking retains an unaligned source unchanged and reports block-size, while an explicit compression codec override fails",
         "every compressed source width and height must be divisible by 4 because BC7, BC1, ETC2, and ASTC 4x4 use 4x4 blocks; WebGPU rejects an unaligned texture at draw time",
         "automatic cooking retains an unaligned source unchanged and reports block-size; an explicit compression codec override fails, while codec \"none\" remains available"
@@ -1358,6 +1378,27 @@
       "summary": "Set a scene's sky, fog, sun, sky/ground fill, image-based lighting, exposure and post chain from one config, and get back a handle whose `dispose` restores the scene. A second call on the same scene disposes the first and prints `TN_ENVIRONMENT_REPLACED`, so separate sky, fog, lighting and post files stop overriding each other.",
       "supersedes": [],
       "symbol": "applyEnvironment"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "enable full skinning on the mesh before calling this function",
+        "call after `enableFullSkin` has normalised the attribute sets; a missing skin attribute set or joint index throws rather than reading undefined bones"
+      ],
+      "example": "const posed = applyMultiWeightBoneTransform(mesh, vertex, target);",
+      "importPath": "@threenative/core",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/core",
+      "members": ["mesh: SkinnedMesh", "vertex: number", "target: Vector3 | Vector4"],
+      "signature": "export function applyMultiWeightBoneTransform( mesh: SkinnedMesh, vertex: number, target: Vector3 | Vector4, ): Vector3 | Vector4 { … }",
+      "situations": [
+        "evaluate a multi-weight vertex for posed bounds or raycasting",
+        "read the skinned position of a multi-weight vertex for raycasts or bounds"
+      ],
+      "summary": "Applies all skin influences to a vertex target on the CPU.",
+      "supersedes": [],
+      "symbol": "applyMultiWeightBoneTransform"
     },
     {
       "aliases": [],
@@ -2740,6 +2781,32 @@
       "summary": "Warn the agent that built the scene before a human plays it: a frame whose GPU is idle while its JS render phase is longer than the display's own period is a scene-shape problem, and the engine already has the shape. On by default in a debug launch, printed at most once per reported window as `TN_SCENE_WARNING`, and silent on a scene that is honestly GPU-bound.",
       "supersedes": [],
       "symbol": "displayPeriodMs"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "call it once on the loaded scene root before the first render; calling it again on the same meshes returns 0",
+        "non-finite, negative or over-budget GLB weights throw; a material with its own positionNode or castShadowPositionNode throws TN_MULTI_SKIN_POSITION_NODE",
+        "the mesh material, depth material and distance material are cloned per mesh; nothing is disposed for you at teardown",
+        "invalid weights (non-finite, negative, a tail past 1 or an empty first set) throw; a material with its own `positionNode` or `castShadowPositionNode` throws TN_MULTI_SKIN_POSITION_NODE instead of being overwritten",
+        "each mesh gets a cloned material plus matching depth/distance materials and a full-weight `applyBoneTransform`, and bounds are cleared so three recomputes them from the real skin"
+      ],
+      "example": "import { enableFullSkin } from \"@threenative/core\";\nconst patched = enableFullSkin(gltf.scene);",
+      "importPath": "@threenative/core",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/core",
+      "members": ["root: Object3D"],
+      "signature": "export function enableFullSkin(root: Object3D): number { … }",
+      "situations": [
+        "load a character GLB whose vertices carry more than four influences",
+        "skin all JOINTS_0..N weights on web WebGPU and native",
+        "fix neck or face seam distortion caused by four-bone truncation",
+        "load a character GLB whose vertices carry more than four influences and skin all of them on web and native"
+      ],
+      "summary": "Enable full multi-weight glTF skinning on a loaded character scene. Three.js reads only `JOINTS_0`/`WEIGHTS_0`. A mesh whose geometry also carries `joints_1` and `weights_1` (and higher sets) gets every influence evaluated in the colour pass, the shadow depth and distance passes, and CPU `applyBoneTransform()` bounds/raycasts.",
+      "supersedes": [],
+      "symbol": "enableFullSkin"
     },
     {
       "aliases": [],
@@ -14832,6 +14899,253 @@
       "summary": "Save, update or delete a named lock group on a recipe.",
       "supersedes": [],
       "symbol": "writeLockGroup"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "only supports of size one through four are considered and n must fit the weights workspace",
+        "n must be at most the written weights length (default 24); only a (sub)probability vector over the simplex is returned"
+      ],
+      "example": "const weights = bestFour(gram, 5);",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["G: Float64Array", "n: number", "w: Float64Array"],
+      "signature": "export function bestFour( G: Float64Array, n: number, w: Float64Array = new Float64Array(REDUCE_LIMIT), ): Float64Array { … }",
+      "situations": [
+        "reduce a vertex with more than four authored skin influences to the exact best four",
+        "reduce a vertex with more than four authored skin influences to the best four for export"
+      ],
+      "summary": "Solves the constrained four-influence skin weight QP over the probability simplex.",
+      "supersedes": [],
+      "symbol": "bestFour"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "malformed headers, versions, lengths, chunk types or trailing bytes throw",
+        "rejects a malformed header, version, total length, chunk type or trailing bytes instead of scanning garbage"
+      ],
+      "example": "const { json, bin } = chunks(glbBytes);",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["a: Uint8Array"],
+      "signature": "export function chunks(a: Uint8Array): IGlbChunks { … }",
+      "situations": ["read the JSON and binary chunks of a GLB rig export"],
+      "summary": "Splits and validates a binary glTF container into its JSON and binary chunks.",
+      "supersedes": [],
+      "symbol": "chunks"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "animation samples are never resampled and every nonzero morph component is preserved",
+        "animation samples are never resampled and sparse values preserve every nonzero component; only identical clocks are aliased"
+      ],
+      "example": "const compact = compactGlb(glbBytes);",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["bytes: Uint8Array"],
+      "signature": "export function compactGlb(bytes: Uint8Array): Uint8Array { … }",
+      "situations": [
+        "shrink a rig GLB whose morph targets and animation clocks carry redundant data",
+        "shrink a rig GLB whose morph targets and animation clocks carry redundant zero samples"
+      ],
+      "summary": "Compacts a rig GLB: hoists skinned roots, writes sparse morph targets and aliases identical clocks.",
+      "supersedes": [],
+      "symbol": "compactGlb"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "incompatible tags, versions, counts, strides, lengths or deltas past 0.4 m throw",
+        "an incompatible archive — wrong tag, version, pose count, stride, length or a delta past 0.4 m — throws naming the incompatible data"
+      ],
+      "example": "const shapes = decodeShapes(archiveBytes);",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["data: Uint8Array | ArrayBuffer"],
+      "signature": "export function decodeShapes(data: Uint8Array | ArrayBuffer): readonly IDecodedShape[] { … }",
+      "situations": ["load a baked 51-ARKit expression shape archive into a rig"],
+      "summary": "Decodes and validates a gzipped `ARK1` expression shape archive.",
+      "supersedes": [],
+      "symbol": "decodeShapes"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "every fitted pose has a finite peak between 1e-6 and 0.4 metres or the bake throws",
+        "every fitted pose must have a finite peak between 1e-6 and 0.4 metres, or the bake throws"
+      ],
+      "example": "const bytes = await fittedShapes(head, settings, progress);",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "head.rawControls: readonly string[]",
+        "head.previewPose(settings: unknown): ArkPreviewPose",
+        "settings: unknown",
+        "progress?: ArkProgress"
+      ],
+      "signature": "export async function fittedShapes( head: IArkShapeHead, settings: unknown, progress?: ArkProgress, ): Promise<Uint8Array> { … }",
+      "situations": ["bake the 51-ARKit expression shape archive for a MetaHuman rig export"],
+      "summary": "Fits the 51 ARKit deltas against a head and returns the gzipped `ARK1` archive.",
+      "supersedes": [],
+      "symbol": "fittedShapes"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "every facial branch stays within its body ancestor's weight budget and invalid vertex rows throw",
+        "every facial branch must stay within its body ancestor's weight budget; an empty or non-finite vertex row throws"
+      ],
+      "example": "const layout = multiWeightLayout({ parents, bodyBoneCount, skin, full, anchorVertexCount, headVertexCount });",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "input.parents: ArrayLike<number>",
+        "input.bodyBoneCount: number",
+        "input.skin: IMultiWeightSkinSource",
+        "input.full: readonly (readonly WeightInfluence[] | undefined)[]",
+        "input.anchorVertexCount: number",
+        "input.headVertexCount: number"
+      ],
+      "signature": "export function multiWeightLayout(input: IMultiWeightLayoutInput): IMultiWeightLayout { … }",
+      "situations": [
+        "export a body + face rig with `JOINTS_0..N` / `WEIGHTS_0..N` attribute sets",
+        "export a character rig with more than four skin influences per vertex"
+      ],
+      "summary": "Builds the multi-weight skin layout that budgets each facial branch to its body ancestor.",
+      "supersedes": [],
+      "symbol": "multiWeightLayout"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "an unknown channel name throws instead of posing nothing",
+        "every channel name must exist in `rawControls`; an unknown key throws rather than silently posing nothing"
+      ],
+      "example": "const raw = poseRaw(head.rawControls, { jawOpen: 1 });",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "rawControls: readonly string[]",
+        "channels: Readonly<Record<string, number>>",
+        "amount: number"
+      ],
+      "signature": "export function poseRaw( rawControls: readonly string[], channels: Readonly<Record<string, number>>, amount = 1, ): Float32Array { … }",
+      "situations": [
+        "drive one ARKit expression pose from named faceboard channels",
+        "drive one ARKit expression pose from a named faceboard channel"
+      ],
+      "summary": "Builds a raw-control vector from one sparse ARKit channel map.",
+      "supersedes": [],
+      "symbol": "poseRaw"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "neck-seam body influences carry the 250 regularisation penalty and every returned row has at most four finite weights",
+        "body influences at neck seams carry a penalty of 250 so the body motion survives deep bends; every reduced row has at most four finite weights or throws"
+      ],
+      "example": "const result = await reduceWeights({ vertices, influences, poseWorld, poseCount, bodyBoneCount, reference });",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "input.vertices: ArrayLike<number>",
+        "input.influences: readonly (readonly WeightInfluence[] | undefined)[]",
+        "input.poseWorld: ArrayLike<number>",
+        "input.poseCount: number",
+        "input.bodyBoneCount: number",
+        "input.headVertexCount?: number",
+        "input.reference?: ArrayLike<number>",
+        "input.lambda?: number",
+        "input.fit?: number",
+        "input.metric?: IWeightMetric",
+        "input.progress?: (fraction: number) => void | Promise<void>"
+      ],
+      "signature": "export async function reduceWeights(input: IReduceWeightsInput): Promise<IReduceWeightsResult> { … }",
+      "situations": ["reduce facial skin weights to four influences on an exported game rig"],
+      "summary": "Fits facial vertex influences across animated poses and keeps the exact best four.",
+      "supersedes": [],
+      "symbol": "reduceWeights"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "the returned deltas are views into one shared buffer and must not be mutated",
+        "the returned arrays are views into one shared buffer and must not be mutated"
+      ],
+      "example": "const shapes = await transientShapes(head, settings);",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "head.rawControls: readonly string[]",
+        "head.previewPose(settings: unknown): ArkPreviewPose",
+        "settings: unknown",
+        "progress?: ArkProgress"
+      ],
+      "signature": "export async function transientShapes( head: IArkShapeHead, settings: unknown, progress?: ArkProgress, ): Promise<readonly IDecodedShape[]> { … }",
+      "situations": [
+        "export a game character with 51 blendshapes without writing a gzipped archive",
+        "export a game character with 51 blendshapes without writing the gzipped archive"
+      ],
+      "summary": "Fits the 51 ARKit deltas into shared uncompressed views.",
+      "supersedes": [],
+      "symbol": "transientShapes"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "both chunks are padded to a four-byte multiple and the header length matches the output"
+      ],
+      "example": "const glb = writeGlb(json, bin);",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "json.scenes?: IGlbScene[]",
+        "json.scene?: number",
+        "json.nodes?: IGlbNode[]",
+        "json.meshes?: { primitives?: { targets?: Record<string, number>[] }[] }[]",
+        "json.accessors?: IGlbAccessor[]",
+        "json.bufferViews?: IGlbBufferView[]",
+        "json.buffers?: { byteLength?: number }[]",
+        "json.animations?: { samplers: { input: number; output?: number }[] }[]",
+        "bin: Uint8Array"
+      ],
+      "signature": "export function writeGlb(json: IGlbJson, bin: Uint8Array): Uint8Array { … }",
+      "situations": ["write a compacted rig GLB with aligned JSON and binary chunks"],
+      "summary": "Writes a GLB container from JSON and binary chunks with four-byte alignment.",
+      "supersedes": [],
+      "symbol": "writeGlb"
     },
     {
       "aliases": [],

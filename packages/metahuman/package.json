@@ -54,6 +54,10 @@
       "types": "./dist/body/index.d.ts",
       "import": "./dist/body/index.js"
     },
+    "./rig": {
+      "types": "./dist/rig/index.d.ts",
+      "import": "./dist/rig/index.js"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {

@@ -76,6 +76,14 @@ export { modelPass } from "./passes/model.js";
  * @example const pass = losslessWebModelPass();
  */
 export { losslessWebModelPass } from "./passes/lossless-web.js";
+/**
+ * Compacts sparse `VEC3` morph targets and deduplicates identical animation clocks in a model.
+ * @situation shrink a skinned model's morph target accessors and repeated animation clocks during the asset cook
+ * @constraint only accessors whose sparse encoding is smaller are marked; identical animation clocks collapse to one accessor and samples are never resampled
+ * @example const pass = sparseMorphsPass();
+ */
+export { sparseMorphsPass } from "./passes/sparse-morphs.js";
+export type { ISparseMorphSummary } from "./passes/sparse-morphs.js";
 export type { AudioBand } from "./passes/audio-dsp.js";
 export type {
   AudioConditioning,

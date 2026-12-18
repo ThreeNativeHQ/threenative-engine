@@ -570,6 +570,7 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCookResult
               quantize: false,
               reorder: false,
               restTracks: false,
+              sparseMorphs: false,
             },
             textures: "none",
             virtual: "none",

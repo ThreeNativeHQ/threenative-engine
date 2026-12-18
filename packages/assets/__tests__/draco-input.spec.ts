@@ -79,6 +79,7 @@ describe("modelPass with a Draco input", () => {
         quantize: false,
         reorder: false,
         restTracks: false,
+        sparseMorphs: false,
       },
       virtual: "none",
     }).apply(input, "legacy.glb");

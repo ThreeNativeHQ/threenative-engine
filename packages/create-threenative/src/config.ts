@@ -130,6 +130,8 @@ export interface IThreeNativeModelPassesConfig {
   readonly reorder?: boolean;
   /** Drop animation tracks that only hold the pose their node already has. */
   readonly restTracks?: boolean;
+  /** Compact sparse VEC3 morph targets and deduplicate identical animation clocks. */
+  readonly sparseMorphs?: boolean;
 }
 
 export interface IThreeNativeModelsConfig {
@@ -1325,6 +1327,7 @@ export const MODEL_PASS_KEYS: readonly string[] = [
   "quantize",
   "reorder",
   "restTracks",
+  "sparseMorphs",
 ];
 export const MODEL_QUANTIZE_KEYS: readonly string[] = ["normalBits", "positionBits", "uvBits"];
 export const MODEL_VIRTUAL_KEYS: readonly string[] = [
