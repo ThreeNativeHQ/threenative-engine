@@ -241,6 +241,7 @@
         "@threenative/core#clipBoneCoverage": "export function clipBoneCoverage(root: Object3D, clip: AnimationClip): IClipCoverageReport { … }",
         "@threenative/core#clipPoseError": "export function clipPoseError( subject: IClipPoseSubject, reference: IClipPoseSubject, options: IClipPoseErrorOptions = { … }",
         "@threenative/core#clipTrackBindings": "export function clipTrackBindings(root: Object3D, clip: AnimationClip): IClipBindingReport { … }",
+        "@threenative/core#clothMaskFromBones": "export function clothMaskFromBones(mesh: SkinnedMesh, boneNames: Iterable<string>): Float32Array { … }",
         "@threenative/core#ClusteredBatch": "export class ClusteredBatch { … }",
         "@threenative/core#ClusteredMesh": "export class ClusteredMesh extends Mesh { … }",
         "@threenative/core#ComputeDrivenRegistry": "export class ComputeDrivenRegistry { … }",

@@ -378,6 +378,7 @@ const ICONS: Record<string, string> = {
   story: "M6 3h12v18l-6-5-6 5z",
   group: "M3 3h18v18H3zM12 3v18M3 12h18",
   play: "M6 4l13 8-13 8z",
+  cloth: "M4 4h16M5 4c2 6 1 11 3 16M12 4c1 6 0 11 1 16M19 4c-2 6-1 11-3 16",
   pulse: "M3 12h4l3 8 4-16 3 8h4",
   flask: "M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3",
   gamepad:

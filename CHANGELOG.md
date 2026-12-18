@@ -11,6 +11,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The Dev Dashboard has a Cloth section (Cloth Lab) for any rigged model in the project: pick the skinned
+  mesh and the cloth bones, play a clip with the body really moving, tune every look-and-feel option of a
+  skinned `SoftBody3D` against its engine default, and copy the settings as JSON for an agent or as a
+  Blender script. Core adds `clothMaskFromBones(mesh, boneNames)` (a binary mask: 1 where a vertex has no
+  weight on the named bones) and `ISoftBodyClothSettings`. `new SoftBody3D(skinnedMesh)` with no options,
+  or `{ fromUserData: true }`, reads the lab's export from `mesh.userData.tn_cloth`, which Blender writes
+  into the glTF node's `extras`.
+
 - Core adds `applyEnvironment(scene, renderer, config)` and `applyTriplanarUvs(geometry, scale)`
   (PRD-973). The first sets sky, fog, sun, hemisphere light, IBL, exposure and the `WorldEnvironment`
   post chain from one config, takes every look value from the game, and restores the scene on

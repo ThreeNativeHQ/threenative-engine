@@ -21,6 +21,8 @@ import {
   MAX_BODY_CAPSULES,
   buildClothAdjacency,
   buildTethers,
+  clothMaskFromBones,
+  clothSettingsFromUserData,
   colourClothConstraints,
   createSkinnedCloth,
   fictitiousAngularVelocity,
@@ -28,6 +30,7 @@ import {
   frameCarry,
   measureBodyCapsules,
   readClothMask,
+  resolveClothOptions,
   skinnedWorldPosition,
 } from "../src/softbody-skinned.js";
 import { SoftBody3D, buildClothTopology } from "../src/softbody.js";
@@ -462,6 +465,74 @@ describe("skinned cloth fixes", () => {
     builder.build();
     expect(builder.computeShader).toMatch(/for\s*\(/);
     expect(builder.computeShader).toMatch(/cross\(/);
+  });
+
+  it("builds a binary cloth mask from bone names: 1 where no ticked bone weighs in, 0 elsewhere", () => {
+    const { chest, capeBone, cape } = character();
+    const weight = cape.geometry.getAttribute("skinWeight");
+    const index = cape.geometry.getAttribute("skinIndex");
+    // Vertex 0 blends chest with 0.4 of the cape bone, vertex 1 carries 1e-4 of dust on the cape bone.
+    index.setXYZW(0, 1, 3, 0, 0);
+    weight.setXYZW(0, 0.6, 0.4, 0, 0);
+    index.setXYZW(1, 1, 3, 0, 0);
+    weight.setXYZW(1, 0.9999, 0.0001, 0, 0);
+    capeBone.name = "CapeL0"; // a glTF always names its bones
+    chest.name = "Chest";
+    const picked = clothMaskFromBones(cape, ["CapeL0"]);
+    expect(picked[0]).toBe(0);
+    expect(picked[1]).toBe(1); // dust does not count
+    expect(picked[2]).toBe(0); // the rest of the cape is skinned to the cape bone
+    expect([...new Set(picked)].sort()).toEqual([0, 1]);
+    expect(clothMaskFromBones(cape, ["Chest"]).every((m) => m === 0 || m === 1)).toBe(true);
+  });
+
+  it("reads the lab's export from userData.tn_cloth when no options are given, or with fromUserData", () => {
+    const { scene, capeBone, cape } = character();
+    capeBone.name = "CapeL0";
+    // The cape's top row hangs from the chest; the rest rides the cape bone.
+    const skinIndex = cape.geometry.getAttribute("skinIndex");
+    const at = cape.geometry.getAttribute("position");
+    for (let v = 0; v < at.count; v++) if (at.getY(v) > 1.79) skinIndex.setX(v, 1);
+    cape.userData.tn_cloth = JSON.stringify({
+      model: "hero.glb",
+      mesh: "Cape",
+      clothBones: ["CapeL0"],
+      clip: "Run",
+      moveSpeed: 3.15,
+      options: { bendStiffness: 0.4, density: 0.5, tethers: 0, bogus: 9, substeps: 3 },
+    });
+    const stored = clothSettingsFromUserData(cape);
+    expect(stored?.options).toEqual({
+      bendStiffness: 0.4,
+      density: 0.5,
+      tethers: false,
+      substeps: 3,
+    });
+    const resolved = resolveClothOptions(cape, undefined);
+    expect(resolved).toMatchObject({
+      bendStiffness: 0.4,
+      density: 0.5,
+      tethers: false,
+      substeps: 3,
+    });
+    expect((resolved.cloth as Float32Array).length).toBe(
+      cape.geometry.getAttribute("position").count,
+    );
+    // Explicit options win, and only fromUserData merges the stored ones in.
+    expect(resolveClothOptions(cape, { fromUserData: true, density: 0.9 })).toMatchObject({
+      bendStiffness: 0.4,
+      density: 0.9,
+    });
+    expect(resolveClothOptions(cape, { density: 0.9 })).toEqual({ density: 0.9 });
+    const cloth = new SoftBody3D(cape, { bodyColliders: false, fromUserData: true });
+    scene.add(cloth);
+    expect(cloth.debug()).toMatchObject({ skinned: true, substeps: 3, maskSource: "array" });
+    // No stored settings: no options is an empty set, but asking for them is an error.
+    delete cape.userData.tn_cloth;
+    expect(resolveClothOptions(cape, undefined)).toEqual({});
+    expect(() => resolveClothOptions(cape, { fromUserData: true })).toThrow(/userData\.tn_cloth/);
+    cape.userData.tn_cloth = { options: { friction: 0.3 } }; // an object works as well as a string
+    expect(clothSettingsFromUserData(cape)?.options).toEqual({ friction: 0.3 });
   });
 
   it("starts the first step from the pose the character is in then, at rest, not the pose it had at construction", () => {
