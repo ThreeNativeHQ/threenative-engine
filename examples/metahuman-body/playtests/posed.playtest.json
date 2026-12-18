@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "name": "metahuman-body-posed",
+  "subject": "momentum",
+  "target": "web",
+  "viewport": {
+    "width": 640,
+    "height": 480
+  },
+  "warmupFrames": 10,
+  "artifacts": {
+    "screenshots": true
+  },
+  "steps": [
+    {
+      "kind": "input",
+      "label": "stride",
+      "press": "Space",
+      "holdTicks": 3,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "posed",
+      "waitTicks": 5,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "noRuntimeDiagnostics": true,
+      "runtimeReady": true
+    },
+    "visual": [
+      {
+        "region": {
+          "x": 180,
+          "y": 100,
+          "width": 280,
+          "height": 280,
+          "minNonblankPixelRatio": 0.02
+        }
+      }
+    ],
+    "resources": [
+      {
+        "id": "state",
+        "path": "vertices",
+        "equals": 73,
+        "changed": true
+      },
+      {
+        "id": "state",
+        "path": "deformationMetres",
+        "gte": 0.05,
+        "lte": 0.75,
+        "changed": true
+      }
+    ]
+  }
+}

@@ -155,7 +155,7 @@ option(TN_ENABLE_NATIVE_GLTF "Enable deprecated native C++ GLTF path (must remai
 option(TN_ENABLE_DRACO "Enable native Draco decoder when dependencies exist" OFF)
 option(TN_ENABLE_DEBUG_SERVER "Enable debug-server control surface" OFF)
 option(TN_ENABLE_NATIVE_PHYSICS "Enable the ThreeNative native Rapier ABI" OFF)
-option(TN_ENABLE_METAHUMAN "Enable the OpenRigLogic MetaHuman facial rig ABI" OFF)
+option(TN_ENABLE_METAHUMAN "Enable the OpenRigLogic and Momentum Human Rig ABIs" OFF)
 # The desktop UI layer: a transparent web view over the game surface, behind a C ABI.
 # Off by default and desktop-only — Android has its own host in Java, iOS has one in Swift, and a
 # game whose ui.renderer is "native" must link none of it.
@@ -1728,7 +1728,8 @@ if(TN_ENABLE_METAHUMAN)
     list(APPEND MYSTRAL_SOURCES
         src/metahuman/native_bindings.cpp
         src/metahuman/dna_interchange.cpp
-        src/metahuman/anyhair_bindings.cpp)
+        src/metahuman/anyhair_bindings.cpp
+        src/metahuman/mhr_solver.cpp)
 endif()
 
 if(TN_ENABLE_UI_OVERLAY)
@@ -2407,14 +2408,23 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
             BYPRODUCTS "${METAHUMAN_INTERCHANGE_FIXTURE}"
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../.."
             VERBATIM)
+        set(METAHUMAN_MHR_PROOF "${CMAKE_CURRENT_BINARY_DIR}/metahuman-mhr-proof.js")
+        add_custom_target(threenative-metahuman-mhr-proof
+            COMMAND ${TN_PNPM_EXECUTABLE} exec tsx packages/metahuman/scripts/build-native-mhr-proof.ts
+                "${METAHUMAN_MHR_PROOF}"
+            BYPRODUCTS "${METAHUMAN_MHR_PROOF}"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../.."
+            VERBATIM)
         add_executable(threenative-metahuman-bindings-test EXCLUDE_FROM_ALL
             tests/metahuman_bindings_test.cpp)
-        add_dependencies(threenative-metahuman-bindings-test threenative-metahuman-interchange-fixture)
+        add_dependencies(threenative-metahuman-bindings-test
+            threenative-metahuman-interchange-fixture threenative-metahuman-mhr-proof)
         target_link_libraries(threenative-metahuman-bindings-test PRIVATE mystral-runtime)
         target_include_directories(threenative-metahuman-bindings-test PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/src")
         target_compile_definitions(threenative-metahuman-bindings-test PRIVATE
             THREENATIVE_METAHUMAN_INTERCHANGE="${METAHUMAN_INTERCHANGE_FIXTURE}"
+            THREENATIVE_METAHUMAN_MHR_PROOF="${METAHUMAN_MHR_PROOF}"
             THREENATIVE_METAHUMAN_DNA="${CMAKE_CURRENT_SOURCE_DIR}/../metahuman/fixtures/synthetic.dna"
             THREENATIVE_METAHUMAN_VECTORS="${CMAKE_CURRENT_SOURCE_DIR}/../metahuman/fixtures/synthetic.vectors.json"
             THREENATIVE_METAHUMAN_REFERENCE="${CMAKE_CURRENT_SOURCE_DIR}/../metahuman/fixtures/synthetic.reference.json")

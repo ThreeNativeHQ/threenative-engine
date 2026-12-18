@@ -375,6 +375,10 @@ The application also uses the same revision's web/src/alembicExport.ts and types
 - Licence: Apache License, Version 2.0, Copyright (c) Meta Platforms, Inc. and affiliates
 - Used by: `@threenative/metahuman/body` (PRD-1005); the `momentum.fmr` archive staged on the
   Cloudflare R2 shared library is a modified representation of MHR's `rig.npz` and `lod0.npz`
+- Phase 3: `packages/metahuman/scripts/pack-momentum.py` adapts the MIT Humanoit
+  packer at `577032e` and stages Meta’s upstream Apache-2.0 license beside the local
+  archive. The native kernels in `packages/runtime-native/src/metahuman/mhr_solver.cpp`
+  evaluate the same MHR v1.2.2 data.
 - What was taken: the MHR v1.2.2 rig evaluation semantics (parameter transform, forward
   kinematics, pose-corrective MLP and blendshapes, linear blend skinning) and the rig/parameter
   names, as re-expressed in `packages/metahuman/src/body/momentum/`. No binary asset is

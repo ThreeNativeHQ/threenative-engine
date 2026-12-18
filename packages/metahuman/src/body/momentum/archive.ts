@@ -1,3 +1,4 @@
+import { Gunzip } from "fflate";
 import { MetaHumanAssetError, type MetaHumanErrorCode } from "../../errors.js";
 
 /**
@@ -463,8 +464,45 @@ async function gzipBytes(bytes: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await new Response(compressed).arrayBuffer());
 }
 
+// Native hosts have no Compression Streams API. fflate inflates without reserving
+// memory based on the untrusted GZIP trailer, so validate that trailer ourselves.
+function gunzipPortable(bytes: Uint8Array): Uint8Array {
+  if (bytes.length < 18) fail("TN_MH_FMR_TRUNCATED", "gzip header or trailer is missing");
+  const chunks: Uint8Array[] = [];
+  const decoder = new Gunzip((chunk) => {
+    if (chunk.length > 0) chunks.push(chunk);
+  });
+  decoder.onmember = () => fail("TN_MH_FMR_TABLE", "FMR1 expects a single gzip member");
+  decoder.push(bytes, true);
+  const length = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+  const trailer = new DataView(bytes.buffer, bytes.byteOffset + bytes.byteLength - 8, 8);
+  if (length !== trailer.getUint32(4, true))
+    fail("TN_MH_FMR_TRUNCATED", "gzip size trailer disagrees with the payload");
+
+  const crcTable = Uint32Array.from({ length: 256 }, (_, index) => {
+    let entry = index;
+    for (let bit = 0; bit < 8; bit += 1) entry = (entry >>> 1) ^ (0xedb88320 & -(entry & 1));
+    return entry;
+  });
+  let crc = 0xffffffff;
+  for (const chunk of chunks)
+    for (const byte of chunk) crc = (crc >>> 8) ^ Number(crcTable[(crc ^ byte) & 0xff]);
+  if ((crc ^ 0xffffffff) >>> 0 !== trailer.getUint32(0, true))
+    fail("TN_MH_FMR_TRUNCATED", "gzip checksum disagrees with the payload");
+
+  if (chunks.length === 1) return chunks[0] as Uint8Array;
+  const decoded = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    decoded.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return decoded;
+}
+
 async function gunzipBytes(bytes: Uint8Array): Promise<Uint8Array> {
   try {
+    if (typeof DecompressionStream !== "function") return gunzipPortable(bytes);
     const body = new Response(new Uint8Array(bytes)).body;
     if (body === null) fail("TN_MH_FMR_TRUNCATED", "this runtime cannot stream a gzip payload");
     const decompressed = body.pipeThrough(new DecompressionStream("gzip"));

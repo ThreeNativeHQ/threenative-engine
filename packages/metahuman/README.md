@@ -130,8 +130,7 @@ const block = readZmod(zmodBytes);
 ## Parametric body (Momentum Human Rig)
 
 `@threenative/metahuman/body` evaluates Meta's Apache-2.0 Momentum Human Rig v1.2.2 from a
-gzipped `FMR1` archive (`momentum.fmr`, distributed through the Cloudflare R2 shared library —
-no binary ships in git or npm): the exact sparse ReLU-MLP and RLE blendshape solver, 28 body
+gzipped `FMR1` archive (`momentum.fmr`): the exact sparse ReLU-MLP and RLE blendshape solver, 28 body
 sliders plus height, seven balanced poses, Catmull-Rom leg sculpting, 18-pass Laplacian crease
 fairing and watertight forefoot carving.
 
@@ -157,6 +156,19 @@ packages/metahuman/__tests__/mhr-rig.spec.ts packages/metahuman/__tests__/mhr-sc
 proves the solver against its dense reference vectors (0.012 mm vertex max, 0.002 mm RMS,
 0.001 mm joint max, 2e-6 quaternion error) and the sculpt, crease, forefoot and pose invariants.
 `packages/metahuman/scripts/synthetic-mhr.py` regenerates both fixtures.
+
+The desktop host runs the same body API with `TN_ENABLE_METAHUMAN` enabled. It accepts the
+same archive and throws `TN_NATIVE_MHR_MISSING` when the runtime lacks the native evaluator.
+
+Stage an archive from the official Meta MHR v1.2.2 common and LOD 0 inputs with Python and NumPy.
+The dry run checks the 25,000,000-byte cap and writes a local manifest for a passing archive.
+
+```sh
+python3 packages/metahuman/scripts/pack-momentum.py --source /path/to/mhr-assets --out /path/to/staging --dry-run
+```
+
+The exact LOD 0 pack currently exceeds the catalog cap. Staging keeps the upstream license
+with approved-size output and performs no network operations.
 
 ## Hybrid hair grooms
 

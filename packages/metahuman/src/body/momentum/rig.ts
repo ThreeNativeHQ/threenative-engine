@@ -1,4 +1,5 @@
 import { MetaHumanAssetError } from "../../errors.js";
+import { createNativeMomentumRig } from "../../native/mhr.js";
 import type { IMomentumArchive } from "./archive.js";
 
 /** Joint count of MHR v1.2.2: 127 joints, each a position, an xyzw quaternion and a scale. */
@@ -88,6 +89,8 @@ function mulQ(
  * upstream Humanoit solver: read a frame before evaluating the next one.
  */
 export function createMomentumRig(archive: IMomentumArchive): IMomentumRig {
+  const native = createNativeMomentumRig(archive);
+  if (native) return native;
   const { base, weights, jointIds, inverse, nnRow, nnCol, nnData, paramData, paramRow, paramCol } =
     archive;
   const { preRot, parents, offset } = archive;

@@ -8,13 +8,17 @@
 #include "native_bindings.h"
 
 #include "dna_interchange.h"
+#include "mhr_solver.h"
 
 #include "mystral/js/engine.h"
 #include "tn_riglogic.h"
 
 #include <cmath>
 #include <cstdint>
+#include <stdexcept>
 #include <string>
+#include <string_view>
+#include <tuple>
 #include <vector>
 
 #ifndef THREENATIVE_OPENRIGLOGIC_COMMIT
@@ -98,6 +102,84 @@ bool isBuiltinOf(js::Engine *engine, js::JSValueHandle value, const char *expect
     return false;
   const auto name = engine->getProperty(constructor, "name");
   return engine->isString(name) && engine->toString(name) == expected;
+}
+
+// Inspect every JS object before acquiring any native pointers: property getters
+// may run JS. Once checked, the synchronous kernel never calls back into JS.
+template <typename... Types, typename Kernel>
+js::JSValueHandle callMhr(js::Engine* engine, const std::vector<js::JSValueHandle>& args,
+                          const std::array<const char*, sizeof...(Types)>& names, Kernel kernel) {
+    try {
+        for (size_t i = 0; i < names.size(); ++i) {
+            if (!isBuiltinOf(engine, args[i], names[i]))
+                throw std::invalid_argument("expected Momentum typed arrays");
+        }
+        size_t index = 0;
+        auto buffer = [&](auto tag) {
+            size_t size = 0;
+            const auto* data = engine->getArrayBufferData(args[index++], &size);
+            if (data == nullptr && size != 0)
+                throw std::invalid_argument("unreadable buffer");
+            return mhr::Buffer<decltype(tag)>(data, size);
+        };
+        return std::apply(kernel, std::tuple{buffer(Types{})...});
+    } catch (const std::exception& error) {
+        return fail(engine, std::string("TN_NATIVE_MHR_ARGUMENT: ") + error.what());
+    }
+}
+
+void installMhr(js::Engine* engine, js::JSValueHandle metahumanHost) {
+    auto host = engine->newObject();
+    engine->setProperty(host, "requiresZeroOffset",
+                        engine->newBoolean(std::string_view(engine->getName()) == "JavaScriptCore"));
+    engine->setProperty(
+        host, "state", engine->newFunction("state", [engine](void*, const std::vector<js::JSValueHandle>& args) {
+            if (args.size() != 12 || !engine->isNumber(args[10]) || !engine->isBoolean(args[11]))
+                return fail(engine, "TN_NATIVE_MHR_ARGUMENT: expected state tables, scale and correctives");
+            const auto scale = engine->toNumber(args[10]);
+            const auto correctives = engine->toBoolean(args[11]);
+            return callMhr<float, int16_t, float, float, uint16_t, uint16_t, float, uint16_t, uint16_t, float>(
+                engine, args,
+                {"Float32Array", "Int16Array", "Float32Array", "Float32Array", "Uint16Array", "Uint16Array",
+                 "Float32Array", "Uint16Array", "Uint16Array", "Float32Array"},
+                [&](auto params, auto parents, auto offsets, auto preRot, auto paramRow, auto paramCol, auto paramData,
+                    auto nnRow, auto nnCol, auto nnData) {
+                    const auto result = mhr::state(params, parents, offsets, preRot, {paramRow, paramCol, paramData},
+                                                   {nnRow, nnCol, nnData}, scale, correctives);
+                    return engine->newArrayBuffer(reinterpret_cast<const uint8_t*>(result.data()),
+                                                  result.size() * sizeof(double));
+                });
+        }));
+    engine->setProperty(
+        host, "blend", engine->newFunction("blend", [engine](void*, const std::vector<js::JSValueHandle>& args) {
+            if (args.size() != 7)
+                return fail(engine, "TN_NATIVE_MHR_ARGUMENT: expected blendshape tables and coefficients");
+            return callMhr<float, float, uint32_t, uint32_t, int16_t, float, double>(
+                engine, args,
+                {"Float32Array", "Float32Array", "Uint32Array", "Uint32Array", "Int16Array", "Float32Array",
+                 "Float64Array"},
+                [&](auto base, auto scales, auto offsets, auto ranges, auto values, auto identity, auto expression) {
+                    const auto result = mhr::blend(base, {scales, offsets, ranges, values}, identity, expression);
+                    return engine->createFloat32Array(result.data(), result.size());
+                });
+        }));
+    engine->setProperty(
+        host, "skin", engine->newFunction("skin", [engine](void*, const std::vector<js::JSValueHandle>& args) {
+            if (args.size() != 12)
+                return fail(engine, "TN_NATIVE_MHR_ARGUMENT: expected skinning and pose tables");
+            return callMhr<float, double, double, double, float, float, uint8_t, double, float, uint32_t, uint32_t,
+                           int16_t>(
+                engine, args,
+                {"Float32Array", "Float64Array", "Float64Array", "Float64Array", "Float32Array", "Float32Array",
+                 "Uint8Array", "Float64Array", "Float32Array", "Uint32Array", "Uint32Array", "Int16Array"},
+                [&](auto input, auto joints, auto rotations, auto scales, auto inverse, auto weights, auto ids,
+                    auto hidden, auto poseScales, auto offsets, auto ranges, auto values) {
+                    const auto result = mhr::skin(input, joints, rotations, scales, inverse, weights, ids, hidden,
+                                                  {poseScales, offsets, ranges, values});
+                    return engine->createFloat32Array(result.data(), result.size());
+                });
+        }));
+    engine->setProperty(metahumanHost, "mhr", host);
 }
 
 /** The `id` and a `kind` selector, which every counting and naming call shares. */
@@ -316,6 +398,7 @@ bool initializeNativeMetaHumanBindings(js::Engine *engine) {
             return engine->newNumber(tn_rl_live_count());
           }));
 
+  installMhr(engine, metahumanHost);
   engine->setProperty(nativeHost, "metahuman", metahumanHost);
   return engine->setGlobalProperty("__THREENATIVE_NATIVE__", nativeHost);
 }

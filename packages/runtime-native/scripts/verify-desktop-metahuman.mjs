@@ -68,6 +68,8 @@ function runMetaHumanBindings() {
   if (!log.includes("native metahuman DNA/state parity passed"))
     throw new Error(`metahuman interchange proof did not report a pass:
 ${log}`);
+  if (!log.includes("native metahuman MHR parity passed"))
+    throw new Error(`native MHR proof did not report a pass:\n${log}`);
   if (!log.includes(passLine))
     throw new Error(`metahuman bindings proof did not report a pass:\n${log}`);
   for (const report of [

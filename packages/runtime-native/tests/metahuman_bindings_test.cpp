@@ -403,6 +403,22 @@ int main() {
   }
   if (!detail.empty()) std::cout << "native metahuman " << detail << '\n';
 
+  std::string mhrScript;
+  if (!readFile(THREENATIVE_METAHUMAN_MHR_PROOF, mhrScript)) {
+      std::cerr << "synthetic MHR parity script is missing\n";
+      return 1;
+  }
+  raw->setGlobalProperty("__tnMhrReport", raw->getGlobalProperty("__tnReport"));
+  report.clear();
+  engine->evalWithResult(mhrScript.c_str(), "metahuman_mhr_proof.js");
+  if (engine->hasException() || report.find("MHR parity passed") != 0) {
+      std::cerr << "the MHR parity script did not reach its report";
+      if (engine->hasException())
+          std::cerr << ": " << engine->getException();
+      std::cerr << '\n';
+      return 1;
+  }
+  std::cout << "native metahuman " << report << '\n';
   std::cout << "native metahuman DNA/state parity passed\n";
   std::cout << "native metahuman bindings passed\n";
   return 0;
