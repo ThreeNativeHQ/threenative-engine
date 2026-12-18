@@ -89,6 +89,7 @@ interface IViteServer extends IAssetLibraryServer {
 
 const ENTRY = "virtual:tn-asset-library/entry";
 const STORY = "virtual:tn-asset-library/story/";
+const CLOTH = "virtual:tn-asset-library/cloth";
 const RESOLVED = "\0tn-asset-library/";
 
 /** The prebuilt client: beside this module in `dist`, or the package's `dist` when run from source. */
@@ -480,6 +481,7 @@ export function createAssetLibraryPlugin(
       order: "pre",
       async handler(source, importer) {
         if (source === ENTRY) return `${RESOLVED}entry`;
+        if (source === CLOTH) return `${RESOLVED}cloth`;
         if (source.startsWith(STORY))
           return RESOLVED + source.slice("virtual:tn-asset-library/".length);
         // The shell draws with upstream three's WebGLRenderer, which the Wasm engine does not bind:
@@ -518,6 +520,12 @@ export function createAssetLibraryPlugin(
           `await import(${JSON.stringify(`/@fs${path.join(dir, "client.js")}`)});`,
         ].join("\n");
       }
+      if (id === `${RESOLVED}cloth`)
+        // Imported here, in the game's own module graph, so core and the glTF loader are the game's.
+        return `import * as core from "@threenative/core";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { mountCloth } from ${JSON.stringify(`/@fs${path.join(dir, "cloth-frame.js")}`)};
+await mountCloth({ core, GLTFLoader }).catch((error) => parent.postMessage({ type: "tn-cloth:error", error: String(error?.message ?? error) }, "*"));`;
       if (id.startsWith(`${RESOLVED}story/`)) {
         const file = decodeURIComponent(id.slice(`${RESOLVED}story/`.length).replace(/\.js$/u, ""));
         if (VFX_PATH.test(file)) {
@@ -571,7 +579,7 @@ if (import.meta.hot) import.meta.hot.accept(${spec}, (next) => next && handle.re
         return handler;
       })();
       attached = ready;
-      const html = (page: "index.html" | "story.html", entry: string) =>
+      const html = (page: "index.html" | "story.html" | "cloth.html", entry: string) =>
         readFileSync(path.join(dir, page), "utf8")
           .replaceAll("%BASE%", mount)
           .replace("%STYLE%", () => readFileSync(path.join(dir, "client.css"), "utf8"))
@@ -609,6 +617,13 @@ if (import.meta.hot) import.meta.hot.accept(${spec}, (next) => next && handle.re
                 html("index.html", `/@id/${ENTRY}`),
               ),
             );
+            return true;
+          }
+          if (rest === "cloth.html") {
+            // The Cloth Lab frame, mounted by a virtual module so it draws with the game's own three and core.
+            const page = html("cloth.html", `/@id/${CLOTH}`);
+            res.setHeader("content-type", "text/html");
+            res.end(await server.transformIndexHtml(url.pathname + url.search, page));
             return true;
           }
           if (rest === "story.html") {

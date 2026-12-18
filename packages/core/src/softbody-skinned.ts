@@ -165,7 +165,49 @@ export interface ISkinnedSoftBody3DOptions {
   readonly readbackEveryFrames?: number;
   /** Copies of the GPU state kept in flight for `takeSamples()`; default 1, the gameplay path. */
   readonly readbackInFlight?: number;
+  /**
+   * Take the settings the Dev Dashboard's Cloth Lab wrote into the mesh's `userData.tn_cloth` (a
+   * glTF node's `extras`, set from Blender with the lab's script). Any option given here wins over
+   * the stored one. Omitting the options argument altogether reads `userData.tn_cloth` the same way.
+   */
+  readonly fromUserData?: boolean;
 }
+
+/**
+ * The Cloth Lab's export, as it rides on a mesh in `userData.tn_cloth`. `model`, `clip` and
+ * `moveSpeed` describe the lab view only; `clothBones` and `options` are what the solver takes.
+ */
+export interface ISoftBodyClothSettings {
+  readonly model?: string;
+  readonly mesh?: string;
+  /** Names of the bones that move the cloth: a vertex with no weight on them follows the skin. */
+  readonly clothBones?: readonly string[];
+  readonly clip?: string;
+  readonly moveSpeed?: number;
+  /** Only the values that differ from the engine defaults. */
+  readonly options?: Partial<ISkinnedSoftBody3DOptions>;
+}
+
+/** The solver options a lab export may carry: the ones that change look and feel. */
+export const CLOTH_LAB_OPTION_KEYS = [
+  "substeps",
+  "iterations",
+  "stretchStiffness",
+  "bendStiffness",
+  "damping",
+  "gravity",
+  "wind",
+  "drag",
+  "lift",
+  "fluidDensity",
+  "density",
+  "velocityScale",
+  "angularVelocityScale",
+  "colliderThickness",
+  "friction",
+  "tethers",
+  "tetherSlack",
+] as const;
 
 function boneTable(mesh: SkinnedMesh): Float32Array {
   const table = mesh.skeleton.boneMatrices;
@@ -205,8 +247,81 @@ export function skinnedWorldPosition(mesh: SkinnedMesh, vertex: number, out: Vec
   return out.copy(sum).applyMatrix4(mesh.bindMatrixInverse).applyMatrix4(mesh.matrixWorld);
 }
 
+/**
+ * The cloth mask for a set of bones: 1 (follows the skin) for a vertex with no weight on any of the
+ * named bones, 0 (simulates) for the rest. Binary on purpose: a partial mask puts every bone of the
+ * blended vertices among the pins, and the pins take at most `MAX_PIN_BONES`. A weight at or below
+ * 1e-3 counts as none, as it does for the pins.
+ * @situation pick which part of a rigged mesh is cloth from its bone names
+ * @example const cloth = clothMaskFromBones(capeSkinnedMesh, ["CapeL0", "CapeC0", "CapeR0"]); new SoftBody3D(capeSkinnedMesh, { cloth });
+ */
+export function clothMaskFromBones(mesh: SkinnedMesh, boneNames: Iterable<string>): Float32Array {
+  const names = new Set(boneNames);
+  const index = mesh.geometry.getAttribute("skinIndex");
+  const weight = mesh.geometry.getAttribute("skinWeight");
+  if (index === undefined || weight === undefined)
+    throw new Error("clothMaskFromBones needs skinIndex and skinWeight attributes.");
+  const bones = mesh.skeleton.bones;
+  const mask = new Float32Array(index.count).fill(1);
+  for (let v = 0; v < index.count; v++)
+    for (let k = 0; k < 4; k++) {
+      const bone = bones[index.getComponent(v, k)];
+      if (bone !== undefined && names.has(bone.name) && weight.getComponent(v, k) > MIN_BONE_WEIGHT)
+        mask[v] = 0;
+    }
+  return mask;
+}
+
+/**
+ * @internal The lab settings stored on a mesh, or undefined. `userData.tn_cloth` is a JSON string
+ * (what Blender writes) or an object; the options keep only the lab's own keys, and a boolean that
+ * Blender stored as 0 or 1 is read as a boolean.
+ */
+export function clothSettingsFromUserData(mesh: SkinnedMesh): ISoftBodyClothSettings | undefined {
+  // biome-ignore lint/style/useNamingConvention: the key is the Blender custom property name.
+  const stored: unknown = (mesh.userData as { tn_cloth?: unknown }).tn_cloth;
+  if (stored === undefined || stored === null) return undefined;
+  const parsed = (typeof stored === "string" ? JSON.parse(stored) : stored) as Record<
+    string,
+    unknown
+  >;
+  if (typeof parsed !== "object" || parsed === null)
+    throw new Error(`SoftBody3D: ${mesh.name}.userData.tn_cloth must be a JSON object.`);
+  const given = (parsed.options ?? {}) as Record<string, unknown>;
+  const options: Record<string, unknown> = {};
+  for (const key of CLOTH_LAB_OPTION_KEYS) {
+    const value = given[key];
+    if (value === undefined) continue;
+    options[key] = key === "tethers" ? value === true || value === 1 : value;
+  }
+  return { ...(parsed as object), options } as ISoftBodyClothSettings;
+}
+
+/**
+ * @internal The options a skinned `SoftBody3D` runs with: the ones given, or, when none were given or
+ * `fromUserData` is true, the mesh's stored lab settings with the cloth mask built from its bones.
+ */
+export function resolveClothOptions(
+  mesh: SkinnedMesh,
+  given: ISkinnedSoftBody3DOptions | undefined,
+): ISkinnedSoftBody3DOptions {
+  if (given !== undefined && given.fromUserData !== true) return given;
+  const stored = clothSettingsFromUserData(mesh);
+  if (stored === undefined) {
+    if (given === undefined) return {};
+    throw new Error(
+      `SoftBody3D fromUserData: ${mesh.name || "the mesh"} has no userData.tn_cloth.`,
+    );
+  }
+  const mask =
+    stored.clothBones === undefined ? {} : { cloth: clothMaskFromBones(mesh, stored.clothBones) };
+  return { ...stored.options, ...mask, ...given };
+}
+
 /** @internal Up to this many bones move the pinned vertices (unrolled at constant indices). */
 export const MAX_PIN_BONES = 8;
+/** A skin weight at or below this does not make a bone a pin or a cloth bone: exporters leave quantised dust (1e-4) on neighbouring bones. */
+const MIN_BONE_WEIGHT = 1e-3;
 /** Unreal's FPhysAssetCreateParams::MinBoneSize, 20 cm, in metres. */
 const MIN_BONE_SIZE = 0.2;
 /** @internal Up to this many body capsules (unrolled at constant indices). */
@@ -460,6 +575,8 @@ export function buildTethers(
  * at least 24 skin vertices, longest-weighted first. Each radius stops `clearance` short of every point
  * in `clearOf` (the cloth's rest world positions). The skinned `SoftBody3D` calls it with its own rest
  * pose and collision thickness, so a probe that calls it the same way reads the solver's capsules.
+ * `clothBones` are the cloth's own simulated bones: no capsule rides them, because a capsule glued to the
+ * bones that move the cloth (an outline shell skinned to the same cape bones) would push the cloth away from itself.
  * @situation measure the body capsules a cape or skirt collides with
  * @situation check whether cloth is inside a skinned character's body
  * @example const capsules = measureBodyCapsules(capeSkinnedMesh); // [{ bone, start, end, radius }, ...]
@@ -469,6 +586,7 @@ export function measureBodyCapsules(
   maxCapsules = MAX_BODY_CAPSULES,
   clearOf: ArrayLike<number> = [],
   clearance = 0,
+  clothBones: ReadonlySet<Object3D> = new Set(),
 ): ISoftBodyCapsule[] {
   let top: Object3D = source;
   while (top.parent !== null) top = top.parent;
@@ -492,7 +610,7 @@ export function measureBodyCapsules(
       for (let k = 1; k < 4; k++)
         if (skinWeight.getComponent(v, k) > skinWeight.getComponent(v, lane)) lane = k;
       const bone = body.skeleton.bones[skinIndex.getComponent(v, lane)];
-      if (bone === undefined) continue;
+      if (bone === undefined || clothBones.has(bone)) continue;
       skinnedWorldPosition(body, v, point);
       const list = byBone.get(bone) ?? [];
       list.push(point.clone());
@@ -675,6 +793,8 @@ function rotate(q: Node<"vec4">, v: Node<"vec3">): Node<"vec3"> {
 
 export interface ISkinnedClothState {
   readonly positions: StorageBufferNode<"vec3">;
+  /** World-space, unnormalised vertex normal of a welded particle, from the simulated positions. */
+  readonly normalAt: (vertex: Node<"uint">) => Node<"vec3">;
   readonly originalToUnique: StorageBufferNode<"uint">;
   readonly nodes: readonly ComputeNode[];
   readonly uniqueVertexCount: number;
@@ -691,6 +811,8 @@ export interface ISkinnedClothState {
   readonly wind: Vector3;
   /** True when no `wind` option was given: the cloth reads the scene's `WindField3D`s each step. */
   readonly windFromScene: boolean;
+  /** @internal The per-step carry uniforms; element 3 is (teleport, rest-on-GPU, 0, 0). */
+  readonly carry: UniformArrayNode<"vec4">;
   /** Uploads this step's bone, capsule and carry uniforms, then dispatches the carry and every substep. */
   step(dispatch: (nodes: readonly ComputeNode[]) => void, sample?: Float32Array): void;
   requestReset(): void;
@@ -759,6 +881,9 @@ export function createSkinnedCloth(
     throw new Error("SoftBody3D skinned cloth needs a skeleton with bones.");
 
   source.updateWorldMatrix(true, true);
+  // The skeleton's bones need not be the mesh's descendants: bring every bone to its current pose, or the
+  // rest pose below is measured from stale bone matrices.
+  for (const bone of bones) bone.updateWorldMatrix(true, false);
   source.skeleton.update();
   // Leaf-bone rule for the auto mask: a vertex skinned only to bones without bone children simulates.
   const leaf = (vertex: number): boolean => {
@@ -822,7 +947,7 @@ export function createSkinnedCloth(
     const original = firstOriginal[v] as number;
     for (let k = 0; k < 4; k++) {
       const w = skinWeight.getComponent(original, k);
-      if (w <= 0) continue;
+      if (w <= MIN_BONE_WEIGHT) continue;
       const boneIndex = skinIndex.getComponent(original, k);
       let slot = slotOf.get(boneIndex);
       if (slot === undefined) {
@@ -839,12 +964,23 @@ export function createSkinnedCloth(
   }
   const pinBoneIndices = [...slotOf.keys()];
 
+  // The cloth's own rig: every bone that moves a free vertex. Never a body collider.
+  const clothBones = new Set<Object3D>();
+  for (let v = 0; v < sourceMask.length; v++) {
+    if ((sourceMask[v] as number) >= 1) continue;
+    for (let k = 0; k < 4; k++) {
+      if (skinWeight.getComponent(v, k) <= MIN_BONE_WEIGHT) continue;
+      const bone = bones[skinIndex.getComponent(v, k)];
+      if (bone !== undefined) clothBones.add(bone);
+    }
+  }
+
   // Body capsules.
   const capsules: readonly ISoftBodyCapsule[] =
     options.bodyColliders === false
       ? []
       : options.bodyColliders === undefined || options.bodyColliders === "auto"
-        ? measureBodyCapsules(source, MAX_BODY_CAPSULES, world, thicknessValue)
+        ? measureBodyCapsules(source, MAX_BODY_CAPSULES, world, thicknessValue, clothBones)
         : options.bodyColliders;
   if (capsules.length > MAX_BODY_CAPSULES)
     throw new Error(
@@ -1055,6 +1191,22 @@ export function createSkinnedCloth(
     });
     return aero;
   };
+
+  // World-space vertex normal from the simulated positions: the area-weighted sum of the face normals
+  // around the welded particle, wound as the source mesh is. Welded seams share one smooth normal.
+  const normalAt = (vertex: Node<"uint">): Node<"vec3"> =>
+    Fn(() => {
+      const sum = vec3(0).toVar();
+      const triangleCount = infoBuffer.element(vertex).w;
+      Loop({ type: "uint", start: 0, end: maxTriangles }, ({ i }) => {
+        If(float(i).lessThan(triangleCount), () => {
+          const t = triangleBuffer.element(vertex.mul(maxTriangles).add(i));
+          const x0 = x.element(t.x.toUint());
+          sum.addAssign(cross(x.element(t.y.toUint()).sub(x0), x.element(t.z.toUint()).sub(x0)));
+        });
+      });
+      return sum;
+    })();
 
   // Semi-implicit step of one particle: gravity and aerodynamics, damping, then the kinematic blend.
   const predict = (
@@ -1336,8 +1488,34 @@ export function createSkinnedCloth(
     });
   };
 
+  // The cloth is built where the character stood at construction, but its first step runs wherever the
+  // game then placed, scaled or animated it (a loader builds the cloth, a later frame spawns the
+  // character). Particles left at the old pose sit far from the pins, which are skinned at the new one:
+  // the tethers and the pins turn that gap into velocity and the cloth blows up. So the first step
+  // re-measures the rest pose where the character is now and starts every particle there, at rest.
+  const syncRestPose = () => {
+    for (const bone of bones) bone.updateWorldMatrix(true, false);
+    source.skeleton.update();
+    reference.matrixWorld.decompose(refPosition, refQuaternion, refScale);
+    inverseRef.copy(refQuaternion).invert();
+    const buffers = [x, pA, pB].map((node) => node.value.array as Float32Array);
+    const rest = restRefMassBuffer.value.array as Float32Array;
+    for (let v = 0; v < vertexCount; v++) {
+      skinnedWorldPosition(source, firstOriginal[v] as number, point);
+      for (const array of buffers) point.toArray(array, v * 3);
+      point
+        .sub(refPosition)
+        .applyQuaternion(inverseRef)
+        .toArray(rest, v * 4);
+    }
+    (velocity.value.array as Float32Array).fill(0);
+    for (const node of [x, pA, pB, velocity, restRefMassBuffer]) node.value.needsUpdate = true;
+  };
+
   const state: ISkinnedClothState = {
     positions: x,
+    carry,
+    normalAt,
     originalToUnique,
     nodes:
       singleKernel === undefined
@@ -1405,6 +1583,12 @@ export function createSkinnedCloth(
       }
       source.updateWorldMatrix(true, false);
       reference.updateWorldMatrix(true, false);
+      // The first step also puts every particle at rest on the GPU, the path reset() takes. The CPU
+      // copy syncRestPose writes does not reach storage buffers that the warm-up compute already
+      // owns on a real GPU: without this, the particles start at the construction pose, far from
+      // their pins, and the tethers fling them onto a sphere.
+      const firstStep = first;
+      if (first) syncRestPose();
       writeBones(1);
       writeCapsules(1);
       reference.matrixWorld.decompose(nowPosition, nowQuaternion, refScale);
@@ -1485,7 +1669,12 @@ export function createSkinnedCloth(
         carryOut.translation.z,
         0,
       );
-      (carry.array[3] as Vector4).set(teleport ? 1 : 0, pendingReset !== undefined ? 1 : 0, 0, 0);
+      (carry.array[3] as Vector4).set(
+        teleport ? 1 : 0,
+        pendingReset !== undefined || firstStep ? 1 : 0,
+        0,
+        0,
+      );
       (carry.array[4] as Vector4).set(
         nowQuaternion.x,
         nowQuaternion.y,

@@ -1,17 +1,30 @@
-import { type BufferGeometry, Matrix4, Mesh, type SkinnedMesh, Vector3, Vector4 } from "three";
+import {
+  type BufferGeometry,
+  type Material,
+  Matrix4,
+  Mesh,
+  type SkinnedMesh,
+  Vector3,
+  Vector4,
+} from "three";
 import {
   Fn,
   If,
   Loop,
+  cameraViewMatrix,
   exp,
   instanceIndex,
   instancedArray,
   length,
+  normalize,
+  transformDirection,
   uniform,
   uniformArray,
+  varying,
   vec3,
   vertexIndex,
 } from "three/tsl";
+import { MeshPhysicalNodeMaterial, MeshStandardNodeMaterial } from "three/webgpu";
 import type {
   ComputeNode,
   Node,
@@ -27,6 +40,7 @@ import {
   type ISkinnedSoftBody3DOptions,
   type SoftBodyResetCause,
   createSkinnedCloth,
+  resolveClothOptions,
 } from "./softbody-skinned.js";
 import {
   type IClothReferenceOptions,
@@ -111,13 +125,28 @@ function vector(name: string, value: readonly [number, number, number]): Vector3
   );
 }
 
+/**
+ * The cloth's own node material. A node material is cloned; a plain standard or physical material
+ * (what GLTFLoader gives every GLB) becomes its node twin, every value copied from the game's own
+ * material and none chosen here. Any other material is rejected.
+ */
 function nodeMaterial(mesh: Mesh): NodeMaterial {
-  if (
-    Array.isArray(mesh.material) ||
-    (mesh.material as { readonly isNodeMaterial?: boolean }).isNodeMaterial !== true
-  )
-    throw new Error("SoftBody3D mesh must use one game-owned Three.js node material.");
-  return mesh.material.clone() as NodeMaterial;
+  const material = mesh.material as Material | Material[];
+  if (!Array.isArray(material)) {
+    const flags = material as {
+      readonly isNodeMaterial?: boolean;
+      readonly isMeshPhysicalMaterial?: boolean;
+      readonly isMeshStandardMaterial?: boolean;
+    };
+    if (flags.isNodeMaterial === true) return material.clone() as NodeMaterial;
+    const Twin: (new () => NodeMaterial) | undefined = flags.isMeshPhysicalMaterial
+      ? MeshPhysicalNodeMaterial
+      : flags.isMeshStandardMaterial
+        ? MeshStandardNodeMaterial
+        : undefined;
+    if (Twin !== undefined) return new Twin().copy(material as never) as NodeMaterial;
+  }
+  throw new Error("SoftBody3D mesh must use one game-owned Three.js node material.");
 }
 
 function storageBuffers(topology: IClothTopology): IClothBuffers {
@@ -329,7 +358,7 @@ function clothPass(options: {
  * @situation simulate a deforming surface while keeping one edge pinned
  * @situation simulate cloth sails blowing in the wind
  * @situation make cloth sails billow in wind on a ship
- * @constraint the mesh must use one Three.js node material and contain complete triangles
+ * @constraint the mesh must use one Three.js node material, or a MeshStandardMaterial or MeshPhysicalMaterial as GLTFLoader gives (converted to its node material), and contain complete triangles
  * @constraint pinned, stiffness, damping, gravity, and wind are required game-owned inputs
  * @constraint Pixel 8 steady upper bound for the shipped 45-vertex pennant with readback every two frames: whole-starter update p95 4.66 ms, render p95 3.56 ms, and GPU timer 0.05 ms across three 300-frame final-rung windows at 552x248 with 4x MSAA; these whole-scene numbers are not isolated solver cost
  * @override timeStep follows the engine 1/60-second convention unless the game overrides it
@@ -350,6 +379,9 @@ function clothPass(options: {
  * @override extremeDeformationEdgeRatio resets the cloth when an edge stretches past this ratio (off, as in Unreal); needs readbackEveryFrames
  * @override stretchStiffness (1), bendStiffness (0.25), damping (≈0.603 /s, Chaos 0.01 per 60 Hz step), drag and lift (0.035, Chaos per-triangle), fluidDensity (1.225), density (0.35 kg/m²), tetherSlack (0), colliderThickness (0.01 m), friction (0.8), tethers (true), hideSource (true)
  * @example const cape = ctx.add(new SoftBody3D(capeSkinnedMesh, { cloth: "color.r" }));
+ * @situation tune a cape in the Dev Dashboard Cloth Lab and ship its settings with the model
+ * @override fromUserData (or no options at all) reads the Cloth Lab's export from the mesh's userData.tn_cloth, which Blender writes into the glTF node's extras
+ * @example const cape = ctx.add(new SoftBody3D(capeSkinnedMesh)); // settings and cloth bones come from capeSkinnedMesh.userData.tn_cloth
  */
 export class SoftBody3D extends Mesh<BufferGeometry, NodeMaterial> implements IComputeDriven {
   readonly processCadence = "fixed" as const;
@@ -373,13 +405,20 @@ export class SoftBody3D extends Mesh<BufferGeometry, NodeMaterial> implements IC
 
   constructor(mesh: Mesh, options: ISoftBody3DOptions);
   constructor(mesh: SkinnedMesh, options?: ISkinnedSoftBody3DOptions);
-  constructor(mesh: Mesh, input: ISoftBody3DOptions | ISkinnedSoftBody3DOptions = {}) {
+  constructor(mesh: Mesh, input?: ISoftBody3DOptions | ISkinnedSoftBody3DOptions) {
     if ((mesh as SkinnedMesh).isSkinnedMesh === true) {
-      const skinnedOptions = input as ISkinnedSoftBody3DOptions;
+      const skinnedOptions = resolveClothOptions(
+        mesh as SkinnedMesh,
+        input as ISkinnedSoftBody3DOptions | undefined,
+      );
       const material = nodeMaterial(mesh);
       const skinned = createSkinnedCloth(mesh as SkinnedMesh, skinnedOptions);
-      material.positionNode = skinned.positions.element(
-        skinned.originalToUnique.element(vertexIndex),
+      const unique = skinned.originalToUnique.element(vertexIndex);
+      material.positionNode = skinned.positions.element(unique);
+      // The positions are world space and the node's own matrix is identity, so the bind-pose normals
+      // the geometry carries are wrong the moment the cloth moves: shade from the simulated surface.
+      material.normalNode = normalize(
+        varying(transformDirection(skinned.normalAt(unique), cameraViewMatrix)),
       );
       super(mesh.geometry, material);
       this.#ownedMaterial = material;
@@ -412,7 +451,7 @@ export class SoftBody3D extends Mesh<BufferGeometry, NodeMaterial> implements IC
       this.addEventListener("removed", this.#onRemoved);
       return;
     }
-    const options = input as ISoftBody3DOptions;
+    const options = (input ?? {}) as ISoftBody3DOptions;
     const topology = buildClothTopology(mesh.geometry, options);
     const gravity = vector("gravity", options.gravity);
     const wind = vector("wind", options.wind);

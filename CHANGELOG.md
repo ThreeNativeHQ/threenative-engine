@@ -11,6 +11,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The Dev Dashboard has a Cloth section (Cloth Lab) for any rigged model in the project: pick the skinned
+  mesh and the cloth bones, play a clip with the body really moving, tune every look-and-feel option of a
+  skinned `SoftBody3D` against its engine default, and copy the settings as JSON for an agent or as a
+  Blender script. Core adds `clothMaskFromBones(mesh, boneNames)` (a binary mask: 1 where a vertex has no
+  weight on the named bones) and `ISoftBodyClothSettings`. `new SoftBody3D(skinnedMesh)` with no options,
+  or `{ fromUserData: true }`, reads the lab's export from `mesh.userData.tn_cloth`, which Blender writes
+  into the glTF node's `extras`.
+
 - Core adds `applyEnvironment(scene, renderer, config)` and `applyTriplanarUvs(geometry, scale)`
   (PRD-973). The first sets sky, fog, sun, hemisphere light, IBL, exposure and the `WorldEnvironment`
   post chain from one config, takes every look value from the game, and restores the scene on
@@ -96,6 +104,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- `@threenative/core`'s `measureBodyCapsules` takes an optional fifth argument, `clothBones`: the
+  bones that move the cloth, which never get a capsule. `SoftBody3D` passes every bone that moves a free
+  cloth vertex. Existing calls keep the same capsules.
 - `@threenative/core`'s `ctx.assets.memo` takes an optional trailing `options?: IMemoOptions`
   (PRD-993): `identity` adds content, version, seed, params and layout to the key, and `bypass`
   forces a rebuild for paired measurements. Existing two-argument calls keep the build-identity key
@@ -139,6 +150,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ever did — keeps the identical copies its kit already ships.
 
 ### Fixed
+
+- Skinned `SoftBody3D` cloth (a cape on a GLB character): it no longer collides with capsules measured
+  from a mesh skinned to its own bones, which inflated it; its first step starts at rest where the
+  character stands then, not where it stood when the cloth was built; a plain `MeshStandardMaterial` or
+  `MeshPhysicalMaterial` from `GLTFLoader` is converted to its node twin instead of throwing; the
+  material's normals follow the simulated surface; and skin weights of 1e-3 or less no longer count
+  toward the 8 pin bones.
 
 - A GPU with ETC2 and no BC (an ARM Chromebook) no longer stops the launch with
   `TN_ASSETS_KTX2_UNSUPPORTED` on the default engine. The engine now reports

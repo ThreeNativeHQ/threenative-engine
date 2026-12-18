@@ -2078,6 +2078,21 @@
     },
     {
       "aliases": [],
+      "constraints": [],
+      "example": "const cloth = clothMaskFromBones(capeSkinnedMesh, [\"CapeL0\", \"CapeC0\", \"CapeR0\"]); new SoftBody3D(capeSkinnedMesh, { cloth });",
+      "importPath": "@threenative/core",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/core",
+      "members": ["mesh: SkinnedMesh", "boneNames: Iterable<string>"],
+      "signature": "export function clothMaskFromBones(mesh: SkinnedMesh, boneNames: Iterable<string>): Float32Array { … }",
+      "situations": ["pick which part of a rigged mesh is cloth from its bone names"],
+      "summary": "The cloth mask for a set of bones: 1 (follows the skin) for a vertex with no weight on any of the named bones, 0 (simulates) for the rest. Binary on purpose: a partial mask puts every bone of the blended vertices among the pins, and the pins take at most `MAX_PIN_BONES`. A weight at or below 1e-3 counts as none, as it does for the pins.",
+      "supersedes": [],
+      "symbol": "clothMaskFromBones"
+    },
+    {
+      "aliases": [],
       "constraints": [
         "the body's geometry must carry a cluster table from `assets.models.virtual`",
         "every copy is placed before build(); place() after build() throws"
@@ -4432,14 +4447,15 @@
         "source: SkinnedMesh",
         "maxCapsules: number",
         "clearOf: ArrayLike<number>",
-        "clearance: number"
+        "clearance: number",
+        "clothBones: ReadonlySet<Object3D>"
       ],
-      "signature": "export function measureBodyCapsules( source: SkinnedMesh, maxCapsules = MAX_BODY_CAPSULES, clearOf: ArrayLike<number> = [], clearance = 0, ): ISoftBodyCapsule[] { … }",
+      "signature": "export function measureBodyCapsules( source: SkinnedMesh, maxCapsules = MAX_BODY_CAPSULES, clearOf: ArrayLike<number> = [], clearance = 0, clothBones: ReadonlySet<Object3D> = new Set(), ): ISoftBodyCapsule[] { … }",
       "situations": [
         "measure the body capsules a cape or skirt collides with",
         "check whether cloth is inside a skinned character's body"
       ],
-      "summary": "Measure body capsules from every other SkinnedMesh on the same skeleton: one per bone that carries at least 24 skin vertices, longest-weighted first. Each radius stops `clearance` short of every point in `clearOf` (the cloth's rest world positions). The skinned `SoftBody3D` calls it with its own rest pose and collision thickness, so a probe that calls it the same way reads the solver's capsules.",
+      "summary": "Measure body capsules from every other SkinnedMesh on the same skeleton: one per bone that carries at least 24 skin vertices, longest-weighted first. Each radius stops `clearance` short of every point in `clearOf` (the cloth's rest world positions). The skinned `SoftBody3D` calls it with its own rest pose and collision thickness, so a probe that calls it the same way reads the solver's capsules. `clothBones` are the cloth's own simulated bones: no capsule rides them, because a capsule glued to the bones that move the cloth (an outline shell skinned to the same cape bones) would push the cloth away from itself.",
       "supersedes": [],
       "symbol": "measureBodyCapsules"
     },
@@ -4890,9 +4906,9 @@
       "package": "@threenative/core",
       "members": [
         "options.trace: IProbeVolumeTrace",
+        "options.density: ProbeVolumeDensity",
         "options.report?: (line: string) => void",
         "options.bounds: Box3 | { readonly min: IVector3Like; readonly max: IVector3Like }",
-        "options.density: ProbeVolumeDensity",
         "options.atlasTarget?: \"auto\" | \"render3d\" | \"copy\"",
         "options.maxTextureDimension3D?: number",
         "options.deviceTextureLimit?: number",
@@ -6070,13 +6086,13 @@
     {
       "aliases": [],
       "constraints": [
-        "the mesh must use one Three.js node material and contain complete triangles",
+        "the mesh must use one Three.js node material, or a MeshStandardMaterial or MeshPhysicalMaterial as GLTFLoader gives (converted to its node material), and contain complete triangles",
         "pinned, stiffness, damping, gravity, and wind are required game-owned inputs",
         "Pixel 8 steady upper bound for the shipped 45-vertex pennant with readback every two frames: whole-starter update p95 4.66 ms, render p95 3.56 ms, and GPU timer 0.05 ms across three 300-frame final-rung windows at 552x248 with 4x MSAA; these whole-scene numbers are not isolated solver cost",
         "a skinned source simulates in world space: add the SoftBody3D to the scene root",
         "a skinned source needs an indexed geometry, at least one vertex with mask 1, and pins weighted to at most 8 bones"
       ],
-      "example": "const flag = new SoftBody3D(flagMesh, { pinned: topEdge, stiffness: 35, damping: 1.8, gravity: [0, -9.81, 0], wind: [1.5, 0, 0.4] });\nconst cape = ctx.add(new SoftBody3D(capeSkinnedMesh, { cloth: \"color.r\" }));",
+      "example": "const flag = new SoftBody3D(flagMesh, { pinned: topEdge, stiffness: 35, damping: 1.8, gravity: [0, -9.81, 0], wind: [1.5, 0, 0.4] });\nconst cape = ctx.add(new SoftBody3D(capeSkinnedMesh, { cloth: \"color.r\" }));\nconst cape = ctx.add(new SoftBody3D(capeSkinnedMesh)); // settings and cloth bones come from capeSkinnedMesh.userData.tn_cloth",
       "importPath": "@threenative/core",
       "kind": "class",
       "overrides": [
@@ -6087,12 +6103,13 @@
         "bodyColliders \"auto\" (default) measures capsules from the skin; pass capsules to replace them or false to turn them off",
         "velocityScale and angularVelocityScale (Unreal 0.75), teleportDistance (3 m × height / 1.8 m), teleportRotation (π/2), substeps (6)",
         "extremeDeformationEdgeRatio resets the cloth when an edge stretches past this ratio (off, as in Unreal); needs readbackEveryFrames",
-        "stretchStiffness (1), bendStiffness (0.25), damping (≈0.603 /s, Chaos 0.01 per 60 Hz step), drag and lift (0.035, Chaos per-triangle), fluidDensity (1.225), density (0.35 kg/m²), tetherSlack (0), colliderThickness (0.01 m), friction (0.8), tethers (true), hideSource (true)"
+        "stretchStiffness (1), bendStiffness (0.25), damping (≈0.603 /s, Chaos 0.01 per 60 Hz step), drag and lift (0.035, Chaos per-triangle), fluidDensity (1.225), density (0.35 kg/m²), tetherSlack (0), colliderThickness (0.01 m), friction (0.8), tethers (true), hideSource (true)",
+        "fromUserData (or no options at all) reads the Cloth Lab's export from the mesh's userData.tn_cloth, which Blender writes into the glTF node's extras"
       ],
       "package": "@threenative/core",
       "members": [
         "mesh: Mesh",
-        "input: ISoftBody3DOptions | ISkinnedSoftBody3DOptions",
+        "input?: ISoftBody3DOptions | ISkinnedSoftBody3DOptions",
         "processCadence: string",
         "warmupNodes: readonly ComputeNode[]",
         "stiffness: number",
@@ -6124,7 +6141,8 @@
         "make a skirt, coat tails or a tabard move on an animated character",
         "cloth on a skinned mesh",
         "cloth sticks to the body or passes through the legs",
-        "cloth stretches too much on a running character"
+        "cloth stretches too much on a running character",
+        "tune a cape in the Dev Dashboard Cloth Lab and ship its settings with the model"
       ],
       "summary": "Simulate an ordinary game-authored triangle mesh as cloth on the existing fixed-step GPU lane. The mesh supplies every visible choice. This class welds exporter duplicates, owns spring and position buffers, and replaces only the cloned material's position node. It adds no material, colour, texture, wind, stiffness, damping, or pinning default. Given a `SkinnedMesh`, it is cloth on a character: the vertex mask (1 follows the skin, 0 simulates) pins the cloth to the animated body on the GPU, and the solver runs in world space with Unreal Chaos Cloth's guards: stretch and bend constraints, long-range tethers to the pins, body capsules measured from the character's skin, 75% of the reference bone's motion felt as inertia, and a teleport that carries the cloth with no velocity (`TN_SOFTBODY_RESET`).",
       "supersedes": [],
