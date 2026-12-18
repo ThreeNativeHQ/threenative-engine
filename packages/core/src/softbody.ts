@@ -1013,7 +1013,7 @@ export class SoftBody3D extends Mesh<BufferGeometry, NodeMaterial> implements IC
       if (!Array.isArray(originalCreases))
         throw new Error("SoftBody3D.creaseAngles must be an array.");
       const originalCount = topology.originalToUnique.length;
-      remappedCreases = originalCreases.map((crease, index) => {
+      remappedCreases = Array.from(originalCreases, (crease: ISoftBodyCrease, index) => {
         if (crease === null || typeof crease !== "object")
           throw new Error(`SoftBody3D.creaseAngles[${index}] must be an object.`);
         const remap = (id: number): number => {
