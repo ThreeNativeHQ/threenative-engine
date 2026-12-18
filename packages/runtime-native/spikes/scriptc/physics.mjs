@@ -32,24 +32,27 @@ export function physicsArchive(libs) {
   return join(target, "release/libthreenative_native_physics.a");
 }
 
-export function buildPhysics(out) {
-  const libs = resolve(process.env.TN_RENDER_LIBS ?? join(runtime, "build/tn-engine-only"));
-  const object = join(out, "physics.o");
+export function buildPhysics(out, { staticOnly = false } = {}) {
   const glue = join(out, "libphysics.a");
-  execFileSync("clang", [
-    "-std=c11",
-    "-Wall",
-    "-Wextra",
-    "-Werror",
-    "-O2",
-    "-I",
-    join(runtime, "include"),
-    "-c",
-    join(here, "physics.c"),
-    "-o",
-    object,
-  ]);
-  execFileSync("ar", ["rcs", glue, object]);
+  let libs = null;
+  if (!staticOnly) {
+    libs = resolve(process.env.TN_RENDER_LIBS ?? join(runtime, "build/tn-engine-only"));
+    const object = join(out, "physics.o");
+    execFileSync("clang", [
+      "-std=c11",
+      "-Wall",
+      "-Wextra",
+      "-Werror",
+      "-O2",
+      "-I",
+      join(runtime, "include"),
+      "-c",
+      join(here, "physics.c"),
+      "-o",
+      object,
+    ]);
+    execFileSync("ar", ["rcs", glue, object]);
+  }
   const fn = (name, params, returns, symbol = name) => ({ name, params, returns, symbol });
   return {
     ffi_format: 7,
@@ -127,8 +130,8 @@ export function buildPhysics(out) {
       fn("physicsContacts", ["pointer", "u32", "bytes", "mutable-bytes"], "i32"),
       fn("physicsDestroy", ["pointer"], "void", "tn_physics_destroy"),
     ],
-    libraries: [glue, physicsArchive(libs)],
-    system_libraries: ["dl", "pthread", "m"],
+    libraries: staticOnly ? [] : [glue, physicsArchive(libs)],
+    system_libraries: staticOnly ? [] : ["dl", "pthread", "m"],
   };
 }
 

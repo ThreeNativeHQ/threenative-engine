@@ -646,7 +646,7 @@ function meshSections(mesh: Mesh): IMeshSection[] {
 // A kit with plugin hooks stages the start after its hook loop, at another indent.
 export const nativeStart="ctx.goto(game.startScene);";
 
-export function playerEntry(out,sourceGame,ffi,frames,hud){
+export function playerEntry(out,sourceGame,ffi,frames,hud,{staticOnly=false}={}){
  const packages=fileURLToPath(new URL("../../../",import.meta.url));
  ffi.functions.push({name:"playerMerge",symbol:"playerMerge",params:["f64","bytes","u32","u32","u32","u32"],returns:"f64"});
  const kit=nativeKit(out,sourceGame,packages,join(packages,"runtime-native/spikes/scriptc/lifecycle.ts"));
@@ -1028,12 +1028,12 @@ export class NavigationObstacle3D {
 `);
  if(kit.audio) paths["player-audio"]=[join(packages,"runtime-native/spikes/scriptc/audio.ts")];
  paths["@threenative/core/net"]=[join(packages,"runtime-native/spikes/scriptc/net.ts")];
- writeFileSync(join(out,"mirror-clips.ts"),`import type { AnimationClip, Bone, Object3D } from "three";
+ writeFileSync(join(out,"mirror-clips.ts"),`import { Bone, type AnimationClip, type Object3D } from "three";
 export function reconcileMirroredClips(root: Object3D, clips: readonly AnimationClip[]): boolean {
   if (clips.length === 0) return false;
   const bones = new Map<string, Bone>();
   root.traverse((object) => {
-    if ((object as Bone).isBone === true) bones.set(object.name, object as Bone);
+    if (object instanceof Bone) bones.set(object.name, object);
   });
   if (bones.size === 0) return false;
   let voters = 0, mirrored = 0;
@@ -1087,7 +1087,7 @@ export function reconcileMirroredClips(root: Object3D, clips: readonly Animation
   paths["@threenative/backend"]=[join(packages,"runtime-native/spikes/scriptc/backend.ts")];
   paths["player-cache"]=[join(out,"cache.ts")];
  }
- for(const lib of [buildHost(out,kit.storage?resolve(sourceGame):undefined),buildPhysics(out),buildRenderer(out,hud?(overlay?"web":Boolean(lowered)):false,kit.audio)]){
+ for(const lib of [buildHost(out,kit.storage?resolve(sourceGame):undefined,{staticOnly}),buildPhysics(out,{staticOnly}),buildRenderer(out,hud?(overlay?"web":Boolean(lowered)):false,kit.audio,{staticOnly})]){
   ffi.ffi_format=lib.ffi_format??ffi.ffi_format;
   ffi.functions.push(...lib.functions);
   ffi.libraries.splice(1,0,...lib.libraries);

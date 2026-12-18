@@ -1,7 +1,8 @@
 // PRD-1003: `run.mjs --census` runs every static Scriptw stage report-only and prints one table,
 // so a new game finds all its holes in one run instead of one stage at a time.
-import { existsSync, readFileSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
 import ts from "typescript";
 
 /** Census mode is process-wide: run.mjs sets it before the stage modules run. */
@@ -1866,6 +1867,85 @@ export function crashHoles(gameFiles) {
     visit(source);
   }
   return holes;
+}
+
+function createLlvmIrScanner() {
+  const holes = [];
+  const missingProtoSeen = new Set();
+  const publishRefuseSeen = new Set();
+  let currentFn = null;
+  let classPropName = null;
+  let sawNewObj = false;
+  let sawPrototype = false;
+
+  const pushMissingProto = () => {
+    if (!classPropName || !sawNewObj || sawPrototype || missingProtoSeen.has(classPropName)) return;
+    missingProtoSeen.add(classPropName);
+    holes.push({
+      stage: "crash",
+      code: "TN_SCRIPTW_MISSING_PROTOTYPE",
+      where: "entry.ll",
+      detail: `${classPropName}: dynamic property bag has no prototype (inherited methods will throw TypeError)`,
+    });
+  };
+
+  return {
+    feed(line) {
+      const def = /^define\b[^@]*@([^\s(]+)/u.exec(line);
+      if (def) {
+        pushMissingProto();
+        currentFn = def[1];
+        sawNewObj = false;
+        sawPrototype = false;
+        const propMatch = /^sc_b?f__x25_class_properties_x3a_([A-Za-z0-9_]+)$/u.exec(currentFn);
+        if (propMatch) {
+          const readable = /;\s*%class\.properties:([^\s;]+)/u.exec(line)?.[1];
+          classPropName = readable ?? propMatch[1];
+        } else {
+          classPropName = null;
+        }
+        return;
+      }
+      if (!currentFn) return;
+      if (line.includes("@scr_dyn_new_obj")) sawNewObj = true;
+      if (line.includes("@scr_dyn_obj_create") || line.includes("@scr_dyn_set_prototype")) sawPrototype = true;
+      if (/\bcall\s+void\s+@scr_publish_refuse\b/u.test(line) && !publishRefuseSeen.has(currentFn)) {
+        publishRefuseSeen.add(currentFn);
+        holes.push({
+          stage: "crash",
+          code: "TN_SCRIPTW_PUBLISH_REFUSED",
+          where: "entry.ll",
+          detail: `${currentFn}: emits @scr_publish_refuse runtime trap`,
+        });
+      }
+      if (line === "}") {
+        pushMissingProto();
+        currentFn = null;
+        classPropName = null;
+        sawNewObj = false;
+        sawPrototype = false;
+      }
+    },
+    finish() {
+      pushMissingProto();
+      return holes;
+    },
+  };
+}
+
+/** Static LLVM IR scan for runtime traps and prototype-less dynamic class bags (pure text form). */
+export function llvmIrHolesFromText(text) {
+  const scanner = createLlvmIrScanner();
+  for (const line of `${text ?? ""}`.split("\n")) scanner.feed(line);
+  return scanner.finish();
+}
+
+/** Stream-scan emitted LLVM IR (`entry.ll`) in O(1) memory for static crash vectors. */
+export async function llvmIrHoles(filePath) {
+  const scanner = createLlvmIrScanner();
+  const rl = createInterface({ input: createReadStream(filePath, { encoding: "utf8" }), crlfDelay: Infinity });
+  for await (const line of rl) scanner.feed(line);
+  return scanner.finish();
 }
 
 const RESOLVE_EXTS = [".ts", ".tsx", ".jsx", ".js", ".mjs", "/index.ts", "/index.tsx", "/index.js"];

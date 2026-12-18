@@ -2,31 +2,33 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export function buildHost(out, entry) {
+export function buildHost(out, entry, { staticOnly = false } = {}) {
   const object = join(out, "host.o");
   const glue = join(out, "libhost.a");
-  execFileSync("clang", [
-    "-std=c11",
-    "-Wall",
-    "-Wextra",
-    "-Werror",
-    "-O2",
-    "-pthread",
-    "-c",
-    fileURLToPath(new URL("host.c", import.meta.url)),
-    "-o",
-    object,
-  ]);
-  const objects=[object];
-  if(entry){
-    const runtime=fileURLToPath(new URL("../../src",import.meta.url));
-    for(const file of [join(runtime,"storage/local_storage.cpp"),fileURLToPath(new URL("storage.cpp",import.meta.url))]){
-      const output=join(out,`storage${objects.length}.o`);
-      execFileSync("clang++", ["-std=c++20","-O2","-I",runtime,`-DTN_PLAYER_ENTRY=${JSON.stringify(entry)}`,"-c",file,"-o",output]);
-      objects.push(output);
+  if (!staticOnly) {
+    execFileSync("clang", [
+      "-std=c11",
+      "-Wall",
+      "-Wextra",
+      "-Werror",
+      "-O2",
+      "-pthread",
+      "-c",
+      fileURLToPath(new URL("host.c", import.meta.url)),
+      "-o",
+      object,
+    ]);
+    const objects = [object];
+    if (entry) {
+      const runtime = fileURLToPath(new URL("../../src", import.meta.url));
+      for (const file of [join(runtime, "storage/local_storage.cpp"), fileURLToPath(new URL("storage.cpp", import.meta.url))]) {
+        const output = join(out, `storage${objects.length}.o`);
+        execFileSync("clang++", ["-std=c++20", "-O2", "-I", runtime, `-DTN_PLAYER_ENTRY=${JSON.stringify(entry)}`, "-c", file, "-o", output]);
+        objects.push(output);
+      }
     }
+    execFileSync("ar", ["rcs", glue, ...objects]);
   }
-  execFileSync("ar", ["rcs", glue, ...objects]);
   const fn = (name, params, returns) => ({ name, symbol: name, params, returns });
   return {
     functions: [
@@ -41,7 +43,7 @@ export function buildHost(out, entry) {
       fn("playerPoll", ["pointer"], "i32"),
       fn("playerCopy", ["pointer", "mutable-bytes"], "bool"),
     ],
-    libraries: [glue],
+    libraries: staticOnly ? [] : [glue],
     system_libraries: ["pthread"],
   };
 }
