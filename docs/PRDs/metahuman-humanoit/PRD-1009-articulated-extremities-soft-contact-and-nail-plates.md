@@ -8,7 +8,7 @@ prd_contract: v1
 **Priority:** P2 — Absorbs articulated hand/foot sculpting, virtual lesser-toe DIP & plantar/interdigital soft contact, dorsal veins/tendons, and raised fingernails/toenails with viewport-only local subdivision.
 **Complexity:** 7 (HIGH) — 11+ implementation files (+3), unilateral BVH interdigital soft contact + virtual DIP + quadratic-bed nail generation (+2), shared vertex-attribute GPU packing + viewport-only subdivision isolation (+2). Risk override: Must strictly keep adaptive nail-seat/toe subdivision out of simulation/export base vertex IDs.
 **Owner:** unassigned
-**Depends on:** [PRD-1006](PRD-1006-parametric-body-measurements-survey-and-sculpting.md)
+**Depends on:** [PRD-1006](../done/PRD-1006-parametric-body-measurements-survey-and-sculpting.md)
 
 ## Context
 
@@ -28,7 +28,7 @@ In `azakhary/humanoit` (`577032eaa`), `src/extremities/*` (all 49 files) plus `s
 ## Solution
 
 Absorb all extremity mechanics into `@threenative/metahuman/extremities` (`packages/metahuman/src/extremities/`) and place all hand/foot/nail visual shaders in generated template source `templates/*/src/render/character/extremities.ts`:
-1. **Extremity Articulation, Virtual DIP, Plantar/BVH Contact & Rest Sculpting:** Port all `170+` hand/foot controls, neighbor splay, virtual lesser-toe DIP flexion, 8-zone plantar floor crush, unilateral BVH adjacent-toe soft contact, wrist relief, medial-axis & 6-station section sculpting, `0.012 mm` measurement inverter, and 2-ring `localNormals`. Ensure full compatibility with both MHR's carved forefoot ([PRD-1005](PRD-1005-momentum-human-rig-parametric-body-engine.md)) and BYO Epic topology ([PRD-1006](PRD-1006-parametric-body-measurements-survey-and-sculpting.md)).
+1. **Extremity Articulation, Virtual DIP, Plantar/BVH Contact & Rest Sculpting:** Port all `170+` hand/foot controls, neighbor splay, virtual lesser-toe DIP flexion, 8-zone plantar floor crush, unilateral BVH adjacent-toe soft contact, wrist relief, medial-axis & 6-station section sculpting, `0.012 mm` measurement inverter, and 2-ring `localNormals`. Ensure full compatibility with both MHR's carved forefoot ([PRD-1005](PRD-1005-momentum-human-rig-parametric-body-engine.md)) and BYO Epic topology ([PRD-1006](../done/PRD-1006-parametric-body-measurements-survey-and-sculpting.md)).
 2. **Dorsal Tendons/Veins, Bunnell Toe Occlusion & Viewport-Only Subdivision:** Port the 29 foot + 6 hand cubic-Hermite dorsal vein builders, Bunnell `32³` oriented-disk `toeOcclusion`, disjoint hand/foot vertex-attribute packing, and strictly viewport-only 1-/2-level `nail-seat` & toe-rounding subdivision (reusing `createPatch`/`reconstruct` helpers shared with [PRD-1016](PRD-1016-soft-tissue-xpbd-garment-indentation-and-cloth-baking.md) while guaranteeing base welded vertex IDs remain untouched).
 3. **Raised Fingernails, Raised Toenails & Generated TSL Shaders:** Build the 64-seg fingernail & 56-seg quadratic-bed toenail geometry generators + 128² procedural keratin profilometry texture + `MeshBVH` overlap checker + `portableNailFilm` glTF baker; emit editable TSL hooks for analytical dorsal/vein normals, Beer-Lambert keratin transmission, `palmPhase`, `nailContact` pad occlusion, and `enamel-light` catchlights running across WebGPU and the owned C++ engine.
 
@@ -41,7 +41,7 @@ Absorb all extremity mechanics into `@threenative/metahuman/extremities` (`packa
 
 | Capability | Reachable consumer/trigger | Replaces / disposition | Evidence |
 | --- | --- | --- | --- |
-| `@threenative/metahuman/extremities` | Body pipeline stages `digits.sculpt` & `digits.finish` ([PRD-1006](PRD-1006-parametric-body-measurements-survey-and-sculpting.md)), jewelry toe bore (`PRD-1015`) | Adds missing finger/toe sculpting, virtual DIP, contact & raised nails | AC-1 / Phase 1–2 |
+| `@threenative/metahuman/extremities` | Body pipeline stages `digits.sculpt` & `digits.finish` ([PRD-1006](../done/PRD-1006-parametric-body-measurements-survey-and-sculpting.md)), jewelry toe bore (`PRD-1015`) | Adds missing finger/toe sculpting, virtual DIP, contact & raised nails | AC-1 / Phase 1–2 |
 | Generated `extremities.ts` TSL hooks | `templates/*/src/render/character/{skin,extremities}.ts` + nail `portableNailFilm` export | Editable hand/foot/nail appearance on WebGPU + native desktop | AC-2 / Phase 3 |
 
 ## Decisions

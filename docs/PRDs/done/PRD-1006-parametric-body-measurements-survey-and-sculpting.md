@@ -4,18 +4,18 @@ prd_contract: v1
 
 # PRD-1006 — Parametric Body Measurements, Survey & Bind-Space Sculpting
 
-**Status:** LOCAL PROOF COMPLETE — native Linux evaluation, worker parity, and workspace budgets passed. The optional CUDA solver and live Epic specimen remain deferred.
+**Status:** DONE (2026-12-18)
 **Priority:** P1 — Provides the unified parametric body measurement solver, anthropometric survey, regional blending, and bind-space sculpting consumed by head coupling, extremities, skin, clothing, dynamics, and scan/photo conform.
 **Complexity:** 8 (HIGH) — 11+ implementation files (+3), Woodbury/Cholesky inverse solver + worker sync invariant (+2), shared MHR + BYO Epic abstraction (+2), clean-room reimplementation of flagged files (+1). Risk override: `humanoit/docs/packages.md` explicitly flags `src/epic/solve.js` and `src/epic/ranges.js` for provenance review.
 **Owner:** unassigned
-**Depends on:** [PRD-1004](../done/PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md), [PRD-1005](PRD-1005-momentum-human-rig-parametric-body-engine.md)
+**Depends on:** [PRD-1004](../done/PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md), [PRD-1005](../metahuman-humanoit/PRD-1005-momentum-human-rig-parametric-body-engine.md)
 
 ## Context
 
 Real character creation and garment fitting require exact physical body measurements (stature, chest, waist, hips, inseam, shoulder breadth, calf, thigh, neck, foot dimensions), pinned target solving, anthropometric realism, regional donor blending, and bind-space anatomical sculpting — not arbitrary visual morph sliders.
 
 In `azakhary/humanoit` (`577032eaa`), this engine spans 46 files:
-- `src/epic/` (29 body/solver/packaging files, excluding the 6 soft-body files in [PRD-1016](PRD-1016-soft-tissue-xpbd-garment-indentation-and-cloth-baking.md)): `FRMA` (`0x46524d41`) 54,412-vert / 342-joint / 429-raw + 15-global channel archive, **`Math.fround` single-precision** directed half-edge geodesic/circumference/indexed-line/axis tape walker (`sampling.js`, `tapes.js`), symmetric Woodbury/Cholesky 30-tape inverse fitter + isolated 5-pass `adjustFat` solver (`solve.js`), height-scaled bounds + `1..5x` unlock multiplier (`ranges.js`), bind-space sculpting (`sculpt.js`, `refine.js`, `shin.js`, `silhouette.js`: 1 cm leg axis, 41-point Catmull-Rom radial silhouette, shin valley + analytical `shinGLSL`, arm/forearm/foot/hand scaling, posture/abdomen/taper/deltoid bells), high-pass 22-pass graph-diffusion athletic muscle relief (`definition.js`), arm/4-pass secant inner-thigh `stanceSolver` (`stance.js`), continuation/worker driver (`native.js`, `body-extras.js`, `measurement-worker.js`, `worker-tables.js`), and deterministic 13-stage evaluation order (`index.js`).
+- `src/epic/` (29 body/solver/packaging files, excluding the 6 soft-body files in [PRD-1016](../metahuman-humanoit/PRD-1016-soft-tissue-xpbd-garment-indentation-and-cloth-baking.md)): `FRMA` (`0x46524d41`) 54,412-vert / 342-joint / 429-raw + 15-global channel archive, **`Math.fround` single-precision** directed half-edge geodesic/circumference/indexed-line/axis tape walker (`sampling.js`, `tapes.js`), symmetric Woodbury/Cholesky 30-tape inverse fitter + isolated 5-pass `adjustFat` solver (`solve.js`), height-scaled bounds + `1..5x` unlock multiplier (`ranges.js`), bind-space sculpting (`sculpt.js`, `refine.js`, `shin.js`, `silhouette.js`: 1 cm leg axis, 41-point Catmull-Rom radial silhouette, shin valley + analytical `shinGLSL`, arm/forearm/foot/hand scaling, posture/abdomen/taper/deltoid bells), high-pass 22-pass graph-diffusion athletic muscle relief (`definition.js`), arm/4-pass secant inner-thigh `stanceSolver` (`stance.js`), continuation/worker driver (`native.js`, `body-extras.js`, `measurement-worker.js`, `worker-tables.js`), and deterministic 13-stage evaluation order (`index.js`).
 - `src/presets/epic.js` — `UEB1` snapshot, `MIX1` 27-region 3-donor blending (`Both`/`Shape`/`Skeleton` + facial attachment blending), `DLT1` vertex/joint/seam residuals.
 - `src/survey/*` (16 files) — Embedded **AIST 1997–98 Japanese young female anthropometric dataset** (50 items, N=105..107, piecewise-linear percentile interpolation by stature `1511.6..1668.1 mm`), planar edge-sweep mesh slicer + Andrew's monotone-chain 2D convex hull (`slices.js`, `foot.js`), mm bind+joint offsets (`correct.js`), sagittal `profileField` (`profile.js`), 11-band cubic B-spline `shapeNeck` (`neck.js`), 2,001-station Catmull-Rom cross-section fitting (`sections.js`, `surface.js`, `contours.js`), 8-pass + 13-pass tangent-plane `fairTorso` (`fair.js`), and built-in Asian/Petite/legacy studio recipes.
 
@@ -23,16 +23,16 @@ In `azakhary/humanoit` (`577032eaa`), this engine spans 46 files:
 
 ## Solution
 
-Build `@threenative/metahuman/body` (`packages/metahuman/src/body/`) as a unified measurement, survey, blending, and bind-space sculpting system operating over a shared `IBodyTopology` adapter for **both** license-clear MHR v1.2.2 ([PRD-1005](PRD-1005-momentum-human-rig-parametric-body-engine.md)) and optional BYO Epic `FRMA` ([PRD-1004](../done/PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md)):
+Build `@threenative/metahuman/body` (`packages/metahuman/src/body/`) as a unified measurement, survey, blending, and bind-space sculpting system operating over a shared `IBodyTopology` adapter for **both** license-clear MHR v1.2.2 ([PRD-1005](../metahuman-humanoit/PRD-1005-momentum-human-rig-parametric-body-engine.md)) and optional BYO Epic `FRMA` ([PRD-1004](../done/PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md)):
 1. **Clean-Room Inverse Measurement & Geodesic Tape Engine:** Exact `Math.fround` directed half-edge walker (`Circumference`, `IndexedLine`, `Axis`, `Semantic`, geodesic strip tapes), clean-room symmetric Woodbury/Cholesky inverse fitter (`<= 30x30` Gram matrix + isolated Fat solve), and clean-room height-scaled range bounds (`1x..5x` unlock).
 2. **AIST Anthropometric Survey, Slicing & Neck/Profile Sculpt:** Planar convex-hull mesh slicer (`slices.js`, `foot.js`), AIST 1997–98 percentile interpolator, 2,001-station leg/torso Catmull-Rom sections, 11-band B-spline neck sculpting, 22 surface contours, 8+13-pass `fairTorso`, and 27-region `MIX1` 3-donor blending (`UEB1`/`DLT1`).
-3. **Bind-Space Sculpting, Athletic Relief & Stance Clearance:** 41-point Catmull-Rom radial silhouette, shin valley + exported analytical normal snippet for `templates/*/src/render/character/skin.ts` ([PRD-1010](PRD-1010-dermal-skin-shading-and-separable-sss.md)), high-pass athletic relief, torso-arm & inner-thigh secant stance clearance, ESM worker message-buffering, and native C++ parity (`evaluate` / `measure` hooks in `runtime-native` + optional CUDA dense Jacobian step with CPU fallback).
+3. **Bind-Space Sculpting, Athletic Relief & Stance Clearance:** 41-point Catmull-Rom radial silhouette, shin valley + exported analytical normal snippet for `templates/*/src/render/character/skin.ts` ([PRD-1010](../metahuman-humanoit/PRD-1010-dermal-skin-shading-and-separable-sss.md)), high-pass athletic relief, torso-arm & inner-thigh secant stance clearance, ESM worker message-buffering, and native C++ parity (`evaluate` / `measure` hooks in `runtime-native` + optional CUDA dense Jacobian step with CPU fallback).
 
 ## Non-Goals
 
-- Tetrahedral breast/glute XPBD soft-tissue simulation (`SoftTissue3D`, [PRD-1016](PRD-1016-soft-tissue-xpbd-garment-indentation-and-cloth-baking.md)).
-- Head sculpting & neck-to-head 27-joint coupling ([PRD-1007](PRD-1007-parametric-head-sculpting-tissue-and-rf-balance.md)).
-- Garment pattern fitting ([PRD-1014](PRD-1014-2d-pattern-drafting-pleating-and-draped-couture.md)).
+- Tetrahedral breast/glute XPBD soft-tissue simulation (`SoftTissue3D`, [PRD-1016](../metahuman-humanoit/PRD-1016-soft-tissue-xpbd-garment-indentation-and-cloth-baking.md)).
+- Head sculpting & neck-to-head 27-joint coupling ([PRD-1007](../metahuman-humanoit/PRD-1007-parametric-head-sculpting-tissue-and-rf-balance.md)).
+- Garment pattern fitting ([PRD-1014](../metahuman-humanoit/PRD-1014-2d-pattern-drafting-pleating-and-draped-couture.md)).
 
 ## Integration Ledger
 

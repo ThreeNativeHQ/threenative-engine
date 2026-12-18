@@ -8,7 +8,7 @@ prd_contract: v1
 **Priority:** P2 — Absorbs all 33 tailored/After Hours procedural garments, hosiery & clean-room tension/tear system, procedural mandrel jewelry, custom GLB garment conforming, patch preview LOD, and 11 anti-aliased fabric shaders.
 **Complexity:** 8 (HIGH) — 11+ implementation files (+3), 33 parametric garments + custom GLB conformer + 128-tear hosiery + mandrel jewelry + 2048-tri patch preview LOD (+2), multi-layer skin-transfer & GPU sampler budgets (+2), clean-room replacement of Sakura Rabbit stockings & private After Hours textile PNGs (+1). Risk override: Strict zero-contamination licensing boundary — ZERO Sakura Rabbit assets or Gemini After Hours fabric scans may enter ThreeNative.
 **Owner:** unassigned
-**Depends on:** [PRD-1006](PRD-1006-parametric-body-measurements-survey-and-sculpting.md), [PRD-1009](PRD-1009-articulated-extremities-soft-contact-and-nail-plates.md), [PRD-1014](PRD-1014-2d-pattern-drafting-pleating-and-draped-couture.md)
+**Depends on:** [PRD-1006](../done/PRD-1006-parametric-body-measurements-survey-and-sculpting.md), [PRD-1009](PRD-1009-articulated-extremities-soft-contact-and-nail-plates.md), [PRD-1014](PRD-1014-2d-pattern-drafting-pleating-and-draped-couture.md)
 
 ## Context
 

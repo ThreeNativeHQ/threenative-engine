@@ -8,7 +8,7 @@ prd_contract: v1
 **Priority:** P1 — Provides parametric head identity/sculpting, anatomical skull/soft-tissue mechanics, neck coupling, and RF proportion balancing gating dentition/lips, skin, eyes/portrait, hair, rigging, and scan/photo conform.
 **Complexity:** 8 (HIGH) — 11+ implementation files (+3), 11-stage head solver + 52-iter L-BFGS volumetric cage + Wendland C2 RBF + quadratic MLS (+2), head-to-body cross-rig boundary (+2), external CC BY 4.0 BodyParts3D atlas build (+1). Risk override: Fixes upstream `region-presets.js` Nose preset defect and reconciles neck-seam coordinates cleanly.
 **Owner:** unassigned
-**Depends on:** [PRD-1004](../done/PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md), [PRD-1006](PRD-1006-parametric-body-measurements-survey-and-sculpting.md)
+**Depends on:** [PRD-1004](../done/PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md), [PRD-1006](../done/PRD-1006-parametric-body-measurements-survey-and-sculpting.md)
 
 ## Context
 

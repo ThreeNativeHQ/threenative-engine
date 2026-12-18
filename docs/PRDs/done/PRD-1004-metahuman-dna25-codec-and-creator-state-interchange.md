@@ -33,7 +33,7 @@ Extend `@threenative/metahuman` with a new subpath export `@threenative/metahuma
 ## Non-Goals
 
 - Parametric MHR v1.2.2 body engine ([PRD-1005](../metahuman-humanoit/PRD-1005-momentum-human-rig-parametric-body-engine.md)).
-- Body measurement solving, survey slicing, and sculpt fields ([PRD-1006](../metahuman-humanoit/PRD-1006-parametric-body-measurements-survey-and-sculpting.md)).
+- Body measurement solving, survey slicing, and sculpt fields ([PRD-1006](PRD-1006-parametric-body-measurements-survey-and-sculpting.md)).
 - Committing Epic MetaHuman `.dna`, `.uasset`, `.pca`, or `FRMA`/`FACE` binaries to git, npm tarballs, or public Cloudflare R2.
 
 ## Integration Ledger

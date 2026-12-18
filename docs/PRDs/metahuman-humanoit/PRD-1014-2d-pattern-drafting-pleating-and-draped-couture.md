@@ -8,7 +8,7 @@ prd_contract: v1
 **Priority:** P2 — Brings 2D mm pattern drafting/meshing, knife pleating, CLO3D `.zmod`/`.zfab` interop, and real-time draped couture/shawl simulation into ThreeNative.
 **Complexity:** 7 (HIGH) — 11+ implementation files (+3), Delaunay sewing + 5-col knife pleating + VT/EE self-collision + rotating-frame bending (+2), touches `@threenative/core` `SoftBody3D` + `@threenative/metahuman/clothing` + native C++ parity (+2). Risk override: Must keep `SoftBody3D` additions well within `webEngineBytes` (`4,544,512` B) and preserve Charter §5b look/mechanism boundary.
 **Owner:** unassigned
-**Depends on:** [PRD-1006](PRD-1006-parametric-body-measurements-survey-and-sculpting.md), [PRD-911](../done/character-dynamics/PRD-911-a-cape-on-a-skinned-character-trails-swings-and-stays-out-of-the-body.md)
+**Depends on:** [PRD-1006](../done/PRD-1006-parametric-body-measurements-survey-and-sculpting.md), [PRD-911](../done/character-dynamics/PRD-911-a-cape-on-a-skinned-character-trails-swings-and-stays-out-of-the-body.md)
 
 ## Context
 
