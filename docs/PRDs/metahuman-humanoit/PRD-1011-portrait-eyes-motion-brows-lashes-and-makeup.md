@@ -8,7 +8,7 @@ prd_contract: v1
 **Priority:** P2 — Delivers physical corneal/iris eye rendering, procedural saccade/blink/hippus eye motion, articulated brows/lashes, and layered Kubelka-Munk makeup on top of PRDs 1007 and 1010.
 **Complexity:** 7 (HIGH) — 11+ implementation files (+3), dual-MRT iris/sclera baker + corneal refraction + Kubelka-Munk layered pigment + 1,248 forehead-projected brow ribbons (+2), WebGPU+native parity & clean-room `lash-color.ts` (+2). Risk override: `humanoit/docs/packages.md` explicitly flags `src/portrait/lash-color.js` for provenance review.
 **Owner:** unassigned
-**Depends on:** [PRD-1007](PRD-1007-parametric-head-sculpting-tissue-and-rf-balance.md), [PRD-1010](PRD-1010-dermal-skin-shading-and-separable-sss.md)
+**Depends on:** [PRD-1007](../done/PRD-1007-parametric-head-sculpting-tissue-and-rf-balance.md), [PRD-1010](PRD-1010-dermal-skin-shading-and-separable-sss.md)
 
 ## Context
 

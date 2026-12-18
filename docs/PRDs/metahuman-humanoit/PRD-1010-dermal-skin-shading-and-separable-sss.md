@@ -8,7 +8,7 @@ prd_contract: v1
 **Priority:** P1 — Fulfills ThreeNative's open skin-shading gap (`PRD-VQ-14`) with pre-integrated d'Eon diffusion, spectral chromophores, LEAN micro-normals, 3D body variation, and optional Separable SSS across WebGPU and native C++, gating PRDs 1011, 1018, and 1019.
 **Complexity:** 7 (HIGH) — 11+ implementation files (+3), pre-integrated 6-Gaussian LUT + 31-band spectral integrator + triplanar LEAN + dual-RT SSSS pass (+2), WebGL2/WebGPU sampler-unit & MSAA edge invariants (+2). Risk override: Must reconcile `PRD-VQ-14` qualification contract and keep Separable SSS 2-Clause BSD notice intact.
 **Owner:** unassigned
-**Depends on:** [PRD-1006](../done/PRD-1006-parametric-body-measurements-survey-and-sculpting.md), [PRD-1007](PRD-1007-parametric-head-sculpting-tissue-and-rf-balance.md)
+**Depends on:** [PRD-1006](../done/PRD-1006-parametric-body-measurements-survey-and-sculpting.md), [PRD-1007](../done/PRD-1007-parametric-head-sculpting-tissue-and-rf-balance.md)
 
 ## Context
 

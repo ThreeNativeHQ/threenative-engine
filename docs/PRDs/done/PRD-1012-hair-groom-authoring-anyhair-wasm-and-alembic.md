@@ -8,7 +8,7 @@ prd_contract: v1
 **Priority:** P2 — Provides procedural hair cuts, Apache-2.0 AnyHair mesh-to-groom WASM solver, depth-tested strand sculpting/trimming/tinting, headwear compression, and Ogawa Alembic `.abc` export.
 **Complexity:** 7 (HIGH) — 11+ implementation files (+3), dual WASM/native AnyHair + Ogawa `.abc` + 3D EDT wig-fit + polar scalp/body contact fields (+2), lazy WASM loading & non-COOP/COEP Memory64 gating (+2). Risk override: Strict quarantine of non-commercial `SAFE-Hair` photo pipeline so commercial MIT/Apache core never contaminates.
 **Owner:** unassigned
-**Depends on:** [PRD-1007](../metahuman-humanoit/PRD-1007-parametric-head-sculpting-tissue-and-rf-balance.md)
+**Depends on:** [PRD-1007](PRD-1007-parametric-head-sculpting-tissue-and-rf-balance.md)
 
 ## Context
 

@@ -8,7 +8,7 @@ prd_contract: v1
 **Priority:** P2 — Delivers procedural 28-crown anatomical dentition, runtime jaw-occlusion/tongue fitting, and personal lip contour/relief unwrapping on top of PRD-1007.
 **Complexity:** 6 (MEDIUM) — 11+ files (+3), 128×128 triangle-triangle bite occlusion + 31-column lip-map solver (+2), MediaPipe vision + optional external relief hook (+1). Risk override: none.
 **Owner:** unassigned
-**Depends on:** [PRD-1007](PRD-1007-parametric-head-sculpting-tissue-and-rf-balance.md)
+**Depends on:** [PRD-1007](../done/PRD-1007-parametric-head-sculpting-tissue-and-rf-balance.md)
 
 ## Context
 
@@ -35,7 +35,7 @@ Split cleanly along [Charter §5b](../../architecture/CHARTER.md) into mechanism
 
 ## Non-Goals
 
-- Facial bone sculpting and L-BFGS soft-tissue skull cage ([PRD-1007](PRD-1007-parametric-head-sculpting-tissue-and-rf-balance.md)).
+- Facial bone sculpting and L-BFGS soft-tissue skull cage ([PRD-1007](../done/PRD-1007-parametric-head-sculpting-tissue-and-rf-balance.md)).
 - Vermilion Kubelka-Munk lipstick/makeup shader layering (paired with portrait makeup in [PRD-1011](PRD-1011-portrait-eyes-motion-brows-lashes-and-makeup.md)).
 - Interactive 2D canvas lip-trace UI dialog (contracted for `live-studio` / narrow calibrator in [PRD-1020](PRD-1020-character-mcp-headless-recipes-calibrator-and-studio-handoff.md)).
 
