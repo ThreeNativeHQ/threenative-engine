@@ -4432,14 +4432,15 @@
         "source: SkinnedMesh",
         "maxCapsules: number",
         "clearOf: ArrayLike<number>",
-        "clearance: number"
+        "clearance: number",
+        "clothBones: ReadonlySet<Object3D>"
       ],
-      "signature": "export function measureBodyCapsules( source: SkinnedMesh, maxCapsules = MAX_BODY_CAPSULES, clearOf: ArrayLike<number> = [], clearance = 0, ): ISoftBodyCapsule[] { … }",
+      "signature": "export function measureBodyCapsules( source: SkinnedMesh, maxCapsules = MAX_BODY_CAPSULES, clearOf: ArrayLike<number> = [], clearance = 0, clothBones: ReadonlySet<Object3D> = new Set(), ): ISoftBodyCapsule[] { … }",
       "situations": [
         "measure the body capsules a cape or skirt collides with",
         "check whether cloth is inside a skinned character's body"
       ],
-      "summary": "Measure body capsules from every other SkinnedMesh on the same skeleton: one per bone that carries at least 24 skin vertices, longest-weighted first. Each radius stops `clearance` short of every point in `clearOf` (the cloth's rest world positions). The skinned `SoftBody3D` calls it with its own rest pose and collision thickness, so a probe that calls it the same way reads the solver's capsules.",
+      "summary": "Measure body capsules from every other SkinnedMesh on the same skeleton: one per bone that carries at least 24 skin vertices, longest-weighted first. Each radius stops `clearance` short of every point in `clearOf` (the cloth's rest world positions). The skinned `SoftBody3D` calls it with its own rest pose and collision thickness, so a probe that calls it the same way reads the solver's capsules. `clothBones` are the cloth's own simulated bones: no capsule rides them, because a capsule glued to the bones that move the cloth (an outline shell skinned to the same cape bones) would push the cloth away from itself.",
       "supersedes": [],
       "symbol": "measureBodyCapsules"
     },
@@ -6070,7 +6071,7 @@
     {
       "aliases": [],
       "constraints": [
-        "the mesh must use one Three.js node material and contain complete triangles",
+        "the mesh must use one Three.js node material, or a MeshStandardMaterial or MeshPhysicalMaterial as GLTFLoader gives (converted to its node material), and contain complete triangles",
         "pinned, stiffness, damping, gravity, and wind are required game-owned inputs",
         "Pixel 8 steady upper bound for the shipped 45-vertex pennant with readback every two frames: whole-starter update p95 4.66 ms, render p95 3.56 ms, and GPU timer 0.05 ms across three 300-frame final-rung windows at 552x248 with 4x MSAA; these whole-scene numbers are not isolated solver cost",
         "a skinned source simulates in world space: add the SoftBody3D to the scene root",
