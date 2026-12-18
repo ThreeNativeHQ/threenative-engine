@@ -718,3 +718,48 @@ export type { AnyHairGroom, IAnyHairMesh, IAnyHairOptions } from "./mesh-wire.js
  * @example const bytes = exportAnyHairAlembicBytes(await solveMeshToGroom(mesh));
  */
 export { exportAnyHairAlembicBytes } from "./alembic-export.js";
+
+/**
+ * Bake four head-local game hair meshes with hard vertex budgets and locked silhouette vertices.
+ * @requires npm i @threenative/metahuman
+ * @situation bake a fitted groom for projected head sizes on game characters
+ * @example const levels = await bakeGameHairLods(prepared);
+ */
+export { bakeGameHairLods } from "./groom/game.js";
+
+/**
+ * Write a little-endian UHP1 portrait archive with sparse quantized keyframes.
+ * @requires npm i @threenative/metahuman
+ * @situation archive a fitted console portrait groom and its head-local animation
+ * @example const archive = writePortraitArchive(prepared, { motion, fps: 30, loop: true });
+ */
+export { writePortraitArchive } from "./groom/portrait-bake.js";
+
+/**
+ * Validate and decode the UHP1 portrait pose, geometry and render data.
+ * @requires npm i @threenative/metahuman
+ * @situation open a baked portrait groom from a game package
+ * @example const pose = readPortraitArchive(bytes);
+ */
+export { readPortraitArchive } from "./groom/portrait-player.js";
+
+/**
+ * Expand a validated portrait pose into three RGBA32F texels per lock station.
+ * @requires npm i @threenative/metahuman
+ * @situation sample a UHP1 animation on the CPU as a reference for palette compute
+ * @example const palette = expandPortraitPalette(pose, elapsedSeconds);
+ */
+export { expandPortraitPalette } from "./groom/portrait-pose.js";
+
+/**
+ * Package the four game GLBs, UHP1 portrait archive and editable lock data into a ZIP.
+ * @requires npm i @threenative/metahuman
+ * @situation export a fitted groom and its optional animation for a head socket
+ * @example const zip = await packageGameHair(prepared, { name: "Swept bob", motion });
+ */
+export { packageGameHair } from "./groom/package.js";
+
+export type { IGameHairClipOptions } from "./groom/game-clip.js";
+export type { IGameHairLod } from "./groom/game.js";
+export type { IGameHairPackageOptions } from "./groom/package.js";
+export type { IPortraitPose, IPortraitPoseLayout } from "./groom/portrait-pose.js";

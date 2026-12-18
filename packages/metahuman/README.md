@@ -257,3 +257,42 @@ stance clearance with the game's rig. A measurement Worker can register
 `installBodyMeasurementWorker` synchronously with a message port and an
 asynchronous evaluator loader. Create the matching client with
 `createBodyMeasurementWorkerClient` and submit fits during loading.
+
+## Bake game hair
+
+Call `bakeGameHairLods(prepared, { motion, fps: 30, loop: true })` for the Portrait, Near,
+Mid and Crowd meshes, or call `packageGameHair(prepared, { motion, fps: 30, loop: true })`
+for their GLBs, the console `portrait.bin` and the raw `locks/manifest.json` records.
+The GLBs attach as a whole scene to a head socket at the scalp centre. They use metres,
++Y up and +Z forward. Crowd is rigid. The other levels use the authored clip when supplied.
+Each Float32 motion key stores x, y, z displacement in metres and roll in radians for every
+lock and station. Supply distinct keys for a loop.
+
+Use `readPortraitArchive(bytes)` and `expandPortraitPalette(pose, elapsedSeconds)` to
+decode UHP1 and sample its CPU reference. Each station occupies three RGBA32F texels.
+Their XYZ channels contain the width axis, binormal and tangent, respectively. Their W
+channels hold the centre's XYZ coordinates in portrait space.
+
+### meshoptimizer simplifier licence
+
+MIT License
+
+Copyright (c) 2016-2026 Arseny Kapoulkine
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

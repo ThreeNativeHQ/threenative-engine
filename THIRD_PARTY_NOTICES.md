@@ -199,6 +199,11 @@ SOFTWARE.
   starter template's editable Marschner material. The hair-lock clustering, Bishop frames,
   optical-depth atlas and exposure, moving garment contact, anisotropic friction and L1 codec
   follow the MIT algorithms in Humanoit's `src/hair-studio/locks/`.
+- PRD-1013 Phase 3 adapts the Surface Nets volume, silhouette-locked game LODs, weighted joint
+  chains, UHP1 pose and portrait records, and `forma.hair.locks` export from Humanoit's
+  `src/hair-studio/locks/` at `577032e`.
+- The offline hair baker bundles the meshoptimizer simplifier (MIT, Copyright (c) 2016–2026
+  Arseny Kapoulkine). Its full licence ships in `packages/metahuman/README.md`.
 - Used by: `@threenative/metahuman/clothing` patterns and `@threenative/core` `SoftBody3D` pleat options (PRD-1014)
 - What was ported, behaviour only:
   - `src/clothing/pattern.js`, `pattern-mesh.js`, `pattern-fit.js`: millimetre quadratic-Bézier pattern
