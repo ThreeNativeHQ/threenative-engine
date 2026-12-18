@@ -74,6 +74,7 @@ function siblingsOnBones(
  */
 export interface IClothFrameDeps {
   readonly core: typeof Core;
+  // biome-ignore lint/style/useNamingConvention: the class keeps its three.js name.
   readonly GLTFLoader: typeof GLTFLoader;
 }
 
