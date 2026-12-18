@@ -598,3 +598,32 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+### Offline cloth motion certification
+
+From the repository root, build the C++17 contact tool and pack the keys from an existing
+cloth solve:
+
+```sh
+cmake -S packages/metahuman/cpp/cloth-bake -B /tmp/tn-cloth -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/tn-cloth --parallel 6
+pnpm exec tsx packages/metahuman/scripts/cloth-bake/bake.ts /tmp/tn-cloth/tn_cloth_bake motion.json > motion.i16
+```
+
+The input contains `poses` (posed reference cut), `solved` (solver output), and `body`
+(wearer surface), each an array of flat XYZ keys in metres. `triangles` and `bodyTriangles`
+specify fixed triangle indices across the loop. Give the wearer a closed surface with outward winding. The result
+contains one little-endian signed Int16 per coordinate per key, in key order, at 0.01 mm
+resolution relative to the corresponding posed cut. The headless
+`@threenative/metahuman/clothing/bake` subpath exposes `bakeClothMotion` for a caller's
+own contact query and `readDrape` for reconstructing a key.
+
+The baker checks the decoded keys for wearer crossings and gaps below −0.1 mm. It checks all
+interpolated spans, including the last-to-first span, for swept folds using a conservative
+Bernstein bound. It fails if the bound cannot certify a span. The wearer crossing test uses
+noncoplanar segment–triangle intersections at the stored keys.
+
+Configure with `-DTN_ENABLE_CLOTH_BAKE_CUDA=ON` for GPU queries. Set
+`CMAKE_CUDA_ARCHITECTURES` to your device's compute capability without its decimal point
+(`75` on an RTX 2080) and set `CMAKE_CUDA_COMPILER` if nvcc is outside PATH. The audit uses
+the threaded CPU BVH when built without CUDA or when the CUDA driver/device is unavailable.

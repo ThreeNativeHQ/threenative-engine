@@ -21,6 +21,7 @@ export default defineConfig({
     "src/dynamics/index.ts",
     "src/studio/index.ts",
     "src/conform/scan-worker.ts",
+    "src/clothing/bake/index.ts",
   ],
   format: ["esm"],
   target: "es2022",

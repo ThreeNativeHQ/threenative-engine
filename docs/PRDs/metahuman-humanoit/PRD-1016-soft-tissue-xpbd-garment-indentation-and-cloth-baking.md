@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1016 — Tetrahedral Soft-Tissue XPBD, Garment Pressure & CUDA Cloth Bake
 
-**Status:** Soft-tissue desktop parity and TypeScript dynamics verified. Cloth baker pending.
+**Status:** Soft-tissue desktop parity, TypeScript dynamics, and offline cloth contact and motion gates verified. Runtime cloth solve and replay remain open.
 **Priority:** P2 — Absorbs Neo-Hookean XPBD soft-tissue cages, garment elastic-band indentation with 2-level Phong adaptive subdivision, and a clean CUDA+Metal+CPU offline cloth-baking pipeline.
 **Complexity:** 8 (HIGH) — 11+ implementation files (+3), 180 Hz Neo-Hookean tet XPBD + 2-level Phong contact subdivision + Bernstein swept-fold anti-inversion (+2), cross-platform C++/CUDA/Metal/WebGPU cloth baking (`TN_ENABLE_CLOTH_BAKE_CUDA`) (+2), GPL `nedo-blender` clean-room replacement (+1). Risk override: Must NEVER vendor GPL-3.0 `nedo-blender` or inflate core `webEngineBytes`.
 **Owner:** unassigned
@@ -67,13 +67,15 @@ Absorb soft-tissue dynamics and garment pressure into `@threenative/metahuman/dy
 - [x] `0x32444855` v2 motion cache round-trips fractional motion ticks with soft-body + dynamics snapshots identically to live stepping. proof: `pnpm exec vitest run packages/metahuman/__tests__/dynamics-pressure.spec.ts` — 3 passed.
 
 #### Phase 3: Clean-room WebGPU + C++/CUDA/CPU BVH cloth baker (`pullover`, `fold`, `swept_folds`)
-**Status:** Deferred to the desktop cloth-baker wave.
-**Files:** `packages/metahuman/src/clothing/bake/{drape,pack-drape,solve-cache,cloth-contact,pullover-contact,rest-fit,index}.ts`, `packages/metahuman/cpp/{tn_cloth_bv.h,tn_cloth_bv.cpp,tn_cloth_bv_cuda.cu}`, `packages/metahuman/scripts/cloth-bake/{solve,pullover,fold}.mjs`, `packages/metahuman/__tests__/cloth-bake.spec.ts`.
-**Implementation:** Build MIT cross-platform C++17 `tn_cloth_bv` (`std::thread` pool + optional CUDA batch BVH under `TN_ENABLE_CLOTH_BAKE_CUDA` with mandatory CPU fallback), WebGPU XPBD + optional Apache-2.0 neural adapter cloth baker implementing index-sewn pullover proxies, `fold` collar separation, `preserve_faces` & Bernstein `swept_folds`, crossing/gap fail-closed gates (`gap >= -0.1 mm`), and `0.01 mm` Int16 `packDrape` caching.
-- [ ] Clean-room `tn_cloth_bv` (`bv_closest`, `bv_hits` Möller–Trumbore) matches between CUDA kernel (when GPU present) and multi-threaded CPU fallback, and contains zero GPL-3.0 `nedo-blender` dependencies. proof: `pnpm exec vitest run packages/metahuman/__tests__/cloth-bake.spec.ts` — Deferred with Phase 3.
-- [ ] Tailored pullover (`knitCrew`/`hoodie` proxy) and pleated skirt motion bake pass Bernstein `swept_folds` & zero-crossing gates, pack to `0.01 mm` Int16 `packDrape`, and replay cleanly on browser WebGPU + desktop host. proof: `pnpm exec vitest run packages/metahuman/__tests__/cloth-bake.spec.ts && pnpm budgets` — Deferred with Phase 3.
+**Status:** Threaded CPU and CUDA contact queries and offline motion certification verified. Runtime solver integration and visual playback remain open.
+**Files:** `packages/metahuman/src/clothing/bake/index.ts`, `packages/metahuman/cpp/tn_cloth_bv*`, `packages/metahuman/cpp/cloth-bake/`, `packages/metahuman/scripts/cloth-bake/bake.ts`, `packages/metahuman/__tests__/cloth-bake.spec.ts`.
+**Implementation:** The MIT C++17 BVH shares closest-point and Möller–Trumbore traversal with CUDA. The offline CLI takes existing solver keys, checks quartic Bernstein controls over the decoded loop and wearer contact at each stored key, then emits 0.01 mm Int16 offsets.
+- [x] Clean-room `tn_cloth_bv` (`bv_closest`, `bv_hits` Möller–Trumbore) matches between CUDA and multi-threaded CPU, with a CPU fallback when devices are unavailable and zero GPL dependencies. proof: `pnpm exec vitest run packages/metahuman/__tests__/cloth-bake.spec.ts` — 9 passed, including RTX 2080 parity and automatic fallback with CUDA devices hidden.
+- [x] Tailored `knitCrew` and `hoodie` proxies and knife-pleated skirt motion pass Bernstein swept-fold and zero-crossing gates and pack to 0.01 mm Int16 offsets. proof: `pnpm exec vitest run packages/metahuman/__tests__/cloth-bake.spec.ts && pnpm budgets` — 9 tests passed, including 50 keys per garment. Budgets exited 0.
+- [ ] The browser WebGPU XPBD and desktop host produce and replay certified motion for the pullover and pleated skirt in playtests. proof: `pnpm exec vitest run packages/metahuman/__tests__/cloth-bake.spec.ts && pnpm budgets` plus browser and desktop replay scenarios.
+  Browser and desktop replay, direct WebGPU XPBD integration, index-sewn/foldover solver integration, and optional optimizer adapters are outside this offline gate wave.
 
 ## Acceptance criteria
 
 - [x] AC-1 [local]: `SoftTissue3D` 48-tet Neo-Hookean XPBD, garment indentation (`15 mm` saturation cap), 2-level viewport-only Phong subdivision, and `0x32444855` cache pass unit and native C++ parity checks cleanly. proof: `pnpm exec vitest run packages/metahuman/__tests__/soft-tissue-xpbd.spec.ts packages/metahuman/__tests__/dynamics-pressure.spec.ts && node packages/runtime-native/scripts/verify-desktop-metahuman.mjs` — 6 TypeScript tests and 2 Linux V8 cage trajectories passed.
-- [ ] AC-2 [local]: Clean-room cloth baker (WebGPU XPBD + cross-platform `std::thread`/CUDA BVH with zero GPL code) produces valid zero-crossing, Bernstein swept-fold-free `0.01 mm` Int16 drapes and passes `pnpm budgets`. proof: `pnpm exec vitest run packages/metahuman/__tests__/cloth-bake.spec.ts && pnpm budgets` — Deferred with Phase 3.
+- [ ] AC-2 [local]: Clean-room cloth baker (WebGPU XPBD + cross-platform `std::thread`/CUDA BVH with zero GPL code) produces valid zero-crossing, Bernstein swept-fold-free `0.01 mm` Int16 drapes and passes `pnpm budgets`. proof: `pnpm exec vitest run packages/metahuman/__tests__/cloth-bake.spec.ts && pnpm budgets` — Offline gates verified locally. WebGPU XPBD cloth integration and dual-runtime playtests remain open.

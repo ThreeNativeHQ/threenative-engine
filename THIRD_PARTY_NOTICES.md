@@ -767,3 +767,10 @@ THE SOFTWARE.
 
 The notice also covers the C++ adaptation of the tetrahedral tissue solver
 in `packages/runtime-native/src/metahuman/soft_tissue.cpp`.
+
+## Humanoit (offline cloth motion baking)
+
+The Humanoit MIT notice above covers PRD-1016's closest-surface and crossing algorithms
+from `scripts/cloth-bake/body.cpp`, Bernstein swept-fold test from
+`scripts/cloth-bake/pullover.py`, and drape quantization from `src/clothing/drape.js`
+at commit `577032eaa`.

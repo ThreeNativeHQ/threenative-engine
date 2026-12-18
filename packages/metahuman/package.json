@@ -87,6 +87,10 @@
     "./studio": {
       "types": "./dist/studio/index.d.ts",
       "import": "./dist/studio/index.js"
+    },
+    "./clothing/bake": {
+      "types": "./dist/clothing/bake/index.d.ts",
+      "import": "./dist/clothing/bake/index.js"
     }
   },
   "publishConfig": {
