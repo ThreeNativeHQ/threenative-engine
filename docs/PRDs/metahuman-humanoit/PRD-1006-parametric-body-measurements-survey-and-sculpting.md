@@ -8,7 +8,7 @@ prd_contract: v1
 **Priority:** P1 — Provides the unified parametric body measurement solver, anthropometric survey, regional blending, and bind-space sculpting consumed by head coupling, extremities, skin, clothing, dynamics, and scan/photo conform.
 **Complexity:** 8 (HIGH) — 11+ implementation files (+3), Woodbury/Cholesky inverse solver + worker sync invariant (+2), shared MHR + BYO Epic abstraction (+2), clean-room reimplementation of flagged files (+1). Risk override: `humanoit/docs/packages.md` explicitly flags `src/epic/solve.js` and `src/epic/ranges.js` for provenance review.
 **Owner:** unassigned
-**Depends on:** [PRD-1004](PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md), [PRD-1005](PRD-1005-momentum-human-rig-parametric-body-engine.md)
+**Depends on:** [PRD-1004](../done/PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md), [PRD-1005](PRD-1005-momentum-human-rig-parametric-body-engine.md)
 
 ## Context
 
@@ -23,7 +23,7 @@ In `azakhary/humanoit` (`577032eaa`), this engine spans 46 files:
 
 ## Solution
 
-Build `@threenative/metahuman/body` (`packages/metahuman/src/body/`) as a unified measurement, survey, blending, and bind-space sculpting system operating over a shared `IBodyTopology` adapter for **both** license-clear MHR v1.2.2 ([PRD-1005](PRD-1005-momentum-human-rig-parametric-body-engine.md)) and optional BYO Epic `FRMA` ([PRD-1004](PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md)):
+Build `@threenative/metahuman/body` (`packages/metahuman/src/body/`) as a unified measurement, survey, blending, and bind-space sculpting system operating over a shared `IBodyTopology` adapter for **both** license-clear MHR v1.2.2 ([PRD-1005](PRD-1005-momentum-human-rig-parametric-body-engine.md)) and optional BYO Epic `FRMA` ([PRD-1004](../done/PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md)):
 1. **Clean-Room Inverse Measurement & Geodesic Tape Engine:** Exact `Math.fround` directed half-edge walker (`Circumference`, `IndexedLine`, `Axis`, `Semantic`, geodesic strip tapes), clean-room symmetric Woodbury/Cholesky inverse fitter (`<= 30x30` Gram matrix + isolated Fat solve), and clean-room height-scaled range bounds (`1x..5x` unlock).
 2. **AIST Anthropometric Survey, Slicing & Neck/Profile Sculpt:** Planar convex-hull mesh slicer (`slices.js`, `foot.js`), AIST 1997–98 percentile interpolator, 2,001-station leg/torso Catmull-Rom sections, 11-band B-spline neck sculpting, 22 surface contours, 8+13-pass `fairTorso`, and 27-region `MIX1` 3-donor blending (`UEB1`/`DLT1`).
 3. **Bind-Space Sculpting, Athletic Relief & Stance Clearance:** 41-point Catmull-Rom radial silhouette, shin valley + exported analytical normal snippet for `templates/*/src/render/character/skin.ts` ([PRD-1010](PRD-1010-dermal-skin-shading-and-separable-sss.md)), high-pass athletic relief, torso-arm & inner-thigh secant stance clearance, ESM worker message-buffering, and native C++ parity (`evaluate` / `measure` hooks in `runtime-native` + optional CUDA dense Jacobian step with CPU fallback).

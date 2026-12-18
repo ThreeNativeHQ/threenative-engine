@@ -8,7 +8,7 @@ prd_contract: v1
 **Priority:** P1 — Provides parametric head identity/sculpting, anatomical skull/soft-tissue mechanics, neck coupling, and RF proportion balancing gating dentition/lips, skin, eyes/portrait, hair, rigging, and scan/photo conform.
 **Complexity:** 8 (HIGH) — 11+ implementation files (+3), 11-stage head solver + 52-iter L-BFGS volumetric cage + Wendland C2 RBF + quadratic MLS (+2), head-to-body cross-rig boundary (+2), external CC BY 4.0 BodyParts3D atlas build (+1). Risk override: Fixes upstream `region-presets.js` Nose preset defect and reconciles neck-seam coordinates cleanly.
 **Owner:** unassigned
-**Depends on:** [PRD-1004](PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md), [PRD-1006](PRD-1006-parametric-body-measurements-survey-and-sculpting.md)
+**Depends on:** [PRD-1004](../done/PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md), [PRD-1006](PRD-1006-parametric-body-measurements-survey-and-sculpting.md)
 
 ## Context
 
@@ -28,7 +28,7 @@ In `azakhary/humanoit` (`577032eaa`), this system covers 63 files:
 Absorb the complete parametric head, tissue/skull mechanics, neck coupling, and RF balance engine under `@threenative/metahuman/head` (`packages/metahuman/src/head/`), while staging the derived CC BY 4.0 BodyParts3D skull `atlas.json` onto Cloudflare R2 (`scripts/seed-cf-procedural-catalog.ts`) with DBCLS attribution:
 1. **11-Stage Head Solver & Direct Sculpting (`packages/metahuman/src/head/`):** Port `FACE` reader, DMT/ridge Cholesky sculpting, 11-stage `fit()` pipeline, `256`-pin Wendland C2 RBF solver, 3-scale quadratic MLS tangent smoother, `MeshBVH` unsplit picking, and non-commutative operation history. Fix the `region-presets.js` Nose-vs-Brow bug (`Fine`/`Full`/`Tapered` placed under `Brows`; real nose presets added under `Nose`).
 2. **Hyperelastic Upper-Face Tissue, Skull Atlas & Brow Muscles (`packages/metahuman/src/head/tissue/`):** Port the 13-bone CC BY 4.0 skull atlas builder (`scripts/build-skull-atlas.mjs`), stereographic soft-tissue depth warp, 23×18×4 volumetric cage, and 52-iter L-BFGS solver + 11 brow muscles. Expose optional SIMD/WASM/C++ L-BFGS step in `runtime-native` (`TN_ENABLE_METAHUMAN`) with exact TS fallback.
-3. **Head-to-Body Coupling & RF Balance (`packages/metahuman/src/head/{coupling,weld,balance}.ts`):** Implement 27-joint body↔head matching (compatible with both MHR's unified head topology in [PRD-1005](PRD-1005-momentum-human-rig-parametric-body-engine.md) and BYO Epic combined/headless DNA in [PRD-1004](PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md)) plus the 2-stage RF proportion balance solver (`fitRF`) with 4-pose `motionGuard`.
+3. **Head-to-Body Coupling & RF Balance (`packages/metahuman/src/head/{coupling,weld,balance}.ts`):** Implement 27-joint body↔head matching (compatible with both MHR's unified head topology in [PRD-1005](PRD-1005-momentum-human-rig-parametric-body-engine.md) and BYO Epic combined/headless DNA in [PRD-1004](../done/PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md)) plus the 2-stage RF proportion balance solver (`fitRF`) with 4-pose `motionGuard`.
 
 ## Non-Goals
 
@@ -79,4 +79,4 @@ Absorb the complete parametric head, tissue/skull mechanics, neck coupling, and 
 
 ## Blocked on
 
-- Live full-resolution `FACE` binary verification uses local BYO MetaHuman `SKM_Face.dna` inputs staged via [PRD-1004](PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md); all unit/integration gates run on synthetic head + MHR + BodyParts3D CC BY 4.0 fixtures.
+- Live full-resolution `FACE` binary verification uses local BYO MetaHuman `SKM_Face.dna` inputs staged via [PRD-1004](../done/PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md); all unit/integration gates run on synthetic head + MHR + BodyParts3D CC BY 4.0 fixtures.

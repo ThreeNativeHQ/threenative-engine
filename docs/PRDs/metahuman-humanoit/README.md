@@ -50,7 +50,7 @@ ThreeNative already ships foundational MetaHuman, animation, hair dynamics, clot
 
 | PRD | Title | Priority | Target Surface | Depends On |
 | --- | --- | --- | --- | --- |
-| [PRD-1004](PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md) | MetaHuman DNA 2.5 Codec & Creator State Interchange | P1 | `@threenative/metahuman/dna`, stage CLI | [PRD-465](../done/PRD-465-metahuman-expression-lab.md) |
+| [PRD-1004](../done/PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md) | MetaHuman DNA 2.5 Codec & Creator State Interchange | P1 | `@threenative/metahuman/dna`, stage CLI | [PRD-465](../done/PRD-465-metahuman-expression-lab.md) |
 | [PRD-1005](PRD-1005-momentum-human-rig-parametric-body-engine.md) | Momentum Human Rig (MHR v1.2.2) Parametric Body Engine | P1 | `@threenative/metahuman/body`, native C++, CF R2 | None |
 | [PRD-1006](PRD-1006-parametric-body-measurements-survey-and-sculpting.md) | Parametric Body Measurements, Survey & Bind-Space Sculpting | P1 | `@threenative/metahuman/body` | PRD-1004, PRD-1005 |
 | [PRD-1007](PRD-1007-parametric-head-sculpting-tissue-and-rf-balance.md) | Parametric Head Sculpting, Hyperelastic Tissue & RF Balance | P1 | `@threenative/metahuman/head`, CF R2 skull atlas | PRD-1004, PRD-1006 |
@@ -112,11 +112,11 @@ Every directory, file family, and service in `azakhary/humanoit` (`577032eaa`) i
 
 | Humanoit Path / Directory | File Count | Owning PRD(s) | ThreeNative Adaptation Target |
 | --- | --- | --- | --- |
-| `src/math/mesh.js` | 1 | [PRD-1004](PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md) | Shared welded/expanded mesh, CSR topology, top-4 skin helpers in `@threenative/metahuman/dna` |
-| `src/assembly/model.js` | 1 | [PRD-1004](PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md) | Pure-TS DNA 2.5 geometry reader (`870` head / `342` body joints) |
-| `src/dna/*` | 12 | [PRD-1004](PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md) | `@threenative/metahuman/dna` (clean-room `face.js` + `face-eyes.js`) |
-| `src/state/*` | 7 | [PRD-1004](PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md) | Creator `.body` (v14/15) & `.face` (v2/3) Eigen state interchange |
-| `services/character*` | 33 | [PRD-1004](PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md) | Local BYO UE 5.9 staging CLI (`packages/metahuman/scripts/stage-character.mjs`) with optional CUDA BVH baking |
+| `src/math/mesh.js` | 1 | [PRD-1004](../done/PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md) | Shared welded/expanded mesh, CSR topology, top-4 skin helpers in `@threenative/metahuman/dna` |
+| `src/assembly/model.js` | 1 | [PRD-1004](../done/PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md) | Pure-TS DNA 2.5 geometry reader (`870` head / `342` body joints) |
+| `src/dna/*` | 12 | [PRD-1004](../done/PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md) | `@threenative/metahuman/dna` (clean-room `face.js` + `face-eyes.js`) |
+| `src/state/*` | 7 | [PRD-1004](../done/PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md) | Creator `.body` (v14/15) & `.face` (v2/3) Eigen state interchange |
+| `services/character*` | 33 | [PRD-1004](../done/PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md) | Local BYO UE 5.9 staging CLI (`packages/metahuman/scripts/stage-character.mjs`) with optional CUDA BVH baking |
 | `src/body/*`, `scripts/body/*`, `public/body/*` | 15 | [PRD-1005](PRD-1005-momentum-human-rig-parametric-body-engine.md) | `@threenative/metahuman/body` MHR v1.2.2 WASM/native C++ provider + CF R2 `momentum.fmr` |
 | `src/epic/*` (body/solver/packaging, excl. soft-body) | 29 | [PRD-1006](PRD-1006-parametric-body-measurements-survey-and-sculpting.md) | Clean-room Woodbury measurement solver, `Math.fround` tape sampler, bind-space sculpt, BYO Epic container I/O |
 | `src/presets/epic.js` | 1 | [PRD-1006](PRD-1006-parametric-body-measurements-survey-and-sculpting.md) | `UEB1`/`MIX1`/`DLT1` 27-region 3-donor blender |

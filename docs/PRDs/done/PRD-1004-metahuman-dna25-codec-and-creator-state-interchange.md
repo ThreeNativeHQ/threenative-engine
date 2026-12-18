@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1004 — MetaHuman DNA 2.5 Codec & Creator State Interchange
 
-**Status:** PARTIAL
+**Status:** DONE (2026-12-18; live BYO specimen validation stays under Blocked on)
 **Priority:** P1 — Unblocks MetaHuman DNA 2.5 read/write, deterministic BYO staging, and `.body`/`.face` Creator state interchange gating PRDs 1006, 1007, 1017, and 1020.
 **Complexity:** 8 (HIGH) — 11+ files (+3), multi-endian binary DNA/Eigen codecs (+2), crosses native/WASM/Python BYO boundary (+2), external UE 5.9 provenance pipeline (+1). Risk override: Clean-room reimplementation required for `src/dna/face.js` flagged in `humanoit/docs/packages.md`.
 **Owner:** unassigned
@@ -32,8 +32,8 @@ Extend `@threenative/metahuman` with a new subpath export `@threenative/metahuma
 
 ## Non-Goals
 
-- Parametric MHR v1.2.2 body engine ([PRD-1005](PRD-1005-momentum-human-rig-parametric-body-engine.md)).
-- Body measurement solving, survey slicing, and sculpt fields ([PRD-1006](PRD-1006-parametric-body-measurements-survey-and-sculpting.md)).
+- Parametric MHR v1.2.2 body engine ([PRD-1005](../metahuman-humanoit/PRD-1005-momentum-human-rig-parametric-body-engine.md)).
+- Body measurement solving, survey slicing, and sculpt fields ([PRD-1006](../metahuman-humanoit/PRD-1006-parametric-body-measurements-survey-and-sculpting.md)).
 - Committing Epic MetaHuman `.dna`, `.uasset`, `.pca`, or `FRMA`/`FACE` binaries to git, npm tarballs, or public Cloudflare R2.
 
 ## Integration Ledger

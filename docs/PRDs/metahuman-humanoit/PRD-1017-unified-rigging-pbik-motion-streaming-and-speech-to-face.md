@@ -8,7 +8,7 @@ prd_contract: v1
 **Priority:** P1 — Delivers the unified 1,185-joint & 52-joint Mixamo game rig, exact 4-weight QP & multi-weight (`>4`) skinning, full-body PBIK & RBF correctives, chunked motion streaming, and `UHV1` audio-to-face speech animation, gating PRDs 1018 and 1019.
 **Complexity:** 9 (HIGH) — 11+ implementation files (+3), unified 1,185-joint rig + branch-and-bound QP 4-wt reducer + `>4`-wt `enableFullSkin` + PBIK + 215-ctrl RBF + sparse `LDL^T` facial transfer + paged streaming + ONNX `UHV1` speech (+2), crosses `@threenative/core`, `@threenative/assets`, `@threenative/metahuman/rig`, and `runtime-native` C++ shader/skinning (+2), external Speech2Face UE 5.9 ONNX BYO dependency (+1). Risk override: Coordinates directly with open PRDs 354, 486, 760, and N11 without duplicating mixer or clip-op semantics.
 **Owner:** unassigned
-**Depends on:** [PRD-1004](PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md), [PRD-1005](PRD-1005-momentum-human-rig-parametric-body-engine.md), [PRD-1007](PRD-1007-parametric-head-sculpting-tissue-and-rf-balance.md)
+**Depends on:** [PRD-1004](../done/PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md), [PRD-1005](PRD-1005-momentum-human-rig-parametric-body-engine.md), [PRD-1007](PRD-1007-parametric-head-sculpting-tissue-and-rf-balance.md)
 
 ## Context
 
