@@ -470,3 +470,26 @@ spheres with the same solved matrices via their `pose(jaws)` methods. The
 aperture, spheres and posed geometry all use the same head-local coordinates.
 `bakeEnamelGlb(surface)` embeds those surface maps and vertex colors in a GLB.
 Call `surface.dispose()` to release the geometry and textures when finished.
+
+## Scan and photo conform (`@threenative/metahuman/conform`)
+
+Pass imported indexed OBJ or GLB positions and triangles in ThreeNative metres
+to `conformScan`. For matching topology, keep the template's vertex and triangle
+order. For a custom scan, supply corresponding scan and template vertex anchors.
+The fitting callback can evaluate an installed body or head model, and may
+supply its analytic Jacobian. Return posed positions in the same topology order.
+Use `conformLinearScan` with a serializable identity basis to run the fit on a
+browser module worker or on the CPU in a host without workers.
+
+`autoAlignPhotos` takes camera guesses, normalized image landmarks and optional
+512-row silhouettes. Supply outline contacts to fit selected profile vertices
+to the corresponding mask edges. Map each observation to a template vertex or to a model
+feature such as an iris boundary point or an eyebrow sample. Supply one ordered
+control array for the character across all views. `createMediaPipePhotoDetector`
+can generate these observations on a browser with canvas support. Its
+`view(image, kind, camera, bindings)` method maps model landmarks to the supplied
+bindings. Supply `mirroredLandmark` for a flipped face retry. For a midline
+feature, set it to the original landmark index. It loads the pinned MediaPipe
+SDK and verified model weights on first
+use. Call `close()` when finished with the detector. The solvers also accept
+observations generated offline.

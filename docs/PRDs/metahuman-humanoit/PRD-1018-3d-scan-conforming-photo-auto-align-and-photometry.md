@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1018 — 3D Scan Conforming, MediaPipe Photo Auto-Align & Photometry
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Priority:** P2 — Absorbs 3D body/head scan conforming to MetaHuman/MHR topology, MediaPipe photo-to-character auto-alignment, and the 5-pass photometric appearance solver.
 **Complexity:** 8 (HIGH) — 11+ implementation files (+3), 581-DOF Gauss-Newton Cholesky + 22-region CG + Cauchy BVH custom scan conform + MediaPipe 512px silhouette IoU + 5-pass render-feedback photometry (+2), worker/WASM MediaPipe + optional CUDA dense matrix acceleration (+2), external `.task` landmark model downloads (+1). Risk override: Clearly distinguishes Humanoit's `src/conform/` (human scan conforming) from `src/wardrobe/import.js` (garment GLB conforming).
 **Owner:** unassigned
@@ -53,18 +53,22 @@ Absorb all scan conforming, MediaPipe photo auto-align, and photometric solving 
 ## Execution Phases
 
 #### Phase 1: 581-DOF template conform, custom ICP/joint2D scan conform & Cauchy BVH face solver
-**Status:** NOT STARTED
+**Status:** VERIFIED — portable fitting and worker proofs passed. Donor-bound integration remains open.
 **Files:** `packages/metahuman/src/conform/{index,fit,fit-template,fit-worker,fit-step,fit-skeleton,fit-volume,match,topology,apply,body,face*,posed*,scan*,alignment,compensate}.ts`, `packages/metahuman/src/conform/custom/*`, `packages/metahuman/src/conform/precision/{step,parameters,surface,fit,contour,worker}.ts`, `packages/metahuman/__tests__/conform-scan.spec.ts`.
 **Implementation:** Port the 581-DOF Gauss-Newton Cholesky + 22-region block-Cholesky CG template conformer, arbitrary-topology `custom/` ICP + `joint2D` sweep fitter, and worker `MeshBVH` Cauchy scan/contour solver, supporting optional CUDA dense solve with JS/Worker fallback.
-- [ ] Matching-topology synthetic sculpted scan round-trips back to body/face identity parameters within `<= 0.5 mm` RMS surface residual; custom arbitrary OBJ/GLB scan aligns within `<= 9 mm` anchor RMS and converges cleanly with zero triangle inversions. proof: `pnpm exec vitest run packages/metahuman/__tests__/conform-scan.spec.ts`
-- [ ] Cauchy BVH head scan worker holds pinned vertices within `< 0.5 mm` and improves held-out 20% validation error without violating fold guards. proof: `pnpm exec vitest run packages/metahuman/__tests__/conform-scan.spec.ts`
+- [x] Matching-topology synthetic sculpted scan round-trips back to body/face identity parameters within `<= 0.5 mm` RMS surface residual; custom arbitrary OBJ/GLB scan aligns within `<= 9 mm` anchor RMS and converges cleanly with zero triangle inversions. proof: `pnpm exec vitest run packages/metahuman/__tests__/conform-scan.spec.ts` — 8 passed (dense and regional fits each recover all 581 active controls).
+- [x] Cauchy BVH head scan worker holds pinned vertices within `< 0.5 mm` and improves held-out 20% validation error without violating fold guards. proof: `pnpm exec vitest run packages/metahuman/__tests__/conform-scan.spec.ts` — 8 passed. A Chromium smoke on the built worker kept the pin at 0 mm, reduced held-out RMS from 3 mm to 0.000005 mm and reported zero triangle inversions.
+
+Phase 1 uses decoded meshes and caller-supplied model evaluators or linear bases. The optional detail output inverse-skins supplied blend matrices and spreads residuals across 12 seam rings. Defer verification on the donor-bound 581-channel pose/identity adapter, hand/foot volume initialization, and 215 posed RBF records to the licensed donor verification wave. The portable solver and its fixture exercise the math without redistributing the reference packs. Native/CUDA execution is deferred to Phase 3.
 
 #### Phase 2: MediaPipe auto-align, 512px silhouette IoU body fit, face/iris/brow fitting
-**Status:** NOT STARTED
+**Status:** IN PROGRESS — synthetic fit and live model-load checks passed. Runtime size measurement remains open.
 **Files:** `packages/metahuman/src/conform/align/{detect,features,projection,controls,fit-body,silhouette,outline,contact,fit-neck,fit-glutes,fit-profile,fit-face,face-outline,fit-iris,iris-height,fit-brows,brow-image,brow-search,brow-trace,fit-brow-motion,portrait-sampler,solve,index}.ts`, `THIRD_PARTY_NOTICES.md`, `packages/metahuman/__tests__/auto-align.spec.ts`.
 **Implementation:** Port `detect` (Apache-2.0 MediaPipe + cached `.task` weights), `estimateCamera()`, block-coordinate `fitBody` with 512px silhouette IoU regression guard, `fitProfile` outline gap fitter, multi-view `fitFace` + offscreen `fitIris` + 3-stage `fitBrows` search.
-- [ ] Synthetic multi-view silhouette & landmark test fixture converges camera lens (`pitch`/`yaw`/distance), pose, body measurements, iris size, and brow shapes while strictly rejecting steps that regress 512px silhouette IoU by `> 0.2 pp`. proof: `pnpm exec vitest run packages/metahuman/__tests__/auto-align.spec.ts`
-- [ ] Workspace budgets confirm MediaPipe weights/WASM remain external to `@threenative/core` and `webEngineBytes` stays intact. proof: `pnpm typecheck && pnpm budgets`
+- [x] Synthetic multi-view silhouette & landmark test fixture converges camera lens (`pitch`/`yaw`/distance), pose, body measurements, iris size, and brow shapes while strictly rejecting steps that regress 512px silhouette IoU by `> 0.2 pp`. proof: `pnpm exec vitest run packages/metahuman/__tests__/auto-align.spec.ts` — 6 passed, including silhouette-only profile measurements and side-specific bindings on a mirrored retry. Live browser smoke initialized both pinned models and rejected a generated blank canvas.
+- [ ] Workspace budgets confirm MediaPipe weights/WASM remain external to `@threenative/core` and `webEngineBytes` stays intact. proof: `pnpm typecheck && pnpm budgets` — Workspace typecheck and the budgets command passed. The packaged core measured 4,029,520 B against the 4,250,000 B tarball cap. The gate skipped `webEngineBytes` because this checkout has no native web Wasm build.
+
+Phase 2 fits iris and brow geometry from bound observations and supports profile outline normals and measurements against the left or right silhouette envelope. Defer render-based iris aperture scoring and structure-tensor brow extraction to the portrait render wave so those paths can be verified against the browser and desktop targets.
 
 #### Phase 3: 5-pass photometric solver & WebGPU/desktop offscreen parity
 **Status:** NOT STARTED
@@ -75,8 +79,8 @@ Absorb all scan conforming, MediaPipe photo auto-align, and photometric solving 
 
 ## Acceptance criteria
 
-- [ ] AC-1 [local]: 581-DOF template scan conform, arbitrary `custom/` scan ICP + `joint2D` fitting, and Cauchy BVH head scan fitting pass all accuracy and fold-guard assertions cleanly. proof: `pnpm exec vitest run packages/metahuman/__tests__/conform-scan.spec.ts` — Evidence: pending.
-- [ ] AC-2 [local]: MediaPipe photo auto-align (`512px` IoU guard) and 5-pass photometric appearance solver converge cleanly in browser WebGPU and desktop host with zero core bundle bloat. proof: `pnpm exec vitest run packages/metahuman/__tests__/auto-align.spec.ts packages/metahuman/__tests__/appearance-photometry.spec.ts && node packages/playtest/dist/runner/cli.js examples/metahuman-conform/playtests/conform.playtest.json --target desktop && pnpm budgets` — Evidence: pending.
+- [x] AC-1 [local]: 581-DOF template scan conform, arbitrary `custom/` scan ICP + `joint2D` fitting, and Cauchy BVH head scan fitting pass all accuracy and fold-guard assertions cleanly. proof: `pnpm exec vitest run packages/metahuman/__tests__/conform-scan.spec.ts` — Evidence: 8 passed, including 581 active controls, registered ICP with projected joint constraints, and Cauchy BVH pin and fold guards.
+- [ ] AC-2 [local]: MediaPipe photo auto-align (`512px` IoU guard) and 5-pass photometric appearance solver converge cleanly in browser WebGPU and desktop host with zero core bundle bloat. proof: `pnpm exec vitest run packages/metahuman/__tests__/auto-align.spec.ts packages/metahuman/__tests__/appearance-photometry.spec.ts && node packages/playtest/dist/runner/cli.js examples/metahuman-conform/playtests/conform.playtest.json --target desktop && pnpm budgets` — Evidence: Phase 2 synthetic fit passed. Photometry and browser/desktop offscreen parity are Phase 3.
 
 ## Blocked on
 

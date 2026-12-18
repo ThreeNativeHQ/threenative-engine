@@ -692,3 +692,17 @@ and makeup painters. The eyelash pigment model is an independent implementation.
 The Humanoit MIT notice above covers PRD-1008's TypeScript adaptations of
 Humanoit commit `577032eaa`. These include the anatomical crowns, bite-plane
 contact, gingival contact, jaw and tongue fitting, enamel atlas and crown shadows.
+
+## Humanoit (scan conform and photo auto-align)
+
+The Humanoit MIT notice above covers PRD-1018's TypeScript adaptations of
+Humanoit commit `577032eaa` under `packages/metahuman/src/conform/`, including
+similarity registration, Gauss–Newton scan fitting, robust precision surface
+loss and silhouette rasterization.
+
+## MediaPipe Tasks Vision
+
+MediaPipe Tasks Vision 0.10.35 and its Face Landmarker and Pose Landmarker Full
+models are provided by Google under the Apache License, Version 2.0.
+PRD-1018 loads the Models v1 releases on demand. The package contains the loader.
+[MediaPipe source and license](https://github.com/google-ai-edge/mediapipe/blob/master/LICENSE).

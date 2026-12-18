@@ -1,4 +1,4 @@
-import { defineConfig } from "tsup";
+import { build, defineConfig } from "tsup";
 
 export default defineConfig({
   entry: [
@@ -17,6 +17,7 @@ export default defineConfig({
     "src/extremities/index.ts",
     "src/head/portrait/index.ts",
     "src/head/dentition/index.ts",
+    "src/conform/index.ts",
   ],
   format: ["esm"],
   target: "es2022",
@@ -26,4 +27,18 @@ export default defineConfig({
   splitting: false,
   treeshake: true,
   noExternal: ["meshoptimizer/simplifier"],
+  async onSuccess() {
+    // A browser module worker has no access to its document's import map.
+    await build({
+      config: false,
+      entry: { "scan-worker": "src/conform/scan-worker.ts" },
+      outDir: "dist/conform",
+      format: ["esm"],
+      target: "es2022",
+      platform: "browser",
+      noExternal: ["three"],
+      minify: true,
+      splitting: false,
+    });
+  },
 });

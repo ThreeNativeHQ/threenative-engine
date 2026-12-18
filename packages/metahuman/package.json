@@ -75,6 +75,10 @@
     "./head/dentition": {
       "types": "./dist/head/dentition/index.d.ts",
       "import": "./dist/head/dentition/index.js"
+    },
+    "./conform": {
+      "types": "./dist/conform/index.d.ts",
+      "import": "./dist/conform/index.js"
     }
   },
   "publishConfig": {
