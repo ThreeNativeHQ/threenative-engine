@@ -48,7 +48,7 @@ interface Frame {
 export interface WsSocket {
   binaryType: string;
   readonly bufferedAmount: number;
-  send(data: ArrayBuffer | ArrayBufferView): void;
+  send(data: ArrayBuffer | ArrayBufferView<ArrayBuffer>): void;
   close(code?: number, reason?: string): void;
   addEventListener(type: string, listener: (event: unknown) => void): void;
 }
@@ -143,7 +143,7 @@ export function websocketUrl(gatewayUrl: string): string {
   return url.toString();
 }
 
-function encodeFrame(kind: number, channel: number, payload: Uint8Array): Uint8Array {
+function encodeFrame(kind: number, channel: number, payload: Uint8Array): Uint8Array<ArrayBuffer> {
   const frame = new Uint8Array(HEADER_BYTES + payload.length);
   frame[0] = WIRE_VERSION;
   frame[1] = kind;
@@ -487,7 +487,7 @@ class WebSocketConnection implements MmoConnection {
     this.flushTimer = undefined;
   }
 
-  private sendFrame(frame: Uint8Array): void {
+  private sendFrame(frame: Uint8Array<ArrayBuffer>): void {
     try {
       this.socket.send(frame);
     } catch (error) {
@@ -603,7 +603,7 @@ class WebSocketConnection implements MmoConnection {
 export async function connectWebSocket(
   gatewayUrl: string,
   options: INetworkOptions,
-  createSocket: (url: string) => WsSocket = (url) => new WebSocket(url) as unknown as WsSocket,
+  createSocket: (url: string) => WsSocket = (url) => new WebSocket(url),
 ): Promise<MmoConnection> {
   const normalized = normalize(options);
   const socket = createSocket(websocketUrl(gatewayUrl));
