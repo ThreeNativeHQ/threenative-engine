@@ -3293,7 +3293,7 @@ jobs:
     if: needs.scope.outputs.selection == 'full' && inputs.ios_only != true
     runs-on: ubuntu-24.04
     continue-on-error: true
-    timeout-minutes: 360
+    timeout-minutes: 90
     env:
       SCRIPTW_SRC: ${{ github.workspace }}/.cache/scriptw
       TN_ENGINE_LIBS: ${{ github.workspace }}/packages/runtime-native/build/tn-engine-ui
@@ -3354,7 +3354,7 @@ jobs:
           cmake --preset tn-linux -B build/tn-engine-ui -DTN_ENGINE_ONLY=ON -DTN_ENGINE_PLAYER=ON -DTN_ENGINE_PLAYER_UI_OVERLAY=ON
           cmake --build build/tn-engine-ui --target tn-native-engine-player-v8
       - name: Census every kit and Midway
-        run: xvfb-run -a -s "-screen 0 1920x1080x24" pnpm --filter @threenative/runtime-native scriptw:census
+        run: sh scripts/xvfb.sh pnpm --filter @threenative/runtime-native scriptw:census
 
   completion:
     name: Native required coverage receipt

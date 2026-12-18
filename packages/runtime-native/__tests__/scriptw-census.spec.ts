@@ -8,6 +8,8 @@ import {
   bindingProcessHoles,
   census,
   crashHoles,
+  llvmIrHoles,
+  llvmIrHolesFromText,
   reachableGame,
   reachableGameFiles,
   runHoles,
@@ -687,4 +689,64 @@ it("accepts healthy player telemetry lines while still rejecting TN_UI_OVERLAY a
   expect(
     runHoles(faults, { status: 0, expected: 60, reached: 60 }).map((h: { code: string }) => h.code),
   ).toEqual(["TN_UI_OVERLAY", "TN_STARTUP_SETTLEMENT", "TN_VIRTUAL_GEOMETRY_SKIPPED"]);
+});
+
+it("flags prototype-less class property bags and publish refusals in emitted LLVM IR", async () => {
+  const ir = [
+    "declare void @scr_publish_refuse(ptr)",
+    "declare ptr @scr_dyn_new_obj()",
+    "declare ptr @scr_dyn_obj_create(ptr)",
+    "declare ptr @scr_dyn_set_prototype(ptr, ptr)",
+    "define internal ptr @sc_bf__x25_class_properties_x3a_GoodNode(ptr %p) { ; %class.properties:GoodNode",
+    "  %proto = call ptr @sc_f__x25_prototype_data_GoodNode()",
+    "  %bag = call ptr @scr_dyn_obj_create(ptr %proto)",
+    "  ret ptr %bag",
+    "}",
+    "define internal ptr @sc_f__x25_class_properties_x3a_GoodNode(ptr %p0) {",
+    "  %result = invoke ptr @sc_bf__x25_class_properties_x3a_GoodNode(ptr %p0) to label %ok unwind label %lp",
+    "ok:",
+    "  ret ptr %result",
+    "lp:",
+    "  ret ptr null",
+    "}",
+    "define internal ptr @sc_f__x25_class_properties_x3a_GoodSetProtoNode(ptr %p) { ; %class.properties:GoodSetProtoNode",
+    "  %bag = call ptr @scr_dyn_new_obj()",
+    "  %proto = call ptr @scr_dyn_set_prototype(ptr %bag, ptr %p)",
+    "  ret ptr %bag",
+    "}",
+    "define internal ptr @sc_bf__x25_class_properties_x3a_GpuSkyNode(ptr %p) { ; %class.properties:GpuSkyNode",
+    "  %bag = call ptr @scr_dyn_new_obj()",
+    "  ret ptr %bag",
+    "}",
+    "define internal void @publishBad(ptr %v) {",
+    "  call void @scr_publish_refuse(ptr @bad_msg)",
+    "  ret void",
+    "}",
+  ].join("\n");
+
+  const expected = [
+    {
+      stage: "crash",
+      code: "TN_SCRIPTW_MISSING_PROTOTYPE",
+      where: "entry.ll",
+      detail:
+        "GpuSkyNode: dynamic property bag has no prototype (inherited methods will throw TypeError)",
+    },
+    {
+      stage: "crash",
+      code: "TN_SCRIPTW_PUBLISH_REFUSED",
+      where: "entry.ll",
+      detail: "publishBad: emits @scr_publish_refuse runtime trap",
+    },
+  ];
+  expect(llvmIrHolesFromText(ir)).toEqual(expected);
+
+  const dir = makeTempDirSync("tn-census-llvm-");
+  try {
+    const llPath = join(dir, "entry.ll");
+    writeFileSync(llPath, ir);
+    expect(await llvmIrHoles(llPath)).toEqual(expected);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
