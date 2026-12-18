@@ -13124,6 +13124,29 @@
     {
       "aliases": [],
       "constraints": [],
+      "example": "const levels = await bakeGameHairLods(prepared);",
+      "importPath": "@threenative/metahuman/hair",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "groom: PreparedHairGroom",
+        "options.motion?: readonly Float32Array[]",
+        "options.fan?: readonly Uint8Array[]",
+        "options.fps?: number",
+        "options.loop?: boolean",
+        "options.clipName?: string"
+      ],
+      "signature": "export async function bakeGameHairLods( groom: PreparedHairGroom, options: IGameHairClipOptions = { … }",
+      "situations": ["bake a fitted groom for projected head sizes on game characters"],
+      "summary": "Bake four head-local game hair meshes with hard vertex budgets and locked silhouette vertices.",
+      "supersedes": [],
+      "symbol": "bakeGameHairLods"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
       "example": "const pin = balancePins(styled, 1); if (pin) groom.edits.push(pin);",
       "importPath": "@threenative/metahuman/hair",
       "kind": "function",
@@ -13686,6 +13709,39 @@
       "summary": "Encode and decode fitted wig assets (HAI1-HAI4) and portrait-local strand archives (HAI5).",
       "supersedes": [],
       "symbol": "encodeStrands"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const palette = expandPortraitPalette(pose, elapsedSeconds);",
+      "importPath": "@threenative/metahuman/hair",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "pose.data: Uint16Array",
+        "pose.index: Uint32Array",
+        "pose.origin: number[]",
+        "pose.step: number[]",
+        "pose.locks: number",
+        "pose.stations: number",
+        "pose.keys: number",
+        "pose.fps: number",
+        "pose.loop: boolean",
+        "pose.clipName: string",
+        "pose.fixed: number",
+        "pose.stride: number",
+        "pose.samples: number",
+        "pose.width: number",
+        "pose.height: number",
+        "seconds: number"
+      ],
+      "signature": "export function expandPortraitPalette(pose: IPortraitPose, seconds: number): Float32Array { … }",
+      "situations": ["sample a UHP1 animation on the CPU as a reference for palette compute"],
+      "summary": "Expand a validated portrait pose into three RGBA32F texels per lock station.",
+      "supersedes": [],
+      "symbol": "expandPortraitPalette"
     },
     {
       "aliases": [],
@@ -14375,6 +14431,32 @@
     {
       "aliases": [],
       "constraints": [],
+      "example": "const zip = await packageGameHair(prepared, { name: \"Swept bob\", motion });",
+      "importPath": "@threenative/metahuman/hair",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "groom: PreparedHairGroom",
+        "options.name?: string",
+        "options.color?: readonly [number, number, number]",
+        "options.signal?: AbortSignal",
+        "options.motion?: readonly Float32Array[]",
+        "options.fan?: readonly Uint8Array[]",
+        "options.fps?: number",
+        "options.loop?: boolean",
+        "options.clipName?: string"
+      ],
+      "signature": "export async function packageGameHair( groom: PreparedHairGroom, options: IGameHairPackageOptions = { … }",
+      "situations": ["export a fitted groom and its optional animation for a head socket"],
+      "summary": "Package the four game GLBs, UHP1 portrait archive and editable lock data into a ZIP.",
+      "supersedes": [],
+      "symbol": "packageGameHair"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
       "example": "const { slotMap, followerOffsets, scale } = packDenseFollowers(prepared);",
       "importPath": "@threenative/metahuman/hair",
       "kind": "function",
@@ -14777,6 +14859,22 @@
       "summary": "Procedural hair cuts: silk, bob, waves, coils, tail, braid and cascade, plus styling and followers.",
       "supersedes": [],
       "symbol": "preset"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const pose = readPortraitArchive(bytes);",
+      "importPath": "@threenative/metahuman/hair",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["input: Uint8Array"],
+      "signature": "export function readPortraitArchive(input: Uint8Array) { … }",
+      "situations": ["open a baked portrait groom from a game package"],
+      "summary": "Validate and decode the UHP1 portrait pose, geometry and render data.",
+      "supersedes": [],
+      "symbol": "readPortraitArchive"
     },
     {
       "aliases": [],
@@ -15845,6 +15943,30 @@
       "summary": "Save, update or delete a named lock group on a recipe.",
       "supersedes": [],
       "symbol": "writeLockGroup"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const archive = writePortraitArchive(prepared, { motion, fps: 30, loop: true });",
+      "importPath": "@threenative/metahuman/hair",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "groom: PreparedHairGroom",
+        "options.motion?: readonly Float32Array[]",
+        "options.fan?: readonly Uint8Array[]",
+        "options.fps?: number",
+        "options.loop?: boolean",
+        "options.clipName?: string",
+        "tint?: readonly [number, number, number]"
+      ],
+      "signature": "export function writePortraitArchive( groom: PreparedHairGroom, options: IGameHairClipOptions = { … }",
+      "situations": ["archive a fitted console portrait groom and its head-local animation"],
+      "summary": "Write a little-endian UHP1 portrait archive with sparse quantized keyframes.",
+      "supersedes": [],
+      "symbol": "writePortraitArchive"
     },
     {
       "aliases": [],
