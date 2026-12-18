@@ -58,6 +58,31 @@
     {
       "aliases": [],
       "constraints": [
+        "The master index buffer is read-only and each patch keeps its boundaries locked."
+      ],
+      "example": "const patches = await buildPatchPreview(positions, indices, groups);",
+      "importPath": "@threenative/assets",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/assets",
+      "members": [
+        "positions: Float32Array",
+        "indices: Uint32Array",
+        "groups: readonly IPatchGroup[]",
+        "attributes?: { readonly normals: Float32Array; readonly uv?: Float32Array }"
+      ],
+      "signature": "export async function buildPatchPreview( positions: Float32Array, indices: Uint32Array, groups: readonly IPatchGroup[] = [ { … }",
+      "situations": [
+        "simplify a garment preview while keeping master export topology",
+        "reduce garment preview draw calls against a screen-space error budget"
+      ],
+      "summary": "Build independent preview index levels in 2,048-triangle material patches.",
+      "supersedes": [],
+      "symbol": "buildPatchPreview"
+    },
+    {
+      "aliases": [],
+      "constraints": [
         "reads geometry and materials only: no GPU, no runtime, no game",
         "a texture whose size the document does not state is reported excluded, never assumed square",
         "a model the reader cannot open is named, never skipped silently"
@@ -76,6 +101,32 @@
       "summary": "Census one glTF document, or a directory of them: the merge buckets a scene has now, and the buckets it would have once its atlasable textures shared pages.",
       "supersedes": [],
       "symbol": "censusDocument"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const level = choosePatchPreview(patch, pixelsPerMetre, 0.38, previousLevel);",
+      "importPath": "@threenative/assets",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/assets",
+      "members": [
+        "patch.start: number",
+        "patch.count: number",
+        "patch.materialIndex: number",
+        "patch.levels: readonly IPatchPreviewLevel[]",
+        "pixelsPerMetre: number",
+        "limit: number",
+        "previous: number"
+      ],
+      "signature": "export function choosePatchPreview( patch: IPatchPreview, pixelsPerMetre: number, limit: number, previous = -1, ) { … }",
+      "situations": [
+        "avoid garment LOD flicker as the camera crosses a patch threshold",
+        "retain a garment patch level while the camera moves across an LOD threshold"
+      ],
+      "summary": "Select a preview patch level using screen-space error and 20% hysteresis.",
+      "supersedes": [],
+      "symbol": "choosePatchPreview"
     },
     {
       "aliases": [],
@@ -11866,6 +11917,22 @@
     {
       "aliases": [],
       "constraints": [],
+      "example": "const wale = ankleStrain(rest, posed, triangles);",
+      "importPath": "@threenative/metahuman/clothing",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["rest: Float32Array", "posed: Float32Array", "triangles: Uint32Array"],
+      "signature": "export function ankleStrain(rest: Float32Array, posed: Float32Array, triangles: Uint32Array) { … }",
+      "situations": ["drive stocking compression folds from posed skin"],
+      "summary": "Measure knit wale stretch at the ankle independently of hoop stretch.",
+      "supersedes": [],
+      "symbol": "ankleStrain"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
       "example": "appendBlock(item, block);",
       "importPath": "@threenative/metahuman/clothing",
       "kind": "function",
@@ -11914,6 +11981,22 @@
     {
       "aliases": [],
       "constraints": [],
+      "example": "const bytes = bakeKnitAtlas(512, 512, damage.marks);",
+      "importPath": "@threenative/metahuman/clothing",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["width: number", "height: number", "state: readonly (IKnitMark | undefined)[]"],
+      "signature": "export function bakeKnitAtlas( width: number, height: number, state: readonly (IKnitMark | undefined)[], ) { … }",
+      "situations": ["export a knit damage pattern without bundled image assets"],
+      "summary": "Bake procedural weave and damage into an RGBA8 knit texture.",
+      "supersedes": [],
+      "symbol": "bakeKnitAtlas"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
       "example": "const occlusion = bakeLayerLight(tunic, [sunveil.mesh]);",
       "importPath": "@threenative/metahuman/clothing",
       "kind": "function",
@@ -11933,6 +12016,86 @@
       "summary": "Bake soft, area-weighted occlusion from overlapping cloth into a per-vertex attribute.",
       "supersedes": [],
       "symbol": "bakeLayerLight"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const ring = bakeMandrelJewelry(silverJewelry.designs[3], { radius: 0.009 });",
+      "importPath": "@threenative/metahuman/clothing",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "design.id: string",
+        "design.name: string",
+        "design.side: string",
+        "design.digit?: string",
+        "design.fitSpan: number",
+        "design.fit: { readonly thickness: number; readonly roundness: number; readonly height: number; readonly scale: number; readonly turn?: number; readonly clearance: number; }",
+        "design.finish: Pick<IGarmentMaterial, \"color\" | \"metalness\" | \"roughness\">",
+        "design.gauge?: number",
+        "design.paths?: readonly IJewelryPath[]",
+        "design.bands?: readonly { readonly y: number; readonly width: number }[]",
+        "options.radius?: number",
+        "options.depth?: number",
+        "options.material?: Partial<IGarmentMaterial>"
+      ],
+      "signature": "export function bakeMandrelJewelry(design: IJewelryDesign, options: IJewelryBakeOptions = { … }",
+      "situations": ["bake a rigid ring or cuff from strips and mitered paths"],
+      "summary": "Sweep a validated flat jewelry design around an editable elliptical bore.",
+      "supersedes": [],
+      "symbol": "bakeMandrelJewelry"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const jacket = bakeTailoredGarment(\"jacket\", { ease: 0.016, materials: { shell: { roughness: 0.6 } } });",
+      "importPath": "@threenative/metahuman/clothing",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "id: GarmentId",
+        "options.width?: number",
+        "options.depth?: number",
+        "options.length?: number",
+        "options.ease?: number",
+        "options.sleeve?: number",
+        "options.hem?: number",
+        "options.materials?: Readonly<Record<string, Partial<IGarmentMaterial>>>"
+      ],
+      "signature": "export function bakeTailoredGarment(id: GarmentId, options: IGarmentControls = { … }",
+      "situations": [
+        "fit a wardrobe cut and override a material slot without changing its anchors"
+      ],
+      "summary": "Bake a tailored wardrobe preset in neutral body space with editable size and finishes.",
+      "supersedes": [],
+      "symbol": "bakeTailoredGarment"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const posed = bindGarment(body, garmentPositions).project(posedBodyPositions);",
+      "importPath": "@threenative/metahuman/clothing",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "body.positions: Float32Array",
+        "body.triangles: Uint32Array",
+        "body.joints: Uint16Array",
+        "body.weights: Float32Array",
+        "garment: Float32Array",
+        "clearance?: number"
+      ],
+      "signature": "export function bindGarment(body: IGarmentBody, garment: Float32Array, clearance?: number) { … }",
+      "situations": ["reproject clothing onto the same body topology after a morph or pose"],
+      "summary": "Bind neutral garment vertices to body triangles and transfer their four strongest skin influences.",
+      "supersedes": [],
+      "symbol": "bindGarment"
     },
     {
       "aliases": [],
@@ -11984,6 +12147,42 @@
       "summary": "Project a seated pleated panel onto the lap guide in 151 seated-lap constraint passes.",
       "supersedes": [],
       "symbol": "constrainLap"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const positions = createHosieryGrip(rest, triangles, hitVertex, 0.12).pull(drag, elapsedSeconds);",
+      "importPath": "@threenative/metahuman/clothing",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "positions: Float32Array",
+        "triangles: Uint32Array",
+        "vertex: number",
+        "radius: number"
+      ],
+      "signature": "export function createHosieryGrip( positions: Float32Array, triangles: Uint32Array, vertex: number, radius: number, ) { … }",
+      "situations": ["pull on a stocking without affecting nearby disconnected folds"],
+      "summary": "Prepare a topology-local grip falloff with a spring return to rest.",
+      "supersedes": [],
+      "symbol": "createHosieryGrip"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const damage = createKnitDamage();",
+      "importPath": "@threenative/metahuman/clothing",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "signature": "export function createKnitDamage() { … }",
+      "situations": ["add and repair hosiery damage marks during play"],
+      "summary": "Create editable tear and ladder state with room for 128 marks.",
+      "supersedes": [],
+      "symbol": "createKnitDamage"
     },
     {
       "aliases": [],
@@ -12086,6 +12285,22 @@
     {
       "aliases": [],
       "constraints": [],
+      "example": "const controls = describeTailoredGarment(\"motoJacket\");",
+      "importPath": "@threenative/metahuman/clothing",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["id: GarmentId"],
+      "signature": "export function describeTailoredGarment(id: GarmentId) { … }",
+      "situations": ["populate a wardrobe editor with preset dimensions and finish overrides"],
+      "summary": "Describe editable wardrobe controls, material slots and copyable bake calls.",
+      "supersedes": [],
+      "symbol": "describeTailoredGarment"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
       "example": "const surface = displayMesh(cloth, pattern);",
       "importPath": "@threenative/metahuman/clothing",
       "kind": "function",
@@ -12127,6 +12342,133 @@
       "summary": "Build the one-level 4× display subdivision for a cloth state, keeping pleat crease normals sharp.",
       "supersedes": [],
       "symbol": "displayMesh"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const parts = fitTailoredGarment(\"sandTop\", body).pose(posedBodyPositions);",
+      "importPath": "@threenative/metahuman/clothing",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "id: GarmentId",
+        "body.positions: Float32Array",
+        "body.triangles: Uint32Array",
+        "body.joints: Uint16Array",
+        "body.weights: Float32Array",
+        "controls?: IGarmentControls"
+      ],
+      "signature": "export function fitTailoredGarment(id: GarmentId, body: IGarmentBody, controls?: IGarmentControls) { … }",
+      "situations": [
+        "settle a tailored Sand cut against a character and maintain clearance when posed"
+      ],
+      "summary": "Fit a wardrobe cut over neutral skin and pose its welded parts on the same body topology.",
+      "supersedes": [],
+      "symbol": "fitTailoredGarment"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const stocking = fittedHosiery(body, 0.68, 0.001);",
+      "importPath": "@threenative/metahuman/clothing",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "body.positions: Float32Array",
+        "body.triangles: Uint32Array",
+        "body.joints: Uint16Array",
+        "body.weights: Float32Array",
+        "hem: number",
+        "clearance: number"
+      ],
+      "signature": "export function fittedHosiery(body: IGarmentBody, hem: number, clearance = 0.001) { … }",
+      "situations": ["fit thigh-high hosiery without a garment texture or third-party mesh"],
+      "summary": "Clip a neutral skin shell at a selected hem and bind it to the posed body.",
+      "supersedes": [],
+      "symbol": "fittedHosiery"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const glb = garmentBinder(body, jacket.parts, bones);",
+      "importPath": "@threenative/metahuman/clothing",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "body.positions: Float32Array",
+        "body.triangles: Uint32Array",
+        "body.joints: Uint16Array",
+        "body.weights: Float32Array",
+        "parts: readonly IGarmentPart[]",
+        "bones: readonly IGarmentBone[]"
+      ],
+      "signature": "export function garmentBinder( body: IGarmentBody, parts: readonly IGarmentPart[], bones: readonly IGarmentBone[], ) { … }",
+      "situations": ["export neutral garments against the game character's skeleton"],
+      "summary": "Write wardrobe geometry and top-four body weights into a self-contained skinned GLB.",
+      "supersedes": [],
+      "symbol": "garmentBinder"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const pieces = await importCustomGarmentGlb(body, bytes, { clearance: 0.004 });",
+      "importPath": "@threenative/metahuman/clothing",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "body.positions: Float32Array",
+        "body.triangles: Uint32Array",
+        "body.joints: Uint16Array",
+        "body.weights: Float32Array",
+        "input: Uint8Array",
+        "options.clearance?: number",
+        "options.bounds?: Box3"
+      ],
+      "signature": "export async function importCustomGarmentGlb( body: IGarmentBody, input: Uint8Array, options: IGarmentFitOptions = { … }",
+      "situations": ["conform a custom clothing model to a morphable character"],
+      "summary": "Read a self-contained custom garment GLB and bind its triangles to the wearer's neutral surface.",
+      "supersedes": [],
+      "symbol": "importCustomGarmentGlb"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const masks = jewelryContactAtlas([{ design: ring, matrix: ringWorld }]);",
+      "importPath": "@threenative/metahuman/clothing",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["worn: readonly { readonly design: JewelryBake; readonly matrix: Matrix4 }[]"],
+      "signature": "export function jewelryContactAtlas( worn: readonly { … }",
+      "situations": ["project soft jewelry shadows onto skin using a single sampler"],
+      "summary": "Pack contact masks for up to eight worn items into a single-channel atlas.",
+      "supersedes": [],
+      "symbol": "jewelryContactAtlas"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const levels = knitMipmaps(bytes, 512, 512);",
+      "importPath": "@threenative/metahuman/clothing",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["bytes: Uint8Array", "baseWidth: number", "baseHeight: number"],
+      "signature": "export function knitMipmaps(bytes: Uint8Array, baseWidth: number, baseHeight: number) { … }",
+      "situations": ["prepare procedural damage mips for a GPU array texture"],
+      "summary": "Build owned box-filtered mip levels for a power-of-two knit atlas.",
+      "supersedes": [],
+      "symbol": "knitMipmaps"
     },
     {
       "aliases": [],
@@ -12374,6 +12716,67 @@
     {
       "aliases": [],
       "constraints": [],
+      "example": "const tip = toeEnvelope(posedToePoints, toeFrame, 0.001).cast(direction);",
+      "importPath": "@threenative/metahuman/clothing",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["skin: Float32Array", "frame: Matrix4", "clearance: number"],
+      "signature": "export function toeEnvelope(skin: Float32Array, frame: Matrix4, clearance: number) { … }",
+      "situations": ["keep fitted knit clear of toes in a curled pose"],
+      "summary": "Evaluate the moving convex support envelope at the toes with 189 directions.",
+      "supersedes": [],
+      "symbol": "toeEnvelope"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const ringMotion = toeTracker(neutralToe, posedToe);",
+      "importPath": "@threenative/metahuman/clothing",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "neutral.base: Vector3",
+        "neutral.tip: Vector3",
+        "neutral.up: Vector3",
+        "posed.base: Vector3",
+        "posed.tip: Vector3",
+        "posed.up: Vector3"
+      ],
+      "signature": "export function toeTracker(neutral: IToeFrame, posed: IToeFrame) { … }",
+      "situations": ["keep a jewelry bore aligned during toe curl"],
+      "summary": "Build a rigid transform between neutral and posed toe landmark frames.",
+      "supersedes": [],
+      "symbol": "toeTracker"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const jewelry = validateJewelryPackage(localPackage);",
+      "importPath": "@threenative/metahuman/clothing",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "pack.format: string",
+        "pack.id: string",
+        "pack.version: number",
+        "pack.title: string",
+        "pack.designs: readonly IJewelryDesign[]"
+      ],
+      "signature": "export function validateJewelryPackage(pack: IJewelryPackage) { … }",
+      "situations": ["load an editable humanoit-accessories-1 jewelry package"],
+      "summary": "Validate the version, fit and draft paths of an accessory package.",
+      "supersedes": [],
+      "symbol": "validateJewelryPackage"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
       "example": "validatePattern(pattern);",
       "importPath": "@threenative/metahuman/clothing",
       "kind": "function",
@@ -12386,6 +12789,21 @@
       "summary": "Validate an untrusted pattern document, throwing on any malformed panel, seam or pin.",
       "supersedes": [],
       "symbol": "validatePattern"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const catalog = wardrobeAssetCatalog();",
+      "importPath": "@threenative/metahuman/clothing",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "signature": "export function wardrobeAssetCatalog() { … }",
+      "situations": ["register editable wardrobe metadata with an Asset Library source"],
+      "summary": "List the Asset Library wardrobe descriptors with grouped fit and material controls.",
+      "supersedes": [],
+      "symbol": "wardrobeAssetCatalog"
     },
     {
       "aliases": [],
