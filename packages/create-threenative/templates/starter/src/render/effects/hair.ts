@@ -139,12 +139,25 @@ export function createGroomMaterial(
   surface: IGroomSurface,
   settings: IGroomMaterialOptions,
 ): THREE.MeshBasicNodeMaterial {
-  const { float, mix, modelViewMatrix, positionViewDirection, uniform, vec3 } = THREE.TSL;
+  const {
+    cameraViewMatrix,
+    float,
+    mix,
+    modelWorldMatrix,
+    positionViewDirection,
+    uniform,
+    varying,
+    vec3,
+  } = THREE.TSL;
   const pigment = (value: THREE.ColorRepresentation) => {
     const color = new THREE.Color(value);
     return vec3(color.r, color.g, color.b);
   };
-  const tangent = surface.tangent.transformDirection(modelViewMatrix);
+  // The view matrix times the world matrix: the owned engine binds both, not modelViewMatrix.
+  // Transformed per vertex and renormalized per fragment, so no fragment runs a matrix product.
+  const tangent = varying(
+    surface.tangent.transformDirection(cameraViewMatrix.mul(modelWorldMatrix)),
+  ).normalize();
   const light = uniform(settings.lightDirection.clone().normalize());
   const roughness = float(settings.roughness).clamp(0.04, 1);
   const h = tangent

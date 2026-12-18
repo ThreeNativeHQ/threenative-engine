@@ -14,9 +14,9 @@ import {
   Vector3,
 } from "three";
 import {
-  Fn,
   attribute,
   cameraProjectionMatrix,
+  cameraViewMatrix,
   element,
   float,
   int,
@@ -24,7 +24,7 @@ import {
   log,
   max,
   mix,
-  modelViewMatrix,
+  modelWorldMatrix,
   screenSize,
   select,
   texture,
@@ -35,7 +35,12 @@ import {
 } from "three/tsl";
 import type { Node, NodeMaterial } from "three/webgpu";
 import { N, stride } from "../curves.js";
-import { maxLockCoverage, solidLockCoverage, virtualCardChildren } from "./cards-atlas.js";
+import {
+  cardRowCoverage,
+  maxLockCoverage,
+  solidLockCoverage,
+  virtualCardChildren,
+} from "./cards-atlas.js";
 import type { IGroomLock } from "./cluster.js";
 import { closestHairView, sectionsPerFiber, spansPerSection } from "./exposure.js";
 import type { ILockFrames } from "./frames.js";
@@ -43,6 +48,9 @@ import type { PreparedHairGroom } from "./prepare.js";
 import { fitSection } from "./strand-spans.js";
 
 export type HairGroomPass = "solid" | "fringe" | "fine";
+
+/** Fringe fragments under half an 8-bit step of opacity are discarded unshaded. */
+const fringeCutoff = 0.5 / 255;
 
 export interface IHairGroomSurface {
   readonly pass: HairGroomPass;
@@ -56,9 +64,23 @@ export interface IHairGroomRenderOptions {
   spanBudget?: number;
   /** Fiber diameter in metres. */
   diameter?: number;
+  /**
+   * The narrowest a fine strand is drawn, in pixels; its opacity falls in step, so the hair it
+   * represents is unchanged. 1 suits a multisampled target. A single-sample target misses pixel
+   * centres along a 1-pixel ribbon and dots the strand, so it wants 2.
+   */
+  strandPixels?: number;
 }
 
-function cardGeometry(groom: PreparedHairGroom): BufferGeometry {
+/**
+ * The card mesh and its two index lists. Each pass rasterizes only the card rows its mask can
+ * keep: the solid pass the rows where some texel reaches the solid cut, the fringe pass the rows
+ * with some texel above zero and below that cut. Both lists draw exactly what the full card drew.
+ */
+function cardGeometry(groom: PreparedHairGroom): {
+  solid: BufferGeometry;
+  fringe: BufferGeometry;
+} {
   const positions: number[] = [];
   const sheen: number[] = [];
   const tangent = new Vector3();
@@ -67,7 +89,9 @@ function cardGeometry(groom: PreparedHairGroom): BufferGeometry {
   const direction = new Vector3();
   const bindings: number[] = [];
   const uvs: number[] = [];
-  const indices: number[] = [];
+  const solidIndices: number[] = [];
+  const fringeIndices: number[] = [];
+  const solidByte = Math.ceil(solidLockCoverage * 255);
   groom.locks.forEach((lock, id) => {
     for (let side = 0; side < 2; side++) {
       for (let j = 0; j < N; j++) {
@@ -84,16 +108,32 @@ function cardGeometry(groom: PreparedHairGroom): BufferGeometry {
           bindings.push(j, id, side ? 0 : (2 * u - 1) * width, side ? (2 * u - 1) * width : 0);
           uvs.push(...groom.atlas.uv(id * 2 + side, u, j / (N - 1)));
         }
-        if (j > 0) indices.push(base - 2, base - 1, base, base, base - 1, base + 1);
+        if (j > 0) {
+          const row = [base - 2, base - 1, base, base, base - 1, base + 1];
+          const { min, max } = cardRowCoverage(
+            groom.atlas,
+            id * 2 + side,
+            (j - 1) / (N - 1),
+            j / (N - 1),
+          );
+          if (max >= solidByte) solidIndices.push(...row);
+          if (max > 0 && min < solidByte) fringeIndices.push(...row);
+        }
       }
     }
   });
-  return new BufferGeometry()
-    .setAttribute("position", new BufferAttribute(new Float32Array(positions), 3))
-    .setAttribute("uv", new BufferAttribute(new Float32Array(uvs), 2))
-    .setAttribute("hairSheen", new BufferAttribute(new Float32Array(sheen), 3))
-    .setAttribute("hairBinding", new BufferAttribute(new Float32Array(bindings), 4))
-    .setIndex(indices);
+  const attributes = {
+    position: new BufferAttribute(new Float32Array(positions), 3),
+    uv: new BufferAttribute(new Float32Array(uvs), 2),
+    hairSheen: new BufferAttribute(new Float32Array(sheen), 3),
+    hairBinding: new BufferAttribute(new Float32Array(bindings), 4),
+  };
+  const mesh = (indices: number[]) => {
+    const geometry = new BufferGeometry();
+    for (const [name, value] of Object.entries(attributes)) geometry.setAttribute(name, value);
+    return geometry.setIndex(indices);
+  };
+  return { solid: mesh(solidIndices), fringe: mesh(fringeIndices) };
 }
 
 /** Three meshes share one moving frame texture. Call updateView with a groom-local direction. */
@@ -125,14 +165,18 @@ export class HairGroom3D extends Group {
     this.#groom = groom;
     this.#budget = options.spanBudget ?? 149000;
     const radius = (options.diameter ?? 0.000055) / 2;
+    const strandPixels = options.strandPixels ?? 1;
     if (
+      !Number.isFinite(strandPixels) ||
+      strandPixels < 1 ||
+      strandPixels > 8 ||
       !Number.isInteger(this.#budget) ||
       this.#budget < 0 ||
       this.#budget > 249000 ||
       !Number.isFinite(radius) ||
       radius <= 0
     ) {
-      throw new Error("Invalid HairGroom3D span budget or fiber diameter.");
+      throw new Error("Invalid HairGroom3D span budget, fiber diameter or strand width.");
     }
     const atlasBase = groom.atlas.levels[0] as {
       width: number;
@@ -143,6 +187,11 @@ export class HairGroom3D extends Group {
     this.#atlas.mipmaps = groom.atlas.levels;
     this.#atlas.minFilter = LinearMipmapLinearFilter;
     this.#atlas.magFilter = LinearFilter;
+    // Upstream three uploads the baked levels and skips generation when they exist. The owned engine
+    // ignores supplied levels (TN_NATIVE_FIELD_UNSUPPORTED) and builds its chain from level 0; the
+    // baked levels are box averages of level 0, so both engines filter the same coverage. Without a
+    // chain the owned engine samples level 0 under minification, which cost 0.9 ms at 1080p.
+    this.#atlas.generateMipmaps = true;
     this.#atlas.needsUpdate = true;
     this.#frames = new Float32Array(N * 3 * groom.locks.length * 4);
     this.framesMap = new DataTexture(
@@ -182,7 +231,10 @@ export class HairGroom3D extends Group {
     );
     const section = int(binding.x.div(spansPerSection).clamp(0, sectionsPerFiber - 1));
     const lockIndex = int(binding.y.round().clamp(0, groom.locks.length - 1));
-    const represented = textureLoad(this.#represented, ivec2(section, lockIndex)).r.clamp();
+    // Fetched per vertex: the fraction is constant along a section, so no fragment reads it.
+    const represented = varying(
+      textureLoad(this.#represented, ivec2(section, lockIndex)).r.clamp(),
+    );
     const restTransmission = log(float(1).sub(alpha));
     const solid = makeMaterial({
       pass: "solid",
@@ -197,7 +249,7 @@ export class HairGroom3D extends Group {
     solid.side = DoubleSide;
     solid.depthWrite = true;
     solid.transparent = false;
-    this.solid = new Mesh(card, solid);
+    this.solid = new Mesh(card.solid, solid);
     this.solid.castShadow = true;
     this.solid.name = "Lock coverage";
     const fringe = makeMaterial({
@@ -207,12 +259,19 @@ export class HairGroom3D extends Group {
       reach: varying(cardCenter.w),
     });
     fringe.positionNode = cardPosition;
-    fringe.opacityNode = float(1).sub(restTransmission.mul(float(1).sub(represented)).exp());
-    fringe.maskNode = alpha.lessThan(solidLockCoverage);
+    const fringeOpacity = float(1).sub(restTransmission.mul(float(1).sub(represented)).exp());
+    fringe.opacityNode = fringeOpacity;
+    // A fragment below half an 8-bit step of opacity rounds to no change in an 8-bit output: it is
+    // discarded instead of blended, as zero coverage was.
+    fringe.maskNode = alpha
+      .lessThan(solidLockCoverage)
+      .and(fringeOpacity.greaterThan(fringeCutoff));
     fringe.transparent = true;
     fringe.depthWrite = false;
     fringe.side = DoubleSide;
-    this.fringe = new Mesh(card, fringe);
+    // One draw: the unsorted cards gain nothing from a back-faces-first pass, which doubled the cost.
+    fringe.forceSinglePass = true;
+    this.fringe = new Mesh(card.fringe, fringe);
     this.fringe.name = "Lock fringe";
     this.fringe.renderOrder = 1;
 
@@ -245,55 +304,62 @@ export class HairGroom3D extends Group {
     });
     const strip = attribute("hairStripUv", "vec2");
     const strand = attribute("hairSection", "vec4");
-    const points = this.#points.map((_, i) => {
-      const local = attribute(`hairPoint${i}`, "vec4");
-      const origin = frame(local.w, strand.x, 0);
+    // A vertex sits on one of the four Hermite spans: it fetches only that span's two control points
+    // and their two neighbours (12 frame texels, not 15), and evaluates one cubic, not four.
+    const locals = this.#points.map((_, i) => attribute(`hairPoint${i}`, "vec4"));
+    const pick = (index: Node<"float">) => {
+      const k = index.clamp(0, 4);
+      let value = locals[4] as Node<"vec4">;
+      for (let i = 3; i >= 0; i--)
+        value = select(k.lessThan(i + 0.5), locals[i] as Node<"vec4">, value);
+      return value;
+    };
+    const point = (local: Node<"vec4">) => {
       const n = frame(local.w, strand.x, 1).xyz;
       const b = frame(local.w, strand.x, 2).xyz;
-      return origin.xyz
-        .add(n.mul(local.x))
+      return frame(local.w, strand.x, 0)
+        .xyz.add(n.mul(local.x))
         .add(b.mul(local.y))
         .add(n.cross(b).mul(local.z))
         .toVar();
-    });
+    };
     const t = strip.y.mul(4);
-    const center = Fn(() => {
-      const value = (points[4] as Node<"vec3">).toVar();
-      for (let i = 3; i >= 0; i--) {
-        const a = points[i] as Node<"vec3">;
-        const b = points[i + 1] as Node<"vec3">;
-        const ma = b.sub(points[Math.max(0, i - 1)] as Node<"vec3">).mul(0.5);
-        const mb = (points[Math.min(4, i + 2)] as Node<"vec3">).sub(a).mul(0.5);
-        const u = t.sub(i).clamp();
-        const u2 = u.mul(u);
-        const u3 = u2.mul(u);
-        const hermite = a
-          .mul(u3.mul(2).sub(u2.mul(3)).add(1))
-          .add(ma.mul(u3.sub(u2.mul(2)).add(u)))
-          .add(b.mul(u2.mul(3).sub(u3.mul(2))))
-          .add(mb.mul(u3.sub(u2)));
-        value.assign(select(t.lessThan(i + 1), hermite, value));
-      }
-      return value;
-    })();
-    let tangent = (points[4] as Node<"vec3">).sub(points[3] as Node<"vec3">);
-    for (let i = 2; i >= 0; i--)
-      tangent = select(
-        t.lessThan(i + 1),
-        (points[i + 1] as Node<"vec3">).sub(points[i] as Node<"vec3">),
-        tangent,
-      );
-    const centerView = modelViewMatrix.mul(vec4(center, 1));
+    const span = t.floor().min(3).toVar();
+    const a = point(pick(span));
+    const b = point(pick(span.add(1)));
+    const ma = b.sub(point(pick(span.sub(1)))).mul(0.5);
+    const mb = point(pick(span.add(2)))
+      .sub(a)
+      .mul(0.5);
+    const u = t.sub(span).clamp();
+    const u2 = u.mul(u);
+    const u3 = u2.mul(u);
+    const center = a
+      .mul(u3.mul(2).sub(u2.mul(3)).add(1))
+      .add(ma.mul(u3.sub(u2.mul(2)).add(u)))
+      .add(b.mul(u2.mul(3).sub(u3.mul(2))))
+      .add(mb.mul(u3.sub(u2)));
+    const tangent = b.sub(a);
+    // The view matrix times the world matrix: the owned engine binds both, not modelViewMatrix.
+    const modelView = cameraViewMatrix.mul(modelWorldMatrix);
+    const centerView = modelView.mul(vec4(center, 1));
     const projectionY = (element(cameraProjectionMatrix as never, 1) as Node<"vec4">).y;
     const clip = cameraProjectionMatrix.mul(centerView);
-    const direction = vec3(0, 0, 1).transformDirection(modelViewMatrix.inverse());
+    // The view axis in groom space: the third row of the model-view rotation, its transpose
+    // standing in for a per-vertex 4x4 inverse (exact for rotation and uniform scale). Read as
+    // three products, since the owned engine's element() takes only a bound mat4.
+    const direction = vec3(
+      modelView.mul(vec4(1, 0, 0, 0)).z,
+      modelView.mul(vec4(0, 1, 0, 0)).z,
+      modelView.mul(vec4(0, 0, 1, 0)).z,
+    );
     const right = tangent
       .cross(direction)
       .add(vec3(1e-8, 0, 0))
       .normalize();
     const pixelRadius = clip.w
       .abs()
-      .mul(0.5)
+      .mul(0.5 * strandPixels)
       .div(max(screenSize.y.mul(projectionY.abs()), 1));
     const strandMaterial = makeMaterial({
       pass: "fine",
@@ -309,6 +375,7 @@ export class HairGroom3D extends Group {
     strandMaterial.depthWrite = false;
     strandMaterial.transparent = true;
     strandMaterial.side = DoubleSide;
+    strandMaterial.forceSinglePass = true;
     this.fine = new Mesh(geometry, strandMaterial);
     this.fine.name = "Fine hairs";
     this.fine.renderOrder = 2;
@@ -371,6 +438,49 @@ export class HairGroom3D extends Group {
         );
       }
     });
+    this.framesMap.needsUpdate = true;
+  }
+
+  /**
+   * Load one UHP1 palette (72 floats per lock: rolled normal with fan, binormal, tangent and
+   * position per station, from `expandPortraitPalette` or the palette compute) as the frames.
+   */
+  updatePalette(palette: Float32Array): void {
+    const { locks, lighting } = this.#groom;
+    if (palette.length !== locks.length * N * 12)
+      throw new Error("UHP1 palette does not match the groom lock count.");
+    const frames = this.#frames;
+    for (let id = 0; id < locks.length; id++) {
+      const widths = (locks[id] as IGroomLock).widths;
+      const reach = (lighting[id] as { visibility: Float32Array<ArrayBuffer> }).visibility;
+      for (let j = 0; j < N; j++) {
+        const k = (id * N + j) * 12;
+        const nx = palette[k] as number;
+        const ny = palette[k + 1] as number;
+        const nz = palette[k + 2] as number;
+        const fan = Math.hypot(nx, ny, nz);
+        if (!(fan > 0 && Number.isFinite(fan + (palette[k + 3] as number))))
+          throw new Error("Invalid UHP1 palette station.");
+        const width = widths[j] as number;
+        frames[k] = palette[k + 3] as number;
+        frames[k + 1] = palette[k + 7] as number;
+        frames[k + 2] = palette[k + 11] as number;
+        frames[k + 3] =
+          ((reach[j * 4] as number) +
+            (reach[j * 4 + 1] as number) +
+            (reach[j * 4 + 2] as number) +
+            (reach[j * 4 + 3] as number)) /
+          4;
+        frames[k + 4] = nx / fan;
+        frames[k + 5] = ny / fan;
+        frames[k + 6] = nz / fan;
+        frames[k + 7] = (width * fan + 0.00015) / (width + 0.00015);
+        frames[k + 8] = palette[k + 4] as number;
+        frames[k + 9] = palette[k + 5] as number;
+        frames[k + 10] = palette[k + 6] as number;
+        frames[k + 11] = 1;
+      }
+    }
     this.framesMap.needsUpdate = true;
   }
 
@@ -458,6 +568,7 @@ export class HairGroom3D extends Group {
     for (const material of new Set([this.solid.material, this.fringe.material, this.fine.material]))
       material.dispose();
     this.solid.geometry.dispose();
+    this.fringe.geometry.dispose();
     this.fine.geometry.dispose();
     this.#atlas.dispose();
     this.#represented.dispose();

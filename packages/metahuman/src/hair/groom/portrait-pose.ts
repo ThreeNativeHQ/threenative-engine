@@ -259,8 +259,17 @@ export function portraitKeyframe(
   return { key, next: (key + 1) % pose.keys, mix: at - whole };
 }
 
+/** Poses already walked sample by sample, keyed to the arrays that were checked. */
+const validated = new WeakMap<IPortraitPose, { data: Uint16Array; index: Uint32Array }>();
+
 export function expandPortraitPalette(pose: IPortraitPose, seconds: number): Float32Array {
-  validatePortraitPose(pose);
+  // A per-tick caller expands the same pose every frame: re-walk its samples only when the pose
+  // object or its arrays change. Replacing a sample in place is the caller's own edit.
+  const checked = validated.get(pose);
+  if (checked?.data !== pose.data || checked.index !== pose.index) {
+    validatePortraitPose(pose);
+    validated.set(pose, { data: pose.data, index: pose.index });
+  }
   const { key, next, mix } = portraitKeyframe(pose, seconds);
   const origin = pose.origin.map(f32);
   const step = pose.step.map(f32);
@@ -324,10 +333,20 @@ export function expandPortraitPalette(pose: IPortraitPose, seconds: number): Flo
     b.set(0, 1, 0).applyQuaternion(q);
     t.crossVectors(n, b);
     n.multiplyScalar(1 + fan).addScaledVector(t, slip);
-    palette.set(
-      [n.x, n.y, n.z, position.x, b.x, b.y, b.z, position.y, t.x, t.y, t.z, position.z],
-      station * 12,
-    );
+    // Written in place: one array literal per station cost more than the expansion itself.
+    const k = station * 12;
+    palette[k] = n.x;
+    palette[k + 1] = n.y;
+    palette[k + 2] = n.z;
+    palette[k + 3] = position.x;
+    palette[k + 4] = b.x;
+    palette[k + 5] = b.y;
+    palette[k + 6] = b.z;
+    palette[k + 7] = position.y;
+    palette[k + 8] = t.x;
+    palette[k + 9] = t.y;
+    palette[k + 10] = t.z;
+    palette[k + 11] = position.z;
   });
   return palette;
 }

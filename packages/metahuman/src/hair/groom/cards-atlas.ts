@@ -74,6 +74,41 @@ export function bakeLockAtlas(opticalDepths: readonly Float32Array[]) {
   };
 }
 
+/**
+ * The smallest and largest coverage byte any mip of card `index` can return between rows `v0` and
+ * `v1` (0 root, 1 tip). Filtering never leaves that range, so a row whose largest byte is below
+ * the solid cut can never pass the solid mask, and one whose bytes are all zero blends nothing.
+ */
+export function cardRowCoverage(
+  atlas: ReturnType<typeof bakeLockAtlas>,
+  index: number,
+  v0: number,
+  v1: number,
+): { min: number; max: number } {
+  const columns = (atlas.levels[0] as (typeof atlas.levels)[number]).width / tile;
+  let min = 255;
+  let max = 0;
+  atlas.levels.forEach((level, mip) => {
+    const span = 1 << mip;
+    const size = tile / span;
+    const pad = gutter / span;
+    const content = inner / span;
+    const x0 = (index % columns) * size + pad;
+    const y0 = Math.floor(index / columns) * size + pad;
+    // One texel of margin each side covers bilinear taps; the gutter repeats the edge texels.
+    const lo = Math.max(0, Math.floor((v0 * (inner - 1)) / span) - 1);
+    const hi = Math.min(content - 1, Math.ceil((v1 * (inner - 1)) / span) + 1);
+    for (let y = lo; y <= hi; y++) {
+      for (let x = 0; x < content; x++) {
+        const value = level.data[4 * (x0 + x + (y0 + y) * level.width)] as number;
+        if (value < min) min = value;
+        if (value > max) max = value;
+      }
+    }
+  });
+  return { min, max };
+}
+
 export function lockCardDepths(
   fibers: Float32Array,
   lock: IGroomLock,

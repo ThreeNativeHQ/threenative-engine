@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1013 — Hybrid `HairGroom3D`, Cloth-Hair Friction & 4-LOD Game Baking
 
-**Status:** PARTIAL — Phases 1 and 2, the Phase 3 TypeScript bake and export, and WebGPU and desktop C++ palette expansion are complete. Visual and performance qualification remain.
+**Status:** PARTIAL — Phases 1 and 2, the Phase 3 TypeScript bake and export, WebGPU and desktop C++ palette expansion, and the layered hair-groom scene with its WebGPU and desktop playtests are complete. The visual judge passed. The 2.0 ms hair budget remains (5.2 to 5.3 ms on WebGPU and 4.1 ms on desktop on the stable P8 lane; the real display reads 2.25 ms on WebGPU).
 **Priority:** P2 — Unifies Humanoit's hybrid lock/card/strand hair renderer, anisotropic hair-cloth friction physics, 4-LOD game baker, and `UHP1` portrait archive with ThreeNative's `HairStrands3D` and open `PRD-671`/`PRD-914`/`PRD-VQ-15`.
 **Complexity:** 8 (HIGH) — 11+ implementation files (+3), 3-pass lock/fringe/fine-strand renderer + anisotropic cloth-hair friction + `meshoptimizer` Surface-Nets 4-LOD baker (+2), WebGPU + owned C++ engine + `UHP1` palette compute (+2), naming/shader coordination across 4 existing PRDs (+1). Risk override: Resolves `HairStrands3D` symbol collision with `PRD-671` and supplies `PRD-914`'s missing layered groom asset.
 **Owner:** unassigned
@@ -48,6 +48,29 @@ Reconcile [PRD-671](../Unreal/rendering/PRD-671-a-character-wears-strand-hair-th
 
 - **2026-12-18 (Symbol reconciliation with `PRD-671` & `PRD-912`):** Preserve `@threenative/core`'s `HairStrands3D` as the GPU guide-strand XPBD solver (`PRD-912`) and name the hybrid 3-pass lock/card/strand groom renderer `HairGroom3D` under `@threenative/metahuman/hair`, updating `PRD-671`'s naming cross-reference when implemented.
 - **2026-12-18 (Optical-depth atlas cap invariant):** Enforce the strict `min(254, alpha)` clamp in hybrid lock card atlases so `opticalScale` and fine-strand replacement remain mathematically invertible without opaque saturation artifacts.
+- **2026-12-18 (Hair-pass `<= 2.0 ms` gate deferred to a locked GPU clock; coordinator decision):** The default keeps 4x MSAA, because performance never costs visuals. Phase 3 line 75 and AC-2 stay unticked. The coordinator will ask the owner at the end of the run for `sudo nvidia-smi -lgc 1500,1500`.
+  - Reason: a gate-grade 2.0 ms number needs a locked GPU clock, and only the owner can grant it. Without the lock, `gpuMain` follows the RTX 2080 power state:
+    - At P8 (memory at its 405 MHz floor) the reads are repeatable but pessimistic.
+    - At 60 fps on the real display the clock floats. One arm read 2.8–4.4 ms, and the real-display desktop read `?hair=0` above the full scene.
+    - With the memory clock at 5000 MHz (P3), the default MSAA web hair pass read 1.2, 1.2 and 3.0 ms.
+  - Measured, default 4x MSAA, 1080p, RTX 2080, hair pass = full scene minus `passes=none` (Phase 3 line 75 has the detail):
+
+    | Lane | solid | fringe | fine | Hair pass |
+    | --- | --- | --- | --- | --- |
+    | WebGPU, P8 | +0.9 | +2.15 | +2.35–2.95 | **+4.9 ms** |
+    | WebGPU, real display `:0` | | | | **2.25 ms** median (4 interleaved pairs, against `?hair=0`) |
+    | Desktop, P8 | | | | **3.9–4.3 ms** |
+
+  - Measurement switch: `?aa=fxaa` renders one sample per pixel, with FXAA and 2 px fine strands (`strandPixels: 2`).
+    - On the P8 lane, the same path with SMAA read 1.45 ms web and 1.4–1.9 ms desktop.
+    - The visual judge passed its hair but found the stand-in head and neck rims stepped against 4x MSAA. It is not the default.
+  - Kept gains:
+    - Owned-engine atlas mip chain: −0.8 ms.
+    - The `HairGroom3D` `strandPixels` option.
+    - The fine vertex shader cut from 61 to 13 or fewer `textureLoad` calls.
+    - The vertex-stage `represented` fraction.
+    - Before this wave the hair pass measured 8.8 ms on WebGPU.
+  - Reopen: re-measure the default path on a locked clock with the same scenario. Tick line 75 and AC-2 only on `<= 2.0 ms` on both WebGPU and desktop.
 
 ## Execution Phases
 
@@ -66,16 +89,77 @@ Reconcile [PRD-671](../Unreal/rendering/PRD-671-a-character-wears-strand-hair-th
 - [x] Dynamic guide strands couple cleanly with `WindField3D` and body capsule colliders from `@threenative/core` without head-intersection. proof: `pnpm exec vitest run packages/metahuman/__tests__/hair-friction.spec.ts` — 4 passed (exit 0). On Dawn Vulkan, 28 dense guide steps read the 4 m/s scene wind. The final nearest free point was 54.925 mm from the 50 mm head capsule axis.
 
 #### Phase 3: 4-LOD game hair baker, `UHP1` console archive & WebGPU/native perf parity
-**Status:** PARTIAL — TypeScript game LODs, GLB and runtime ZIP export, UHP1 codec, CPU reference and WebGPU palette complete. The desktop C++ palette matches the CPU and WebGPU references. Visual and performance playtests remain with the coordinator.
+**Status:** PARTIAL — TypeScript game LODs, GLB and runtime ZIP export, UHP1 codec, CPU reference and WebGPU palette complete. The desktop C++ palette matches the CPU and WebGPU references. The layered hair-groom scene passes its WebGPU and desktop playtests. The visual judge passed (IMPROVEMENT, then NEUTRAL after the perf round). The 2.0 ms hair budget is not met (5.2 to 5.3 ms on WebGPU and 4.1 ms on desktop on the stable P8 lane).
 **Files:** `packages/metahuman/src/hair/groom/{game,game-core,game-glb,game-rig,game-clip,portrait-bake,portrait-pose,portrait-player,portrait-compute,runtime,package}.ts`, `packages/metahuman/__tests__/hair-game-lod.spec.ts`, `packages/runtime-native/src/metahuman/hair_palette.cpp`, `examples/character-dynamics/playtests/hair-groom.playtest.json`.
 **Implementation:** Implement voxel Surface-Nets + `meshoptimizer` 4-LOD game baker (`Portrait`/`Near`/`Mid`/`Crowd` + k-means weighted 32/15/4 bone chains), binary `UHP1` archive + `UHP_WRITE_PALETTE` compute shader (WGSL + owned C++ engine), `forma.hair.locks` runtime ZIP exporter, and WebGPU + desktop native performance playtests.
 - [x] 4-LOD game baker hits vertex budgets (`64k`/`3k`/`1.5k`/`500`), preserves silhouette locks, and ships GLBs, raw locks and the `UHP1` archive with a CPU palette reference. proof: `pnpm exec vitest run packages/metahuman/__tests__/hair-game-lod.spec.ts` — 5 passed (exit 0).
 - [x] WebGPU `UHP_WRITE_PALETTE` expands a `UHP1` archive to a 72 × locks RGBA32F texture. proof: `pnpm exec vitest run packages/metahuman/__tests__/hair-game-lod.spec.ts -t UHP_WRITE_PALETTE` — 1 passed (exit 0). Chromium WebGPU texture readback agrees with the CPU reference within 0.000002 per channel for fixed and moving stations, loop and clamped playback, and near-orthogonal packed rotations.
 - [x] Desktop C++ `UHP_WRITE_PALETTE` expands the same archive with parity against the CPU reference and WebGPU. proof: `CMAKE_BUILD_PARALLEL_LEVEL=6 nice -n 10 node packages/runtime-native/scripts/verify-desktop-metahuman.mjs` — 1 focused spec passed (exit 0). The Linux V8 binding supplied 18 palettes at the texture upload boundary within 0.000002 per channel of both the CPU reference and Chromium WebGPU readback. Four malformed packed inputs were rejected.
 - [ ] Layered hair-groom scene passes visual & steady-state `TN_FRAME_BUDGET` playtest on both WebGPU and native desktop (`<= 2.0 ms` strand/card hair pass at 1080p). proof: `node packages/playtest/dist/runner/cli.js examples/character-dynamics/playtests/hair-groom.playtest.json --browser-recipe webgpu && node packages/playtest/dist/runner/cli.js examples/character-dynamics/playtests/hair-groom.playtest.json --target desktop`
-  - Visual judging and the steady-state frame-budget measurement are assigned to the coordinator’s visual wave.
+  - Deferred (see `## Decisions`, 2026-12-18): the gate waits for a locked GPU clock. Open: against the 2.0 ms bar, the hair pass measures 5.2 to 5.3 ms on WebGPU and 4.1 ms on desktop on the stable P8 lane. The real display reads 2.25 ms on WebGPU. The visual judge passed (NEUTRAL after the perf round).
+  - ✅ Scene: `examples/character-dynamics` `?scene=groom` (desktop entry `src/groom-native.ts`) generates a 20,000-fiber layered groom in code: back, side, fringe and flyaway layers, clumped into tapered locks over a hair-coloured scalp cap.
+    - It builds `HairGroom3D` with 566 locks.
+    - A looping 8-key `UHP1` sway drives the frames through `expandPortraitPalette` and `HairGroom3D.updatePalette` on every tick.
+    - The web build also bakes the game LODs and shows them as a row of heads.
+    - The look lives in `src/render/groom.ts`. No binary asset is committed.
+  - ✅ WebGPU playtest: `--browser-recipe webgpu --headed`, owned engine. 500 frames, all assertions passed (exit 0) on 4 runs. The adapter reported vendor `nvidia`, architecture `turing`. `nvidia-smi` lists only the NVIDIA GeForce RTX 2080, and SwiftShader is not in use.
+  - ✅ Desktop playtest: `--target desktop --project <bundle dir> --executable packages/runtime-native/build/tn-linux/mystral --host-arg run --host-arg <groom.js>`. 500 frames, all assertions passed (exit 0) on 4 runs. The adapter device was `NVIDIA GeForce RTX 2080`. On native, game LOD baking reports `TN_NATIVE_GAME_HAIR_BAKE` by design.
+  - ❌ Budget at 1080p, `TN_FRAME_BUDGET` `gpuMain`, live clock, 300 settle frames excluded, 600 steady frames. Hair pass = full scene minus `?hair=0` (and minus `passes=none`, which adds the scalp cap). Before this wave it measured 8.8 ms on WebGPU.
+    - Instrument: the RTX 2080 clock cannot be locked here (`nvidia-smi -lgc` needs sudo; `GpuPowerMizerMode=1` does not hold under Wayland). The Xvfb and hidden-window lanes run at about 14 fps, so the GPU stays at P8 (graphics 420 MHz, memory at its floor). There, repeat runs agree within 0.2 ms. The real display `:0` runs at 60 fps, and its clock floats from 450 to 1515 MHz, so one arm reads 2.8 to 4.4 ms. On the real-display desktop, `?hair=0` read higher than the full scene (3.1 to 3.3 against 2.8 to 2.9 ms), so that lane cannot resolve the hair pass.
+    - WebGPU, P8 lane: 8.4 − 3.2 = 5.2 ms and 8.5 − 3.2 = 5.3 ms (was 9.2 − 3.3 = 5.9 ms before this round). Against `passes=none` (3.7 ms): 4.7 to 4.8 ms.
+    - WebGPU, real display `:0` (window on the right monitor, 4 interleaved pairs): full scene 2.8, 3.3, 3.4 and 2.8 ms, `?hair=0` 0.8 to 0.9 ms. Median hair pass 2.25 ms (was about 2.7 ms).
+    - Desktop, hidden-window P8 lane: 7.8 − 3.5 = 4.3 ms and 7.4 − 3.5 = 3.9 ms (`passes=none` 3.5 to 3.6 ms).
+    - Kept, measured on the P8 lane:
+      - The atlas now sets `generateMipmaps`. Upstream three uploads the baked levels and skips generation when they exist. The owned engine ignores supplied levels and builds its chain from level 0, and the baked levels are box averages of level 0 (spec). Full scene 9.25 to 8.45 ms (−0.8 ms).
+      - The fine vertex shader evaluates the one Hermite span it sits on. Its compiled WGSL fell from 61 `textureLoad` calls to 13 or fewer (spec). GPU time did not move: the fine pass is not vertex-bound.
+      - The `represented` fraction is a vertex fetch (the fringe fragment shader reads no frame texture, spec), and the fringe discards fragments under half an 8-bit step of opacity. Neither moved GPU time measurably.
+    - Measured and dropped, no gain:
+      - A strict depth test for the fringe: the owned engine does not port `depthFunc` (`unsupported-field-table.ts`).
+      - A 0.2 mm push of the fringe behind its own solid texels: 8.6 to 8.6–9.2 ms.
+    - Measured, nothing to cut:
+      - Splitting card rows into 2 to 8 column spans leaves every fringe row (26,036). With the mip chain and filter margin, every span holds partial coverage.
+      - Hidden-strand culling already exists: `updateView` draws only the sections exposed for the nearest of 66 view directions (12,072 fine instances here).
+      - Fine-pass probes: a flat colour does not change its cost (6.0 to 6.1 ms), and discarding every fragment removes most of it. With the vertex stage at about 0.1 ms on the real display, a screen-size segment LOD has no cost to recover.
+      - A flat fringe colour saves 0.4 ms on the P8 lane, so shading is a small part. Most of the fringe and fine cost is rasterizing and blending overlapping transparent fragments into the default 4× MSAA target.
+    - Validating each `UHP1` pose once, not on every tick, cut the CPU frame p50 from about 13.2 to 9.4-9.9 ms.
+    - Game-side settings that cut the look were measured and rejected under the owner rule that performance never costs visuals: `fineLimit: 240` locks (3.9 ms) and adding `spanBudget: 24000` (3.2 ms), both on the earlier P8 lane.
+  - ❌ Round 6: the cost is 4x MSAA. Measured on the P8 lane (web) and the hidden-window lane (desktop), all GPU jobs under the fleet `gpu.sh` lock from its introduction.
+    - With MSAA, web per pass against `passes=none` (3.45 ms): solid +0.9, fringe +2.15, fine +2.35 to +2.95, all +4.9 ms.
+    - MSAA off: the web hair pass is 2.5 − 0.5 = 2.0 ms, with fine +0.6 (was +2.4) and fringe +1.7.
+    - Single-sample path `?aa=fxaa`, through `src/render/groom.ts`:
+      - `renderer.antialias: false`, plus a `WorldEnvironment` (`samples: 0`, every stage off, filmic curve, exposure 1).
+      - The identity `baseColour` installs the chain, because `screenSpaceAA` runs only inside a chain.
+      - New `HairGroom3D` option `strandPixels: 2` draws fine strands 2 px wide at half opacity (spec).
+    - Single-sample results, hair pass against `passes=none` (desktop 3 runs under the lock):
+
+      | AA | WebGPU | Desktop |
+      | --- | --- | --- |
+      | SMAA | 2.05 − 0.6 = 1.45 ms (solid +0.2, fringe +0.8, fine +0.4) | 1.4, 1.9 and 1.6 ms (solid +0.45, fringe +1.65, fine +0.65) |
+
+    - Visual judge, fresh read-only subagent:
+      - SMAA: REGRESSION. Fine strands dotted, and head and neck rims stair-stepped (`round7-smaa/`).
+      - FXAA with 2 px strands: hair NEUTRAL (C1 to C4 pass, strands continuous). Still a minor REGRESSION on C5: the stand-in head and neck rims step against 4x MSAA (`round8-fxaa/`).
+    - So the default stays 4x MSAA, and `?aa=fxaa` stays a measurement knob. The default frame matches the judged round-6 frame (0.1% of pixels differ by more than 15, from sway timing).
+    - Instrument: from mid-round the GPU memory clock sat at 5000 MHz (P3) instead of its 405 MHz floor, set by other GPU clients. Same-session interleaved pairs then read:
+
+      | Lane | MSAA default | `?aa=fxaa` |
+      | --- | --- | --- |
+      | Web | 1.2, 1.2 and 3.0 ms | 0.7, 0.2 and 0.7 ms |
+      | Desktop | 1.8 and 0.3 ms | 0.6 and 2.1 ms |
+
+      The P8 overruns are mostly the memory floor. Without a clock lock (`nvidia-smi -lgc` needs sudo), no lane gives a stable, gate-grade number.
+  - ✅ Visual judge after the perf round, fresh read-only subagent: **NEUTRAL** on all 12 pairs (8 crops, 4 full frames). C1 to C5 pass, runs match, and web matches desktop. The web lock tips are marginally softer, from the mip chain. AFTER frames are in `~/Downloads/humanoit-visual/1013/round6-after/`, BEFORE frames in `round5/`.
+  - ✅ Visual judge, 5 rounds by a fresh read-only subagent before the perf round. Frames are in `~/Downloads/humanoit-visual/1013/round1/` to `round5/`.
+    - Final round: IMPROVEMENT on all 8 frames. C1 to C5 pass, runs 1 and 2 match, and web and desktop show the same pose.
+    - Minor caveats: a stair-stepped temple hairline from the 16-texel lock atlas, and a back mass that reads as a streaked curtain above separate lock tips.
+  - Engine gaps found:
+    - The owned engine TSL has no `modelViewMatrix` constant. `HairGroom3D` and the starter's `createGroomMaterial` use `cameraViewMatrix.mul(modelWorldMatrix)`.
+    - Its `element()` takes only a bound mat4.
+    - It does not render `DataTexture.mipmaps` (`TN_NATIVE_FIELD_UNSUPPORTED`). `generateMipmaps` works.
+    - It does not port `material.depthFunc`.
+    - `WorldEnvironment` runs `screenSpaceAA` only inside a chain, so a single-sample scene with no other stage gets no AA unless it composes a `baseColour`. On native, `samples` inherits a multisampled world pass unless set to 0.
 
 ## Acceptance criteria
 
-- [x] AC-1 [local]: `HairGroom3D` 3-pass hybrid rendering, Marschner TSL shading, anisotropic cloth-hair friction physics, and `L1` motion codec pass all unit checks cleanly without conflicting with `@threenative/core`'s `HairStrands3D`. proof: `pnpm exec vitest run packages/metahuman/__tests__/hair-hybrid-render.spec.ts packages/metahuman/__tests__/hair-friction.spec.ts packages/metahuman/__tests__/hair-game-lod.spec.ts` — 15 passed (exit 0).
-- [ ] AC-2 [local]: 4-LOD Surface-Nets+meshopt game baker, `UHP1` compute palette, and `HairGroom3D` playtest meet frame budget across browser WebGPU and native desktop with zero `webEngineBytes` regression. proof: `node packages/playtest/dist/runner/cli.js examples/character-dynamics/playtests/hair-groom.playtest.json --target desktop && pnpm budgets` — Evidence: desktop palette parity passed. The coordinator’s visual wave owns the cross-runtime frame budget.
+- [x] AC-1 [local]: `HairGroom3D` 3-pass hybrid rendering, Marschner TSL shading, anisotropic cloth-hair friction physics, and `L1` motion codec pass all unit checks cleanly without conflicting with `@threenative/core`'s `HairStrands3D`. proof: `pnpm exec vitest run packages/metahuman/__tests__/hair-hybrid-render.spec.ts packages/metahuman/__tests__/hair-friction.spec.ts packages/metahuman/__tests__/hair-game-lod.spec.ts` — 19 passed (exit 0) after the PRD-1013 visual wave added the row-culling, `UHP1` palette, atlas mip-chain and fine-vertex fetch checks.
+- [ ] AC-2 [local]: 4-LOD Surface-Nets+meshopt game baker, `UHP1` compute palette, and `HairGroom3D` playtest meet frame budget across browser WebGPU and native desktop with zero `webEngineBytes` regression. proof: `node packages/playtest/dist/runner/cli.js examples/character-dynamics/playtests/hair-groom.playtest.json --target desktop && pnpm budgets` — Deferred to a locked GPU clock (`## Decisions`, 2026-12-18). Open: `pnpm budgets` passed (exit 0), and the desktop and WebGPU hair-groom playtests passed (500 frames each). The frame budget is not met at 1080p on the RTX 2080 against 2.0 ms (see Phase 3). The hair pass measured 5.2 to 5.3 ms on WebGPU and 3.9 to 4.3 ms on desktop on the stable P8 lane. The real display reads 2.25 ms on WebGPU, and its floating clock cannot resolve desktop.

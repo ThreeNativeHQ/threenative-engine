@@ -1,0 +1,100 @@
+{
+  "name": "character-dynamics-hair-groom",
+  "schemaVersion": 1,
+  "subject": "run with ?scene=groom: the layered groom (back, side, fringe and flyaway layers) draws its lock coverage, lock fringe and fine-hair passes from HairGroom3D while a looping UHP1 portrait archive sways the lock frames every tick (PRD-1013 Phase 3)",
+  "target": "web",
+  "viewport": {
+    "width": 1920,
+    "height": 1080
+  },
+  "warmupFrames": 10,
+  "artifacts": {
+    "screenshots": true,
+    "console": true
+  },
+  "steps": [
+    {
+      "kind": "wait",
+      "label": "first-loop",
+      "waitTicks": 120,
+      "release": true,
+      "screenshot": "groom-front"
+    },
+    {
+      "kind": "wait",
+      "label": "run",
+      "waitTicks": 380,
+      "release": true,
+      "screenshot": "groom-done"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "GameState",
+        "path": "complete",
+        "equals": true,
+        "changed": true
+      },
+      {
+        "id": "GameState",
+        "path": "finite",
+        "equals": true,
+        "allowTrivial": "finite starts true and must stay true through every palette expansion"
+      },
+      {
+        "id": "GameState",
+        "path": "hair",
+        "equals": true,
+        "allowTrivial": "the hair arm is on unless ?hair=0 names the frame-budget control"
+      },
+      {
+        "id": "GameState",
+        "path": "fibers",
+        "gte": 20000,
+        "allowTrivial": "the groom is generated in Scene.load, before the first measured tick"
+      },
+      {
+        "id": "GameState",
+        "path": "locks",
+        "gte": 240,
+        "allowTrivial": "lock clustering runs in Scene.load, before the first measured tick"
+      },
+      {
+        "id": "GameState",
+        "path": "layers.fringe",
+        "gte": 1000,
+        "allowTrivial": "the layer split is fixed when the groom is generated in Scene.load"
+      },
+      {
+        "id": "GameState",
+        "path": "layers.flyaway",
+        "gte": 100,
+        "allowTrivial": "the layer split is fixed when the groom is generated in Scene.load"
+      },
+      {
+        "id": "GameState",
+        "path": "fineInstances",
+        "gte": 1000,
+        "allowTrivial": "HairGroom3D fills the fine-hair instances for the first view at construction"
+      },
+      {
+        "id": "GameState",
+        "path": "paletteKeys",
+        "gte": 8,
+        "allowTrivial": "the UHP1 archive is written and read back in Scene.enter"
+      },
+      {
+        "id": "GameState",
+        "path": "maxSway",
+        "gte": 0.005,
+        "allowTrivial": "the warm-up frames already expand the sway palette; the bound proves the UHP1 motion reached the lock frames"
+      }
+    ]
+  }
+}
