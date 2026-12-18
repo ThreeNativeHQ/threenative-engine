@@ -69,6 +69,35 @@ describe("ShallowWaterField", () => {
     expect(fastestWetFace(water)).toBeLessThan(0.02);
   });
 
+  it("runs a dam-break bore at the Stoker speed and height (momentum advection)", () => {
+    // 1 m of water at rest against 0.1 m on flat ground, released at t = 0. The exact Riemann
+    // solution: a bore travels at 3.105 m/s, carrying a 0.396 m plateau behind it (Stoker 1957).
+    // The exact solution has no bed friction, so neither does this run.
+    const release = (advection: boolean) => {
+      const water = new ShallowWaterField({
+        advection,
+        bedDrag: 0,
+        friction: 0,
+        ground: flat,
+        resolution: 200,
+        size: 40,
+      });
+      const n = water.resolution;
+      for (let k = 0; k < n * n; k++) water.depth[k] = water.cellX(k % n) < 0 ? 1 : 0.1;
+      for (let step = 0; step < 120; step++) water.advance(1 / 60);
+      const row = (n / 2) * n;
+      let bore = 0;
+      for (let i = 0; i < n; i++)
+        if ((water.depth[row + i] as number) > (0.396 + 0.1) / 2) bore = water.cellX(i);
+      return { bore, plateau: water.sample(3, 0)?.depth ?? 0 };
+    };
+    const carried = release(true);
+    expect(carried.bore).toBeCloseTo(2 * 3.105, 0);
+    expect(carried.plateau).toBeCloseTo(0.396, 1);
+    // The named override drops the momentum term: the bore lags by more than a metre.
+    expect(release(false).bore).toBeLessThan(5);
+  });
+
   it("throws a named error for an invalid domain or a non-finite source", () => {
     expect(() => new ShallowWaterField({ ground: flat, resolution: 0, size: 10 })).toThrow(
       "ShallowWaterField.resolution",
