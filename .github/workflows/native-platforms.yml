@@ -3341,7 +3341,7 @@ jobs:
         with:
           path: ${{ github.workspace }}/.cache/ccache
           key: native-ccache-scriptw-census-${{ runner.os }}-${{ runner.arch }}-gcc-${{ hashFiles('packages/runtime-native/CMakeLists.txt', 'packages/runtime-native/CMakePresets.json', 'packages/runtime-native/**/*.cmake') }}-${{ github.run_id }}
-          restore-keys: native-ccache-scriptw-census-${{ runner.os }}-${{ runner.arch }}-gcc-
+          restore-keys: native-ccache-scriptw-census-${{ runner.os }}-${{ runner.arch }}-gcc-${{ hashFiles('packages/runtime-native/CMakeLists.txt', 'packages/runtime-native/CMakePresets.json', 'packages/runtime-native/**/*.cmake') }}-
       - uses: ./.github/actions/pnpm
       - uses: actions/setup-node@v7
         with:
