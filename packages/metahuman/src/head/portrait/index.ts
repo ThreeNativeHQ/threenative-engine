@@ -1,0 +1,15 @@
+export { bindBrowRibbons } from "./brows.js";
+export { bakeCreatorEye, type ICreatorEye, type IEyeAtlas } from "./eye-atlas.js";
+export { blinkEnvelope, eyeMotion } from "./eye-motion.js";
+export { buildCornealSphere } from "./eyes.js";
+export { bakePortraitEye, type IProceduralEye } from "./iris.js";
+export { lashGeometry, type ILashShape } from "./articulation.js";
+export { lashTint } from "./lash-color.js";
+export { lashCoverage } from "./lash-coverage.js";
+export { makeLipRelief } from "./lip-relief.js";
+export { paintMakeup, type PortraitMakeup } from "./makeup.js";
+export { buildEyeAccessory, type IEyeOpening, sampleEyeLids } from "./eye-accessories.js";
+export { portraitEyeControls } from "./eye-motion.js";
+export { bindPeriocular } from "./periocular.js";
+export { tearNormals } from "./sclera.js";
+export { lipField } from "./vermilion.js";

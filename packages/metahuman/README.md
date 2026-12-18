@@ -428,3 +428,24 @@ positions in metres. Keep the body mesh’s seam vertices when assembling the
 meshes. When the body frame already includes a sculpted head, pass the previous
 FACE frame to `evaluate` to recover the head frame without counting that sculpt
 twice.
+
+### Portrait eyes and cosmetics
+
+Import `@threenative/metahuman/head/portrait` for corneal globes, procedural or
+WebGPU Creator eye atlases, eye motion, forehead-bound brow ribbons, lash
+geometry and coverage, lid sampling, and makeup masks. Geometry and landmarks
+use metres, while corneal centres, iris radii, and sampled lid heights use
+millimetres. The starter template's `src/render/character/eyes.ts` and
+`makeup.ts` contain the editable render materials.
+
+Use `eyeMotion(seed)` to generate a frame and `portraitEyeControls` with
+`human.controls.map(({ alias }) => alias)` to combine it with authored facial
+controls before calling `human.setControls()`. Pass the posed welded head
+positions to the brow binding's `update()` after the head rig evaluates.
+
+The template's `createPortraitEyeTextures` uploads an atlas into an sRGB
+pigment texture and an optional linear detail texture for `createEyeMaterial`.
+Use the same millimetre centre for `buildCornealSphere` and the material's
+`centreMm`. Assign `eyeMotion`'s pupil output to the material's live pupil uniform and
+assign the 33 results of `sampleEyeLids` to `eye.lids.value`.
+`createMakeupMask` uploads the R or RG masks from `paintMakeup`.

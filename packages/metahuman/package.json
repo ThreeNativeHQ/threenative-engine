@@ -67,6 +67,10 @@
     "./extremities": {
       "types": "./dist/extremities/index.d.ts",
       "import": "./dist/extremities/index.js"
+    },
+    "./head/portrait": {
+      "types": "./dist/head/portrait/index.d.ts",
+      "import": "./dist/head/portrait/index.js"
     }
   },
   "publishConfig": {

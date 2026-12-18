@@ -678,3 +678,9 @@ PRD-1007 Phase 3 also adapts Humanoit's MIT neck coupling, landmark-frame
 recovery, RF proportion geometry and damped balance solver at `577032eaa`.
 The native head solver implements the same L-BFGS search direction and
 pivoted RBF factorization used by the TypeScript evaluator.
+
+## Humanoit (portrait eyes and cosmetics)
+
+The Humanoit MIT notice above covers PRD-1011's adaptations at `577032eaa`
+of procedural eye atlas, eyelid motion, brow and lash geometry, lip relief,
+and makeup painters. The eyelash pigment model is an independent implementation.
