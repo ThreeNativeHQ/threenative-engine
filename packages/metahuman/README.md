@@ -126,3 +126,34 @@ import { createPattern, meshPattern, readZmod } from "@threenative/metahuman/clo
 const patterned = meshPattern(createPattern("skirt"), { body, frame });
 const block = readZmod(zmodBytes);
 ```
+
+## Parametric body (Momentum Human Rig)
+
+`@threenative/metahuman/body` evaluates Meta's Apache-2.0 Momentum Human Rig v1.2.2 from a
+gzipped `FMR1` archive (`momentum.fmr`, distributed through the Cloudflare R2 shared library —
+no binary ships in git or npm): the exact sparse ReLU-MLP and RLE blendshape solver, 28 body
+sliders plus height, seven balanced poses, Catmull-Rom leg sculpting, 18-pass Laplacian crease
+fairing and watertight forefoot carving.
+
+```ts
+import { loadMomentumBody } from "@threenative/metahuman/body";
+
+const body = await loadMomentumBody({ url: "metahuman/momentum.fmr" });
+const frame = body.evaluate({ height: 178, muscle: 25 }, "relaxed");
+frame.positions; // metres, grounded, expanded render vertices
+```
+
+`body.controls` lists the 28 sliders plus height (`145–210 cm`, others `-100..100`), `body.poses`
+the seven pose names (`a`, `t`, `relaxed`, `contrapposto`, `stride`, `squat`, `reach`), and
+`body.regions` / `body.landmarks` the garment, body-part and landmark masks.
+`body.evaluate(values, pose, { correctives, expressions, computeNormals })` returns the grounded,
+sculpted frame; buffers are reused across calls, so read or copy a frame before the next
+evaluation. A bad magic, truncated stream, malformed table or out-of-range bone or RLE span
+throws `MetaHumanAssetError` with a stable `TN_MH_FMR_*` code.
+
+The committed `fixtures/synthetic-mhr.fmr` is a 6 KB closed-manifold fixture over the real
+127-joint / 204-parameter MHR archive layout; `pnpm exec vitest run
+packages/metahuman/__tests__/mhr-rig.spec.ts packages/metahuman/__tests__/mhr-sculpt.spec.ts`
+proves the solver against its dense reference vectors (0.012 mm vertex max, 0.002 mm RMS,
+0.001 mm joint max, 2e-6 quaternion error) and the sculpt, crease, forefoot and pose invariants.
+`packages/metahuman/scripts/synthetic-mhr.py` regenerates both fixtures.

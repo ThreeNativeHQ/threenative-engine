@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1005 — Momentum Human Rig (MHR v1.2.2) Parametric Body Engine
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS (2026-12-18) — Phases 1–2 DONE (`FMR1` codec and exact solver, 28 sliders + height, 7 poses, sculpt/creases/forefoot, `@threenative/metahuman/body` subpath, capability manifest); Phase 3 (native C++ parity, Cloudflare R2 packer, multi-platform playtest) pending.
 **Priority:** P1 — Delivers the license-clear Apache-2.0 humanoid body engine (`MHR v1.2.2`) so CI, templates, and Cloudflare R2 ship realistic parametric humans without Epic EULA blockers, gating PRDs 1006, 1017, and 1020.
 **Complexity:** 7 (HIGH) — 11+ implementation files (+3), 1-layer sparse MLP + 3,000 pose-corrective blendshapes (+2), browser WASM + native C++ parity (`TN_ENABLE_METAHUMAN`) (+2). Risk override: First commercial-safe full parametric body in ThreeNative R2 catalog.
 **Owner:** unassigned
@@ -48,27 +48,27 @@ Add the license-clear MHR body engine to `@threenative/metahuman/body` (`package
 ## Execution Phases
 
 #### Phase 1: `FMR1` archive codec and exact ReLU MLP + RLE blendshape solver
-**Status:** NOT STARTED
+**Status:** DONE (2026-12-18) — synthetic `FMR1` fixture + dense reference vectors, codec, solver and error guards verified.
 **Files:** `packages/metahuman/src/body/momentum/{archive,rig,index}.ts`, `packages/metahuman/fixtures/synthetic-mhr.fmr`, `packages/metahuman/__tests__/mhr-rig.spec.ts`.
 **Implementation:** Implement gzipped `FMR1` reader/writer, `parameter_transform`, FK (`preRot * RxRyRz`, `2**log2Scale`), 750-feature 6D rotation extractor, sparse 1-layer ReLU MLP, RLE `int16` corrective blendshape decompression, and 8-weight / top-4 LBS. Build a minimal synthetic `FMR1` fixture with PyTorch reference test vectors.
-- [ ] TypeScript MHR solver matches synthetic reference vectors to `<= 0.012 mm` vertex max, `<= 0.002 mm` RMS, `<= 0.001 mm` joint max, and `<= 2e-6` quaternion error. proof: `pnpm exec vitest run packages/metahuman/__tests__/mhr-rig.spec.ts`
-- [ ] `FMR1` reader rejects bad magic, truncated streams, and out-of-range bone/RLE spans cleanly with `MetaHumanAssetError`. proof: `pnpm exec vitest run packages/metahuman/__tests__/mhr-rig.spec.ts`
+- [x] TypeScript MHR solver matches synthetic reference vectors to `<= 0.012 mm` vertex max, `<= 0.002 mm` RMS, `<= 0.001 mm` joint max, and `<= 2e-6` quaternion error. proof: `pnpm exec vitest run packages/metahuman/__tests__/mhr-rig.spec.ts` — Evidence: 9/9 pass; 4 reference cases (neutral, sculpted_identity, pose_no_correctives, expression), worst vertex max 1.27e-4 mm, RMS 4.84e-5 mm, joint max 4.99e-6 mm, quaternion 4.99e-10, scale 4.63e-9. Reference vectors come from the independent float64 NumPy evaluator in `packages/metahuman/scripts/synthetic-mhr.py` because PyTorch is not installed and no real `momentum.fmr` exists on this machine; the committed fixture is synthetic.
+- [x] `FMR1` reader rejects bad magic, truncated streams, and out-of-range bone/RLE spans cleanly with `MetaHumanAssetError`. proof: `pnpm exec vitest run packages/metahuman/__tests__/mhr-rig.spec.ts` — Evidence: 9/9 pass; bad magic (`TN_MH_FMR_MAGIC`), truncated gzip/payload/header (`TN_MH_FMR_TRUNCATED`), malformed or wrongly typed descriptors (`TN_MH_FMR_TABLE`), out-of-range bone/parent/RLE spans and unsorted skin influences (`TN_MH_FMR_RANGE`), and HTTP body read failures (`TN_MH_FMR_UNAVAILABLE`) all reject as `MetaHumanAssetError`.
 
 #### Phase 2: 28 parametric sliders, 7 balanced poses, leg sculpting, creases & forefoot carving
-**Status:** NOT STARTED
+**Status:** DONE (2026-12-18) — sliders, poses, sculpt, creases, forefoot, subpath export and capability manifest entries verified.
 **Files:** `packages/metahuman/src/body/momentum/{parameters,poses,pose-data,regions,shape,creases,forefoot}.ts`, `packages/metahuman/__tests__/mhr-sculpt.spec.ts`.
 **Implementation:** Port all 28 parameters (`height` `145–210 cm`, collision abduction cushions), 7 balanced poses with 2-pass ankle/sole leveling, Catmull-Rom leg centerline sculpting, 18-pass Laplacian crease fairing + lip separation, and watertight 4-toe-break / 5-toe-pad forefoot carving. Preserve topological watertightness and joint skinning invariants.
-- [ ] Parametric height/proportion sweeps, all 7 poses, leg sculpting, crease fairing, and watertight forefoot carving maintain Euler manifold invariants and sole ground clearance `<= 0.2 mm`. proof: `pnpm exec vitest run packages/metahuman/__tests__/mhr-sculpt.spec.ts`
-- [ ] Package typecheck, capability manifest entries (`@situation`/`@override`), and workspace budgets pass. proof: `pnpm typecheck && pnpm budgets`
+- [x] Parametric height/proportion sweeps, all 7 poses, leg sculpting, crease fairing, and watertight forefoot carving maintain Euler manifold invariants and sole ground clearance `<= 0.2 mm`. proof: `pnpm exec vitest run packages/metahuman/__tests__/mhr-sculpt.spec.ts` — Evidence: 6/6 pass; 7 poses and 10 height/proportion sweeps plus every control at min/max keep Euler 2 (V72/E210/F140, zero non-manifold/reversed/degenerate), sole clearance `<= 0.2 mm`, crown `= height/100` within 1e-5 m, unit normals within 1e-3, UV-seam weld preserved; sculpt direction, 18-pass knee/shoulder fairing, `tanh` lip shift and forefoot carve deltas asserted.
+- [x] Package typecheck, capability manifest entries (`@situation`/`@override`), and workspace budgets pass. proof: `pnpm --filter @threenative/metahuman typecheck && pnpm budgets` — Evidence: both exit 0 (capability docs census, recall, manifest freshness, package budgets). The Wasm engine size check was skipped because the Wasm engine was not built; `pnpm capabilities:sync` registered `createMomentumBody` and `loadMomentumBody` under `@threenative/metahuman/body` with `@situation`/`@constraint`/`@override`/`@example`.
 
 #### Phase 3: Native C++ MHR parity, Cloudflare R2 packer & multi-platform playtest
 **Status:** NOT STARTED
 **Files:** `packages/runtime-native/src/metahuman/{mhr_solver.h,mhr_solver.cpp,native_bindings.cpp}`, `packages/metahuman/src/native/mhr.ts`, `packages/metahuman/scripts/pack-momentum.py`, `THIRD_PARTY_NOTICES.md`, `examples/metahuman-body/` playtest fixture.
 **Implementation:** Implement the C++ MHR solver under `TN_ENABLE_METAHUMAN` exposing the same typed-array ABI (`globalThis.__THREENATIVE_NATIVE__.metahuman.mhr`), add CUDA/SIMD batch path with CPU fallback, wire `pack-momentum.py` for Cloudflare R2 publishing + Apache-2.0 attribution, and prove browser WebGPU + Linux desktop playtest parity.
-- [ ] Native C++ MHR solver matches JS/PyTorch reference transforms within `0.01 mm` under `verify-desktop-metahuman.mjs` (and ASan/UBSan `--sanitize`). proof: `node packages/runtime-native/scripts/verify-desktop-metahuman.mjs --sanitize`
-- [ ] Representative MHR body scene renders posed & sculpted geometry cleanly in both browser WebGPU and desktop host playtest. proof: `pnpm exec vitest run packages/metahuman/__tests__/mhr-parity.spec.ts`
+- [ ] Native C++ MHR solver matches JS/PyTorch reference transforms within `0.01 mm` under `verify-desktop-metahuman.mjs` (and ASan/UBSan `--sanitize`). proof: `node packages/runtime-native/scripts/verify-desktop-metahuman.mjs --sanitize` — Not in this wave (Phase 3).
+- [ ] Representative MHR body scene renders posed & sculpted geometry cleanly in both browser WebGPU and desktop host playtest. proof: `pnpm exec vitest run packages/metahuman/__tests__/mhr-parity.spec.ts` — Not in this wave (Phase 3).
 
 ## Acceptance criteria
 
-- [ ] AC-1 [local]: `createMomentumBody()` evaluates `FMR1` meshes (`73,639` verts / `127` joints on full MHR, exact synthetic match in CI) with `28` sliders, `7` balanced poses, creases, and carved toes within `0.012 mm` max / `0.002 mm` RMS error across both browser and native C++. proof: `pnpm exec vitest run packages/metahuman/__tests__/mhr-rig.spec.ts packages/metahuman/__tests__/mhr-sculpt.spec.ts && node packages/runtime-native/scripts/verify-desktop-metahuman.mjs` — Evidence: pending.
-- [ ] AC-2 [local]: Cloudflare R2 asset packer publishes `mhr-v122-body` (`<= 25 MB` asset cap) cleanly with Apache-2.0 attribution in `THIRD_PARTY_NOTICES.md` and zero binaries added to git or `webEngineBytes`. proof: `pnpm budgets && pnpm check:docs` — Evidence: pending.
+- [ ] AC-1 [local]: `createMomentumBody()` evaluates `FMR1` meshes (`73,639` verts / `127` joints on full MHR, exact synthetic match in CI) with `28` sliders, `7` balanced poses, creases, and carved toes within `0.012 mm` max / `0.002 mm` RMS error across both browser and native C++. proof: `pnpm exec vitest run packages/metahuman/__tests__/mhr-rig.spec.ts packages/metahuman/__tests__/mhr-sculpt.spec.ts && node packages/runtime-native/scripts/verify-desktop-metahuman.mjs` — Evidence: pending. Not in this wave: the TS browser path passes both specs, while the native C++ `verify-desktop-metahuman.mjs` arm belongs to Phase 3.
+- [ ] AC-2 [local]: Cloudflare R2 asset packer publishes `mhr-v122-body` (`<= 25 MB` asset cap) cleanly with Apache-2.0 attribution in `THIRD_PARTY_NOTICES.md` and zero binaries added to git or `webEngineBytes`. proof: `pnpm budgets && pnpm check:docs` — Evidence: pending. The Apache-2.0 notice and Humanoit MIT entry are in `THIRD_PARTY_NOTICES.md`. The `mhr-v122-body` R2 packer belongs to Phase 3.

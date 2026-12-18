@@ -50,6 +50,10 @@
       "types": "./dist/clothing/patterns/index.d.ts",
       "import": "./dist/clothing/patterns/index.js"
     },
+    "./body": {
+      "types": "./dist/body/index.d.ts",
+      "import": "./dist/body/index.js"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {

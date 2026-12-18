@@ -11103,6 +11103,90 @@
     },
     {
       "aliases": [],
+      "constraints": [
+        "the frame is grounded so the lowest sole vertex sits on y = 0 and scaled to the slider height; buffers are reused across calls, so read or copy a frame before the next evaluate",
+        "topology is never changed: sculpting, creases and forefoot carving move vertices only, keeping the welded surface manifold and every bone weight",
+        "every rejection raises MetaHumanAssetError with a stable TN_MH_FMR_* code; a non-finite or wrong-length coefficient raises RangeError"
+      ],
+      "example": "const body = await loadMomentumBody({ url: \"metahuman/momentum.fmr\" });\nconst frame = body.evaluate({ height: 178, muscle: 25 }, \"relaxed\");\nframe.positions; // metres, grounded, 73,639 welded vertices on full MHR",
+      "importPath": "@threenative/metahuman/body",
+      "kind": "function",
+      "overrides": [
+        "correctives: false solves the skeleton and skinning without the 3,000 pose-corrective blendshapes",
+        "computeNormals: false skips welded-normal accumulation for a faster frame",
+        "expressions: 72 facial expression weights layered on the shaped bind mesh before sculpting"
+      ],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "archive.source: string",
+        "archive.jointNames: readonly string[]",
+        "archive.parameterNames: readonly string[]",
+        "archive.parents: Int16Array",
+        "archive.offset: Float32Array",
+        "archive.preRot: Float32Array",
+        "archive.inverse: Float32Array",
+        "archive.nnRow: Uint16Array",
+        "archive.nnCol: Uint16Array",
+        "archive.nnData: Float32Array",
+        "archive.paramRow: Uint16Array",
+        "archive.paramCol: Uint16Array",
+        "archive.paramData: Float32Array",
+        "archive.limits: Float32Array",
+        "archive.uv: Float32Array",
+        "archive.baseIndex: Uint32Array",
+        "archive.indices: Uint32Array",
+        "archive.base: Float32Array",
+        "archive.weights: Float32Array",
+        "archive.jointIds: Uint8Array",
+        "archive.shapesScales: Float32Array",
+        "archive.shapesOffsets: Uint32Array",
+        "archive.shapesRanges: Uint32Array",
+        "archive.shapesData: Int16Array",
+        "archive.poseScales: Float32Array",
+        "archive.poseOffsets: Uint32Array",
+        "archive.poseRanges: Uint32Array",
+        "archive.poseData: Int16Array"
+      ],
+      "signature": "export function createMomentumBody(archive: IMomentumArchive): IMomentumBody { … }",
+      "situations": [
+        "put an Apache-2.0 parametric human body in a game without an Unreal MetaHuman import or Epic EULA"
+      ],
+      "summary": "Create the Momentum Human Rig v1.2.2 parametric body engine from a decoded `FMR1` archive: height and 28 body sliders over 45 identity and 7 bone-length channels, seven balanced poses, Catmull-Rom leg sculpting, 18-pass Laplacian crease fairing and watertight forefoot carving, all evaluated by the exact sparse ReLU MLP + RLE blendshape solver.",
+      "supersedes": [],
+      "symbol": "createMomentumBody"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "decompresses and validates the archive before any mesh is built; a bad magic, truncated stream, malformed table or out-of-range bone or RLE span throws MetaHumanAssetError with a stable TN_MH_FMR_* code",
+        "no binary ships in git or npm; pass `bytes` for an offline fixture or `url` for the staged `mhr-v122-body` asset"
+      ],
+      "example": "const body = await loadMomentumBody({ bytes: fixture, onProgress: (f) => console.log(f) });\nconst frame = body.evaluate({ height: 170, frame: 20 }, \"contrapposto\");",
+      "importPath": "@threenative/metahuman/body",
+      "kind": "function",
+      "overrides": [
+        "url: fetch the archive over HTTP; omit it and pass `bytes` to decode an in-memory gzipped FMR1",
+        "onProgress: receives 0..1 as the fetch and decode advance"
+      ],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "options.bytes?: Uint8Array | ArrayBuffer",
+        "options.url?: string",
+        "options.signal?: AbortSignal",
+        "options.onProgress?: (fraction: number) => void"
+      ],
+      "signature": "export async function loadMomentumBody( options: IMomentumBodyLoadOptions = { … }",
+      "situations": [
+        "boot the default Apache-2.0 human body in a browser or native game from a Cloudflare R2 `momentum.fmr`"
+      ],
+      "summary": "Load a gzipped `FMR1` Momentum archive from bytes or a URL and build the parametric body engine over it.",
+      "supersedes": [],
+      "symbol": "loadMomentumBody"
+    },
+    {
+      "aliases": [],
       "constraints": [],
       "example": "addPleats(mesh, vertexMap, folds, tacks);",
       "importPath": "@threenative/metahuman/clothing",

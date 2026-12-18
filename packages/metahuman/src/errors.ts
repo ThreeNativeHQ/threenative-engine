@@ -30,7 +30,12 @@ export type MetaHumanErrorCode =
   | "TN_MH_DNA_LAYER"
   | "TN_MH_DNA_OFFSET"
   | "TN_MH_STATE_FORMAT"
-  | "TN_MH_STATE_DIMENSION";
+  | "TN_MH_STATE_DIMENSION"
+  | "TN_MH_FMR_MAGIC"
+  | "TN_MH_FMR_TABLE"
+  | "TN_MH_FMR_TRUNCATED"
+  | "TN_MH_FMR_RANGE"
+  | "TN_MH_FMR_UNAVAILABLE";
 
 /** Every rejection raised by this package carries one of these codes. */
 export class MetaHumanAssetError extends Error {

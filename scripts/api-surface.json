@@ -429,8 +429,10 @@
       }
     },
     "@threenative/metahuman": {
-      "exports": [".", "./clothing", "./dna", "./hair", "./package.json", "./skin"],
+      "exports": [".", "./body", "./clothing", "./dna", "./hair", "./package.json", "./skin"],
       "symbols": {
+        "@threenative/metahuman/body#createMomentumBody": "export function createMomentumBody(archive: IMomentumArchive): IMomentumBody { … }",
+        "@threenative/metahuman/body#loadMomentumBody": "export async function loadMomentumBody( options: IMomentumBodyLoadOptions = { … }",
         "@threenative/metahuman/clothing#addPleats": "export function addPleats( pattern: Pick<IPatternMesh, \"pleats\" | \"creases\" | \"rest2d\" | \"positions\" | \"lap\">, map: ArrayLike<number>, folds: PleatFold[], tacks: PleatTack[], ): void { … }",
         "@threenative/metahuman/clothing#appendBlock": "export function appendBlock<T extends IZmodItem, N extends IZmodItem>( targetItem: T, newItem: N, ): T { … }",
         "@threenative/metahuman/clothing#applyKnifePleats": "export function applyKnifePleats<T extends IPleatItem>(item: T): T { … }",
