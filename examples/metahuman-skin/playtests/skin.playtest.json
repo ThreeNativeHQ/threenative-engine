@@ -1,0 +1,231 @@
+{
+  "schemaVersion": 1,
+  "name": "metahuman-skin",
+  "subject": "dermal skin: macro pores, distant micro-variance dolly, ear and hand backlight",
+  "target": "web",
+  "viewport": {
+    "width": 960,
+    "height": 720
+  },
+  "warmupFrames": 30,
+  "artifacts": {
+    "screenshots": true
+  },
+  "steps": [
+    {
+      "kind": "wait",
+      "label": "macro",
+      "waitTicks": 150,
+      "release": true,
+      "screenshot": "macro"
+    },
+    {
+      "kind": "input",
+      "label": "to-dolly-near",
+      "press": "Space",
+      "holdTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "dolly-near",
+      "waitTicks": 150,
+      "release": true,
+      "screenshot": "dolly-near"
+    },
+    {
+      "kind": "input",
+      "label": "to-dolly-mid",
+      "press": "Space",
+      "holdTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "dolly-mid",
+      "waitTicks": 150,
+      "release": true,
+      "screenshot": "dolly-mid"
+    },
+    {
+      "kind": "input",
+      "label": "to-dolly-far",
+      "press": "Space",
+      "holdTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "dolly-far",
+      "waitTicks": 150,
+      "release": true,
+      "screenshot": "dolly-far"
+    },
+    {
+      "kind": "input",
+      "label": "to-backlight",
+      "press": "Space",
+      "holdTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "backlight",
+      "waitTicks": 150,
+      "release": true,
+      "screenshot": "backlight"
+    },
+    {
+      "kind": "input",
+      "label": "to-view-thickness",
+      "press": "Space",
+      "holdTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "view-thickness",
+      "waitTicks": 450,
+      "release": true,
+      "screenshot": "view-thickness"
+    },
+    {
+      "kind": "input",
+      "label": "to-view-detail-fade",
+      "press": "Space",
+      "holdTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "view-detail-fade",
+      "waitTicks": 450,
+      "release": true,
+      "screenshot": "view-detail-fade"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noRuntimeDiagnostics": true,
+      "runtimeReady": true
+    },
+    "tone": [
+      {
+        "atStep": "macro",
+        "mean": {
+          "min": 12,
+          "max": 200
+        },
+        "clipFraction": {
+          "max": 0.02
+        }
+      },
+      {
+        "atStep": "dolly-near",
+        "mean": {
+          "min": 12,
+          "max": 200
+        },
+        "clipFraction": {
+          "max": 0.02
+        }
+      },
+      {
+        "atStep": "dolly-mid",
+        "mean": {
+          "min": 12,
+          "max": 200
+        },
+        "clipFraction": {
+          "max": 0.02
+        }
+      },
+      {
+        "atStep": "dolly-far",
+        "mean": {
+          "min": 12,
+          "max": 200
+        },
+        "clipFraction": {
+          "max": 0.02
+        }
+      },
+      {
+        "atStep": "backlight",
+        "mean": {
+          "min": 12,
+          "max": 200
+        },
+        "clipFraction": {
+          "max": 0.02
+        }
+      },
+      {
+        "atStep": "view-thickness",
+        "mean": {
+          "min": 12,
+          "max": 240
+        }
+      },
+      {
+        "atStep": "view-detail-fade",
+        "mean": {
+          "min": 12,
+          "max": 240
+        }
+      }
+    ],
+    "resources": [
+      {
+        "id": "state",
+        "path": "pose",
+        "equals": 6,
+        "changed": true
+      },
+      {
+        "id": "state",
+        "path": "opticsVertices",
+        "gte": 10000,
+        "allowTrivial": "Generated once in enter; the pose resource proves the scene advances."
+      },
+      {
+        "id": "state",
+        "path": "minThicknessMm",
+        "lte": 0.5,
+        "allowTrivial": "Ear rims reach 0 mm by construction; set once in enter."
+      },
+      {
+        "id": "state",
+        "path": "maxThicknessMm",
+        "gte": 31,
+        "lte": 32,
+        "allowTrivial": "Head tissue sits at the 32 mm shader cap; set once in enter."
+      },
+      {
+        "id": "state",
+        "path": "lutTexels",
+        "equals": 8385,
+        "allowTrivial": "129x65 LUT built once in enter."
+      },
+      {
+        "id": "state",
+        "path": "microTexels",
+        "equals": 1048576,
+        "allowTrivial": "1024x1024 micro-normal map generated once in enter."
+      },
+      {
+        "id": "state",
+        "path": "dermisLayers",
+        "equals": 3,
+        "allowTrivial": "3-layer dermis array packed once in enter."
+      },
+      {
+        "id": "state",
+        "path": "autoExposure",
+        "equals": 1,
+        "allowTrivial": "WorldEnvironment reports the metered exposure node once in enter."
+      }
+    ]
+  }
+}

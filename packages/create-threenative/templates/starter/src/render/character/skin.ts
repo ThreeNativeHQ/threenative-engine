@@ -16,6 +16,7 @@ import {
   float,
   floor,
   fract,
+  fwidth,
   int,
   length,
   max,
@@ -157,6 +158,12 @@ export interface ISkinMaterialOptions {
   readonly patchSizeMm?: number;
   /** Repeatable patch seed. @default 0 */
   readonly patchSeed?: number;
+  /**
+   * Silhouette specular antialiasing: base specular fades over the last pixel's worth of N·V before
+   * the silhouette, the coverage a thin rim really has, so a strong back light on a finger edge
+   * cannot light single pixels. Scales the band width; 0 is the opt-out. @default 1
+   */
+  readonly silhouetteSpecularAA?: number;
   /** Diagnostic inspection mode, 0 Shaded .. 10 Detail fade. @default 0 */
   readonly view?: number;
   /** `full` builds the dermal graph; `low` returns the plain PBR fallback. @default "full" */
@@ -207,6 +214,7 @@ export const DERMAL_SKIN_DEFAULTS = {
   patchFlush: 0,
   patchSizeMm: 8,
   patchSeed: 0,
+  silhouetteSpecularAA: 1,
   view: 0,
   tier: "full" as SkinQualityTier,
 } as const;
@@ -216,6 +224,8 @@ const MICRO_VARIANCE = 0.00865;
 const GOLDEN_ANGLE = 2.399963;
 const BACKLIGHT_TINT = [0.86, 0.46, 0.32] as const;
 const BACKLIGHT_ABSORPTION = [1, 2.45, 3.65] as const;
+// Widest N·V band the silhouette fade may cover, so a broad grazing surface keeps its rim light.
+const SILHOUETTE_BAND_MAX = 0.2;
 /** Largest thickness the exponential is evaluated at, in millimetres (MSAA-safe clamp). */
 export const SKIN_THICKNESS_CAP_MM = 32;
 
@@ -283,6 +293,58 @@ export function dermalBacklightTransmission(
     BACKLIGHT_TINT[1] * Math.exp(-BACKLIGHT_ABSORPTION[1] * depth) * scale,
     BACKLIGHT_TINT[2] * Math.exp(-BACKLIGHT_ABSORPTION[2] * depth) * scale,
   ];
+}
+
+/**
+ * CPU mirror of the shader's silhouette specular antialiasing. At grazing view the GGX lobe peaks
+ * where N·V reaches 0 under a light from behind, a band thinner than a pixel on a thin finger, so
+ * without supersampling it lights isolated silhouette pixels. The base specular weight is a
+ * smoothstep over 1.5 × the pixel's N·V change (capped at N·V 0.2): the band's real coverage.
+ *
+ * @situation check how much base specular a silhouette pixel keeps before tuning the rim look
+ * @example const weight = dermalSilhouetteSpecular(0.004, 0.02); // ~0.05 on a finger rim pixel
+ */
+export function dermalSilhouetteSpecular(
+  nDotV: number,
+  nDotVPerPixel: number,
+  scale: number = DERMAL_SKIN_DEFAULTS.silhouetteSpecularAA,
+): number {
+  if (scale <= 0) return 1;
+  const band = Math.min(SILHOUETTE_BAND_MAX, Math.max(1e-4, Math.abs(nDotVPerPixel) * 1.5 * scale));
+  return smoothstepNumber(0, band, nDotV);
+}
+
+type Vec3 = readonly [number, number, number];
+const cross3 = (a: Vec3, b: Vec3): Vec3 => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
+
+/**
+ * CPU mirror of the shader's micro-normal perturbation (Mikkelsen surface gradient): the normal
+ * moves against the screen-space height gradient, `n - (hx·(dy×n) + hy·(n×dx)) / ((dx×dy)·n)`, so
+ * a pore (height falling into it) reads as a dent. A degenerate footprint keeps the normal.
+ *
+ * @situation check the direction the pore relief tilts a skin normal before editing the micro relief
+ * @example const n = dermalMicroNormal([0, 0, 1], [1, 0, 0], [0, 1, 0], 0.1, 0); // tilts toward -x
+ */
+export function dermalMicroNormal(
+  normal: Vec3,
+  viewDx: Vec3,
+  viewDy: Vec3,
+  heightDx: number,
+  heightDy: number,
+): Vec3 {
+  const area = cross3(viewDx, viewDy).reduce((sum, value, i) => sum + value * (normal[i] ?? 0), 0);
+  const safe = Math.abs(area) > 1e-12 ? area : 1e-12;
+  const a = cross3(viewDy, normal);
+  const b = cross3(normal, viewDx);
+  const n = normal.map(
+    (value, i) => value - ((a[i] ?? 0) * heightDx + (b[i] ?? 0) * heightDy) / safe,
+  );
+  const length = Math.hypot(...n) || 1;
+  return [(n[0] ?? 0) / length, (n[1] ?? 0) / length, (n[2] ?? 0) / length];
 }
 
 /** The diffuse LUT lookup: cosine on x, sqrt-scaled per-channel curvature on y. */
@@ -508,6 +570,7 @@ export function createDermalSkinMaterial(options: ISkinMaterialOptions = {}): ID
   const patchFlush = options.patchFlush ?? DERMAL_SKIN_DEFAULTS.patchFlush;
   const patchSizeMm = options.patchSizeMm ?? DERMAL_SKIN_DEFAULTS.patchSizeMm;
   const patchSeed = options.patchSeed ?? DERMAL_SKIN_DEFAULTS.patchSeed;
+  const silhouetteAA = options.silhouetteSpecularAA ?? DERMAL_SKIN_DEFAULTS.silhouetteSpecularAA;
   const gain = options.spectralGain ?? DERMAL_SKIN_DEFAULTS.spectralGain;
   const diffusionLut = options.diffusionLut ?? null;
   const microNormal = options.microNormal ?? null;
@@ -581,6 +644,15 @@ export function createDermalSkinMaterial(options: ISkinMaterialOptions = {}): ID
     0.94,
   ) as Node<"float">;
   material.roughnessNode = skinRoughness;
+  // Every grazing-peaked lobe (base, oil, fuzz) keeps only the silhouette band's coverage.
+  let silhouette: Node<"float"> = float(1);
+  if (silhouetteAA > 0) {
+    const nDotV = dot(normalViewGeometry, positionViewDirection) as Node<"float">;
+    const band = clamp(fwidth(nDotV).mul(1.5 * silhouetteAA), 1e-4, SILHOUETTE_BAND_MAX);
+    silhouette = smoothstep(0, band, nDotV) as Node<"float">;
+    // Specular intensity scales F0 and F90 of the base lobe.
+    material.specularIntensityNode = silhouette;
+  }
 
   // Oil lobe: narrower GGX roughness whose widening keeps highlights from popping on zoom-out.
   const filmWidth = clamp(
@@ -594,11 +666,11 @@ export function createDermalSkinMaterial(options: ISkinMaterialOptions = {}): ID
   const oilWeight = float(oil * weight) as Node<"float">;
   const coatWeight = clamp(mix(oilWeight, float(1), lipCoating), 0, 1) as Node<"float">;
   const coatRoughness = mix(filmWidth, float(lipRoughness), lipCoating) as Node<"float">;
-  material.clearcoatNode = coatWeight;
+  material.clearcoatNode = coatWeight.mul(silhouette);
   material.clearcoatRoughnessNode = coatRoughness;
 
   // Peach fuzz: grazing sheen weighted by the fuzz option and the skin weight.
-  material.sheenNode = vec3(float(0.19 * weight * fuzz)) as Node<"vec3">;
+  material.sheenNode = vec3(float(0.19 * weight * fuzz).mul(silhouette)) as Node<"vec3">;
 
   // Rest-space micro slopes projected into the deformed view-space tangent frame through screen
   // gradients, so skinning and morphs rotate the pore relief with the limb.
@@ -616,7 +688,8 @@ export function createDermalSkinMaterial(options: ISkinMaterialOptions = {}): ID
     .mul(heightDx)
     .add(cross(normalViewGeometry, viewDx).mul(heightDy))
     .div(safeArea) as Node<"vec3">;
-  material.normalNode = normalize(normalViewGeometry.add(microView)) as Node<"vec3">;
+  // Surface gradient: the normal moves against rising height, so pores read as dents.
+  material.normalNode = normalize(normalViewGeometry.sub(microView)) as Node<"vec3">;
 
   // Custom d'Eon diffusion + clamped backlight + golden-angle shadow scatter inside direct light.
   const typedMaterial = material as unknown as {

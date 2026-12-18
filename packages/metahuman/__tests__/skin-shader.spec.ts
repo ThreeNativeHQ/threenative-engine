@@ -35,6 +35,8 @@ import {
   SKIN_THICKNESS_CAP_MM,
   createDermalSkinMaterial,
   dermalBacklightTransmission,
+  dermalMicroNormal,
+  dermalSilhouetteSpecular,
 } from "../../create-threenative/templates/starter/src/render/character/skin.js";
 import {
   SEPARABLE_SSS_NOTICE,
@@ -267,6 +269,44 @@ describe("editable dermal skin material", () => {
     }
     // Thick tissue fades fully before the 32 mm cap, so the exponential stays bounded.
     expect(dermalBacklightTransmission(32, 4, 1, 1, -1)).toEqual([0, 0, 0]);
+  });
+
+  it("box-filters base specular over the sub-pixel N·V = 0 band so thin silhouettes cannot sparkle", () => {
+    // Inside the surface the band is far away: specular is untouched.
+    expect(dermalSilhouetteSpecular(0.6, 0.01)).toBe(1);
+    // A silhouette pixel whose N·V sits inside one pixel's worth of N·V change keeps only its coverage.
+    expect(dermalSilhouetteSpecular(0.004, 0.02)).toBeLessThan(0.05);
+    expect(dermalSilhouetteSpecular(-0.05, 0.02)).toBe(0);
+    // The band never eats more than N·V 0.2, so a large flat surface viewed at grazing keeps its rim.
+    expect(dermalSilhouetteSpecular(0.25, 5)).toBe(1);
+    // A degenerate zero-width band (flat, head-on) stays finite and passes through.
+    expect(dermalSilhouetteSpecular(0.5, 0)).toBe(1);
+    // Scale 0 is the named opt-out.
+    expect(dermalSilhouetteSpecular(0.004, 0.02, 0)).toBe(1);
+    expect(DERMAL_SKIN_DEFAULTS.silhouetteSpecularAA).toBe(1);
+    const geometry = new BoxGeometry(1, 1, 1);
+    const { material } = createDermalSkinMaterial({
+      ...textures(),
+      optics: { curvature: 0.1, thicknessMm: 2 },
+    });
+    expect((material as MeshPhysicalNodeMaterial).specularIntensityNode).not.toBeNull();
+    const { fragmentShader } = compile(material, geometry);
+    expect(fragmentShader).toMatch(/fwidth\(/u);
+    material.dispose();
+    geometry.dispose();
+  });
+
+  it("tilts the micro normal away from rising height so pores read as recessed, not raised", () => {
+    // A facing plane: height rises along +x, so the surface gradient pushes the normal toward -x.
+    const tilted = dermalMicroNormal([0, 0, 1], [1, 0, 0], [0, 1, 0], 0.1, 0);
+    expect(tilted[0]).toBeLessThan(0);
+    expect(Math.hypot(...tilted)).toBeCloseTo(1, 6);
+    // Mirrored screen axes (negative area) keep the same physical tilt.
+    const mirrored = dermalMicroNormal([0, 0, 1], [-1, 0, 0], [0, 1, 0], -0.1, 0);
+    expect(mirrored[0]).toBeLessThan(0);
+    // A degenerate edge-on footprint stays finite.
+    for (const value of dermalMicroNormal([0, 0, 1], [0, 0, 0], [0, 0, 0], 0.1, 0.1))
+      expect(Number.isFinite(value)).toBe(true);
   });
 
   it("offers a plain PBR low-tier fallback with no dermal fetches or custom lighting", () => {
