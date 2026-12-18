@@ -23,7 +23,13 @@ export type MetaHumanErrorCode =
   | "TN_MH_DISPOSED"
   | "TN_MH_ABI"
   | "TN_MH_WASM_LOAD"
-  | "TN_MH_WASM_CHECKSUM";
+  | "TN_MH_WASM_CHECKSUM"
+  | "TN_MH_DNA_FORMAT"
+  | "TN_MH_DNA_LIMIT"
+  | "TN_MH_DNA_LAYER"
+  | "TN_MH_DNA_OFFSET"
+  | "TN_MH_STATE_FORMAT"
+  | "TN_MH_STATE_DIMENSION";
 
 /** Every rejection raised by this package carries one of these codes. */
 export class MetaHumanAssetError extends Error {

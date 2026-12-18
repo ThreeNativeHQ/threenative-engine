@@ -33,6 +33,11 @@
       "threenative-native": "./dist/native/index.js",
       "import": "./dist/index.js"
     },
+    "./dna": {
+      "types": "./dist/dna/index.d.ts",
+      "threenative-native": "./dist/dna/index.js",
+      "import": "./dist/dna/index.js"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {

@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1004 — MetaHuman DNA 2.5 Codec & Creator State Interchange
 
-**Status:** NOT STARTED
+**Status:** PARTIAL
 **Priority:** P1 — Unblocks MetaHuman DNA 2.5 read/write, deterministic BYO staging, and `.body`/`.face` Creator state interchange gating PRDs 1006, 1007, 1017, and 1020.
 **Complexity:** 8 (HIGH) — 11+ files (+3), multi-endian binary DNA/Eigen codecs (+2), crosses native/WASM/Python BYO boundary (+2), external UE 5.9 provenance pipeline (+1). Risk override: Clean-room reimplementation required for `src/dna/face.js` flagged in `humanoit/docs/packages.md`.
 **Owner:** unassigned
@@ -52,27 +52,29 @@ Extend `@threenative/metahuman` with a new subpath export `@threenative/metahuma
 ## Execution Phases
 
 #### Phase 1: Pure-TS DNA 2.5 codec, LOD transfer, and clean-room eye-seam fitter
-**Status:** NOT STARTED
+**Status:** DONE
 **Files:** `packages/metahuman/src/dna/{format,mesh,geometry,rig,rbf,compatibility,identity,face-dna,eye-seam-fit,index}.ts`, `packages/metahuman/package.json`, `packages/metahuman/__tests__/dna-codec.spec.ts`.
 **Implementation:** Implement big-endian DNA 2.5 parser/writer (`desc`/`defn`/`bhvr`/`geom`/`rbfb`), CSR mesh topology, barycentric TBN LOD transfer (`54412`→`1239`), pre-slice `polygonNormals`, 12/8/8/4 skin reduction, 72-RBF regression, 18 FixedCompatibility hashes, Cholesky `estimatePrior`, 20-ring Dirichlet `fillHead`, and clean-room Gauss-Newton/Jacobi-CG `eye-seam-fit` enforcing unsnapped-LOD→`fitEyes`→seam-snap order.
-- [ ] Synthetic body and head DNA 2.5 round-trips bit-identically with `polygonNormals`, 4/8 LOD transfer, skin reduction, and `eye-seam-fit` seam error `<= 0.05 mm`. proof: `pnpm exec vitest run packages/metahuman/__tests__/dna-codec.spec.ts`
-- [ ] Clean-room DNA/state validation rejects corrupted offsets, endian mismatch, `>32 MB` payloads, and missing required layers with typed `MetaHumanAssetError` codes. proof: `pnpm exec vitest run packages/metahuman/__tests__/dna-codec.spec.ts`
+- [x] Synthetic body and head DNA 2.5 round-trips bit-identically with `polygonNormals`, 4/8 LOD transfer, skin reduction, and `eye-seam-fit` seam error `<= 0.05 mm`. proof: `pnpm exec vitest run packages/metahuman/__tests__/dna-codec.spec.ts` — 6/6 passed.
+- [x] Clean-room DNA/state validation rejects corrupted offsets, endian mismatch, `>32 MB` payloads, and missing required layers with typed `MetaHumanAssetError` codes. proof: `pnpm exec vitest run packages/metahuman/__tests__/dna-codec.spec.ts` — 6/6 passed.
 
 #### Phase 2: Creator `.body` and `.face` Eigen binary state interchange
-**Status:** NOT STARTED
+**Status:** DONE
 **Files:** `packages/metahuman/src/dna/state/{binary,body,face,normals,index}.ts`, `packages/metahuman/__tests__/creator-state.spec.ts`.
 **Implementation:** Port little-endian Eigen `.body` (v14/15, 580 GUI floats, 54,412 verts) and `.face` (v2/3, 22 patches / 1,198 modes, 30,705 points, 73,823 4-LOD normals) encoders/decoders with strict dimension guards, quaternion hemisphere alignment, and byte-exact passthrough on unmodified inputs. Expose identical state codecs under both web and `threenative-native` exports.
-- [ ] Synthetic and fixture `.body` (v14/v15) and `.face` (v2/v3) states round-trip within `5e-5` RMS normal delta and preserve exact original bytes when unmodified. proof: `pnpm exec vitest run packages/metahuman/__tests__/creator-state.spec.ts`
-- [ ] Workspace budgets confirm zero `webEngineBytes` inflation and intact package boundaries after adding `@threenative/metahuman/dna`. proof: `pnpm budgets && pnpm typecheck`
+- [x] Synthetic and fixture `.body` (v14/v15) and `.face` (v2/v3) states round-trip within `5e-5` RMS normal delta and preserve exact original bytes when unmodified. proof: `pnpm exec vitest run packages/metahuman/__tests__/creator-state.spec.ts` — 4/4 passed.
+- [x] Workspace budgets confirm zero `webEngineBytes` inflation and intact package boundaries after adding `@threenative/metahuman/dna`. proof: `pnpm budgets && pnpm typecheck` — both passed.
 
 #### Phase 3: Native C++ parity, BYO UE 5.9 staging CLI, and CUDA/CPU map baking
-**Status:** NOT STARTED
+**Status:** NOT STARTED — deferred to a later wave (brief hm1004 scopes Phase 1–2 only).
 **Files:** `packages/metahuman/scripts/stage-character.mjs`, `packages/metahuman/scripts/bake-ray-maps.mjs`, `packages/runtime-native/src/metahuman/{native_bindings.cpp,dna_interchange.cpp}`, `packages/metahuman/src/native/dna.ts`.
 **Implementation:** Wire native DNA/state validation parity in `runtime-native` (`TN_ENABLE_METAHUMAN`), implement the deterministic UE 5.9 BYO staging CLI (BigInt `sincos`/`fma`, exact BLAS order, provenance ledger verification, zero bundled Epic bytes), and build dual-path ray-baked AO/thickness (`epic.ao` 192 rays, `epic.skin` 48 rays) with CUDA acceleration and `worker_threads` CPU fallback.
 - [ ] Native C++ desktop contract (`verify-desktop-metahuman`) validates DNA 2.5 buffer/LOD/rig invariants matching the TypeScript/WASM outputs on synthetic DNA. proof: `node packages/runtime-native/scripts/verify-desktop-metahuman.mjs`
 - [ ] `bake-ray-maps.mjs` produces bit-equivalent AO/thickness maps between the CUDA kernel (when GPU present) and CPU `worker_threads` fallback on a synthetic body mesh, and provenance audit passes with zero Epic assets in tracked trees. proof: `pnpm exec vitest run packages/metahuman/__tests__/stage-provenance.spec.ts`
 
 ## Acceptance criteria
+
+_Deferred to the later wave with Phase 3: AC-1 native parity and AC-2 staging CLI are out of scope for hm1004._
 
 - [ ] AC-1 [local]: `@threenative/metahuman/dna` reads/writes synthetic DNA 2.5 (`4` body / `8` face LODs) and Creator `.body`/`.face` states identically on Node/browser and `threenative-native`, with zero core `webEngineBytes` growth. proof: `pnpm exec vitest run packages/metahuman && pnpm budgets` — Evidence: pending.
 - [ ] AC-2 [local]: Deterministic BYO staging CLI verifies provenance hashes, exercises CPU and CUDA (when available) ray-map fallback, and passes clean-tree audit without committing any Epic binary. proof: `pnpm exec vitest run packages/metahuman/__tests__/stage-provenance.spec.ts && node packages/runtime-native/scripts/verify-desktop-metahuman.mjs` — Evidence: pending.

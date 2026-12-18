@@ -11099,6 +11099,682 @@
       "symbol": "validateMetaHumanAssets"
     },
     {
+      "aliases": [],
+      "constraints": ["rejects zero-length quaternions with TN_MH_STATE_FORMAT"],
+      "example": "const aligned = alignQuaternionHemisphere(patchQuaternion, reference);",
+      "importPath": "@threenative/metahuman/dna",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["quaternion: Float32Array", "reference: Float32Array"],
+      "signature": "export function alignQuaternionHemisphere( quaternion: Float32Array, reference: Float32Array, ): Float32Array { … }",
+      "situations": [
+        "align Creator `.face` patch quaternions to a reference hemisphere before export"
+      ],
+      "summary": "Normalize a patch quaternion and flip its sign into the reference hemisphere.",
+      "supersedes": [],
+      "symbol": "alignQuaternionHemisphere"
+    },
+    {
+      "aliases": [],
+      "constraints": ["requires all 342 joint quaternions and reads the DNA centimetre layout"],
+      "example": "const axes = bodyAxesFromRotations(restRotations);",
+      "importPath": "@threenative/metahuman/dna",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["rotations: Float32Array"],
+      "signature": "export function bodyAxesFromRotations(rotations: Float32Array): Float32Array { … }",
+      "situations": ["export a Creator `.body` state from neutral joint rotations"],
+      "summary": "Convert neutral body quaternions to column-major 3x3 axis matrices for a `.body` record.",
+      "supersedes": [],
+      "symbol": "bodyAxesFromRotations"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "counts must match 54,412/13,575/4,597/1,239 and lower LODs transfer from LOD 0"
+      ],
+      "example": "const { normals, lods } = bodyNormals(positionsCm, source);",
+      "importPath": "@threenative/metahuman/dna",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "positionsCm: Float32Array",
+        "source.counts: readonly [number, number, number, number]",
+        "source.faces: readonly [Int32Array, Int32Array, Int32Array, Int32Array]",
+        "source.transfers: readonly [null, IDnaLodTransfer, IDnaLodTransfer, IDnaLodTransfer]"
+      ],
+      "signature": "export function bodyNormals( positionsCm: Float32Array, source: INormalLodSource, ): { … }",
+      "situations": ["recompute `.face` state normals from a body surface and 4-LOD topology"],
+      "summary": "Compute the concatenated 4-LOD body normals (73,823 vertices) used by Creator `.face` records.",
+      "supersedes": [],
+      "symbol": "bodyNormals"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "rejects axis matrices whose determinant is not rotation-sized and aligns each sign to the reference quaternion"
+      ],
+      "example": "const rotations = bodyRotationsFromAxes(state.axes, referenceRotations);",
+      "importPath": "@threenative/metahuman/dna",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["axes: Float32Array", "jointRotation: Float32Array"],
+      "signature": "export function bodyRotationsFromAxes( axes: Float32Array, jointRotation: Float32Array, ): Float32Array { … }",
+      "situations": ["import a Creator `.body` state's bind transforms as neutral quaternions"],
+      "summary": "Recover hemisphere-aligned quaternions from Creator `.body` axis matrices.",
+      "supersedes": [],
+      "symbol": "bodyRotationsFromAxes"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "lower LOD transfers read an immutable unsnapped LOD 0 snapshot, seam snaps run after fitEyes"
+      ],
+      "example": "const parts = buildFaceParts({ driverPositions, parts, eyeFit, seamSnaps });",
+      "importPath": "@threenative/metahuman/dna",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "input.driverPositions: Float32Array",
+        "input.parts: readonly IFaceDnaSourcePart[]",
+        "input.eyeFit?: { readonly template: IEyeFitTemplate; /** Eye-fit position index (3, 4, 5, 7) to index in `parts`. */ readonly slots: Readonly<Record<number, number>>; }",
+        "input.seamSnaps?: readonly IFaceSeamSnap[]"
+      ],
+      "signature": "export function buildFaceParts(input: IFaceDnaBuildInput): IFaceDnaPart[] { … }",
+      "situations": [
+        "build face DNA parts without baking LOD fitting or seam snap order into meshes"
+      ],
+      "summary": "Resolve face parts in the required order: transfer LODs 1-7 from unsnapped LOD 0, fit the eye shell, snap cartilage/eye-shell seams last, then compute polygon normals.",
+      "supersedes": [],
+      "symbol": "buildFaceParts"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "every repeated driver shares one unit change quaternion and every target is the transformed neutral sample"
+      ],
+      "example": "if (compatiblePosedRBF(candidateRbfb, templateRbfb)) accept();",
+      "importPath": "@threenative/metahuman/dna",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["candidate: Uint8Array", "template: Uint8Array"],
+      "signature": "export function compatiblePosedRBF(candidate: Uint8Array, template: Uint8Array): boolean { … }",
+      "situations": [
+        "validate a posed body DNA's `rbfb` layer against the bundled neutral template"
+      ],
+      "summary": "Accept a single rigid change of basis per driver across all 72 posed RBF targets.",
+      "supersedes": [],
+      "symbol": "compatiblePosedRBF"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "rejects missing layers, mismatched solver revisions, corrupt offsets and FixedCompatibility mismatch with typed codes"
+      ],
+      "example": "const doc = decodeBodyDna(bytes, archive, body);",
+      "importPath": "@threenative/metahuman/dna",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "bytes: Uint8Array | ArrayBuffer",
+        "archive.defs: IDefinitionArchive",
+        "archive.behavior: IBodyDnaBehaviorArchive",
+        "archive.parts: Readonly<Record<string, number>>",
+        "archive.descriptorSource: Uint8Array",
+        "archive.counts: readonly [number, number, number, number]",
+        "archive.limits: readonly [number, number, number, number]",
+        "archive.faces: readonly [Int32Array, Int32Array, Int32Array, Int32Array]",
+        "archive.transfers: readonly [null, IDnaLodTransfer, IDnaLodTransfer, IDnaLodTransfer]",
+        "archive.jointRules: readonly [DnaJointRules, DnaJointRules, DnaJointRules]",
+        "archive.bodyIndex: readonly [Uint32Array, Uint32Array, Uint32Array, Uint32Array]",
+        "archive.uv: Readonly< Record<DnaBodyVariant, readonly [Uint8Array, Uint8Array, Uint8Array, Uint8Array]> >",
+        "archive.topology: Readonly< Record<DnaBodyVariant, readonly [Uint8Array, Uint8Array, Uint8Array, Uint8Array]> >",
+        "body: Parameters<typeof readDefinition>[0]"
+      ],
+      "signature": "export function decodeBodyDna( bytes: Uint8Array | ArrayBuffer, archive: IBodyDnaArchive, body: Parameters<typeof readDefinition>[0], ): IBodyDnaDocument { … }",
+      "situations": [
+        "read a body DNA 2.5 file into four LOD meshes, joints, behavior and preserved layers"
+      ],
+      "summary": "Decode a body DNA 2.5 file with the assembly archive + rig it was authored against. Validates layer revisions, solver compatibility (including posed RBF re-basing), behavior layout, geometry topology/UV correspondence and FixedCompatibility hashes.",
+      "supersedes": [],
+      "symbol": "decodeBodyDna"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "rejects invalid offsets, layers, skeleton sizes and part topology with typed codes"
+      ],
+      "example": "const doc = decodeFaceDna(bytes);",
+      "importPath": "@threenative/metahuman/dna",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["bytes: Uint8Array"],
+      "signature": "export function decodeFaceDna(bytes: Uint8Array): IFaceDnaDocument { … }",
+      "situations": [
+        "read a face DNA file's neutral parts, normals, skin and layers without an editor"
+      ],
+      "summary": "Decode a synthetic or authored face DNA 2.5 file into its eight-LOD definition, descriptor, mesh parts and layer payloads.",
+      "supersedes": [],
+      "symbol": "decodeFaceDna"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "descriptor, definition and geometry layers are validated and the assembled bytes are re-read before returning"
+      ],
+      "example": "const bytes = encodeBodyDna(input, archive, body);",
+      "importPath": "@threenative/metahuman/dna",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "input.name: string",
+        "input.variant: DnaBodyVariant",
+        "input.globals: Float32Array",
+        "input.descriptor?: IDnaDescriptor",
+        "input.metadata?: ReadonlyMap<string, string>",
+        "input.rig: IBodyDnaSource",
+        "archive.defs: IDefinitionArchive",
+        "archive.behavior: IBodyDnaBehaviorArchive",
+        "archive.parts: Readonly<Record<string, number>>",
+        "archive.descriptorSource: Uint8Array",
+        "archive.counts: readonly [number, number, number, number]",
+        "archive.limits: readonly [number, number, number, number]",
+        "archive.faces: readonly [Int32Array, Int32Array, Int32Array, Int32Array]",
+        "archive.transfers: readonly [null, IDnaLodTransfer, IDnaLodTransfer, IDnaLodTransfer]",
+        "archive.jointRules: readonly [DnaJointRules, DnaJointRules, DnaJointRules]",
+        "archive.bodyIndex: readonly [Uint32Array, Uint32Array, Uint32Array, Uint32Array]",
+        "archive.uv: Readonly< Record<DnaBodyVariant, readonly [Uint8Array, Uint8Array, Uint8Array, Uint8Array]> >",
+        "archive.topology: Readonly< Record<DnaBodyVariant, readonly [Uint8Array, Uint8Array, Uint8Array, Uint8Array]> >",
+        "body: Parameters<typeof writeDefinition>[0]"
+      ],
+      "signature": "export function encodeBodyDna( input: IBodyDnaEncodeInput, archive: IBodyDnaArchive, body: Parameters<typeof writeDefinition>[0], ): Uint8Array { … }",
+      "situations": [
+        "export a combined or headless body DNA 2.5 file from a neutral surface and 15 globals"
+      ],
+      "summary": "Assemble a body DNA 2.5 file from a neutral rest pose and 15 body globals. `defn` is written with empty mappings normalized, `geom` computes polygon normals before headless body slicing, and `bhvr` runs the 72-solver behavior regression.",
+      "supersedes": [],
+      "symbol": "encodeBodyDna"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "definition mesh order and 870-joint skeleton dimensions are validated and the output is re-read before returning"
+      ],
+      "example": "const bytes = encodeFaceDna({ name, descriptor, definition, parts, layers });",
+      "importPath": "@threenative/metahuman/dna",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "input.name: string",
+        "input.descriptor: IDnaDescriptor",
+        "input.definition: IDnaDefinition",
+        "input.parts: readonly IFaceDnaPart[]",
+        "input.layers: ReadonlyMap<string, IDnaLayer>"
+      ],
+      "signature": "export function encodeFaceDna(input: IFaceDnaEncodeInput): Uint8Array { … }",
+      "situations": ["pack face mesh parts and metadata into a native eight-LOD DNA 2.5 file"],
+      "summary": "Encode a face DNA 2.5 file from a definition, parts and preserved non-geometry layers.",
+      "supersedes": [],
+      "symbol": "encodeFaceDna"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "solves the sparse normal equations with a free vertical translation and clamps raw controls to +-6"
+      ],
+      "example": "const prior = estimatePrior(basis, positionsCm);",
+      "importPath": "@threenative/metahuman/dna",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "priorBasis.base: Float32Array",
+        "priorBasis.basis: Float32Array",
+        "priorBasis.basisIds: Uint16Array",
+        "priorBasis.basisOffsets: Uint32Array",
+        "priorBasis.dimensions: number",
+        "priorBasis.fromRaw?: (raw: Float64Array) => ArrayLike<number>",
+        "p: Float32Array",
+        "ids?: ArrayLike<number> | null"
+      ],
+      "signature": "export function estimatePrior( priorBasis: IPriorBasis, p: Float32Array, ids?: ArrayLike<number> | null, ): number[] { … }",
+      "situations": ["recover body control coordinates from an imported neutral body surface"],
+      "summary": "Estimate the body control prior from a welded surface with a Cholesky solve.",
+      "supersedes": [],
+      "symbol": "estimatePrior"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "body vertices stay Dirichlet boundaries and only missing head vertices receive diffused residual"
+      ],
+      "example": "fillHead({ headJoint, baseline, rig, lookup, positions, topology, exact });",
+      "importPath": "@threenative/metahuman/dna",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "input.headJoint: number",
+        "input.baseline: { readonly restPositions: Float32Array; readonly restJoints: Float32Array; readonly restRotations: Float32Array; }",
+        "input.rig: { readonly restJoints: Float32Array; readonly restRotations: Float32Array; }",
+        "input.lookup: Int32Array",
+        "input.positions: Float32Array",
+        "input.topology: IMeshTopology",
+        "input.exact: boolean"
+      ],
+      "signature": "export function fillHead(input: IFillHeadInput): void { … }",
+      "situations": [
+        "fill a missing head mesh around a separate imported body while keeping body seams fixed"
+      ],
+      "summary": "Fit a preview-only head from the baseline identity and diffuse joint mismatch over 20 rings.",
+      "supersedes": [],
+      "symbol": "fillHead"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "locked vertices keep their input positions and tear corners close to zero gap"
+      ],
+      "example": "fitEyes(template, { 3: eyeRight, 4: eyeLeft, 5: shell, 7: edge });",
+      "importPath": "@threenative/metahuman/dna",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "template.faces0: Int32Array",
+        "template.faces1: Int32Array",
+        "template.eye0: Float32Array",
+        "template.eye1: Float32Array",
+        "template.shell: readonly [IEyeFitPart, IEyeFitPart]",
+        "template.edge: readonly [IEyeFitPart, IEyeFitPart]",
+        "template.meshes: Readonly<Record<number, { readonly eye: IEyeFitMeshParams }>>",
+        "template.locks5: Uint32Array",
+        "template.locks7: Uint32Array",
+        "template.tear5: Uint32Array",
+        "template.tear7: Uint32Array",
+        "p: IEyePositionSet"
+      ],
+      "signature": "export function fitEyes(template: IEyeFitTemplate, p: IEyePositionSet): void { … }",
+      "situations": [
+        "fit eye-shell/tear-line meshes to a head's eyeball archetypes in centimetres"
+      ],
+      "summary": "Fit the eye shell and tear line to the two eyeball archetypes with Gauss-Newton + Jacobi-CG.",
+      "supersedes": [],
+      "symbol": "fitEyes"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "requires every rig layer at the archive revision and hashes their length-prefixed payloads"
+      ],
+      "example": "const fixed = fixedIdentity(layers, archive);",
+      "importPath": "@threenative/metahuman/dna",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "layers: ReadonlyMap<string, IDnaLayer>",
+        "table: { readonly parts: Readonly<Record<string, number>> }"
+      ],
+      "signature": "export function fixedIdentity( layers: ReadonlyMap<string, IDnaLayer>, table: { … }",
+      "situations": [
+        "recognize an older FixedCompatibility body DNA layer bundle before relaxing UV checks"
+      ],
+      "summary": "Identify one of the 18 FixedCompatibility rigs by SHA-256 over its native layers.",
+      "supersedes": [],
+      "symbol": "fixedIdentity"
+    },
+    {
+      "aliases": [],
+      "constraints": ["rejects a vertex with no usable area normal"],
+      "example": "const normals = polygonNormals(positionsCm, archive.faces[0]);",
+      "importPath": "@threenative/metahuman/dna",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["p: Float32Array", "faces: Int32Array"],
+      "signature": "export function polygonNormals(p: Float32Array, faces: Int32Array): Float32Array { … }",
+      "situations": [
+        "compute neutral vertex normals in DNA polygon layout before slicing headless body indices"
+      ],
+      "summary": "Accumulate polygon area normals for a quad/triangle face layout before any index slicing.",
+      "supersedes": [],
+      "symbol": "polygonNormals"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "every matrix, target and attribute is dimension-checked and bounded to the 6 MB state cap"
+      ],
+      "example": "const state = readBodyState(bytes);",
+      "importPath": "@threenative/metahuman/dna",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["data: ArrayBuffer | ArrayBufferView"],
+      "signature": "export function readBodyState(data: ArrayBuffer | ArrayBufferView): IBodyState { … }",
+      "situations": ["decode a `.body` v14/v15 archive into GUI controls, matrices and targets"],
+      "summary": "Read a little-endian Creator `.body` record with strict template dimension guards.",
+      "supersedes": [],
+      "symbol": "readBodyState"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "patch matrices, unit quaternions, unique markers, normal counts and LOD counts are validated"
+      ],
+      "example": "const state = readFaceState(bytes);",
+      "importPath": "@threenative/metahuman/dna",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["data: ArrayBuffer | ArrayBufferView"],
+      "signature": "export function readFaceState(data: ArrayBuffer | ArrayBufferView): IFaceState { … }",
+      "situations": ["decode a `.face` v2/v3 archive into 22 patches, markers and 4-LOD normals"],
+      "summary": "Read a little-endian Creator `.face` record with strict patch and normal guards.",
+      "supersedes": [],
+      "symbol": "readFaceState"
+    },
+    {
+      "aliases": [],
+      "constraints": ["solver count, driver order and pose order must match the template `rbfb`"],
+      "example": "const posed = readPosedBehavior({ bhvr, rbfb }, archive.behavior);",
+      "importPath": "@threenative/metahuman/dna",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "layers.bhvr: Uint8Array",
+        "layers.rbfb: Uint8Array",
+        "table: { readonly rbfb: Uint8Array }"
+      ],
+      "signature": "export function readPosedBehavior( layers: IPosedBehaviorLayers, table: { … }",
+      "situations": ["consume a posed body DNA behavior table as metres/radians regression rows"],
+      "summary": "Read a validated posed behavior layer into 72 RBF drivers and scaled sparse rows.",
+      "supersedes": [],
+      "symbol": "readPosedBehavior"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "sorts influences by weight, respects the LOD limit and rejects a vertex with no influences"
+      ],
+      "example": "const skin = reduceSkin(archive, 3, weldedSkin, parents);",
+      "importPath": "@threenative/metahuman/dna",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "archive: Pick<IDnaBodyArchive, \"transfers\" | \"jointRules\" | \"limits\">",
+        "lod: number",
+        "skin.offsets: Uint32Array",
+        "skin.jointIds: Uint16Array",
+        "skin.weights: Float32Array",
+        "skin.maxInfluences?: number",
+        "parents: ArrayLike<number>"
+      ],
+      "signature": "export function reduceSkin( archive: Pick<IDnaBodyArchive, \"transfers\" | \"jointRules\" | \"limits\">, lod: number, skin: IDnaSkin, parents: ArrayLike<number>, ): IDnaSkin { … }",
+      "situations": ["derive a lower LOD's skin weights from the welded body skin and joint rules"],
+      "summary": "Reduce the welded 54,412-vertex skin to a lower LOD's 12/8/8/4 influence limits.",
+      "supersedes": [],
+      "symbol": "reduceSkin"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "validates the desc and geom layers and rejects unsupported LOD or point counts with typed codes"
+      ],
+      "example": "const kind = await sniffDna(fileOrBytes);",
+      "importPath": "@threenative/metahuman/dna",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["input: unknown"],
+      "signature": "export async function sniffDna(input: unknown): Promise<\"face\" | \"combined\" | \"body\"> { … }",
+      "situations": [
+        "sniff an uploaded MetaHuman DNA file before choosing the face or body assembly archive"
+      ],
+      "summary": "Route a DNA file to `face`, `combined` or `body` from its descriptor LOD count and first mesh point count, before loading either assembly archive.",
+      "supersedes": [],
+      "symbol": "sniffDna"
+    },
+    {
+      "aliases": [],
+      "constraints": ["only the lower triangle of `a` is read and dimensions must match `x`"],
+      "example": "solvePositiveDefinite(matrix, rhs);",
+      "importPath": "@threenative/metahuman/dna",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["a: Float64Array", "x: Float64Array"],
+      "signature": "export function solvePositiveDefinite(a: Float64Array, x: Float64Array): Float64Array { … }",
+      "situations": ["solve dense SPD normal equations in the identity prior fitter"],
+      "summary": "Solve a symmetric positive-definite system in place with a lower-triangular Cholesky factor.",
+      "supersedes": [],
+      "symbol": "solvePositiveDefinite"
+    },
+    {
+      "aliases": [],
+      "constraints": ["returns null for short or unknown buffers instead of throwing"],
+      "example": "if (stateType(bytes) === \"body\") readBodyState(bytes);",
+      "importPath": "@threenative/metahuman/dna",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["input: ArrayBuffer | ArrayBufferView"],
+      "signature": "export function stateType(input: ArrayBuffer | ArrayBufferView): \"body\" | \"face\" | null { … }",
+      "situations": ["branch on an uploaded `.body`/`.face` record before decoding it"],
+      "summary": "Identify a Creator state buffer as `body` or `face` from its little-endian magic.",
+      "supersedes": [],
+      "symbol": "stateType"
+    },
+    {
+      "aliases": [],
+      "constraints": ["rejects a collapsed driver triangle instead of emitting NaN positions"],
+      "example": "const positions = transferLod(archive.transfers[1], restPositionsCm);",
+      "importPath": "@threenative/metahuman/dna",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "lattice.ids: Uint32Array",
+        "lattice.w: Float32Array",
+        "lattice.delta: Float32Array",
+        "lattice.seam?: Int32Array",
+        "p: Float32Array"
+      ],
+      "signature": "export function transferLod(lattice: IDnaLodTransfer, p: Float32Array): Float32Array { … }",
+      "situations": ["derive LOD 1-7 positions from a welded LOD 0 neutral surface"],
+      "summary": "Transfer one lower LOD's vertices onto a neutral mesh using barycentric TBN anchors.",
+      "supersedes": [],
+      "symbol": "transferLod"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "rejects wrong matrix dimensions, duplicate targets, bad locks and NaN values"
+      ],
+      "example": "const bytes = writeBodyState(state);",
+      "importPath": "@threenative/metahuman/dna",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "state.version: 14 | 15",
+        "state.gui: Float32Array",
+        "state.targets: readonly (readonly [string, number])[]",
+        "state.v: Float32Array",
+        "state.j: Float32Array",
+        "state.seam: Float32Array",
+        "state.positions: Float32Array",
+        "state.joints: Float32Array",
+        "state.axes: Float32Array",
+        "state.delta: number",
+        "state.floor: boolean",
+        "state.locks: readonly number[]",
+        "state.faceBlend: number",
+        "state.faceState: Float32Array | null",
+        "state.scale: number",
+        "state.evaluatePose: boolean",
+        "state.type: number"
+      ],
+      "signature": "export function writeBodyState(state: IBodyState): Uint8Array { … }",
+      "situations": [
+        "encode a `.body` v14/v15 archive with deterministic Eigen column-major layouts"
+      ],
+      "summary": "Write a little-endian Creator `.body` record after validating the written bytes.",
+      "supersedes": [],
+      "symbol": "writeBodyState"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "compares every field dimensionally before deciding to return the original buffer"
+      ],
+      "example": "const bytes = writeBodyStatePreserving(state, originalBytes);",
+      "importPath": "@threenative/metahuman/dna",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "state.version: 14 | 15",
+        "state.gui: Float32Array",
+        "state.targets: readonly (readonly [string, number])[]",
+        "state.v: Float32Array",
+        "state.j: Float32Array",
+        "state.seam: Float32Array",
+        "state.positions: Float32Array",
+        "state.joints: Float32Array",
+        "state.axes: Float32Array",
+        "state.delta: number",
+        "state.floor: boolean",
+        "state.locks: readonly number[]",
+        "state.faceBlend: number",
+        "state.faceState: Float32Array | null",
+        "state.scale: number",
+        "state.evaluatePose: boolean",
+        "state.type: number",
+        "source?: Uint8Array"
+      ],
+      "signature": "export function writeBodyStatePreserving(state: IBodyState, source?: Uint8Array): Uint8Array { … }",
+      "situations": ["export a `.body` state without changing any byte of an untouched record"],
+      "summary": "Re-emit a Creator `.body` state, returning the exact original bytes when unmodified.",
+      "supersedes": [],
+      "symbol": "writeBodyStatePreserving"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "rejects duplicate or out-of-range markers, non-unit patch quaternions and wrong dimensions"
+      ],
+      "example": "const bytes = writeFaceState(state);",
+      "importPath": "@threenative/metahuman/dna",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "state.version: 2 | 3",
+        "state.patches: readonly IFacePatchState[]",
+        "state.points: Float32Array",
+        "state.markers: readonly number[]",
+        "state.factor: number",
+        "state.symmetry: boolean",
+        "state.evaluateBody: boolean",
+        "state.orientation: number",
+        "state.normals: Float32Array",
+        "state.lods: readonly number[]"
+      ],
+      "signature": "export function writeFaceState(state: IFaceState): Uint8Array { … }",
+      "situations": ["encode a `.face` v2/v3 archive with deterministic patch and normal layouts"],
+      "summary": "Write a little-endian Creator `.face` record after validating the written bytes.",
+      "supersedes": [],
+      "symbol": "writeFaceState"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "compares every patch, marker and normal array before returning the original buffer"
+      ],
+      "example": "const bytes = writeFaceStatePreserving(state, originalBytes);",
+      "importPath": "@threenative/metahuman/dna",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "state.version: 2 | 3",
+        "state.patches: readonly IFacePatchState[]",
+        "state.points: Float32Array",
+        "state.markers: readonly number[]",
+        "state.factor: number",
+        "state.symmetry: boolean",
+        "state.evaluateBody: boolean",
+        "state.orientation: number",
+        "state.normals: Float32Array",
+        "state.lods: readonly number[]",
+        "source?: Uint8Array"
+      ],
+      "signature": "export function writeFaceStatePreserving(state: IFaceState, source?: Uint8Array): Uint8Array { … }",
+      "situations": ["export a `.face` state without changing any byte of an untouched record"],
+      "summary": "Re-emit a Creator `.face` state, returning the exact original bytes when unmodified.",
+      "supersedes": [],
+      "symbol": "writeFaceStatePreserving"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "the target count must match all 72 solvers and the result must pass compatiblePosedRBF"
+      ],
+      "example": "writePosedTargets(rbfb, targetQuaternions);",
+      "importPath": "@threenative/metahuman/dna",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["bytes: Uint8Array", "targets: Float32Array"],
+      "signature": "export function writePosedTargets(bytes: Uint8Array, targets: Float32Array): void { … }",
+      "situations": ["store posed RBF target quaternions in a body DNA layer"],
+      "summary": "Write posed target quaternions into an `rbfb` payload after rigid-basis validation.",
+      "supersedes": [],
+      "symbol": "writePosedTargets"
+    },
+    {
       "aliases": ["pick up item"],
       "constraints": ["add the area to the physics context before stepping the world"],
       "deprecated": [
