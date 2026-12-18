@@ -190,6 +190,10 @@ export async function mountCloth({ core, GLTFLoader: Loader }: IClothFrameDeps):
       post({ type: "tn-cloth:error", error: `no skinned mesh named ${next.mesh}` });
       return;
     }
+    if (next.clothBones.length === 0) {
+      post({ type: "tn-cloth:error", error: "Tick at least one cloth bone." });
+      return;
+    }
     try {
       walker.position.set(0, 0, 0);
       model.updateMatrixWorld(true);
@@ -285,21 +289,21 @@ export async function mountCloth({ core, GLTFLoader: Loader }: IClothFrameDeps):
     } else if (data.type === "tn-cloth:frame") frameModel();
   });
 
-  const resize = () => {
-    const w = Math.max(1, innerWidth);
-    const h = Math.max(1, innerHeight);
-    renderer.setSize(w, h, false);
-    camera.aspect = w / h;
-    camera.updateProjectionMatrix();
-  };
-  addEventListener("resize", resize);
-  resize();
-
   let last = performance.now();
   let accumulator = 0;
   let statsAt = 0;
   let frames = 0;
-  renderer.setAnimationLoop((now: number) => {
+  // A plain rAF loop: the Wasm engine's renderer has no `setAnimationLoop`.
+  const loop = (now: number) => {
+    requestAnimationFrame(loop);
+    if (document.visibilityState === "hidden") return;
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    if (canvas.width !== Math.floor(w * renderer.getPixelRatio())) {
+      renderer.setSize(w, h, false);
+      camera.aspect = w / Math.max(1, h);
+      camera.updateProjectionMatrix();
+    }
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     accumulator += dt;
@@ -317,7 +321,8 @@ export async function mountCloth({ core, GLTFLoader: Loader }: IClothFrameDeps):
     sun.position.set(focus.x + 4, 8, 3);
     sun.target.position.copy(focus);
     place();
-    void renderer.render(scene, camera);
+    renderer.info.reset();
+    renderer.render(scene, camera);
     if (now - statsAt > 500) {
       post({
         type: "tn-cloth:stats",
@@ -328,6 +333,7 @@ export async function mountCloth({ core, GLTFLoader: Loader }: IClothFrameDeps):
       statsAt = now;
       frames = 0;
     }
-  });
+  };
+  requestAnimationFrame(loop);
   post({ type: "tn-cloth:ready" });
 }
