@@ -15,12 +15,20 @@ import {
   Vector3,
   Vector4,
 } from "three";
+import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { Fn, vec4 } from "three/tsl";
 import { MeshStandardNodeMaterial, WGSLNodeBuilder } from "three/webgpu";
 import { describe, expect, it } from "vitest";
 import { sparseMorphsPass } from "../../assets/src/passes/sparse-morphs.js";
 import { applyMultiWeightBoneTransform, enableFullSkin } from "../../core/src/multi-skin.js";
+import { decodeFaceDna, encodeFaceDna } from "../src/dna/face-dna.js";
+import { createDescriptor, descriptor } from "../src/dna/format.js";
+import { type IDnaPartData, encodeTopologyLayer, encodeUvLayer } from "../src/dna/geometry.js";
+import { type IDnaDefinition, encodeDefinition, parseDefinition } from "../src/dna/rig.js";
+import { bodyMotionBasis, fitBodyWeights } from "../src/rig/body-fit.js";
+import { joinRig } from "../src/rig/combined.js";
+import { reduceGameRig } from "../src/rig/game.js";
 import {
   ARK1_HEADER_BYTES,
   ARK1_SHAPE_STRIDE,
@@ -31,8 +39,11 @@ import {
   transientShapes,
 } from "../src/rig/morphs.js";
 import { multiWeightLayout } from "../src/rig/multi.js";
+import { mixamoNames } from "../src/rig/posing/retarget-data.js";
 import { bestFour, reduceWeights } from "../src/rig/reduce.js";
 import { chunks, compactGlb, writeGlb } from "../src/rig/sparse.js";
+import { shapeNormals } from "../src/rig/surface.js";
+import { facialTransfer } from "../src/rig/transfer.js";
 
 // GLTFLoader reads the global `self` while it parses. Node has none.
 Object.assign(globalThis, { self: globalThis });
@@ -767,5 +778,237 @@ describe("sparse GLB compaction", () => {
     close(deltas[50 * 3 + 2] as number, 0.81, 1e-6);
     close(deltas[56 * 3 + 2] as number, 0.15, 1e-6);
     expect(deltas[0]).toBe(0);
+  });
+});
+
+function syntheticDefinition(names: string[], face: boolean): IDnaDefinition {
+  const levels = { ids: Array.from({ length: face ? 8 : 4 }, () => 0), lists: [[0]] };
+  const parents = new Uint16Array(names.length);
+  const translation = new Float32Array(names.length * 3);
+  for (let i = 1; i < names.length; i++) {
+    parents[i] = i < 27 ? 0 : face ? (i === 28 ? 27 : 1) : 0;
+    translation[3 * i + 1] = i < 27 ? 10 : 2;
+  }
+  return parseDefinition(
+    encodeDefinition({
+      joints: levels,
+      levels,
+      mapsA: levels,
+      mapsB: levels,
+      lists: [[], [], names, [], [], []],
+      parents,
+      translation,
+      rotation: new Float32Array(3 * names.length),
+    }),
+    face,
+  );
+}
+
+function syntheticPart(name: string, joint: number): IDnaPartData {
+  return {
+    name,
+    positions: Float32Array.of(0, 10, 0, 1, 10, 0, 0, 11, 0),
+    normals: Float32Array.of(0, 0, 1),
+    uv: encodeUvLayer(Float32Array.of(0, 0, 0, 0, 0, 0)),
+    topology: encodeTopologyLayer({
+      vertex: [0, 1, 2],
+      texture: [0, 1, 2],
+      direction: [0, 0, 0],
+      polygons: [[0, 1, 2]],
+    }),
+    skin: {
+      offsets: Uint32Array.of(0, 1, 2, 3),
+      jointIds: Uint16Array.of(joint, joint, joint),
+      weights: Float32Array.of(1, 1, 1),
+    },
+  };
+}
+
+async function exportRig(root: Group): Promise<ArrayBuffer> {
+  // The standard Three.js browser exporter only needs Blob.arrayBuffer for binary output.
+  class BinaryReader {
+    result: ArrayBuffer | undefined;
+    onloadend: (() => void) | undefined;
+    readAsArrayBuffer(blob: Blob): void {
+      void blob.arrayBuffer().then((bytes) => {
+        this.result = bytes;
+        this.onloadend?.();
+      });
+    }
+  }
+  const saved = Object.getOwnPropertyDescriptor(globalThis, "FileReader");
+  Object.defineProperty(globalThis, "FileReader", { configurable: true, value: BinaryReader });
+  try {
+    const result = await new GLTFExporter().parseAsync(root, { binary: true });
+    if (!(result instanceof ArrayBuffer)) throw new Error("Expected a binary glTF");
+    return result;
+  } finally {
+    if (saved === undefined) Reflect.deleteProperty(globalThis, "FileReader");
+    else Object.defineProperty(globalThis, "FileReader", saved);
+  }
+}
+
+describe("DNA-backed combined and Mixamo export", () => {
+  it("binds 1,185 joints and all parts, then exports 52 Mixamo joints with ARKit shapes", async () => {
+    const bodyNames = Object.keys(mixamoNames);
+    bodyNames.push(...Array.from({ length: 342 - bodyNames.length }, (_, i) => `body_helper_${i}`));
+    const facial = Array.from({ length: 843 }, (_, i) => `FACIAL_${i}`);
+    const body = syntheticDefinition(bodyNames, false);
+    const face = syntheticDefinition([...bodyNames.slice(0, 27), ...facial], true);
+    const parts = ["face", "teeth", "eyeLeft", "eyeRight", "brows", "lashes"].map((name, i) =>
+      syntheticPart(name, 27 + i),
+    );
+    face.lists[5].push(...parts.map(({ name }) => name));
+    const name = "Synthetic combined-rig head";
+    const decoded = decodeFaceDna(
+      encodeFaceDna({
+        name,
+        descriptor: descriptor(createDescriptor({ name, lods: 8 }), 8),
+        definition: face,
+        parts,
+        layers: new Map([
+          ["bhvr", { key: "bhvr", revision: 0x10001, payload: Uint8Array.of(1, 2, 3, 4) }],
+        ]),
+      }),
+    );
+    const morphs = poses.map(({ name }) => ({
+      name,
+      delta: Float32Array.of(0.01, 0, 0, 0.01, 0, 0, 0.01, 0, 0),
+    }));
+    const material = new MeshStandardMaterial();
+    const rig = joinRig({
+      body,
+      face: decoded.definition,
+      bodyParts: [{ part: syntheticPart("body", 0), material }],
+      faceParts: decoded.parts.map((part) => ({
+        part,
+        material,
+        morphs,
+        neckSkin:
+          part.name === "lashes"
+            ? {
+                offsets: Uint32Array.of(0, 2, 4, 6),
+                jointIds: Uint16Array.of(0, 1, 0, 1, 0, 1),
+                weights: Float32Array.of(0.25, 0.75, 0.25, 0.75, 0.25, 0.75),
+              }
+            : undefined,
+      })),
+    });
+    expect(rig.skeleton.bones).toHaveLength(1185);
+    expect(rig.meshes).toHaveLength(7);
+    for (const mesh of rig.meshes) {
+      expect(mesh.skeleton).toBe(rig.skeleton);
+      expect(mesh.getVertexPosition(0, new Vector3()).y).toBeCloseTo(0.1, 6);
+      const tangent = mesh.geometry.getAttribute("tangent");
+      expect(new Vector3().fromBufferAttribute(tangent, 0).length()).toBeCloseTo(1, 6);
+    }
+    const lashSkin = required(rig.meshes[6], "lash mesh").geometry;
+    expect(lashSkin.getAttribute("skinIndex").getX(0)).toBe(rig.faceMap[32]);
+    expect(lashSkin.getAttribute("skinWeight").getX(0)).toBeCloseTo(0.75);
+    expect(lashSkin.getAttribute("skinIndex").getY(0)).toBe(0);
+    const eye = required(rig.meshes[3], "eye mesh");
+    const channels = new Float32Array(9 * rig.faceMap.length);
+    channels[9 * 29] = 0.5;
+    rig.applyExpression(channels);
+    expect(eye.getVertexPosition(0, new Vector3()).x).toBeCloseTo(0.005, 6);
+    rig.resetExpression();
+    const goal = eye.geometry.getAttribute("position").array.slice() as Float32Array;
+    for (let index = 0; index < goal.length; index += 3) (goal[index] as number) += 0.005;
+    rig.fitExpression(new Map([[eye.name, goal]]));
+    expect(eye.getVertexPosition(0, new Vector3()).x).toBeGreaterThan(0.004);
+    expect(() => reduceGameRig(rig)).toThrow("neutral bind pose");
+    rig.resetExpression();
+    const full = await exportRig(rig.root);
+    const source = await new GLTFLoader().parseAsync(full, "");
+    expect((source.scene.getObjectByName("teeth") as SkinnedMesh).skeleton.bones).toHaveLength(
+      1185,
+    );
+    const rigid = new Group();
+    rigid.position.set(0.02, 0.04, 0.03);
+    required(rig.skeleton.bones[343], "nested facial helper").add(rigid);
+    const before = rigid.getWorldPosition(new Vector3());
+    reduceGameRig(rig);
+    expect(rigid.getWorldPosition(new Vector3()).distanceTo(before)).toBeLessThan(1e-7);
+    expect(rig.skeleton.bones).toHaveLength(52);
+    expect(rig.skeleton.bones.map((bone) => bone.name)).toContain("mixamorigLeftHandThumb1");
+    const compact = compactGlb(new Uint8Array(await exportRig(rig.root)));
+    const game = await new GLTFLoader().parseAsync(new Uint8Array(compact).buffer, "");
+    const lashes = game.scene.getObjectByName("lashes") as SkinnedMesh;
+    expect(lashes.skeleton.bones).toHaveLength(52);
+    expect(lashes.morphTargetInfluences).toHaveLength(51);
+  });
+
+  it("avoids setting normal morph attributes on a mesh without morph targets", () => {
+    const geometry = new BufferGeometry();
+    shapeNormals(geometry, Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0), [0, 1, 2], [0, 1, 2]);
+    expect(Object.keys(geometry.morphAttributes)).toEqual([]);
+  });
+
+  it("samples a translated body frame and uses pose error to keep a small decisive influence", () => {
+    const empty = new Float32Array();
+    const rotation = Float32Array.of(0, 0, 0, 1);
+    const restJoints = Float32Array.of(0, 1, 0);
+    const sample = bodyMotionBasis(
+      {
+        jointNames: ["pelvis"],
+        evaluate: () => ({
+          joints: Float32Array.of(0, 1.1, 0),
+          restJoints,
+          rotations: rotation,
+          restRotations: rotation,
+          scales: Float32Array.of(1),
+          restScales: Float32Array.of(1),
+          positions: empty,
+          restPositions: empty,
+          normals: empty,
+          poseEuler: new Float64Array(),
+          identity: empty,
+          parameters: empty,
+        }),
+      },
+      {},
+      ["stride"],
+    );
+    const joint = new Bone();
+    joint.name = "pelvis";
+    const helper = new Bone();
+    joint.add(helper);
+    expect(sample(helper, new Vector3())[1]).toBeCloseTo(100, 3);
+    const source = [
+      [0, 0.4],
+      [1, 0.3],
+      [2, 0.15],
+      [3, 0.1],
+      [4, 0.05],
+    ] as const;
+    const reduced = fitBodyWeights(source, (id) =>
+      id === 4 ? sample(helper, new Vector3()) : [0, 0, 0],
+    );
+    expect(reduced).toHaveLength(4);
+    expect(reduced.find(([id]) => id === 4)?.[1]).toBeCloseTo(0.05, 3);
+  });
+
+  it("reduces a weighted preview residual and limits joint translations to 8 mm", () => {
+    const solve = facialTransfer(
+      [
+        [
+          [0, 0.2],
+          [1, 0.8],
+        ],
+        [
+          [1, 0.5],
+          [2, 0.5],
+        ],
+        [[2, 1]],
+      ],
+      1,
+      3,
+    );
+    const correction = solve(Float32Array.of(0.004, 0, 0, 0.004, 0, 0, 0.003, 0, 0));
+    expect(correction[0]).toBeGreaterThan(0);
+    expect(Math.abs(0.004 - 0.8 * (correction[0] as number))).toBeLessThan(0.002);
+    const extreme = facialTransfer([[[1, 1]]], 1, 2)(Float32Array.of(0.03, 0, 0));
+    expect(extreme[0]).toBeCloseTo(0.008, 8);
+    expect(Math.hypot(...extreme)).toBeLessThanOrEqual(0.008);
   });
 });

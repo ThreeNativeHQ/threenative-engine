@@ -54,20 +54,22 @@ Split cleanly across `@threenative/core` (generic multi-weight skinning), `@thre
 ## Execution Phases
 
 #### Phase 1: Unified 1,185/52-joint rig, QP 4-wt reducer, multi-weight skinning & sparse morphs
-**Status:** IN PROGRESS (2026-12-18) — wave 1 implements multi-weight skinning, sparse morph compaction, QP `bestFour`, `multiWeightLayout` and `ARK1`. The 1,185/52-joint rig, `facialTransfer`, native `standard.cpp` and phases 2–3 remain open.
+**Status:** PARTIAL (2026-12-18) — TypeScript rig assembly and export pass on synthetic head DNA. Rendered GPU parity and the native `standard.cpp` implementation remain open.
 **Files:** `packages/core/src/multi-skin.ts`, `packages/assets/src/passes/sparse-morphs.ts`, `packages/runtime-native/src/engine/shader/standard.cpp`, `packages/metahuman/src/rig/{combined,alignment,reduce,body-fit,multi,morphs,surface,sparse,transfer,animation,game,garments,schema,index}.ts`, `packages/metahuman/__tests__/rig-unification.spec.ts`.
 **Implementation:** Port 1,185-joint unification, Schur-complement QP `bestFour` 4-weight reducer, `JOINTS_0..N`/`WEIGHTS_0..N` multi-weight skinning across WebGPU TSL + owned C++ engine + `applyBoneTransform()`, sparse morph glTF compactor, `ARK1` 51-ARKit mapper, sparse $LDL^T$ `facialTransfer`, and 52-joint Mixamo game rig reducer.
-- [ ] Unified 1,185-joint and 52-joint Mixamo GLB exports bind all sub-parts cleanly, QP `bestFour` beats naive top-4 truncation across 51 ARKit + finger poses (zero neck-seam spikes), `facialTransfer` holds residuals `<= 8 mm`, and sparse morph GLBs load cleanly. proof: `pnpm exec vitest run packages/metahuman/__tests__/rig-unification.spec.ts`
-  - Wave 1 proof: `pnpm exec vitest run packages/metahuman/__tests__/rig-unification.spec.ts` passed 13/13. QP `bestFour` beats naive top-4 on 51 synthetic poses and keeps the neck-seam body weight. `ARK1` fit/decode passes and the sparse morph GLB loads through `GLTFLoader`. Unified 1,185/52-joint exports and `facialTransfer` await the DNA wave.
+- [x] Unified 1,185-joint and 52-joint Mixamo GLB exports bind all sub-parts cleanly, QP `bestFour` beats naive top-4 truncation across 51 ARKit + finger poses (zero neck-seam spikes), `facialTransfer` holds residuals `<= 8 mm`, and sparse morph GLBs load cleanly. proof: `pnpm exec vitest run packages/metahuman/__tests__/rig-unification.spec.ts`
+  - Wave 2 proof: the rig spec passed 17/17. Both GLBs load through `GLTFLoader` with skeletal bindings and 51 synthetic ARKit morphs. The weighted transfer reduces the test residual below 2 mm and clamps each joint correction to 8 mm. The body/face test uses generated DNA and preview targets. Production head output from PRD-1007 remains unverified.
 - [ ] Multi-weight `JOINTS_0..N` skinning passes CPU/GPU parity & `pnpm budgets` (`webEngineBytes <= 4,544,512`). proof: `pnpm typecheck && pnpm budgets`
   - Wave 1 proof: the rig spec covers CPU reference results, generated WGSL for morphs and displacement in main and shadow passes, and classic shader/depth-material hooks. `pnpm typecheck && pnpm budgets` exited 0. Rendered GPU parity and native `standard.cpp` remain open. The budget check skipped `webEngineBytes` because the Wasm engine was absent.
 
 #### Phase 2: 215-ctrl RBF pose correctives, `SKN1` skinning, load-bearing IK, clearance & PBIK
-**Status:** NOT STARTED
+**Status:** PARTIAL (2026-12-18) — TypeScript posing passes on synthetic rigs and coefficient tables. Native RBF/PBIK parity remains open.
 **Files:** `packages/metahuman/src/rig/posing/{index,poses,ik,legs,correctives,shoulders,clearance,cleanup,skin,retarget,retarget-data,retarget-pbik}.ts`, `packages/runtime-native/src/metahuman/rig_pbik.cpp`, `packages/metahuman/__tests__/rig-posing-pbik.spec.ts`.
 **Implementation:** Port 215-control Gaussian/Z-twist RBF solvers + `balanceShoulders`, `SKN1` shape-dependent skinning, load-bearing dual-leg IK + `prepareFootLock`, limb/hip/torso drag IK, sagittal `64×64` arm clearance + 19-pass contact relaxation, bind fold cleanup, and full-body PBIK + MetaHuman/Mixamo/SOMA retargeting with native C++ parity (`TN_ENABLE_METAHUMAN`).
-- [ ] Dual-leg IK + `prepareFootLock` level soles within `<= 0.2 mm` across `stride`/`squat`/`contrapposto`/`sitting`, `createFBIK` converges within 20 sub-iterations respecting knee/elbow hinge limits, and `balanceShoulders` preserves asymmetric arm elevation. proof: `pnpm exec vitest run packages/metahuman/__tests__/rig-posing-pbik.spec.ts`
+- [x] Dual-leg IK + `prepareFootLock` level soles within `<= 0.2 mm` across `stride`/`squat`/`contrapposto`/`sitting`, `createFBIK` converges within 20 sub-iterations respecting knee/elbow hinge limits, and `balanceShoulders` preserves asymmetric arm elevation. proof: `pnpm exec vitest run packages/metahuman/__tests__/rig-posing-pbik.spec.ts`
+  - Wave 2 proof: the posing spec passed 14/14, including planted sole tolerance, independent shoulder activations, hinge-limited pins, 215-control RBF, SKN1 and sagittal contact. The native box awaits the C++ solver.
 - [ ] Native C++ RBF/PBIK contract matches TypeScript transforms within `0.05 mm` / `0.05°` under `verify-desktop-metahuman`. proof: `node packages/runtime-native/scripts/verify-desktop-metahuman.mjs`
+  - Deferred to the native wave with `rig_pbik.cpp`.
 
 #### Phase 3: Paged chunked motion streaming & `UHV1` speech-to-face pipeline
 **Status:** NOT STARTED
@@ -78,7 +80,7 @@ Split cleanly across `@threenative/core` (generic multi-weight skinning), `@thre
 
 ## Acceptance criteria
 
-- [ ] AC-1 [local]: Unified 1,185/52-joint rig, QP 4-wt reducer, multi-weight skinning (`JOINTS_0..N`), sparse morphs, 215-ctrl RBF correctives, and full-body PBIK match across TypeScript, WebGPU, and native C++ within `<= 0.05 mm` while keeping `webEngineBytes <= 4,544,512`. proof: `pnpm exec vitest run packages/metahuman/__tests__/rig-unification.spec.ts packages/metahuman/__tests__/rig-posing-pbik.spec.ts && node packages/runtime-native/scripts/verify-desktop-metahuman.mjs && pnpm budgets` — Evidence: pending (wave 1 hm1017 covers only the web/TS multi-skin, sparse morph, QP and ARK1 parts; native/RBF/PBIK are later).
+- [ ] AC-1 [local]: Unified 1,185/52-joint rig, QP 4-wt reducer, multi-weight skinning (`JOINTS_0..N`), sparse morphs, 215-ctrl RBF correctives, and full-body PBIK match across TypeScript, WebGPU, and native C++ within `<= 0.05 mm` while keeping `webEngineBytes <= 4,544,512`. proof: `pnpm exec vitest run packages/metahuman/__tests__/rig-unification.spec.ts packages/metahuman/__tests__/rig-posing-pbik.spec.ts && node packages/runtime-native/scripts/verify-desktop-metahuman.mjs && pnpm budgets` — Evidence: 31/31 synthetic TypeScript tests pass. Rendered WebGPU/C++ parity and the Wasm size observation remain open.
 - [ ] AC-2 [local]: Paged motion streaming, `UHV1` speech-to-face (`ISpeechToFaceProvider`), and multi-weight character animation pass both browser WebGPU and native desktop playtests. proof: `pnpm exec vitest run packages/metahuman/__tests__/motion-speech.spec.ts && node packages/playtest/dist/runner/cli.js examples/metahuman-rig/playtests/rig-motion.playtest.json --target desktop` — Evidence: pending.
 
 ## Blocked on

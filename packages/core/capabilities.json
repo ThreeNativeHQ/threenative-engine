@@ -15848,6 +15848,41 @@
     },
     {
       "aliases": [],
+      "constraints": [],
+      "example": "const faceToBody = alignFaceBind(bodyHead, faceHead);",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["bodyHead: Bone", "faceHead: Bone"],
+      "signature": "export function alignFaceBind(bodyHead: Bone, faceHead: Bone): Matrix4 { … }",
+      "situations": ["align a decoded facial hierarchy and mesh to a fitted body rig"],
+      "summary": "Aligns source head DNA with the target's fitted bind pose through the shared head joint.",
+      "supersedes": [],
+      "symbol": "alignFaceBind"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const balanced = balanceShoulders(coefficients, [[leftColumn, rightColumn, -1]]);",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "values: ArrayLike<number>",
+        "pairs: readonly (readonly [left: number, right: number, sign: 1 | -1])[]"
+      ],
+      "signature": "export function balanceShoulders( values: ArrayLike<number>, pairs: readonly (readonly [left: number, right: number, sign: 1 | -1])[], ): Float64Array { … }",
+      "situations": ["balance paired corrective responses while keeping unilateral arm poses"],
+      "summary": "Mirrors matching shoulder displacement coefficients while keeping control activations independent.",
+      "supersedes": [],
+      "symbol": "balanceShoulders"
+    },
+    {
+      "aliases": [],
       "constraints": [
         "only supports of size one through four are considered and n must fit the weights workspace",
         "n must be at most the written weights length (default 24); only a (sub)probability vector over the simplex is returned"
@@ -15870,6 +15905,26 @@
     },
     {
       "aliases": [],
+      "constraints": [],
+      "example": "const motion = bodyMotionBasis(engine, sliders, [\"stride\", \"squat\"]); reduceGameRig(rig, motion);",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "engine: Pick<ICharacterBodyEngine, \"jointNames\" | \"evaluate\">",
+        "values: MomentumBodyValues",
+        "poses: readonly MomentumPoseName[]"
+      ],
+      "signature": "export function bodyMotionBasis( engine: Pick<ICharacterBodyEngine, \"jointNames\" | \"evaluate\">, values: MomentumBodyValues, poses: readonly MomentumPoseName[], ): (joint: Bone, point: Vector3) => Float64Array { … }",
+      "situations": ["preserve Momentum body movement when exporting a compact game rig"],
+      "summary": "Samples Momentum pose skin transforms for a four-weight body reduction.",
+      "supersedes": [],
+      "symbol": "bodyMotionBasis"
+    },
+    {
+      "aliases": [],
       "constraints": [
         "malformed headers, versions, lengths, chunk types or trailing bytes throw",
         "rejects a malformed header, version, total length, chunk type or trailing bytes instead of scanning garbage"
@@ -15886,6 +15941,22 @@
       "summary": "Splits and validates a binary glTF container into its JSON and binary chunks.",
       "supersedes": [],
       "symbol": "chunks"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const repaired = cleanupPoseFolds(bind, posed, triangleIndices);",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["bind: Float32Array", "posed: Float32Array", "triangles: ArrayLike<number>"],
+      "signature": "export function cleanupPoseFolds( bind: Float32Array, posed: Float32Array, triangles: ArrayLike<number>, ): Float32Array { … }",
+      "situations": ["reduce local folding where a corrective reverses a surface normal"],
+      "summary": "Relaxes inverted pose folds on welded vertices before UV expansion.",
+      "supersedes": [],
+      "symbol": "cleanupPoseFolds"
     },
     {
       "aliases": [],
@@ -15911,6 +15982,108 @@
     },
     {
       "aliases": [],
+      "constraints": [],
+      "example": "const clear = createClearance({ anchor, triangles }); const positions = clear(posed);",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "options.anchor: Float32Array",
+        "options.triangles: ArrayLike<number>",
+        "options.clearance?: number"
+      ],
+      "signature": "export function createClearance( { … }",
+      "situations": [
+        "clear arm intersections against a fitted, posed torso without shifting torso vertices"
+      ],
+      "summary": "Projects posed arm vertices outside a sagittal torso heightfield with 19 contact relaxation passes.",
+      "supersedes": [],
+      "symbol": "createClearance"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const evaluate = createCorrectives(drivers); const weights = evaluate(jointRotations);",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["drivers: readonly ICorrectiveDriver[]"],
+      "signature": "export function createCorrectives(drivers: readonly ICorrectiveDriver[]) { … }",
+      "situations": ["evaluate body correctives from local pose quaternions"],
+      "summary": "Fits Gaussian swing and piecewise-linear Z-twist drivers to 215 corrective control slots.",
+      "supersedes": [],
+      "symbol": "createCorrectives"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const evaluate = createDnaCorrectives(behavior, profiles); const delta = evaluate(rotations, jointCount);",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "behavior.drivers: IPosedRbfDriver[]",
+        "behavior.rows: Uint16Array",
+        "behavior.columns: Uint16Array",
+        "behavior.values: Float64Array",
+        "profiles: readonly Pick<ICorrectiveDriver, \"radius\" | \"kernel\" | \"normalize\" | \"cutoff\">[]"
+      ],
+      "signature": "export function createDnaCorrectives( behavior: IPosedBehavior, profiles: readonly Pick<ICorrectiveDriver, \"radius\" | \"kernel\" | \"normalize\" | \"cutoff\">[], ) { … }",
+      "situations": [
+        "apply DNA pose-corrective translation, rotation and scale rows to a posed body"
+      ],
+      "summary": "Adapts decoded DNA behavior to its caller-supplied driver parameters and evaluates sparse joint deltas.",
+      "supersedes": [],
+      "symbol": "createDnaCorrectives"
+    },
+    {
+      "aliases": [],
+      "constraints": ["expects a unit-scale skeleton in metres and solves at most 20 iterations"],
+      "example": "const solve = createFBIK(pelvis, hinges); const result = solve(effectors);",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["root: Bone", "constraints: readonly IHingeConstraint[]"],
+      "signature": "export function createFBIK(root: Bone, constraints: readonly IHingeConstraint[] = []) { … }",
+      "situations": [
+        "plant feet and reach hands on an articulated character with a shared pelvis and spine"
+      ],
+      "summary": "Solves multiple full-body effectors with shared ancestors and local hinge limits.",
+      "supersedes": [],
+      "symbol": "createFBIK"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const retarget = createRetargeter(sourceBones, targetBones); retarget();",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "source: readonly Bone[]",
+        "target: readonly Bone[]",
+        "options?: { readonly solveRoot: Bone; readonly hinges?: readonly IHingeConstraint[] }"
+      ],
+      "signature": "export function createRetargeter( source: readonly Bone[], target: readonly Bone[], options?: { … }",
+      "situations": [
+        "retarget a source skeleton's local pose onto a fitted character and optionally pin effectors"
+      ],
+      "summary": "Transfers MetaHuman, Mixamo and SOMA joint motion relative to each rig's fitted bind frame.",
+      "supersedes": [],
+      "symbol": "createRetargeter"
+    },
+    {
+      "aliases": [],
       "constraints": [
         "incompatible tags, versions, counts, strides, lengths or deltas past 0.4 m throw",
         "an incompatible archive — wrong tag, version, pose count, stride, length or a delta past 0.4 m — throws naming the incompatible data"
@@ -15927,6 +16100,65 @@
       "summary": "Decodes and validates a gzipped `ARK1` expression shape archive.",
       "supersedes": [],
       "symbol": "decodeShapes"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const error = dragTorso([spine1, spine2, spine3, spine4], chest, torsoGoal);",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["spine: readonly [Bone, Bone, Bone, Bone]", "end: Bone", "target: Vector3"],
+      "signature": "export function dragTorso( spine: readonly [Bone, Bone, Bone, Bone], end: Bone, target: Vector3, ): number { … }",
+      "situations": ["pose a MetaHuman spine by dragging its upper torso in world space"],
+      "summary": "Distributes a torso drag over four vertebrae while preserving each segment's length.",
+      "supersedes": [],
+      "symbol": "dragTorso"
+    },
+    {
+      "aliases": [],
+      "constraints": ["each fitted joint correction is clamped to 8 mm in rig space"],
+      "example": "const fit = facialTransfer(rows, bodyJointCount, totalJointCount); const delta = fit(residual);",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "rows: readonly (readonly WeightInfluence[])[]",
+        "bodyJointCount: number",
+        "totalJointCount: number"
+      ],
+      "signature": "export function facialTransfer( rows: readonly (readonly WeightInfluence[])[], bodyJointCount: number, totalJointCount: number, ): (residual: ArrayLike<number>) => Float64Array { … }",
+      "situations": [
+        "transfer expression preview deltas onto the unified facial joints without moving body joints"
+      ],
+      "summary": "Factors the facial skin system once and fits translation corrections to each preview residual.",
+      "supersedes": [],
+      "symbol": "facialTransfer"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const row = fitBodyWeights(sourceInfluences, sampledJointPositions);",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "source: readonly WeightInfluence[]",
+        "samples?: (joint: number) => ArrayLike<number>"
+      ],
+      "signature": "export function fitBodyWeights( source: readonly WeightInfluence[], samples?: (joint: number) => ArrayLike<number>, ): readonly WeightInfluence[] { … }",
+      "situations": [
+        "choose four game-rig influences for a vertex in a body motion or finger pose sweep"
+      ],
+      "summary": "Preserves sampled body motion when reducing one skin row to four influences.",
+      "supersedes": [],
+      "symbol": "fitBodyWeights"
     },
     {
       "aliases": [],
@@ -15951,6 +16183,79 @@
       "summary": "Fits the 51 ARKit deltas against a head and returns the gzipped `ARK1` archive.",
       "supersedes": [],
       "symbol": "fittedShapes"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "hipDrag(pelvis, pelvisGoal, leftLeg, rightLeg);",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "pelvis: Bone",
+        "target: Vector3",
+        "left.hip: Bone",
+        "left.knee: Bone",
+        "left.ankle: Bone",
+        "left.sole: Vector3",
+        "left.soleSamples?: readonly Vector3[]",
+        "left.pole: Vector3",
+        "right.hip: Bone",
+        "right.knee: Bone",
+        "right.ankle: Bone",
+        "right.sole: Vector3",
+        "right.soleSamples?: readonly Vector3[]",
+        "right.pole: Vector3"
+      ],
+      "signature": "export function hipDrag( pelvis: Bone, target: Vector3, left: ILoadBearingLeg, right: ILoadBearingLeg, ): void { … }",
+      "situations": [
+        "drag a MetaHuman pelvis while keeping both planted feet at their current transforms"
+      ],
+      "summary": "Moves the fitted pelvis within both planted legs' reach and preserves ankle orientations.",
+      "supersedes": [],
+      "symbol": "hipDrag"
+    },
+    {
+      "aliases": [],
+      "constraints": ["provide the desired detail level's mesh parts with stable, unique names"],
+      "example": "const rig = joinRig({ body, face, bodyParts, faceParts }); scene.add(rig.root);",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "options.body: IDnaDefinition",
+        "options.face: IDnaDefinition",
+        "options.bodyParts: readonly IRigMeshPart[]",
+        "options.faceParts: readonly IRigMeshPart[]",
+        "options.faceToBody?: Matrix4"
+      ],
+      "signature": "export function joinRig( { … }",
+      "situations": [
+        "assemble a 1,185-joint character from fitted body and head DNA for skeletal GLB export"
+      ],
+      "summary": "Joins 342 body joints and 843 independent facial joints and binds decoded DNA mesh parts.",
+      "supersedes": [],
+      "symbol": "joinRig"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const table = loadPoseSkin(bytes);",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["input: Uint8Array"],
+      "signature": "export function loadPoseSkin(input: Uint8Array): IPoseSkin { … }",
+      "situations": ["load shape-dependent skin weight coefficients for a fitted body"],
+      "summary": "Reads a bounded little-endian SKN1 table, optionally gzip compressed.",
+      "supersedes": [],
+      "symbol": "loadPoseSkin"
     },
     {
       "aliases": [],
@@ -15983,6 +16288,24 @@
     },
     {
       "aliases": [],
+      "constraints": [],
+      "example": "portableTangents(skinnedMesh.geometry);",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["geometry: BufferGeometry"],
+      "signature": "export function portableTangents(geometry: BufferGeometry): void { … }",
+      "situations": [
+        "export a normal-mapped rig with valid tangents even at degenerate UV corners"
+      ],
+      "summary": "Repairs degenerate UV tangents and makes stored tangents orthogonal to the vertex normals.",
+      "supersedes": [],
+      "symbol": "portableTangents"
+    },
+    {
+      "aliases": [],
       "constraints": [
         "an unknown channel name throws instead of posing nothing",
         "every channel name must exist in `rawControls`; an unknown key throws rather than silently posing nothing"
@@ -16006,6 +16329,90 @@
       "summary": "Builds a raw-control vector from one sparse ARKit channel map.",
       "supersedes": [],
       "symbol": "poseRaw"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const repair = prepareFootLock(leftLeg, rightLeg); repair();",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "left.hip: Bone",
+        "left.knee: Bone",
+        "left.ankle: Bone",
+        "left.sole: Vector3",
+        "left.soleSamples?: readonly Vector3[]",
+        "left.pole: Vector3",
+        "right.hip: Bone",
+        "right.knee: Bone",
+        "right.ankle: Bone",
+        "right.sole: Vector3",
+        "right.soleSamples?: readonly Vector3[]",
+        "right.pole: Vector3"
+      ],
+      "signature": "export function prepareFootLock(left: ILoadBearingLeg, right: ILoadBearingLeg): () => boolean { … }",
+      "situations": ["correct a planted foot after interpolating two supported body poses"],
+      "summary": "Shortens the lower leg enough to level its sole with the higher sole.",
+      "supersedes": [],
+      "symbol": "prepareFootLock"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const ground = prepareLegs(pelvis, leftLeg, rightLeg); ground(\"squat\");",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "pelvis: Bone",
+        "left.hip: Bone",
+        "left.knee: Bone",
+        "left.ankle: Bone",
+        "left.sole: Vector3",
+        "left.soleSamples?: readonly Vector3[]",
+        "left.pole: Vector3",
+        "right.hip: Bone",
+        "right.knee: Bone",
+        "right.ankle: Bone",
+        "right.sole: Vector3",
+        "right.soleSamples?: readonly Vector3[]",
+        "right.pole: Vector3"
+      ],
+      "signature": "export function prepareLegs(pelvis: Bone, left: ILoadBearingLeg, right: ILoadBearingLeg) { … }",
+      "situations": ["ground a fitted body in stride, squat, contrapposto or sitting"],
+      "summary": "Fits two load-bearing legs to a common plane from the measured limb lengths.",
+      "supersedes": [],
+      "symbol": "prepareLegs"
+    },
+    {
+      "aliases": [],
+      "constraints": ["mutates the temporary export rig; call from its neutral bind pose"],
+      "example": "rig.resetExpression(); reduceGameRig(rig); exporter.parse(rig.root, onDone, onError, { binary: true });",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "rig.root: Group",
+        "rig.skeleton: Skeleton",
+        "rig.meshes: readonly SkinnedMesh[]",
+        "rig.faceMap: Uint16Array",
+        "rig.applyExpression(channels: ArrayLike<number>): void",
+        "rig.fitExpression(targets: ReadonlyMap<string, Float32Array>): void",
+        "rig.resetExpression(): void",
+        "motion?: GameMotionSamples"
+      ],
+      "signature": "export function reduceGameRig(rig: ICombinedRig, motion?: GameMotionSamples): ICombinedRig { … }",
+      "situations": ["export a game skeleton with fitted bind transforms and facial blendshapes"],
+      "summary": "Converts a combined bind-pose export scene to a 52-joint Mixamo skeleton with four weights.",
+      "supersedes": [],
+      "symbol": "reduceGameRig"
     },
     {
       "aliases": [],
@@ -16037,6 +16444,69 @@
       "summary": "Fits facial vertex influences across animated poses and keeps the exact best four.",
       "supersedes": [],
       "symbol": "reduceWeights"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "shapeNormals(mesh.geometry, weldedPositions, weldedTriangles, cornerVertices);",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "geometry: BufferGeometry",
+        "base: Float32Array",
+        "triangles: ArrayLike<number>",
+        "corners: ArrayLike<number>"
+      ],
+      "signature": "export function shapeNormals( geometry: BufferGeometry, base: Float32Array, triangles: ArrayLike<number>, corners: ArrayLike<number>, ): void { … }",
+      "situations": ["preserve smooth facial expression normals at UV seams in a GLB"],
+      "summary": "Recomputes expression normal deltas on welded topology and copies them to each UV corner.",
+      "supersedes": [],
+      "symbol": "shapeNormals"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const skin = skinForShape(table, coordinates, baseSkin);",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "table.offsets: Uint32Array",
+        "table.jointIds: Uint16Array",
+        "table.coefficients: Float32Array",
+        "globals: ArrayLike<number>",
+        "base.offsets: ArrayLike<number>",
+        "base.weights: ArrayLike<number>",
+        "base.jointIds: ArrayLike<number>"
+      ],
+      "signature": "export function skinForShape( table: IPoseSkin, globals: ArrayLike<number>, base: IMultiWeightSkinSource, ) { … }",
+      "situations": ["regenerate skin weights after changing a character's body shape"],
+      "summary": "Evaluates skin weights for 15 body coordinates and keeps the strongest 12 per vertex.",
+      "supersedes": [],
+      "symbol": "skinForShape"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "solveLimb(upperArm, elbow, hand, target, elbowPole);",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["upper: Bone", "lower: Bone", "end: Bone", "goal: Vector3", "pole: Vector3"],
+      "signature": "export function solveLimb(upper: Bone, lower: Bone, end: Bone, goal: Vector3, pole: Vector3): void { … }",
+      "situations": [
+        "pose a MetaHuman two-segment limb using a pole vector and fixed segment lengths"
+      ],
+      "summary": "Bends a two-segment limb toward its pole while preserving segment lengths and end orientation.",
+      "supersedes": [],
+      "symbol": "solveLimb"
     },
     {
       "aliases": [],

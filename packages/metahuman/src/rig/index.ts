@@ -118,3 +118,12 @@ export type {
   IGlbNode,
   IGlbScene,
 } from "./sparse.js";
+export { alignFaceBind } from "./alignment.js";
+export { bodyMotionBasis, fitBodyWeights } from "./body-fit.js";
+export { joinRig } from "./combined.js";
+export type { ICombinedRig, ICombinedRigInput, IRigMeshPart } from "./combined.js";
+export { reduceGameRig } from "./game.js";
+export type { GameMotionSamples } from "./game.js";
+export { portableTangents, shapeNormals } from "./surface.js";
+export { facialTransfer } from "./transfer.js";
+export * from "./posing/index.js";

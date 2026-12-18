@@ -631,3 +631,15 @@ The same notice covers `src/presets/epic.js`, regional blend masks and bind
 sculpt fields under `src/epic/`, and AIST survey tables and section algorithms
 under `src/survey/`, adapted into the body subpath. Survey source documents
 are listed in `AIST_BODY_SOURCES`.
+
+## Humanoit — PRD-1017 wave 2
+
+The Humanoit MIT notice above also covers the TypeScript ports under
+`packages/metahuman/src/rig/` from `577032eaa`. The rig port adapts shared
+body/face joints, fitted bind alignment, sampled body motion weighting, welded
+morph normals, the damped facial translation solver and the Mixamo joint map
+from `src/rig/{combined,alignment,body-fit,surface,transfer,game}.js`. The
+posing port adapts Gaussian swing and Z-twist correctives, shoulder response
+balancing, SKN1, two-leg support, sagittal contact and retargeting from
+`src/posing/` and `src/motion/retarget*.js`. Character data is supplied by the
+caller through the DNA and Momentum interfaces. Tests generate their input.
