@@ -5,13 +5,13 @@ Copyright (c) 2026 Avetis Zakharyan and Humanoit contributors.
 """
 
 import argparse
-import gzip
 import hashlib
 import json
 import shutil
-import struct
+import subprocess
 import tempfile
 from pathlib import Path
+from zipfile import ZipFile
 
 import numpy as np
 
@@ -20,123 +20,52 @@ SLUG = "mhr-v122-body"
 SOURCE = "https://github.com/facebookresearch/MHR/releases/tag/v1.2.2"
 
 
-class Archive:
-    def __init__(self):
-        self.chunks = []
-        self.descriptor = {"source": "MHR v1.2.2, LOD 0", "format": 1, "arrays": {}}
-        self.offset = 0
-
-    def add(self, key, a):
-        a = np.ascontiguousarray(a)
-        dtype = {
-            "float32": "f32",
-            "uint32": "u32",
-            "int16": "i16",
-            "uint16": "u16",
-            "uint8": "u8",
-        }[a.dtype.name]
-        self.descriptor["arrays"][key] = [dtype, self.offset, a.size]
-        raw = memoryview(a).cast("B")
-        align = (-a.nbytes) % 4
-        self.chunks.extend([raw, bytes(align)])
-        self.offset += a.nbytes + align
-
-    def sparse(self, key, matrix, keep):
-        i, j = np.nonzero(keep)
-        self.add(key + "Row", i.astype("<u2"))
-        self.add(key + "Col", j.astype("<u2"))
-        self.add(key + "Data", matrix[i, j].astype("<f4"))
-
-    def vectors(self, key, vecs):
-        # Pack contiguous occupied vertex intervals. Symmetric signed int16
-        # quantisation per output direction keeps small correctives accurate.
-        magnitudes = np.max(np.abs(vecs), axis=(1, 2)).astype("<f4")
-        scales = np.maximum(magnitudes / 32766.0, 1e-8)
-        runs, offsets, vectors = [], [0], []
-        for vec, scale in zip(vecs, scales):
-            mask = np.max(np.abs(vec), axis=1) > scale * 0.5
-            if np.any(mask):
-                ranges = np.flatnonzero(
-                    np.diff(np.r_[False, mask, False].astype(np.int8))
-                ).reshape((-1, 2))
-                # Gaps of one vertex cost less as zeros than two extra indices.
-                keep = np.r_[True, ranges[1:, 0] - ranges[:-1, 1] > 1]
-                starts = ranges[keep, 0]
-                ends = ranges[np.r_[keep[1:], True], 1]
-                compiled = np.c_[starts * 3, ends * 3].astype("<u4")
-                runs.extend(compiled.tolist())
-                for start, end in zip(starts, ends):
-                    mask[start:end] = True
-                vectors.append(np.rint(vec[mask] / scale).astype("<i2"))
-            offsets.append(len(runs) * 2)
-        self.add(key + "Scales", scales.astype("<f4"))
-        self.add(key + "Offsets", np.asarray(offsets, "<u4"))
-        self.add(key + "Ranges", np.asarray(runs, "<u4"))
-        packed = np.concatenate(vectors, axis=0) if vectors else np.empty((0, 3), "<i2")
-        self.add(key + "Data", packed)
-        print(f"{key} {len(runs):,} runs, {len(packed):,} vectors", flush=True)
-
-    def write(self, path):
-        header = json.dumps(self.descriptor, separators=(",", ":")).encode()
-        header += b" " * (-len(header) % 4)
-        temp = path.with_suffix(".pending")
-        with (
-            temp.open("wb") as handle,
-            gzip.GzipFile(
-                filename="", fileobj=handle, mode="wb", mtime=0, compresslevel=9
-            ) as stream,
-        ):
-            stream.write(struct.pack("<4sI", b"FMR1", len(header)))
-            stream.write(header)
-            for chunk in self.chunks:
-                stream.write(chunk)
-        temp.replace(path)
-        print(
-            f"{path.name} {self.offset:,} raw bytes, {path.stat().st_size:,} bytes gzipped",
-            flush=True,
-        )
-
-
-def pack(source, path):
-    a = Archive()
+def extract(source, directory):
+    # NumPy only handles NPZ/NPY I/O. Stream the two large deformation tables
+    # directly so the staging process never loads 2.7 GB of directions at once.
+    integers = {"0.sparse_indices", "joint_parents", "limit_parameter_index"}
+    floats = {
+        "0.sparse_weight", "joint_offsets", "joint_prerotations", "inverse_bind_pose",
+        "limit_min", "limit_max", "parameter_transform",
+    }
     with np.load(source / "rig.npz", allow_pickle=False) as rig:
-        a.descriptor["jointNames"] = rig["joint_names"].tolist()
-        a.descriptor["parameterNames"] = rig["parameter_names"].tolist()[:204]
-        a.add("parents", rig["joint_parents"].astype("<i2"))
-        a.add("offset", rig["joint_offsets"].astype("<f4"))
-        a.add("preRot", rig["joint_prerotations"].astype("<f4"))
-        a.add("inverse", rig["inverse_bind_pose"].astype("<f4"))
-        idx = rig["0.sparse_indices"]
-        a.add("nnRow", idx[0].astype("<u2"))
-        a.add("nnCol", idx[1].astype("<u2"))
-        a.add("nnData", rig["0.sparse_weight"].astype("<f4"))
-        transform = rig["parameter_transform"][:, :204]
-        a.sparse("param", transform, transform != 0)
-        lims = np.full((204, 2), (-np.inf, np.inf), dtype="<f4")
-        lims[rig["limit_parameter_index"], 0] = rig["limit_min"]
-        lims[rig["limit_parameter_index"], 1] = rig["limit_max"]
-        a.add("limits", lims)
+        names = {
+            "jointNames": rig["joint_names"].tolist(),
+            "parameterNames": rig["parameter_names"].tolist(),
+        }
+        (directory / "names.json").write_text(json.dumps(names), encoding="utf-8")
+        for key in sorted(integers | floats):
+            array = rig[key]
+            if key in integers and (
+                array.dtype.kind != "i" or array.min() < -2**31 or array.max() >= 2**31
+            ):
+                raise ValueError(f"Invalid integer table {key}")
+            array.astype("<i4" if key in integers else "<f4").tofile(directory / key)
+
     with np.load(source / "lod0.npz", allow_pickle=False) as mesh:
-        faces, uvFaces = mesh["faces"], mesh["texcoord_faces"]
-        uv = mesh["texcoords"]
-        remap = np.full(len(uv), -1, dtype=np.int32)
-        remap[uvFaces.ravel()] = faces.ravel()
-        if remap.min() < 0 or not np.array_equal(remap[uvFaces], faces):
-            raise ValueError("UV vertices must map to exactly one welded vertex")
-        if len(np.unique(remap)) != len(mesh["base_shape"]):
-            raise ValueError("UV remap does not cover the welded mesh")
-        a.add("uv", uv.astype("<f4"))
-        a.add("baseIndex", remap.astype("<u4"))
-        a.add("indices", uvFaces.astype("<u4"))
-        a.add("base", mesh["base_shape"].astype("<f4"))
-        skin = mesh["skin_weights"]
-        if not np.all(skin[:, :-1] >= skin[:, 1:]):
-            raise ValueError("Skin weights must be sorted in descending order")
-        a.add("weights", skin.astype("<f4"))
-        a.add("jointIds", mesh["skin_indices"].astype("u1"))
-        a.vectors("shapes", mesh["shape_vectors"])
-        a.vectors("pose", mesh["corrective_blendshapes"])
-    a.write(path)
+        vertices = len(mesh["base_shape"])
+        for key in ("base_shape", "skin_weights", "texcoords"):
+            mesh[key].astype("<f4").tofile(directory / key)
+        for key in ("faces", "texcoord_faces", "skin_indices"):
+            array = mesh[key]
+            if array.dtype.kind != "i" or array.min() < -2**31 or array.max() >= 2**31:
+                raise ValueError(f"Invalid integer table {key}")
+            array.astype("<i4").tofile(directory / key)
+
+    with ZipFile(source / "lod0.npz") as mesh:
+        for key, rows in (("shape_vectors", 117), ("corrective_blendshapes", 3000)):
+            with mesh.open(key + ".npy") as stream, (directory / key).open("wb") as out:
+                version = np.lib.format.read_magic(stream)
+                read_header = {
+                    (1, 0): np.lib.format.read_array_header_1_0,
+                    (2, 0): np.lib.format.read_array_header_2_0,
+                }.get(version)
+                if read_header is None:
+                    raise ValueError(f"Unsupported NPY version {version}")
+                shape, fortran, dtype = read_header(stream)
+                if shape != (rows, vertices, 3) or fortran or dtype != np.dtype("<f4"):
+                    raise ValueError(f"Unexpected deformation table layout: {key}")
+                shutil.copyfileobj(stream, out, length=1024 * 1024)
 
 
 def main():
@@ -152,7 +81,13 @@ def main():
     with tempfile.TemporaryDirectory(prefix=".pack-momentum-", dir=args.out) as directory:
         temp = Path(directory)
         archive = temp / "momentum.fmr"
-        pack(args.source, archive)
+        extract(args.source, temp)
+        script = Path(__file__).resolve().with_suffix(".ts")
+        subprocess.run(
+            ["pnpm", "exec", "tsx", str(script), str(temp.resolve()), str(archive.resolve())],
+            cwd=script.parents[3],
+            check=True,
+        )
         size = archive.stat().st_size
         if size > MAX_BYTES:
             parser.error(f"{SLUG} is {size:,} bytes, exceeds the {MAX_BYTES:,}-byte cap")
@@ -177,7 +112,6 @@ def main():
             archive.replace(args.out / archive.name)
         summary.replace(args.out / summary.name)
         print(f"{SLUG}: {size:,}/{MAX_BYTES:,} bytes, manifest at {args.out / summary.name}")
-
 
 
 if __name__ == "__main__":

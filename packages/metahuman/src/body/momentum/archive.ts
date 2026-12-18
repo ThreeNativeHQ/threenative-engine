@@ -1,5 +1,6 @@
 import { Gunzip } from "fflate";
 import { MetaHumanAssetError, type MetaHumanErrorCode } from "../../errors.js";
+import { momentumPredictor, spatialDirections } from "./spatial.js";
 
 /**
  * The gzipped `FMR1` archive Momentum Human Rig v1.2.2 is packed into: one aligned, compressed
@@ -7,7 +8,8 @@ import { MetaHumanAssetError, type MetaHumanErrorCode } from "../../errors.js";
  *
  * Layout: magic `0x464d5231` (`FMR1`) big-endian, a little-endian uint32 header byte length, the
  * JSON header padded to four bytes, then every array at its declared offset. The whole file is
- * gzip; Humanoit's `scripts/body/pack.py` is the reference writer.
+ * gzip. Format 1 stores arrays directly, as Humanoit's `scripts/body/pack.py` does.
+ * Format 2 delta-codes the base mesh and spatially predicts the RLE direction tables.
  */
 export interface IMomentumArchive {
   readonly source: string;
@@ -184,6 +186,7 @@ function validatePacked(
   ranges: Uint32Array,
   data: Int16Array,
   valueLimit: number,
+  spatial: boolean,
 ): void {
   if (offsets.length !== scales.length + 1)
     fail("TN_MH_FMR_RANGE", `${name}Offsets must hold one entry per vector plus the final offset`);
@@ -194,19 +197,25 @@ function validatePacked(
     const end = offsets[row + 1] as number;
     if (end < start || end > ranges.length || (end - start) % 2 !== 0)
       fail("TN_MH_FMR_RANGE", `${name} vector ${row} has an out-of-range span list`);
+    let previous = 0;
     for (let i = start; i < end; i += 2) {
       const from = ranges[i] as number;
       const to = ranges[i + 1] as number;
       if (from > to || to > valueLimit)
         fail("TN_MH_FMR_RANGE", `${name} vector ${row} spans past the mesh at ${from}..${to}`);
+      if (spatial && (from < previous || from === to || from % 3 !== 0 || to % 3 !== 0))
+        fail("TN_MH_FMR_RANGE", `${name} vector ${row} has unordered or misaligned XYZ spans`);
+      previous = to;
       total += to - from;
     }
   }
+  if (offsets[scales.length] !== ranges.length)
+    fail("TN_MH_FMR_RANGE", `${name}Offsets must end at the range list length`);
   if (total !== data.length)
     fail("TN_MH_FMR_RANGE", `${name} spans cover ${total} values, the data holds ${data.length}`);
 }
 
-function validateArchive(archive: IMomentumArchive): void {
+function validateArchive(archive: IMomentumArchive, spatial: boolean): void {
   if (archive.jointNames.length !== JOINT_COUNT)
     fail("TN_MH_FMR_TABLE", `expected ${JOINT_COUNT} joints, found ${archive.jointNames.length}`);
   if (archive.parameterNames.length !== PARAMETER_COUNT)
@@ -304,6 +313,7 @@ function validateArchive(archive: IMomentumArchive): void {
     archive.shapesRanges,
     archive.shapesData,
     archive.base.length,
+    spatial,
   );
   validatePacked(
     "pose",
@@ -312,6 +322,7 @@ function validateArchive(archive: IMomentumArchive): void {
     archive.poseRanges,
     archive.poseData,
     archive.base.length,
+    spatial,
   );
 }
 
@@ -347,8 +358,9 @@ export function unpackMomentumArchive(buffer: ArrayBuffer | ArrayBufferView): IM
   }
   if (typeof header !== "object" || header === null || Array.isArray(header))
     fail("TN_MH_FMR_TABLE", "FMR1 header must be a JSON object");
-  if (header.format !== 1)
+  if (header.format !== 1 && header.format !== 2)
     fail("TN_MH_FMR_TABLE", `unsupported FMR1 format ${String(header.format)}`);
+  const spatial = header.format === 2;
   const rawArrays = header.arrays;
   if (typeof rawArrays !== "object" || rawArrays === null || Array.isArray(rawArrays))
     fail("TN_MH_FMR_TABLE", "FMR1 header carries no array table");
@@ -382,9 +394,13 @@ export function unpackMomentumArchive(buffer: ArrayBuffer | ArrayBufferView): IM
     paramData: arrays.paramData as Float32Array,
     limits: arrays.limits as Float32Array,
     uv: arrays.uv as Float32Array,
-    baseIndex: arrays.baseIndex as Uint32Array,
-    indices: arrays.indices as Uint32Array,
-    base: arrays.base as Float32Array,
+    baseIndex: spatial
+      ? wordDeltas(arrays.baseIndex as Uint32Array, 1, false)
+      : (arrays.baseIndex as Uint32Array),
+    indices: spatial
+      ? wordDeltas(arrays.indices as Uint32Array, 3, false)
+      : (arrays.indices as Uint32Array),
+    base: spatial ? baseDeltas(arrays.base as Float32Array, false) : (arrays.base as Float32Array),
     weights: arrays.weights as Float32Array,
     jointIds: arrays.jointIds as Uint8Array,
     shapesScales: arrays.shapesScales as Float32Array,
@@ -396,20 +412,78 @@ export function unpackMomentumArchive(buffer: ArrayBuffer | ArrayBufferView): IM
     poseRanges: arrays.poseRanges as Uint32Array,
     poseData: arrays.poseData as Int16Array,
   };
-  validateArchive(archive);
-  return archive;
+  validateArchive(archive, spatial);
+  return spatial ? transcodeSpatial(archive, false) : archive;
+}
+
+// Store signed deltas in byte planes, preserving all 32 bits of each input word.
+function wordDeltas(values: Uint32Array, stride: number, encode: boolean): Uint32Array {
+  const result = new Uint32Array(values.length);
+  const planes = encode
+    ? new Uint8Array(result.buffer)
+    : new Uint8Array(values.buffer, values.byteOffset, values.byteLength);
+  for (let i = 0; i < values.length; i += 1) {
+    const previous = i < stride ? 0 : ((encode ? values : result)[i - stride] as number);
+    if (encode) {
+      const delta = (values[i] as number) - previous;
+      const zigzag = (delta << 1) ^ (delta >> 31);
+      for (let byte = 0; byte < 4; byte += 1)
+        planes[byte * values.length + i] = zigzag >>> (8 * byte);
+    } else {
+      let zigzag = 0;
+      for (let byte = 0; byte < 4; byte += 1)
+        zigzag |= (planes[byte * values.length + i] as number) << (8 * byte);
+      result[i] = previous + ((zigzag >>> 1) ^ -(zigzag & 1));
+    }
+  }
+  return result;
+}
+
+function baseDeltas(values: Float32Array, encode: boolean): Float32Array {
+  const bits = new Uint32Array(values.buffer, values.byteOffset, values.length);
+  return new Float32Array(wordDeltas(bits, 3, encode).buffer);
+}
+
+function transcodeSpatial(archive: IMomentumArchive, encode: boolean): IMomentumArchive {
+  if (!archive.base.every(Number.isFinite))
+    fail("TN_MH_FMR_RANGE", "spatial prediction requires finite base vertices");
+  const predictor = momentumPredictor(archive);
+  return {
+    ...archive,
+    shapesData: spatialDirections(
+      archive.shapesData,
+      archive.shapesOffsets,
+      archive.shapesRanges,
+      archive.base.length,
+      predictor,
+      encode,
+    ),
+    poseData: spatialDirections(
+      archive.poseData,
+      archive.poseOffsets,
+      archive.poseRanges,
+      archive.base.length,
+      predictor,
+      encode,
+    ),
+  };
 }
 
 /**
  * Pack an archive into its uncompressed `FMR1` payload: padded JSON table followed by the
  * 4-byte-aligned typed arrays, in the order `pack.py` writes them.
  */
-export function packMomentumArchiveBytes(archive: IMomentumArchive): Uint8Array {
+export function packMomentumArchiveBytes(archive: IMomentumArchive, spatial = false): Uint8Array {
+  if (spatial) validateArchive(archive, true);
+  const encoded = spatial ? transcodeSpatial(archive, true) : archive;
   const descriptors: Record<string, [MomentumArrayKind, number, number]> = {};
   const chunks: Array<Uint8Array> = [];
   let offset = 0;
   for (const name of ARRAY_NAMES) {
-    const array = archive[name];
+    let array = encoded[name];
+    if (spatial && name === "base") array = baseDeltas(encoded.base, true);
+    if (spatial && (name === "baseIndex" || name === "indices"))
+      array = wordDeltas(encoded[name], name === "indices" ? 3 : 1, true);
     const kind: MomentumArrayKind =
       array instanceof Float32Array
         ? "f32"
@@ -430,7 +504,7 @@ export function packMomentumArchiveBytes(archive: IMomentumArchive): Uint8Array 
   const headerBytes = new TextEncoder().encode(
     JSON.stringify({
       source: archive.source,
-      format: 1,
+      format: spatial ? 2 : 1,
       arrays: descriptors,
       jointNames: archive.jointNames,
       parameterNames: archive.parameterNames,

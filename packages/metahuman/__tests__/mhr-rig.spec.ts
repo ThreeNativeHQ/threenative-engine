@@ -66,6 +66,33 @@ async function expectFmrError(
 }
 
 describe("FMR1 archive codec", () => {
+  it("restores the same solver arrays from spatially predicted deformation directions", async () => {
+    const archive = await readMomentumArchive({ bytes: fixtureBytes });
+    const bytes = packMomentumArchiveBytes(archive, true);
+    const headerLength = new DataView(bytes.buffer).getUint32(4, true);
+    const header = JSON.parse(new TextDecoder().decode(bytes.subarray(8, 8 + headerLength)));
+    expect(header.format).toBe(2);
+    const compressed = await gzip(bytes);
+    expect(await readMomentumArchive({ bytes: compressed })).toEqual(archive);
+    vi.stubGlobal("DecompressionStream", undefined);
+    try {
+      expect(await readMomentumArchive({ bytes: compressed })).toEqual(archive);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("rejects compact directions whose ranges split an XYZ triplet", async () => {
+    const archive = await readMomentumArchive({ bytes: fixtureBytes });
+    const bytes = packMomentumArchiveBytes(archive, true);
+    const headerLength = new DataView(bytes.buffer).getUint32(4, true);
+    const { arrays } = JSON.parse(new TextDecoder().decode(bytes.subarray(8, 8 + headerLength)));
+    const ranges = new Uint32Array(bytes.buffer, 8 + headerLength + arrays.shapesRanges[1], 2);
+    ranges[0] = (ranges[0] as number) + 1;
+    ranges[1] = (ranges[1] as number) + 1;
+    await expectFmrError(() => unpackMomentumArchive(bytes), "TN_MH_FMR_RANGE");
+  });
+
   it("decodes the committed synthetic fixture under the 64 KB CI cap and reports progress", async () => {
     expect(fixtureBytes.byteLength).toBeLessThan(64 * 1024);
     const progress: number[] = [];

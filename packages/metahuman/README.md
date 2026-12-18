@@ -170,6 +170,10 @@ python3 packages/metahuman/scripts/pack-momentum.py --source /path/to/mhr-assets
 The exact LOD 0 pack currently exceeds the catalog cap. Staging keeps the upstream license
 with approved-size output and performs no network operations.
 
+Staging uses the workspace's `pnpm` dependencies to run the TypeScript converter. It writes
+compact FMR1 format 2 under the cap. Omit `--dry-run` to stage `momentum.fmr`, `LICENSE.txt`,
+and `manifest.json` together. The body loader supports both the legacy and compact formats.
+
 ## Hybrid hair grooms
 
 `@threenative/metahuman/hair` prepares strand-major, 24-point fibers in metres for

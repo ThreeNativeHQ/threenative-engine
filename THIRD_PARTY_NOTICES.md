@@ -233,6 +233,9 @@ SOFTWARE.
   - `src/body/archive.js` and `scripts/body/pack.py`: the gzipped `FMR1` archive layout — a JSON
     table header followed by 4-byte-aligned little-endian typed arrays and RLE-quantized
     blendshape spans. Rebuilt in `packages/metahuman/src/body/momentum/archive.ts`.
+  - The local staging converter in `packages/metahuman/scripts/pack-momentum.ts` ports the
+    sparse transforms, deformation quantization, and UV seam remap from `scripts/body/pack.py`
+    at `577032e`. Its compact FMR1 format 2 adds spatial prediction and delta coding.
   - `src/body/rig.js`: the MHR v1.2.2 evaluation core — sparse parameter transform, FK,
     6D local-rotation features, sparse one-layer ReLU MLP, RLE `int16` pose correctives and
     8-weight linear blend skinning. Rebuilt in `packages/metahuman/src/body/momentum/rig.ts`.
