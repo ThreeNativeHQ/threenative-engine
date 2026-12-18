@@ -529,7 +529,7 @@ describe("skinned cloth fixes", () => {
     scene.add(cloth);
     expect(cloth.debug()).toMatchObject({ skinned: true, substeps: 3, maskSource: "array" });
     // No stored settings: no options is an empty set, but asking for them is an error.
-    delete cape.userData.tn_cloth;
+    cape.userData = {};
     expect(resolveClothOptions(cape, undefined)).toEqual({});
     expect(() => resolveClothOptions(cape, { fromUserData: true })).toThrow(/userData\.tn_cloth/);
     cape.userData.tn_cloth = { options: { friction: 0.3 } }; // an object works as well as a string
