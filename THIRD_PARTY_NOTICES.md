@@ -216,6 +216,9 @@ SOFTWARE.
     skirt geometry (geometry only; materials and weave textures stay generated game source).
   - `src/clothing/cloth-bending.js`, `fold-contact.js`: rotating-frame patch bending and spatial-hash
     vertex-triangle/edge-edge cloth self-collision, rebuilt for `SoftBody3D` in TSL and the CPU oracle.
+  - `src/clothing/{couture,couture-cut,shawl,shawl-solve,veil-fit,wrap-inertia,support-field,surface-clearance,layer-light}.js`:
+    garment cuts, the Catmull–Rom shawl guide, cylindrical tension and contact, voxel train inertia,
+    unilateral clearance, and area-weighted trilinear cloth occlusion, adapted in `clothing/couture`.
 - What was not ported: the browser drawing/editor view, the NeDO solver bridge, twill weave textures and
   the studio UI, which belong to later PRDs (PRD-1015, PRD-1016, PRD-1020).
 ## Humanoit (Momentum Human Rig body engine)

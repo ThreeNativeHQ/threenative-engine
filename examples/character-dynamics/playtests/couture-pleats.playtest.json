@@ -1,0 +1,41 @@
+{
+  "name": "character-dynamics-couture-pleats",
+  "schemaVersion": 1,
+  "acceptanceId": "PRD-1014-AC-2",
+  "subject": "A knife-pleated skirt and sliding sunveil keep clearance during a walking turn",
+  "target": "web",
+  "viewport": { "width": 1280, "height": 720 },
+  "warmupFrames": 10,
+  "drawEvery": 1,
+  "artifacts": { "screenshots": true, "console": true },
+  "steps": [
+    { "kind": "wait", "label": "settled", "waitTicks": 90, "screenshot": "settled" },
+    { "kind": "wait", "label": "walking", "waitTicks": 90, "screenshot": "walking" },
+    { "kind": "wait", "label": "walking-turn", "waitTicks": 120, "screenshot": "walking-turn" }
+  ],
+  "assert": {
+    "diagnostics": { "noConsoleErrors": true, "noNetworkErrors": true, "runtimeReady": true },
+    "resources": [
+      { "id": "GameState", "path": "couture.walkSamples", "gte": 60 },
+      { "id": "GameState", "path": "couture.turnSamples", "gte": 90 },
+      {
+        "id": "GameState",
+        "path": "couture.peakStrain",
+        "lte": 0.2,
+        "allowTrivial": "The maximum is zero before the first sample"
+      },
+      {
+        "id": "GameState",
+        "path": "couture.bodyIntersections",
+        "equals": 0,
+        "allowTrivial": "The intersection count must remain zero"
+      },
+      {
+        "id": "GameState",
+        "path": "couture.selfIntersections",
+        "equals": 0,
+        "allowTrivial": "The intersection count must remain zero"
+      }
+    ]
+  }
+}

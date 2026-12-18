@@ -296,3 +296,29 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Draped couture
+
+`@threenative/metahuman/clothing` cuts a gathered suntunic and a rectangular sunveil over a
+neutral mesh with pelvis, spine and head anchors in metres. The sunveil updates its position
+and normal buffers in place from a posed skin and rest-relative joint rotations. The default long
+wrap and the shorter `longWrap: false` cut trim their outer guides to fit the requested fabric length
+and width. A cut too small to cover the fitted crown throws `TN_MH_BAD_DOMAIN`.
+
+```ts
+import { bakeLayerLight, createSuntunic, createSunveil } from "@threenative/metahuman/clothing";
+
+const tunic = createSuntunic(body, {
+  peplumDrop: 0.28,
+  materials: { gold: { color: "#b78e49", roughness: 0.35, metalness: 0.8 } },
+});
+const sunveil = createSunveil(body, { longWrap: true, trainDrop: 0.86 });
+sunveil.update(pose, 1 / 60, [tunic]);
+const occlusion = bakeLayerLight(tunic, [sunveil.mesh]);
+```
+
+Suntunic slots are `bodice`, `shorts`, `peplum`, `pleat`, `cascade`, `belt`, `gold`, and
+`sunstone`. Sunveil slots are `veil`, `mantle`, `wrap`, `lining`, `hood`, `train`, `chiffon`,
+`gold`, and `sunstone`. Each mesh returns indexed groups by slot and caller-supplied finish
+descriptors for the game's own materials. The occlusion baker returns one darkening weight per
+receiver vertex, which the game can upload as a vertex attribute.

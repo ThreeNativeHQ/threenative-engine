@@ -11914,6 +11914,29 @@
     {
       "aliases": [],
       "constraints": [],
+      "example": "const occlusion = bakeLayerLight(tunic, [sunveil.mesh]);",
+      "importPath": "@threenative/metahuman/clothing",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "receiver.positions: Float32Array",
+        "receiver.indices: Uint32Array",
+        "layers: readonly ICoutureLayer[]",
+        "radius: number"
+      ],
+      "signature": "export function bakeLayerLight( receiver: ICoutureSurface, layers: readonly ICoutureLayer[], radius = 0.024, ): Float32Array { … }",
+      "situations": [
+        "shade a garment under an outer layer without adding material or renderer dependencies"
+      ],
+      "summary": "Bake soft, area-weighted occlusion from overlapping cloth into a per-vertex attribute.",
+      "supersedes": [],
+      "symbol": "bakeLayerLight"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
       "example": "clearLap(positions, surfaceTree, pinned);",
       "importPath": "@threenative/metahuman/clothing",
       "kind": "function",
@@ -11997,6 +12020,68 @@
       "summary": "Build the knife-pleated skirt geometry generator over the pencil-of-planes guide.",
       "supersedes": [],
       "symbol": "createSkirt"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const tunic = createSuntunic(body, { peplumDrop: 0.28, materials: { gold: { metalness: 0.8 } } });",
+      "importPath": "@threenative/metahuman/clothing",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "body.head: Vector3",
+        "body.spine: Vector3",
+        "body.pelvis: Vector3",
+        "body.positions: Float32Array",
+        "body.indices: Uint32Array",
+        "options.bodiceHeight?: number",
+        "options.shortsLength?: number",
+        "options.peplumDrop?: number",
+        "options.cascadeDrop?: number",
+        "options.flare?: number",
+        "options.pipingRadius?: number",
+        "options.medallionRadius?: number",
+        "options.materials?: Readonly<Partial<Record<CoutureSlot, ICoutureMaterial>>>"
+      ],
+      "signature": "export function createSuntunic(body: ICoutureBody, options: ISuntunicOptions = { … }",
+      "situations": ["cut a tunic over a neutral MHR body using caller-owned material finishes"],
+      "summary": "Generate a fitted, gathered suntunic with an eight-gore peplum and suspended cascade.",
+      "supersedes": [],
+      "symbol": "createSuntunic"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const sunveil = createSunveil(body, { longWrap: true }); sunveil.update(pose, 1 / 60);",
+      "importPath": "@threenative/metahuman/clothing",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "body.head: Vector3",
+        "body.spine: Vector3",
+        "body.pelvis: Vector3",
+        "body.positions: Float32Array",
+        "body.indices: Uint32Array",
+        "options.longWrap?: boolean",
+        "options.length?: number",
+        "options.width?: number",
+        "options.veilHeight?: number",
+        "options.trainDrop?: number",
+        "options.trainFlare?: number",
+        "options.physics?: Readonly<Partial<IWrapPhysics>>",
+        "options.pipingRadius?: number",
+        "options.medallionRadius?: number",
+        "options.materials?: Readonly<Partial<Record<CoutureSlot, ICoutureMaterial>>>"
+      ],
+      "signature": "export function createSunveil(body: ICoutureBody, options: ISunveilOptions = { … }",
+      "situations": ["fit a multilayer shawl and animate it from head, spine and pelvis poses"],
+      "summary": "Cut a rectangular sunveil with a cylindrical sliding wrap and voxel-coupled train.",
+      "supersedes": [],
+      "symbol": "createSunveil"
     },
     {
       "aliases": [],
