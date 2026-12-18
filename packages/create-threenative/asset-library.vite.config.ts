@@ -39,10 +39,7 @@ export default defineConfig({
     },
     rollupOptions: {
       external: (id) =>
-        id === "three" ||
-        id === "three/webgpu" ||
-        id.startsWith("three/addons/") ||
-        id.startsWith("@threenative/core"),
+        id === "three" || id === "three/webgpu" || id.startsWith("@threenative/core"),
     },
   },
 });
