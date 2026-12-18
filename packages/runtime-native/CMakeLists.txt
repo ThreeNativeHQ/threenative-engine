@@ -1734,6 +1734,7 @@ if(TN_ENABLE_METAHUMAN)
         src/metahuman/body_eval.cpp
         src/metahuman/head_tissue.cpp
         src/metahuman/hair_palette.cpp
+        src/metahuman/soft_tissue.cpp
         src/metahuman/extremities.cpp)
     # Share the portable engine math with the optional legacy-host rig.
     add_library(threenative-native-metahuman-rig STATIC
@@ -1748,10 +1749,10 @@ if(TN_ENABLE_METAHUMAN)
     target_include_directories(threenative-native-metahuman-rig PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     # Match TypeScript reduction order on CPUs with FMA.
     if(MSVC)
-        set_source_files_properties(src/metahuman/body_eval.cpp src/metahuman/head_tissue.cpp src/metahuman/extremities.cpp src/metahuman/hair_palette.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict")
+        set_source_files_properties(src/metahuman/body_eval.cpp src/metahuman/head_tissue.cpp src/metahuman/extremities.cpp src/metahuman/hair_palette.cpp src/metahuman/soft_tissue.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict")
         target_compile_options(threenative-native-metahuman-rig PRIVATE /fp:strict)
     else()
-        set_source_files_properties(src/metahuman/body_eval.cpp src/metahuman/head_tissue.cpp src/metahuman/extremities.cpp src/metahuman/hair_palette.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+        set_source_files_properties(src/metahuman/body_eval.cpp src/metahuman/head_tissue.cpp src/metahuman/extremities.cpp src/metahuman/hair_palette.cpp src/metahuman/soft_tissue.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
         target_compile_options(threenative-native-metahuman-rig PRIVATE -ffp-contract=off)
     endif()
 endif()

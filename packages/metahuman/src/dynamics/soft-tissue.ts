@@ -124,13 +124,16 @@ function solver(c: ReturnType<typeof makeCage>) {
   const mid = vec();
   const lateral = vec();
   const up = vec();
-  function step(dt: number, q: Quaternion, t: Vector3, settle: boolean) {
-    const drag = 1 - Math.exp(-(settle ? 48 : c.damping) * dt);
+  function setFrame(q: Quaternion, t: Vector3) {
     normal.copy(c.normal).applyQuaternion(q);
     lateral.set(c.sign, 0, 0).applyQuaternion(q);
     up.set(0, 1, 0).applyQuaternion(q);
     origin.copy(c.root).applyQuaternion(q).add(t);
     mid.copy(t);
+  }
+  function step(dt: number, q: Quaternion, t: Vector3, settle: boolean) {
+    const drag = 1 - Math.exp(-(settle ? 48 : c.damping) * dt);
+    setFrame(q, t);
     for (let i = 0; i < nodes.length; i++) {
       const p = nodes[i] as (typeof nodes)[number];
       const g = goal[i] as (typeof goal)[number];
@@ -200,6 +203,7 @@ function solver(c: ReturnType<typeof makeCage>) {
   }
   return {
     reset,
+    setFrame,
     step,
     finish,
     offsets,
@@ -219,6 +223,54 @@ function solver(c: ReturnType<typeof makeCage>) {
 // Limit the contact radii to their authored clearance at rest.
 function pair(cages: readonly [ReturnType<typeof makeCage>, ReturnType<typeof makeCage>]) {
   const sims = [solver(cages[0]), solver(cages[1])] as const;
+  const vectors = sims.flatMap((s) => [...s.goal, ...s.nodes.flatMap((p) => [p.pos, p.velocity])]);
+  const host = (
+    globalThis as typeof globalThis & {
+      readonly __THREENATIVE_NATIVE__?: {
+        readonly metahuman?: {
+          readonly softTissue?: {
+            step(
+              cages: Float64Array,
+              state: Float64Array,
+              poses: Float64Array,
+              reset: boolean,
+            ): ArrayBuffer;
+          };
+        };
+      };
+    }
+  ).__THREENATIVE_NATIVE__;
+  const native = host?.metahuman?.softTissue;
+  if (host !== undefined && typeof native?.step !== "function")
+    throw new Error("TN_NATIVE_SOFT_TISSUE_MISSING: build the runtime with TN_ENABLE_METAHUMAN");
+  const tables =
+    native &&
+    Float64Array.from(
+      cages.flatMap((c) => [
+        ...c.root.toArray(),
+        ...c.normal.toArray(),
+        c.height,
+        c.mu,
+        c.damping,
+        c.gravity,
+        c.support,
+        c.lowerSupport,
+        ...c.rest.flatMap((v) => v.toArray()),
+      ]),
+    );
+  const state = native && new Float64Array(vectors.length * 3);
+  const rotation = new Quaternion();
+  const translation = vec();
+  function nativeStep(poses: Float64Array, reset: boolean) {
+    if (!native || !tables || !state) throw new Error("Missing native tissue tables");
+    if (!reset) vectors.forEach((v, i) => v.toArray(state, i * 3));
+    const next = new Float64Array(native.step(tables, state, poses, reset));
+    vectors.forEach((v, i) => v.fromArray(next, i * 3));
+    const last = poses.length - 8;
+    rotation.fromArray(poses, last + 1);
+    translation.fromArray(poses, last + 5);
+    for (const s of sims) s.setFrame(rotation, translation);
+  }
   type Particle = (typeof sims)[0]["nodes"][number];
   const contacts: {
     a: Particle;
@@ -249,11 +301,38 @@ function pair(cages: readonly [ReturnType<typeof makeCage>, ReturnType<typeof ma
     for (const s of sims) s.projectContact();
     for (const s of sims) s.finish(dt);
   }
+  function advance(
+    dt: number,
+    count: number,
+    fromQ: Quaternion,
+    toQ: Quaternion,
+    fromT: Vector3,
+    toT: Vector3,
+  ) {
+    const poses = native && new Float64Array(count * 8);
+    for (let i = 1; i <= count; i++) {
+      rotation.slerpQuaternions(fromQ, toQ, i / count);
+      translation.lerpVectors(fromT, toT, i / count);
+      if (poses) {
+        const offset = (i - 1) * 8;
+        poses[offset] = dt;
+        rotation.toArray(poses, offset + 1);
+        translation.toArray(poses, offset + 5);
+      } else {
+        step(dt, rotation, translation);
+      }
+    }
+    if (poses) nativeStep(poses, false);
+  }
   function reset(q: Quaternion, t: Vector3) {
+    if (native) {
+      nativeStep(Float64Array.of(1 / 180, ...q.toArray(), ...t.toArray()), true);
+      return;
+    }
     for (const s of sims) s.reset(q, t);
     for (let i = 0; i < 50; i++) step(1 / 180, q, t, true);
   }
-  return { reset, step, sims };
+  return { reset, advance, sims, vectors };
 }
 function transfer(
   c: ReturnType<typeof makeCage>,
@@ -300,8 +379,6 @@ export class SoftTissue3D {
   private readonly vectors;
   private readonly lastQ = new Quaternion();
   private readonly lastT = vec();
-  private readonly rotation = new Quaternion();
-  private readonly translation = vec();
   private last = Number.NaN;
   private direction = 0;
   private readonly length;
@@ -389,13 +466,7 @@ export class SoftTissue3D {
     this.upright = [this.system.sims[0].offsets(), this.system.sims[1].offsets()].map((delta) =>
       delta.map((v) => v.clone()),
     );
-    this.vectors = [
-      this.lastT,
-      ...this.system.sims.flatMap((s) => [
-        ...s.goal,
-        ...s.nodes.flatMap((p) => [p.pos, p.velocity]),
-      ]),
-    ];
+    this.vectors = [this.lastT, ...this.system.vectors];
   }
   /** Add the upright rest preload to a fresh copy of the fitted body. */
   settle(positions: Float32Array) {
@@ -436,11 +507,7 @@ export class SoftTissue3D {
     } else if (dt > 0) {
       this.direction = Math.sign(elapsed);
       const count = Math.max(1, Math.ceil(dt * 180 - 1e-6));
-      for (let i = 1; i <= count; i++) {
-        this.rotation.slerpQuaternions(this.lastQ, q, i / count);
-        this.translation.lerpVectors(this.lastT, translation, i / count);
-        this.system.step(dt / count, this.rotation, this.translation);
-      }
+      this.system.advance(dt / count, count, this.lastQ, q, this.lastT, translation);
     }
     for (const [i, cage] of this.cages.entries())
       transfer(

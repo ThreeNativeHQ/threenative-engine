@@ -493,3 +493,18 @@ and its centre in the three W channels.
 passed 18 palettes on Linux V8 at the texture upload boundary. Every
 channel matched both the TypeScript reference and Chromium WebGPU
 texture readback within 0.000002.
+
+## PRD-1016 soft-tissue XPBD
+
+With `TN_ENABLE_METAHUMAN`, the desktop host exposes
+`__THREENATIVE_NATIVE__.metahuman.softTissue.step`. `SoftTissue3D` supplies
+the bilateral cage geometry, solver state and interpolated joint poses.
+The C++ solver advances 48 tetrahedra per side and returns the state used
+by the same skin transfer and snapshot API as the TypeScript solver. A
+native host without the binding reports `TN_NATIVE_SOFT_TISSUE_MISSING`.
+
+`node packages/runtime-native/scripts/verify-desktop-metahuman.mjs` passed
+on Linux V8 for both breast and glute cages. It compared all cage vertices
+across 180 substeps per cage pair, with a maximum error of
+`5.413e-12 mm`. Skin displacement, seek, snapshot replay, and malformed
+input rejection were also checked.

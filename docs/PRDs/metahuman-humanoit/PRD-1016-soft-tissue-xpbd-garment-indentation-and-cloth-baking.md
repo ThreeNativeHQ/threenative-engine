@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1016 — Tetrahedral Soft-Tissue XPBD, Garment Pressure & CUDA Cloth Bake
 
-**Status:** TypeScript wave verified. Desktop wave pending.
+**Status:** Soft-tissue desktop parity and TypeScript dynamics verified. Cloth baker pending.
 **Priority:** P2 — Absorbs Neo-Hookean XPBD soft-tissue cages, garment elastic-band indentation with 2-level Phong adaptive subdivision, and a clean CUDA+Metal+CPU offline cloth-baking pipeline.
 **Complexity:** 8 (HIGH) — 11+ implementation files (+3), 180 Hz Neo-Hookean tet XPBD + 2-level Phong contact subdivision + Bernstein swept-fold anti-inversion (+2), cross-platform C++/CUDA/Metal/WebGPU cloth baking (`TN_ENABLE_CLOTH_BAKE_CUDA`) (+2), GPL `nedo-blender` clean-room replacement (+1). Risk override: Must NEVER vendor GPL-3.0 `nedo-blender` or inflate core `webEngineBytes`.
 **Owner:** unassigned
@@ -42,7 +42,7 @@ Absorb soft-tissue dynamics and garment pressure into `@threenative/metahuman/dy
 
 | Capability | Reachable consumer/trigger | Replaces / disposition | Evidence |
 | --- | --- | --- | --- |
-| `@threenative/metahuman/dynamics` (`SoftTissue3D`, `createDynamics`) | Body evaluation stages `shapeTorso`/`poseTorso`, `PRD-1015` garments, `PRD-1017` motion | Fulfills `PRD-243` deferred tetrahedral soft-tissue volume solver | AC-1 / Phase 1–2 |
+| `@threenative/metahuman/dynamics` (`SoftTissue3D`, `createDynamics`) | Body evaluation stages `shapeTorso`/`poseTorso`, `PRD-1015` garments, `PRD-1017` motion | Fulfills `PRD-243` deferred tetrahedral soft-tissue volume solver | AC-1 / Phase 1–2. Desktop `SoftTissue3D` calls `metahuman.softTissue.step`. |
 | Clean-room WebGPU + C++/CUDA cloth baker CLI & worker | Tailored/pleated garment rest & 50-key motion pre-bakes (`0.01 mm` Int16 cache) | Replaces Humanoit `nedo-blender` GPL setup + local Companion HTTP baker | AC-2 / Phase 3 |
 
 ## Decisions
@@ -53,11 +53,11 @@ Absorb soft-tissue dynamics and garment pressure into `@threenative/metahuman/dy
 ## Execution Phases
 
 #### Phase 1: `SoftTissue3D` Neo-Hookean 48-tet XPBD cages (TS + native C++ parity)
-**Status:** TypeScript verified. Native parity deferred to the desktop wave.
+**Status:** TypeScript and Linux desktop V8 parity verified.
 **Files:** `packages/metahuman/src/dynamics/{soft-tissue,tissue,torso}.ts`, `packages/runtime-native/src/metahuman/soft_tissue.cpp`, `packages/metahuman/__tests__/soft-tissue-xpbd.spec.ts`.
 **Implementation:** Port stable Neo-Hookean XPBD (`2×2` coupled deviatoric+hydrostatic solve, `48` tets/side, unilateral chest/midline/inferior/inter-cage contacts, Gaussian RBF binding, upright preload subtraction, `180 Hz` substepping, snapshot/restore) in TypeScript and native C++ (`TN_ENABLE_METAHUMAN`).
 - [x] Under 3-second vertical jump + torso twist impulses, breast (`spine_04`) and glute (`pelvis`) 48-tet cages conserve volume within `<= 2%`, maintain zero midline inter-cage interpenetration, and restore identically from snapshots. proof: `pnpm exec vitest run packages/metahuman/__tests__/soft-tissue-xpbd.spec.ts` — 3 passed.
-- [ ] Native C++ `SoftTissue3D` matches JS cage vertex trajectories within `<= 0.05 mm` across `180` substeps under `verify-desktop-metahuman`. proof: `node packages/runtime-native/scripts/verify-desktop-metahuman.mjs` — Deferred to the desktop wave.
+- [x] Native C++ `SoftTissue3D` matches JS cage vertex trajectories within `<= 0.05 mm` across `180` substeps under `verify-desktop-metahuman`. proof: `node packages/runtime-native/scripts/verify-desktop-metahuman.mjs` — 2 bilateral cage pairs passed (180 substeps per pair, maximum error `5.413e-12 mm`), including native seek and snapshot replay.
 
 #### Phase 2: Garment indentation, `240 Hz` grip drag, Phong contact subdivision & `0x32444855` cache
 **Status:** TypeScript verified.
@@ -75,5 +75,5 @@ Absorb soft-tissue dynamics and garment pressure into `@threenative/metahuman/dy
 
 ## Acceptance criteria
 
-- [ ] AC-1 [local]: `SoftTissue3D` 48-tet Neo-Hookean XPBD, garment indentation (`15 mm` saturation cap), 2-level viewport-only Phong subdivision, and `0x32444855` cache pass unit and native C++ parity checks cleanly. proof: `pnpm exec vitest run packages/metahuman/__tests__/soft-tissue-xpbd.spec.ts packages/metahuman/__tests__/dynamics-pressure.spec.ts && node packages/runtime-native/scripts/verify-desktop-metahuman.mjs` — TypeScript specs passed (6 tests). Native C++ parity deferred to the desktop wave.
+- [x] AC-1 [local]: `SoftTissue3D` 48-tet Neo-Hookean XPBD, garment indentation (`15 mm` saturation cap), 2-level viewport-only Phong subdivision, and `0x32444855` cache pass unit and native C++ parity checks cleanly. proof: `pnpm exec vitest run packages/metahuman/__tests__/soft-tissue-xpbd.spec.ts packages/metahuman/__tests__/dynamics-pressure.spec.ts && node packages/runtime-native/scripts/verify-desktop-metahuman.mjs` — 6 TypeScript tests and 2 Linux V8 cage trajectories passed.
 - [ ] AC-2 [local]: Clean-room cloth baker (WebGPU XPBD + cross-platform `std::thread`/CUDA BVH with zero GPL code) produces valid zero-crossing, Bernstein swept-fold-free `0.01 mm` Int16 drapes and passes `pnpm budgets`. proof: `pnpm exec vitest run packages/metahuman/__tests__/cloth-bake.spec.ts && pnpm budgets` — Deferred with Phase 3.

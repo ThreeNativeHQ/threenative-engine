@@ -438,7 +438,8 @@ int main(int argc, char **argv) {
   report.clear();
   if (!engine->evalScript(mhrScript.c_str(), "metahuman_mhr_proof.js") ||
       engine->hasException() || report.find("MHR parity passed") != 0 ||
-      report.find("\nnative metahuman RBF/PBIK parity passed") == std::string::npos) {
+      report.find("\nnative metahuman RBF/PBIK parity passed") == std::string::npos ||
+      report.find("\nnative metahuman soft-tissue XPBD parity passed") == std::string::npos) {
       std::cerr << "the MHR parity script did not reach its report";
       if (engine->hasException())
           std::cerr << ": " << engine->getException();

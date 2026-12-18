@@ -76,6 +76,7 @@ ${log}`);
     "head tissue/RBF parity",
     "extremity articulation/contact parity",
     "RBF/PBIK parity",
+    "soft-tissue XPBD parity",
   ]) {
     if (!log.includes(`native metahuman ${proof} passed`))
       throw new Error(`native ${proof} did not report a pass:\n${log}`);

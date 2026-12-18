@@ -14,6 +14,7 @@
 #include "head_tissue.h"
 #include "mhr_solver.h"
 #include "rig_pbik.h"
+#include "soft_tissue.h"
 
 #include "mystral/js/engine.h"
 #include "tn_riglogic.h"
@@ -315,6 +316,24 @@ void installExtremities(js::Engine* engine, js::JSValueHandle metahumanHost) {
     engine->setProperty(metahumanHost, "extremities", host);
 }
 
+void installSoftTissue(js::Engine* engine, js::JSValueHandle metahumanHost) {
+    constexpr auto error = "TN_NATIVE_SOFT_TISSUE_ARGUMENT";
+    const auto host = engine->newObject();
+    engine->setProperty(host, "step", engine->newFunction("step", [engine](void*, const std::vector<js::JSValueHandle>& args) {
+        if (args.size() != 4 || !engine->isBoolean(args[3]))
+            return fail(engine, "TN_NATIVE_SOFT_TISSUE_ARGUMENT: expected cages, state, substeps and reset");
+        const bool reset = engine->toBoolean(args[3]);
+        return callTypedBuffers<double, double, double>(
+            engine, args, {"Float64Array", "Float64Array", "Float64Array"}, error,
+            [&](auto cages, auto state, auto poses) {
+                const auto result = soft_tissue::step(cages, state, poses, reset);
+                return engine->newArrayBuffer(reinterpret_cast<const uint8_t*>(result.data()),
+                                              result.size() * sizeof(double));
+            });
+    }));
+    engine->setProperty(metahumanHost, "softTissue", host);
+}
+
 void installRig(js::Engine* engine, js::JSValueHandle metahumanHost) {
     auto host = engine->newObject();
     engine->setProperty(host, "requiresZeroOffset",
@@ -585,6 +604,7 @@ bool initializeNativeMetaHumanBindings(js::Engine *engine) {
   installBody(engine, metahumanHost);
   installHead(engine, metahumanHost);
   installExtremities(engine, metahumanHost);
+  installSoftTissue(engine, metahumanHost);
   installRig(engine, metahumanHost);
   engine->setProperty(nativeHost, "metahuman", metahumanHost);
   return engine->setGlobalProperty("__THREENATIVE_NATIVE__", nativeHost);
@@ -597,6 +617,7 @@ bool initializeNativeBodyWorkerBindings(js::Engine* engine) {
     installBody(engine, metahumanHost);
     installHead(engine, metahumanHost);
     installExtremities(engine, metahumanHost);
+    installSoftTissue(engine, metahumanHost);
     installRig(engine, metahumanHost);
     engine->setProperty(nativeHost, "metahuman", metahumanHost);
     return engine->setGlobalProperty("__THREENATIVE_NATIVE__", nativeHost);
