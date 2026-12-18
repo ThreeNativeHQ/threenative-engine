@@ -1,20 +1,30 @@
 // The Dev Dashboard shell (PRD-918): the side menu and which section shows. Asset Library,
 // Animations and Stage / Bundler are the library workbench in three modes; Settings, Performance &
 // Health and Playtests are their own panels, built the first time they open.
+import { mountCloth } from "./cloth.js";
 import { mountPerformance } from "./performance.js";
 import { mountPlaytests } from "./playtests.js";
 import { mountSettings } from "./settings.js";
 
-export type Section = "assets" | "animations" | "stage" | "settings" | "performance" | "playtests";
+export type Section =
+  | "assets"
+  | "animations"
+  | "stage"
+  | "cloth"
+  | "settings"
+  | "performance"
+  | "playtests";
 const SECTIONS: readonly Section[] = [
   "assets",
   "animations",
   "stage",
+  "cloth",
   "settings",
   "performance",
   "playtests",
 ];
 const PANELS: Partial<Record<Section, (root: HTMLElement, api: string) => void>> = {
+  cloth: mountCloth,
   settings: mountSettings,
   performance: mountPerformance,
   playtests: mountPlaytests,

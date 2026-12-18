@@ -40,6 +40,7 @@ import {
   type ISkinnedSoftBody3DOptions,
   type SoftBodyResetCause,
   createSkinnedCloth,
+  resolveClothOptions,
 } from "./softbody-skinned.js";
 import {
   type IClothReferenceOptions,
@@ -378,6 +379,9 @@ function clothPass(options: {
  * @override extremeDeformationEdgeRatio resets the cloth when an edge stretches past this ratio (off, as in Unreal); needs readbackEveryFrames
  * @override stretchStiffness (1), bendStiffness (0.25), damping (≈0.603 /s, Chaos 0.01 per 60 Hz step), drag and lift (0.035, Chaos per-triangle), fluidDensity (1.225), density (0.35 kg/m²), tetherSlack (0), colliderThickness (0.01 m), friction (0.8), tethers (true), hideSource (true)
  * @example const cape = ctx.add(new SoftBody3D(capeSkinnedMesh, { cloth: "color.r" }));
+ * @situation tune a cape in the Dev Dashboard Cloth Lab and ship its settings with the model
+ * @override fromUserData (or no options at all) reads the Cloth Lab's export from the mesh's userData.tn_cloth, which Blender writes into the glTF node's extras
+ * @example const cape = ctx.add(new SoftBody3D(capeSkinnedMesh)); // settings and cloth bones come from capeSkinnedMesh.userData.tn_cloth
  */
 export class SoftBody3D extends Mesh<BufferGeometry, NodeMaterial> implements IComputeDriven {
   readonly processCadence = "fixed" as const;
@@ -401,9 +405,12 @@ export class SoftBody3D extends Mesh<BufferGeometry, NodeMaterial> implements IC
 
   constructor(mesh: Mesh, options: ISoftBody3DOptions);
   constructor(mesh: SkinnedMesh, options?: ISkinnedSoftBody3DOptions);
-  constructor(mesh: Mesh, input: ISoftBody3DOptions | ISkinnedSoftBody3DOptions = {}) {
+  constructor(mesh: Mesh, input?: ISoftBody3DOptions | ISkinnedSoftBody3DOptions) {
     if ((mesh as SkinnedMesh).isSkinnedMesh === true) {
-      const skinnedOptions = input as ISkinnedSoftBody3DOptions;
+      const skinnedOptions = resolveClothOptions(
+        mesh as SkinnedMesh,
+        input as ISkinnedSoftBody3DOptions | undefined,
+      );
       const material = nodeMaterial(mesh);
       const skinned = createSkinnedCloth(mesh as SkinnedMesh, skinnedOptions);
       const unique = skinned.originalToUnique.element(vertexIndex);
@@ -444,7 +451,7 @@ export class SoftBody3D extends Mesh<BufferGeometry, NodeMaterial> implements IC
       this.addEventListener("removed", this.#onRemoved);
       return;
     }
-    const options = input as ISoftBody3DOptions;
+    const options = (input ?? {}) as ISoftBody3DOptions;
     const topology = buildClothTopology(mesh.geometry, options);
     const gravity = vector("gravity", options.gravity);
     const wind = vector("wind", options.wind);
