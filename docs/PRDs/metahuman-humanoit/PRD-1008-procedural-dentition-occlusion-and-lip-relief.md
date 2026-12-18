@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1008 — Procedural 28-Crown Dentition, Occlusion & Lip Relief
 
-**Status:** NOT STARTED
+**Status:** PARTIAL — TypeScript dentition and oral surface wave. Browser and native playtests and personal lip mapping remain.
 **Priority:** P2 — Delivers procedural 28-crown anatomical dentition, runtime jaw-occlusion/tongue fitting, and personal lip contour/relief unwrapping on top of PRD-1007.
 **Complexity:** 6 (MEDIUM) — 11+ files (+3), 128×128 triangle-triangle bite occlusion + 31-column lip-map solver (+2), MediaPipe vision + optional external relief hook (+1). Risk override: none.
 **Owner:** unassigned
@@ -54,27 +54,30 @@ Split cleanly along [Charter §5b](../../architecture/CHARTER.md) into mechanism
 ## Execution Phases
 
 #### Phase 1: 28-crown anatomical dentition, 128² occlusal contact & tongue corridor
-**Status:** NOT STARTED
+**Status:** COMPLETE — TypeScript dentition and jaw mechanics.
 **Files:** `packages/metahuman/src/head/dentition/{dentition,occlusal,occlusion,gingival-contact,dental-frame,dental-identity,dental-color,teeth,tongue-fit,index}.ts`, `packages/metahuman/__tests__/dentition.spec.ts`.
 **Implementation:** Port the 28-crown generator, 448-step gingiva, pharyngeal curtain, 128×128 triangle-triangle bite occlusion + runtime `slidingContact`, 72×72×48 gingival proximity hash, 3-vertex rigid jaw tracker, and 22-pass Laplacian tongue corridor fitter.
-- [ ] Generated 28-crown arch exhibits zero occlusal triangle-triangle interpenetration after intrusion + runtime excursion sliding, and keeps animated tongue within the lingual corridor across `jawOpen` `0..1`. proof: `pnpm exec vitest run packages/metahuman/__tests__/dentition.spec.ts`
-- [ ] 6 dental smile presets + gingival plaque proximity map execute deterministically across repeated resets with stable fixed topology counts. proof: `pnpm exec vitest run packages/metahuman/__tests__/dentition.spec.ts`
+- [x] Generated 28-crown arch exhibits zero occlusal triangle-triangle interpenetration after intrusion + runtime excursion sliding, and keeps animated tongue within the lingual corridor across `jawOpen` `0..1`. proof: `pnpm exec vitest run packages/metahuman/__tests__/dentition.spec.ts` — 4 passed.
+- [x] 6 dental smile presets + gingival plaque proximity map execute deterministically across repeated resets with stable fixed topology counts. proof: `pnpm exec vitest run packages/metahuman/__tests__/dentition.spec.ts` — 4 passed.
 
 #### Phase 2: Generated TSL oral/enamel shader, 28-sphere crown shadows & 512² glTF baker
-**Status:** NOT STARTED
+**Status:** PARTIAL — TypeScript oral material, moving crown shadows and portable baker. Runtime captures are deferred.
 **Files:** `packages/create-threenative/templates/starter/src/render/character/teeth.ts`, `packages/metahuman/src/head/dentition/{enamel-export,crown-shadows}.ts`, `packages/metahuman/__tests__/enamel-export.spec.ts`, `examples/metahuman-oral/`.
 **Implementation:** Author editable `teeth.ts` TSL shader (enamel striae, dentin-glaze, sulcus shading, elliptical `oralLight()`, 28-sphere crown shadow), add `enamel-export.ts` 512² PNG/glTF baker, and qualify in WebGPU and desktop native playtests.
-- [ ] Portable 512² glTF enamel/gingiva bake emits valid albedo, normal, and roughness buffers matching live TSL oral shading, and passes `check-core-boundary` template lint. proof: `pnpm exec vitest run packages/metahuman/__tests__/enamel-export.spec.ts && pnpm budgets`
+- [x] Portable 512² glTF enamel/gingiva bake emits valid albedo, normal, and roughness buffers matching live TSL oral shading, and passes `check-core-boundary` template lint. proof: `pnpm exec vitest run packages/metahuman/__tests__/enamel-export.spec.ts && pnpm budgets` — 3 passed, budgets exit 0.
 - [ ] Browser WebGPU and native desktop playtests capture open-mouth (`jawOpen = 0.7`) oral shading with active `oralLight` aperture occlusion and non-zero crown shadow attenuation. proof: `node packages/playtest/dist/runner/cli.js examples/metahuman-oral/playtests/oral.playtest.json --browser-recipe webgpu`
+  Deferred by the wave brief. The later runtime wave owns the oral example, browser and desktop captures, and visual judgment.
 
 #### Phase 3: Lip contour detector, 23-station solver & `lip1:` surface unwrapper
-**Status:** NOT STARTED
+**Status:** NOT STARTED — Personal lip mapping is assigned to a later wave.
 **Files:** `packages/metahuman/src/head/lips/{detect,fit-projection,fit,map,registration,surface,preview,export,recipe,index}.ts`, `packages/metahuman/__tests__/lips-fit-map.spec.ts`.
 **Implementation:** Port portrait MediaPipe + chromatic mouth-crop detector with 31-column rim refinement, 23-station orthographic contour solver with 4-pose `motionGuard`, 512×256 `lip1:` unwrap/registration/surface decomposition, 3-pass closed-loop color refiner, optional `ILipReliefProvider` high-pass hook, and PNG+JSON ZIP exporter.
 - [ ] Synthetic open-mouth and closed-mouth test crops trigger chromatic detection (`open` classification accurate without splitting on teeth), converge lip sliders without folds across 4 `motionGuard` poses, and produce valid `lip1:` 512×256 RGBA8 buffers. proof: `pnpm exec vitest run packages/metahuman/__tests__/lips-fit-map.spec.ts`
+  Deferred to the personal lip mapping wave.
 - [ ] ZIP export contains valid `height.png`, `+Y` `normal.png`, `pigment-variation.png`, `roughness.png`, `wetness.png`, and `material.json` with zero source photo bytes. proof: `pnpm exec vitest run packages/metahuman/__tests__/lips-fit-map.spec.ts`
+  Deferred to the personal lip mapping wave.
 
 ## Acceptance criteria
 
-- [ ] AC-1 [local]: 28-crown dentition + 128² occlusal clearance + tongue corridor + 512² enamel glTF baker + `teeth.ts` TSL shader pass unit checks and render non-clipping jaws in browser WebGPU and native desktop playtests. proof: `pnpm exec vitest run packages/metahuman/__tests__/dentition.spec.ts packages/metahuman/__tests__/enamel-export.spec.ts && node packages/playtest/dist/runner/cli.js examples/metahuman-oral/playtests/oral.playtest.json --target desktop` — Evidence: pending.
-- [ ] AC-2 [local]: Personal lip detector (`MediaPipe` + chromatic fallback), contour solver, and `lip1:` surface estimator pass roundtrip and ZIP export verification cleanly. proof: `pnpm exec vitest run packages/metahuman/__tests__/lips-fit-map.spec.ts && pnpm typecheck && pnpm budgets` — Evidence: pending.
+- [ ] AC-1 [local]: 28-crown dentition + 128² occlusal clearance + tongue corridor + 512² enamel glTF baker + `teeth.ts` TSL shader pass unit checks and render non-clipping jaws in browser WebGPU and native desktop playtests. proof: `pnpm exec vitest run packages/metahuman/__tests__/dentition.spec.ts packages/metahuman/__tests__/enamel-export.spec.ts && node packages/playtest/dist/runner/cli.js examples/metahuman-oral/playtests/oral.playtest.json --target desktop` — Unit coverage passes for the TypeScript wave (7 tests). The later runtime wave owns browser and desktop playtests.
+- [ ] AC-2 [local]: Personal lip detector (`MediaPipe` + chromatic fallback), contour solver, and `lip1:` surface estimator pass roundtrip and ZIP export verification cleanly. proof: `pnpm exec vitest run packages/metahuman/__tests__/lips-fit-map.spec.ts && pnpm typecheck && pnpm budgets` — Deferred to the personal lip mapping wave.

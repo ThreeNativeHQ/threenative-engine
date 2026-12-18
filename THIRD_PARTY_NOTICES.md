@@ -684,3 +684,9 @@ pivoted RBF factorization used by the TypeScript evaluator.
 The Humanoit MIT notice above covers PRD-1011's adaptations at `577032eaa`
 of procedural eye atlas, eyelid motion, brow and lash geometry, lip relief,
 and makeup painters. The eyelash pigment model is an independent implementation.
+
+## Humanoit (dentition and oral surface)
+
+The Humanoit MIT notice above covers PRD-1008's TypeScript adaptations of
+Humanoit commit `577032eaa`. These include the anatomical crowns, bite-plane
+contact, gingival contact, jaw and tongue fitting, enamel atlas and crown shadows.

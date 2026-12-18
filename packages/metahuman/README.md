@@ -449,3 +449,24 @@ Use the same millimetre centre for `buildCornealSphere` and the material's
 `centreMm`. Assign `eyeMotion`'s pupil output to the material's live pupil uniform and
 assign the 33 results of `sampleEyeLids` to `eye.lids.value`.
 `createMakeupMask` uploads the R or RG masks from `paintMakeup`.
+
+### Procedural dentition
+
+Import `buildDentition`, `trackDentalJaws`, and `fitTongue` from
+`@threenative/metahuman/head/dentition`. Build the indexed arches once per
+identity edit. Pass the head sculpt's neutral `open` positions and three
+non-crown FACE vertex IDs for each of `FACIAL_C_TeethUpper` and
+`FACIAL_C_TeethLower` to `trackDentalJaws`. For each evaluated head frame,
+call `tracker.pose(frame.positions, dentition)` and apply the resulting jaw
+matrices to the corresponding vertex ranges. Pass the raw animated lower
+matrix and the solved matrices to `fitTongue` with the animated oral positions
+and their local triangle indices and tooth UVs. Mouth coordinates are in metres.
+
+`createDentalSurface(dentition)` prepares the indexed mesh and its 512² pigment,
+normal and roughness maps. Pass the surface to the starter's
+`src/render/character/teeth.ts` material factory, together with a lip aperture
+and the spheres from `createCrownShadows(dentition)`. Update the surface and
+spheres with the same solved matrices via their `pose(jaws)` methods. The
+aperture, spheres and posed geometry all use the same head-local coordinates.
+`bakeEnamelGlb(surface)` embeds those surface maps and vertex colors in a GLB.
+Call `surface.dispose()` to release the geometry and textures when finished.

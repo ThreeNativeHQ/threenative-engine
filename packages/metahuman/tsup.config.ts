@@ -16,6 +16,7 @@ export default defineConfig({
     "src/head/index.ts",
     "src/extremities/index.ts",
     "src/head/portrait/index.ts",
+    "src/head/dentition/index.ts",
   ],
   format: ["esm"],
   target: "es2022",

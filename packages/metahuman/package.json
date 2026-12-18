@@ -71,6 +71,10 @@
     "./head/portrait": {
       "types": "./dist/head/portrait/index.d.ts",
       "import": "./dist/head/portrait/index.js"
+    },
+    "./head/dentition": {
+      "types": "./dist/head/dentition/index.d.ts",
+      "import": "./dist/head/dentition/index.js"
     }
   },
   "publishConfig": {
