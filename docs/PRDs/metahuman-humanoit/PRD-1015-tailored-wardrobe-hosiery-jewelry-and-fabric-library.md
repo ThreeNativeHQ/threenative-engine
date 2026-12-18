@@ -35,7 +35,7 @@ Absorb all wardrobe builders, hosiery/jewelry systems, custom GLB conforming, an
 ## Non-Goals
 
 - 2D pattern meshing, knife pleats, `.zmod`/`.zfab`, and draped couture (`suntunic`/`sunveil`) ([PRD-1014](../done/PRD-1014-2d-pattern-drafting-pleating-and-draped-couture.md)).
-- Offline/Companion NeDO cloth bake solver & tetrahedral breast/glute physics ([PRD-1016](PRD-1016-soft-tissue-xpbd-garment-indentation-and-cloth-baking.md)).
+- Offline/Companion NeDO cloth bake solver & tetrahedral breast/glute physics ([PRD-1016](../done/PRD-1016-soft-tissue-xpbd-garment-indentation-and-cloth-baking.md)).
 - Importing Sakura Rabbit PSDs/masks or Gemini After Hours private textile PNGs.
 
 ## Integration Ledger

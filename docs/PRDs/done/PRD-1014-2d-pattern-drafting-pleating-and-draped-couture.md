@@ -34,7 +34,7 @@ Split cleanly between reusable `SoftBody3D` enhancements in `@threenative/core` 
 ## Non-Goals
 
 - Tailored 3D jacket/sweater/cargo/shoe builders, hosiery tears, and 11 fabric TSL shaders ([PRD-1015](../metahuman-humanoit/PRD-1015-tailored-wardrobe-hosiery-jewelry-and-fabric-library.md)).
-- Offline/Companion NeDO cloth baking and tetrahedral breast/glute XPBD cages ([PRD-1016](../metahuman-humanoit/PRD-1016-soft-tissue-xpbd-garment-indentation-and-cloth-baking.md)).
+- Offline/Companion NeDO cloth baking and tetrahedral breast/glute XPBD cages ([PRD-1016](PRD-1016-soft-tissue-xpbd-garment-indentation-and-cloth-baking.md)).
 - Interactive DOM SVG 2D pattern canvas editor UI (`live-studio` / calibrator scope in [PRD-1020](../metahuman-humanoit/PRD-1020-character-mcp-headless-recipes-calibrator-and-studio-handoff.md)).
 
 ## Integration Ledger
