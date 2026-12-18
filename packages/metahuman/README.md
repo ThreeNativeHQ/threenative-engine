@@ -273,6 +273,12 @@ decode UHP1 and sample its CPU reference. Each station occupies three RGBA32F te
 Their XYZ channels contain the width axis, binormal and tangent, respectively. Their W
 channels hold the centre's XYZ coordinates in portrait space.
 
+On browser WebGPU, call `await createPortraitPaletteCompute(device, pose)` to upload the
+compact pose once. Call `palette.dispatch(elapsedSeconds)` before submitting draws on the
+same queue. Bind `palette.texture` as an unfilterable float texture and read each station
+with `textureLoad`. Call `palette.dispose()` when the groom is unloaded. On desktop native,
+use `expandPortraitPalette` for CPU sampling.
+
 ### meshoptimizer simplifier licence
 
 MIT License

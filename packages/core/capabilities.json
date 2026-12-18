@@ -13420,6 +13420,41 @@
     },
     {
       "aliases": [],
+      "constraints": [
+        "dispatch on the browser WebGPU device used by the draws that sample the texture"
+      ],
+      "example": "const palette = await createPortraitPaletteCompute(device, pose); palette.dispatch(elapsedSeconds);",
+      "importPath": "@threenative/metahuman/hair",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "device: GPUDevice",
+        "pose.data: Uint16Array",
+        "pose.index: Uint32Array",
+        "pose.origin: number[]",
+        "pose.step: number[]",
+        "pose.locks: number",
+        "pose.stations: number",
+        "pose.keys: number",
+        "pose.fps: number",
+        "pose.loop: boolean",
+        "pose.clipName: string",
+        "pose.fixed: number",
+        "pose.stride: number",
+        "pose.samples: number",
+        "pose.width: number",
+        "pose.height: number"
+      ],
+      "signature": "export async function createPortraitPaletteCompute(device: GPUDevice, pose: IPortraitPose) { … }",
+      "situations": ["sample a baked portrait animation once for multiple WebGPU draws"],
+      "summary": "Upload a UHP1 pose once and expand its palette into a WebGPU RGBA32F texture.",
+      "supersedes": [],
+      "symbol": "createPortraitPaletteCompute"
+    },
+    {
+      "aliases": [],
       "constraints": [],
       "example": "const hits = crossings(projection, start, end);",
       "importPath": "@threenative/metahuman/hair",

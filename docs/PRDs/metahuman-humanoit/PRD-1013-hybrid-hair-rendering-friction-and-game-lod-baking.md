@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1013 — Hybrid `HairGroom3D`, Cloth-Hair Friction & 4-LOD Game Baking
 
-**Status:** PARTIAL — Phases 1 and 2 and the Phase 3 TypeScript bake and export are complete. GPU palette and visual/performance qualification remain.
+**Status:** PARTIAL — Phases 1 and 2, the Phase 3 TypeScript bake and export, and WebGPU palette expansion are complete. Desktop C++ palette expansion and visual/performance qualification remain.
 **Priority:** P2 — Unifies Humanoit's hybrid lock/card/strand hair renderer, anisotropic hair-cloth friction physics, 4-LOD game baker, and `UHP1` portrait archive with ThreeNative's `HairStrands3D` and open `PRD-671`/`PRD-914`/`PRD-VQ-15`.
 **Complexity:** 8 (HIGH) — 11+ implementation files (+3), 3-pass lock/fringe/fine-strand renderer + anisotropic cloth-hair friction + `meshoptimizer` Surface-Nets 4-LOD baker (+2), WebGPU + owned C++ engine + `UHP1` palette compute (+2), naming/shader coordination across 4 existing PRDs (+1). Risk override: Resolves `HairStrands3D` symbol collision with `PRD-671` and supplies `PRD-914`'s missing layered groom asset.
 **Owner:** unassigned
@@ -66,12 +66,13 @@ Reconcile [PRD-671](../Unreal/rendering/PRD-671-a-character-wears-strand-hair-th
 - [x] Dynamic guide strands couple cleanly with `WindField3D` and body capsule colliders from `@threenative/core` without head-intersection. proof: `pnpm exec vitest run packages/metahuman/__tests__/hair-friction.spec.ts` — 4 passed (exit 0). On Dawn Vulkan, 28 dense guide steps read the 4 m/s scene wind. The final nearest free point was 54.925 mm from the 50 mm head capsule axis.
 
 #### Phase 3: 4-LOD game hair baker, `UHP1` console archive & WebGPU/native perf parity
-**Status:** PARTIAL — TypeScript game LODs, GLB and runtime ZIP export, UHP1 codec and CPU palette reference complete. GPU palette and playtests are assigned to a later wave.
-**Files:** `packages/metahuman/src/hair/groom/{game,game-core,game-glb,game-rig,game-clip,portrait-bake,portrait-pose,portrait-player,runtime,package}.ts`, `packages/metahuman/__tests__/hair-game-lod.spec.ts`, `packages/runtime-native/src/engine/shader/hair_groom.cpp`, `examples/character-dynamics/playtests/hair-groom.playtest.json`.
-**Implementation:** Implement voxel Surface-Nets + `meshoptimizer` 4-LOD game baker (`Portrait`/`Near`/`Mid`/`Crowd` + k-means weighted 32/15/4 bone chains), binary `UHP1` archive + `UHP_WRITE_PALETTE` compute shader (TSL + owned C++ engine), `forma.hair.locks` runtime ZIP exporter, and WebGPU + desktop native performance playtests.
+**Status:** PARTIAL — TypeScript game LODs, GLB and runtime ZIP export, UHP1 codec, CPU reference and WebGPU palette complete. Desktop C++ and visual/performance playtests are assigned to the desktop wave.
+**Files:** `packages/metahuman/src/hair/groom/{game,game-core,game-glb,game-rig,game-clip,portrait-bake,portrait-pose,portrait-player,portrait-compute,runtime,package}.ts`, `packages/metahuman/__tests__/hair-game-lod.spec.ts`, `packages/runtime-native/src/engine/shader/hair_groom.cpp`, `examples/character-dynamics/playtests/hair-groom.playtest.json`.
+**Implementation:** Implement voxel Surface-Nets + `meshoptimizer` 4-LOD game baker (`Portrait`/`Near`/`Mid`/`Crowd` + k-means weighted 32/15/4 bone chains), binary `UHP1` archive + `UHP_WRITE_PALETTE` compute shader (WGSL + owned C++ engine), `forma.hair.locks` runtime ZIP exporter, and WebGPU + desktop native performance playtests.
 - [x] 4-LOD game baker hits vertex budgets (`64k`/`3k`/`1.5k`/`500`), preserves silhouette locks, and ships GLBs, raw locks and the `UHP1` archive with a CPU palette reference. proof: `pnpm exec vitest run packages/metahuman/__tests__/hair-game-lod.spec.ts` — 5 passed (exit 0).
-- [ ] `UHP1` archive expands identically via `UHP_WRITE_PALETTE` in WebGPU and desktop C++. proof: extend `packages/metahuman/__tests__/hair-game-lod.spec.ts` to compare both compute backends with the CPU reference.
-  - The GPU compute implementation and cross-backend comparison are assigned to the native wave.
+- [x] WebGPU `UHP_WRITE_PALETTE` expands a `UHP1` archive to a 72 × locks RGBA32F texture. proof: `pnpm exec vitest run packages/metahuman/__tests__/hair-game-lod.spec.ts -t UHP_WRITE_PALETTE` — 1 passed (exit 0). Chromium WebGPU texture readback agrees with the CPU reference within 0.000002 per channel for fixed and moving stations, loop and clamped playback, and near-orthogonal packed rotations.
+- [ ] Desktop C++ `UHP_WRITE_PALETTE` expands the same archive with parity against the CPU reference and WebGPU. proof: extend `packages/metahuman/__tests__/hair-game-lod.spec.ts` to compare the desktop compute backend with the same CPU reference.
+  - Desktop C++ implementation and comparison are assigned to the desktop wave.
 - [ ] Layered hair-groom scene passes visual & steady-state `TN_FRAME_BUDGET` playtest on both WebGPU and native desktop (`<= 2.0 ms` strand/card hair pass at 1080p). proof: `node packages/playtest/dist/runner/cli.js examples/character-dynamics/playtests/hair-groom.playtest.json --browser-recipe webgpu && node packages/playtest/dist/runner/cli.js examples/character-dynamics/playtests/hair-groom.playtest.json --target desktop`
   - Visual judging and the frame-budget measurement are assigned to the native wave.
 

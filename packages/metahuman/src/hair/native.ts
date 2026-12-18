@@ -1,3 +1,5 @@
+import type { IPortraitPose } from "./groom/portrait-pose.js";
+
 export * from "./index.js";
 export { solveNativeMeshToGroom as solveMeshToGroom } from "./mesh-native.js";
 
@@ -8,3 +10,10 @@ function gameBakeUnavailable(): never {
 }
 export const bakeGameHairLods = async (..._args: unknown[]) => gameBakeUnavailable();
 export const packageGameHair = async (..._args: unknown[]) => gameBakeUnavailable();
+
+export async function createPortraitPaletteCompute(
+  _device: GPUDevice,
+  _pose: IPortraitPose,
+): Promise<never> {
+  throw new Error("TN_NATIVE_UHP1_PALETTE_MISSING: use expandPortraitPalette on the CPU");
+}

@@ -763,3 +763,12 @@ export type { IGameHairClipOptions } from "./groom/game-clip.js";
 export type { IGameHairLod } from "./groom/game.js";
 export type { IGameHairPackageOptions } from "./groom/package.js";
 export type { IPortraitPose, IPortraitPoseLayout } from "./groom/portrait-pose.js";
+
+/**
+ * Upload a UHP1 pose once and expand its palette into a WebGPU RGBA32F texture.
+ * @requires npm i @threenative/metahuman
+ * @constraint dispatch on the browser WebGPU device used by the draws that sample the texture
+ * @situation sample a baked portrait animation once for multiple WebGPU draws
+ * @example const palette = await createPortraitPaletteCompute(device, pose); palette.dispatch(elapsedSeconds);
+ */
+export { createPortraitPaletteCompute } from "./groom/portrait-compute.js";

@@ -28,8 +28,8 @@ export interface IPortraitPose extends IPortraitPoseLayout {
 const textureSize = 4096;
 export const portraitByteLimit = 64 * 1024 * 1024;
 const maxSamples = portraitByteLimit / 16;
-const maxFan = 0.4;
-const maxSlip = 0.45;
+export const maxFan = 0.4;
+export const maxSlip = 0.45;
 const f32 = Math.fround;
 
 function evaluate(groom: PreparedHairGroom, motion?: Float32Array, spread?: Uint8Array) {
@@ -196,12 +196,13 @@ export function validPortraitLayout(value: unknown): value is IPortraitPoseLayou
     p.origin.length === 3 &&
     Array.isArray(p.step) &&
     p.step.length === 3 &&
-    p.origin.every(
-      (value, d) =>
-        Number.isFinite(f32(value)) &&
-        f32(p.step[d] as number) > 0 &&
-        Number.isFinite(f32(value + f32(65535 * (p.step[d] as number)))),
-    );
+    p.origin.every((value, d) => {
+      const origin = f32(value);
+      const step = f32(p.step[d] as number);
+      return (
+        Number.isFinite(origin) && step > 0 && Number.isFinite(f32(origin + f32(65535 * step)))
+      );
+    });
   const count = p.locks * N;
   return (
     validClip &&
@@ -246,16 +247,23 @@ export function validatePortraitPose(pose: IPortraitPose): void {
   }
 }
 
-export function expandPortraitPalette(pose: IPortraitPose, seconds: number): Float32Array {
-  validatePortraitPose(pose);
+export function portraitKeyframe(
+  pose: Pick<IPortraitPoseLayout, "fps" | "keys" | "loop">,
+  seconds: number,
+) {
   const time = f32(seconds * pose.fps);
   if (!Number.isFinite(time)) throw new Error("Invalid UHP1 playback time.");
-  const at = pose.loop
-    ? time - pose.keys * Math.floor(time / pose.keys)
-    : Math.max(0, Math.min(pose.keys - 1, time));
-  const key = Math.floor(at);
-  const next = (key + 1) % pose.keys;
-  const mix = at - key;
+  const at = pose.loop ? time : Math.max(0, Math.min(pose.keys - 1, time));
+  const whole = Math.floor(at);
+  const key = ((whole % pose.keys) + pose.keys) % pose.keys;
+  return { key, next: (key + 1) % pose.keys, mix: at - whole };
+}
+
+export function expandPortraitPalette(pose: IPortraitPose, seconds: number): Float32Array {
+  validatePortraitPose(pose);
+  const { key, next, mix } = portraitKeyframe(pose, seconds);
+  const origin = pose.origin.map(f32);
+  const step = pose.step.map(f32);
   const position = new Vector3();
   const other = new Vector3();
   const q = new Quaternion();
@@ -266,22 +274,14 @@ export function expandPortraitPalette(pose: IPortraitPose, seconds: number): Flo
   const palette = new Float32Array(pose.index.length * 12);
   function read(sample: number, p: Vector3, rotation: Quaternion) {
     const i = sample * 8;
-    p.setComponent(
-      0,
-      f32((pose.origin[0] as number) + f32((pose.data[i] as number) * (pose.step[0] as number))),
-    );
-    p.setComponent(
-      1,
-      f32(
-        (pose.origin[1] as number) + f32((pose.data[i + 1] as number) * (pose.step[1] as number)),
-      ),
-    );
-    p.setComponent(
-      2,
-      f32(
-        (pose.origin[2] as number) + f32((pose.data[i + 2] as number) * (pose.step[2] as number)),
-      ),
-    );
+    for (let axis = 0; axis < 3; axis++) {
+      p.setComponent(
+        axis,
+        f32(
+          (origin[axis] as number) + f32((pose.data[i + axis] as number) * (step[axis] as number)),
+        ),
+      );
+    }
     rotation
       .set(
         (pose.data[i + 4] as number) / 32767.5 - 1,
@@ -295,13 +295,22 @@ export function expandPortraitPalette(pose: IPortraitPose, seconds: number): Flo
   pose.index.forEach((entry, station) => {
     const base = entry >>> 1;
     const stride = (entry & 1) * pose.stride;
-    const width = read(base + stride * key, position, q);
+    const first = base + stride * key;
+    const width = read(first, position, q);
     let fan = ((width & 255) * maxFan) / 255;
     let slip = (((width >>> 8) - 128) * maxSlip) / 127;
     if (stride && mix) {
-      const second = read(base + stride * next, other, q1);
+      const last = base + stride * next;
+      const second = read(last, other, q1);
       position.lerp(other, mix);
-      const sign = q.dot(q1) < 0 ? -1 : 1;
+      // The quantized dot gives the same hemisphere even at a 180-degree tie.
+      let dot = 0;
+      for (let d = 4; d < 8; d++) {
+        dot +=
+          (2 * (pose.data[first * 8 + d] as number) - 65535) *
+          (2 * (pose.data[last * 8 + d] as number) - 65535);
+      }
+      const sign = dot < 0 ? -1 : 1;
       q.set(
         q.x * (1 - mix) + q1.x * mix * sign,
         q.y * (1 - mix) + q1.y * mix * sign,

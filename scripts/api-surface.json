@@ -535,6 +535,7 @@
         "@threenative/metahuman/hair#createDenseGroomMotion": "export function createDenseGroomMotion< T extends Object3D & { … }",
         "@threenative/metahuman/hair#createLockField": "export function createLockField() { … }",
         "@threenative/metahuman/hair#createLockMotion": "export function createLockMotion(groom: PreparedHairGroom, options: ILockMotionOptions = { … }",
+        "@threenative/metahuman/hair#createPortraitPaletteCompute": "export async function createPortraitPaletteCompute(device: GPUDevice, pose: IPortraitPose) { … }",
         "@threenative/metahuman/hair#crossings": "export function crossings( { … }",
         "@threenative/metahuman/hair#cutBounds": "export function cutBounds(asset: { … }",
         "@threenative/metahuman/hair#cutLine": "export function cutLine( groom: IHairRecipe, projection: IFiberProjection, start: { … }",

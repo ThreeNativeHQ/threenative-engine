@@ -1,6 +1,11 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { chromium } from "@playwright/test";
 import { strFromU8, unzipSync } from "fflate";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { build } from "tsup";
 import { describe, expect, it, vi } from "vitest";
+import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { N, stride } from "../src/hair/curves.js";
 import {
   bakeGameHairLods,
@@ -123,6 +128,138 @@ describe("game hair bake", () => {
     expect(pose.fixed).toBe(groom.locks.length * N);
     expect(pose.stride).toBe(0);
     expect(expandPortraitPalette(pose, 1)).toEqual(expandPortraitPalette(pose, 0));
+  });
+
+  it("dispatches UHP_WRITE_PALETTE and matches every CPU palette channel", async () => {
+    const hair = await import("../src/hair/index.js");
+    expect(hair.createPortraitPaletteCompute).toBeTypeOf("function");
+    const source = join(import.meta.dirname, "../src/hair/groom/portrait-compute.ts");
+    const outDir = await makeTempDir("threenative-uhp1-");
+    await build({
+      config: false,
+      entry: [source],
+      outDir,
+      format: ["iife"],
+      globalName: "uhp",
+      noExternal: ["three"],
+      silent: true,
+    });
+    const groom = groomFixture();
+    const first = new Float32Array(groom.locks.length * N * 4);
+    const second = first.slice();
+    second.set([0.01, -0.015, 0.002, 1.9], (N - 1) * 4);
+    const third = first.slice();
+    third.set([-0.004, 0.006, -0.003, -0.35], (N - 1) * 4);
+    const stillFan = new Uint8Array(first.length / 4);
+    const movingFan = stillFan.slice();
+    movingFan[N - 1] = 194;
+    const times = [-1e20, -0.05, 0, 0.035, 0.1, 0.175, 0.28, 0.3, 1e20];
+    const poses = [true, false].map((loop) => {
+      const {
+        geometry: _geometry,
+        metadata: _metadata,
+        optics: _optics,
+        fibers: _fibers,
+        ...pose
+      } = readPortraitArchive(
+        writePortraitArchive(groom, {
+          motion: [first, second, third],
+          fan: [stillFan, movingFan, stillFan],
+          fps: 10,
+          loop,
+        }),
+      );
+      // Exercise the hemisphere decision with a quantized dot of -2.
+      const moving = (pose.index[N - 1] as number) >>> 1;
+      pose.data.set([32764, 32768, 32768, 65535], moving * 8 + 4);
+      pose.data.set([65535, 32767, 32767, 32771], (moving + pose.stride) * 8 + 4);
+      return pose;
+    });
+    const browser = await chromium.launch({
+      args: ["--enable-unsafe-webgpu", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+    });
+    try {
+      const page = await browser.newPage();
+      await page.route("http://localhost/", (route) => route.fulfill({ body: "<html></html>" }));
+      await page.goto("http://localhost/");
+      await page.addScriptTag({
+        content: await readFile(join(outDir, "portrait-compute.global.js"), "utf8"),
+      });
+      for (const pose of poses) {
+        const actual = await page.evaluate(
+          async ({ pose, times }) => {
+            const api = (
+              globalThis as unknown as {
+                uhp: Pick<typeof hair, "createPortraitPaletteCompute">;
+              }
+            ).uhp;
+            const adapter = await navigator.gpu.requestAdapter();
+            if (!adapter) throw new Error("UHP1 parity requires a WebGPU adapter");
+            const device = await adapter.requestDevice();
+            device.pushErrorScope("validation");
+            const palettes: number[][] = [];
+            let validation: GPUError | null;
+            try {
+              const compute = await api.createPortraitPaletteCompute(device, pose);
+              try {
+                const { texture } = compute;
+                if (texture.width !== 3 * pose.stations || texture.height !== pose.locks)
+                  throw new Error("Unexpected UHP1 palette dimensions");
+                const rowFloats = Math.ceil((texture.width * 16) / 256) * 64;
+                const output = [];
+                for (const seconds of times) {
+                  compute.dispatch(seconds);
+                  const readback = device.createBuffer({
+                    size: rowFloats * texture.height * 4,
+                    usage: 0x0001 | 0x0008, // MAP_READ | COPY_DST
+                  });
+                  const encoder = device.createCommandEncoder();
+                  encoder.copyTextureToBuffer(
+                    { texture },
+                    { buffer: readback, bytesPerRow: rowFloats * 4 },
+                    [texture.width, texture.height],
+                  );
+                  device.queue.submit([encoder.finish()]);
+                  output.push(readback);
+                }
+                for (const readback of output) {
+                  await readback.mapAsync(1);
+                  const texels = new Float32Array(readback.getMappedRange());
+                  const palette: number[] = [];
+                  for (let lock = 0; lock < texture.height; lock++) {
+                    const row = lock * rowFloats;
+                    palette.push(...texels.subarray(row, row + texture.width * 4));
+                  }
+                  palettes.push(palette);
+                  readback.destroy();
+                }
+              } finally {
+                compute.dispose();
+              }
+            } finally {
+              validation = await device.popErrorScope();
+              device.destroy();
+            }
+            if (validation) throw new Error(validation.message);
+            return palettes;
+          },
+          { pose, times },
+        );
+        for (const [i, seconds] of times.entries()) {
+          const expected = expandPortraitPalette(pose, seconds);
+          const palette = actual[i] as number[];
+          expect(palette).toHaveLength(expected.length);
+          const maxError = expected.reduce(
+            (error, value, channel) =>
+              Math.max(error, Math.abs(value - (palette[channel] as number))),
+            0,
+          );
+          expect(maxError, `loop=${pose.loop} at ${seconds}s`).toBeLessThanOrEqual(2e-6);
+        }
+      }
+    } finally {
+      await browser.close();
+    }
   });
 
   it("loads skinned and rigid GLBs and includes the raw lock and console payloads", async () => {
