@@ -155,7 +155,7 @@ export {
   TradeState,
   type TradeStateValue,
 } from "./full/ui-state/trade.js";
-export { ServerClock, TICK_MS } from "./full/world/clock.js";
+export { ServerClock, type ServerClockOptions, TICK_MS } from "./full/world/clock.js";
 export {
   INTERPOLATION_DELAY_MS,
   interpolate,
