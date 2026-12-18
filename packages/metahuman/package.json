@@ -135,5 +135,8 @@
   },
   "dependencies": {
     "fflate": "catalog:"
+  },
+  "bin": {
+    "threenative-character-mcp": "./dist/mcp/index.js"
   }
 }
