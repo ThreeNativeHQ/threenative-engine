@@ -650,3 +650,16 @@ The Humanoit MIT notice above also covers the paged take sampling and body
 position quantization adapted from `src/motion/{sitting-stream,sitting-store}.js`
 and the UHV1 container and quantization adapted from
 `src/motion/voice.js` and `scripts/speech/metahuman.py` at `577032eaa`.
+
+## Humanoit (parametric head and upper-face tissue)
+
+The Humanoit MIT notice above covers the PRD-1007 TypeScript adaptations of
+Humanoit commit `577032eaa` under `packages/metahuman/src/head/`, including the
+PCA patch, head sculpt, ocular, brow recruitment, and upper-face cage algorithms,
+and the local skull conversion script.
+
+The optional skull input is BodyParts3D 4.0, © The Database Center for Life
+Science, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The builder derives an atlas from 13 bones in the [BodyParts3D release](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/download.html)
+by welding, simplifying, registering to the scleral midpoint, and quantizing.
+The caller supplies the source meshes or derived atlas.

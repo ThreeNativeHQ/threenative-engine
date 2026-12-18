@@ -352,3 +352,32 @@ Dispose the stream at teardown and pass the supplied abort signal to page I/O.
 The built-in speech provider estimates jaw opening and mouth rounding from mono
 16 kHz PCM. To supply model inference, pass an `ISpeechToFaceProvider` to
 `bakeSpeechToFace`. Its output is a named, frame-major weight table at 50 fps.
+
+### Parametric head sculpt and upper-face tissue
+
+`@threenative/metahuman/head` consumes a caller-supplied FACE v1 archive and its
+welded neutral template. Template positions and fitted output are in metres.
+Precision offsets and landmark gestures are in millimetres. Joint displacement
+output is in FACE bind centimetres.
+
+```ts
+import { createHeadSculpt, readFaceArchive, readSkullAtlas } from "@threenative/metahuman/head";
+
+const face = readFaceArchive(faceBytes, { anchor, triangles });
+const skullAtlas = readSkullAtlas(atlasJson);
+const head = createHeadSculpt(face, { skullAtlas });
+const pose = head.fit({
+  anatomy: { left: { lidUpper: 25 } },
+  expressions: { eyeBlinkR: 1 },
+  muscles: { frontalMedialL: 0.3 },
+});
+```
+
+Supply the skull atlas to use the volumetric solver. With expression rig tables
+and no atlas, muscle activation uses guarded projection onto FACE joint actions.
+`createHeadTissue().inspect()` provides the cell volume and convergence statistics.
+From the workspace root, build a local atlas from the original BodyParts3D 4.0 OBJ
+directory with `pnpm exec tsx packages/metahuman/scripts/build-skull-atlas.mjs
+<obj-directory> <atlas.json>`. Use `--check <atlas.json>` to validate an atlas
+without rebuilding it. The atlas derives from BodyParts3D, © The Database Center
+for Life Science, CC BY 4.0.

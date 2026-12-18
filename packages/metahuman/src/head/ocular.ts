@@ -1,0 +1,193 @@
+// Sculpt the periorbital region in the welded neutral frame. The general
+// face sculpt deliberately masks this region out. Inputs are per side.
+import { Matrix3, Vector3 } from "three";
+import type { HeadControls, IFaceArchive, IHeadSides } from "./archive.js";
+import { HEAD, JOINTS, LEFT, LIDS, RIGHT } from "./archive.js";
+import { headIndex, headValue } from "./indexed.js";
+
+export const ocularControls = [
+  ["globeOut", "Globe spacing"],
+  ["globeUp", "Globe height"],
+  ["globeDepth", "Globe depth"],
+  ["irisHeight", "Iris vertical position"],
+  ["lidUpper", "Upper lid lift"],
+  ["lidLower", "Lower lid lift"],
+  ["lidFoldHeight", "Crease height"],
+  ["lidFold", "Crease depth"],
+  ["lidHood", "Upper lid hood"],
+  ["lidPad", "Lower lid roll"],
+  ["orbitalFullness", "Under-eye volume"],
+  ["tearTrough", "Tear trough"],
+  ["cornerFold", "Inner corner fold"],
+  ["innerCanthus", "Inner corner height"],
+  ["outerCanthus", "Outer corner height"],
+  ["canthalSpan", "Eye corner width"],
+].map(([id, label]) => ({ id: headValue(id), label: headValue(label) }));
+
+const sat = (x: number) => Math.max(0, Math.min(1, x));
+const smooth = (x: number) => {
+  const u = sat(x);
+  return u * u * (3 - 2 * u);
+};
+const bell = (x: number) => Math.exp(-x * x);
+const weight = (x: unknown) => Math.min(1, Math.max(-1, (Number(x) || 0) * 0.01));
+
+export function ocularFit(db: IFaceArchive, anchor: Float32Array) {
+  const m = db.fit;
+  const inverse = new Matrix3()
+    .set(
+      headIndex(m, 0),
+      headIndex(m, 1),
+      headIndex(m, 2),
+      headIndex(m, 4),
+      headIndex(m, 5),
+      headIndex(m, 6),
+      headIndex(m, 8),
+      headIndex(m, 9),
+      headIndex(m, 10),
+    )
+    .invert();
+  const v = new Vector3();
+  const sides = ["left", "right"] as const;
+  const regions = sides.map((side, k) => {
+    const sign = k ? -1 : 1;
+    const from = k ? RIGHT : LEFT;
+    const to = k ? LIDS : RIGHT;
+    const joints = new Set(
+      db.skinIds.subarray(headIndex(db.skinOffsets, from), headIndex(db.skinOffsets, to)),
+    );
+    // The rotational pivot is the parent of the weighted globe joint.
+    for (const id of [...joints]) {
+      const parent = headIndex(db.parents, id);
+      if (parent >= 0 && parent < JOINTS) joints.add(parent);
+    }
+    const points = [];
+    for (let i = 0; i < HEAD; i++) {
+      const j = i * 3;
+      const x = sign * headIndex(anchor, j) * 1000;
+      const y = headIndex(anchor, j + 1) * 1000 - 1600;
+      const z = headIndex(anchor, j + 2) * 1000;
+      if (x < 9 || x > 61 || y < -21 || y > 32 || z < 75 || !headIndex(db.mask, i)) continue;
+      const u = x - 32;
+      // Follow the curved neutral lash lines. Keep the medial and temporal
+      // attachments in place when opening a lid or changing the fold.
+      const top = 13.44 - 0.029 * u * u + 0.031 * u;
+      const bottom = 2.39 + 0.02 * (u - 2) ** 2;
+      const upper = y - top;
+      const lower = bottom - y;
+      const edge = smooth((x - 9) / 8) * smooth((61 - x) / 12) * smooth((z - 75) / 18);
+      const span = smooth((14 - Math.abs(u)) / 6) * edge;
+      const support = smooth((1.38 - ((u / 21) ** 2 + ((y - 8) / 14) ** 2)) / 0.88) * edge;
+      const fold = span * bell((upper - 4) / 1.23);
+      const height = span * bell((upper - 4.25) / 3.68) * smooth((upper - 1) / 2.8);
+      const hood = span * bell((upper - 5.8) / 2.8);
+      const pad = span * bell((lower - 2.15) / 2.12);
+      const volume = edge * bell((x - 35) / 13) * bell((lower - 6) / 4.7);
+      const trough = edge * bell((x - 25) / 9) * bell((lower - 7.6 - 0.44 * (x - 25)) / 2.6);
+      const inner = edge * bell((x - 19.7) / 3.4) * bell((y - 7.4) / 5.1);
+      const up = span * bell(Math.max(0, upper) / 3.4) * smooth((y - 8) / 3);
+      const down = span * bell(Math.max(0, lower) / 3.5) * smooth((8 - y) / 3);
+      const medial = bell((x - 17) / 7.8) * bell((y - 5) / 8) * edge;
+      const lateral = bell((x - 45) / 9) * bell((y - 8) / 9) * edge;
+      points.push({
+        i,
+        u,
+        y,
+        medial,
+        lateral,
+        support,
+        fold,
+        height,
+        hood,
+        pad,
+        volume,
+        trough,
+        inner,
+        up,
+        down,
+      });
+    }
+    return { side, sign, from, to, joints, points };
+  });
+  function add(out: Float32Array, index: number, x: number, y: number, z: number) {
+    v.set(x, y, z).applyMatrix3(inverse).multiplyScalar(0.1);
+    out[index] = headIndex(out, index) + v.x;
+    out[index + 1] = headIndex(out, index + 1) + v.y;
+    out[index + 2] = headIndex(out, index + 2) + v.z;
+  }
+  return (base: Float32Array, settings?: IHeadSides) => {
+    let rest = base;
+    const mobile: [number, number, number, number, number][] = [];
+    for (const { side, sign, from, to, joints, points } of regions) {
+      const controls = settings?.[side];
+      if (!controls || !ocularControls.some((c) => weight(controls[c.id]))) continue;
+      if (rest === base) rest = base.slice();
+      const kBlink = db.raw.indexOf(side === "left" ? "eyeBlinkL" : "eyeBlinkR");
+      const get = (id: string) => weight(controls[id]);
+      const dx = 1.65 * get("globeOut");
+      const dy = 1.45 * get("globeUp");
+      const dz = 1.8 * get("globeDepth");
+      // Unlike globe height, the opening stays at the same height. Move
+      // the entire eye and its pivot, letting the lid surface follow in Z.
+      const iris = 1.25 * get("irisHeight");
+      if (dx || dy || dz || iris) {
+        // Move the pivot and pupil joints as well as both rest surfaces.
+        // Otherwise gaze rotates the translated eye around its old centre.
+        for (const i of joints) add(rest, i * 3, sign * dx, dy + iris, dz);
+        for (let i = from; i < to; i++) add(rest, (JOINTS + i) * 3, sign * dx, dy + iris, dz);
+      }
+      const height = get("lidFoldHeight");
+      const crease = get("lidFold");
+      const cover = get("lidHood");
+      const roll = get("lidPad");
+      const bag = get("orbitalFullness");
+      const hollow = get("tearTrough");
+      const corner = get("cornerFold");
+      const inside = get("innerCanthus");
+      const outside = get("outerCanthus");
+      const span = get("canthalSpan");
+      const upper = get("lidUpper");
+      const lower = get("lidLower");
+      for (const p of points) {
+        const i = (JOINTS + p.i) * 3;
+        const inner = corner * p.inner;
+        // Lids follow an offset globe partway in-plane. The residual
+        // tangential motion changes depth along the slope of the sphere.
+        const z = p.support * (dz + (0.5 * p.u * dx + (p.y - 9) * (0.5 * dy + iris)) / 13);
+        const relief =
+          -0.85 * p.fold * crease +
+          0.96 * p.hood * cover +
+          1.05 * p.pad * roll +
+          1.48 * p.volume * bag -
+          1.28 * p.trough * hollow +
+          0.64 * inner;
+        add(
+          rest,
+          i,
+          sign * (0.5 * p.support * dx + 1.12 * inner),
+          0.5 * p.support * dy + 2.66 * p.height * height - 0.86 * p.hood * cover - 0.35 * inner,
+          z + relief,
+        );
+        // The corners stay attached during a blink. Reduce the extra travel
+        // along the lid margin as the authored closure takes over.
+        const vertical = (inside > 0 ? 0.62 : 1.9) * inside * p.medial + 2.45 * outside * p.lateral;
+        const lateral = span * (1.8 * p.lateral - 1 * p.medial);
+        const depth = -(vertical * (p.y - 9) + lateral * p.u) / 22;
+        const lift = 1.95 * upper * p.up + 1.42 * lower * p.down;
+        if (vertical || lateral) add(rest, i, sign * lateral * 0.27, vertical * 0.27, depth * 0.27);
+        if (lift || vertical || lateral)
+          mobile.push([
+            i,
+            kBlink,
+            lift + 0.73 * vertical,
+            0.73 * depth - (lift * (p.y - 9)) / 13,
+            0.73 * sign * lateral,
+          ]);
+      }
+    }
+    if (!mobile.length) return { rest, open: rest };
+    const open = rest.slice();
+    for (const [i, , y, z, x] of mobile) add(open, i, x, y, z);
+    return { rest, open, mobile };
+  };
+}
