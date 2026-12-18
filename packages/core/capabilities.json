@@ -19411,6 +19411,24 @@
     {
       "aliases": [],
       "constraints": [],
+      "example": "const { project, assets } = await readHumanoitProject(fileBytes);",
+      "importPath": "@threenative/metahuman/studio",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["bytes: Uint8Array"],
+      "signature": "export async function readHumanoitProject(bytes: Uint8Array): Promise<IHumanoitProject> { … }",
+      "situations": [
+        "import a local editable character project without trusting ZIP or JSON metadata"
+      ],
+      "summary": "Reads a Humanoit v3 ZIP and verifies its SHA-256 content-addressed payloads.",
+      "supersedes": [],
+      "symbol": "readHumanoitProject"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
       "example": "const material = readMaterialInstance(await file.arrayBuffer());",
       "importPath": "@threenative/metahuman/studio",
       "kind": "function",
@@ -19426,6 +19444,22 @@
       "summary": "Reads a tagged, uncooked material instance embedded in a local Unreal package.",
       "supersedes": [],
       "symbol": "readMaterialInstance"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const abc = studioAlembic(characterRoot);",
+      "importPath": "@threenative/metahuman/studio",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["root: Object3D", "options: { epic?: boolean | undefined; }"],
+      "signature": "export function studioAlembic(root: Object3D, { … }",
+      "situations": ["send the visible studio meshes to an Alembic geometry-cache importer"],
+      "summary": "Writes a single posed polygon sample as an Ogawa Alembic archive in Unreal centimetres.",
+      "supersedes": [],
+      "symbol": "studioAlembic"
     },
     {
       "aliases": [],
@@ -19466,6 +19500,28 @@
     {
       "aliases": [],
       "constraints": [],
+      "example": "const bytes = await studioGlb({ mode: \"animation\", root: assembledRig.root, animations: [clip] });",
+      "importPath": "@threenative/metahuman/studio",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "input.mode: \"posed\" | \"animation\" | \"game\"",
+        "input.root: Object3D",
+        "input.animations?: readonly AnimationClip[]",
+        "input.atlases?: ReadonlyMap<Material, IStudioAtlas>",
+        "input.epic?: boolean"
+      ],
+      "signature": "export async function studioGlb(input: IStudioGlbInput): Promise<Uint8Array> { … }",
+      "situations": ["export a studio character and its optional baked atlas and motion"],
+      "summary": "Writes a posed mesh, neutral animation rig or four-influence 52-joint game rig as a self-contained GLB.",
+      "supersedes": [],
+      "symbol": "studioGlb"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
       "example": "const lens = studioLens(16 / 9, 18.001738);",
       "importPath": "@threenative/metahuman/studio",
       "kind": "function",
@@ -19478,6 +19534,38 @@
       "summary": "Derives vertical FOV and focal length from a Super-35 horizontal gate of 24.89 mm.",
       "supersedes": [],
       "symbol": "studioLens"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const csv = studioMeasurements([{ group: \"Body\", label: \"Waist\", unit: \"cm\", value: 78 }]);",
+      "importPath": "@threenative/metahuman/studio",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["rows: readonly IStudioMeasurement[]"],
+      "signature": "export function studioMeasurements(rows: readonly IStudioMeasurement[]): string { … }",
+      "situations": ["export target and fitted measurements for a tailor or spreadsheet"],
+      "summary": "Serializes fitted character measurements as a quoted CSV with the Humanoit column order.",
+      "supersedes": [],
+      "symbol": "studioMeasurements"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const obj = studioObj(characterRoot, { epic: usesEpicAssets });",
+      "importPath": "@threenative/metahuman/studio",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["root: Object3D", "options: { epic?: boolean | undefined; }"],
+      "signature": "export function studioObj(root: Object3D, { … }",
+      "situations": ["exchange the sculpted or animated studio pose with a mesh editor"],
+      "summary": "Writes a world-space OBJ of the current visible mesh pose, including normals and UVs.",
+      "supersedes": [],
+      "symbol": "studioObj"
     },
     {
       "aliases": [],
@@ -19550,6 +19638,22 @@
     {
       "aliases": [],
       "constraints": [],
+      "example": "const zip = studioUdimZip({ face: bakedFace, body: bakedBody });",
+      "importPath": "@threenative/metahuman/studio",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["input: { face: IStudioAtlas; body?: IStudioAtlas; epic?: boolean; }"],
+      "signature": "export function studioUdimZip(input: { … }",
+      "situations": ["exchange baked character materials with an external texture pipeline"],
+      "summary": "Writes face UDIM 1001 and optional body UDIM 1002 as lossless PNGs with a material descriptor.",
+      "supersedes": [],
+      "symbol": "studioUdimZip"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
       "example": "const raster = studioUvRaster(renderer, surfaceNodes);",
       "importPath": "@threenative/metahuman/studio",
       "kind": "function",
@@ -19568,6 +19672,46 @@
       "summary": "Creates a WebGPU UV-space rasterizer from the game's authored surface graph.",
       "supersedes": [],
       "symbol": "studioUvRaster"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const { name, bytes } = await studioVoiceZip(\"take\", { root, animations: [speech] }, { extension: \"wav\", bytes: wav });",
+      "importPath": "@threenative/metahuman/studio",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "name: string",
+        "input: Omit<IStudioGlbInput, \"mode\">",
+        "audio: { extension: string; bytes: Uint8Array }"
+      ],
+      "signature": "export async function studioVoiceZip( name: string, input: Omit<IStudioGlbInput, \"mode\">, audio: { … }",
+      "situations": ["export facial speech motion together with the original audio"],
+      "summary": "Bundles a neutral animated GLB and the source voice recording with matching names.",
+      "supersedes": [],
+      "symbol": "studioVoiceZip"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const bytes = await writeHumanoitProject({ project: { version: 3, preset: \"custom\" }, assets: new Map() });",
+      "importPath": "@threenative/metahuman/studio",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "input.project: IProjectDocument",
+        "input.assets: ReadonlyMap<string, Uint8Array>",
+        "input.thumbnail?: Uint8Array"
+      ],
+      "signature": "export async function writeHumanoitProject(input: IHumanoitProject): Promise<Uint8Array> { … }",
+      "situations": ["save editable studio state and its attachments for a later session"],
+      "summary": "Writes a deterministic Humanoit v3 project ZIP with SHA-256 library and attachment identifiers.",
+      "supersedes": [],
+      "symbol": "writeHumanoitProject"
     },
     {
       "aliases": ["pick up item"],

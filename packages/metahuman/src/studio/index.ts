@@ -23,3 +23,8 @@ export {
 export { studioSlotSurface } from "./slot-surface.js";
 export { parseStudioTable } from "./table.js";
 export { frameStudioCrop, type IStudioBounds, type StudioCrop, studioCrops } from "./view.js";
+export { studioAlembic, studioObj, studioVoiceZip } from "./export/export.js";
+export { type IStudioAtlas, studioUdimZip } from "./export/material-export.js";
+export { studioMeasurements } from "./export/measurement-report.js";
+export { readHumanoitProject, writeHumanoitProject } from "./export/project-file.js";
+export { type IStudioGlbInput, studioGlb } from "./export/rig-export.js";

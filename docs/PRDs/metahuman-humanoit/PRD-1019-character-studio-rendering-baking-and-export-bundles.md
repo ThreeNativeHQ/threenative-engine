@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1019 — Portrait Studio Lighting, UV/Material Bake, `.uasset` & Export Bundles
 
-**Status:** PARTIAL — TypeScript phases complete. Export bundles and native playtests are scheduled for Phase 3.
+**Status:** PARTIAL — Studio lighting, material baking and non-visual export round-trips are verified. Studio playtests and viewport capture remain open.
 **Priority:** P2 — Delivers portrait studio lighting/PCSS/gobo, adaptive 120 Hz quality/framing optics, GPU UV/material baking, uncooked UE `.uasset` `MaterialInstanceConstant` parsing, and full GLB/OBJ/CSV/ZIP character export bundles.
 **Complexity:** 7 (HIGH) — 11+ implementation files (+3), analytic PCSS/key-disk/key-flag + GPU UV dilation baker + uncooked UE 5.9 `.uasset` parser + multi-target archive exporter (+2), integrates cleanly with ThreeNative Unreal post-chain (`PRD-636`/`PRD-756`) without creating a second renderer (+2). Risk override: Charter §2 forbids a second renderer; portrait quality passes compose strictly onto ThreeNative's existing Unreal 5.8.3 post pipeline.
 **Owner:** unassigned
@@ -65,15 +65,15 @@ Organize studio mechanisms, exporters, and `.uasset` parsing in `@threenative/me
 - [x] `bakeOutfit` + BFS dilation + `linear-png` produces non-bleeding BaseColor, Roughness/Metalness, and tangent-space Normal PNGs invariant to browser gamma shifts. proof: `pnpm exec vitest run packages/metahuman/__tests__/studio-bake-uasset.spec.ts` — 6 tests passed, including Chromium WebGPU atlas readback, floor contact shading and repeated lit frames with both studio keys.
 
 #### Phase 3: Full GLB/OBJ/ABC/CSV/UDIM/Voice exporters, `.humanoit` ZIP v3 & playtest
-**Status:** NOT STARTED
-**Files:** `packages/metahuman/src/studio/export/{rig-export,material-export,export,project-file,measurement-report}.ts`, `examples/metahuman-studio/playtests/studio-export.playtest.json`.
+**Status:** PARTIAL — Archive guards and headless export round-trips verified. Browser and native studio playtests remain open.
+**Files:** `packages/metahuman/src/studio/export/`, `examples/metahuman-studio/playtests/studio-export.playtest.json`.
 **Implementation:** Implement full posed/animation/game GLB, OBJ, Alembic, CSV measurement, UDIM 1001/1002 ZIP, voice ZIP, transparent PNG capture, and `.humanoit` v3 ZIP archive serialization (`256 MB` / `200×` zip-bomb guard, `safe()` sanitizer), then verify studio rendering & exports on WebGPU and desktop host.
-- [ ] `.humanoit` v3 ZIP parser blocks prototype pollution (`__proto__`), zip bombs (`> 200×`), and oversized entries, and full GLB/OBJ/CSV/UDIM exports reload cleanly through `ctx.assets`. proof: `pnpm exec vitest run packages/metahuman/__tests__/studio-exports.spec.ts`
+- [x] `.humanoit` v3 ZIP parser blocks prototype pollution (`__proto__`), zip bombs (`> 200×`), and oversized entries. Posed, animation and game GLBs reload through `ctx.assets.model`. OBJ, Alembic, CSV, UDIM PNG ZIP and Voice ZIP round-trip through the asset fetch path. proof: `pnpm exec vitest run packages/metahuman/__tests__/studio-exports.spec.ts` — 9 tests passed.
 - [ ] Browser WebGPU and native desktop playtests capture lit portrait studio + floor contact shadow frames within `120 Hz` adaptive budget rules. proof: `node packages/playtest/dist/runner/cli.js examples/metahuman-studio/playtests/studio-export.playtest.json --browser-recipe webgpu && node packages/playtest/dist/runner/cli.js examples/metahuman-studio/playtests/studio-export.playtest.json --target desktop`
 
-Phase 3 and AC-2 remain open for the later export and native wave.
+The browser and desktop studio playtests and transparent viewport capture are deferred to the visual wave.
 
 ## Acceptance criteria
 
 - [x] AC-1 [local]: Editable `studio-lighting.ts` (analytical gobo, key-disk/softbox PCSS, 5-pass floor shadow, Super-35 framing), UE `.uasset` `MaterialInstanceConstant` parser, GPU UV baker with BFS dilation, and `linear-png` pass all unit and `pnpm budgets` gates. proof: `pnpm exec vitest run packages/metahuman/__tests__/studio-lighting.spec.ts packages/metahuman/__tests__/studio-bake-uasset.spec.ts && pnpm budgets` — 10 tests passed, budgets exit 0.
-- [ ] AC-2 [local]: Posed/animation/game GLB, OBJ, ABC, CSV, UDIM PNG ZIP, Voice ZIP, and zip-bomb-guarded `.humanoit` ZIP exports round-trip cleanly, and WebGPU + desktop native studio playtests pass. proof: `pnpm exec vitest run packages/metahuman/__tests__/studio-exports.spec.ts && node packages/playtest/dist/runner/cli.js examples/metahuman-studio/playtests/studio-export.playtest.json --target desktop` — Evidence: pending.
+- [ ] AC-2 [local]: Posed/animation/game GLB, OBJ, ABC, CSV, UDIM PNG ZIP, Voice ZIP, and zip-bomb-guarded `.humanoit` ZIP exports round-trip cleanly, and WebGPU + desktop native studio playtests pass. proof: `pnpm exec vitest run packages/metahuman/__tests__/studio-exports.spec.ts && node packages/playtest/dist/runner/cli.js examples/metahuman-studio/playtests/studio-export.playtest.json --target desktop` — Export spec passed 9 tests. Browser WebGPU and native desktop playtests remain open.

@@ -779,3 +779,12 @@ The Humanoit MIT notice above covers PRD-1016's closest-surface and crossing alg
 from `scripts/cloth-bake/body.cpp`, Bernstein swept-fold test from
 `scripts/cloth-bake/pullover.py`, and drape quantization from `src/clothing/drape.js`
 at commit `577032eaa`.
+
+## Humanoit (studio export and project interchange)
+
+The Humanoit MIT notice above also covers PRD-1019's TypeScript adaptations at
+`577032eaa` of the project ZIP v3 layout and SHA-256 attachment store, posed and
+neutral rig export paths, measurement CSV, UDIM map bundles, and Voice ZIP
+layout. Studio polygon Alembic export reuses the Apache-2.0 Ogawa writer
+credited above. Its polygon properties follow the
+[Alembic PolyMesh schema](https://github.com/alembic/alembic/blob/1.8.9/lib/Alembic/AbcGeom/OPolyMesh.cpp).

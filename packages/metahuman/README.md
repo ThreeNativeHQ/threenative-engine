@@ -645,3 +645,20 @@ Pass the exporter a decoded 512×256 RGBA8 detail chart and its source label
 roughness and wetness in that order. The ZIP contains five linear PNGs,
 including a tangent-space +Y normal, and `material.json` describing how to
 read the maps. It contains only material data derived from the chart.
+
+### Studio interchange
+
+`@threenative/metahuman/studio` exports the current visible character as posed
+GLB, OBJ, or a static Alembic polygon sample. `studioGlb` can also export a
+neutral rig with motion clips or a neutral 52-joint game rig. Its `atlases`
+option takes a map from the source mesh materials to their baked RGBA8 maps.
+The pixel arrays are top-down linear raster output from `studioUvRaster`.
+Run `dilateStudioMaps` on the three maps before packaging them. For UDIM bundles
+pass the face and optional body tile separately to `studioUdimZip`.
+
+`studioMeasurements` writes the character measurement table as CSV.
+`studioVoiceZip` bundles a rig animation with the source recording.
+`readHumanoitProject` and `writeHumanoitProject` exchange editable v3 projects
+with SHA-256-addressed attachments. Set `epic: true` on asset exports when the
+source uses Epic data. Project archives use the project document's engine field
+for this attribution.
