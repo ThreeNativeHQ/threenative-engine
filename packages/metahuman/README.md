@@ -215,3 +215,33 @@ node packages/metahuman/scripts/safe-hair-bridge.mjs --allow-noncommercial-resea
 Use a new output directory outside a Git worktree. The bridge writes marked
 research data, a neutral preview and both terms files. Install any research
 tooling and weights separately under their original terms.
+
+### Measurement fitting and bind sculpting
+
+Use `momentumBodyTopology(body, tapes)` to weld MHR render frames before measuring
+them. `readFrmaTopology(bytes)` opens a locally supplied gzipped FRMA v1 with
+authored tapes and a sparse bind evaluator. Both topology adapters use metres
+for positions, while AIST survey levels and section profiles use millimetres.
+
+```ts
+import {
+  createBodyMeasurements,
+  fitBodyMeasurements,
+  readFrmaTopology,
+} from "@threenative/metahuman/body";
+
+const topology = await readFrmaTopology(localFrmaBytes);
+const tape = createBodyMeasurements(topology);
+const evaluate = (channels: Float64Array) =>
+  tape.read(topology.evaluateBind(channels).positions, channels);
+const fit = fitBodyMeasurements(evaluate, new Float64Array(topology.channelNames.length), [
+  { index: 0, value: 1.72 },
+]);
+```
+
+Apply `evaluateBodyShape` to the fitted bind frame for survey correction, cross
+sections, sculpting and final measurements. Supply a pose callback to apply
+stance clearance with the game's rig. A measurement Worker can register
+`installBodyMeasurementWorker` synchronously with a message port and an
+asynchronous evaluator loader. Create the matching client with
+`createBodyMeasurementWorkerClient` and submit fits during loading.

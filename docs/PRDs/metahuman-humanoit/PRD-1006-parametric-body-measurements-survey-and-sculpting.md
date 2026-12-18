@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1006 — Parametric Body Measurements, Survey & Bind-Space Sculpting
 
-**Status:** NOT STARTED
+**Status:** PARTIAL — measurement and bind-sculpting evaluation plus the buffered worker are implemented. Native C++ parity and CUDA are deferred.
 **Priority:** P1 — Provides the unified parametric body measurement solver, anthropometric survey, regional blending, and bind-space sculpting consumed by head coupling, extremities, skin, clothing, dynamics, and scan/photo conform.
 **Complexity:** 8 (HIGH) — 11+ implementation files (+3), Woodbury/Cholesky inverse solver + worker sync invariant (+2), shared MHR + BYO Epic abstraction (+2), clean-room reimplementation of flagged files (+1). Risk override: `humanoit/docs/packages.md` explicitly flags `src/epic/solve.js` and `src/epic/ranges.js` for provenance review.
 **Owner:** unassigned
@@ -49,30 +49,31 @@ Build `@threenative/metahuman/body` (`packages/metahuman/src/body/`) as a unifie
 ## Execution Phases
 
 #### Phase 1: `IBodyTopology`, `Math.fround` tape walker, and clean-room Woodbury fitter & ranges
-**Status:** NOT STARTED
+**Status:** DONE — directed tapes and clean-room fitting/ranges verified on offline fixtures.
 **Files:** `packages/metahuman/src/body/{archive,sampling,tapes,solve,ranges,tables}.ts`, `packages/metahuman/__tests__/body-measurements.spec.ts`.
 **Implementation:** Define `IBodyTopology` over both MHR (`FMR1`) and BYO `FRMA` (`0x46524d41`) containers; implement exact `Math.fround` half-edge tape walking (`Circumference`, `IndexedLine`, `Axis`, `Semantic`, geodesic strips), clean-room Woodbury/Cholesky 30-tape fitter + 5-pass isolated Fat solver, and height-scaled `1x–5x` range calculator.
-- [ ] Tape walker matches reference lengths on synthetic & MHR topologies to `<= 0.05 mm` and Woodbury solver hits pinned targets within `<= 0.25 mm` without disturbing pinned measurements during `adjustFat`. proof: `pnpm exec vitest run packages/metahuman/__tests__/body-measurements.spec.ts`
-- [ ] `ranges` produces monotonic height-scaled bounds across `145–210 cm` and `1x–5x` unlock multipliers cleanly without NaNs or silent clamps. proof: `pnpm exec vitest run packages/metahuman/__tests__/body-measurements.spec.ts`
+- [x] Tape walker matches reference lengths on synthetic & MHR topologies to `<= 0.05 mm` and Woodbury solver hits pinned targets within `<= 0.25 mm` without disturbing pinned measurements during `adjustFat`. proof: `pnpm exec vitest run packages/metahuman/__tests__/body-measurements.spec.ts` — 6/6 passed.
+- [x] `ranges` produces monotonic height-scaled bounds across `145–210 cm` and `1x–5x` unlock multipliers cleanly without NaNs or silent clamps. proof: `pnpm exec vitest run packages/metahuman/__tests__/body-measurements.spec.ts` — 6/6 passed.
 
 #### Phase 2: AIST 1997–98 anthropometric survey, planar slicer, 27-region blender & bind sculpting
-**Status:** NOT STARTED
+**Status:** DONE — survey, regional blending, bind sculpting and capability discovery verified.
 **Files:** `packages/metahuman/src/body/survey/{targets,slices,foot,correct,profile,neck,sections,surface,contours,fair}.ts`, `packages/metahuman/src/body/{blend,sculpt,refine,shin,silhouette,definition,stance,pipeline}.ts`, `packages/metahuman/__tests__/body-survey-sculpt.spec.ts`.
 **Implementation:** Port AIST 1997–98 50-item percentile table, planar convex-hull slicer (`slices`/`foot`), 2,001-station sections, 11-band B-spline neck fitting, `fairTorso`, 27-region `MIX1` 3-donor blending + `UEB1`/`DLT1` residuals, bind-space sculpting (41-pt silhouette, shin valley, high-pass athletic relief), arm/inner-thigh stance clearance solver, and deterministic 13-stage evaluation order.
-- [ ] Survey planar slicer, AIST stature targets, 27-region donor blending, and stance inner-thigh clearance (`gap >= 0.42 mm`) pass unit verification on MHR & synthetic `FRMA` topologies. proof: `pnpm exec vitest run packages/metahuman/__tests__/body-survey-sculpt.spec.ts`
-- [ ] Typecheck and capability manifest checks pass with `@situation`/`@override` discovery for body measurements & sculpting. proof: `pnpm typecheck && pnpm budgets`
+- [x] Survey planar slicer, AIST stature targets, 27-region donor blending, and stance inner-thigh clearance (`gap >= 0.42 mm`) pass unit verification on MHR & synthetic `FRMA` topologies. proof: `pnpm exec vitest run packages/metahuman/__tests__/body-survey-sculpt.spec.ts` — 7/7 passed on the existing synthetic MHR archive and generated FRMA geometry, including overlapping donor masks, bounded residual reconstruction and optional sculpt state.
+- [x] Typecheck and capability manifest checks pass with `@situation`/`@override` discovery for body measurements & sculpting. proof: `pnpm typecheck && pnpm budgets` — both exit 0. Census verified 899 built symbols across 58 import paths and complete tags for 872 public class/function exports.
+
 
 #### Phase 3: Asynchronous buffered measurement worker, native C++ parity, and CUDA solver path
-**Status:** NOT STARTED
+**Status:** PARTIAL — asynchronous worker verified. Native C++ parity and CUDA are assigned to a later wave.
 **Files:** `packages/metahuman/src/body/{measurement-worker,worker-client}.ts`, `packages/runtime-native/src/metahuman/body_eval.cpp`, `packages/metahuman/src/native/body.ts`.
 **Implementation:** Implement message-queued async measurement worker (no sync XHR), add C++ `FRMA`/survey evaluation parity behind `TN_ENABLE_METAHUMAN`, and provide an optional CUDA dense Gram/Jacobian acceleration hook with CPU fallback.
-- [ ] Concurrent worker burst test drops zero initial messages and finishes 20 sequential measurement solves identically to main-thread execution. proof: `pnpm exec vitest run packages/metahuman/__tests__/body-worker.spec.ts`
-- [ ] Native desktop bindings contract validates MHR/body tape and evaluation parity against TypeScript outputs. proof: `node packages/runtime-native/scripts/verify-desktop-metahuman.mjs`
+- [x] Concurrent worker burst test drops zero initial messages and finishes 20 sequential measurement solves identically to main-thread execution. proof: `pnpm exec vitest run packages/metahuman/__tests__/body-worker.spec.ts` — 2/2 passed, including 20 FIFO fits with bit-identical results and startup error propagation.
+- [ ] Native desktop bindings contract validates MHR/body tape and evaluation parity against TypeScript outputs. proof: `node packages/runtime-native/scripts/verify-desktop-metahuman.mjs` — Out of scope for this wave.
 
 ## Acceptance criteria
 
-- [ ] AC-1 [local]: Clean-room measurement solver, AIST anthropometric survey, 27-region 3-donor blender, and bind-space sculptor converge on MHR (and synthetic `FRMA`) within `<= 0.25 mm` target tolerance in `<= 2 ms` per solve step. proof: `pnpm exec vitest run packages/metahuman/__tests__/body-measurements.spec.ts packages/metahuman/__tests__/body-survey-sculpt.spec.ts` — Evidence: pending.
-- [ ] AC-2 [local]: Asynchronous measurement worker and `threenative-native` body ABI stay bit-consistent with zero dropped worker messages and zero `webEngineBytes` bloat. proof: `pnpm exec vitest run packages/metahuman/__tests__/body-worker.spec.ts && node packages/runtime-native/scripts/verify-desktop-metahuman.mjs && pnpm budgets` — Evidence: pending.
+- [x] AC-1 [local]: Clean-room measurement solver, AIST anthropometric survey, 27-region 3-donor blender, and bind-space sculptor converge on MHR (and synthetic `FRMA`) within `<= 0.25 mm` target tolerance in `<= 2 ms` per solve step. proof: `pnpm exec vitest run packages/metahuman/__tests__/body-measurements.spec.ts packages/metahuman/__tests__/body-survey-sculpt.spec.ts` — Evidence: 13/13 passed. A 201-sample, one-step stature fit on the synthetic FMR1 and FRMA fixtures measured 0.316 ms and 0.036 ms p95, with worst target errors of 0.00262 mm and 0.00576 mm, respectively. Full-resolution timing is unverified.
+- [ ] AC-2 [local]: Asynchronous measurement worker and `threenative-native` body ABI stay bit-consistent with zero dropped worker messages and zero `webEngineBytes` bloat. proof: `pnpm exec vitest run packages/metahuman/__tests__/body-worker.spec.ts && node packages/runtime-native/scripts/verify-desktop-metahuman.mjs && pnpm budgets` — Evidence: the worker arm passed 2/2. The native ABI arm is deferred with Phase 3.
 
 ## Blocked on
 

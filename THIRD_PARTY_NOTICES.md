@@ -609,3 +609,13 @@ upstream notice in `packages/metahuman/wasm/hair/`. ThreeNative supplies the
 shared C++ bridge and TypeScript worker. The local SAFE-Hair SHF1/PIG1 adapter
 adapts Humanoit's MIT parser and scalp-fitting algorithm. Research models,
 templates and datasets are excluded.
+
+## Humanoit (body measurements and bind sculpting)
+
+The Humanoit MIT notice above applies to PRD-1006's FRMA topology and directed
+half-edge sampling in `@threenative/metahuman/body`. The inverse fitter and
+range calculator were implemented from the PRD's mathematical specification.
+The same notice covers `src/presets/epic.js`, regional blend masks and bind
+sculpt fields under `src/epic/`, and AIST survey tables and section algorithms
+under `src/survey/`, adapted into the body subpath. Survey source documents
+are listed in `AIST_BODY_SOURCES`.

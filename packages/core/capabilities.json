@@ -11170,6 +11170,219 @@
     },
     {
       "aliases": [],
+      "constraints": [],
+      "example": "const fit = adjustBodyFat(evaluate, initial, pins, { index: 27, value: 0.2 });",
+      "importPath": "@threenative/metahuman/body",
+      "kind": "function",
+      "overrides": ["options.tolerance: set the maximum permitted change in a pinned tape."],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "evaluate: BodyMeasurementEvaluator",
+        "initial: ArrayLike<number>",
+        "pins: readonly IBodyMeasurementTarget[]",
+        "fat.index: number",
+        "fat.value: number",
+        "options?: IBodyFitOptions"
+      ],
+      "signature": "export function adjustBodyFat( evaluate: BodyMeasurementEvaluator, initial: ArrayLike<number>, pins: readonly IBodyMeasurementTarget[], fat: IBodyMeasurementTarget, options?: IBodyFitOptions, ): IBodyFit { … }",
+      "situations": ["Adjust a character fat target while preserving already fitted tape pins."],
+      "summary": "Fit fat in five passes, projecting changes away from the pinned tape gradients.",
+      "supersedes": [],
+      "symbol": "adjustBodyFat"
+    },
+    {
+      "aliases": [],
+      "constraints": ["Donors must share the base's welded vertex, joint and channel ordering."],
+      "example": "const body = blendBodyRegions(base, [{ state: donor, weight: 0.4 }], masks, { regions: [\"Arms\"] });",
+      "importPath": "@threenative/metahuman/body",
+      "kind": "function",
+      "overrides": [
+        "options.mode: select Shape or Skeleton in place of Both. options.regions: name specific regions or groups."
+      ],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "base.positions: Float32Array",
+        "base.joints: Float32Array",
+        "base.channels: Float32Array",
+        "base.attachments?: Readonly<Record<string, Float32Array>>",
+        "base.scale?: number",
+        "base.residuals?: IBodyResiduals",
+        "donors: readonly IBodyDonor[]",
+        "masks: readonly IBodyBlendMask[]",
+        "options.mode?: \"Both\" | \"Shape\" | \"Skeleton\"",
+        "options.regions?: readonly string[]",
+        "options.symmetry?: boolean",
+        "options.evaluateBind?: ( channels: Float32Array, offsets: IBodyBindOffsets, ) => Pick<IBodyDonorState, \"positions\" | \"joints\">"
+      ],
+      "signature": "export function blendBodyRegions( base: IBodyDonorState, donors: readonly IBodyDonor[], masks: readonly IBodyBlendMask[], { … }",
+      "situations": [
+        "Borrow local proportions or shape details from multiple compatible character donors."
+      ],
+      "summary": "Blend up to three donors in order, using MIX1 surface and skeleton masks.",
+      "supersedes": [],
+      "symbol": "blendBodyRegions"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const ranges = bodyMeasurementRanges(evaluate, initial, sweeps, { height: 172, referenceHeight: 170, unlock: 2 });",
+      "importPath": "@threenative/metahuman/body",
+      "kind": "function",
+      "overrides": [
+        "unlock: expand or contract the neutral-relative deviations with a factor from 1 to 5."
+      ],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "evaluate: BodyMeasurementEvaluator",
+        "initial: ArrayLike<number>",
+        "sweeps: readonly IBodyChannelSweep[]",
+        "options.height: number",
+        "options.referenceHeight: number",
+        "options.unlock?: number",
+        "options.semantic?: readonly number[]"
+      ],
+      "signature": "export function bodyMeasurementRanges( evaluate: BodyMeasurementEvaluator, initial: ArrayLike<number>, sweeps: readonly IBodyChannelSweep[], { … }",
+      "situations": ["Calculate empirical character measurement bounds for a range of statures."],
+      "summary": "Walk the supplied global channel intervals and scale the resulting tape envelope by stature.",
+      "supersedes": [],
+      "symbol": "bodyMeasurementRanges"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const profile = bodySectionField({ units: 1720, rows: [[0, 0, 0, 0], [1720, 0, 0, 0]] });",
+      "importPath": "@threenative/metahuman/body",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "options.units: number",
+        "options.rows: readonly (readonly [number, number, number, number])[]",
+        "options.armOffset?: number",
+        "options.width?: number",
+        "options.depth?: number",
+        "options.legAxes?: readonly [ readonly [BodyVector, BodyVector, BodyVector], readonly [BodyVector, BodyVector, BodyVector], ]"
+      ],
+      "signature": "export function bodySectionField( { … }",
+      "situations": [
+        "Author independent lateral and sagittal gains at measured heights along a body."
+      ],
+      "summary": "Build the 2,001-station Catmull-Rom bind-space profile.",
+      "supersedes": [],
+      "symbol": "bodySectionField"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const points = bodyTapePoints(path, topology.neutral);",
+      "importPath": "@threenative/metahuman/body",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["tape: readonly BodySample[]", "positions: Float32Array"],
+      "signature": "export function bodyTapePoints(tape: readonly BodySample[], positions: Float32Array): Float32Array { … }",
+      "situations": [
+        "Draw the projected tape path on a body surface using the sampled barycentric points."
+      ],
+      "summary": "Reconstruct a projected tape as packed xyz coordinates in metres.",
+      "supersedes": [],
+      "symbol": "bodyTapePoints"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "Positions and physical measurements use metres. Semantic tapes use raw channel scores."
+      ],
+      "example": "const tapes = createBodyMeasurements(topology, [{ type: \"Axis\", vertices: [heel, crown] }]); const [height] = tapes.read(topology.neutral);",
+      "importPath": "@threenative/metahuman/body",
+      "kind": "function",
+      "overrides": [
+        "tapes: supply explicit vertex paths and plane normals instead of the topology's authored tapes."
+      ],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "topology.source: \"FMR1\" | \"FRMA\"",
+        "topology.vertexCount: number",
+        "topology.triangles: Uint32Array",
+        "topology.neutral: Float32Array",
+        "topology.tapes: readonly BodyTape[]",
+        "topology.weld(positions: Float32Array): Float32Array",
+        "tapes: readonly BodyTape[]"
+      ],
+      "signature": "export function createBodyMeasurements( topology: IBodyTopology, tapes: readonly BodyTape[] = topology.tapes, ): IBodyMeasurements { … }",
+      "situations": [
+        "Measure stature, circumference or surface distance from a fitted character without crossing render seams."
+      ],
+      "summary": "Sample physical measurement tapes on welded FMR1 or locally supplied FRMA body surfaces.",
+      "supersedes": [],
+      "symbol": "createBodyMeasurements"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "The caller owns the worker lifetime and supplies its message and failure subscriptions."
+      ],
+      "example": "const client = createBodyMeasurementWorkerClient(port); const result = await client.fit(initial, pins);",
+      "importPath": "@threenative/metahuman/body",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "port.post(message: Send): void",
+        "port.subscribe(listener: (message: Receive) => void): () => void",
+        "port.onFailure?(listener: (error: Error) => void): () => void"
+      ],
+      "signature": "export function createBodyMeasurementWorkerClient( port: IBodyWorkerPort<IBodyWorkerRequest, BodyWorkerReply>, ): IBodyMeasurementWorkerClient { … }",
+      "situations": [
+        "Queue character tape fitting behind an asynchronously loaded worker evaluator."
+      ],
+      "summary": "Submit body measurement work before or after an ESM worker's readiness handshake.",
+      "supersedes": [],
+      "symbol": "createBodyMeasurementWorkerClient"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "The mesh uses metres. Section levels and output distances are millimetres. Empty or collinear cuts return no row."
+      ],
+      "example": "const waist = createBodySlicer(topology, frame).cut(995);",
+      "importPath": "@threenative/metahuman/body",
+      "kind": "function",
+      "overrides": [
+        "options.normal: choose the section plane. options.vertices: restrict the sweep to one limb or region."
+      ],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "topology.source: \"FMR1\" | \"FRMA\"",
+        "topology.vertexCount: number",
+        "topology.triangles: Uint32Array",
+        "topology.neutral: Float32Array",
+        "topology.tapes: readonly BodyTape[]",
+        "topology.weld(positions: Float32Array): Float32Array",
+        "positions: Float32Array",
+        "options.normal?: BodyVector",
+        "options.across?: BodyVector",
+        "options.originMm?: BodyVector",
+        "options.vertices?: ReadonlySet<number>"
+      ],
+      "signature": "export function createBodySlicer( topology: IBodyTopology, positions: Float32Array, { … }",
+      "situations": [
+        "Compare leg, torso or foot sections of a welded body to a millimetre survey target."
+      ],
+      "summary": "Measure a planar convex-hull section, including width, depth and girth.",
+      "supersedes": [],
+      "symbol": "createBodySlicer"
+    },
+    {
+      "aliases": [],
       "constraints": [
         "the frame is grounded so the lowest sole vertex sits on y = 0 and scaled to the slider height; buffers are reused across calls, so read or copy a frame before the next evaluate",
         "topology is never changed: sculpting, creases and forefoot carving move vertices only, keeping the welded surface manifold and every bone weight",
@@ -11225,6 +11438,155 @@
     },
     {
       "aliases": [],
+      "constraints": [],
+      "example": "const shape = evaluateBodyShape(topology, bindFrame, { sculpt: { shinDefinition: 55 } });",
+      "importPath": "@threenative/metahuman/body",
+      "kind": "function",
+      "overrides": [
+        "options.pose: run the caller's rig after bind-space corrections. options.tapes: override authored measurements."
+      ],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "topology.source: \"FMR1\" | \"FRMA\"",
+        "topology.vertexCount: number",
+        "topology.triangles: Uint32Array",
+        "topology.neutral: Float32Array",
+        "topology.tapes: readonly BodyTape[]",
+        "topology.weld(positions: Float32Array): Float32Array",
+        "input.positions: Float32Array",
+        "input.joints: Float32Array",
+        "input.jointNames?: readonly string[]",
+        "input.channels?: ArrayLike<number>",
+        "options.sculpt?: IBodySculptControls",
+        "options.relief?: Float32Array",
+        "options.muscleDefinition?: number",
+        "options.survey?: IBodySurveyCorrections",
+        "options.neckFit?: IBodyNeckFit",
+        "options.sections?: IBodySectionShape",
+        "options.surface?: BodySurfaceControls",
+        "options.tapes?: readonly BodyTape[]",
+        "options.blend?: (frame: IBodyBindFrame) => IBodyBindFrame",
+        "options.cleanBind?: (frame: IBodyBindFrame) => void",
+        "options.updateBind?: (frame: IBodyBindFrame) => void",
+        "options.pose?: (rest: IBodyBindFrame, legAngle: number, armAngle: number) => IBodyBindFrame",
+        "options.stance?: IBodyStanceOptions & { readonly thighClearance: (frame: IBodyBindFrame) => number; readonly armClearance: (frame: IBodyBindFrame) => number; }",
+        "options.ground?: boolean",
+        "options.onStage?: (stage: BodyEvaluationStage) => void"
+      ],
+      "signature": "export function evaluateBodyShape( topology: IBodyTopology, input: IBodyBindFrame, options: IBodyShapeOptions = { … }",
+      "situations": [
+        "Apply survey offsets and sculpt details to an MHR or BYO body before posing it."
+      ],
+      "summary": "Evaluate bind-space body shape, pose and tape measurements in a fixed 13-stage order.",
+      "supersedes": [],
+      "symbol": "evaluateBodyShape"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const relief = extractBodyRelief(topology, deltaInMetres, calfMask);",
+      "importPath": "@threenative/metahuman/body",
+      "kind": "function",
+      "overrides": ["mask: limit the transfer to named anatomy via welded vertex weights."],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "topology.source: \"FMR1\" | \"FRMA\"",
+        "topology.vertexCount: number",
+        "topology.triangles: Uint32Array",
+        "topology.neutral: Float32Array",
+        "topology.tapes: readonly BodyTape[]",
+        "topology.weld(positions: Float32Array): Float32Array",
+        "delta: Float32Array",
+        "mask?: Float32Array"
+      ],
+      "signature": "export function extractBodyRelief( topology: IBodyTopology, delta: Float32Array, mask?: Float32Array, ): Float32Array { … }",
+      "situations": ["Transfer high-frequency detail from a compatible athletic body sculpt."],
+      "summary": "Extract signed local muscle relief from donor bind deltas. The 22-pass graph diffusion removes changes in broad body volume without crossing disconnected limbs.",
+      "supersedes": [],
+      "symbol": "extractBodyRelief"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "The evaluator must be deterministic and return measurements in consistent units. The result reports unreachable pins."
+      ],
+      "example": "const fit = fitBodyMeasurements(evaluateChannels, initial, [{ index: 0, value: 1.72 }]);",
+      "importPath": "@threenative/metahuman/body",
+      "kind": "function",
+      "overrides": [
+        "options.tolerance: change the default 0.25 mm target tolerance for physical tapes."
+      ],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "evaluate: BodyMeasurementEvaluator",
+        "initial: ArrayLike<number>",
+        "targets: readonly IBodyMeasurementTarget[]",
+        "options?: IBodyFitOptions"
+      ],
+      "signature": "export function fitBodyMeasurements( evaluate: BodyMeasurementEvaluator, initial: ArrayLike<number>, targets: readonly IBodyMeasurementTarget[], options?: IBodyFitOptions, ): IBodyFit { … }",
+      "situations": [
+        "Match a game's character to physical measurement targets using an MHR or BYO body evaluator."
+      ],
+      "summary": "Fit up to 30 pinned tape targets with a damped, measurement-space Woodbury solve.",
+      "supersedes": [],
+      "symbol": "fitBodyMeasurements"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "Clearance callbacks return signed distances in metres. Sampled frames must be deterministic."
+      ],
+      "example": "const stance = fitBodyStance(poseForAngles, innerThighGap, torsoArmGap);",
+      "importPath": "@threenative/metahuman/body",
+      "kind": "function",
+      "overrides": ["options.thighGap: change the minimum inner-thigh clearance from 0.42 mm."],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "pose: (legAngle: number, armAngle: number) => T",
+        "thighClearance: (frame: T) => number",
+        "armClearance: (frame: T) => number",
+        "options.maxLegAngle?: number",
+        "options.maxArmAngle?: number",
+        "options.thighGap?: number",
+        "options.armGap?: number"
+      ],
+      "signature": "export function fitBodyStance<T>( pose: (legAngle: number, armAngle: number) => T, thighClearance: (frame: T) => number, armClearance: (frame: T) => number, { … }",
+      "situations": ["Keep inner thighs and arms from clipping in a close-fitting character pose."],
+      "summary": "Fit thigh and arm clearance against a pose sampler, with four bounded secant passes per axis.",
+      "supersedes": [],
+      "symbol": "fitBodyStance"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const stop = installBodyMeasurementWorker(port, () => loadMeasurementEvaluator());",
+      "importPath": "@threenative/metahuman/body",
+      "kind": "function",
+      "overrides": [
+        "initialize: load the topology and evaluator using your application asset loader."
+      ],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "port.post(message: Send): void",
+        "port.subscribe(listener: (message: Receive) => void): () => void",
+        "port.onFailure?(listener: (error: Error) => void): () => void",
+        "initialize: () => Promise<BodyMeasurementEvaluator>"
+      ],
+      "signature": "export function installBodyMeasurementWorker( port: IBodyWorkerPort<BodyWorkerReply, IBodyWorkerRequest>, initialize: () => Promise<BodyMeasurementEvaluator>, ): () => void { … }",
+      "situations": [
+        "Run pinned body measurement solves off the render thread with shared browser and Node worker semantics."
+      ],
+      "summary": "Subscribe immediately, buffer the startup burst, and announce readiness after async tables load.",
+      "supersedes": [],
+      "symbol": "installBodyMeasurementWorker"
+    },
+    {
+      "aliases": [],
       "constraints": [
         "decompresses and validates the archive before any mesh is built; a bad magic, truncated stream, malformed table or out-of-range bone or RLE span throws MetaHumanAssetError with a stable TN_MH_FMR_* code",
         "no binary ships in git or npm; pass `bytes` for an offline fixture or `url` for the staged `mhr-v122-body` asset"
@@ -11251,6 +11613,234 @@
       "summary": "Load a gzipped `FMR1` Momentum archive from bytes or a URL and build the parametric body engine over it.",
       "supersedes": [],
       "symbol": "loadMomentumBody"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "Regions are ordered from negative to positive x. Sample heights use millimetres and the result uses metres."
+      ],
+      "example": "const gap = measureBodyClearance(topology, frame.positions, rightThigh, leftThigh, [480, 510, 540]);",
+      "importPath": "@threenative/metahuman/body",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "topology.source: \"FMR1\" | \"FRMA\"",
+        "topology.vertexCount: number",
+        "topology.triangles: Uint32Array",
+        "topology.neutral: Float32Array",
+        "topology.tapes: readonly BodyTape[]",
+        "topology.weld(positions: Float32Array): Float32Array",
+        "positions: Float32Array",
+        "negative: ReadonlySet<number>",
+        "positive: ReadonlySet<number>",
+        "heightsMm: readonly number[]"
+      ],
+      "signature": "export function measureBodyClearance( topology: IBodyTopology, positions: Float32Array, negative: ReadonlySet<number>, positive: ReadonlySet<number>, heightsMm: readonly number[], ): number { … }",
+      "situations": ["Measure the inner-thigh or arm-to-torso clearance of a sampled stance."],
+      "summary": "Find the minimum signed lateral separation between two body regions at common slice heights.",
+      "supersedes": [],
+      "symbol": "measureBodyClearance"
+    },
+    {
+      "aliases": [],
+      "constraints": ["Landmarks are in millimetres, mesh coordinates in metres."],
+      "example": "const foot = measureBodyFoot(topology, positions, footVertices, toeLandmarks);",
+      "importPath": "@threenative/metahuman/body",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "topology.source: \"FMR1\" | \"FRMA\"",
+        "topology.vertexCount: number",
+        "topology.triangles: Uint32Array",
+        "topology.neutral: Float32Array",
+        "topology.tapes: readonly BodyTape[]",
+        "topology.weld(positions: Float32Array): Float32Array",
+        "positions: Float32Array",
+        "vertices: ReadonlySet<number>",
+        "options.ankle: BodyVector",
+        "options.secondToe: BodyVector",
+        "options.bigToeJoint: BodyVector",
+        "options.littleToeJoint: BodyVector"
+      ],
+      "signature": "export function measureBodyFoot( topology: IBodyTopology, positions: Float32Array, vertices: ReadonlySet<number>, { … }",
+      "situations": [
+        "Measure a welded character foot with labelled toe joint landmarks for footwear fit."
+      ],
+      "summary": "Measure AIST foot length, heel breadth, ball section, slant and toe splay.",
+      "supersedes": [],
+      "symbol": "measureBodyFoot"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const topology = momentumBodyTopology(body);",
+      "importPath": "@threenative/metahuman/body",
+      "kind": "function",
+      "overrides": ["tapes: provide the weld-space tape definitions for the rig."],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "body.baseIndex: Uint32Array",
+        "body.indices: Uint32Array",
+        "body.uv: Float32Array",
+        "body.anchor: Float32Array",
+        "body.skinIndices: Uint16Array",
+        "body.skinWeights: Float32Array",
+        "body.regions: IMomentumRegions",
+        "body.landmarks: IMomentumLandmarks",
+        "body.evaluateRaw( identity?: ArrayLike<number>, parameters?: ArrayLike<number>, expressions?: ArrayLike<number>, correctives?: boolean, ): IMomentumBodyFrame",
+        "body.vertexCount: number",
+        "body.jointCount: number",
+        "body.jointNames: readonly string[]",
+        "body.parameterNames: readonly string[]",
+        "body.controls: readonly IMomentumBodyControl[]",
+        "body.poses: readonly MomentumPoseName[]",
+        "body.evaluate( values?: MomentumBodyValues, pose?: MomentumPoseName, options?: IMomentumBodyPoseOptions, ): IMomentumBodyFrame",
+        "tapes: readonly BodyTape[]"
+      ],
+      "signature": "export function momentumBodyTopology( body: IMomentumBody, tapes: readonly BodyTape[] = [], ): IBodyTopology { … }",
+      "situations": ["Reuse an evaluated Momentum character in body tapes and survey sections."],
+      "summary": "Adapt an evaluated Momentum mesh without duplicating seam vertices in walks or slices.",
+      "supersedes": [],
+      "symbol": "momentumBodyTopology"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const masks = readBodyBlendMasks(mixBytes, topology.vertexCount);",
+      "importPath": "@threenative/metahuman/body",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["bytes: Uint8Array", "vertexCount: number"],
+      "signature": "export function readBodyBlendMasks(bytes: Uint8Array, vertexCount: number): IBodyBlendMask[] { … }",
+      "situations": ["Import locally staged body blend masks for regional donor mixing."],
+      "summary": "Decode the 27 signed-order MIX1 region masks and their raw-channel and joint selectors.",
+      "supersedes": [],
+      "symbol": "readBodyBlendMasks"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const residuals = readBodyResiduals(deltaBytes, topology.vertexCount, 342);",
+      "importPath": "@threenative/metahuman/body",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["bytes: Uint8Array", "vertexCount: number", "jointCount: number"],
+      "signature": "export function readBodyResiduals( bytes: Uint8Array, vertexCount: number, jointCount: number, ): IBodyResiduals { … }",
+      "situations": [
+        "Restore locally supplied body donor residuals after evaluating the blended raw channels."
+      ],
+      "summary": "Decode DLT1 vertex and joint residuals and its optional full-topology seam field.",
+      "supersedes": [],
+      "symbol": "readBodyResiduals"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const donor = readBodySnapshot(snapshotBytes);",
+      "importPath": "@threenative/metahuman/body",
+      "kind": "function",
+      "overrides": [
+        "layout: use matching vertex, joint, GUI and raw-channel counts for a synthetic topology."
+      ],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "bytes: Uint8Array",
+        "layout.vertexCount: number",
+        "layout.jointCount: number",
+        "layout.guiCount: number",
+        "layout.channelCount: number"
+      ],
+      "signature": "export function readBodySnapshot( bytes: Uint8Array, layout: IBodySnapshotLayout = { … }",
+      "situations": ["Use a locally supplied UEB1 body snapshot as a regional donor."],
+      "summary": "Read the mixed-unit UEB1 snapshot. Positions and joints are converted from centimetres into metres.",
+      "supersedes": [],
+      "symbol": "readBodySnapshot"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const topology = await readFrmaTopology(gzipBytes);",
+      "importPath": "@threenative/metahuman/body",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["bytes: Uint8Array"],
+      "signature": "export async function readFrmaTopology(bytes: Uint8Array): Promise<IFrmaBodyTopology> { … }",
+      "situations": ["Open a locally supplied gzip body archive for FRMA tapes and survey work."],
+      "summary": "Open a caller-provided gzipped FRMA; no network request or archive asset is implicit.",
+      "supersedes": [],
+      "symbol": "readFrmaTopology"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const shift = shinDisplacement(0.235, 0.7, 0.7, 0.5);",
+      "importPath": "@threenative/metahuman/body",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["y: number", "u: number", "v: number", "gain: number"],
+      "signature": "export function shinDisplacement(y: number, u: number, v: number, gain: number) { … }",
+      "situations": [
+        "Evaluate the same bind-space shin displacement used by the procedural sculpt."
+      ],
+      "summary": "Return the radial displacement in metres at a point on the neutral shin.",
+      "supersedes": [],
+      "symbol": "shinDisplacement"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const waistMillimetres = surveyBodyTargets({ height: 1581 })[63];",
+      "importPath": "@threenative/metahuman/body",
+      "kind": "function",
+      "overrides": [
+        "options.percentile: select a published percentile of stature instead of specifying height in millimetres."
+      ],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "options.height?: number",
+        "options.percentile?: number",
+        "options.angles?: \"median\" | \"percentile\""
+      ],
+      "signature": "export function surveyBodyTargets( options: IBodySurveyOptions = { … }",
+      "situations": [
+        "Fit a preset to the published young female cohort's stature and proportions."
+      ],
+      "summary": "Return survey targets by AIST item ID in the units of the published table.",
+      "supersedes": [],
+      "symbol": "surveyBodyTargets"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const topology = unpackFrmaTopology(inflatedBytes);",
+      "importPath": "@threenative/metahuman/body",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["bytes: ArrayBuffer | ArrayBufferView"],
+      "signature": "export function unpackFrmaTopology(bytes: ArrayBuffer | ArrayBufferView): IFrmaBodyTopology { … }",
+      "situations": [
+        "Read welded topology and authored tape definitions from inflated BYO FRMA v1 bytes."
+      ],
+      "summary": "Decode the topology-bearing tables from an inflated, locally supplied FRMA v1 archive.",
+      "supersedes": [],
+      "symbol": "unpackFrmaTopology"
     },
     {
       "aliases": [],
