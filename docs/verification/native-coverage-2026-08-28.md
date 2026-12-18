@@ -17,16 +17,16 @@ targets could not be built and are named below.
 | `src/js/` | 2838 | 2232 | 78.65% |
 | `src/platform/` | 1639 | 1115 | 68.03% |
 | `src/raytracing/` | 643 | 543 | 84.45% |
-| `src/runtime.cpp` | 2697 | 1998 | 74.08% |
+| `src/runtime.cpp` | 2697 | 2000 | 74.16% |
 | `src/screenshot_gate.cpp` | 27 | 24 | 88.89% |
 | `src/storage/` | 645 | 565 | 87.60% |
 | `src/utils/` | 0 | 0 | 0.00% |
 | `src/vfs/` | 267 | 223 | 83.52% |
-| `src/webgpu/` | 10204 | 7837 | 76.80% |
+| `src/webgpu/` | 10204 | 7867 | 77.10% |
 | `src/websocket/` | 491 | 444 | 90.43% |
 | `src/webtransport/` | 1391 | 1078 | 77.50% |
-| `src/workers/` | 616 | 526 | 85.39% |
-| **TOTAL** | **82990** | **67497** | **81.33%** |
+| `src/workers/` | 616 | 529 | 85.88% |
+| **TOTAL** | **82990** | **67532** | **81.37%** |
 
 Source digest: `sha256:a130a5d6df7449fbfe0e39c72276d075ae6ac3452174b90a1fcb1a59f5c7aef2`
 
@@ -51,7 +51,7 @@ change requires this opt-in command to refresh the record.
 | `src/storage/` | 86.54% |
 | `src/utils/` | 0.00% |
 | `src/vfs/` | 78.52% |
-| `src/webgpu/` | 72.08% |
+| `src/webgpu/` | 72.10% |
 | `src/websocket/` | 90.43% |
 | `src/webtransport/` | 73.22% |
 | `src/workers/` | 80.88% |

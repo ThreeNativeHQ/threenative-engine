@@ -1,0 +1,215 @@
+{
+  "name": "character-dynamics-cloth-bake",
+  "schemaVersion": 1,
+  "acceptanceId": "PRD-1016-AC-2",
+  "subject": "The GPU XPBD solver bakes a pullover and a pleated skirt into certified 0.01 mm Int16 keys that replay beside the live drape",
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "artifacts": {
+    "screenshots": true,
+    "console": true
+  },
+  "steps": [
+    {
+      "kind": "input",
+      "label": "start",
+      "press": "Space",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "record",
+      "waitTicks": 469,
+      "screenshot": "record"
+    },
+    {
+      "kind": "wait",
+      "label": "replay-a",
+      "waitTicks": 251,
+      "screenshot": "replay-a"
+    },
+    {
+      "kind": "wait",
+      "label": "replay-b",
+      "waitTicks": 115,
+      "screenshot": "replay-b"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "GameState",
+        "path": "phase",
+        "equals": "replay"
+      },
+      {
+        "id": "GameState",
+        "path": "bake.pullover.certified",
+        "equals": true
+      },
+      {
+        "id": "GameState",
+        "path": "bake.pullover.error",
+        "equals": "",
+        "allowTrivial": "Empty unless bakeClothMotion rejects the solved period"
+      },
+      {
+        "id": "GameState",
+        "path": "bake.pullover.keys",
+        "equals": 50
+      },
+      {
+        "id": "GameState",
+        "path": "bake.pullover.crossings",
+        "equals": 0,
+        "allowTrivial": "The crossing count must remain zero"
+      },
+      {
+        "id": "GameState",
+        "path": "bake.pullover.minGapMm",
+        "gte": -0.1
+      },
+      {
+        "id": "GameState",
+        "path": "bake.pullover.maxErrorMm",
+        "gte": 0,
+        "lte": 0.0052,
+        "allowTrivial": "Half a 0.01 mm Int16 step plus float32 rounding"
+      },
+      {
+        "id": "GameState",
+        "path": "bake.pullover.pinErrorMm",
+        "gte": 0,
+        "lte": 0.01,
+        "allowTrivial": "Pins ride the wearer rigidly; the recovered frame leaves no residual"
+      },
+      {
+        "id": "GameState",
+        "path": "bake.pullover.motionMm",
+        "gte": 5
+      },
+      {
+        "id": "GameState",
+        "path": "bake.pullover.keyStepMm",
+        "gte": 0.1
+      },
+      {
+        "id": "GameState",
+        "path": "bake.pullover.wrapStepMm",
+        "gte": 0.1,
+        "lte": 8
+      },
+      {
+        "id": "GameState",
+        "path": "replay.pullover.frames",
+        "gte": 100
+      },
+      {
+        "id": "GameState",
+        "path": "replay.pullover.finite",
+        "equals": true,
+        "allowTrivial": "Finite from the first replayed frame; a NaN turns it false for good"
+      },
+      {
+        "id": "GameState",
+        "path": "replay.pullover.crossings",
+        "equals": 0,
+        "allowTrivial": "The crossing count must remain zero"
+      },
+      {
+        "id": "GameState",
+        "path": "replay.pullover.minGapMm",
+        "gte": -0.1
+      },
+      {
+        "id": "GameState",
+        "path": "bake.skirt.certified",
+        "equals": true
+      },
+      {
+        "id": "GameState",
+        "path": "bake.skirt.error",
+        "equals": "",
+        "allowTrivial": "Empty unless bakeClothMotion rejects the solved period"
+      },
+      {
+        "id": "GameState",
+        "path": "bake.skirt.keys",
+        "equals": 50
+      },
+      {
+        "id": "GameState",
+        "path": "bake.skirt.crossings",
+        "equals": 0,
+        "allowTrivial": "The crossing count must remain zero"
+      },
+      {
+        "id": "GameState",
+        "path": "bake.skirt.minGapMm",
+        "gte": -0.1
+      },
+      {
+        "id": "GameState",
+        "path": "bake.skirt.maxErrorMm",
+        "gte": 0,
+        "lte": 0.0052,
+        "allowTrivial": "Half a 0.01 mm Int16 step plus float32 rounding"
+      },
+      {
+        "id": "GameState",
+        "path": "bake.skirt.pinErrorMm",
+        "gte": 0,
+        "lte": 0.01,
+        "allowTrivial": "Pins ride the wearer rigidly; the recovered frame leaves no residual"
+      },
+      {
+        "id": "GameState",
+        "path": "bake.skirt.motionMm",
+        "gte": 5
+      },
+      {
+        "id": "GameState",
+        "path": "bake.skirt.keyStepMm",
+        "gte": 0.1
+      },
+      {
+        "id": "GameState",
+        "path": "bake.skirt.wrapStepMm",
+        "gte": 0.1,
+        "lte": 24
+      },
+      {
+        "id": "GameState",
+        "path": "replay.skirt.frames",
+        "gte": 100
+      },
+      {
+        "id": "GameState",
+        "path": "replay.skirt.finite",
+        "equals": true,
+        "allowTrivial": "Finite from the first replayed frame; a NaN turns it false for good"
+      },
+      {
+        "id": "GameState",
+        "path": "replay.skirt.crossings",
+        "equals": 0,
+        "allowTrivial": "The crossing count must remain zero"
+      },
+      {
+        "id": "GameState",
+        "path": "replay.skirt.minGapMm",
+        "gte": -0.1
+      }
+    ]
+  }
+}
