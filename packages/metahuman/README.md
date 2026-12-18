@@ -322,3 +322,33 @@ Suntunic slots are `bodice`, `shorts`, `peplum`, `pleat`, `cascade`, `belt`, `go
 `gold`, and `sunstone`. Each mesh returns indexed groups by slot and caller-supplied finish
 descriptors for the game's own materials. The occlusion baker returns one darkening weight per
 receiver vertex, which the game can upload as a vertex attribute.
+
+### Paged rig motion and speech
+
+`@threenative/metahuman/rig` can sample baked takes through a caller-supplied
+async page loader. Store `pageKeys` consecutive keys per page, with a shorter
+last page. Key zero is capture frame zero, then every `keyStride` frames,
+including the final capture frame if the last interval is shorter. Store
+body and face XYZ in metres with `packMotionPositions`. For groom motion,
+store one `packLockMotion` packet per key and set `hairLocks` in the layout.
+A page producer can keep its hair simulation checkpoints alongside the baked
+keys in its store.
+
+```ts
+import { bakeSpeechToFace, createPagedMotionStream, readUhv1 } from "@threenative/metahuman/rig";
+
+const stream = createPagedMotionStream(layout, (page, signal) => store.read(page, signal));
+const pose = await stream.sample(timeSeconds);
+stream.dispose();
+
+const face = readUhv1(await bakeSpeechToFace(pcm16k));
+const facialWeights = face.sample(timeSeconds); // In face.channels order.
+```
+
+The stream keeps two pages in memory and samples the same boundary key from
+either direction. A new seek rejects an unfinished seek with `AbortError`.
+Dispose the stream at teardown and pass the supplied abort signal to page I/O.
+
+The built-in speech provider estimates jaw opening and mouth rounding from mono
+16 kHz PCM. To supply model inference, pass an `ISpeechToFaceProvider` to
+`bakeSpeechToFace`. Its output is a named, frame-major weight table at 50 fps.

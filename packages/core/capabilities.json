@@ -15986,6 +15986,29 @@
     },
     {
       "aliases": [],
+      "constraints": [
+        "a provider emits normalized frame-major weights for each complete 320-sample PCM window"
+      ],
+      "example": "const track = await bakeSpeechToFace(pcm, provider);",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "pcm: Float32Array",
+        "provider.solve(pcm: Float32Array): ISpeechToFaceFrames | Promise<ISpeechToFaceFrames>"
+      ],
+      "signature": "export async function bakeSpeechToFace( pcm: Float32Array, provider: ISpeechToFaceProvider = envelopeProvider, ): Promise<Uint8Array> { … }",
+      "situations": [
+        "animate speech with the built-in amplitude and viseme fallback or a caller-supplied model"
+      ],
+      "summary": "Bakes mono 16 kHz PCM into a deterministic, little-endian UHV1 facial track at 50 fps.",
+      "supersedes": [],
+      "symbol": "bakeSpeechToFace"
+    },
+    {
+      "aliases": [],
       "constraints": [],
       "example": "const balanced = balanceShoulders(coefficients, [[leftColumn, rightColumn, -1]]);",
       "importPath": "@threenative/metahuman/rig",
@@ -16181,6 +16204,35 @@
       "summary": "Solves multiple full-body effectors with shared ancestors and local hinge limits.",
       "supersedes": [],
       "symbol": "createFBIK"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "pages own disjoint consecutive keys and supply immutable arrays; a new seek supersedes the previous one and dispose aborts the loader"
+      ],
+      "example": "const stream = createPagedMotionStream(layout, (page, signal) => store.read(page, signal));",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "layout.frameCount: number",
+        "layout.fps: number",
+        "layout.keyStride: number",
+        "layout.pageKeys: number",
+        "layout.bodyWidth: number",
+        "layout.faceWidth: number",
+        "layout.hairLocks?: number",
+        "loadPage: MotionPageLoader"
+      ],
+      "signature": "export function createPagedMotionStream( layout: IMotionStreamLayout, loadPage: MotionPageLoader, ): IPagedMotionStream { … }",
+      "situations": [
+        "scrub a long rig take forward or backward across asynchronously loaded pages"
+      ],
+      "summary": "Samples baked body, face and optional L1 hair keys from a take with a two-page cache.",
+      "supersedes": [],
+      "symbol": "createPagedMotionStream"
     },
     {
       "aliases": [],
@@ -16410,6 +16462,24 @@
     },
     {
       "aliases": [],
+      "constraints": [
+        "body Y is relative to 0.8 m; tracks outside the Int16 range retain Float32 precision"
+      ],
+      "example": "const body = packMotionPositions(positions, \"body\");",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["positions: Float32Array", "track: PositionTrack"],
+      "signature": "export function packMotionPositions( positions: Float32Array, track: PositionTrack, ): Float32Array | Int16Array { … }",
+      "situations": ["compress a position track for a paged rig motion take"],
+      "summary": "Packs XYZ positions in metres at 0.05 mm for body keys and 0.01 mm for face keys.",
+      "supersedes": [],
+      "symbol": "packMotionPositions"
+    },
+    {
+      "aliases": [],
       "constraints": [],
       "example": "portableTangents(skinnedMesh.geometry);",
       "importPath": "@threenative/metahuman/rig",
@@ -16510,6 +16580,22 @@
       "summary": "Fits two load-bearing legs to a common plane from the measured limb lengths.",
       "supersedes": [],
       "symbol": "prepareLegs"
+    },
+    {
+      "aliases": [],
+      "constraints": ["validates standalone UHV1 packets with no attached audio"],
+      "example": "const weights = readUhv1(track).sample(0.02);",
+      "importPath": "@threenative/metahuman/rig",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["bytes: Uint8Array"],
+      "signature": "export function readUhv1(bytes: Uint8Array): IUhv1Clip { … }",
+      "situations": ["play a baked speech track against a facial rig"],
+      "summary": "Reads and interpolates a UHV1 track by channel name and time in seconds.",
+      "supersedes": [],
+      "symbol": "readUhv1"
     },
     {
       "aliases": [],

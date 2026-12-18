@@ -643,3 +643,10 @@ posing port adapts Gaussian swing and Z-twist correctives, shoulder response
 balancing, SKN1, two-leg support, sagittal contact and retargeting from
 `src/posing/` and `src/motion/retarget*.js`. Character data is supplied by the
 caller through the DNA and Momentum interfaces. Tests generate their input.
+
+## Humanoit — PRD-1017 wave 3
+
+The Humanoit MIT notice above also covers the paged take sampling and body
+position quantization adapted from `src/motion/{sitting-stream,sitting-store}.js`
+and the UHV1 container and quantization adapted from
+`src/motion/voice.js` and `scripts/speech/metahuman.py` at `577032eaa`.

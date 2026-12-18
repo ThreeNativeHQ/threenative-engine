@@ -127,3 +127,43 @@ export type { GameMotionSamples } from "./game.js";
 export { portableTangents, shapeNormals } from "./surface.js";
 export { facialTransfer } from "./transfer.js";
 export * from "./posing/index.js";
+/**
+ * Packs XYZ positions in metres at 0.05 mm for body keys and 0.01 mm for face keys.
+ * @situation compress a position track for a paged rig motion take
+ * @constraint body Y is relative to 0.8 m; tracks outside the Int16 range retain Float32 precision
+ * @requires npm i @threenative/metahuman
+ * @example const body = packMotionPositions(positions, "body");
+ */
+export { packMotionPositions } from "./motion/sitting-stream.js";
+/**
+ * Samples baked body, face and optional L1 hair keys from a take with a two-page cache.
+ * @situation scrub a long rig take forward or backward across asynchronously loaded pages
+ * @constraint pages own disjoint consecutive keys and supply immutable arrays; a new seek supersedes the previous one and dispose aborts the loader
+ * @requires npm i @threenative/metahuman
+ * @example const stream = createPagedMotionStream(layout, (page, signal) => store.read(page, signal));
+ */
+export { createPagedMotionStream } from "./motion/sitting-stream.js";
+export type {
+  IMotionKey,
+  IMotionPose,
+  IMotionStreamLayout,
+  IPagedMotionStream,
+  MotionPageLoader,
+} from "./motion/sitting-stream.js";
+/**
+ * Bakes mono 16 kHz PCM into a deterministic, little-endian UHV1 facial track at 50 fps.
+ * @situation animate speech with the built-in amplitude and viseme fallback or a caller-supplied model
+ * @constraint a provider emits normalized frame-major weights for each complete 320-sample PCM window
+ * @requires npm i @threenative/metahuman
+ * @example const track = await bakeSpeechToFace(pcm, provider);
+ */
+export { bakeSpeechToFace } from "./motion/voice.js";
+/**
+ * Reads and interpolates a UHV1 track by channel name and time in seconds.
+ * @situation play a baked speech track against a facial rig
+ * @constraint validates standalone UHV1 packets with no attached audio
+ * @requires npm i @threenative/metahuman
+ * @example const weights = readUhv1(track).sample(0.02);
+ */
+export { readUhv1 } from "./motion/voice.js";
+export type { ISpeechToFaceFrames, ISpeechToFaceProvider, IUhv1Clip } from "./motion/voice.js";
