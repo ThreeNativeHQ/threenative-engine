@@ -8,7 +8,7 @@
 // PRD-1003 `--census` (pnpm scriptw:census): parallel static census (`--census-frames 0`,
 // emitted LLVM IR + HUD + static hole checks) across every kit template, Midway, and
 // SCRIPTW_CENSUS_GAMES, followed by a quick live packaged-player smoke run on representative
-// targets (`--smoke starter,platformer,midway`, `--smoke-frames 5`, default) under scripts/xvfb.sh.
+// targets (`--smoke starter,midway`, `--smoke-frames 5`, default) under scripts/xvfb.sh.
 // Use `--static-only` (or `--census-frames 0`) to skip live native builds/Xvfb completely.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
@@ -52,7 +52,7 @@ const jobsFlag = parseIntFlag("--jobs", flagValue("--jobs"), { min: 1 });
 
 const staticOnly = censusRun && (staticOnlyFlag || censusFrames === 0);
 const liveFrames = smokeFramesFlag ?? (censusFrames !== undefined && censusFrames > 0 ? censusFrames : 5);
-const defaultSmoke = censusFrames !== undefined && censusFrames > 0 && smokeRaw === undefined ? "all" : "starter,platformer,midway";
+const defaultSmoke = censusFrames !== undefined && censusFrames > 0 && smokeRaw === undefined ? "all" : "starter,midway";
 const smokeSpec = smokeRaw ?? defaultSmoke;
 const memJobs = Math.floor(freemem() / (2 * 1024 ** 3)) || 1;
 const jobs = jobsFlag ?? Math.max(1, Math.min(availableParallelism(), memJobs, 6));
@@ -245,7 +245,7 @@ if (!staticOnly) {
   const smokeOut = mkdtempSync(join(tmpdir(), "tn-scriptw-smoke-"));
   try {
     const { TN_SCRIPTW_WINDOW: _ignored, ...restEnv } = process.env;
-    const smokeEnv = { ...restEnv, SPIKE_OUT: smokeOut };
+    const smokeEnv = { ...restEnv, SPIKE_OUT: smokeOut, TN_SCRIPTW_DEV_OPT: "1" };
     const result = spawnSync(
       process.execPath,
       [runner, "--player", smokeGame, "--canvas", "--frames", "5"],

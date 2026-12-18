@@ -3283,8 +3283,9 @@ jobs:
             ${{ runner.temp }}/ios-consumer-*.log
           if-no-files-found: error
 
-  # PRD-1003: the full ScriptW census. Every kit template and Midway pass every static ScriptW
-  # stage, then each packaged player runs 1800 frames; any hole in any game fails the job. It is
+  # PRD-1003: the ScriptW census. Every kit template and Midway pass every static ScriptW
+  # stage (`outputKind: "llvm"` + HUD + static hole scan), then quick 5-frame packaged-player
+  # smoke runs on starter, Midway, and api-surface smoke; any hole fails the job. It is
   # exempt from the required receipt until the kits are ported, so a hole shows red without
   # blocking unrelated merges.
   scriptw-census:
@@ -3299,6 +3300,13 @@ jobs:
       TN_ENGINE_LIBS: ${{ github.workspace }}/packages/runtime-native/build/tn-engine-ui
       TN_RENDER_LIBS: ${{ github.workspace }}/packages/runtime-native/build/tn-engine-ui
       MIDWAY_GAME: ${{ github.workspace }}/.cache/sandbox/midway-open-pacific/src/game.ts
+      SDL_AUDIODRIVER: dummy
+      CCACHE_DIR: ${{ github.workspace }}/.cache/ccache
+      CCACHE_MAXSIZE: 900M
+      CCACHE_COMPRESS: "1"
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
     steps:
       - uses: actions/checkout@v7
         with:
@@ -3313,6 +3321,27 @@ jobs:
           repository: ThreeNativeHQ/threenative-sandbox
           path: .cache/sandbox
           sparse-checkout: midway-open-pacific
+      - name: Restore prebuilt ScriptW
+        id: scriptw-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .cache/scriptw/packages/llvm-linux-x64-gnu/bin
+            .cache/scriptw/packages/runtime-linux-x64-gnu/artifacts
+            .cache/scriptw/packages/runtime-linux-x64-gnu/runtime-pack.json
+            .cache/scriptw/packages/*/dist
+          key: scriptw-prebuilt-v1-${{ runner.os }}-${{ runner.arch }}-1372cc95b1bf4e4d555b7d060f61cadad8500360
+      - name: Restore native third-party dependencies
+        uses: actions/cache@v4
+        with:
+          path: packages/runtime-native/third_party
+          key: native-third-party-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/runtime-native/scripts/download-deps.mjs', 'packages/runtime-native/scripts/package-android.mjs') }}
+      - name: Restore native compiler cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.cache/ccache
+          key: native-ccache-scriptw-census-${{ runner.os }}-${{ runner.arch }}-gcc-${{ hashFiles('packages/runtime-native/CMakeLists.txt', 'packages/runtime-native/CMakePresets.json', 'packages/runtime-native/**/*.cmake') }}-${{ github.run_id }}
+          restore-keys: native-ccache-scriptw-census-${{ runner.os }}-${{ runner.arch }}-gcc-
       - uses: ./.github/actions/pnpm
       - uses: actions/setup-node@v7
         with:
@@ -3320,11 +3349,13 @@ jobs:
           cache: pnpm
       # ScriptW pins LLVM 22.1.8 and Zig 0.16.0; its own actions install both (Noble ships LLVM 18).
       - uses: ./.cache/scriptw/.github/actions/llvm-linux
+        if: steps.scriptw-cache.outputs.cache-hit != 'true'
       - uses: ./.cache/scriptw/.github/actions/zig
+        if: steps.scriptw-cache.outputs.cache-hit != 'true'
       - name: Install native build and display dependencies
         run: >-
           sh scripts/retry-download.sh sudo apt-get update && sh scripts/retry-download.sh sudo apt-get install -y
-          clang lld cmake ninja-build xvfb
+          ccache clang lld cmake ninja-build xvfb
           libasound2-dev libcurl4-openssl-dev libfontconfig1-dev libfreetype6-dev
           libpulse-dev libudev-dev libx11-dev libxext-dev libxrandr-dev
           libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxkbcommon-dev
@@ -3332,18 +3363,39 @@ jobs:
           libvulkan1 mesa-vulkan-drivers zlib1g-dev
       - run: pnpm install --frozen-lockfile
       # check-compile.mjs scaffolds each kit with create-threenative's built CLI; kit HUDs import ui.
-      # The canonical workspace build orders core's peer/dev build prerequisites (playtest,
-      # engine-mcp, animation-mcp) before core, which a core-only --filter closure omits.
-      - run: pnpm tsx scripts/workspace-packages.ts build
+      - name: Restore or build workspace packages
+        uses: ./.github/actions/workspace-dist
+        with:
+          shared-artifact: ${{ inputs.workspace_artifact }}
+          pack-archives: "false"
+          save-bundles: "false"
       - name: Build ScriptW
         working-directory: .cache/scriptw
+        env:
+          SCRIPTW_CACHE_HIT: ${{ steps.scriptw-cache.outputs.cache-hit }}
         run: |
+          set -euo pipefail
           pnpm install --frozen-lockfile
-          pnpm -r build
-          pnpm --filter @scriptc/llvm-linux-x64-gnu build:native
-          CC=zig AR=zig pnpm --filter @scriptc/runtime-linux-x64-gnu build:native
+          if [ "$SCRIPTW_CACHE_HIT" != "true" ]; then
+            pnpm -r build
+            pnpm --filter @scriptc/llvm-linux-x64-gnu build:native
+            CC=zig AR=zig pnpm --filter @scriptc/runtime-linux-x64-gnu build:native
+          fi
           node packages/runtime-linux-x64-gnu/scripts/verify.mjs
+      - name: Save prebuilt ScriptW
+        if: steps.scriptw-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .cache/scriptw/packages/llvm-linux-x64-gnu/bin
+            .cache/scriptw/packages/runtime-linux-x64-gnu/artifacts
+            .cache/scriptw/packages/runtime-linux-x64-gnu/runtime-pack.json
+            .cache/scriptw/packages/*/dist
+          key: ${{ steps.scriptw-cache.outputs.cache-primary-key }}
       - uses: ./.github/actions/native-rust-cache
+      - name: Zero the compiler cache counters
+        shell: bash
+        run: ccache --zero-stats
       - name: Build the ScriptW engine libraries
         working-directory: packages/runtime-native
         run: |
@@ -3352,7 +3404,11 @@ jobs:
           node scripts/build-native-ui-overlay.mjs
           node scripts/build-native-css-ui.mjs
           cmake --preset tn-linux -B build/tn-engine-ui -DTN_ENGINE_ONLY=ON -DTN_ENGINE_PLAYER=ON -DTN_ENGINE_PLAYER_UI_OVERLAY=ON
-          cmake --build build/tn-engine-ui --target tn-native-engine-player-v8
+          cmake --build build/tn-engine-ui --target tn_engine_abi tn_engine_renderer
+      - name: Report the compiler cache hit rate
+        if: always()
+        shell: bash
+        run: ccache --show-stats
       - name: Census every kit and Midway
         run: sh scripts/xvfb.sh pnpm --filter @threenative/runtime-native scriptw:census
 

@@ -86,6 +86,7 @@ const censusFrames = censusRun ? Number(flag("--census-frames", "1800")) : 1800;
 if (censusRun && (!Number.isSafeInteger(censusFrames) || censusFrames < 0))
   throw new Error(`Invalid --census-frames: ${flag("--census-frames", "")}`);
 const staticOnly = censusRun && censusFrames === 0;
+const devOpt = censusRun || process.env.TN_SCRIPTW_DEV_OPT === "1";
 const tsl = flag("--tsl", null);
 const ENGINE_LIBS = ["abi", "bindings", "shader", "scene", "animation", "lod", "vsm", "foundation"];
 
@@ -427,7 +428,10 @@ export class GLTFLoader {
       });
       // Scriptw 0.5.1 misses promise adapters emitted for deferred record materialization.
       // Archive the matching runtime object so the linker pulls it only on demand.
-      if (player) objects.push(join(src,"packages/runtime-linux-x64-gnu/artifacts/release/runtime/default/scr_async_dyn.o"));
+      if (player)
+        objects.push(
+          join(src, `packages/runtime-linux-x64-gnu/artifacts/${devOpt ? "dev" : "release"}/runtime/default/scr_async_dyn.o`),
+        );
       rmSync(join(gen, "libengine.a"), {force:true});
       execFileSync("ar", ["rcs", join(gen, "libengine.a"), ...objects, ...canvas], censusRun ? { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] } : undefined);
     } catch (error) {
@@ -443,8 +447,14 @@ export class GLTFLoader {
   let result;
   try {
     result = await compile(join(gen, "entry.ts"), {
-      outDir: bin, outPath: staticOnly ? llvmPath : join(bin, "game"), outputKind: staticOnly ? "llvm" : "exe", backend: "llvm", conditions: ["wasmgc"], ffiProfilePath: join(gen, "ffi.json"),
+      outDir: bin,
+      outPath: staticOnly ? llvmPath : join(bin, "game"),
+      outputKind: staticOnly ? "llvm" : "exe",
+      backend: "llvm",
+      conditions: ["wasmgc"],
+      ffiProfilePath: join(gen, "ffi.json"),
       nativeExports: [{ name: "dispatch", symbol: "bind_dispatch", params: ["f64", "f64"], returns: "f64" }],
+      ...(devOpt ? { optimization: "dev" } : {}),
     });
   } catch (error) {
     if (!censusRun) throw error;
@@ -636,6 +646,7 @@ if (censusRun) {
       const env = { ...process.env, TN_PLAYER_FRAMES: String(censusFrames), TN_DEBUG_AUTOSTART: "1", TN_PLAYER_ASSETS: join(linux, "assets"), TN_SCRIPTW_UI: join(linux, "ui") };
       env.TN_SCRIPTW_WINDOW ??= "1280x720";
       env.SDL_VIDEODRIVER ??= "x11";
+      if (process.platform === "linux") env.SDL_AUDIODRIVER ??= "dummy";
       const r = spawnSync(join(linux, "tn-scriptw-player"), [], { encoding: "utf8", env, maxBuffer: 1 << 30, timeout: 900000 });
       const reached = Math.max(0, ...[...`${r.stdout}`.matchAll(/^frame (\d+) /gmu)].map((m) => Number(m[1])));
       writeFileSync(join(need("SPIKE_OUT"), "census-run.log"), `${r.stdout}\n${r.stderr}`);
@@ -661,7 +672,9 @@ if (pack && binary) {
 }
 if (player && binary && args.includes("--compile-only")) process.exit(0);
 if (player || tsl || args.includes("--fixture")) {
-  const r = spawnSync(binary, [], {encoding:"utf8",stdio:["ignore","pipe","pipe"],maxBuffer:1<<30});
+  const playerEnv =
+    process.platform === "linux" ? { ...process.env, SDL_AUDIODRIVER: process.env.SDL_AUDIODRIVER ?? "dummy" } : process.env;
+  const r = spawnSync(binary, [], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 30, env: playerEnv });
   process.stdout.write(r.stdout);
   process.stderr.write(r.stderr);
   holes.reportOutput(r.stderr, { game: holes.gameName(player) });
