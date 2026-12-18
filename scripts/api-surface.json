@@ -448,7 +448,8 @@
         "./head/portrait",
         "./package.json",
         "./rig",
-        "./skin"
+        "./skin",
+        "./studio"
       ],
       "symbols": {
         "@threenative/metahuman/body#adjustBodyFat": "export function adjustBodyFat( evaluate: BodyMeasurementEvaluator, initial: ArrayLike<number>, pins: readonly IBodyMeasurementTarget[], fat: IBodyMeasurementTarget, options?: IBodyFitOptions, ): IBodyFit { … }",
@@ -766,6 +767,19 @@
         "@threenative/metahuman/skin#readSkin": "export function readSkin(look: Readonly<Record<string, number | undefined>>): ISkinLook { … }",
         "@threenative/metahuman/skin#spectralGain": "export function spectralGain( settings: ISkinPigmentSettings, red: number, ): [number, number, number] { … }",
         "@threenative/metahuman/skin#unpackFaceMap": "export function unpackFaceMap(value: string): Uint8Array { … }",
+        "@threenative/metahuman/studio#bakeOutfit": "export async function bakeOutfit( geometry: BufferGeometry, raster: Raster, options: IBakeOptions = { … }",
+        "@threenative/metahuman/studio#dilateStudioMaps": "export function dilateStudioMaps( maps: readonly Uint8Array[], width: number, height: number, padding: number, tileWidth = width, ): void { … }",
+        "@threenative/metahuman/studio#frameStudioCrop": "export function frameStudioCrop( crop: StudioCrop, body: IStudioBounds, aspect: number, region?: IStudioBounds, horizontalFov?: number, ) { … }",
+        "@threenative/metahuman/studio#linearPng": "export function linearPng(pixels: Uint8Array, width: number, height: number, channels: 1 | 3 = 1) { … }",
+        "@threenative/metahuman/studio#parseStudioTable": "export function parseStudioTable(file: string, source: string): TableValue { … }",
+        "@threenative/metahuman/studio#readMaterialInstance": "export function readMaterialInstance(input: ArrayBuffer | Uint8Array): IMaterialInstance { … }",
+        "@threenative/metahuman/studio#studioBudget": "export function studioBudget() { … }",
+        "@threenative/metahuman/studio#studioFigure": "export function studioFigure( welded: BufferGeometry, baseIndex: Uint32Array, uvs: Float32Array, indices: Uint32Array, ) { … }",
+        "@threenative/metahuman/studio#studioLens": "export function studioLens(aspect: number, horizontalFov = 18.001738) { … }",
+        "@threenative/metahuman/studio#studioOverrideArray": "export function studioOverrideArray( data: Uint8Array, width: number, height: number, layers: number, srgb = false, ): DataArrayTexture { … }",
+        "@threenative/metahuman/studio#studioQualityOptions": "export function studioQualityOptions(profile: StudioQuality, overrides: IStudioLookOverrides = { … }",
+        "@threenative/metahuman/studio#studioSlotSurface": "export function studioSlotSurface( slot: StudioMaterialSlot, lod: number, source: IMaterialInstance, ) { … }",
+        "@threenative/metahuman/studio#studioUvRaster": "export function studioUvRaster(renderer: Renderer, surface: IStudioBakeSurface): Raster { … }",
         "@threenative/metahuman#assertAssetPath": "export function assertAssetPath(path: string): string { … }",
         "@threenative/metahuman#loadMetaHuman": "loadMetaHuman = (options: ILoadMetaHumanOptions): Promise<IMetaHuman> => createMetaHuman( { … }",
         "@threenative/metahuman#MetaHumanAssetError": "export class MetaHumanAssetError extends Error { … }",
@@ -1118,6 +1132,7 @@
         "@threenative/ueformat#createThreeGeometry": "export function createThreeGeometry( lod: IUEModelLOD, adapterOptions: IThreeAdapterOptions = { … }",
         "@threenative/ueformat#createThreeObject": "export function createThreeObject( model: IUEModelData, adapterOptions: IThreeAdapterOptions = { … }",
         "@threenative/ueformat#parseUEModel": "export function parseUEModel( input: ArrayBuffer | ArrayBufferView, options: IParseUEModelOptions = { … }",
+        "@threenative/ueformat#readMaterialInstance": "export function readMaterialInstance(input: ArrayBuffer | Uint8Array): IMaterialInstance { … }",
         "@threenative/ueformat#summarizeUEModel": "export function summarizeUEModel(model: IUEModelData): IUEModelSummary { … }",
         "@threenative/ueformat#UEFormatError": "export class UEFormatError extends Error { … }",
         "@threenative/ueformat#UEFormatLoader": "export class UEFormatLoader extends Loader { … }"

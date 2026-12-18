@@ -5008,6 +5008,7 @@
       "package": "@threenative/core",
       "members": [
         "options.trace: IProbeVolumeTrace",
+        "options.far?: number",
         "options.report?: (line: string) => void",
         "options.bounds: Box3 | { readonly min: IVector3Like; readonly max: IVector3Like }",
         "options.density: ProbeVolumeDensity",
@@ -5018,7 +5019,6 @@
         "options.maxWorkItemsPerFrame?: number",
         "options.cubemapSize?: number",
         "options.near?: number",
-        "options.far?: number",
         "options.bounces?: number",
         "options.now?: () => number",
         "options.numProbesToTraceBudget?: number",
@@ -19213,6 +19213,270 @@
       "symbol": "unpackFaceMap"
     },
     {
+      "aliases": [],
+      "constraints": [],
+      "example": "const atlas = await bakeOutfit(geometry, studioUvRaster(renderer, surfaceNodes));",
+      "importPath": "@threenative/metahuman/studio",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "geometry: BufferGeometry",
+        "raster: Raster",
+        "options.resolution?: number",
+        "options.tiles?: 1 | 2",
+        "options.padding?: number"
+      ],
+      "signature": "export async function bakeOutfit( geometry: BufferGeometry, raster: Raster, options: IBakeOptions = { … }",
+      "situations": ["bake UV-split character geometry into portable material textures"],
+      "summary": "Renders the BaseColor, glTF roughness/metalness, and tangent-space normal maps and encodes linear PNGs.",
+      "supersedes": [],
+      "symbol": "bakeOutfit"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "dilateStudioMaps([baseColor, roughnessMetalness, normal], width, height, 8);",
+      "importPath": "@threenative/metahuman/studio",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "maps: readonly Uint8Array[]",
+        "width: number",
+        "height: number",
+        "padding: number",
+        "tileWidth: number"
+      ],
+      "signature": "export function dilateStudioMaps( maps: readonly Uint8Array[], width: number, height: number, padding: number, tileWidth = width, ): void { … }",
+      "situations": [
+        "grow material map seams without overwriting occupied samples or crossing UDIM edges"
+      ],
+      "summary": "Pads UV islands in-place from the nearest covered pixel using a shared multi-source BFS.",
+      "supersedes": [],
+      "symbol": "dilateStudioMaps"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const frame = frameStudioCrop(\"head\", bodyBounds, width / height, headBounds);",
+      "importPath": "@threenative/metahuman/studio",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "crop: StudioCrop",
+        "body.min: Point",
+        "body.max: Point",
+        "aspect: number",
+        "region?: IStudioBounds",
+        "horizontalFov?: number"
+      ],
+      "signature": "export function frameStudioCrop( crop: StudioCrop, body: IStudioBounds, aspect: number, region?: IStudioBounds, horizontalFov?: number, ) { … }",
+      "situations": [
+        "frame an anatomical region before capturing a portrait or starting a turntable"
+      ],
+      "summary": "Fits a frontal portrait crop using measured landmark bounds when available.",
+      "supersedes": [],
+      "symbol": "frameStudioCrop"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const png = linearPng(rgb, width, height, 3);",
+      "importPath": "@threenative/metahuman/studio",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["pixels: Uint8Array", "width: number", "height: number", "channels: 1 | 3"],
+      "signature": "export function linearPng(pixels: Uint8Array, width: number, height: number, channels: 1 | 3 = 1) { … }",
+      "situations": ["write a numerical material map without browser color conversion"],
+      "summary": "Encodes raw grayscale or RGB8 pixels as PNG without a canvas or a color profile.",
+      "supersedes": [],
+      "symbol": "linearPng"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const table = parseStudioTable(\"landmarks.js\", \"export const ids = [1, 2];\");",
+      "importPath": "@threenative/metahuman/studio",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["file: string", "source: string"],
+      "signature": "export function parseStudioTable(file: string, source: string): TableValue { … }",
+      "situations": ["import a generated character pack's data-only tables"],
+      "summary": "Reads JSON or JavaScript exported const literals without evaluating code.",
+      "supersedes": [],
+      "symbol": "parseStudioTable"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const material = readMaterialInstance(await file.arrayBuffer());",
+      "importPath": "@threenative/metahuman/studio",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["input: ArrayBuffer | Uint8Array"],
+      "signature": "export function readMaterialInstance(input: ArrayBuffer | Uint8Array): IMaterialInstance { … }",
+      "situations": [
+        "inspect parent and texture paths for a character slot",
+        "inspect material parameters and imported texture paths from a local Unreal asset"
+      ],
+      "summary": "Reads a tagged, uncooked material instance embedded in a local Unreal package.",
+      "supersedes": [],
+      "symbol": "readMaterialInstance"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const resolutionScale = studioBudget().sample(gpuMilliseconds);",
+      "importPath": "@threenative/metahuman/studio",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "signature": "export function studioBudget() { … }",
+      "situations": ["adapt studio preview resolution from completed GPU timestamp queries"],
+      "summary": "Returns a 120 Hz GPU timing controller with asymmetric hysteresis for render scale.",
+      "supersedes": [],
+      "symbol": "studioBudget"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const figure = studioFigure(welded, baseIndex, splitUvs, splitIndices);",
+      "importPath": "@threenative/metahuman/studio",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "welded: BufferGeometry",
+        "baseIndex: Uint32Array",
+        "uvs: Float32Array",
+        "indices: Uint32Array"
+      ],
+      "signature": "export function studioFigure( welded: BufferGeometry, baseIndex: Uint32Array, uvs: Float32Array, indices: Uint32Array, ) { … }",
+      "situations": ["switch from welded character simulation geometry to UV baking topology"],
+      "summary": "Lazily creates a UV-split geometry that keeps each vertex's welded source attributes.",
+      "supersedes": [],
+      "symbol": "studioFigure"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const lens = studioLens(16 / 9, 18.001738);",
+      "importPath": "@threenative/metahuman/studio",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["aspect: number", "horizontalFov: number"],
+      "signature": "export function studioLens(aspect: number, horizontalFov = 18.001738) { … }",
+      "situations": ["match a portrait camera to a fixed horizontal filmback at any aspect ratio"],
+      "summary": "Derives vertical FOV and focal length from a Super-35 horizontal gate of 24.89 mm.",
+      "supersedes": [],
+      "symbol": "studioLens"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const normalOverrides = studioOverrideArray(packedRgba, width, height, layers);",
+      "importPath": "@threenative/metahuman/studio",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "data: Uint8Array",
+        "width: number",
+        "height: number",
+        "layers: number",
+        "srgb: boolean"
+      ],
+      "signature": "export function studioOverrideArray( data: Uint8Array, width: number, height: number, layers: number, srgb = false, ): DataArrayTexture { … }",
+      "situations": ["keep custom character textures within the fragment sampler budget"],
+      "summary": "Wraps 8-bit RGBA overrides in a single up-to-8K texture array per material channel.",
+      "supersedes": [],
+      "symbol": "studioOverrideArray"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const options = studioQualityOptions(\"Epic\", { autoExposureEnabled: false, exposure: 1 });",
+      "importPath": "@threenative/metahuman/studio",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "profile: StudioQuality",
+        "overrides.tonemapMode?: \"filmic\" | \"aces\"",
+        "overrides.autoExposureEnabled?: boolean",
+        "overrides.exposure?: number"
+      ],
+      "signature": "export function studioQualityOptions(profile: StudioQuality, overrides: IStudioLookOverrides = { … }",
+      "situations": [
+        "use the same filmic and metered exposure pipeline for studio previews as for the game"
+      ],
+      "summary": "Maps studio profile names to the game's shared Unreal post-chain tiers with explicit look overrides.",
+      "supersedes": [],
+      "symbol": "studioQualityOptions"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const surface = studioSlotSurface(\"Body\", 0, materialInstance);",
+      "importPath": "@threenative/metahuman/studio",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "slot: StudioMaterialSlot",
+        "lod: number",
+        "source.asset: string",
+        "source.parent: string",
+        "source.parameters: Readonly<Record<string, number | Color>>",
+        "source.textures: Readonly<Record<string, string | null>>"
+      ],
+      "signature": "export function studioSlotSurface( slot: StudioMaterialSlot, lod: number, source: IMaterialInstance, ) { … }",
+      "situations": ["apply a parsed MaterialInstanceConstant to one portrait surface"],
+      "summary": "Resolves the visible mesh binding and standard PBR parameters for an active material slot.",
+      "supersedes": [],
+      "symbol": "studioSlotSurface"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const raster = studioUvRaster(renderer, surfaceNodes);",
+      "importPath": "@threenative/metahuman/studio",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "renderer: Renderer",
+        "surface.baseColor: Node<\"vec3\">",
+        "surface.roughness: Node<\"float\">",
+        "surface.metalness: Node<\"float\">",
+        "surface.tangentNormal: Node<\"vec3\">"
+      ],
+      "signature": "export function studioUvRaster(renderer: Renderer, surface: IStudioBakeSurface): Raster { … }",
+      "situations": ["evaluate procedural skin, dental, or wardrobe PBR inputs in a bake atlas"],
+      "summary": "Creates a WebGPU UV-space rasterizer from the game's authored surface graph.",
+      "supersedes": [],
+      "symbol": "studioUvRaster"
+    },
+    {
       "aliases": ["pick up item"],
       "constraints": ["add the area to the physics context before stepping the world"],
       "deprecated": [
@@ -27386,6 +27650,25 @@
       "summary": "Parses a UEFormat v10 `.uemodel` body — the interchange format CUE4Parse and FModel export from Unreal packages — into validated, plain mesh data without building any Three.js objects.",
       "supersedes": [],
       "symbol": "parseUEModel"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const material = readMaterialInstance(await file.arrayBuffer());",
+      "importPath": "@threenative/ueformat",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/ueformat",
+      "requires": ["npm i @threenative/ueformat"],
+      "members": ["input: ArrayBuffer | Uint8Array"],
+      "signature": "export function readMaterialInstance(input: ArrayBuffer | Uint8Array): IMaterialInstance { … }",
+      "situations": [
+        "inspect a material instance from a local Unreal package",
+        "inspect material parameters and imported texture paths from a local Unreal asset"
+      ],
+      "summary": "Reads a tagged, uncooked UE 5.9 MaterialInstanceConstant without loading referenced objects.",
+      "supersedes": [],
+      "symbol": "readMaterialInstance"
     },
     {
       "aliases": [],

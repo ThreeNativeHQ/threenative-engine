@@ -50,3 +50,10 @@ metalness is decided here.
 Absorbed from the standalone `three-ueformat-loader` package (MIT, ThreeNative contributors, 2026)
 into the engine. The parser is pure TypeScript with no browser or Node globals — the same code runs
 in the browser, in Node, and on the native arm.
+
+### Unreal material instances
+
+`readMaterialInstance(buffer)` reads an uncooked UE 5.9
+`MaterialInstanceConstant` from a tagged `.uasset` up to 32 MiB. It returns the
+parent path, scalar and linear-color parameters, and texture reference paths.
+The reader does not load referenced packages or execute shaders.

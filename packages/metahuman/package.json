@@ -83,6 +83,10 @@
     "./dynamics": {
       "types": "./dist/dynamics/index.d.ts",
       "import": "./dist/dynamics/index.js"
+    },
+    "./studio": {
+      "types": "./dist/studio/index.d.ts",
+      "import": "./dist/studio/index.js"
     }
   },
   "publishConfig": {
@@ -112,7 +116,8 @@
     "typescript": "catalog:",
     "@typescript/native": "catalog:",
     "fflate-staging": "npm:fflate@0.8.4",
-    "pako": "2.1.0"
+    "pako": "2.1.0",
+    "acorn": "8.18.0"
   },
   "dependencies": {
     "fflate": "catalog:"

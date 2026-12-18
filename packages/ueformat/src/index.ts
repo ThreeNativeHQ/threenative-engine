@@ -89,3 +89,11 @@ export type {
   UEFormatThreeObject,
   WindingRepair,
 } from "./three-adapter.js";
+
+/**
+ * Reads a tagged, uncooked UE 5.9 MaterialInstanceConstant without loading referenced objects.
+ * @situation inspect a material instance from a local Unreal package
+ * @requires npm i @threenative/ueformat
+ * @example const material = readMaterialInstance(await file.arrayBuffer());
+ */
+export { type IMaterialInstance, readMaterialInstance } from "./material-instance.js";

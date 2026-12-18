@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1019 — Portrait Studio Lighting, UV/Material Bake, `.uasset` & Export Bundles
 
-**Status:** NOT STARTED
+**Status:** PARTIAL — TypeScript phases complete. Export bundles and native playtests are scheduled for Phase 3.
 **Priority:** P2 — Delivers portrait studio lighting/PCSS/gobo, adaptive 120 Hz quality/framing optics, GPU UV/material baking, uncooked UE `.uasset` `MaterialInstanceConstant` parsing, and full GLB/OBJ/CSV/ZIP character export bundles.
 **Complexity:** 7 (HIGH) — 11+ implementation files (+3), analytic PCSS/key-disk/key-flag + GPU UV dilation baker + uncooked UE 5.9 `.uasset` parser + multi-target archive exporter (+2), integrates cleanly with ThreeNative Unreal post-chain (`PRD-636`/`PRD-756`) without creating a second renderer (+2). Risk override: Charter §2 forbids a second renderer; portrait quality passes compose strictly onto ThreeNative's existing Unreal 5.8.3 post pipeline.
 **Owner:** unassigned
@@ -51,18 +51,18 @@ Organize studio mechanisms, exporters, and `.uasset` parsing in `@threenative/me
 ## Execution Phases
 
 #### Phase 1: Generated portrait studio lighting, PCSS/gobo, Super-35 crops & floor contact shadows
-**Status:** NOT STARTED
+**Status:** COMPLETE — editable lighting, optics and shared post-chain options verified.
 **Files:** `packages/create-threenative/templates/starter/src/render/character/studio-lighting.ts`, `packages/metahuman/src/studio/{optics,view,quality-bridge}.ts`, `packages/metahuman/__tests__/studio-lighting.spec.ts`.
 **Implementation:** Author editable `studio-lighting.ts` implementing 5 studio moods, close finite `SpotLight` `CLOSE_KEY_DISK` 6×6 analytic disk PCSS, analytical `STUDIO_KEY_FLAG` gobo, directional 14+32-tap Vogel-disk softbox, 5-pass floor contact shadows, Super-35 `24.89 mm` 11-crop framing, and Unreal post-chain presets.
-- [ ] Studio lighting & analytical `STUDIO_KEY_FLAG` compile under WebGPU WGSL without adding fragment samplers to skin/cloth shaders, and Super-35 crops frame all 11 anatomical regions deterministically. proof: `pnpm exec vitest run packages/metahuman/__tests__/studio-lighting.spec.ts && pnpm budgets`
-- [ ] `check-core-boundary` passes on `studio-lighting.ts` and Unreal 5.8.3 look defaults remain overridable and reported. proof: `pnpm typecheck && pnpm budgets`
+- [x] Studio lighting & analytical `STUDIO_KEY_FLAG` compile under WebGPU WGSL without adding fragment samplers to skin/cloth shaders, and Super-35 crops frame all 11 anatomical regions deterministically. proof: `pnpm exec vitest run packages/metahuman/__tests__/studio-lighting.spec.ts && pnpm budgets` — 4 tests passed, budgets exit 0. The tests verify initialized shadow cameras and Chromium WebGPU validates both shadow filters and the gobo shader.
+- [x] `check-core-boundary` passes on `studio-lighting.ts` and Unreal 5.8.3 look defaults remain overridable and reported. proof: `pnpm typecheck && pnpm budgets` — both exit 0. `pnpm exec vitest run packages/core/__tests__/world-environment-defaults.spec.ts` passed 29 tests.
 
 #### Phase 2: 13-slot material layout, UE `.uasset` `MaterialInstanceConstant` parser & GPU UV baker
-**Status:** NOT STARTED
+**Status:** COMPLETE — material parsing and UV baking verified on synthetic inputs.
 **Files:** `packages/ueformat/src/material-instance.ts`, `packages/metahuman/src/studio/{material-slots,material-layout,slot-surface,overrides,figure,bake,linear-png,table}.ts`, `packages/metahuman/__tests__/studio-bake-uasset.spec.ts`.
 **Implementation:** Port the 13 MetaHuman LOD material slots, pure-TS read-only UE 5.9 `MaterialInstanceConstant` parser (`0x9e2a83c1`, `<= 32 MB`), lazy welded/UV-split switcher, `bakeOutfit` GPU UV baker + BFS seam dilation, zero-canvas `linear-png` encoder, and `acorn` static-literal pack evaluator.
-- [ ] Synthetic uncooked UE 5.9 `MaterialInstanceConstant` `.uasset` extracts `Parent` + scalar/vector/texture parameters accurately and rejects crafted `> 32 MB` or malformed headers; `acorn` `table.ts` rejects any executable/call-expression script input. proof: `pnpm exec vitest run packages/metahuman/__tests__/studio-bake-uasset.spec.ts`
-- [ ] `bakeOutfit` + BFS dilation + `linear-png` produces non-bleeding BaseColor, Roughness/Metalness, and tangent-space Normal PNGs invariant to browser gamma shifts. proof: `pnpm exec vitest run packages/metahuman/__tests__/studio-bake-uasset.spec.ts`
+- [x] Synthetic uncooked UE 5.9 `MaterialInstanceConstant` `.uasset` extracts `Parent` + scalar/vector/texture parameters accurately and rejects crafted `> 32 MB` or malformed headers; `acorn` `table.ts` rejects any executable/call-expression script input. proof: `pnpm exec vitest run packages/metahuman/__tests__/studio-bake-uasset.spec.ts` — 6 tests passed, including Chromium WebGPU atlas readback, floor contact shading and repeated lit frames with both studio keys.
+- [x] `bakeOutfit` + BFS dilation + `linear-png` produces non-bleeding BaseColor, Roughness/Metalness, and tangent-space Normal PNGs invariant to browser gamma shifts. proof: `pnpm exec vitest run packages/metahuman/__tests__/studio-bake-uasset.spec.ts` — 6 tests passed, including Chromium WebGPU atlas readback, floor contact shading and repeated lit frames with both studio keys.
 
 #### Phase 3: Full GLB/OBJ/ABC/CSV/UDIM/Voice exporters, `.humanoit` ZIP v3 & playtest
 **Status:** NOT STARTED
@@ -71,7 +71,9 @@ Organize studio mechanisms, exporters, and `.uasset` parsing in `@threenative/me
 - [ ] `.humanoit` v3 ZIP parser blocks prototype pollution (`__proto__`), zip bombs (`> 200×`), and oversized entries, and full GLB/OBJ/CSV/UDIM exports reload cleanly through `ctx.assets`. proof: `pnpm exec vitest run packages/metahuman/__tests__/studio-exports.spec.ts`
 - [ ] Browser WebGPU and native desktop playtests capture lit portrait studio + floor contact shadow frames within `120 Hz` adaptive budget rules. proof: `node packages/playtest/dist/runner/cli.js examples/metahuman-studio/playtests/studio-export.playtest.json --browser-recipe webgpu && node packages/playtest/dist/runner/cli.js examples/metahuman-studio/playtests/studio-export.playtest.json --target desktop`
 
+Phase 3 and AC-2 remain open for the later export and native wave.
+
 ## Acceptance criteria
 
-- [ ] AC-1 [local]: Editable `studio-lighting.ts` (analytical gobo, key-disk/softbox PCSS, 5-pass floor shadow, Super-35 framing), UE `.uasset` `MaterialInstanceConstant` parser, GPU UV baker with BFS dilation, and `linear-png` pass all unit and `pnpm budgets` gates. proof: `pnpm exec vitest run packages/metahuman/__tests__/studio-lighting.spec.ts packages/metahuman/__tests__/studio-bake-uasset.spec.ts && pnpm budgets` — Evidence: pending.
+- [x] AC-1 [local]: Editable `studio-lighting.ts` (analytical gobo, key-disk/softbox PCSS, 5-pass floor shadow, Super-35 framing), UE `.uasset` `MaterialInstanceConstant` parser, GPU UV baker with BFS dilation, and `linear-png` pass all unit and `pnpm budgets` gates. proof: `pnpm exec vitest run packages/metahuman/__tests__/studio-lighting.spec.ts packages/metahuman/__tests__/studio-bake-uasset.spec.ts && pnpm budgets` — 10 tests passed, budgets exit 0.
 - [ ] AC-2 [local]: Posed/animation/game GLB, OBJ, ABC, CSV, UDIM PNG ZIP, Voice ZIP, and zip-bomb-guarded `.humanoit` ZIP exports round-trip cleanly, and WebGPU + desktop native studio playtests pass. proof: `pnpm exec vitest run packages/metahuman/__tests__/studio-exports.spec.ts && node packages/playtest/dist/runner/cli.js examples/metahuman-studio/playtests/studio-export.playtest.json --target desktop` — Evidence: pending.

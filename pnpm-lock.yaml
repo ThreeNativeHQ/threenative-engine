@@ -1607,6 +1607,9 @@ importers:
       '@typescript/native':
         specifier: 'catalog:'
         version: typescript@7.0.2
+      acorn:
+        specifier: 8.18.0
+        version: 8.18.0
       fflate-staging:
         specifier: npm:fflate@0.8.4
         version: fflate@0.8.4

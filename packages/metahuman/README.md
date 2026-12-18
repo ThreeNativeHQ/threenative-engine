@@ -548,3 +548,53 @@ Use the returned `refinement` for viewport drawing and the base `positions` for
 welded geometry consumers. For offline playback, pass the dynamics and torso
 cages to `bakeMotion` as state providers, and read the v2 cache with `openBake`
 using the same fitted mesh and joint count.
+
+### Portrait studio and material bake
+
+Import `@threenative/metahuman/studio` for Super-35 crop framing, 120 Hz
+preview-scale decisions, UE 5.9 tagged material-instance inspection, and
+UV-space baking. The starter kit provides editable lighting and contact-shadow
+source under `src/render/character/`. Its existing post pipeline accepts the
+options returned by `studioQualityOptions` and reports the resulting look.
+
+```ts
+import { bakeOutfit, studioFigure, studioUvRaster } from "@threenative/metahuman/studio";
+
+const figure = studioFigure(welded, baseIndex, splitUvs, splitIndices);
+const raster = studioUvRaster(renderer, { baseColor, roughness, metalness, tangentNormal });
+const { png } = await bakeOutfit(figure.uvSplit, raster, { resolution: 2048, tiles: 2 });
+figure.dispose();
+```
+
+The caller supplies the surface's TSL nodes. The baker writes three RGB8 PNGs
+in BaseColor, roughness/metalness, and tangent-space normal order. It stores
+numerical texel values without a canvas or a color profile. Pack UDIMs
+side-by-side in the UV atlas and pass `tiles: 2` to keep seam padding inside
+each tile. Use `readMaterialInstance` for uncooked tagged packages up to 32 MiB.
+It returns referenced asset paths without loading them.
+
+#### Acorn license
+
+Acorn 8.18.0 is bundled into the studio entry for reading literal JavaScript tables.
+
+MIT License
+
+Copyright (C) 2012-2022 by various contributors (see AUTHORS)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.

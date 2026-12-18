@@ -19,6 +19,8 @@ export default defineConfig({
     "src/head/dentition/index.ts",
     "src/conform/index.ts",
     "src/dynamics/index.ts",
+    "src/studio/index.ts",
+    "src/conform/scan-worker.ts",
   ],
   format: ["esm"],
   target: "es2022",
@@ -27,7 +29,7 @@ export default defineConfig({
   clean: true,
   splitting: false,
   treeshake: true,
-  noExternal: ["meshoptimizer/simplifier"],
+  noExternal: ["meshoptimizer/simplifier", "acorn"],
   async onSuccess() {
     // A browser module worker has no access to its document's import map.
     await build({

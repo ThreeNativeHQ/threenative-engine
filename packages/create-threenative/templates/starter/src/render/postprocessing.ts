@@ -1,4 +1,8 @@
-import { type OutputRenderer, WorldEnvironment } from "@threenative/core";
+import {
+  type IWorldEnvironmentOptions,
+  type OutputRenderer,
+  WorldEnvironment,
+} from "@threenative/core";
 // Generated for you: ordinary Three.js; ThreeNative does not read this file.
 // This file wires two things together and decides nothing itself. `quality.ts` owns which stages run at which
 // tier and records what each one measured; core's `WorldEnvironment` builds them and prints `TN_WORLD_ENVIRONMENT`,
@@ -59,6 +63,9 @@ export function setupPost(
       gpuClass?: string;
       /** Forces a tier while keeping its costs observed. Unknown names throw. */
       tier?: QualityTier;
+      tonemapMode?: IWorldEnvironmentOptions["tonemapMode"];
+      autoExposureEnabled?: boolean;
+      exposure?: number;
       /** Scene-owned material assignments follow the same resolved tier. */
       onTierChanged?: (tier: QualityTier) => void;
       shadows?: boolean; // on or off at every tier; omitted, the tier decides (`tierShadows` in `quality.ts`)
@@ -95,6 +102,9 @@ export function setupPost(
     const detail = temporalDetailRequested(renderer, settings) ? temporalDetailStages() : [];
     const world = new WorldEnvironment({
       ...settings,
+      tonemapMode: environment.tonemapMode ?? settings.tonemapMode,
+      autoExposureEnabled: environment.autoExposureEnabled ?? settings.autoExposureEnabled,
+      exposure: environment.exposure ?? settings.exposure,
       // Game-owned grade/grain and authored TRAA follow quality.ts; WorldEnvironment orders them.
       // Listing traa replaces the chain's temporalAA provider.
       authoredStageNames: [
