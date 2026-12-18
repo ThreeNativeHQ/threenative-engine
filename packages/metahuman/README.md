@@ -646,6 +646,25 @@ roughness and wetness in that order. The ZIP contains five linear PNGs,
 including a tangent-space +Y normal, and `material.json` describing how to
 read the maps. It contains only material data derived from the chart.
 
+`detectLip(photo, provider)` also accepts a caller-owned face detector through
+`ILipLandmarkProvider`. Return MediaPipe-indexed landmarks as normalized image
+coordinates, with x and y increasing rightward and downward, or return
+`undefined` to use chromatic detection. The provider loads the vision model and
+decodes the photo if its detector needs a separate input type.
+
+`fitLips` takes the four ordered vertex paths of the caller's head topology and
+an evaluator for its sliders and motion poses. Use the same index space for
+the paths, triangle buffer, pins and evaluated positions. For a FACE sculpt,
+the evaluator applies neutral, bilateral blink, bilateral smile and
+`jawOpen: 0.65` to the same anatomy settings. Also supply
+`evaluatePhotoPose` when fitting a distinct expression. Pass `fit.registration`
+to `captureLipMap` to compensate for horizontal displacement as the lips turn.
+For an aligned crop, `await captureLipMap(photo, trace)` estimates the map
+directly. The result contains two editable lip colors and a `lip1:` scalar
+detail string, which you can pass directly to `exportLipMapZip(look.lipMap)`.
+An optional preview can refine the two colors in three passes, and an optional
+relief provider can contribute high-pass height from the scalar chart.
+
 ### Studio interchange
 
 `@threenative/metahuman/studio` exports the current visible character as posed

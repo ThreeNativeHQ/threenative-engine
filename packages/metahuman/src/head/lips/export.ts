@@ -1,8 +1,7 @@
 import { strToU8, zipSync } from "fflate";
 import { linearPng } from "../../studio/linear-png.js";
 
-const width = 512;
-const height = 256;
+import { lipMapHeight as height, unpackLipMap, lipMapWidth as width } from "./map.js";
 const stripHeight = height / 2;
 const texels = width * height;
 
@@ -80,4 +79,15 @@ export function exportLipMaps(detail: Uint8Array, source: "photo" | "generated")
     ),
   );
   return zipSync(files, { level: 0, mtime: new Date(1980, 0, 1) });
+}
+
+/**
+ * Export a saved lip1 detail string as a ZIP of linear PNG maps and material metadata.
+ * @situation share the lip relief, pigment, roughness and wetness extracted from a portrait
+ * @requires npm i @threenative/metahuman
+ * @example const zip = exportLipMapZip(look.lipMap);
+ */
+export function exportLipMapZip(lipMap: string) {
+  const { bytes, source } = unpackLipMap(lipMap);
+  return exportLipMaps(bytes, source);
 }

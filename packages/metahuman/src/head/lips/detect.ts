@@ -1,3 +1,13 @@
+import { headIndex } from "../indexed.js";
+import {
+  type LipLines,
+  type LipPoint,
+  curveAt,
+  lipCurves,
+  ordered,
+  validateLines,
+} from "./curves.js";
+
 /** An RGBA8 crop with both mouth corners visible, indexed from the top left. */
 export interface ILipCrop {
   width: number;
@@ -5,7 +15,22 @@ export interface ILipCrop {
   data: Uint8Array | Uint8ClampedArray;
 }
 
-type Point = readonly [x: number, y: number];
+export interface ILipLandmarkProvider {
+  /** MediaPipe face indices, normalized to image width and height, with a top-left origin. */
+  detect(
+    crop: ILipCrop,
+  ):
+    | readonly { readonly x: number; readonly y: number }[]
+    | undefined
+    | Promise<readonly { readonly x: number; readonly y: number }[] | undefined>;
+}
+
+const rings = {
+  upper: [61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291],
+  innerUpper: [61, 78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308, 291],
+  innerLower: [61, 78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308, 291],
+  lower: [61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291],
+} as const;
 
 interface IRegion {
   left: number;
@@ -107,14 +132,7 @@ function findPigment(width: number, height: number, chroma: Float32Array): IRegi
   return best;
 }
 
-/**
- * Trace the outer lip rims and the open aperture or closed contact line in an RGBA8 mouth crop.
- * @situation detect lip contours from a tight mouth crop without a face landmark model
- * @requires npm i @threenative/metahuman
- * @constraint both corners must be visible and the lip pigment must contrast with surrounding skin
- * @example const { open, upper, innerUpper, innerLower, lower } = traceLipPixels(mouthCrop);
- */
-export function traceLipPixels({ data, width, height }: ILipCrop) {
+export function validateCrop({ data, width, height }: ILipCrop) {
   if (
     !Number.isSafeInteger(width) ||
     width < 32 ||
@@ -124,7 +142,22 @@ export function traceLipPixels({ data, width, height }: ILipCrop) {
     data.length !== width * height * 4
   )
     throw new Error("Invalid RGBA8 mouth crop.");
+}
 
+/**
+ * Trace the outer lip rims and the open aperture or closed contact line in an RGBA8 mouth crop.
+ * @situation detect lip contours from a tight mouth crop without a face landmark model
+ * @requires npm i @threenative/metahuman
+ * @constraint both corners must be visible and the lip pigment must contrast with surrounding skin
+ * @example const { open, upper, innerUpper, innerLower, lower } = traceLipPixels(mouthCrop);
+ */
+export function traceLipPixels({ data, width, height }: ILipCrop) {
+  const crop = { data, width, height };
+  validateCrop(crop);
+  return tracePixels(crop);
+}
+
+function tracePixels({ data, width, height }: ILipCrop, seed?: LipLines) {
   const chroma = new Float32Array(width * height);
   const light = new Float32Array(chroma.length);
   for (let i = 0; i < chroma.length; i++) {
@@ -135,7 +168,12 @@ export function traceLipPixels({ data, width, height }: ILipCrop) {
       (data[i * 4 + 3] as number) < 128 ? 0 : clamp((r + b - 2 * g) / (r + 35), -0.35, 0.9);
     light[i] = (0.4 * r + 0.45 * g + 0.15 * b) / 255;
   }
-  const crop = findPigment(width, height, chroma);
+  const seedLeft = seed && headIndex(seed.upper, 0);
+  const seedRight = seed && headIndex(seed.upper, seed.upper.length - 1);
+  const crop =
+    seedLeft && seedRight
+      ? { left: seedLeft[0], right: seedRight[0], top: 0, bottom: height - 1 }
+      : findPigment(width, height, chroma);
   const span = crop.right - crop.left;
   const step = Math.max(1, Math.round(0.013 * span));
   function read(field: Float32Array, x: number, y: number) {
@@ -162,13 +200,20 @@ export function traceLipPixels({ data, width, height }: ILipCrop) {
     return best;
   }
 
-  function corner(x: number, inward: number) {
+  function corner(x: number, inward: number, hint?: number) {
     const col = x + inward * 0.012 * span;
-    return peak(crop.top, crop.bottom, (y) => 0.4 * read(chroma, col, y) - read(light, col, y));
+    return peak(
+      hint === undefined ? crop.top : hint - 0.075 * span,
+      hint === undefined ? crop.bottom : hint + 0.075 * span,
+      (y) =>
+        0.4 * read(chroma, col, y) -
+        read(light, col, y) -
+        (hint === undefined ? 0 : 10 * ((y - hint) / span) ** 2),
+    );
   }
 
-  const left = corner(crop.left, 1);
-  const right = corner(crop.right, -1);
+  const left = corner(crop.left, 1, seedLeft?.[1]);
+  const right = corner(crop.right, -1, seedRight?.[1]);
   if (Math.abs(right - left) > span * 0.75) throw invalidOutline();
   const columns = Array.from({ length: 31 }, (_, index) => {
     const t = (index + 1) / 32;
@@ -176,9 +221,11 @@ export function traceLipPixels({ data, width, height }: ILipCrop) {
     const center = left + (right - left) * t;
     const arc = (4 * t * (1 - t)) ** 0.75;
     const cornerMean = (left + right) / 2;
-    let top = center + (crop.top - cornerMean) * arc;
-    let bottom = center + (crop.bottom - cornerMean) * arc;
-    const mid = top + 0.54 * (bottom - top);
+    let top = seed ? curveAt(seed.upper, x) : center + (crop.top - cornerMean) * arc;
+    let bottom = seed ? curveAt(seed.lower, x) : center + (crop.bottom - cornerMean) * arc;
+    const mid = seed
+      ? (curveAt(seed.innerUpper, x) + curveAt(seed.innerLower, x)) / 2
+      : top + 0.54 * (bottom - top);
     const c = (y: number) => read(chroma, x, y);
     const l = (y: number) => read(light, x, y);
 
@@ -188,7 +235,7 @@ export function traceLipPixels({ data, width, height }: ILipCrop) {
       mid + half,
       (y) => -l(y) + 0.42 * (l(y + 2 * step) - l(y - step)) - 4 * ((y - mid) / span) ** 2,
     );
-    const radius = Math.min(0.14 * span, Math.max(3 * step, 0.55 * (bottom - top)));
+    const radius = Math.min((seed ? 0.09 : 0.14) * span, Math.max(3 * step, 0.55 * (bottom - top)));
     function rim(estimate: number, side: 1 | -1) {
       const start = side === 1 ? estimate - radius : Math.max(seam + step, estimate - radius);
       const end = side === 1 ? Math.min(seam - step, estimate + radius) : estimate + radius;
@@ -273,8 +320,8 @@ export function traceLipPixels({ data, width, height }: ILipCrop) {
   if (thickness < 0.055 * span || thickness > 0.65 * span || clear < 0.18) throw invalidOutline();
   const open = columns.filter(({ up, down }) => down - up > span * 0.045).length >= 5;
 
-  function path(field: "top" | "bottom" | "up" | "down" | "contact"): Point[] {
-    const points: Point[] = [[crop.left, left]];
+  function path(field: "top" | "bottom" | "up" | "down" | "contact"): LipPoint[] {
+    const points: LipPoint[] = [[crop.left, left]];
     for (let i = 1; i < columns.length; i += 2) {
       const current = columns[i] as (typeof columns)[number];
       const previous = columns[i - 1] as (typeof columns)[number];
@@ -287,10 +334,60 @@ export function traceLipPixels({ data, width, height }: ILipCrop) {
 
   return {
     open,
-    confidence: clamp(0.32 + 0.37 * clear, 0, 0.95),
+    confidence: clamp((seed ? 0.56 : 0.32) + 0.37 * clear, 0, 0.95),
     upper: path("top"),
     innerUpper: path(open ? "up" : "contact"),
     innerLower: path(open ? "down" : "contact"),
     lower: path("bottom"),
   };
+}
+
+/**
+ * Detect lip contours from caller-provided face landmarks or chromatic mouth pixels.
+ * @situation locate the lips in a portrait using an externally hosted MediaPipe detector
+ * @requires npm i @threenative/metahuman
+ * @example const trace = await detectLip(photo, { detect: pixels => faceLandmarks(pixels) });
+ */
+export async function detectLip(crop: ILipCrop, provider?: ILipLandmarkProvider) {
+  validateCrop(crop);
+  const points = await provider?.detect(crop);
+  if (!points) return tracePixels(crop);
+  const seed = {} as Record<keyof LipLines, LipPoint[]>;
+  for (const key of lipCurves) {
+    const path: LipPoint[] = [];
+    for (const id of rings[key]) {
+      const point = points[id];
+      if (!point || !(point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1))
+        return tracePixels(crop);
+      path.push([point.x * (crop.width - 1), point.y * (crop.height - 1)]);
+    }
+    if (headIndex(path, 0)[0] > headIndex(path, path.length - 1)[0]) path.reverse();
+    if (!ordered(path)) return tracePixels(crop);
+    seed[key] = path;
+  }
+  const left = headIndex(seed.upper, 0);
+  const right = headIndex(seed.upper, seed.upper.length - 1);
+  const span = right[0] - left[0];
+  if (span < 20 || Math.abs(right[1] - left[1]) > 0.75 * span) return tracePixels(crop);
+  try {
+    validateLines(seed);
+  } catch {
+    return tracePixels(crop);
+  }
+  try {
+    const trace = tracePixels(crop, seed);
+    validateLines(trace);
+    return trace;
+  } catch {
+    // Landmarks remain useful when pigment does not localize a reliable edge.
+    const open =
+      Array.from({ length: 31 }, (_, i) => left[0] + ((i + 1) * span) / 32).filter(
+        (x) => curveAt(seed.innerLower, x) - curveAt(seed.innerUpper, x) > 0.045 * span,
+      ).length >= 5;
+    if (!open) {
+      seed.innerUpper = seed.innerUpper.map(([x, y]) => [x, (y + curveAt(seed.innerLower, x)) / 2]);
+      seed.innerLower = seed.innerUpper;
+    }
+    return { ...seed, open, confidence: 0.56 };
+  }
 }

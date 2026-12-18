@@ -17642,6 +17642,53 @@
     },
     {
       "aliases": [],
+      "constraints": [],
+      "example": "const look = await captureLipMap(photo, trace, { registration: fit.registration });",
+      "importPath": "@threenative/metahuman/head/lips",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "image.width: number",
+        "image.height: number",
+        "image.data: Uint8Array | Uint8ClampedArray",
+        "trace: LipLines",
+        "options.registration?: LipLines",
+        "options.relief?: ILipReliefProvider",
+        "options.preview?: ( look: ILipLook, ) => { image: ILipCrop; trace: LipLines } | Promise<{ image: ILipCrop; trace: LipLines }>"
+      ],
+      "signature": "export async function captureLipMap( image: ILipCrop, trace: LipLines, options: ILipCaptureOptions = { … }",
+      "situations": [
+        "recover lip relief, pigment, roughness and wetness without storing portrait pixels"
+      ],
+      "summary": "Estimate and encode the two-strip lip material chart and editable base colors from a portrait.",
+      "supersedes": [],
+      "symbol": "captureLipMap"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const trace = await detectLip(photo, { detect: pixels => faceLandmarks(pixels) });",
+      "importPath": "@threenative/metahuman/head/lips",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "crop.width: number",
+        "crop.height: number",
+        "crop.data: Uint8Array | Uint8ClampedArray",
+        "provider?: ILipLandmarkProvider"
+      ],
+      "signature": "export async function detectLip(crop: ILipCrop, provider?: ILipLandmarkProvider) { … }",
+      "situations": ["locate the lips in a portrait using an externally hosted MediaPipe detector"],
+      "summary": "Detect lip contours from caller-provided face landmarks or chromatic mouth pixels.",
+      "supersedes": [],
+      "symbol": "detectLip"
+    },
+    {
+      "aliases": [],
       "constraints": [
         "provide a 512×256 chart with height, pigment variation, roughness and wetness in RGBA order"
       ],
@@ -17657,6 +17704,67 @@
       "summary": "Package the decoded RGBA8 lip-detail chart as five linear PNGs and material.json.",
       "supersedes": [],
       "symbol": "exportLipMaps"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const zip = exportLipMapZip(look.lipMap);",
+      "importPath": "@threenative/metahuman/head/lips",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["lipMap: string"],
+      "signature": "export function exportLipMapZip(lipMap: string) { … }",
+      "situations": [
+        "share the lip relief, pigment, roughness and wetness extracted from a portrait"
+      ],
+      "summary": "Export a saved lip1 detail string as a ZIP of linear PNG maps and material metadata.",
+      "supersedes": [],
+      "symbol": "exportLipMapZip"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const fit = fitLips({ trace, curves, triangles, controls, evaluate });",
+      "importPath": "@threenative/metahuman/head/lips",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "options.trace: LipLines",
+        "options.curves: Readonly<Record<LipCurve, readonly number[]>>",
+        "options.triangles: Uint32Array",
+        "options.pins?: readonly number[]",
+        "options.controls: readonly { key?: string; min: number; max: number; value: number }[]",
+        "options.evaluate: (controls: Float64Array, pose: LipFitPose) => Float32Array",
+        "options.evaluatePhotoPose?: (controls: Float64Array) => Float32Array",
+        "options.image?: ILipCrop"
+      ],
+      "signature": "export function fitLips(options: ILipFitOptions) { … }",
+      "situations": [
+        "shape a character's lips to an observed portrait while preserving pins and mesh orientation"
+      ],
+      "summary": "Fit lip sliders with 23 orthographic samples on each lip curve and four guarded motion poses.",
+      "supersedes": [],
+      "symbol": "fitLips"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const encoded = packLipMap(detailChart, \"photo\");",
+      "importPath": "@threenative/metahuman/head/lips",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["bytes: Uint8Array", "source: LipMapSource"],
+      "signature": "export function packLipMap(bytes: Uint8Array, source: LipMapSource) { … }",
+      "situations": ["store scalar lip material detail without the source photograph"],
+      "summary": "Encode a 512×256 RGBA8 lip surface chart in the portable lip1 format.",
+      "supersedes": [],
+      "symbol": "packLipMap"
     },
     {
       "aliases": [],
@@ -17679,6 +17787,22 @@
       "summary": "Trace the outer lip rims and the open aperture or closed contact line in an RGBA8 mouth crop.",
       "supersedes": [],
       "symbol": "traceLipPixels"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const { bytes, source } = unpackLipMap(personalLipMap);",
+      "importPath": "@threenative/metahuman/head/lips",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["value: string"],
+      "signature": "export function unpackLipMap(value: string): { … }",
+      "situations": ["read a saved personal lip material chart for a portable material"],
+      "summary": "Decode a lip1 chart into height, pigment variation, roughness and wetness bytes.",
+      "supersedes": [],
+      "symbol": "unpackLipMap"
     },
     {
       "aliases": [],

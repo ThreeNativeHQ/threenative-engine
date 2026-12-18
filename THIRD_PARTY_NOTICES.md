@@ -699,6 +699,9 @@ Humanoit commit `577032eaa`. These include the anatomical crowns, bite-plane
 contact, gingival contact, jaw and tongue fitting, enamel atlas and crown shadows.
 The notice also covers chromatic mouth-crop detection from `src/lips/detect.js`
 and the lip material ZIP export from `src/lips/export.js`.
+The personal lip wave also adapts landmark ring selection, orthographic fitting,
+pose registration, surface decomposition, relief blending, the lip1 codec and
+color feedback from `src/lips/{detect,fit,fit-projection,registration,surface,map,preview}.js`.
 
 ## Humanoit (scan conform and photo auto-align)
 
