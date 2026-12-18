@@ -479,3 +479,17 @@ is absent.
 on Linux V8 with six RBF poses, six PBIK poses and four malformed inputs.
 The maximum transform differences were 0 mm / 0.000001708° for RBF and
 0.000003037 mm / 0.0008175° for PBIK.
+
+## PRD-1013 UHP1 portrait palette
+
+With `TN_ENABLE_METAHUMAN`, the desktop WebGPU host exposes
+`__THREENATIVE_NATIVE__.metahuman.hair.writePalette`. The native hair
+subpath resolves playback on the validated UHP1 pose, calls the C++
+expander, and writes its 72-by-lock-count RGBA32F palette to the device
+queue. Each station stores the width axis, binormal and tangent in XYZ
+and its centre in the three W channels.
+
+`CMAKE_BUILD_PARALLEL_LEVEL=6 nice -n 10 node packages/runtime-native/scripts/verify-desktop-metahuman.mjs`
+passed 18 palettes on Linux V8 at the texture upload boundary. Every
+channel matched both the TypeScript reference and Chromium WebGPU
+texture readback within 0.000002.

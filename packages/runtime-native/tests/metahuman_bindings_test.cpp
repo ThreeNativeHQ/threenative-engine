@@ -337,7 +337,7 @@ bool readFile(const char *path, std::string &out) {
 
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
   auto engine = mystral::js::createEngine();
   if (engine == nullptr) {
     std::cerr << "could not create a JavaScript engine\n";
@@ -347,6 +347,33 @@ int main() {
   if (!mystral::metahuman::initializeNativeMetaHumanBindings(engine.get())) {
     std::cerr << "initializeNativeMetaHumanBindings failed\n";
     return 1;
+  }
+
+  std::string report;
+  auto *raw = engine.get();
+  raw->setGlobalProperty(
+      "__tnReport",
+      raw->newFunction("__tnReport",
+                       [raw, &report](void *,
+                                      const std::vector<mystral::js::JSValueHandle> &args) {
+                         if (!args.empty() && raw->isString(args[0]))
+                           report = raw->toString(args[0]);
+                         return raw->newUndefined();
+                       }));
+  if (argc > 1) {
+    std::string script;
+    if (argc != 3 || std::string(argv[1]) != "--uhp1" || !readFile(argv[2], script)) {
+      std::cerr << "expected --uhp1 and a generated parity script\n";
+      return 1;
+    }
+    const bool evaluated = engine->evalScript(script.c_str(), "metahuman_uhp1_proof.js");
+    engine->processMicrotasks();
+    if (!evaluated || engine->hasException() || report.rfind("UHP1=", 0) != 0) {
+      std::cerr << "native UHP1 proof failed: " << report << engine->getException() << '\n';
+      return 1;
+    }
+    std::cout << report << '\n';
+    return 0;
   }
 
   std::string dna;
@@ -365,18 +392,7 @@ int main() {
     return 1;
   }
 
-  std::string report;
   std::string detail;
-  auto *raw = engine.get();
-  raw->setGlobalProperty(
-      "__tnReport",
-      raw->newFunction("__tnReport",
-                       [raw, &report](void *,
-                                      const std::vector<mystral::js::JSValueHandle> &args) {
-                         if (!args.empty() && raw->isString(args[0]))
-                           report = raw->toString(args[0]);
-                         return raw->newUndefined();
-                       }));
   raw->setGlobalProperty(
       "__tnDetail",
       raw->newFunction("__tnDetail",

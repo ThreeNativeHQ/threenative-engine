@@ -10,6 +10,7 @@
 #include "body_eval.h"
 #include "dna_interchange.h"
 #include "extremities.h"
+#include "hair_palette.h"
 #include "head_tissue.h"
 #include "mhr_solver.h"
 #include "rig_pbik.h"
@@ -222,6 +223,27 @@ void installBody(js::Engine* engine, js::JSValueHandle metahumanHost) {
                 });
         }));
     engine->setProperty(metahumanHost, "body", host);
+}
+
+void installHairPalette(js::Engine* engine, js::JSValueHandle metahumanHost) {
+    constexpr auto error = "TN_NATIVE_UHP1_PALETTE_ARGUMENT";
+    const auto host = engine->newObject();
+    engine->setProperty(host, "writePalette", engine->newFunction(
+        "writePalette", [engine](void*, const std::vector<js::JSValueHandle>& args) {
+            uint32_t stride = 0, key = 0, next = 0;
+            if (args.size() != 7 || !readIndex(engine, args[3], stride) ||
+                !readIndex(engine, args[4], key) || !readIndex(engine, args[5], next) ||
+                !engine->isNumber(args[6]))
+                return fail(engine, "TN_NATIVE_UHP1_PALETTE_ARGUMENT: expected packed pose and frame");
+            const double fraction = engine->toNumber(args[6]);
+            return callTypedBuffers<uint16_t, uint32_t, float>(
+                engine, args, {"Uint16Array", "Uint32Array", "Float32Array"}, error,
+                [&](auto data, auto index, auto bounds) {
+                    const auto result = hair::writePalette(data, index, bounds, stride, key, next, fraction);
+                    return engine->createFloat32Array(result.data(), result.size());
+                });
+        }));
+    engine->setProperty(metahumanHost, "hair", host);
 }
 
 void installHead(js::Engine* engine, js::JSValueHandle metahumanHost) {
@@ -558,6 +580,7 @@ bool initializeNativeMetaHumanBindings(js::Engine *engine) {
             return engine->newNumber(tn_rl_live_count());
           }));
 
+  installHairPalette(engine, metahumanHost);
   installMhr(engine, metahumanHost);
   installBody(engine, metahumanHost);
   installHead(engine, metahumanHost);

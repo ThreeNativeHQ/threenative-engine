@@ -279,6 +279,10 @@ same queue. Bind `palette.texture` as an unfilterable float texture and read eac
 with `textureLoad`. Call `palette.dispose()` when the groom is unloaded. On desktop native,
 use `expandPortraitPalette` for CPU sampling.
 
+The desktop WebGPU host built with `TN_ENABLE_METAHUMAN` also supports
+`createPortraitPaletteCompute(device, pose)`. Each dispatch expands the palette
+in C++ and uploads it to the device queue.
+
 ### meshoptimizer simplifier licence
 
 MIT License

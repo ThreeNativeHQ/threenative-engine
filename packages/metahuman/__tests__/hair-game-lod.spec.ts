@@ -1,4 +1,5 @@
-import { readFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { chromium } from "@playwright/test";
 import { strFromU8, unzipSync } from "fflate";
@@ -175,6 +176,107 @@ describe("game hair bake", () => {
       pose.data.set([65535, 32767, 32767, 32771], (moving + pose.stride) * 8 + 4);
       return pose;
     });
+    const nativeExecutable = process.env.TN_UHP1_NATIVE_CONTRACT;
+    const nativePalettes: number[][][] = [];
+    if (nativeExecutable) {
+      const nativeEntry = join(outDir, "native-palette.ts");
+      const nativeSource = join(import.meta.dirname, "../src/hair/native.ts");
+      await writeFile(
+        nativeEntry,
+        `export { createPortraitPaletteCompute } from ${JSON.stringify(nativeSource)};`,
+      );
+      await build({
+        config: false,
+        entry: [nativeEntry],
+        outDir,
+        format: ["iife"],
+        globalName: "nativeHair",
+        noExternal: [/./],
+        silent: true,
+      });
+      const bundle = await readFile(join(outDir, "native-palette.global.js"), "utf8");
+      const script = join(outDir, "native-test.js");
+      const fixtures = poses.map((pose) => ({
+        ...pose,
+        data: Array.from(pose.data),
+        index: Array.from(pose.index),
+      }));
+      await writeFile(
+        script,
+        `${bundle}
+(async () => {
+  const palettes = [];
+  for (const fixture of ${JSON.stringify(fixtures)}) {
+    const pose = { ...fixture, data: Uint16Array.from(fixture.data), index: Uint32Array.from(fixture.index) };
+    const frames = [];
+    let destroyed = 0;
+    const texture = { destroy() { destroyed++; } };
+    const device = {
+      limits: { maxTextureDimension2D: 4096 },
+      createTexture(desc) {
+        if (desc.format !== "rgba32float" || desc.size[0] !== 72 || desc.size[1] !== pose.locks ||
+            (desc.usage & 7) !== 7) throw new Error("Unexpected native palette texture");
+        return texture;
+      },
+      queue: { writeTexture(dst, texels, layout, size) {
+        if (dst.texture !== texture || !(texels instanceof Float32Array) ||
+            layout.bytesPerRow !== 72 * 16 || size[0] !== 72 || size[1] !== pose.locks)
+          throw new Error("Unexpected native palette upload");
+        frames.push(Array.from(texels));
+      } },
+    };
+    const binding = __THREENATIVE_NATIVE__.metahuman.hair;
+    const bounds = Float32Array.of(...pose.origin, ...pose.step);
+    const data = pose.data.slice(0, pose.samples * 8);
+    const invalidIndex = pose.index.slice();
+    invalidIndex[0] = 0xffffffff;
+    const invalidData = data.slice();
+    invalidData[3] = 0;
+    for (const [table, index, key, pattern] of [
+      [data, invalidIndex, 0, /station lookup/],
+      [invalidData, pose.index, 0, /pose sample/],
+      [data.subarray(0, pose.index.length * 8 - 8), pose.index, 0, /sample count/],
+      [data, pose.index, pose.keys, /sample count/],
+    ]) {
+      let rejected = false;
+      try {
+        binding.writePalette(table, index, bounds, pose.stride, key, 0, 0);
+      } catch (error) {
+        rejected = /TN_NATIVE_UHP1_PALETTE_ARGUMENT/.test(String(error)) && pattern.test(String(error));
+      }
+      if (!rejected) throw new Error("Native binding accepted invalid input: " + pattern);
+    }
+    const compute = await nativeHair.createPortraitPaletteCompute(device, pose);
+    if (compute.texture !== texture) throw new Error("Native palette returned the wrong texture");
+    pose.index.fill(0);
+    pose.data.fill(0);
+    for (const seconds of ${JSON.stringify(times)}) compute.dispatch(seconds);
+    for (const [seconds, pattern] of [[Infinity, /playback time/], [NaN, /playback time/]]) {
+      let rejected = false;
+      try { compute.dispatch(seconds); } catch (error) { rejected = pattern.test(error.message); }
+      if (!rejected) throw new Error("Native palette accepted a non-finite time");
+    }
+    compute.dispose();
+    compute.dispose();
+    let rejected = false;
+    try { compute.dispatch(0); } catch (error) { rejected = /disposed/.test(error.message); }
+    if (!rejected || destroyed !== 1) throw new Error("Native palette lifetime failed");
+    palettes.push(frames);
+  }
+  __tnReport("UHP1=" + JSON.stringify(palettes));
+})().catch(error => __tnReport(String(error)));
+`,
+      );
+      const output = execFileSync(nativeExecutable, ["--uhp1", script], {
+        encoding: "utf8",
+        maxBuffer: 64 * 1024 * 1024,
+        timeout: 60_000,
+      });
+      const line = output.split("\n").find((line) => line.startsWith("UHP1="));
+      if (!line) throw new Error("The desktop UHP1 binding returned no palette");
+      nativePalettes.push(...(JSON.parse(line.slice(5)) as number[][][]));
+      expect(nativePalettes).toHaveLength(poses.length);
+    }
     const browser = await chromium.launch({
       args: ["--enable-unsafe-webgpu", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
     });
@@ -185,7 +287,7 @@ describe("game hair bake", () => {
       await page.addScriptTag({
         content: await readFile(join(outDir, "portrait-compute.global.js"), "utf8"),
       });
-      for (const pose of poses) {
+      for (const [poseIndex, pose] of poses.entries()) {
         const actual = await page.evaluate(
           async ({ pose, times }) => {
             const api = (
@@ -255,11 +357,31 @@ describe("game hair bake", () => {
             0,
           );
           expect(maxError, `loop=${pose.loop} at ${seconds}s`).toBeLessThanOrEqual(2e-6);
+          if (nativeExecutable) {
+            const native = nativePalettes[poseIndex]?.[i] as number[];
+            expect(native).toHaveLength(expected.length);
+            let cpuError = 0;
+            let webError = 0;
+            for (let channel = 0; channel < expected.length; channel++) {
+              const value = native[channel] as number;
+              cpuError = Math.max(cpuError, Math.abs(value - (expected[channel] as number)));
+              webError = Math.max(webError, Math.abs(value - (palette[channel] as number)));
+            }
+            expect(cpuError, `native vs CPU, loop=${pose.loop} at ${seconds}s`).toBeLessThanOrEqual(
+              2e-6,
+            );
+            expect(
+              webError,
+              `native vs WebGPU, loop=${pose.loop} at ${seconds}s`,
+            ).toBeLessThanOrEqual(2e-6);
+          }
         }
       }
     } finally {
       await browser.close();
     }
+    if (nativeExecutable)
+      console.info(`native metahuman UHP1 parity passed (${poses.length * times.length} palettes)`);
   });
 
   it("loads skinned and rigid GLBs and includes the raw lock and console payloads", async () => {

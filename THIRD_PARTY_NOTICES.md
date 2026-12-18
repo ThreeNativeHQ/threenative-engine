@@ -204,6 +204,8 @@ SOFTWARE.
   `src/hair-studio/locks/` at `577032e`.
 - PRD-1013's WebGPU `UHP_WRITE_PALETTE` adapts the MIT palette sampling and expansion
   algorithms in Humanoit's `src/hair-studio/locks/portrait-pose.js` at `577032e`.
+- The PRD-1013 desktop C++ `UHP_WRITE_PALETTE` expander adapts the same MIT
+  palette algorithms from `src/hair-studio/locks/portrait-pose.js` at `577032e`.
 - The offline hair baker bundles the meshoptimizer simplifier (MIT, Copyright (c) 2016–2026
   Arseny Kapoulkine). Its full licence ships in `packages/metahuman/README.md`.
 - Used by: `@threenative/metahuman/clothing` patterns and `@threenative/core` `SoftBody3D` pleat options (PRD-1014)

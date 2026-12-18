@@ -89,6 +89,21 @@ ${log}`);
     "SUMMARY: UndefinedBehaviorSanitizer",
   ])
     if (log.includes(report)) throw new Error(`metahuman bindings proof reported ${report}:\n${log}`);
+  const parity = run("pnpm", [
+    "exec", "vitest", "run", "packages/metahuman/__tests__/hair-game-lod.spec.ts",
+    "-t", "UHP_WRITE_PALETTE",
+  ], {
+    cwd: join(runtimeRoot, "../.."),
+    timeout: 600_000,
+    env: {
+      ...process.env,
+      ...(sanitize ? sanitizerEnvironment(buildDirectory) : {}),
+      TN_UHP1_NATIVE_CONTRACT: nativeTestExecutable(buildDirectory, target),
+    },
+  });
+  if (!parity.includes("native metahuman UHP1 parity passed"))
+    throw new Error(`native UHP1 proof did not report a pass:\n${parity}`);
+  console.info(parity);
   return log;
 }
 
