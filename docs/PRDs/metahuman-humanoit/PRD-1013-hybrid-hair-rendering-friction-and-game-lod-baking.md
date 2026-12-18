@@ -8,7 +8,7 @@ prd_contract: v1
 **Priority:** P2 — Unifies Humanoit's hybrid lock/card/strand hair renderer, anisotropic hair-cloth friction physics, 4-LOD game baker, and `UHP1` portrait archive with ThreeNative's `HairStrands3D` and open `PRD-671`/`PRD-914`/`PRD-VQ-15`.
 **Complexity:** 8 (HIGH) — 11+ implementation files (+3), 3-pass lock/fringe/fine-strand renderer + anisotropic cloth-hair friction + `meshoptimizer` Surface-Nets 4-LOD baker (+2), WebGPU + owned C++ engine + `UHP1` palette compute (+2), naming/shader coordination across 4 existing PRDs (+1). Risk override: Resolves `HairStrands3D` symbol collision with `PRD-671` and supplies `PRD-914`'s missing layered groom asset.
 **Owner:** unassigned
-**Depends on:** [PRD-1012](PRD-1012-hair-groom-authoring-anyhair-wasm-and-alembic.md), [PRD-909](../done/character-dynamics/PRD-909-hair-cards-read-as-hair-under-any-light.md), [PRD-912](../done/character-dynamics/PRD-912-hair-swings-with-the-head-and-stays-out-of-the-body.md)
+**Depends on:** [PRD-1012](../done/PRD-1012-hair-groom-authoring-anyhair-wasm-and-alembic.md), [PRD-909](../done/character-dynamics/PRD-909-hair-cards-read-as-hair-under-any-light.md), [PRD-912](../done/character-dynamics/PRD-912-hair-swings-with-the-head-and-stays-out-of-the-body.md)
 
 ## Context
 
@@ -33,7 +33,7 @@ Reconcile [PRD-671](../Unreal/rendering/PRD-671-a-character-wears-strand-hair-th
 
 ## Non-Goals
 
-- Mesh-to-groom authoring tools, AnyHair WASM, and Alembic `.abc` export ([PRD-1012](PRD-1012-hair-groom-authoring-anyhair-wasm-and-alembic.md)).
+- Mesh-to-groom authoring tools, AnyHair WASM, and Alembic `.abc` export ([PRD-1012](../done/PRD-1012-hair-groom-authoring-anyhair-wasm-and-alembic.md)).
 - Replacing `HairStrands3D` in `packages/core/src/hair-strands.ts` (preserved as the physics solver; `HairGroom3D` composes with it).
 
 ## Integration Ledger
