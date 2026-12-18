@@ -1,0 +1,285 @@
+{
+  "schemaVersion": 1,
+  "name": "metahuman-oral",
+  "subject": "close-up mouth: 28-crown dentition at closed bite and jawOpen 0.7, oralLight lip-aperture gating, 28-sphere crown occlusion, crown shadows on the fitted tongue, incisal translucency, no teeth through lips",
+  "target": "web",
+  "viewport": {
+    "width": 960,
+    "height": 720
+  },
+  "warmupFrames": 30,
+  "artifacts": {
+    "screenshots": true
+  },
+  "steps": [
+    {
+      "kind": "wait",
+      "label": "closed-bite",
+      "waitTicks": 120,
+      "release": true,
+      "screenshot": "closed-bite"
+    },
+    {
+      "kind": "input",
+      "label": "to-open-mouth",
+      "press": "Space",
+      "holdTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "open-mouth",
+      "waitTicks": 120,
+      "release": true,
+      "screenshot": "open-mouth"
+    },
+    {
+      "kind": "input",
+      "label": "to-incisal-macro",
+      "press": "Space",
+      "holdTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "incisal-macro",
+      "waitTicks": 120,
+      "release": true,
+      "screenshot": "incisal-macro"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noRuntimeDiagnostics": true,
+      "runtimeReady": true
+    },
+    "tone": [
+      {
+        "atStep": "closed-bite",
+        "mean": {
+          "min": 12,
+          "max": 200
+        },
+        "clipFraction": {
+          "max": 0.02
+        },
+        "blackFraction": {
+          "max": 0.02
+        }
+      },
+      {
+        "atStep": "open-mouth",
+        "mean": {
+          "min": 12,
+          "max": 200
+        },
+        "clipFraction": {
+          "max": 0.02
+        },
+        "blackFraction": {
+          "max": 0.02
+        }
+      },
+      {
+        "atStep": "incisal-macro",
+        "mean": {
+          "min": 12,
+          "max": 200
+        },
+        "clipFraction": {
+          "max": 0.02
+        },
+        "blackFraction": {
+          "max": 0.02
+        }
+      },
+      {
+        "atStep": "open-mouth",
+        "region": {
+          "x": 440,
+          "y": 495,
+          "width": 120,
+          "height": 40
+        },
+        "compare": {
+          "region": {
+            "x": 420,
+            "y": 330,
+            "width": 140,
+            "height": 40
+          },
+          "metric": "mean",
+          "minDelta": 80
+        }
+      },
+      {
+        "atStep": "open-mouth",
+        "region": {
+          "x": 450,
+          "y": 420,
+          "width": 100,
+          "height": 40
+        },
+        "compare": {
+          "region": {
+            "x": 420,
+            "y": 330,
+            "width": 140,
+            "height": 40
+          },
+          "metric": "mean",
+          "minDelta": 15
+        }
+      },
+      {
+        "atStep": "incisal-macro",
+        "region": {
+          "x": 430,
+          "y": 560,
+          "width": 140,
+          "height": 40
+        },
+        "compare": {
+          "region": {
+            "x": 380,
+            "y": 330,
+            "width": 200,
+            "height": 60
+          },
+          "metric": "mean",
+          "minDelta": 50
+        }
+      },
+      {
+        "atStep": "incisal-macro",
+        "region": {
+          "x": 420,
+          "y": 655,
+          "width": 220,
+          "height": 40
+        },
+        "compare": {
+          "region": {
+            "x": 600,
+            "y": 540,
+            "width": 80,
+            "height": 80
+          },
+          "metric": "mean",
+          "minDelta": 94
+        }
+      }
+    ],
+    "resources": [
+      {
+        "id": "state",
+        "path": "pose",
+        "equals": 2,
+        "changed": true
+      },
+      {
+        "id": "state",
+        "path": "crowns",
+        "equals": 28,
+        "allowTrivial": "28 crowns generated once by buildDentition; fixed topology."
+      },
+      {
+        "id": "state",
+        "path": "jawOpen",
+        "equals": 0.7,
+        "allowTrivial": "The open pose's held jaw opening, set once from the pose table."
+      },
+      {
+        "id": "state",
+        "path": "incisalOpeningMm",
+        "gte": 25,
+        "lte": 45,
+        "allowTrivial": "Upper to lower central incisal edge gap at jawOpen 0.7, measured on the posed crowns once in enter."
+      },
+      {
+        "id": "state",
+        "path": "closedContactMm",
+        "gte": 0,
+        "lte": 1e-6,
+        "allowTrivial": "slidingContact on the solved closed bite: exact triangle-triangle crown overlap, measured once."
+      },
+      {
+        "id": "state",
+        "path": "openContactMm",
+        "gte": 0,
+        "lte": 1e-6,
+        "allowTrivial": "slidingContact on the solved jawOpen 0.7 pose, measured once."
+      },
+      {
+        "id": "state",
+        "path": "closedThroughLips",
+        "equals": 0,
+        "allowTrivial": "Posed crown, gum and tongue vertices in front of the rasterized lip shell at closed bite, counted once."
+      },
+      {
+        "id": "state",
+        "path": "openThroughLips",
+        "equals": 0,
+        "allowTrivial": "Posed crown, gum and tongue vertices in front of the rasterized lip shell at jawOpen 0.7, counted once."
+      },
+      {
+        "id": "state",
+        "path": "closedCrownShadow",
+        "gte": 0.2,
+        "allowTrivial": "Mean 28-sphere crown blocking over every crown vertex at closed bite, measured once from the posed spheres."
+      },
+      {
+        "id": "state",
+        "path": "openCrownShadow",
+        "gte": 0.05,
+        "lte": 0.4,
+        "allowTrivial": "Mean 28-sphere crown blocking at jawOpen 0.7; non-zero, and below the closed value as the arches part."
+      },
+      {
+        "id": "state",
+        "path": "tongueCrownShadow",
+        "gte": 0.1,
+        "allowTrivial": "Mean 28-sphere crown blocking over every tongue vertex at jawOpen 0.7, measured once from the fitted tongue and posed spheres."
+      },
+      {
+        "id": "state",
+        "path": "tongueCrownShadowMax",
+        "gte": 0.3,
+        "allowTrivial": "Largest crown blocking on one tongue vertex at jawOpen 0.7: the crowns shadow the tongue where it meets them."
+      },
+      {
+        "id": "state",
+        "path": "oralGateIncisal",
+        "gte": 0.3,
+        "allowTrivial": "Mean oralLight aperture gate for the key light on the central incisors at jawOpen 0.7, measured once."
+      },
+      {
+        "id": "state",
+        "path": "oralGateDeep",
+        "gte": 0,
+        "lte": 0.15,
+        "allowTrivial": "Mean oralLight gate on the pharyngeal curtain at jawOpen 0.7: the deep mouth is gated dark."
+      },
+      {
+        "id": "state",
+        "path": "tongueMaxLateralMm",
+        "gte": 5,
+        "lte": 25,
+        "allowTrivial": "Largest lateral reach of the fitted tongue body (toothUV v = 0.40) in lower-jaw space over both poses, measured once; the root ring is not fitted."
+      },
+      {
+        "id": "state",
+        "path": "enamelGlbBytes",
+        "gte": 100000,
+        "allowTrivial": "Byte length of the portable enamel and gingiva glTF bake, produced once in enter."
+      },
+      {
+        "id": "state",
+        "path": "autoExposure",
+        "equals": 1,
+        "allowTrivial": "WorldEnvironment reports the metered exposure node once in enter."
+      }
+    ]
+  }
+}

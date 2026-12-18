@@ -707,6 +707,8 @@ and the lip material ZIP export from `src/lips/export.js`.
 The personal lip wave also adapts landmark ring selection, orthographic fitting,
 pose registration, surface decomposition, relief blending, the lip1 codec and
 color feedback from `src/lips/{detect,fit,fit-projection,registration,surface,map,preview}.js`.
+The PRD-1008 visual wave renders those adaptations in `examples/metahuman-oral`; the
+tongue's crown-sphere shadow and the incisal tint in the starter's `teeth.ts` are ThreeNative additions.
 
 ## Humanoit (scan conform and photo auto-align)
 

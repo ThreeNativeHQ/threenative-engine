@@ -8,6 +8,8 @@ import {
   dot,
   exp,
   float,
+  materialColor,
+  mix,
   modelWorldMatrixInverse,
   normalLocal,
   normalView,
@@ -48,7 +50,8 @@ interface ILightingModel {
 
 /**
  * Editable enamel and gingiva shading. Supply the surface atlas for pigment, striae, pits
- * and roughness, and the posed surface's color, tissue and crownId vertex attributes.
+ * and roughness, and the posed surface's color, tissue and crownId vertex attributes. A tongue
+ * or oral lining shares the material with tissue kind 2 and crownId -1.
  */
 export function createTeethMaterial(maps: ITeethMaps, light: IOralLighting) {
   if (light.crowns.length !== 28) throw new Error("Oral shading requires 28 crown spheres");
@@ -70,6 +73,10 @@ export function createTeethMaterial(maps: ITeethMaps, light: IOralLighting) {
   const crownId = attribute("crownId", "float");
   const tissue = attribute("tissue", "vec4");
   const point = positionLocal.sub(centre);
+  // Crowns take shadow from adjacent and opposing crowns. Tissue kind 2, a tongue or oral lining
+  // the game adds, takes soft shadow from all 28 crowns.
+  const crown = step(0, crownId);
+  const tongue = step(1.5, tissue.x).mul(float(1).sub(step(2.5, tissue.x)));
   const blocking = varying(
     Fn(() => {
       const total = float(0).toVar();
@@ -82,17 +89,21 @@ export function createTeethMaterial(maps: ITeethMaps, light: IOralLighting) {
         const adjacent = step(0.5, distance).mul(float(1).sub(step(1.5, distance)));
         const opposing = float(1).sub(step(2.5, distance));
         const otherArch = row.sub(otherRow).abs();
-        const candidate = adjacent.mul(float(1).sub(otherArch)).add(opposing.mul(otherArch));
+        const pair = adjacent.mul(float(1).sub(otherArch)).add(opposing.mul(otherArch));
+        const candidate = pair.mul(crown).add(tongue);
         const sphere = spheres.element(i);
         const offset = sphere.xyz.sub(positionLocal);
         const d2 = dot(offset, offset).max(1e-10);
         const coverage = sphere.w.mul(sphere.w).div(d2).min(1);
         const facing = clamp(dot(offset, normalLocal).div(d2.sqrt()).mul(0.703).add(0.297), 0, 1);
-        total.addAssign(coverage.mul(coverage).mul(facing).mul(candidate));
+        // The tongue sits farther out, so its falloff is broader (coverage^1.5 against ^2) and
+        // twice as strong.
+        const falloff = coverage.pow(float(2).sub(tongue.mul(0.5))).mul(tongue.add(1));
+        total.addAssign(falloff.mul(facing).mul(candidate));
       });
       return float(1)
         .sub(exp(total.mul(-2.8)))
-        .mul(step(0, crownId));
+        .mul(crown.max(tongue));
     })(),
   );
 
@@ -114,6 +125,8 @@ export function createTeethMaterial(maps: ITeethMaps, light: IOralLighting) {
   const collar = float(1)
     .sub(smoothstep(0.025, 1.31, tissue.w))
     .mul(teeth);
+  // The incisal band lets the dark mouth behind show through: a cooler, dimmer edge.
+  material.colorNode = materialColor.mul(mix(vec3(1), vec3(0.72, 0.79, 0.93), incisal.mul(0.75)));
   material.clearcoatNode = teeth.mul(0.38).mul(float(1).sub(collar.mul(0.65)));
   material.clearcoatRoughnessNode = float(0.22);
   material.aoNode = float(1)
