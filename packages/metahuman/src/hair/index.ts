@@ -603,3 +603,100 @@ export type { IMatrix4Like, IMeshLike } from "./contact.js";
 export type { IWigMesh } from "./wig-fit.js";
 export type { ISurfaceChart } from "./surface-flow.js";
 export type { ITrimFiberBuffers, TrimAsset } from "./trim.js";
+
+/**
+ * Bake clustered groom locks, card coverage, view exposure and density from resampled fibers.
+ * @requires npm i @threenative/metahuman
+ * @situation bake layered hair from 24-point fibers
+ * @example const prepared = prepareHairGroom(fibers, { seams });
+ */
+export { prepareHairGroom } from "./groom/prepare.js";
+
+/**
+ * Allocate a groom density texture when a fragment sampler is available.
+ * @requires npm i @threenative/metahuman
+ * @situation budget volumetric hair shadow on a skin or cloth material
+ * @example const shadow = strandShadow(usedSamplers, 16, prepared.optics);
+ */
+export { strandShadow } from "./groom/optics.js";
+
+/**
+ * Draw groom coverage, fringe and fine hairs with editable game-owned materials.
+ * @requires npm i @threenative/metahuman
+ * @situation render layered groom locks and fine silhouette hairs in three passes
+ * @example const hair = new HairGroom3D(prepared, (surface) => createGroomMaterial(surface, look));
+ */
+export { HairGroom3D } from "./groom/render.js";
+
+/**
+ * Compress the displacement and roll of each lock station into an L1 key.
+ * @requires npm i @threenative/metahuman
+ * @situation encode a sparse groom motion key
+ * @example const packet = packLockMotion(motion);
+ */
+export { packLockMotion } from "./groom/codec.js";
+
+/**
+ * Expand a validated L1 groom key into signed translation and roll.
+ * @requires npm i @threenative/metahuman
+ * @situation decode an L1 groom motion packet
+ * @example const motion = unpackLockMotion(packet);
+ */
+export { unpackLockMotion } from "./groom/codec.js";
+
+/**
+ * Dampen a velocity discontinuity across four samples at the join of a motion loop.
+ * @requires npm i @threenative/metahuman
+ * @situation smooth the join in a groom motion loop
+ * @example smoothLockSeam(keys);
+ */
+export { smoothLockSeam } from "./groom/codec.js";
+
+/**
+ * Compute static or kinetic hair contact correction and lateral spread.
+ * @requires npm i @threenative/metahuman
+ * @situation make loose hair grip or slip across a moving garment
+ * @example const contact = lockFriction(sample);
+ */
+export { lockFriction } from "./groom/friction.js";
+
+/**
+ * Refit a dressed contact field and track garment material displacement.
+ * @requires npm i @threenative/metahuman
+ * @situation track garment motion under a resting hair lock
+ * @example const field = createLockField().update(garmentLayers);
+ */
+export { createLockField } from "./groom/field.js";
+
+/**
+ * Solve fixed 60 Hz lock motion with hierarchy, capsule and garment contact.
+ * @requires npm i @threenative/metahuman
+ * @situation simulate friction and roll on coarse and fine hair locks
+ * @example const live = createLockMotion(prepared, { colliders }); live.step(garmentField);
+ */
+export { createLockMotion } from "./groom/motion.js";
+
+/**
+ * Bridge core guide simulation at two 120 Hz substeps to the moving groom frames.
+ * @requires npm i @threenative/metahuman
+ * @situation drive a groom from core hair strands, wind and body capsules
+ * @example const dense = createDenseGroomMotion(prepared, HairStrands3D, { bone, colliders });
+ */
+export { createDenseGroomMotion } from "./groom/dynamics.js";
+
+/**
+ * Pack guide slot indices and signed rest-frame follower offsets into textures.
+ * @requires npm i @threenative/metahuman
+ * @situation bind fine hair followers to dense guide slots
+ * @example const { slotMap, followerOffsets, scale } = packDenseFollowers(prepared);
+ */
+export { packDenseFollowers } from "./groom/dynamics.js";
+
+export type { IGroomClusterOptions, IGroomLock } from "./groom/cluster.js";
+export type { IGroomDensity } from "./groom/optics.js";
+export type { PreparedHairGroom } from "./groom/prepare.js";
+export type { HairGroomPass, IHairGroomSurface, IHairGroomRenderOptions } from "./groom/render.js";
+export type { HairLockKind, ILockFrictionSample } from "./groom/friction.js";
+export type { IGroomGarment, ILockField } from "./groom/field.js";
+export type { IGroomCapsule, ILockMotionOptions } from "./groom/motion.js";
+export type { IDenseGroomOptions } from "./groom/dynamics.js";

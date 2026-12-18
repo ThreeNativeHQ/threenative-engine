@@ -192,6 +192,10 @@ SOFTWARE.
   pipeline and non-commercial checkpoints, or any binary `.dna`/`.glb`/`.uasset` asset. The
   provenance-flagged files (`src/dna/face.js`, `src/epic/solve.js`, `src/epic/ranges.js`,
   `src/portrait/lash-color.js`) were never opened or copied.
+- Used by: PRD-1013's hybrid groom and lock motion in `@threenative/metahuman/hair` and the
+  starter template's editable Marschner material. The hair-lock clustering, Bishop frames,
+  optical-depth atlas and exposure, moving garment contact, anisotropic friction and L1 codec
+  follow the MIT algorithms in Humanoit's `src/hair-studio/locks/`.
 - Used by: `@threenative/metahuman/clothing` patterns and `@threenative/core` `SoftBody3D` pleat options (PRD-1014)
 - What was ported, behaviour only:
   - `src/clothing/pattern.js`, `pattern-mesh.js`, `pattern-fit.js`: millimetre quadratic-Bézier pattern

@@ -12663,6 +12663,66 @@
     {
       "aliases": [],
       "constraints": [],
+      "example": "const dense = createDenseGroomMotion(prepared, HairStrands3D, { bone, colliders });",
+      "importPath": "@threenative/metahuman/hair",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "groom: PreparedHairGroom",
+        "Solver: new (guides: Float32Array, options: IDenseGuideOptions) => T",
+        "options.bone: Object3D",
+        "options.colliders?: readonly IGroomCapsule[]",
+        "options.readbackEveryFrames?: number"
+      ],
+      "signature": "export function createDenseGroomMotion< T extends Object3D & { … }",
+      "situations": ["drive a groom from core hair strands, wind and body capsules"],
+      "summary": "Bridge core guide simulation at two 120 Hz substeps to the moving groom frames.",
+      "supersedes": [],
+      "symbol": "createDenseGroomMotion"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const field = createLockField().update(garmentLayers);",
+      "importPath": "@threenative/metahuman/hair",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "signature": "export function createLockField() { … }",
+      "situations": ["track garment motion under a resting hair lock"],
+      "summary": "Refit a dressed contact field and track garment material displacement.",
+      "supersedes": [],
+      "symbol": "createLockField"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const live = createLockMotion(prepared, { colliders }); live.step(garmentField);",
+      "importPath": "@threenative/metahuman/hair",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "groom: PreparedHairGroom",
+        "options.colliders?: readonly IGroomCapsule[]",
+        "options.kinds?: readonly HairLockKind[]",
+        "options.clearance?: number",
+        "options.friction?: number",
+        "options.wind?: () => Vector3"
+      ],
+      "signature": "export function createLockMotion(groom: PreparedHairGroom, options: ILockMotionOptions = { … }",
+      "situations": ["simulate friction and roll on coarse and fine hair locks"],
+      "summary": "Solve fixed 60 Hz lock motion with hierarchy, capsule and garment contact.",
+      "supersedes": [],
+      "symbol": "createLockMotion"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
       "example": "const hits = crossings(projection, start, end);",
       "importPath": "@threenative/metahuman/hair",
       "kind": "function",
@@ -13424,6 +13484,36 @@
     {
       "aliases": [],
       "constraints": [],
+      "example": "const hair = new HairGroom3D(prepared, (surface) => createGroomMaterial(surface, look));",
+      "importPath": "@threenative/metahuman/hair",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "groom: PreparedHairGroom",
+        "makeMaterial: (surface: IHairGroomSurface) => NodeMaterial",
+        "options.spanBudget?: number",
+        "options.diameter?: number",
+        "solid: Mesh<BufferGeometry, NodeMaterial>",
+        "fringe: Mesh<BufferGeometry, NodeMaterial>",
+        "fine: Mesh<InstancedBufferGeometry, NodeMaterial>",
+        "framesMap: DataTexture",
+        "updateFrames(locks: readonly ILockFrames[]): void",
+        "updateView(direction: Vector3): void",
+        "suspend(): void",
+        "resume(): void",
+        "dispose(): void"
+      ],
+      "signature": "export class HairGroom3D extends Group { … }",
+      "situations": ["render layered groom locks and fine silhouette hairs in three passes"],
+      "summary": "Draw groom coverage, fringe and fine hairs with editable game-owned materials.",
+      "supersedes": [],
+      "symbol": "HairGroom3D"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
       "example": "const front = hairLayer(projection, true); front.cover?.(0, 0, w, h);",
       "importPath": "@threenative/metahuman/hair",
       "kind": "function",
@@ -13457,6 +13547,33 @@
       "summary": "Procedural hair cuts: silk, bob, waves, coils, tail, braid and cascade, plus styling and followers.",
       "supersedes": [],
       "symbol": "knownCut"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const contact = lockFriction(sample);",
+      "importPath": "@threenative/metahuman/hair",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "sample.displacement: Vector3",
+        "sample.materialMotion?: Vector3",
+        "sample.normal: Vector3",
+        "sample.tangent: Vector3",
+        "sample.indentation: number",
+        "sample.gap: number",
+        "sample.friction: number",
+        "sample.kind: HairLockKind",
+        "sample.fabric: boolean",
+        "sample.sliding?: boolean"
+      ],
+      "signature": "export function lockFriction(sample: ILockFrictionSample) { … }",
+      "situations": ["make loose hair grip or slip across a moving garment"],
+      "summary": "Compute static or kinetic hair contact correction and lateral spread.",
+      "supersedes": [],
+      "symbol": "lockFriction"
     },
     {
       "aliases": [],
@@ -13567,6 +13684,22 @@
     {
       "aliases": [],
       "constraints": [],
+      "example": "const { slotMap, followerOffsets, scale } = packDenseFollowers(prepared);",
+      "importPath": "@threenative/metahuman/hair",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["groom: PreparedHairGroom"],
+      "signature": "export function packDenseFollowers(groom: PreparedHairGroom) { … }",
+      "situations": ["bind fine hair followers to dense guide slots"],
+      "summary": "Pack guide slot indices and signed rest-frame follower offsets into textures.",
+      "supersedes": [],
+      "symbol": "packDenseFollowers"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
       "example": "const packed = packDye(0.5, 0.045);",
       "importPath": "@threenative/metahuman/hair",
       "kind": "function",
@@ -13597,6 +13730,22 @@
       "summary": "Pack, validate and unpack RGB flow maps for strand direction estimation.",
       "supersedes": [],
       "symbol": "packFlowMap"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const packet = packLockMotion(motion);",
+      "importPath": "@threenative/metahuman/hair",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["motion: Float32Array", "leaders?: ArrayLike<number>"],
+      "signature": "export function packLockMotion(motion: Float32Array, leaders?: ArrayLike<number>): Int16Array { … }",
+      "situations": ["encode a sparse groom motion key"],
+      "summary": "Compress the displacement and roll of each lock station into an L1 key.",
+      "supersedes": [],
+      "symbol": "packLockMotion"
     },
     {
       "aliases": [],
@@ -13898,6 +14047,27 @@
       "summary": "Plan a selection-wide brush change before opening an undo checkpoint.",
       "supersedes": [],
       "symbol": "planSelectionEdit"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const prepared = prepareHairGroom(fibers, { seams });",
+      "importPath": "@threenative/metahuman/hair",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "fibers: Float32Array",
+        "options.seams?: ArrayLike<number>",
+        "options.fineLimit?: number",
+        "options.parentLimit?: number"
+      ],
+      "signature": "export function prepareHairGroom(fibers: Float32Array, options: IGroomClusterOptions = { … }",
+      "situations": ["bake layered hair from 24-point fibers"],
+      "summary": "Bake clustered groom locks, card coverage, view exposure and density from resampled fibers.",
+      "supersedes": [],
+      "symbol": "prepareHairGroom"
     },
     {
       "aliases": [],
@@ -14456,6 +14626,22 @@
     {
       "aliases": [],
       "constraints": [],
+      "example": "smoothLockSeam(keys);",
+      "importPath": "@threenative/metahuman/hair",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["samples: readonly Float32Array[]"],
+      "signature": "export function smoothLockSeam(samples: readonly Float32Array[]): void { … }",
+      "situations": ["smooth the join in a groom motion loop"],
+      "summary": "Dampen a velocity discontinuity across four samples at the join of a motion loop.",
+      "supersedes": [],
+      "symbol": "smoothLockSeam"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
       "example": "const end = staggerEnd(out, start, hairStations, key, 15);",
       "importPath": "@threenative/metahuman/hair",
       "kind": "function",
@@ -14468,6 +14654,29 @@
       "summary": "Compute a stable staggered tip station for one cut fiber.",
       "supersedes": [],
       "symbol": "staggerEnd"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const shadow = strandShadow(usedSamplers, 16, prepared.optics);",
+      "importPath": "@threenative/metahuman/hair",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "usedSamplers: number",
+        "samplerLimit: number",
+        "density.origin: Vector3",
+        "density.size: readonly [number, number, number]",
+        "density.cell: number",
+        "density.values: Float32Array"
+      ],
+      "signature": "export function strandShadow( usedSamplers: number, samplerLimit: number, density: IGroomDensity, ): Data3DTexture | null { … }",
+      "situations": ["budget volumetric hair shadow on a skin or cloth material"],
+      "summary": "Allocate a groom density texture when a fragment sampler is available.",
+      "supersedes": [],
+      "symbol": "strandShadow"
     },
     {
       "aliases": [],
@@ -14633,6 +14842,22 @@
       "summary": "Pack, validate and unpack RGB flow maps for strand direction estimation.",
       "supersedes": [],
       "symbol": "unpackFlowMap"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const motion = unpackLockMotion(packet);",
+      "importPath": "@threenative/metahuman/hair",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["packet: Int16Array", "target?: Float32Array"],
+      "signature": "export function unpackLockMotion(packet: Int16Array, target?: Float32Array): Float32Array { … }",
+      "situations": ["decode an L1 groom motion packet"],
+      "summary": "Expand a validated L1 groom key into signed translation and roll.",
+      "supersedes": [],
+      "symbol": "unpackLockMotion"
     },
     {
       "aliases": [],

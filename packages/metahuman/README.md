@@ -157,3 +157,22 @@ packages/metahuman/__tests__/mhr-rig.spec.ts packages/metahuman/__tests__/mhr-sc
 proves the solver against its dense reference vectors (0.012 mm vertex max, 0.002 mm RMS,
 0.001 mm joint max, 2e-6 quaternion error) and the sculpt, crease, forefoot and pose invariants.
 `packages/metahuman/scripts/synthetic-mhr.py` regenerates both fixtures.
+
+## Hybrid hair grooms
+
+`@threenative/metahuman/hair` prepares strand-major, 24-point fibers in metres for
+`HairGroom3D`. The starter kit's `src/render/effects/hair.ts` supplies the editable Marschner
+material. Add the groom to the scene and give each pass a fresh material.
+
+```ts
+const prepared = prepareHairGroom(fibers);
+const groom = new HairGroom3D(prepared, (surface) => createGroomMaterial(surface, look));
+scene.add(groom);
+```
+
+For garment contact, step `createLockMotion(prepared, { colliders })` at 60 Hz and pass its
+`frames()` to `groom.updateFrames()`. Use `createLockField()` to track moving garment surfaces
+between steps. For bone-local dense guides, pass core's `HairStrands3D` to
+`createDenseGroomMotion`, add its solver directly under the scene for `WindField3D`, and call
+`applySample(groom)` after compute. Remove the solver from its scene to release its compute
+and readback resources, and dispose the groom to release its textures and materials.

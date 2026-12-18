@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1013 — Hybrid `HairGroom3D`, Cloth-Hair Friction & 4-LOD Game Baking
 
-**Status:** NOT STARTED
+**Status:** PARTIAL — Phases 1 and 2 complete. Phase 3 is assigned to a later wave.
 **Priority:** P2 — Unifies Humanoit's hybrid lock/card/strand hair renderer, anisotropic hair-cloth friction physics, 4-LOD game baker, and `UHP1` portrait archive with ThreeNative's `HairStrands3D` and open `PRD-671`/`PRD-914`/`PRD-VQ-15`.
 **Complexity:** 8 (HIGH) — 11+ implementation files (+3), 3-pass lock/fringe/fine-strand renderer + anisotropic cloth-hair friction + `meshoptimizer` Surface-Nets 4-LOD baker (+2), WebGPU + owned C++ engine + `UHP1` palette compute (+2), naming/shader coordination across 4 existing PRDs (+1). Risk override: Resolves `HairStrands3D` symbol collision with `PRD-671` and supplies `PRD-914`'s missing layered groom asset.
 **Owner:** unassigned
@@ -52,21 +52,21 @@ Reconcile [PRD-671](../Unreal/rendering/PRD-671-a-character-wears-strand-hair-th
 ## Execution Phases
 
 #### Phase 1: Lock clustering, Bishop frames, `254/255` card atlas, 66-view exposure & Marschner TSL
-**Status:** NOT STARTED
+**Status:** COMPLETE
 **Files:** `packages/metahuman/src/hair/groom/{cluster,frames,optics,optics-sheen,cards,cards-atlas,view-bins,exposure,section-bindings,render,render-geometry,render-sections,render-shaders,strand-detail,strand-spans,strand-light,strand-shadow}.ts`, `packages/create-threenative/templates/starter/src/render/effects/hair.ts`, `packages/metahuman/__tests__/hair-hybrid-render.spec.ts`.
 **Implementation:** Port 960/240 lock clustering, Bishop `(N, B, T)` frames, 3D density/sheen grids, gutter-safe `254/255` card atlas baker, 66-direction octahedral exposure, DP span budget & 3-pass `HairGroom3D` renderer (`SOLID` `<0.92` discard / `fringe` / 4-span instanced `fine`), plus extended Marschner R/TT/TRT & log-pigment TSL nodes in `templates/starter/src/render/effects/hair.ts`.
-- [ ] Lock atlas enforces `coverage.r <= 254`, replicated mip gutters bleed zero edge texels down to mip 3, and 3-pass renderer preserves exact lock depth + `represented` coverage subtraction. proof: `pnpm exec vitest run packages/metahuman/__tests__/hair-hybrid-render.spec.ts`
-- [ ] Volumetric `strand-shadow` strips safely on simulated 16-sampler constraints without runtime WebGPU/shader compilation errors, and `check-core-boundary` passes. proof: `pnpm exec vitest run packages/metahuman/__tests__/hair-hybrid-render.spec.ts && pnpm budgets`
+- [x] Lock atlas enforces `coverage.r <= 254`, replicated mip gutters bleed zero edge texels down to mip 3, and 3-pass renderer preserves exact lock depth + `represented` coverage subtraction. proof: `pnpm exec vitest run packages/metahuman/__tests__/hair-hybrid-render.spec.ts` — 6 passed (exit 0).
+- [x] Volumetric `strand-shadow` strips safely on simulated 16-sampler constraints without runtime WebGPU/shader compilation errors, and `check-core-boundary` passes. proof: `pnpm exec vitest run packages/metahuman/__tests__/hair-hybrid-render.spec.ts && pnpm budgets` — 6 passed, budgets and core boundary exit 0. Dawn validated 10 shader stages and rendered with the density sample enabled at 15/16 and omitted at 16/16 on Intel HD 620 Vulkan.
 
 #### Phase 2: Anisotropic cloth-hair friction physics, dense XPBD bridge & `L1` motion codec
-**Status:** NOT STARTED
+**Status:** COMPLETE
 **Files:** `packages/metahuman/src/hair/groom/{settle,dynamics,strand-worker,follower-contact,motion,motion-contact,friction,field,support,live,codec}.ts`, `packages/metahuman/__tests__/hair-friction.spec.ts`.
 **Implementation:** Port rest settle, 120 Hz dense XPBD + `R32UI` `slotMap` follower compression, 60 Hz hierarchical lock solver with automatic leaf splitting, rail-edge torque, `createLockField()` moving-garment flow & `supportA`/`B` bounds, anisotropic cloth-hair friction (`1.14×`/`0.77×`, `fan` spread), and `L1` (`0x4c31`) `Int16` motion codec + seam loop smoother.
-- [ ] Cloth-hair friction distinguishes static stick vs kinetic slip (`1.28×` fabric-vs-skin factor), computes non-zero anisotropic `fan` spread (zero on braids), and `L1` packets round-trip within `<= 0.02 mm` / `1e-4 rad`. proof: `pnpm exec vitest run packages/metahuman/__tests__/hair-friction.spec.ts`
-- [ ] Dynamic guide strands couple cleanly with `WindField3D` and body capsule colliders from `@threenative/core` without head-intersection. proof: `pnpm exec vitest run packages/metahuman/__tests__/hair-friction.spec.ts`
+- [x] Cloth-hair friction distinguishes static stick vs kinetic slip (`1.28×` fabric-vs-skin factor), computes non-zero anisotropic `fan` spread (zero on braids), and `L1` packets round-trip within `<= 0.02 mm` / `1e-4 rad`. proof: `pnpm exec vitest run packages/metahuman/__tests__/hair-friction.spec.ts` — 4 passed (exit 0).
+- [x] Dynamic guide strands couple cleanly with `WindField3D` and body capsule colliders from `@threenative/core` without head-intersection. proof: `pnpm exec vitest run packages/metahuman/__tests__/hair-friction.spec.ts` — 4 passed (exit 0). On Dawn Vulkan, 28 dense guide steps read the 4 m/s scene wind. The final nearest free point was 54.925 mm from the 50 mm head capsule axis.
 
 #### Phase 3: 4-LOD game hair baker, `UHP1` console archive & WebGPU/native perf parity
-**Status:** NOT STARTED
+**Status:** NOT STARTED — later wave (game LOD baking, UHP1, native lowering and playtests).
 **Files:** `packages/metahuman/src/hair/groom/{game,game-core,game-glb,game-rig,game-clip,game-portrait,portrait-bake,portrait-pose,portrait-programs,portrait-strands,portrait-player,runtime,package}.ts`, `packages/runtime-native/src/engine/shader/hair_groom.cpp`, `examples/character-dynamics/playtests/hair-groom.playtest.json`.
 **Implementation:** Implement voxel Surface-Nets + `meshoptimizer` 4-LOD game baker (`Portrait`/`Near`/`Mid`/`Crowd` + k-means weighted 32/15/4 bone chains), binary `UHP1` archive + `UHP_WRITE_PALETTE` compute shader (TSL + owned C++ engine), `forma.hair.locks` runtime ZIP exporter, and WebGPU + desktop native performance playtests.
 - [ ] 4-LOD game baker hits vertex budgets (`64k`/`3k`/`1.5k`/`500`), preserves silhouette locks, and `UHP1` archive expands identically via `UHP_WRITE_PALETTE` in WebGPU and desktop C++. proof: `pnpm exec vitest run packages/metahuman/__tests__/hair-game-lod.spec.ts`
@@ -74,5 +74,5 @@ Reconcile [PRD-671](../Unreal/rendering/PRD-671-a-character-wears-strand-hair-th
 
 ## Acceptance criteria
 
-- [ ] AC-1 [local]: `HairGroom3D` 3-pass hybrid rendering, Marschner TSL shading, anisotropic cloth-hair friction physics, and `L1` motion codec pass all unit checks cleanly without conflicting with `@threenative/core`'s `HairStrands3D`. proof: `pnpm exec vitest run packages/metahuman/__tests__/hair-hybrid-render.spec.ts packages/metahuman/__tests__/hair-friction.spec.ts packages/metahuman/__tests__/hair-game-lod.spec.ts` — Evidence: pending.
-- [ ] AC-2 [local]: 4-LOD Surface-Nets+meshopt game baker, `UHP1` compute palette, and `HairGroom3D` playtest meet frame budget across browser WebGPU and native desktop with zero `webEngineBytes` regression. proof: `node packages/playtest/dist/runner/cli.js examples/character-dynamics/playtests/hair-groom.playtest.json --target desktop && pnpm budgets` — Evidence: pending.
+- [ ] AC-1 [local]: `HairGroom3D` 3-pass hybrid rendering, Marschner TSL shading, anisotropic cloth-hair friction physics, and `L1` motion codec pass all unit checks cleanly without conflicting with `@threenative/core`'s `HairStrands3D`. proof: `pnpm exec vitest run packages/metahuman/__tests__/hair-hybrid-render.spec.ts packages/metahuman/__tests__/hair-friction.spec.ts packages/metahuman/__tests__/hair-game-lod.spec.ts` — Evidence: 10 Phase 1–2 unit checks passed. The prescribed command includes the Phase 3 LOD spec and stays open.
+- [ ] AC-2 [local]: 4-LOD Surface-Nets+meshopt game baker, `UHP1` compute palette, and `HairGroom3D` playtest meet frame budget across browser WebGPU and native desktop with zero `webEngineBytes` regression. proof: `node packages/playtest/dist/runner/cli.js examples/character-dynamics/playtests/hair-groom.playtest.json --target desktop && pnpm budgets` — Evidence: deferred with the Phase 3 native and performance work.

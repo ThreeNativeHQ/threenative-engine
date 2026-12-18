@@ -113,3 +113,104 @@ export function createHairCardMaterial(options: IHairCardMaterialOptions = {}): 
   }
   return materials;
 }
+
+/** Editable lighting for the hybrid lock, fringe and fine-strand passes. */
+export interface IGroomMaterialOptions {
+  color: THREE.ColorRepresentation;
+  rootColor: THREE.ColorRepresentation;
+  lightColor: THREE.ColorRepresentation;
+  /** Unit direction toward the light, in view space. */
+  lightDirection: THREE.Vector3;
+  roughness: number;
+  rootLength: number;
+  rootFeather: number;
+  ambient: number;
+}
+
+/** Passed by HairGroom3D's material factory. The inputs are groom-local. */
+interface IGroomSurface {
+  readonly tangent: THREE.Node<"vec3">;
+  readonly station: THREE.Node<"float">;
+  readonly reach: THREE.Node<"float">;
+}
+
+/** Marschner R, TT and TRT lobes with optical-density dye interpolation. */
+export function createGroomMaterial(
+  surface: IGroomSurface,
+  settings: IGroomMaterialOptions,
+): THREE.MeshBasicNodeMaterial {
+  const { float, mix, modelViewMatrix, positionViewDirection, uniform, vec3 } = THREE.TSL;
+  const pigment = (value: THREE.ColorRepresentation) => {
+    const color = new THREE.Color(value);
+    return vec3(color.r, color.g, color.b);
+  };
+  const tangent = surface.tangent.transformDirection(modelViewMatrix);
+  const light = uniform(settings.lightDirection.clone().normalize());
+  const roughness = float(settings.roughness).clamp(0.04, 1);
+  const h = tangent
+    .dot(light)
+    .clamp(-1, 1)
+    .asin()
+    .add(tangent.dot(positionViewDirection).clamp(-1, 1).asin());
+  const lobe = (offset: number, spread: number) =>
+    h.sub(offset).div(roughness.mul(spread)).pow2().mul(-0.5).exp();
+  const root = pigment(settings.rootColor).max(1e-4).log();
+  const tip = pigment(settings.color).max(1e-4).log();
+  const growth = surface.station.smoothstep(
+    settings.rootLength,
+    settings.rootLength + Math.max(1e-5, settings.rootFeather),
+  );
+  const dye = mix(root, tip, growth).exp();
+  const fresnel = float(0.0465).add(
+    float(0.9535).mul(float(1).sub(positionViewDirection.dot(light).add(1).mul(0.5)).pow(5)),
+  );
+  const r = lobe(0.042, 0.55).mul(fresnel);
+  const tt = lobe(-0.015, 0.8).mul(float(1).sub(fresnel).pow2());
+  const trt = lobe(-0.109, 1.55).mul(fresnel).mul(1.65);
+  const bounce = dye.mul(dye);
+  const reach = surface.reach.clamp();
+  const material = new THREE.MeshBasicNodeMaterial();
+  material.colorNode = vec3(r)
+    .add(dye.mul(tt))
+    .add(bounce.mul(trt))
+    .mul(pigment(settings.lightColor))
+    .mul(reach)
+    .add(dye.mul(settings.ambient).mul(reach.mul(0.5).add(0.5)));
+  return material;
+}
+
+/** Modulate a skin or cloth shader with an optional groom density texture. */
+export function groomShadowTransmission(
+  density: THREE.Data3DTexture | null,
+  position: THREE.Node<"vec3">,
+  light: THREE.Node<"vec3">,
+  origin: THREE.Vector3,
+  extent: THREE.Vector3,
+): THREE.Node<"float"> {
+  const { Fn, If, float, texture3D, vec3 } = THREE.TSL;
+  if (!density) return float(1);
+  const densityTexture = texture3D(density);
+  return Fn(() => {
+    const depth = float(0).toVar();
+    for (let i = 0; i < 8; i++) {
+      const q = position
+        .add(light.mul((i + 0.5) * 0.007))
+        .sub(vec3(origin))
+        .div(vec3(extent))
+        .toVar();
+      If(
+        q.x
+          .greaterThanEqual(0)
+          .and(q.x.lessThan(1))
+          .and(q.y.greaterThanEqual(0))
+          .and(q.y.lessThan(1))
+          .and(q.z.greaterThanEqual(0))
+          .and(q.z.lessThan(1)),
+        () => {
+          depth.addAssign(densityTexture.sample(q).level(float(0)).r);
+        },
+      );
+    }
+    return depth.negate().exp();
+  })();
+}
