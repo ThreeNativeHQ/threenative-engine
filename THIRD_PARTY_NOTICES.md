@@ -135,6 +135,9 @@ SOFTWARE.
 - Pinned commit: `577032eaa` (2026-12-18)
 - Licence: MIT, Copyright (c) 2026 Avetis Zakharyan and Humanoit contributors
 - Used by: `@threenative/metahuman/dna` (PRD-1004)
+- The local PRD-1004 staging tools also adapt MIT code from `services/character-body/`,
+  `services/character-head/`, `services/character-rig/`, `services/character-dna/`,
+  `services/character-maps/`, and `services/character-tools/`.
 - What was ported, behaviour only:
   - `src/math/mesh.js`: welded/expanded mesh utilities, CSR triangle-edge topology, `applySkin4` and
     smoothstep, rebuilt in `packages/metahuman/src/dna/mesh.ts` and `geometry.ts`.

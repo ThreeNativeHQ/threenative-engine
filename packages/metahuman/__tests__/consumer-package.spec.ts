@@ -70,6 +70,25 @@ async function read(relative: string): Promise<string> {
 }
 
 describe("packed @threenative/metahuman", () => {
+  it("selects the C++ guarded DNA entry under the native export condition", async () => {
+    const script = `
+      import { readBodyState } from "@threenative/metahuman/dna";
+      try {
+        readBodyState(new Uint8Array(8));
+        process.exitCode = 1;
+      } catch (error) {
+        if (!String(error).includes("TN_NATIVE_METAHUMAN_MISSING")) throw error;
+      }
+    `;
+    await run(
+      process.execPath,
+      ["--conditions=threenative-native", "--input-type=module", "-e", script],
+      {
+        cwd: packed.root,
+      },
+    );
+  });
+
   it("should ship the built runtime, its types and the checksum-manifested WASM", async () => {
     for (const target of [
       "package/dist/index.js",

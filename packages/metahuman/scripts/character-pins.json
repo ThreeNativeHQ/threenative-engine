@@ -1,0 +1,242 @@
+{
+  "revision": "6f69c116a96f7664f770d8b5cb6e05ca9cc33a09",
+  "inputs": {
+    "PA_MetaHuman_ARKit_Mapping.uasset": {
+      "path": "Engine/Plugins/MetaHuman/MetaHumanCharacter/Content/Face/ARKit/PA_MetaHuman_ARKit_Mapping.uasset",
+      "bytes": 929453,
+      "sha256": "5840268bfce514298624c360669f6fc3f2fa0513162a86b9b0b9718ec59c6835"
+    },
+    "SKM_Body.dna": {
+      "path": "Engine/Plugins/MetaHuman/MetaHumanCoreTechLib/Content/ArchetypeDNA/SKM_Body.dna",
+      "bytes": 4192480,
+      "sha256": "3aa0a207939d214f463ceb5de08dc6134fe34925dcf5b8fdf0d0e703da235bff"
+    },
+    "SKM_Face.dna": {
+      "path": "Engine/Plugins/MetaHuman/MetaHumanCoreTechLib/Content/ArchetypeDNA/SKM_Face.dna",
+      "bytes": 11200323,
+      "sha256": "9c4f1ded0eeb836e10d4735cab106a4be78117c408e0905de132a633d4d8d773"
+    },
+    "asset_generation.binary": {
+      "path": "Engine/Plugins/MetaHuman/MetaHumanCharacter/Content/Face/IdentityTemplate/asset_generation.binary",
+      "bytes": 2901667,
+      "sha256": "ff07f781d489d876ec850ed6cd6c81eb12eaac94d1af54f23fb48fed112d21a5"
+    },
+    "bodies_mask.json": {
+      "path": "Engine/Plugins/MetaHuman/MetaHumanCharacter/Content/Body/IdentityTemplate/bodies_mask.json",
+      "bytes": 297791,
+      "sha256": "9c48b61d4284ad112a8db6fbe0072aff4772144de2c57c19594fc60b2b55b3ee"
+    },
+    "body_head_combined.dna": {
+      "path": "Engine/Plugins/MetaHuman/MetaHumanCoreTechLib/Content/ArchetypeDNA/body_head_combined.dna",
+      "bytes": 6722748,
+      "sha256": "5949f3e9b0891462d911a9d0ef71e96ff70af57c2562b5bbd8a7625c3a02b157"
+    },
+    "body_joint_mapping.json": {
+      "path": "Engine/Plugins/MetaHuman/MetaHumanCharacter/Content/Body/IdentityTemplate/body_joint_mapping.json",
+      "bytes": 57690,
+      "sha256": "af6e8b8a7c60aaad810ad198afb6b1857d966b68e829cd59a37b3ce2990b67d7"
+    },
+    "body_model.dna": {
+      "path": "Engine/Plugins/MetaHuman/MetaHumanCharacter/Content/Body/IdentityTemplate/body_model.dna",
+      "bytes": 65123071,
+      "sha256": "a3e2041d6b3f283de63a81a0473788213cdf1074090c51e88dd7ba56c33e4803"
+    },
+    "bounds_config.json": {
+      "path": "Engine/Plugins/MetaHuman/MetaHumanCharacter/Content/Face/IdentityTemplate/bounds_config.json",
+      "bytes": 5349,
+      "sha256": "bd300b0f459500c0afc1f13b417b1d505258d727b411e025c99d860811f5e5ba"
+    },
+    "combined_lod_generation.binary": {
+      "path": "Engine/Plugins/MetaHuman/MetaHumanCharacter/Content/Body/IdentityTemplate/combined_lod_generation.binary",
+      "bytes": 4211136,
+      "sha256": "c60984c6fdc500894137fa44b0a0c48ed1ae90228e2d37f4e672a4a3ca5cbe0a"
+    },
+    "eyelashes_variants.binary": {
+      "path": "Engine/Plugins/MetaHuman/MetaHumanCharacter/Content/Face/IdentityTemplate/eyelashes_variants.binary",
+      "bytes": 1214936,
+      "sha256": "06ec968ccc8f7f9abdf9f97054b67c2ae7737d19dbd01af48066b3084f993102"
+    },
+    "face_landmarks.json": {
+      "path": "Engine/Plugins/MetaHuman/MetaHumanCharacter/Content/Face/IdentityTemplate/face_landmarks.json",
+      "bytes": 43255,
+      "sha256": "48c96a8a507c579f82c86d980ed40d41a825f2bbcb2f4ff455aa842cc3931f8a"
+    },
+    "face_lod_generation.binary": {
+      "path": "Engine/Plugins/MetaHuman/MetaHumanCharacter/Content/Face/IdentityTemplate/face_lod_generation.binary",
+      "bytes": 8305762,
+      "sha256": "30f22e9037474345030c60f58a4b9dac9bb26f8b4d7e4f019349b0258a30ee58"
+    },
+    "geo_and_bindpose.pca": {
+      "path": "Engine/Plugins/MetaHuman/MetaHumanCharacter/Content/Face/IdentityTemplate/rig_calibration_models/geo_and_bindpose.pca",
+      "bytes": 40811857,
+      "sha256": "e6ab11ccd00be644d51b5234bebcb6fa62cdb34e5b6b91925c66a63db3c3ed2e"
+    },
+    "hf_variants.binary": {
+      "path": "Engine/Plugins/MetaHuman/MetaHumanCharacter/Content/Face/IdentityTemplate/hf_variants.binary",
+      "bytes": 31829077,
+      "sha256": "e09f60096a84dbaa20409aa78e73e4f55859829b6d3d3c02c1f8e2f9119a17c0"
+    },
+    "landmarks_config.json": {
+      "path": "Engine/Plugins/MetaHuman/MetaHumanCharacter/Content/Face/IdentityTemplate/landmarks_config.json",
+      "bytes": 7874,
+      "sha256": "3eea61e5b0b01aa38c41b83e323ccb43d729628fd7611f9d138bc01e25a9de47"
+    },
+    "masks_face.json": {
+      "path": "Engine/Plugins/MetaHuman/MetaHumanCharacter/Content/Face/IdentityTemplate/masks_face.json",
+      "bytes": 1326546,
+      "sha256": "e378f4e958715f38229211b30beaae9f340d7699de2a7d7ae0cafc2ba2c2eaae"
+    },
+    "pipeline_presets.json": {
+      "path": "Engine/Plugins/MetaHuman/MetaHumanCharacter/Content/Body/IdentityTemplate/pipeline_presets.json",
+      "bytes": 39133,
+      "sha256": "fd8525a65dca06b88e3a410487c99c317c1584af7ab476f13611622e1e5cc066"
+    },
+    "pipeline_presets.masks.bin": {
+      "path": "Engine/Plugins/MetaHuman/MetaHumanCharacter/Content/Body/IdentityTemplate/pipeline_presets.masks.bin",
+      "bytes": 1306037,
+      "sha256": "ada7d16302092011ba98426fee5a5f412e7d51b0423af68a8511a62481962fbf"
+    },
+    "rbf_model.binary": {
+      "path": "Engine/Plugins/MetaHuman/MetaHumanCharacter/Content/Body/IdentityTemplate/rbf_model.binary",
+      "bytes": 676805,
+      "sha256": "05ecc729e6c3f32084180fa44c8788314df113e73a814fe4d1504fa3846babf3"
+    },
+    "region_landmarks.json": {
+      "path": "Engine/Plugins/MetaHuman/MetaHumanCharacter/Content/Body/IdentityTemplate/region_landmarks.json",
+      "bytes": 2046,
+      "sha256": "1dcbb0a4e0a69179331a8bed088052a2b0fbfd122c6c90d9bdb3593aec24ac69"
+    },
+    "skin_model.binary": {
+      "path": "Engine/Plugins/MetaHuman/MetaHumanCharacter/Content/Body/IdentityTemplate/skin_model.binary",
+      "bytes": 27795897,
+      "sha256": "ac071f4799ecdcb2ee940ba62ba258af7d5c86f7f62d471cecbe525daa91d459"
+    },
+    "symmetry.json": {
+      "path": "Engine/Plugins/MetaHuman/MetaHumanCharacter/Content/Face/IdentityTemplate/symmetry.json",
+      "bytes": 185376,
+      "sha256": "58b76d67ed68187f00adced417e7ca449cee665b1c8977b3bd49e9bbbcde5883"
+    }
+  },
+  "stages": {
+    "body": {
+      "inputs": ["body_model.dna"],
+      "outputs": {
+        "Runtime/epic/form-v1.bin": {
+          "bytes": 12991640,
+          "sha256": "3e485db735cbdde60f1009b67c114332d5d1eb3a3d39ebff121d36af7db2cc90"
+        }
+      }
+    },
+    "head": {
+      "inputs": [
+        "body_model.dna",
+        "SKM_Face.dna",
+        "asset_generation.binary",
+        "bounds_config.json",
+        "eyelashes_variants.binary",
+        "face_landmarks.json",
+        "hf_variants.binary",
+        "landmarks_config.json",
+        "masks_face.json",
+        "geo_and_bindpose.pca",
+        "symmetry.json"
+      ],
+      "outputs": {
+        "Runtime/head/model-v1.bin": {
+          "bytes": 29349117,
+          "sha256": "07100d85b50ec776a8b155d73d1bef34561a1defb9ad3e034ea46bd50b069523"
+        }
+      }
+    },
+    "rig": {
+      "inputs": [
+        "body_model.dna",
+        "skin_model.binary",
+        "bodies_mask.json",
+        "region_landmarks.json",
+        "pipeline_presets.json",
+        "pipeline_presets.masks.bin",
+        "masks_face.json",
+        "face_landmarks.json",
+        "geo_and_bindpose.pca",
+        "SKM_Face.dna",
+        "PA_MetaHuman_ARKit_Mapping.uasset"
+      ],
+      "outputs": {
+        "Runtime/posing/skin-v1.bin": {
+          "bytes": 13452825,
+          "sha256": "8dea131e2c0fd7b0020816855bea68e3dbf89d48959e989f8d23e6d936831f86"
+        },
+        "Runtime/head/conform-v1.bin": {
+          "bytes": 37814849,
+          "sha256": "8452e98686cb6088ed8c08c8daf7ddf3b4286724a4d6cd0b9bb67fdbf1ab77a7"
+        },
+        "Runtime/epic/custom-masks.bin": {
+          "bytes": 1305888,
+          "sha256": "e4c2525f39cecf6340b22b4bae0c9e7da44b738450b890558d929e1d821ede80"
+        },
+        "Runtime/presets/regions-v1.bin": {
+          "bytes": 214162,
+          "sha256": "8d79a5e7607b20424a9122b889ddba5d2a7b43579917925edfe9e58a1ad943ef"
+        },
+        "Tables/conform/custom/presets.js": {
+          "bytes": 24551,
+          "sha256": "bd23c159c8af821c60ec279999f8bcb2e796653ab277dbac6035f96c6499243a"
+        },
+        "Tables/conform/custom/curves.js": {
+          "bytes": 7497,
+          "sha256": "e68d47eb32990c905022e118da063f284f6aef1e7c4b2f3ff738d7cb5872efb7"
+        },
+        "Tables/rig/mapping.json": {
+          "bytes": 15146,
+          "sha256": "89a1de64ec560ae6a3d26634850b6a3ebc2468daeb81d21a5a00d6326ca8bcfa"
+        }
+      }
+    },
+    "dna": {
+      "inputs": [
+        "bodies_mask.json",
+        "body_joint_mapping.json",
+        "body_model.dna",
+        "combined_lod_generation.binary",
+        "rbf_model.binary",
+        "asset_generation.binary",
+        "face_lod_generation.binary",
+        "SKM_Body.dna",
+        "SKM_Face.dna",
+        "body_head_combined.dna"
+      ],
+      "outputs": {
+        "Runtime/dna/assembly-v1.bin": {
+          "bytes": 2983390,
+          "sha256": "e25fe50285a34c8c3775fbcda91b858fa454d0c45c5d236bfa44dcfd6b57d18e"
+        },
+        "Runtime/dna/face-v1.bin": {
+          "bytes": 5939592,
+          "sha256": "8990077734a3e4afc2de0a9a92ff79de5adbf5036b61ab85927abd75ddd7d5b6"
+        },
+        "Runtime/epic/state-lods.bin": {
+          "bytes": 146769,
+          "sha256": "035e4fa251dec6e783a8d40d250ffd330dedb28b47ee4c7f8924e08585ec4653"
+        },
+        "Tables/posing/solver-data.js": {
+          "bytes": 407937,
+          "sha256": "434ade4953d38e5d71c5f7473497b2ce77d04b4dfb33354e77ae5f3f5a530d62"
+        }
+      }
+    },
+    "maps": {
+      "inputs": [],
+      "outputs": {
+        "Runtime/studio/epic.ao": {
+          "bytes": 108824,
+          "sha256": "45fae6d856666de447dc1f170c78439ca537d7037c4b88da5a3ceca59b50f735"
+        },
+        "Runtime/studio/epic.skin": {
+          "bytes": 108824,
+          "sha256": "11f029f6ff49577c26353040855cf7e218cff5e4e5b3099e994212b723e59513"
+        }
+      }
+    }
+  }
+}

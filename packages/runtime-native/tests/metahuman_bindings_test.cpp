@@ -303,6 +303,19 @@ const char *kScript = R"JS((() => {
     return undefined;
   });
 
+  check("DNA/state interchange parity", () => {
+    const cases = JSON.parse(globalThis.__tnInterchange);
+    if (cases.length !== 14) return "missing interchange cases";
+    for (const test of cases) {
+      // Use a subview to cover the native host's byte offset as well as buffer length.
+      const input = new Uint8Array(test.bytes.length / 2 + 2).subarray(1, -1);
+      for (let i = 0; i < input.length; i++)
+        input[i] = Number.parseInt(test.bytes.slice(2 * i, 2 * i + 2), 16);
+      const actual = globalThis.__THREENATIVE_NATIVE__.metahuman.validateInterchange(input, test.kind);
+      if (actual !== test.code) return test.name + ": expected code " + test.code + ", got " + actual;
+    }
+  });
+
   __tnDetail("max |error| " + worstError + " at " + worstWhere);
   __tnReport(failures.length === 0 ? "ok" : failures.join("\n"));
   return undefined;
@@ -342,6 +355,12 @@ int main() {
     return 1;
   }
 
+  std::string interchange;
+  if (!readFile(THREENATIVE_METAHUMAN_INTERCHANGE, interchange)) {
+    std::cerr << "synthetic DNA/state interchange cases are missing\n";
+    return 1;
+  }
+
   std::string report;
   std::string detail;
   auto *raw = engine.get();
@@ -363,6 +382,7 @@ int main() {
                            detail = raw->toString(args[0]);
                          return raw->newUndefined();
                        }));
+  raw->setGlobalProperty("__tnInterchange", raw->newString(interchange.c_str()));
   raw->setGlobalProperty("__tnVectors", raw->newString(vectors.c_str()));
   raw->setGlobalProperty("__tnReference", raw->newString(reference.c_str()));
   raw->setGlobalProperty(
@@ -383,6 +403,7 @@ int main() {
   }
   if (!detail.empty()) std::cout << "native metahuman " << detail << '\n';
 
+  std::cout << "native metahuman DNA/state parity passed\n";
   std::cout << "native metahuman bindings passed\n";
   return 0;
 }

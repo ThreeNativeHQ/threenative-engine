@@ -7,6 +7,8 @@
 
 #include "native_bindings.h"
 
+#include "dna_interchange.h"
+
 #include "mystral/js/engine.h"
 #include "tn_riglogic.h"
 
@@ -114,6 +116,23 @@ bool initializeNativeMetaHumanBindings(js::Engine *engine) {
     nativeHost = engine->newObject();
   auto metahumanHost = engine->newObject();
   engine->setProperty(metahumanHost, "version", engine->newString(kVersion));
+
+  engine->setProperty(
+      metahumanHost, "validateInterchange",
+      engine->newFunction("validateInterchange",
+          [engine](void *, const std::vector<js::JSValueHandle> &args) {
+            if (args.size() != 2 || !engine->isString(args[1]) ||
+                (!isBuiltinOf(engine, args[0], "ArrayBuffer") &&
+                 !isBuiltinOf(engine, args[0], "Uint8Array")))
+              return fail(engine, "TN_NATIVE_METAHUMAN_ARGUMENT: expected bytes and format");
+            const auto kind = engine->toString(args[1]);
+            size_t size = 0;
+            const auto *bytes = static_cast<const uint8_t *>(
+                engine->getArrayBufferData(args[0], &size));
+            if (bytes == nullptr && size != 0)
+              return fail(engine, "TN_NATIVE_METAHUMAN_ARGUMENT: unreadable buffer");
+            return engine->newString(validateInterchange(bytes, size, kind));
+          }));
 
   engine->setProperty(
       metahumanHost, "create",

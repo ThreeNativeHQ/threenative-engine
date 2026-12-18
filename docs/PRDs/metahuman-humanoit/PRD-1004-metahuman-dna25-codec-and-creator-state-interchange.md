@@ -66,18 +66,16 @@ Extend `@threenative/metahuman` with a new subpath export `@threenative/metahuma
 - [x] Workspace budgets confirm zero `webEngineBytes` inflation and intact package boundaries after adding `@threenative/metahuman/dna`. proof: `pnpm budgets && pnpm typecheck` — both passed.
 
 #### Phase 3: Native C++ parity, BYO UE 5.9 staging CLI, and CUDA/CPU map baking
-**Status:** NOT STARTED — deferred to a later wave (brief hm1004 scopes Phase 1–2 only).
+**Status:** DONE — synthetic native and staging proofs passed. Licensed specimen validation remains under Blocked on.
 **Files:** `packages/metahuman/scripts/stage-character.mjs`, `packages/metahuman/scripts/bake-ray-maps.mjs`, `packages/runtime-native/src/metahuman/{native_bindings.cpp,dna_interchange.cpp}`, `packages/metahuman/src/native/dna.ts`.
 **Implementation:** Wire native DNA/state validation parity in `runtime-native` (`TN_ENABLE_METAHUMAN`), implement the deterministic UE 5.9 BYO staging CLI (BigInt `sincos`/`fma`, exact BLAS order, provenance ledger verification, zero bundled Epic bytes), and build dual-path ray-baked AO/thickness (`epic.ao` 192 rays, `epic.skin` 48 rays) with CUDA acceleration and `worker_threads` CPU fallback.
-- [ ] Native C++ desktop contract (`verify-desktop-metahuman`) validates DNA 2.5 buffer/LOD/rig invariants matching the TypeScript/WASM outputs on synthetic DNA. proof: `node packages/runtime-native/scripts/verify-desktop-metahuman.mjs`
-- [ ] `bake-ray-maps.mjs` produces bit-equivalent AO/thickness maps between the CUDA kernel (when GPU present) and CPU `worker_threads` fallback on a synthetic body mesh, and provenance audit passes with zero Epic assets in tracked trees. proof: `pnpm exec vitest run packages/metahuman/__tests__/stage-provenance.spec.ts`
+- [x] Native C++ desktop contract (`verify-desktop-metahuman`) validates DNA 2.5 buffer/LOD/rig invariants matching the TypeScript/WASM outputs on synthetic DNA. proof: `CMAKE_BUILD_PARALLEL_LEVEL=6 nice -n 10 node packages/runtime-native/scripts/verify-desktop-metahuman.mjs` — 14 DNA/state parity cases and the original rig reference contract passed.
+- [x] `bake-ray-maps.mjs` produces bit-equivalent AO/thickness maps between the CUDA kernel (when GPU present) and CPU `worker_threads` fallback on a synthetic body mesh, and provenance audit passes with zero Epic assets in tracked trees. proof: `TN_TEST_CUDA=1 pnpm exec vitest run packages/metahuman/__tests__/stage-provenance.spec.ts` — 7/7 passed, including CUDA on RTX 2080 and fallback with no compiler.
 
 ## Acceptance criteria
 
-_Deferred to the later wave with Phase 3: AC-1 native parity and AC-2 staging CLI are out of scope for hm1004._
-
-- [ ] AC-1 [local]: `@threenative/metahuman/dna` reads/writes synthetic DNA 2.5 (`4` body / `8` face LODs) and Creator `.body`/`.face` states identically on Node/browser and `threenative-native`, with zero core `webEngineBytes` growth. proof: `pnpm exec vitest run packages/metahuman && pnpm budgets` — Evidence: pending.
-- [ ] AC-2 [local]: Deterministic BYO staging CLI verifies provenance hashes, exercises CPU and CUDA (when available) ray-map fallback, and passes clean-tree audit without committing any Epic binary. proof: `pnpm exec vitest run packages/metahuman/__tests__/stage-provenance.spec.ts && node packages/runtime-native/scripts/verify-desktop-metahuman.mjs` — Evidence: pending.
+- [x] AC-1 [local]: `@threenative/metahuman/dna` reads/writes synthetic DNA 2.5 (`4` body / `8` face LODs) and Creator `.body`/`.face` states identically on Node/browser and `threenative-native`, with zero core `webEngineBytes` growth. proof: `TN_TEST_CUDA=1 pnpm exec vitest run packages/metahuman` and `pnpm budgets` — 87 passed, 3 licensed specimen checks skipped, budgets exit 0. Node and Chromium agreed on 14 synthetic interchange cases, and all 14 matched desktop native. The rebuilt Wasm maximum is 4,319,781 B of 4,544,512 B, with the web engine source and build path identical to the Phase 1–2 baseline.
+- [x] AC-2 [local]: Deterministic BYO staging CLI verifies provenance hashes, exercises CPU and CUDA (when available) ray-map fallback, and passes clean-tree audit without committing any Epic binary. proof: `TN_TEST_CUDA=1 pnpm exec vitest run packages/metahuman/__tests__/stage-provenance.spec.ts` and `CMAKE_BUILD_PARALLEL_LEVEL=2 nice -n 10 node packages/runtime-native/scripts/verify-desktop-metahuman.mjs` — 7/7 staging tests and 14/14 native interchange cases passed. The licensed specimen is outside this synthetic proof.
 
 ## Blocked on
 

@@ -22,13 +22,13 @@ targets could not be built and are named below.
 | `src/storage/` | 645 | 565 | 87.60% |
 | `src/utils/` | 0 | 0 | 0.00% |
 | `src/vfs/` | 267 | 223 | 83.52% |
-| `src/webgpu/` | 10204 | 7837 | 76.80% |
+| `src/webgpu/` | 10204 | 7828 | 76.72% |
 | `src/websocket/` | 491 | 444 | 90.43% |
 | `src/webtransport/` | 1391 | 1078 | 77.50% |
 | `src/workers/` | 615 | 527 | 85.69% |
-| **TOTAL** | **82951** | **67479** | **81.35%** |
+| **TOTAL** | **82951** | **67470** | **81.34%** |
 
-Source digest: `sha256:8286189dce3aa8bc62ced95ce6437180df606d56c8b1b37bde9913f8e062a0d9`
+Source digest: `sha256:b5a27c1aa9d25ef7880f8ecbf39227593357f26959532ea0d94b0ba3f8a19766`
 
 The default `pnpm budgets` gate reads this committed measurement without configuring or compiling
 the native host. Any native source, native C++ test, CTest registration, or coverage aggregation
@@ -70,6 +70,7 @@ change requires this opt-in command to refresh the record.
 - `src/gltf/gltf_loader.cpp`
 - `src/js/jsc_engine.mm`
 - `src/js/quickjs_engine.cpp`
+- `src/metahuman/dna_interchange.cpp`
 - `src/metahuman/native_bindings.cpp`
 - `src/physics/native_bindings.cpp`
 - `src/platform/android_main.cpp`

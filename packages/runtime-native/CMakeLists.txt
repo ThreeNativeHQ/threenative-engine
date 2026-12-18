@@ -1724,7 +1724,9 @@ if(TN_ENABLE_METAHUMAN)
     target_include_directories(threenative-native-metahuman PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/../metahuman/cpp")
     target_link_libraries(threenative-native-metahuman PUBLIC riglogic4)
-    list(APPEND MYSTRAL_SOURCES src/metahuman/native_bindings.cpp)
+    list(APPEND MYSTRAL_SOURCES
+        src/metahuman/native_bindings.cpp
+        src/metahuman/dna_interchange.cpp)
 endif()
 
 if(TN_ENABLE_UI_OVERLAY)
@@ -2395,12 +2397,22 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     if(TN_ENABLE_METAHUMAN)
         # The synthetic DNA and its reference vectors live in the package that owns the ABI
         # contract; the path is compiled in so the executable needs no working directory.
+        find_program(TN_PNPM_EXECUTABLE pnpm REQUIRED)
+        set(METAHUMAN_INTERCHANGE_FIXTURE "${CMAKE_CURRENT_BINARY_DIR}/metahuman-interchange.json")
+        add_custom_target(threenative-metahuman-interchange-fixture
+            COMMAND ${TN_PNPM_EXECUTABLE} exec tsx packages/metahuman/scripts/verify-native-dna.ts
+                "${METAHUMAN_INTERCHANGE_FIXTURE}"
+            BYPRODUCTS "${METAHUMAN_INTERCHANGE_FIXTURE}"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../.."
+            VERBATIM)
         add_executable(threenative-metahuman-bindings-test EXCLUDE_FROM_ALL
             tests/metahuman_bindings_test.cpp)
+        add_dependencies(threenative-metahuman-bindings-test threenative-metahuman-interchange-fixture)
         target_link_libraries(threenative-metahuman-bindings-test PRIVATE mystral-runtime)
         target_include_directories(threenative-metahuman-bindings-test PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/src")
         target_compile_definitions(threenative-metahuman-bindings-test PRIVATE
+            THREENATIVE_METAHUMAN_INTERCHANGE="${METAHUMAN_INTERCHANGE_FIXTURE}"
             THREENATIVE_METAHUMAN_DNA="${CMAKE_CURRENT_SOURCE_DIR}/../metahuman/fixtures/synthetic.dna"
             THREENATIVE_METAHUMAN_VECTORS="${CMAKE_CURRENT_SOURCE_DIR}/../metahuman/fixtures/synthetic.vectors.json"
             THREENATIVE_METAHUMAN_REFERENCE="${CMAKE_CURRENT_SOURCE_DIR}/../metahuman/fixtures/synthetic.reference.json")

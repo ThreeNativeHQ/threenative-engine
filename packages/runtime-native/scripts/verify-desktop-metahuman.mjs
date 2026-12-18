@@ -64,6 +64,9 @@ function runMetaHumanBindings() {
     timeout: 600_000,
     env: sanitize ? { ...process.env, ...sanitizerEnvironment(buildDirectory) } : process.env,
   });
+  if (!log.includes("native metahuman DNA/state parity passed"))
+    throw new Error(`metahuman interchange proof did not report a pass:
+${log}`);
   if (!log.includes(passLine))
     throw new Error(`metahuman bindings proof did not report a pass:\n${log}`);
   for (const report of [

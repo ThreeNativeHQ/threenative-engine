@@ -35,7 +35,7 @@
     },
     "./dna": {
       "types": "./dist/dna/index.d.ts",
-      "threenative-native": "./dist/dna/index.js",
+      "threenative-native": "./dist/native/dna.js",
       "import": "./dist/dna/index.js"
     },
     "./skin": {
@@ -72,6 +72,7 @@
   "scripts": {
     "build": "tsup --config tsup.config.ts && publint",
     "typecheck": "tsc --noEmit",
+    "stage:character": "tsx scripts/stage-character.mjs",
     "test": "vitest run --root ../.. metahuman/__tests__ && pnpm run build && publint --strict"
   },
   "peerDependencies": {
@@ -84,7 +85,9 @@
     "three": "catalog:",
     "tsup": "8.5.1",
     "typescript": "catalog:",
-    "@typescript/native": "catalog:"
+    "@typescript/native": "catalog:",
+    "fflate-staging": "npm:fflate@0.8.4",
+    "pako": "2.1.0"
   },
   "dependencies": {
     "fflate": "catalog:"

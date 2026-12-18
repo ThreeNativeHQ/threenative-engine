@@ -176,3 +176,19 @@ between steps. For bone-local dense guides, pass core's `HairStrands3D` to
 `createDenseGroomMotion`, add its solver directly under the scene for `WindField3D`, and call
 `applySample(groom)` after compute. Remove the solver from its scene to release its compute
 and readback resources, and dispose the groom to release its textures and materials.
+
+## Stage licensed UE 5.9 character data locally
+
+Use a licensed UE source tree at revision `6f69c116a96f7664f770d8b5cb6e05ca9cc33a09` containing the
+files listed in [character-pins.json](scripts/character-pins.json). From the ThreeNative checkout,
+run the staging command with Python 3.10+ and NumPy available to `python3`. Give it a new output
+directory outside the checkout. Its parent directory must already exist.
+
+```sh
+pnpm --filter @threenative/metahuman stage:character stage /path/to/UnrealEngine /path/to/local-character
+pnpm --filter @threenative/metahuman stage:character verify /path/to/UnrealEngine /path/to/local-character
+```
+
+Staging checks the source and output SHA-256 pins and writes `provenance.json` after the five stages
+succeed. The two baked vertex maps use CUDA when the compiler and device are available, with
+CPU workers as the fallback. Keep the generated character files local.

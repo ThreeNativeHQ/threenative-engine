@@ -6,6 +6,8 @@
  * `packages/physics/src/native/host.ts` exactly: a raw host object typed here, validated here,
  * and a single accessor that throws a named code when the runtime did not install it.
  */
+import type { MetaHumanErrorCode } from "../errors.js";
+
 export interface INativeMetaHumanHost {
   /** `tn_metahuman/1 OpenRigLogic <40-hex revision>` — the backend and the pin it was built from. */
   readonly version: string;
@@ -24,6 +26,11 @@ export interface INativeMetaHumanHost {
   lastError(): string;
   /** Live rig handles in the host process, so a create/dispose cycle can be proved leak-free. */
   liveCount(): number;
+  /** Check interchange bytes before decoding. An empty result means the native checks passed. */
+  validateInterchange?(
+    bytes: ArrayBuffer | Uint8Array,
+    kind: "dna" | "body" | "face",
+  ): MetaHumanErrorCode | "";
 }
 
 /**
