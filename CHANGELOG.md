@@ -96,6 +96,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- `@threenative/metahuman/hair` is new and unreleased; its initial `style`, `settings` and
+  `guideWidth` declarations were finalized before release (`style` validates guide root arrays and
+  accepts an omitted roots default, `settings` drops a redundant parameter annotation, and
+  `guideWidth` is formatted across lines).
 - `@threenative/core`'s `ctx.assets.memo` takes an optional trailing `options?: IMemoOptions`
   (PRD-993): `identity` adds content, version, seed, params and layout to the key, and `bypass`
   forces a rebuild for paired measurements. Existing two-argument calls keep the build-identity key

@@ -129,6 +129,18 @@ SOFTWARE.
 - What was not ported: the face/body DNA codecs, the Epic UE package readers, the portrait studio
   UI, and the private library content bundles. The provenance-flagged upstream files named in the
   epic README were not opened or copied.
+- Used by: `@threenative/metahuman/hair` (PRD-1012)
+- What was ported, behaviour only: `src/hair-studio/{types,import,curves,cascade,flow,flow-map,line-field,
+  surface-flow,wig-fit,contact,scalp-field,headwear}.{js,ts}`, the pure-TS authoring operators in
+  `src/hair-studio/{brush,sculpt,shape-stroke,lock-shape,lock-picker,lock-groups,lock-refine,
+  paint-selection,scissors,trim,root-line,root-pigment,balance-pins,guide-width,reset-edits}.js` and
+  the `groomTracks` lock-grouping pass from `src/hair-studio/locks/cluster.js` — HAI1-HAI5 archives,
+  procedural cuts, tangent-tensor flow, 3D EDT wig fit, contact/scalp fields, headwear compression and
+  depth-tested strand editing, rebuilt in typed ESM under `packages/metahuman/src/hair/`.
+- What was not ported: the browser studio UI, WebGL/TSL renderer, dynamics, the SAFE-Hair research
+  pipeline and non-commercial checkpoints, or any binary `.dna`/`.glb`/`.uasset` asset. The
+  provenance-flagged files (`src/dna/face.js`, `src/epic/solve.js`, `src/epic/ranges.js`,
+  `src/portrait/lash-color.js`) were never opened or copied.
 
 Full upstream licence text follows.
 
@@ -239,4 +251,26 @@ POSSIBILITY OF SUCH DAMAGE.
 The views and conclusions contained in the software and documentation are
 those of the authors and should not be interpreted as representing official
 policies, either expressed or implied, of the copyright holders.
+```
+
+## AnyHair solver and Ogawa Alembic writer (DSH Studio)
+
+- Upstream: <https://github.com/baitouwuya/any-hair/tree/cd15edd88e174b45b95415b825800dbc7daa8569>
+- Via Humanoit `public/hair-solver/NOTICE.txt` and `src/hair-studio/alembicExport.ts`
+- Licence: Apache License 2.0, Copyright 2026 DSH Studio
+- Used by: `@threenative/metahuman/hair` (PRD-1012) — the pure-TypeScript Ogawa v1 Alembic writer
+  `packages/metahuman/src/hair/alembic-export.ts` and the future lazy AnyHair WASM/native solver
+- What was ported: `src/hair-studio/alembicExport.ts` (Ogawa v1 writer, UE `+X`/`+Z` cm groom
+  transform, groom properties and FNV-128 content keys) and the `types.ts` groom buffer contract.
+- What was not ported: the AnyHair WASM binaries and solver worker (deferred to the AnyHair WASM/native
+  wave). No `.wasm` or solver binary is committed by this change.
+
+Upstream notice text follows.
+
+```
+AnyHair by DSH Studio. Copyright 2026 DSH Studio.
+https://github.com/baitouwuya/any-hair/tree/cd15edd88e174b45b95415b825800dbc7daa8569
+Apache License 2.0, included in LICENSE. Solver code and WASM from web/public/wasm.
+Humanoit modified solver-worker.js and mesh_to_groom.js for single-worker execution in non-isolated browsers. The WASM and mesh_to_groom_64.js are unmodified.
+The application also uses the same revision's web/src/alembicExport.ts and types.ts.
 ```

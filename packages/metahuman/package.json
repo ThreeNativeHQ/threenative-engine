@@ -42,6 +42,10 @@
       "types": "./dist/skin/index.d.ts",
       "import": "./dist/skin/index.js"
     },
+    "./hair": {
+      "types": "./dist/hair/index.d.ts",
+      "import": "./dist/hair/index.js"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {
