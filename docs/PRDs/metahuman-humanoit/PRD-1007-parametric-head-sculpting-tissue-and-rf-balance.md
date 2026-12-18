@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1007 — Parametric Head Sculpting, Hyperelastic Tissue & RF Balance
 
-**Status:** IN PROGRESS
+**Status:** LOCAL PROOF COMPLETE — atlas publication and full-resolution specimen verification remain open.
 **Priority:** P1 — Provides parametric head identity/sculpting, anatomical skull/soft-tissue mechanics, neck coupling, and RF proportion balancing gating dentition/lips, skin, eyes/portrait, hair, rigging, and scan/photo conform.
 **Complexity:** 8 (HIGH) — 11+ implementation files (+3), 11-stage head solver + 52-iter L-BFGS volumetric cage + Wendland C2 RBF + quadratic MLS (+2), head-to-body cross-rig boundary (+2), external CC BY 4.0 BodyParts3D atlas build (+1). Risk override: Fixes upstream `region-presets.js` Nose preset defect and reconciles neck-seam coordinates cleanly.
 **Owner:** unassigned
@@ -66,18 +66,18 @@ Absorb the complete parametric head, tissue/skull mechanics, neck coupling, and 
 - [x] Capability manifest includes head sculpting & tissue capabilities and `pnpm budgets` passes. proof: `pnpm typecheck && pnpm budgets` — both exited 0. Capability census verified complete doc tags on 922 public classes and functions.
 
 #### Phase 3: 27-joint neck coupling, RF proportion balance (`fitRF`) & native parity
-**Status:** DEFERRED TO A LATER WAVE
-**Files:** `packages/metahuman/src/head/{coupling,weld,body-surface}.ts`, `packages/metahuman/src/head/balance/{geometry,rf,solver,brows,index}.ts`, `packages/runtime-native/src/metahuman/head_tissue.cpp`, `packages/metahuman/__tests__/head-coupling-rf.spec.ts`.
+**Status:** COMPLETE
+**Files:** `packages/metahuman/src/head/{coupling,weld}.ts`, `packages/metahuman/src/head/balance/{geometry,rf,solver}.ts`, `packages/runtime-native/src/metahuman/head_tissue.cpp`, `packages/metahuman/__tests__/head-coupling-rf.spec.ts`.
 **Implementation:** Port 27-joint body-head coupling, 14-step 4-landmark frame recovery (`weld`), 2-stage RF proportion balance (`fitRF` + 4-pose `motionGuard`), and native C++ L-BFGS/RBF parity hooks (`TN_ENABLE_METAHUMAN`).
-- [ ] Head-to-body coupling maintains `<= 0.05 mm` neck-seam discontinuity across sculpted bodies, and `fitRF` reduces RF ratio error while maintaining `pinError < 0.1 mm` and zero triangle folds across all 4 `motionGuard` poses. proof: `pnpm exec vitest run packages/metahuman/__tests__/head-coupling-rf.spec.ts` — Deferred with Phase 3 coupling and RF balancing.
-- [ ] Desktop native C++ validation passes tissue/RBF parity checks matching TypeScript outputs. proof: `node packages/runtime-native/scripts/verify-desktop-metahuman.mjs` — Deferred with the Phase 3 native implementation.
+- [x] Head-to-body coupling maintains `<= 0.05 mm` neck-seam discontinuity across sculpted bodies, and `fitRF` reduces RF ratio error while maintaining `pinError < 0.1 mm` and zero triangle folds across all 4 `motionGuard` poses. proof: `pnpm exec vitest run packages/metahuman/__tests__/head-coupling-rf.spec.ts` — 4 passed. Exact collar matches on three synthetic MHR evaluations, four-landmark recovery after a previous sculpt, six RF residuals below 0.001, and unsafe blink edits rejected.
+- [x] Desktop native C++ validation passes tissue/RBF parity checks matching TypeScript outputs. proof: `node packages/runtime-native/scripts/verify-desktop-metahuman.mjs` — Exit 0 on Linux V8. The 52-iteration tissue result and both 256-pin RBF edits matched TypeScript with 0 mm maximum vertex difference, and tissue min(J) was 0.684.
 
 ## Acceptance criteria
 
-- [ ] AC-1 [local]: Head 11-stage sculptor, 52-iter L-BFGS upper-face tissue cage (`J > 0.20`), and 27-joint neck coupling evaluate cleanly on synthetic/MHR targets with zero `region-presets` category leakage. proof: `pnpm exec vitest run packages/metahuman/__tests__/head-pipeline.spec.ts packages/metahuman/__tests__/head-tissue.spec.ts packages/metahuman/__tests__/head-coupling-rf.spec.ts` — Evidence: phases 1 and 2 passed locally. Phase 3 neck coupling and MHR integration remain open.
-- [ ] AC-2 [local]: RF proportion balancer satisfies all 6 ratio targets under 4-pose `motionGuard` (`< 0.1 mm` pin drift, zero folds) with native parity passing. proof: `node packages/runtime-native/scripts/verify-desktop-metahuman.mjs && pnpm budgets` — Evidence: deferred with Phase 3 RF refinement and native parity.
+- [x] AC-1 [local]: Head 11-stage sculptor, 52-iter L-BFGS upper-face tissue cage (`J > 0.20`), and 27-joint neck coupling evaluate cleanly on synthetic/MHR targets with zero `region-presets` category leakage. proof: `pnpm exec vitest run packages/metahuman/__tests__/head-pipeline.spec.ts packages/metahuman/__tests__/head-tissue.spec.ts packages/metahuman/__tests__/head-coupling-rf.spec.ts` — 20 passed across the three specs, including the synthetic FACE and MHR integration.
+- [x] AC-2 [local]: RF proportion balancer satisfies all 6 ratio targets under 4-pose `motionGuard` (`< 0.1 mm` pin drift, zero folds) with native parity passing. proof: `node packages/runtime-native/scripts/verify-desktop-metahuman.mjs && pnpm budgets` — Both exited 0. The RF spec met all six synthetic targets within 0.001 with less than 0.1 mm pin drift and zero folds in the four poses. Linux native returned 0 mm vertex discrepancy in both kernels.
 
 ## Blocked on
 
-- Cloudflare R2 atlas publication and BYO specimens are outside the current wave. The local builder and synthetic fixtures cover phases 1 and 2.
+- Cloudflare R2 atlas publication and BYO specimens are outside the current wave. The local builder, synthetic fixtures and Linux native contract cover the local acceptance criteria. Playtest and visual review remain with the coordinator.
 - Live full-resolution `FACE` binary verification uses local BYO MetaHuman `SKM_Face.dna` inputs staged via [PRD-1004](../done/PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md); all unit/integration gates run on synthetic head + MHR + BodyParts3D CC BY 4.0 fixtures.

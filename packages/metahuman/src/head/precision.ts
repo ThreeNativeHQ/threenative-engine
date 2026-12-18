@@ -1,5 +1,6 @@
 import type { IFaceArchive } from "./archive.js";
 import { headIndex } from "./indexed.js";
+import { nativeHeadKernels } from "./native.js";
 export interface IHeadPrecision {
   readonly version: 1;
   readonly strength?: number;
@@ -26,6 +27,18 @@ export const maxPoints = 256;
 function factor(points: readonly IKernelPoint[]) {
   const n = points.length;
   const a = points.map(({ id }) => Float64Array.from(points, (p) => headIndex(p.field, id)));
+  const host = nativeHeadKernels();
+  if (host) {
+    const matrix = new Float64Array(n * n);
+    a.forEach((row, i) => matrix.set(row, i * n));
+    const factor = new Float64Array(host.rbfFactor(matrix, n));
+    return (values: readonly IKernelPoint[]) => {
+      const offsets = new Float64Array(n * 3);
+      values.forEach(({ point }, i) => offsets.set(point.slice(0, 3), i * 3));
+      const result = new Float64Array(host.rbfSolve(factor, offsets));
+      return values.map((_, i) => Array.from(result.subarray(i * 3, i * 3 + 3)));
+    };
+  }
   const order = points.map((_, i) => i);
   // Row pivoting matters when the artist uses different radii on adjacent handles.
   for (let i = 0; i < n; i++) {

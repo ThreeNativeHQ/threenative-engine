@@ -30,6 +30,7 @@ export interface IFaceRigTables {
 }
 
 export interface IFaceArchive {
+  readonly jointNames?: readonly string[];
   readonly rig?: IFaceRigTables;
   readonly mirror?: Uint16Array;
   readonly anchor: Float32Array;
@@ -201,6 +202,15 @@ export function readFaceArchive(bytes: Uint8Array, template?: IFaceTemplate): IF
       ? table(name, Uint16Array)
       : table(name, Uint32Array);
   }
+  const jointNames = header.jointNames;
+  if (
+    jointNames !== undefined &&
+    (!Array.isArray(jointNames) ||
+      jointNames.length !== JOINTS ||
+      jointNames.some((name) => typeof name !== "string" || !name.length) ||
+      new Set(jointNames).size !== JOINTS)
+  )
+    throw new Error("Invalid FACE joint names");
   const native = table("native", Float32Array, VERTICES * 3);
   const mask = table("mask", Float32Array, HEAD);
   const mean = table("mean", Float32Array);
@@ -352,6 +362,7 @@ export function readFaceArchive(bytes: Uint8Array, template?: IFaceTemplate): IF
     ...template,
     ...relief,
     rig,
+    jointNames,
     mirror,
     fit: Float32Array.from(fit),
     native,

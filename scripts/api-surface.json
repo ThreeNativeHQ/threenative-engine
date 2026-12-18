@@ -639,6 +639,8 @@
         "@threenative/metahuman/hair#wigPlacement": "export function wigPlacement( data: IWigMesh, isObj = false, ): { … }",
         "@threenative/metahuman/hair#writeLockGroup": "export function writeLockGroup( groom: IHairRecipe, name: string | undefined, ids: Iterable<number>, index = -1, deleting = false, ): number { … }",
         "@threenative/metahuman/hair#writePortraitArchive": "export function writePortraitArchive( groom: PreparedHairGroom, options: IGameHairClipOptions = { … }",
+        "@threenative/metahuman/head#balanceHeadProportions": "export function balanceHeadProportions( data: IFaceArchive, sculpt: { … }",
+        "@threenative/metahuman/head#createHeadCoupling": "export function createHeadCoupling(data: IFaceArchive, topology: IHeadCouplingTopology) { … }",
         "@threenative/metahuman/head#createHeadDmt": "export function createHeadDmt(data: IFaceArchive) { … }",
         "@threenative/metahuman/head#createHeadPicker": "export function createHeadPicker(positions: Float32Array, triangles: Uint32Array) { … }",
         "@threenative/metahuman/head#createHeadSculpt": "export function createHeadSculpt( data: IFaceArchive, options: { … }",

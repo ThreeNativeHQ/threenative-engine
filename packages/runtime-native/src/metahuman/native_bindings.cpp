@@ -9,6 +9,7 @@
 
 #include "body_eval.h"
 #include "dna_interchange.h"
+#include "head_tissue.h"
 #include "mhr_solver.h"
 
 #include "mystral/js/engine.h"
@@ -219,6 +220,41 @@ void installBody(js::Engine* engine, js::JSValueHandle metahumanHost) {
                 });
         }));
     engine->setProperty(metahumanHost, "body", host);
+}
+
+void installHead(js::Engine* engine, js::JSValueHandle metahumanHost) {
+    constexpr auto error = "TN_NATIVE_HEAD_SOLVER_ARGUMENT";
+    auto host = engine->newObject();
+    auto output = [engine](const std::vector<double>& result) {
+        return engine->newArrayBuffer(reinterpret_cast<const uint8_t*>(result.data()),
+                                      result.size() * sizeof(double));
+    };
+    engine->setProperty(host, "direction", engine->newFunction("direction", [engine, output](void*, const std::vector<js::JSValueHandle>& args) {
+        if (args.size() != 4 || !engine->isNumber(args[3]))
+            return fail(engine, "TN_NATIVE_HEAD_SOLVER_ARGUMENT: expected gradient, diagonal, history and scale");
+        const auto scale = engine->toNumber(args[3]);
+        return callTypedBuffers<double, double, double>(
+            engine, args, {"Float64Array", "Float64Array", "Float64Array"}, error,
+            [&](auto gradient, auto diagonal, auto history) {
+                return output(head::direction(gradient, diagonal, history, scale));
+            });
+    }));
+    engine->setProperty(host, "rbfFactor", engine->newFunction("rbfFactor", [engine, output](void*, const std::vector<js::JSValueHandle>& args) {
+        uint32_t count = 0;
+        if (args.size() != 2 || !readIndex(engine, args[1], count))
+            return fail(engine, "TN_NATIVE_HEAD_SOLVER_ARGUMENT: expected RBF matrix and point count");
+        return callTypedBuffers<double>(
+            engine, args, {"Float64Array"}, error,
+            [&](auto matrix) { return output(head::rbfFactor(matrix, count)); });
+    }));
+    engine->setProperty(host, "rbfSolve", engine->newFunction("rbfSolve", [engine, output](void*, const std::vector<js::JSValueHandle>& args) {
+        if (args.size() != 2)
+            return fail(engine, "TN_NATIVE_HEAD_SOLVER_ARGUMENT: expected RBF factor and offsets");
+        return callTypedBuffers<double, double>(
+            engine, args, {"Float64Array", "Float64Array"}, error,
+            [&](auto factor, auto offsets) { return output(head::rbfSolve(factor, offsets)); });
+    }));
+    engine->setProperty(metahumanHost, "head", host);
 }
 
 /** The `id` and a `kind` selector, which every counting and naming call shares. */
@@ -439,6 +475,7 @@ bool initializeNativeMetaHumanBindings(js::Engine *engine) {
 
   installMhr(engine, metahumanHost);
   installBody(engine, metahumanHost);
+  installHead(engine, metahumanHost);
   engine->setProperty(nativeHost, "metahuman", metahumanHost);
   return engine->setGlobalProperty("__THREENATIVE_NATIVE__", nativeHost);
 }
@@ -448,6 +485,7 @@ bool initializeNativeBodyWorkerBindings(js::Engine* engine) {
     auto metahumanHost = engine->newObject();
     installMhr(engine, metahumanHost);
     installBody(engine, metahumanHost);
+    installHead(engine, metahumanHost);
     engine->setProperty(nativeHost, "metahuman", metahumanHost);
     return engine->setGlobalProperty("__THREENATIVE_NATIVE__", nativeHost);
 }

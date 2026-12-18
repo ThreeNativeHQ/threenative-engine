@@ -28,7 +28,7 @@ targets could not be built and are named below.
 | `src/workers/` | 616 | 529 | 85.88% |
 | **TOTAL** | **82953** | **67470** | **81.34%** |
 
-Source digest: `sha256:6d3e027633088d00de2dfac4c81fbac135b4001409ebc2023497f0541d8ac409`
+Source digest: `sha256:c206115779a03d3b322a866c3c19b221e08c0707f6d88f9e9e4411416e675cf7`
 
 The default `pnpm budgets` gate reads this committed measurement without configuring or compiling
 the native host. Any native source, native C++ test, CTest registration, or coverage aggregation
@@ -73,6 +73,7 @@ change requires this opt-in command to refresh the record.
 - `src/metahuman/anyhair_bindings.cpp`
 - `src/metahuman/body_eval.cpp`
 - `src/metahuman/dna_interchange.cpp`
+- `src/metahuman/head_tissue.cpp`
 - `src/metahuman/mhr_solver.cpp`
 - `src/metahuman/native_bindings.cpp`
 - `src/physics/native_bindings.cpp`

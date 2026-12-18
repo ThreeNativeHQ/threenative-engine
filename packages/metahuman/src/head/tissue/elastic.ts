@@ -1,4 +1,5 @@
 import { headIndex, headValue } from "../indexed.js";
+import { nativeHeadKernels } from "../native.js";
 // All positions in millimetres. Resistance is relative, not calibrated in Pa.
 // Six times the signed volume, with columns b-a, c-a, d-a.
 export function determinant(p: ArrayLike<number>, a: number, b: number, c: number, d: number) {
@@ -172,15 +173,31 @@ export function equilibrium(
   let scale = 0.5;
   const initial = E;
   if (!Number.isFinite(E)) throw new Error("Invalid resting tissue energy");
+  const host = nativeHeadKernels();
+  const packed = host && new Float64Array(10 * rest.length);
   for (; iterations < 52 && E > 1e-12; iterations++) {
-    dir.set(g);
-    for (let i = history.length - 1; i >= 0; i--) {
-      const r = headIndex(history, i);
-      r.alpha = dot(r.step, dir) / r.sy;
-      add(dir, r.change, -r.alpha);
+    if (host && packed) {
+      const width = g.length;
+      history.forEach(({ step, change }, i) => {
+        packed.set(step, i * 2 * width);
+        packed.set(change, (i * 2 + 1) * width);
+      });
+      dir.set(
+        new Float64Array(
+          host.direction(g, diag, packed.subarray(0, history.length * 2 * width), scale),
+        ),
+      );
+    } else {
+      dir.set(g);
+      for (let i = history.length - 1; i >= 0; i--) {
+        const r = headIndex(history, i);
+        r.alpha = dot(r.step, dir) / r.sy;
+        add(dir, r.change, -r.alpha);
+      }
+      for (let i = 0; i < dir.length; i++)
+        dir[i] = headIndex(dir, i) * (scale * headIndex(diag, i));
+      for (const r of history) add(dir, r.step, r.alpha - dot(r.change, dir) / r.sy);
     }
-    for (let i = 0; i < dir.length; i++) dir[i] = headIndex(dir, i) * (scale * headIndex(diag, i));
-    for (const r of history) add(dir, r.step, r.alpha - dot(r.change, dir) / r.sy);
     const decrease = dot(g, dir);
     if (decrease <= 1e-8 * initial) break;
     let trial = Number.POSITIVE_INFINITY;

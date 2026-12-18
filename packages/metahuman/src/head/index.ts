@@ -265,3 +265,14 @@ export {
   validateSkullMesh,
 } from "./tissue/atlas.js";
 export { createHeadTissue } from "./tissue/index.js";
+export {
+  createHeadCoupling,
+  type IHeadCouplingBody,
+  type IHeadCouplingTopology,
+} from "./coupling.js";
+export type { HeadRatios } from "./balance/geometry.js";
+export {
+  balanceHeadProportions,
+  type IHeadBalanceOptions,
+  type IHeadBalanceResult,
+} from "./balance/rf.js";

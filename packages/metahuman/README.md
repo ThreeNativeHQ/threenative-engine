@@ -411,3 +411,20 @@ const feet = evaluateExtremities(topology, posedWelds, posedDigitCharts, {
 it against the chart's triangles. `createExtremityViewport` returns its own
 `display` buffers for toe rounding and nail-seat refinement. Keep the body
 topology and welded positions as the inputs for simulation and export.
+
+Use `balanceHeadProportions(face, head, settings)` to fit the six RF ratios.
+The FACE archive must include its blink, smile and jaw expression rig. The
+result includes the fitted settings and residuals. Set `target` to
+`"studio"` or provide six custom ratios to use a different reference.
+The solve preserves the authored expression settings and checks rest, blink,
+smile and jaw-open geometry before accepting an edit.
+
+Use `createHeadCoupling(face, registration).evaluate(bodyFrame, headFrame)`
+with a rest-space body frame. The registration maps four FACE landmarks and
+the complete collar boundary to body vertex IDs and matches the 27 common
+joints by name. Supply `registration.faceJointNames` for archives without joint
+names. The result gives body-space head and accessory positions and joint
+positions in metres. Keep the body mesh’s seam vertices when assembling the
+meshes. When the body frame already includes a sculpted head, pass the previous
+FACE frame to `evaluate` to recover the head frame without counting that sculpt
+twice.
