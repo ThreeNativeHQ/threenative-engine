@@ -91,7 +91,7 @@ export interface IShallowWaterFieldOptions {
   /**
    * Carry momentum with the flow, so a dam break runs a bore at its true speed and a fast flow
    * meeting slow water makes a hydraulic jump. Default true; false keeps only gravity and friction
-   * on each face, the cheaper scheme whose fronts run up to a third too slow.
+   * on each face, the cheaper scheme whose fronts run slow: a quarter on a wet bed, half on a dry one.
    */
   readonly advection?: boolean;
   readonly gravity?: number;
@@ -130,7 +130,7 @@ export class ShallowWaterField {
   friction: number;
   bedDrag: number;
   maxVelocity: number;
-  /** Momentum moves with the flow (Stelling and Duinmeijer). Off, fronts run up to a third slow. */
+  /** Momentum moves with the flow (Stelling and Duinmeijer). Off, fronts run slow. */
   readonly advection: boolean;
 
   /** Ground height per cell centre, row-major from the domain's -x/-z corner. */
@@ -422,8 +422,8 @@ export class ShallowWaterField {
    * Momentum-conserving upwind advection (Stelling and Duinmeijer 2003; Swash `water.wgsl`
    * `momentum`). A face's velocity changes by the upwind velocity difference along and across it,
    * each weighted by the volume flux through the cell centre on that side and divided by the depth
-   * at the face. The flux uses the same upwind depth the depth step moves, so the momentum a face
-   * gains is the momentum that flux brought. Every face reads the velocities before this pass.
+   * at the face. The flux picks the same upwind cell the depth step moves water from. Every face
+   * reads the velocities before this pass.
    */
   #advect(dt: number): void {
     const n = this.resolution;
