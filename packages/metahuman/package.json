@@ -95,6 +95,10 @@
     "./head/lips": {
       "types": "./dist/head/lips/index.d.ts",
       "import": "./dist/head/lips/index.js"
+    },
+    "./mcp": {
+      "types": "./dist/mcp/index.d.ts",
+      "import": "./dist/mcp/index.js"
     }
   },
   "publishConfig": {
@@ -125,7 +129,9 @@
     "@typescript/native": "catalog:",
     "fflate-staging": "npm:fflate@0.8.4",
     "pako": "2.1.0",
-    "acorn": "8.18.0"
+    "acorn": "8.18.0",
+    "@modelcontextprotocol/server": "catalog:",
+    "zod": "catalog:"
   },
   "dependencies": {
     "fflate": "catalog:"

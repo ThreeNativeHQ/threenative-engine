@@ -794,3 +794,9 @@ credited above. Its polygon properties follow the
 The Humanoit MIT notice above also covers the fixed portrait sampling and
 iterative render-feedback algorithms adapted from `src/app/appearance/` at
 `577032eaa` for PRD-1018.
+
+## Humanoit (headless character authoring and provenance, PRD-1020)
+
+The Humanoit MIT notice above covers the TypeScript adaptations from
+`577032eaa` of the automation tool contracts, studio capture views and
+package-audit fingerprint checks.

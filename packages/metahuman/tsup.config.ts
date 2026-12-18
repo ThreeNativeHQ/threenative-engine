@@ -1,6 +1,6 @@
-import { build, defineConfig } from "tsup";
+import { type Options, build, defineConfig } from "tsup";
 
-export default defineConfig({
+const runtime: Options = {
   entry: [
     "src/index.ts",
     "src/native/index.ts",
@@ -28,7 +28,6 @@ export default defineConfig({
   target: "es2022",
   dts: true,
   sourcemap: false,
-  clean: true,
   splitting: false,
   treeshake: true,
   noExternal: ["meshoptimizer/simplifier", "acorn"],
@@ -46,4 +45,19 @@ export default defineConfig({
       splitting: false,
     });
   },
-});
+};
+
+export default defineConfig([
+  runtime,
+  {
+    entry: { "mcp/index": "src/mcp/index.ts" },
+    format: ["esm"],
+    target: "node20",
+    platform: "node",
+    dts: true,
+    minify: true,
+    noExternal: [/^@modelcontextprotocol\//u, "zod", "fflate"],
+    splitting: false,
+    treeshake: true,
+  },
+]);

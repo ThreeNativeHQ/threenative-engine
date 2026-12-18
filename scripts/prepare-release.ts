@@ -262,8 +262,29 @@ export function syncSourceVersions(repo: string, versions: ReadonlyMap<string, s
   const corePin = new RegExp(String.raw`(@threenative\/core(?:@|\x60 ))${exactVersion}`, "gu");
   // The animation server ships bundled in core and as its own package; both report one version.
   const animationVersion = versions.get("threenative-animation-mcp");
+  const characterVersion = versions.get("@threenative/metahuman");
 
   const sourceUpdates: readonly [string, RegExp, string][] = [
+    ...(characterVersion === undefined
+      ? []
+      : ([
+          [
+            path.join(repo, "packages/core/mcp/servers.mjs"),
+            /(name: "@threenative\/metahuman",\s+version: ")[^"]+(")/u,
+            `$1${characterVersion}$2`,
+          ],
+          [
+            path.join(repo, "packages/create-threenative/character-mcp-tools.json"),
+            /("version": ")[^"]+(")/u,
+            `$1${characterVersion}$2`,
+          ],
+          [
+            path.join(repo, "docs/guides/agents.md"),
+            /(@threenative\/metahuman@)\d[^/\s"`]*/gu,
+            `$1${characterVersion}`,
+          ],
+        ] satisfies [string, RegExp, string][])),
+
     [
       path.join(repo, "packages/engine-mcp/src/index.ts"),
       /(serverInfo: \{ name: "threenative-engine-mcp", version: ")[^"]+(",? \})/u,

@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1020 — Character MCP, Headless Recipes, CF R2 Pipeline & Studio Handoff
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS — headless authoring and the scoped provenance checks are implemented. Live calibration, Studio, and R2 work remain for later waves.
 **Priority:** P2 — Wires all Humanoit capabilities into ThreeNative's agent-first MCP server, headless `.tnchar`/`.humanoit` recipe format, Cloudflare R2 asset library, narrow build-time calibrator view, and sibling `live-studio` GUI handoff contract.
 **Complexity:** 7 (HIGH) — 11+ implementation files (+3), 15+ MCP tools + optimistic-locking control catalog + headless calibrator SSE view + CF R2 publishing + playtest QA migration (+2), crosses MCP, `create-threenative`, `playtest`, and private `live-studio` repo contract (+2). Risk override: Strictly honors Charter §2 ("no general editor in engine repo") by scoping engine UI to a narrow build-time calibrator view and handing off interactive Chrome/NixieFX Creator UI to `live-studio`.
 **Owner:** unassigned
@@ -60,18 +60,20 @@ Absorb 100% of Humanoit's agent automation, headless recipe orchestration, asset
 ## Execution Phases
 
 #### Phase 1: `@threenative/metahuman/mcp` 15+ tools, optimistic control catalog & `engine-mcp` recall
-**Status:** NOT STARTED
+**Status:** VERIFIED — headless workspace, stdio package and capability recall passed.
 **Files:** `packages/metahuman/src/mcp/{server,bridge,controls-catalog,session,handlers,skill-guide,index}.ts`, `packages/core/mcp/servers.mjs`, `packages/create-threenative/conventions.json`, `scripts/fixtures/capability-recall/corpus.json`, `packages/metahuman/__tests__/character-mcp.spec.ts`.
 **Implementation:** Implement all 15+ Zod-validated MCP tools (`inspect`, `list_controls`, `set_controls` batch `<= 128` + `expected` optimistic lock, `measurements`, `capture`, `fit_mesh`/`apply_fit`, `dress`, `groom`, `export`, `project_{list,open,save}`, optional HMAC `pair`), register server in `packages/core/mcp/servers.mjs`, add `conventions.json` & `@situation` capability entries, and run `pnpm caps:recall`.
-- [ ] Cold MCP client exercises `list_controls`, atomic `set_controls` (rejecting stale `expected` snapshots), `measurements`, offscreen PNG `capture`, `fit_mesh`/`apply_fit`, and `export` end-to-end cleanly. proof: `pnpm exec vitest run packages/metahuman/__tests__/character-mcp.spec.ts`
-- [ ] `pnpm caps:recall` returns exact `@threenative/metahuman/*` subpaths and generated `src/render/character/*` hooks for character/skin/eyes/hair/clothing queries, and `pnpm budgets` enforces external-MCP dependency rules. proof: `pnpm caps:recall && pnpm budgets`
+- [x] Cold MCP client exercises `list_controls`, atomic `set_controls` (rejecting stale `expected` snapshots), `measurements`, offscreen PNG `capture`, `fit_mesh`/`apply_fit`, and `export` end-to-end cleanly. proof: `pnpm exec vitest run packages/metahuman/__tests__/character-mcp.spec.ts` — passed 1/1. The separate packed consumer proof launched the installed executable through the core shim.
+- [x] `pnpm caps:recall` returns exact `@threenative/metahuman/*` subpaths and generated `src/render/character/*` hooks for character/skin/eyes/hair/clothing queries, and `pnpm budgets` enforces external-MCP dependency rules. proof: `pnpm caps:recall && pnpm budgets` — both exited 0, 11/11 new rows recalled and 155/161 overall.
+
+The first wave uses version 1 JSON recipes, a packed linear XYZ control basis, same-topology scan fitting, prefit garment/groom layers, and static GLB export. Legacy Humanoit ZIP project interchange depends on PRD-1019 Phase 3. Live HMAC pairing remains with the calibrator.
 
 #### Phase 2: CF R2 catalog publishing, `check-character-provenance` CI gate & `@threenative/playtest` suite
-**Status:** NOT STARTED
+**Status:** PARTIAL — provenance and the WebGPU showcase verified. Desktop proof requires a metahuman-enabled host. R2 publishing belongs to a later wave.
 **Files:** `scripts/seed-cf-procedural-catalog.ts`, `scripts/check-character-provenance.ts`, `packages/create-threenative/src/asset-library/character-catalog.ts`, `examples/metahuman-showcase/playtests/*.playtest.json`, `packages/metahuman/__tests__/provenance-audit.spec.ts`.
 **Implementation:** Register all license-clear Humanoit binaries/procedural recipes (`mhr-v122-body`, `soft-porcelain-v1`, `micro-normal`, `bodyparts3d-skull`, `starter-wardrobe`, `silver-jewelry`) in CF R2 publishing + Asset Library viewer docs; port `package-audit` leak/hash checks into CI (`check-character-provenance.ts`); migrate core coverage of Humanoit's 87 `scripts/qa/*` checks into `@threenative/playtest` scenarios.
-- [ ] Provenance audit catches planted forbidden Epic SHA-1s, unflagged `SHF1` research hair, Sakura Rabbit hashes, and unreviewed binaries in both source trees and packed npm `.tgz` tarballs. proof: `pnpm exec vitest run packages/metahuman/__tests__/provenance-audit.spec.ts`
-- [ ] Migrated character showcase playtest suite covers body sculpt, face sculpt, eyes, hair, wardrobe, jewelry, conform, and export across WebGPU and native desktop targets. proof: `node packages/playtest/dist/runner/cli.js examples/metahuman-showcase/playtests/showcase.playtest.json --browser-recipe webgpu && node packages/playtest/dist/runner/cli.js examples/metahuman-showcase/playtests/showcase.playtest.json --target desktop`
+- [x] Provenance audit catches planted forbidden Epic SHA-1s, unflagged `SHF1` research hair, Sakura Rabbit hashes, and unreviewed binaries in both source trees and packed npm `.tgz` tarballs. proof: `pnpm exec vitest run packages/metahuman/__tests__/provenance-audit.spec.ts` — passed 5/5. The packed consumer spec also audited the real npm tarball.
+- [ ] Migrated character showcase playtest suite covers body sculpt, face sculpt, eyes, hair, wardrobe, jewelry, conform, and export across WebGPU and native desktop targets. proof: `node packages/playtest/dist/runner/cli.js playtests/showcase.playtest.json --project examples/metahuman-showcase --browser-recipe webgpu --headed --url http://127.0.0.1:5187` — WebGPU passed 9/9 on Intel Gen9. The same scenario with `--target desktop --executable /tmp/hm1020-native/showcase` reached the owned host and failed at startup with `TN_NATIVE_MHR_MISSING`. The 0.3.40 prebuilt requires replacement by a `TN_ENABLE_METAHUMAN=ON` build before desktop proof can pass.
 
 #### Phase 3: Narrow build-time calibrator `--view` & `live-studio` GUI handoff specification
 **Status:** NOT STARTED

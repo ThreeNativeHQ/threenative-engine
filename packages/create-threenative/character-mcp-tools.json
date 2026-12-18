@@ -1,0 +1,413 @@
+{
+  "package": "@threenative/metahuman",
+  "version": "0.1.38",
+  "tools": [
+    "character_apply_fit",
+    "character_bake_speech",
+    "character_capture",
+    "character_dress",
+    "character_export",
+    "character_fit_mesh",
+    "character_groom",
+    "character_inspect",
+    "character_list_controls",
+    "character_measurements",
+    "character_open_panel",
+    "character_project_list",
+    "character_project_open",
+    "character_project_save",
+    "character_set_controls",
+    "character_set_garment_color",
+    "character_set_hair_color"
+  ],
+  "inputSchemas": {
+    "character_apply_fit": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "fitId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+        }
+      },
+      "required": ["fitId"],
+      "additionalProperties": false
+    },
+    "character_bake_speech": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_-]{1,80}\\.uhv1$"
+        },
+        "pcm": {
+          "minItems": 320,
+          "maxItems": 320000,
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1,
+            "maximum": 1
+          }
+        }
+      },
+      "required": ["name", "pcm"],
+      "additionalProperties": false
+    },
+    "character_capture": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "width": {
+          "default": 1024,
+          "type": "integer",
+          "minimum": 64,
+          "maximum": 2048
+        },
+        "height": {
+          "default": 1024,
+          "type": "integer",
+          "minimum": 64,
+          "maximum": 2048
+        },
+        "angle": {
+          "default": "front",
+          "type": "string",
+          "enum": [
+            "45",
+            "front",
+            "threeQuarter",
+            "left",
+            "right",
+            "back",
+            "top",
+            "bottom",
+            "triptych"
+          ]
+        },
+        "focus": {
+          "default": "full",
+          "type": "string",
+          "enum": [
+            "full",
+            "far",
+            "head",
+            "eyes",
+            "mouth",
+            "torso",
+            "hips",
+            "handPair",
+            "hands",
+            "legs",
+            "feet"
+          ]
+        },
+        "side": {
+          "default": "both",
+          "type": "string",
+          "enum": ["left", "right", "both"]
+        }
+      },
+      "additionalProperties": false
+    },
+    "character_dress": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "mesh": {
+          "type": "object",
+          "properties": {
+            "positions": {
+              "minItems": 9,
+              "maxItems": 300000,
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -100,
+                "maximum": 100
+              }
+            },
+            "triangles": {
+              "minItems": 3,
+              "maxItems": 600000,
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 99999
+              }
+            }
+          },
+          "required": ["positions", "triangles"],
+          "additionalProperties": false
+        },
+        "color": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_.-]{1,80}$"
+        }
+      },
+      "required": ["mesh", "color", "id"],
+      "additionalProperties": false
+    },
+    "character_export": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_-]{1,80}\\.glb$"
+        }
+      },
+      "required": ["name"],
+      "additionalProperties": false
+    },
+    "character_fit_mesh": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "scan": {
+          "type": "object",
+          "properties": {
+            "positions": {
+              "minItems": 9,
+              "maxItems": 300000,
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -100,
+                "maximum": 100
+              }
+            },
+            "triangles": {
+              "minItems": 3,
+              "maxItems": 600000,
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 99999
+              }
+            }
+          },
+          "required": ["positions", "triangles"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["scan"],
+      "additionalProperties": false
+    },
+    "character_groom": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "mesh": {
+          "type": "object",
+          "properties": {
+            "positions": {
+              "minItems": 9,
+              "maxItems": 300000,
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -100,
+                "maximum": 100
+              }
+            },
+            "triangles": {
+              "minItems": 3,
+              "maxItems": 600000,
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 99999
+              }
+            }
+          },
+          "required": ["positions", "triangles"],
+          "additionalProperties": false
+        },
+        "color": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        }
+      },
+      "required": ["mesh", "color"],
+      "additionalProperties": false
+    },
+    "character_inspect": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "character_list_controls": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "query": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "ids": {
+          "maxItems": 128,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_.-]{1,80}$"
+          }
+        },
+        "offset": {
+          "default": 0,
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "limit": {
+          "default": 50,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 128
+        }
+      },
+      "additionalProperties": false
+    },
+    "character_measurements": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "character_open_panel": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "panel": {
+          "type": "string",
+          "enum": ["Body", "Hair", "Clothing"]
+        }
+      },
+      "required": ["panel"],
+      "additionalProperties": false
+    },
+    "character_project_list": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "offset": {
+          "default": 0,
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "additionalProperties": false
+    },
+    "character_project_open": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_-]{1,80}\\.(?:tnchar|humanoit)$"
+        }
+      },
+      "required": ["name"],
+      "additionalProperties": false
+    },
+    "character_project_save": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_-]{1,80}\\.(?:tnchar|humanoit)$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "character_set_controls": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "changes": {
+          "minItems": 1,
+          "maxItems": 128,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9_.-]{1,80}$"
+              },
+              "value": {
+                "type": "number"
+              },
+              "expected": {
+                "type": "number"
+              }
+            },
+            "required": ["id", "value"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["changes"],
+      "additionalProperties": false
+    },
+    "character_set_garment_color": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_.-]{1,80}$"
+        },
+        "color": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        }
+      },
+      "required": ["id", "color"],
+      "additionalProperties": false
+    },
+    "character_set_hair_color": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "color": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        }
+      },
+      "required": ["color"],
+      "additionalProperties": false
+    }
+  },
+  "descriptions": {
+    "character_apply_fit": "Apply the latest fit preview if controls are unchanged.",
+    "character_bake_speech": "Bake normalized mono 16 kHz PCM into a new UHV1 facial motion track.",
+    "character_capture": "Capture a flat-color pose preview as an offscreen PNG.",
+    "character_dress": "Apply an indexed, prefit garment mesh in model space.",
+    "character_export": "Export the posed mesh and attached layers into a new static GLB.",
+    "character_fit_mesh": "Preview a registered, same-topology indexed scan in metres.",
+    "character_groom": "Apply an indexed, prefit hair mesh in model space.",
+    "character_inspect": "Inspect the active project, focus panel, hair and garment colors.",
+    "character_list_controls": "Find controls by ID, label or group with current values and bounds.",
+    "character_measurements": "Measure posed height, width and depth in metres.",
+    "character_open_panel": "Set the headless workspace focus.",
+    "character_project_list": "List recipes in the workspace.",
+    "character_project_open": "Open a version 1 .tnchar or .humanoit JSON recipe.",
+    "character_project_save": "Save the current recipe or create a new named copy.",
+    "character_set_controls": "Atomically set up to 128 controls using last-read expected values.",
+    "character_set_garment_color": "Tint the named garment.",
+    "character_set_hair_color": "Tint the active hair mesh."
+  }
+}

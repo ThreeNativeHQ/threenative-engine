@@ -1,0 +1,25 @@
+{
+  "name": "threenative-metahuman-showcase",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "stage": "node --input-type=module -e \"import{copyFileSync,mkdirSync}from'node:fs';mkdirSync('public/assets',{recursive:true});copyFileSync('../../packages/metahuman/fixtures/synthetic-mhr.fmr','public/assets/momentum.fmr')\"",
+    "dev": "pnpm stage && vite",
+    "build": "pnpm stage && vite build",
+    "build:desktop": "pnpm stage && node ../../packages/runtime-native/scripts/bundle.mjs --project . --entry src/game.ts --target desktop --output dist/metahuman-showcase-native.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@threenative/core": "workspace:*",
+    "@threenative/metahuman": "workspace:*",
+    "three": "catalog:"
+  },
+  "devDependencies": {
+    "@types/three": "0.187.0",
+    "@typescript/native": "catalog:",
+    "create-threenative": "workspace:*",
+    "typescript": "catalog:",
+    "vite": "catalog:"
+  }
+}

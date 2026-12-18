@@ -494,6 +494,7 @@ describe("pnpm release cohort guards", () => {
       "threenative-terrain",
       "threenative-animation",
       "threenative-devtools",
+      "threenative-character",
     ]);
     expect(cohort.templatePins).toEqual([]);
     expect(cohort.order).toContain("create-threenative");

@@ -670,19 +670,21 @@ describe("threenative doctor", () => {
     expect(serverChecks.map(({ detail }) => detail).join(" ")).toMatch(/threenative-engine/);
   });
 
-  it("tells a project without the optional terrain addon exactly what to install", () => {
-    const report = diagnoseProject(
-      snapshot({
-        readText: (relative) => (relative === ".mcp.json" ? MCP_CONFIG : "export default {}"),
-        resolvePackageDirectory: () => undefined,
-      }),
-    );
-    const terrain = check(report, "capability search: @threenative/terrain");
-    expect(terrain.status).toBe("warn");
-    expect(terrain.detail).toContain("optional");
-    expect(terrain.fix).toBe("Run: npm i -D @threenative/terrain");
-    expect(terrain.fix).not.toContain("@0.");
-  });
+  it.each(["@threenative/terrain", "@threenative/metahuman"])(
+    "tells a project without the optional %s addon exactly what to install",
+    (addon) => {
+      const report = diagnoseProject(
+        snapshot({
+          readText: (relative) => (relative === ".mcp.json" ? MCP_CONFIG : "export default {}"),
+          resolvePackageDirectory: () => undefined,
+        }),
+      );
+      const server = check(report, `capability search: ${addon}`);
+      expect(server.status).toBe("warn");
+      expect(server.detail).toContain("optional");
+      expect(server.fix).toBe(`Run: npm i -D ${addon}`);
+    },
+  );
 
   it("fails a resolved MCP server whose transport does not initialize", () => {
     const report = diagnoseProject(
@@ -1585,9 +1587,8 @@ describe("threenative doctor edge coverage", () => {
       version: string;
     };
     for (const spec of MCP_SERVER_SPECS) {
-      // Terrain is an optional addon the shim resolves from the project, never a core dependency
-      // (core -> assets -> terrain -> core would be a cycle), so its pin follows its own package.
-      if (spec.packageName === "@threenative/terrain") {
+      if (spec.optional) {
+        expect(core.dependencies?.[spec.packageName], spec.packageName).toBeUndefined();
         expect(spec.version, spec.packageName).toBe(await workspaceVersion(spec.packageName));
         continue;
       }

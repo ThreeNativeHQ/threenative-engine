@@ -2,6 +2,14 @@
   "comment": "One row per convention a generated kit states. `kits` is the list of kits that apply it, or \"all\". The router's `## Conventions` index is generated from these rows, `id` is the anchor in agent-docs/references/conventions.md, and scripts/__tests__/kit-conventions.spec.ts fails on a row with no override, no anchor or a missing kit line. A row with `symbol` applies to exactly the kits whose src/ calls it.",
   "rows": [
     {
+      "id": "character-authoring",
+      "name": "Character authoring",
+      "default": "Author indexed character recipes with `threenative-character`. Edit skin, eyes and portrait lighting in `src/render/character/`. Discover groom, clothing and conform tools with `engine_search_capabilities`.",
+      "override": "Launch `threenative-character-mcp <workspace>` to work in a separate project directory.",
+      "marker": "—",
+      "kits": ["starter"]
+    },
+    {
       "id": "look",
       "name": "Look",
       "default": "filmic curve, metered auto exposure",

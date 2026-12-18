@@ -44,6 +44,10 @@ export const MCP_SERVERS = Object.freeze({
     command: "node",
     args: Object.freeze(["./node_modules/@threenative/core/mcp/devtools.mjs"]),
   }),
+  "threenative-character": Object.freeze({
+    command: "node",
+    args: Object.freeze(["./node_modules/@threenative/core/mcp/character.mjs"]),
+  }),
 });
 
 /** The external package each shim launches. Core installs asset and sculpt transitively and bundles
@@ -56,6 +60,11 @@ export const MCP_PACKAGES = Object.freeze({
   sculpt: Object.freeze({ name: "threenative-sculpt-mcp", version: "0.2.4" }),
   engine: Object.freeze({ name: "threenative-engine-mcp", version: "0.2.42" }),
   animation: Object.freeze({ name: "threenative-animation-mcp", version: "0.1.39" }),
+  character: Object.freeze({
+    name: "@threenative/metahuman",
+    version: "0.1.38",
+    bin: "threenative-character-mcp",
+  }),
   // `args` fixes the launch for every host. The Chrome flags are `WEBGPU_BROWSER_ARGS` from
   // `@threenative/playtest`, so a DevTools trace profiles the same adapter a playtest does and not
   // SwiftShader. An isolated profile keeps the user's own Chrome profile out, and the two opt-outs

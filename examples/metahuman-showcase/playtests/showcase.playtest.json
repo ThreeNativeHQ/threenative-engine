@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "name": "metahuman-showcase",
+  "subject": "showcase",
+  "target": "web",
+  "viewport": {
+    "width": 640,
+    "height": 480
+  },
+  "warmupFrames": 10,
+  "steps": [
+    {
+      "kind": "input",
+      "label": "author character",
+      "press": "Space",
+      "holdTicks": 3,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "settle",
+      "waitTicks": 5,
+      "release": true
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "noRuntimeDiagnostics": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "bodyMetres",
+        "changed": true,
+        "gte": 0.01
+      },
+      {
+        "id": "state",
+        "path": "faceMetres",
+        "changed": true,
+        "gte": 0.0001
+      },
+      {
+        "id": "state",
+        "path": "eyeVertices",
+        "changed": true,
+        "gte": 3000
+      },
+      {
+        "id": "state",
+        "path": "hairSegments",
+        "changed": true,
+        "gte": 200
+      },
+      {
+        "id": "state",
+        "path": "wardrobeParts",
+        "changed": true,
+        "gte": 2
+      },
+      {
+        "id": "state",
+        "path": "jewelryTriangles",
+        "changed": true,
+        "gte": 200
+      },
+      {
+        "id": "state",
+        "path": "fitRmsMetres",
+        "changed": true,
+        "lte": 0.0001
+      },
+      {
+        "id": "state",
+        "path": "exportBytes",
+        "changed": true,
+        "gte": 1000
+      }
+    ]
+  }
+}

@@ -662,3 +662,25 @@ pass the face and optional body tile separately to `studioUdimZip`.
 with SHA-256-addressed attachments. Set `epic: true` on asset exports when the
 source uses Epic data. Project archives use the project document's engine field
 for this attribution.
+
+
+## Headless character recipes
+
+Generated games register `threenative-character` through the core MCP shim. To
+serve an existing folder directly, install `@threenative/metahuman` and launch
+`threenative-character-mcp <workspace>`. The `character://guide` resource describes
+the editing and preview workflow.
+
+Version 1 `.tnchar` and `.humanoit` recipes are UTF-8 JSON. The required keys are
+`version: 1`, `mesh` with packed XYZ `positions` and triangle indices in
+`triangles`, and `controls`. A control has an `id`, `value`, `min`, `max`, and a
+packed XYZ `delta` of the same length as the mesh positions. It can also have a
+`label`, `group` and `unit`. An empty control array supports static projects.
+Use metres with +Y up and +Z forward. Garment and groom tools attach prefit,
+indexed surfaces in the same coordinate frame.
+
+Fit previews use registered scans on the same vertex and triangle topology.
+Capture produces a flat-color offscreen preview. Export writes a static GLB
+with the posed base mesh, groom and garment layers. Supply a new name to
+save a copy or export. Saving the active file checks whether its contents
+changed since opening or saving in this session.

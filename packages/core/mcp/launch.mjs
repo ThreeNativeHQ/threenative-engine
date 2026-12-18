@@ -26,13 +26,15 @@ function packageDirectory(name) {
 /** The module that starts the server. The published main entry is not always it —
  * `threenative-sculpt-mcp` exports a library from `dist/index.js` and starts its server from the
  * `bin` file — so `bin` wins wherever a package declares one. */
-function serverEntry(directory) {
+function serverEntry(directory, binName) {
   const manifest = JSON.parse(readFileSync(path.join(directory, "package.json"), "utf8"));
-  const bin = typeof manifest.bin === "string" ? manifest.bin : manifest.bin?.[manifest.name];
+  const bin =
+    typeof manifest.bin === "string" ? manifest.bin : manifest.bin?.[binName ?? manifest.name];
   const exported =
     typeof manifest.exports === "string"
       ? manifest.exports
       : (manifest.exports?.["."]?.import ?? manifest.exports?.["."]);
+  if (binName !== undefined && bin === undefined) return undefined;
   const relative =
     bin ??
     (typeof exported === "string" ? exported : undefined) ??
@@ -43,10 +45,10 @@ function serverEntry(directory) {
 
 /** Runs an MCP server the project may or may not have installed. Nothing here may write to stdout:
  * that stream is the JSON-RPC transport, and one stray line makes the server unusable. */
-export async function launchMcpServer({ name, version, env = {}, args = [] }) {
+export async function launchMcpServer({ name, version, bin, env = {}, args = [] }) {
   for (const [key, value] of Object.entries(env)) process.env[key] ??= value;
   const directory = packageDirectory(name);
-  const entry = directory === undefined ? undefined : serverEntry(directory);
+  const entry = directory === undefined ? undefined : serverEntry(directory, bin);
   if (entry !== undefined && existsSync(entry)) {
     // A server entry that is also a `bin` starts itself only when it is the process's main module,
     // which it decides by comparing `process.argv[1]` against its own path. Importing it without
@@ -59,7 +61,9 @@ export async function launchMcpServer({ name, version, env = {}, args = [] }) {
   }
   // Not installed. `npx` keeps the server available in a project that never listed it, which is the
   // whole point of wiring these in from the library rather than from a scaffold.
-  const child = spawn("npx", ["--yes", `${name}@${version}`, ...args], {
+  const pinned = `${name}@${version}`;
+  const invocation = bin === undefined ? [pinned] : ["--package", pinned, bin];
+  const child = spawn("npx", ["--yes", ...invocation, ...args], {
     env: process.env,
     stdio: "inherit",
   });

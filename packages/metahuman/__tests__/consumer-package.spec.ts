@@ -3,9 +3,11 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { auditCharacterArchive } from "../../../scripts/check-character-provenance.js";
+import { startMcpServer } from "../../../scripts/lib/mcp-client.js";
 import { publicWorkspacePackages, workspacePackages } from "../../../scripts/workspace-packages.js";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 
@@ -40,6 +42,7 @@ beforeAll(async () => {
   await run("pnpm", ["pack", "--pack-destination", archiveDirectory], { cwd: PACKAGE_ROOT });
   const archive = (await readdir(archiveDirectory)).find((entry) => entry.endsWith(".tgz"));
   if (archive === undefined) throw new Error("metahuman pack produced no tarball");
+  expect(auditCharacterArchive(path.join(archiveDirectory, archive))).toEqual([]);
   const listed = await run("tar", ["-tzf", path.join(archiveDirectory, archive)]);
   await run("tar", ["-xzf", path.join(archiveDirectory, archive), "-C", archiveDirectory]);
   // `three` is a peer dependency, so the packed tree has no node_modules of its own; the packed
@@ -70,6 +73,49 @@ async function read(relative: string): Promise<string> {
 }
 
 describe("packed @threenative/metahuman", () => {
+  it("starts the installed character MCP through the core project shim", async () => {
+    const scope = path.join(sandbox, "node_modules", "@threenative");
+    await mkdir(scope, { recursive: true });
+    await symlink(packed.root, path.join(scope, "metahuman"), "dir");
+    const client = startMcpServer({
+      command: process.execPath,
+      args: [fileURLToPath(new URL("../../core/mcp/character.mjs", import.meta.url))],
+      cwd: sandbox,
+      timeoutMs: 3000,
+    });
+    try {
+      await client.initialize("packed-character-test");
+      const snapshot = JSON.parse(
+        await readFile(
+          new URL("../../create-threenative/character-mcp-tools.json", import.meta.url),
+          "utf8",
+        ),
+      );
+      const { tools } = (await client.request("tools/list")) as {
+        tools: { name: string; inputSchema: unknown; description: string }[];
+      };
+      expect(tools.map(({ name }) => name).sort()).toEqual(snapshot.tools);
+      expect(Object.fromEntries(tools.map(({ name, inputSchema }) => [name, inputSchema]))).toEqual(
+        snapshot.inputSchemas,
+      );
+      expect(Object.fromEntries(tools.map(({ name, description }) => [name, description]))).toEqual(
+        snapshot.descriptions,
+      );
+      const reply = await client.request("tools/call", {
+        name: "character_inspect",
+        arguments: {},
+      });
+      expect(reply.structuredContent).toEqual({
+        project: null,
+        panel: "Body",
+        hairColor: null,
+        garments: [],
+      });
+    } finally {
+      client.close();
+    }
+  });
+
   it("selects the C++ guarded DNA entry under the native export condition", async () => {
     const script = `
       import { readBodyState } from "@threenative/metahuman/dna";

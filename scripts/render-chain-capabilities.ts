@@ -47,6 +47,40 @@ function stage(entry: {
 
 export const RENDER_CHAIN_MANIFEST_ENTRIES: readonly ICapabilityManifestEntry[] = [
   stage({
+    symbol: "createDermalSkinMaterial",
+    importPath: "src/render/character/skin.ts",
+    packageName: "template:starter",
+    kind: "function",
+    signature: "createDermalSkinMaterial(options?: ISkinMaterialOptions): IDermalSkinMaterial",
+    summary: "Build the editable starter character's layered dermal material.",
+    situations: ["shade realistic human skin with the starter dermal material"],
+    constraints: ["The skin look belongs to the generated starter source."],
+    example: "const skin = createDermalSkinMaterial();",
+  }),
+  stage({
+    symbol: "createEyeMaterial",
+    importPath: "src/render/character/eyes.ts",
+    packageName: "template:starter",
+    kind: "function",
+    signature: "createEyeMaterial(options: IPortraitEyeMaterial)",
+    summary: "Shade the starter portrait's iris, sclera and optical highlights.",
+    situations: ["shade portrait eyes with the starter iris and sclera material"],
+    constraints: ["Use the portrait eye maps from the recipe's eye look."],
+    example: "const eyes = createEyeMaterial(options);",
+  }),
+  stage({
+    symbol: "createStudioLighting",
+    importPath: "src/render/character/studio-lighting.ts",
+    packageName: "template:starter",
+    kind: "function",
+    signature: "createStudioLighting(scene, filters, options?: IStudioLightingOptions)",
+    summary:
+      "Install the starter portrait lighting rig with game-owned lights and shadow settings.",
+    situations: ["light a realistic character portrait with the starter studio rig"],
+    constraints: ["Supply the game's existing source-angle shadow filters."],
+    example: "const studio = createStudioLighting(scene, filters);",
+  }),
+  stage({
     symbol: "godrays",
     importPath: "three/addons/tsl/display/GodraysNode.js",
     kind: "function",

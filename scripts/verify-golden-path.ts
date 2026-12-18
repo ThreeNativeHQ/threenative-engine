@@ -41,6 +41,7 @@ export const MCP_SURFACES = [
   { name: "threenative-sculpt", file: "sculpt-mcp-tools.json" },
   { name: "threenative-engine", file: "engine-mcp-tools.json" },
   { name: "threenative-terrain", file: "terrain-mcp-tools.json" },
+  { name: "threenative-character", file: "character-mcp-tools.json" },
   { name: "threenative-animation", file: "animation-mcp-tools.json" },
   { name: "threenative-devtools", file: "devtools-mcp-tools.json" },
 ] as const;
@@ -588,12 +589,18 @@ export async function probeMcpServer(
   }
 }
 
-export async function assertMcpServers(target: string): Promise<void> {
+export async function assertMcpServers(target: string, sources: PackageSources): Promise<void> {
   const configPath = path.join(target, ".mcp.json");
   const parsed = JSON.parse(await readFile(configPath, "utf8")) as unknown;
   if (!isRecord(parsed) || !isRecord(parsed.mcpServers)) {
     throw new Error(`TN_GOLDEN_PATH_MCP_CONFIG_INVALID: ${configPath} has no mcpServers.`);
   }
+  const characterSource = sources["@threenative/metahuman"];
+  if (characterSource === undefined) {
+    throw new Error("TN_GOLDEN_PATH_PACK_MISSING: @threenative/metahuman was not packed.");
+  }
+  // The optional server must be the candidate even before its executable is published.
+  await runCommand("mcp", "pnpm", ["add", "--save-dev", characterSource], target);
   for (const { file, name } of MCP_SURFACES) {
     const rawServer = parsed.mcpServers[name];
     if (!isRecord(rawServer) || typeof rawServer.command !== "string") {
@@ -1139,7 +1146,7 @@ async function runTemplate(
       },
       install: () =>
         runCommand("install", "pnpm", ["install", "--reporter", "append-only"], target),
-      mcp: () => assertMcpServers(target),
+      mcp: () => assertMcpServers(target, sources),
       dev: () => runDev(target, template, port),
       test: () => {
         // `goldenPathTestStep` decides what "test" means on this machine: the project's own

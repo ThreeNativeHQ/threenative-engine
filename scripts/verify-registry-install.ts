@@ -269,6 +269,7 @@ interface IMcpFixturePaths {
 const MCP_SAFE_TOOLS: Readonly<Record<string, string>> = {
   "threenative-animation": "animation_inspect",
   "threenative-assets": "asset_search_sources",
+  "threenative-character": "character_inspect",
   "threenative-devtools": "performance_start_trace",
   "threenative-engine": "engine_search_capabilities",
   "threenative-sculpt": "sculpt_grimoire",
@@ -1346,6 +1347,10 @@ function mcpStep(project: string, runner: McpRunner): string {
         results.push(
           `${name}: initialize, tools/list, search and detail ok (${hit.symbol}; ${hits.length} hit(s))`,
         );
+      } else if (name === "threenative-character") {
+        if (record?.project !== null || record.panel !== "Body" || !Array.isArray(record.garments))
+          throw new Error("character_inspect returned no cold workspace.");
+        results.push(`${name}: initialize, tools/list and character_inspect ok`);
       } else if (name === "threenative-terrain") {
         if (record === undefined || !Array.isArray(record.layers) || record.version !== 1)
           throw new Error("terrain_patch returned no terrain recipe document.");

@@ -14,6 +14,7 @@ export interface IMcpPackage {
   readonly args?: readonly string[];
   readonly name: string;
   readonly version: string;
+  readonly bin?: string;
 }
 
 /** One host's whole config with this format's server table merged in. The table's key is the

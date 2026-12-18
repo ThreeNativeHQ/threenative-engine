@@ -2,6 +2,94 @@
   "version": 1,
   "rows": [
     {
+      "id": "template.starter.character-recipe",
+      "query": "Use character MCP tools to inspect and edit realistic human meshes without opening an editor",
+      "scope": "mechanic",
+      "source": "template:starter#MCP servers",
+      "expect": ["runCharacterServer"],
+      "reject": []
+    },
+    {
+      "id": "template.starter.character-body",
+      "query": "Load a Momentum Human Rig body and evaluate parametric body sliders for a realistic human",
+      "scope": "mechanic",
+      "source": "template:starter#MCP servers",
+      "expect": ["loadMomentumBody"],
+      "reject": []
+    },
+    {
+      "id": "template.starter.character-face",
+      "query": "Fit parametric anatomy and precision edits on the welded head before body coupling",
+      "scope": "mechanic",
+      "source": "template:starter#MCP servers",
+      "expect": ["createHeadSculpt"],
+      "reject": []
+    },
+    {
+      "id": "template.starter.character-skin",
+      "query": "Assemble the single dermis array texture the dermal shader samples",
+      "scope": "mechanic",
+      "source": "template:starter#MCP servers",
+      "expect": ["packDermisArray"],
+      "reject": []
+    },
+    {
+      "id": "template.starter.character-eyes",
+      "query": "Bake portrait eye iris and sclera textures",
+      "scope": "mechanic",
+      "source": "template:starter#MCP servers",
+      "expect": ["bakePortraitEye"],
+      "reject": []
+    },
+    {
+      "id": "template.starter.character-hair",
+      "query": "Bake clustered groom locks, card coverage, view exposure and density from resampled fibers",
+      "scope": "mechanic",
+      "source": "template:starter#MCP servers",
+      "expect": ["prepareHairGroom"],
+      "reject": []
+    },
+    {
+      "id": "template.starter.character-wardrobe",
+      "query": "Fit a tailored garment to a posed character body",
+      "scope": "mechanic",
+      "source": "template:starter#MCP servers",
+      "expect": ["fitTailoredGarment"],
+      "reject": []
+    },
+    {
+      "id": "template.starter.character-jewelry",
+      "query": "Bake mandrel jewelry",
+      "scope": "mechanic",
+      "source": "template:starter#MCP servers",
+      "expect": ["bakeMandrelJewelry"],
+      "reject": []
+    },
+    {
+      "id": "template.starter.character-starter-skin",
+      "query": "Shade realistic human skin with the starter dermal material",
+      "scope": "mechanic",
+      "source": "template:starter#MCP servers",
+      "expect": ["createDermalSkinMaterial"],
+      "reject": []
+    },
+    {
+      "id": "template.starter.character-starter-eyes",
+      "query": "Shade portrait eyes with the starter iris and sclera material",
+      "scope": "mechanic",
+      "source": "template:starter#MCP servers",
+      "expect": ["createEyeMaterial"],
+      "reject": []
+    },
+    {
+      "id": "template.starter.character-studio",
+      "query": "Light a realistic character portrait with the starter studio rig",
+      "scope": "mechanic",
+      "source": "template:starter#MCP servers",
+      "expect": ["createStudioLighting"],
+      "reject": []
+    },
+    {
       "id": "brief.endless-runner.1",
       "query": "Use a forward-facing camera that makes the next obstacle and the player immediately readable.",
       "scope": "mechanic",
@@ -97,7 +185,7 @@
     },
     {
       "id": "brief.fps.2",
-      "query": "Vertical field of view 70\u00b0, narrowing to 22\u00b0 while aiming down the sights, and mouse look is half as sensitive while aimed. Pitch is clamped roughly \u221266\u00b0 to +72\u00b0.",
+      "query": "Vertical field of view 70°, narrowing to 22° while aiming down the sights, and mouse look is half as sensitive while aimed. Pitch is clamped roughly −66° to +72°.",
       "scope": "mechanic",
       "source": "brief:fps#2",
       "expect": ["defineGame"],
@@ -121,7 +209,7 @@
     },
     {
       "id": "brief.fps.5",
-      "query": "One rifle, always equipped. **One round per press** \u2014 holding the fire input does not repeat.",
+      "query": "One rifle, always equipped. **One round per press** — holding the fire input does not repeat.",
       "scope": "mechanic",
       "source": "brief:fps#5",
       "expect": ["TracerPool3D"],
@@ -145,7 +233,7 @@
     },
     {
       "id": "brief.fps.8",
-      "query": "10 damage a round; 4\u00d7 in the top 12% of a body's height, 0.7\u00d7 below a third of it.",
+      "query": "10 damage a round; 4× in the top 12% of a body's height, 0.7× below a third of it.",
       "scope": "mechanic",
       "source": "brief:fps#8",
       "expect": ["PhysicsDirectSpaceState3D"],
@@ -153,7 +241,7 @@
     },
     {
       "id": "brief.fps.9",
-      "query": "A target hit scores that target's value \u2014 100, 150, 250 or 300. The struck target drops below its stand, cannot be scored, and swings back up about 1.4 s later.",
+      "query": "A target hit scores that target's value — 100, 150, 250 or 300. The struck target drops below its stand, cannot be scored, and swings back up about 1.4 s later.",
       "scope": "mechanic",
       "source": "brief:fps#9",
       "expect": ["publishUiState", "ScenePicker"],
@@ -403,7 +491,7 @@
       "id": "request.build-racing-game",
       "query": "build a racing game",
       "scope": "request",
-      "source": "template:racing#AGENTS.md \u2014 __PROJECT_NAME__ (Circuit racing, the racing kit)",
+      "source": "template:racing#AGENTS.md — __PROJECT_NAME__ (Circuit racing, the racing kit)",
       "expect": ["PathFollow3D"],
       "reject": []
     },
@@ -411,7 +499,7 @@
       "id": "request.tower-defense-game",
       "query": "tower defense game",
       "scope": "request",
-      "source": "template:tower-defense#AGENTS.md \u2014 __PROJECT_NAME__ (Tower defense, the tower-defense kit)",
+      "source": "template:tower-defense#AGENTS.md — __PROJECT_NAME__ (Tower defense, the tower-defense kit)",
       "expect": ["Scheduler"],
       "reject": []
     },
@@ -419,7 +507,7 @@
       "id": "request.inventory-system",
       "query": "make an inventory system",
       "scope": "request",
-      "source": "template:action-rpg#AGENTS.md \u2014 __PROJECT_NAME__ (Action RPG, the action-rpg kit)",
+      "source": "template:action-rpg#AGENTS.md — __PROJECT_NAME__ (Action RPG, the action-rpg kit)",
       "expect": ["assertPortableState"],
       "reject": [],
       "notOwned": "inventory"
@@ -428,7 +516,7 @@
       "id": "request.enemy-ai",
       "query": "enemy AI that chases the player",
       "scope": "request",
-      "source": "template:shooter#AGENTS.md \u2014 __PROJECT_NAME__ (First-person shooter, the shooter kit)",
+      "source": "template:shooter#AGENTS.md — __PROJECT_NAME__ (First-person shooter, the shooter kit)",
       "expect": ["NavigationAgent3D", "CharacterBody3D"],
       "reject": []
     },
@@ -436,7 +524,7 @@
       "id": "request.third-person-camera",
       "query": "third person camera follow",
       "scope": "request",
-      "source": "template:platformer#AGENTS.md \u2014 __PROJECT_NAME__ (Fox Dash, the platformer kit)",
+      "source": "template:platformer#AGENTS.md — __PROJECT_NAME__ (Fox Dash, the platformer kit)",
       "expect": ["defineGame"],
       "reject": []
     },
@@ -444,7 +532,7 @@
       "id": "request.save-progress",
       "query": "save the player progress",
       "scope": "request",
-      "source": "template:starter#AGENTS.md \u2014 __PROJECT_NAME__ (Starter, the starter template)",
+      "source": "template:starter#AGENTS.md — __PROJECT_NAME__ (Starter, the starter template)",
       "expect": ["createBackend"],
       "reject": [
         "Area3D",
@@ -460,7 +548,7 @@
       "id": "request.spawn-waves",
       "query": "spawn waves of enemies",
       "scope": "request",
-      "source": "template:tower-defense#AGENTS.md \u2014 __PROJECT_NAME__ (Tower defense, the tower-defense kit)",
+      "source": "template:tower-defense#AGENTS.md — __PROJECT_NAME__ (Tower defense, the tower-defense kit)",
       "expect": ["Scheduler"],
       "reject": [
         "WaveField",
@@ -483,7 +571,7 @@
       "id": "request.dialogue-npc",
       "query": "dialogue with an NPC",
       "scope": "request",
-      "source": "template:sailing#AGENTS.md \u2014 __PROJECT_NAME__ (Sailing, the sailing kit)",
+      "source": "template:sailing#AGENTS.md — __PROJECT_NAME__ (Sailing, the sailing kit)",
       "expect": ["Text"],
       "reject": ["NavigationAgent3D", "recast"],
       "notOwned": "dialogue"
@@ -492,7 +580,7 @@
       "id": "request.pick-up-item",
       "query": "pick up an item",
       "scope": "request",
-      "source": "template:minimal#AGENTS.md \u2014 __PROJECT_NAME__ (Minimal, the minimal template)",
+      "source": "template:minimal#AGENTS.md — __PROJECT_NAME__ (Minimal, the minimal template)",
       "expect": ["Area3D"],
       "reject": ["ClusteredMesh"]
     },
@@ -526,7 +614,7 @@
       "id": "request.platformer-double-jump",
       "query": "make a platformer with double jump",
       "scope": "request",
-      "source": "template:platformer#AGENTS.md \u2014 __PROJECT_NAME__ (Fox Dash, the platformer kit)",
+      "source": "template:platformer#AGENTS.md — __PROJECT_NAME__ (Fox Dash, the platformer kit)",
       "expect": ["CharacterBody3D"],
       "reject": []
     },
@@ -534,7 +622,7 @@
       "id": "request.collectathon-triple-jump",
       "query": "make a 3D platformer with a triple jump, long jump and wall kick",
       "scope": "request",
-      "source": "template:collectathon#AGENTS.md \u2014 __PROJECT_NAME__ (Hop Garden, the collectathon kit)",
+      "source": "template:collectathon#AGENTS.md — __PROJECT_NAME__ (Hop Garden, the collectathon kit)",
       "expect": ["CharacterBody3D"],
       "reject": []
     },
@@ -542,7 +630,7 @@
       "id": "request.adventure-lock-on",
       "query": "make a 3D action adventure: the hero character runs, rolls and blocks with a shield, and enemies chase her around walls",
       "scope": "request",
-      "source": "template:adventure#AGENTS.md \u2014 __PROJECT_NAME__ (Lantern Vale, the adventure kit)",
+      "source": "template:adventure#AGENTS.md — __PROJECT_NAME__ (Lantern Vale, the adventure kit)",
       "expect": ["CharacterBody3D"],
       "reject": []
     },
@@ -550,7 +638,7 @@
       "id": "request.kart-drift-sparks",
       "query": "a kart racer with a particle burst of sparks when drifting",
       "scope": "request",
-      "source": "template:kart#AGENTS.md \u2014 __PROJECT_NAME__ (Clover Cup, the kart kit)",
+      "source": "template:kart#AGENTS.md — __PROJECT_NAME__ (Clover Cup, the kart kit)",
       "expect": ["GPUParticles3D"],
       "reject": []
     },
@@ -742,7 +830,7 @@
       "id": "request.drive-a-racing-kart",
       "query": "racing car racing kart drift vehicle go-kart",
       "scope": "request",
-      "source": "template:racing#AGENTS.md \u2014 __PROJECT_NAME__ (Circuit racing, the racing kit)",
+      "source": "template:racing#AGENTS.md — __PROJECT_NAME__ (Circuit racing, the racing kit)",
       "expect": ["VehicleBody3D"],
       "reject": []
     },
@@ -766,7 +854,7 @@
       "id": "request.vehicle-suspension-grip",
       "query": "suspension wheel traction tyre grip",
       "scope": "request",
-      "source": "template:racing#AGENTS.md \u2014 __PROJECT_NAME__ (Circuit racing, the racing kit)",
+      "source": "template:racing#AGENTS.md — __PROJECT_NAME__ (Circuit racing, the racing kit)",
       "expect": ["VehicleBody3D"],
       "reject": []
     },
@@ -774,7 +862,7 @@
       "id": "request.vehicle-pedals-steering",
       "query": "accelerator pedal handbrake steering wheel",
       "scope": "request",
-      "source": "template:racing#AGENTS.md \u2014 __PROJECT_NAME__ (Circuit racing, the racing kit)",
+      "source": "template:racing#AGENTS.md — __PROJECT_NAME__ (Circuit racing, the racing kit)",
       "expect": ["VehicleBody3D"],
       "reject": []
     },
@@ -782,7 +870,7 @@
       "id": "request.vehicle-rescue-respawn",
       "query": "rescue respawn flip back on track",
       "scope": "request",
-      "source": "template:racing#AGENTS.md \u2014 __PROJECT_NAME__ (Circuit racing, the racing kit)",
+      "source": "template:racing#AGENTS.md — __PROJECT_NAME__ (Circuit racing, the racing kit)",
       "expect": ["VehicleBody3D"],
       "reject": []
     },
@@ -870,7 +958,7 @@
       "id": "request.gi-quality-scalability",
       "query": "lumen scalability sg.GlobalIlluminationQuality final gather method",
       "scope": "request",
-      "source": "template:starter#AGENTS.md \u2014 __PROJECT_NAME__ (Starter, the starter template)",
+      "source": "template:starter#AGENTS.md — __PROJECT_NAME__ (Starter, the starter template)",
       "expect": ["GIBudget"],
       "reject": []
     },
@@ -878,7 +966,7 @@
       "id": "request.shadow-quality-scalability",
       "query": "virtual shadow map scalability sg.ShadowQuality",
       "scope": "request",
-      "source": "template:starter#AGENTS.md \u2014 __PROJECT_NAME__ (Starter, the starter template)",
+      "source": "template:starter#AGENTS.md — __PROJECT_NAME__ (Starter, the starter template)",
       "expect": ["ShadowFilterBudget"],
       "reject": []
     },
@@ -966,7 +1054,7 @@
       "id": "vegetation.procedural-oak",
       "query": "procedural oak tree",
       "scope": "mechanic",
-      "source": "template:adventure#AGENTS.md \u2014 __PROJECT_NAME__ (Lantern Vale, the adventure kit)",
+      "source": "template:adventure#AGENTS.md — __PROJECT_NAME__ (Lantern Vale, the adventure kit)",
       "expect": ["bakeVegetation"],
       "reject": []
     },
@@ -974,7 +1062,7 @@
       "id": "prd883.grass-field",
       "query": "grass that sways and parts around the player",
       "scope": "mechanic",
-      "source": "template:adventure#AGENTS.md \u2014 __PROJECT_NAME__ (Lantern Vale, the adventure kit)",
+      "source": "template:adventure#AGENTS.md — __PROJECT_NAME__ (Lantern Vale, the adventure kit)",
       "expect": ["GrassField3D"],
       "reject": []
     },

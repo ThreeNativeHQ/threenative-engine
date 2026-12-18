@@ -37,6 +37,7 @@ describe("mergeMcpServers", () => {
       "threenative-terrain",
       "threenative-animation",
       "threenative-devtools",
+      "threenative-character",
     ]);
   });
 
@@ -107,7 +108,7 @@ describe("MCP_SERVERS", () => {
   // The five are ordered, not merely present: a host renders the table in declaration order and
   // the golden-path snapshot probes them by index. A server appended in the wrong place is the
   // kind of change that passes every set-shaped assertion and moves what a user sees.
-  it("should declare five ThreeNative servers", () => {
+  it("declares ThreeNative servers in host display order", () => {
     expect(Object.keys(MCP_SERVERS)).toEqual([
       "threenative-assets",
       "threenative-sculpt",
@@ -115,6 +116,7 @@ describe("MCP_SERVERS", () => {
       "threenative-terrain",
       "threenative-animation",
       "threenative-devtools",
+      "threenative-character",
     ]);
   });
 

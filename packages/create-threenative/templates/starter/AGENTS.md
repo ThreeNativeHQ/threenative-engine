@@ -67,6 +67,7 @@ Native downloads: first `pnpm build --target desktop`, once (~118 MiB); `node_mo
 
 Each is on by default with a named override. Detail: `node_modules/create-threenative/agent-docs/references/conventions.md#<id>`.
 
+- **Character authoring** `#character-authoring`: Author indexed character recipes with `threenative-character`. Edit skin, eyes and portrait lighting in `src/render/character/`. Discover groom, clothing and conform tools with `engine_search_capabilities`.. Override: Launch `threenative-character-mcp <workspace>` to work in a separate project directory..
 - **Look** `#look`: filmic curve, metered auto exposure. Override: `tonemapMode: "aces"`; `autoExposureEnabled: false` + `exposure`. Marker: `TN_WORLD_ENVIRONMENT`.
 - **Ambient occlusion** `#ao-indirect`: darkens indirect light only, not the sun. Override: `gtaoIndirectOnly: false`; `gtaoEnabled: false`. Marker: `TN_WORLD_ENVIRONMENT`.
 - **Quality tier (`src/render/quality.ts`)** `#quality`: GPU class picks `high`, `medium` or `low`. Override: `setupPost(..., { tier: "low" })`. Marker: `TN_QUALITY_TIER`.

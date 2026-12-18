@@ -221,7 +221,10 @@ const CORE_RESOLVED_SERVERS: ReadonlySet<string> = new Set([
   "threenative-animation",
 ]);
 
-const OPTIONAL_ADDON_SERVERS: ReadonlySet<string> = new Set(["threenative-terrain"]);
+const OPTIONAL_ADDON_SERVERS: ReadonlySet<string> = new Set([
+  "threenative-terrain",
+  "threenative-character",
+]);
 
 export const MCP_SERVER_SPECS: readonly IMcpServerSpec[] = Object.entries(MCP_SERVERS).map(
   ([configName, server]) => {

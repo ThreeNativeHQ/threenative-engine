@@ -342,3 +342,9 @@ Admission is limited to high hardware desktop WebGPU; mobile/software/WebGL/nati
 Default: a painted level atlas cooks at its own size (up to 4096, the KTX2 encoder ceiling) as UASTC with mips, and loads at anisotropy 8. Override: `assets.models.textures` `maxSize` or a codec override in `threenative.config.ts`; `textureProjection.anisotropy` in the GLB marker. Reports: the cook report line `textureProjection atlas N px` and TN_TEXTURE_PROJECTION_ANISOTROPY.
 
 The asset MCP's `texture_project_paint` marks its atlas with `extras.threenative.textureProjection`. The model cook then skips the 2048 cap, the ETC1S rung and the JPEG rung, which blur, block or quadruple the GPU memory of a surface seen up close. `ctx.assets.model()` raises the anisotropy of a marked map from 1 to 8, so a floor seen at a grazing angle stays sharp. A value the game sets on the texture after load wins. See `references/texture-projection.md`.
+
+
+<a id="character-authoring"></a>
+## Character authoring
+
+Open a version 1 character recipe with `threenative-character`. Search for the matching Metahuman subpath before authoring body, facial rig, groom, clothing and jewelry. The starter keeps skin, eyes and the portrait rig's look in `src/render/character/`. Run `threenative-character-mcp <workspace>` to use a separate local recipe directory.

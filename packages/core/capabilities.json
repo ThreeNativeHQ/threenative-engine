@@ -18036,6 +18036,24 @@
     },
     {
       "aliases": [],
+      "constraints": ["Only runs on Node.js. The root bounds all project reads and writes."],
+      "example": "runCharacterServer(\"/path/to/character-projects\");",
+      "importPath": "@threenative/metahuman/mcp",
+      "kind": "function",
+      "overrides": ["root: use an explicit existing workspace instead of the current directory."],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["root: string"],
+      "signature": "export function runCharacterServer(root = process.cwd()): void { … }",
+      "situations": [
+        "use character MCP tools to inspect and edit realistic human meshes without opening an editor"
+      ],
+      "summary": "Starts a stdio MCP server over headless character recipes in one local workspace.",
+      "supersedes": [],
+      "symbol": "runCharacterServer"
+    },
+    {
+      "aliases": [],
       "constraints": [],
       "example": "const faceToBody = alignFaceBind(bodyHead, faceHead);",
       "importPath": "@threenative/metahuman/rig",
@@ -28620,6 +28638,48 @@
       "summary": "A playtest scenario step that advances the game until a resource path matches, instead of a fixed tick count.",
       "supersedes": [],
       "symbol": "waitForResource"
+    },
+    {
+      "symbol": "createEyeMaterial",
+      "package": "template:starter",
+      "importPath": "src/render/character/eyes.ts",
+      "kind": "function",
+      "signature": "createEyeMaterial(options: IPortraitEyeMaterial)",
+      "summary": "Shade the starter portrait's iris, sclera and optical highlights.",
+      "situations": ["shade portrait eyes with the starter iris and sclera material"],
+      "example": "const eyes = createEyeMaterial(options);",
+      "constraints": ["Use the portrait eye maps from the recipe's eye look."],
+      "overrides": [],
+      "supersedes": [],
+      "aliases": []
+    },
+    {
+      "symbol": "createDermalSkinMaterial",
+      "package": "template:starter",
+      "importPath": "src/render/character/skin.ts",
+      "kind": "function",
+      "signature": "createDermalSkinMaterial(options?: ISkinMaterialOptions): IDermalSkinMaterial",
+      "summary": "Build the editable starter character's layered dermal material.",
+      "situations": ["shade realistic human skin with the starter dermal material"],
+      "example": "const skin = createDermalSkinMaterial();",
+      "constraints": ["The skin look belongs to the generated starter source."],
+      "overrides": [],
+      "supersedes": [],
+      "aliases": []
+    },
+    {
+      "symbol": "createStudioLighting",
+      "package": "template:starter",
+      "importPath": "src/render/character/studio-lighting.ts",
+      "kind": "function",
+      "signature": "createStudioLighting(scene, filters, options?: IStudioLightingOptions)",
+      "summary": "Install the starter portrait lighting rig with game-owned lights and shadow settings.",
+      "situations": ["light a realistic character portrait with the starter studio rig"],
+      "example": "const studio = createStudioLighting(scene, filters);",
+      "constraints": ["Supply the game's existing source-angle shadow filters."],
+      "overrides": [],
+      "supersedes": [],
+      "aliases": []
     },
     {
       "symbol": "createStormLightning",
