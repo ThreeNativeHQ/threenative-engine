@@ -11,6 +11,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Backend adds the full-host client at `@threenative/backend/full` (leagueoflosers PRD-036,
+  threenative-mmorpg PRD-113): accounts, characters, social, chat, store, notifications, world
+  sessions, snapshots and reconnect, copied from the unpublished `@threenative/mmo` SDK. A full-host
+  call that reaches the light host (`handleBackend`) throws `MmoError` with code
+  `TN_BACKEND_UNSUPPORTED` and the method and path. The `.` and `./cloudflare` bundles import none of
+  it; `@threenative/core` is an optional peer that only `./full` needs.
+
 - Core adds `applyEnvironment(scene, renderer, config)` and `applyTriplanarUvs(geometry, scale)`
   (PRD-973). The first sets sky, fog, sun, hemisphere light, IBL, exposure and the `WorldEnvironment`
   post chain from one config, takes every look value from the game, and restores the scene on

@@ -8,7 +8,8 @@ the host second, so progress is already durable when the network answers — or 
 host, no `fetch` and no `localStorage`, every call still resolves and the game keeps running.
 
 The package owns the whole protocol, so the same code runs on the ThreeNative share host and on
-anybody's own Cloudflare account. It has zero runtime dependencies.
+anybody's own Cloudflare account. The light-host client (`.`) and handler (`./cloudflare`) have
+zero runtime dependencies.
 
 ```
 game code ── backend.db.set("save", v) ─▶ localStorage (at once)
@@ -94,6 +95,24 @@ transport, for a debug overlay.
 `createBackend` takes `endpoint` (default `/_backend`), `fetch`, `storage` and `rtc`. The client
 treats a missing `x-threenative-backend: 1` header, a 404, a network error or a missing `fetch` as
 "no host" and remembers that for its lifetime; concurrent first-load calls share one probe.
+
+## Full host
+
+`@threenative/backend/full` is the client for the ThreeNative Backend full host (`threenative-mmorpg`,
+to be renamed `threenative-backend`): accounts, characters, social, chat, store, notifications and
+world sessions. A light-host game never imports it, so it downloads none of it. It needs
+`@threenative/core` (optional peer) for the gateway transport.
+
+```ts
+import { MmoError, createMmoClient } from "@threenative/backend/full";
+
+const client = createMmoClient({ apiUrl, gatewayUrl });
+await client.auth.login(email, password);
+const session = await client.join((await client.characters.list())[0].id);
+```
+
+A full-host call that reaches the light host throws `MmoError` with code `TN_BACKEND_UNSUPPORTED`
+and the method and path in the message.
 
 ## Server
 
