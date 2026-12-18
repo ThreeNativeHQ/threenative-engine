@@ -592,7 +592,7 @@ export async function threenativeTarballErrors(root: string): Promise<string[]> 
 }
 
 export async function coreTarballErrors(root: string): Promise<string[]> {
-  return await packageTarballErrors(root, "core", "@threenative/core", "dist/index.js", 4_000_000);
+  return await packageTarballErrors(root, "core", "@threenative/core", "dist/index.js", 4_250_000);
 }
 
 async function releasePackSizes(cwd: string) {

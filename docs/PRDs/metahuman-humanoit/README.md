@@ -179,3 +179,11 @@ Every directory, file family, and service in `azakhary/humanoit` (`577032eaa`) i
 3. **Viewport Subdivision Isolation (`PRD-1009`, `PRD-1016`):** Adaptive Phong subdivision (nail seats, toe rounding, elastic-band indentation) is strictly viewport-only and must never alter the welded 54,412-vertex simulation/export topology IDs.
 4. **Texture-Unit & Atlas Caps (`PRD-1010`, `PRD-1013`, `PRD-1019`):** Keep fragment sampler usage within portable WebGL2/WebGPU limits via analytic key-flag evaluation and `DataArrayTexture` packing; cap hybrid hair-card atlas coverage at `254/255` so optical depth never saturates to `∞`.
 5. **Upstream Defect Logged (`src/precision/region-presets.js:64-66`):** In Humanoit upstream, the `Nose` preset array erroneously sets eyebrow-hair parameters (`hairInnerWidth`, `hairMidWidth`, `hairOuterWidth`). Fixed in `PRD-1007`.
+
+---
+
+## 8. Coordinator Decisions
+
+- **2026-12-18 (core tarball budget, coordinator):** `@threenative/core` ships `capabilities.json`, and every public export of this epic adds a row there (about 1 KB raw each, 168 rows after five PRDs). The first five PRDs used the ~30 KB compressed headroom under the PRD-942 `< 4,000,000 B` core tarball limit. The limit is raised to `< 4,250,000 B` (`scripts/check-budgets.ts`) to cover the remaining twelve PRDs. The scalable fix for the owner: each package ships its own manifest slice and `engine-mcp` merges them, so `@threenative/metahuman` rows stop counting against core.
+- **2026-12-18 (`fflate`, coordinator):** `@threenative/metahuman` allows exactly one runtime dependency, `fflate`, for CLO `.zfab` zip archives in `./clothing` (PRD-1014). `consumer-package.spec.ts` keeps it out of the root and native entries.
+- **2026-12-18 (lane routing):** lanes ran on leanpi DeepSeek V4.1 Flash max until the OpenCode Go weekly limit, then on Codex GPT-6.2 Sol medium.

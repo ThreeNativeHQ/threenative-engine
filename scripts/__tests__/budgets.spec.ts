@@ -791,7 +791,7 @@ it("caps the create-threenative tarball at 15 MB, core at 4 MB and threenative a
       check: coreTarballErrors,
       directory: "packages/core",
       entry: "dist/index.js",
-      limit: 4_000_000,
+      limit: 4_250_000,
       name: "@threenative/core",
     },
     {
