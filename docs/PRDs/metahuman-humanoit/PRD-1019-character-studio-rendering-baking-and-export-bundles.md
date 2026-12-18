@@ -8,7 +8,7 @@ prd_contract: v1
 **Priority:** P2 — Delivers portrait studio lighting/PCSS/gobo, adaptive 120 Hz quality/framing optics, GPU UV/material baking, uncooked UE `.uasset` `MaterialInstanceConstant` parsing, and full GLB/OBJ/CSV/ZIP character export bundles.
 **Complexity:** 7 (HIGH) — 11+ implementation files (+3), analytic PCSS/key-disk/key-flag + GPU UV dilation baker + uncooked UE 5.9 `.uasset` parser + multi-target archive exporter (+2), integrates cleanly with ThreeNative Unreal post-chain (`PRD-636`/`PRD-756`) without creating a second renderer (+2). Risk override: Charter §2 forbids a second renderer; portrait quality passes compose strictly onto ThreeNative's existing Unreal 5.8.3 post pipeline.
 **Owner:** unassigned
-**Depends on:** [PRD-1008](PRD-1008-procedural-dentition-occlusion-and-lip-relief.md), [PRD-1010](PRD-1010-dermal-skin-shading-and-separable-sss.md), [PRD-1011](PRD-1011-portrait-eyes-motion-brows-lashes-and-makeup.md), [PRD-1013](PRD-1013-hybrid-hair-rendering-friction-and-game-lod-baking.md), [PRD-1015](PRD-1015-tailored-wardrobe-hosiery-jewelry-and-fabric-library.md), [PRD-1017](../done/PRD-1017-unified-rigging-pbik-motion-streaming-and-speech-to-face.md)
+**Depends on:** [PRD-1008](PRD-1008-procedural-dentition-occlusion-and-lip-relief.md), [PRD-1010](../done/PRD-1010-dermal-skin-shading-and-separable-sss.md), [PRD-1011](PRD-1011-portrait-eyes-motion-brows-lashes-and-makeup.md), [PRD-1013](PRD-1013-hybrid-hair-rendering-friction-and-game-lod-baking.md), [PRD-1015](PRD-1015-tailored-wardrobe-hosiery-jewelry-and-fabric-library.md), [PRD-1017](../done/PRD-1017-unified-rigging-pbik-motion-streaming-and-speech-to-face.md)
 
 ## Context
 

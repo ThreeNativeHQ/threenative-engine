@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1010 — Dermal Skin Diffusion, LEAN Micro-Normals & Separable SSS
 
-**Status:** DONE (2026-12-18) — phases 1–3 and AC-1/AC-2 verified; the owned C++ engine `standard.cpp` dermal port is deferred (see Decisions).
+**Status:** DONE (2026-12-18). Every box and AC is ticked. The visual wave landed in `ed467a1b04`; independent Claude Opus 5.5 high review APPROVE at `a1cf2f8012`. The owned C++ engine `standard.cpp` dermal port is deferred under Decisions.
 **Priority:** P1 — Fulfills ThreeNative's open skin-shading gap (`PRD-VQ-14`) with pre-integrated d'Eon diffusion, spectral chromophores, LEAN micro-normals, 3D body variation, and optional Separable SSS across WebGPU and native C++, gating PRDs 1011, 1018, and 1019.
 **Complexity:** 7 (HIGH) — 11+ implementation files (+3), pre-integrated 6-Gaussian LUT + 31-band spectral integrator + triplanar LEAN + dual-RT SSSS pass (+2), WebGL2/WebGPU sampler-unit & MSAA edge invariants (+2). Risk override: Must reconcile `PRD-VQ-14` qualification contract and keep Separable SSS 2-Clause BSD notice intact.
 **Owner:** unassigned
@@ -30,8 +30,8 @@ Absorb Humanoit's dermal pipeline into ThreeNative, superseding the unstarted pl
 
 ## Non-Goals
 
-- Corneal/iris eye rendering, brows, lashes, and Kubelka-Munk makeup overlays ([PRD-1011](PRD-1011-portrait-eyes-motion-brows-lashes-and-makeup.md)).
-- Hair shading ([PRD-1013](PRD-1013-hybrid-hair-rendering-friction-and-game-lod-baking.md)) or clothing fabric shaders ([PRD-1015](PRD-1015-tailored-wardrobe-hosiery-jewelry-and-fabric-library.md)).
+- Corneal/iris eye rendering, brows, lashes, and Kubelka-Munk makeup overlays ([PRD-1011](../metahuman-humanoit/PRD-1011-portrait-eyes-motion-brows-lashes-and-makeup.md)).
+- Hair shading ([PRD-1013](../metahuman-humanoit/PRD-1013-hybrid-hair-rendering-friction-and-game-lod-baking.md)) or clothing fabric shaders ([PRD-1015](../metahuman-humanoit/PRD-1015-tailored-wardrobe-hosiery-jewelry-and-fabric-library.md)).
 
 ## Integration Ledger
 

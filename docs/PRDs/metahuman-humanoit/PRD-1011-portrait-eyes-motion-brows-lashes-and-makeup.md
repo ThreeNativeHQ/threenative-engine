@@ -8,7 +8,7 @@ prd_contract: v1
 **Priority:** P2 — Delivers physical corneal/iris eye rendering, procedural saccade/blink/hippus eye motion, articulated brows/lashes, and layered Kubelka-Munk makeup on top of PRDs 1007 and 1010.
 **Complexity:** 7 (HIGH) — 11+ implementation files (+3), dual-MRT iris/sclera baker + corneal refraction + Kubelka-Munk layered pigment + 1,248 forehead-projected brow ribbons (+2), WebGPU+native parity & clean-room `lash-color.ts` (+2). Risk override: `humanoit/docs/packages.md` explicitly flags `src/portrait/lash-color.js` for provenance review.
 **Owner:** unassigned
-**Depends on:** [PRD-1007](../done/PRD-1007-parametric-head-sculpting-tissue-and-rf-balance.md), [PRD-1010](PRD-1010-dermal-skin-shading-and-separable-sss.md)
+**Depends on:** [PRD-1007](../done/PRD-1007-parametric-head-sculpting-tissue-and-rf-balance.md), [PRD-1010](../done/PRD-1010-dermal-skin-shading-and-separable-sss.md)
 
 ## Context
 
@@ -71,7 +71,7 @@ Split cleanly between `@threenative/metahuman/head` (`./eyes`, `./portrait`) for
 **Status:** DONE
 **Files:** `packages/create-threenative/templates/starter/src/render/character/{eyes,makeup}.ts`, `packages/metahuman/src/head/portrait/{cornea,eye-materials,makeup-material}.ts`, `packages/metahuman/__tests__/portrait-shaders.spec.ts`.
 **Implementation:** Author editable TSL shaders implementing corneal refraction (`IOR 1.336`/`1.41`), anterior-chamber parallax, shader pupil dilation, `eyeLids[33]` shadow & wet tear meniscus, crescent internal caustics, `EyeShell` Vogel blur, subpixel width-compensated brow ribbons, Kubelka-Munk lip tint, and metallic/fuzz makeup blending.
-- [x] Eye, brow/lash, and makeup TSL graphs compile under WebGPU WGSL, respect sampler-unit caps alongside `skin.ts` ([PRD-1010](PRD-1010-dermal-skin-shading-and-separable-sss.md)), and pass `check-core-boundary` & `pnpm budgets`. proof: `pnpm exec vitest run packages/metahuman/__tests__/portrait-shaders.spec.ts && pnpm budgets` — 4/4 passed with Chromium SwiftShader validating 14 WGSL stages. The combined skin/makeup graph stays within 14 fragment samplers and textures. Budgets exited 0 and the core boundary passed.
+- [x] Eye, brow/lash, and makeup TSL graphs compile under WebGPU WGSL, respect sampler-unit caps alongside `skin.ts` ([PRD-1010](../done/PRD-1010-dermal-skin-shading-and-separable-sss.md)), and pass `check-core-boundary` & `pnpm budgets`. proof: `pnpm exec vitest run packages/metahuman/__tests__/portrait-shaders.spec.ts && pnpm budgets` — 4/4 passed with Chromium SwiftShader validating 14 WGSL stages. The combined skin/makeup graph stays within 14 fragment samplers and textures. Budgets exited 0 and the core boundary passed.
 - [x] Real-time shader pupil dilation and `eyeBlink` lid-shadow deformation preserve apparent iris radius under refracting cornea. proof: `pnpm exec vitest run packages/metahuman/__tests__/portrait-shaders.spec.ts` — 4/4 passed. Live pupil updates and lid sample replacement preserve the atlas version and compiled graph. Pupil displacement falls to zero before the iris edge.
 
 #### Phase 3: Cross-platform WebGPU & desktop native portrait eye/makeup verification

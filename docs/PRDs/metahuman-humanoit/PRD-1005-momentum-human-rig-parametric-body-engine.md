@@ -29,7 +29,7 @@ Add the license-clear MHR body engine to `@threenative/metahuman/body` (`package
 ## Non-Goals
 
 - Facial rig logic or Epic UE 5.9 DNA interchange ([PRD-1004](../done/PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md)).
-- Dermal skin shaders ([PRD-1010](PRD-1010-dermal-skin-shading-and-separable-sss.md)) or clothing layers ([PRD-1015](PRD-1015-tailored-wardrobe-hosiery-jewelry-and-fabric-library.md)).
+- Dermal skin shaders ([PRD-1010](../done/PRD-1010-dermal-skin-shading-and-separable-sss.md)) or clothing layers ([PRD-1015](PRD-1015-tailored-wardrobe-hosiery-jewelry-and-fabric-library.md)).
 - Committing the multi-megabyte `momentum.fmr` binary into git or npm tarballs.
 
 ## Integration Ledger
