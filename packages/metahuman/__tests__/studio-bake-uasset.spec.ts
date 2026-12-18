@@ -4,7 +4,7 @@ import { chromium } from "@playwright/test";
 import { unzlibSync } from "fflate";
 import { BufferAttribute, BufferGeometry } from "three";
 import { build } from "tsup";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { readMaterialInstance } from "../../ueformat/src/material-instance.js";
 import { bakeOutfit, dilateStudioMaps } from "../src/studio/bake.js";
@@ -39,7 +39,7 @@ function floats(...values: number[]) {
   return out;
 }
 
-function materialFixture() {
+function materialFixture(wide: readonly string[] = []) {
   const names = [
     "None",
     "Class",
@@ -101,9 +101,13 @@ function materialFixture() {
     array("Texture", "BaseMap", ["ObjectProperty"], words(-4)),
     name("None"),
   );
+  const utf16 = (value: string) =>
+    Uint8Array.from([...value].flatMap((c) => [c.charCodeAt(0) & 255, c.charCodeAt(0) >> 8]));
   const nameTable = join(
     ...names.map((value) =>
-      join(words(value.length + 1), encoder.encode(value), bytes(0), words(0)),
+      wide.includes(value)
+        ? join(words(-(value.length + 1)), utf16(value), bytes(0, 0), words(0))
+        : join(words(value.length + 1), encoder.encode(value), bytes(0), words(0)),
     ),
   );
   const ip = 256 + nameTable.length;
@@ -156,6 +160,30 @@ it("decodes bounded uncooked tagged material instances", () => {
   expect(() => readMaterialInstance(malformedLocalization)).toThrow();
   fixture[0] = 0;
   expect(() => readMaterialInstance(fixture)).toThrow();
+});
+
+it("reads UTF-16 names where TextDecoder decodes only UTF-8, as on the V8 desktop host", async () => {
+  class Utf8Only extends TextDecoder {
+    constructor(label = "utf-8", options?: TextDecoderOptions) {
+      if (label.toLowerCase() !== "utf-8") throw new RangeError(`unsupported encoding "${label}"`);
+      super(label, options);
+    }
+  }
+  vi.stubGlobal("TextDecoder", Utf8Only);
+  vi.resetModules();
+  try {
+    const { readMaterialInstance: read } = await import("../../ueformat/src/material-instance.js");
+    expect(read(materialFixture(["T_Studio"])).textures).toEqual({
+      BaseMap: "/Game/Materials.T_Studio",
+    });
+    const lone = materialFixture(["T_Studio"]);
+    const at = lone.findIndex((_, i) => lone[i] === 84 && lone[i + 1] === 0 && lone[i + 2] === 95);
+    lone.set([0x00, 0xd8], at);
+    expect(() => read(lone)).toThrow();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  }
 });
 
 it("reads literal pack tables without accepting executable syntax or prototype keys", () => {

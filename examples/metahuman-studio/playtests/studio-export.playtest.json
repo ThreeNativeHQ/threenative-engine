@@ -1,0 +1,89 @@
+{
+  "name": "metahuman-studio-export",
+  "schemaVersion": 1,
+  "acceptanceId": "PRD-1019-AC-2",
+  "subject": "A lit portrait studio with a floor contact shadow frames three crops and reads back every studio export",
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "artifacts": {
+    "screenshots": true,
+    "console": true
+  },
+  "steps": [
+    {
+      "kind": "input",
+      "label": "start",
+      "press": "Space",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "full",
+      "waitTicks": 64,
+      "screenshot": "full"
+    },
+    {
+      "kind": "wait",
+      "label": "head",
+      "waitTicks": 120,
+      "screenshot": "head"
+    },
+    {
+      "kind": "wait",
+      "label": "feet",
+      "waitTicks": 120,
+      "screenshot": "feet"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      { "id": "GameState", "path": "crop", "equals": "feet" },
+      {
+        "id": "GameState",
+        "path": "floorReady",
+        "equals": true,
+        "allowTrivial": "The contact mask is drawn once, before the first sampled frame"
+      },
+      {
+        "id": "GameState",
+        "path": "soleY",
+        "gte": -0.001,
+        "lte": 0.002,
+        "allowTrivial": "The lowest sole point stays on the floor plane"
+      },
+      { "id": "GameState", "path": "budget.windows", "gte": 1 },
+      { "id": "GameState", "path": "budget.gpuMs", "gte": 0.01 },
+      { "id": "GameState", "path": "exports.done", "equals": true },
+      {
+        "id": "GameState",
+        "path": "exports.error",
+        "equals": "",
+        "allowTrivial": "Empty until an export throws"
+      },
+      {
+        "id": "GameState",
+        "path": "vertices",
+        "equals": 13924,
+        "allowTrivial": "The sitter is built once, before the scenario"
+      },
+      { "id": "GameState", "path": "exports.posedGlbBytes", "gte": 100000 },
+      { "id": "GameState", "path": "exports.objVertices", "equals": 13924 },
+      { "id": "GameState", "path": "exports.posedReloadVertices", "equals": 13924 },
+      { "id": "GameState", "path": "exports.alembicOgawa", "equals": true },
+      { "id": "GameState", "path": "exports.csvRows", "equals": 4 },
+      { "id": "GameState", "path": "exports.udimTiles", "equals": [1001, 1002] },
+      { "id": "GameState", "path": "exports.voiceEntries", "equals": ["studio.glb", "studio.wav"] },
+      { "id": "GameState", "path": "exports.projectRoundTrip", "equals": true }
+    ]
+  }
+}

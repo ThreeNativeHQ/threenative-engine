@@ -2459,6 +2459,9 @@ export declare const RED_GREEN_RGTC2_Format: 36285;
 /** Catalog partial (native-not-implemented): three/RED_RGTC1_Format. */
 export declare const RED_RGTC1_Format: 36283;
 
+/** Catalog supported: three/REVISION. */
+export declare const REVISION: "187";
+
 /** Catalog partial (native-not-implemented): three/RG11_EAC_Format. */
 export declare const RG11_EAC_Format: 37490;
 

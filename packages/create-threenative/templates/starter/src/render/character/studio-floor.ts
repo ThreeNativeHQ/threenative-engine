@@ -1,26 +1,21 @@
 import {
   Box3,
+  Color,
   CustomBlending,
   DoubleSide,
+  type Material,
   MaxEquation,
   Mesh,
   OneFactor,
   OrthographicCamera,
   PlaneGeometry,
   RenderTarget,
-  type Scene,
+  Scene,
   Vector2,
   Vector3,
 } from "three";
 import { float, positionWorld, texture, uniform, uv, vec4 } from "three/tsl";
-import {
-  MeshBasicNodeMaterial,
-  type Node,
-  NodeMaterial,
-  QuadMesh,
-  type Renderer,
-  RendererUtils,
-} from "three/webgpu";
+import { MeshBasicNodeMaterial, type Node, NodeMaterial, type Renderer } from "three/webgpu";
 
 /** Draws a height-decay contact mask for a caster-only scene, including the current footwear sweep. */
 export function createStudioFloor(resolution: 768 | 1536 = 768, strength = 0.55) {
@@ -50,7 +45,13 @@ export function createStudioFloor(resolution: 768 | 1536 = 768, strength = 0.55)
     float(0),
   );
   blur.fragmentNode = vec4(filtered);
-  const quad = new QuadMesh(blur);
+  // A plain quad and camera instead of QuadMesh/RendererUtils/overrideMaterial, so the passes run on
+  // both three's WebGPURenderer and the owned engine.
+  const quad = new Mesh(new PlaneGeometry(2, 2), blur);
+  quad.position.z = -0.5;
+  const passScene = new Scene().add(quad);
+  const passCamera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 1);
+  const clearColor = new Color();
   const display = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
   display.color.set(0);
   display.opacityNode = texture(mask.texture).r.mul(strength);
@@ -85,18 +86,16 @@ export function createStudioFloor(resolution: 768 | 1536 = 768, strength = 0.55)
       ground.value = floorY;
       floor.position.set(centre.x, floorY + 0.001, centre.z);
       floor.scale.set(width, length, 1);
-      const sceneState = RendererUtils.resetSceneState(
-        casters,
-        RendererUtils.saveSceneState(casters),
-      );
-      const rendererState = RendererUtils.resetRendererState(
-        renderer,
-        RendererUtils.saveRendererState(renderer),
-      );
+      const swapped: [Mesh, Material | Material[]][] = [];
+      casters.traverse((node) => {
+        if (node instanceof Mesh) swapped.push([node, node.material]);
+      });
+      const target = renderer.getRenderTarget();
+      const alpha = renderer.getClearAlpha();
+      renderer.getClearColor(clearColor);
       try {
-        casters.overrideMaterial = capture;
+        for (const [mesh] of swapped) mesh.material = capture;
         renderer.setClearColor(0, 0);
-        renderer.setScissorTest(false);
         renderer.setRenderTarget(mask);
         renderer.render(casters, camera);
         // Ping-pong horizontal/vertical blur twice, keeping the final map in the original target.
@@ -104,12 +103,13 @@ export function createStudioFloor(resolution: 768 | 1536 = 768, strength = 0.55)
           direction.value.set(1 - axis, axis);
           source.value = axis === 0 ? mask.texture : scratch.texture;
           renderer.setRenderTarget(axis === 0 ? scratch : mask);
-          quad.render(renderer);
+          renderer.render(passScene, passCamera);
         }
         floor.visible = true;
       } finally {
-        RendererUtils.restoreSceneState(casters, sceneState);
-        RendererUtils.restoreRendererState(renderer, rendererState);
+        for (const [mesh, material] of swapped) mesh.material = material;
+        renderer.setRenderTarget(target);
+        renderer.setClearColor(clearColor, alpha);
       }
     },
     dispose() {
@@ -119,6 +119,7 @@ export function createStudioFloor(resolution: 768 | 1536 = 768, strength = 0.55)
       floor.geometry.dispose();
       display.dispose();
       blur.dispose();
+      quad.geometry.dispose();
       capture.dispose();
     },
   };

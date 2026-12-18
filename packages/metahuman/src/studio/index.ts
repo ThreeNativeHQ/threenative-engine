@@ -21,7 +21,6 @@ export {
   studioQualityOptions,
 } from "./quality-bridge.js";
 export { studioSlotSurface } from "./slot-surface.js";
-export { parseStudioTable } from "./table.js";
 export { frameStudioCrop, type IStudioBounds, type StudioCrop, studioCrops } from "./view.js";
 export { studioAlembic, studioObj, studioVoiceZip } from "./export/export.js";
 export { type IStudioAtlas, studioUdimZip } from "./export/material-export.js";

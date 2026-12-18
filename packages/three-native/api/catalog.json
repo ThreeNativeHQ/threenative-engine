@@ -20071,11 +20071,10 @@
       "kind": "constant",
       "source": "three",
       "status": {
-        "kind": "unsupported",
-        "diagnostic": "TN_NATIVE_UNSUPPORTED_REVISION"
+        "kind": "supported"
       },
-      "type": "number",
-      "value": "string"
+      "type": "string",
+      "value": "\"187\""
     },
     {
       "name": "RG11_EAC_Format",

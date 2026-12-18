@@ -96,6 +96,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- `parseStudioTable` moved from `@threenative/metahuman/studio` to its own subpath,
+  `@threenative/metahuman/studio/table` (PRD-1019). The studio entry no longer carries the acorn
+  parser, whose `import()` error text made every native game bundle that imported the studio
+  entry fail the runtime-import guard.
 - `@threenative/metahuman/hair` is new and unreleased; its initial `style`, `settings` and
   `guideWidth` declarations were finalized before release (`style` validates guide root arrays and
   accepts an omitted roots default, `settings` drops a redundant parameter annotation, and

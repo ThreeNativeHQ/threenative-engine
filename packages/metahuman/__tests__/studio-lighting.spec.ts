@@ -40,6 +40,20 @@ describe("portrait studio", () => {
     }
   });
 
+  it("keeps the unused close key's custom shadow filter off the owned engine's shadow path", () => {
+    // The owned engine admits only the source-angle and source-radius filters; any other
+    // filterNode fails at assignment, so the far-key default must not carry CLOSE_KEY_DISK.
+    const studio = createStudioLighting(new Scene(), { sourceAngleShadowFilter });
+    try {
+      expect(studio.closeKey.visible).toBe(false);
+      expect(studio.closeKey.castShadow).toBe(false);
+      expect(Reflect.get(studio.closeKey.shadow, "filterNode") ?? null).toBeNull();
+      expect(studio.key.visible && studio.key.castShadow).toBe(true);
+    } finally {
+      studio.dispose();
+    }
+  });
+
   it("generates a sampler-free projected flag and compiles studio shadows on WebGPU", async () => {
     const scene = new Scene();
     const filters = { sourceAngleShadowFilter };

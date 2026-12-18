@@ -215,6 +215,18 @@ describe("packed @threenative/metahuman", () => {
     }
   });
 
+  it("should keep the acorn table reader out of the studio entry", async () => {
+    const manifest = JSON.parse(await read("package.json")) as {
+      exports: Record<string, Record<string, string>>;
+    };
+    expect(manifest.exports["./studio/table"]?.import).toBe("./dist/studio/table.js");
+    expect(packed.entries).toContain("package/dist/studio/table.js");
+    // acorn carries the text `import()`, which the native bundle's runtime-import guard
+    // (`runtime-native/scripts/bundle.mjs`) rejects in any game that imports the studio entry.
+    expect(await read("dist/studio/index.js")).not.toMatch(/\bimport\s*\(/u);
+    expect(await read("dist/studio/table.js")).toMatch(/function parseStudioTable/u);
+  });
+
   it("should declare no workspace protocol and no unpublished workspace dependency", async () => {
     const manifest = JSON.parse(await read("package.json")) as {
       [field: string]: unknown;

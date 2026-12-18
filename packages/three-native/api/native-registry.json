@@ -13025,6 +13025,7 @@
     "OneMinusSrcColorFactor",
     "PCFShadowMap",
     "PCFSoftShadowMap",
+    "REVISION",
     "RGBAFormat",
     "RepeatWrapping",
     "ReverseSubtractEquation",

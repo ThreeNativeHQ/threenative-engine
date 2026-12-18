@@ -73,6 +73,7 @@ inline constexpr ThreeConstant kThreeConstants[] = {
     {"PCFShadowMap", 1.0, nullptr},
     {"PCFSoftShadowMap", PCFSoftShadowMap, nullptr},
     {"RepeatWrapping", 1000.0, nullptr},
+    {"REVISION", 0.0, "187"},
     {"ReverseSubtractEquation", 102.0, nullptr},
     {"RGBAFormat", 1023.0, nullptr},
     {"SrcAlphaFactor", 204.0, nullptr},

@@ -23,6 +23,7 @@ const runtime: Options = {
     "src/conform/scan-worker.ts",
     "src/clothing/bake/index.ts",
     "src/head/lips/index.ts",
+    "src/studio/table.ts",
   ],
   format: ["esm"],
   target: "es2022",

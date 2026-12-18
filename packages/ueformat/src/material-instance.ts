@@ -16,7 +16,18 @@ interface ITag {
 }
 
 const utf8 = new TextDecoder("utf-8", { fatal: true });
-const utf16 = new TextDecoder("utf-16le", { fatal: true });
+// Hand-decoded: the native V8 host's TextDecoder knows only UTF-8. A lone surrogate fails, as a
+// fatal UTF-16 decoder would.
+const utf16 = {
+  decode(bytes: Uint8Array): string {
+    let text = "";
+    for (let i = 0; i + 1 < bytes.length; i += 2)
+      text += String.fromCharCode((bytes[i] as number) | ((bytes[i + 1] as number) << 8));
+    if (/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(text))
+      throw new Error("Invalid UTF-16 name in Unreal package");
+    return text;
+  },
+};
 
 function check(ok: unknown): asserts ok {
   if (!ok) throw new Error("Expected an uncooked UE 5.9 material instance with tagged parameters");

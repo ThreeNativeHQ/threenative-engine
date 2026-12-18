@@ -230,18 +230,21 @@ export function createStudioLighting(
   const closeKey = new SpotLight(key.color, key.intensity * 2.1, 5, 0.55, 0.38);
   closeKey.position.copy(key.position).sub(target).setLength(1.45).add(target);
   closeKey.target.position.copy(target);
-  closeKey.castShadow = true;
   closeKey.shadow.mapSize.copy(key.shadow.mapSize);
   closeKey.shadow.intensity = key.shadow.intensity;
   closeKey.shadow.normalBias = key.shadow.normalBias;
   closeKey.shadow.bias = key.shadow.bias;
   closeKey.shadow.camera.near = 0.1;
   closeKey.shadow.camera.updateProjectionMatrix();
-  Object.assign(closeKey.shadow, { filterNode: closeKeyDisk(closeKey, 0.12) });
   const flag = options.flag;
   if (flag) Object.assign(closeKey, { colorNode: (coord: Node<"vec3">) => keyFlag(coord, flag) });
   closeKey.visible = options.close ?? flag !== undefined;
   key.visible = !closeKey.visible;
+  // The owned engine admits only the source-angle and source-radius shadow filters, so the close
+  // key casts and carries its CLOSE_KEY_DISK filter only when that key is in use.
+  closeKey.castShadow = closeKey.visible;
+  if (closeKey.visible)
+    Object.assign(closeKey.shadow, { filterNode: closeKeyDisk(closeKey, 0.12) });
   const points = [-0.8, 0.8].map((x, i) => {
     const point = new PointLight(0xffffff, bounded(options.pointPower?.[i], 0, 0, 20));
     point.position.set(x, 0.35, 0.6).add(target);

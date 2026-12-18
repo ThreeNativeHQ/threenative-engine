@@ -64,6 +64,8 @@ describe("bindUpstreamExports", () => {
       else expect(bound[name], name).toBe(classes[name]);
     expect(bound.ACESFilmicToneMapping).toBe(4);
     expect(bound.SRGBColorSpace).toBe("srgb");
+    // three's addons read it (GLTFExporter writes `THREE.GLTFExporter r<REVISION>`).
+    expect(bound.REVISION).toBe("187");
   });
 
   it("throws the catalog diagnostic when an unbound export is used", () => {

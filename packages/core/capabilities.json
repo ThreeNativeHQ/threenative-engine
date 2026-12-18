@@ -19562,22 +19562,6 @@
     {
       "aliases": [],
       "constraints": [],
-      "example": "const table = parseStudioTable(\"landmarks.js\", \"export const ids = [1, 2];\");",
-      "importPath": "@threenative/metahuman/studio",
-      "kind": "function",
-      "overrides": [],
-      "package": "@threenative/metahuman",
-      "requires": ["npm i @threenative/metahuman"],
-      "members": ["file: string", "source: string"],
-      "signature": "export function parseStudioTable(file: string, source: string): TableValue { … }",
-      "situations": ["import a generated character pack's data-only tables"],
-      "summary": "Reads JSON or JavaScript exported const literals without evaluating code.",
-      "supersedes": [],
-      "symbol": "parseStudioTable"
-    },
-    {
-      "aliases": [],
-      "constraints": [],
       "example": "const { project, assets } = await readHumanoitProject(fileBytes);",
       "importPath": "@threenative/metahuman/studio",
       "kind": "function",
@@ -19879,6 +19863,22 @@
       "summary": "Writes a deterministic Humanoit v3 project ZIP with SHA-256 library and attachment identifiers.",
       "supersedes": [],
       "symbol": "writeHumanoitProject"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const table = parseStudioTable(\"landmarks.js\", \"export const ids = [1, 2];\");",
+      "importPath": "@threenative/metahuman/studio/table",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["file: string", "source: string"],
+      "signature": "export function parseStudioTable(file: string, source: string): TableValue { … }",
+      "situations": ["import a generated character pack's data-only tables"],
+      "summary": "Reads JSON or JavaScript exported const literals without evaluating code.",
+      "supersedes": [],
+      "symbol": "parseStudioTable"
     },
     {
       "aliases": ["pick up item"],
