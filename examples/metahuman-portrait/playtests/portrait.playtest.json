@@ -1,0 +1,189 @@
+{
+  "schemaVersion": 1,
+  "name": "metahuman-portrait",
+  "subject": "portrait eyes, brows, lashes and makeup: close-up and eye macro, neutral and blink",
+  "target": "web",
+  "viewport": {
+    "width": 960,
+    "height": 720
+  },
+  "warmupFrames": 30,
+  "artifacts": {
+    "screenshots": true
+  },
+  "steps": [
+    {
+      "kind": "wait",
+      "label": "portrait-neutral",
+      "waitTicks": 120,
+      "release": true,
+      "screenshot": "portrait-neutral"
+    },
+    {
+      "kind": "input",
+      "label": "to-eye-neutral",
+      "press": "Space",
+      "holdTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "eye-neutral",
+      "waitTicks": 120,
+      "release": true,
+      "screenshot": "eye-neutral"
+    },
+    {
+      "kind": "input",
+      "label": "to-eye-blink",
+      "press": "Space",
+      "holdTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "eye-blink",
+      "waitTicks": 120,
+      "release": true,
+      "screenshot": "eye-blink"
+    },
+    {
+      "kind": "input",
+      "label": "to-eye-closed",
+      "press": "Space",
+      "holdTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "eye-closed",
+      "waitTicks": 120,
+      "release": true,
+      "screenshot": "eye-closed"
+    },
+    {
+      "kind": "input",
+      "label": "to-portrait-blink",
+      "press": "Space",
+      "holdTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "portrait-blink",
+      "waitTicks": 120,
+      "release": true,
+      "screenshot": "portrait-blink"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noRuntimeDiagnostics": true,
+      "runtimeReady": true
+    },
+    "tone": [
+      {
+        "atStep": "portrait-neutral",
+        "mean": {
+          "min": 12,
+          "max": 200
+        },
+        "clipFraction": {
+          "max": 0.02
+        }
+      },
+      {
+        "atStep": "eye-neutral",
+        "mean": {
+          "min": 12,
+          "max": 200
+        },
+        "clipFraction": {
+          "max": 0.02
+        }
+      },
+      {
+        "atStep": "eye-blink",
+        "mean": {
+          "min": 12,
+          "max": 200
+        },
+        "clipFraction": {
+          "max": 0.02
+        }
+      },
+      {
+        "atStep": "eye-closed",
+        "mean": {
+          "min": 12,
+          "max": 200
+        },
+        "clipFraction": {
+          "max": 0.02
+        }
+      },
+      {
+        "atStep": "portrait-blink",
+        "mean": {
+          "min": 12,
+          "max": 200
+        },
+        "clipFraction": {
+          "max": 0.02
+        }
+      }
+    ],
+    "resources": [
+      {
+        "id": "state",
+        "path": "pose",
+        "equals": 4,
+        "changed": true
+      },
+      {
+        "id": "state",
+        "path": "blink",
+        "equals": 1,
+        "changed": true
+      },
+      {
+        "id": "state",
+        "path": "browDropMm",
+        "gte": 0.3,
+        "lte": 1,
+        "changed": true
+      },
+      {
+        "id": "state",
+        "path": "lashTipDropMm",
+        "gte": 1,
+        "changed": true
+      },
+      {
+        "id": "state",
+        "path": "browRibbons",
+        "equals": 1248,
+        "allowTrivial": "1,248 forehead-bound ribbons built once in enter; browDropMm proves they move."
+      },
+      {
+        "id": "state",
+        "path": "lashStrands",
+        "equals": 280,
+        "allowTrivial": "96 upper and 44 lower roots per eye, set once in enter; lashTipDropMm proves they articulate."
+      },
+      {
+        "id": "state",
+        "path": "makeupMasks",
+        "equals": 4,
+        "allowTrivial": "Foundation, blush, eye and lipstick masks painted once in load."
+      },
+      {
+        "id": "state",
+        "path": "autoExposure",
+        "equals": 1,
+        "allowTrivial": "WorldEnvironment reports the metered exposure node once in enter."
+      }
+    ]
+  }
+}
