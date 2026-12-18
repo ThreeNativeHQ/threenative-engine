@@ -13994,6 +13994,32 @@
     },
     {
       "aliases": [],
+      "constraints": [
+        "Each card is (direction, radiance), (right axis, sin half-width), (up axis, sin half-height) in world space."
+      ],
+      "example": "material.cards.value = enamelCards({ power: 1, fingers: true });",
+      "importPath": "@threenative/metahuman/extremities",
+      "kind": "function",
+      "overrides": ["options: power, angle, elevation and size move or scale the cards."],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "options.power?: number",
+        "options.angle?: number",
+        "options.elevation?: number",
+        "options.size?: number",
+        "options.fingers?: boolean"
+      ],
+      "signature": "export function enamelCards(options: IEnamelCardOptions = { … }",
+      "situations": [
+        "Give polished plates catchlights without an environment texture or shadow samplers."
+      ],
+      "summary": "Lay out four elliptical-Gaussian studio cards as twelve vec4 values for a nail shader.",
+      "supersedes": [],
+      "symbol": "enamelCards"
+    },
+    {
+      "aliases": [],
       "constraints": ["Chart vertex IDs must refer to the welded FRMA or FMR1 topology."],
       "example": "const feet = evaluateExtremities(topology, positions, charts, { toeCurl: 80 }, { floor: 0 });",
       "importPath": "@threenative/metahuman/extremities",
@@ -14020,6 +14046,41 @@
       "summary": "Sculpt and articulate welded digit charts, then solve adjacent toe and plantar contact.",
       "supersedes": [],
       "symbol": "evaluateExtremities"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "The finish map stores roughness in G and leaves R and B at 255 for glTF reuse."
+      ],
+      "example": "const { size, normal, finish } = keratinMaps();",
+      "importPath": "@threenative/metahuman/extremities",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "signature": "export function keratinMaps() { … }",
+      "situations": ["Give every raised nail plate longitudinal ridges and a roughness variation."],
+      "summary": "Generate the shared 128² keratin profilometry normal map and its glTF finish map.",
+      "supersedes": [],
+      "symbol": "keratinMaps"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const body = keratinTransmission([0.78, 0.42, 0.4], [0.9, 0.86, 0.82], 0.5);",
+      "importPath": "@threenative/metahuman/extremities",
+      "kind": "function",
+      "overrides": ["load: blanch the bed under fingertip pressure, from 0 to 1."],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["bed: Rgb", "scatter: Rgb", "thicknessMm: number", "load: number"],
+      "signature": "export function keratinTransmission(bed: Rgb, scatter: Rgb, thicknessMm: number, load = 0): Rgb { … }",
+      "situations": [
+        "Derive the nail body colour from the bed, the scatter colour and the plate thickness."
+      ],
+      "summary": "Attenuate the vascular bed colour through a keratin plate by Beer-Lambert over the round trip.",
+      "supersedes": [],
+      "symbol": "keratinTransmission"
     },
     {
       "aliases": [],
@@ -14076,6 +14137,32 @@
       "summary": "Return anatomical nail bed landmarks in the distal phalanx frame, in millimetres.",
       "supersedes": [],
       "symbol": "nailBedLandmarks"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const { film, uv } = nailFilmAttributes(createNailPlate(bed, { id: \"index\" }));",
+      "importPath": "@threenative/metahuman/extremities",
+      "kind": "function",
+      "overrides": ["freeEdge: plate chart position of the hyponychium line, from -1 to 1."],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "plate.positions: Float32Array",
+        "plate.triangles: Uint32Array",
+        "plate.normals: Float32Array",
+        "plate.chart: Float32Array",
+        "plate.halfWidth: number",
+        "plate.halfLength: number",
+        "freeEdge: number"
+      ],
+      "signature": "export function nailFilmAttributes(plate: INailPlate, freeEdge = 0.62) { … }",
+      "situations": [
+        "Feed a raised plate's `nailFilm` vec4 and 24 mm keratin tile UVs to the nail shader."
+      ],
+      "summary": "Derive the nail film vertex data: free-edge distance, top mask, tip parameter and thickness.",
+      "supersedes": [],
+      "symbol": "nailFilmAttributes"
     },
     {
       "aliases": [],
@@ -14142,6 +14229,39 @@
     },
     {
       "aliases": [],
+      "constraints": [
+        "Camera, reflected lights and palm bounce stay out of albedo; only normal incidence is baked."
+      ],
+      "example": "const { glb } = portableNailFilm(plate, nailFilmAttributes(plate), film);",
+      "importPath": "@threenative/metahuman/extremities",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "plate.positions: Float32Array",
+        "plate.triangles: Uint32Array",
+        "plate.normals: Float32Array",
+        "plate.chart: Float32Array",
+        "plate.halfWidth: number",
+        "plate.halfLength: number",
+        "attributes: ReturnType<typeof nailFilmAttributes>",
+        "film.bed: Rgb",
+        "film.edge: Rgb",
+        "film.scatter: Rgb",
+        "film.clarity: number",
+        "film.roughness?: number"
+      ],
+      "signature": "export function portableNailFilm( plate: INailPlate, attributes: ReturnType<typeof nailFilmAttributes>, film: IPortableNailFilm, ) { … }",
+      "situations": [
+        "Export raised nails to a renderer that has no nail shader, keeping the edge and tip."
+      ],
+      "summary": "Bake the live nail film into a standard glTF plate: RGBA vertex colour plus the keratin maps.",
+      "supersedes": [],
+      "symbol": "portableNailFilm"
+    },
+    {
+      "aliases": [],
       "constraints": [],
       "example": "const lifted = previewFootLift(hip, knee, ankle, 0.5);",
       "importPath": "@threenative/metahuman/extremities",
@@ -14155,6 +14275,28 @@
       "summary": "Solve the preview ankle lift and knee bend while preserving leg segment lengths.",
       "supersedes": [],
       "symbol": "previewFootLift"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "Chart units are millimetres; the gradient is the exact chain-rule derivative of height."
+      ],
+      "example": "const { height, absorb, gradient } = sampleDorsalVeins(buildDorsalVeins(\"hand\"), 4, -22);",
+      "importPath": "@threenative/metahuman/extremities",
+      "kind": "function",
+      "overrides": [
+        "layout: foot visibility layout from 0 to 3 (original, swept, lateral, double arch)."
+      ],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["routes: VeinRoutes", "x: number", "y: number", "layout: number"],
+      "signature": "export function sampleDorsalVeins(routes: VeinRoutes, x: number, y: number, layout = 0) { … }",
+      "situations": [
+        "Bake vein relief and pigment from `buildDorsalVeins` routes onto skin vertices."
+      ],
+      "summary": "Sample the dorsal vein height, absorption and analytic chart gradient at one chart point.",
+      "supersedes": [],
+      "symbol": "sampleDorsalVeins"
     },
     {
       "aliases": [],

@@ -1,0 +1,189 @@
+{
+  "schemaVersion": 1,
+  "name": "metahuman-extremities",
+  "subject": "close-up hand fan and tiptoe foot: raised nail plates, keratin sheen, nail-groove AO, plantar and dorsal relief, dorsal veins",
+  "target": "web",
+  "viewport": {
+    "width": 960,
+    "height": 720
+  },
+  "warmupFrames": 30,
+  "artifacts": {
+    "screenshots": true
+  },
+  "steps": [
+    {
+      "kind": "wait",
+      "label": "hand-fan",
+      "waitTicks": 120,
+      "release": true,
+      "screenshot": "hand-fan"
+    },
+    {
+      "kind": "input",
+      "label": "to-nail-macro",
+      "press": "Space",
+      "holdTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "nail-macro",
+      "waitTicks": 120,
+      "release": true,
+      "screenshot": "nail-macro"
+    },
+    {
+      "kind": "input",
+      "label": "to-foot-tiptoe",
+      "press": "Space",
+      "holdTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "foot-tiptoe",
+      "waitTicks": 120,
+      "release": true,
+      "screenshot": "foot-tiptoe"
+    },
+    {
+      "kind": "input",
+      "label": "to-toe-macro",
+      "press": "Space",
+      "holdTicks": 2,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "toe-macro",
+      "waitTicks": 120,
+      "release": true,
+      "screenshot": "toe-macro"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noRuntimeDiagnostics": true,
+      "runtimeReady": true
+    },
+    "tone": [
+      {
+        "atStep": "hand-fan",
+        "mean": {
+          "min": 12,
+          "max": 200
+        },
+        "clipFraction": {
+          "max": 0.02
+        }
+      },
+      {
+        "atStep": "nail-macro",
+        "mean": {
+          "min": 12,
+          "max": 200
+        },
+        "clipFraction": {
+          "max": 0.02
+        }
+      },
+      {
+        "atStep": "foot-tiptoe",
+        "mean": {
+          "min": 12,
+          "max": 200
+        },
+        "clipFraction": {
+          "max": 0.02
+        }
+      },
+      {
+        "atStep": "toe-macro",
+        "mean": {
+          "min": 12,
+          "max": 200
+        },
+        "clipFraction": {
+          "max": 0.02
+        }
+      }
+    ],
+    "resources": [
+      {
+        "id": "state",
+        "path": "pose",
+        "equals": 3,
+        "changed": true
+      },
+      {
+        "id": "state",
+        "path": "nailPlates",
+        "equals": 10,
+        "allowTrivial": "Ten raised plates (5 fingers, 5 toes) fitted once in load; createNailPlate throws on any overlap, so a value here is the proof."
+      },
+      {
+        "id": "state",
+        "path": "fingerSegments",
+        "equals": 64,
+        "allowTrivial": "Finger plates use 64 closed segments, set once when the plates are fitted."
+      },
+      {
+        "id": "state",
+        "path": "toeSegments",
+        "equals": 56,
+        "allowTrivial": "Toe plates use 56 quadratic-bed segments, set once when the plates are fitted."
+      },
+      {
+        "id": "state",
+        "path": "maxBedClearanceMm",
+        "gte": 0,
+        "lte": 0.1,
+        "allowTrivial": "Largest seat clearance over all ten plates, measured once at fit; the bound proves the 0.10 mm seat."
+      },
+      {
+        "id": "state",
+        "path": "baseUnchanged",
+        "equals": 1,
+        "allowTrivial": "Base skin positions and indices compared before and after viewport refinement, once in load."
+      },
+      {
+        "id": "state",
+        "path": "plantarCrushMm",
+        "gte": 0.5,
+        "allowTrivial": "Floor crush depth of the posed sole, computed once in load."
+      },
+      {
+        "id": "state",
+        "path": "dorsalReliefMm",
+        "gte": 0.5,
+        "allowTrivial": "Largest tendon displacement baked into the dorsal skin, computed once in load."
+      },
+      {
+        "id": "state",
+        "path": "heelRiseMm",
+        "gte": 40,
+        "allowTrivial": "Heel height in the tiptoe pose, computed once in load."
+      },
+      {
+        "id": "state",
+        "path": "handVeinMm",
+        "gte": 0.3,
+        "allowTrivial": "Largest dorsal vein crest height on the hand, computed once in load."
+      },
+      {
+        "id": "state",
+        "path": "portableFilmBytes",
+        "gte": 1000,
+        "allowTrivial": "Byte length of the portable glTF nail bake, produced once in enter."
+      },
+      {
+        "id": "state",
+        "path": "autoExposure",
+        "equals": 1,
+        "allowTrivial": "WorldEnvironment reports the metered exposure node once in enter."
+      }
+    ]
+  }
+}

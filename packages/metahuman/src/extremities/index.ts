@@ -29,3 +29,13 @@ export { type IWristFrame, applyWristRelief } from "./wrist-relief.js";
 export { type IExtremitySculptChart, sculptExtremityRegions } from "./sculpt.js";
 export { lateralFootRelief } from "./lateral-relief.js";
 export { nailPadContact } from "./nail-contact.js";
+export { sampleDorsalVeins } from "./dorsal-veins.js";
+export {
+  type IEnamelCardOptions,
+  type IPortableNailFilm,
+  enamelCards,
+  keratinMaps,
+  keratinTransmission,
+  nailFilmAttributes,
+  portableNailFilm,
+} from "./nail-film.js";

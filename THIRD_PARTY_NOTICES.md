@@ -680,6 +680,11 @@ local normal recomputation, dorsal vein and tendon chart data, disk occlusion,
 nail geometry and viewport subdivision adapted from commit `577032eaa`.
 The same notice covers the PRD-1009 desktop C++ articulation and soft contact
 kernels in `packages/runtime-native/src/metahuman/extremities.cpp`.
+The PRD-1009 visual wave adapts the keratin profilometry maps and Beer-Lambert
+bed response (`src/extremities/toe-enamel.js`), the free-edge film, palm phase
+and portable glTF film bake (`finger-nail-film.js`) and the studio catchlight
+cards (`enamel-light.js`) into `packages/metahuman/src/extremities/nail-film.ts`
+and the starter's `src/render/character/extremities.ts`.
 
 PRD-1007 Phase 3 also adapts Humanoit's MIT neck coupling, landmark-frame
 recovery, RF proportion geometry and damped balance solver at `577032eaa`.

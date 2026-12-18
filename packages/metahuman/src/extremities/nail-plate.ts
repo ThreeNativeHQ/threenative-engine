@@ -282,10 +282,19 @@ export function createNailPlate(skin: INailBed, options: INailPlateOptions) {
     for (let k = 0; k < positions.length; k += 3)
       p.fromArray(positions, k).addScaledVector(bed.dorsal, raise).toArray(positions, k);
   }
+  // The plate chart in [-1, 1]: u across, v from the cuticle (-1) to the free edge (+1).
+  const chart = new Float32Array(4 * uv.length);
+  uv.forEach(([u, v], i) => {
+    chart.set([u, v], 2 * i);
+    chart.set([u, v], 2 * (i + uv.length));
+  });
   return {
     positions,
     triangles,
     normals: normals(positions, triangles),
+    chart,
+    halfWidth: width,
+    halfLength: length,
     segments,
     maxBedClearance,
   };

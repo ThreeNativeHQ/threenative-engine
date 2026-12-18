@@ -1,3 +1,4 @@
+import { MathUtils } from "three";
 type Point = readonly [number, number];
 type VeinKnot = readonly [Point, number, number];
 // Reference coordinates (mm) unroll the instep toward the front of the ankle.
@@ -419,4 +420,77 @@ export function buildDorsalVeins(area: "hand" | "foot") {
     ...style,
     spans: points.slice(1).map((_, index) => veinSpan(points, index)),
   }));
+}
+
+type VeinRoutes = ReturnType<typeof buildDorsalVeins>;
+type Four = readonly [number, number, number, number];
+type VeinSpan = readonly [Four, readonly [number, number, number], Four, Four];
+const h00 = (t: number) => (1 + 2 * t) * (1 - t) ** 2;
+const h10 = (t: number) => t * (1 - t) ** 2;
+const h01 = (t: number) => t * t * (3 - 2 * t);
+const h11 = (t: number) => t * t * (t - 1);
+const d00 = (t: number) => 6 * t * t - 6 * t;
+const d10 = (t: number) => 3 * t * t - 4 * t + 1;
+const d11 = (t: number) => 3 * t * t - 2 * t;
+
+/**
+ * Sample the dorsal vein height, absorption and analytic chart gradient at one chart point.
+ * @requires npm i @threenative/metahuman
+ * @situation Bake vein relief and pigment from `buildDorsalVeins` routes onto skin vertices.
+ * @constraint Chart units are millimetres; the gradient is the exact chain-rule derivative of height.
+ * @override layout: foot visibility layout from 0 to 3 (original, swept, lateral, double arch).
+ * @example const { height, absorb, gradient } = sampleDorsalVeins(buildDorsalVeins("hand"), 4, -22);
+ */
+export function sampleDorsalVeins(routes: VeinRoutes, x: number, y: number, layout = 0) {
+  if (![x, y, layout].every(Number.isFinite) || layout < 0 || layout > 3)
+    throw new RangeError("Invalid dorsal vein sample");
+  let h4 = 0;
+  let a4 = 0;
+  let gx = 0;
+  let gy = 0;
+  for (const route of routes) {
+    const gain = "visibility" in route ? (route.visibility[Math.round(layout)] ?? 0) : 1;
+    if (!gain) continue;
+    for (const [
+      [ox, oy, dx, dy],
+      [len, start, end],
+      [r, s, va, vb],
+      [dr0, dr1, dv0, dv1],
+    ] of route.spans as unknown as readonly VeinSpan[]) {
+      const px = x - ox;
+      const py = y - oy;
+      const along = px * dx + py * dy;
+      const across = py * dx - px * dy;
+      if (along < -6 || along > len + 6 || Math.abs(across) > 12) continue;
+      const t = MathUtils.clamp(along / len, 0, 1);
+      const inside = along >= 0 && along <= len;
+      const over = inside ? 0 : along < 0 ? along : along - len;
+      const offset = len * (start * h10(t) + end * h11(t));
+      const delta = across - offset;
+      const radius = h00(t) * r + h10(t) * dr0 + h01(t) * s + h11(t) * dr1;
+      const seen = gain * (h00(t) * va + h10(t) * dv0 + h01(t) * vb + h11(t) * dv1);
+      if (radius <= 0.05 || seen <= 0) continue;
+      const q = (delta * delta + over * over) / (radius * radius);
+      if (q > 16) continue;
+      const bell = Math.exp(-q);
+      const height = seen * radius * bell;
+      // Derivatives along the chord: offset, radius and visibility vary with t = along / len.
+      const dOffset = inside ? start * d10(t) + end * d11(t) : 0;
+      const dRadius = inside ? (d00(t) * (r - s) + d10(t) * dr0 + d11(t) * dr1) / len : 0;
+      const dSeen = inside ? (gain * (d00(t) * (va - vb) + d10(t) * dv0 + d11(t) * dv1)) / len : 0;
+      const dq = (2 * (-delta * dOffset + over)) / (radius * radius) - (2 * q * dRadius) / radius;
+      const dAlong = bell * (dSeen * radius + seen * dRadius - seen * radius * dq);
+      const dAcross = height * ((-2 * delta) / (radius * radius));
+      const h3 = height ** 3;
+      h4 += h3 * height;
+      a4 += (seen * bell) ** 4;
+      gx += h3 * (dAlong * dx - dAcross * dy);
+      gy += h3 * (dAlong * dy + dAcross * dx);
+    }
+  }
+  if (h4 <= 0) return { height: 0, absorb: 0, gradient: [0, 0] as [number, number] };
+  // L4 soft maximum: junctions merge smoothly without summing two crests.
+  const height = h4 ** 0.25;
+  const scale = 1 / height ** 3;
+  return { height, absorb: a4 ** 0.25, gradient: [gx * scale, gy * scale] as [number, number] };
 }
