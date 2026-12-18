@@ -32,7 +32,7 @@ Build `@threenative/metahuman/body` (`packages/metahuman/src/body/`) as a unifie
 
 - Tetrahedral breast/glute XPBD soft-tissue simulation (`SoftTissue3D`, [PRD-1016](../metahuman-humanoit/PRD-1016-soft-tissue-xpbd-garment-indentation-and-cloth-baking.md)).
 - Head sculpting & neck-to-head 27-joint coupling ([PRD-1007](PRD-1007-parametric-head-sculpting-tissue-and-rf-balance.md)).
-- Garment pattern fitting ([PRD-1014](../metahuman-humanoit/PRD-1014-2d-pattern-drafting-pleating-and-draped-couture.md)).
+- Garment pattern fitting ([PRD-1014](PRD-1014-2d-pattern-drafting-pleating-and-draped-couture.md)).
 
 ## Integration Ledger
 

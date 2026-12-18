@@ -8,7 +8,7 @@ prd_contract: v1
 **Priority:** P2 — Absorbs all 33 tailored/After Hours procedural garments, hosiery & clean-room tension/tear system, procedural mandrel jewelry, custom GLB garment conforming, patch preview LOD, and 11 anti-aliased fabric shaders.
 **Complexity:** 8 (HIGH) — 11+ implementation files (+3), 33 parametric garments + custom GLB conformer + 128-tear hosiery + mandrel jewelry + 2048-tri patch preview LOD (+2), multi-layer skin-transfer & GPU sampler budgets (+2), clean-room replacement of Sakura Rabbit stockings & private After Hours textile PNGs (+1). Risk override: Strict zero-contamination licensing boundary — ZERO Sakura Rabbit assets or Gemini After Hours fabric scans may enter ThreeNative.
 **Owner:** unassigned
-**Depends on:** [PRD-1006](../done/PRD-1006-parametric-body-measurements-survey-and-sculpting.md), [PRD-1009](PRD-1009-articulated-extremities-soft-contact-and-nail-plates.md), [PRD-1014](PRD-1014-2d-pattern-drafting-pleating-and-draped-couture.md)
+**Depends on:** [PRD-1006](../done/PRD-1006-parametric-body-measurements-survey-and-sculpting.md), [PRD-1009](PRD-1009-articulated-extremities-soft-contact-and-nail-plates.md), [PRD-1014](../done/PRD-1014-2d-pattern-drafting-pleating-and-draped-couture.md)
 
 ## Context
 
@@ -34,7 +34,7 @@ Absorb all wardrobe builders, hosiery/jewelry systems, custom GLB conforming, an
 
 ## Non-Goals
 
-- 2D pattern meshing, knife pleats, `.zmod`/`.zfab`, and draped couture (`suntunic`/`sunveil`) ([PRD-1014](PRD-1014-2d-pattern-drafting-pleating-and-draped-couture.md)).
+- 2D pattern meshing, knife pleats, `.zmod`/`.zfab`, and draped couture (`suntunic`/`sunveil`) ([PRD-1014](../done/PRD-1014-2d-pattern-drafting-pleating-and-draped-couture.md)).
 - Offline/Companion NeDO cloth bake solver & tetrahedral breast/glute physics ([PRD-1016](PRD-1016-soft-tissue-xpbd-garment-indentation-and-cloth-baking.md)).
 - Importing Sakura Rabbit PSDs/masks or Gemini After Hours private textile PNGs.
 

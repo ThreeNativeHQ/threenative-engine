@@ -8,7 +8,7 @@ prd_contract: v1
 **Priority:** P2 — Absorbs Neo-Hookean XPBD soft-tissue cages, garment elastic-band indentation with 2-level Phong adaptive subdivision, and a clean CUDA+Metal+CPU offline cloth-baking pipeline.
 **Complexity:** 8 (HIGH) — 11+ implementation files (+3), 180 Hz Neo-Hookean tet XPBD + 2-level Phong contact subdivision + Bernstein swept-fold anti-inversion (+2), cross-platform C++/CUDA/Metal/WebGPU cloth baking (`TN_ENABLE_CLOTH_BAKE_CUDA`) (+2), GPL `nedo-blender` clean-room replacement (+1). Risk override: Must NEVER vendor GPL-3.0 `nedo-blender` or inflate core `webEngineBytes`.
 **Owner:** unassigned
-**Depends on:** [PRD-1006](../done/PRD-1006-parametric-body-measurements-survey-and-sculpting.md), [PRD-1014](PRD-1014-2d-pattern-drafting-pleating-and-draped-couture.md), [PRD-1015](PRD-1015-tailored-wardrobe-hosiery-jewelry-and-fabric-library.md), [PRD-911](../done/character-dynamics/PRD-911-a-cape-on-a-skinned-character-trails-swings-and-stays-out-of-the-body.md)
+**Depends on:** [PRD-1006](../done/PRD-1006-parametric-body-measurements-survey-and-sculpting.md), [PRD-1014](../done/PRD-1014-2d-pattern-drafting-pleating-and-draped-couture.md), [PRD-1015](PRD-1015-tailored-wardrobe-hosiery-jewelry-and-fabric-library.md), [PRD-911](../done/character-dynamics/PRD-911-a-cape-on-a-skinned-character-trails-swings-and-stays-out-of-the-body.md)
 
 ## Context
 
