@@ -706,3 +706,10 @@ MediaPipe Tasks Vision 0.10.35 and its Face Landmarker and Pose Landmarker Full
 models are provided by Google under the Apache License, Version 2.0.
 PRD-1018 loads the Models v1 releases on demand. The package contains the loader.
 [MediaPipe source and license](https://github.com/google-ai-edge/mediapipe/blob/master/LICENSE).
+
+## Humanoit — PRD-1017 native wave
+
+The Humanoit MIT notice above also covers the C++ adaptation of the Wave 2
+Gaussian swing and Z-twist correctives and full-body PBIK contract in
+`packages/runtime-native/src/metahuman/rig_pbik.cpp`. The desktop proof
+generates its driver coefficients and skeletons in code.

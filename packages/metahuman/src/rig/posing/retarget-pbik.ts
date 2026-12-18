@@ -1,4 +1,5 @@
 import { type Bone, MathUtils, Quaternion, Vector3 } from "three";
+import { nativeRigHost, solveNativePbik } from "../../native/rig.js";
 import { aimBone, worldRotation } from "./ik.js";
 
 export interface IHingeConstraint {
@@ -79,6 +80,7 @@ export function createFBIK(root: Bone, constraints: readonly IHingeConstraint[] 
       bind: hinge.bone.quaternion.clone(),
     });
   }
+  const host = nativeRigHost();
   const scratch = new Vector3();
   return (effectors: readonly IBodyEffector[], tolerance = 0.0001) => {
     if (effectors.length === 0 || !(tolerance > 0 && Number.isFinite(tolerance)))
@@ -94,6 +96,7 @@ export function createFBIK(root: Bone, constraints: readonly IHingeConstraint[] 
       }
       throw new Error("PBIK effector is outside the solve root.");
     });
+    if (host !== undefined) return solveNativePbik(host, root, hinges, effectors, paths, tolerance);
     const membership = new Map<Bone, number[]>();
     for (const [i, path] of paths.entries()) {
       for (const bone of path) {

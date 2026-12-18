@@ -1734,11 +1734,24 @@ if(TN_ENABLE_METAHUMAN)
         src/metahuman/body_eval.cpp
         src/metahuman/head_tissue.cpp
         src/metahuman/extremities.cpp)
-    # Match the TypeScript tape and normal reduction order on CPUs with FMA.
+    # Share the portable engine math with the optional legacy-host rig.
+    add_library(threenative-native-metahuman-rig STATIC
+        src/metahuman/rig_pbik.cpp
+        src/engine/foundation/math/Vector.cpp
+        src/engine/foundation/math/Matrix.cpp
+        src/engine/foundation/math/Quaternion.cpp
+        src/engine/foundation/math/Euler.cpp
+        src/engine/foundation/math/ieee754.cpp)
+    set_target_properties(threenative-native-metahuman-rig PROPERTIES
+        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON POSITION_INDEPENDENT_CODE ON)
+    target_include_directories(threenative-native-metahuman-rig PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    # Match TypeScript reduction order on CPUs with FMA.
     if(MSVC)
         set_source_files_properties(src/metahuman/body_eval.cpp src/metahuman/head_tissue.cpp src/metahuman/extremities.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict")
+        target_compile_options(threenative-native-metahuman-rig PRIVATE /fp:strict)
     else()
         set_source_files_properties(src/metahuman/body_eval.cpp src/metahuman/head_tissue.cpp src/metahuman/extremities.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+        target_compile_options(threenative-native-metahuman-rig PRIVATE -ffp-contract=off)
     endif()
 endif()
 
@@ -1973,7 +1986,8 @@ if(TN_ENABLE_NATIVE_PHYSICS)
 endif()
 
 if(TN_ENABLE_METAHUMAN)
-    target_link_libraries(mystral-runtime PRIVATE threenative-native-metahuman threenative-native-anyhair)
+    target_link_libraries(mystral-runtime PRIVATE
+        threenative-native-metahuman threenative-native-anyhair threenative-native-metahuman-rig)
 endif()
 
 # Platform-specific sources
@@ -3030,6 +3044,9 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
             -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer)
         set(TN_SANITIZER_LINK_OPTIONS -fsanitize=address,undefined -fno-sanitize=vptr)
         target_compile_options(mystral-runtime PRIVATE ${TN_SANITIZER_COMPILE_OPTIONS})
+        if(TARGET threenative-native-metahuman-rig)
+            target_compile_options(threenative-native-metahuman-rig PRIVATE ${TN_SANITIZER_COMPILE_OPTIONS})
+        endif()
         foreach(target IN LISTS TN_NATIVE_SANITIZER_TARGETS)
             target_compile_options(${target} PRIVATE ${TN_SANITIZER_COMPILE_OPTIONS})
             target_link_options(${target} PRIVATE ${TN_SANITIZER_LINK_OPTIONS})

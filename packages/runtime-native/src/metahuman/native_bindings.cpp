@@ -12,6 +12,7 @@
 #include "extremities.h"
 #include "head_tissue.h"
 #include "mhr_solver.h"
+#include "rig_pbik.h"
 
 #include "mystral/js/engine.h"
 #include "tn_riglogic.h"
@@ -292,6 +293,55 @@ void installExtremities(js::Engine* engine, js::JSValueHandle metahumanHost) {
     engine->setProperty(metahumanHost, "extremities", host);
 }
 
+void installRig(js::Engine* engine, js::JSValueHandle metahumanHost) {
+    auto host = engine->newObject();
+    engine->setProperty(host, "requiresZeroOffset",
+                        engine->newBoolean(std::string_view(engine->getName()) == "JavaScriptCore"));
+    engine->setProperty(
+        host, "correctives",
+        engine->newFunction("correctives", [engine](void*, const std::vector<js::JSValueHandle>& args) {
+            if (args.size() != 8 || !engine->isNumber(args[7]))
+                return fail(engine,
+                            "TN_NATIVE_RIG_ARGUMENT: expected pose, driver and coefficient tables and joint count");
+            const double jointCount = engine->toNumber(args[7]);
+            if (!(jointCount >= 0 && jointCount <= UINT16_MAX && std::floor(jointCount) == jointCount))
+                return fail(engine, "TN_NATIVE_RIG_ARGUMENT: invalid corrective joint count");
+            return callTypedBuffers<double, double, uint16_t, double, uint16_t, uint16_t, double>(
+                engine, args,
+                {"Float64Array", "Float64Array", "Uint16Array", "Float64Array", "Uint16Array", "Uint16Array",
+                 "Float64Array"},
+                "TN_NATIVE_RIG_ARGUMENT",
+                [&](auto rotations, auto drivers, auto controls, auto targets, auto rows, auto columns,
+                    auto coefficients) {
+                    const auto result = rig::correctives(rotations, drivers, controls, targets, rows, columns,
+                                                         coefficients, static_cast<size_t>(jointCount));
+                    return engine->newArrayBuffer(reinterpret_cast<const uint8_t*>(result.data()),
+                                                  result.size() * sizeof(double));
+                });
+        }));
+    engine->setProperty(
+        host, "pbik", engine->newFunction("pbik", [engine](void*, const std::vector<js::JSValueHandle>& args) {
+            if (args.size() != 8 || !engine->isNumber(args[6]) || !engine->isNumber(args[7]))
+                return fail(engine,
+                            "TN_NATIVE_RIG_ARGUMENT: expected hierarchy, pose, hinges, goals, root and tolerance");
+            const double root = engine->toNumber(args[6]);
+            const double tolerance = engine->toNumber(args[7]);
+            if (!(root >= 0 && root <= INT16_MAX && std::floor(root) == root))
+                return fail(engine, "TN_NATIVE_RIG_ARGUMENT: invalid PBIK root");
+            return callTypedBuffers<int16_t, double, uint16_t, double, uint16_t, double>(
+                engine, args,
+                {"Int16Array", "Float64Array", "Uint16Array", "Float64Array", "Uint16Array", "Float64Array"},
+                "TN_NATIVE_RIG_ARGUMENT",
+                [&](auto parents, auto joints, auto hingeIds, auto hinges, auto effectorIds, auto goals) {
+                    const auto result = rig::pbik(parents, joints, hingeIds, hinges, effectorIds, goals,
+                                                  static_cast<size_t>(root), tolerance);
+                    return engine->newArrayBuffer(reinterpret_cast<const uint8_t*>(result.data()),
+                                                  result.size() * sizeof(double));
+                });
+        }));
+    engine->setProperty(metahumanHost, "rig", host);
+}
+
 /** The `id` and a `kind` selector, which every counting and naming call shares. */
 bool readIdAndKind(js::Engine *engine, const std::vector<js::JSValueHandle> &args,
                    uint32_t &id, int32_t &kind) {
@@ -512,6 +562,7 @@ bool initializeNativeMetaHumanBindings(js::Engine *engine) {
   installBody(engine, metahumanHost);
   installHead(engine, metahumanHost);
   installExtremities(engine, metahumanHost);
+  installRig(engine, metahumanHost);
   engine->setProperty(nativeHost, "metahuman", metahumanHost);
   return engine->setGlobalProperty("__THREENATIVE_NATIVE__", nativeHost);
 }
@@ -523,6 +574,7 @@ bool initializeNativeBodyWorkerBindings(js::Engine* engine) {
     installBody(engine, metahumanHost);
     installHead(engine, metahumanHost);
     installExtremities(engine, metahumanHost);
+    installRig(engine, metahumanHost);
     engine->setProperty(nativeHost, "metahuman", metahumanHost);
     return engine->setGlobalProperty("__THREENATIVE_NATIVE__", nativeHost);
 }

@@ -1,5 +1,6 @@
 import { Euler, Quaternion } from "three";
 import type { IPosedBehavior } from "../../dna/rbf.js";
+import { nativeRigHost, rigNativeView } from "../../native/rig.js";
 
 export interface ICorrectiveDriver {
   readonly joint: number;
@@ -56,6 +57,8 @@ function factor(matrix: Float32Array[]): (values: Float32Array) => void {
     for (let i = 0; i < size; i++) {
       const j = pivots[i] as number;
       [out[i], out[j]] = [out[j] as number, out[i] as number];
+    }
+    for (let i = 0; i < size; i++) {
       for (let k = i + 1; k < size; k++)
         out[k] = f(
           (out[k] as number) - ((matrix[k] as Float32Array)[i] as number) * (out[i] as number),
@@ -151,14 +154,43 @@ export function createDnaCorrectives(
   ) {
     throw new Error("Invalid DNA corrective behavior.");
   }
-  const evaluate = createCorrectives(
-    behavior.drivers.map(({ driver, poses, quaternions }, i) => ({
-      ...(profiles[i] as Pick<ICorrectiveDriver, "kernel" | "radius" | "normalize" | "cutoff">),
-      joint: driver,
-      controls: Array.from(poses),
-      targets: Array.from(poses, (_, j) => new Quaternion().fromArray(quaternions, j * 4)),
-    })),
-  );
+  const drivers = behavior.drivers.map(({ driver, poses, quaternions }, i) => ({
+    ...(profiles[i] as Pick<ICorrectiveDriver, "kernel" | "radius" | "normalize" | "cutoff">),
+    joint: driver,
+    controls: Array.from(poses),
+    targets: Array.from(poses, (_, j) => new Quaternion().fromArray(quaternions, j * 4)),
+  }));
+  const host = nativeRigHost();
+  if (host !== undefined) {
+    const driverTable = Float64Array.from(
+      drivers.flatMap(({ joint, radius, kernel, controls, cutoff, normalize }) => [
+        joint,
+        radius,
+        Number(kernel === "z-twist"),
+        controls.length,
+        cutoff ?? 0,
+        Number(normalize ?? false),
+      ]),
+    );
+    const controls = Uint16Array.from(drivers.flatMap((driver) => driver.controls));
+    const targets = Float64Array.from(
+      drivers.flatMap((driver) => driver.targets.flatMap((q) => q.toArray())),
+    );
+    return (rotations: readonly Quaternion[], jointCount: number): Float64Array =>
+      new Float64Array(
+        host.correctives(
+          Float64Array.from(rotations.flatMap((q) => q.toArray())),
+          driverTable,
+          controls,
+          targets,
+          rigNativeView(host, behavior.rows),
+          rigNativeView(host, behavior.columns),
+          rigNativeView(host, behavior.values),
+          jointCount,
+        ),
+      );
+  }
+  const evaluate = createCorrectives(drivers);
   return (rotations: readonly Quaternion[], jointCount: number): Float64Array => {
     const weights = evaluate(rotations);
     const deltas = new Float64Array(9 * jointCount);

@@ -461,3 +461,21 @@ including virtual lesser-toe DIP, and solve plantar and adjacent-toe contact.
 passed seven synthetic frames, with positions, pressure and normals within
 `1e-6` of TypeScript, and rejected both malformed input fixtures. The
 contract ran headless on Linux V8.
+
+## PRD-1017 RBF correctives and full-body IK
+
+With `TN_ENABLE_METAHUMAN`, the desktop host exposes
+`__THREENATIVE_NATIVE__.metahuman.rig`. The synchronous `correctives` call
+evaluates Gaussian swing and Z-twist drivers and returns nine local DNA
+corrective channels per joint. The `pbik` call takes a unit-scale hierarchy
+in metres, bind-relative hinges and world-space effectors. It returns the
+iteration count, residual in metres and local joint quaternions. The typed
+array row layouts are defined in `src/metahuman/rig_pbik.h`. The public
+`createDnaCorrectives` and `createFBIK` APIs dispatch through the binding on
+the native host and report `TN_NATIVE_RIG_MISSING` when the optional binding
+is absent.
+
+`node packages/runtime-native/scripts/verify-desktop-metahuman.mjs` passed
+on Linux V8 with six RBF poses, six PBIK poses and four malformed inputs.
+The maximum transform differences were 0 mm / 0.000001708° for RBF and
+0.000003037 mm / 0.0008175° for PBIK.

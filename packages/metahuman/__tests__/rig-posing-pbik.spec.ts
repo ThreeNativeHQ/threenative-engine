@@ -1,5 +1,5 @@
 import { Bone, Quaternion, Vector3 } from "three";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   balanceShoulders,
   cleanupPoseFolds,
@@ -180,6 +180,37 @@ describe("TypeScript character posing", () => {
     retarget();
     const expected = new Quaternion().setFromAxisAngle(metres(0, 0, 1), -0.2);
     expect(target.quaternion.angleTo(expected)).toBeLessThan(1e-6);
+  });
+
+  it("interpolates asymmetric swing targets through a late LU pivot", () => {
+    const targets = [0, 0.1, 0.5].map((angle) =>
+      new Quaternion().setFromAxisAngle(metres(0, 0, 1), angle),
+    );
+    const evaluate = createCorrectives([
+      { joint: 0, radius: 1, kernel: "swing", controls: [0, 1, 2], targets },
+    ]);
+    expect(evaluate([targets[1] as Quaternion])[1]).toBeCloseTo(1, 5);
+    expect(evaluate([targets[2] as Quaternion])[2]).toBeCloseTo(1, 5);
+  });
+
+  it("fails closed when a native host has no RBF/PBIK binding", () => {
+    vi.stubGlobal("__THREENATIVE_NATIVE__", { metahuman: {} });
+    try {
+      expect(() =>
+        createDnaCorrectives(
+          {
+            drivers: [],
+            rows: new Uint16Array(),
+            columns: new Uint16Array(),
+            values: new Float64Array(),
+          },
+          [],
+        ),
+      ).toThrow(/TN_NATIVE_RIG_MISSING/u);
+      expect(() => createFBIK(new Bone())).toThrow(/TN_NATIVE_RIG_MISSING/u);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("applies sparse DNA rotation and translation rows in independent local channels", () => {
