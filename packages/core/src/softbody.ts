@@ -1,17 +1,30 @@
-import { type BufferGeometry, Matrix4, Mesh, type SkinnedMesh, Vector3, Vector4 } from "three";
+import {
+  type BufferGeometry,
+  type Material,
+  Matrix4,
+  Mesh,
+  type SkinnedMesh,
+  Vector3,
+  Vector4,
+} from "three";
 import {
   Fn,
   If,
   Loop,
+  cameraViewMatrix,
   exp,
   instanceIndex,
   instancedArray,
   length,
+  normalize,
+  transformDirection,
   uniform,
   uniformArray,
+  varying,
   vec3,
   vertexIndex,
 } from "three/tsl";
+import { MeshPhysicalNodeMaterial, MeshStandardNodeMaterial } from "three/webgpu";
 import type {
   ComputeNode,
   Node,
@@ -111,13 +124,28 @@ function vector(name: string, value: readonly [number, number, number]): Vector3
   );
 }
 
+/**
+ * The cloth's own node material. A node material is cloned; a plain standard or physical material
+ * (what GLTFLoader gives every GLB) becomes its node twin, every value copied from the game's own
+ * material and none chosen here. Any other material is rejected.
+ */
 function nodeMaterial(mesh: Mesh): NodeMaterial {
-  if (
-    Array.isArray(mesh.material) ||
-    (mesh.material as { readonly isNodeMaterial?: boolean }).isNodeMaterial !== true
-  )
-    throw new Error("SoftBody3D mesh must use one game-owned Three.js node material.");
-  return mesh.material.clone() as NodeMaterial;
+  const material = mesh.material as Material | Material[];
+  if (!Array.isArray(material)) {
+    const flags = material as {
+      readonly isNodeMaterial?: boolean;
+      readonly isMeshPhysicalMaterial?: boolean;
+      readonly isMeshStandardMaterial?: boolean;
+    };
+    if (flags.isNodeMaterial === true) return material.clone() as NodeMaterial;
+    const Twin: (new () => NodeMaterial) | undefined = flags.isMeshPhysicalMaterial
+      ? MeshPhysicalNodeMaterial
+      : flags.isMeshStandardMaterial
+        ? MeshStandardNodeMaterial
+        : undefined;
+    if (Twin !== undefined) return new Twin().copy(material as never) as NodeMaterial;
+  }
+  throw new Error("SoftBody3D mesh must use one game-owned Three.js node material.");
 }
 
 function storageBuffers(topology: IClothTopology): IClothBuffers {
@@ -329,7 +357,7 @@ function clothPass(options: {
  * @situation simulate a deforming surface while keeping one edge pinned
  * @situation simulate cloth sails blowing in the wind
  * @situation make cloth sails billow in wind on a ship
- * @constraint the mesh must use one Three.js node material and contain complete triangles
+ * @constraint the mesh must use one Three.js node material, or a MeshStandardMaterial or MeshPhysicalMaterial as GLTFLoader gives (converted to its node material), and contain complete triangles
  * @constraint pinned, stiffness, damping, gravity, and wind are required game-owned inputs
  * @constraint Pixel 8 steady upper bound for the shipped 45-vertex pennant with readback every two frames: whole-starter update p95 4.66 ms, render p95 3.56 ms, and GPU timer 0.05 ms across three 300-frame final-rung windows at 552x248 with 4x MSAA; these whole-scene numbers are not isolated solver cost
  * @override timeStep follows the engine 1/60-second convention unless the game overrides it
@@ -378,8 +406,12 @@ export class SoftBody3D extends Mesh<BufferGeometry, NodeMaterial> implements IC
       const skinnedOptions = input as ISkinnedSoftBody3DOptions;
       const material = nodeMaterial(mesh);
       const skinned = createSkinnedCloth(mesh as SkinnedMesh, skinnedOptions);
-      material.positionNode = skinned.positions.element(
-        skinned.originalToUnique.element(vertexIndex),
+      const unique = skinned.originalToUnique.element(vertexIndex);
+      material.positionNode = skinned.positions.element(unique);
+      // The positions are world space and the node's own matrix is identity, so the bind-pose normals
+      // the geometry carries are wrong the moment the cloth moves: shade from the simulated surface.
+      material.normalNode = normalize(
+        varying(transformDirection(skinned.normalAt(unique), cameraViewMatrix)),
       );
       super(mesh.geometry, material);
       this.#ownedMaterial = material;
