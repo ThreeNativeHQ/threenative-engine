@@ -2,7 +2,7 @@
   "name": "metahuman-studio-export",
   "schemaVersion": 1,
   "acceptanceId": "PRD-1019-AC-2",
-  "subject": "A lit portrait studio with a floor contact shadow frames three crops and reads back every studio export",
+  "subject": "A lit portrait studio with a floor contact shadow frames three crops, reads back every studio export and captures a transparent head frame",
   "target": "web",
   "viewport": {
     "width": 1280,
@@ -83,7 +83,21 @@
       { "id": "GameState", "path": "exports.csvRows", "equals": 4 },
       { "id": "GameState", "path": "exports.udimTiles", "equals": [1001, 1002] },
       { "id": "GameState", "path": "exports.voiceEntries", "equals": ["studio.glb", "studio.wav"] },
-      { "id": "GameState", "path": "exports.projectRoundTrip", "equals": true }
+      { "id": "GameState", "path": "exports.projectRoundTrip", "equals": true },
+      { "id": "GameState", "path": "capture.done", "equals": true },
+      {
+        "id": "GameState",
+        "path": "capture.error",
+        "equals": "",
+        "allowTrivial": "Empty until the capture throws"
+      },
+      { "id": "GameState", "path": "capture.width", "equals": 1280 },
+      { "id": "GameState", "path": "capture.pngBytes", "gte": 50000 },
+      { "id": "GameState", "path": "capture.cornerAlpha", "equals": 0 },
+      { "id": "GameState", "path": "capture.opaque", "gte": 0.05 },
+      { "id": "GameState", "path": "capture.edges", "gte": 500 },
+      { "id": "GameState", "path": "capture.fringe", "lte": 0.08 },
+      { "id": "GameState", "path": "capture.fringeRaw", "gte": 0.4 }
     ]
   }
 }

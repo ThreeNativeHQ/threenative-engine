@@ -18,6 +18,7 @@ import { color, dot, fract, screenCoordinate, vec2 } from "three/tsl";
 import { MeshStandardNodeMaterial } from "three/webgpu";
 import { createStudioFloor } from "../../../../packages/create-threenative/templates/starter/src/render/character/studio-floor.js";
 import { createStudioLighting } from "../../../../packages/create-threenative/templates/starter/src/render/character/studio-lighting.js";
+import { createGroomMaterial } from "../../../../packages/create-threenative/templates/starter/src/render/effects/hair.js";
 
 export const STUDIO_FINISHES = {
   skin: new MeshStandardMaterial({ color: 0xc9a38c, roughness: 0.62 }),
@@ -34,6 +35,20 @@ function backdropFinish(paint: number) {
   const noise = fract(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715))).mul(52.982919));
   material.colorNode = color(paint).mul(noise.sub(0.5).mul(0.024).add(1));
   return material;
+}
+
+/** The groom's warm brown finish (the starter kit's Marschner hair material), lit from the key side. */
+export function hairFinish(surface: Parameters<typeof createGroomMaterial>[0]) {
+  return createGroomMaterial(surface, {
+    color: 0x6e4428,
+    rootColor: 0x4e2f1a,
+    lightColor: 0xfff0dc,
+    lightDirection: new Vector3(-0.5, 0.6, 0.6),
+    roughness: 0.35,
+    rootLength: 0.02,
+    rootFeather: 0.25,
+    ambient: 0.55,
+  });
 }
 
 /** Mood of the template rig; the rig aims at the chest. */
@@ -79,5 +94,5 @@ export function studioStage(scene: Pick<Scene, "add" | "remove">, add: (object: 
   );
   const floor = createStudioFloor(768, 0.75);
   add(floor.floor);
-  return { lighting, floor };
+  return { backdrop, lighting, floor };
 }

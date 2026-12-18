@@ -11,6 +11,7 @@ export {
 export { bakeOutfit, dilateStudioMaps, type IStudioBakeSurface, studioUvRaster } from "./bake.js";
 export { studioFigure } from "./figure.js";
 export { linearPng } from "./linear-png.js";
+export { captureAlphaFrame, type IAlphaCaptureRenderer, type IAlphaFrame } from "./capture.js";
 export { type StudioMaterialSlot, studioMaterialSlots } from "./material-layout.js";
 export { studioLens } from "./optics.js";
 export { studioOverrideArray } from "./overrides.js";

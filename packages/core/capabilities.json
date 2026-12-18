@@ -19497,6 +19497,38 @@
     {
       "aliases": [],
       "constraints": [],
+      "example": "const { png } = await captureAlphaFrame(renderer, scene, camera, 1280, 720);",
+      "importPath": "@threenative/metahuman/studio",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "renderer.getRenderTarget(): unknown",
+        "renderer.setRenderTarget(target: RenderTarget | null): void",
+        "renderer.getClearColor(target: Color): Color",
+        "renderer.getClearAlpha(): number",
+        "renderer.setClearColor(color: Color, alpha: number): void",
+        "renderer.clear(): void",
+        "renderer.render(scene: Scene, camera: Camera): void",
+        "renderer.readRenderTargetPixelsAsync( target: RenderTarget, x: number, y: number, width: number, height: number, ): Promise<ArrayLike<number>>",
+        "scene: Scene",
+        "camera: Camera",
+        "width: number",
+        "height: number",
+        "options: { supersample?: number; exposure?: number }"
+      ],
+      "signature": "export async function captureAlphaFrame( renderer: IAlphaCaptureRenderer, scene: Scene, camera: Camera, width: number, height: number, { … }",
+      "situations": [
+        "export a portrait or turntable frame with a transparent background for compositing"
+      ],
+      "summary": "Renders `scene` into a half-float target cleared to alpha 0 and reads it back as a transparent PNG. The target is `supersample` times the frame on each side, with no MSAA (the owned engine has no multisampled target), and each block of texels is averaged into one pixel: 2 gives 4 coverage samples a pixel. Blending into the zero clear and the average both leave colour premultiplied by coverage, so each pixel is divided by its alpha: the edge keeps the surface colour instead of a dark fringe. The frame is scene-linear at `exposure`, with no tone curve, sRGB-encoded. The background is hidden for the capture and restored, as are the renderer's target and clear colour. Hide opaque backdrops before the call; they are scene content.",
+      "supersedes": [],
+      "symbol": "captureAlphaFrame"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
       "example": "dilateStudioMaps([baseColor, roughnessMetalness, normal], width, height, 8);",
       "importPath": "@threenative/metahuman/studio",
       "kind": "function",
@@ -19552,10 +19584,10 @@
       "overrides": [],
       "package": "@threenative/metahuman",
       "requires": ["npm i @threenative/metahuman"],
-      "members": ["pixels: Uint8Array", "width: number", "height: number", "channels: 1 | 3"],
-      "signature": "export function linearPng(pixels: Uint8Array, width: number, height: number, channels: 1 | 3 = 1) { … }",
+      "members": ["pixels: Uint8Array", "width: number", "height: number", "channels: 1 | 3 | 4"],
+      "signature": "export function linearPng( pixels: Uint8Array, width: number, height: number, channels: 1 | 3 | 4 = 1, ) { … }",
       "situations": ["write a numerical material map without browser color conversion"],
-      "summary": "Encodes raw grayscale or RGB8 pixels as PNG without a canvas or a color profile.",
+      "summary": "Encodes raw grayscale, RGB8 or straight-alpha RGBA8 pixels as PNG without a canvas or a color profile.",
       "supersedes": [],
       "symbol": "linearPng"
     },

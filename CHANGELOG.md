@@ -11,6 +11,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `@threenative/metahuman/studio` adds `captureAlphaFrame(renderer, scene, camera, width, height)`
+  (PRD-1019): a transparent PNG of the current view. It renders into an alpha-cleared, 2x
+  supersampled half-float target, removes the premultiplied edge fringe and restores the renderer.
+  It runs on the owned engine, three's WebGPU renderer and the desktop host.
+
 - Core adds `applyEnvironment(scene, renderer, config)` and `applyTriplanarUvs(geometry, scale)`
   (PRD-973). The first sets sky, fog, sun, hemisphere light, IBL, exposure and the `WorldEnvironment`
   post chain from one config, takes every look value from the game, and restores the scene on
@@ -96,6 +101,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- `linearPng` in `@threenative/metahuman/studio` takes `channels: 1 | 3 | 4` (PRD-1019): 4 writes
+  straight-alpha RGBA8 (PNG colour type 6). Existing grayscale and RGB calls are unchanged.
 - `parseStudioTable` moved from `@threenative/metahuman/studio` to its own subpath,
   `@threenative/metahuman/studio/table` (PRD-1019). The studio entry no longer carries the acorn
   parser, whose `import()` error text made every native game bundle that imported the studio
