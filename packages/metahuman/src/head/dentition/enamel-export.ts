@@ -1,4 +1,4 @@
-import { zlibSync } from "fflate/browser";
+import { zlibSync } from "fflate";
 import {
   BufferAttribute,
   BufferGeometry,

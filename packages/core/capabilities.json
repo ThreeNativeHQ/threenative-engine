@@ -16697,6 +16697,191 @@
     {
       "aliases": [],
       "constraints": [],
+      "example": "const glb = bakeEnamelGlb(createDentalSurface(dentition));",
+      "importPath": "@threenative/metahuman/head/dentition",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["options: ReturnType<typeof createDentalSurface>"],
+      "signature": "export function bakeEnamelGlb( { … }",
+      "situations": [
+        "export a self-contained enamel and gingiva material for a standard glTF renderer"
+      ],
+      "summary": "Embed the prepared oral mesh and its three 512² PNG material textures in a glTF binary.",
+      "supersedes": [],
+      "symbol": "bakeEnamelGlb"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const dentition = buildDentition({ wear: 0.4 });",
+      "importPath": "@threenative/metahuman/head/dentition",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "teeth.length?: number",
+        "teeth.spacing?: number",
+        "teeth.upperShift?: number",
+        "teeth.lowerShift?: number",
+        "teeth.overbite?: number",
+        "teeth.overjet?: number",
+        "teeth.wear?: number",
+        "teeth.canine?: number",
+        "teeth.recession?: number",
+        "teeth.narrow?: number",
+        "teeth.frontPair?: number",
+        "teeth.roundness?: number",
+        "teeth.irregularity?: number",
+        "teeth.seed?: number",
+        "teeth.variation?: number",
+        "teeth.variant?: number",
+        "teeth.whiteness?: number",
+        "teeth.gumTone?: number",
+        "teeth.closedFrame?: readonly number[]"
+      ],
+      "signature": "export function buildDentition(teeth: IDentalSettings = { … }",
+      "situations": ["replace static dentition with editable arches before posing the jaw"],
+      "summary": "Build indexed crowns, gingival cuffs and a concave pharynx in the FACE rest frame, in metres.",
+      "supersedes": [],
+      "symbol": "buildDentition"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const shadow = createCrownShadows(dentition); shadow.pose(jaws);",
+      "importPath": "@threenative/metahuman/head/dentition",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "shape.positions: Float32Array",
+        "shape.indices: Uint32Array",
+        "shape.colors: Float32Array",
+        "shape.tissue: Float32Array",
+        "shape.crowns: readonly IDentalCrown[]",
+        "shape.arches: readonly [IDentalArch, IDentalArch]",
+        "shape.relief: readonly number[]"
+      ],
+      "signature": "export function createCrownShadows(shape: IDentition) { … }",
+      "situations": [
+        "approximate occlusion from neighboring and opposing crowns without baking scene lighting"
+      ],
+      "summary": "Fit 28 shadow spheres to the body of the crowns and move them with the jaws.",
+      "supersedes": [],
+      "symbol": "createCrownShadows"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const surface = createDentalSurface(dentition, { wear: 0.3, plaque: 0.2 });",
+      "importPath": "@threenative/metahuman/head/dentition",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "shape.positions: Float32Array",
+        "shape.indices: Uint32Array",
+        "shape.colors: Float32Array",
+        "shape.tissue: Float32Array",
+        "shape.crowns: readonly IDentalCrown[]",
+        "shape.arches: readonly [IDentalArch, IDentalArch]",
+        "shape.relief: readonly number[]",
+        "options.wear?: number",
+        "options.plaque?: number",
+        "options.roughness?: number"
+      ],
+      "signature": "export function createDentalSurface( shape: IDentition, { … }",
+      "situations": [
+        "give a live oral material and its portable glTF export the same surface inputs"
+      ],
+      "summary": "Prepare an indexed, textured dental surface with disjoint enamel, gingiva and throat UV bands.",
+      "supersedes": [],
+      "symbol": "createDentalSurface"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const fitted = fitTongue(dentition, topology, oralPositions, rawLower, solvedJaws);",
+      "importPath": "@threenative/metahuman/head/dentition",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "shape.positions: Float32Array",
+        "shape.indices: Uint32Array",
+        "shape.colors: Float32Array",
+        "shape.tissue: Float32Array",
+        "shape.crowns: readonly IDentalCrown[]",
+        "shape.arches: readonly [IDentalArch, IDentalArch]",
+        "shape.relief: readonly number[]",
+        "topology.indices: Uint32Array",
+        "topology.toothUV: Float32Array",
+        "points: Float32Array",
+        "animatedLower: Matrix4",
+        "options: DentalJawPose"
+      ],
+      "signature": "export function fitTongue( shape: IDentition, topology: IOralTopology, points: Float32Array, animatedLower: Matrix4, [upper, lower]: DentalJawPose, ) { … }",
+      "situations": [
+        "keep the animated oral surface inside the lingual corridor during jaw opening and excursions"
+      ],
+      "summary": "Fit the animated tongue and adjoining lining with 22 pressure diffusion passes.",
+      "supersedes": [],
+      "symbol": "fitTongue"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const metres = slidingContact(dentition, lowerInUpperSpace);",
+      "importPath": "@threenative/metahuman/head/dentition",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "shape.positions: Float32Array",
+        "shape.indices: Uint32Array",
+        "shape.colors: Float32Array",
+        "shape.tissue: Float32Array",
+        "shape.crowns: readonly IDentalCrown[]",
+        "shape.arches: readonly [IDentalArch, IDentalArch]",
+        "shape.relief: readonly number[]",
+        "relative: Matrix4"
+      ],
+      "signature": "export function slidingContact(shape: IDentition, relative: Matrix4) { … }",
+      "situations": [
+        "correct a lateral or forward jaw excursion before posing its rigid crown mesh"
+      ],
+      "summary": "Measure the required downward clearance of the moving lower arch in upper-jaw metres.",
+      "supersedes": [],
+      "symbol": "slidingContact"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const jaws = trackDentalJaws(neutralFrame.open, pins).pose(animatedFrame.positions, dentition);",
+      "importPath": "@threenative/metahuman/head/dentition",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["rest: Float32Array", "pins: readonly [Pins, Pins]"],
+      "signature": "export function trackDentalJaws(rest: Float32Array, pins: readonly [Pins, Pins]) { … }",
+      "situations": [
+        "attach procedurally generated dentition to a fitted head and its evaluated facial poses"
+      ],
+      "summary": "Track both rigid jaw frames using three non-crown vertex IDs per jaw in FACE order.",
+      "supersedes": [],
+      "symbol": "trackDentalJaws"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
       "example": "const atlas = await bakeCreatorEye(device, { side: 1, pattern: 2 });",
       "importPath": "@threenative/metahuman/head/portrait",
       "kind": "function",
