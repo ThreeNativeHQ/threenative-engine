@@ -34,7 +34,7 @@ Absorb all extremity mechanics into `@threenative/metahuman/extremities` (`packa
 
 ## Non-Goals
 
-- Whole-body pose dragging, full-body PBIK, and hip/knee IK ([PRD-1017](PRD-1017-unified-rigging-pbik-motion-streaming-and-speech-to-face.md)).
+- Whole-body pose dragging, full-body PBIK, and hip/knee IK ([PRD-1017](../done/PRD-1017-unified-rigging-pbik-motion-streaming-and-speech-to-face.md)).
 - Dynamic stocking toe-envelope bridging and hosiery ankle strain ([PRD-1015](PRD-1015-tailored-wardrobe-hosiery-jewelry-and-fabric-library.md)).
 
 ## Integration Ledger

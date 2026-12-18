@@ -4,11 +4,11 @@ prd_contract: v1
 
 # PRD-1017 — Unified 1,185/52-Joint Rigging, PBIK, Motion Stream & Speech-to-Face
 
-**Status:** DONE (2026-12-18) — every phase box and acceptance criterion passed locally. The BYO UE 5.9 Speech2Face validation stays under Blocked on.
+**Status:** DONE (2026-12-18). Every box and AC is ticked. The visual and GPU parity wave landed in `870bca7e2f`; independent Claude Opus 5.5 high review APPROVE at `1aa4e6fdd5`. The BYO UE 5.9 Speech2Face validation stays under Blocked on.
 **Priority:** P1 — Delivers the unified 1,185-joint & 52-joint Mixamo game rig, exact 4-weight QP & multi-weight (`>4`) skinning, full-body PBIK & RBF correctives, chunked motion streaming, and `UHV1` audio-to-face speech animation, gating PRDs 1018 and 1019.
 **Complexity:** 9 (HIGH) — 11+ implementation files (+3), unified 1,185-joint rig + branch-and-bound QP 4-wt reducer + `>4`-wt `enableFullSkin` + PBIK + 215-ctrl RBF + sparse `LDL^T` facial transfer + paged streaming + ONNX `UHV1` speech (+2), crosses `@threenative/core`, `@threenative/assets`, `@threenative/metahuman/rig`, and `runtime-native` C++ shader/skinning (+2), external Speech2Face UE 5.9 ONNX BYO dependency (+1). Risk override: Coordinates directly with open PRDs 354, 486, 760, and N11 without duplicating mixer or clip-op semantics.
 **Owner:** unassigned
-**Depends on:** [PRD-1004](../done/PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md), [PRD-1005](PRD-1005-momentum-human-rig-parametric-body-engine.md), [PRD-1007](../done/PRD-1007-parametric-head-sculpting-tissue-and-rf-balance.md)
+**Depends on:** [PRD-1004](../done/PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md), [PRD-1005](../metahuman-humanoit/PRD-1005-momentum-human-rig-parametric-body-engine.md), [PRD-1007](../done/PRD-1007-parametric-head-sculpting-tissue-and-rf-balance.md)
 
 ## Context
 

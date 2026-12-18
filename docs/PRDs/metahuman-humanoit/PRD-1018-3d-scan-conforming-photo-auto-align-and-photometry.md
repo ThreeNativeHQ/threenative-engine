@@ -8,7 +8,7 @@ prd_contract: v1
 **Priority:** P2 — Absorbs 3D body/head scan conforming to MetaHuman/MHR topology, MediaPipe photo-to-character auto-alignment, and the 5-pass photometric appearance solver.
 **Complexity:** 8 (HIGH) — 11+ implementation files (+3), 581-DOF Gauss-Newton Cholesky + 22-region CG + Cauchy BVH custom scan conform + MediaPipe 512px silhouette IoU + 5-pass render-feedback photometry (+2), worker/WASM MediaPipe + optional CUDA dense matrix acceleration (+2), external `.task` landmark model downloads (+1). Risk override: Clearly distinguishes Humanoit's `src/conform/` (human scan conforming) from `src/wardrobe/import.js` (garment GLB conforming).
 **Owner:** unassigned
-**Depends on:** [PRD-1006](../done/PRD-1006-parametric-body-measurements-survey-and-sculpting.md), [PRD-1007](../done/PRD-1007-parametric-head-sculpting-tissue-and-rf-balance.md), [PRD-1010](PRD-1010-dermal-skin-shading-and-separable-sss.md), [PRD-1011](PRD-1011-portrait-eyes-motion-brows-lashes-and-makeup.md), [PRD-1017](PRD-1017-unified-rigging-pbik-motion-streaming-and-speech-to-face.md)
+**Depends on:** [PRD-1006](../done/PRD-1006-parametric-body-measurements-survey-and-sculpting.md), [PRD-1007](../done/PRD-1007-parametric-head-sculpting-tissue-and-rf-balance.md), [PRD-1010](PRD-1010-dermal-skin-shading-and-separable-sss.md), [PRD-1011](PRD-1011-portrait-eyes-motion-brows-lashes-and-makeup.md), [PRD-1017](../done/PRD-1017-unified-rigging-pbik-motion-streaming-and-speech-to-face.md)
 
 ## Context
 
