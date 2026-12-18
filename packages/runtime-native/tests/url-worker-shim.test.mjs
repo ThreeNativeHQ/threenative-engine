@@ -25,6 +25,7 @@ function setupUrlWorkerContext(natives = {}) {
   // All blocks land in one global, as in RuntimeImpl; the event constructors
   // are included because the Worker polyfill's failed-load path constructs an
   // ErrorEvent when its deferred callback fires.
+  vm.runInContext(readRuntimeScript("text-codecs"), context);
   vm.runInContext(readRuntimeScript("fetch-polyfill"), context);
   vm.runInContext(readRuntimeScript("streams-polyfill"), context);
   vm.runInContext(readRuntimeScript("url-worker-polyfill"), context);

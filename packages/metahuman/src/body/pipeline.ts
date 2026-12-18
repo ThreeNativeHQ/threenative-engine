@@ -1,4 +1,5 @@
 import { normals } from "../dna/mesh.js";
+import { bodyNativeView, nativeBodyHost } from "../native/body.js";
 import type { IBodyTopology } from "./archive.js";
 import { applyBodyRelief } from "./definition.js";
 import { armSections } from "./refine.js";
@@ -99,6 +100,7 @@ export function evaluateBodyShape(
   options: IBodyShapeOptions = {},
 ): IBodyShape {
   const stage = options.onStage;
+  const host = nativeBodyHost();
   validate(topology, input);
   stage?.("blend");
   const mixed =
@@ -157,17 +159,33 @@ export function evaluateBodyShape(
     ? fitBodyStance(pose, stance.thighClearance, stance.armClearance, stance)
     : undefined;
   const posed = clearance?.frame ?? pose(0, 0);
-  const positions = posed.positions.slice();
-  const joints = posed.joints.slice();
+  let positions: Float32Array;
+  let joints: Float32Array;
+  let normal: Float32Array;
   stage?.("ground");
-  if (options.ground) {
-    let floor = Number.POSITIVE_INFINITY;
-    for (let i = 1; i < positions.length; i += 3) floor = Math.min(floor, positions[i] as number);
-    for (const array of [positions, joints])
-      for (let i = 1; i < array.length; i += 3) array[i] = (array[i] as number) - floor;
+  if (host) {
+    stage?.("normals");
+    const result = host.evaluate(
+      bodyNativeView(host, posed.positions),
+      bodyNativeView(host, posed.joints),
+      bodyNativeView(host, topology.triangles),
+      options.ground === true,
+    );
+    positions = result.positions;
+    joints = result.joints;
+    normal = result.normals;
+  } else {
+    positions = posed.positions.slice();
+    joints = posed.joints.slice();
+    if (options.ground) {
+      let floor = Number.POSITIVE_INFINITY;
+      for (let i = 1; i < positions.length; i += 3) floor = Math.min(floor, positions[i] as number);
+      for (const array of [positions, joints])
+        for (let i = 1; i < array.length; i += 3) array[i] = (array[i] as number) - floor;
+    }
+    stage?.("normals");
+    normal = normals(positions, topology.triangles);
   }
-  stage?.("normals");
-  const normal = normals(positions, topology.triangles);
   stage?.("measure");
   const tapes = createBodyMeasurements(topology, options.tapes);
   const samples = tapes.sample(positions, normal);

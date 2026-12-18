@@ -23,8 +23,18 @@ await build({
   stdin: {
     contents: `
       import { verifyNativeMomentum } from "./verify-native-mhr.ts";
-      const archive = { ${tables.join(",")} };
-      __tnMhrReport(verifyNativeMomentum(archive, ${JSON.stringify(reference.cases)}));
+      import { verifyNativeBody, startBodyWorker, bodyWorkerProof } from "./verify-native-body.ts";
+      if (typeof __workerPostMessage === "undefined") {
+        const archive = { ${tables.join(",")} };
+        const mhrReport = verifyNativeMomentum(archive, ${JSON.stringify(reference.cases)});
+        verifyNativeBody(archive);
+        const proof = bodyWorkerProof();
+        globalThis.__tnBodyRequests = proof.messages;
+        globalThis.__tnVerifyBodyReplies = replies => __tnMhrReport(proof.verify(replies));
+        __tnMhrReport(mhrReport);
+      } else {
+        startBodyWorker();
+      }
     `,
     resolveDir: dirname(fileURLToPath(import.meta.url)),
   },

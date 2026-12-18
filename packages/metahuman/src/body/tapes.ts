@@ -1,4 +1,5 @@
 import { normals } from "../dna/mesh.js";
+import { bodyNativeView, nativeBodyHost } from "../native/body.js";
 import type { IBodyTopology } from "./archive.js";
 import { type BodySample, sampleMeasurements } from "./sampling.js";
 import { type BodyTape, validateBodyTapes } from "./tables.js";
@@ -67,9 +68,36 @@ export function createBodyMeasurements(
   };
   return {
     sample,
-    read(positions, channels = [], samples = sample(positions)) {
+    read(positions, channels = [], suppliedSamples = undefined) {
+      const host = nativeBodyHost();
+      const samples = suppliedSamples ?? sample(positions);
       if (positions.length !== topology.vertexCount * 3 || samples.length !== tapes.length)
         throw new RangeError("Invalid body tape frame");
+      if (host) {
+        // Each record starts with kind and count, followed by weights or six values per sample.
+        const records: number[] = [];
+        for (const [i, tape] of tapes.entries()) {
+          if (tape.type === "Semantic") {
+            records.push(2, tape.weights.length);
+            for (const weight of tape.weights) records.push(weight);
+          } else {
+            const path = samples[i];
+            if (!path) throw new RangeError("Missing body tape samples");
+            records.push(tape.type === "Axis" ? 1 : 0, path.length);
+            for (const point of path) {
+              if (point.length !== 6) throw new RangeError("Invalid barycentric tape sample");
+              records.push(...point);
+            }
+          }
+        }
+        return new Float64Array(
+          host.measure(
+            bodyNativeView(host, positions),
+            Float64Array.from(channels),
+            Float64Array.from(records),
+          ),
+        );
+      }
       const reads = Float64Array.from(tapes, (tape, i) => {
         if (tape.type === "Semantic") {
           if (channels.length !== tape.weights.length)
@@ -85,12 +113,13 @@ export function createBodyMeasurements(
         const points = bodyTapePoints(path, positions);
         if (tape.type === "Axis") return (points[4] as number) - (points[1] as number);
         let length = 0;
-        for (let q = 3; q < points.length; q += 3)
-          length += Math.hypot(
-            (points[q] as number) - (points[q - 3] as number),
-            (points[q + 1] as number) - (points[q - 2] as number),
-            (points[q + 2] as number) - (points[q - 1] as number),
-          );
+        // Float32 differences can be squared safely in doubles. Fix the sum order across hosts.
+        for (let q = 3; q < points.length; q += 3) {
+          const x = (points[q] as number) - (points[q - 3] as number);
+          const y = (points[q + 1] as number) - (points[q - 2] as number);
+          const z = (points[q + 2] as number) - (points[q - 1] as number);
+          length += Math.sqrt(x * x + y * y + z * z);
+        }
         return length;
       });
       if (!reads.every(Number.isFinite)) throw new RangeError("Non-finite body tape measurement");

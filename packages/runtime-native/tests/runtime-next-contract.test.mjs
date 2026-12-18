@@ -41,7 +41,8 @@ function implementedRows() {
 
 const RUNTIME_SCRIPT_HASHES = {
   'storage-polyfill.js': '7e03f256b0e11b5370bf86ccb5ae286be221080a1baa8339efe2aa570dd3c25d',
-  'fetch-polyfill.js': '0845b485aab3d8324ca81dd3f133502a17ea52a87f980ded68a6fa90c901db48',
+  'text-codecs.js': 'bf98776352b0d2f6df5cdb0aeaf6acaaa5a2259a634eed31d729f86512ab058c',
+  'fetch-polyfill.js': 'ea6c63b0c507b5b42441ab9780b7cd0c21b70f957502efa5e33a0a3d44f6764b',
   'streams-polyfill.js': 'b57569ac2079bc5864eb7c8aefef6b03321acad8b6f6364b3de714e2bee64d83',
   'url-worker-polyfill.js': 'fb709b56f527c82cc7ba4d2c3430a6f17c81e0550f736d145819b25463811af3',
   'create-element-setup.js': '3891c716e3e7b8801f45306b50c5c8c5990042276524fbaac745b157389d1bee',
@@ -111,6 +112,7 @@ function webTransportContext(bridge = '') {
   const context = {
     console: { log() {}, warn() {}, error() {} },
   };
+  runInNewContext(read('src/runtime-scripts/text-codecs.js'), context, { filename: 'text-codecs.js' });
   runInNewContext(read('src/runtime-scripts/fetch-polyfill.js'), context, {
     filename: 'fetch-polyfill.js',
   });

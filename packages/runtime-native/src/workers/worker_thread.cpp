@@ -7,6 +7,10 @@
 
 #include "mystral/workers/worker_thread.h"
 #include "mystral/js/engine.h"
+#if TN_ENABLE_METAHUMAN
+#include "../metahuman/native_bindings.h"
+#include "runtime_scripts.h"
+#endif
 #include <iostream>
 #include <chrono>
 
@@ -484,15 +488,26 @@ void WorkerThread::threadMain() {
 
     // Create a new JS engine for this worker
     auto engine = js::createEngine();
-    if (!engine) {
-        std::cerr << "[Worker " << id_ << "] Failed to create JS engine" << std::endl;
+    std::string startupError;
+    if (!engine) startupError = "Failed to create JS engine";
+#if TN_ENABLE_METAHUMAN
+    else {
+        const auto codecs = runtime_scripts::require(runtime_scripts::Script::text_codecs);
+        const std::string source(codecs.data, codecs.size);
+        if (!engine->evalScript(source.c_str(), "text-codecs.js"))
+            startupError = engine->getException();
+        else if (!metahuman::initializeNativeBodyWorkerBindings(engine.get()))
+            startupError = "TN_NATIVE_BODY_MISSING: failed to install worker body bindings";
+    }
+#endif
+    if (!startupError.empty()) {
+        std::cerr << "[Worker " << id_ << "] " << startupError << std::endl;
         running_ = false;
 
         // Send error to main thread
         WorkerMessage errMsg;
         errMsg.type = WorkerMessage::Type::ERROR;
-        std::string error = "Failed to create JS engine";
-        errMsg.payload = std::vector<uint8_t>(error.begin(), error.end());
+        errMsg.payload.assign(startupError.begin(), startupError.end());
         {
             std::lock_guard<std::mutex> lock(outMutex_);
             outQueue_.push(std::move(errMsg));

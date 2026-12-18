@@ -630,7 +630,8 @@ range calculator were implemented from the PRD's mathematical specification.
 The same notice covers `src/presets/epic.js`, regional blend masks and bind
 sculpt fields under `src/epic/`, and AIST survey tables and section algorithms
 under `src/survey/`, adapted into the body subpath. Survey source documents
-are listed in `AIST_BODY_SOURCES`.
+are listed in `AIST_BODY_SOURCES`. The notice also applies to the native
+body frame normals and tape reduction adapted from these TypeScript ports.
 
 ## Humanoit — PRD-1017 wave 2
 

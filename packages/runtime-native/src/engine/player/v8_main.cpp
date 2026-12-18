@@ -115,7 +115,7 @@ v8::Local<v8::String> v8str(v8::Isolate* isolate, const std::string& s) {
 // them a game that reads `location.search` or aborts a request died at startup on the player (PRD-784
 // sweep: skinned-crowd, procedural-animals). Scripts that need host natives the player lacks stay out:
 // storage, image-bitmap and scheduler-yield. tests/player-host-globals.test.mjs runs this list.
-constexpr const char* kPlayerRuntimeScripts[] = {"fetch-polyfill", "streams-polyfill", "url-worker-polyfill", "event-constructors-setup"};
+constexpr const char* kPlayerRuntimeScripts[] = {"text-codecs", "fetch-polyfill", "streams-polyfill", "url-worker-polyfill", "event-constructors-setup"};
 // Keep the shim's local blob/data handling for the packaged fetch facade. Do not install its
 // network fetch as the default: the player has no __httpRequestAsync binding.
 constexpr const char* kPlayerRuntimeTail = R"JS(

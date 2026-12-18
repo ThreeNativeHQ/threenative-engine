@@ -16,6 +16,7 @@ function setup(natives = {}) {
     ...natives,
   });
   vm.runInContext(readRuntimeScript("streams-polyfill"), context);
+  vm.runInContext(readRuntimeScript("text-codecs"), context);
   vm.runInContext(readRuntimeScript("fetch-polyfill"), context);
   return context;
 }

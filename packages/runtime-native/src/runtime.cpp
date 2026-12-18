@@ -2904,6 +2904,7 @@ private:
         );
 
         // JavaScript fetch polyfill
+        if (!evalRuntimeScript(*jsEngine_, runtime_scripts::Script::text_codecs, "text-codecs.js")) return false;
         if (!evalRuntimeScript(*jsEngine_, runtime_scripts::Script::fetch_polyfill, "fetch-polyfill.js")) return false;
         std::cout << "[Mystral] Fetch API initialized (file://, http://, https://)" << std::endl;
 

@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   type IBodyMeasurementRange,
   adjustBodyFat,
   bodyMeasurementRanges,
   createBodyMeasurements,
+  evaluateBodyShape,
   fitBodyMeasurements,
   momentumBodyTopology,
   unpackFrmaTopology,
@@ -15,6 +16,29 @@ import { createMomentumBody } from "../src/body/momentum/index.js";
 import { square, squareFrma } from "./body-topology-fixture.js";
 
 describe("body measurement tapes", () => {
+  it("requires the body ABI in a native runtime", () => {
+    const topology = unpackFrmaTopology(squareFrma());
+    vi.stubGlobal("__THREENATIVE_NATIVE__", { metahuman: {} });
+    try {
+      expect(() => createBodyMeasurements(topology).read(square)).toThrow("TN_NATIVE_BODY_MISSING");
+      expect(() =>
+        evaluateBodyShape(topology, { positions: square, joints: new Float32Array() }),
+      ).toThrow("TN_NATIVE_BODY_MISSING");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("requires the body ABI in a native worker without the MetaHuman feature", () => {
+    const topology = unpackFrmaTopology(squareFrma());
+    vi.stubGlobal("__workerPostMessage", () => {});
+    try {
+      expect(() => createBodyMeasurements(topology).read(square)).toThrow("TN_NATIVE_BODY_MISSING");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("reads welded FRMA tapes including a directed strip and semantic channel", () => {
     const topology = unpackFrmaTopology(squareFrma());
     expect(topology.neutral).toEqual(square);

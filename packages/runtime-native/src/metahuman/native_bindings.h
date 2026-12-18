@@ -18,4 +18,7 @@ namespace mystral::metahuman {
  */
 bool initializeNativeMetaHumanBindings(js::Engine *engine);
 
+// Body kernels are stateless and can be installed in a worker's own isolate.
+bool initializeNativeBodyWorkerBindings(js::Engine *engine);
+
 } // namespace mystral::metahuman

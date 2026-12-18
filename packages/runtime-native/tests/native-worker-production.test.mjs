@@ -37,6 +37,7 @@ function setupWorkerContext(natives = {}) {
     console: consoleShim,
     ...natives,
   });
+  vm.runInContext(readRuntimeScript("text-codecs"), context);
   vm.runInContext(readRuntimeScript("fetch-polyfill"), context);
   vm.runInContext(readRuntimeScript("streams-polyfill"), context);
   vm.runInContext(readRuntimeScript("url-worker-polyfill"), context);

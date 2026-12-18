@@ -14,6 +14,7 @@ import {
 
 function setupStreamsContext() {
   const context = createGuestContext();
+  vm.runInContext(readRuntimeScript("text-codecs"), context);
   vm.runInContext(readRuntimeScript("fetch-polyfill"), context);
   vm.runInContext(readRuntimeScript("streams-polyfill"), context);
   return context;

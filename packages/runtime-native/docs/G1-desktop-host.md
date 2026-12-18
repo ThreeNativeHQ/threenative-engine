@@ -433,3 +433,18 @@ VQ07 physical/render-extent correction checkpoint: the rebuilt `ff59e248` host s
 
 
 Actual VQ07 correctness proof now passes at source `640c103017d56e56abb56745eb875885c32aec06`, [run 37046042533](https://github.com/ThreeNativeHQ/threenative/actions/runs/37046042533): the ordinary rebuilt Linux ARM64 host passes its acquisition-status contract, real larger/equal/smaller linear/sRGB destination-pixel GPU test, both no-fog resize controls and all 29 authored fog/light/transition/cost arms. Native artifact 11244629357 SHA256 is `003e4ee6e591d136d6c61abbad74b75605b6b11dc3e14afbf61831d1bc297710`. Native runtime/bundle hashes and original PNG identities are recorded in [minimal provenance](../../../docs/verification/vq07-progress/640c103-native/provenance.json). Canvas resize/restore, retained camera and streamed-wall changes, scene exits/re-entry, exact off pixels and settled texture baseline pass. This is Mesa llvmpipe software correctness, not hardware performance or untested OS-window/background/foreground behavior. A later latest-develop reconciliation is awaiting its own runtime requalification; no new pass is inferred from unchanged component hashes.
+
+## PRD-1006 body evaluation and measurement workers
+
+With `TN_ENABLE_METAHUMAN`, the desktop host and its worker isolates expose
+`__THREENATIVE_NATIVE__.metahuman.body`. The body subpath shares its authored
+tape projection, survey, and sculpt stages across runtimes. The native body
+ABI grounds the resulting frame, computes welded normals, and reduces the
+projected tape paths with the same Float32 stores and ordered Float64
+arithmetic as TypeScript. Workers can decode FRMA tables with the same UTF-8
+codecs used by the main isolate.
+
+`node packages/runtime-native/scripts/verify-desktop-metahuman.mjs` passed
+on Linux V8. FMR1 and synthetic FRMA body evaluation matched TypeScript
+byte for byte across all five tape kinds. The native worker completed all
+20 fits queued before table readiness, in order, with bit-identical results.

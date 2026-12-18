@@ -1557,6 +1557,7 @@ endif()
 set(TN_RUNTIME_SCRIPT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime-scripts")
 set(TN_RUNTIME_SCRIPT_NAMES
     storage-polyfill
+    text-codecs
     fetch-polyfill
     streams-polyfill
     url-worker-polyfill
@@ -1729,7 +1730,14 @@ if(TN_ENABLE_METAHUMAN)
         src/metahuman/native_bindings.cpp
         src/metahuman/dna_interchange.cpp
         src/metahuman/anyhair_bindings.cpp
-        src/metahuman/mhr_solver.cpp)
+        src/metahuman/mhr_solver.cpp
+        src/metahuman/body_eval.cpp)
+    # Match the TypeScript tape and normal reduction order on CPUs with FMA.
+    if(MSVC)
+        set_source_files_properties(src/metahuman/body_eval.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict")
+    else()
+        set_source_files_properties(src/metahuman/body_eval.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+    endif()
 endif()
 
 if(TN_ENABLE_UI_OVERLAY)
@@ -2421,7 +2429,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
             threenative-metahuman-interchange-fixture threenative-metahuman-mhr-proof)
         target_link_libraries(threenative-metahuman-bindings-test PRIVATE mystral-runtime)
         target_include_directories(threenative-metahuman-bindings-test PRIVATE
-            "${CMAKE_CURRENT_SOURCE_DIR}/src")
+            "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_BINARY_DIR}/generated")
         target_compile_definitions(threenative-metahuman-bindings-test PRIVATE
             THREENATIVE_METAHUMAN_INTERCHANGE="${METAHUMAN_INTERCHANGE_FIXTURE}"
             THREENATIVE_METAHUMAN_MHR_PROOF="${METAHUMAN_MHR_PROOF}"

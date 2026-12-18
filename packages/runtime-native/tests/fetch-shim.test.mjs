@@ -16,6 +16,7 @@ import {
 function setupFetchContext(natives = {}) {
   const timers = createTimers();
   const context = createGuestContext({ setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout, ...natives });
+  vm.runInContext(readRuntimeScript("text-codecs"), context);
   vm.runInContext(readRuntimeScript("fetch-polyfill"), context);
   return { context, timers };
 }
@@ -53,9 +54,10 @@ test("TextEncoder/TextDecoder round-trip multi-byte UTF-8", () => {
 
 test("existing engine globals are not overwritten by the shims", () => {
   // V8 desktop ships TextDecoder natively; the guards must leave it alone.
+  const codecs = readRuntimeScript("text-codecs");
   const block = readRuntimeScript("fetch-polyfill");
-  assert.match(block, /if \(typeof TextDecoder === ["']undefined["']\)/u);
-  assert.match(block, /if \(typeof TextEncoder === ["']undefined["']\)/u);
+  assert.match(codecs, /if \(typeof TextDecoder === ["']undefined["']\)/u);
+  assert.match(codecs, /if \(typeof TextEncoder === ["']undefined["']\)/u);
   assert.match(block, /if \(typeof AbortSignal === ["']undefined["']\)/u);
 });
 

@@ -100,7 +100,7 @@
     },
     {
       "name": "TextDecoder",
-      "evidence": "packages/runtime-native/src/runtime-scripts/fetch-polyfill.js"
+      "evidence": "packages/runtime-native/src/runtime-scripts/text-codecs.js"
     },
     {
       "name": "TextDecoderStream",
@@ -108,7 +108,7 @@
     },
     {
       "name": "TextEncoder",
-      "evidence": "packages/runtime-native/src/runtime-scripts/fetch-polyfill.js"
+      "evidence": "packages/runtime-native/src/runtime-scripts/text-codecs.js"
     },
     {
       "name": "TextEncoderStream",

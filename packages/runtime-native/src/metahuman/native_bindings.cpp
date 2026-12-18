@@ -7,6 +7,7 @@
 
 #include "native_bindings.h"
 
+#include "body_eval.h"
 #include "dna_interchange.h"
 #include "mhr_solver.h"
 
@@ -107,12 +108,13 @@ bool isBuiltinOf(js::Engine *engine, js::JSValueHandle value, const char *expect
 // Inspect every JS object before acquiring any native pointers: property getters
 // may run JS. Once checked, the synchronous kernel never calls back into JS.
 template <typename... Types, typename Kernel>
-js::JSValueHandle callMhr(js::Engine* engine, const std::vector<js::JSValueHandle>& args,
-                          const std::array<const char*, sizeof...(Types)>& names, Kernel kernel) {
+js::JSValueHandle callTypedBuffers(js::Engine* engine, const std::vector<js::JSValueHandle>& args,
+                                  const std::array<const char*, sizeof...(Types)>& names,
+                                  const char* errorCode, Kernel kernel) {
     try {
         for (size_t i = 0; i < names.size(); ++i) {
             if (!isBuiltinOf(engine, args[i], names[i]))
-                throw std::invalid_argument("expected Momentum typed arrays");
+                throw std::invalid_argument("unexpected typed array type");
         }
         size_t index = 0;
         auto buffer = [&](auto tag) {
@@ -124,7 +126,7 @@ js::JSValueHandle callMhr(js::Engine* engine, const std::vector<js::JSValueHandl
         };
         return std::apply(kernel, std::tuple{buffer(Types{})...});
     } catch (const std::exception& error) {
-        return fail(engine, std::string("TN_NATIVE_MHR_ARGUMENT: ") + error.what());
+        return fail(engine, std::string(errorCode) + ": " + error.what());
     }
 }
 
@@ -138,10 +140,10 @@ void installMhr(js::Engine* engine, js::JSValueHandle metahumanHost) {
                 return fail(engine, "TN_NATIVE_MHR_ARGUMENT: expected state tables, scale and correctives");
             const auto scale = engine->toNumber(args[10]);
             const auto correctives = engine->toBoolean(args[11]);
-            return callMhr<float, int16_t, float, float, uint16_t, uint16_t, float, uint16_t, uint16_t, float>(
+            return callTypedBuffers<float, int16_t, float, float, uint16_t, uint16_t, float, uint16_t, uint16_t, float>(
                 engine, args,
                 {"Float32Array", "Int16Array", "Float32Array", "Float32Array", "Uint16Array", "Uint16Array",
-                 "Float32Array", "Uint16Array", "Uint16Array", "Float32Array"},
+                 "Float32Array", "Uint16Array", "Uint16Array", "Float32Array"}, "TN_NATIVE_MHR_ARGUMENT",
                 [&](auto params, auto parents, auto offsets, auto preRot, auto paramRow, auto paramCol, auto paramData,
                     auto nnRow, auto nnCol, auto nnData) {
                     const auto result = mhr::state(params, parents, offsets, preRot, {paramRow, paramCol, paramData},
@@ -154,10 +156,10 @@ void installMhr(js::Engine* engine, js::JSValueHandle metahumanHost) {
         host, "blend", engine->newFunction("blend", [engine](void*, const std::vector<js::JSValueHandle>& args) {
             if (args.size() != 7)
                 return fail(engine, "TN_NATIVE_MHR_ARGUMENT: expected blendshape tables and coefficients");
-            return callMhr<float, float, uint32_t, uint32_t, int16_t, float, double>(
+            return callTypedBuffers<float, float, uint32_t, uint32_t, int16_t, float, double>(
                 engine, args,
                 {"Float32Array", "Float32Array", "Uint32Array", "Uint32Array", "Int16Array", "Float32Array",
-                 "Float64Array"},
+                 "Float64Array"}, "TN_NATIVE_MHR_ARGUMENT",
                 [&](auto base, auto scales, auto offsets, auto ranges, auto values, auto identity, auto expression) {
                     const auto result = mhr::blend(base, {scales, offsets, ranges, values}, identity, expression);
                     return engine->createFloat32Array(result.data(), result.size());
@@ -167,11 +169,12 @@ void installMhr(js::Engine* engine, js::JSValueHandle metahumanHost) {
         host, "skin", engine->newFunction("skin", [engine](void*, const std::vector<js::JSValueHandle>& args) {
             if (args.size() != 12)
                 return fail(engine, "TN_NATIVE_MHR_ARGUMENT: expected skinning and pose tables");
-            return callMhr<float, double, double, double, float, float, uint8_t, double, float, uint32_t, uint32_t,
+            return callTypedBuffers<float, double, double, double, float, float, uint8_t, double, float, uint32_t, uint32_t,
                            int16_t>(
                 engine, args,
                 {"Float32Array", "Float64Array", "Float64Array", "Float64Array", "Float32Array", "Float32Array",
                  "Uint8Array", "Float64Array", "Float32Array", "Uint32Array", "Uint32Array", "Int16Array"},
+                "TN_NATIVE_MHR_ARGUMENT",
                 [&](auto input, auto joints, auto rotations, auto scales, auto inverse, auto weights, auto ids,
                     auto hidden, auto poseScales, auto offsets, auto ranges, auto values) {
                     const auto result = mhr::skin(input, joints, rotations, scales, inverse, weights, ids, hidden,
@@ -180,6 +183,42 @@ void installMhr(js::Engine* engine, js::JSValueHandle metahumanHost) {
                 });
         }));
     engine->setProperty(metahumanHost, "mhr", host);
+}
+
+void installBody(js::Engine* engine, js::JSValueHandle metahumanHost) {
+    auto host = engine->newObject();
+    engine->setProperty(host, "requiresZeroOffset",
+                        engine->newBoolean(std::string_view(engine->getName()) == "JavaScriptCore"));
+    engine->setProperty(
+        host, "evaluate", engine->newFunction("evaluate", [engine](void*, const std::vector<js::JSValueHandle>& args) {
+            if (args.size() != 4 || !engine->isBoolean(args[3]))
+                return fail(engine, "TN_NATIVE_BODY_ARGUMENT: expected frame, topology and grounding flag");
+            const auto ground = engine->toBoolean(args[3]);
+            return callTypedBuffers<float, float, uint32_t>(
+                engine, args, {"Float32Array", "Float32Array", "Uint32Array"}, "TN_NATIVE_BODY_ARGUMENT",
+                [&](auto positions, auto joints, auto triangles) {
+                    const auto result = body::evaluate(positions, joints, triangles, ground);
+                    auto frame = engine->newObject();
+                    engine->setProperty(frame, "positions", engine->createFloat32Array(result.data(), positions.size()));
+                    engine->setProperty(frame, "joints", engine->createFloat32Array(result.data() + positions.size(), joints.size()));
+                    engine->setProperty(frame, "normals",
+                        engine->createFloat32Array(result.data() + positions.size() + joints.size(), positions.size()));
+                    return frame;
+                });
+        }));
+    engine->setProperty(
+        host, "measure", engine->newFunction("measure", [engine](void*, const std::vector<js::JSValueHandle>& args) {
+            if (args.size() != 3)
+                return fail(engine, "TN_NATIVE_BODY_ARGUMENT: expected positions, channels and tape records");
+            return callTypedBuffers<float, double, double>(
+                engine, args, {"Float32Array", "Float64Array", "Float64Array"}, "TN_NATIVE_BODY_ARGUMENT",
+                [&](auto positions, auto channels, auto records) {
+                    const auto result = body::measure(positions, channels, records);
+                    return engine->newArrayBuffer(reinterpret_cast<const uint8_t*>(result.data()),
+                                                  result.size() * sizeof(double));
+                });
+        }));
+    engine->setProperty(metahumanHost, "body", host);
 }
 
 /** The `id` and a `kind` selector, which every counting and naming call shares. */
@@ -399,8 +438,18 @@ bool initializeNativeMetaHumanBindings(js::Engine *engine) {
           }));
 
   installMhr(engine, metahumanHost);
+  installBody(engine, metahumanHost);
   engine->setProperty(nativeHost, "metahuman", metahumanHost);
   return engine->setGlobalProperty("__THREENATIVE_NATIVE__", nativeHost);
+}
+
+bool initializeNativeBodyWorkerBindings(js::Engine* engine) {
+    auto nativeHost = engine->newObject();
+    auto metahumanHost = engine->newObject();
+    installMhr(engine, metahumanHost);
+    installBody(engine, metahumanHost);
+    engine->setProperty(nativeHost, "metahuman", metahumanHost);
+    return engine->setGlobalProperty("__THREENATIVE_NATIVE__", nativeHost);
 }
 
 } // namespace mystral::metahuman

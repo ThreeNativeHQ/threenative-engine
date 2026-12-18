@@ -10,13 +10,17 @@
 // fixtures are JSON; writing a parser in C++ would test the parser instead of the rig.
 
 #include "mystral/js/engine.h"
+#include "mystral/workers/worker_thread.h"
 #include "metahuman/native_bindings.h"
+#include "runtime_scripts.h"
 
+#include <chrono>
 #include <fstream>
 #include <iostream>
 #include <memory>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -408,16 +412,71 @@ int main() {
       std::cerr << "synthetic MHR parity script is missing\n";
       return 1;
   }
+  const auto codecs = mystral::runtime_scripts::require(mystral::runtime_scripts::Script::text_codecs);
+  const std::string codecSource(codecs.data, codecs.size);
+  if (!engine->evalScript(codecSource.c_str(), "text-codecs.js")) {
+      std::cerr << "could not install text codecs for the body archive proof\n";
+      return 1;
+  }
   raw->setGlobalProperty("__tnMhrReport", raw->getGlobalProperty("__tnReport"));
   report.clear();
-  engine->evalWithResult(mhrScript.c_str(), "metahuman_mhr_proof.js");
-  if (engine->hasException() || report.find("MHR parity passed") != 0) {
+  if (!engine->evalScript(mhrScript.c_str(), "metahuman_mhr_proof.js") ||
+      engine->hasException() || report.find("MHR parity passed") != 0) {
       std::cerr << "the MHR parity script did not reach its report";
       if (engine->hasException())
           std::cerr << ": " << engine->getException();
       std::cerr << '\n';
       return 1;
   }
+  std::cout << "native metahuman " << report << '\n';
+
+  // Use the shipped worker thread and its binary-clone wire. Initialization
+  // releases only after every fit has reached the worker's startup buffer.
+  using mystral::workers::WorkerMessage;
+  using mystral::workers::WorkerThread;
+  auto requests = raw->getGlobalProperty("__tnBodyRequests");
+  const auto length = raw->toNumber(raw->getProperty(requests, "length"));
+  if (!raw->isArray(requests) || length != 21) {
+      std::cerr << "missing native body worker startup requests\n";
+      return 1;
+  }
+  WorkerThread worker(1, mhrScript);
+  for (int i = 0; i < 21; ++i) {
+      const auto wire = raw->toString(raw->getProperty(requests, std::to_string(i).c_str()));
+      worker.postMessage({wire.begin(), wire.end()});
+  }
+  worker.start();
+  std::string replies = "[";
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  int count = 0;
+  while (count < 21 && std::chrono::steady_clock::now() < deadline) {
+      if (!worker.hasMessages()) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(2));
+          continue;
+      }
+      const auto message = worker.popMessage();
+      const std::string wire(message.payload.begin(), message.payload.end());
+      if (message.type != WorkerMessage::Type::MESSAGE) {
+          std::cerr << "native body worker failed: " << wire << '\n';
+          return 1;
+      }
+      if (count++ != 0) replies += ',';
+      replies += wire;
+  }
+  worker.terminate();
+  if (count != 21 || worker.hasMessages()) {
+      std::cerr << "expected exactly 21 native body worker messages, received " << count << '\n';
+      return 1;
+  }
+  replies += ']';
+  raw->setGlobalProperty("__tnBodyReplies", raw->newString(replies.c_str()));
+  report.clear();
+  engine->evalWithResult("__tnVerifyBodyReplies(JSON.parse(__tnBodyReplies));", "metahuman_body_worker_proof.js");
+  if (engine->hasException() || report.find("body worker parity passed") != 0) {
+      std::cerr << "native body worker parity failed: " << engine->getException() << '\n';
+      return 1;
+  }
+  std::cout << "native metahuman body evaluation and tape parity passed (FMR1 and FRMA, all five tape kinds, malformed sample rejected)\n";
   std::cout << "native metahuman " << report << '\n';
   std::cout << "native metahuman DNA/state parity passed\n";
   std::cout << "native metahuman bindings passed\n";
