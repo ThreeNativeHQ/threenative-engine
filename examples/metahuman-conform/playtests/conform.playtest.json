@@ -1,0 +1,211 @@
+{
+  "name": "metahuman-conform",
+  "schemaVersion": 1,
+  "acceptanceId": "PRD-1018-AC-2",
+  "subject": "A synthetic head conforms to a scan of another topology, two synthetic photos auto-align under the 512 px silhouette IoU guard, and offscreen renders recover a known portrait look that the CPU path also recovers",
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "artifacts": {
+    "screenshots": true,
+    "console": true
+  },
+  "steps": [
+    {
+      "kind": "wait",
+      "label": "conform",
+      "waitTicks": 30,
+      "screenshot": "conform"
+    },
+    {
+      "kind": "input",
+      "label": "to-align",
+      "press": "Space",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "align",
+      "waitTicks": 30,
+      "screenshot": "align"
+    },
+    {
+      "label": "fits",
+      "release": true,
+      "timeoutMs": 240000,
+      "waitForResource": {
+        "id": "GameState",
+        "path": "cpu.done",
+        "equals": true
+      }
+    },
+    {
+      "kind": "input",
+      "label": "to-photometry",
+      "press": "Space",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "photometry",
+      "waitTicks": 30,
+      "screenshot": "photometry"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "GameState",
+        "path": "stage",
+        "equals": "photometry"
+      },
+      {
+        "id": "GameState",
+        "path": "conform.rmsMm",
+        "gte": 0,
+        "lte": 0.5,
+        "allowTrivial": "Solved once in enter, before the scenario"
+      },
+      {
+        "id": "GameState",
+        "path": "conform.maxGapMm",
+        "gte": 0,
+        "lte": 1,
+        "allowTrivial": "Solved once in enter, before the scenario"
+      },
+      {
+        "id": "GameState",
+        "path": "conform.inversions",
+        "equals": 0,
+        "allowTrivial": "Solved once in enter, before the scenario"
+      },
+      {
+        "id": "GameState",
+        "path": "conform.controlErrorCm",
+        "gte": 0,
+        "lte": 0.1,
+        "allowTrivial": "Solved once in enter, before the scenario"
+      },
+      {
+        "id": "GameState",
+        "path": "align.iou.0",
+        "gte": 0.98,
+        "allowTrivial": "Solved once in enter, before the scenario"
+      },
+      {
+        "id": "GameState",
+        "path": "align.iou.1",
+        "gte": 0.98,
+        "allowTrivial": "Solved once in enter, before the scenario"
+      },
+      {
+        "id": "GameState",
+        "path": "align.landmarkPx",
+        "gte": 0,
+        "lte": 1,
+        "allowTrivial": "Solved once in enter, before the scenario"
+      },
+      {
+        "id": "GameState",
+        "path": "align.controlErrorCm",
+        "gte": 0,
+        "lte": 0.1,
+        "allowTrivial": "Solved once in enter, before the scenario"
+      },
+      {
+        "id": "GameState",
+        "path": "align.distanceErrorMm",
+        "gte": 0,
+        "lte": 5,
+        "allowTrivial": "Solved once in enter, before the scenario"
+      },
+      {
+        "id": "GameState",
+        "path": "target.opaque",
+        "gte": 0.3,
+        "allowTrivial": "The target portrait is the first offscreen capture, which can land before the scenario starts"
+      },
+      {
+        "id": "GameState",
+        "path": "target.maxChannel",
+        "gte": 100,
+        "lte": 254,
+        "allowTrivial": "The target portrait is the first offscreen capture, which can land before the scenario starts"
+      },
+      {
+        "id": "GameState",
+        "path": "gpu.done",
+        "equals": true
+      },
+      {
+        "id": "GameState",
+        "path": "gpu.error",
+        "equals": "",
+        "allowTrivial": "Empty until the GPU fit throws"
+      },
+      {
+        "id": "GameState",
+        "path": "gpu.keyDeg",
+        "gte": 0,
+        "lte": 2
+      },
+      {
+        "id": "GameState",
+        "path": "gpu.maxError",
+        "gte": 0,
+        "lte": 0.02
+      },
+      {
+        "id": "GameState",
+        "path": "gpu.passErrors.4",
+        "gte": 0,
+        "lte": 0.004
+      },
+      {
+        "id": "GameState",
+        "path": "cpu.done",
+        "equals": true
+      },
+      {
+        "id": "GameState",
+        "path": "cpu.error",
+        "equals": "",
+        "allowTrivial": "Empty until the CPU fit throws"
+      },
+      {
+        "id": "GameState",
+        "path": "cpu.keyDeg",
+        "gte": 0,
+        "lte": 2
+      },
+      {
+        "id": "GameState",
+        "path": "cpu.maxError",
+        "gte": 0,
+        "lte": 0.02
+      },
+      {
+        "id": "GameState",
+        "path": "gpuCpu.maxDelta",
+        "gte": 0,
+        "lte": 0.02
+      },
+      {
+        "id": "GameState",
+        "path": "gpuCpu.keyDeg",
+        "gte": 0,
+        "lte": 3
+      }
+    ]
+  }
+}

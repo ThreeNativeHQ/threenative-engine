@@ -13021,7 +13021,7 @@
       ],
       "signature": "export async function solveAppearance( { … }",
       "situations": ["Match a registered front portrait using an offscreen renderer."],
-      "summary": "Fit a studio key direction and skin, lip and iris colors in five render-feedback passes. fixed visible patches over both cheeks, other skin, lip and iris, with exposure, camera and light powers held fixed. Colors are linear RGB. Azimuth turns from +Z toward +X in degrees and elevation rises toward +Y. Each pass renders probes and scores trial updates.",
+      "summary": "Fit a studio key direction and skin, lip, iris, cheek, lash and makeup colors in five render-feedback passes. fixed visible patches over both cheeks, other skin, lip and iris, with exposure, camera and light powers held fixed. Colors are linear RGB. Azimuth turns from +Z toward +X in degrees and elevation rises toward +Y. Each pass renders probes and scores trial updates. The cheek, lash and makeup controls join the fit only when `initial` has them; add patches that see each one. Makeup opacity separates from its color only where the renderer also lays a known liner color at the same opacity.",
       "supersedes": [],
       "symbol": "solveAppearance"
     },

@@ -1,0 +1,26 @@
+{
+  "name": "threenative-metahuman-conform",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "build:desktop": "node ../../packages/runtime-native/scripts/bundle.mjs --project . --entry src/game.ts --target desktop --output dist/metahuman-conform-native.js",
+    "dev": "vite",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@threenative/core": "workspace:*",
+    "@threenative/metahuman": "workspace:*",
+    "three": "catalog:"
+  },
+  "devDependencies": {
+    "@threenative/playtest": "workspace:*",
+    "@threenative/runtime-native": "workspace:*",
+    "@types/three": "0.187.0",
+    "@typescript/native": "catalog:",
+    "create-threenative": "workspace:*",
+    "typescript": "catalog:",
+    "vite": "catalog:"
+  }
+}

@@ -21,6 +21,8 @@ export {
 } from "./align/detect.js";
 export {
   type IAppearance,
+  type IAppearanceCheeks,
+  type IAppearanceMakeup,
   type IAppearanceOptions,
   solveAppearance,
 } from "./appearance/solve.js";
