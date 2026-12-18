@@ -90,3 +90,26 @@ it that lane is skipped, never passed.
 `node packages/runtime-native/scripts/verify-desktop-metahuman.mjs` builds and runs the same
 reference vectors through the native C++ backend; add `--sanitize` for the same contract under
 AddressSanitizer and UBSan in a build directory of its own.
+
+## Skin data (`@threenative/metahuman/skin`)
+
+The dermal skin data layer PRD-1010 adds alongside the expression rig: the pre-integrated d'Eon
+diffusion LUT, the 31-band spectral integrator, the cubic B-spline body-variation atlas, the LEAN
+micro-normal bake, the 3-layer and 8-layer `DataArrayTexture` packers, the 2-byte
+`(curvature, thickness)` vertex encoder, the finish/swatch schema, and the lazy Cloudflare R2
+loader that verifies every skin binary against its published SHA-256. The editable TSL shader
+that consumes them ships as generated source in each template's `src/render/character/skin.ts`.
+
+```ts
+import {
+  createDiffusionLutTexture,
+  loadMicroNormalTexture,
+  loadSoftPorcelainV1,
+  packDermisArray,
+} from "@threenative/metahuman/skin";
+
+const diffusionLut = createDiffusionLutTexture();
+const microNormal = await loadMicroNormalTexture();
+const porcelain = await loadSoftPorcelainV1();
+const dermis = packDermisArray();
+```

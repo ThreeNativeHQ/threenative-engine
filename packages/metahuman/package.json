@@ -38,6 +38,10 @@
       "threenative-native": "./dist/dna/index.js",
       "import": "./dist/dna/index.js"
     },
+    "./skin": {
+      "types": "./dist/skin/index.d.ts",
+      "import": "./dist/skin/index.js"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {

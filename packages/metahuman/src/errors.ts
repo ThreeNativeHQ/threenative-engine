@@ -20,6 +20,7 @@ export type MetaHumanErrorCode =
   | "TN_MH_DUPLICATE_ALIAS"
   | "TN_MH_PATH_ESCAPE"
   | "TN_MH_LENGTH"
+  | "TN_MH_ASSET_FETCH"
   | "TN_MH_DISPOSED"
   | "TN_MH_ABI"
   | "TN_MH_WASM_LOAD"

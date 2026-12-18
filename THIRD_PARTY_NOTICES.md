@@ -98,6 +98,37 @@ SOFTWARE.
   OpenRigLogic DNA 2.5 layout notes (`packages/metahuman/src/dna/face-dna.ts` and
   `eye-seam-fit.ts`), and no code was copied from the provenance-flagged files. No upstream binary
   assets are included.
+- Used by: `@threenative/metahuman/skin` and the starter template's generated
+  `src/render/character/skin.ts` (PRD-1010)
+- What was ported, behaviour only:
+  - `src/skin/diffusion.js`: the 129×65 RGBA16F pre-integrated d'Eon diffusion LUT (six radial
+    Gaussians over curvature 0..1.5 mm⁻¹) and the dermal direct-light model — dual-lobe GGX with
+    a narrower oil lobe and lip coating, rest-space chord backlight transmission clamped to
+    0..32 mm, grazing peach fuzz and the golden-angle chromatic shadow scatter.
+    Rebuilt in `packages/metahuman/src/skin/diffusion-lut.ts` and
+    `packages/create-threenative/templates/starter/src/render/character/skin.ts`.
+  - `src/skin/spectrum.js`: the 31-band OMLC Prahl oxy/deoxyhaemoglobin, Donner/Jensen
+    eumelanin/pheomelanin and Wyman CIE XYZ spectral integrator.
+    Rebuilt in `packages/metahuman/src/skin/spectrum.ts`.
+  - `src/skin/micro.js`, `scripts/skin/micro.mjs`, `public/studio/micro-normal.bin`: the LEAN
+    micro-normal texture synthesis, the rest-space triplanar gradient sampling with the
+    distance-skip fade and the Toksvig/LEAN variance widening.
+    Rebuilt in `packages/metahuman/src/skin/micro-normal.ts` and `skin.ts`.
+  - `src/skin/body-variation.js`: the 8×8×46³ cubic B-spline body-variation volume packed into a
+    384² atlas. Rebuilt in `packages/metahuman/src/skin/body-variation.ts`.
+  - `src/skin/texture-layers.js`, `src/skin/library.js`, `src/skin/face-map.js`: the 3-layer
+    384² dermis array, the 8-layer chest/collar overlay array, the cosine-blended library sample
+    packer and the base64 face-map codec. Rebuilt in
+    `packages/metahuman/src/skin/texture-layers.ts`.
+  - `src/skin/parameters.js`: the parameter, finish and diagnostic-view schemas, including the 16
+    complexion swatches, 7 finishes and 11 views. Rebuilt in
+    `packages/metahuman/src/skin/parameters.ts`.
+  - `src/skin/material.js`: the 2-byte `(curvature, thickness)` vertex optics encoding and the
+    `Soft Porcelain v1` (MIT) and `micro-normal.bin` Cloudflare R2 staging manifest.
+    Rebuilt in `packages/metahuman/src/skin/vertex-skin.ts` and `src/skin/r2-assets.ts`.
+- What was not ported: the face/body DNA codecs, the Epic UE package readers, the portrait studio
+  UI, and the private library content bundles. The provenance-flagged upstream files named in the
+  epic README were not opened or copied.
 
 Full upstream licence text follows.
 
@@ -123,4 +154,89 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```
+
+## Separable SSS
+
+- Upstream: <https://github.com/iryoku/separable-sss> (`SeparableSSS.h`, medium-quality kernel)
+- Licence: 2-Clause BSD, Copyright (C) 2011-2012 Jorge Jimenez and Diego Gutierrez
+- Used by: the opt-in `separableSSS` pass in `@threenative/metahuman/skin` (PRD-1010)
+- What was ported: the 17-tap medium-quality separable diffusion profile and the depth-aware
+  bilateral accumulation, transliterated to TSL in
+  `packages/metahuman/src/skin/separable-sss.ts`, which carries the full licence text and the
+  required acknowledgement below.
+- Required acknowledgement: "Uses Separable SSS. Copyright (C) 2012 by Jorge Jimenez and Diego
+  Gutierrez."
+
+Full upstream licence text follows.
+
+```
+Uses Separable SSS. Copyright (C) 2012 by Jorge Jimenez and Diego Gutierrez.
+Uses Separable SSS. Copyright (C) 2011 by Jorge Jimenez and Diego Gutierrez.
+
+Copyright (C) 2012 Jorge Jimenez (jorge@iryoku.com)
+Copyright (C) 2012 Diego Gutierrez (diegog@unizar.es)
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+   1. Redistributions of source code must retain the above copyright notice,
+      this list of conditions and the following disclaimer.
+
+   2. Redistributions in binary form must reproduce the following disclaimer
+      in the documentation and/or other materials provided with the
+      distribution:
+
+      "Uses Separable SSS. Copyright (C) 2012 by Jorge Jimenez and Diego
+       Gutierrez."
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS ``AS
+IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
+THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL COPYRIGHT HOLDERS OR CONTRIBUTORS
+BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+
+The views and conclusions contained in the software and documentation are
+those of the authors and should not be interpreted as representing official
+policies, either expressed or implied, of the copyright holders.
+
+Copyright (C) 2011 Jorge Jimenez (jorge@iryoku.com)
+Copyright (C) 2011 Diego Gutierrez (diegog@unizar.es)
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+   1. Redistributions of source code must retain the above copyright notice,
+      this list of conditions and the following disclaimer.
+
+   2. Redistributions in binary form must reproduce the following disclaimer
+      in the documentation and/or other materials provided with the
+      distribution:
+
+      "Uses Separable SSS. Copyright (C) 2011 by Jorge Jimenez and Diego
+       Gutierrez."
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS ``AS
+IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
+THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL COPYRIGHT HOLDERS OR CONTRIBUTORS
+BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+
+The views and conclusions contained in the software and documentation are
+those of the authors and should not be interpreted as representing official
+policies, either expressed or implied, of the copyright holders.
 ```

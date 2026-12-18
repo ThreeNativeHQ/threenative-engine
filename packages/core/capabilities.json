@@ -11775,6 +11775,497 @@
       "symbol": "writePosedTargets"
     },
     {
+      "aliases": [],
+      "constraints": [
+        "only non-constitution groups change; melanin, scattering and library choices are preserved"
+      ],
+      "example": "applyFinish(look, \"Oily\");",
+      "importPath": "@threenative/metahuman/skin",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["look: Record<string, number>", "key: SkinFinishKey"],
+      "signature": "export function applyFinish(look: Record<string, number>, key: SkinFinishKey): void { … }",
+      "situations": ["set a named skin finish such as Oily or Weathered on a look"],
+      "summary": "Applies a named finish in place: the surface, highlight, pore and freckle controls take the finish's values (or their defaults), while complexion, scattering, library and body groups keep what the individual already had.",
+      "supersedes": [],
+      "symbol": "applyFinish"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "the atlas is 384×384 RGBA8 with zero alpha, so its row and layer strides stay 256-byte aligned"
+      ],
+      "example": "const atlas = bodyVariationMap(); // upload as layer 2 of the dermis DataArrayTexture",
+      "importPath": "@threenative/metahuman/skin",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "signature": "export function bodyVariationMap(): Uint8Array { … }",
+      "situations": [
+        "give a character broad pigment and flush patches below the neck independent of pores"
+      ],
+      "summary": "Synthesizes the 8×8×46³ solid, repeating body-variation volume as a 384² RGBA atlas: three independent random fields filtered by a separable cubic B-spline in all three axes, with a one-texel wrapped gutter around every 46×46 slice so bilinear sampling never bleeds between tiles. It is deterministic and cached after the first call.",
+      "supersedes": [],
+      "symbol": "bodyVariationMap"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "the texture is 129×65, RGBAFormat, HalfFloatType and linearly filtered; the caller owns disposal"
+      ],
+      "example": "const lut = createDiffusionLutTexture();",
+      "importPath": "@threenative/metahuman/skin",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "signature": "export function createDiffusionLutTexture(): DataTexture { … }",
+      "situations": ["give a skin material the shared d'Eon diffusion LUT texture"],
+      "summary": "Builds the linear-filtered RGBA16F `DataTexture` the dermal shader reads for diffusion.",
+      "supersedes": [],
+      "symbol": "createDiffusionLutTexture"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "the filter is one axis of the 17-tap separable kernel; the caller supplies the UV step and owns the pass"
+      ],
+      "example": "const horizontal = createSeparableSSSDiffuseNode(diffuseTexture, { filterStep: vec2(4.8 / width, 0) });",
+      "importPath": "@threenative/metahuman/skin",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "input: TextureNode",
+        "options.filterStep: Node<\"vec2\"> | { readonly x: number; readonly y: number }",
+        "options.uvNode?: Node<\"vec2\">",
+        "options.depthLimit?: number",
+        "options.depthSlope?: number"
+      ],
+      "signature": "export function createSeparableSSSDiffuseNode( input: TextureNode, options: ISeparableSSSDiffuseOptions, ): Node<\"vec3\"> { … }",
+      "situations": [
+        "add close-up screen-space skin diffusion to an orthographic portrait post chain"
+      ],
+      "summary": "One directional 17-tap bilateral diffusion pass from Jimenez & Gutierrez: each tap mixes the neighbour's diffuse RGB toward the centre in proportion to how closely its depth matches, keeping the original specular, groom, eyes and transparency out of the blur.",
+      "supersedes": [],
+      "symbol": "createSeparableSSSDiffuseNode"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "two separable 17-tap passes, not a 17×17 kernel; the materialised first pass is owned by the node graph"
+      ],
+      "example": "const spread = createSeparableSSSNode(diffuseTexture, { pixelSize: vec2(1 / width, 1 / height) });",
+      "importPath": "@threenative/metahuman/skin",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "input: TextureNode",
+        "options.pixelSize: Node<\"vec2\"> | { readonly x: number; readonly y: number }",
+        "options.radius?: number",
+        "options.uvNode?: Node<\"vec2\">",
+        "options.depthLimit?: number",
+        "options.depthSlope?: number"
+      ],
+      "signature": "export function createSeparableSSSNode( input: TextureNode, options: ISeparableSSSNodeOptions, ): Node<\"vec3\"> { … }",
+      "situations": [
+        "blur only the diffuse light of a close-up portrait through 9.6 px of skin thickness"
+      ],
+      "summary": "Opt-in screen-space Separable SSS for close portrait framing: the diffuse channel is blurred horizontally, materialised, then blurred vertically with the same 17-tap depth-aware kernel. Accumulate diffuse only — the material's specular, hair, eyes, MSAA and overlays stay untouched.",
+      "supersedes": [],
+      "symbol": "createSeparableSSSNode"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "an odd byte length throws TN_MH_LENGTH; every pair becomes curvature in mm⁻¹ then thickness in mm"
+      ],
+      "example": "const floats = decodeSkinOptics(packed);",
+      "importPath": "@threenative/metahuman/skin",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["packed: Uint8Array"],
+      "signature": "export function decodeSkinOptics(packed: Uint8Array): Float32Array { … }",
+      "situations": [
+        "turn the packed skin optics buffer into a Float32 attribute for the dermal material"
+      ],
+      "summary": "Decodes a packed 2-byte-per-vertex buffer into the interleaved `(curvature, thicknessMm)` float pairs the shader's `skinOptics` attribute expects.",
+      "supersedes": [],
+      "symbol": "decodeSkinOptics"
+    },
+    {
+      "aliases": [],
+      "constraints": ["both bytes are integers 0..255; anything else throws TN_MH_SCHEMA"],
+      "example": "const { curvature, thicknessMm } = decodeSkinVertex(packed[0], packed[1]);",
+      "importPath": "@threenative/metahuman/skin",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["curvatureByte: number", "thicknessByte: number"],
+      "signature": "export function decodeSkinVertex(curvatureByte: number, thicknessByte: number): ISkinVertexOptics { … }",
+      "situations": ["read a packed skin optics byte pair back into physical units"],
+      "summary": "Decodes the two packed bytes back into curvature in mm⁻¹ and thickness in mm.",
+      "supersedes": [],
+      "symbol": "decodeSkinVertex"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "curvature covers 0..1.5 mm⁻¹ and thickness covers 0..32 mm; non-finite inputs throw TN_MH_NON_FINITE"
+      ],
+      "example": "const [curvatureByte, thicknessByte] = encodeSkinVertex(0.4, 4);",
+      "importPath": "@threenative/metahuman/skin",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["curvature: number", "thicknessMm: number"],
+      "signature": "export function encodeSkinVertex( curvature: number, thicknessMm: number, ): readonly [number, number] { … }",
+      "situations": [
+        "pack a character mesh's per-vertex curvature and tissue thickness into a two-byte attribute"
+      ],
+      "summary": "Encodes one vertex's `(curvature, thickness)` into the two bytes the skin optics attribute carries: byte 0 is curvature 0..1.5 mm⁻¹, byte 1 is thickness 0..32 mm. Out-of-range finite values clamp to that physical domain; a non-finite value throws rather than packing garbage.",
+      "supersedes": [],
+      "symbol": "encodeSkinVertex"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "the map is 1024×1024 RGBA8, 51.2 mm square, with slopes centered on 128 and mean squared slope 0.00865"
+      ],
+      "example": "const bytes = generateMicroNormal(); // upload as the micro-normal DataTexture",
+      "importPath": "@threenative/metahuman/skin",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "signature": "export function generateMicroNormal(): Uint8Array { … }",
+      "situations": ["bake the 1024² skin micro-normal map without scans or external assets"],
+      "summary": "Synthesizes the seamless LEAN skin micro-relief map offline: furrows, raised pore rims and fine grain, stored as RGBA8 with R/G normal slopes around 128, B cavity and A the mean squared slope length so mipmaps keep unresolved variance. Deterministic and byte-frozen.",
+      "supersedes": [],
+      "symbol": "generateMicroNormal"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "melanin and pheo are densities, depthMm is millimetres, blood is a dermal volume fraction and oxygen is 0..1"
+      ],
+      "example": "const rgb = integrateDermalSpectrum(0.05, 0.18, 0.08, 0.012, 0.76);",
+      "importPath": "@threenative/metahuman/skin",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "melanin: number",
+        "pheo: number",
+        "depthMm: number",
+        "blood: number",
+        "oxygen: number"
+      ],
+      "signature": "export function integrateDermalSpectrum( melanin: number, pheo: number, depthMm: number, blood: number, oxygen: number, ): [number, number, number] { … }",
+      "situations": [
+        "evaluate the linear sRGB absorption of a pigment and blood load across 400–700 nm"
+      ],
+      "summary": "Integrates the 31 bands through the epidermal pigment layer, the two-path dermis and the CIE XYZ colour matching functions, returning linear sRGB.",
+      "supersedes": [],
+      "symbol": "integrateDermalSpectrum"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "every texel is the double-precision integral of the published six radial Gaussians; alpha is zero"
+      ],
+      "example": "const lut = integrateDiffusionProfile();",
+      "importPath": "@threenative/metahuman/skin",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "signature": "export function integrateDiffusionProfile(): Float32Array { … }",
+      "situations": [
+        "inspect or verify the pre-integrated d'Eon diffusion table without packing it to half floats"
+      ],
+      "summary": "Integrates the six-lobe d'Eon profile over curvature 0..1.5 mm⁻¹ and cosine -1..1, returning RGBA float texels whose RGB is the signed change from Lambert.",
+      "supersedes": [],
+      "symbol": "integrateDiffusionProfile"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "the payload's byte length and SHA-256 are verified before a texture is created; the caller owns disposal"
+      ],
+      "example": "const micro = await loadMicroNormalTexture();",
+      "importPath": "@threenative/metahuman/skin",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "options.asset?: ISkinAssetEntry",
+        "options.origin?: string",
+        "options.fetcher?: SkinAssetFetcher",
+        "options.cache?: Map<string, Promise<Uint8Array>>",
+        "options.signal?: AbortSignal"
+      ],
+      "signature": "export async function loadMicroNormalTexture( options: IMicroNormalLoadOptions = { … }",
+      "situations": ["give the skin material the shared pore-slope/cavity/second-moment texture"],
+      "summary": "Lazily fetches the verified `micro-normal.bin`, wraps it in the repeating linear-mipmapped `DataTexture` the skin shader samples, and returns it. No bytes are read until called.",
+      "supersedes": [],
+      "symbol": "loadMicroNormalTexture"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "a malformed manifest entry, an HTTP failure, a byte-length mismatch and a digest mismatch each reject with a stable TN_MH_* code",
+        "nothing is fetched until called; repeated loads of the same digest share one request and one payload"
+      ],
+      "example": "const bytes = await loadSkinAsset(SKIN_ASSETS.microNormal);",
+      "importPath": "@threenative/metahuman/skin",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "asset.slug: string",
+        "asset.sha256: string",
+        "asset.bytes: number",
+        "options.origin?: string",
+        "options.fetcher?: SkinAssetFetcher",
+        "options.cache?: Map<string, Promise<Uint8Array>>",
+        "options.signal?: AbortSignal"
+      ],
+      "signature": "export async function loadSkinAsset( asset: ISkinAssetEntry, options: ISkinAssetLoadOptions = { … }",
+      "situations": [
+        "load a skin texture whose bytes must match the published SHA-256 before upload",
+        "stage micro-normal.bin or the Soft Porcelain v1 maps on Cloudflare R2"
+      ],
+      "summary": "Fetches one staged skin binary once, verifies its length and SHA-256, and caches the verified bytes by digest. A failed fetch or a digest mismatch rejects rather than returning bytes, and leaves the cache empty so a later attempt can retry.",
+      "supersedes": [],
+      "symbol": "loadSkinAsset"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "every map is verified against its published digest and byte length before resolving"
+      ],
+      "example": "const { color, gray, normal } = await loadSoftPorcelainV1();",
+      "importPath": "@threenative/metahuman/skin",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "options.assets?: ISoftPorcelainAssets",
+        "options.origin?: string",
+        "options.fetcher?: SkinAssetFetcher",
+        "options.cache?: Map<string, Promise<Uint8Array>>",
+        "options.signal?: AbortSignal"
+      ],
+      "signature": "export async function loadSoftPorcelainV1( options: ISoftPorcelainLoadOptions = { … }",
+      "situations": [
+        "load the Soft Porcelain v1 colour, gray and normal skin maps without committing binaries"
+      ],
+      "summary": "Lazily fetches and SHA-256 verifies the three Soft Porcelain v1 maps (MIT, Humanoit) from the Cloudflare R2 public cache. No bytes are read until called, and each verified payload is cached by digest.",
+      "supersedes": [],
+      "symbol": "loadSoftPorcelainV1"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "all layers are 384² and the body-variation layer defaults to `bodyVariationMap()`"
+      ],
+      "example": "const { data, size, depth } = packDermisArray({ faceMap: unpackFaceMap(stored) });",
+      "importPath": "@threenative/metahuman/skin",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "layers.stamp?: Uint8Array | Uint8ClampedArray | null",
+        "layers.faceMap?: Uint8Array | null",
+        "layers.variation?: Uint8Array | null"
+      ],
+      "signature": "export function packDermisArray(layers: IDermisLayers = { … }",
+      "situations": ["assemble the single dermis array texture the dermal shader samples"],
+      "summary": "Packs the 3-layer 384² dermis `DataArrayTexture`: layer 0 the optional dermal stamp atlas, layer 1 the three-channel face photo overlay (expanded to RGBA with opaque alpha) and layer 2 the volumetric body-variation atlas. Rows and layers are 256-byte aligned.",
+      "supersedes": [],
+      "symbol": "packDermisArray"
+    },
+    {
+      "aliases": [],
+      "constraints": ["the byte layout is the frozen 129×65 RGBA16F table; alpha stays zero"],
+      "example": "const data = packDiffusionLut(); // Uint16Array of 129 * 65 * 4 half floats",
+      "importPath": "@threenative/metahuman/skin",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "signature": "export function packDiffusionLut(): Uint16Array { … }",
+      "situations": ["upload the pre-integrated d'Eon diffusion lookup as a half-float texture"],
+      "summary": "Packs the 129×65 RGBA16F diffusion LUT the shader samples: cosine on x, sqrt-scaled curvature on y, one RGB band per channel.",
+      "supersedes": [],
+      "symbol": "packDiffusionLut"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "the payload must be exactly 384×384×3 bytes; encoding never touches a platform base64 global"
+      ],
+      "example": "const stored = packFaceMap(new Uint8Array(384 * 384 * 3));",
+      "importPath": "@threenative/metahuman/skin",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["data: Uint8Array"],
+      "signature": "export function packFaceMap(data: Uint8Array): string { … }",
+      "situations": [
+        "store a face photo pigment/cavity/roughness map inside a project look document"
+      ],
+      "summary": "Packs the 384² three-channel face photo map (pigment absorption, red chroma, roughness) into a portable base64 string, so the stored look carries no binary asset.",
+      "supersedes": [],
+      "symbol": "packFaceMap"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "all three maps are square RGBA buffers of `size`; overlap is 2..size/2 and the output side is `size - overlap`"
+      ],
+      "example": "const sample = packLibrarySample(color, gray, normal, 2048, 144);",
+      "importPath": "@threenative/metahuman/skin",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "color: Uint8Array",
+        "gray: Uint8Array",
+        "normal: Uint8Array",
+        "size: number",
+        "overlap: number"
+      ],
+      "signature": "export function packLibrarySample( color: Uint8Array, gray: Uint8Array, normal: Uint8Array, size: number, overlap: number, ): IPackedLibrarySample { … }",
+      "situations": [
+        "build the repeating two-layer library detail texture from a color, gray and normal photo"
+      ],
+      "summary": "Packs a 2048² Soft Porcelain library sample, overlap-blended at the opposite edges in both directions, into a two-layer texel block: layer 0 holds sRGB colour plus roughness, layer 1 holds the authored normal slopes and a second derivative from the gray map. The returned mean carries the six channel averages the shader calibrates against.",
+      "supersedes": [],
+      "symbol": "packLibrarySample"
+    },
+    {
+      "aliases": [],
+      "constraints": ["the result is exactly `2 × vertices.length` bytes in vertex order"],
+      "example": "const packed = packSkinOptics([{ curvature: 0.4, thicknessMm: 4 }]);",
+      "importPath": "@threenative/metahuman/skin",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["vertices: readonly ISkinVertexOptics[]"],
+      "signature": "export function packSkinOptics(vertices: readonly ISkinVertexOptics[]): Uint8Array { … }",
+      "situations": [
+        "build the 2-byte-per-vertex skin optics attribute buffer for a character mesh"
+      ],
+      "summary": "Packs one vertex's optics into a tightly interleaved `Uint8Array` of two bytes per vertex, the buffer layout a custom `skinOptics` attribute uploads.",
+      "supersedes": [],
+      "symbol": "packSkinOptics"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "every plane carries width × height × 4 bytes; duplicate keys, empty input and oversized sides throw"
+      ],
+      "example": "const { data, size, depth } = packTextureLayers(layers);",
+      "importPath": "@threenative/metahuman/skin",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["layers: readonly ISkinLayerSource[]", "maxSize: number"],
+      "signature": "export function packTextureLayers( layers: readonly ISkinLayerSource[], maxSize: number = SKIN_LIBRARY_MAX_SIZE, ): IPackedSkinLayers { … }",
+      "situations": [
+        "upload the eight chest and collar overlay maps as one DataArrayTexture and one sampler"
+      ],
+      "summary": "Packs several RGBA8 planes into one same-size `DataArrayTexture` payload, scaling each plane to the largest side (nearest-neighbour, deterministic) and recording its layer index. One array sampler carries every chest, collar and underlay map, keeping the fragment texture-unit count low.",
+      "supersedes": [],
+      "symbol": "packTextureLayers"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "every control id is present in the result; out-of-range values clamp and non-finite values fall back"
+      ],
+      "example": "const look = readSkin(savedLook);",
+      "importPath": "@threenative/metahuman/skin",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["look: Readonly<Record<string, number | undefined>>"],
+      "signature": "export function readSkin(look: Readonly<Record<string, number | undefined>>): ISkinLook { … }",
+      "situations": ["normalize a saved or partial skin look before feeding uniforms"],
+      "summary": "Reads a partial or older look into the complete schema: unknown numbers clamp to the control's bounds, non-finite values fall back to the default, and the integer-only controls round.",
+      "supersedes": [],
+      "symbol": "readSkin"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "`red` is the swatch's linear red channel; at default settings the gain is the identity"
+      ],
+      "example": "const gain = spectralGain(readSkin(look), new Color(look.skin).r);",
+      "importPath": "@threenative/metahuman/skin",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "settings.skinMelanin: number",
+        "settings.skinPheo: number",
+        "settings.skinEpidermis: number",
+        "settings.skinWarmth: number",
+        "settings.skinOlive: number",
+        "settings.skinBlood: number",
+        "settings.skinOxygen: number",
+        "red: number"
+      ],
+      "signature": "export function spectralGain( settings: ISkinPigmentSettings, red: number, ): [number, number, number] { … }",
+      "situations": [
+        "shift a skin swatch's complexion by melanin, blood and undertone without baking a new texture"
+      ],
+      "summary": "Spectral gain relative to the selected swatch, so a 16-swatch palette keeps its own albedo while melanin, blood and undertone shift absorption. At default settings the result is exactly `[1, 1, 1]` for every swatch; extra chroma is compressed in log space as optical depth grows, avoiding orange clipping and the inverse blue cast at the light end.",
+      "supersedes": [],
+      "symbol": "spectralGain"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "a wrong string length, malformed base64 or decoded length mismatch throws TN_MH_SCHEMA"
+      ],
+      "example": "const pixels = unpackFaceMap(stored);",
+      "importPath": "@threenative/metahuman/skin",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["value: string"],
+      "signature": "export function unpackFaceMap(value: string): Uint8Array { … }",
+      "situations": ["restore the 384² face photo pigment map from a saved look"],
+      "summary": "Reverses {@link packFaceMap}, refusing a wrong length or a malformed base64 payload.",
+      "supersedes": [],
+      "symbol": "unpackFaceMap"
+    },
+    {
       "aliases": ["pick up item"],
       "constraints": ["add the area to the physics context before stepping the world"],
       "deprecated": [

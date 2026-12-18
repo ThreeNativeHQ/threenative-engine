@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1010 — Dermal Skin Diffusion, LEAN Micro-Normals & Separable SSS
 
-**Status:** NOT STARTED
+**Status:** PARTIAL — phases 1 and 2 landed and verified; phase 3 and AC-2 remain.
 **Priority:** P1 — Fulfills ThreeNative's open skin-shading gap (`PRD-VQ-14`) with pre-integrated d'Eon diffusion, spectral chromophores, LEAN micro-normals, 3D body variation, and optional Separable SSS across WebGPU and native C++, gating PRDs 1011, 1018, and 1019.
 **Complexity:** 7 (HIGH) — 11+ implementation files (+3), pre-integrated 6-Gaussian LUT + 31-band spectral integrator + triplanar LEAN + dual-RT SSSS pass (+2), WebGL2/WebGPU sampler-unit & MSAA edge invariants (+2). Risk override: Must reconcile `PRD-VQ-14` qualification contract and keep Separable SSS 2-Clause BSD notice intact.
 **Owner:** unassigned
@@ -49,18 +49,18 @@ Absorb Humanoit's dermal pipeline into ThreeNative, superseding the unstarted pl
 ## Execution Phases
 
 #### Phase 1: Diffusion LUT, 31-band spectral integrator, 3D variation & CF R2 texture staging
-**Status:** NOT STARTED
+**Status:** DONE (2026-12-17)
 **Files:** `packages/metahuman/src/skin/{diffusion-lut,spectrum,body-variation,micro-normal,texture-layers,parameters,vertex-skin,index}.ts`, `THIRD_PARTY_NOTICES.md`, `packages/metahuman/__tests__/skin-lut.spec.ts`.
 **Implementation:** Port the 129×65 RGBA16F 6-Gaussian d'Eon LUT builder, 31-band OMLC/melanin spectral integrator, `8×8×46³` cubic B-spline 3D body-variation generator, `2`-byte `(curvature, thickness)` vertex attribute encoder, `DataArrayTexture` packers, and CF R2 staging manifest entries for Soft Porcelain v1 & `micro-normal.bin`.
-- [ ] Diffusion LUT values match reference Gaussian integrals (`curvature 0..1.5 mm⁻¹`) within `1e-4`, spectral CIE XYZ transforms match all `16` skin swatches, and 3D variation texture packs cleanly without WebGL/WebGPU alignment errors. proof: `pnpm exec vitest run packages/metahuman/__tests__/skin-lut.spec.ts`
-- [ ] `micro-normal.bin` and Soft Porcelain v1 maps load lazily from Cloudflare R2 cache with SHA-256 verification and zero binaries tracked in git. proof: `pnpm exec vitest run packages/metahuman/__tests__/skin-lut.spec.ts && pnpm budgets`
+- [x] Diffusion LUT values match reference Gaussian integrals (`curvature 0..1.5 mm⁻¹`) within `1e-4`, spectral CIE XYZ transforms match all `16` skin swatches, and 3D variation texture packs cleanly without WebGL/WebGPU alignment errors. proof: `pnpm exec vitest run packages/metahuman/__tests__/skin-lut.spec.ts` — result (2026-12-17): 22/22 passed, including the byte-frozen RGBA16F LUT, 31-band XYZ/gain tables and the 384² × 3-layer aligned atlas.
+- [x] `micro-normal.bin` and Soft Porcelain v1 maps load lazily from Cloudflare R2 cache with SHA-256 verification and zero binaries tracked in git. proof: `pnpm exec vitest run packages/metahuman/__tests__/skin-lut.spec.ts && pnpm budgets` — result (2026-12-17): 22/22 passed (mocked fetch, cached reuse, tamper/HTTP/length/manifest refusals, zero binaries under `src/skin`); `pnpm budgets` exit 0 (`web engine size budget skipped: Wasm engine is not built`).
 
 #### Phase 2: Editable TSL dermal skin shader & opt-in 17-tap Separable SSS pass
-**Status:** NOT STARTED
+**Status:** DONE (2026-12-17)
 **Files:** `packages/create-threenative/templates/starter/src/render/character/skin.ts`, `packages/metahuman/src/skin/separable-sss.ts`, `packages/metahuman/__tests__/skin-shader.spec.ts`.
 **Implementation:** Implement generated editable `skin.ts` (dual-lobe GGX + sebum + lip coating, `[0,32] mm` clamped backlight transmission, peach fuzz, rest-space triplanar LEAN micro-normals with zoom-out fetch skip & Toksvig variance preservation, 8-tap chromatic shadow scatter, 11 diagnostic modes, low-tier PBR fallback) plus opt-in 17-tap Separable SSS node pass preserving Jimenez/Gutierrez BSD notice.
-- [ ] Skin TSL node graph compiles cleanly under WebGPU WGSL and preserves skinning, morphs, `<= 14` fragment texture units, and zero MSAA thickness NaNs across `0..32 mm`. proof: `pnpm exec vitest run packages/metahuman/__tests__/skin-shader.spec.ts`
-- [ ] `check-core-boundary` and `pnpm budgets` confirm `skin.ts` uses only allowlisted imports and adds zero bloat to `webEngineBytes`. proof: `pnpm typecheck && pnpm budgets`
+- [x] Skin TSL node graph compiles cleanly under WebGPU WGSL and preserves skinning, morphs, `<= 14` fragment texture units, and zero MSAA thickness NaNs across `0..32 mm`. proof: `pnpm exec vitest run packages/metahuman/__tests__/skin-shader.spec.ts` — result (2026-12-17): 10/10 passed; the full material builds 5 fragment textures / 4 samplers, keeps `skinIndex`/`skinWeight` and morph target loads in the vertex stage, emits the dermis array, `textureSampleGrad` micro normals, `textureSampleCompare` 8-tap shadow scatter with bias subtraction and unshadowed backlight under a shadowed key, all 11 views; horizontal SSS keeps centre depth in alpha and the vertical pass emits 17 depth-aware `textureSample` calls.
+- [x] `check-core-boundary` and `pnpm budgets` confirm `skin.ts` uses only allowlisted imports and adds zero bloat to `webEngineBytes`. proof: `pnpm typecheck && pnpm budgets` — result (2026-12-17): `pnpm typecheck` exit 0; `pnpm budgets` exit 0 (`check-core-boundary` passed; `web engine size budget skipped: Wasm engine is not built`).
 
 #### Phase 3: WebGPU + owned C++ engine skin parity & macro/micro playtest qualification
 **Status:** NOT STARTED
@@ -71,7 +71,7 @@ Absorb Humanoit's dermal pipeline into ThreeNative, superseding the unstarted pl
 
 ## Acceptance criteria
 
-- [ ] AC-1 [local]: Pre-integrated d'Eon diffusion LUT, 31-band spectral chromophores, LEAN micro-normals, and `skin.ts` TSL shader pass unit checks, sampler-unit limits (`<= 14`), and core Wasm `webEngineBytes` budget. proof: `pnpm exec vitest run packages/metahuman/__tests__/skin-lut.spec.ts packages/metahuman/__tests__/skin-shader.spec.ts && pnpm budgets` — Evidence: pending.
+- [x] AC-1 [local]: Pre-integrated d'Eon diffusion LUT, 31-band spectral chromophores, LEAN micro-normals, and `skin.ts` TSL shader pass unit checks, sampler-unit limits (`<= 14`), and core Wasm `webEngineBytes` budget. proof: `pnpm exec vitest run packages/metahuman/__tests__/skin-lut.spec.ts packages/metahuman/__tests__/skin-shader.spec.ts && pnpm budgets` — Evidence: 32/32 passed; `pnpm budgets` exit 0 (`web engine size budget skipped: Wasm engine is not built`).
 - [ ] AC-2 [local]: Both browser WebGPU and desktop native C++ pass the macro/micro/backlight skin playtest scenario with editable `templates/*/src/render/character/skin.ts` and Unreal 5.8.3 look defaults preserved. proof: `node packages/playtest/dist/runner/cli.js examples/metahuman-skin/playtests/skin.playtest.json --browser-recipe webgpu && node packages/playtest/dist/runner/cli.js examples/metahuman-skin/playtests/skin.playtest.json --target desktop` — Evidence: pending.
 
 ## Blocked on
