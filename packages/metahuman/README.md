@@ -627,3 +627,17 @@ Configure with `-DTN_ENABLE_CLOTH_BAKE_CUDA=ON` for GPU queries. Set
 `CMAKE_CUDA_ARCHITECTURES` to your device's compute capability without its decimal point
 (`75` on an RTX 2080) and set `CMAKE_CUDA_COMPILER` if nvcc is outside PATH. The audit uses
 the threaded CPU BVH when built without CUDA or when the CUDA driver/device is unavailable.
+
+### Lip contours and material maps
+
+Import `traceLipPixels` and `exportLipMaps` from
+`@threenative/metahuman/head/lips`. Pass the detector a tight RGBA8 mouth crop
+with both corners visible. It returns `open`, confidence and four paths in
+top-left-origin crop pixels. The inner paths coincide at the contact line
+when the mouth is closed.
+
+Pass the exporter a decoded 512×256 RGBA8 detail chart and its source label
+(`"photo"` or `"generated"`). The channels store height, pigment variation,
+roughness and wetness in that order. The ZIP contains five linear PNGs,
+including a tangent-space +Y normal, and `material.json` describing how to
+read the maps. It contains only material data derived from the chart.

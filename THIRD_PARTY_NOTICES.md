@@ -694,6 +694,8 @@ and makeup painters. The eyelash pigment model is an independent implementation.
 The Humanoit MIT notice above covers PRD-1008's TypeScript adaptations of
 Humanoit commit `577032eaa`. These include the anatomical crowns, bite-plane
 contact, gingival contact, jaw and tongue fitting, enamel atlas and crown shadows.
+The notice also covers chromatic mouth-crop detection from `src/lips/detect.js`
+and the lip material ZIP export from `src/lips/export.js`.
 
 ## Humanoit (scan conform and photo auto-align)
 

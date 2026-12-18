@@ -91,6 +91,10 @@
     "./clothing/bake": {
       "types": "./dist/clothing/bake/index.d.ts",
       "import": "./dist/clothing/bake/index.js"
+    },
+    "./head/lips": {
+      "types": "./dist/head/lips/index.d.ts",
+      "import": "./dist/head/lips/index.js"
     }
   },
   "publishConfig": {

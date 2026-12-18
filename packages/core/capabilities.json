@@ -17619,6 +17619,46 @@
     },
     {
       "aliases": [],
+      "constraints": [
+        "provide a 512×256 chart with height, pigment variation, roughness and wetness in RGBA order"
+      ],
+      "example": "const zip = exportLipMaps(detailChart, \"generated\");",
+      "importPath": "@threenative/metahuman/head/lips",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["detail: Uint8Array", "source: \"photo\" | \"generated\""],
+      "signature": "export function exportLipMaps(detail: Uint8Array, source: \"photo\" | \"generated\"): Uint8Array { … }",
+      "situations": ["share numerical lip surface maps for offline material authoring"],
+      "summary": "Package the decoded RGBA8 lip-detail chart as five linear PNGs and material.json.",
+      "supersedes": [],
+      "symbol": "exportLipMaps"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "both corners must be visible and the lip pigment must contrast with surrounding skin"
+      ],
+      "example": "const { open, upper, innerUpper, innerLower, lower } = traceLipPixels(mouthCrop);",
+      "importPath": "@threenative/metahuman/head/lips",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "options.width: number",
+        "options.height: number",
+        "options.data: Uint8Array | Uint8ClampedArray"
+      ],
+      "signature": "export function traceLipPixels( { … }",
+      "situations": ["detect lip contours from a tight mouth crop without a face landmark model"],
+      "summary": "Trace the outer lip rims and the open aperture or closed contact line in an RGBA8 mouth crop.",
+      "supersedes": [],
+      "symbol": "traceLipPixels"
+    },
+    {
+      "aliases": [],
       "constraints": [],
       "example": "const atlas = await bakeCreatorEye(device, { side: 1, pattern: 2 });",
       "importPath": "@threenative/metahuman/head/portrait",

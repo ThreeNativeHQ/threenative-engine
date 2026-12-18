@@ -22,6 +22,7 @@ export default defineConfig({
     "src/studio/index.ts",
     "src/conform/scan-worker.ts",
     "src/clothing/bake/index.ts",
+    "src/head/lips/index.ts",
   ],
   format: ["esm"],
   target: "es2022",

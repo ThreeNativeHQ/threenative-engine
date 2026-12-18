@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1008 — Procedural 28-Crown Dentition, Occlusion & Lip Relief
 
-**Status:** PARTIAL — TypeScript dentition and oral surface wave. Browser and native playtests and personal lip mapping remain.
+**Status:** PARTIAL — TypeScript dentition and oral surface wave. Chromatic lip-crop detection and lip-map ZIP export are implemented. Browser and native playtests and the remaining personal lip mapping work are open.
 **Priority:** P2 — Delivers procedural 28-crown anatomical dentition, runtime jaw-occlusion/tongue fitting, and personal lip contour/relief unwrapping on top of PRD-1007.
 **Complexity:** 6 (MEDIUM) — 11+ files (+3), 128×128 triangle-triangle bite occlusion + 31-column lip-map solver (+2), MediaPipe vision + optional external relief hook (+1). Risk override: none.
 **Owner:** unassigned
@@ -69,15 +69,15 @@ Split cleanly along [Charter §5b](../../architecture/CHARTER.md) into mechanism
   Deferred by the wave brief. The later runtime wave owns the oral example, browser and desktop captures, and visual judgment.
 
 #### Phase 3: Lip contour detector, 23-station solver & `lip1:` surface unwrapper
-**Status:** NOT STARTED — Personal lip mapping is assigned to a later wave.
+**Status:** PARTIAL — Chromatic mouth-crop detection and ZIP export are verified. Landmark detection, contour fitting and chart extraction remain open.
 **Files:** `packages/metahuman/src/head/lips/{detect,fit-projection,fit,map,registration,surface,preview,export,recipe,index}.ts`, `packages/metahuman/__tests__/lips-fit-map.spec.ts`.
 **Implementation:** Port portrait MediaPipe + chromatic mouth-crop detector with 31-column rim refinement, 23-station orthographic contour solver with 4-pose `motionGuard`, 512×256 `lip1:` unwrap/registration/surface decomposition, 3-pass closed-loop color refiner, optional `ILipReliefProvider` high-pass hook, and PNG+JSON ZIP exporter.
-- [ ] Synthetic open-mouth and closed-mouth test crops trigger chromatic detection (`open` classification accurate without splitting on teeth), converge lip sliders without folds across 4 `motionGuard` poses, and produce valid `lip1:` 512×256 RGBA8 buffers. proof: `pnpm exec vitest run packages/metahuman/__tests__/lips-fit-map.spec.ts`
-  Deferred to the personal lip mapping wave.
-- [ ] ZIP export contains valid `height.png`, `+Y` `normal.png`, `pigment-variation.png`, `roughness.png`, `wetness.png`, and `material.json` with zero source photo bytes. proof: `pnpm exec vitest run packages/metahuman/__tests__/lips-fit-map.spec.ts`
-  Deferred to the personal lip mapping wave.
+- [x] Synthetic open-mouth and closed-mouth crops trigger chromatic detection with one aperture across neutral teeth in either or both jaws and a closed contact line despite gloss. proof: `pnpm exec vitest run packages/metahuman/__tests__/lips-fit-map.spec.ts` — 9 passed, 7 detector cases.
+- [ ] Lip sliders converge without folds across 4 `motionGuard` poses and personal lip crops produce valid `lip1:` 512×256 RGBA8 buffers. proof: `pnpm exec vitest run packages/metahuman/__tests__/lips-fit-map.spec.ts`
+  The remaining personal lip mapping wave owns MediaPipe, contour fitting, surface estimation and the `lip1:` codec.
+- [x] ZIP export contains valid `height.png`, `+Y` `normal.png`, `pigment-variation.png`, `roughness.png`, `wetness.png`, and `material.json` with zero source photo bytes. proof: `pnpm exec vitest run packages/metahuman/__tests__/lips-fit-map.spec.ts` — 9 passed, 2 archive cases.
 
 ## Acceptance criteria
 
 - [ ] AC-1 [local]: 28-crown dentition + 128² occlusal clearance + tongue corridor + 512² enamel glTF baker + `teeth.ts` TSL shader pass unit checks and render non-clipping jaws in browser WebGPU and native desktop playtests. proof: `pnpm exec vitest run packages/metahuman/__tests__/dentition.spec.ts packages/metahuman/__tests__/enamel-export.spec.ts && node packages/playtest/dist/runner/cli.js examples/metahuman-oral/playtests/oral.playtest.json --target desktop` — Unit coverage passes for the TypeScript wave (7 tests). The later runtime wave owns browser and desktop playtests.
-- [ ] AC-2 [local]: Personal lip detector (`MediaPipe` + chromatic fallback), contour solver, and `lip1:` surface estimator pass roundtrip and ZIP export verification cleanly. proof: `pnpm exec vitest run packages/metahuman/__tests__/lips-fit-map.spec.ts && pnpm typecheck && pnpm budgets` — Deferred to the personal lip mapping wave.
+- [ ] AC-2 [local]: Personal lip detector (`MediaPipe` + chromatic fallback), contour solver, and `lip1:` surface estimator pass roundtrip and ZIP export verification cleanly. proof: `pnpm exec vitest run packages/metahuman/__tests__/lips-fit-map.spec.ts && pnpm typecheck && pnpm budgets` — Chromatic detection and ZIP export pass. MediaPipe, contour fitting, surface estimation and `lip1:` roundtrip remain for the personal lip mapping wave.
