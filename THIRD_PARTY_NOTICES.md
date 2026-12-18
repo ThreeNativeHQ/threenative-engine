@@ -666,3 +666,10 @@ Science, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/
 The builder derives an atlas from 13 bones in the [BodyParts3D release](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/download.html)
 by welding, simplifying, registering to the scleral midpoint, and quantizing.
 The caller supplies the source meshes or derived atlas.
+
+## Humanoit (articulated extremities, PRD-1009)
+
+The Humanoit MIT notice above applies to the extremity controls, mirrored
+gestures, capture conversion, digit frames, plantar and interdigital contact,
+local normal recomputation, dorsal vein and tendon chart data, disk occlusion,
+nail geometry and viewport subdivision adapted from commit `577032eaa`.

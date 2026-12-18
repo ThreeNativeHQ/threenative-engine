@@ -63,7 +63,11 @@
       "types": "./dist/head/index.d.ts",
       "import": "./dist/head/index.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./extremities": {
+      "types": "./dist/extremities/index.d.ts",
+      "import": "./dist/extremities/index.js"
+    }
   },
   "publishConfig": {
     "access": "public"

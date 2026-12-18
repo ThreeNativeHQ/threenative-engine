@@ -14,6 +14,7 @@ export default defineConfig({
     "src/hair/native.ts",
     "src/hair/mesh-worker.ts",
     "src/head/index.ts",
+    "src/extremities/index.ts",
   ],
   format: ["esm"],
   target: "es2022",

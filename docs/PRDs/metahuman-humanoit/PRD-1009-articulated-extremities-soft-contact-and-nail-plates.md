@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1009 — Articulated Extremities, Soft Contact & Raised Nail Plates
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS (2026-12-18) — Phases 1–2 TypeScript verified. Phase 3 ships in a later wave.
 **Priority:** P2 — Absorbs articulated hand/foot sculpting, virtual lesser-toe DIP & plantar/interdigital soft contact, dorsal veins/tendons, and raised fingernails/toenails with viewport-only local subdivision.
 **Complexity:** 7 (HIGH) — 11+ implementation files (+3), unilateral BVH interdigital soft contact + virtual DIP + quadratic-bed nail generation (+2), shared vertex-attribute GPU packing + viewport-only subdivision isolation (+2). Risk override: Must strictly keep adaptive nail-seat/toe subdivision out of simulation/export base vertex IDs.
 **Owner:** unassigned
@@ -51,21 +51,21 @@ Absorb all extremity mechanics into `@threenative/metahuman/extremities` (`packa
 ## Execution Phases
 
 #### Phase 1: Digit articulation, virtual lesser-toe DIP, soft contact & measurement sculpting
-**Status:** NOT STARTED
-**Files:** `packages/metahuman/src/extremities/{index,controls,angles,capture,captured-toes,lift,relax,rest-profile,sculpt,finger-shape,toe-sections,measure,outline,folds,foot-rig,foot-contact,toe-contact,pads,wrist-relief,digit-presets,local-normals}.ts`, `packages/metahuman/__tests__/extremities-contact.spec.ts`.
+**Status:** DONE (2026-12-18) — welded TypeScript articulation, sculpt, contact and local normals.
+**Files:** `packages/metahuman/src/extremities/{index,controls,angles,capture,captured-toes,lift,relax,rest-profile,sculpt,finger-shape,toe-sections,measure,outline,folds,foot-rig,foot-contact,toe-contact,pads,wrist-relief,digit-presets,local-normals}.ts`, `packages/metahuman/__tests__/extremities-contact.spec.ts` — 10/10 passed..
 **Implementation:** Port hand/foot controls, neighbor splay, virtual lesser-toe DIP flexion, 8-zone plantar floor crush, unilateral BVH adjacent-toe contact, wrist relief, medial-axis/6-station digit sculpt, `0.012 mm` measurement inverter, and 2-ring `localNormals`.
-- [ ] Unilateral BVH adjacent-toe contact prevents mesh interpenetration under extreme `toeCurl`/`toeGather`, plantar compression preserves sole ground contact (`minY >= 0`), and `solveMeasurement` converges within `<= 0.012 mm`. proof: `pnpm exec vitest run packages/metahuman/__tests__/extremities-contact.spec.ts`
-- [ ] 2-ring `localNormals` matches full-mesh normal recomputation on modified hand/foot vertices to `<= 1e-5`. proof: `pnpm exec vitest run packages/metahuman/__tests__/extremities-contact.spec.ts`
+- [x] Unilateral BVH adjacent-toe contact prevents mesh interpenetration under extreme `toeCurl`/`toeGather`, plantar compression preserves sole ground contact (`minY >= 0`), and `solveMeasurement` converges within `<= 0.012 mm`. proof: `pnpm exec vitest run packages/metahuman/__tests__/extremities-contact.spec.ts` — 10/10 passed.
+- [x] 2-ring `localNormals` matches full-mesh normal recomputation on modified hand/foot vertices to `<= 1e-5`. proof: `pnpm exec vitest run packages/metahuman/__tests__/extremities-contact.spec.ts` — 10/10 passed.
 
 #### Phase 2: Dorsal tendons/veins, Bunnell toe occlusion & raised finger/toe nail plates
-**Status:** NOT STARTED
-**Files:** `packages/metahuman/src/extremities/{foot-detail,dorsal-contours,lateral-relief,foot-veins,hand-detail,hand-landmarks,hand-veins,toe-occlusion,nails,nail-bed,nail-contact,nail-controls,nail-seat,toe-plates,toe-refinement,finger-nail-fit,finger-nail-plate,finger-nail-overlap,finger-cuticle,finger-nails}.ts`, `packages/metahuman/__tests__/extremities-nails.spec.ts`.
+**Status:** DONE (2026-12-18) — headless dorsal fields, posed nail plates and owned viewport buffers.
+**Files:** `packages/metahuman/src/extremities/{foot-detail,dorsal-contours,lateral-relief,foot-veins,hand-detail,hand-landmarks,hand-veins,toe-occlusion,nails,nail-bed,nail-contact,nail-controls,nail-seat,toe-plates,toe-refinement,finger-nail-fit,finger-nail-plate,finger-nail-overlap,finger-cuticle,finger-nails}.ts`, `packages/metahuman/__tests__/extremities-nails.spec.ts` — 4/4 passed..
 **Implementation:** Implement 29 foot + 6 hand cubic-Hermite dorsal vein builders, disjoint hand/foot vertex-attribute sharing, Bunnell `32³` `toeOcclusion`, canonical 10-digit nail beds, 64-seg fingernails, 56-seg quadratic-bed toenails tracking pose deformations (`fitLivingFold`), `MeshBVH` skin-overlap validator, and strictly viewport-only 1-/2-level nail-seat/toe-rounding subdivision.
-- [ ] Raised fingernails and quadratic-bed toenails pass `MeshBVH` zero-overlap checks across sculpted digit dimensions and flexed poses, and keep `<= 0.10 mm` bed clearance. proof: `pnpm exec vitest run packages/metahuman/__tests__/extremities-nails.spec.ts`
-- [ ] Viewport-only nail-seat subdivision leaves base simulation/export vertex counts and indices invariant (`54,412` / MHR counts unchanged). proof: `pnpm exec vitest run packages/metahuman/__tests__/extremities-nails.spec.ts`
+- [x] Raised fingernails and quadratic-bed toenails pass `MeshBVH` zero-overlap checks across sculpted digit dimensions and flexed poses, and keep `<= 0.10 mm` bed clearance. proof: `pnpm exec vitest run packages/metahuman/__tests__/extremities-nails.spec.ts` — 4/4 passed.
+- [x] Viewport-only nail-seat subdivision leaves base simulation/export vertex counts and indices invariant (`54,412` / MHR counts unchanged). proof: `pnpm exec vitest run packages/metahuman/__tests__/extremities-nails.spec.ts` — 4/4 passed.
 
 #### Phase 3: Editable TSL extremity/nail shaders, portable enamel bake & dual-platform playtest
-**Status:** NOT STARTED
+**Status:** DEFERRED — generated TSL, portable enamel baking and native/browser playtests are assigned to a later wave.
 **Files:** `packages/create-threenative/templates/starter/src/render/character/extremities.ts`, `packages/metahuman/src/extremities/{foot-skin,hand-skin,hand-color,toe-enamel,finger-nail-film,enamel-light}.ts`, `examples/metahuman-extremities/`.
 **Implementation:** Author generated TSL shader hooks for analytical Jacobian veins, lateral/ankle slopes, Beer-Lambert keratin transmission + 128² profilometry normal/roughness, `palmPhase` bounce, `nailContact` pad occlusion, `enamel-light` catchlights, and `portableNailFilm` glTF baking; prove on WebGPU and desktop host.
 - [ ] Template lint (`check-core-boundary`), typecheck, and `pnpm budgets` pass cleanly after adding `extremities.ts`. proof: `pnpm typecheck && pnpm budgets`
@@ -73,5 +73,5 @@ Absorb all extremity mechanics into `@threenative/metahuman/extremities` (`packa
 
 ## Acceptance criteria
 
-- [ ] AC-1 [local]: Articulated hands/feet, virtual lesser-toe DIP, unilateral BVH toe contact, raised fingernails/toenails, and viewport-only nail-seat subdivision pass all geometric and invariant checks with zero base-topology mutation. proof: `pnpm exec vitest run packages/metahuman/__tests__/extremities-contact.spec.ts packages/metahuman/__tests__/extremities-nails.spec.ts` — Evidence: pending.
-- [ ] AC-2 [local]: Generated `extremities.ts` TSL shader (veins, analytical contours, keratin transmission, nail-groove AO, studio catchlights) and portable glTF nail bake pass both WebGPU and desktop native playtests. proof: `node packages/playtest/dist/runner/cli.js examples/metahuman-extremities/playtests/extremities.playtest.json --target desktop && pnpm budgets` — Evidence: pending.
+- [x] AC-1 [local]: Articulated hands/feet, virtual lesser-toe DIP, unilateral BVH toe contact, raised fingernails/toenails, and viewport-only nail-seat subdivision pass all geometric and invariant checks with zero base-topology mutation. proof: `pnpm exec vitest run packages/metahuman/__tests__/extremities-contact.spec.ts packages/metahuman/__tests__/extremities-nails.spec.ts` — Evidence: 14/14 passed across both specs, including bilateral fan and palm/sole sculpt regressions.
+- [ ] AC-2 [local]: Generated `extremities.ts` TSL shader (veins, analytical contours, keratin transmission, nail-groove AO, studio catchlights) and portable glTF nail bake pass both WebGPU and desktop native playtests. proof: `node packages/playtest/dist/runner/cli.js examples/metahuman-extremities/playtests/extremities.playtest.json --target desktop && pnpm budgets` — Evidence: deferred with Phase 3.

@@ -387,3 +387,27 @@ directory with `pnpm exec tsx packages/metahuman/scripts/build-skull-atlas.mjs
 <obj-directory> <atlas.json>`. Use `--check <atlas.json>` to validate an atlas
 without rebuilding it. The atlas derives from BodyParts3D, © The Database Center
 for Life Science, CC BY 4.0.
+
+## Articulated extremities
+
+Import from `@threenative/metahuman/extremities`. Supply digit charts with
+welded vertex IDs, proximal-to-distal joint centers, and dorsal directions.
+Use `momentumBodyTopology` for an MHR body or `unpackFrmaTopology` for a
+locally supplied FRMA body. Chart positions and joints use ThreeNative metres.
+Use the body pipeline's `cleanBind` hook for rest-space sculpting and finish
+contact on posed welds before computing body normals and measurements.
+
+```ts
+import { evaluateExtremities } from "@threenative/metahuman/extremities";
+
+const feet = evaluateExtremities(topology, posedWelds, posedDigitCharts, {
+  toeCurl: 70,
+  toeCompliance: 100,
+  padCompression: 65,
+}, { floor: 0 });
+```
+
+`createNailPlate` fits a closed plate to a posed distal skin chart and checks
+it against the chart's triangles. `createExtremityViewport` returns its own
+`display` buffers for toe rounding and nail-seat refinement. Keep the body
+topology and welded positions as the inputs for simulation and export.
