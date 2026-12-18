@@ -1260,4 +1260,22 @@ void skinIdentityBindVariant() {
     }
 }
 
-TN_TEST_MAIN({"alpha_hash", [] { alphaHash(); alphaTestCompiled(); }}, {"skin_identity_bind_variant", skinIdentityBindVariant}, {"view_mip_bias_samples", viewMipBiasSamples}, {"ssr_passes", ssrPasses}, {"scale_comparison", scaleComparison}, {"denoise_reads_raw_normals", denoiseReadsRawNormals}, {"ssr_rejects_inputs", ssrRejectsInputs}, {"depth_texture_lowering", depthTextureLowering}, {"depth_node_writes_frag_depth", depthNodeWritesFragDepth}, {"unsupported", unsupported}, {"emissive_output", emissiveOutput}, {"builds", builds}, {"fog", fog}, {"rough_diffuse", roughDiffuse}, {"lamp_range_branch", lampRangeBranch}, {"fog_node_mixes_color", fogNodeMixesColor}, {"node_key", nodeKey}, {"bloom_passes", bloomPasses}, {"slots_share_one_lowering", slotsShareOneLowering}, {"mrt_slot", mrtSlot}, {"env_node", envNode}, {"basic_normal_view", basicNormalView}, {"normal_map_zero_det", normalMapZeroDet});
+// PRD-1017: JOINTS_0..N skinning. A variant with three sets reads joints_1/weights_1 and joints_2/weights_2 in
+// its colour and depth vertex stages and keys apart from the four-weight variant.
+void multiWeightSkinVariant() {
+    VertexVariant four, twelve;
+    four.skinned = twelve.skinned = true;
+    twelve.skinSets = 3;
+    CHECK(four.key() != twelve.key());
+    for (bool depth : {false, true}) {
+        const auto fourVs = buildStage((depth ? buildDepth(four) : buildStandard({}, four)).vertex, 0);
+        const auto twelveVs = buildStage((depth ? buildDepth(twelve) : buildStandard({}, twelve)).vertex, 0);
+        CHECK(fourVs.wgsl.ok() && twelveVs.wgsl.ok());
+        CHECK(fourVs.wgsl.code.find("joints_1") == std::string::npos);
+        for (const char* name : {"joints_1", "weights_1", "joints_2", "weights_2"})
+            CHECK(twelveVs.wgsl.code.find(name) != std::string::npos);
+        CHECK(twelveVs.wgsl.code.find("joints_3") == std::string::npos);
+    }
+}
+
+TN_TEST_MAIN({"alpha_hash", [] { alphaHash(); alphaTestCompiled(); }}, {"skin_identity_bind_variant", skinIdentityBindVariant}, {"multi_weight_skin_variant", multiWeightSkinVariant}, {"view_mip_bias_samples", viewMipBiasSamples}, {"ssr_passes", ssrPasses}, {"scale_comparison", scaleComparison}, {"denoise_reads_raw_normals", denoiseReadsRawNormals}, {"ssr_rejects_inputs", ssrRejectsInputs}, {"depth_texture_lowering", depthTextureLowering}, {"depth_node_writes_frag_depth", depthNodeWritesFragDepth}, {"unsupported", unsupported}, {"emissive_output", emissiveOutput}, {"builds", builds}, {"fog", fog}, {"rough_diffuse", roughDiffuse}, {"lamp_range_branch", lampRangeBranch}, {"fog_node_mixes_color", fogNodeMixesColor}, {"node_key", nodeKey}, {"bloom_passes", bloomPasses}, {"slots_share_one_lowering", slotsShareOneLowering}, {"mrt_slot", mrtSlot}, {"env_node", envNode}, {"basic_normal_view", basicNormalView}, {"normal_map_zero_det", normalMapZeroDet});

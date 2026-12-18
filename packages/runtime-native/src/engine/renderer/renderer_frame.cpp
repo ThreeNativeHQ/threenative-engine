@@ -1478,6 +1478,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         k.instanced = item.instanceMatrices != nullptr; k.instanceColor = item.instanceColors != nullptr;
         k.indirect = item.indirect != nullptr; k.skinned = item.boneMatrices != nullptr; k.palette = item.boneStride != 0;
         k.shadowGroup = item.shadowGroup;
+        k.skinSets = item.boneMatrices != nullptr ? item.skinSets : 1;
         k.skinIdentityBind = item.boneMatrices != nullptr &&
             (item.shadowGroup ? item.skinIdentityBind
                               : (item.gpuJoints != nullptr ||
@@ -1511,6 +1512,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         v.skinned = item.boneMatrices != nullptr;
         v.skinnedPalette = item.boneStride != 0;
         v.skinInstanceValues = item.shadowGroup && item.boneMatrices != nullptr;
+        v.skinSets = item.boneMatrices != nullptr ? item.skinSets : 1;
         v.skinIdentityBind = item.boneMatrices != nullptr &&
             (item.shadowGroup ? item.skinIdentityBind
                               : (item.gpuJoints != nullptr ||

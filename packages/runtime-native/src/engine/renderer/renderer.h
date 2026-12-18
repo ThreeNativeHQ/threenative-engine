@@ -137,6 +137,7 @@ struct DepthRowKey {
     bool invariantPosition = false, background = false, sprite = false, receiveShadow = false, envMap = false,
          instanced = false, instanceColor = false, indirect = false, skinned = false, palette = false,
          shadowGroup = false, morphNormals = false, skinIdentityBind = false;
+    uint8_t skinSets = 1;
     bool operator==(const DepthRowKey&) const = default;
 };
 struct DrawCache {
@@ -286,6 +287,7 @@ struct DrawItem {
     // SkinnedMesh: the skin attributes, the skeleton's palette this frame and the bind matrices.
     BufferStore* skinIndices = nullptr; // u8, u16 or u32 ×4
     BufferStore* skinWeights = nullptr; // f32 ×4
+    uint8_t skinSets = 1;               // JOINTS_0..N sets: skinIndex/skinWeight plus joints_k/weights_k (PRD-1017)
     // Morph targets: the geometry (its morphPositions/morphNormals) and the mesh's influences.
     const BufferGeometry* morphGeometry = nullptr;
     const std::vector<double>* morphInfluences = nullptr;

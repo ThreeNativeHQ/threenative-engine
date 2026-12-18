@@ -405,6 +405,13 @@ void RenderDatabase::geometryInputsOf(const BufferGeometry& geometry, DrawItem& 
     d.drawRange = geometry.drawRange;
     d.geometryBox = geometry.boundingBox ? std::optional<Box3>(*geometry.boundingBox) : std::nullopt;
     d.attributes->clear();
+    // glTF JOINTS_k / WEIGHTS_k past the first set (core's enableFullSkin names them joints_k / weights_k): the skin
+    // shader sums every consecutive pair; they reach it below as float copies like any other attribute.
+    d.skinSets = 1;
+    if (skinned)
+        while (d.skinSets < 16 && geometry.attributes.count("joints_" + std::to_string(d.skinSets)) &&
+               geometry.attributes.count("weights_" + std::to_string(d.skinSets)))
+            ++d.skinSets;
     for (const auto& [name, attribute] : geometry.attributes) {
         if (!attribute || name == "position" || name == "normal" || name == "uv" || name == "color" ||
             (skinned && (name == "skinIndex" || name == "skinWeight")))

@@ -78,6 +78,9 @@
 #include "mystral/audio/audio_bindings.h"
 #include "mystral/js/engine.h"
 #include "mystral/physics/native_bindings.h"
+#if TN_PLAYER_NATIVE_METAHUMAN
+#include "metahuman/native_bindings.h"
+#endif
 
 namespace mystral::js { std::unique_ptr<Engine> createV8Engine(); }
 #if !defined(TN_PS4)
@@ -1720,6 +1723,10 @@ bool V8Game::start(const std::string& path, std::string& error) {
 #if TN_PLAYER_NATIVE_PHYSICS
     if (!mystral::physics::initializeNativePhysicsBindings(services_.get()))
         return error = "TN_NATIVE_PHYSICS_MISSING: resident installation failed", false;
+#endif
+#if TN_PLAYER_NATIVE_METAHUMAN
+    if (!mystral::metahuman::initializeNativeMetaHumanBindings(services_.get()))
+        return error = "TN_NATIVE_RIG_MISSING: MetaHuman binding installation failed", false;
 #endif
 
     installWindowInput();

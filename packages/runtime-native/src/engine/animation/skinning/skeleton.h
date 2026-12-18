@@ -29,6 +29,20 @@
 
 namespace tn::engine {
 
+class BufferAttribute;
+
+/** One skin influence set: set 0 is `skinIndex`/`skinWeight`, set k is `joints_k`/`weights_k` (PRD-1017). */
+struct SkinSet {
+    const BufferAttribute* indices;
+    const BufferAttribute* weights;
+};
+/** Every set the GPU skin shader sums, in order, up to the first missing pair and at most 16
+ * (the same count `RenderDatabase` gives the draw's `skinSets`). Empty without set 0. */
+std::vector<SkinSet> skinSetsOf(const BufferGeometry& geometry);
+/** three's SkinnedMesh.normalizeSkinWeights over every set: each vertex's weights scale to a total of
+ * 1 across all sets (the glTF rule for JOINTS_0..N); a vertex with no weight becomes (1, 0, 0, 0). */
+void normalizeSkinSets(BufferGeometry& geometry);
+
 /** three's Bone: an Object3D whose `type` is "Bone" and whose `isBone` flag is true. */
 class Bone : public Object3D {
   public:
@@ -238,7 +252,7 @@ class SkinnedMesh : public Mesh {
     mutable const void* boneReachGeometry_ = nullptr;
     mutable const void* boneReachSkeleton_ = nullptr;
     mutable uint64_t boneReachRevision_ = 0, boneReachInverseRevision_ = 0;
-    mutable std::array<uint64_t, 9> boneReachAttributes_{};
+    mutable std::vector<uint64_t> boneReachAttributes_;
     mutable std::array<double, 16> boneReachBind_{};
     mutable bool boneReachHolds_ = false;
     // The box the last call built, and what it was built from: a rig that moved rigidly builds it once. The box is

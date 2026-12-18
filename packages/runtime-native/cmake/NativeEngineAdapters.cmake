@@ -173,6 +173,18 @@ if(TN_ENABLE_NATIVE_PHYSICS AND TARGET threenative-native-physics)
     target_link_libraries(tn_player_v8_services PUBLIC threenative-native-physics)
     target_compile_definitions(tn-native-engine-player-v8 PRIVATE TN_PLAYER_NATIVE_PHYSICS=1)
 endif()
+# PRD-1017: a TN_ENABLE_METAHUMAN player installs `__THREENATIVE_NATIVE__.metahuman`, so the rig's C++
+# RBF correctives and PBIK run under the owned engine as they do under the legacy host.
+if(TN_ENABLE_METAHUMAN)
+    # The binding sources CMakeLists.txt lists for the legacy host, whichever lane added them.
+    set(TN_PLAYER_METAHUMAN_SOURCES ${MYSTRAL_SOURCES})
+    list(FILTER TN_PLAYER_METAHUMAN_SOURCES INCLUDE REGEX "^src/metahuman/")
+    target_sources(tn_player_v8_services PRIVATE ${TN_PLAYER_METAHUMAN_SOURCES})
+    target_include_directories(tn_player_v8_services PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(tn_player_v8_services PUBLIC
+        threenative-native-metahuman threenative-native-anyhair threenative-native-metahuman-rig)
+    target_compile_definitions(tn-native-engine-player-v8 PRIVATE TN_PLAYER_NATIVE_METAHUMAN=1)
+endif()
 tn_adapter_v8_executable(tn-native-engine-player-v8)
 # Both tests run the host's node against the player binary; on PS4 the target is a cross-compiled
 # archive, so there is nothing here to run.

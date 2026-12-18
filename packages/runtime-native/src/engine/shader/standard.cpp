@@ -426,6 +426,22 @@ static LocalVertex localVertex(Program& v, const VertexVariant& variant, bool wi
                     v.assign(normVar, v.add(v.load(normVar), v.mul(v.mul(bk, skinNormal), wk)));
             });
         }
+        // JOINTS_k / WEIGHTS_k past the first four (PRD-1017): the same weighted sum over every extra set.
+        for (int set = 1; set < variant.skinSets; ++set) {
+            const ExprId joints = v.load(v.var(Type::vec(4), v.attribute("joints_" + std::to_string(set), Type::vec(4))));
+            const ExprId weights = v.load(v.var(Type::vec(4), v.attribute("weights_" + std::to_string(set), Type::vec(4))));
+            for (int k = 0; k < 4; ++k) {
+                const char lane[2] = {"xyzw"[k], 0};
+                const ExprId wk = v.swizzle(weights, lane);
+                v.If(v.less(v.constant(0.0f), wk), [&] {
+                    const ExprId joint = v.construct(Type::u32(), {v.swizzle(joints, lane)});
+                    const ExprId bk = v.loadStorage(bones, v.add(base, joint));
+                    v.assign(skinnedVar, v.add(v.load(skinnedVar), v.mul(v.mul(bk, skinVertex), wk)));
+                    if (withNormal)
+                        v.assign(normVar, v.add(v.load(normVar), v.mul(v.mul(bk, skinNormal), wk)));
+                });
+            }
+        }
         const ExprId skinnedSum = v.load(skinnedVar);
         position = v.swizzle(variant.skinIdentityBind ? skinnedSum : v.mul(bindMatrixInverse, skinnedSum), "xyz");
         if (withNormal) {

@@ -295,6 +295,11 @@ export async function bundleNativeEngine({ entry, outfile, boot = true, define =
         if (insideDirectory(args.importer, resolve(core, "src")))
           return { path: resolve(player, "core-compressed-texture-preparation.mjs") };
       });
+      // Upstream three's multi-weight material patch; the engine skin shader reads every JOINTS_n set (PRD-1017).
+      builder.onResolve({ filter: /(?:^|\/)multi-skin-materials\.js$/ }, (args) => {
+        if (insideDirectory(args.importer, resolve(core, "src")))
+          return { path: resolve(player, "core-multi-skin-materials.mjs") };
+      });
       builder.onResolve({ filter: /^tn:game$/ }, () => ({ path: "game", namespace: "native-game" }));
       builder.onLoad({ filter: /.*/, namespace: "native-game" }, () => ({ contents: code, resolveDir: repo }));
       builder.onResolve({ filter: /^@threenative\/core$/ }, () => ({ path: "core", namespace: "native-core" }));

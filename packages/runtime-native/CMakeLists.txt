@@ -1603,11 +1603,6 @@ add_custom_command(
 )
 add_custom_target(threenative-runtime-scripts DEPENDS "${TN_RUNTIME_SCRIPT_HEADER}")
 
-if(TN_ENGINE_ONLY AND TN_ENGINE_PLAYER)
-    include(cmake/NativeEngineAdapters.cmake)
-    return()
-endif()
-
 # Android requires shared library for JNI/SDL loading
 set(MYSTRAL_SOURCES
     src/runtime.cpp
@@ -1755,6 +1750,13 @@ if(TN_ENABLE_METAHUMAN)
         set_source_files_properties(src/metahuman/body_eval.cpp src/metahuman/head_tissue.cpp src/metahuman/extremities.cpp src/metahuman/hair_palette.cpp src/metahuman/soft_tissue.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
         target_compile_options(threenative-native-metahuman-rig PRIVATE -ffp-contract=off)
     endif()
+endif()
+
+# The V8 engine player stops here: the MetaHuman targets above are defined first, so a
+# TN_ENABLE_METAHUMAN player installs the same rig bindings (PRD-1017).
+if(TN_ENGINE_ONLY AND TN_ENGINE_PLAYER)
+    include(cmake/NativeEngineAdapters.cmake)
+    return()
 endif()
 
 if(TN_ENABLE_UI_OVERLAY)

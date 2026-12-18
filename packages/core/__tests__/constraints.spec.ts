@@ -59,6 +59,9 @@ describe("core constraints", () => {
           // depth/distance materials the shadow passes need; it constructs no visible surface and
           // chooses no look colour. The tighter assertion below keeps that true.
           file !== "multi-skin.ts" &&
+          // PRD-1017 moved that material patch, unchanged, into its own module so the owned engine's
+          // native bundle can route it to a stub; the exemption and the tighter check follow it.
+          file !== "multi-skin-materials.ts" &&
           file !== "renderProjection.ts" &&
           file !== "renderer.ts" &&
           file !== "react-host.ts" &&
@@ -633,8 +636,10 @@ describe("core constraints", () => {
     // that recolouring the original recolours the batch; every light in the mirror is a clone of a
     // light the game built, kept in step with it. Constructing either would be the framework
     // deciding how a game looks, which no amount of performance buys back.
-    const multiSkin = readFileSync(path.join(sourceDirectory, "multi-skin.ts"), "utf8");
-    expect(multiSkin).not.toMatch(/new\s+Color|tonemapping|postprocessing|\.wgsl/iu);
+    for (const skinModule of ["multi-skin.ts", "multi-skin-materials.ts"] as const) {
+      const multiSkin = readFileSync(path.join(sourceDirectory, skinModule), "utf8");
+      expect(multiSkin).not.toMatch(/new\s+Color|tonemapping|postprocessing|\.wgsl/iu);
+    }
 
     const projection = readFileSync(path.join(sourceDirectory, "renderProjection.ts"), "utf8");
     expect(projection).not.toMatch(

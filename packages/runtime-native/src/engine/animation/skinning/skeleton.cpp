@@ -4,6 +4,7 @@
 
 #include "engine/animation/skinning/skeleton.h"
 #include "engine/scene/camera.h"
+#include "engine/scene/geometry.h"
 #include "engine/scene/lights.h"
 #include "engine/scene/raycaster.h"
 
@@ -337,14 +338,14 @@ const std::vector<double>* SkinnedMesh::bindBoneReach() const {
         return nullptr;
     constexpr double weightSumSlop = 1e-3;
     const auto& positions = geometry->attributes.at("position");
-    const auto& indices = geometry->attributes.at("skinIndex");
-    const auto& weights = geometry->attributes.at("skinWeight");
-    if (indices->itemSize != 4 || weights->itemSize != 4 ||
-        indices->count() < positions->count() || weights->count() < positions->count()) return nullptr;
-    const std::array<uint64_t, 9> attributes{
-        positions->store->id(), positions->version(), positions->store->writes(),
-        indices->store->id(), indices->version(), indices->store->writes(),
-        weights->store->id(), weights->version(), weights->store->writes()};
+    const std::vector<SkinSet> sets = skinSetsOf(*geometry);
+    std::vector<uint64_t> attributes{positions->store->id(), positions->version(), positions->store->writes()};
+    for (const SkinSet& set : sets) {
+        if (set.indices->itemSize != 4 || set.weights->itemSize != 4 ||
+            set.indices->count() < positions->count() || set.weights->count() < positions->count()) return nullptr;
+        for (const BufferAttribute* attribute : {set.indices, set.weights})
+            attributes.insert(attributes.end(), {attribute->store->id(), attribute->version(), attribute->store->writes()});
+    }
     const std::size_t bones = skeleton->bones.size();
     if (boneReachGeometry_ != geometry.get() || boneReachRevision_ != geometry->revision() ||
         boneReachSkeleton_ != skeleton.get() || boneReach_.size() != bones ||
@@ -370,14 +371,16 @@ const std::vector<double>* SkinnedMesh::bindBoneReach() const {
         for (uint64_t index = 0; boneReachHolds_ && index < count; ++index) {
             Mesh::getVertexPosition(index, vertex).applyMatrix4(bindMatrix);
             double sum = 0;
-            for (int i = 0; i < 4; ++i) {
-                const double weight = weights->getComponent(index, i);
+            for (std::size_t k = 0; boneReachHolds_ && k < sets.size() * 4; ++k) {
+                const SkinSet& set = sets[k / 4];
+                const int i = int(k % 4);
+                const double weight = set.weights->getComponent(index, i);
                 if (!std::isfinite(weight) || weight < 0) {
                     boneReachHolds_ = false;
                     break;
                 }
                 if (weight == 0) continue;
-                const double boneIndex = indices->getComponent(index, i);
+                const double boneIndex = set.indices->getComponent(index, i);
                 if (!std::isfinite(boneIndex) || boneIndex < 0 || boneIndex != std::floor(boneIndex) || boneIndex >= double(bones)) {
                     boneReachHolds_ = false;
                     break;
@@ -448,17 +451,18 @@ bool SkinnedMesh::boneReachBounds(Box3& target, uint64_t planStamp) const {
 }
 
 Vector3& SkinnedMesh::applyBoneTransform(uint64_t index, Vector3& target) const {
-    const auto indices = geometry->attributes.at("skinIndex");
-    const auto weights = geometry->attributes.at("skinWeight");
+    const std::vector<SkinSet> sets = skinSetsOf(*geometry);
+    if (sets.empty()) throw std::out_of_range("SkinnedMesh.applyBoneTransform needs skinIndex and skinWeight");
     Vector4 base(target.x, target.y, target.z, 1), vertex;
     base.applyMatrix4(bindMatrix);
     target.set(0, 0, 0);
     Matrix4 matrix;
     Vector3 xyz;
-    for (int i = 0; i < 4; ++i) {
-        const double weight = weights->getComponent(index, i);
+    for (std::size_t k = 0; k < sets.size() * 4; ++k) {
+        const int i = int(k % 4);
+        const double weight = sets[k / 4].weights->getComponent(index, i);
         if (weight == 0) continue;
-        const double boneIndex = indices->getComponent(index, i);
+        const double boneIndex = sets[k / 4].indices->getComponent(index, i);
         if (!skeleton || !std::isfinite(boneIndex) || boneIndex < 0 ||
             boneIndex != std::floor(boneIndex) || boneIndex >= skeleton->bones.size() ||
             boneIndex >= skeleton->boneInverses.size() || !skeleton->bone(size_t(boneIndex)))
@@ -731,6 +735,39 @@ std::shared_ptr<Object3D> cloneSkeleton(const Object3D& source, std::string& err
         next.bind(std::move(copy), &mesh.bindMatrix);
     }
     return root;
+}
+
+
+std::vector<SkinSet> skinSetsOf(const BufferGeometry& geometry) {
+    std::vector<SkinSet> sets;
+    const auto pair = [&](const std::string& joints, const std::string& weights) {
+        const auto j = geometry.attributes.find(joints), w = geometry.attributes.find(weights);
+        if (j == geometry.attributes.end() || w == geometry.attributes.end() || !j->second || !w->second) return false;
+        sets.push_back({j->second.get(), w->second.get()});
+        return true;
+    };
+    if (!pair("skinIndex", "skinWeight")) return sets;
+    for (int k = 1; k < 16 && pair("joints_" + std::to_string(k), "weights_" + std::to_string(k)); ++k) {}
+    return sets;
+}
+
+void normalizeSkinSets(BufferGeometry& geometry) {
+    const std::vector<SkinSet> sets = skinSetsOf(geometry);
+    if (sets.empty()) return;
+    // The geometry owns every attribute mutably; skinSetsOf hands out read views.
+    const uint64_t count = sets[0].weights->count();
+    for (uint64_t i = 0; i < count; ++i) {
+        double length = 0;  // manhattanLength over every set
+        for (const SkinSet& set : sets)
+            for (int c = 0; c < 4; ++c) length += i < set.weights->count() ? std::abs(set.weights->getComponent(i, c)) : 0;
+        const double scale = 1.0 / length;
+        for (std::size_t s = 0; s < sets.size(); ++s) {
+            auto& weights = const_cast<BufferAttribute&>(*sets[s].weights);
+            if (i >= weights.count()) continue;
+            for (int c = 0; c < 4; ++c)
+                weights.setComponent(i, c, scale != INFINITY ? weights.getComponent(i, c) * scale : (s == 0 && c == 0 ? 1 : 0));
+        }
+    }
 }
 
 } // namespace tn::engine

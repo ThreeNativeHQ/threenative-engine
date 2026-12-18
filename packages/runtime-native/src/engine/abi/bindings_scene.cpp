@@ -1365,8 +1365,8 @@ void registerObject3D(ClassBinding& b) {
             auto* skinned = dynamic_cast<SkinnedMesh*>(mesh);
             const auto siIt = attrs.find("skinIndex"), swIt = attrs.find("skinWeight");
             if (skinned && skinned->skeleton && siIt != attrs.end() && siIt->second && swIt != attrs.end() && swIt->second) {
-                const BufferAttribute& skinIndex = *siIt->second;
-                const BufferAttribute& skinWeight = *swIt->second;
+                // Every JOINTS_n/WEIGHTS_n set the GPU skin shader sums (PRD-1017).
+                const std::vector<SkinSet> sets = skinSetsOf(*mesh->geometry);
                 const Skeleton& skel = *skinned->skeleton;
                 const std::size_t boneCount = skel.bones.size();
                 if (skel.boneInverses.size() != boneCount) return Value::of(kNaN);
@@ -1387,14 +1387,17 @@ void registerObject3D(ClassBinding& b) {
                     Vector4 base(position.getX(v), position.getY(v), position.getZ(v), 1.0);
                     base.applyMatrix4(bindMat);
                     Vector3 pos(0.0, 0.0, 0.0);
-                    const double weights[4] = {skinWeight.getX(v), skinWeight.getY(v), skinWeight.getZ(v), skinWeight.getW(v)};
-                    const double indices[4] = {skinIndex.getX(v), skinIndex.getY(v), skinIndex.getZ(v), skinIndex.getW(v)};
-                    for (int k = 0; k < 4; ++k) {
-                        const double w = weights[k];
+                    int dominant = -1;
+                    double bestW = -1;
+                    for (std::size_t k = 0; k < sets.size() * 4; ++k) {
+                        const int c = static_cast<int>(k % 4);
+                        const double w = sets[k / 4].weights->getComponent(v, c);
+                        const double index = sets[k / 4].indices->getComponent(v, c);
+                        if (k == 0 || w > bestW) { bestW = w; dominant = static_cast<int>(index); }
                         if (w == 0.0) continue;
-                        if (!std::isfinite(indices[k]) || indices[k] < 0.0 || indices[k] != std::floor(indices[k]))
+                        if (!std::isfinite(index) || index < 0.0 || index != std::floor(index))
                             return Value::of(kNaN);
-                        const auto bi = static_cast<std::size_t>(indices[k]);
+                        const auto bi = static_cast<std::size_t>(index);
                         if (bi >= boneCount || !lockedBones[bi]) return Value::of(kNaN);
                         Vector4 transformed = base;
                         transformed.applyMatrix4(skinMatrices[bi]);
@@ -1406,11 +1409,6 @@ void registerObject3D(ClassBinding& b) {
                     pos.applyMatrix4(meshWorld);
                     preciseMinY = std::min(preciseMinY, pos.y);
 
-                    int dominant = static_cast<int>(indices[0]);
-                    double bestW = weights[0];
-                    if (weights[1] > bestW) { bestW = weights[1]; dominant = static_cast<int>(indices[1]); }
-                    if (weights[2] > bestW) { bestW = weights[2]; dominant = static_cast<int>(indices[2]); }
-                    if (weights[3] > bestW) dominant = static_cast<int>(indices[3]);
                     if (dominant < 0 || static_cast<std::size_t>(dominant) >= boneCount) continue;
                     const auto di = static_cast<std::size_t>(dominant);
                     const auto& bonePtr = lockedBones[di];

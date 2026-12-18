@@ -1,0 +1,175 @@
+{
+  "schemaVersion": 1,
+  "name": "metahuman-rig-motion",
+  "subject": "a procedural character with JOINTS_0..1 multi-weight skin (5-7 bones at shoulders and hips), RBF shoulder/hip corrective morphs, PBIK planted feet under a knee-dip idle, and UHV1 speech-to-face from a synthetic ISpeechToFaceProvider; every 90 ticks the GPU-skinned positions are read back from a float target and compared with the TypeScript CPU multi-weight reference (PRD-1017 Phase 3)",
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 10,
+  "artifacts": {
+    "screenshots": true,
+    "console": true
+  },
+  "steps": [
+    {
+      "kind": "wait",
+      "label": "idle",
+      "waitTicks": 40,
+      "release": true,
+      "screenshot": "rig-idle"
+    },
+    {
+      "kind": "wait",
+      "label": "dip",
+      "waitTicks": 160,
+      "release": true,
+      "screenshot": "rig-dip"
+    },
+    {
+      "kind": "wait",
+      "label": "talk",
+      "waitTicks": 200,
+      "release": true,
+      "screenshot": "rig-talk"
+    },
+    {
+      "kind": "wait",
+      "label": "talk-more",
+      "waitTicks": 200,
+      "release": true,
+      "screenshot": "rig-talk-more"
+    }
+  ],
+  "assert": {
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
+    "resources": [
+      {
+        "id": "state",
+        "path": "skinSets",
+        "gte": 2,
+        "allowTrivial": "the JOINTS_0..N sets are laid out once when the character is built in Scene.enter"
+      },
+      {
+        "id": "state",
+        "path": "maxInfluences",
+        "gte": 5,
+        "allowTrivial": "the five-to-seven bone shoulder and hip rows are fixed when the character is built in Scene.enter"
+      },
+      {
+        "id": "state",
+        "path": "parityRuns",
+        "gte": 3,
+        "changed": true
+      },
+      {
+        "id": "state",
+        "path": "parityMaxMm",
+        "lte": 0.05,
+        "allowTrivial": "starts at zero; parityRuns >= 3 proves three GPU readbacks of different poses against the CPU reference ran and none exceeded 0.05 mm"
+      },
+      {
+        "id": "state",
+        "path": "parityCoveredPixels",
+        "gte": 4000,
+        "changed": true
+      },
+      {
+        "id": "state",
+        "path": "truncatedMm",
+        "gte": 1,
+        "changed": true
+      },
+      {
+        "id": "state",
+        "path": "extentM",
+        "gte": 1.5,
+        "lte": 2.0,
+        "changed": true
+      },
+      {
+        "id": "state",
+        "path": "finite",
+        "equals": true,
+        "allowTrivial": "starts true and must stay true through every CPU-skinned parity pose"
+      },
+      {
+        "id": "state",
+        "path": "shoulderCorrectiveTicks",
+        "gte": 300,
+        "changed": true
+      },
+      {
+        "id": "state",
+        "path": "hipCorrectiveTicks",
+        "gte": 60,
+        "changed": true
+      },
+      {
+        "id": "state",
+        "path": "correctiveHipPeak",
+        "lte": 1,
+        "allowTrivial": "the corrective weight is clamped to [0, 1]; hipCorrectiveTicks proves the hip correctives engaged"
+      },
+      {
+        "id": "state",
+        "path": "pbikSolves",
+        "gte": 480,
+        "changed": true
+      },
+      {
+        "id": "state",
+        "path": "pbikIterationsMax",
+        "lte": 20,
+        "allowTrivial": "createFBIK caps a solve at 20 sub-iterations; pbikSolves proves every tick solved"
+      },
+      {
+        "id": "state",
+        "path": "pbikConverged",
+        "equals": true,
+        "allowTrivial": "starts true and must stay true on every PBIK solve of the run"
+      },
+      {
+        "id": "state",
+        "path": "footSlipMm",
+        "lte": 0.2,
+        "allowTrivial": "starts at zero and holds the largest planted-foot drift over every PBIK solve; pelvisDropM proves the legs were loaded"
+      },
+      {
+        "id": "state",
+        "path": "pelvisDropM",
+        "gte": 0.12,
+        "changed": true
+      },
+      {
+        "id": "state",
+        "path": "speakingTicks",
+        "gte": 40,
+        "changed": true
+      },
+      {
+        "id": "state",
+        "path": "jawTravel",
+        "gte": 8,
+        "changed": true
+      },
+      {
+        "id": "state",
+        "path": "speechFrames",
+        "gte": 150,
+        "allowTrivial": "the UHV1 track is baked from synthetic PCM in Scene.load, before the first measured tick"
+      },
+      {
+        "id": "state",
+        "path": "ticks",
+        "gte": 600,
+        "changed": true
+      }
+    ]
+  }
+}

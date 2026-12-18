@@ -1228,22 +1228,9 @@ class Builder {
         }
     }
 
-    // SkinnedMesh.normalizeSkinWeights: each vertex's weights over their sum; all zero becomes (1,0,0,0).
-    static void normalizeSkinWeights(SkinnedMesh& mesh) {
-        auto found = mesh.geometry->attributes.find("skinWeight");
-        if (found == mesh.geometry->attributes.end()) return;
-        BufferAttribute& weights = *found->second;
-        for (uint64_t i = 0; i < weights.count(); ++i) {
-            const double x = weights.getX(i), y = weights.getY(i), z = weights.getZ(i), w = weights.getW(i);
-            const double length = std::abs(x) + std::abs(y) + std::abs(z) + std::abs(w); // manhattanLength
-            const double scale = 1.0 / length;
-            if (scale != INFINITY) {
-                weights.setX(i, x * scale).setY(i, y * scale).setZ(i, z * scale).setW(i, w * scale);
-            } else {
-                weights.setX(i, 1).setY(i, 0).setZ(i, 0).setW(i, 0);
-            }
-        }
-    }
+    // SkinnedMesh.normalizeSkinWeights over every JOINTS_n/WEIGHTS_n set: the engine skin shader sums all of
+    // them, so a vertex's weights total 1 across sets; all zero becomes (1,0,0,0) (PRD-1017).
+    static void normalizeSkinWeights(SkinnedMesh& mesh) { normalizeSkinSets(*mesh.geometry); }
 
     // loadNode's skin step: every SkinnedMesh under a skinned node binds the skin's Skeleton with
     // an identity bind matrix.

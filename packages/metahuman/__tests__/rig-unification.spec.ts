@@ -121,6 +121,17 @@ describe("multi-weight JOINTS_0..N skinning", () => {
     expect(shader.vertexShader).toContain("weights_1");
   });
 
+  it("leaves owned-engine materials to the engine skin shader and keeps the CPU reference", () => {
+    const { geometry, mesh, material, root } = fixture();
+    // The owned engine marks every Object3D with its world-matrix hook (engine-hooks.ts).
+    Object.assign(mesh, { __tnCopyMatrixWorld: () => undefined });
+    expect(enableFullSkin(root)).toBe(1);
+    expect(mesh.material).toBe(material);
+    expect(mesh.customDepthMaterial).toBeUndefined();
+    close(required(geometry.attributes.skinWeight, "skinWeight").getX(0), 0.21875, 1e-7);
+    close(mesh.applyBoneTransform(0, new Vector3()).z, 0.25, 1e-7);
+  });
+
   it("skins WebGPU morph targets before displacement in main and shadow nodes", () => {
     const geometry = new BufferGeometry();
     geometry.setAttribute("position", new Float32BufferAttribute([0, 0, 0], 3));

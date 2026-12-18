@@ -2840,7 +2840,7 @@
         "non-finite, negative or over-budget GLB weights throw; a material with its own positionNode or castShadowPositionNode throws TN_MULTI_SKIN_POSITION_NODE",
         "the mesh material, depth material and distance material are cloned per mesh; nothing is disposed for you at teardown",
         "invalid weights (non-finite, negative, a tail past 1 or an empty first set) throw; a material with its own `positionNode` or `castShadowPositionNode` throws TN_MULTI_SKIN_POSITION_NODE instead of being overwritten",
-        "each mesh gets a cloned material plus matching depth/distance materials and a full-weight `applyBoneTransform`, and bounds are cleared so three recomputes them from the real skin"
+        "on upstream three each mesh gets a cloned material plus matching depth/distance materials; on the owned engine the engine skin shader reads every set and the materials stay as authored. Both get a full-weight `applyBoneTransform`, and bounds are cleared so they are recomputed from the real skin"
       ],
       "example": "import { enableFullSkin } from \"@threenative/core\";\nconst patched = enableFullSkin(gltf.scene);",
       "importPath": "@threenative/core",

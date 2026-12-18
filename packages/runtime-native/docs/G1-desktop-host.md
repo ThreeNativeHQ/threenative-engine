@@ -480,6 +480,20 @@ on Linux V8 with six RBF poses, six PBIK poses and four malformed inputs.
 The maximum transform differences were 0 mm / 0.000001708° for RBF and
 0.000003037 mm / 0.0008175° for PBIK.
 
+### Owned-engine player and multi-weight skinning (2026-12-18)
+
+The V8 engine player (`tn-native-engine-player-v8`, `TN_ENGINE_ONLY` with
+`TN_ENGINE_PLAYER`) now links the MetaHuman bindings when `TN_ENABLE_METAHUMAN`
+is on, so `createFBIK` dispatches to C++ in an owned-engine game too
+(`TN_PLAYER_NATIVE_METAHUMAN`). The engine skin shader sums every
+`joints_k`/`weights_k` set (up to 16) in its colour and depth passes; the
+native bundle routes core's upstream-three material patch to a stub
+(`core-multi-skin-materials.mjs`). The C++ CPU skin, bone-reach bounds, grounding
+spheres and the glTF loader's weight normalisation read the same sets
+(`skinSetsOf` in `skeleton.h`). The `examples/metahuman-rig` desktop
+playtest passed twice on the RTX 2080: three GPU readbacks per run against the
+TypeScript CPU skin, maximum 0.00048 mm, with eight influences per vertex.
+
 ## PRD-1013 UHP1 portrait palette
 
 With `TN_ENABLE_METAHUMAN`, the desktop WebGPU host exposes

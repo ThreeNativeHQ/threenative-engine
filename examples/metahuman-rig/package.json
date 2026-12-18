@@ -1,0 +1,24 @@
+{
+  "name": "threenative-metahuman-rig",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "build:desktop": "node ../../packages/runtime-native/scripts/bundle-native-engine.mjs --engine native --game-runtime v8 --entry src/game.ts --out dist/desktop/game.js --assets .",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@threenative/core": "workspace:*",
+    "@threenative/metahuman": "workspace:*",
+    "three": "catalog:"
+  },
+  "devDependencies": {
+    "@types/three": "0.187.0",
+    "@typescript/native": "catalog:",
+    "create-threenative": "workspace:*",
+    "typescript": "catalog:",
+    "vite": "catalog:"
+  }
+}

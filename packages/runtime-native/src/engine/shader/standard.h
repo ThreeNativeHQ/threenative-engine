@@ -162,6 +162,11 @@ struct VertexVariant {
     /** When true, bindMatrix and bindMatrixInverse are identity, so bind multiplies are skipped and `shadowSkin` packs 1 vec4 per instance. */
     bool skinIdentityBind = false;
     /**
+     * glTF `JOINTS_0..N` / `WEIGHTS_0..N` (PRD-1017): the skin sets a skinned draw sums. Set 0 is `skinIndex`/`skinWeight`;
+     * set k is the float attributes `joints_k` (indices) and `weights_k`, as core's `enableFullSkin` names them.
+     */
+    uint8_t skinSets = 1;
+    /**
      * three's morphReference(): `morphTargets` targets read from the storage buffer `morphData`
      * (vec4 per vertex and target; a normal entry after each position one when `morphNormals`) from
      * `morphBase`, with `morphVertexCount` vertices per target; influences from `morphInfluences` at
@@ -221,7 +226,7 @@ struct VertexVariant {
     /** A stable key: two variants with the same key build the same program. */
     [[nodiscard]] std::string key() const {
         return std::to_string(fog) + (alphaHash ? "alphaHash|" : "") + (alphaToCoverage ? "a2c|" : "") + (alphaTest ? "alphaTest|" : "") + (background ? "background|" : "") + std::string(sprite ? "sprite|" : "") + (backSide ? "back|" : "") + (doubleSide ? "double|" : "") + (leafReceiver ? "leaf|" : "") + (twoSidedFoliage ? "foliage|" : "") + (roughDiffuse ? "eon|" : "") + (flatShading ? "flat|" : "") + (premultipliedAlpha ? "premultiplied|" : "") + std::to_string(instanced) + std::to_string(instanceColor) + "vc" + std::to_string(vertexColors) + std::to_string(skinned) +
-               std::to_string(skinnedPalette) + (skinInstanceValues ? "S" : "") + (skinIdentityBind ? "I" : "") + (instanceStorage ? "storage" : "") + (gpuCulled ? "C" : "") + (vsmBatched ? "vB" : "") + (vsmClipDistances ? "vD" : "") + "m" + std::to_string(morphTargets) + (morphNormals ? "n" : "") +
+               std::to_string(skinnedPalette) + (skinInstanceValues ? "S" : "") + (skinIdentityBind ? "I" : "") + (skinSets > 1 ? "k" + std::to_string(skinSets) : "") + (instanceStorage ? "storage" : "") + (gpuCulled ? "C" : "") + (vsmBatched ? "vB" : "") + (vsmClipDistances ? "vD" : "") + "m" + std::to_string(morphTargets) + (morphNormals ? "n" : "") +
                (map ? "t" : "") + (normalMap ? "N" : "") + (pbrMaps ? "P" + std::to_string(pbrMaps) : "") + (mapSRGB ? "s" : "") + (environment ? "e" : "") + (clearcoat ? "c" : "") + (anisotropy ? "aniso|" : "") + (invariantPosition ? "i" : "") +
                (positionNode ? "p:" + positionNode->key : "") + "|nodes:" + nodes.key();
     }
