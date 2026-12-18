@@ -26,7 +26,8 @@ export async function request(url: string, options: RequestOptions = {}): Promis
   }
   // Only the light host (`handleBackend`) marks its answers, and it serves no full-host route.
   if (response.headers.has(MARKER_HEADER))
-    throw unsupported(`${options.method ?? "GET"} ${new URL(url).pathname}`);
+    // A same-origin apiUrl is relative: the base only lets `URL` parse it, the path is the url's own.
+    throw unsupported(`${options.method ?? "GET"} ${new URL(url, "http://localhost").pathname}`);
   if (!response.ok) throw await errorFromResponse(response);
   if (response.status === 204) return undefined;
   return await response.json().catch(() => undefined);

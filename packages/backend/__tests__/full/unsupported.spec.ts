@@ -7,12 +7,15 @@ import { MmoError, createMmoClient } from "../../src/full.js";
 const lightHost = (request: Request): Promise<Response> =>
   handleBackend(request, { db: {} as IBackendD1, gameId: "game", playerId: "player" });
 
-function connect(fetchHost: (request: Request) => Promise<Response>) {
-  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => fetchHost(new Request(url, init)));
-  return createMmoClient({
-    apiUrl: "https://game.example/_backend/v1",
-    gatewayUrl: "https://game.example/",
-  });
+// The stub resolves URLs against the page origin, as a browser's fetch does for a relative apiUrl.
+function connect(
+  fetchHost: (request: Request) => Promise<Response>,
+  apiUrl = "https://game.example/_backend/v1",
+) {
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    fetchHost(new Request(new URL(url, "https://game.example/"), init)),
+  );
+  return createMmoClient({ apiUrl, gatewayUrl: "https://game.example/" });
 }
 
 afterEach(() => {
@@ -31,6 +34,16 @@ describe("full-host calls on the light host", () => {
     await expect(client.store.listProducts()).rejects.toMatchObject({
       code: "TN_BACKEND_UNSUPPORTED",
       message: expect.stringContaining("/store/products"),
+    });
+  });
+
+  it("names the feature for a same-origin relative apiUrl", async () => {
+    const client = connect(lightHost, "/_backend/v1");
+    const login = client.auth.login("player@example.com", "secret-password");
+    await expect(login).rejects.toBeInstanceOf(MmoError);
+    await expect(login).rejects.toMatchObject({
+      code: "TN_BACKEND_UNSUPPORTED",
+      message: expect.stringContaining("POST /_backend/v1/login"),
     });
   });
 
