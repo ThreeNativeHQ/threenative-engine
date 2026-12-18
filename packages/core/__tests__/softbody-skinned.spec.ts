@@ -11,6 +11,7 @@ import {
   Skeleton,
   SkinnedMesh,
   Vector3,
+  type Vector4,
 } from "three";
 import { Fn, context, instanceIndex, instancedArray, normalize, uint } from "three/tsl";
 import { MeshStandardNodeMaterial, WGSLNodeBuilder } from "three/webgpu";
@@ -492,6 +493,23 @@ describe("skinned cloth fixes", () => {
     const before = Float32Array.from(x);
     cloth.step(() => undefined);
     expect([...x]).toEqual([...before]);
+  });
+
+  it("puts every particle at rest on the GPU on the first step only, without counting a reset", () => {
+    // On a real GPU the CPU rest copy does not reach buffers the warm-up compute owns; the carry
+    // pass's rest flag is the path reset() proves, so the first step raises it too.
+    const { root, cape } = character();
+    const cloth = createSkinnedCloth(cape, { bodyColliders: false });
+    root.position.set(2, 0, -1);
+    root.updateMatrixWorld(true);
+    cloth.step(() => undefined);
+    expect((cloth.carry.array[3] as Vector4).y).toBe(1);
+    expect(cloth.resets).toBe(0);
+    expect(cloth.lastReset).toBeUndefined();
+    root.position.x += 0.1;
+    root.updateMatrixWorld(true);
+    cloth.step(() => undefined);
+    expect((cloth.carry.array[3] as Vector4).y).toBe(0);
   });
 
   it("measures the rest pose from current bone matrices when the bones have not been updated yet", () => {

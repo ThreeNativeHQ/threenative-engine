@@ -698,6 +698,8 @@ export interface ISkinnedClothState {
   readonly wind: Vector3;
   /** True when no `wind` option was given: the cloth reads the scene's `WindField3D`s each step. */
   readonly windFromScene: boolean;
+  /** @internal The per-step carry uniforms; element 3 is (teleport, rest-on-GPU, 0, 0). */
+  readonly carry: UniformArrayNode<"vec4">;
   /** Uploads this step's bone, capsule and carry uniforms, then dispatches the carry and every substep. */
   step(dispatch: (nodes: readonly ComputeNode[]) => void, sample?: Float32Array): void;
   requestReset(): void;
@@ -1399,6 +1401,7 @@ export function createSkinnedCloth(
 
   const state: ISkinnedClothState = {
     positions: x,
+    carry,
     normalAt,
     originalToUnique,
     nodes:
@@ -1467,6 +1470,11 @@ export function createSkinnedCloth(
       }
       source.updateWorldMatrix(true, false);
       reference.updateWorldMatrix(true, false);
+      // The first step also puts every particle at rest on the GPU, the path reset() takes. The CPU
+      // copy syncRestPose writes does not reach storage buffers that the warm-up compute already
+      // owns on a real GPU: without this, the particles start at the construction pose, far from
+      // their pins, and the tethers fling them onto a sphere.
+      const firstStep = first;
       if (first) syncRestPose();
       writeBones(1);
       writeCapsules(1);
@@ -1548,7 +1556,12 @@ export function createSkinnedCloth(
         carryOut.translation.z,
         0,
       );
-      (carry.array[3] as Vector4).set(teleport ? 1 : 0, pendingReset !== undefined ? 1 : 0, 0, 0);
+      (carry.array[3] as Vector4).set(
+        teleport ? 1 : 0,
+        pendingReset !== undefined || firstStep ? 1 : 0,
+        0,
+        0,
+      );
       (carry.array[4] as Vector4).set(
         nowQuaternion.x,
         nowQuaternion.y,
