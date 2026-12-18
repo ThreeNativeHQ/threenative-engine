@@ -103,6 +103,8 @@ export function shawlSolve(rest: Float32Array, uv: Float32Array, s: IWrapGeometr
   const tmp = field();
   const tension = field();
   const samples = field();
+  // The unblurred support (skin and the layers below), for the final clearance pass.
+  const outer = field();
   const toLocal = new Matrix4();
   const toWorld = new Matrix4();
   const n = s.end;
@@ -124,8 +126,8 @@ export function shawlSolve(rest: Float32Array, uv: Float32Array, s: IWrapGeometr
     nodes.add(j);
   }
   const before = new Float32Array((gridEnd - s.start) * 3);
-  const invMass = new Float32Array(gridEnd);
-  for (const i of nodes) {
+  const invMass = new Float32Array(n);
+  for (let i = s.start; i < n; i++) {
     const k = i * 3;
     invMass[i] = mobility(rest[k + 1] as number, 0);
   }
@@ -257,7 +259,13 @@ export function shawlSolve(rest: Float32Array, uv: Float32Array, s: IWrapGeometr
     previousScale = scale;
     previousPose.copy(toWorld);
     let slot = 0;
-    function support(p: Float32Array, start: number, end: number, extra = 0) {
+    function support(
+      p: Float32Array,
+      start: number,
+      end: number,
+      extra = 0,
+      ceiling = low + step * rows,
+    ) {
       let map: Float32Array = skin;
       if (start === 0 && end === p.length) {
         const saved = footprints[slot] ?? { depth: field() };
@@ -289,7 +297,7 @@ export function shawlSolve(rest: Float32Array, uv: Float32Array, s: IWrapGeometr
         const y =
           ((e[1] as number) * X + (e[5] as number) * Y + (e[9] as number) * Z + (e[13] as number)) /
           scale;
-        if (y < low || y > low + step * rows) continue;
+        if (y < low || y > ceiling) continue;
         const x =
           ((e[0] as number) * X + (e[4] as number) * Y + (e[8] as number) * Z + (e[12] as number)) /
           scale;
@@ -323,6 +331,22 @@ export function shawlSolve(rest: Float32Array, uv: Float32Array, s: IWrapGeometr
       support(layer.positions, 0, layer.positions.length, (0.009 + (layer.thickness ?? 0)) / scale);
     }
     contact.set(skin);
+    // The clearance floor stops below the jaw: a cone ray from the neck re-enters the head there,
+    // so a head point is no skin under the sheet it would lift.
+    support(body, 0, body.length, 0, jaw);
+    // Dilate 3 x 3, so the bilinear floor of any point is at least each corner of its cell, then
+    // blur twice, so the floor has no ridge a lifted row can kink over.
+    for (let j = 0; j < rows; j++)
+      for (let i = 0; i < sectors; i++) {
+        let top = 0;
+        for (let b = max(0, j - 1); b <= min(rows - 1, j + 1); b++)
+          for (let a = i - 1; a <= i + 1; a++) top = max(top, skin[cell(a, b)] as number);
+        outer[cell(i, j)] = top;
+      }
+    skin.set(outer);
+    blur(skin, 2);
+    outer.set(skin);
+    skin.set(contact);
     support(body, 0, body.length);
     footprints.length = slot;
     blur(skin, 9);
@@ -511,7 +535,82 @@ export function shawlSolve(rest: Float32Array, uv: Float32Array, s: IWrapGeometr
           (rot[10] as number as number) * z);
     }
     inertiaField.step(out, physical, dt, scale);
+    keepClear(out, scale, toLocal.elements, rot);
     tauten(out);
+  }
+
+  // The slide limit reads a blurred support, which rounds off a narrow shoulder or neck, and the
+  // inertia pass moves points after it. This pass lifts each free sheet point and piping cord point
+  // that ends inside the unblurred support of its cell along its own slide axis (which changes only
+  // r, so the cell holds), before the tension pass. The lift is a smooth, strictly increasing remap
+  // of r, so stacked turns keep their order instead of collapsing onto one shell. The floor stops
+  // below the jaw, where a cone ray
+  // from the neck re-enters the head and the support is not the skin under the sheet.
+  const lift = 0.003;
+  // Spine-frame height of the jaw line on the neutral rig, 1.44 m against the spine's 1.281 m.
+  const jaw = 0.155;
+  // A wide knee: a short one bends the lifted rows sharply against their unlifted neighbours,
+  // and a free end then folds over itself.
+  const soft = 0.03;
+  const rise = new Float32Array(n);
+  const radial = new Float32Array(2 * n);
+  function keepClear(out: Float32Array, scale: number, e: ArrayLike<number>, w: ArrayLike<number>) {
+    rise.fill(0);
+    for (let i = s.start, k = 3 * i; i < n; i++, k += 3) {
+      const weight = clamp((invMass[i] as number) / 0.25);
+      const X = out[k] as number;
+      const Y = out[k + 1] as number;
+      const Z = out[k + 2] as number;
+      const x =
+        (e[0] as number) * X + (e[4] as number) * Y + (e[8] as number) * Z + (e[12] as number);
+      const y =
+        (e[1] as number) * X + (e[5] as number) * Y + (e[9] as number) * Z + (e[13] as number);
+      const z =
+        (e[2] as number) * X + (e[6] as number) * Y + (e[10] as number) * Z + (e[14] as number);
+      const radius = sqrt(x * x + z * z);
+      if (radius < 0.0001) continue;
+      radial[2 * i] = x / radius;
+      radial[2 * i + 1] = z / radius;
+      if (weight <= 0) continue;
+      const v = level(y / scale, radius / scale);
+      if (v < 0 || v > rows - 1) continue;
+      const a = angle(x, z);
+      const u = floor(a);
+      const j = min(rows - 2, floor(v));
+      const fu = a - u;
+      const fv = v - j;
+      // Bilinear over the dilated field: continuous, so neighbouring points lift alike.
+      const support =
+        ((outer[cell(u, j)] as number) * (1 - fu) + (outer[cell(u + 1, j)] as number) * fu) *
+          (1 - fv) +
+        ((outer[cell(u, j + 1)] as number) * (1 - fu) +
+          (outer[cell(u + 1, j + 1)] as number) * fu) *
+          fv;
+      if (!(support > 0)) continue;
+      const bottom = (support + lift) * scale;
+      const knee = bottom + soft * scale;
+      if (radius >= knee) continue;
+      rise[i] = (bottom + soft * scale * exp((radius - knee) / (soft * scale)) - radius) * weight;
+    }
+    for (let i = s.start, k = 3 * i; i < n; i++, k += 3) {
+      const d = rise[i] as number;
+      if (!(d > 0)) continue;
+      const lx = d * (radial[2 * i] as number);
+      const ly = d * slope;
+      const lz = d * (radial[2 * i + 1] as number);
+      out[k] =
+        (out[k] as number) + (w[0] as number) * lx + (w[4] as number) * ly + (w[8] as number) * lz;
+      out[k + 1] =
+        (out[k + 1] as number) +
+        (w[1] as number) * lx +
+        (w[5] as number) * ly +
+        (w[9] as number) * lz;
+      out[k + 2] =
+        (out[k + 2] as number) +
+        (w[2] as number) * lx +
+        (w[6] as number) * ly +
+        (w[10] as number) * lz;
+    }
   }
   return { solve, links };
 }

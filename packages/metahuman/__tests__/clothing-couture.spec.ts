@@ -1,4 +1,4 @@
-import { Euler, Quaternion, Vector3 } from "three";
+import { Euler, Matrix4, Quaternion, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import { bakeLayerLight, createSuntunic, createSunveil } from "../src/clothing/patterns/index.js";
 
@@ -89,6 +89,81 @@ describe("draped couture", () => {
     }
     expect(lag).toBeGreaterThan(0.001);
     expect(motion).toBeGreaterThan(0.001);
+  });
+
+  it("keeps the walking wrap outside squared shoulders that the blurred support rounds off", () => {
+    // A dress form whose torso widens sharply under the neck, the shape a 9-pass blurred support
+    // smooths away. Before the clearance pass the wrap sank 4.5 cm into these shoulders.
+    const half = (y: number): [number, number] => {
+      if (y > 1.45) {
+        const cap = Math.sqrt(Math.max(0, 1 - ((y - 1.56) / 0.113) ** 2));
+        return [Math.max(0.05, 0.077 * cap), Math.max(0.05, 0.097 * cap)];
+      }
+      if (y > 1.4) return [0.05, 0.05];
+      const shoulder = Math.exp(-(((y - 1.36) / 0.035) ** 2));
+      return [0.138 + 0.06 * shoulder, 0.079 + 0.02 * shoulder];
+    };
+    const p: number[] = [];
+    const indices: number[] = [];
+    for (let j = 0; j <= 120; j++) {
+      const y = 0.78 + (0.89 * j) / 120;
+      const [rx, rz] = half(y);
+      for (let i = 0; i < 48; i++) {
+        const a = (2 * Math.PI * i) / 48;
+        if (j) {
+          const k = (j - 1) * 48 + i;
+          const l = (j - 1) * 48 + ((i + 1) % 48);
+          indices.push(k, l, l + 48, k, l + 48, k + 48);
+        }
+        p.push(Math.sin(a) * rx, y, Math.cos(a) * rz);
+      }
+    }
+    const form = { positions: Float32Array.from(p), indices: Uint32Array.from(indices) };
+    const veil = createSunveil({ ...neutral, ...form });
+    const cloth = veil.mesh.groups.filter(
+      (group) => group.slot !== "gold" && group.slot !== "sunstone",
+    );
+    const world = new Matrix4();
+    const local = new Matrix4();
+    const turn = new Quaternion();
+    const point = new Vector3();
+    let deepest = 0;
+    // Stand, then walk forward at 0.75 m/s with a 1.55 Hz sway and turn left at 0.45 rad/s.
+    for (let frame = 0; frame <= 150; frame++) {
+      const t = frame / 60;
+      const yaw = 0.12 * Math.sin(2 * Math.PI * 1.55 * t) + (frame > 75 ? 0.45 * (t - 1.25) : 0);
+      turn.setFromAxisAngle(new Vector3(0, 1, 0), yaw);
+      world.compose(new Vector3(0, 0, 0.75 * t), turn, new Vector3(1, 1, 1));
+      local.copy(world).invert();
+      const positions = form.positions.slice();
+      for (let i = 0; i < positions.length; i += 3)
+        point.fromArray(positions, i).applyMatrix4(world).toArray(positions, i);
+      const { maxStrain } = veil.update(
+        {
+          positions,
+          head: neutral.head.clone().applyMatrix4(world),
+          spine: neutral.spine.clone().applyMatrix4(world),
+          pelvis: neutral.pelvis.clone().applyMatrix4(world),
+          headRotation: turn,
+          spineRotation: turn,
+          pelvisRotation: turn,
+        },
+        1 / 60,
+      );
+      expect(maxStrain).toBeLessThan(0.2);
+      for (const group of cloth)
+        for (let k = group.start; k < group.start + group.count; k++) {
+          point
+            .fromArray(veil.mesh.positions, (veil.mesh.indices[k] as number) * 3)
+            .applyMatrix4(local);
+          // Below the jaw: the hood on the head is the cut's own fit, not this pass's.
+          if (point.y < 0.8 || point.y > 1.43) continue;
+          const [rx, rz] = half(point.y);
+          const inside = 1 - Math.hypot(point.x / rx, point.z / rz);
+          if (inside > 0) deepest = Math.max(deepest, inside * Math.min(rx, rz));
+        }
+    }
+    expect(deepest).toBeLessThan(0.0025);
   });
 
   it("bakes continuous area-weighted trilinear occlusion under a layered cloth", () => {

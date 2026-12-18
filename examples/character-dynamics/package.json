@@ -12,7 +12,8 @@
   "dependencies": {
     "@threenative/core": "workspace:*",
     "@threenative/playtest": "workspace:*",
-    "three": "catalog:"
+    "three": "catalog:",
+    "@threenative/metahuman": "workspace:*"
   },
   "devDependencies": {
     "@threenative/runtime-native": "workspace:*",

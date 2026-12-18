@@ -4,25 +4,91 @@
   "acceptanceId": "PRD-1014-AC-2",
   "subject": "A knife-pleated skirt and sliding sunveil keep clearance during a walking turn",
   "target": "web",
-  "viewport": { "width": 1280, "height": 720 },
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
   "warmupFrames": 10,
-  "drawEvery": 1,
-  "artifacts": { "screenshots": true, "console": true },
+  "artifacts": {
+    "screenshots": true,
+    "console": true
+  },
   "steps": [
-    { "kind": "wait", "label": "settled", "waitTicks": 90, "screenshot": "settled" },
-    { "kind": "wait", "label": "walking", "waitTicks": 90, "screenshot": "walking" },
-    { "kind": "wait", "label": "walking-turn", "waitTicks": 120, "screenshot": "walking-turn" }
+    {
+      "kind": "input",
+      "label": "start",
+      "press": "Space",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "settled",
+      "waitTicks": 64,
+      "screenshot": "settled"
+    },
+    {
+      "kind": "wait",
+      "label": "walking",
+      "waitTicks": 105,
+      "screenshot": "walking"
+    },
+    {
+      "kind": "wait",
+      "label": "walking-turn",
+      "waitTicks": 200,
+      "screenshot": "walking-turn"
+    }
   ],
   "assert": {
-    "diagnostics": { "noConsoleErrors": true, "noNetworkErrors": true, "runtimeReady": true },
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    },
     "resources": [
-      { "id": "GameState", "path": "couture.walkSamples", "gte": 60 },
-      { "id": "GameState", "path": "couture.turnSamples", "gte": 90 },
+      {
+        "id": "GameState",
+        "path": "couture.complete",
+        "equals": true
+      },
+      {
+        "id": "GameState",
+        "path": "couture.finite",
+        "equals": true,
+        "allowTrivial": "Finite from the first tick; a NaN anywhere turns it false for good"
+      },
+      {
+        "id": "GameState",
+        "path": "couture.settleSamples",
+        "gte": 70
+      },
+      {
+        "id": "GameState",
+        "path": "couture.walkSamples",
+        "gte": 150
+      },
+      {
+        "id": "GameState",
+        "path": "couture.turnSamples",
+        "gte": 140
+      },
+      {
+        "id": "GameState",
+        "path": "couture.crossingChecks",
+        "gte": 360
+      },
       {
         "id": "GameState",
         "path": "couture.peakStrain",
         "lte": 0.2,
         "allowTrivial": "The maximum is zero before the first sample"
+      },
+      {
+        "id": "GameState",
+        "path": "couture.maxStep",
+        "lte": 0.03,
+        "allowTrivial": "A still cloth steps zero; an exploding one steps metres"
       },
       {
         "id": "GameState",
