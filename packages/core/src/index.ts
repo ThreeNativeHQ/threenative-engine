@@ -342,7 +342,12 @@ export { SoftBody3D } from "./softbody.js";
 export { measureBodyCapsules } from "./softbody-skinned.js";
 export { HairStrands3D, type IHairStrands3DOptions } from "./hair-strands.js";
 export { WindField3D, windAt } from "./wind-field.js";
-export type { ISoftBody3DOptions, ISoftBodyCollision } from "./softbody.js";
+export type {
+  ISoftBody3DOptions,
+  ISoftBodyCollision,
+  ISoftBodyCrease,
+  SoftBodyBendMode,
+} from "./softbody.js";
 export type { ISkinnedSoftBody3DOptions, ISoftBodyCapsule } from "./softbody-skinned.js";
 /**
  * Pack a selected static scene into TSL storage nodes for an upstream BVH ray query.

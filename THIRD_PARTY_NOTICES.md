@@ -141,6 +141,20 @@ SOFTWARE.
   pipeline and non-commercial checkpoints, or any binary `.dna`/`.glb`/`.uasset` asset. The
   provenance-flagged files (`src/dna/face.js`, `src/epic/solve.js`, `src/epic/ranges.js`,
   `src/portrait/lash-color.js`) were never opened or copied.
+- Used by: `@threenative/metahuman/clothing` patterns and `@threenative/core` `SoftBody3D` pleat options (PRD-1014)
+- What was ported, behaviour only:
+  - `src/clothing/pattern.js`, `pattern-mesh.js`, `pattern-fit.js`: millimetre quadratic-Bézier pattern
+    panels, the constrained Delaunay sewing mesher, horizontal body sections and 2D-to-3D wrapping.
+  - `src/clothing/pattern-pleats.js`, `seated-pleats.js`, `pleat-physics.js`, `pleated-skirt.js`,
+    `loose-surface.js`, `loose.js`: 5-column knife pleats, the 151-pass seated-lap projection, dihedral
+    crease and stitch-tack springs, sharp-crease 4× display subdivision and strain/contact measurement.
+  - `src/clothing/wardrobe-zmod.js`, `wardrobe-zfab.js`: CLO3D `.zmod`/`.zfab` binary importers.
+  - `src/skirt/fit.js`, `src/skirt/index.js`: the 35×80 pencil-of-planes skirt guide and its pleated
+    skirt geometry (geometry only; materials and weave textures stay generated game source).
+  - `src/clothing/cloth-bending.js`, `fold-contact.js`: rotating-frame patch bending and spatial-hash
+    vertex-triangle/edge-edge cloth self-collision, rebuilt for `SoftBody3D` in TSL and the CPU oracle.
+- What was not ported: the browser drawing/editor view, the NeDO solver bridge, twill weave textures and
+  the studio UI, which belong to later PRDs (PRD-1015, PRD-1016, PRD-1020).
 
 Full upstream licence text follows.
 

@@ -113,3 +113,16 @@ const microNormal = await loadMicroNormalTexture();
 const porcelain = await loadSoftPorcelainV1();
 const dermis = packDermisArray();
 ```
+
+## Clothing patterns
+
+`@threenative/metahuman/clothing` ships 2D millimetre garment pattern drafting, a constrained Delaunay
+sewing mesher, the 5-column knife-pleat mesher with a 151-pass seated-lap projection, sharp-crease 4×
+display subdivision, the pencil-of-planes skirt guide, and CLO3D `.zmod`/`.zfab` importers (PRD-1014).
+
+```ts
+import { createPattern, meshPattern, readZmod } from "@threenative/metahuman/clothing";
+
+const patterned = meshPattern(createPattern("skirt"), { body, frame });
+const block = readZmod(zmodBytes);
+```

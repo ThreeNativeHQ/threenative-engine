@@ -3,13 +3,28 @@ import {
   Fn,
   If,
   Loop,
+  atan,
+  atomicAdd,
+  atomicLoad,
+  atomicStore,
+  cos,
+  cross,
   exp,
+  float,
+  floor,
   instanceIndex,
   instancedArray,
+  ivec3,
   length,
+  max,
+  min,
+  mix,
+  sin,
+  uint,
   uniform,
   uniformArray,
   vec3,
+  vec4,
   vertexIndex,
 } from "three/tsl";
 import type {
@@ -29,15 +44,27 @@ import {
   createSkinnedCloth,
 } from "./softbody-skinned.js";
 import {
+  type IClothCreaseConstraint,
   type IClothReferenceOptions,
   type IClothTopology,
   type IClothTopologyOptions,
+  type ISoftBodyCrease,
+  type SoftBodyBendMode,
   buildClothTopology,
+  buildFramePairs,
+  resolveCreaseAngles,
   simulateClothReference,
 } from "./softbody-topology.js";
 import { windAt } from "./wind-field.js";
 
-export type { IClothReferenceOptions, IClothTopology, IClothTopologyOptions };
+export type {
+  IClothCreaseConstraint,
+  IClothReferenceOptions,
+  IClothTopology,
+  IClothTopologyOptions,
+  ISoftBodyCrease,
+  SoftBodyBendMode,
+};
 export { buildClothTopology, simulateClothReference };
 
 /** Packed collision input supplied by an optional dependency such as `@threenative/physics`. */
@@ -63,6 +90,26 @@ export interface ISoftBody3DOptions extends IClothTopologyOptions {
   readonly readbackEveryFrames?: number;
   /** Copies of the GPU state kept in flight for `takeSamples()`; default 1, the gameplay path. */
   readonly readbackInFlight?: number;
+  /**
+   * Cloth bending model: "spring" (default) keeps the force springs; "rotating-frame" fits a
+   * material frame to each vertex patch and matches the rest curvature in that frame, so a pleated
+   * cloth hinging through large rotations keeps its folds instead of drifting toward world axes.
+   */
+  readonly bendMode?: SoftBodyBendMode;
+  /** Rotating-frame bend blend per substep, 0..1; default 0.1 (larger values can overshoot on stiff folds). */
+  readonly bendStiffness?: number;
+  /**
+   * Spatial-hash vertex-triangle and edge-edge self-collision between cloth folds, so overlapping
+   * pleats never pass through each other. Off by default; needs `selfCollisionThickness` clearance.
+   */
+  readonly selfCollision?: boolean;
+  /** Self-collision clearance in metres; default 0.002. */
+  readonly selfCollisionThickness?: number;
+  /**
+   * Dihedral pleat-crease springs: each edge `a-b` holds the angle between triangles
+   * `(a, b, left)` and `(a, b, right)`, measured from the rest cut when `angle` is omitted.
+   */
+  readonly creaseAngles?: readonly ISoftBodyCrease[];
 }
 
 interface IClothBuffers {
@@ -157,6 +204,226 @@ export function compactClothVec3Readback(data: Float32Array, vertices: number): 
   return compact;
 }
 
+interface ICreaseGpu {
+  readonly maxSlots: number;
+  readonly meta: StorageBufferNode<"uvec2">;
+  readonly slots: StorageBufferNode<"uint">;
+  readonly ids: StorageBufferNode<"vec4">;
+  readonly params: StorageBufferNode<"vec4">;
+}
+
+interface ISelfCollisionGpu {
+  readonly hashSize: number;
+  readonly capacity: number;
+  readonly invCell: number;
+  readonly gap: number;
+  readonly triangleCount: number;
+  readonly edgeCount: number;
+  readonly triangles: StorageBufferNode<"vec4">;
+  readonly edges: StorageBufferNode<"vec4">;
+  readonly triCounts: StorageBufferNode<"uint">;
+  readonly triItems: StorageBufferNode<"uint">;
+  readonly edgeCounts: StorageBufferNode<"uint">;
+  readonly edgeItems: StorageBufferNode<"vec4">;
+}
+
+interface IBendGpu {
+  readonly stiffness: Node<"float">;
+  readonly frames: StorageBufferNode<"uvec2">;
+}
+
+interface IPleatGpu {
+  readonly bend?: IBendGpu;
+  readonly creases?: ICreaseGpu;
+  readonly selfCollision?: ISelfCollisionGpu;
+}
+
+interface IDisposableBuffer {
+  readonly value: { dispose(): void };
+}
+
+function bendGpuBuffers(
+  topology: IClothTopology,
+  stiffness: number,
+): { readonly gpu: IBendGpu; readonly buffers: IDisposableBuffer[] } {
+  const framesNode = instancedArray(buildFramePairs(topology), "uvec2");
+  return {
+    gpu: { stiffness: uniform(stiffness), frames: framesNode },
+    buffers: [framesNode],
+  };
+}
+
+function creaseGpuBuffers(
+  creases: readonly IClothCreaseConstraint[],
+  vertexCount: number,
+): { readonly gpu: ICreaseGpu; readonly buffers: IDisposableBuffer[] } | undefined {
+  if (creases.length === 0) return undefined;
+  const counts = new Uint32Array(vertexCount);
+  for (const crease of creases) {
+    counts[crease.left] = (counts[crease.left] ?? 0) + 1;
+    counts[crease.right] = (counts[crease.right] ?? 0) + 1;
+  }
+  const meta = new Uint32Array(vertexCount * 2);
+  let offset = 0;
+  for (let vertex = 0; vertex < vertexCount; vertex += 1) {
+    meta[vertex * 2] = offset;
+    meta[vertex * 2 + 1] = counts[vertex] ?? 0;
+    offset += counts[vertex] ?? 0;
+  }
+  const slots = new Uint32Array(offset);
+  const cursor = new Uint32Array(vertexCount);
+  const ids = new Float32Array(creases.length * 4);
+  const params = new Float32Array(creases.length * 4);
+  for (const [index, crease] of creases.entries()) {
+    ids.set([crease.left, crease.right, crease.a, crease.b], index * 4);
+    params.set([crease.target, crease.stiffness, 0, 0], index * 4);
+    for (const vertex of [crease.left, crease.right]) {
+      const slot = (meta[vertex * 2] as number) + (cursor[vertex] as number);
+      slots[slot] = index;
+      cursor[vertex] = (cursor[vertex] as number) + 1;
+    }
+  }
+  const metaNode = instancedArray(meta, "uvec2");
+  const slotsNode = instancedArray(slots, "uint");
+  const idsNode = instancedArray(ids, "vec4");
+  const paramsNode = instancedArray(params, "vec4");
+  return {
+    gpu: {
+      maxSlots: Math.max(1, ...counts),
+      meta: metaNode,
+      slots: slotsNode,
+      ids: idsNode,
+      params: paramsNode,
+    },
+    buffers: [metaNode, slotsNode, idsNode, paramsNode],
+  };
+}
+
+function selfCollisionGpuBuffers(
+  topology: IClothTopology,
+  thickness: number,
+): { readonly gpu: ISelfCollisionGpu; readonly buffers: IDisposableBuffer[] } {
+  const vertexCount = topology.positions.length / 3;
+  let hashSize = 1024;
+  while (hashSize < vertexCount * 4) hashSize *= 2;
+  const capacity = 16;
+  const lengths = Array.from(topology.restLengths);
+  const pitch = lengths.reduce((sum, length) => sum + length, 0) / Math.max(1, lengths.length);
+  const maxEdge = lengths.reduce((maximum, length) => Math.max(maximum, length), pitch);
+  if (!(pitch > 1e-9) || !(maxEdge > 1e-9))
+    throw new Error("SoftBody3D.selfCollision needs non-degenerate cloth edges.");
+  const triangleCount = topology.triangles.length / 3;
+  const edgeCount = topology.springs.length / 2;
+  const triangles = new Float32Array(Math.max(1, triangleCount) * 4);
+  for (let triangle = 0; triangle < triangleCount; triangle += 1)
+    triangles.set(
+      [
+        topology.triangles[triangle * 3] as number,
+        topology.triangles[triangle * 3 + 1] as number,
+        topology.triangles[triangle * 3 + 2] as number,
+        0,
+      ],
+      triangle * 4,
+    );
+  const edges = new Float32Array(Math.max(1, edgeCount) * 4);
+  for (let edge = 0; edge < edgeCount; edge += 1)
+    edges.set(
+      [topology.springs[edge * 2] as number, topology.springs[edge * 2 + 1] as number, 0, 0],
+      edge * 4,
+    );
+  const trianglesNode = instancedArray(triangles, "vec4");
+  const edgesNode = instancedArray(edges, "vec4");
+  const triCounts = instancedArray(new Uint32Array(hashSize), "uint").toAtomic();
+  const triItems = instancedArray(new Uint32Array(hashSize * capacity), "uint");
+  const edgeCounts = instancedArray(new Uint32Array(hashSize), "uint").toAtomic();
+  const edgeItems = instancedArray(new Float32Array(hashSize * capacity * 4), "vec4");
+  return {
+    gpu: {
+      hashSize,
+      capacity,
+      invCell: 1 / (1.7 * maxEdge),
+      gap: Math.min(0.012, 0.43 * pitch) + thickness,
+      triangleCount,
+      edgeCount,
+      triangles: trianglesNode,
+      edges: edgesNode,
+      triCounts,
+      triItems,
+      edgeCounts,
+      edgeItems,
+    },
+    buffers: [trianglesNode, edgesNode, triCounts, triItems, edgeCounts, edgeItems],
+  };
+}
+
+function hashBucket(
+  hashSize: number,
+  x: Node<"int">,
+  y: Node<"int">,
+  z: Node<"int">,
+): Node<"uint"> {
+  return x
+    .mul(73856093)
+    .bitXor(y.mul(19349663))
+    .bitXor(z.mul(83492791))
+    .bitAnd(hashSize - 1)
+    .toUint();
+}
+
+function createGridClearNode(sc: ISelfCollisionGpu): ComputeNode {
+  const node = Fn(() => {
+    atomicStore(sc.triCounts.element(instanceIndex), uint(0));
+    atomicStore(sc.edgeCounts.element(instanceIndex), uint(0));
+  })().compute(sc.hashSize);
+  node.setName("softbody.self-collision.clear");
+  return node;
+}
+
+function createGridInsertNode(
+  sc: ISelfCollisionGpu,
+  source: StorageBufferNode<"vec3">,
+  name: string,
+): ComputeNode {
+  const node = Fn(() => {
+    If(instanceIndex.lessThan(uint(sc.triangleCount)), () => {
+      const tri = sc.triangles.element(instanceIndex);
+      const a = source.element(tri.x.toUint());
+      const b = source.element(tri.y.toUint());
+      const c = source.element(tri.z.toUint());
+      const low = ivec3(floor(min(min(a, b), c).mul(sc.invCell)));
+      const high = ivec3(floor(max(max(a, b), c).mul(sc.invCell)));
+      Loop(8, ({ i: k }) => {
+        const cx = low.x.add(k.bitAnd(1).toInt());
+        const cy = low.y.add(k.shiftRight(1).bitAnd(1).toInt());
+        const cz = low.z.add(k.shiftRight(2).bitAnd(1).toInt());
+        If(
+          cx.lessThanEqual(high.x).and(cy.lessThanEqual(high.y)).and(cz.lessThanEqual(high.z)),
+          () => {
+            const bucket = hashBucket(sc.hashSize, cx, cy, cz);
+            const slot = atomicAdd(sc.triCounts.element(bucket), uint(1)).toVar();
+            If(slot.lessThan(uint(sc.capacity)), () => {
+              sc.triItems.element(bucket.mul(sc.capacity).add(slot)).assign(instanceIndex);
+            });
+          },
+        );
+      });
+    });
+    If(instanceIndex.lessThan(uint(sc.edgeCount)), () => {
+      const edge = sc.edges.element(instanceIndex);
+      const a = source.element(edge.x.toUint());
+      const b = source.element(edge.y.toUint());
+      const cell = ivec3(floor(a.add(b).mul(0.5 * sc.invCell)));
+      const bucket = hashBucket(sc.hashSize, cell.x, cell.y, cell.z);
+      const slot = atomicAdd(sc.edgeCounts.element(bucket), uint(1)).toVar();
+      If(slot.lessThan(uint(sc.capacity)), () => {
+        sc.edgeItems.element(bucket.mul(sc.capacity).add(slot)).assign(vec4(edge.x, edge.y, 0, 0));
+      });
+    });
+  })().compute(Math.max(1, sc.triangleCount, sc.edgeCount));
+  node.setName(name);
+  return node;
+}
+
 function clothPass(options: {
   readonly name: string;
   readonly vertexCount: number;
@@ -173,6 +440,7 @@ function clothPass(options: {
   readonly collision?: Pick<IClothCollisionState, "bounds" | "count"> & {
     readonly capacity: number;
   };
+  readonly pleats?: IPleatGpu;
 }): ComputeNode {
   const pass = Fn(() => {
     const position = options.sourcePositions.element(instanceIndex);
@@ -203,6 +471,296 @@ function clothPass(options: {
       .mul(exp(options.damping.mul(options.halfStep).negate()))
       .toVar();
     const nextPosition = position.add(velocity.mul(options.halfStep)).toVar();
+    const pleats = options.pleats;
+    if (pleats?.bend !== undefined) {
+      const bend = pleats.bend;
+      const bendStrength = bend.stiffness;
+      const buffers = options.buffers;
+      If(metadata.x.lessThan(1).and(neighborCount.greaterThanEqual(2)), () => {
+        const pair = bend.frames.element(instanceIndex);
+        const neighbor0 = pair.x;
+        const neighbor1 = pair.y;
+        If(pair.x.notEqual(uint(0xffffffff)), () => {
+          const restI = buffers.initial.element(instanceIndex);
+          const restE0 = buffers.initial.element(neighbor0).sub(restI);
+          const restE1 = buffers.initial.element(neighbor1).sub(restI);
+          const restLength = length(restE0);
+          const restNormal = cross(restE0, restE1);
+          const restNormalLength = length(restNormal);
+          If(restLength.greaterThan(1e-9).and(restNormalLength.greaterThan(1e-12)), () => {
+            const restX = restE0.div(restLength);
+            const restZ = restNormal.div(restNormalLength);
+            const restY = cross(restZ, restX);
+            const currentE0 = options.sourcePositions.element(neighbor0).sub(position);
+            const currentE1 = options.sourcePositions.element(neighbor1).sub(position);
+            const currentLength = length(currentE0);
+            const currentNormal = cross(currentE0, currentE1);
+            const currentNormalLength = length(currentNormal);
+            If(currentLength.greaterThan(1e-9).and(currentNormalLength.greaterThan(1e-12)), () => {
+              const currentX = currentE0.div(currentLength);
+              const currentZ = currentNormal.div(currentNormalLength);
+              const currentY = cross(currentZ, currentX);
+              const total = vec3(0).toVar();
+              const samples = float(0).toVar();
+              Loop({ type: "uint", start: 0, end: options.maxNeighbors }, ({ i }) => {
+                If(i.lessThan(neighborCount), () => {
+                  const neighbor = buffers.adjacency
+                    .element(instanceIndex.mul(options.maxNeighbors).add(i))
+                    .x.toUint();
+                  const restOffset = buffers.initial.element(neighbor).sub(restI);
+                  const u = restOffset.dot(restX);
+                  const v = restOffset.dot(restY);
+                  const w = restOffset.dot(restZ);
+                  const predicted = options.sourcePositions
+                    .element(neighbor)
+                    .sub(currentX.mul(u).add(currentY.mul(v)).add(currentZ.mul(w)));
+                  total.addAssign(predicted);
+                  samples.addAssign(1);
+                });
+              });
+              If(samples.greaterThan(0), () => {
+                // Apply only the bend offset measured from the pre-step patch so rigid
+                // translation/free-fall is untouched.
+                nextPosition.addAssign(total.div(samples).sub(position).mul(bendStrength));
+              });
+            });
+          });
+        });
+      });
+    }
+    if (pleats?.creases !== undefined) {
+      const creases = pleats.creases;
+      const meta = creases.meta.element(instanceIndex);
+      Loop({ type: "uint", start: 0, end: creases.maxSlots }, ({ i }) => {
+        If(i.lessThan(meta.y), () => {
+          const creaseIndex = creases.slots.element(meta.x.add(i)).toUint();
+          const ids = creases.ids.element(creaseIndex);
+          const params = creases.params.element(creaseIndex);
+          const left = ids.x.toUint();
+          const right = ids.y.toUint();
+          const a = ids.z.toUint();
+          const b = ids.w.toUint();
+          const stiffness = params.y;
+          const freeLeft = options.buffers.metadata.element(left).x.lessThan(1);
+          const freeRight = options.buffers.metadata.element(right).x.lessThan(1);
+          const total = freeLeft
+            .select(float(1), float(0))
+            .add(freeRight.select(float(1), float(0)));
+          If(total.greaterThan(0).and(stiffness.greaterThan(0)), () => {
+            const pa = options.sourcePositions.element(a);
+            const pb = options.sourcePositions.element(b);
+            const pl = options.sourcePositions.element(left);
+            const pr = options.sourcePositions.element(right);
+            const edgeRaw = pb.sub(pa);
+            const edgeLength = length(edgeRaw);
+            If(edgeLength.greaterThan(1e-12), () => {
+              const edge = edgeRaw.div(edgeLength);
+              const uVec = pl.sub(pa);
+              const vVec = pr.sub(pa);
+              const sine = edge.dot(cross(uVec, vVec)).negate();
+              const cosine = edge.dot(uVec).mul(edge.dot(vVec)).sub(uVec.dot(vVec));
+              If(sine.mul(sine).add(cosine.mul(cosine)).greaterThan(1e-12), () => {
+                const angle = atan(sine, cosine);
+                const wrapped = atan(sin(params.x.sub(angle)), cos(params.x.sub(angle)));
+                const delta = wrapped.mul(stiffness).div(total);
+                const uPerp = uVec.sub(edge.mul(uVec.dot(edge)));
+                const vPerp = vVec.sub(edge.mul(vVec.dot(edge)));
+                If(instanceIndex.equal(left).and(freeLeft), () => {
+                  nextPosition.addAssign(cross(uPerp, edge).mul(delta));
+                });
+                If(instanceIndex.equal(right).and(freeRight), () => {
+                  nextPosition.addAssign(cross(edge, vPerp).mul(delta));
+                });
+              });
+            });
+          });
+        });
+      });
+    }
+    if (pleats?.selfCollision !== undefined) {
+      const sc = pleats.selfCollision;
+      If(metadata.x.lessThan(1), () => {
+        const gap = float(sc.gap);
+        const reach = gap.mul(1.5);
+        const hashSize = sc.hashSize;
+        const capacity = sc.capacity;
+        const cell = ivec3(floor(nextPosition.mul(sc.invCell)));
+        Loop(27, ({ i: k }) => {
+          const ki = k.toInt();
+          const dx = ki.mod(3).sub(1);
+          const dy = ki.div(3).mod(3).sub(1);
+          const dz = ki.div(9).sub(1);
+          const bucket = hashBucket(hashSize, cell.x.add(dx), cell.y.add(dy), cell.z.add(dz));
+          const count = min(
+            float(atomicLoad(sc.triCounts.element(bucket))),
+            float(capacity),
+          ).toUint();
+          Loop({ type: "uint", start: 0, end: count }, ({ i: slot }) => {
+            const triIndex = sc.triItems.element(bucket.mul(capacity).add(slot)).toUint();
+            const tri = sc.triangles.element(triIndex);
+            const ia = tri.x.toUint();
+            const ib = tri.y.toUint();
+            const ic = tri.z.toUint();
+            If(
+              ia
+                .notEqual(instanceIndex)
+                .and(ib.notEqual(instanceIndex))
+                .and(ic.notEqual(instanceIndex)),
+              () => {
+                const aPos = options.sourcePositions.element(ia);
+                const ab = options.sourcePositions.element(ib).sub(aPos);
+                const ac = options.sourcePositions.element(ic).sub(aPos);
+                const normal = cross(ab, ac);
+                const doubleArea = length(normal);
+                If(doubleArea.greaterThan(1e-10), () => {
+                  const n = normal.div(doubleArea);
+                  const offset = nextPosition.sub(aPos);
+                  const plane = offset.dot(n);
+                  If(plane.abs().lessThan(reach), () => {
+                    const bb = ab.dot(ab);
+                    const cc = ac.dot(ac);
+                    const bc = ab.dot(ac);
+                    const inverse = float(1).div(doubleArea.mul(doubleArea));
+                    const relative = offset.sub(n.mul(plane));
+                    const abr = relative.dot(ab);
+                    const acr = relative.dot(ac);
+                    const v = inverse.mul(abr.mul(cc).sub(acr.mul(bc)));
+                    const w = inverse.mul(acr.mul(bb).sub(abr.mul(bc)));
+                    const u = float(1).sub(v).sub(w);
+                    If(
+                      v.greaterThan(-0.06).and(w.greaterThan(-0.06)).and(u.greaterThan(-0.06)),
+                      () => {
+                        const previousPoint = options.sourcePositions.element(instanceIndex);
+                        const side = previousPoint
+                          .sub(aPos)
+                          .dot(n)
+                          .lessThan(0)
+                          .select(float(-1), float(1));
+                        const signed = plane.mul(side);
+                        If(signed.lessThan(gap), () => {
+                          const denominator = float(1).add(u.mul(u)).add(v.mul(v)).add(w.mul(w));
+                          const amount = side.mul(gap).sub(plane).mul(0.86).div(denominator);
+                          nextPosition.addAssign(n.mul(amount));
+                        });
+                      },
+                    );
+                  });
+                });
+              },
+            );
+          });
+        });
+        const d0 = gap.mul(1.3);
+        Loop({ type: "uint", start: 0, end: options.maxNeighbors }, ({ i: edgeSlot }) => {
+          If(edgeSlot.lessThan(neighborCount), () => {
+            const neighbor = options.buffers.adjacency
+              .element(instanceIndex.mul(options.maxNeighbors).add(edgeSlot))
+              .x.toUint();
+            const prevP1 = options.sourcePositions.element(instanceIndex);
+            const q1 = options.sourcePositions.element(neighbor);
+            const d1 = q1.sub(nextPosition);
+            const uu = d1.dot(d1);
+            const mid = nextPosition.add(q1).mul(0.5);
+            const cellMid = ivec3(floor(mid.mul(sc.invCell)));
+            Loop(27, ({ i: k }) => {
+              const ki = k.toInt();
+              const dx = ki.mod(3).sub(1);
+              const dy = ki.div(3).mod(3).sub(1);
+              const dz = ki.div(9).sub(1);
+              const bucket = hashBucket(
+                hashSize,
+                cellMid.x.add(dx),
+                cellMid.y.add(dy),
+                cellMid.z.add(dz),
+              );
+              const count = min(
+                float(atomicLoad(sc.edgeCounts.element(bucket))),
+                float(capacity),
+              ).toUint();
+              Loop({ type: "uint", start: 0, end: count }, ({ i: slot }) => {
+                const entry = sc.edgeItems.element(bucket.mul(capacity).add(slot));
+                const ic = entry.x.toUint();
+                const id = entry.y.toUint();
+                If(
+                  ic
+                    .notEqual(instanceIndex)
+                    .and(ic.notEqual(neighbor))
+                    .and(id.notEqual(instanceIndex))
+                    .and(id.notEqual(neighbor)),
+                  () => {
+                    const p2 = options.sourcePositions.element(ic);
+                    const d2 = options.sourcePositions.element(id).sub(p2);
+                    const r = nextPosition.sub(p2);
+                    const vv = d2.dot(d2);
+                    const uv = d2.dot(d1);
+                    const uw = d1.dot(r);
+                    const vw = d2.dot(r);
+                    const det = uu.mul(vv).sub(uv.mul(uv));
+                    If(det.abs().greaterThan(1e-13), () => {
+                      const s = uv.mul(vw).sub(vv.mul(uw)).div(det);
+                      const t = uu.mul(vw).sub(uv.mul(uw)).div(det);
+                      If(
+                        s
+                          .greaterThanEqual(0)
+                          .and(s.lessThanEqual(1))
+                          .and(t.greaterThanEqual(0))
+                          .and(t.lessThanEqual(1)),
+                        () => {
+                          const separation = r.add(d1.mul(s)).sub(d2.mul(t));
+                          const d2sq = separation.dot(separation);
+                          If(d2sq.greaterThan(1e-14).and(d2sq.lessThanEqual(d0.mul(d0))), () => {
+                            const prevD = options.sourcePositions.element(id);
+                            const sideVector = prevP1
+                              .mul(float(1).sub(s))
+                              .add(q1.mul(s))
+                              .sub(p2.mul(float(1).sub(t)))
+                              .sub(prevD.mul(t));
+                            const sign = sideVector
+                              .dot(separation)
+                              .lessThan(0)
+                              .select(float(-1), float(1));
+                            If(sign.lessThan(0).or(d2sq.lessThan(gap.mul(gap))), () => {
+                              const freeNeighbor = options.buffers.metadata
+                                .element(neighbor)
+                                .x.lessThan(1)
+                                .select(float(1), float(0));
+                              const freeC = options.buffers.metadata
+                                .element(ic)
+                                .x.lessThan(1)
+                                .select(float(1), float(0));
+                              const freeD = options.buffers.metadata
+                                .element(id)
+                                .x.lessThan(1)
+                                .select(float(1), float(0));
+                              const A = float(1).sub(s);
+                              const B = s.mul(freeNeighbor);
+                              const C = float(1).sub(t).mul(freeC);
+                              const D = t.mul(freeD);
+                              const denominator = A.mul(A)
+                                .add(B.mul(B))
+                                .add(C.mul(C))
+                                .add(D.mul(D))
+                                .add(1e-8);
+                              const correction = sign
+                                .mul(gap)
+                                .div(d2sq.sqrt())
+                                .sub(1)
+                                .mul(0.92)
+                                .div(denominator);
+                              nextPosition.addAssign(separation.mul(correction.mul(A)));
+                            });
+                          });
+                        },
+                      );
+                    });
+                  },
+                );
+              });
+            });
+          });
+        });
+      });
+    }
     const collision = options.collision;
     if (collision !== undefined) {
       // Unrolled over the capacity: the owned engine reads a uniform array at a constant index only.
@@ -335,7 +893,11 @@ function clothPass(options: {
  * @override timeStep follows the engine 1/60-second convention unless the game overrides it
  * @override readbackEveryFrames enables an explicitly stale CPU position sample; zero disables it
  * @override readbackInFlight keeps up to N copies in flight so a probe sees every step; default 1
+ * @override bendMode "spring" (default) or "rotating-frame"; bendStiffness 0.1 per substep; selfCollision false; selfCollisionThickness 0.002 m; creaseAngles rest-cut dihedrals unless angle is given
  * @example const flag = new SoftBody3D(flagMesh, { pinned: topEdge, stiffness: 35, damping: 1.8, gravity: [0, -9.81, 0], wind: [1.5, 0, 0.4] });
+ * @situation pleated skirt or accordion folds that keep their pleats while moving
+ * @situation multi-layer cloth folds that must not pass through each other
+ * @example const pleated = new SoftBody3D(skirt, { pinned: waist, stiffness: 40, damping: 0.6, gravity: [0, -9.81, 0], wind: [0, 0, 0], bendMode: "rotating-frame", selfCollision: true, selfCollisionThickness: 0.001, creaseAngles: pleatCreases });
  * @situation put a cape on a character
  * @situation cape on a character that trails when it runs
  * @situation make a skirt, coat tails or a tabard move on an animated character
@@ -365,6 +927,8 @@ export class SoftBody3D extends Mesh<BufferGeometry, NodeMaterial> implements IC
   readonly #forces: UniformArrayNode<"vec4"> | undefined;
   readonly #collision: IClothCollisionState | undefined;
   readonly #skinned: ISkinnedClothState | undefined;
+  readonly #extraBuffers: readonly IDisposableBuffer[];
+  readonly #pleatDebug: Record<string, unknown> | undefined;
   readonly #readback: GPUReadback | undefined;
   readonly #ownedMaterial: NodeMaterial;
   #renderer: IRendererLike | undefined;
@@ -376,6 +940,19 @@ export class SoftBody3D extends Mesh<BufferGeometry, NodeMaterial> implements IC
   constructor(mesh: Mesh, input: ISoftBody3DOptions | ISkinnedSoftBody3DOptions = {}) {
     if ((mesh as SkinnedMesh).isSkinnedMesh === true) {
       const skinnedOptions = input as ISkinnedSoftBody3DOptions;
+      const extra = input as {
+        readonly bendMode?: SoftBodyBendMode;
+        readonly selfCollision?: boolean;
+        readonly creaseAngles?: readonly ISoftBodyCrease[];
+      };
+      if (
+        (extra.bendMode !== undefined && extra.bendMode !== "spring") ||
+        extra.selfCollision === true ||
+        (extra.creaseAngles?.length ?? 0) > 0
+      )
+        throw new Error(
+          'SoftBody3D skinned cloth does not support bendMode "rotating-frame", selfCollision or creaseAngles; use the triangle-mesh SoftBody3D.',
+        );
       const material = nodeMaterial(mesh);
       const skinned = createSkinnedCloth(mesh as SkinnedMesh, skinnedOptions);
       material.positionNode = skinned.positions.element(
@@ -387,6 +964,8 @@ export class SoftBody3D extends Mesh<BufferGeometry, NodeMaterial> implements IC
       this.#forces = undefined;
       this.#collision = undefined;
       this.#skinned = skinned;
+      this.#extraBuffers = [];
+      this.#pleatDebug = undefined;
       this.stiffness = skinnedOptions.stretchStiffness ?? 1;
       this.damping = skinnedOptions.damping ?? 0.5;
       this.timeStep = skinnedOptions.timeStep ?? 1 / 60;
@@ -418,6 +997,59 @@ export class SoftBody3D extends Mesh<BufferGeometry, NodeMaterial> implements IC
     const wind = vector("wind", options.wind);
     const material = nodeMaterial(mesh);
     const buffers = storageBuffers(topology);
+    const bendMode = options.bendMode ?? "spring";
+    if (bendMode !== "spring" && bendMode !== "rotating-frame")
+      throw new Error('SoftBody3D.bendMode must be "spring" or "rotating-frame".');
+    const bendStiffness = options.bendStiffness ?? 0.1;
+    if (!Number.isFinite(bendStiffness) || bendStiffness < 0 || bendStiffness > 1)
+      throw new Error("SoftBody3D.bendStiffness must be a finite number in [0, 1].");
+    if (options.selfCollision !== undefined && typeof options.selfCollision !== "boolean")
+      throw new Error("SoftBody3D.selfCollision must be a boolean.");
+    const selfCollisionThickness = options.selfCollisionThickness ?? 0.002;
+    positive("selfCollisionThickness", selfCollisionThickness);
+    const originalCreases = options.creaseAngles;
+    let remappedCreases: readonly ISoftBodyCrease[] | undefined;
+    if (originalCreases !== undefined) {
+      if (!Array.isArray(originalCreases))
+        throw new Error("SoftBody3D.creaseAngles must be an array.");
+      const originalCount = topology.originalToUnique.length;
+      remappedCreases = originalCreases.map((crease, index) => {
+        if (crease === null || typeof crease !== "object")
+          throw new Error(`SoftBody3D.creaseAngles[${index}] must be an object.`);
+        const remap = (id: number): number => {
+          if (!Number.isInteger(id) || id < 0 || id >= originalCount)
+            throw new Error(
+              `SoftBody3D.creaseAngles[${index}] references vertex ${id} outside the cloth.`,
+            );
+          return topology.originalToUnique[id] as number;
+        };
+        return {
+          left: remap(crease.left),
+          right: remap(crease.right),
+          a: remap(crease.a),
+          b: remap(crease.b),
+          ...(crease.angle === undefined ? {} : { angle: crease.angle }),
+          ...(crease.stiffness === undefined ? {} : { stiffness: crease.stiffness }),
+        };
+      });
+    }
+    const resolvedCreases = resolveCreaseAngles(topology, remappedCreases);
+    const vertexCount = topology.positions.length / 3;
+    const bendGpu =
+      bendMode === "rotating-frame" ? bendGpuBuffers(topology, bendStiffness) : undefined;
+    const creaseGpu = creaseGpuBuffers(resolvedCreases, vertexCount);
+    const selfGpu =
+      options.selfCollision === true
+        ? selfCollisionGpuBuffers(topology, selfCollisionThickness)
+        : undefined;
+    const pleatGpu: IPleatGpu | undefined =
+      bendGpu !== undefined || creaseGpu !== undefined || selfGpu !== undefined
+        ? {
+            ...(bendGpu === undefined ? {} : { bend: bendGpu.gpu }),
+            ...(creaseGpu === undefined ? {} : { creases: creaseGpu.gpu }),
+            ...(selfGpu === undefined ? {} : { selfCollision: selfGpu.gpu }),
+          }
+        : undefined;
     const forces: UniformArrayNode<"vec4"> = uniformArray(
       [new Vector4(gravity.x, gravity.y, gravity.z, 0), new Vector4(wind.x, wind.y, wind.z, 0)],
       "vec4",
@@ -450,6 +1082,21 @@ export class SoftBody3D extends Mesh<BufferGeometry, NodeMaterial> implements IC
     this.#buffers = buffers;
     this.#forces = forces;
     this.#collision = collisionState;
+    this.#extraBuffers = [
+      ...(bendGpu?.buffers ?? []),
+      ...(creaseGpu?.buffers ?? []),
+      ...(selfGpu?.buffers ?? []),
+    ];
+    this.#pleatDebug =
+      bendMode !== "spring" || options.selfCollision === true || resolvedCreases.length > 0
+        ? {
+            bendMode,
+            bendStiffness,
+            selfCollision: options.selfCollision === true,
+            selfCollisionThickness,
+            creaseCount: resolvedCreases.length,
+          }
+        : undefined;
     this.stiffness = positive("stiffness", options.stiffness);
     this.damping = nonNegative("damping", options.damping);
     this.timeStep = positive("timeStep", options.timeStep ?? 1 / 60);
@@ -480,6 +1127,7 @@ export class SoftBody3D extends Mesh<BufferGeometry, NodeMaterial> implements IC
       maxNeighbors: topology.maxNeighbors,
       stiffness,
       vertexCount: this.uniqueVertexCount,
+      ...(pleatGpu === undefined ? {} : { pleats: pleatGpu }),
     };
     const passAtoB = clothPass({
       ...common,
@@ -497,7 +1145,22 @@ export class SoftBody3D extends Mesh<BufferGeometry, NodeMaterial> implements IC
       targetPositions: buffers.positionsA,
       targetVelocities: buffers.velocitiesA,
     });
-    this.warmupNodes = [passAtoB, passBtoA];
+    if (selfGpu === undefined) this.warmupNodes = [passAtoB, passBtoA];
+    else {
+      const clearA = createGridClearNode(selfGpu.gpu);
+      const insertA = createGridInsertNode(
+        selfGpu.gpu,
+        buffers.positionsA,
+        "softbody.self-collision.insert.a",
+      );
+      const clearB = createGridClearNode(selfGpu.gpu);
+      const insertB = createGridInsertNode(
+        selfGpu.gpu,
+        buffers.positionsB,
+        "softbody.self-collision.insert.b",
+      );
+      this.warmupNodes = [clearA, insertA, passAtoB, clearB, insertB, passBtoA];
+    }
     this.#readback =
       readbackEveryFrames > 0
         ? new GPUReadback({
@@ -559,6 +1222,7 @@ export class SoftBody3D extends Mesh<BufferGeometry, NodeMaterial> implements IC
       softBodySteps: this.#steps,
       springCount: this.springCount,
       uniqueVertexCount: this.uniqueVertexCount,
+      ...(this.#pleatDebug ?? {}),
       ...(this.#skinned === undefined
         ? {}
         : {
@@ -631,8 +1295,9 @@ export class SoftBody3D extends Mesh<BufferGeometry, NodeMaterial> implements IC
     if (this.#released) return;
     this.removeEventListener("removed", this.#onRemoved);
     this.#renderer = undefined;
-    for (const node of this.warmupNodes) node.dispose();
-    for (const buffer of Object.values(this.#buffers ?? {})) buffer.value.dispose();
+    for (const node of new Set(this.warmupNodes)) node.dispose();
+    for (const buffer of [...Object.values(this.#buffers ?? {}), ...this.#extraBuffers])
+      buffer.value.dispose();
     this.#readback?.dispose();
     this.#ownedMaterial.dispose();
     this.#released = true;

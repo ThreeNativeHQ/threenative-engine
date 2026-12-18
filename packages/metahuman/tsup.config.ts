@@ -7,6 +7,7 @@ export default defineConfig({
     "src/dna/index.ts",
     "src/skin/index.ts",
     "src/hair/index.ts",
+    "src/clothing/patterns/index.ts",
   ],
   format: ["esm"],
   target: "es2022",

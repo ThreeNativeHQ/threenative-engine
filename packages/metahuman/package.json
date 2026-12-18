@@ -46,6 +46,10 @@
       "types": "./dist/hair/index.d.ts",
       "import": "./dist/hair/index.js"
     },
+    "./clothing": {
+      "types": "./dist/clothing/patterns/index.d.ts",
+      "import": "./dist/clothing/patterns/index.js"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -73,5 +77,8 @@
     "tsup": "8.5.1",
     "typescript": "catalog:",
     "@typescript/native": "catalog:"
+  },
+  "dependencies": {
+    "fflate": "catalog:"
   }
 }

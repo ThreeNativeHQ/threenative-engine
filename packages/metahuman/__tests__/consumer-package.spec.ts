@@ -165,7 +165,17 @@ describe("packed @threenative/metahuman", () => {
         expect(unpublished.has(name), `${field}.${name}`).toBe(false);
       }
     }
-    expect(Object.keys(manifest.dependencies ?? {})).toEqual([]);
+    // One runtime dependency: `fflate`, imported only by the `./clothing` subpath to read CLO
+    // `.zfab` zip archives (PRD-1014). The root entry never imports it, which the dist check below proves.
+    expect(Object.keys(manifest.dependencies ?? {})).toEqual(["fflate"]);
+  });
+
+  it("should keep fflate out of the root and native entries", async () => {
+    // splitting is off, so each entry is self-contained: only the clothing entry may name fflate.
+    for (const entry of ["dist/index.js", "dist/native/index.js"]) {
+      expect(await read(entry), entry).not.toMatch(/fflate/u);
+    }
+    expect(await read("dist/clothing/patterns/index.js")).toMatch(/fflate/u);
   });
 
   it("should declare no side-effectful module and fetch nothing until an evaluator is created", async () => {
