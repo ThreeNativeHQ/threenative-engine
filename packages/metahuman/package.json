@@ -79,6 +79,10 @@
     "./conform": {
       "types": "./dist/conform/index.d.ts",
       "import": "./dist/conform/index.js"
+    },
+    "./dynamics": {
+      "types": "./dist/dynamics/index.d.ts",
+      "import": "./dist/dynamics/index.js"
     }
   },
   "publishConfig": {

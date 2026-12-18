@@ -724,3 +724,10 @@ wardrobe binding, toe support directions and ankle wale strain, mandrel sweeps,
 and screen-space patch simplification. It also covers the four editable recipes
 from `src/content/silver-jewelry.json`. The knit and damage atlases are generated
 procedurally from code.
+
+## Humanoit (soft-tissue dynamics and motion cache)
+
+The Humanoit MIT notice above covers PRD-1016's TypeScript adaptations from
+commit `577032eaa` under `packages/metahuman/src/dynamics/`, including the
+tetrahedral tissue solver, garment pressure, viewport subdivision, and motion
+cache.

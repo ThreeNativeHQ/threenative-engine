@@ -13627,6 +13627,129 @@
     },
     {
       "aliases": [],
+      "constraints": [],
+      "example": "const bytes = bakeMotion(mesh, pose, { start: 0, end: 1, fps: 60, sourceFps: 30, state: [dynamics, chest] });",
+      "importPath": "@threenative/metahuman/dynamics",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "mesh.positions: Float32Array",
+        "mesh.triangles: Uint32Array",
+        "evaluate: (time: number) => IDynamicsFrame & Pick<IDynamicsSurface, \"refinement\">",
+        "options.start: number",
+        "options.end: number",
+        "options.sourceFps: number",
+        "options.fps: number",
+        "options.state: { readonly [K in keyof T]: { snapshot(): T[K]; restore(state: T[K]): void; }; }"
+      ],
+      "signature": "export function bakeMotion<T extends readonly unknown[]>( mesh: IDynamicsMesh, evaluate: (time: number) => IDynamicsFrame & Pick<IDynamicsSurface, \"refinement\">, { … }",
+      "situations": [
+        "Bake contact and soft-tissue motion at an output rate different from the source clip."
+      ],
+      "summary": "Sample a headless motion source at fixed output ticks and preserve its integration history.",
+      "supersedes": [],
+      "symbol": "bakeMotion"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const dynamics = createDynamics(weldedMesh, [waistband]); dynamics.step(frame, { loads: { waist: 1 } }, 0);",
+      "importPath": "@threenative/metahuman/dynamics",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "mesh.positions: Float32Array",
+        "mesh.triangles: Uint32Array",
+        "bands: readonly IElasticBand[]",
+        "levels: 1 | 2"
+      ],
+      "signature": "export function createDynamics( mesh: IDynamicsMesh, bands: readonly IElasticBand[], levels: 1 | 2 = 2, ) { … }",
+      "situations": [
+        "Indent a body under drafted elastic bands and render an adaptive contact patch."
+      ],
+      "summary": "Apply garment pressure and local loads to welded body frames in metres.",
+      "supersedes": [],
+      "symbol": "createDynamics"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const playback = openBake(bytes, weldedMesh, jointCount); const frame = playback.sample(0.5);",
+      "importPath": "@threenative/metahuman/dynamics",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "bytes: Uint8Array",
+        "mesh.positions: Float32Array",
+        "mesh.triangles: Uint32Array",
+        "jointCount: number"
+      ],
+      "signature": "export function openBake(bytes: Uint8Array, mesh: IDynamicsMesh, jointCount: number) { … }",
+      "situations": [
+        "Replay quantized fixed-rate body motion and viewport detail without running the solvers."
+      ],
+      "summary": "Read a little-endian v2 motion cache for the same fitted body.",
+      "supersedes": [],
+      "symbol": "openBake"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const torso = shapeTorso(restFrame, body.jointNames, { breasts }); torso.poseTorso(posedFrame, time);",
+      "importPath": "@threenative/metahuman/dynamics",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "rest.positions: Float32Array",
+        "rest.joints: Float32Array",
+        "rest.rotations: Float32Array",
+        "jointNames: readonly string[]",
+        "options.breasts?: readonly [ITissuePatch, ITissuePatch]",
+        "options.glutes?: readonly [ITissuePatch, ITissuePatch]"
+      ],
+      "signature": "export function shapeTorso( rest: IDynamicsFrame, jointNames: readonly string[], options: ITorsoTissue, ) { … }",
+      "situations": [
+        "Add tissue relaxation between body shaping and skinning, then drive the same cages from posed frames."
+      ],
+      "summary": "Settle breast and glute patches on a fitted body and bind their driver joints.",
+      "supersedes": [],
+      "symbol": "shapeTorso"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const chest = new SoftTissue3D(\"spine_04\", restPositions, patches);",
+      "importPath": "@threenative/metahuman/dynamics",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "joint: \"spine_04\" | \"pelvis\"",
+        "rest: Float32Array",
+        "patches: readonly [ITissuePatch, ITissuePatch]",
+        "settle(positions: Float32Array)",
+        "apply( positions: Float32Array, rotation: Quaternion, translation: Vector3, time = 0, seek = false, )",
+        "stats()",
+        "snapshot()",
+        "restore(state: Float64Array | null)"
+      ],
+      "signature": "export class SoftTissue3D { … }",
+      "situations": ["Add pose-driven displacement to breast or glute skin after skinning."],
+      "summary": "Simulate bilateral Neo-Hookean tissue cages in metres and seconds.",
+      "supersedes": [],
+      "symbol": "SoftTissue3D"
+    },
+    {
+      "aliases": [],
       "constraints": ["Output and reference must be distinct welded position buffers."],
       "example": "applyWristRelief(posedPositions, restPositions, restWrist, posedWrist, 1, 100);",
       "importPath": "@threenative/metahuman/extremities",

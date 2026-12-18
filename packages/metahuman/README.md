@@ -529,3 +529,22 @@ and UVs from a self-contained file.
 with grouped fit controls, per-slot finish controls, and copyable bake calls.
 For shoes, pass left and right ankle/shin frames to `pose` on a fitted
 footwear cut, using rotations relative to its bind pose.
+
+## Soft tissue and garment pressure
+
+Use `@threenative/metahuman/dynamics` with the welded body surface in metres.
+Call `shapeTorso` on the fitted bind frame and use its settled positions during
+skinning. Then call `torso.poseTorso(frame, time)` on fresh skinned frames. Chest
+and glute patches use `spine_04` and `pelvis` respectively. Each patch supplies
+its centre and stable skin vertex IDs with normalized tangent, vertical, and
+attachment coordinates.
+
+Use `createDynamics({ positions, triangles }, bands)` on that same welded
+topology. A waistband or cuff supplies its affected body vertex IDs and either
+a bind-space height or body edge segments seeded by the garment's skin anchors.
+Supply dimensionless loads and optional per-vertex contact fractions when stepping.
+Time is in seconds and band recovery is in milliseconds to 99% release.
+Use the returned `refinement` for viewport drawing and the base `positions` for
+welded geometry consumers. For offline playback, pass the dynamics and torso
+cages to `bakeMotion` as state providers, and read the v2 cache with `openBake`
+using the same fitted mesh and joint count.
