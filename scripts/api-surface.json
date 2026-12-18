@@ -530,6 +530,7 @@
         "@threenative/metahuman/conform#createMediaPipePhotoDetector": "export function createMediaPipePhotoDetector(options: IMediaPipePhotoOptions = { … }",
         "@threenative/metahuman/conform#projectPhoto": "export function projectPhoto(positions: Float32Array, camera: IPhotoCamera, aspect: number) { … }",
         "@threenative/metahuman/conform#rasterizeSilhouette": "export function rasterizeSilhouette(xy: Float64Array, triangles: Uint32Array, aspect: number) { … }",
+        "@threenative/metahuman/conform#solveAppearance": "export async function solveAppearance( { … }",
         "@threenative/metahuman/dna#alignQuaternionHemisphere": "export function alignQuaternionHemisphere( quaternion: Float32Array, reference: Float32Array, ): Float32Array { … }",
         "@threenative/metahuman/dna#bodyAxesFromRotations": "export function bodyAxesFromRotations(rotations: Float32Array): Float32Array { … }",
         "@threenative/metahuman/dna#bodyNormals": "export function bodyNormals( positionsCm: Float32Array, source: INormalLodSource, ): { … }",

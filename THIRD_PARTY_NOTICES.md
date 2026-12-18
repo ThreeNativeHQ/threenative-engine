@@ -788,3 +788,9 @@ neutral rig export paths, measurement CSV, UDIM map bundles, and Voice ZIP
 layout. Studio polygon Alembic export reuses the Apache-2.0 Ogawa writer
 credited above. Its polygon properties follow the
 [Alembic PolyMesh schema](https://github.com/alembic/alembic/blob/1.8.9/lib/Alembic/AbcGeom/OPolyMesh.cpp).
+
+## Humanoit (portrait photometry)
+
+The Humanoit MIT notice above also covers the fixed portrait sampling and
+iterative render-feedback algorithms adapted from `src/app/appearance/` at
+`577032eaa` for PRD-1018.

@@ -13004,6 +13004,29 @@
     },
     {
       "aliases": [],
+      "constraints": [
+        "Frames use matching top-left RGBA8 pixels and the same display transform. Supply"
+      ],
+      "example": "const match = await solveAppearance({ target, patches, initial, render });",
+      "importPath": "@threenative/metahuman/conform",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": [
+        "options.target: IAppearanceFrame",
+        "options.patches: readonly IPortraitPatch[]",
+        "options.initial: IAppearance",
+        "options.render: (appearance: IAppearance) => IAppearanceFrame | Promise<IAppearanceFrame>"
+      ],
+      "signature": "export async function solveAppearance( { … }",
+      "situations": ["Match a registered front portrait using an offscreen renderer."],
+      "summary": "Fit a studio key direction and skin, lip and iris colors in five render-feedback passes. fixed visible patches over both cheeks, other skin, lip and iris, with exposure, camera and light powers held fixed. Colors are linear RGB. Azimuth turns from +Z toward +X in degrees and elevation rises toward +Y. Each pass renders probes and scores trial updates.",
+      "supersedes": [],
+      "symbol": "solveAppearance"
+    },
+    {
+      "aliases": [],
       "constraints": ["rejects zero-length quaternions with TN_MH_STATE_FORMAT"],
       "example": "const aligned = alignQuaternionHemisphere(patchQuaternion, reference);",
       "importPath": "@threenative/metahuman/dna",

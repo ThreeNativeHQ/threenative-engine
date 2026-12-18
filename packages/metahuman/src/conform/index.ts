@@ -19,3 +19,8 @@ export {
   type IMediaPipePhotoOptions,
   type IPhotoObservationBinding,
 } from "./align/detect.js";
+export {
+  type IAppearance,
+  type IAppearanceOptions,
+  solveAppearance,
+} from "./appearance/solve.js";
