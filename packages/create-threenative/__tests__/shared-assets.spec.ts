@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { access, readFile, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
@@ -20,6 +21,36 @@ describe("shared character assets", () => {
     await expect(
       createProject({ target: "game", template: "action-rpg", install: false }, dir),
     ).rejects.toThrow(/TN_TEMPLATE_ASSETS_/u);
+  });
+  it("retries a dropped connection instead of failing the scaffold", async () => {
+    // A cold CI runner downloads the archive once per worker in parallel, and one connection
+    // can drop (merge-queue runs at 00:22Z and 00:37Z, 2026-12-19). The first request here is
+    // dropped; the second gets wrong bytes of the pinned size, so reaching SHA256 proves the retry.
+    const dir = await root();
+    const manifest = JSON.parse(
+      await readFile("packages/create-threenative/template-character-assets.json", "utf8"),
+    ) as { bytes: number };
+    let requests = 0;
+    const server = createServer((request, response) => {
+      requests += 1;
+      if (requests === 1) {
+        request.socket.destroy();
+        return;
+      }
+      response.writeHead(200, { "content-length": manifest.bytes });
+      response.end(Buffer.alloc(manifest.bytes));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const { port } = server.address() as { port: number };
+      vi.stubEnv("THREENATIVE_TEMPLATE_ASSETS_URL", `http://127.0.0.1:${port}/archive.tar.gz`);
+      await expect(
+        createProject({ target: "game", template: "action-rpg", install: false }, dir),
+      ).rejects.toThrow("TN_TEMPLATE_ASSETS_SHA256");
+      expect(requests).toBe(2);
+    } finally {
+      server.close();
+    }
   });
   it("rejects a corrupt archive before copying a model", async () => {
     const dir = await root();
