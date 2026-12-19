@@ -18,6 +18,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `TN_BACKEND_UNSUPPORTED` and the method and path. The `.` and `./cloudflare` bundles import none of
   it; `@threenative/core` is an optional peer that only `./full` needs.
 
+- Backend `ServerClock` takes a tick rate (leagueoflosers PRD-028): `new ServerClock({ tickRate: 30 })`
+  runs a 30 Hz match server, and `tickRate` and `tickMs` read it back. The default stays 20 Hz
+  (`TICK_MS` 50), so full-host games do not change. `interpolate` takes the tick length as an
+  optional third argument for its 250 ms extrapolation cap, and `EntityStore` passes its clock's.
+
 - Core adds `applyEnvironment(scene, renderer, config)` and `applyTriplanarUvs(geometry, scale)`
   (PRD-973). The first sets sky, fog, sun, hemisphere light, IBL, exposure and the `WorldEnvironment`
   post chain from one config, takes every look value from the game, and restores the scene on
@@ -103,6 +108,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- `@threenative/backend/full`'s `interpolate` takes an optional third argument `tickMs`
+  (leagueoflosers PRD-028), the server tick length for its 250 ms extrapolation cap. Existing
+  two-argument calls keep the 20 Hz `TICK_MS` and behave as before.
 - `@threenative/core`'s `ctx.assets.memo` takes an optional trailing `options?: IMemoOptions`
   (PRD-993): `identity` adds content, version, seed, params and layout to the key, and `bypass`
   forces a rebuild for paired measurements. Existing two-argument calls keep the build-identity key

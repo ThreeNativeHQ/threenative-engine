@@ -80,7 +80,7 @@ class StoredEntity implements Entity {
   renderTransform(nowMs: number): Transform {
     const renderTick = this.clock.tickAt(nowMs - INTERPOLATION_DELAY_MS);
     return (
-      interpolate(this.samples, renderTick) ?? {
+      interpolate(this.samples, renderTick, this.clock.tickMs) ?? {
         pos: { ...this.pos },
         yaw: this.yaw,
       }

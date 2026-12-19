@@ -32,13 +32,18 @@ function lerpAngle(a: number, b: number, fraction: number): number {
 /**
  * The transform at fractional server tick `tick`: linear between the two
  * surrounding samples, at most 250 ms of constant-velocity extrapolation from
- * the newest two on loss, then held.
+ * the newest two on loss, then held. `tickMs` is the server tick length
+ * (`ServerClock.tickMs`); it defaults to the 20 Hz full host.
  *
  * @situation smooth remote entity movement between full-host snapshots
  * @requires npm i @threenative/backend
  * @example const transform = interpolate(samples, renderTick);
  */
-export function interpolate(samples: readonly Sample[], tick: number): Transform | null {
+export function interpolate(
+  samples: readonly Sample[],
+  tick: number,
+  tickMs: number = TICK_MS,
+): Transform | null {
   const first = samples[0];
   if (first === undefined) return null;
   const newest = samples[samples.length - 1] ?? first;
@@ -50,7 +55,7 @@ export function interpolate(samples: readonly Sample[], tick: number): Transform
     if (previous === undefined || newest.tick <= previous.tick) {
       return { pos: { ...newest.pos }, yaw: newest.yaw };
     }
-    const ahead = Math.min(tick - newest.tick, MAX_EXTRAPOLATION_MS / TICK_MS);
+    const ahead = Math.min(tick - newest.tick, MAX_EXTRAPOLATION_MS / tickMs);
     const fraction = ahead / (newest.tick - previous.tick);
     return {
       pos: {

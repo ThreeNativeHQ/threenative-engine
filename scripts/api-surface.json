@@ -51,7 +51,7 @@
         "@threenative/backend/full#createMmoClient": "export function createMmoClient(options: MmoClientOptions): MmoClient { … }",
         "@threenative/backend/full#EntityStore": "export class EntityStore { … }",
         "@threenative/backend/full#Game": "export class Game extends Emitter<Record<string, GameMessage>> { … }",
-        "@threenative/backend/full#interpolate": "export function interpolate(samples: readonly Sample[], tick: number): Transform | null { … }",
+        "@threenative/backend/full#interpolate": "export function interpolate( samples: readonly Sample[], tick: number, tickMs: number = TICK_MS, ): Transform | null { … }",
         "@threenative/backend/full#Inventory": "export class Inventory extends Emitter<InventoryEvents> { … }",
         "@threenative/backend/full#InventoryState": "export class InventoryState extends Emitter<InventoryStateEvents> { … }",
         "@threenative/backend/full#LocalMovement": "export class LocalMovement { … }",
