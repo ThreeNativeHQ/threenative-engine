@@ -1344,10 +1344,17 @@ importers:
         version: '@typescript/typescript6@6.0.2'
 
   packages/backend:
+    dependencies:
+      '@bufbuild/protobuf':
+        specifier: ^2.17.0
+        version: 2.17.0
     devDependencies:
       '@cloudflare/workers-types':
         specifier: 5.20261108.1
         version: 5.20261108.1
+      '@threenative/core':
+        specifier: workspace:*
+        version: link:../core
       '@typescript/native':
         specifier: 'catalog:'
         version: typescript@7.0.2
@@ -2028,6 +2035,9 @@ packages:
     engines: {node: '>=14.21.3'}
     cpu: [x64]
     os: [win32]
+
+  '@bufbuild/protobuf@2.17.0':
+    resolution: {integrity: sha512-hcPkSz6D7MiTU/5VBBhK+kxaYDoOdQ6yJRFJ3kS8Nydp+VZXfg1vrpABKPNod8bXMufsVCmiUJVIKFzCzta4uw==}
 
   '@cacheable/memory@2.2.0':
     resolution: {integrity: sha512-CTLKqLItRCEixEAewD3/j9DB3/o96gpTPD4eJ1v+DGOlxZRZncRQkGYqqnAGCscYd6RNeXfGeiuCphsPtqyIfQ==}
@@ -5260,6 +5270,8 @@ snapshots:
 
   '@biomejs/cli-win32-x64@1.9.4':
     optional: true
+
+  '@bufbuild/protobuf@2.17.0': {}
 
   '@cacheable/memory@2.2.0':
     dependencies:

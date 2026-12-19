@@ -2,9 +2,10 @@
 // `pnpm.patchedDependencies`, the copies the tarball ships, and the sources in this repository. The
 // list itself lives once, in `template-assets/patches/manifest.json`; this holds the other three to
 // it, so a three-version bump cannot leave a kit naming a patch nobody ships.
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { discoverTemplateNames } from "../src/index.js";
 
 const PACKAGE = path.resolve(import.meta.dirname, "..");
@@ -26,6 +27,12 @@ function manifest(): readonly IFrameworkPatch[] {
 }
 
 describe("framework patches", () => {
+  // The `.patch` copies are ignored prepack output. Generate them here so this spec does not
+  // depend on a pack test running first in the same shard.
+  beforeAll(() => {
+    execFileSync(process.execPath, [path.join(PACKAGE, "scripts", "sync-patches.mjs")]);
+  });
+
   it("should name every patch a kit applies", () => {
     const names = new Set(manifest().map((patch) => patch.name));
     const unknown: string[] = [];
