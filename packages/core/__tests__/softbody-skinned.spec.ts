@@ -432,7 +432,8 @@ describe("skinned cloth fixes", () => {
 
   it("shades the cloth from its simulated surface: the material's normal node reads the particle positions", () => {
     const { scene, cape } = character();
-    cape.material = new MeshStandardMaterial(); // what GLTFLoader gives
+    // What GLTFLoader gives.
+    cape.material = new MeshStandardMaterial() as unknown as MeshStandardNodeMaterial;
     const cloth = new SoftBody3D(cape, { bodyColliders: false });
     scene.add(cloth);
     expect((cloth.material as MeshStandardNodeMaterial).normalNode).not.toBeNull();
