@@ -13,11 +13,14 @@
  * Every model it saves carries a preview picture (PRD-150): one drawn from the GLB being seeded.
  */
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { GLB_BUFFER, NodeIO } from "@gltf-transform/core";
 import { buildAnimalData, clearBuildCache } from "procedural-animals";
 import wolf from "procedural-animals/species/wolf";
+import { assertCharacterPayload } from "./check-character-provenance.js";
 import { type IModelPreview, openModelPreview } from "./lib/model-preview.js";
 import {
   CARGO_SCENE_SLUG,
@@ -262,42 +265,86 @@ export interface ISeedUpload extends ISeed {
   readonly previewBase64: string;
 }
 
+async function auditModel(seed: ISeed): Promise<void> {
+  const name = `${seed.slug}.glb`;
+  assertCharacterPayload(name, seed.bytes);
+  assertValidSelfContainedGlb(seed.slug, seed.bytes);
+  const { json, resources } = await new NodeIO().binaryToJSON(seed.bytes);
+  for (const [uri, bytes] of Object.entries(resources)) {
+    assertCharacterPayload(`${name}/${uri}`, bytes);
+  }
+  for (const [index, image] of (json.images ?? []).entries()) {
+    if (image.bufferView === undefined) continue;
+    const view = json.bufferViews?.[image.bufferView];
+    const buffer = view && json.buffers?.[view.buffer];
+    const bytes = buffer && resources[buffer.uri ?? GLB_BUFFER];
+    const start = view?.byteOffset ?? 0;
+    const imageName = `${name}/${image.name || `image-${index}`}`;
+    if (
+      !view ||
+      !bytes ||
+      start < 0 ||
+      view.byteLength <= 0 ||
+      start + view.byteLength > bytes.length
+    )
+      throw new Error(`${imageName}: invalid embedded image range`);
+    assertCharacterPayload(imageName, bytes.subarray(start, start + view.byteLength));
+  }
+}
+
+function seedBody(seed: ISeedUpload): string {
+  assertCharacterPayload(`${seed.slug}.preview.png`, Buffer.from(seed.previewBase64, "base64"));
+  if (seed.guide) assertCharacterPayload(`${seed.slug}/cargo-ship.md`, Buffer.from(seed.guide));
+  return JSON.stringify({
+    author: AUTHOR,
+    glbBase64: Buffer.from(seed.bytes).toString("base64"),
+    license: seed.license ?? LICENSE,
+    origin: "procedural",
+    previewBase64: seed.previewBase64,
+    prompt: seed.prompt,
+    slug: seed.slug,
+    tags: seed.tags,
+    type: "model",
+    ...(seed.guide
+      ? {
+          companions: {
+            members: [
+              {
+                path: "cargo-ship.md",
+                role: "attachment",
+                base64: Buffer.from(seed.guide).toString("base64"),
+              },
+            ],
+          },
+        }
+      : {}),
+  });
+}
+
+async function uploadBody(
+  slug: string,
+  body: string,
+  target: string,
+  token: string,
+  fetcher: typeof fetch = fetch,
+): Promise<{ id: string; updated: boolean }> {
+  const reply = await fetcher(new URL(OPS_PATH, target), {
+    body,
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    method: "POST",
+  });
+  if (!reply.ok) throw new Error(`${slug}: ${reply.status} ${await reply.text()}`);
+  return (await reply.json()) as { id: string; updated: boolean };
+}
+
 export async function upload(
   seed: ISeedUpload,
   target: string,
   token: string,
   fetcher: typeof fetch = fetch,
 ): Promise<{ id: string; updated: boolean }> {
-  const reply = await fetcher(new URL(OPS_PATH, target), {
-    body: JSON.stringify({
-      author: AUTHOR,
-      glbBase64: Buffer.from(seed.bytes).toString("base64"),
-      license: seed.license ?? LICENSE,
-      origin: "procedural",
-      previewBase64: seed.previewBase64,
-      prompt: seed.prompt,
-      slug: seed.slug,
-      tags: seed.tags,
-      type: "model",
-      ...(seed.guide
-        ? {
-            companions: {
-              members: [
-                {
-                  path: "cargo-ship.md",
-                  role: "attachment",
-                  base64: Buffer.from(seed.guide).toString("base64"),
-                },
-              ],
-            },
-          }
-        : {}),
-    }),
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    method: "POST",
-  });
-  if (!reply.ok) throw new Error(`${seed.slug}: ${reply.status} ${await reply.text()}`);
-  return (await reply.json()) as { id: string; updated: boolean };
+  await auditModel(seed);
+  return uploadBody(seed.slug, seedBody(seed), target, token, fetcher);
 }
 
 interface IPublicCatalogSnapshotItem {
@@ -394,51 +441,52 @@ interface IRunContext {
  * that cannot be drawn stops the run by slug: the Worker refuses a model without a picture, so a seed
  * without one is a row nobody can find again. */
 async function previewPng(seed: ISeed, ctx: IRunContext): Promise<Uint8Array> {
-  const held = ctx.out === undefined ? undefined : path.join(ctx.out, `${seed.slug}.preview.png`);
   const png = await (await ctx.preview()).render(seed.bytes);
   if (png === undefined) throw new Error(`TN_PREVIEW_FAILED: ${seed.slug} could not be drawn`);
-  if (held !== undefined) await writeFile(held, png);
   return png;
 }
 
 async function processSeed(
   seed: ISeed,
   ctx: IRunContext,
-): Promise<"uploaded" | "skipped" | "dry-run"> {
-  if (!validGlb(seed.bytes)) throw new Error(`${seed.slug} is not a valid GLB`);
-  assertValidSelfContainedGlb(seed.slug, seed.bytes);
+): Promise<{ body: string; kb: string } | "skipped" | "dry-run"> {
+  await auditModel(seed);
   const sha256 = createHash("sha256").update(seed.bytes).digest("hex");
   if (ctx.out !== undefined) await writeFile(path.join(ctx.out, `${seed.slug}.glb`), seed.bytes);
   const kb = (seed.bytes.byteLength / 1024).toFixed(1).padStart(7);
+  const cargoPreview = seed.slug === CARGO_SCENE_SLUG ? ctx.cargoPreview : undefined;
+  if (
+    !ctx.dryRun &&
+    !cargoPreview &&
+    !ctx.force &&
+    isUnchanged(seed, sha256, ctx.existing.get(seed.slug))
+  ) {
+    console.info(`[${ctx.count}] skipped   ${seed.slug.padEnd(32)} ${kb} KB`);
+    return "skipped";
+  }
+  const png = cargoPreview ? await readFile(cargoPreview) : await previewPng(seed, ctx);
+  const guide =
+    seed.guide ??
+    (cargoPreview
+      ? await readFile(
+          new URL("../packages/procedural-environment/library/cargo-ship.md", import.meta.url),
+          "utf8",
+        )
+      : undefined);
+  const body = seedBody({
+    ...seed,
+    previewBase64: Buffer.from(png).toString("base64"),
+    guide,
+  });
+  if (ctx.out !== undefined && !cargoPreview)
+    await writeFile(path.join(ctx.out, `${seed.slug}.preview.png`), png);
   if (ctx.dryRun) {
-    const png = await previewPng(seed, ctx);
     console.info(
       `[${ctx.count}] ${seed.slug.padEnd(32)} ${kb} KB  ${sha256.slice(0, 12)}  preview ${png.byteLength} B`,
     );
     return "dry-run";
   }
-  const cargoPreview = seed.slug === CARGO_SCENE_SLUG ? ctx.cargoPreview : undefined;
-  if (!cargoPreview && !ctx.force && isUnchanged(seed, sha256, ctx.existing.get(seed.slug))) {
-    console.info(`[${ctx.count}] skipped   ${seed.slug.padEnd(32)} ${kb} KB`);
-    return "skipped";
-  }
-  const png = cargoPreview ? await readFile(cargoPreview) : await previewPng(seed, ctx);
-  const guide = cargoPreview
-    ? await readFile(
-        new URL("../packages/procedural-environment/library/cargo-ship.md", import.meta.url),
-        "utf8",
-      )
-    : undefined;
-  const payload = {
-    ...seed,
-    previewBase64: Buffer.from(png).toString("base64"),
-    ...(guide ? { guide } : {}),
-  };
-  const { id, updated } = await upload(payload, ctx.target, ctx.token);
-  console.info(
-    `[${ctx.count}] ${updated ? "updated" : "created"}   ${seed.slug.padEnd(32)} ${kb} KB → ${id}`,
-  );
-  return "uploaded";
+  return { body, kb };
 }
 
 interface ICounts {
@@ -456,18 +504,39 @@ async function seedAll(
   let count = 0;
   let totalBytes = 0;
   let skipped = 0;
-  let uploaded = 0;
-  for await (const seed of iterateAllSelectedSeeds(only)) {
-    count += 1;
-    totalBytes += seed.bytes.byteLength;
-    const outcome = await processSeed(seed, { ...ctx, count });
-    if (outcome === "uploaded") uploaded += 1;
-    else if (outcome === "skipped") skipped += 1;
+  const staging = ctx.dryRun ? undefined : await mkdtemp(path.join(tmpdir(), "tn-cf-seed-"));
+  const staged: { file: string; count: number; slug: string; kb: string }[] = [];
+  try {
+    // Keep the checked request bodies on disk so the whole batch can pass before the first POST.
+    for await (const seed of iterateAllSelectedSeeds(only)) {
+      count += 1;
+      totalBytes += seed.bytes.byteLength;
+      const outcome = await processSeed(seed, { ...ctx, count });
+      if (outcome === "skipped") skipped += 1;
+      else if (staging !== undefined && typeof outcome !== "string") {
+        const file = path.join(staging, `${count}.json`);
+        await writeFile(file, outcome.body);
+        staged.push({ file, count, slug: seed.slug, kb: outcome.kb });
+      }
+    }
+    for (const { file, count, slug, kb } of staged) {
+      const { id, updated } = await uploadBody(
+        slug,
+        await readFile(file, "utf8"),
+        ctx.target,
+        ctx.token,
+      );
+      console.info(
+        `[${count}] ${updated ? "updated" : "created"}   ${slug.padEnd(32)} ${kb} KB → ${id}`,
+      );
+    }
+    return { count, skipped, totalBytes, uploaded: staged.length };
+  } finally {
+    if (staging !== undefined) await rm(staging, { force: true, recursive: true });
   }
-  return { count, skipped, totalBytes, uploaded };
 }
 
-async function main(argv: string[]): Promise<void> {
+export async function seedCatalog(argv: string[]): Promise<void> {
   const dryRun = argv.includes("--dry-run");
   const force = argv.includes("--force");
   const flag = (name: string): string | undefined =>
@@ -517,4 +586,4 @@ async function main(argv: string[]): Promise<void> {
   );
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) await main(process.argv.slice(2));
+if (process.argv[1] === fileURLToPath(import.meta.url)) await seedCatalog(process.argv.slice(2));

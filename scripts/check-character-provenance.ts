@@ -47,18 +47,20 @@ function inspector(policy: IFingerprints) {
   const blobs = new Set(policy.gitBlobs);
   return (name: string, bytes: Buffer, strict: boolean) => {
     const digest = sha("sha256", bytes);
-    if (sha256.has(digest)) return `${name}: restricted SHA-256`;
-    if (sha1.has(sha("sha1", bytes))) return `${name}: restricted SHA-1`;
-    if (blobs.has(createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex")))
-      return `${name}: restricted Git blob`;
+    if (sha256.has(digest)) return `${name}: restricted SHA-256 ${digest}`;
+    const legacy = sha("sha1", bytes);
+    if (sha1.has(legacy)) return `${name}: restricted SHA-1 ${legacy}`;
+    const blob = createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+    if (blobs.has(blob)) return `${name}: restricted Git blob ${blob}`;
     if (bytes.subarray(0, 4).toString() === "SHF1" || bytes.subarray(12, 16).toString() === "SHF1")
-      return `${name}: SAFE-Hair research data`;
+      return `${name}: SAFE-Hair research data (SHA-256 ${digest})`;
     if (
       (strict && digest === reviewed.get(name)) ||
       (!strict && name === authoredUnrealFixture && digest === authoredUnrealFixtureHash)
     )
       return;
-    if (restrictedName.test(name) || restrictedPath.test(name)) return `${name}: restricted path`;
+    if (restrictedName.test(name) || restrictedPath.test(name))
+      return `${name}: restricted path (SHA-256 ${digest})`;
     if (!strict) return;
     if (binaryName.test(name) || bytes.includes(0)) return `${name}: unreviewed binary`;
     try {
@@ -67,6 +69,16 @@ function inspector(policy: IFingerprints) {
       return `${name}: unreviewed binary`;
     }
   };
+}
+
+/** Audit catalog bytes. The seeder validates its binary formats separately from the npm allowlist. */
+export function assertCharacterPayload(name: string, bytes: Uint8Array): void {
+  const finding = inspector(denied)(
+    name,
+    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+    false,
+  );
+  if (finding) throw new Error(finding);
 }
 
 function walk(root: string, prefix = ""): string[] {
