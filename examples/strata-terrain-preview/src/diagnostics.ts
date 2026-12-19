@@ -99,6 +99,8 @@ export const initialDiagnosticsState = {
   riverSurfaceCount: 0,
   /** PRD-1021: the river rocks the current parts around; 0 under `?rocks=off` or without the forest pack. */
   riverRocks: 0,
+  /** PRD-1021: speed (m/s) of the installed current at the lee of the rock nearest the swim route. */
+  leeCurrent: 0,
   lakeTriangles: 0,
   lakeFootprintError: 1,
   sunX: -180,

@@ -8,7 +8,7 @@ import {
   markStatic,
 } from "@threenative/core";
 import { playtest } from "@threenative/core/playtest";
-import { Heightfield, warmUnculled } from "@threenative/core/world";
+import { Heightfield, WATER_RIBBON_REACH, warmUnculled } from "@threenative/core/world";
 import { CollisionShape3D, type IPhysicsContext, RigidBody3D, rapier } from "@threenative/physics";
 import {
   type AnimationClip,
@@ -51,7 +51,13 @@ import { invalidatePropShadows } from "./render/props/propWorld.js";
 import { buildPropVariants } from "./render/props/props.js";
 import { type IOutdoorSky, createOutdoorSky, installOutdoorOcclusion } from "./render/sky/sky.js";
 import { SEA_EXTENT, createOcean, createWaterMesh } from "./render/water/ocean.js";
-import { type IRiverWater, WATER_LAYER, createLakes, createRivers } from "./render/water/river.js";
+import {
+  type IBakedRiver,
+  type IRiverWater,
+  WATER_LAYER,
+  createLakes,
+  createRivers,
+} from "./render/water/river.js";
 import { sampleActiveWaterProof, waterProofEnabled } from "./render/water/waterProof.js";
 import { type IMeadow, type Scatter, type Variants, createMeadow } from "./sceneProps.js";
 import { type TerrainCtx, type TerrainState, initialState } from "./sceneState.js";
@@ -72,6 +78,62 @@ import { START_WORLD, WORLD_ORDER, WORLD_SELECT, loadBakedWorld } from "./worlds
  * authored with the root on the waterline, so a swimming figure's root rides the water surface.
  */
 const SWIM_CLIPS = "mannequin-swim.glb";
+
+/**
+ * PRD-1021: the speed (m/s) the installed current carries a swimmer at the lee point just downstream
+ * of the river rock nearest the straight crossing from the spawn to the far bank.
+ */
+function riverLeeCurrent(
+  spawn: readonly number[],
+  river: IBakedRiver,
+  rocks: ReturnType<typeof riverRocks>,
+  current: (x: number, z: number) => { x: number; z: number } | undefined,
+): number {
+  const [sx, sz] = spawn as [number, number];
+  // Where the river crosses the spawn's eastward line, so the route spans to its far bank.
+  let centerX: number | undefined;
+  for (let k = 1; k < river.points.length; k += 1) {
+    const a = river.points[k - 1] as readonly number[];
+    const b = river.points[k] as readonly number[];
+    const az = a[2] as number;
+    const bz = b[2] as number;
+    if (az === bz || (az - sz) * (bz - sz) > 0) continue;
+    const x = (a[0] as number) + (((b[0] as number) - (a[0] as number)) * (sz - az)) / (bz - az);
+    if (x > sx && (centerX === undefined || x < centerX)) centerX = x;
+  }
+  if (centerX === undefined) return 0;
+  const farX = centerX + river.width * WATER_RIBBON_REACH;
+  let rock: ReturnType<typeof riverRocks>[number] | undefined;
+  let rockDistance = Number.POSITIVE_INFINITY;
+  for (const candidate of rocks) {
+    const x = Math.max(sx, Math.min(farX, candidate.x));
+    const d = Math.hypot(candidate.x - x, candidate.z - sz);
+    if (d < rockDistance) {
+      rockDistance = d;
+      rock = candidate;
+    }
+  }
+  if (rock === undefined) return 0;
+  let tangentX = 0;
+  let tangentZ = 0;
+  let tangentDistance = Number.POSITIVE_INFINITY;
+  for (let k = 1; k < river.points.length; k += 1) {
+    const a = river.points[k - 1] as readonly number[];
+    const b = river.points[k] as readonly number[];
+    const d = Math.hypot((b[0] as number) - rock.x, (b[2] as number) - rock.z);
+    if (d < tangentDistance) {
+      tangentDistance = d;
+      const length = Math.hypot(
+        (b[0] as number) - (a[0] as number),
+        (b[2] as number) - (a[2] as number),
+      );
+      tangentX = ((b[0] as number) - (a[0] as number)) / length;
+      tangentZ = ((b[2] as number) - (a[2] as number)) / length;
+    }
+  }
+  const lee = current(rock.x + tangentX * rock.radius * 2, rock.z + tangentZ * rock.radius * 2);
+  return lee === undefined ? 0 : Math.hypot(lee.x, lee.z);
+}
 
 export function terrainScene(world: WorldName): new () => Scene<TerrainState, IPhysicsContext> {
   // What the game resolves this world from: its validated rules, and the look it is graded under.
@@ -561,13 +623,24 @@ export function terrainScene(world: WorldName): new () => Scene<TerrainState, IP
         const sea = water ? { extent: SEA_EXTENT, level: water.position.y } : undefined;
         player.water = waterSurfaceAt(rivers, lakes, field, sea);
         const rockMetres = speciesFor(world).find((one) => one.asset === "riverrock")?.metres;
-        const rocks =
-          params.get("rocks") !== "off" && this.#scatter && rockMetres !== undefined
+        const allRocks =
+          this.#scatter && rockMetres !== undefined
             ? riverRocks(this.#scatter.package, rockMetres)
+            : [];
+        const rocks = params.get("rocks") !== "off" ? allRocks : undefined;
+        const currentAt =
+          params.get("current") !== "off"
+            ? waterCurrentAt(rivers, lakes, field, sea, rocks)
             : undefined;
-        ctx.state.set({ riverRocks: rocks?.length ?? 0 });
-        if (params.get("current") !== "off")
-          player.waterCurrent = waterCurrentAt(rivers, lakes, field, sea, rocks);
+        if (currentAt) player.waterCurrent = currentAt;
+        const riverData = rivers[0];
+        ctx.state.set({
+          riverRocks: rocks?.length ?? 0,
+          leeCurrent:
+            riverData !== undefined && currentAt !== undefined
+              ? riverLeeCurrent(spec.spawn.at, riverData, allRocks, currentAt)
+              : 0,
+        });
       }
       this.#meadow = meadow = createMeadow({
         biome,

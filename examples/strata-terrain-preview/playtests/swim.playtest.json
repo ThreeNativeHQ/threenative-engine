@@ -36,7 +36,7 @@
       "kind": "input",
       "label": "in-river",
       "press": "KeyW",
-      "holdTicks": 90,
+      "holdTicks": 300,
       "release": true,
       "screenshot": "forest-swim"
     },
@@ -142,6 +142,12 @@
         "path": "riverRocks",
         "gte": 100,
         "allowTrivial": "PRD-1021: the forest bake's river rocks the current parts around; 0 under ?rocks=off, where the river keeps its uniform drift."
+      },
+      {
+        "id": "GameState",
+        "path": "leeCurrent",
+        "lte": 0.7,
+        "allowTrivial": "PRD-1021: just downstream of the river rock nearest the swim route the parted current carries at 0.46 m/s against the uniform 0.9 m/s under ?rocks=off."
       }
     ]
   }
