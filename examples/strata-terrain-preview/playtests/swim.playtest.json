@@ -136,6 +136,12 @@
         "path": "travel",
         "gte": 110,
         "allowTrivial": "Spawn x -220 to past the east bank near x -100: the walk crossed the river."
+      },
+      {
+        "id": "GameState",
+        "path": "riverRocks",
+        "gte": 100,
+        "allowTrivial": "PRD-1021: the forest bake's river rocks the current parts around; 0 under ?rocks=off, where the river keeps its uniform drift."
       }
     ]
   }

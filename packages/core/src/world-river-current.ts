@@ -216,8 +216,7 @@ function profile(
   start: Float64Array,
   bed: IRiverBed | undefined,
 ): void {
-  const { columns, first, half, station } = bake;
-  const at = { x: 0, z: 0 };
+  const { first, half, station } = bake;
   for (let j = 0, k = 0; j < bake.rows; j += 1) {
     while (k < first.length - 2 && j > (first[k + 1] as number)) k += 1;
     const t = (j - (first[k] as number)) / ((first[k + 1] as number) - (first[k] as number));
@@ -226,21 +225,38 @@ function profile(
     const a = points[k] as readonly number[];
     const b = points[k + 1] as readonly number[];
     const level = (a[1] as number) + ((b[1] as number) - (a[1] as number)) * t;
-    for (let i = 0; i < columns; i += 1) {
-      const r = ((i + 0.5) / columns) * 2 - 1;
-      let d = 1;
-      if (bed !== undefined) {
-        worldAt(points, start, s, r * half, at);
-        d = level - bed.heightAt(at.x, at.z);
-      }
-      if (!Number.isFinite(d))
-        throw new Error("TN_WATER_BODIES_INVALID: the river bed returned a non-finite height.");
-      if (d <= 0) continue;
-      const cell = j * columns + i;
-      bake.depth[cell] = d;
-      bake.area[j] = (bake.area[j] as number) + bake.dy * d;
-      bake.along[cell] = Math.cbrt(d * d) * smooth((1 - Math.abs(r)) / 0.19);
-    }
+    // The row's centre and its left normal, so each cell is one multiply-add from them.
+    const dx = (b[0] as number) - (a[0] as number);
+    const dz = (b[2] as number) - (a[2] as number);
+    const run = Math.hypot(dx, dz) || 1;
+    const cx = (a[0] as number) + dx * t;
+    const cz = (a[2] as number) + dz * t;
+    fillRow(bake, j, level, bed, cx, cz, -(dz / run) * half, (dx / run) * half);
+  }
+}
+
+/** One row's cells, from its centre (cx, cz) out along `(ox, oz)`, the left normal scaled to the half-width. */
+function fillRow(
+  bake: IBake,
+  j: number,
+  level: number,
+  bed: IRiverBed | undefined,
+  cx: number,
+  cz: number,
+  ox: number,
+  oz: number,
+): void {
+  const { columns } = bake;
+  for (let i = 0; i < columns; i += 1) {
+    const r = ((i + 0.5) / columns) * 2 - 1;
+    const d = bed === undefined ? 1 : level - bed.heightAt(cx + ox * r, cz + oz * r);
+    if (!Number.isFinite(d))
+      throw new Error("TN_WATER_BODIES_INVALID: the river bed returned a non-finite height.");
+    if (d <= 0) continue;
+    const cell = j * columns + i;
+    bake.depth[cell] = d;
+    bake.area[j] = (bake.area[j] as number) + bake.dy * d;
+    bake.along[cell] = Math.cbrt(d * d) * smooth((1 - Math.abs(r)) / 0.19);
   }
 }
 
@@ -388,26 +404,6 @@ export function sampleRiverCurrent(
     return (channel[base] as number) * (1 - u) + (channel[base + 1] as number) * u;
   };
   return row(lo) * (1 - t) + row(hi) * t;
-}
-
-/** The point `y` metres left of the centreline at `s` metres down it. */
-function worldAt(
-  points: readonly (readonly number[])[],
-  start: Float64Array,
-  s: number,
-  y: number,
-  out: { x: number; z: number },
-): void {
-  let k = 0;
-  while (k < points.length - 2 && (start[k + 1] as number) < s) k += 1;
-  const a = points[k] as readonly number[];
-  const b = points[k + 1] as readonly number[];
-  const dx = (b[0] as number) - (a[0] as number);
-  const dz = (b[2] as number) - (a[2] as number);
-  const length = Math.hypot(dx, dz) || 1;
-  const t = (s - (start[k] as number)) / length;
-  out.x = (a[0] as number) + dx * t - (dz / length) * y;
-  out.z = (a[2] as number) + dz * t + (dx / length) * y;
 }
 
 /** Where (x, z) stands against the centreline: metres down it and metres to its left. */

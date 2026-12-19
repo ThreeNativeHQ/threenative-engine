@@ -45,6 +45,7 @@ import {
 } from "./render/ground/horizon.js";
 import { type IBakedWorld, type ITerrainStream, createTerrain } from "./render/ground/terrain.js";
 import { createLoadingScreen } from "./render/loading.js";
+import { speciesFor } from "./render/props/pack.js";
 import { loadCanopy, loadPropPackage, loadSky, propCounts } from "./render/props/propWorld.js";
 import { invalidatePropShadows } from "./render/props/propWorld.js";
 import { buildPropVariants } from "./render/props/props.js";
@@ -63,7 +64,7 @@ import {
 } from "./world/forestStage.js";
 import { addStreamedGround } from "./world/streamedGround.js";
 import { walkBandSlices } from "./world/walkBand.js";
-import { waterCurrentAt, waterSurfaceAt } from "./world/water.js";
+import { riverRocks, waterCurrentAt, waterSurfaceAt } from "./world/water.js";
 import { START_WORLD, WORLD_ORDER, WORLD_SELECT, loadBakedWorld } from "./worlds.js";
 
 /**
@@ -551,6 +552,7 @@ export function terrainScene(world: WorldName): new () => Scene<TerrainState, IP
       // The player swims in the river, lake and sea drawn above: the same splines, levels and reach.
       // `?swim=off` is the before arm: the water is drawn and the player walks its bed.
       // `?current=off` is the drift before arm: the same water, standing still.
+      // `?rocks=off` is the PRD-1021 before arm: the river's uniform drift, with no rock parting it.
       const params = new URLSearchParams(globalThis.location?.search ?? "");
       if (!stage && params.get("swim") !== "off") {
         const rivers = data.rivers ?? [];
@@ -558,8 +560,14 @@ export function terrainScene(world: WorldName): new () => Scene<TerrainState, IP
         // The sea stands at the level its plane is drawn at, out to the reach that plane stretches to.
         const sea = water ? { extent: SEA_EXTENT, level: water.position.y } : undefined;
         player.water = waterSurfaceAt(rivers, lakes, field, sea);
+        const rockMetres = speciesFor(world).find((one) => one.asset === "riverrock")?.metres;
+        const rocks =
+          params.get("rocks") !== "off" && this.#scatter && rockMetres !== undefined
+            ? riverRocks(this.#scatter.package, rockMetres)
+            : undefined;
+        ctx.state.set({ riverRocks: rocks?.length ?? 0 });
         if (params.get("current") !== "off")
-          player.waterCurrent = waterCurrentAt(rivers, lakes, field, sea);
+          player.waterCurrent = waterCurrentAt(rivers, lakes, field, sea, rocks);
       }
       this.#meadow = meadow = createMeadow({
         biome,

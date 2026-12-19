@@ -97,6 +97,8 @@ export const initialDiagnosticsState = {
   lakePlacementError: 1,
   lakeSurfaceCount: 0,
   riverSurfaceCount: 0,
+  /** PRD-1021: the river rocks the current parts around; 0 under `?rocks=off` or without the forest pack. */
+  riverRocks: 0,
   lakeTriangles: 0,
   lakeFootprintError: 1,
   sunX: -180,

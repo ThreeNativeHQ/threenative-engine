@@ -25,7 +25,9 @@ The owner asked whether [maxliebscher/WateryJS](https://github.com/maxliebscher/
 
 ### Phase 2 — consumer proof
 
-- [ ] The Strata preview passes its forest river's `riverrock` placements as `obstacles`, and its swimmer drifts more slowly in a rock's lee. proof: a playtest scenario that asserts the slower drift.
+- [x] The Strata preview passes its forest river's `riverrock` placements as `obstacles` (`riverRocks` in `src/world/water.ts`, `?rocks=off` is the before arm). proof: `__tests__/river-rocks-current.spec.ts` on the committed-recipe forest bake: 318 rocks read, the mean speed just past each rock is below 0.6 of the uniform drift (probe: 0.208), 8/8 with `water-bodies-values.spec.ts`; `swim.playtest.json` `riverRocks` read 318 in the game and 0 under `?rocks=off` (2026-12-18, desktop RTX 2080, `--browser-recipe webgpu --headed`).
+- [ ] The swimmer drifts more slowly in a rock's lee in the running game. proof: a playtest scenario that asserts the slower drift.
+  Open: `swim.playtest.json` fails on both arms today (rocks on and `?rocks=off`): the player walks 116 m east and never swims (`swimming` false at `in-river`, `swimDrift` 0), so the scenario cannot carry a drift comparison yet. The default preview build also stops at `TN_CONFIG_MISSING` since #941 (no `__TN_INIT__` without the project plugin); the run above used a local-only Vite config that writes the same record.
 - [ ] If the river material reads `foamAt`, a fresh visual judge rates two headed WebGPU runs per arm against the current river (target: IMPROVEMENT on the river views). proof: verdict and images on the PR.
 
 ## Acceptance Criteria
@@ -36,3 +38,5 @@ The owner asked whether [maxliebscher/WateryJS](https://github.com/maxliebscher/
 ## Integration Ledger
 
 Public surface: `IWaterBodiesOptions.obstacles`, `WaterBodies.foamAt`, and the `IRiverObstacle` type on `@threenative/core/world`. The default behaviour is unchanged.
+
+Cost on the forest river (318 rocks, 180 m): 708 rows x 129 columns, baked once at scene enter in 101 ms (warm, best of 6, desktop load average 118 on 2026-12-18). The bake now computes each row's frame once instead of searching the centreline per cell; the donor match stays exact.
