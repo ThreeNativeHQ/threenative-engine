@@ -1,12 +1,14 @@
 // `createMmoClient`: the one object a game needs for the account, the
-// character list and the joined world session (PRD-080).
+// character list, the joined world session (PRD-080) and the lobby session
+// without a character (PRD-015).
 
 import { Auction } from "./api/auction.js";
 import { Notifications } from "./api/notifications.js";
 import { Store } from "./api/store.js";
 import { Auth, type TokenStorage } from "./auth.js";
 import { Characters, type JoinWait } from "./characters.js";
-import { transportError } from "./errors.js";
+import { MmoError, transportError } from "./errors.js";
+import { Lobby } from "./lobby.js";
 import { APPLICATION_PROTOCOL, MMO_CHANNELS, Session } from "./session.js";
 import { type TransportMode, connectTransport } from "./transport/select.js";
 
@@ -35,10 +37,15 @@ export interface MmoClient {
    * realm queues the join first: `wait` reports the position and cancels.
    */
   join(characterId: string, wait?: JoinWait): Promise<Session>;
+  /**
+   * Opens a lobby session with the stored login JWT and no character: chat
+   * plus `lobby.matchmaking` (party, queue, ready check, draft) (PRD-015).
+   */
+  lobby(): Promise<Lobby>;
 }
 
 /**
- * Creates the full-host client: account, characters, store and the joined world session.
+ * Creates the full-host client: account, characters, store, the joined world session and the lobby.
  *
  * @situation connect a game to the ThreeNative Backend full host for accounts, characters and world sessions
  * @requires npm i @threenative/backend
@@ -76,6 +83,21 @@ export function createMmoClient(options: MmoClientOptions): MmoClient {
         apiUrl,
         auth,
       });
+    },
+    async lobby(): Promise<Lobby> {
+      const credential = auth.loginToken;
+      if (credential === null) {
+        throw new MmoError("unauthorized", "log in before opening the lobby");
+      }
+      const connection = await connectTransport(options.gatewayUrl, {
+        applicationProtocol: APPLICATION_PROTOCOL,
+        credential,
+        channels: MMO_CHANNELS,
+        transport: options.transport,
+      }).catch((error: unknown) => {
+        throw transportError(error);
+      });
+      return new Lobby(connection);
     },
   };
 }
