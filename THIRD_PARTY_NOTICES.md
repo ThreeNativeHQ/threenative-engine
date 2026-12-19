@@ -79,6 +79,10 @@ SOFTWARE.
     Rebuilt for WebGPU TSL plus classic chunks in `packages/core/src/multi-skin.ts`.
 - What was not ported: the MetaHuman/DNA asset pipeline, Epic/UE tables, and every upstream
   file outside the rig helpers named above.
+- Also used by PRD-1020 (`@threenative/metahuman/mcp`): the operation catalogue and limits of
+  `mcp/server.mjs` (15 tools, 128-change batches with an `expected` lock, 64..2048 px captures) and
+  the mutual HMAC-SHA256 loopback pairing of `mcp/bridge.mjs`, rebuilt from the PRD text in
+  `packages/metahuman/src/mcp/` (the calibrator carries the handshake over HTTP and SSE).
 
 Full upstream licence text follows.
 

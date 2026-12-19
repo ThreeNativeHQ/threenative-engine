@@ -3,6 +3,7 @@ import { z } from "zod";
 import { checkMesh } from "../conform/surface.js";
 import { bakeSpeechToFace } from "../rig/motion/voice.js";
 import { studioCrops } from "../studio/view.js";
+import { type ICalibratorView, startCalibratorView } from "./calibrator-view.js";
 import { capture, captureAngles, exportGlb, measure } from "./mesh-output.js";
 import { CharacterSession, color, id, layerInput, meshInput, projectName } from "./session.js";
 
@@ -53,6 +54,20 @@ export function createCharacterServer(root: string) {
   };
 
   const empty = z.strictObject({});
+  let view: Promise<ICalibratorView> | undefined;
+  register(
+    "open_view",
+    "Open the read-only calibrator page (rulers, tapes, outline gaps, conform landmarks) for this session.",
+    empty,
+    async () => {
+      if (!session.current) throw new Error("Open a .tnchar or .humanoit recipe first");
+      view ??= startCalibratorView(session, { unref: true }).catch((error: unknown) => {
+        view = undefined;
+        throw error;
+      });
+      return { url: (await view).url };
+    },
+  );
   const offset = z.int().nonnegative().default(0);
   register(
     "inspect",

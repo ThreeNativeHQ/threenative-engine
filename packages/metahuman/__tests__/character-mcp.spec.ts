@@ -107,3 +107,190 @@ it("serves a character workspace through a cold stdio MCP client", async () => {
     await rm(root, { recursive: true, force: true });
   }
 }, 20_000);
+
+async function workspace(controls: unknown[]) {
+  const root = await mkdtemp(join(tmpdir(), "tn-character-"));
+  const mesh = { positions: [-0.5, 0, 0, 0.5, 0, 0, 0, 1, 0.1], triangles: [0, 1, 2] };
+  await writeFile(join(root, "test.tnchar"), JSON.stringify({ version: 1, mesh, controls }));
+  const client = startMcpServer({
+    command: process.execPath,
+    args: ["--import", "tsx", fileURLToPath(new URL("../src/mcp/index.ts", import.meta.url)), root],
+    timeoutMs: 10_000,
+  });
+  await client.initialize("character-test");
+  const tool = (name: string, args = {}) =>
+    client.request("tools/call", { name: `character_${name}`, arguments: args });
+  return {
+    tool,
+    request: client.request,
+    async close() {
+      client.close();
+      await rm(root, { recursive: true, force: true });
+    },
+  };
+}
+
+const lift = (row: number) => Array.from({ length: 9 }, (_, i) => (i === row ? 1 : 0));
+
+it("lists every Humanoit operation plus the headless extensions by name", async () => {
+  const { request, close } = await workspace([]);
+  try {
+    const { tools } = (await request("tools/list")) as { tools: { name: string }[] };
+    // Humanoit's 15 (pair is the calibrator's HMAC handshake, open_view here), then extensions.
+    expect(tools.map(({ name }) => name).sort()).toEqual(
+      [
+        "inspect",
+        "open_panel",
+        "set_hair_color",
+        "set_garment_color",
+        "list_controls",
+        "set_controls",
+        "measurements",
+        "capture",
+        "project_list",
+        "project_open",
+        "project_save",
+        "export",
+        "fit_mesh",
+        "apply_fit",
+        "open_view",
+        "dress",
+        "groom",
+        "bake_speech",
+      ]
+        .map((name) => `character_${name}`)
+        .sort(),
+    );
+  } finally {
+    await close();
+  }
+});
+
+it("applies a set_controls batch atomically or not at all", async () => {
+  const controls = [
+    { id: "body.height", value: 0, min: -0.4, max: 0.4, delta: lift(7) },
+    { id: "body.width", value: 0, min: -0.2, max: 0.2, delta: lift(3) },
+  ];
+  const { tool, close } = await workspace(controls);
+  const values = async () => {
+    const result = await tool("list_controls", {});
+    const listed = (result.structuredContent as { controls: { id: string; value: number }[] })
+      .controls;
+    return Object.fromEntries(listed.map(({ id, value }) => [id, value]));
+  };
+  try {
+    expect((await tool("project_open", { name: "test.tnchar" })).isError).not.toBe(true);
+    for (const changes of [
+      // A valid first change, then a stale snapshot.
+      [
+        { id: "body.height", value: 0.1, expected: 0 },
+        { id: "body.width", value: 0.1, expected: 0.05 },
+      ],
+      // A valid first change, then a value past its bound.
+      [
+        { id: "body.height", value: 0.1, expected: 0 },
+        { id: "body.width", value: 0.5, expected: 0 },
+      ],
+      // 129 changes exceed the batch cap before any is read.
+      Array.from({ length: 129 }, () => ({ id: "body.height", value: 0.1 })),
+    ]) {
+      expect((await tool("set_controls", { changes })).isError).toBe(true);
+      expect(await values()).toEqual({ "body.height": 0, "body.width": 0 });
+    }
+    const both = await tool("set_controls", {
+      changes: [
+        { id: "body.height", value: 0.1, expected: 0 },
+        { id: "body.width", value: -0.1, expected: 0 },
+      ],
+    });
+    expect(both.isError).not.toBe(true);
+    expect(await values()).toEqual({ "body.height": 0.1, "body.width": -0.1 });
+    const size = (await tool("measurements")).structuredContent as Record<string, number>;
+    expect(size.heightMetres).toBeCloseTo(1.1);
+    expect(size.widthMetres).toBeCloseTo(0.9);
+  } finally {
+    await close();
+  }
+});
+
+it("captures offscreen PNGs for every angle and focus within 64..2048 px", async () => {
+  const { tool, close } = await workspace([]);
+  const png = async (args: Record<string, unknown>) => {
+    const result = await tool("capture", args);
+    expect(result.isError, JSON.stringify(result)).not.toBe(true);
+    const image = (result.content as { type: string; data: string }[]).find(
+      (c) => c.type === "image",
+    );
+    if (!image) throw new Error("Capture returned no image");
+    return Buffer.from(image.data, "base64");
+  };
+  try {
+    expect((await tool("capture", { width: 64, height: 64 })).isError).toBe(true);
+    await tool("project_open", { name: "test.tnchar" });
+    const angles = [
+      "front",
+      "threeQuarter",
+      "45",
+      "left",
+      "right",
+      "back",
+      "top",
+      "bottom",
+      "triptych",
+    ];
+    const focuses = [
+      "full",
+      "far",
+      "head",
+      "eyes",
+      "mouth",
+      "torso",
+      "hips",
+      "handPair",
+      "hands",
+      "legs",
+      "feet",
+    ];
+    const images = new Set<string>();
+    for (const angle of angles) {
+      for (const focus of focuses) {
+        const bytes = await png({ width: 64, height: 64, angle, focus });
+        expect(bytes.subarray(1, 4).toString("latin1")).toBe("PNG");
+        images.add(bytes.toString("base64"));
+      }
+    }
+    // Angles and crops frame the mesh differently, so most of the 99 images differ.
+    expect(images.size).toBeGreaterThan(50);
+    const wide = await png({ width: 2048, height: 64 });
+    expect([wide.readUInt32BE(16), wide.readUInt32BE(20)]).toEqual([2048, 64]);
+    for (const bad of [
+      { width: 63 },
+      { height: 2049 },
+      { angle: "side" },
+      { focus: "knees" },
+      { side: "middle" },
+    ]) {
+      expect((await tool("capture", { width: 64, height: 64, ...bad })).isError).toBe(true);
+    }
+  } finally {
+    await close();
+  }
+}, 60_000);
+
+it("opens one loopback calibrator view for the live session", async () => {
+  const { tool, close } = await workspace([]);
+  try {
+    expect((await tool("open_view")).isError).toBe(true);
+    await tool("project_open", { name: "test.tnchar" });
+    const first = (await tool("open_view")).structuredContent as { url: string };
+    const url = new URL(first.url);
+    expect(url.hostname).toBe("127.0.0.1");
+    expect(url.hash).toMatch(/^#pair=[0-9a-f]{32}$/u);
+    expect(((await tool("open_view")).structuredContent as { url: string }).url).toBe(first.url);
+    const page = await fetch(url.origin);
+    expect(page.status).toBe(200);
+    expect(await page.text()).not.toContain(url.hash.slice(6));
+  } finally {
+    await close();
+  }
+});

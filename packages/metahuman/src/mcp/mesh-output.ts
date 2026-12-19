@@ -5,7 +5,7 @@ import { linearPng } from "../studio/linear-png.js";
 import { type StudioCrop, frameStudioCrop } from "../studio/view.js";
 import type { CharacterSession } from "./session.js";
 
-function layers(session: CharacterSession) {
+export function layers(session: CharacterSession) {
   const { mesh, color, garments, hair } = session.recipe;
   const attachments = [...garments, ...(hair ? [{ ...hair, id: "hair" }] : [])];
   return [

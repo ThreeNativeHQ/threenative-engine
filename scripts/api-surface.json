@@ -730,6 +730,7 @@
         "@threenative/metahuman/head#readFaceArchive": "export function readFaceArchive(bytes: Uint8Array, template?: IFaceTemplate): IFaceArchive { … }",
         "@threenative/metahuman/head#readSkullAtlas": "export function readSkullAtlas(json: string): SkullAtlas { … }",
         "@threenative/metahuman/head#validateSkullMesh": "export function validateSkullMesh( { … }",
+        "@threenative/metahuman/mcp#runCalibratorView": "export async function runCalibratorView(root = process.cwd(), project?: string): Promise<void> { … }",
         "@threenative/metahuman/mcp#runCharacterServer": "export function runCharacterServer(root = process.cwd()): void { … }",
         "@threenative/metahuman/rig#alignFaceBind": "export function alignFaceBind(bodyHead: Bone, faceHead: Bone): Matrix4 { … }",
         "@threenative/metahuman/rig#bakeSpeechToFace": "export async function bakeSpeechToFace( pcm: Float32Array, provider: ISpeechToFaceProvider = envelopeProvider, ): Promise<Uint8Array> { … }",

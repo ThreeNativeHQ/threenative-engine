@@ -13,6 +13,7 @@
     "character_list_controls",
     "character_measurements",
     "character_open_panel",
+    "character_open_view",
     "character_project_list",
     "character_project_open",
     "character_project_save",
@@ -296,6 +297,12 @@
       "required": ["panel"],
       "additionalProperties": false
     },
+    "character_open_view": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {},
+      "additionalProperties": false
+    },
     "character_project_list": {
       "type": "object",
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -403,6 +410,7 @@
     "character_list_controls": "Find controls by ID, label or group with current values and bounds.",
     "character_measurements": "Measure posed height, width and depth in metres.",
     "character_open_panel": "Set the headless workspace focus.",
+    "character_open_view": "Open the read-only calibrator page (rulers, tapes, outline gaps, conform landmarks) for this session.",
     "character_project_list": "List recipes in the workspace.",
     "character_project_open": "Open a version 1 .tnchar or .humanoit JSON recipe.",
     "character_project_save": "Save the current recipe or create a new named copy.",

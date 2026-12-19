@@ -82,7 +82,7 @@ export class CharacterSession {
   #root: string;
   #recipe: CharacterRecipe | undefined;
   #current: { name: string; original: Buffer } | undefined;
-  #fit: { fitId: string; changes: Change[] } | undefined;
+  #fit: { fitId: string; changes: Change[]; scan: Float32Array } | undefined;
   panel = "Body";
 
   constructor(root: string) {
@@ -99,10 +99,23 @@ export class CharacterSession {
   }
 
   get positions() {
+    return this.#posed(this.recipe.controls.map(({ value }) => value));
+  }
+
+  /** The pending fit preview's posed mesh and its scan, for the calibrator's landmarks. */
+  get fitPreview() {
+    if (!this.#fit) return undefined;
+    return {
+      positions: this.#posed(this.#fit.changes.map(({ value }) => value)),
+      scan: this.#fit.scan,
+    };
+  }
+
+  #posed(values: readonly number[]) {
     const { mesh, controls } = this.recipe;
     return Float32Array.from(mesh.positions, (base, i) =>
       controls.reduce(
-        (value, control) => value + control.value * (control.delta[i] as number),
+        (value, control, c) => value + (values[c] as number) * (control.delta[i] as number),
         base,
       ),
     );
@@ -213,10 +226,11 @@ export class CharacterSession {
     const { controls, mesh } = this.recipe;
     if (mesh.positions.length * controls.length ** 2 > 100_000_000)
       throw new Error("The scan fit exceeds the headless solver budget");
+    const target = conformMesh(scan);
     const fit = solveLinearScan({
       mode: "template",
       template: conformMesh(mesh),
-      scan: conformMesh(scan),
+      scan: target,
       basis: controls.map(({ delta }) => Float64Array.from(delta)),
       initial: Float64Array.from(controls, ({ value }) => value),
     });
@@ -226,7 +240,7 @@ export class CharacterSession {
       return { id, expected: value, value: next };
     });
     const fitId = randomUUID();
-    this.#fit = { fitId, changes };
+    this.#fit = { fitId, changes, scan: target.positions };
     return { fitId, rmsMetres: fit.rmsMetres };
   }
 

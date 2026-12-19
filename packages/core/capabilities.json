@@ -18304,6 +18304,26 @@
     },
     {
       "aliases": [],
+      "constraints": [
+        "Only runs on Node.js and binds 127.0.0.1. The page pairs with the code in the printed URL fragment and cannot edit."
+      ],
+      "example": "await runCalibratorView(\"/path/to/character-projects\", \"hero.tnchar\");",
+      "importPath": "@threenative/metahuman/mcp",
+      "kind": "function",
+      "overrides": ["project: open this recipe instead of the first one in the workspace."],
+      "package": "@threenative/metahuman",
+      "requires": ["npm i @threenative/metahuman"],
+      "members": ["root: string", "project?: string"],
+      "signature": "export async function runCalibratorView(root = process.cwd(), project?: string): Promise<void> { … }",
+      "situations": [
+        "inspect a character's height ruler, tapes, outline gaps and conform landmarks in a browser while an agent edits it"
+      ],
+      "summary": "Serves the read-only calibrator page for one recipe and closes it on SIGINT or SIGTERM.",
+      "supersedes": [],
+      "symbol": "runCalibratorView"
+    },
+    {
+      "aliases": [],
       "constraints": ["Only runs on Node.js. The root bounds all project reads and writes."],
       "example": "runCharacterServer(\"/path/to/character-projects\");",
       "importPath": "@threenative/metahuman/mcp",
