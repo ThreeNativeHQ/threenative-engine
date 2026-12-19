@@ -4,11 +4,11 @@ prd_contract: v1
 
 # PRD-1018 — 3D Scan Conforming, MediaPipe Photo Auto-Align & Photometry
 
-**Status:** VERIFIED — 9/9 boxes and 2/2 acceptance criteria; the move to `done/` rides with the epic coordinator.
+**Status:** DONE (2026-12-18). Every box and AC is ticked. The visual wave landed in `a8fa6cecb0` and the native conform hook in `83dd328406`; independent Claude Opus 5.5 high review APPROVE at `84875a1d6f` and `03dd32f31f`.
 **Priority:** P2 — Absorbs 3D body/head scan conforming to MetaHuman/MHR topology, MediaPipe photo-to-character auto-alignment, and the 5-pass photometric appearance solver.
 **Complexity:** 8 (HIGH) — 11+ implementation files (+3), 581-DOF Gauss-Newton Cholesky + 22-region CG + Cauchy BVH custom scan conform + MediaPipe 512px silhouette IoU + 5-pass render-feedback photometry (+2), worker/WASM MediaPipe + optional CUDA dense matrix acceleration (+2), external `.task` landmark model downloads (+1). Risk override: Clearly distinguishes Humanoit's `src/conform/` (human scan conforming) from `src/wardrobe/import.js` (garment GLB conforming).
 **Owner:** unassigned
-**Depends on:** [PRD-1006](../done/PRD-1006-parametric-body-measurements-survey-and-sculpting.md), [PRD-1007](../done/PRD-1007-parametric-head-sculpting-tissue-and-rf-balance.md), [PRD-1010](../done/PRD-1010-dermal-skin-shading-and-separable-sss.md), [PRD-1011](PRD-1011-portrait-eyes-motion-brows-lashes-and-makeup.md), [PRD-1017](../done/PRD-1017-unified-rigging-pbik-motion-streaming-and-speech-to-face.md)
+**Depends on:** [PRD-1006](../done/PRD-1006-parametric-body-measurements-survey-and-sculpting.md), [PRD-1007](../done/PRD-1007-parametric-head-sculpting-tissue-and-rf-balance.md), [PRD-1010](../done/PRD-1010-dermal-skin-shading-and-separable-sss.md), [PRD-1011](../metahuman-humanoit/PRD-1011-portrait-eyes-motion-brows-lashes-and-makeup.md), [PRD-1017](../done/PRD-1017-unified-rigging-pbik-motion-streaming-and-speech-to-face.md)
 
 ## Context
 
@@ -30,14 +30,14 @@ In `azakhary/humanoit` (`577032eaa`), this capability spans **90 files**:
 ## Solution
 
 Absorb all scan conforming, MediaPipe photo auto-align, and photometric solving into `@threenative/metahuman/conform` (`packages/metahuman/src/conform/`), with heavy dependencies (MediaPipe WASM/tasks) kept completely outside `@threenative/core` and optional CUDA linear/BVH kernels backed by CPU/Worker fallbacks:
-1. **581-DOF & Custom Topology Scan Conforming (`packages/metahuman/src/conform/{template,custom,precision}/`):** Port matching-topology 581-DOF Gauss-Newton Cholesky + 22-region block-Cholesky CG face conform, arbitrary-topology `custom/` ICP + `cameraSettings.joint2D` fitter, and `precision/solve/` Cauchy BVH + 2D contour worker solver. Add an optional native C++ / CUDA Cholesky + BVH distance kernel behind `TN_ENABLE_METAHUMAN` / `TN_ENABLE_CLOTH_BAKE_CUDA` with exact JS/Worker CPU fallback. Support conforming both MHR ([PRD-1005](PRD-1005-momentum-human-rig-parametric-body-engine.md)) and BYO Epic topologies ([PRD-1006](../done/PRD-1006-parametric-body-measurements-survey-and-sculpting.md)).
+1. **581-DOF & Custom Topology Scan Conforming (`packages/metahuman/src/conform/{template,custom,precision}/`):** Port matching-topology 581-DOF Gauss-Newton Cholesky + 22-region block-Cholesky CG face conform, arbitrary-topology `custom/` ICP + `cameraSettings.joint2D` fitter, and `precision/solve/` Cauchy BVH + 2D contour worker solver. Add an optional native C++ / CUDA Cholesky + BVH distance kernel behind `TN_ENABLE_METAHUMAN` / `TN_ENABLE_CLOTH_BAKE_CUDA` with exact JS/Worker CPU fallback. Support conforming both MHR ([PRD-1005](../metahuman-humanoit/PRD-1005-momentum-human-rig-parametric-body-engine.md)) and BYO Epic topologies ([PRD-1006](../done/PRD-1006-parametric-body-measurements-survey-and-sculpting.md)).
 2. **Headless MediaPipe Photo Auto-Align & Photometric Solver (`packages/metahuman/src/conform/{align,appearance}/`):** Port `detect.ts` (`@mediapipe/tasks-vision`, fetching `.task` weights lazily into cache/CF R2 rather than repo git), Super-35 `estimateCamera()`, `fitBody` with 512px silhouette IoU gate, `fitProfile`, `fitFace` + `fitIris` + `fitBrows`, and 5-pass `solveAppearance()` running over headless WebGPU / WebGL2 `WebGLRenderTarget` and `runtime-native` offscreen targets.
-3. **Register MCP & Capability Discovery:** Expose headless scan/photo conform entry points cleanly for `@threenative/metahuman/mcp` ([PRD-1020](PRD-1020-character-mcp-headless-recipes-calibrator-and-studio-handoff.md)) and `engine_search_capabilities`, while keeping interactive reference-board overlay UI contracted cleanly for the calibrator/`live-studio` layer.
+3. **Register MCP & Capability Discovery:** Expose headless scan/photo conform entry points cleanly for `@threenative/metahuman/mcp` ([PRD-1020](../metahuman-humanoit/PRD-1020-character-mcp-headless-recipes-calibrator-and-studio-handoff.md)) and `engine_search_capabilities`, while keeping interactive reference-board overlay UI contracted cleanly for the calibrator/`live-studio` layer.
 
 ## Non-Goals
 
-- Arbitrary GLB *garment* conforming (`importCustomGarmentGlb`, owned by [PRD-1015](PRD-1015-tailored-wardrobe-hosiery-jewelry-and-fabric-library.md)).
-- Interactive split/overlay UI dialogs (`reference-board.js`, contracted in [PRD-1020](PRD-1020-character-mcp-headless-recipes-calibrator-and-studio-handoff.md)).
+- Arbitrary GLB *garment* conforming (`importCustomGarmentGlb`, owned by [PRD-1015](../metahuman-humanoit/PRD-1015-tailored-wardrobe-hosiery-jewelry-and-fabric-library.md)).
+- Interactive split/overlay UI dialogs (`reference-board.js`, contracted in [PRD-1020](../metahuman-humanoit/PRD-1020-character-mcp-headless-recipes-calibrator-and-studio-handoff.md)).
 
 ## Integration Ledger
 

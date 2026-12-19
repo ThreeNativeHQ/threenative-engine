@@ -34,7 +34,7 @@ Absorb the complete parametric head, tissue/skull mechanics, neck coupling, and 
 
 - Procedural 28-crown dentition, occlusion, tongue fitting, and personal lip relief ([PRD-1008](../metahuman-humanoit/PRD-1008-procedural-dentition-occlusion-and-lip-relief.md)).
 - Full interactive Face Studio Chrome/Nixie GUI (deferred to `live-studio` contract in [PRD-1020](../metahuman-humanoit/PRD-1020-character-mcp-headless-recipes-calibrator-and-studio-handoff.md); only headless document/solver/balance logic lives here).
-- Photo-to-face alignment and 3D scan conforming ([PRD-1018](../metahuman-humanoit/PRD-1018-3d-scan-conforming-photo-auto-align-and-photometry.md)).
+- Photo-to-face alignment and 3D scan conforming ([PRD-1018](PRD-1018-3d-scan-conforming-photo-auto-align-and-photometry.md)).
 
 ## Integration Ledger
 

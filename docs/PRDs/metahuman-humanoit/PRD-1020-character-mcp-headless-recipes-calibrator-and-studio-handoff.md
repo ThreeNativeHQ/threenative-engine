@@ -8,7 +8,7 @@ prd_contract: v1
 **Priority:** P2 — Wires all Humanoit capabilities into ThreeNative's agent-first MCP server, headless `.tnchar`/`.humanoit` recipe format, Cloudflare R2 asset library, narrow build-time calibrator view, and sibling `live-studio` GUI handoff contract.
 **Complexity:** 7 (HIGH) — 11+ implementation files (+3), 15+ MCP tools + optimistic-locking control catalog + headless calibrator SSE view + CF R2 publishing + playtest QA migration (+2), crosses MCP, `create-threenative`, `playtest`, and private `live-studio` repo contract (+2). Risk override: Strictly honors Charter §2 ("no general editor in engine repo") by scoping engine UI to a narrow build-time calibrator view and handing off interactive Chrome/NixieFX Creator UI to `live-studio`.
 **Owner:** unassigned
-**Depends on:** [PRD-1004](../done/PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md), [PRD-1005](PRD-1005-momentum-human-rig-parametric-body-engine.md), [PRD-1013](PRD-1013-hybrid-hair-rendering-friction-and-game-lod-baking.md), [PRD-1015](PRD-1015-tailored-wardrobe-hosiery-jewelry-and-fabric-library.md), [PRD-1018](PRD-1018-3d-scan-conforming-photo-auto-align-and-photometry.md), [PRD-1019](../done/PRD-1019-character-studio-rendering-baking-and-export-bundles.md)
+**Depends on:** [PRD-1004](../done/PRD-1004-metahuman-dna25-codec-and-creator-state-interchange.md), [PRD-1005](PRD-1005-momentum-human-rig-parametric-body-engine.md), [PRD-1013](PRD-1013-hybrid-hair-rendering-friction-and-game-lod-baking.md), [PRD-1015](PRD-1015-tailored-wardrobe-hosiery-jewelry-and-fabric-library.md), [PRD-1018](../done/PRD-1018-3d-scan-conforming-photo-auto-align-and-photometry.md), [PRD-1019](../done/PRD-1019-character-studio-rendering-baking-and-export-bundles.md)
 
 ## Context
 
