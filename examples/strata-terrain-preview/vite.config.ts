@@ -178,9 +178,10 @@ export default defineConfig({
   // a build, and `ctx.assets` loads them by that path.
   publicDir: await starterAssetsDir(),
   plugins: [
+    // Always on: the plugin writes the page's `__TN_INIT__` record that `game.start()` requires.
     // `TN_ENGINE=threenative pnpm dev` serves the forest on the owned Wasm engine (threenative.config.ts),
     // with the same local art as the three.js path, so the two arms compare one asset set.
-    ...(process.env.TN_ENGINE === "threenative" ? [createWebBrandPlugin()] : []),
+    createWebBrandPlugin(),
     terrainEditor({
       documentPath: fileURLToPath(new URL("./terrain/world.json", import.meta.url)),
     }),
