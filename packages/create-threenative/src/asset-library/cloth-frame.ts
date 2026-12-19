@@ -74,6 +74,7 @@ function siblingsOnBones(
  */
 export interface IClothFrameDeps {
   readonly core: typeof Core;
+  // quality-allow: the dependency key is the three.js class name the host page passes in.
   // biome-ignore lint/style/useNamingConvention: the class keeps its three.js name.
   readonly GLTFLoader: typeof GLTFLoader;
 }
@@ -101,7 +102,7 @@ export async function mountCloth({ core, GLTFLoader: Loader }: IClothFrameDeps):
   const driver = {
     kind: "webgpu",
     compute: (node: unknown) => renderer.compute(node as never),
-  } as unknown as Parameters<SoftBody["attachRenderer"]>[0];
+  } as unknown as Parameters<SoftBody["attachRenderer"]>[0]; // quality-allow: the host page passes its raw WebGPURenderer, which carries the kind and compute fields SoftBody3D reads.
 
   // A plain orbit around the body (side view by default): drag to turn, wheel to zoom.
   const orbit = { radius: 6, phi: 1.45, theta: 0 };

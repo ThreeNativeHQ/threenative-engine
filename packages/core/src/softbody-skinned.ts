@@ -278,6 +278,7 @@ export function clothMaskFromBones(mesh: SkinnedMesh, boneNames: Iterable<string
  * Blender stored as 0 or 1 is read as a boolean.
  */
 export function clothSettingsFromUserData(mesh: SkinnedMesh): ISoftBodyClothSettings | undefined {
+  // quality-allow: tn_cloth is the Blender custom property name the lab writes into extras.
   // biome-ignore lint/style/useNamingConvention: the key is the Blender custom property name.
   const stored: unknown = (mesh.userData as { tn_cloth?: unknown }).tn_cloth;
   if (stored === undefined || stored === null) return undefined;

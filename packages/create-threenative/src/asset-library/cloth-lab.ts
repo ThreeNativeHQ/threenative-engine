@@ -142,6 +142,7 @@ export const CLOTH_OPTIONS: readonly IClothOption[] = [
 /** Named starting points; values are overrides of the defaults. */
 export const CLOTH_PRESETS: Readonly<Record<string, Readonly<Record<string, ClothValue>>>> = {
   "Engine default": {},
+  // quality-allow: the preset key is the name the dashboard shell lists verbatim.
   // biome-ignore lint/style/useNamingConvention: the key is the preset name the shell lists.
   Cape: { bendStiffness: 0.4, density: 0.5, friction: 0.5 },
 };
