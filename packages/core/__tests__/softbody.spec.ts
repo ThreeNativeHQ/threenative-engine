@@ -1,7 +1,20 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { BufferAttribute, BufferGeometry, Group, Matrix4, Mesh, MeshBasicMaterial } from "three";
-import { MeshBasicNodeMaterial } from "three/webgpu";
+import {
+  BufferAttribute,
+  BufferGeometry,
+  Group,
+  Matrix4,
+  Mesh,
+  MeshBasicMaterial,
+  MeshPhysicalMaterial,
+  MeshStandardMaterial,
+} from "three";
+import {
+  MeshBasicNodeMaterial,
+  type MeshPhysicalNodeMaterial,
+  type MeshStandardNodeMaterial,
+} from "three/webgpu";
 import { describe, expect, it, vi } from "vitest";
 import {
   type IBrowserRuntime,
@@ -245,6 +258,25 @@ describe("SoftBody3D cloth", () => {
     expect(() => new SoftBody3D(plain, flagOptions() as never)).toThrow(/node material/u);
     const arrayed = new Mesh(exportedFlagGeometry(), [new MeshBasicNodeMaterial()]);
     expect(() => new SoftBody3D(arrayed, flagOptions() as never)).toThrow(/node material/u);
+  });
+
+  it("converts a plain MeshStandardMaterial or MeshPhysicalMaterial, as GLTFLoader gives, to its node material", () => {
+    const standard = new MeshStandardMaterial({ color: 0x336699, roughness: 0.4, metalness: 0.2 });
+    const flag = new SoftBody3D(new Mesh(exportedFlagGeometry(), standard), flagOptions() as never);
+    const owned = flag.material as MeshStandardNodeMaterial;
+    expect(owned.isNodeMaterial).toBe(true);
+    expect(owned.isMeshStandardNodeMaterial).toBe(true);
+    expect(owned.color.getHex()).toBe(0x336699);
+    expect(owned.roughness).toBeCloseTo(0.4);
+    expect(owned.metalness).toBeCloseTo(0.2);
+    expect((standard as { isNodeMaterial?: boolean }).isNodeMaterial).toBeUndefined();
+    const physical = new MeshPhysicalMaterial({ clearcoat: 0.7 });
+    const coated = new SoftBody3D(
+      new Mesh(exportedFlagGeometry(), physical),
+      flagOptions() as never,
+    );
+    expect((coated.material as MeshPhysicalNodeMaterial).isMeshPhysicalNodeMaterial).toBe(true);
+    expect((coated.material as MeshPhysicalNodeMaterial).clearcoat).toBeCloseTo(0.7);
   });
 
   it("builds a multi-copy readback for a probe and takes nothing before a sample lands", () => {

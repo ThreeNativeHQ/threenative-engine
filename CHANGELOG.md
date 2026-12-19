@@ -119,6 +119,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `@threenative/backend/full`'s `interpolate` takes an optional third argument `tickMs`
   (leagueoflosers PRD-028), the server tick length for its 250 ms extrapolation cap. Existing
   two-argument calls keep the 20 Hz `TICK_MS` and behave as before.
+- `@threenative/core`'s `measureBodyCapsules` takes an optional fifth argument, `clothBones`: the
+  bones that move the cloth, which never get a capsule. `SoftBody3D` passes every bone that moves a free
+  cloth vertex. Existing calls keep the same capsules.
 - `@threenative/core`'s `ctx.assets.memo` takes an optional trailing `options?: IMemoOptions`
   (PRD-993): `identity` adds content, version, seed, params and layout to the key, and `bypass`
   forces a rebuild for paired measurements. Existing two-argument calls keep the build-identity key
@@ -162,6 +165,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ever did — keeps the identical copies its kit already ships.
 
 ### Fixed
+
+- Skinned `SoftBody3D` cloth (a cape on a GLB character): it no longer collides with capsules measured
+  from a mesh skinned to its own bones, which inflated it; its first step starts at rest where the
+  character stands then, not where it stood when the cloth was built; a plain `MeshStandardMaterial` or
+  `MeshPhysicalMaterial` from `GLTFLoader` is converted to its node twin instead of throwing; the
+  material's normals follow the simulated surface; and skin weights of 1e-3 or less no longer count
+  toward the 8 pin bones.
 
 - A GPU with ETC2 and no BC (an ARM Chromebook) no longer stops the launch with
   `TN_ASSETS_KTX2_UNSUPPORTED` on the default engine. The engine now reports
