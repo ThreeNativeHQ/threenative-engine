@@ -46,7 +46,7 @@ enum class Op : uint8_t {
     Add, Sub, Mul, Div, Neg, Less, Equal, Select,
     Swizzle, Construct, Call,
     // Ordered reads: pinned as statements where created, so they observe prior writes.
-    LoadVar, LoadStorage, Sample, SampleLevel, SampleBias, AtomicAdd, TextureSize, TextureLoad,
+    LoadVar, LoadStorage, Sample, SampleLevel, SampleBias, SampleGrad, AtomicAdd, TextureSize, TextureLoad,
     // Integer bit operations: r185's `>>` and `^` on one integer type.
     ShiftRight, BitXor,
 };
@@ -173,6 +173,8 @@ public:
     ExprId sampleLevel(uint32_t texture, ExprId uv, ExprId level, Where where = Where::current());
     /** A fragment texture sample with an authored bias relative to its implicit derivative LOD. */
     ExprId sampleBias(uint32_t texture, ExprId uv, ExprId bias, Where where = Where::current());
+    /** textureSampleGrad: a filtered read at explicit uv gradients, legal in any stage and under divergent control flow. */
+    ExprId sampleGrad(uint32_t texture, ExprId uv, ExprId ddx, ExprId ddy, Where where = Where::current());
     ExprId textureSize(uint32_t texture, ExprId level, Where where = Where::current());
     ExprId textureLoad(uint32_t texture, ExprId coordinate, ExprId level, Where where = Where::current());
     /** A depth texture (2D, or a cube) and its comparison sampler, bound together: a shadow map. */

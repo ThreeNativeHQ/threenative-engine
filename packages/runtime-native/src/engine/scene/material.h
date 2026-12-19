@@ -144,6 +144,8 @@ public:
     double anisotropyRotation = 0;          // Physical
     double clearcoatRoughness = 0;          // Physical
     Vector2 clearcoatNormalScale{1, 1};     // Physical
+    Color sheenColor{0, 0, 0};              // Physical: MeshPhysicalMaterial's Color(0x000000)
+    double sheenRoughness = 1;              // Physical
     bool vertexColors = false;
     bool flatShading = false;
     /** Unreal's Two Sided Foliage shading model (PRD-651): a receiver that looks its shadow up where it stands. */

@@ -632,7 +632,7 @@ void heldPoseSkipsTheWorldPalette() {
 void uniformBatchPreparation() {
     rigRelativePreparation();
     Material a(MaterialType::Standard), b(MaterialType::Standard);
-    const std::array<double*, 27> left{
+    const std::array<double*, 31> left{
         &a.opacity, &a.alphaTest, &a.emissive.r, &a.emissive.g,
         &a.emissive.b, &a.emissiveIntensity, &a.roughness, &a.envMapIntensity,
         &a.metalness, &a.specular.r, &a.specular.g, &a.specular.b,
@@ -640,8 +640,9 @@ void uniformBatchPreparation() {
         &a.specularColor.g, &a.specularColor.b, &a.clearcoat, &a.sheen,
         &a.transmission, &a.iridescence, &a.anisotropy, &a.dispersion,
         &a.normalScale.x, &a.normalScale.y, &a.aoMapIntensity,
+        &a.sheenColor.r, &a.sheenColor.g, &a.sheenColor.b, &a.sheenRoughness,
     };
-    const std::array<double*, 27> right{
+    const std::array<double*, 31> right{
         &b.opacity, &b.alphaTest, &b.emissive.r, &b.emissive.g,
         &b.emissive.b, &b.emissiveIntensity, &b.roughness, &b.envMapIntensity,
         &b.metalness, &b.specular.r, &b.specular.g, &b.specular.b,
@@ -649,6 +650,7 @@ void uniformBatchPreparation() {
         &b.specularColor.g, &b.specularColor.b, &b.clearcoat, &b.sheen,
         &b.transmission, &b.iridescence, &b.anisotropy, &b.dispersion,
         &b.normalScale.x, &b.normalScale.y, &b.aoMapIntensity,
+        &b.sheenColor.r, &b.sheenColor.g, &b.sheenColor.b, &b.sheenRoughness,
     };
     for (std::size_t i = 0; i < left.size(); ++i) {
         const double beforeA = *left[i], beforeB = *right[i];
@@ -2618,8 +2620,9 @@ void morphTargetsPackOncePerTargetWrite() {
     CHECK(geometry->morphPacked_[0] == 1.0f && geometry->morphPacked_[4] == 0.25f);  // the write reached the pack
 }
 
-// An unported physical layer (sheen, transmission, iridescence, dispersion) is drawn as the plain PBR surface under
-// it and named once per layer (TN_NATIVE_MATERIAL_APPROXIMATED), never hidden. Skipping the mesh (PRD-514 decision 4)
+// An unported physical layer (transmission, iridescence, dispersion) is drawn as the plain PBR surface under
+// it and named once per layer (TN_NATIVE_MATERIAL_APPROXIMATED), never hidden. Sheen is ported (PRD-1011): a sheen
+// layer draws and is not named, but a sheen map it does not read is named and drawn without. Skipping the mesh (PRD-514 decision 4)
 // left a game with only its page background: about 1 in 10 asset-library models carries one of these layers, and a
 // glass crystal was the whole scene's subject (owner, 2026-12-02: "should fix this").
 void materialUnsupported() {
@@ -2633,14 +2636,21 @@ void materialUnsupported() {
     glass->color.setRGB(0.8, 0.35, 0.2);
     glass->transmission = 1;
     glass->sheen = 0.5;
+    glass->sheenColor.setRGB(1, 1, 1);
+    // A sheen map the program does not read: named, never a reason to skip the mesh.
+    auto sheenMap = std::make_shared<Texture>();
+    sheenMap->width = sheenMap->height = 1;
+    sheenMap->data = {255, 255, 255, 255};
+    sheenMap->needsUpdate();
+    glass->maps["sheenColorMap"] = sheenMap;
     s.mesh.material = glass;
     RenderDatabase database;
     database.render(renderer, s.scene, s.camera);
     int named = 0;
     for (const std::string& d : database.diagnostics()) {
         std::fprintf(stderr, "%s\n", d.c_str());
-        named += d.rfind("TN_NATIVE_MATERIAL_APPROXIMATED MeshPhysicalMaterial: TN_MATERIAL_UNSUPPORTED ", 0) == 0 &&
-                 (d.find("sheen") != std::string::npos || d.find("transmission") != std::string::npos);
+        named += d == "TN_NATIVE_MATERIAL_APPROXIMATED MeshPhysicalMaterial: TN_MATERIAL_UNSUPPORTED transmission, drawn as plain PBR";
+        named += d == "TN_NATIVE_MATERIAL_APPROXIMATED MeshPhysicalMaterial: sheenColorMap is not read, drawn without it";
     }
     CHECK(named == 2);
     CHECK(database.diagnostics().size() == 2);

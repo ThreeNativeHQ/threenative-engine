@@ -1644,6 +1644,24 @@ bool V8Game::observe(const std::string& method, const json::Value* argument, jso
     isolate_->PerformMicrotaskCheckpoint();
     if (output->IsPromise()) {
         auto promise = output.As<v8::Promise>();
+        // The runner's clock is held while a call settles, so no tick pumps timers: drain the zero-delay tasks
+        // already due (a load that yields through setTimeout(0)) for up to 8 ms of this retry (core-host.mjs).
+        v8::Local<v8::Value> host, pump;
+        if (promise->State() == v8::Promise::kPending &&
+            ctx->Global()->Get(ctx, v8str(isolate_, "tn")).ToLocal(&host) && host->IsObject() &&
+            host.As<v8::Object>()->Get(ctx, v8str(isolate_, "__pumpDueTimers")).ToLocal(&pump) && pump->IsFunction()) {
+            const auto begin = std::chrono::steady_clock::now();
+            while (promise->State() == v8::Promise::kPending &&
+                   std::chrono::steady_clock::now() - begin < std::chrono::milliseconds(8)) {
+                v8::Local<v8::Value> ran;
+                if (!pump.As<v8::Function>()->Call(ctx, host, 0, nullptr).ToLocal(&ran)) {
+                    v8::String::Utf8Value message(isolate_, caught.Exception());
+                    return fail(*message ? *message : "a due timer failed");
+                }
+                isolate_->PerformMicrotaskCheckpoint();
+                if (!ran->IsNumber() || ran.As<v8::Number>()->Value() == 0) break;
+            }
+        }
         // Settles on a later frame (describe() waits for the scene the game enters): ask again then.
         if (promise->State() == v8::Promise::kPending) {
             settling_.Reset(isolate_, promise);

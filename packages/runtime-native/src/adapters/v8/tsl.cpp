@@ -705,7 +705,7 @@ void Tsl::install(v8::Local<v8::Context> context, v8::Local<v8::Object> target) 
                              "mod",
                              "fwidth",
                              "transformDirection",
-                             "level", "bias", "depth",
+                             "level", "bias", "grad", "depth",
                              "lengthSq",
                              "setGroup", "textureValue",
                              "invoke",

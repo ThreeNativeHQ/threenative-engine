@@ -30,7 +30,7 @@ Absorb Humanoit's dermal pipeline into ThreeNative, superseding the unstarted pl
 
 ## Non-Goals
 
-- Corneal/iris eye rendering, brows, lashes, and Kubelka-Munk makeup overlays ([PRD-1011](../metahuman-humanoit/PRD-1011-portrait-eyes-motion-brows-lashes-and-makeup.md)).
+- Corneal/iris eye rendering, brows, lashes, and Kubelka-Munk makeup overlays ([PRD-1011](../done/PRD-1011-portrait-eyes-motion-brows-lashes-and-makeup.md)).
 - Hair shading ([PRD-1013](../metahuman-humanoit/PRD-1013-hybrid-hair-rendering-friction-and-game-lod-baking.md)) or clothing fabric shaders ([PRD-1015](../metahuman-humanoit/PRD-1015-tailored-wardrobe-hosiery-jewelry-and-fabric-library.md)).
 
 ## Integration Ledger

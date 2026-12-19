@@ -67,6 +67,44 @@ ExprId dGgx(Tsl& t, ExprId alpha, ExprId dotNH) {
     return p.mul(p.div(a2, t.pow2(denom)), t.f(1 / kPi));
 }
 
+// D_Charlie( roughness, dotNH ), Estevez and Kulla 2017's sheen distribution (three r187 BSDF/BRDF_Sheen.js). UE 5.8.3:
+// Engine/Shaders/Private/BRDF.ush:697-703 is the same curve on Roughness; three squares the roughness first and floors
+// sin^2(h) at 2^-7 so the power stays finite in half precision, and the engine keeps three's form (the parity target).
+ExprId dCharlie(Tsl& t, ExprId roughness, ExprId dotNH) {
+    Program& p = t.p;
+    const ExprId invAlpha = p.div(t.f(1), t.pow2(roughness));
+    const ExprId sin2h = p.call("max", {t.oneMinus(t.pow2(dotNH)), t.f(0.0078125f)});
+    return p.div(p.mul(p.add(t.f(2), invAlpha), p.call("pow", {sin2h, p.mul(invAlpha, t.f(0.5f))})), t.f(2 * kPi));
+}
+
+// V_Neubelt( dotNV, dotNL ): Neubelt and Pettineo 2013's sheen visibility, saturated (three r187 BRDF_Sheen.js). UE 5.8.3:
+// Engine/Shaders/Private/BRDF.ush:727-730 (Vis_Ashikhmin) is the same 1 / (4 (NoL + NoV - NoL NoV)), unclamped.
+ExprId vNeubelt(Tsl& t, ExprId dotNV, ExprId dotNL) {
+    Program& p = t.p;
+    return t.saturate(p.div(t.f(1), p.mul(t.f(4), p.sub(p.add(dotNL, dotNV), p.mul(dotNL, dotNV)))));
+}
+
+// IBLSheenBRDF( normal, viewDir, roughness ): the directional albedo of the Charlie sheen, a curve fit over the
+// hemisphere (three r187 PhysicalLightingModel.js:295-308). It is both the sheen's environment term and its energy
+// compensation, the role UE 5.8.3's ComputeClothEnergyTermsA plays in ClothBxDF (ShadingModels.ush:674-714).
+ExprId iblSheenBrdf(Tsl& t, ExprId normal, ExprId viewDir, ExprId roughness) {
+    Program& p = t.p;
+    const ExprId dotNV = t.saturate(t.dot(normal, viewDir));
+    const ExprId r2 = t.pow2(roughness);
+    const ExprId rInv = p.div(t.f(1), p.add(roughness, t.f(0.1f)));
+    const ExprId a = p.sub(p.add(p.add(t.f(-1.9362f), p.mul(roughness, t.f(1.0678f))), p.mul(r2, t.f(0.4573f))),
+                           p.mul(rInv, t.f(0.8469f)));
+    const ExprId b = p.sub(p.sub(p.add(t.f(-0.6014f), p.mul(roughness, t.f(0.5538f))), p.mul(r2, t.f(0.4670f))),
+                           p.mul(rInv, t.f(0.1255f)));
+    return t.saturate(p.call("exp", {p.add(p.mul(a, dotNV), b)}));
+}
+
+// max(sheen.r, sheen.g, sheen.b): the sheen's strongest channel, which its energy compensation scales by.
+ExprId maxChannel(Tsl& t, ExprId rgb) {
+    Program& p = t.p;
+    return p.call("max", {p.call("max", {p.swizzle(rgb, "x"), p.swizzle(rgb, "y")}), p.swizzle(rgb, "z")});
+}
+
 // V_GGX_SmithCorrelated_Anisotropic( alphaT, alphaB, dotTV, dotBV, dotTL, dotBL, dotNV, dotNL ), Filament's
 // anisotropic Smith visibility. three r187: src/nodes/functions/BSDF/V_GGX_SmithCorrelated_Anisotropic.js.
 ExprId vGgxSmithCorrelatedAnisotropic(Tsl& t, ExprId alphaT, ExprId alphaB, ExprId dotTV, ExprId dotBV,
@@ -210,7 +248,6 @@ std::vector<std::string> unsupportedFeatures(const StandardMaterial& m) {
     auto check = [&](float value, const char* feature) {
         if (value != 0) out.push_back(std::string("TN_MATERIAL_UNSUPPORTED ") + feature);
     };
-    check(m.sheen, "sheen");
     check(m.transmission, "transmission");
     check(m.iridescence, "iridescence");
     check(m.dispersion, "dispersion");
@@ -769,7 +806,10 @@ static void materialInputs(Program& f, const VertexVariant& variant,
     const auto pinned = [&](Type type, ExprId value) { return f.load(f.var(type, value)); };
     const auto& nodes = variant.nodes;  // the slots this fragment lowers; position, vertex and scale nodes run in the vertex stage
     std::vector<graph::Node> slots{nodes.colorNode, nodes.emissiveNode, nodes.roughnessNode, nodes.metalnessNode, nodes.opacityNode,
-                                   nodes.aoNode, nodes.irradianceNode, nodes.envNode, nodes.fragmentNode, nodes.depthNode, nodes.maskNode, nodes.alphaTestNode};
+                                   nodes.aoNode, nodes.irradianceNode, nodes.envNode, nodes.fragmentNode, nodes.depthNode, nodes.maskNode, nodes.alphaTestNode,
+                                   nodes.clearcoatNode, nodes.clearcoatRoughnessNode, nodes.clearcoatNormalNode, nodes.sheenNode,
+                                   nodes.sheenRoughnessNode, nodes.specularIntensityNode, nodes.directLightColorNode,
+                                   nodes.directDiffuseNode, nodes.directSpecularNode};
     for (const auto& slot : nodes.mrt) slots.push_back(slot.node);
     for (const auto& node : slots)
         for (const std::string& name : graph::materialInputs(node)) {
@@ -884,7 +924,10 @@ static void nodeDiffuseColor(Program& f, graph::Lowering& slots, const VertexVar
     if (!nodes.colorNode && !nodes.opacityNode && !coverageFaded(variant)) return;
     bool read = false;
     for (const graph::Node* node : {&nodes.emissiveNode, &nodes.roughnessNode, &nodes.metalnessNode, &nodes.aoNode, &nodes.irradianceNode,
-                                    &nodes.envNode, &nodes.fragmentNode, &nodes.depthNode, &nodes.maskNode, &nodes.alphaTestNode})
+                                    &nodes.envNode, &nodes.fragmentNode, &nodes.depthNode, &nodes.maskNode, &nodes.alphaTestNode,
+                                    &nodes.clearcoatNode, &nodes.clearcoatRoughnessNode, &nodes.clearcoatNormalNode, &nodes.sheenNode,
+                                    &nodes.sheenRoughnessNode, &nodes.specularIntensityNode, &nodes.directLightColorNode,
+                                    &nodes.directDiffuseNode, &nodes.directSpecularNode})
         for (const std::string& name : graph::materialInputs(*node)) read |= name == "diffuseColor";
     for (const auto& slot : nodes.mrt)
         for (const std::string& name : graph::materialInputs(slot.node)) read |= name == "diffuseColor";
@@ -1528,7 +1571,7 @@ template <typename Shade>
 static void emitDirectLight(Program& f, Tsl& t, char kind, std::size_t index, ExprId fragmentView,
                             ExprId positionWorld, ExprId lightNormal, ExprId lightNormWorld,
                             ExprId vsmPixelX, ExprId vsmPixelY, ExprId vsmPlane,
-                            bool leaf, bool lampSize, bool canSkipBackface, Shade&& shade) {
+                            bool leaf, bool lampSize, bool canSkipBackface, bool branchless, Shade&& shade) {
     const std::string at = "light" + std::to_string(index);
     const ExprId baseColor = f.uniform(at + "Color", Type::vec(3));
     if (kind == 'p' || kind == 's' || kind == 'P' || kind == 'S' || kind == 'Q' || kind == 'R') {
@@ -1542,7 +1585,8 @@ static void emitDirectLight(Program& f, Tsl& t, char kind, std::size_t index, Ex
         const ExprId distSq = t.dot(lightVector, lightVector);
         const ExprId cutoff = f.uniform(at + "Distance", Type::f32());
         const ExprId rangeOk = f.select(f.less(t.f(0), cutoff), f.sub(f.mul(cutoff, cutoff), distSq), t.f(1));
-        f.If(f.less(t.f(0), rangeOk), [&] {
+        // Branchless (a lighting hook's graphs may sample a texture): past the cutoff `cut` is already 0.
+        const auto inRange = [&] {
             const ExprId invDist = f.load(f.var(Type::f32(), f.call("inverseSqrt", {f.call("max", {distSq, t.f(1e-12f)})})));
             const ExprId direction = f.load(f.var(Type::vec(3), f.mul(lightVector, invDist)));
             const ExprId distance = f.mul(distSq, invDist);
@@ -1570,9 +1614,11 @@ static void emitDirectLight(Program& f, Tsl& t, char kind, std::size_t index, Ex
                 if (spot != kInvalid) color = f.mul(color, spot);
                 shade(Incoming{direction, color, sourceRadius, attenuation});
             };
-            if (active != kInvalid) f.If(f.less(t.f(0), active), emitInner);
+            if (active != kInvalid && !branchless) f.If(f.less(t.f(0), active), emitInner);
             else emitInner();
-        });
+        };
+        if (branchless) inRange();
+        else f.If(f.less(t.f(0), rangeOk), inRange);
         return;
     }
     const ExprId rawDir = f.call("normalize", {f.uniform(at + "Direction", Type::vec(3))});
@@ -1677,8 +1723,8 @@ static StandardPrograms buildStandardProgram(const StandardMaterial& material, b
         std::unordered_map<std::string, ExprId> inputs;
         materialInputs(f, variant, inputs);
         for (const auto& [name, value] : inputs) slots.input(name, value);
+        // normalViewGeometry stays the geometry normal: three's accessor, never what the normalNode made.
         slots.input("normalView", n);
-        slots.input("normalViewGeometry", std::nullopt);
     }
     nodeDiffuseColor(f, slots, variant);
     discardMasked(f, slots, variant);
@@ -1716,9 +1762,11 @@ static StandardPrograms buildStandardProgram(const StandardMaterial& material, b
     ExprId f0Dielectric;
     if (physical) {
         const ExprId ior = f.uniform("ior", Type::f32());
-        ExprId specularIntensity = f.uniform("specularIntensity", Type::f32());
-        if (variant.reads(kSpecularIntensityMap))
+        // specularIntensityNode replaces materialSpecularIntensity (the uniform times its map's alpha).
+        ExprId specularIntensity = variant.nodes.specularIntensityNode ? kInvalid : f.uniform("specularIntensity", Type::f32());
+        if (specularIntensity != kInvalid && variant.reads(kSpecularIntensityMap))
             specularIntensity = f.mul(specularIntensity, f.swizzle(pbrTexel(f, variant, kSpecularIntensityMap), "w"));
+        specularIntensity = slotValue(f, slots, variant.nodes.specularIntensityNode, Type::f32(), specularIntensity);
         ExprId specularColor = f.uniform("specularColor", Type::vec(3));
         if (variant.reads(kSpecularColorMap))
             specularColor = f.mul(specularColor, f.swizzle(pbrTexel(f, variant, kSpecularColorMap), "xyz"));
@@ -1813,27 +1861,59 @@ static StandardPrograms buildStandardProgram(const StandardMaterial& material, b
 
     // MeshPhysicalNodeMaterial.setupVariants with useClearcoat: clearcoat = materialClearcoat (times the
     // clearcoatMap's red), clearcoatRoughness = getRoughness(materialClearcoatRoughness, times the
-    // clearcoatRoughnessMap's green). PhysicalLightingModel's clearcoatF0 = vec3(0.04), clearcoatF90 = 1.
-    const bool coated = physical && variant.clearcoat;
+    // clearcoatRoughnessMap's green). PhysicalLightingModel's clearcoatF0 = vec3(0.04), clearcoatF90 = 1. A clearcoatNode,
+    // clearcoatRoughnessNode or clearcoatNormalNode replaces its term, and a clearcoatNode alone turns the layer on. UE 5.8.3:
+    // Engine/Shaders/Private/ShadingModels.ush:358-440 (ClearCoatBxDF) is the same layer: a fixed F0 of 0.04 (:404) and the
+    // base attenuated by the coat's Fresnel; three's 0.045 roughness floor stands where Unreal floors at 0.02 (:361).
+    const auto& nodes = variant.nodes;
+    const bool coated = physical && (variant.clearcoat || nodes.clearcoatNode);
     ExprId clearcoat = kInvalid, clearcoatNormalView = kInvalid;
     Surface coat{};
     ExprId clearcoatSpecularDirect = kInvalid, clearcoatSpecularIndirect = kInvalid;
     if (coated) {
-        clearcoat = f.uniform("clearcoat", Type::f32());
-        if (variant.reads(kClearcoatMap)) clearcoat = f.mul(clearcoat, f.swizzle(pbrTexel(f, variant, kClearcoatMap), "x"));
-        ExprId clearcoatRoughnessFactor = f.uniform("clearcoatRoughness", Type::f32());
-        if (variant.reads(kClearcoatRoughnessMap))
+        clearcoat = nodes.clearcoatNode ? kInvalid : f.uniform("clearcoat", Type::f32());
+        if (clearcoat != kInvalid && variant.reads(kClearcoatMap))
+            clearcoat = f.mul(clearcoat, f.swizzle(pbrTexel(f, variant, kClearcoatMap), "x"));
+        clearcoat = f.load(f.var(Type::f32(), slotValue(f, slots, nodes.clearcoatNode, Type::f32(), clearcoat)));
+        ExprId clearcoatRoughnessFactor = nodes.clearcoatRoughnessNode ? kInvalid : f.uniform("clearcoatRoughness", Type::f32());
+        if (clearcoatRoughnessFactor != kInvalid && variant.reads(kClearcoatRoughnessMap))
             // MaterialNode.js:295 (r187) reads the clearcoat roughness map's GREEN channel; r185 read red.
             clearcoatRoughnessFactor =
                 f.mul(clearcoatRoughnessFactor, f.swizzle(pbrTexel(f, variant, kClearcoatRoughnessMap), "y"));
+        clearcoatRoughnessFactor = slotValue(f, slots, nodes.clearcoatRoughnessNode, Type::f32(), clearcoatRoughnessFactor);
         ExprId clearcoatRoughness = f.call("min", {f.add(f.call("max", {clearcoatRoughnessFactor, t.f(0.045f)}), geometryRoughness), t.f(1)});
         // Its derivatives run before the environment's branches, as roughness's do.
         if (variant.environment) clearcoatRoughness = f.load(f.var(Type::f32(), clearcoatRoughness));
-        clearcoatNormalView = clearcoatNormal(f, variant, n);
+        // setupClearcoatNormal: vec3(clearcoatNormalNode), not renormalized, else the clearcoatNormalMap's perturbation.
+        clearcoatNormalView = nodes.clearcoatNormalNode
+            ? f.load(f.var(Type::vec(3), slotValue(f, slots, nodes.clearcoatNormalNode, Type::vec(3), kInvalid)))
+            : clearcoatNormal(f, variant, n);
         coat = Surface{clearcoatNormalView, positionViewDirection, clearcoatRoughness,
                        f.construct(Type::vec(3), {t.f(0.04f)}), t.f(1), f.texture2d("dfg")};
         clearcoatSpecularDirect = f.construct(Type::vec(3), {t.f(0)});
     }
+    // MeshPhysicalNodeMaterial.setupVariants with useSheen (sheen > 0 or a sheenNode, PRD-1011): sheen = vec3(sheenNode)
+    // or materialSheen (sheenColor * sheen, folded on the CPU), sheenRoughness = sheenRoughnessNode, unfloored as three
+    // leaves it, or the material's, clamped to [0.0001, 1] (r187 MaterialNode.js:343). PhysicalLightingModel (r187 :653-662, :800-808, :825-835, :882-889, :921-925,
+    // :957-963) adds the Charlie sheen lobe over the base and scales the base light by 1 - max(sheen) x the sheen's
+    // directional albedo. UE 5.8.3: Engine/Shaders/Private/ShadingModels.ush:674-714 (ClothBxDF) is the same split, a
+    // fuzz lobe over the base with the base kept by the fuzz layer's energy preservation.
+    const bool sheened = physical && (variant.sheen || nodes.sheenNode);
+    ExprId sheen = kInvalid, sheenRoughness = kInvalid, sheenStrength = kInvalid, sheenAlbedo = kInvalid;
+    ExprId sheenSpecularDirect = kInvalid, sheenSpecularIndirect = kInvalid;
+    if (sheened) {
+        // Held: the light loop below reads them inside its branches.
+        sheen = f.load(f.var(Type::vec(3), nodes.sheenNode ? slotValue(f, slots, nodes.sheenNode, Type::vec(3), kInvalid)
+                                                            : f.uniform("sheenColor", Type::vec(3))));
+        sheenRoughness = f.load(f.var(Type::f32(), nodes.sheenRoughnessNode
+                                                       ? slotValue(f, slots, nodes.sheenRoughnessNode, Type::f32(), kInvalid)
+                                                       : f.call("clamp", {f.uniform("sheenRoughness", Type::f32()), t.f(0.0001f), t.f(1)})));
+        sheenStrength = f.load(f.var(Type::f32(), maxChannel(t, sheen)));
+        sheenAlbedo = f.load(f.var(Type::f32(), iblSheenBrdf(t, n, positionViewDirection, sheenRoughness)));
+        sheenSpecularDirect = f.construct(Type::vec(3), {t.f(0)});
+    }
+    // 1 - max(sheen) x albedo: the base light the sheen layer leaves (three's sheenEnergyComp).
+    const auto sheenKept = [&](ExprId albedo) { return t.oneMinus(f.mul(sheenStrength, albedo)); };
 
     // PhysicalLightingModel.direct (r187 :648-703) for each light, accumulated in three's order. Light
     // reflected by the specular interface is not available to the diffuse layer (glTF fresnel_mix), and the
@@ -1849,12 +1929,14 @@ static StandardPrograms buildStandardProgram(const StandardMaterial& material, b
     // A lamp or directional light skips shadow sampling and direct BRDF on fragments outside its range/cone
     // (or facing away when neither twoSidedFoliage nor clearcoat applies). UE 5.8.3:
     // Engine/Shaders/Private/DeferredLightingCommon.ush:334-344 (`BRANCH if( LightMask > 0 )`).
-    const bool canSkipBackface = subsurface == kInvalid && !coated;
+    const auto& hook = variant.nodes;
+    const bool lightHook = hook.directLightColorNode || hook.directDiffuseNode || hook.directSpecularNode;
+    const bool canSkipBackface = subsurface == kInvalid && !coated && !lightHook;
     bool branches = false;
     bool hasVsm = false;
     for (std::size_t i = 0; i < lights.kinds.size(); ++i) {
         const char k = lights.kinds[i];
-        branches = branches || lightBranches(k, canSkipBackface);
+        branches = branches || (!lightHook && lightBranches(k, canSkipBackface));
         hasVsm = hasVsm || (k != LightLayout::kExcluded && k >= '1' && k <= '@');
     }
     // What every light reads is evaluated once, before the first branch: a value first used inside a branch would be
@@ -1876,6 +1958,7 @@ static StandardPrograms buildStandardProgram(const StandardMaterial& material, b
     const VarId diffuseSum = branches ? f.var(Type::vec(3), directDiffuse) : VarId{};
     const VarId specularSum = branches ? f.var(Type::vec(3), directSpecular) : VarId{};
     const VarId coatSum = branches && coated ? f.var(Type::vec(3), clearcoatSpecularDirect) : VarId{};
+    const VarId sheenSum = branches && sheened ? f.var(Type::vec(3), sheenSpecularDirect) : VarId{};
     const auto accumulate = [&](ExprId& sum, VarId var, ExprId term) {
         if (branches) f.assign(var, f.add(f.load(var), term));
         else sum = f.add(sum, term);
@@ -1883,7 +1966,18 @@ static StandardPrograms buildStandardProgram(const StandardMaterial& material, b
     for (std::size_t i = 0; i < lights.kinds.size(); ++i) {
         if (lights.kinds[i] == LightLayout::kExcluded) continue;  // not in the material's lightsNode
         const auto shade = [&](const Incoming& light) {
-        const ExprId irradiance = f.mul(t.saturate(t.dot(lightNormal, light.direction)), light.color);
+        ExprId irradiance = f.mul(t.saturate(t.dot(lightNormal, light.direction)), light.color);
+        if (sheened) {
+            // PhysicalLightingModel.direct :653-662: BRDF_Sheen on the shaded normal, then the base keeps what the sheen's
+            // albedo toward the viewer or the light leaves.
+            const ExprId dotNL = t.saturate(t.dot(lightNormal, light.direction));
+            const ExprId dotNV = t.saturate(t.dot(lightNormal, lightView));
+            const ExprId dotNH = t.saturate(t.dot(lightNormal, f.call("normalize", {f.add(light.direction, lightView)})));
+            const ExprId brdf = f.mul(sheen, f.mul(dCharlie(t, sheenRoughness, dotNH), vNeubelt(t, dotNV, dotNL)));
+            accumulate(sheenSpecularDirect, sheenSum, f.mul(irradiance, brdf));
+            const ExprId albedoL = iblSheenBrdf(t, lightNormal, light.direction, sheenRoughness);
+            irradiance = f.mul(irradiance, sheenKept(f.call("max", {sheenAlbedo, albedoL})));
+        }
         // PhysicalLightingModel.direct :675-678: F_Schlick on the specular interface at dotVH, which the
         // diffuse layer loses.
         const ExprId halfDir = f.call("normalize", {f.add(light.direction, lightView)});
@@ -1916,13 +2010,33 @@ static StandardPrograms buildStandardProgram(const StandardMaterial& material, b
             accumulate(clearcoatSpecularDirect, coatSum, f.mul(ccIrradiance, brdfGgx(t, lightCoat, light.direction)));
         }
         };
+        // A setupLightingModel override's direct term (PRD-1008): three calls model.direct per light with that light's
+        // direction and colour; the hook's graphs lower once per light with them as inputs.
+        const auto hooked = [&](const Incoming& light) {
+            if (!lightHook) return shade(light);
+            slots.input("tnLightDirection", light.direction);
+            slots.input("tnLightColor", light.color);
+            Incoming incoming = light;
+            incoming.color = slotValue(f, slots, hook.directLightColorNode, Type::vec(3), light.color);
+            shade(incoming);
+            if (hook.directDiffuseNode)
+                accumulate(directDiffuse, diffuseSum, slotValue(f, slots, hook.directDiffuseNode, Type::vec(3), kInvalid));
+            if (hook.directSpecularNode)
+                accumulate(directSpecular, specularSum, slotValue(f, slots, hook.directSpecularNode, Type::vec(3), kInvalid));
+        };
         emitDirectLight(f, t, lights.kinds[i], i, fragmentView, positionWorld, lightNormal, lightNormWorld,
-                        vsmPixelX, vsmPixelY, vsmPlane, variant.leafReceiver, variant.roughDiffuse, canSkipBackface, shade);
+                        vsmPixelX, vsmPixelY, vsmPlane, variant.leafReceiver, variant.roughDiffuse, canSkipBackface,
+                        lightHook, hooked);
+    }
+    if (lightHook) {
+        slots.input("tnLightDirection", std::nullopt);
+        slots.input("tnLightColor", std::nullopt);
     }
     if (branches) {
         directDiffuse = f.load(diffuseSum);
         directSpecular = f.load(specularSum);
         if (coated) clearcoatSpecularDirect = f.load(coatSum);
+        if (sheened) sheenSpecularDirect = f.load(sheenSum);
     }
 
     // Hemisphere and ambient irradiance, then PhysicalLightingModel.indirectDiffuse (r187 :786-798): energy
@@ -1930,13 +2044,26 @@ static StandardPrograms buildStandardProgram(const StandardMaterial& material, b
     const ExprId hemiWeight = f.add(f.mul(t.dot(normalWorld, f.call("normalize", {f.uniform("hemisphereDirection", Type::vec(3))})), t.f(0.5f)), t.f(0.5f));
     const ExprId hemisphere = f.call("mix", {f.uniform("hemisphereGround", Type::vec(3)), f.uniform("hemisphereSky", Type::vec(3)), hemiWeight});
     const ExprId indirectIrradiance = f.add(hemisphere, f.uniform("ambient", Type::vec(3)));
-    const ExprId indirectDiffuse = f.mul(f.mul(indirectIrradiance, brdfLambert), energyLoss);
+    ExprId indirectDiffuse = f.mul(f.mul(indirectIrradiance, brdfLambert), energyLoss);
+    if (sheened) {
+        // PhysicalLightingModel.indirectDiffuse :800-808: the sheen's share of the irradiance, and the diffuse it leaves.
+        sheenSpecularIndirect = f.mul(f.mul(indirectIrradiance, sheen), f.mul(sheenAlbedo, t.f(1 / kPi)));
+        indirectDiffuse = f.mul(indirectDiffuse, sheenKept(sheenAlbedo));
+    }
 
     // EnvironmentNode: IBL irradiance (normalWorld at level 1, which roughnessToMip turns into the
     // last mip) and radiance (the roughness-mixed reflection at level = roughness), then
     // PhysicalLightingModel.indirect. r187's PMREM is a cube texture (EnvironmentNode.js:104-118),
     // so it is sampled as one; the render-target Y flip is gone with the cubeUV atlas.
     ExprId environmentDiffuse = kInvalid, environmentSpecular = kInvalid;
+    // PhysicalLightingModel.indirectSpecular :825-835 and :882-889: the environment's irradiance (radiometric, E) feeds
+    // the sheen, and the environment's specular and diffuse keep what the sheen leaves.
+    const auto sheenEnvironment = [&](ExprId iblIrradiance) {
+        if (!sheened) return;
+        sheenSpecularIndirect = f.add(sheenSpecularIndirect, f.mul(f.mul(iblIrradiance, sheen), f.mul(sheenAlbedo, t.f(1 / kPi))));
+        environmentSpecular = f.mul(environmentSpecular, sheenKept(sheenAlbedo));
+        environmentDiffuse = f.mul(environmentDiffuse, sheenKept(sheenAlbedo));
+    };
     if (variant.environment) {
         const uint32_t env = f.textureCube("env");
         const ExprId envIntensity = f.uniform("envMapIntensity", Type::f32());
@@ -1959,6 +2086,7 @@ static StandardPrograms buildStandardProgram(const StandardMaterial& material, b
         const ExprId cosineWeightedIrradiance = f.mul(iblIrradiance, t.f(1 / kPi));
         environmentSpecular = f.add(f.mul(radiance, single), f.mul(multi, cosineWeightedIrradiance));
         environmentDiffuse = f.mul(f.mul(diffuseContribution, energyLoss), cosineWeightedIrradiance);
+        sheenEnvironment(iblIrradiance);
         if (coated) {
             // EnvironmentNode's clearcoatRadiance (the radiance context of clearcoatRoughness and the
             // clearcoat normal), then PhysicalLightingModel.indirectSpecular's EnvironmentBRDF.
@@ -1983,13 +2111,21 @@ static StandardPrograms buildStandardProgram(const StandardMaterial& material, b
         const ExprId multi = f.call("mix", {dielectric.multi, metallic.multi, metalness});
         environmentSpecular = f.add(f.mul(radiance, single), f.mul(multi, radiance));
         environmentDiffuse = f.mul(f.mul(diffuseContribution, energyLoss), radiance);
+        sheenEnvironment(f.mul(radiance, t.f(kPi)));
     }
 
     // No environment: irradianceNode is still the material's indirect diffuse, as an IrradianceNode adds to the
     // irradiance with no environment present (PhysicalLightingModel.indirectDiffuse, Lambert). A baked GI cache in a
     // room with no sky otherwise vanishes.
-    if (!variant.environment && variant.nodes.irradianceNode)
-        environmentDiffuse = f.mul(diffuseContribution, slotValue(f, slots, variant.nodes.irradianceNode, Type::vec(3), kInvalid));
+    if (!variant.environment && variant.nodes.irradianceNode) {
+        const ExprId nodeIrradiance = slotValue(f, slots, variant.nodes.irradianceNode, Type::vec(3), kInvalid);
+        environmentDiffuse = f.mul(diffuseContribution, nodeIrradiance);
+        if (sheened) {
+            // indirectDiffuse :800-808 with the node's irradiance (E / pi, so the sheen's 1 / pi cancels).
+            sheenSpecularIndirect = f.add(sheenSpecularIndirect, f.mul(f.mul(nodeIrradiance, sheen), sheenAlbedo));
+            environmentDiffuse = f.mul(environmentDiffuse, sheenKept(sheenAlbedo));
+        }
+    }
 
     // MaterialNode.EMISSIVE: emissive * emissiveIntensity (the uniform), times the emissiveMap texel.
     ExprId emissiveFactor = variant.nodes.emissiveNode ? kInvalid : f.uniform("emissive", Type::vec(3));
@@ -2009,6 +2145,7 @@ static StandardPrograms buildStandardProgram(const StandardMaterial& material, b
         if (variant.nodes.aoNode) ao = f.mul(ao, slotValue(f, slots, variant.nodes.aoNode, Type::f32(), kInvalid));
         totalIndirectDiffuse = f.mul(totalIndirectDiffuse, ao);
         if (clearcoatSpecularIndirect != kInvalid) clearcoatSpecularIndirect = f.mul(clearcoatSpecularIndirect, ao);
+        if (sheened) sheenSpecularIndirect = f.mul(sheenSpecularIndirect, ao);
         if (environmentSpecular != kInvalid) {
             const ExprId dotNV = t.saturate(t.dot(n, positionViewDirection));
             const ExprId aoExp = f.call("exp2", {f.neg(t.oneMinus(f.mul(roughness, t.f(-16))))});
@@ -2027,6 +2164,8 @@ static StandardPrograms buildStandardProgram(const StandardMaterial& material, b
                                                                          : f.add(clearcoatSpecularDirect, clearcoatSpecularIndirect);
         outgoingLight = f.add(f.mul(outgoingLight, t.oneMinus(f.mul(clearcoat, Fcc))), f.mul(ccSpecular, clearcoat));
     }
+    // PhysicalLightingModel.finish :957-963: the sheen's direct and indirect light over the (coated) base.
+    if (sheened) outgoingLight = f.add(outgoingLight, f.add(sheenSpecularDirect, sheenSpecularIndirect));
     const ExprId outgoing = f.add(outgoingLight, emissive);
     const ExprId alpha = diffuseAlpha(f, slots, variant, diffuse, texel);
     // Linear HDR out: tone mapping and the output colour space belong to the output pass (output.h).
@@ -2183,7 +2322,7 @@ StandardPrograms buildLit(bool phong, const VertexVariant& variant, const LightL
                                                                                        f.uniform("specular", Type::vec(3)), shininess)));
         };
         emitDirectLight(f, t, lights.kinds[i], i, fragmentView, positionWorld, lightNormal, lightNormWorld,
-                        vsmPixelX, vsmPixelY, vsmPlane, variant.leafReceiver, false, true, shade);
+                        vsmPixelX, vsmPixelY, vsmPlane, variant.leafReceiver, false, true, false, shade);
     }
     if (branches) {
         directDiffuse = f.load(diffuseSum);

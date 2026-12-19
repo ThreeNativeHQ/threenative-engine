@@ -117,6 +117,20 @@ describe("native scene pass albedo target", () => {
   });
 });
 
+describe("native scene pass output slot", () => {
+  it("reads as a node too, as three's material output does in an outputNode graph", () => {
+    const made = { rgb: "rgb-of-output" };
+    const api = definePass({ texture: () => ({}), uv: () => ({}), normalView, vec4: () => made });
+    expect(api.output).toBe(made);
+    expect((api.output as unknown as typeof made).rgb).toBe("rgb-of-output");
+    expect(api.output.isMRTSlot).toBe(true);
+    expect(api.output.name).toBe("output");
+    const scenePass = api.pass({}, {});
+    scenePass.setMRT(api.mrt({ output: api.output, metalness: api.metalness }));
+    expect(scenePass.getTextureNode("output")).toBeDefined();
+  });
+});
+
 describe("native scene pass velocity target", () => {
   it("names the temporal pass's velocity texture without an MRT", () => {
     const api = definePass({

@@ -2573,7 +2573,7 @@ export declare const RGB_S3TC_DXT1_Format: 33776;
 /** Catalog partial (native-not-implemented): three/RGDepthPacking. */
 export declare const RGDepthPacking: 3203;
 
-/** Catalog partial (native-not-implemented): three/RGFormat. */
+/** Catalog supported: three/RGFormat. */
 export declare const RGFormat: 1030;
 
 /** Catalog partial (native-not-implemented): three/RGIntegerFormat. */
@@ -2597,7 +2597,7 @@ readonly ray: Ray;
   setFromCamera(coords: Vector2, camera: Camera): void;
 }
 
-/** Catalog partial (native-not-implemented): three/RedFormat. */
+/** Catalog supported: three/RedFormat. */
 export declare const RedFormat: 1028;
 
 /** Catalog partial (native-not-implemented): three/RedIntegerFormat. */
@@ -3714,6 +3714,8 @@ dispersion: number;
 ior: number;
 iridescence: number;
 sheen: number;
+sheenColor: Color;
+sheenRoughness: number;
 specularIntensity: number;
 transmission: number;
 specularColor: Color;
@@ -3983,6 +3985,12 @@ constructor();
 /** Catalog supported: three/MeshPhysicalNodeMaterial. */
 export declare class MeshPhysicalNodeMaterial extends MeshStandardNodeMaterial {
 constructor();
+clearcoatNode: Node | null;
+clearcoatNormalNode: Node | null;
+clearcoatRoughnessNode: Node | null;
+sheenNode: Node | null;
+sheenRoughnessNode: Node | null;
+specularIntensityNode: Node | null;
 anisotropy: number;
 clearcoat: number;
 clearcoatRoughness: number;
@@ -3990,6 +3998,8 @@ dispersion: number;
 ior: number;
 iridescence: number;
 sheen: number;
+sheenColor: Color;
+sheenRoughness: number;
 specularIntensity: number;
 transmission: number;
 clearcoatMap: Texture | null;

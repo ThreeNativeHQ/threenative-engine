@@ -500,6 +500,19 @@
       "required": true
     },
     {
+      "id": "material-physical-node-slots",
+      "title": "physical node slots: clearcoatNode, clearcoatRoughnessNode, sheenNode, sheenRoughnessNode and specularIntensityNode",
+      "category": "materials",
+      "status": "implemented",
+      "scene": "conformance/scenes/shared/material-physical-node-slots.js",
+      "tolerance": {
+        "pixelMismatchRatio": 0.04,
+        "perceptualDeltaE": 7.0
+      },
+      "desktopGate": false,
+      "required": false
+    },
+    {
       "id": "13-texture-material",
       "title": "texture material",
       "category": "materials",

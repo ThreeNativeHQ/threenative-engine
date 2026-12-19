@@ -54,8 +54,12 @@ struct StandardMaterial {
     /** MeshStandardMaterial.bumpScale: the bumpMap's height scale (three's BumpMapNode). */
     float bumpScale = 1;
     std::array<float, 2> clearcoatNormalScale{1, 1};
-    // MeshPhysicalMaterial: any non-default value is a feature in use.
+    // MeshPhysicalMaterial's sheen layer (PhysicalLightingModel's Charlie sheen, PRD-1011), read by buildPhysical when
+    // VertexVariant::sheen is set (three's useSheen: sheen > 0): materialSheen = sheenColor * sheen, sheenRoughness.
     float sheen = 0;
+    std::array<float, 3> sheenColor{0, 0, 0};
+    float sheenRoughness = 1;
+    // MeshPhysicalMaterial: any non-default value is a feature in use.
     float transmission = 0;
     float iridescence = 0;
     // MeshPhysicalMaterial's anisotropic GGX (three's useAnisotropy: anisotropy > 0): the vector is
@@ -213,6 +217,11 @@ struct VertexVariant {
      */
     bool clearcoat = false;
     /**
+     * MeshPhysicalMaterial's sheen layer (three's useSheen: sheen > 0): the fragment reads `sheenColor` (sheenColor
+     * times sheen) and `sheenRoughness`. A sheenNode turns the layer on by itself, as useSheen reads it.
+     */
+    bool sheen = false;
+    /**
      * MeshPhysicalMaterial's anisotropic GGX (three's useAnisotropy: anisotropy > 0): the direct
      * specular and the environment radiance read `anisotropyVector` and, with an anisotropyMap, its
      * texel; the vertex stage passes `uv` through for the tangent frame.
@@ -227,7 +236,7 @@ struct VertexVariant {
     [[nodiscard]] std::string key() const {
         return std::to_string(fog) + (alphaHash ? "alphaHash|" : "") + (alphaToCoverage ? "a2c|" : "") + (alphaTest ? "alphaTest|" : "") + (background ? "background|" : "") + std::string(sprite ? "sprite|" : "") + (backSide ? "back|" : "") + (doubleSide ? "double|" : "") + (leafReceiver ? "leaf|" : "") + (twoSidedFoliage ? "foliage|" : "") + (roughDiffuse ? "eon|" : "") + (flatShading ? "flat|" : "") + (premultipliedAlpha ? "premultiplied|" : "") + std::to_string(instanced) + std::to_string(instanceColor) + "vc" + std::to_string(vertexColors) + std::to_string(skinned) +
                std::to_string(skinnedPalette) + (skinInstanceValues ? "S" : "") + (skinIdentityBind ? "I" : "") + (skinSets > 1 ? "k" + std::to_string(skinSets) : "") + (instanceStorage ? "storage" : "") + (gpuCulled ? "C" : "") + (vsmBatched ? "vB" : "") + (vsmClipDistances ? "vD" : "") + "m" + std::to_string(morphTargets) + (morphNormals ? "n" : "") +
-               (map ? "t" : "") + (normalMap ? "N" : "") + (pbrMaps ? "P" + std::to_string(pbrMaps) : "") + (mapSRGB ? "s" : "") + (environment ? "e" : "") + (clearcoat ? "c" : "") + (anisotropy ? "aniso|" : "") + (invariantPosition ? "i" : "") +
+               (map ? "t" : "") + (normalMap ? "N" : "") + (pbrMaps ? "P" + std::to_string(pbrMaps) : "") + (mapSRGB ? "s" : "") + (environment ? "e" : "") + (clearcoat ? "c" : "") + (sheen ? "sheen|" : "") + (anisotropy ? "aniso|" : "") + (invariantPosition ? "i" : "") +
                (positionNode ? "p:" + positionNode->key : "") + "|nodes:" + nodes.key();
     }
 };
@@ -303,9 +312,11 @@ StandardPrograms buildStandard(const StandardMaterial& material, const VertexVar
  * F0/F90 — specularColorBlended = mix(min(pow2((ior-1)/(ior+1)) * specularColor, vec3(1)) *
  * specularIntensity, diffuseColor.rgb, metalness), specularF90 = mix(specularIntensity, 1, metalness)
  * — instead of the standard's fixed 0.04 / 1. VertexVariant::clearcoat adds PhysicalLightingModel's
- * clearcoat layer (uniforms clearcoat, clearcoatRoughness, clearcoatNormalScale), and
- * VertexVariant::anisotropy its anisotropic GGX (uniform anisotropyVector, the anisotropyMap when
- * read). Another physical feature in use (sheen, …) is still refused by name. Same uniforms as
+ * clearcoat layer (uniforms clearcoat, clearcoatRoughness, clearcoatNormalScale), VertexVariant::sheen
+ * its Charlie sheen (uniforms sheenColor, sheenRoughness), and VertexVariant::anisotropy its anisotropic
+ * GGX (uniform anisotropyVector, the anisotropyMap when read); the clearcoat, sheen and specular
+ * intensity node slots replace those uniforms. Another physical feature in use (transmission, …) is
+ * still refused by name. Same uniforms as
  * buildStandard plus ior, specularIntensity, specularColor.
  */
 StandardPrograms buildPhysical(const StandardMaterial& material, const VertexVariant& variant = {},

@@ -56,6 +56,10 @@ export const {
 // three's viewportCoordinate is screenCoordinate.sub(viewport.xy) (ScreenNode.js). Every native pass
 // draws the full target, so viewport.xy is (0, 0) and the two are equal.
 export const viewportCoordinate = screenCoordinate;
+// viewportSize is that viewport's size: the full target's screenSize on the same pass.
+export const viewportSize = globalThis.tsl.screenSize;
+// The engine's view-space position varying and three's normalMap(texture, scale) (tsl_call.cpp), as on Wasm (PRD-1011).
+export const { positionView, normalMap } = globalThis.tsl;
 
 export const { storageTexture, textureStore } = defineStorageTextures(globalThis.tsl);
 
@@ -81,8 +85,16 @@ export const reflector = defineReflector(globalThis.tsl.reflector, { Object3D, P
 
 // saturate, densityFogFactor, fog, context, velocity and materialReference: plain JS over the engine's TSL functions,
 // shared with the Wasm back end.
-export const { saturate, densityFogFactor, fog, context, velocity, materialReference, mx_fractal_noise_float } = defineTslExtras({
+export const { saturate, densityFogFactor, fog, context, velocity, materialReference, mx_fractal_noise_float, BRDF_Lambert, modelViewMatrix, reflectView, reflectVector, modelWorldMatrixInverse } = defineTslExtras({
   materialReferenceOpacity,
+  cameraViewMatrix,
+  modelWorldMatrix,
+  positionViewDirection,
+  normalView,
+  cameraWorldMatrix,
+  reflect,
+  transformDirection,
+  inverse: (matrix) => globalThis.tsl.inverse(matrix),
   get cameraNear() { return globalThis.tsl.cameraNear; },
   get cameraFar() { return globalThis.tsl.cameraFar; },
   clamp: (...args) => globalThis.tsl.clamp(...args),
@@ -140,7 +152,6 @@ export const shadowPositionWorld = unsupportedExport("shadowPositionWorld");
 export const element = unsupportedExport("element");
 export const instancedBufferAttribute = unsupportedExport("instancedBufferAttribute");
 export const instancedDynamicBufferAttribute = unsupportedExport("instancedDynamicBufferAttribute");
-export const positionView = unsupportedExport("positionView");
 export const transformNormal = unsupportedExport("transformNormal");
 export const varyingProperty = unsupportedExport("varyingProperty");
 // Core's rough diffuse lighting model reads these on three's renderer only; the engine shades roughDiffuse in C++.

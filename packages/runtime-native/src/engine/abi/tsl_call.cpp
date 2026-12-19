@@ -899,6 +899,24 @@ g::Node tslCall(const std::string& name, const TslArg* receiver, const std::vect
         node->args[0] = g::vec3({g::swizzle(uv, "xy"), g::float_(arg(0))});
         return node;
     }
+    // TextureNode.grad(dx, dy): a 2D colour texture read at explicit uv gradients (textureSampleGrad).
+    if (method && name == "grad") {
+        arity(2);
+        const auto source = lhs();
+        const auto object = source->kind == g::Kind::Texture && source->textureBinding ? source->textureObject() : nullptr;
+        const auto* texture = static_cast<const engine::Texture*>(object.get());
+        // A type still void here is inferred at lowering, where sampleGrad checks it against the texture.
+        const auto notVec2 = [](const g::Node& n) { return n->type != Type{} && n->type != Type::vec(2); };
+        if (source->kind != g::Kind::Texture || source->args.size() != 1 || source->bits == 1 ||
+            notVec2(source->args[0]) || (texture && (texture->cube || texture->array)) ||
+            (source->name == "depth" && !source->textureBinding))
+            throw std::runtime_error("grad needs a 2D colour texture node read at a vec2 uv");
+        const auto dx = arg(0), dy = arg(1);
+        if (notVec2(dx) || notVec2(dy)) throw std::runtime_error("grad needs vec2 gradients");
+        auto node = std::make_shared<g::NodeData>(*source);
+        node->args = {source->args[0], dx, dy};
+        return node;
+    }
     // TextureNode.level(n): the same texture read at an explicit mip level.
     if (method && name == "level") {
         arity(1);
@@ -1525,6 +1543,10 @@ std::vector<std::pair<std::string, g::Node>> tslConstants() {
             // positionView: the view-space position, carried from the vertex stage (standard.cpp linkNodeVaryings).
             {"positionView", g::varying("positionView", Type::vec(3))},
             {"normalViewGeometry", g::varying("normalViewGeometry", Type::vec(3))},
+            // One light's direction and colour inside a setupLightingModel override's direct term (PRD-1008): standard.cpp
+            // lowers the captured graphs once per light with these inputs (unsupported-fields.ts captures them).
+            {"tnLightDirection", g::varying("tnLightDirection", Type::vec(3))},
+            {"tnLightColor", g::varying("tnLightColor", Type::vec(3))},
             {"cameraViewMatrix", g::uniform("viewMatrix", Type::mat(4, 4))},
             {"modelWorldMatrix", g::uniform("modelMatrix", Type::mat(4, 4))},
             {"instanceIndex", g::instanceIndex()},

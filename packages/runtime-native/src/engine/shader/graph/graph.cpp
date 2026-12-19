@@ -568,6 +568,12 @@ ExprId Lowerer::emit(Node node) {
                 return declared(cube ? program_.textureCube(d.name) : array ? program_.texture2dArray(d.name)
                                 : program_.expr(coordinate).type == Type::vec(3) ? program_.texture3d(d.name) : program_.texture2d(d.name));
             };
+            // TextureNode.grad(dx, dy): a 2D read at explicit uv gradients (tsl_call refuses the other kinds).
+            if (d.args.size() == 3) {
+                const ExprId ddx = expression(d.args[1]), ddy = expression(d.args[2]);
+                if (ddx == kInvalid || ddy == kInvalid) return kInvalid;
+                return program_.sampleGrad(textureOf(), coordinate, ddx, ddy);
+            }
             // TextureNode.level(n): an explicit mip, which a vertex stage needs.
             if (d.args.size() == 2) {
                 const ExprId level = expression(d.args[1]);

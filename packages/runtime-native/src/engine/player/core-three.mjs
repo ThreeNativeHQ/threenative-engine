@@ -15,10 +15,11 @@ import { definePropertyBinding } from "../../../../three-native/src/property-bin
 import { defineGridHelper } from "../../../../three-native/src/grid-helper.ts";
 import { AnimationUtils, defineCreateInterpolant } from "../../../../three-native/src/animation-utils.ts";
 import { defineBox2 } from "../../../../three-native/src/box2.ts";
+import { defineTriangleReferences } from "../../../../three-native/src/triangle-references.ts";
 import { defineFloat16BufferAttribute, defineTypedBufferAttribute, defineUploadCallbacks } from "../../../../three-native/src/buffer-attributes.ts";
 import { defineEdgesGeometry } from "../../../../three-native/src/edges-geometry.ts";
 import { defineLayeredTargets } from "../../../../three-native/src/render-target.ts";
-import { defineUnsupportedFieldWarnings } from "../../../../three-native/src/unsupported-fields.ts";
+import { defineLightingModelOverrides, defineUnsupportedFieldWarnings } from "../../../../three-native/src/unsupported-fields.ts";
 import { UNSUPPORTED_FIELDS } from "../../../../three-native/src/unsupported-field-table.ts";
 // Identity-preserving imports over the V8 adapter, never upstream Three.js.
 import { audio } from "./core-audio.mjs";
@@ -117,7 +118,6 @@ export const {
   Path,
   PerspectiveCamera,
   QuadraticBezierCurve3,
-  Triangle,
   SplineCurve,
   Spherical,
   QuadraticBezierCurve,
@@ -137,9 +137,11 @@ export const {
   Quaternion,
   QuaternionKeyframeTrack,
   RGBAFormat,
+  RGFormat,
   Ray,
   Raycaster,
   RenderTarget,
+  RedFormat,
   RepeatWrapping,
   ReverseSubtractEquation,
   RingGeometry,
@@ -264,6 +266,8 @@ export const GridHelper = defineGridHelper(globalThis);
 // shared with the Wasm entry (PRD-784 P5-9).
 export const EdgesGeometry = defineEdgesGeometry(globalThis);
 export const Box2 = defineBox2(globalThis);
+// three's Triangle keeps the vectors it is built from; the engine's copies them (triangle-references.ts).
+export const Triangle = defineTriangleReferences(globalThis.Triangle);
 defineUploadCallbacks([
   globalThis.BufferAttribute,
   globalThis.Float32BufferAttribute,
@@ -451,6 +455,7 @@ export { Material };
 // A write to a renderer field the engine ignores warns once (TN_NATIVE_FIELD_UNSUPPORTED), as on Wasm. The
 // layered render targets are exports, not globals; core-webgpu.mjs covers the node materials.
 defineUnsupportedFieldWarnings(UNSUPPORTED_FIELDS, { __proto__: globalThis, CubeRenderTarget, RenderTarget3D });
+defineLightingModelOverrides(globalThis);
 
 // three's blending constant "use the material's own blending" (constants.js). It is a value in three,
 // not an engine class, so it has no catalog entry; `new BlendMode(MaterialBlending)` names it.

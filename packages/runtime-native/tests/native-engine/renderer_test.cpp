@@ -2068,7 +2068,7 @@ double goldenMismatch(const std::vector<uint8_t>& px, const char* name, int w, i
 // DirectionalLight(3) at (2,3,1), HemisphereLight(0xaabb91, 0x222222, 0.6), camera, ACES,
 // 320x240) with MeshLambertMaterial (specular off) or MeshPhongMaterial (Blinn-Phong), vs the
 // browser golden. The gate is litReference's: a wrong light term moves thousands of channels.
-void materialReference(const char* golden, MaterialKind kind, const shader::StandardMaterial& material) {
+std::vector<uint8_t> renderMaterialBall(MaterialKind kind, const shader::StandardMaterial& material) {
     mystral::webgpu::Context context;
     CHECK(context.initializeHeadless());
     EventQueue events;
@@ -2105,7 +2105,11 @@ void materialReference(const char* golden, MaterialKind kind, const shader::Stan
     lights.hemisphereGround = {ground, ground, ground};
     lights.hemisphereUp = {0, 1, 0};
     renderer.render({&item, 1}, camera, lights, {0.05, 0.06, 0.08, 1});
-    const std::vector<uint8_t> px = read(renderer, events);
+    return read(renderer, events);
+}
+
+void materialReference(const char* golden, MaterialKind kind, const shader::StandardMaterial& material) {
+    const std::vector<uint8_t> px = renderMaterialBall(kind, material);
     int worst = 0;
     const double off = goldenMismatch(px, golden, 320, 240, 1, worst);
     std::printf("%s vs browser: worst %d, %.3f%% of channels over 1\n", golden, worst, off * 100);
@@ -2135,6 +2139,23 @@ void physicalReference() {
     material.specularIntensity = 0.7f;
     material.specularColor = {1.0f, 0.8f, 0.6f};
     materialReference("materials-physical", MaterialKind::Physical, material);
+}
+
+// three r187 MaterialNode.js:343 clamps the material's sheen roughness to [0.0001, 1]. Unfloored, 0 makes D_Charlie's
+// 1 / roughness^2 infinite and the lobe NaN on every lit fragment (a glTF sheen with no roughness factor is 0).
+void sheenRoughnessFloor() {
+    shader::StandardMaterial material;
+    material.color = {0.8f, 0.35f, 0.2f};
+    material.roughness = 0.35f;
+    material.sheen = 1;
+    material.sheenColor = {1, 1, 1};
+    material.sheenRoughness = 0.0001f;
+    const std::vector<uint8_t> floored = renderMaterialBall(MaterialKind::Physical, material);
+    material.sheenRoughness = 0;
+    const std::vector<uint8_t> zero = renderMaterialBall(MaterialKind::Physical, material);
+    CHECK(floored.size() == 320 * 240 * 4 && zero == floored);
+    // The lit side of the ball is drawn, not the clear colour: the frame is no blank.
+    CHECK(floored.size() == 320 * 240 * 4 && floored[(120 * 320 + 160) * 4] > 40);
 }
 
 // PlaneGeometry(w, h): three's vertex order and index.
@@ -5451,7 +5472,7 @@ TN_TEST_MAIN({"history_depth_rows", historyDepthRows}, {"raw_target_scene_only",
              {"lit_reference", litReference},
              {"lambert_reference", lambertReference},
              {"phong_reference", phongReference},
-             {"physical_reference", physicalReference},
+             {"physical_reference", physicalReference}, {"sheen_roughness_floor", sheenRoughnessFloor},
              {"alpha_transparency", alphaTransparency},
              {"alpha_test", alphaTest},
              {"alpha_to_coverage_msaa", alphaToCoverageMsaa},

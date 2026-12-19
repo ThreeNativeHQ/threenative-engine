@@ -868,6 +868,8 @@ class Builder {
         to.clearcoatRoughness = from.clearcoatRoughness;
         to.clearcoatNormalScale = from.clearcoatNormalScale;
         to.sheen = from.sheen;
+        to.sheenColor = from.sheenColor;
+        to.sheenRoughness = from.sheenRoughness;
         to.transmission = from.transmission;
         to.iridescence = from.iridescence;
         to.anisotropy = from.anisotropy;
@@ -963,14 +965,18 @@ class Builder {
                         material->clearcoatNormalScale.x = material->clearcoatNormalScale.y = number(member(normal, "scale"), 1);
                 }
             }
-            // The extensions below set Material fields the standard program does not draw yet, so the renderer
-            // draws the plain PBR surface under them and names each layer (TN_NATIVE_MATERIAL_APPROXIMATED). Parameters with no Material field
-            // (sheenColor, sheenRoughness, iridescenceIOR and thickness range, volume
-            // thickness and attenuation) are not stored. KHR_materials_volume only shapes transmission, so
-            // it adds nothing here: a volume without transmission draws as plain PBR, as in three.
-            // GLTFMaterialsSheenExtension: sheen is on (1) as soon as the extension is present.
+            // The extensions below, sheen excepted, set Material fields the standard program does not draw yet, so the
+            // renderer draws the plain PBR surface under them and names each layer (TN_NATIVE_MATERIAL_APPROXIMATED).
+            // Parameters with no Material field (iridescenceIOR and thickness range, volume thickness and attenuation)
+            // are not stored. KHR_materials_volume only shapes transmission, so it adds nothing here: a volume without
+            // transmission draws as plain PBR, as in three.
+            // GLTFMaterialsSheenExtension: sheen is on (1) as soon as the extension is present, with its colour and
+            // roughness factors; the sheen maps are named and not read (PRD-1011).
             if (const Value* sheen = member(extensions, "KHR_materials_sheen")) {
                 material->sheen = 1;
+                if (const Value* color = member(sheen, "sheenColorFactor"); color && color->isArray())
+                    material->sheenColor = Color(number(item(color, 0), 0), number(item(color, 1), 0), number(item(color, 2), 0));
+                material->sheenRoughness = number(member(sheen, "sheenRoughnessFactor"), 0);  // three's loader default is 0
                 assignTexture(*material, "sheenColorMap", member(sheen, "sheenColorTexture"));
                 assignTexture(*material, "sheenRoughnessMap", member(sheen, "sheenRoughnessTexture"));
             }

@@ -35,6 +35,24 @@ void textureBias() {
     }
 }
 
+// textureSampleGrad: explicit gradients of the uv's own type; legal outside uniform control flow.
+void textureGrad() {
+    Program p(Stage::Fragment);
+    const auto texture = p.texture2d("map");
+    const auto uv = p.construct(Type::vec(2), {p.constant(0.5f)});
+    const auto d = p.construct(Type::vec(2), {p.constant(0.01f)});
+    p.output("color", p.sampleGrad(texture, uv, d, d));
+    CHECK(p.ok());
+    CHECK(p.dump().find("sampleGrad:map(") != std::string::npos);
+    const auto module = WgslEmitter::emit(p);
+    CHECK(module.ok() && module.code.find("textureSampleGrad(t_map, smp_map,") != std::string::npos);
+    Program invalid(Stage::Fragment);
+    const auto tex = invalid.texture2d("map");
+    const auto at = invalid.construct(Type::vec(2), {invalid.constant(0.5f)});
+    CHECK(invalid.sampleGrad(tex, at, invalid.constant(0.1f), at) == kInvalid);
+    CHECK(!invalid.ok());
+}
+
 // A stage allows 16 samplers: past that, textures whose samplers have the same state read one binding. Under it every
 // texture keeps its own, as before.
 void sharedSamplers() {
@@ -430,4 +448,4 @@ void deepNesting() {
 
 }  // namespace
 
-TN_TEST_MAIN({"storage_textures", storageTextures}, {"order", order}, {"types", types}, {"unsupported", unsupported}, {"prune_dead", pruneDead}, {"workgroup_memory", workgroupMemory}, {"deep_nesting", deepNesting})
+TN_TEST_MAIN({"texture_grad", textureGrad}, {"storage_textures", storageTextures}, {"order", order}, {"types", types}, {"unsupported", unsupported}, {"prune_dead", pruneDead}, {"workgroup_memory", workgroupMemory}, {"deep_nesting", deepNesting})

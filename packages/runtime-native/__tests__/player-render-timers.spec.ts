@@ -63,3 +63,41 @@ it("pumps due tasks on a frozen native render without spending ticks or delayed 
   tick(0.01);
   expect(events.slice(4)).toEqual(["later", "repeat"]);
 });
+
+it("drains due zero-delay tasks for a settling bridge call without moving the fixed clock", () => {
+  const host = fileURLToPath(new URL("../src/engine/player/core-host.mjs", import.meta.url));
+  const bundle = buildSync({
+    entryPoints: [host],
+    bundle: true,
+    format: "iife",
+    define: { "import.meta.env.DEV": "false" },
+    write: false,
+  }).outputFiles[0];
+  if (!bundle) throw new Error("host bundle");
+  const events: string[] = [];
+  const tn: Record<string, unknown> = {
+    surfaceSize: () => ({ width: 1280, height: 720 }),
+    onFrame() {},
+    onUpdate() {},
+  };
+  const context = {
+    __tnWallMs: () => 0,
+    __tnAudio: { updateAudio() {} },
+    __tnHeldCodes: () => [],
+    tn,
+    events,
+  };
+  runInNewContext(bundle.text, context);
+  runInNewContext(
+    `setTimeout(()=>{events.push("yield 1");setTimeout(()=>events.push("yield 2"),0);},0);
+     setTimeout(()=>events.push("later"),5);`,
+    context,
+  );
+  const pump = tn.__pumpDueTimers as () => number;
+  // One pass runs the tasks due now; a task one schedules is the next pass's, and a delayed one waits for a tick.
+  expect(pump()).toBe(1);
+  expect(events).toEqual(["yield 1"]);
+  expect(pump()).toBe(1);
+  expect(pump()).toBe(0);
+  expect(events).toEqual(["yield 1", "yield 2"]);
+});

@@ -160,14 +160,21 @@ if (typeof postTelemetry === "function" && globalThis.__TN_BUILD_ID__ === undefi
 }
 
 function pumpTimers(limit = Number.POSITIVE_INFINITY) {
+  let ran = 0;
   for (const [id, timer] of timers) {
     if (id > limit) break;
     if (timer.due > time) continue;
     if (timer.interval === undefined) timers.delete(id);
     else timer.due += timer.interval;
+    ran += 1;
     timer.callback();
   }
+  return ran;
 }
+// A runner's request that is still settling (applySetup awaits the start scene's async load) holds the fixed clock,
+// so no tick pumps timers. The host drains the tasks already due at this time between its retries (v8_main.cpp
+// observe): a load that yields through setTimeout(0) finishes, and the clock still moves only by ticks.
+globalThis.tn.__pumpDueTimers = () => pumpTimers(nextId);
 
 globalThis.tn.onUpdate((dt) => {
   time += dt * 1000;

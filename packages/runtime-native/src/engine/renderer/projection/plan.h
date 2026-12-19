@@ -216,7 +216,8 @@ inline bool sameUniforms(const Material& a, const Material& b) {
             (a.ior == b.ior) & (a.specularIntensity == b.specularIntensity) & eq(a.specularColor, b.specularColor) &
             (a.clearcoat == b.clearcoat) & (a.clearcoatRoughness == b.clearcoatRoughness) &
             (a.clearcoatNormalScale.x == b.clearcoatNormalScale.x) & (a.clearcoatNormalScale.y == b.clearcoatNormalScale.y) &
-            (a.sheen == b.sheen) & (a.transmission == b.transmission) &
+            (a.sheen == b.sheen) & eq(a.sheenColor, b.sheenColor) & (a.sheenRoughness == b.sheenRoughness) &
+            (a.transmission == b.transmission) &
             (a.iridescence == b.iridescence) & (a.anisotropy == b.anisotropy) &
             (a.anisotropyRotation == b.anisotropyRotation) & (a.dispersion == b.dispersion) &
             (a.envMapIntensity == b.envMapIntensity) & (a.normalScale.x == b.normalScale.x) &
@@ -299,6 +300,10 @@ inline std::size_t uniformHash(const Material& m) {
                      m.clearcoatNormalScale.x,
                      m.clearcoatNormalScale.y,
                      m.sheen,
+                     m.sheenColor.r,
+                     m.sheenColor.g,
+                     m.sheenColor.b,
+                     m.sheenRoughness,
                      m.transmission,
                      m.iridescence,
                      m.anisotropy,

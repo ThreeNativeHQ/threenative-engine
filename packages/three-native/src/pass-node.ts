@@ -291,7 +291,17 @@ export function definePass(
   host?: IPassHost,
 ) {
   const slot = (name: string): IMRTSlot => Object.freeze({ isMRTSlot: true, name });
-  const output = slot("output");
+  // three's `output` is also the material's colour node an outputNode graph reads (`output.rgb`). The owned engine
+  // draws no outputNode and reports one (TN_NATIVE_FIELD_UNSUPPORTED), so a fresh vec4 node carrying the slot marker
+  // lets that graph build while the pass keeps its slot.
+  const outputNode = tsl.vec4?.(0, 0, 0, 1);
+  const output: IMRTSlot =
+    outputNode !== null && typeof outputNode === "object"
+      ? (Object.defineProperties(outputNode, {
+          isMRTSlot: { value: true },
+          name: { value: "output" },
+        }) as IMRTSlot)
+      : slot("output");
   const normalView = tsl.normalView;
   if (normalView !== null && typeof normalView === "object") passNormals.add(normalView);
   const metalness = slot("metalness");

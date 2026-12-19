@@ -20486,8 +20486,7 @@
       "kind": "constant",
       "source": "three",
       "status": {
-        "kind": "partial",
-        "gaps": ["native-not-implemented"]
+        "kind": "supported"
       },
       "type": "number",
       "value": "1030"
@@ -20694,8 +20693,7 @@
       "kind": "constant",
       "source": "three",
       "status": {
-        "kind": "partial",
-        "gaps": ["native-not-implemented"]
+        "kind": "supported"
       },
       "type": "number",
       "value": "1028"
@@ -30458,6 +30456,24 @@
           }
         },
         {
+          "name": "sheenColor",
+          "type": "Color",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "sheenRoughness",
+          "type": "number",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
           "name": "specularIntensity",
           "type": "number",
           "mutable": true,
@@ -32508,6 +32524,60 @@
       "constructor": [],
       "fields": [
         {
+          "name": "clearcoatNode",
+          "type": "Node | null",
+          "mutable": true,
+          "lifetime": "reference",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "clearcoatNormalNode",
+          "type": "Node | null",
+          "mutable": true,
+          "lifetime": "reference",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "clearcoatRoughnessNode",
+          "type": "Node | null",
+          "mutable": true,
+          "lifetime": "reference",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "sheenNode",
+          "type": "Node | null",
+          "mutable": true,
+          "lifetime": "reference",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "sheenRoughnessNode",
+          "type": "Node | null",
+          "mutable": true,
+          "lifetime": "reference",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "specularIntensityNode",
+          "type": "Node | null",
+          "mutable": true,
+          "lifetime": "reference",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
           "name": "anisotropy",
           "type": "number",
           "mutable": true,
@@ -32563,6 +32633,24 @@
         },
         {
           "name": "sheen",
+          "type": "number",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "sheenColor",
+          "type": "Color",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "sheenRoughness",
           "type": "number",
           "mutable": true,
           "lifetime": "owned",

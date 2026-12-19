@@ -26,7 +26,7 @@ struct MrtOutput {
 };
 
 /** One graph root per MaterialNodes::pointers(), for the arrays that hold them (the draw's source cache). */
-inline constexpr std::size_t kMaterialGraphRoots = 19;
+inline constexpr std::size_t kMaterialGraphRoots = 28;
 
 /** NodeMaterial slots; null nodes use the non-node material path. */
 struct MaterialNodes {
@@ -59,6 +59,17 @@ struct MaterialNodes {
     graph::Node alphaTestNode;
     /** SpriteNodeMaterial.scaleNode (a vec2 beside the model scale) and rotationNode (radians, over the material's). */
     graph::Node scaleNode, rotationNode;
+    /** MeshPhysicalNodeMaterial's layer slots (PRD-1011), each replacing its material term as three's setupVariants
+     *  does: clearcoatNode (float) and sheenNode (vec3; a float splats) also turn their layer on, as useClearcoat and
+     *  useSheen read `clearcoat > 0 || clearcoatNode !== null`; clearcoatRoughnessNode and sheenRoughnessNode (float),
+     *  clearcoatNormalNode (vec3, view space) are read only while that layer is on; specularIntensityNode (float)
+     *  scales the base lobe's F0 and F90. Read by the physical program only. */
+    graph::Node clearcoatNode, clearcoatRoughnessNode, clearcoatNormalNode, sheenNode, sheenRoughnessNode, specularIntensityNode;
+    /** A setupLightingModel override's direct term (PRD-1008), captured by the facade (unsupported-fields.ts) and lowered
+     *  once per light with the `tnLightDirection` and `tnLightColor` inputs: directLightColorNode (vec3) is the light
+     *  colour the base direct term receives, directDiffuseNode and directSpecularNode (vec3) are added to the reflected
+     *  light. A material with any of them draws its lights without branches, as three's light loop does. */
+    graph::Node directLightColorNode, directDiffuseNode, directSpecularNode;
     /** NodeMaterial.mrtNode's custom slots, in author order (three's mrt() takes any name and node). The named
      *  engine targets (normal, metalness, roughness, diffuseColor, emissive) keep their own fast paths, not here. */
     std::vector<MrtOutput> mrt;
@@ -76,7 +87,10 @@ struct MaterialNodes {
                           scaleNode.get(),    rotationNode.get(),  depthNode.get(),
                           aoNode.get(),       irradianceNode.get(), castShadowPositionNode.get(),
                           maskNode.get(),     envNode.get(),
-                          alphaTestNode.get(), maskShadowNode.get()};
+                          alphaTestNode.get(), maskShadowNode.get(),
+                          clearcoatNode.get(), clearcoatRoughnessNode.get(), clearcoatNormalNode.get(),
+                          sheenNode.get(), sheenRoughnessNode.get(), specularIntensityNode.get(),
+                          directLightColorNode.get(), directDiffuseNode.get(), directSpecularNode.get()};
     }
     auto graphs() const {
         return std::array{colorNode,     positionNode, normalNode, emissiveNode, roughnessNode,
@@ -84,7 +98,10 @@ struct MaterialNodes {
                           scaleNode,     rotationNode, depthNode,
                           aoNode,        irradianceNode, fogNode, castShadowPositionNode,
                           maskNode,      envNode,
-                          alphaTestNode, maskShadowNode};
+                          alphaTestNode, maskShadowNode,
+                          clearcoatNode, clearcoatRoughnessNode, clearcoatNormalNode,
+                          sheenNode, sheenRoughnessNode, specularIntensityNode,
+                          directLightColorNode, directDiffuseNode, directSpecularNode};
     }
     /** Every graph a material owns: the fixed slots, then the custom MRT slots, in one walk. */
     template <typename Fn>

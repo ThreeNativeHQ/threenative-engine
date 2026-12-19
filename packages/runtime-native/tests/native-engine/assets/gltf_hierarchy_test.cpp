@@ -419,7 +419,7 @@ int main() {
         R"("KHR_materials_transmission","KHR_materials_volume","KHR_materials_sheen","KHR_materials_iridescence","KHR_materials_anisotropy","KHR_materials_dispersion","EXT_materials_bump")",
         {R"({"extensions":{"KHR_materials_transmission":{"transmissionFactor":0.5,"transmissionTexture":{"index":0}}}})",
          R"({"extensions":{"KHR_materials_volume":{"thicknessFactor":2,"attenuationDistance":3}}})",
-         R"({"extensions":{"KHR_materials_sheen":{"sheenColorFactor":[1,0,0],"sheenColorTexture":{"index":0},"sheenRoughnessTexture":{"index":0}}}})",
+         R"({"extensions":{"KHR_materials_sheen":{"sheenColorFactor":[1,0,0],"sheenRoughnessFactor":0.4,"sheenColorTexture":{"index":0},"sheenRoughnessTexture":{"index":0}}}})",
          R"({"extensions":{"KHR_materials_iridescence":{"iridescenceFactor":0.3,"iridescenceTexture":{"index":0},"iridescenceThicknessTexture":{"index":0}}}})",
          R"({"extensions":{"KHR_materials_anisotropy":{"anisotropyStrength":0.7,"anisotropyRotation":0.6,"anisotropyTexture":{"index":0}}}})",
          R"({"extensions":{"KHR_materials_dispersion":{"dispersion":0.4}}})",
@@ -447,8 +447,10 @@ int main() {
             std::printf("transmission: factor or map not read\n"); ++differ;
         }
         if (volumetric->transmission != 0 || !volumetric->maps.empty()) { std::printf("volume: set something without transmission\n"); ++differ; }
+        // GLTFMaterialsSheenExtension: sheenColor from sheenColorFactor, sheenRoughness from sheenRoughnessFactor (PRD-1011).
         if (sheeny->sheen != 1 || !sheeny->maps.count("sheenColorMap") || !sheeny->maps.count("sheenRoughnessMap") ||
-            !sheeny->maps.at("sheenColorMap")->isSRGB()) {
+            !sheeny->maps.at("sheenColorMap")->isSRGB() || sheeny->sheenColor.r != 1 || sheeny->sheenColor.g != 0 ||
+            sheeny->sheenColor.b != 0 || sheeny->sheenRoughness != 0.4) {
             std::printf("sheen: factor, maps or colour space wrong\n"); ++differ;
         }
         if (iridescent->iridescence != 0.3 || !iridescent->maps.count("iridescenceMap") || !iridescent->maps.count("iridescenceThicknessMap")) {

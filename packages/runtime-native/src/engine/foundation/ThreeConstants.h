@@ -75,6 +75,8 @@ inline constexpr ThreeConstant kThreeConstants[] = {
     {"RepeatWrapping", 1000.0, nullptr},
     {"REVISION", 0.0, "187"},
     {"ReverseSubtractEquation", 102.0, nullptr},
+    {"RedFormat", 1028.0, nullptr},
+    {"RGFormat", 1030.0, nullptr},
     {"RGBAFormat", 1023.0, nullptr},
     {"SrcAlphaFactor", 204.0, nullptr},
     {"SrcAlphaSaturateFactor", 210.0, nullptr},

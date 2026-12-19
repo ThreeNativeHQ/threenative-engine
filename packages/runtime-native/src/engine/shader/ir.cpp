@@ -753,7 +753,7 @@ bool Program::textureNeedsSampler(uint32_t texture) const {
         stage_ != Stage::Compute)
         return true;
     for (const auto& e : exprs_) {
-        if (e.op != Op::Sample && e.op != Op::SampleLevel && e.op != Op::SampleBias) continue;
+        if (e.op != Op::Sample && e.op != Op::SampleLevel && e.op != Op::SampleBias && e.op != Op::SampleGrad) continue;
         const auto sampled = e.op == Op::Sample && e.argc == 2 && e.type == Type::vec(4)
             ? gatherTexture(e.immediate) : uint32_t(e.immediate);
         if (sampled == texture) return true;
@@ -816,6 +816,16 @@ ExprId Program::sampleBias(uint32_t texture, ExprId uv, ExprId bias, Where where
     if (exprs_[bias].type != Type::f32())
         return fail("sampleBias " + textures_[texture], "bias is " + exprs_[bias].type.name(), where);
     return pure(Expr{Op::SampleBias, Type::vec(4), {uv, bias}, 2, texture});
+}
+
+ExprId Program::sampleGrad(uint32_t texture, ExprId uv, ExprId ddx, ExprId ddy, Where where) {
+    if (uv == kInvalid || ddx == kInvalid || ddy == kInvalid) return kInvalid;
+    if (texture >= textures_.size() || !filteredTexture(texture) || textureKinds_[texture] == TextureKind::Float2dArray)
+        return fail("sampleGrad", "no such 2D, 3D or cube float texture", where);
+    const auto coordinate = coordinateType(texture);
+    if (exprs_[uv].type != coordinate || exprs_[ddx].type != coordinate || exprs_[ddy].type != coordinate)
+        return fail("sampleGrad " + textures_[texture], "uv and gradients must be " + coordinate.name(), where);
+    return pure(Expr{Op::SampleGrad, Type::vec(4), {uv, ddx, ddy}, 3, texture});
 }
 
 ExprId Program::sampleLevel(uint32_t texture, ExprId uv, ExprId level, Where where) {
@@ -991,6 +1001,9 @@ std::string Program::describeUntyped(ExprId id, std::vector<int>& numbering) con
         case Op::SampleBias:
             return "sampleBias:" + textures_[e.immediate] + "(" + describe(e.args[0], numbering) + ", " +
                    describe(e.args[1], numbering) + ")";
+        case Op::SampleGrad:
+            return "sampleGrad:" + textures_[e.immediate] + "(" + describe(e.args[0], numbering) + ", " +
+                   describe(e.args[1], numbering) + ", " + describe(e.args[2], numbering) + ")";
         case Op::SampleLevel:
             return "sampleLevel:" + textures_[e.immediate] + "(" + describe(e.args[0], numbering) + ", " +
                    describe(e.args[1], numbering) + ")";

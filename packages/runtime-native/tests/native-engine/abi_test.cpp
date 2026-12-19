@@ -1347,6 +1347,18 @@ void tsl_call() {
         const auto sameLevel = tn::abi::tslCall("level", &holderReceiver, {TslArg::of(-0.5)}, serial);
         CHECK(g::key(biased) != g::key(sameLevel));
         CHECK(biasedWgsl(sameLevel).find("textureSampleLevel(") != std::string::npos);
+        // `.grad(dx, dy)`: explicit uv gradients, so a read inside an If keeps its footprint (skin.ts micro relief).
+        const auto graded = tn::abi::tslCall("grad", &holderReceiver,
+            {TslArg::of(g::vec2({g::float_(0.01)})), TslArg::of(g::vec2({g::float_(0.02)}))}, serial);
+        CHECK(graded && graded->textureObject() == holder->textureObject());
+        CHECK(graded && g::key(graded) != g::key(sameLevel) && biasedWgsl(graded).find("textureSampleGrad(") != std::string::npos);
+        for (const auto& invalid : std::vector<std::vector<TslArg>>{{TslArg::of(g::vec2({g::float_(0)}))},
+                {TslArg::of(-0.5), TslArg::of(0.5)}, {TslArg::of(g::vec3({g::float_(0)})), TslArg::of(g::vec3({g::float_(0)}))}}) {
+            bool refused = false;
+            try { tn::abi::tslCall("grad", &holderReceiver, invalid, serial); }
+            catch (const std::runtime_error&) { refused = true; }
+            CHECK(refused);
+        }
         auto depth = std::make_shared<g::NodeData>(*holder);
         depth->bits = 1;
         for (const auto& wrongSource : {g::float_(1), g::Node(depth)}) {

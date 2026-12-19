@@ -334,6 +334,8 @@ void registerTypeFields(ClassBinding& b, MaterialType type) {
         as<Material>(self)->needsUpdate();
     };
     materialNumber(b, "sheen", &Material::sheen);
+    materialColor(b, "sheenColor", &Material::sheenColor);
+    materialNumber(b, "sheenRoughness", &Material::sheenRoughness);
     materialNumber(b, "transmission", &Material::transmission);
     materialNumber(b, "iridescence", &Material::iridescence);
     materialNumber(b, "anisotropy", &Material::anisotropy);
@@ -355,7 +357,17 @@ void registerMeshMaterial(ClassBinding& b, MaterialType type, bool node = false,
         registerTypeFields(b, type);
     if (!node) return;
     using Nodes = shader::MaterialNodes;
-    for (const auto& [name, field] : std::initializer_list<std::pair<const char*, shader::graph::Node Nodes::*>>{
+    using Slots = std::initializer_list<std::pair<const char*, shader::graph::Node Nodes::*>>;
+    const auto bindSlot = [&b](const char* name, shader::graph::Node Nodes::*field) {
+        b.getters[name] = [field](void* self) { return Value::shaderNode(as<Material>(self)->nodes.*field); };
+        b.setters[name] = [field, name](void* self, const Value& v) {
+            if (v.kind != Value::Kind::Null && (v.kind != Value::Kind::ShaderNode || !v.node))
+                throw Unsupported{std::string(name) + " must be a shader node or null"};
+            as<Material>(self)->nodes.*field = v.node;
+            as<Material>(self)->needsUpdate();
+        };
+    };
+    for (const auto& [name, field] : Slots{
              {"fragmentNode", &Nodes::fragmentNode},
              {"colorNode", &Nodes::colorNode},
              {"positionNode", &Nodes::positionNode},
@@ -376,14 +388,21 @@ void registerMeshMaterial(ClassBinding& b, MaterialType type, bool node = false,
         if (raw && (std::string_view(name) == "emissiveNode" || std::string_view(name) == "roughnessNode" ||
                     std::string_view(name) == "metalnessNode"))
             continue;
-        b.getters[name] = [field](void* self) { return Value::shaderNode(as<Material>(self)->nodes.*field); };
-        b.setters[name] = [field, name](void* self, const Value& v) {
-            if (v.kind != Value::Kind::Null && (v.kind != Value::Kind::ShaderNode || !v.node))
-                throw Unsupported{std::string(name) + " must be a shader node or null"};
-            as<Material>(self)->nodes.*field = v.node;
-            as<Material>(self)->needsUpdate();
-        };
+        bindSlot(name, field);
     }
+    // MeshPhysicalNodeMaterial's layer slots (PRD-1011): only the physical program reads them.
+    if (type == MaterialType::Physical && !raw)
+        for (const auto& [name, field] : Slots{{"clearcoatNode", &Nodes::clearcoatNode},
+                                               {"clearcoatRoughnessNode", &Nodes::clearcoatRoughnessNode},
+                                               {"clearcoatNormalNode", &Nodes::clearcoatNormalNode},
+                                               {"sheenNode", &Nodes::sheenNode},
+                                               {"sheenRoughnessNode", &Nodes::sheenRoughnessNode},
+                                               {"specularIntensityNode", &Nodes::specularIntensityNode},
+                                               // A setupLightingModel override's direct term (PRD-1008), set by the facade.
+                                               {"__tnDirectLightColorNode", &Nodes::directLightColorNode},
+                                               {"__tnDirectDiffuseNode", &Nodes::directDiffuseNode},
+                                               {"__tnDirectSpecularNode", &Nodes::directSpecularNode}})
+            bindSlot(name, field);
     // three's mrtNode: the material's custom colour attachments by slot name, as a record of shader nodes. The V8 and
     // browser facades set one slot at a time through the "mrtNode.<name>" setter path (abi.cpp); this record form
     // serves the C ABI and replaces the whole set.

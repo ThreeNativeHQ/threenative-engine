@@ -85,7 +85,7 @@ function readable(name: string): string[] {
       !binding.methods.includes(key) &&
       // A node slot (`colorNode`, `castShadowPositionNode`) is no value field. It is a graph, set
       // through the TSL runtime, by the same rule as `browser-backend.ts`.
-      !(name.endsWith("NodeMaterial") && /^[a-z][A-Za-z]*Node$/u.test(key)) &&
+      !(name.endsWith("NodeMaterial") && /^(?:[a-z]|__tn[A-Z])[A-Za-z]*Node$/u.test(key)) &&
       // three defines `id` with `Object.defineProperty(this, "id", { value })`: readable, hidden.
       key !== "id",
   );

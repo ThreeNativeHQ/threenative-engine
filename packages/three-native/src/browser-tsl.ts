@@ -257,6 +257,8 @@ const CONSTANTS = [
   "faceDirection",
   "positionWorldDirection",
   "normalViewGeometry",
+  "tnLightDirection",
+  "tnLightColor",
   "cameraViewMatrix",
   "modelWorldMatrix",
   "instanceIndex",
@@ -360,6 +362,7 @@ const METHODS = [
   "flipW",
   "level",
   "bias",
+  "grad",
   "depth",
   "transformDirection",
   "radians",
@@ -1002,7 +1005,11 @@ export function defineTsl(
   exports.uniformArray = live.uniformArray;
   exports.reference = live.reference;
   if (classes !== undefined) withConstValues(exports, classes);
-  Object.assign(exports, defineTslExtras(exports as never));
+  // Descriptors, not values: the node-valued extras (modelViewMatrix, reflectVector) build when first read.
+  Object.defineProperties(
+    exports,
+    Object.getOwnPropertyDescriptors(defineTslExtras(exports as never)),
+  );
   // mrt()'s `normal: vec4(normalView, 0)` names the engine's normal target (pass-node.ts), as on the V8 player.
   // Only the two-argument zero-alpha form can name it, so normalView is built then and not at install.
   const vec4 = exports.vec4 as (...args: unknown[]) => object;

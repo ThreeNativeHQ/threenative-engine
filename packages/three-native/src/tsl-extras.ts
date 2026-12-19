@@ -2,6 +2,8 @@ import { unsupportedExport } from "./refused.js";
 
 /** The engine TSL functions and inputs the extras compose, read at call time (some are lazy getters). */
 interface IExtrasTsl {
+  readonly cameraViewMatrix: IFogNode;
+  readonly modelWorldMatrix: IFogNode;
   readonly cameraFar: IFogNode;
   readonly cameraNear: IFogNode;
   readonly clamp: (value: unknown, low: number, high: number) => unknown;
@@ -19,6 +21,12 @@ interface IExtrasTsl {
   readonly cos: (value: unknown) => IFogNode;
   readonly sin: (value: unknown) => IFogNode;
   readonly vec4: (color: unknown, factor: unknown) => IFogNode;
+  readonly positionViewDirection: IFogNode;
+  readonly normalView: unknown;
+  readonly cameraWorldMatrix: unknown;
+  readonly reflect: (incident: unknown, normal: unknown) => unknown;
+  readonly transformDirection: (direction: unknown, matrix: unknown) => unknown;
+  readonly inverse: (matrix: unknown) => unknown;
 }
 
 interface IFogNode {
@@ -32,10 +40,16 @@ interface IFogNode {
 
 /**
  * The r185 `three/tsl` exports that are plain JS over the engine's TSL functions, for both back ends
- * (the V8 player's core-tsl.mjs and the Wasm web module): `saturate`, `densityFogFactor`, `fog`, and
- * the two exports the engine refuses by name.
+ * (the V8 player's core-tsl.mjs and the Wasm web module): `saturate`, `densityFogFactor`, `fog`,
+ * `BRDF_Lambert`, `modelViewMatrix`, and the two exports the engine refuses by name.
  */
 export function defineTslExtras(tsl: IExtrasTsl) {
+  // A node-valued export is one node, built when first read, as three's module constants are.
+  const built = new Map<string, unknown>();
+  const once = <T>(name: string, build: () => T): T => {
+    if (!built.has(name)) built.set(name, build());
+    return built.get(name) as T;
+  };
   return {
     // three's materialReference(name, type) reads the drawn material's own uniform by name. The engine
     // answers `opacity`, the one a vendored node graph reads (threejs-hair-shader); any other refuses by name.
@@ -44,6 +58,34 @@ export function defineTslExtras(tsl: IExtrasTsl) {
       throw new Error(
         `TN_NATIVE_MATERIAL_REFERENCE: materialReference("${name}", "${type}") is not on the native engine; it reads "opacity" as a float`,
       );
+    },
+    // r187's BRDF_Lambert({ diffuseColor }) (functions/BSDF/BRDF_Lambert.js): diffuseColor * RECIPROCAL_PI. A
+    // portrait skin graph adds its own direct terms with it (PRD-1011).
+    // quality-allow: three's TSL export name.
+    // biome-ignore lint/style/useNamingConvention: three's TSL export name.
+    BRDF_Lambert: ({ diffuseColor }: { readonly diffuseColor: IFogNode }) =>
+      diffuseColor.mul(1 / Math.PI),
+    // r187's modelViewMatrix (accessors/ModelNode.js): cameraViewMatrix * modelWorldMatrix. Read when exported, so
+    // a back end passes both inputs.
+    get modelViewMatrix() {
+      return once("modelViewMatrix", () => tsl.cameraViewMatrix.mul(tsl.modelWorldMatrix));
+    },
+    // r187's reflectView = positionViewDirection.negate().reflect(normalView) and reflectVector =
+    // reflectView.transformDirection(cameraWorldMatrix) (accessors/ReflectVector.js), read when exported (PRD-1009).
+    get reflectView() {
+      return once("reflectView", () =>
+        tsl.reflect(tsl.positionViewDirection.negate(), tsl.normalView),
+      );
+    },
+    get reflectVector() {
+      return once("reflectVector", () =>
+        tsl.transformDirection(this.reflectView, tsl.cameraWorldMatrix),
+      );
+    },
+    // r187's modelWorldMatrixInverse (accessors/ModelNode.js): the drawn object's inverse world matrix (PRD-1008).
+    // ponytail: inverted per invocation in the shader; a per-object uniform if a frame budget ever names it.
+    get modelWorldMatrixInverse() {
+      return once("modelWorldMatrixInverse", () => tsl.inverse(tsl.modelWorldMatrix));
     },
     // r185's saturate(x) is clamp(x, 0, 1).
     saturate: (value: unknown) => tsl.clamp(value, 0, 1),

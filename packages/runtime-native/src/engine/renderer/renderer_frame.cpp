@@ -1528,8 +1528,11 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         v.normalMap = item.normalMap != nullptr;
         for (int k = 0; k < shader::kPbrMapCount; ++k)
             if (item.pbrMaps[k]) v.pbrMaps |= static_cast<uint16_t>(1u << k);
-        // three's useClearcoat: a physical material with clearcoat > 0 builds the clearcoat layer.
-        v.clearcoat = item.kind == MaterialKind::Physical && item.material && item.material->clearcoat > 0;
+        // three's useClearcoat and useSheen: a physical material with clearcoat > 0 (sheen > 0) or a clearcoatNode
+        // (sheenNode) builds that layer.
+        const bool physical = item.kind == MaterialKind::Physical && item.material;
+        v.clearcoat = physical && (item.material->clearcoat > 0 || v.nodes.clearcoatNode);
+        v.sheen = physical && (item.material->sheen > 0 || v.nodes.sheenNode);
         // three's useAnisotropy: a physical material with anisotropy > 0 builds the anisotropic GGX.
         v.anisotropy = item.kind == MaterialKind::Physical && item.material && item.material->anisotropy > 0;
         v.mapSRGB = false;  // WGSLNodeBuilder uses GPU sRGB formats; no shader colour conversion.
@@ -2148,6 +2151,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         put(frameUniforms_, f, fs[kClearcoat], std::array<double, 1>{m.clearcoat});
         put(frameUniforms_, f, fs[kClearcoatRoughness], std::array<double, 1>{m.clearcoatRoughness});
         put(frameUniforms_, f, fs[kClearcoatNormalScale], std::array<double, 2>{m.clearcoatNormalScale[0], m.clearcoatNormalScale[1]});
+        // materialSheen (MaterialNode.js SHEEN): sheenColor * sheen, multiplied on the CPU as three's comment asks.
+        put(frameUniforms_, f, fs[kSheenColor],
+            std::array<double, 3>{m.sheenColor[0] * m.sheen, m.sheenColor[1] * m.sheen, m.sheenColor[2] * m.sheen});
+        put(frameUniforms_, f, fs[kSheenRoughness], std::array<double, 1>{m.sheenRoughness});
         // materialAnisotropyVector (MaterialNode.js:829-839): anisotropy * (cos rotation, sin rotation).
         put(frameUniforms_, f, fs[kAnisotropyVector],
             std::array<double, 2>{m.anisotropy * std::cos(m.anisotropyRotation), m.anisotropy * std::sin(m.anisotropyRotation)});

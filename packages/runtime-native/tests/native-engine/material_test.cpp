@@ -218,7 +218,7 @@ void unsupported() {
         const char* feature;
         float StandardMaterial::*field;
     };
-    const Case cases[] = {{"sheen", &StandardMaterial::sheen},             {"transmission", &StandardMaterial::transmission},
+    const Case cases[] = {{"transmission", &StandardMaterial::transmission},
                           {"iridescence", &StandardMaterial::iridescence}, {"dispersion", &StandardMaterial::dispersion}};
     for (const Case& c : cases) {
         StandardMaterial m;
@@ -229,9 +229,9 @@ void unsupported() {
               programs.diagnostics[0] == std::string("TN_MATERIAL_UNSUPPORTED ") + c.feature);
     }
     // Never a silent fallback: a refused material produces no shader at all.
-    StandardMaterial sheen;
-    sheen.sheen = 1;
-    CHECK(buildStandard(sheen).fragment.exprCount() == 0);
+    StandardMaterial transmissive;
+    transmissive.transmission = 1;
+    CHECK(buildStandard(transmissive).fragment.exprCount() == 0);
     // Clearcoat is ported: the physical program builds its layer (the materials-physical-clearcoat* goldens).
     StandardMaterial coated;
     coated.clearcoat = 1;
@@ -545,6 +545,148 @@ void irradianceNode() {
     const auto unlitByEnvironment = WgslEmitter::emit(buildStandard(StandardMaterial{}, dark).fragment, 1);
     CHECK(unlitByEnvironment.ok());
     CHECK(unlitByEnvironment.code.find("f_nodeIrradiance") != std::string::npos);
+}
+
+// MeshPhysicalNodeMaterial's clearcoat, sheen and specular-intensity node slots (PRD-1011): each replaces its
+// uniform term (three's `this.xNode ? xNode : materialX`), keys the program, and a clearcoatNode or sheenNode turns
+// its layer on as useClearcoat / useSheen do (`clearcoat > 0 || clearcoatNode !== null`). The portrait's eye, lash
+// and lip makeup graphs set these; before, the slots had no setter and the layers never drew on the owned engine.
+// A setupLightingModel override's direct term (PRD-1008): the facade captures it as graphs over `tnLightDirection` and
+// `tnLightColor`, which the physical program lowers once per light, and the lights draw without branches (three's loop).
+void lightHook() {
+    namespace g = tn::engine::shader::graph;
+    const auto emit = [](const VertexVariant& variant, const char* kinds) {
+        const auto programs = buildPhysical(StandardMaterial{}, variant, LightLayout{kinds});
+        for (const auto& d : programs.diagnostics) std::fprintf(stderr, "lightHook: %s\n", d.c_str());
+        CHECK(programs.diagnostics.empty());
+        const auto fragment = WgslEmitter::emit(programs.fragment, 1);
+        CHECK(fragment.ok());
+        return fragment.code;
+    };
+    const auto count = [](const std::string& code, const std::string& token) {
+        size_t n = 0;
+        for (auto at = code.find(token); at != std::string::npos; at = code.find(token, at + 1)) ++n;
+        return n;
+    };
+    VertexVariant plain;
+    VertexVariant hooked;
+    hooked.nodes.directLightColorNode = g::mul(g::varying("tnLightColor", Type::vec(3)), g::uniform("hookScale", Type::f32(), {0.5f}));
+    hooked.nodes.directDiffuseNode = g::mul(g::varying("tnLightDirection", Type::vec(3)), g::uniform("hookAdd", Type::vec(3), {0.1f, 0.2f, 0.3f}));
+    CHECK(plain.key() != hooked.key());
+    const auto code = emit(hooked, "dps");
+    // Both graphs lower once per light: each uniform is read by the three lights, and no varying carries the inputs.
+    const auto one = emit(hooked, "d");
+    CHECK(count(code, "f_hookScale") > count(one, "f_hookScale") && count(code, "f_hookAdd") > count(one, "f_hookAdd"));
+    CHECK(code.find("tnLight") == std::string::npos);
+    // No light branches (the hook's graphs may sample a texture): fewer `if (` than the same lights unhooked.
+    CHECK(count(code, "if (") < count(emit(plain, "dps"), "if ("));
+    // The specular term alone is accepted too.
+    VertexVariant specular;
+    specular.nodes.directSpecularNode = g::uniform("hookSpecular", Type::vec(3), {0.1f, 0.1f, 0.1f});
+    CHECK(count(emit(specular, "d"), "f_hookSpecular") >= 1);
+}
+
+void physicalNodeSlots() {
+    namespace g = tn::engine::shader::graph;
+    const auto emit = [](const VertexVariant& variant, const StandardMaterial& m = {}) {
+        const auto programs = buildPhysical(m, variant, LightLayout{"d"});
+        for (const auto& d : programs.diagnostics) std::fprintf(stderr, "physicalNodeSlots: %s\n", d.c_str());
+        CHECK(programs.diagnostics.empty());
+        const auto fragment = WgslEmitter::emit(programs.fragment, 1);
+        CHECK(fragment.ok());
+        return fragment.code;
+    };
+    // A uniform the fragment declares: `f_<name>` followed by a character that cannot continue an identifier.
+    const auto declares = [](const std::string& code, const std::string& name) {
+        const std::string token = "f_" + name;
+        for (auto at = code.find(token); at != std::string::npos; at = code.find(token, at + 1)) {
+            const char next = at + token.size() < code.size() ? code[at + token.size()] : ' ';
+            if (!std::isalnum(static_cast<unsigned char>(next)) && next != '_') return true;
+        }
+        return false;
+    };
+    VertexVariant plain;
+    VertexVariant coated; coated.clearcoat = true;
+    VertexVariant sheened; sheened.sheen = true;
+    StandardMaterial sheenMaterial; sheenMaterial.sheen = 1; sheenMaterial.sheenColor = {1, 0.5f, 0.25f};
+
+    // clearcoatNode: replaces the clearcoat uniform and, on a material with clearcoat 0, builds the layer.
+    VertexVariant coatNode = plain;
+    coatNode.nodes.clearcoatNode = g::uniform("nodeCoat", Type::f32(), {0.5f});
+    CHECK(plain.key() != coatNode.key());
+    const auto coatCode = emit(coatNode);
+    CHECK(declares(coatCode, "nodeCoat") && !declares(coatCode, "clearcoat") && declares(coatCode, "clearcoatRoughness"));
+    CHECK(!declares(emit(plain), "clearcoatRoughness"));
+
+    // clearcoatRoughnessNode: replaces the clearcoat roughness uniform (getRoughness still applies its floor).
+    VertexVariant coatRoughness = coated;
+    coatRoughness.nodes.clearcoatRoughnessNode = g::uniform("nodeCoatRoughness", Type::f32(), {0.2f});
+    CHECK(coated.key() != coatRoughness.key());
+    const auto coatRoughnessCode = emit(coatRoughness);
+    CHECK(declares(coatRoughnessCode, "nodeCoatRoughness") && !declares(coatRoughnessCode, "clearcoatRoughness"));
+    // Without the layer the node is not read, as three ignores it when useClearcoat is false.
+    VertexVariant idleRoughness = plain;
+    idleRoughness.nodes.clearcoatRoughnessNode = coatRoughness.nodes.clearcoatRoughnessNode;
+    CHECK(!declares(emit(idleRoughness), "nodeCoatRoughness"));
+
+    // clearcoatNormalNode: the clearcoat lobe's view-space normal.
+    VertexVariant coatNormal = coated;
+    coatNormal.nodes.clearcoatNormalNode = g::uniform("nodeCoatNormal", Type::vec(3), {0.0f, 0.0f, 1.0f});
+    CHECK(coated.key() != coatNormal.key());
+    CHECK(declares(emit(coatNormal), "nodeCoatNormal"));
+
+    // sheen > 0 is ported (Charlie sheen, three's PhysicalLightingModel; UE 5.8.3 BRDF.ush:697 D_Charlie).
+    CHECK(unsupportedFeatures(sheenMaterial).empty());
+    const auto sheenCode = emit(sheened, sheenMaterial);
+    CHECK(declares(sheenCode, "sheenColor") && declares(sheenCode, "sheenRoughness"));
+    CHECK(!declares(emit(plain, sheenMaterial), "sheenColor"));  // the variant flag turns the layer on, as for clearcoat
+
+    // sheenNode: the sheen colour (vec3), replacing sheenColor * sheen; it builds the layer on its own.
+    VertexVariant sheenNode = plain;
+    sheenNode.nodes.sheenNode = g::uniform("nodeSheen", Type::vec(3), {0.2f, 0.2f, 0.2f});
+    CHECK(plain.key() != sheenNode.key());
+    const auto sheenNodeCode = emit(sheenNode);
+    CHECK(declares(sheenNodeCode, "nodeSheen") && !declares(sheenNodeCode, "sheenColor") && declares(sheenNodeCode, "sheenRoughness"));
+    // A float sheenNode splats to vec3, as three's vec3(this.sheenNode).
+    VertexVariant sheenScalar = plain;
+    sheenScalar.nodes.sheenNode = g::uniform("nodeSheenScalar", Type::f32(), {0.2f});
+    CHECK(declares(emit(sheenScalar), "nodeSheenScalar"));
+
+    // sheenRoughnessNode: replaces the sheen roughness uniform.
+    VertexVariant sheenRoughness = sheened;
+    sheenRoughness.nodes.sheenRoughnessNode = g::uniform("nodeSheenRoughness", Type::f32(), {0.4f});
+    CHECK(sheened.key() != sheenRoughness.key());
+    const auto sheenRoughnessCode = emit(sheenRoughness, sheenMaterial);
+    CHECK(declares(sheenRoughnessCode, "nodeSheenRoughness") && !declares(sheenRoughnessCode, "sheenRoughness"));
+
+    // specularIntensityNode: scales F0 and F90 of the base lobe in place of the specularIntensity uniform.
+    VertexVariant specular = plain;
+    specular.nodes.specularIntensityNode = g::uniform("nodeSpecular", Type::f32(), {0.5f});
+    CHECK(plain.key() != specular.key());
+    const auto specularCode = emit(specular);
+    CHECK(declares(specularCode, "nodeSpecular") && !declares(specularCode, "specularIntensity"));
+    CHECK(declares(emit(plain), "specularIntensity"));
+
+    // The standard program has no physical layers: the slots are not read there.
+    const auto standard = WgslEmitter::emit(buildStandard(StandardMaterial{}, coatNode, LightLayout{"d"}).fragment, 1);
+    CHECK(standard.ok() && !declares(standard.code, "nodeCoat"));
+    // Every slot is a graph root the program cache and varying linker walk.
+    MaterialNodes all;
+    all.clearcoatNode = coatNode.nodes.clearcoatNode;
+    all.sheenRoughnessNode = sheenRoughness.nodes.sheenRoughnessNode;
+    std::size_t roots = 0;
+    for (const auto* node : all.pointers()) roots += node != nullptr;
+    CHECK(roots == 2 && all.pointers().size() == kMaterialGraphRoots);
+
+    // normalViewGeometry in a slot after the normalNode (skin.ts reads it in its colour and coat graphs) is the
+    // fragment's geometry normal, not a vertex attribute of that name.
+    VertexVariant geometryNormal = plain;
+    geometryNormal.nodes.colorNode = g::vec4({g::varying("normalViewGeometry", Type::vec(3)), g::float_(1)});
+    geometryNormal.nodes.normalNode = g::varying("normalViewGeometry", Type::vec(3));
+    const auto geometryPrograms = buildPhysical(StandardMaterial{}, geometryNormal, LightLayout{"d"});
+    CHECK(geometryPrograms.diagnostics.empty());
+    const auto geometryVertex = WgslEmitter::emit(geometryPrograms.vertex, 1);
+    CHECK(geometryVertex.ok() && geometryVertex.code.find("a_normalViewGeometry") == std::string::npos);
 }
 
 // The merged post-target pass (Renderer::auxFragment) draws a lit draw's diffuse colour and emitted radiance through
@@ -1278,4 +1420,4 @@ void multiWeightSkinVariant() {
     }
 }
 
-TN_TEST_MAIN({"alpha_hash", [] { alphaHash(); alphaTestCompiled(); }}, {"skin_identity_bind_variant", skinIdentityBindVariant}, {"multi_weight_skin_variant", multiWeightSkinVariant}, {"view_mip_bias_samples", viewMipBiasSamples}, {"ssr_passes", ssrPasses}, {"scale_comparison", scaleComparison}, {"denoise_reads_raw_normals", denoiseReadsRawNormals}, {"ssr_rejects_inputs", ssrRejectsInputs}, {"depth_texture_lowering", depthTextureLowering}, {"depth_node_writes_frag_depth", depthNodeWritesFragDepth}, {"unsupported", unsupported}, {"emissive_output", emissiveOutput}, {"builds", builds}, {"fog", fog}, {"rough_diffuse", roughDiffuse}, {"lamp_range_branch", lampRangeBranch}, {"fog_node_mixes_color", fogNodeMixesColor}, {"node_key", nodeKey}, {"bloom_passes", bloomPasses}, {"slots_share_one_lowering", slotsShareOneLowering}, {"mrt_slot", mrtSlot}, {"env_node", envNode}, {"basic_normal_view", basicNormalView}, {"normal_map_zero_det", normalMapZeroDet});
+TN_TEST_MAIN({"alpha_hash", [] { alphaHash(); alphaTestCompiled(); }}, {"skin_identity_bind_variant", skinIdentityBindVariant}, {"multi_weight_skin_variant", multiWeightSkinVariant}, {"view_mip_bias_samples", viewMipBiasSamples}, {"ssr_passes", ssrPasses}, {"scale_comparison", scaleComparison}, {"denoise_reads_raw_normals", denoiseReadsRawNormals}, {"ssr_rejects_inputs", ssrRejectsInputs}, {"depth_texture_lowering", depthTextureLowering}, {"depth_node_writes_frag_depth", depthNodeWritesFragDepth}, {"unsupported", unsupported}, {"physical_node_slots", physicalNodeSlots}, {"light_hook", lightHook}, {"emissive_output", emissiveOutput}, {"builds", builds}, {"fog", fog}, {"rough_diffuse", roughDiffuse}, {"lamp_range_branch", lampRangeBranch}, {"fog_node_mixes_color", fogNodeMixesColor}, {"node_key", nodeKey}, {"bloom_passes", bloomPasses}, {"slots_share_one_lowering", slotsShareOneLowering}, {"mrt_slot", mrtSlot}, {"env_node", envNode}, {"basic_normal_view", basicNormalView}, {"normal_map_zero_det", normalMapZeroDet});

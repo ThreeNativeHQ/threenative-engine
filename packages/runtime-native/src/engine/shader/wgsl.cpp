@@ -254,6 +254,10 @@ std::string WgslEmitter::inlined(ExprId id) const {
             const std::string& name = p_.textures_[e.immediate];
             return "textureSampleBias(t_" + name + ", smp_" + p_.textures_[p_.samplerOwner(e.immediate)] + ", " + coordinate(e) + ", " + expr(e.args[1]) + ")";
         }
+        case Op::SampleGrad: {
+            const std::string& name = p_.textures_[e.immediate];
+            return "textureSampleGrad(t_" + name + ", smp_" + p_.textures_[p_.samplerOwner(e.immediate)] + ", " + coordinate(e) + ", " + expr(e.args[1]) + ", " + expr(e.args[2]) + ")";
+        }
         case Op::SampleLevel: {
             const std::string& name = p_.textures_[e.immediate];
             return "textureSampleLevel(t_" + name + ", smp_" + p_.textures_[p_.samplerOwner(e.immediate)] + ", " + coordinate(e) + ", " + expr(e.args[1]) + ")";

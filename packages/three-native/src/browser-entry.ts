@@ -59,8 +59,12 @@ import { defineRendererUtils } from "./renderer-utils.js";
 import { ShadowBaseNode } from "./shadow-node.js";
 import { ReadbackBuffer } from "./storage.js";
 import { defineTextureSources } from "./texture-sources.js";
+import { defineTriangleReferences } from "./triangle-references.js";
 import { UNSUPPORTED_FIELDS } from "./unsupported-field-table.js";
-import { defineUnsupportedFieldWarnings } from "./unsupported-fields.js";
+import {
+  defineLightingModelOverrides,
+  defineUnsupportedFieldWarnings,
+} from "./unsupported-fields.js";
 
 // quality-allow: the JSON import is typed by its literal values, which ICatalog does not accept.
 const engineCatalog = catalogJson as unknown as ICatalog;
@@ -253,6 +257,9 @@ export async function bindWebEngine(
   // three's EdgesGeometry, Box2, typed BufferAttributes and AnimationUtils: JS ports shared with V8.
   bound.EdgesGeometry = defineEdgesGeometry(classes as never);
   bound.Box2 = defineBox2(classes as never);
+  // three's Triangle keeps the vectors it is built from; the engine's copies them (triangle-references.ts).
+  if (typeof classes.Triangle === "function")
+    bound.Triangle = defineTriangleReferences(classes.Triangle as never);
   const attribute = classes.BufferAttribute as Parameters<typeof defineTypedBufferAttribute>[0];
   defineUploadCallbacks([
     classes.BufferAttribute,
@@ -272,6 +279,8 @@ export async function bindWebEngine(
   defineCreateInterpolant(classes);
   // three's viewportCoordinate is screenCoordinate minus viewport.xy, which is (0, 0) on a full-target pass.
   if (bound.screenCoordinate !== undefined) bound.viewportCoordinate = bound.screenCoordinate;
+  // viewportSize is that viewport's size, the full target's screenSize on the same pass (PRD-1011).
+  if (bound.screenSize !== undefined) bound.viewportSize = bound.screenSize;
   // three/webgpu's BlendMode, the record mrt().setBlendMode takes (data only, as on the engine's scene pass).
   bound.BlendMode = BlendMode;
   // The engine's four MathUtils functions, with the rest of three's number-only ones beside them.
@@ -375,6 +384,7 @@ export async function bindWebEngine(
   }
   // After every class is bound, the JS-side render targets included.
   defineUnsupportedFieldWarnings(UNSUPPORTED_FIELDS, bound);
+  defineLightingModelOverrides(bound);
   const exported = bindUpstreamExports(names, engineCatalog, bound);
   // three/webgpu's `TSL` is the three/tsl namespace (`export * as TSL`); here one namespace serves
   // all three modules, so it already holds every TSL name.

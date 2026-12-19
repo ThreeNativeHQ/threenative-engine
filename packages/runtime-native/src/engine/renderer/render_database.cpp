@@ -296,9 +296,9 @@ void resolveMrt(shader::MaterialNodes& nodes, const std::string& name, bool prim
                                                             shader::graph::float_(0.0), shader::graph::float_(0.0)});
 }
 
-// The maps of a physical layer the standard program does not draw (glTF sheen, transmission, iridescence).
+// The maps of a physical layer the standard program does not draw (transmission, iridescence).
 bool isApproximatedLayerMap(const std::string& slot) {
-    return slot == "sheenColorMap" || slot == "sheenRoughnessMap" || slot == "transmissionMap" ||
+    return slot == "transmissionMap" ||
            slot == "iridescenceMap" || slot == "iridescenceThicknessMap";
 }
 
@@ -326,6 +326,8 @@ shader::StandardMaterial paramsOf(const Material& m) {
     p.bumpScale = float(m.bumpScale);
     p.clearcoatNormalScale = {float(m.clearcoatNormalScale.x), float(m.clearcoatNormalScale.y)};
     p.sheen = float(m.sheen);
+    p.sheenColor = {float(m.sheenColor.r), float(m.sheenColor.g), float(m.sheenColor.b)};
+    p.sheenRoughness = float(m.sheenRoughness);
     p.transmission = float(m.transmission);
     p.iridescence = float(m.iridescence);
     p.anisotropy = float(m.anisotropy);
@@ -628,6 +630,12 @@ RenderDatabase::Record& RenderDatabase::record(const Mesh& mesh, Record& r, bool
             if (!texture || !texture->sampleable() || slot == "map" || slot == "normalMap" || slot == "envMap" ||
                 (!approximated.empty() && isApproximatedLayerMap(slot)))
                 continue;
+            // The sheen layer is drawn (PRD-1011) from its colour and roughness alone: its maps are named, not refused.
+            if (slot == "sheenColorMap" || slot == "sheenRoughnessMap") {
+                diagnostics_.push_back("TN_NATIVE_MATERIAL_APPROXIMATED " + std::string(material->typeName()) + ": " + slot +
+                                       " is not read, drawn without it");
+                continue;
+            }
             const auto pbr = std::find(std::begin(shader::kPbrMapNames), std::end(shader::kPbrMapNames), slot);
             if (pbr - std::begin(shader::kPbrMapNames) < pbrMapsRead(*material)) continue;
             diagnostics_.push_back("TN_NATIVE_MATERIAL_UNSUPPORTED " + std::string(material->typeName()) + ": " + slot +
