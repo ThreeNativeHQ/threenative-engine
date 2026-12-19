@@ -122,3 +122,103 @@ describe("WaterBodies", () => {
     expect(() => rows({ ocean: { extent: 100, level: Number.NaN } })).toThrow();
   });
 });
+
+describe("WaterBodies current around rocks", () => {
+  /** A straight stream along -z, 4 m wide at 10 m, 0.6 m/s, with a 0.4 m rock on its centreline at z = -50. */
+  const STREAM = {
+    flow: 0.6,
+    points: [
+      [0, 10, 0],
+      [0, 10, -100],
+    ] as const,
+    width: 4,
+  };
+  const ROCK = { radius: 0.4, x: 0, z: -50 };
+
+  /** The downstream flux through a row at `z`: the current's -z part summed across the channel. */
+  function flux(bodies: WaterBodies, z: number): number {
+    let sum = 0;
+    const step = 0.02;
+    for (let x = -STREAM.width / 2 + step / 2; x < STREAM.width / 2; x += step)
+      sum -= (bodies.currentAt(x, z)?.z ?? 0) * step;
+    return sum;
+  }
+
+  it("keeps the uniform tangent flow when no rock stands in the river", () => {
+    const bodies = new WaterBodies({
+      obstacles: [{ radius: 0.4, x: 30, z: -50 }],
+      ribbons: [STREAM],
+    });
+    expect(bodies.currentAt(0.5, -50)).toEqual({ x: 0, z: -0.6 });
+    expect(bodies.foamAt(0.5, -50)).toBe(0);
+  });
+
+  it("slows the water in a rock's lee and speeds it through the gaps beside it", () => {
+    const bodies = new WaterBodies({ obstacles: [ROCK], ribbons: [STREAM] });
+    const upstream = bodies.currentAt(0, -40)?.z as number;
+    const lee = bodies.currentAt(0, -51.2)?.z as number;
+    const gap = bodies.currentAt(0.9, -50)?.z as number;
+    expect(upstream).toBeLessThan(0);
+    expect(lee).toBeLessThan(0);
+    expect(Math.abs(lee)).toBeLessThan(Math.abs(upstream) * 0.8);
+    expect(Math.abs(gap)).toBeGreaterThan(Math.abs(upstream));
+  });
+
+  it("carries the same water past the rock as above it", () => {
+    const bodies = new WaterBodies({ obstacles: [ROCK], ribbons: [STREAM] });
+    const above = flux(bodies, -40);
+    expect(above).toBeGreaterThan(0);
+    expect(flux(bodies, -50)).toBeCloseTo(above, 1);
+    expect(flux(bodies, -51.5)).toBeCloseTo(above, 1);
+  });
+
+  it("sheds foam behind the rock and none above it", () => {
+    const bodies = new WaterBodies({ obstacles: [ROCK], ribbons: [STREAM] });
+    expect(bodies.foamAt(0, -45)).toBe(0);
+    const wake = Math.max(...[-0.3, -0.2, 0, 0.2, 0.3].map((x) => bodies.foamAt(x, -51) as number));
+    expect(wake).toBeGreaterThan(0.3);
+    expect(bodies.foamAt(40, -50)).toBeUndefined();
+  });
+
+  it("turns the current with the river: a stream running east carries east", () => {
+    const east = {
+      ...STREAM,
+      points: [
+        [0, 10, 0],
+        [100, 10, 0],
+      ] as const,
+    };
+    const bodies = new WaterBodies({ obstacles: [{ radius: 0.4, x: 50, z: 0 }], ribbons: [east] });
+    const current = bodies.currentAt(40, 0.3) as { x: number; z: number };
+    expect(current.x).toBeGreaterThan(0.4);
+    expect(Math.abs(current.z)).toBeLessThan(0.05);
+  });
+
+  it("reads the bed from the ground: the deep middle of a valley runs faster than its shallow edge", () => {
+    // A V valley along -z whose floor sits 1.5 m under the 10 m surface and rises 1 m per metre.
+    const valley = Heightfield.fromSampler({
+      columns: 201,
+      depth: 200,
+      origin: { x: 0, z: -50 },
+      rows: 101,
+      sampleHeight: (x) => 8.5 + Math.abs(x),
+      width: 40,
+    });
+    const bodies = new WaterBodies({ field: valley, obstacles: [ROCK], ribbons: [STREAM] });
+    const middle = Math.abs(bodies.currentAt(0, -30)?.z as number);
+    const edge = Math.abs(bodies.currentAt(1.2, -30)?.z as number);
+    expect(middle).toBeGreaterThan(edge * 1.2);
+    // Past the waterline the ground is dry, so nothing carries the swimmer there.
+    expect(bodies.currentAt(2, -30)?.z).toBeCloseTo(0, 5);
+  });
+
+  it("fails closed on a malformed rock", () => {
+    const rows = (rock: object) =>
+      new WaterBodies({ obstacles: [rock as never], ribbons: [STREAM] });
+    expect(() => rows({ radius: 0, x: 0, z: -50 })).toThrow(/TN_WATER_BODIES_INVALID/);
+    expect(() => rows({ radius: 0.4, x: Number.NaN, z: -50 })).toThrow(/TN_WATER_BODIES_INVALID/);
+    expect(() => rows({ radius: 0.4, resistance: 2, x: 0, z: -50 })).toThrow(
+      /TN_WATER_BODIES_INVALID/,
+    );
+  });
+});

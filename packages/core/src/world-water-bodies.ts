@@ -1,4 +1,12 @@
 import type { Heightfield } from "./world-heightfield.js";
+import {
+  type IRiverCurrentField,
+  type IRiverObstacle,
+  bakeRiverCurrent,
+  sampleRiverCurrent,
+} from "./world-river-current.js";
+
+export type { IRiverObstacle } from "./world-river-current.js";
 
 /**
  * Metres a river's water reaches sideways per metre of its channel width.
@@ -62,6 +70,12 @@ export interface IWaterBodiesOptions {
   readonly ocean?: IWaterOcean;
   /** The canonical terrain. A lake's footprint is measured on it, so any lake needs it. */
   readonly field?: Heightfield;
+  /**
+   * Rocks standing in the rivers, in world metres. A river with a rock in it bakes a current that
+   * parts around each rock, slows in its lee and sheds foam (`foamAt`), with its bed read from
+   * `field` when there is one; a river with none keeps its uniform tangent flow.
+   */
+  readonly obstacles?: readonly IRiverObstacle[];
 }
 
 /** One straight piece of a river's centreline: its ends, surface heights, reach and flow. */
@@ -75,6 +89,10 @@ interface IReach {
   readonly hb: number;
   readonly reach: number;
   readonly flow: number;
+  /** The river's baked current around its rocks, or `undefined` for a uniform flow. */
+  readonly current: IRiverCurrentField | undefined;
+  /** Metres down the river's centreline where this piece starts. */
+  readonly s0: number;
 }
 
 /** One lake as the surface sees it: where it stands, how far it reaches and how high it is. */
@@ -92,6 +110,8 @@ interface ISample {
   readonly kind: WaterBodyKind;
   readonly level: number;
   readonly river: IReach | undefined;
+  /** How far along `river`'s piece the point projects, 0 to 1. */
+  readonly t: number;
 }
 
 const NO_REACHES: readonly IReach[] = [];
@@ -274,7 +294,11 @@ export function lakeReach(field: Heightfield, lake: IWaterLake): number {
  * @situation ask which way a current carries a body
  * @situation ask which water body covers a point, and how high its surface is
  * @situation share one water store between rendering and physics
+ * @situation a river current parts around a rock and slows in the rock's lee
+ * @situation foam trails behind the rocks in a stream
  * @constraint every station, level, extent and speed comes from the game's own bake; a lake is measured on the field passed in
+ * @constraint a river with a rock in `obstacles` bakes its current once, at construction, with its bed read from `field`; a river with none keeps its uniform tangent flow
+ * @constraint `foamAt` decides no look: the game's river material reads it
  * @example const water = new WaterBodies({ ribbons, lakes, field }); const height = water.surfaceAt(x, z);
  */
 export class WaterBodies {
@@ -286,7 +310,9 @@ export class WaterBodies {
   constructor(options: IWaterBodiesOptions) {
     const field = options.field;
     const reaches: IReach[] = [];
-    for (const ribbon of options.ribbons ?? []) buildReaches(ribbon, reaches);
+    const rocks = (options.obstacles ?? []).map(obstacleOf);
+    const bed = field === undefined ? undefined : clampedGround(field);
+    for (const ribbon of options.ribbons ?? []) buildReaches(ribbon, reaches, rocks, bed);
     this.#cellSize = Math.max(1, ...reaches.map((piece) => piece.reach));
     this.#cells = indexReaches(reaches, this.#cellSize);
     this.#pools = (options.lakes ?? NO_LAKES).map((lake) => poolOf(field, lake));
@@ -322,9 +348,39 @@ export class WaterBodies {
       return out;
     }
     const length = Math.sqrt(piece.length2);
-    out.x = (piece.dx / length) * piece.flow;
-    out.z = (piece.dz / length) * piece.flow;
+    const tx = piece.dx / length;
+    const tz = piece.dz / length;
+    const field = piece.current;
+    if (field === undefined) {
+      out.x = tx * piece.flow;
+      out.z = tz * piece.flow;
+      return out;
+    }
+    const s = piece.s0 + water.t * length;
+    const y = -(x - piece.ax) * tz + (z - piece.az) * tx;
+    const along = sampleRiverCurrent(field, field.along, s, y);
+    const across = sampleRiverCurrent(field, field.across, s, y);
+    out.x = tx * along - tz * across;
+    out.z = tz * along + tx * across;
     return out;
+  }
+
+  /**
+   * How much foam a rock sheds at (x, z), 0 to 1, or `undefined` where there is no water.
+   *
+   * Only a river with a rock in it (`obstacles`) carries foam; everywhere else reads 0. It decides
+   * no look: the game's river material reads it, for example into a vertex attribute.
+   */
+  foamAt(x: number, z: number): number | undefined {
+    const water = this.#sample(x, z);
+    if (water === undefined) return undefined;
+    const piece = water.river;
+    const field = piece?.current;
+    if (piece === undefined || field === undefined) return 0;
+    const length = Math.sqrt(piece.length2);
+    const s = piece.s0 + water.t * length;
+    const y = (-(x - piece.ax) * piece.dz + (z - piece.az) * piece.dx) / length;
+    return sampleRiverCurrent(field, field.foam, s, y);
   }
 
   /** Which water body covers (x, z) and how high its surface is, or `undefined` where none is. */
@@ -383,7 +439,7 @@ export class WaterBodies {
       river = undefined;
       kind = "ocean";
     }
-    return kind === undefined ? undefined : { kind, level, river };
+    return kind === undefined ? undefined : { kind, level, river, t: along };
   }
 }
 
@@ -402,7 +458,12 @@ function isolated(pool: IPool, x: number, z: number): boolean {
 }
 
 /** One row of river stations as straight pieces, each as wide as the channel stands over. */
-function buildReaches(ribbon: IWaterRibbon, into: IReach[]): void {
+function buildReaches(
+  ribbon: IWaterRibbon,
+  into: IReach[],
+  rocks: readonly IRiverObstacle[],
+  bed: { heightAt(x: number, z: number): number } | undefined,
+): void {
   const width = positive(ribbon.width, "ribbon width");
   const flow = finite(ribbon.flow, "ribbon flow");
   const points = ribbon.points;
@@ -411,6 +472,8 @@ function buildReaches(ribbon: IWaterRibbon, into: IReach[]): void {
       `TN_WATER_BODIES_INVALID: a ribbon needs at least two stations, received ${String(points?.length)}.`,
     );
   const reach = width * WATER_RIBBON_REACH;
+  const pieces: IReach[] = [];
+  let s0 = 0;
   for (let k = 1; k < points.length; k += 1) {
     const before = points[k - 1] as readonly number[];
     const after = points[k] as readonly number[];
@@ -422,8 +485,39 @@ function buildReaches(ribbon: IWaterRibbon, into: IReach[]): void {
     const hb = finite(after[1], `ribbon station ${k} y`);
     const dx = bx - ax;
     const dz = bz - az;
-    into.push({ ax, az, dx, dz, flow, ha, hb, length2: dx * dx + dz * dz || 1, reach });
+    const length2 = dx * dx + dz * dz || 1;
+    pieces.push({ ax, az, current: undefined, dx, dz, flow, ha, hb, length2, reach, s0 });
+    s0 += Math.sqrt(dx * dx + dz * dz);
   }
+  const current =
+    rocks.length > 0 ? bakeRiverCurrent(points, width, flow, reach, rocks, bed) : undefined;
+  for (const piece of pieces) into.push(current === undefined ? piece : { ...piece, current });
+}
+
+/** One rock as the bake reads it, checked once. */
+function obstacleOf(rock: IRiverObstacle, index: number): IRiverObstacle {
+  finite(rock?.x, `obstacle ${index} x`);
+  finite(rock?.z, `obstacle ${index} z`);
+  positive(rock.radius, `obstacle ${index} radius`);
+  const resistance = rock.resistance ?? 1;
+  if (finite(resistance, `obstacle ${index} resistance`) < 0 || resistance > 1)
+    throw new Error(
+      `TN_WATER_BODIES_INVALID: obstacle ${index} resistance must be between 0 and 1.`,
+    );
+  return { radius: rock.radius, resistance, x: rock.x, z: rock.z };
+}
+
+/** The ground's height at (x, z), clamped into its region so a bank past its edge reads its rim. */
+function clampedGround(field: Heightfield): { heightAt(x: number, z: number): number } {
+  const minX = field.origin.x - field.width / 2;
+  const minZ = field.origin.z - field.depth / 2;
+  return {
+    heightAt: (x, z) =>
+      field.heightAt(
+        Math.max(minX, Math.min(minX + field.width, x)),
+        Math.max(minZ, Math.min(minZ + field.depth, z)),
+      ),
+  };
 }
 
 /** One lake row as the query scans it: measured against the ground, capped at the row's radius. */

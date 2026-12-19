@@ -15,6 +15,7 @@ export {
   waterlineRadius,
 } from "./world-water-bodies.js";
 export type {
+  IRiverObstacle,
   IWaterBodiesOptions,
   IWaterCurrent,
   IWaterFootprint,
