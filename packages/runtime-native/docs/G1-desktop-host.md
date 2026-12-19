@@ -522,3 +522,27 @@ on Linux V8 for both breast and glute cages. It compared all cage vertices
 across 180 substeps per cage pair, with a maximum error of
 `5.413e-12 mm`. Skin displacement, seek, snapshot replay, and malformed
 input rejection were also checked.
+
+## PRD-1018 conform linear-system hook
+
+With `TN_ENABLE_METAHUMAN`, the desktop host exposes
+`__THREENATIVE_NATIVE__.metahuman.conform`: `solve(matrix, rhs, regions, device)`
+and a `cuda` flag. `normalStep` in `@threenative/metahuman/conform` hands it the
+assembled normal system with `device: "auto"`. Without the hook, the TypeScript
+solve runs unchanged. The C++ dense Cholesky and 22-region CG keep the
+TypeScript operation order under `-ffp-contract=off`. When CMake finds `nvcc`
+(`TN_ENABLE_METAHUMAN_CUDA`, default ON), a right-looking CUDA factor keeps the
+same per-entry summation order under `--fmad=false`. The diagonal of each
+column is written in its own launch after the rows below it read it. `auto`
+uses CUDA for dense systems of 320 or more controls, which is the measured RTX
+2080 crossover. If CUDA fails, `auto` falls back to the CPU factor.
+
+`node packages/runtime-native/scripts/verify-desktop-metahuman.mjs` passed on
+Linux V8 with the RTX 2080. The 581-control dense and regional steps matched the
+TypeScript solve bit for bit on the CPU and on CUDA. Malformed inputs were
+rejected. The 581-control dense solve took TS 36-59 ms, C++ CPU 25-27 ms and
+CUDA 6-13 ms (mean of 5 per run, 4 runs, host load average about 36 on 24
+cores). The
+`metahuman-conform-linear-system` parity row passed on web and on a
+`TN_ENABLE_METAHUMAN` legacy `mystral`, with a pixel mismatch of 0. It failed
+on the default `mystral`, which has no hook.

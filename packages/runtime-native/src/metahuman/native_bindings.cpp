@@ -8,6 +8,7 @@
 #include "native_bindings.h"
 
 #include "body_eval.h"
+#include "conform_accel.h"
 #include "dna_interchange.h"
 #include "extremities.h"
 #include "hair_palette.h"
@@ -334,6 +335,26 @@ void installSoftTissue(js::Engine* engine, js::JSValueHandle metahumanHost) {
     engine->setProperty(metahumanHost, "softTissue", host);
 }
 
+void installConform(js::Engine* engine, js::JSValueHandle metahumanHost) {
+    const auto host = engine->newObject();
+    engine->setProperty(host, "cuda", engine->newBoolean(conform::cudaAvailable()));
+    engine->setProperty(host, "solve", engine->newFunction("solve", [engine](void*, const std::vector<js::JSValueHandle>& args) {
+        const std::string device = args.size() == 4 && engine->isString(args[3]) ? engine->toString(args[3]) : "";
+        if (device != "auto" && device != "cpu" && device != "cuda")
+            return fail(engine, "TN_NATIVE_CONFORM_ARGUMENT: expected matrix, rhs, regions and \"auto\", \"cpu\" or \"cuda\"");
+        const auto selected = device == "cpu" ? conform::Device::cpu
+                              : device == "cuda" ? conform::Device::cuda : conform::Device::automatic;
+        return callTypedBuffers<double, double, double>(
+            engine, args, {"Float64Array", "Float64Array", "Float64Array"}, "TN_NATIVE_CONFORM_ARGUMENT",
+            [&](auto matrix, auto rhs, auto regions) {
+                const auto result = conform::solve(matrix, rhs, regions, selected);
+                return engine->newArrayBuffer(reinterpret_cast<const uint8_t*>(result.data()),
+                                              result.size() * sizeof(double));
+            });
+    }));
+    engine->setProperty(metahumanHost, "conform", host);
+}
+
 void installRig(js::Engine* engine, js::JSValueHandle metahumanHost) {
     auto host = engine->newObject();
     engine->setProperty(host, "requiresZeroOffset",
@@ -605,6 +626,7 @@ bool initializeNativeMetaHumanBindings(js::Engine *engine) {
   installHead(engine, metahumanHost);
   installExtremities(engine, metahumanHost);
   installSoftTissue(engine, metahumanHost);
+  installConform(engine, metahumanHost);
   installRig(engine, metahumanHost);
   engine->setProperty(nativeHost, "metahuman", metahumanHost);
   return engine->setGlobalProperty("__THREENATIVE_NATIVE__", nativeHost);
@@ -618,6 +640,7 @@ bool initializeNativeBodyWorkerBindings(js::Engine* engine) {
     installHead(engine, metahumanHost);
     installExtremities(engine, metahumanHost);
     installSoftTissue(engine, metahumanHost);
+    installConform(engine, metahumanHost);
     installRig(engine, metahumanHost);
     engine->setProperty(nativeHost, "metahuman", metahumanHost);
     return engine->setGlobalProperty("__THREENATIVE_NATIVE__", nativeHost);

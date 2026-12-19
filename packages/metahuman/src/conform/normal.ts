@@ -1,5 +1,23 @@
 import { solvePositiveDefinite } from "../dna/identity.js";
 
+interface IConformAccel {
+  solve(
+    matrix: Float64Array,
+    rhs: Float64Array,
+    regions: Float64Array,
+    device: "auto",
+  ): ArrayBuffer;
+}
+
+// The optional TN_ENABLE_METAHUMAN native solve (runtime-native conform_accel.cpp) runs the
+// same operations in the same order, so it returns the JS bits; absent, the JS solve runs.
+function nativeSolver(): IConformAccel | undefined {
+  const accel = (
+    globalThis as { __THREENATIVE_NATIVE__?: { metahuman?: { conform?: IConformAccel } } }
+  ).__THREENATIVE_NATIVE__?.metahuman?.conform;
+  return typeof accel?.solve === "function" ? accel : undefined;
+}
+
 function dot(a: Float64Array, b: Float64Array) {
   return a.reduce((sum, value, i) => sum + value * (b[i] as number), 0);
 }
@@ -98,5 +116,8 @@ export function normalStep(
     matrix[i * n + i] = (matrix[i * n + i] as number) * 1.0001 + 1e-9;
     if (regions) for (let j = 0; j < i; j++) matrix[j * n + i] = matrix[i * n + j] as number;
   }
+  const native = nativeSolver();
+  if (native)
+    return new Float64Array(native.solve(matrix, rhs, Float64Array.from(regions ?? []), "auto"));
   return regions ? solveRegional(matrix, rhs, regions) : solvePositiveDefinite(matrix, rhs);
 }

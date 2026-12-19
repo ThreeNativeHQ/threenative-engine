@@ -716,6 +716,9 @@ The Humanoit MIT notice above covers PRD-1018's TypeScript adaptations of
 Humanoit commit `577032eaa` under `packages/metahuman/src/conform/`, including
 similarity registration, Gauss–Newton scan fitting, robust precision surface
 loss and silhouette rasterization.
+The optional native conform solve in
+`packages/runtime-native/src/metahuman/conform_accel.cpp` and
+`conform_accel_cuda.cu` re-implements the same normal-equation solve in C++ and CUDA.
 
 ## MediaPipe Tasks Vision
 

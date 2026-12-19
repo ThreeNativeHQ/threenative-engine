@@ -1730,6 +1730,7 @@ if(TN_ENABLE_METAHUMAN)
         src/metahuman/head_tissue.cpp
         src/metahuman/hair_palette.cpp
         src/metahuman/soft_tissue.cpp
+        src/metahuman/conform_accel.cpp
         src/metahuman/extremities.cpp)
     # Share the portable engine math with the optional legacy-host rig.
     add_library(threenative-native-metahuman-rig STATIC
@@ -1744,11 +1745,30 @@ if(TN_ENABLE_METAHUMAN)
     target_include_directories(threenative-native-metahuman-rig PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     # Match TypeScript reduction order on CPUs with FMA.
     if(MSVC)
-        set_source_files_properties(src/metahuman/body_eval.cpp src/metahuman/head_tissue.cpp src/metahuman/extremities.cpp src/metahuman/hair_palette.cpp src/metahuman/soft_tissue.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict")
+        set_source_files_properties(src/metahuman/body_eval.cpp src/metahuman/head_tissue.cpp src/metahuman/extremities.cpp src/metahuman/hair_palette.cpp src/metahuman/soft_tissue.cpp src/metahuman/conform_accel.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict")
         target_compile_options(threenative-native-metahuman-rig PRIVATE /fp:strict)
     else()
-        set_source_files_properties(src/metahuman/body_eval.cpp src/metahuman/head_tissue.cpp src/metahuman/extremities.cpp src/metahuman/hair_palette.cpp src/metahuman/soft_tissue.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+        set_source_files_properties(src/metahuman/body_eval.cpp src/metahuman/head_tissue.cpp src/metahuman/extremities.cpp src/metahuman/hair_palette.cpp src/metahuman/soft_tissue.cpp src/metahuman/conform_accel.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
         target_compile_options(threenative-native-metahuman-rig PRIVATE -ffp-contract=off)
+    endif()
+    # PRD-1018: the conform solve factors large dense systems on the GPU when nvcc is found;
+    # without it the same solve runs on the CPU and returns the same bits.
+    option(TN_ENABLE_METAHUMAN_CUDA "Build the conform solve's CUDA path when nvcc is found" ON)
+    if(TN_ENABLE_METAHUMAN_CUDA AND NOT MSVC)
+        include(CheckLanguage)
+        check_language(CUDA)
+    endif()
+    if(TN_ENABLE_METAHUMAN_CUDA AND CMAKE_CUDA_COMPILER)
+        enable_language(CUDA)
+        find_package(CUDAToolkit REQUIRED)
+        add_library(threenative-native-conform-cuda STATIC src/metahuman/conform_accel_cuda.cu)
+        # Replace, not append: coverage and sanitizer flags are clang options nvcc rejects.
+        set_target_properties(threenative-native-conform-cuda PROPERTIES
+            COMPILE_OPTIONS "--fmad=false" CUDA_ARCHITECTURES 75 POSITION_INDEPENDENT_CODE ON)
+        target_link_libraries(threenative-native-conform-cuda PUBLIC CUDA::cudart_static)
+        target_link_libraries(threenative-native-metahuman-rig PUBLIC threenative-native-conform-cuda)
+        set_source_files_properties(src/metahuman/conform_accel.cpp PROPERTIES
+            COMPILE_DEFINITIONS TN_METAHUMAN_CUDA=1)
     endif()
 endif()
 

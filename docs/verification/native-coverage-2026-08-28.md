@@ -17,18 +17,18 @@ targets could not be built and are named below.
 | `src/js/` | 2838 | 2232 | 78.65% |
 | `src/platform/` | 1639 | 1115 | 68.03% |
 | `src/raytracing/` | 643 | 543 | 84.45% |
-| `src/runtime.cpp` | 2697 | 2000 | 74.16% |
+| `src/runtime.cpp` | 2697 | 1998 | 74.08% |
 | `src/screenshot_gate.cpp` | 27 | 24 | 88.89% |
 | `src/storage/` | 645 | 565 | 87.60% |
 | `src/utils/` | 0 | 0 | 0.00% |
 | `src/vfs/` | 267 | 223 | 83.52% |
-| `src/webgpu/` | 10204 | 7867 | 77.10% |
+| `src/webgpu/` | 10204 | 7825 | 76.69% |
 | `src/websocket/` | 491 | 444 | 90.43% |
 | `src/webtransport/` | 1391 | 1078 | 77.50% |
-| `src/workers/` | 616 | 529 | 85.88% |
-| **TOTAL** | **82990** | **67532** | **81.37%** |
+| `src/workers/` | 616 | 526 | 85.39% |
+| **TOTAL** | **82990** | **67485** | **81.32%** |
 
-Source digest: `sha256:a130a5d6df7449fbfe0e39c72276d075ae6ac3452174b90a1fcb1a59f5c7aef2`
+Source digest: `sha256:44dd214be1065674a897ee2fcc191eebc8a1d4c43dd3dc533a9edeb9a45b477f`
 
 The default `pnpm budgets` gate reads this committed measurement without configuring or compiling
 the native host. Any native source, native C++ test, CTest registration, or coverage aggregation
@@ -72,6 +72,7 @@ change requires this opt-in command to refresh the record.
 - `src/js/quickjs_engine.cpp`
 - `src/metahuman/anyhair_bindings.cpp`
 - `src/metahuman/body_eval.cpp`
+- `src/metahuman/conform_accel.cpp`
 - `src/metahuman/dna_interchange.cpp`
 - `src/metahuman/extremities.cpp`
 - `src/metahuman/hair_palette.cpp`

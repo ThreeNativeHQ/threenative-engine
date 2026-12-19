@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { conformLinearScan, conformScan } from "../src/conform/index.js";
+import { normalStep, solveRegional } from "../src/conform/normal.js";
+import { solvePositiveDefinite } from "../src/dna/identity.js";
 
 const positions = Float32Array.of(0, 0, 0, 0.1, 0, 0, 0.1, 0.1, 0, 0, 0.1, 0, 0.05, 0.05, 0);
 const triangles = Uint32Array.of(0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4);
@@ -163,4 +165,46 @@ describe("scan conform", () => {
     expect(result.positions[12]).toBeLessThan(0.1);
     expect(result.inversions).toBe(0);
   });
+
+  it.each([false, true])(
+    "hands the assembled normal system to the native conform hook when present (regional: %s)",
+    (regional) => {
+      const columns = [Float64Array.of(1, 0.5, 0, 2), Float64Array.of(0, 1, 3, 0.25)];
+      const residuals = Float64Array.of(0.4, -0.2, 0.1, 0.3);
+      const weights = Float64Array.of(1, 2, 0, 0.5);
+      const regions = regional ? [0, 1] : undefined;
+      const runtime = globalThis as { __THREENATIVE_NATIVE__?: unknown };
+      const calls: [Float64Array, Float64Array, Float64Array, string][] = [];
+      try {
+        runtime.__THREENATIVE_NATIVE__ = {};
+        const reference = normalStep(columns, residuals, weights, regions);
+        runtime.__THREENATIVE_NATIVE__ = {
+          metahuman: {
+            conform: {
+              cuda: false,
+              solve(matrix: Float64Array, rhs: Float64Array, ids: Float64Array, device: string) {
+                calls.push([matrix.slice(), rhs.slice(), ids.slice(), device]);
+                return Float64Array.of(7, 8).buffer;
+              },
+            },
+          },
+        };
+        expect(Array.from(normalStep(columns, residuals, weights, regions))).toEqual([7, 8]);
+        expect(calls).toHaveLength(1);
+        const [matrix, rhs, ids, device] = calls[0] as (typeof calls)[0];
+        expect([matrix.length, rhs.length, Array.from(ids), device]).toEqual([
+          4,
+          2,
+          regional ? [0, 1] : [],
+          "auto",
+        ]);
+        const solved = regional
+          ? solveRegional(matrix, rhs, [0, 1])
+          : solvePositiveDefinite(matrix, rhs);
+        expect(Array.from(solved)).toEqual(Array.from(reference));
+      } finally {
+        runtime.__THREENATIVE_NATIVE__ = undefined;
+      }
+    },
+  );
 });

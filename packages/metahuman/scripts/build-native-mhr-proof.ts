@@ -27,6 +27,7 @@ await build({
       import { verifyNativeMomentum } from "./verify-native-mhr.ts";
       import { verifyNativeBody, startBodyWorker, bodyWorkerProof } from "./verify-native-body.ts";
       import { verifyNativeSoftTissue } from "./verify-native-soft-tissue.ts";
+      import { verifyNativeConform } from "./verify-native-conform.ts";
       import { verifyNativeRig } from "./verify-native-rig.ts";
       if (typeof __workerPostMessage === "undefined") {
         const archive = { ${tables.join(",")} };
@@ -35,7 +36,7 @@ await build({
         const proof = bodyWorkerProof();
         globalThis.__tnBodyRequests = proof.messages;
         globalThis.__tnVerifyBodyReplies = replies => __tnMhrReport(proof.verify(replies));
-        __tnMhrReport(mhrReport + "\\n" + "native metahuman " + verifyNativeHeadKernels() + "\\n" + "native metahuman " + verifyNativeExtremities() + "\\nnative metahuman " + verifyNativeRig() + "\\nnative metahuman " + verifyNativeSoftTissue());
+        __tnMhrReport(mhrReport + "\\n" + "native metahuman " + verifyNativeHeadKernels() + "\\n" + "native metahuman " + verifyNativeExtremities() + "\\nnative metahuman " + verifyNativeRig() + "\\nnative metahuman " + verifyNativeSoftTissue() + "\\nnative metahuman " + verifyNativeConform());
       } else {
         startBodyWorker();
       }

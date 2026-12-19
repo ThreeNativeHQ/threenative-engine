@@ -2539,6 +2539,21 @@
       },
       "desktopGate": false,
       "required": false
+    },
+    {
+      "id": "metahuman-conform-linear-system",
+      "title": "TN_ENABLE_METAHUMAN conform normal-equation solve: C++ CPU and CUDA return the TypeScript solve's bits",
+      "category": "runtime",
+      "status": "implemented",
+      "scene": "conformance/scenes/shared/conform-linear-system.js",
+      "owner": "PRD-1018",
+      "tolerance": {
+        "pixelMismatchRatio": 0.01,
+        "perceptualDeltaE": 3.0
+      },
+      "desktopGate": false,
+      "required": false,
+      "reason": "The 581-control conform Gauss-Newton system is solved in TypeScript and through __THREENATIVE_NATIVE__.metahuman.conform (dense Cholesky on the CPU and, when the build found nvcc, on CUDA; and the 22-region CG). The stated tolerance is zero: every element must be Object.is-equal, checked before the frame. A mismatch or a native runtime without the hook throws before drawing, so the black frame fails the comparison. The default desktop runtime has no TN_ENABLE_METAHUMAN, so run the desktop lane with THREENATIVE_RUNTIME_BINARY set to a TN_ENABLE_METAHUMAN mystral; the row is opt-in for that reason."
     }
   ],
   "generatedPlaytestProofs": [
