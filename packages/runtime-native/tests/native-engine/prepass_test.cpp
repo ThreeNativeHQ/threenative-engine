@@ -37,6 +37,9 @@ void eligibleDraws() {
     Leaf noDepthTest;
     noDepthTest.item.depthTest = false;
     CHECK(!prepassEligible(noDepthTest.item));
+    Leaf strictDepth;  // a non-default depthFunc keeps its own compare: an Equal shading pass would replace it
+    strictDepth.item.depthFunc = 2;
+    CHECK(!prepassEligible(strictDepth.item));
     Leaf hashed;
     hashed.material.alphaHash = true;
     CHECK(!prepassEligible(hashed.item));

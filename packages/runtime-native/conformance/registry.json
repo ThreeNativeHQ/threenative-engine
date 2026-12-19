@@ -1267,6 +1267,19 @@
       "required": true
     },
     {
+      "id": "depth-func",
+      "title": "material.depthFunc picks the depth compare: a LessDepth plane level with a solid hides, a GreaterDepth plane behind one shows",
+      "category": "rendering",
+      "status": "implemented",
+      "scene": "conformance/scenes/shared/depth-func.js",
+      "tolerance": {
+        "pixelMismatchRatio": 0.01,
+        "perceptualDeltaE": 3.0
+      },
+      "desktopGate": false,
+      "required": false
+    },
+    {
       "id": "70-webgpu-renderer-init",
       "title": "webgpu renderer init",
       "category": "webgpu-tsl",

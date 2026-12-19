@@ -106,6 +106,23 @@ static_assert(std::tuple_size_v<decltype(PipelineTarget::moreColors)> + 1 == kMa
  */
 uint8_t materialBlend(uint8_t blending, bool transparent, uint64_t factors, uint32_t& state);
 
+/** three r187's WebGPUPipelineUtils._getDepthCompare on a forward depth buffer: Always without depthTest, else the
+ *  material's depthFunc (NeverDepth 0, AlwaysDepth 1, LessDepth 2, LessEqualDepth 3, EqualDepth 4, GreaterEqualDepth 5,
+ *  GreaterDepth 6, NotEqualDepth 7). */
+inline WGPUCompareFunction materialDepthCompare(bool depthTest, uint8_t depthFunc) {
+    if (!depthTest) return WGPUCompareFunction_Always;
+    switch (depthFunc) {
+        case 0: return WGPUCompareFunction_Never;
+        case 1: return WGPUCompareFunction_Always;
+        case 2: return WGPUCompareFunction_Less;
+        case 4: return WGPUCompareFunction_Equal;
+        case 5: return WGPUCompareFunction_GreaterEqual;
+        case 6: return WGPUCompareFunction_Greater;
+        case 7: return WGPUCompareFunction_NotEqual;
+        default: return WGPUCompareFunction_LessEqual;
+    }
+}
+
 /**
  * Every bind group the renderer creates goes through here, so a steady frame can be held to creating
  * none (render_database_test steady_state): a per-frame group is a regression, not a cost to tune.

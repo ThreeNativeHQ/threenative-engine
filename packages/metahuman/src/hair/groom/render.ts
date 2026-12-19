@@ -7,6 +7,7 @@ import {
   Group,
   InstancedBufferAttribute,
   InstancedBufferGeometry,
+  LessDepth,
   LinearFilter,
   LinearMipmapLinearFilter,
   Mesh,
@@ -268,6 +269,9 @@ export class HairGroom3D extends Group {
       .and(fringeOpacity.greaterThan(fringeCutoff));
     fringe.transparent = true;
     fringe.depthWrite = false;
+    // Strict: a fringe fragment level with an opaque lock texel is behind it, so the depth test rejects it before
+    // the fragment shader runs instead of shading and discarding it.
+    fringe.depthFunc = LessDepth;
     fringe.side = DoubleSide;
     // One draw: the unsorted cards gain nothing from a back-faces-first pass, which doubled the cost.
     fringe.forceSinglePass = true;

@@ -1,4 +1,13 @@
-import { BoxGeometry, BufferGeometry, Mesh, PerspectiveCamera, Scene, Vector3 } from "three";
+import {
+  BoxGeometry,
+  BufferGeometry,
+  LessDepth,
+  LessEqualDepth,
+  Mesh,
+  PerspectiveCamera,
+  Scene,
+  Vector3,
+} from "three";
 import { MeshBasicNodeMaterial, WGSLNodeBuilder, WebGPURenderer } from "three/webgpu";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -183,6 +192,9 @@ describe("hybrid groom", () => {
     expect(groom.solid.geometry).toBeInstanceOf(BufferGeometry);
     expect(groom.solid.material.depthWrite).toBe(true);
     expect(groom.fringe.material.depthWrite).toBe(false);
+    // The fringe never blends level with an opaque lock texel: a strict test rejects those fragments before shading.
+    expect(groom.fringe.material.depthFunc).toBe(LessDepth);
+    expect(groom.solid.material.depthFunc).toBe(LessEqualDepth);
     expect(groom.fine.material.depthWrite).toBe(false);
     // A transparent DoubleSide material draws twice unless forced to one pass.
     expect(groom.fringe.material.forceSinglePass).toBe(true);

@@ -27,9 +27,11 @@ inline bool prepassSplit() {
     return flag != nullptr && std::strcmp(flag, "split") == 0;
 }
 
-/** An opaque, unblended, depth-tested and depth-writing triangle draw with no alphaHash and no depthNode. */
+/** An opaque, unblended, depth-tested (the default LessEqual depthFunc) and depth-writing triangle draw with no
+ *  alphaHash and no depthNode. */
 inline bool prepassBaseEligible(const DrawItem& item) {
     if (!item.material || item.transparent || item.background || item.sprite || !item.depthWrite || !item.depthTest ||
+        item.depthFunc != 3 ||
         !item.colorWrite || item.topology != WGPUPrimitiveTopology_TriangleList || item.material->alphaHash ||
         item.nodes->depthNode)
         return false;

@@ -100,6 +100,8 @@ public:
     /** three r187: the cutoff fades over one pixel of alpha (`smoothstep`) instead of a hard test; see VertexVariant. */
     bool alphaToCoverage = false;
     bool depthTest = true;
+    /** three's depthFunc (DepthModes: NeverDepth 0 ... LessEqualDepth 3 ... NotEqualDepth 7), the depth compare. */
+    uint8_t depthFunc = 3;
     bool depthWrite = true;
     bool colorWrite = true;  // three's: false draws depth only, with every colour channel masked
     /** three's polygonOffset, polygonOffsetFactor and polygonOffsetUnits: a depth bias. */

@@ -1586,7 +1586,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     const auto drawTargetKey = [&](const DrawItem& item, const PipelineTarget& target) {
         uint64_t h = 0xcbf29ce484222325ull;
         const auto mix = [&h](uint64_t v) { h = (h ^ v) * 0x100000001b3ull; };
-        mix(item.side); mix(item.shadowSide); mix(item.blending); mix(item.blendFactors); mix(item.transparent); mix(item.depthWrite); mix(item.depthTest); mix(item.colorWrite);
+        mix(item.side); mix(item.shadowSide); mix(item.blending); mix(item.blendFactors); mix(item.transparent); mix(item.depthWrite); mix(item.depthTest); mix(item.depthFunc); mix(item.colorWrite);
         mix(item.depthBias); mix(std::bit_cast<uint32_t>(item.depthBiasSlopeScale));
         mix(item.background); mix(target.frontFace == WGPUFrontFace_CW);
         mix(static_cast<uint64_t>(item.topology));
@@ -1687,7 +1687,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         target.alphaToCoverage = sampleCount_ > 1 && target.color == WGPUTextureFormat_RGBA16Float &&
                                  item.material && item.material->alphaToCoverage;
         target.layout = program.pipelineLayout;
-        if (item.background || !item.depthTest) target.depthCompare = WGPUCompareFunction_Always;
+        target.depthCompare = item.background ? WGPUCompareFunction_Always : materialDepthCompare(item.depthTest, item.depthFunc);
         target.depthBias = item.depthBias;
         target.depthBiasSlopeScale = item.depthBiasSlopeScale;
         target.frontFace = item.frontFace();
@@ -4535,7 +4535,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                     target.depthWrite = false;
                     // It blends over what is behind it, so the depth it must beat is the opaque surface's: equal passes, and
                     // at 4x the bias pulls it nearer by the half-pixel depth slope the aux pass already corrects for.
-                    target.depthCompare = item.depthTest ? WGPUCompareFunction_LessEqual : WGPUCompareFunction_Always;
+                    target.depthCompare = materialDepthCompare(item.depthTest, item.depthFunc);
                     if (sampleCount_ == 4 && item.depthTest) {
                         target.depthBias = -4; target.depthBiasSlopeScale = -1.5f;
                     }

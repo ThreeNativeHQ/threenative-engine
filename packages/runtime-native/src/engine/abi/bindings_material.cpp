@@ -152,6 +152,14 @@ void registerMaterialBase(ClassBinding& b) {
 
     materialBool(b, "transparent", &Material::transparent);
     materialBool(b, "depthTest", &Material::depthTest);
+    b.getters["depthFunc"] = [](void* self) { return Value::of(double(as<Material>(self)->depthFunc)); };
+    b.setters["depthFunc"] = [](void* self, const Value& v) {
+        const double mode = number(v);  // NeverDepth 0 ... NotEqualDepth 7; anything else is refused
+        if (!(mode >= 0 && mode <= 7) || mode != std::floor(mode))
+            throw Unsupported{"depthFunc must be one of three's DepthModes, NeverDepth (0) to NotEqualDepth (7)"};
+        as<Material>(self)->depthFunc = static_cast<uint8_t>(mode);
+        as<Material>(self)->needsUpdate();
+    };
     materialBool(b, "depthWrite", &Material::depthWrite);
     materialBool(b, "colorWrite", &Material::colorWrite);
     materialBool(b, "forceSinglePass", &Material::forceSinglePass);

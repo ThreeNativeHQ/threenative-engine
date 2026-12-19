@@ -5,7 +5,8 @@
  * from the same groom. Every byte is generated at load, so the scene ships no binary asset.
  *
  * `?scene=groom` selects it on the web (`src/main.ts`); `src/groom-native.ts` is the desktop entry. `?hair=0`
- * hides the groom (the frame-budget control arm), `?fibers=N` sets the fiber count.
+ * hides the groom (the frame-budget control arm), `?fibers=N` sets the fiber count, and `?fringeDepth=lessequal`
+ * gives the fringe the default depth test in place of its strict one (the before arm of that change).
  */
 import { type ICtx, Scene, defineGame } from "@threenative/core";
 import { playtest } from "@threenative/core/playtest";
@@ -14,6 +15,7 @@ import {
   BufferGeometry,
   CapsuleGeometry,
   CylinderGeometry,
+  LessEqualDepth,
   Mesh,
   MeshStandardMaterial,
   SphereGeometry,
@@ -190,6 +192,7 @@ function createGroomScene(hair: GroomHairModule) {
           mesh.visible = passes.includes(
             mesh === groom3d.solid ? "solid" : mesh === groom3d.fringe ? "fringe" : "fine",
           );
+      if (search("fringeDepth") === "lessequal") groom3d.fringe.material.depthFunc = LessEqualDepth;
       ctx.add(groom3d);
 
       // Game LODs from the same groom, on three stand-in heads to the side, as a crowd sees them.

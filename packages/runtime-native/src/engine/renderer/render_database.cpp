@@ -719,6 +719,7 @@ RenderDatabase::Record& RenderDatabase::record(const Mesh& mesh, Record& r, bool
     d.forceSinglePass = material->forceSinglePass;
     d.depthWrite = material->depthWrite;
     d.depthTest = material->depthTest;
+    d.depthFunc = material->depthFunc;
     d.colorWrite = material->colorWrite;
     d.materialKey = material;
     d.positionNode = material->positionNode;
@@ -878,6 +879,7 @@ DrawItem& RenderDatabase::refresh(const Mesh& mesh, Record& r) {
         d.forceSinglePass = r.material->forceSinglePass;
         d.depthWrite = r.material->depthWrite;
         d.depthTest = r.material->depthTest;
+        d.depthFunc = r.material->depthFunc;
         d.colorWrite = r.material->colorWrite;
         d.side = static_cast<uint8_t>(r.material->side);
         d.shadowSide = r.material->shadowSide ? static_cast<uint8_t>(*r.material->shadowSide) : 255;
@@ -1953,7 +1955,7 @@ void RenderDatabase::batch(std::vector<DrawItem>& items, Object3D& scene,
                a.layers == b.layers && a.receiveShadow == b.receiveShadow && a.side == b.side &&
                a.blending == b.blending &&
                a.blendFactors == b.blendFactors && a.depthWrite == b.depthWrite && a.depthTest == b.depthTest &&
-               a.colorWrite == b.colorWrite && a.forceSinglePass == b.forceSinglePass && a.positions == b.positions &&
+               a.depthFunc == b.depthFunc && a.colorWrite == b.colorWrite && a.forceSinglePass == b.forceSinglePass && a.positions == b.positions &&
                a.normals == b.normals && a.uvs == b.uvs && a.indices == b.indices &&
                (a.materialKey == b.materialKey ||
                 (a.renderOrder == 0 && projection::detail::sameUniforms(*static_cast<const Material*>(a.materialKey),
