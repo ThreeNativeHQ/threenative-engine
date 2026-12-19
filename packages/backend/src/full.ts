@@ -1,5 +1,5 @@
 // `@threenative/backend/full`: the ThreeNative Backend full-host client (accounts, social, store,
-// notifications, world sessions). Copied from threenative-mmorpg `sdk/src` (PRD-036 / PRD-113).
+// notifications, world sessions, lobby matchmaking). Copied from threenative-mmorpg `sdk/src` (PRD-036 / PRD-113).
 
 export {
   Auction,
@@ -27,6 +27,16 @@ export {
   HitOutcome,
 } from "./full/api/combat.js";
 export { Game, type GameMessage } from "./full/api/game.js";
+export {
+  type DraftSeat,
+  type DraftView,
+  type LobbyParty,
+  type LobbyPartyMember,
+  type LobbyPresence,
+  Matchmaking,
+  type MatchmakingEvents,
+  type QueueState,
+} from "./full/api/matchmaking.js";
 export {
   Inventory,
   type InventoryChanged,
@@ -84,7 +94,12 @@ export {
   type TradeSide,
   type TradeUpdated,
 } from "./full/api/trade.js";
-export { Auth, type TokenStorage } from "./full/auth.js";
+export {
+  Auth,
+  type ClientRuntime,
+  type FederatedProvider,
+  type TokenStorage,
+} from "./full/auth.js";
 export {
   Characters,
   type CreateCharacter,
@@ -99,6 +114,7 @@ export {
 } from "./full/client.js";
 export { MmoError } from "./full/errors.js";
 export type { CharacterRecord } from "./full/gen/character_pb.js";
+export { Lobby } from "./full/lobby.js";
 export { CharacterRecordSchema } from "./full/gen/character_pb.js";
 export {
   RECONNECT_MAX_ATTEMPTS,

@@ -9,6 +9,12 @@ export interface TokenStorage {
   set(token: string | null): void;
 }
 
+/** Client build named in the login JWT `client_runtime` claim. */
+export type ClientRuntime = "unity_pc" | "unity_mobile" | "tn_web" | "tn_desktop";
+
+/** Federated login provider: Steam session ticket, Apple identity token or Google Play Games server auth code. */
+export type FederatedProvider = "steam" | "apple" | "google";
+
 interface Registered {
   user_id: string;
 }
@@ -49,9 +55,37 @@ export class Auth {
   }
 
   /** Stores the login JWT in memory and in the optional storage adapter. */
-  async login(email: string, password: string): Promise<void> {
-    const body = (await this.post("/login", { email, password })) as LoggedIn;
+  async login(email: string, password: string, clientRuntime?: ClientRuntime): Promise<void> {
+    const body = (await this.post("/login", {
+      email,
+      password,
+      client_runtime: clientRuntime,
+    })) as LoggedIn;
     this.setToken(body.token);
+  }
+
+  /** Logs in with a provider credential; the first login creates the account. */
+  async loginFederated(
+    provider: FederatedProvider,
+    token: string,
+    clientRuntime?: ClientRuntime,
+  ): Promise<void> {
+    const body = (await this.post("/login/federated", {
+      provider,
+      token,
+      client_runtime: clientRuntime,
+    })) as LoggedIn;
+    this.setToken(body.token);
+  }
+
+  /** Links a provider account to this email account (one per provider). */
+  async linkProvider(
+    email: string,
+    password: string,
+    provider: FederatedProvider,
+    token: string,
+  ): Promise<void> {
+    await this.post("/account/link", { email, password, provider, token });
   }
 
   logout(): void {

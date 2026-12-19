@@ -18,6 +18,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `TN_BACKEND_UNSUPPORTED` and the method and path. The `.` and `./cloudflare` bundles import none of
   it; `@threenative/core` is an optional peer that only `./full` needs.
 
+- Backend `@threenative/backend/full` re-syncs the threenative-mmorpg SDK (leagueoflosers PRD-029,
+  PRD-015): `client.lobby()` opens a lobby session with the login JWT and no character, and
+  `lobby.matchmaking` sends party, queue, ready check and draft calls and emits their pushes as typed
+  events (`party`, `queue`, `readyCheck`, `draft`, `matchServer`, `error`). `auth.login` takes an
+  optional `clientRuntime` (`tn_web`, `tn_desktop`, `unity_pc`, `unity_mobile`) for the login JWT
+  `client_runtime` claim, and `auth.loginFederated` and `auth.linkProvider` add Steam, Apple and
+  Google login.
+
 - Backend `ServerClock` takes a tick rate (leagueoflosers PRD-028): `new ServerClock({ tickRate: 30 })`
   runs a 30 Hz match server, and `tickRate` and `tickMs` read it back. The default stays 20 Hz
   (`TICK_MS` 50), so full-host games do not change. `interpolate` takes the tick length as an

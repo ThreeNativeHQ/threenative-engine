@@ -998,7 +998,9 @@
         "storage?: TokenStorage",
         "loginToken: string | null",
         "async register(email: string, password: string): Promise<{ userId: string }>",
-        "async login(email: string, password: string): Promise<void>",
+        "async login(email: string, password: string, clientRuntime?: ClientRuntime): Promise<void>",
+        "async loginFederated( provider: FederatedProvider, token: string, clientRuntime?: ClientRuntime, ): Promise<void>",
+        "async linkProvider( email: string, password: string, provider: FederatedProvider, token: string, ): Promise<void>",
         "logout(): void",
         "async verifyEmail(token: string): Promise<void>",
         "async resendVerification(email: string): Promise<void>",
@@ -1182,7 +1184,7 @@
       "situations": [
         "connect a game to the ThreeNative Backend full host for accounts, characters and world sessions"
       ],
-      "summary": "Creates the full-host client: account, characters, store and the joined world session.",
+      "summary": "Creates the full-host client: account, characters, store, the joined world session and the lobby.",
       "supersedes": [],
       "symbol": "createMmoClient"
     },
@@ -1313,6 +1315,34 @@
     {
       "aliases": [],
       "constraints": [],
+      "example": "const lobby = await client.lobby(); lobby.matchmaking.queue(\"casual_5v5\", \"local\");",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "connection.getStats(): IMmoNetworkStats",
+        "connection.send(channel: number, data: Uint8Array): boolean",
+        "connection.poll(): INetworkPoll",
+        "connection.close(): Promise<void>",
+        "matchmaking: Matchmaking",
+        "chat: Chat",
+        "sessionId: string",
+        "onDisconnected(listener: (reason: string | null) => void): () => void",
+        "async close(): Promise<void>"
+      ],
+      "signature": "export class Lobby { … }",
+      "situations": [
+        "party up, queue, accept a ready check and draft heroes on the ThreeNative Backend full host"
+      ],
+      "summary": "Lobby session without a character: party, queue, ready check, draft and chat over the gateway.",
+      "supersedes": [],
+      "symbol": "Lobby"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
       "example": "const movement = new LocalMovement(options); // a WorldClient owns one",
       "importPath": "@threenative/backend/full",
       "kind": "class",
@@ -1365,6 +1395,35 @@
       "summary": "In-game mail over a joined full-host session: send, read and receive.",
       "supersedes": [],
       "symbol": "Mail"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "lobby.matchmaking.on(\"matchServer\", ({ endpoint, token }) => join(endpoint, token));",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "send: (channel: number, data: Uint8Array) => void",
+        "invite(userId: string): void",
+        "accept(partyId: string): void",
+        "leaveParty(): void",
+        "kick(userId: string): void",
+        "promote(userId: string): void",
+        "queue(mode: string, region: string): void",
+        "leaveQueue(): void",
+        "ready(matchId: string, accept: boolean): void",
+        "pick(matchId: string, hero: string): void",
+        "utilities(matchId: string, utilities: string[]): void",
+        "handle(type: string, payload: Uint8Array): boolean"
+      ],
+      "signature": "export class Matchmaking extends Emitter<MatchmakingEvents> { … }",
+      "situations": ["drive matchmaking and the hero draft from a game lobby"],
+      "summary": "Party, queue, ready check and draft calls of a lobby session, with the server pushes as typed events.",
+      "supersedes": [],
+      "symbol": "Matchmaking"
     },
     {
       "aliases": [],
