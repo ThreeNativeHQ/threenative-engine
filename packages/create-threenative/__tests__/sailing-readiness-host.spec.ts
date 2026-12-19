@@ -1,3 +1,4 @@
+import "../../../test-support/project-init.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { defineGame } from "../../core/src/game.js";
 import { type ICtx, Scene } from "../../core/src/scene.js";

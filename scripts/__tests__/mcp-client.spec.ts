@@ -65,7 +65,11 @@ describe("the MCP client", () => {
     const script = server(["process.exit(0);"]);
     const client = startMcpServer({ ...script, label: "gone server", timeoutMs: 5_000 });
     try {
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      // The child's exit is asynchronous: wait for it, bounded, rather than assuming a fixed delay
+      // is enough on a loaded runner.
+      const deadline = Date.now() + 5_000;
+      while (client.alive() && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 20));
       expect(client.alive()).toBe(false);
       // Either refusal is right here: the request is not sent to a dead server, and the message
       // names it rather than waiting out the deadline.

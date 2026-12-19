@@ -453,10 +453,9 @@ export class WorldImpostorSurface {
     const halfUniform =
       options.halfExtents === undefined ? undefined : uniform(options.halfExtents.clone());
     const cull = options.cull === true;
-    const name = `WorldImpostorSurface${surfaceId}`;
-    surfaceId += 1;
-    const relVarying = varyingProperty("vec3", `${name}Rel`);
-    const dirVarying = varyingProperty("vec3", `${name}Dir`);
+    // Varyings are shader-local. Atlas IDs here would force a new pipeline per stream batch.
+    const relVarying = varyingProperty("vec3", "WorldImpostorSurfaceRel");
+    const dirVarying = varyingProperty("vec3", "WorldImpostorSurfaceDir");
 
     const positionNode = Fn((_inputs: unknown, builder: NodeBuilder) => {
       const instance = userInstanceMatrix(builder);
@@ -569,8 +568,6 @@ export class WorldImpostorSurface {
     this.material.dispose();
   }
 }
-
-let surfaceId = 0;
 
 /** The attribute node for the position pass; a plain `Mesh` falls back to the identity. */
 function userInstanceMatrix(builder: NodeBuilder): Node<"mat4"> {

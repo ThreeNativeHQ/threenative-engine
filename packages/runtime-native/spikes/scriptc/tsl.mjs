@@ -4,10 +4,10 @@ import { join } from "node:path";
 import ts from "typescript";
 import { defineWgslFn } from "../../../three-native/src/wgsl-fn.ts";
 
-const constants = "cameraNear cameraFar depth frameGroup renderGroup objectGroup screenCoordinate normalLocal modelWorldMatrix cameraPosition cameraProjectionMatrix cameraViewMatrix cameraWorldMatrix instanceIndex vertexIndex materialColor materialEmissive materialMetalness materialRoughness normalView normalWorld normalWorldGeometry positionGeometry positionLocal positionViewDirection positionWorld positionWorldDirection screenSize screenUV time deltaTime viewportLinearDepth";
-const functions = "viewportSharedTexture viewportDepthTexture bloom toneMappingColor sign log div mul sub mat2 Break Continue property mod fwidth cross atan sqrt transformNormalToView oneMinus mx_noise_float mx_worley_noise_vec2 pmremTexture abs add atomicAdd atomicStore clamp color convertToTexture cos dFdx dFdy dot exp exp2 float floor fract getViewPosition hash int ivec2 length lightShadowMatrix linearDepth log2 logarithmicDepthToViewZ luminance max min mix nodeObject normalize pow reflect renderOutput saturate saturation select sin smoothstep step texture texture3D textureLoad textureSize uint uv uvec2 varying vec2 vec3 vec4 viewZToOrthographicDepth viewZToPerspectiveDepth";
-const methods = "step sign cross setName subAssign log log2 dFdx dFdy reflect exp2 acos addAssign and asin atan bias ceil cos distance floor fract greaterThanEqual length lessThanEqual level mod mulAssign or sample sqrt toUint transformDirection abs add assign clamp compute div dot equal notEqual exp greaterThan lessThan max min mix mul negate normalize oneMinus pow select sin smoothstep sub toVar";
-const swizzles = "xyx xyy yxy yyx xxx yzx zyx gb ba zw rg zy x y z w xy xz yz xyz rgb r g b a";
+const constants = "EPSILON HALF_PI INFINITY PI PI2 TWO_PI positionPrevious positionView normalViewGeometry cameraNear cameraFar depth normalGeometry frameGroup renderGroup objectGroup screenCoordinate normalLocal tangentGeometry tangentLocal modelWorldMatrix modelViewProjection cameraPosition cameraProjectionMatrix cameraViewMatrix cameraWorldMatrix instanceIndex vertexIndex materialColor materialEmissive materialMetalness materialRoughness materialReferenceOpacity frontFacing faceDirection diffuseColor normalView normalWorld normalWorldGeometry positionGeometry positionLocal positionViewDirection positionWorld positionWorldDirection screenSize screenUV time deltaTime viewportLinearDepth";
+const functions = "Discard Return element distance viewportSharedTexture viewportDepthTexture bloom toneMappingColor sign log div mul sub mat2 mat3 mat4 Break Continue property mod fwidth cross atan acos acosh asin asinh atanh tan tanh sinh cosh cbrt ceil round trunc degrees radians pow2 pow3 pow4 reciprocal sqrt inverseSqrt inversesqrt lengthSq transformNormalToView transformNormalByViewMatrix transformNormalByInverseViewMatrix oneMinus mx_noise_float mx_worley_noise_float mx_worley_noise_vec2 abs add bumpMap normalMap transformDirection atomicAdd atomicSub atomicMin atomicMax atomicAnd atomicOr atomicXor atomicLoad atomicStore inverse clamp color convertToTexture storageTexture textureStore cos dFdx dFdy dot exp exp2 float floor fract getViewPosition hash int bool ivec2 ivec3 ivec4 uvec2 uvec3 uvec4 length lightShadowMatrix linearDepth log2 logarithmicDepthToViewZ luminance max min mix mixElement stepElement smoothstepElement faceForward faceforward difference negate not and or xor bitAnd bitOr bitXor bitNot shiftLeft shiftRight equal notEqual lessThan lessThanEqual greaterThan greaterThanEqual all any determinant transpose rand nodeObject normalize pow reflect refract renderOutput saturate saturation select sin smoothstep step texture texture3D textureLoad textureSize uint uv varying vec2 vec3 vec4 viewZToOrthographicDepth viewZToPerspectiveDepth increment incrementBefore decrement decrementBefore storageBarrier textureBarrier workgroupBarrier workgroupArray instanceMatrix";
+const methods = "transformNormalByViewMatrix transformNormalByInverseViewMatrix reciprocal not step stepElement smoothstepElement mixElement faceForward faceforward difference lengthSq pow2 pow3 pow4 cbrt exp sqrt mod length round trunc degrees radians inverseSqrt inversesqrt atan acos acosh asin asinh atanh cosh sinh tanh tan sign cross setName assign addAssign subAssign mulAssign divAssign increment incrementBefore decrement decrementBefore log log2 dFdx dFdy reflect refract exp2 bias level depth ceil cos distance floor fract greaterThanEqual lessThanEqual equal notEqual greaterThan lessThan bitAnd bitOr bitXor bitNot shiftLeft shiftRight xor all any determinant inverse transpose rand and or toVar toFloat toInt toUint toReadOnly toWriteOnly toReadWrite setInterpolation setSampler sample textureValue compute element flipX flipY flipZ flipW saturate fwidth transformDirection abs add clamp div dot max min mix mul negate normalize oneMinus pow select sin smoothstep sub";
+const swizzles = "xyx xyy yxy yyx xxx yzx zyx zx gb ba zw rg zy x y z w xy xz yz xyz rgb r g b a";
 
 // Parse literals at generation time with the browser's parser. A template may interpolate its body.
 function wgslBindings(entry) {
@@ -96,7 +96,7 @@ export function wgslFn(source:string):(...args:TslArg[])=>TslNode {
   ${wgslBindings(entry)}
   throw new Error("TN_TSL_WGSL_DECLARATION: expected a static function signature");
 }
-import { InstancedBufferAttribute, type Camera, type Scene, type DirectionalLightShadow } from "./bindings.js";
+import { FogExp2, InstancedBufferAttribute, type Camera, type Scene, type DirectionalLightShadow } from "./bindings.js";
 declare function scriptTslPush(kind:number, value:number, text:Uint8Array):number;
 declare function scriptTslCall(name:Uint8Array, receiver:number):number;
 declare function scriptTslSet(object:number, path:Uint8Array, node:number):number;
@@ -106,7 +106,7 @@ declare function scriptTslRelease(node:number):number;
 const tslEncoder = new TextEncoder();
 const tslEmpty = new Uint8Array(0);
 const tslNodes: number[] = [];
-type TslArg = TslNode | number | string | EngineObject | Vector2 | Vector3 | Vector4 | Color;
+type TslArg = TslNode | number | boolean | string | EngineObject | Vector2 | Vector3 | Vector4 | Color;
 export type ComputeNode = TslNode;
 const customNodes:TslNode[] = [];
 let flushBeforeQuad=false;
@@ -148,7 +148,7 @@ export class Node<T extends string = string> extends TslNode {}
 // three types a node by its value kind. The player has one node class, so a type-only Node is this alias (kit.mjs).
 export type TslNodeOf<_T extends string = string> = TslNode;
 // Three wraps a math value argument in a constant node of the same type.
-function tslConstant(arg:TslArg):TslNode | number | string | EngineObject {
+function tslConstant(arg:TslArg):TslNode | number | boolean | string | EngineObject {
   return arg instanceof Vector2 ? tslCall("vec2", 0, [arg.x, arg.y])
     : arg instanceof Vector3 ? tslCall("vec3", 0, [arg.x, arg.y, arg.z])
     : arg instanceof Vector4 ? tslCall("vec4", 0, [arg.x, arg.y, arg.z, arg.w])
@@ -159,6 +159,7 @@ function tslCall(name:string, receiver:number, values:TslArg[]):TslNode {
   const args = values.map(tslConstant);
   for (const arg of args) {
     const ok = typeof arg === "number" ? scriptTslPush(1, arg, tslEmpty)
+      : typeof arg === "boolean" ? scriptTslPush(1, arg ? 1 : 0, tslEmpty)
       : typeof arg === "string" ? scriptTslPush(2, 0, tslEncoder.encode(arg))
       : arg instanceof TslNode ? scriptTslPush(0, arg.nodeId, tslEmpty)
       : scriptTslPush(7, arg.handle.id, tslEmpty);
@@ -186,7 +187,56 @@ export function tslRelease():void {
   customNodes.length = 0;
 }
 ${map(constants, n => `export const ${n} = tslCall("constant:${n}", 0, []);`)}
+// three.js shadow filter nodes: the owned engine filters its own virtual shadow maps, so a game sets
+// one only on the three.js path (renderer.info.engine undefined) and never reads it here.
+export const PCFShadowFilter: unknown = undefined;
 ${map(functions, n => `export function ${n}(...args:TslArg[]):TslNode { return tslCall("${n === "saturate" ? "clamp" : n}", 0, args); }`)}
+export function perspectiveDepthToViewZ(depth:TslArg, near:TslArg, far:TslArg):TslNode {
+  const d = typeof depth === "number" ? float(depth) : depth as TslNode;
+  const n = typeof near === "number" ? float(near) : near as TslNode;
+  const f = typeof far === "number" ? float(far) : far as TslNode;
+  return n.mul(f).div(f.sub(n).mul(d).sub(f));
+}
+export function pmremTexture(texture:TslArg, direction?:TslArg, level?:TslArg):TslNode {
+  return tslCall("pmremTexture", 0, [texture, direction === undefined ? normalWorld : direction, level === undefined ? float(0) : level]);
+}
+export function vertexColor(index:number = 0):TslNode {
+  return tslCall("attribute", 0, [index > 0 ? "color" + index : "color", "vec4"]);
+}
+export function triplanarTexture(textureXNode:TslNode, textureYNode:TslNode | null = null, textureZNode:TslNode | null = null, scaleNode:number | TslNode = 1, positionNode:TslNode = positionWorld, normalNode:TslNode = normalWorld):TslNode {
+  const y = textureYNode === null ? textureXNode : textureYNode;
+  const z = textureZNode === null ? textureXNode : textureZNode;
+  return tslCall("triplanarTexture", 0, [textureXNode, y, z, scaleNode, positionNode, normalNode]);
+}
+// three's lights([...]): the native TSL call takes each light as its own argument.
+export function lights(list:readonly TslArg[]):TslNode {
+  return tslCall("lights", 0, [...list]);
+}
+// three's equirectUV(direction): the spherical UV of a direction, used to sample an equirectangular map.
+export function equirectUV(direction:TslArg):TslNode {
+  const d = typeof direction === "number" ? vec3(direction) : direction as TslNode;
+  return vec2(
+    atan(d.z, d.x).mul(0.15915494309189535).add(0.5),
+    tslCall("asin", 0, [clamp(d.y, -1, 1)]).mul(0.3183098861837907).add(0.5),
+  );
+}
+// three's normalFlat: the geometric normal from the fragment's view-space derivatives.
+export const normalFlat:TslNode = normalize(cross(dFdx(positionView), dFdy(positionView)));
+// Post addon facades: configure like three's node and stay safe when the pipeline is disabled.
+class GodraysNode extends TslNode {
+  readonly density = { value: 0.7 };
+  readonly maxDensity = { value: 0.5 };
+  readonly raymarchSteps = { value: 60 };
+  constructor() { super(0); }
+}
+export function godrays(_depth: TslArg, _view: TslArg, _light: TslArg): TslNode { return new GodraysNode(); }
+export function sharpen(input: TslArg, _strength?: TslArg, _legacy?: boolean): TslNode {
+  return typeof input === "number" ? float(input) : input as TslNode;
+}
+
+export const metalness = materialMetalness;
+export const roughness = materialRoughness;
+export const modelWorldMatrixInverse = inverse(modelWorldMatrix);
 function noiseScalar(value:number | TslNode):TslNode {
   return typeof value === "number" ? float(value) : value;
 }
@@ -216,12 +266,17 @@ export class StorageBufferNode<T extends string = string> {
     this.elements.length = 0;
     return this;
   }
+  setPBO(_enabled:boolean):this { return this; }
   element(index:TslArg):TslNode {
     const node = tslCall("storage:object", 0, [this.value, this.bufferType, this.name, index, this.atomic]);
     if (!this.atomic) this.elements.push(node);
     return node;
   }
   toAttribute():TslNode { return varying(this.element(instanceIndex)); }
+}
+export function storage(attribute:InstancedBufferAttribute, type:string = "float", _count?:number):StorageBufferNode {
+  if (!attribute) throw new Error("TN_TSL storage: expected an attribute");
+  return new StorageBufferNode(attribute, type);
 }
 export function instancedArray<T extends string>(count:number | Float32Array | Uint32Array, type:T):StorageBufferNode<T> {
   const size = type === "float" || type === "int" || type === "uint" ? 1 : type === "vec2" || type === "uvec2" ? 2 : type === "vec3" || type === "vec4" || type === "uvec4" ? 4 : 0;
@@ -246,7 +301,7 @@ export function traa(input:TslNode, depth:TslNode, velocity:TslNode, camera:Came
 }
 // The factory samples the frame attachments. Explicit COLOR passes own separate targets.
 export const output = "output";
-interface ISceneMrt { output:string; normal:TslNode; }
+interface ISceneMrt { output?: string; normal?: TslNode; metalness?: TslNode; roughness?: TslNode; velocity?: () => TslNode; }
 export function mrt(slots:ISceneMrt):ISceneMrt {
   if (slots.output !== output || slots.normal !== normalView) throw new Error("TN_NATIVE_MRT_UNSUPPORTED");
   return slots;
@@ -291,9 +346,24 @@ export class PassNode {
       scenePasses.add(this);
       return texture(this.target.texture);
     }
+    if (name === "metalness" || name === "roughness") {
+      if (this.slots === null) throw new Error("TN_NATIVE_PASS_TEXTURE_UNSUPPORTED " + name);
+      const alpha = postTexture("normal").a;
+      const metal = alpha.greaterThan(0.125).select(alpha.mul(0.5).floor().div(7), 0);
+      const rough = alpha.greaterThan(0.125).select(alpha.sub(alpha.mul(0.5).floor().mul(2)).sub(0.25).mul(2).clamp(0,1), 1);
+      const value = name === "metalness" ? metal : rough;
+      return vec4(value, value, value, 1);
+    }
     if (name !== "output" && name !== "depth" && name !== "velocity" && !(name === "normal" && this.slots !== null))
       throw new Error("TN_NATIVE_PASS_TEXTURE_UNSUPPORTED " + name);
     return postTexture(name === "output" ? "scene" : name);
+  }
+  getViewZNode(name:string = "depth"):TslNode {
+    const depth = this.getTextureNode(name).x;
+    return cameraNear.mul(cameraFar).div(cameraFar.sub(cameraNear).mul(depth).sub(cameraFar));
+  }
+  getLinearDepthNode(name:string = "depth"):TslNode {
+    return viewZToOrthographicDepth(this.getViewZNode(name), cameraNear, cameraFar);
   }
 }
 export const scenePasses = new Set<PassNode>();
@@ -321,6 +391,34 @@ export function ssr(color:TslNode, depth:TslNode, normal:TslNode, metalness:TslN
 export function smaa(input:TslNode):TslNode {
   return tslCall("smaa",0,[input]);
 }
+export const viewportCoordinate:TslNode = screenCoordinate;
+export function compute(node:TslNode, count:number, workgroupSize?:number):TslNode {
+  return workgroupSize === undefined ? node.compute(count) : node.compute(count, workgroupSize);
+}
+export function cubeTexture(value:EngineObject, uvNode?:TslArg, level?:TslArg):TslNode {
+  const args:TslArg[] = [value];
+  if (level !== undefined) { args.push(uvNode ?? normalWorld, level); }
+  else if (uvNode !== undefined) { args.push(uvNode); }
+  return tslCall("cubeTexture", 0, args);
+}
+export function film(input:TslNode, intensity?:TslArg, uvNode?:TslArg):TslNode {
+  const args:TslArg[] = [input];
+  if (uvNode !== undefined) { args.push(intensity ?? 1, uvNode); }
+  else if (intensity !== undefined) { args.push(intensity); }
+  return tslCall("film", 0, args);
+}
+export function lut3D(input:TslNode, lut:TslNode, size:number, intensity:TslArg = 1):TslNode {
+  return tslCall("lut3D", 0, [input, lut, size, intensity]);
+}
+export function ssgi(..._args:unknown[]):TslNode {
+  throw new Error("TN_NATIVE_UNSUPPORTED_SSGI: use WorldEnvironment ssgiEnabled for native SSGI");
+}
+export function rotateUV(uvNode:TslNode, rotation:TslArg, centerNode:TslArg = vec2(0.5, 0.5)):TslNode {
+  const centered = uvNode.sub(centerNode);
+  const c = cos(rotation);
+  const s = sin(rotation);
+  return vec2(centered.x.mul(c).sub(centered.y.mul(s)), centered.x.mul(s).add(centered.y.mul(c))).add(centerNode);
+}
 export function denoise(input:TslNode,depth:TslNode,normal:TslNode|null,camera:Camera,layout?:number):TslNode {
   return tslCall("denoise",0,layout===undefined ? [input,depth,normal??0,camera] : [input,depth,normal??0,camera,layout]);
 }
@@ -328,14 +426,21 @@ export function pass(scene:Scene, camera:Camera):PassNode { return new PassNode(
 // The native backend refuses both of these by name in three-native/tsl-extras.ts.
 export function context():TslNode { throw new Error("TN_NATIVE_UNSUPPORTED_CONTEXT"); }
 export function velocity():TslNode { throw new Error("TN_NATIVE_UNSUPPORTED_VELOCITY"); }
+interface IReferenceTarget { readonly bias?: number; readonly density?: number; }
+type ReferenceTarget = FogExp2 | IReferenceTarget;
+function referenceValue(target:ReferenceTarget, property:string):number {
+  if (target instanceof FogExp2) return target.density;
+  return property === "bias" ? (target.bias as number) : (target.density as number);
+}
 class BiasReference {
-  constructor(readonly shadow:DirectionalLightShadow, readonly node:UniformNode<string,number>) {}
+  constructor(readonly target:ReferenceTarget, readonly property:string, readonly node:UniformNode<string,number>) {}
 }
 const references:BiasReference[] = [];
-export function reference(property:string, type:string, shadow:DirectionalLightShadow):TslNode {
-  if (property !== "bias" || type !== "float") throw new Error("TN_TSL_REFERENCE_TYPE " + property);
-  const node = uniform(shadow.bias);
-  references.push(new BiasReference(shadow, node));
+export function reference(property:string, type:string, target:ReferenceTarget):TslNode {
+  if ((property !== "bias" && property !== "density") || type !== "float") throw new Error("TN_TSL_REFERENCE_TYPE " + property);
+  const initial = referenceValue(target, property);
+  const node = uniform(initial);
+  references.push(new BiasReference(target, property, node));
   return node;
 }
 export function tslUpdateReferences(camera:Camera | null = null, scene:Scene | null = null, frameId:number = 0, renderer:IQuadRenderer | null = null):void {
@@ -351,7 +456,7 @@ export function tslUpdateReferences(camera:Camera | null = null, scene:Scene | n
     flushBeforeQuad = previous;
   }
   for (const update of uniformUpdates) update(frame);
-  for (const item of references) item.node.value = item.shadow.bias;
+  for (const item of references) item.node.value = referenceValue(item.target, item.property);
 }
 export function struct(layout:Record<string,string>, name:string = "NativeStruct"):(...args:TslArg[])=>TslNode {
   const fields:TslArg[] = [name];

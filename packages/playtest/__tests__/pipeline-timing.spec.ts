@@ -57,7 +57,7 @@ function browserEvent(overrides: Record<string, unknown> = {}): Record<string, u
 
 function browserCapture(
   events: readonly Record<string, unknown>[],
-  overrides: Record<string, unknown> = {},
+  { counts, ...overrides }: Record<string, unknown> & { counts?: Record<string, unknown> } = {},
   lookups = events.length,
 ): Record<string, unknown> {
   return {
@@ -78,6 +78,7 @@ function browserCapture(
       uniquePipelines: new Set(events.map((event) => event.pipelineIdentity)).size,
       recordedEvents: events.length,
       droppedEvents: 0,
+      ...counts,
     },
     events,
     incompleteReasons: [],
@@ -443,6 +444,59 @@ describe("pipeline timing capture", () => {
     expect(summary.contributors[0]).toMatchObject({ label: "material:brick", creations: 1 });
     expect(summary.programReasons[0]).toMatchObject({ programIdentity: "shader-pair", reasons: ["map"] });
     expect(summary.warmup.beforeFirstPresent).toBe(1);
+    expect(summary.warmup.coverage).toBe("unavailable");
+  });
+
+  it("uses the entered scene draw when the renderer drew under the cover before warm-up", () => {
+    const capture = parsePipelineCapture(browserCapture([
+      browserEvent({ beforeFirstPresent: false, beforeWarmUpSettled: true, nodeBuilds: 0 }),
+    ], {
+      firstPresent: { boundaryMs: 1, eventsSettled: 0 },
+      warmUpSettled: { boundaryMs: 3, eventsSettled: 1, renderPipelineCreations: 1, nodeBuilds: 0 },
+      firstSceneDraw: { boundaryMs: 4, eventsSettled: 1 },
+    }));
+    const summary = summarizePipelineCapture(capture);
+
+    expect(summary.complete).toBe(true);
+    expect(summary.warmup).toMatchObject({
+      coverage: "complete",
+      eventsSettledAtFirstPresent: 0,
+      eventsSettledAtFirstSceneDraw: 1,
+    });
+  });
+
+  it("reports late device-only pipeline work with node builds unavailable", () => {
+    const direct = {
+      reasons: ["device-direct-creation"],
+      provenance: { unknown: true },
+    };
+    const capture = parsePipelineCapture(browserCapture([
+      browserEvent({ ...direct, beforeWarmUpSettled: true }),
+      browserEvent({
+        ...direct,
+        beforeFirstPresent: false,
+        beforeWarmUpSettled: false,
+        pipelineIdentity: "late-pipeline",
+        sequence: 2,
+        settledMs: 5,
+      }),
+    ], {
+      firstPresent: { boundaryMs: 4, eventsSettled: 1 },
+      warmUpSettled: { boundaryMs: 3, eventsSettled: 1, renderPipelineCreations: 1, nodeBuilds: 0 },
+      firstSceneDraw: { boundaryMs: 4, eventsSettled: 1 },
+      nodeBuildsObserved: false,
+      counts: { nodeBuilds: 0 },
+    }));
+
+    const summary = summarizePipelineCapture(capture);
+    expect(summary.complete).toBe(true);
+    expect(summary.warmup).toMatchObject({
+      coverage: "incomplete",
+      renderPipelineCreationsAfterWarmUpSettled: 1,
+    });
+    expect(summary.counts.nodeBuilds).toBeUndefined();
+    expect(summary.warmup.nodeBuildsAfterWarmUpSettled).toBeUndefined();
+    expect(summary.warmup.warmedNodeBuildsAfterWarmUpSettled).toBeUndefined();
   });
 
   it("reports node builds and render creations after the warm-up boundary", () => {
@@ -463,6 +517,7 @@ describe("pipeline timing capture", () => {
         pipelineIdentity: "backend-pipeline-3",
         sequence: 3,
         settledMs: 6,
+        nodeBuilds: 0,
       }),
     ];
     const capture = parsePipelineCapture(browserCapture(events, {
@@ -487,7 +542,9 @@ describe("pipeline timing capture", () => {
     }));
     const summary = summarizePipelineCapture(capture);
 
+    expect(summary.complete).toBe(true);
     expect(summary.warmup).toMatchObject({
+      coverage: "incomplete",
       afterWarmUpSettled: 2,
       nodeBuildsAfterWarmUpSettled: 1,
       renderPipelineCreationsAfterWarmUpSettled: 2,

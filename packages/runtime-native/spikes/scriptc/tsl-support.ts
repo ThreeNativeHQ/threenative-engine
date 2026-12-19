@@ -5,6 +5,7 @@ import {
   NodeMaterial,
   Object3D,
   OrthographicCamera,
+  PerspectiveCamera,
   BufferGeometry as QuadGeometry,
   type Material as QuadMaterial,
   RenderTarget,
@@ -284,3 +285,102 @@ export function reflectorNode(
     interval,
   ]);
 }
+
+export interface IReflectorOptions {
+  readonly target?: Object3D;
+  readonly resolutionScale?: number;
+  readonly resolution?: number;
+  readonly generateMipmaps?: boolean;
+  readonly bounces?: boolean;
+  readonly depth?: boolean;
+  readonly samples?: number;
+  readonly excludeInstancedAndSkinned?: boolean;
+  readonly minSize?: number;
+  readonly refreshInterval?: number;
+}
+
+export class ReflectorBaseNode {
+  readonly updateBeforeType = "none";
+  private virtualCamWrapper: ((camera?: Camera) => PerspectiveCamera) | null = null;
+  constructor(
+    readonly target: Object3D,
+    private readonly virtualCamera: PerspectiveCamera,
+    readonly resolutionScale: number,
+    readonly generateMipmaps: boolean,
+    readonly bounces: boolean,
+    readonly depth: boolean,
+    readonly samples: number,
+    readonly excludeInstancedAndSkinned: boolean,
+    readonly minSize: number,
+    readonly refreshInterval: number,
+  ) {}
+  get getVirtualCamera(): (camera?: Camera) => PerspectiveCamera {
+    return this.virtualCamWrapper ?? (() => this.virtualCamera);
+  }
+  set getVirtualCamera(wrapper: (camera?: Camera) => PerspectiveCamera) {
+    this.virtualCamWrapper = wrapper;
+    wrapper();
+  }
+  dispose(): void {}
+}
+
+export class ReflectorNode extends TslNode {
+  readonly target: Object3D;
+  readonly reflector: ReflectorBaseNode;
+  constructor(id: number, target: Object3D, reflectorBase: ReflectorBaseNode) {
+    super(id);
+    this.target = target;
+    this.reflector = reflectorBase;
+  }
+}
+
+export function reflector(parameters: IReflectorOptions = {}): ReflectorNode {
+  const target = parameters.target ?? new Object3D();
+  const resolutionScale = parameters.resolutionScale ?? parameters.resolution ?? 1;
+  const generateMipmaps = parameters.generateMipmaps ?? false;
+  const bounces = parameters.bounces ?? true;
+  const depth = parameters.depth ?? false;
+  const samples = parameters.samples ?? 0;
+  const excludeInstancedAndSkinned = parameters.excludeInstancedAndSkinned ?? false;
+  const minSize = parameters.minSize ?? 0;
+  const refreshInterval = parameters.refreshInterval ?? 1;
+  const camera = new PerspectiveCamera();
+  const raw = tslCall("reflector", 0, [
+    target,
+    camera,
+    resolutionScale,
+    bounces ? 1 : 0,
+    generateMipmaps ? 1 : 0,
+    depth ? 1 : 0,
+    samples,
+    excludeInstancedAndSkinned ? 1 : 0,
+    minSize,
+    refreshInterval,
+  ]);
+  return new ReflectorNode(
+    raw.nodeId,
+    target,
+    new ReflectorBaseNode(
+      target,
+      camera,
+      resolutionScale,
+      generateMipmaps,
+      bounces,
+      depth,
+      samples,
+      excludeInstancedAndSkinned,
+      minSize,
+      refreshInterval,
+    ),
+  );
+}
+
+export class TRAANode extends TslNode {}
+export class BloomNode extends TslNode {}
+export class DenoiseNode extends TslNode {}
+export class GTAONode extends TslNode {}
+export class SSRNode extends TslNode {}
+export class SMAANode extends TslNode {}
+export class FilmNode extends TslNode {}
+export class Lut3DNode extends TslNode {}
+export class SSGINode extends TslNode {}

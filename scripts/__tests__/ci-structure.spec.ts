@@ -619,7 +619,10 @@ function cmakeFunction(source: string, name: string): string {
  * coverage it was checking was unchanged. Reading the entries is what the assertion always meant.
  */
 function matrixTemplates(section: string): readonly string[] {
-  if (section.includes("fromJSON(needs.scope.outputs.plan).templateMatrix"))
+  if (
+    section.includes("fromJSON(needs.scope.outputs.plan).templateBuckets") ||
+    section.includes("fromJSON(needs.scope.outputs.plan).templateMatrix")
+  )
     return [...expectedTemplates].sort();
   if (section.includes("fromJSON(needs.scope.outputs.plan).goldenMatrix")) return ["starter"];
   const listed = [...section.matchAll(/^\s+-\s+([a-z][a-z0-9-]*)\s*$/gmu)].map(
@@ -1254,12 +1257,10 @@ describe("CI pipeline structure", () => {
       // Nothing calls the Actions API to cancel its own run, so nothing may ask to write to it.
       // `ci-janitor.yml` is the single named exception: it cancels *other* runs, on a closed PR,
       // never from a failure step, and never its own run id — all four pinned in its own case.
-      // PRD-731 adds the second: `queue-watch` in ci.yml, which names the first red job on the pull
-      // request before it cancels the rest. PRD-782 widens it to full boards (pinned below).
-      // PRD-630 adds the third: `ship` in npm-release.yml dispatches the release workflows.
-      const exempt = { "ci-janitor.yml": "*", "ci.yml": "queue-watch", "npm-release.yml": "ship" }[
-        path.basename(relative)
-      ];
+      // PRD-987 retired the polling `queue-watch` job: red legs are reported after completion by
+      // `report-ci-reds` in ci-janitor.yml, which is already the actions-write workflow.
+      // PRD-630 adds the second: `ship` in npm-release.yml dispatches the release workflows.
+      const exempt = { "ci-janitor.yml": "*", "npm-release.yml": "ship" }[path.basename(relative)];
       if (exempt === "*") continue;
       expect(model.permissions?.actions, `${relative} needs no actions: write`).not.toBe("write");
       for (const job of model.jobs.filter((entry) => entry.id !== exempt)) {
@@ -1329,7 +1330,7 @@ describe("CI pipeline structure", () => {
     // Run 36357493470 (2026-09-28) reversed the SDK half: sdkmanager installed platform, NDK,
     // emulator and system image in ~40 s, while the multi-GB save took 240 s every run and
     // evicted the Gradle and Cargo entries from the shared 10 GiB budget, so none of them hit.
-    const android = workflow("native-platforms.yml").job("android-emulator-parity");
+    const android = workflow("native-platforms.yml").job("android-parity-host");
     expect(
       android.mentions("system-images/android-35"),
       "the SDK cache costs more to save than to reinstall",
@@ -1391,16 +1392,17 @@ describe("CI pipeline structure", () => {
   const gpuHeavy = (id: string, need = "scope") =>
     `\${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || (${gpuPinGuard}) || ((!vars.TN_RUNNER || !contains(fromJSON(needs.${need}.outputs.runner_admission || '[]'), '${id}')) && 'ubuntu-24.04' || vars.TN_RUNNER) }}`;
   const gpuHeavyMatrix = (format: string, axis: string, need = "scope") =>
-    `\${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || ((${axis} == 'racing' || ${axis} == 'rain') && (${gpuPinGuard})) || ((!vars.TN_RUNNER || !contains(fromJSON(needs.${need}.outputs.runner_admission || '[]'), format('${format}', ${axis}))) && 'ubuntu-24.04' || vars.TN_RUNNER) }}`;
+    `\${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || ((contains(matrix.templates, 'racing') || contains(matrix.templates, 'rain')) && (${gpuPinGuard})) || ((!vars.TN_RUNNER || !contains(fromJSON(needs.${need}.outputs.runner_admission || '[]'), format('${format}', ${axis}))) && 'ubuntu-24.04' || vars.TN_RUNNER) }}`;
   const workflowMatrixContext = (input: {
-    template: string;
+    bucket: string;
+    templates: string[];
     fork?: boolean;
     pin?: string;
     gpu?: string;
     runner?: string;
     admitted?: boolean;
   }) => ({
-    matrix: { template: input.template },
+    matrix: { bucket: input.bucket, templates: input.templates },
     vars: {
       TN_RUNNER_GPU_HEAD: input.pin ?? "",
       TN_RUNNER_GPU: input.gpu ?? "",
@@ -1418,7 +1420,7 @@ describe("CI pipeline structure", () => {
       scope: {
         outputs: {
           runner_admission: JSON.stringify(
-            input.admitted === false ? [] : [`ci:template-nonvisual:${input.template}`],
+            input.admitted === false ? [] : [`ci:template-nonvisual:${input.bucket}`],
           ),
         },
       },
@@ -1436,7 +1438,7 @@ describe("CI pipeline structure", () => {
 
     const pinnedGpuHeavy = (id: string) =>
       `\${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || (${gpuPinGuard}) || ((!vars.TN_RUNNER || !contains(fromJSON(needs.scope.outputs.runner_admission || '[]'), '${id}')) && 'ubuntu-24.04' || vars.TN_RUNNER) }}`;
-    const pinnedGpuMatrix = gpuHeavyMatrix("ci:template-nonvisual:{0}", "matrix.template");
+    const pinnedGpuMatrix = gpuHeavyMatrix("ci:template-nonvisual:{0}", "matrix.bucket");
     for (const [job, expected] of [
       ["strata", pinnedGpuHeavy("ci:strata")],
       ["benchmark", pinnedGpuHeavy("ci:benchmark")],
@@ -1545,50 +1547,53 @@ describe("CI pipeline structure", () => {
     const matrixExpression = job.match(/^ {4}runs-on: \$\{\{ (.+) \}\}$/mu)?.[1] ?? "";
     const softwareExpression =
       job.match(/^ {6}TN_PLAYTEST_ALLOW_SOFTWARE: \$\{\{ (.+) \}\}$/mu)?.[1] ?? "";
+    const rain = { bucket: "2/8", templates: ["platform-fighter", "rain", "stealth"] };
+    const racing = { bucket: "5/8", templates: ["racing", "roguelike", "snow"] };
+    const starter = { bucket: "3/8", templates: ["flight", "starter"] };
     const cases = [
-      { template: "rain", pin: "candidate-sha", gpu: "", expected: "ubuntu-24.04" },
+      { ...rain, pin: "candidate-sha", gpu: "", expected: "ubuntu-24.04" },
       {
-        template: "rain",
+        ...rain,
         pin: "candidate-sha",
         gpu: "tn-gpu-pr483",
         expected: "tn-gpu-pr483",
       },
       {
-        template: "racing",
+        ...racing,
         pin: "candidate-sha",
         gpu: "tn-gpu-pr483",
         expected: "tn-gpu-pr483",
       },
       {
-        template: "rain",
+        ...rain,
         pin: "candidate-sha",
         gpu: "tn-gpu-pr483",
         admitted: false,
         expected: "tn-gpu-pr483",
       },
       {
-        template: "rain",
+        ...rain,
         fork: true,
         pin: "candidate-sha",
         gpu: "tn-gpu-pr483",
         expected: "ubuntu-24.04",
       },
       {
-        template: "rain",
+        ...rain,
         pin: "different-sha",
         gpu: "tn-gpu-pr483",
         runner: "tn-local",
         expected: "tn-local",
       },
       {
-        template: "starter",
+        ...starter,
         pin: "candidate-sha",
         gpu: "tn-gpu-pr483",
         runner: "tn-local",
         expected: "tn-local",
       },
       {
-        template: "rain",
+        ...rain,
         pin: "different-sha",
         gpu: "tn-gpu-pr483",
         admitted: false,
@@ -1597,21 +1602,21 @@ describe("CI pipeline structure", () => {
     ];
     for (const input of cases) {
       const result = runInNewContext(matrixExpression, workflowMatrixContext(input));
-      expect(result, `${input.template} routes to ${input.expected}`).toBe(input.expected);
+      expect(result, `${input.bucket} routes to ${input.expected}`).toBe(input.expected);
     }
 
     const softwareCases = [
-      { template: "rain", pin: "candidate-sha", gpu: "tn-gpu-pr483", expected: "0" },
+      { ...rain, pin: "candidate-sha", gpu: "tn-gpu-pr483", expected: "0" },
       {
-        template: "rain",
+        ...rain,
         fork: true,
         pin: "candidate-sha",
         gpu: "tn-gpu-pr483",
         expected: "1",
       },
-      { template: "rain", pin: "different-sha", gpu: "tn-gpu-pr483", expected: "1" },
-      { template: "rain", pin: "candidate-sha", gpu: "", expected: "1" },
-      { template: "starter", pin: "candidate-sha", gpu: "tn-gpu-pr483", expected: "1" },
+      { ...rain, pin: "different-sha", gpu: "tn-gpu-pr483", expected: "1" },
+      { ...rain, pin: "candidate-sha", gpu: "", expected: "1" },
+      { ...starter, pin: "candidate-sha", gpu: "tn-gpu-pr483", expected: "1" },
     ];
     for (const input of softwareCases)
       expect(runInNewContext(softwareExpression, workflowMatrixContext(input))).toBe(
@@ -1639,25 +1644,24 @@ describe("CI pipeline structure", () => {
     ["ci.yml:budgets", heavy("ci:budgets")],
     ["ci.yml:test-unit", heavyMatrix("ci:test-unit:{0}", "matrix.shard")],
     ["ci.yml:golden-path-template", heavyMatrix("ci:golden-path-template:{0}", "matrix.template")],
-    ["ci.yml:template-nonvisual", gpuHeavyMatrix("ci:template-nonvisual:{0}", "matrix.template")],
-    ["ci.yml:template-engine-cost", heavyMatrix("ci:template-engine-cost:{0}", "matrix.template")],
+    ["ci.yml:template-nonvisual", gpuHeavyMatrix("ci:template-nonvisual:{0}", "matrix.bucket")],
     ["ci.yml:native-engine", heavy("ci:native-engine")],
     ["integration.yml:animation", heavy("integration:animation", "paths")],
     ["integration.yml:capture", heavy("integration:capture", "paths")],
     ["integration.yml:cold-boot", heavy("integration:cold-boot", "paths")],
-    ["integration.yml:csg", heavy("integration:csg", "paths")],
-    ["integration.yml:decals", heavy("integration:decals", "paths")],
-    ["integration.yml:exposure", heavy("integration:exposure", "paths")],
-    ["integration.yml:fluid-collision", heavy("integration:fluid-collision", "paths")],
     ["integration.yml:fog", heavy("integration:fog", "paths")],
-    ["integration.yml:ik", heavy("integration:ik", "paths")],
-    ["integration.yml:playstation", heavy("integration:playstation", "paths")],
+    ["integration.yml:small", heavy("integration:small", "paths")],
     ["integration.yml:temporal", heavy("integration:temporal", "paths")],
     ["integration.yml:tone", heavy("integration:tone", "paths")],
     ["integration.yml:velocity", heavy("integration:velocity", "paths")],
     ["native-platforms.yml:web-reference", heavy("native:web-reference")],
     ["native-platforms.yml:android-v8-source", heavy("native:android-v8-source")],
     ["native-platforms.yml:desktop-parity", heavy("native:desktop-parity")],
+    ["native-platforms.yml:desktop-parity-host", heavy("native:desktop-parity-host")],
+    [
+      "native-platforms.yml:desktop-parity-shards",
+      heavyMatrix("native:desktop-parity-shards:{0}", "matrix.platform"),
+    ],
     ["native-platforms.yml:starter-linux/linux-x64", heavyStep("native:starter-linux:linux-x64")],
   ]);
   const expectedHeavy = (relative: string, name: string): string | undefined =>
@@ -1668,13 +1672,20 @@ describe("CI pipeline structure", () => {
   // publish itself — `permissions: contents: write` and a `gh release upload` — and PRD-480 keeps
   // release writes on GitHub's own machines.
   const hosted = new Map<string, ReadonlySet<string>>([
-    // PRD-731: queue-watch waits for a whole merge-group run, which a local slot must not hold.
-    [".github/workflows/ci.yml", new Set(["supply-chain", "queue-watch"])],
+    [".github/workflows/ci.yml", new Set(["supply-chain"])],
     [
       ".github/workflows/native-platforms.yml",
       // publish-android-v8 writes the release; android-emulator-parity is CPU-bound SwiftShader that
       // overran its 45-minute budget on a pinned 4-thread slot (run 37082733117).
-      new Set(["android-emulator-parity", "publish-android-v8", "publish-linux-arm64-v8"]),
+      new Set([
+        "android-emulator-parity",
+        "android-parity-host",
+        "android-parity-shards",
+        "publish-android-v8",
+        "publish-linux-arm64-v8",
+        // PRD-1003: the ScriptW census builds its own engine and runs players on lavapipe.
+        "scriptw-census",
+      ]),
     ],
     [
       ".github/workflows/integration.yml",
@@ -1699,10 +1710,12 @@ describe("CI pipeline structure", () => {
       const upload = section.stepsUsing("actions/upload-artifact")[0];
       expect(upload?.with.name).toBe(artifact);
       expect(upload?.with["if-no-files-found"]).toBe("error");
-      const android = native.job("android-emulator-parity");
-      expect(android.needs).toEqual(["scope", "web-reference", "android-v8-source"]);
+      const consumer = native.job(
+        job === "android-v8-source" ? "android-parity-host" : "android-parity-shards",
+      );
+      expect(consumer.needs).toContain(job);
       expect(
-        android.stepsUsing("actions/download-artifact").map((step) => step.with.name),
+        consumer.stepsUsing("actions/download-artifact").map((step) => step.with.name),
       ).toContain(artifact);
       if (job === "android-v8-source") {
         const v8 = section.steps.find(
@@ -1927,13 +1940,8 @@ describe("CI pipeline structure", () => {
       "animation",
       "capture",
       "cold-boot",
-      "csg",
-      "decals",
-      "exposure",
-      "fluid-collision",
+      "small",
       "fog",
-      "ik",
-      "playstation",
       "temporal",
       "tone",
       "velocity",
@@ -2007,8 +2015,7 @@ describe("CI pipeline structure", () => {
       "develop",
     );
     for (const [name, section] of jobSections(ci)) {
-      if (["scope", "ci-required", "run-summary", "queue-watch", "integration"].includes(name))
-        continue;
+      if (["scope", "ci-required", "run-summary", "integration"].includes(name)) continue;
       const admitted = /\bselection == 'review'/u.test(section);
       expect(
         admitted,
@@ -2019,38 +2026,24 @@ describe("CI pipeline structure", () => {
     expect(requiredJob(ci, "integration")).toContain("jobs.integration.required");
   });
 
-  // PRD-731. A red merge group is named on its pull request before the rest of the run is
-  // cancelled, which is the exception to "no job cancels its own run" and the reason for the order.
-  it("names the first red job on the pull request before the queue run is cancelled", async () => {
+  // PRD-987: the polling `queue-watch` runner held a hosted runner for the whole board (47.5 min).
+  // Red legs are reported after completion by `report-ci-reds` in ci-janitor.yml instead.
+  it("retires the polling queue-watch runner and reports red legs after completion", async () => {
     const ci = await readFile(path.join(repo, ".github/workflows/ci.yml"), "utf8");
-    const watch = requiredJob(ci, "queue-watch");
-    const gate = /^ {4}if: (.*)$/mu.exec(watch)?.[1] ?? "";
-    expect(gate).toContain("github.event_name == 'merge_group'");
-    expect(gate).toContain("needs.scope.outputs.selection == 'full'");
-    expect(gate).toContain("!github.event.pull_request.head.repo.fork");
-    // A develop push has one concurrency slot, and main feeds the release.
-    expect(gate).not.toContain("'push'");
-    expect(gate).not.toContain("'schedule'");
-    expect(watch).toContain("github.event.merge_group.head_ref");
-    const script = await readFile(path.join(repo, "scripts/ci-queue-watch.mjs"), "utf8");
-    expect(script.indexOf("/comments")).toBeGreaterThan(0);
-    expect(script.indexOf("/comments")).toBeLessThan(script.indexOf('"cancel"'));
-    // The watcher gates nothing: no job waits on it, or it would wait on itself.
-    for (const [name, section] of jobSections(ci)) {
-      if (name !== "queue-watch") expect(declaredNeeds(section), name).not.toContain("queue-watch");
-    }
-  });
-
-  // PRD-901. The promotion path is inert unless the workflow hands the watcher its base ref and the
-  // pull request number; a later edit that drops either turns a promotion board back into a
-  // first-red cancel with no comment, and no unit spec would notice.
-  it("hands the promotion board its base ref, its pull request and a longer ceiling", async () => {
-    const ci = await readFile(path.join(repo, ".github/workflows/ci.yml"), "utf8");
-    const watch = requiredJob(ci, "queue-watch");
-    expect(watch).toContain("TN_CI_BASE_REF: ${{ github.base_ref }}");
-    expect(watch).toContain("TN_CI_PULL_NUMBER: ${{ github.event.pull_request.number }}");
-    // It waits for every leg now, so 120 minutes is the board's ceiling rather than the first red's.
-    expect(watch).toContain("timeout-minutes: ${{ github.base_ref == 'main' && 240 || 120 }}");
+    expect(jobSections(ci).some(([name]) => name === "queue-watch")).toBe(false);
+    const janitor = await readFile(path.join(repo, ".github/workflows/ci-janitor.yml"), "utf8");
+    const report = requiredJob(janitor, "report-ci-reds");
+    expect(report).toContain("github.event_name == 'workflow_run'");
+    expect(report).toContain("github.event.workflow_run.conclusion == 'failure'");
+    expect(report).toContain("TN_CI_QUEUE_REF: ${{ github.event.workflow_run.head_branch }}");
+    expect(report).toContain(
+      "TN_CI_PULL_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}",
+    );
+    expect(report).toContain(
+      "TN_CI_BASE_REF: ${{ github.event.workflow_run.pull_requests[0].base.ref }}",
+    );
+    expect(report).toContain("run: node scripts/ci-queue-watch.mjs --report");
+    expect(report).not.toMatch(/timeout-minutes:\s*\$\{.*240/);
   });
 
   // A draft PR spends no runner: every job needs `scope`, so skipping it and the always() gate
@@ -2285,7 +2278,7 @@ describe("CI pipeline structure", () => {
     // `gates` refuses) gets a group of its own so it can never displace a pending proof. A release
     // tag run has its own group too (PRD-629), so no proof run can queue ahead of a publish.
     expect(groups).toEqual([
-      "${{ github.ref_type == 'tag' && 'native-release-tag' || (github.event_name != 'pull_request' || github.event.pull_request.base.ref == 'main' || contains(github.event.pull_request.labels.*.name, 'release-proof')) && 'native-release-proof' || format('native-release-skip-{0}', github.run_id) }}",
+      "${{ github.ref_type == 'tag' && 'native-release-tag' || (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'release-proof')) && 'native-release-proof' || format('native-release-skip-{0}', github.run_id) }}",
     ]);
     // PRD-903: only a new commit on a proving pull request cancels its superseded proof; a tag
     // run, a dispatch and a label event never do.
@@ -2435,6 +2428,42 @@ describe("CI pipeline structure", () => {
     expect(jobSections(npm).map(([job]) => job)).toEqual(["ship", "clean-room"]);
   });
 
+  // PRD-987: 7 of 8 releases failed after 6-19 min of setup with
+  // TN_RELEASE_ZERO_BUILD_RECEIPT_REQUIRED. The receipts are resolved for the exact source tree
+  // before the JDK, Android SDK and build setup are paid for.
+  it("resolves the release gate receipts before any npm-release setup runs", async () => {
+    const npm = await readFile(path.join(repo, ".github/workflows/npm-release.yml"), "utf8");
+    const ship = requiredJob(npm, "ship");
+    const resolve = ship.indexOf("scripts/release-gate-receipts.mjs");
+    expect(resolve, "the ship job resolves no gate receipts").toBeGreaterThan(-1);
+    expect(ship).toContain("git rev-parse HEAD^{tree}");
+    for (const setup of [
+      "pnpm/action-setup",
+      "actions/setup-java",
+      "android-actions/setup-android",
+      "run: pnpm build",
+    ]) {
+      expect(resolve, `${setup} runs before the receipt resolution`).toBeLessThan(
+        ship.indexOf(setup),
+      );
+    }
+  });
+
+  // PRD-987: a helper refetch build wedged silently for 26+ minutes on Windows (run 49459767205).
+  it("bounds the Windows helper refetch and reports a wedge with its process table", async () => {
+    const native = await readFile(path.join(repo, ".github/workflows/native-release.yml"), "utf8");
+    const step =
+      native
+        .split(
+          "- name: Prove a removed helper is re-fetched, never source-built, then restore it\n",
+        )[1]
+        ?.split("\n      - ")[0] ?? "";
+    expect(step).toContain("timeout-minutes: 10");
+    expect(native).toContain("Report a wedged helper refetch and release its processes");
+    expect(native).toContain('tasklist //FI "IMAGENAME eq node.exe"');
+    expect(native).toContain("taskkill //F //IM node.exe");
+  });
+
   // The clean room's `android` step builds the APK in the published cohort. Without a JDK 17 and an
   // SDK carrying a platform and the build tools (where `zipalign` and `apksigner` live) that step
   // cannot run, and the step is the one consumer observation a release never gets back.
@@ -2478,21 +2507,27 @@ describe("CI pipeline structure", () => {
       "utf8",
     );
     const desktop = requiredJob(native, "desktop-parity");
+    const host = requiredJob(native, "desktop-parity-host");
+    const shards = requiredJob(native, "desktop-parity-shards");
     const producer = requiredJob(native, "web-reference");
+    // PRD-987: the host builds once, two shards compare disjoint halves and the merge job joins
+    // their reports before the existing ledger and receipt run on the full report.
+    expect(host).toContain("timeout-minutes: 75");
+    expect(shards).toContain("timeout-minutes: 45");
     expect(desktop).toContain("timeout-minutes: 75");
     const capture = producer.indexOf("--target web --out artifacts/conformance/web");
-    const comparison = desktop.indexOf(
-      "--target desktop --reference artifacts/conformance/web --out artifacts/conformance/desktop",
-    );
+    const comparison = shards.indexOf("--target desktop --reference artifacts/conformance/web");
     expect(capture).toBeGreaterThanOrEqual(0);
     expect(producer.indexOf("actions/upload-artifact")).toBeGreaterThan(capture);
-    expect(desktop.indexOf("actions/download-artifact")).toBeLessThan(comparison);
+    expect(shards.indexOf("actions/download-artifact")).toBeLessThan(comparison);
+    expect(shards).toContain("--only-tests");
     expect(desktop).not.toContain("--target web --out artifacts/conformance/web");
-    expect(desktop).toMatch(
+    expect(shards).toMatch(
       /sh scripts\/xvfb\.sh \\\n\s+node packages\/runtime-native\/conformance\/run-conformance\.mjs \\\n\s+--target desktop/u,
     );
-    expect(occurrences(desktop, /test "\$status" -eq 0 -o "\$status" -eq 2/gu)).toBe(1);
+    expect(occurrences(shards, /test "\$status" -eq 0 -o "\$status" -eq 2/gu)).toBe(1);
     expect(occurrences(desktop, /check-lane-blocks\.mjs/gu)).toBe(2);
+    expect(desktop).toContain("merge-reports.mjs");
     expect(desktop).toContain("TN_PARITY_DESKTOP_REPORT_MISSING");
     expect(desktop).toContain('"## Target results"');
     expect(desktop).toContain("pnpm parity:ledger");
@@ -2505,9 +2540,10 @@ describe("CI pipeline structure", () => {
       "utf8",
     );
     const android = requiredJob(native, "android-emulator-parity");
-    const emulator = android.slice(
-      android.indexOf("- name: Run checksum-locked APKs on the emulator"),
-      android.indexOf("- name: Verify captured parity ledger"),
+    const shards = requiredJob(native, "android-parity-shards");
+    const emulator = shards.slice(
+      shards.indexOf("- name: Run checksum-locked APKs on the emulator"),
+      shards.indexOf("- name: Verify the observed Android page size"),
     );
 
     // The tolerance stays; the line break that used to carry it does not. This assertion asked
@@ -2534,7 +2570,7 @@ describe("CI pipeline structure", () => {
     // nothing on it. What this forbids is a gate that skips pull requests.
     expect(job).not.toMatch(/^\s+if:.*pull_request/mu);
     expect(job).toContain(
-      "TN_PLAYTEST_ALLOW_SOFTWARE: ${{ (matrix.template == 'rain' && !github.event.pull_request.head.repo.fork &&",
+      "TN_PLAYTEST_ALLOW_SOFTWARE: ${{ (contains(matrix.templates, 'rain') && !github.event.pull_request.head.repo.fork &&",
     );
     expect(job).toContain("non-visual-scenarios.mjs");
     expect(job).toContain("threenative-playtest");
@@ -2576,7 +2612,7 @@ describe("CI pipeline structure", () => {
   it("runs the complete classifier output once, without repeated scaffold shards", async () => {
     const ci = await readFile(path.join(repo, ".github/workflows/ci.yml"), "utf8");
     const lane = requiredJob(ci, "template-nonvisual");
-    expect(lane).toContain("matrix: ${{ fromJSON(needs.scope.outputs.plan).templateMatrix }}");
+    expect(lane).toContain("matrix: ${{ fromJSON(needs.scope.outputs.plan).templateBuckets }}");
     expect(lane).toContain('for scenario in "${scenarios[@]}"');
     expect(lane).toContain('test "${#scenarios[@]}" -gt 0');
     expect(lane).not.toContain("SHARD");
@@ -2584,7 +2620,7 @@ describe("CI pipeline structure", () => {
     expect(lane).not.toMatch(/^\s+max-parallel:/mu);
     expect(lane).toContain("fail-fast: false");
     expect(lane).toContain(
-      `runs-on: ${gpuHeavyMatrix("ci:template-nonvisual:{0}", "matrix.template")}`,
+      `runs-on: ${gpuHeavyMatrix("ci:template-nonvisual:{0}", "matrix.bucket")}`,
     );
   });
 
@@ -2751,7 +2787,7 @@ describe("CI pipeline structure", () => {
     const native = workflow("native-platforms.yml");
     const jobs = [
       ["ci test-native", ci.job("test-native")],
-      ["native desktop parity", native.job("desktop-parity")],
+      ["native desktop parity host", native.job("desktop-parity-host")],
       ["native desktop matrix", native.job("desktop")],
       ["native starter linux", native.job("starter-linux")],
     ] as const;
@@ -2822,7 +2858,7 @@ describe("CI pipeline structure", () => {
     const native = workflow("native-platforms.yml");
     const jobs = [
       ["ci test-native", ci.job("test-native")],
-      ["native desktop parity", native.job("desktop-parity")],
+      ["native desktop parity host", native.job("desktop-parity-host")],
       ["native desktop matrix", native.job("desktop")],
       ["native starter linux", native.job("starter-linux")],
     ] as const;
@@ -3371,6 +3407,26 @@ describe("CI pipeline structure", () => {
     expectExcludes(pack.run ?? "", ["--if-present run build"]);
   });
 
+  it("compiles the iOS simulator host once and swaps only the bundle per proof", async () => {
+    // PRD-987: `verify-ios-simulator.mjs` ran `cmake --build --target threenative-ios` seven times
+    // just to swap `native-smoke.js`, which was 21-25 minutes of the 34-43 minute lane. Every proof
+    // variant differs only in that generated bundle, and each playtest reinstalls the app from the
+    // same directory, so one compile serves them all.
+    const verifier = await readFile(
+      path.join(repo, "packages/runtime-native/scripts/verify-ios-simulator.mjs"),
+      "utf8",
+    );
+    const source = verifier.replace(/\/\*[\s\S]*?\*\//gu, "").replace(/^[\t ]*\/\/.*$/gmu, "");
+    expect(
+      occurrences(source, /['"]--build['"]/gu),
+      "the Xcode target is built more than once",
+    ).toBe(1);
+    expect(occurrences(source, /['"]--target['"],\s*['"]threenative-ios['"]/gu)).toBe(1);
+    // The per-variant path rebuilds the generated bundle and copies it into the built app.
+    expect(source).toContain("THREENATIVE_PHYSICS_PROOF");
+    expect(source).toContain("copyFileSync(bundle, join(appDirectory, 'native-smoke.js'))");
+  });
+
   it("produces one commit-keyed web reference and makes Android and desktop consume it", () => {
     const native = workflow("native-platforms.yml");
     const producer = native.job("web-reference");
@@ -3446,12 +3502,14 @@ describe("CI pipeline structure", () => {
       "utf8",
     );
     const android = requiredJob(native, "android-emulator-parity");
+    const shards = requiredJob(native, "android-parity-shards");
     expect(android).toContain("uses: ./.github/actions/pnpm");
+    expect(shards).toContain("uses: ./.github/actions/pnpm");
     expect(android, "android still installs pnpm through the registry").not.toContain(
       "pnpm/action-setup",
     );
-    expect(android).toContain("uses: ./.github/actions/playwright-chromium");
-    expect(android).not.toContain("playwright install --with-deps chromium");
+    expect(shards).toContain("uses: ./.github/actions/playwright-chromium");
+    expect(shards).not.toContain("playwright install --with-deps chromium");
   });
 
   // Splitting the suite across jobs is how coverage disappears quietly: a phase named in no job,
@@ -3650,28 +3708,34 @@ describe("CI pipeline structure", () => {
     expect(job).toContain("run: pnpm verify:golden-path");
   });
 
-  it("the engine-cost row runs in its own required leg per kit, not inside the kit's 30 minutes", async () => {
-    // Its 1260 drawn ticks took 14m51s on hosted SwiftShader (run 41170629638), so inside
-    // template-nonvisual it cancelled adventure and collectathon at 30 minutes.
+  it("runs a bucket's engine parity captures concurrently and fails if any kit fails", async () => {
+    const ci = await readFile(path.join(repo, ".github/workflows/ci.yml"), "utf8");
+    const lane = requiredJob(ci, "template-nonvisual");
+    const start = lane.indexOf("- name: Compare the two engines on one pose");
+    const end = lane.indexOf("- name: Retain the engine parity frames");
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const parity = lane.slice(start, end);
+    expect(parity).toContain('TMPDIR="$RUNNER_TEMP/engine-parity-$template"');
+    expect(parity).toMatch(/engine-parity\.ts[\s\S]*&\n/u);
+    expect(parity).toContain('pids+=("$!")');
+    expect(parity).toContain("PARALLEL_PARITY=2");
+    expect(parity).toMatch(
+      /while \[ "\$\{#pids\[@\]\}" -ge "\$PARALLEL_PARITY" \]; do wait_one; done/u,
+    );
+    expect(parity).toContain("wait -n -p finished");
+    expect(parity).toContain("status=1");
+    expect(parity).toContain('exit "$status"');
+  });
+
+  it("retires the nightly per-kit engine-cost matrix from the board", async () => {
+    // PRD-987 Track B #1: the per-kit matrix stayed 0% green on hosted SwiftShader while burning
+    // 238.7 machine-minutes a night; the deterministic GPU benchmark job carries engine cost.
     const ci = await readFile(path.join(repo, ".github/workflows/ci.yml"), "utf8");
     expect(requiredJob(ci, "template-nonvisual")).not.toContain("kit-contract-row.ts");
-    const job = requiredJob(ci, "template-engine-cost");
-    expect(job).toContain("matrix: ${{ fromJSON(needs.scope.outputs.plan).templateMatrix }}");
-    expect(job).toContain('scripts/kit-contract-row.ts engine-cost "${{ matrix.template }}"');
-    expect(job).toContain("--scenario playtests/contract-engine-cost.playtest.json");
-    expect(job).toContain("--browser-recipe webgpu --headed");
-    // 45 for this job only (owner, 2026-10-31: hosted SwiftShader ran the row 964-1775+ s); the
-    // kit legs keep their own caps.
-    expect(job).toContain("timeout-minutes: 45");
-    expect(requiredJob(ci, "template-nonvisual")).toContain(
-      "timeout-minutes: ${{ matrix.template == 'shooter' && 60 || matrix.template == 'rain' && 60 || 30 }}",
-    );
-    expect(requiredJob(ci, "ci-required")).toMatch(/needs: \[[^\]]*\btemplate-engine-cost\b/u);
-    // The row writer imports create-threenative, which needs the built `packages/*/dist` that only
-    // the workspace-packages artifact carries (run 41260320405: every leg failed at the row step).
-    const download = job.indexOf("name: workspace-packages");
-    expect(download).toBeGreaterThan(-1);
-    expect(download).toBeLessThan(job.indexOf("scripts/kit-contract-row.ts"));
+    expect(ci).not.toContain("template-engine-cost:");
+    expect(requiredJob(ci, "ci-required")).not.toMatch(/needs: \[[^\]]*\btemplate-engine-cost\b/u);
+    expect(requiredJob(ci, "template-nonvisual")).toContain("timeout-minutes: 60");
   });
 
   it("retries Chromium dependency downloads without timing out dpkg", async () => {
@@ -3685,6 +3749,9 @@ describe("CI pipeline structure", () => {
     expect(action).toContain(download);
     expect(action).toContain('env "PATH=$PATH" "APT_CONFIG=$apt_download_config"');
     expect(action).toContain(install);
+    // PRD-987: the real install ran once, unretried, after the download-only retry. A 403 from
+    // the mirror or packages.microsoft.com failed 37 kits' setup with exit 100.
+    expect(action).toContain(`sh scripts/retry-download.sh ${install}`);
     expect(action.indexOf(download)).toBeLessThan(action.indexOf(install));
     expect(action).not.toContain("pnpm exec playwright install-deps");
     expect(action).not.toContain("--with-deps");
@@ -3753,8 +3820,8 @@ describe("CI pipeline structure", () => {
       expect(source, relative).not.toContain("unsupported workspace package");
       callers += occurrences(source, /uses: \.\/\.github\/actions\/scaffold-from-tarballs/gu);
     }
-    // 13 since PRD-783 AC-7 added the default-engine Windows consumer beside AC-8's racing one.
-    expect(callers).toBe(13);
+    // 12 since PRD-987 retired the per-kit template-engine-cost scaffold (13 before that).
+    expect(callers).toBe(12);
   });
 
   it("selects QuickJS for the packaged fallback without changing native features", async () => {

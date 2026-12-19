@@ -137,7 +137,8 @@ endif()
 # Reuse the host's V8 service bindings (modules, timers, fetch of local files) in the player's own
 # isolate. These VM sources stay above the JS-free engine; no legacy renderer is linked.
 add_library(tn_player_v8_services STATIC src/js/v8_engine.cpp src/js/module_system.cpp
-    src/js/module_resolver.cpp src/js/ts_transpiler.cpp src/vfs/embedded_bundle.cpp)
+    src/js/module_resolver.cpp src/js/ts_transpiler.cpp src/vfs/embedded_bundle.cpp
+    src/storage/local_storage.cpp src/storage/derived_asset_store.cpp)
 target_include_directories(tn_player_v8_services PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_definitions(tn_player_v8_services PRIVATE MYSTRAL_JS_V8=1)
 target_link_libraries(tn_player_v8_services PUBLIC v8::v8 ${V8_SYSTEM_LIBS})

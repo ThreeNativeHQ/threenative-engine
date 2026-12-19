@@ -6,6 +6,7 @@
 // flattens exactly the shadow side the sun was there to make. The low-poly geometry keeps its own
 // separation through `flatShading` and baked vertex mottle, which is why this level reads as
 // facetted without a second light.
+import type { ISceneResourceOptions } from "@threenative/core";
 import { Color, DirectionalLight, PCFShadowMap, type Scene, Vector3 } from "three";
 import { SUN_DIRECTION } from "./sky.js";
 
@@ -17,7 +18,12 @@ export interface ILighting {
   follow(player: Vector3): void;
 }
 
-export function setupLighting(scene: Scene, renderer: ShadowRenderer, mobile = false): ILighting {
+export function setupLighting(
+  scene: Scene,
+  renderer: ShadowRenderer,
+  mobile = false,
+  options: ISceneResourceOptions = {},
+): ILighting {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
 
@@ -44,6 +50,19 @@ export function setupLighting(scene: Scene, renderer: ShadowRenderer, mobile = f
   scene.add(key);
   scene.add(key.target);
   const offset = SUN_DIRECTION.clone().multiplyScalar(40);
+  if (options.sceneResources !== undefined) {
+    const disposeKey = key.dispose.bind(key);
+    const keyTarget = key.target;
+    key.dispose = options.sceneResources.own(
+      "lighting",
+      () => {
+        key.removeFromParent();
+        keyTarget.removeFromParent();
+        disposeKey();
+      },
+      options.ownership,
+    );
+  }
   return {
     follow(player: Vector3): void {
       key.position.set(player.x + offset.x, player.y + offset.y, player.z + offset.z);

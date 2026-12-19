@@ -74,6 +74,13 @@ export interface IArmSearchResult {
 export interface IArmSearchResponse {
   readonly verdict: "matched" | "none" | "starterKit";
   readonly results: readonly IArmSearchResult[];
+  /** Starter kits lead the tool payload; the reported gold metrics still read `results` only. */
+  readonly starterKits?: readonly {
+    readonly name: string;
+    readonly title: string;
+    readonly blurb: string;
+    readonly command: string;
+  }[];
   readonly guidance: string;
 }
 
@@ -239,8 +246,12 @@ export async function loadGoldSet(
 ): Promise<IGoldSet> {
   const manifest = JSON.parse(await readFile(manifestFile, "utf8")) as {
     entries: readonly { symbol: string }[];
+    starterKits?: readonly { name: string }[];
   };
-  const symbols = new Set(manifest.entries.map((entry) => entry.symbol));
+  const symbols = new Set([
+    ...manifest.entries.map((entry) => entry.symbol),
+    ...(manifest.starterKits ?? []).map((kit) => kit.name),
+  ]);
   return validateGoldSet(JSON.parse(await readFile(goldFile, "utf8")), symbols);
 }
 

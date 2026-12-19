@@ -32,6 +32,14 @@ export const PLAYTEST_ADVANCE_TICK_BUDGET_MS = 250;
  */
 export const PLAYTEST_STARTUP_COMPILE_BUDGET_MS = 15_000;
 
+/**
+ * PRD-987: extra headroom for one advance (or one frame) on a declared software adapter
+ * (SwiftShader). A single rendered frame of a heavy game can take more than the compile budget
+ * on a CPU rasteriser, and the lane is already labelled as not a smoothness measurement; widening
+ * the hang detector only applies when `--allow-software` / `TN_PLAYTEST_ALLOW_SOFTWARE` is set.
+ */
+export const PLAYTEST_SOFTWARE_FRAME_HEADROOM_MS = 30_000;
+
 export const PLAYTEST_PROTOCOL_LIMITS = {
   maxEntitiesPerSample: 100,
   maxEventsPerDrain: 1_000,
@@ -128,6 +136,8 @@ export interface IPlaytestStartupObservation {
   progress: number;
   /** Candidate and backend observation counts from the most recent engine warm-up. */
   warmup?: {
+    reason?: string;
+    lateCreations?: number;
     attempted?: number;
     candidates?: number;
     observed?: {

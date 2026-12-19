@@ -9,6 +9,7 @@
 #include <thread>
 
 #include "mystral/audio/audio_context.h"
+#include "mystral/platform/thread_name.h"
 
 namespace mystral {
 namespace audio {
@@ -46,7 +47,10 @@ struct AsyncAudioDecoder::Impl {
 
     void startWorker() {
         try {
-            worker = std::thread([this] { work(); });
+            worker = std::thread([this] {
+                mystral::platform::nameThread("tn-bg-audio");  // PRD-986: known background work
+                work();
+            });
         } catch (const std::exception& error) {
             // No thread is a slow decode, not a broken decode: whatever is queued still runs on
             // `drain()`'s thread, which is what a build without a worker does anyway.

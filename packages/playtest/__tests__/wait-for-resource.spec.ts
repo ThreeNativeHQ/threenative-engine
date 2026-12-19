@@ -213,6 +213,42 @@ test("a full witness missing the waited resource fails closed", async () => {
   ).rejects.toThrow(/did not report 'state'/u);
 });
 
+test("a declared software adapter gives a resource wait its frame headroom", async () => {
+  vi.useFakeTimers();
+  try {
+    let connected = false;
+    const bridge = {
+      advance: vi.fn(async () => undefined),
+      description: { capabilities: ["runtime.fixedStep"] },
+      sample: async () => snapshot(connected),
+    } as unknown as IPlaytestBridgeClient;
+    const pending = runStep(
+      {} as Page,
+      bridge,
+      { timeoutMs: 32, waitForResource: { id: "state", path: "networkConnected", equals: true }, release: true },
+      { width: 1280, height: 720 },
+      undefined,
+      [],
+      { heldKeys: new Set(), pointerButtons: 0, pointers: new Map() },
+      { include: ["resources"] },
+      true,
+      undefined,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
+    await vi.advanceTimersByTimeAsync(64);
+    connected = true;
+    await vi.advanceTimersByTimeAsync(16);
+    expect((await pending).afterStep?.resources?.state).toEqual({ networkConnected: true });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("a resource that only becomes true after its timeout is a timeout, not a pass", async () => {
   // The wait returned as soon as the predicate held, before comparing elapsed time to the
   // budget, so an observation that arrived late still passed. A scenario asking for a

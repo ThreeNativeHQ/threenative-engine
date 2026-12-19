@@ -258,6 +258,25 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
     }
     return text;
   };
+  const readRecord = (at: number, count: number): EngineValue => {
+    // Ray hits contain nested records. Decode directly without per-field entry arrays.
+    const record: Record<string, EngineValue> = {};
+    for (let i = 0; i < count; i++) {
+      const field = at + i * 2 * VALUE;
+      const key = readValue(field);
+      if (typeof key !== "string") throw new TypeError("TN_ABI_RECORD_KEY: expected string");
+      const value = readValue(field + VALUE);
+      if (key === "__proto__")
+        Object.defineProperty(record, key, {
+          value,
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        });
+      else record[key] = value;
+    }
+    return record;
+  };
   const readValue = (pointer: number, receiver?: IEngineRef): EngineValue => {
     const v = view(pointer + VALUE);
     switch (v.getUint32(pointer, true)) {
@@ -281,22 +300,7 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
       case KIND.record: {
         const at = v.getUint32(pointer + 48, true);
         const count = countOf(v, pointer);
-        const out: Record<string, EngineValue> = {};
-        for (let i = 0; i < count; i++) {
-          const key = readValue(at + i * 2 * VALUE);
-          if (typeof key !== "string") throw new TypeError("TN_ABI_RECORD_KEY: expected string");
-          const value = readValue(at + (i * 2 + 1) * VALUE);
-          // An own "__proto__" key, as Object.fromEntries makes one, not a prototype write.
-          if (key === "__proto__")
-            Object.defineProperty(out, key, {
-              value,
-              enumerable: true,
-              writable: true,
-              configurable: true,
-            });
-          else out[key] = value;
-        }
-        return out;
+        return readRecord(at, count);
       }
       case KIND.numbers: {
         const at = v.getUint32(pointer + 48, true) / 8;

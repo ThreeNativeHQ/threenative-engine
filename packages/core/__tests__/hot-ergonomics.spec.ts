@@ -1,3 +1,4 @@
+import "../../../test-support/project-init.js";
 import { PerspectiveCamera, Scene as ThreeScene, VSMShadowMap } from "three";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { defineGame } from "../src/game.js";

@@ -1,3 +1,4 @@
+import "../../../test-support/project-init.js";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";

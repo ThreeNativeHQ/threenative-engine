@@ -45,6 +45,14 @@ runs:
     # The producer's own path is below: restore the key, or build it when the key misses. Every
     # consumer takes the upload instead, which is this run's exact bytes for this commit rather than
     # whichever earlier run last published this key.
+    # PRD-987: native-platforms starts beside build-artifacts, not behind it; wait for the upload
+    # here, after this job's own setup. A consumer that already `needs:` the producer passes at once.
+    - name: Wait for this run's producer to upload the workspace
+      if: inputs.shared-artifact != ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: node scripts/ci/wait-for-artifact.mjs "${{ inputs.shared-artifact }}" build-artifacts
     - name: Take the compiled workspace from this run's producer
       if: inputs.shared-artifact != ''
       uses: actions/download-artifact@v4

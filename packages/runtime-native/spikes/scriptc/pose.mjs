@@ -44,9 +44,15 @@ export function stagePose(out, source) {
     .map((s) => s.getText())
     .join("\n")
     .replace("(child as { isSkinnedMesh?: boolean })", "child")
-    .replace("(child as { isBone?: boolean })", "child");
+    .replace("(child as { isBone?: boolean })", "child")
+    // PRD-1003: native meshes have no overridable getVertexPosition, and `in` narrows a bound Mesh to never.
+    .replace(
+      /if \(fallback \|\| !\("geometry" in child\)\) return;\s*if \(\s*!\(child instanceof Mesh\) \|\|\s*child\.getVertexPosition !== Mesh\.prototype\.getVertexPosition \|\|\s*"isInstancedMesh" in child \|\|\s*"isBatchedMesh" in child \|\|/u,
+      'if (fallback) return;\n    // Scriptw: Object3D carries isInstancedMesh (so `in` is always true), and a negative instanceof\n    // on Mesh narrows it to MeshBase, so the instanced cases are tested before the Mesh narrowing.\n    if (child.isInstancedMesh || child instanceof BatchedMesh) { fallback = true; return; }\n    if (!(child instanceof Mesh)) { if ("geometry" in child) fallback = true; return; }\n    if (',
+    );
+  if (scale.includes("Mesh.prototype.getVertexPosition")) throw new Error("TN_SCRIPTW_POSE_STAGE: scale.ts rigid-bounds guard changed");
   const snap = source("grounding")
-    .slice(2)
+    .filter((s) => !s.getText().startsWith("import "))
     .map((s) => s.getText())
     .join("\n")
     .replace(
@@ -75,7 +81,8 @@ export function stagePose(out, source) {
   writeFileSync(
     join(out, "pose.ts"),
     `
- import {Quaternion,Bone,Box3,BufferAttribute,Matrix4,Mesh,Object3D,SkinnedMesh,Vector3} from "three";
+ import {Quaternion,BatchedMesh,Bone,Box3,BufferAttribute,Matrix4,Mesh,Object3D,SkinnedMesh,Vector3} from "three";
+ function copyMatrixWorld(_object:Object3D,_target:Matrix4):boolean{return false}
  function asMesh(object:Object3D):Mesh|undefined {return object instanceof Mesh?object:undefined}
  function syncSkinBindings(root:Object3D):void{
  root.traverse((mesh)=>{if(mesh instanceof SkinnedMesh && mesh.bindMode==="attached")mesh.updateMatrixWorld(true)});

@@ -18,6 +18,8 @@ import {
   resolveQualityTier,
 } from "../../../packages/create-threenative/templates/minimal/src/render/quality.js";
 
+globalThis.__TN_INIT__ = { route: "standalone", game: "native-adapter-policy-fixture" };
+
 const IDENTITY_FIELDS = ["architecture", "description", "device", "vendor"];
 
 /** `adapter.info` read directly, so the identity is observed beside the fact, not derived from it. */

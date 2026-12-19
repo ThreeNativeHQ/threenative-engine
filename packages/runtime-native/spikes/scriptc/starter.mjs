@@ -38,6 +38,7 @@ function stageTimers(out,core,source){
       tween(target:Vector3|import("three").Euler,to:{x?:number;y?:number;z?:number},seconds:number,opts?:ITweenOptions){return this.scheduler.tween(target,to,seconds,opts);}
 `)
   .replace("this.ctx?.renderCallbacks.clear();","this.ctx?.scheduler.clear();this.ctx?.renderCallbacks.clear();")
+  .replace("while (!loadDone) {","while (!loadDone) { if (!game.paused) ctx.scheduler.tick(1 / 60);")
   .replace("ctx.tick();","ctx.tick();if(!game.paused)ctx.scheduler.tick(dt);")}`
   );
 }
@@ -62,13 +63,12 @@ export function stageControls(out,packages,core,context,timers=false){
     .replace("Object.hasOwn(this.#bindings, action) ? this.#bindings[action] : undefined","this.descriptions.find(a=>a.name===action)?.binding");
   writeFileSync(context,`${controls}\n${readFileSync(context,"utf8")
     .replace("bind(actions: IAction[]): void {",`private descriptions: IAction[]=[];\n${describe}\n bind(actions: IAction[]): void {this.descriptions=actions;`)}`);
-  const one=source("animation-blend").split("function cross(")[0];
   const target=source("target-fps").replace('from "./platform.js"','from "@threenative/core"');
   const standard=source("render/rough-diffuse").split("export function useRoughDiffuse(")[1]
     .replace("installRoughDiffuse();","")
     .replace("const material = (object as Partial<Mesh>).material;","if(!(object instanceof Mesh))return;const material=object.material;")
     .replace("!isStandard(each)","!(each instanceof MeshStandardMaterial || each instanceof MeshStandardNodeMaterial || each instanceof MeshPhysicalMaterial || each instanceof MeshPhysicalNodeMaterial)");
-  writeFileSync(join(out,"extras.ts"),[one,target,'import {Mesh,MeshStandardMaterial,MeshStandardNodeMaterial,MeshPhysicalMaterial,MeshPhysicalNodeMaterial,Object3D} from "three";',`export function useRoughDiffuse(${standard}`].join("\n"));
+  writeFileSync(join(out,"extras.ts"),[target,'import {Mesh,MeshStandardMaterial,MeshStandardNodeMaterial,MeshPhysicalMaterial,MeshPhysicalNodeMaterial,Object3D} from "three";',`export function useRoughDiffuse(${standard}`].join("\n"));
   const budget=source("frame-budget");
   const period=budget.match(/const DEFAULT_REPORT_EVERY = (\d+);/)[1];
   const stats=readFileSync(new URL("stats.ts",import.meta.url),"utf8");
@@ -76,10 +76,7 @@ export function stageControls(out,packages,core,context,timers=false){
   text=`${randomGenerator}\nexport * from "./extras.js";
 export type {IInputBindingDescription} from "./context.js";
 ${text
-  .replaceAll("readonly random: () => number;","readonly random: () => number;readonly randomState:()=>number;")
-  .replace("this.random = createRandom(config.seed);","const tracked=trackedRandom(config.seed);this.random=tracked.draw;this.randomState=tracked.state;")
-  .replace("this.random = game.random;","this.random = game.random;this.randomState=game.randomState;")
-  .replace("class KitContext extends BaseContext {",`class KitContext extends BaseContext {
+        .replace("class KitContext extends BaseContext {",`class KitContext extends BaseContext {
       raycastMany(ray:{origin:Vector3;direction:Vector3;far:number;targets:import("three").Mesh[]}){
         let best:{distance:number}|undefined;
         for(const target of ray.targets){

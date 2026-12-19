@@ -82,7 +82,7 @@ function dependencyLanes(file, current) {
       ...new Set(
         [...current.jobs]
           .filter(([, body]) => body.includes(file))
-          .map(([id]) => current.lanesByJob.get(id))
+          .flatMap(([id]) => current.lanesByJob.get(id) ?? [])
           .filter(Boolean),
       ),
     ];
@@ -161,6 +161,21 @@ function parse(source) {
   }
   const dependencies = new Map();
   const roots = new Map();
+  const gatePattern = /needs\.paths\.outputs\.([a-z][a-z-]*) == 'true'/gu;
+  const gateSource = "needs\\.paths\\.outputs\\.([a-z][a-z-]*) == 'true'";
+  const singleGate = new RegExp(`^${gateSource}$`, "u");
+  const multiGate = new RegExp(`^\\(${gateSource}(?: \\|\\| ${gateSource})+\\)$`, "u");
+  const rootLanesOf = (expression) => {
+    let inner = /^\$\{\{ (.+) \}\}$/u.exec(expression)?.[1];
+    if (inner === undefined) return undefined;
+    inner = inner
+      .replace(/^!github\.event\.pull_request\.draft && /u, "")
+      .replace(/ && !github\.event\.pull_request\.draft$/u, "");
+    const single = singleGate.exec(inner);
+    if (single !== null) return [single[1]];
+    if (!multiGate.test(inner)) return undefined;
+    return [...inner.matchAll(gatePattern)].map((match) => match[1]);
+  };
   for (const [id, body] of jobs) {
     if (id === "paths") continue;
     const declarations = [...body.matchAll(/^ {4}needs: (.+)$/gmu)];
@@ -174,37 +189,40 @@ function parse(source) {
       .map((n) => n.trim());
     if (needs.some((n) => !jobs.has(n))) throw new Error("missing dependency");
     dependencies.set(id, needs);
-    const gate = [...body.matchAll(/needs\.paths\.outputs\.([a-z][a-z-]*) == 'true'/gu)];
+    const conditions = [...body.matchAll(/^ {4}if: (.+)$/gmu)];
     if (needs.includes("paths")) {
       if (needs.length !== 1) throw new Error("entry dependency crosses lanes");
-      const conditions = [...body.matchAll(/^ {4}if: (.+)$/gmu)];
-      const condition =
-        conditions.length === 1 &&
-        /^\$\{\{ (?:!github\.event\.pull_request\.draft && )?needs\.paths\.outputs\.([a-z][a-z-]*) == 'true'(?: && !github\.event\.pull_request\.draft)? \}\}$/u.exec(
-          conditions[0][1],
-        );
+      const lanes = conditions.length === 1 ? rootLanesOf(conditions[0][1]) : undefined;
       if (
-        gate.length !== 1 ||
-        !condition ||
-        condition[1] !== gate[0][1] ||
-        !filters.has(gate[0][1])
+        lanes === undefined ||
+        lanes.length === 0 ||
+        new Set(lanes).size !== lanes.length ||
+        lanes.some((lane) => !filters.has(lane))
       )
         throw new Error("unknown root gate");
-      roots.set(id, gate[0][1]);
-    } else if (gate.length) throw new Error("unbound root gate");
-    else if (/^ {4}if:/mu.test(body)) throw new Error("unknown dependent gate");
+      const gateNames = [...conditions[0][1].matchAll(gatePattern)].map((match) => match[1]);
+      if (
+        gateNames.length !== lanes.length ||
+        gateNames.some((name, index) => name !== lanes[index])
+      )
+        throw new Error("unknown root gate");
+      roots.set(id, lanes);
+    } else if (conditions.length) throw new Error("unknown dependent gate");
     if (/^ {4}continue-on-error:/mu.test(body))
       throw new Error("unsupported advisory integration job");
   }
-  if (new Set(roots.values()).size !== filters.size) throw new Error("orphan filter");
+  const rootLanes = [...roots.values()].flat();
+  if (new Set(rootLanes).size !== filters.size) throw new Error("orphan filter");
   const laneFor = (id, seen = new Set()) => {
     if (roots.has(id)) return roots.get(id);
     if (seen.has(id)) throw new Error("cyclic dependencies");
-    const lanes = new Set(dependencies.get(id).map((n) => laneFor(n, new Set([...seen, id]))));
+    const lanes = new Set(dependencies.get(id).flatMap((n) => laneFor(n, new Set([...seen, id]))));
     if (lanes.size !== 1) throw new Error("ambiguous dependent lane");
-    return [...lanes][0];
+    return [...lanes];
   };
-  const lanesByJob = new Map([...dependencies.keys()].map((id) => [id, laneFor(id)]));
+  const lanesByJob = new Map(
+    [...dependencies.keys()].map((id) => [id, roots.get(id) ?? laneFor(id)]),
+  );
   return {
     header: split[0],
     jobs,
@@ -319,14 +337,18 @@ export function integrationSelection({ files, before, after }) {
     }
     if (files.includes(WORKFLOW)) {
       const previous = parse(before);
+      const lanesOf = (map, id) => JSON.stringify([...(map.get(id) ?? [])].sort());
       if (
         current.header !== previous.header ||
         current.scheduling !== previous.scheduling ||
         [...previous.jobs.keys()].some((id) => !current.jobs.has(id)) ||
         [...previous.filters.keys()].some((lane) => !current.filters.has(lane)) ||
-        [...previous.lanesByJob].some(([id, lane]) => current.lanesByJob.get(id) !== lane) ||
+        [...previous.lanesByJob].some(
+          ([id]) => lanesOf(current.lanesByJob, id) !== lanesOf(previous.lanesByJob, id),
+        ) ||
         [...current.lanesByJob].some(
-          ([id, lane]) => !previous.jobs.has(id) && previous.filters.has(lane),
+          ([id, jobLanes]) =>
+            !previous.jobs.has(id) && jobLanes.some((lane) => previous.filters.has(lane)),
         )
       ) {
         return all("shared scheduling or workflow shape changed");
@@ -336,8 +358,9 @@ export function integrationSelection({ files, before, after }) {
       }
       for (const [id, body] of current.jobs) {
         if (id !== "paths" && body.trimEnd() !== previous.jobs.get(id)?.trimEnd()) {
-          lanes.add(current.lanesByJob.get(id));
-          if (previous.jobs.has(id)) lanes.add(previous.lanesByJob.get(id));
+          for (const lane of current.lanesByJob.get(id) ?? []) lanes.add(lane);
+          if (previous.jobs.has(id))
+            for (const lane of previous.lanesByJob.get(id) ?? []) lanes.add(lane);
         }
       }
     }
@@ -373,10 +396,10 @@ export function integrationGitSelection(base, head) {
 export function integrationJobNamesByLane(source) {
   const current = parse(source);
   const names = {};
-  for (const [id, lane] of current.lanesByJob) {
+  for (const [id, jobLanes] of current.lanesByJob) {
     const name = /^ {4}name: ([^\n]+)$/mu.exec(current.jobs.get(id) ?? "")?.[1] ?? id;
     if (name.includes("${{") || !name.trim()) return {};
-    names[lane] = [...(names[lane] ?? []), `integration / ${name}`];
+    for (const lane of jobLanes) names[lane] = [...(names[lane] ?? []), `integration / ${name}`];
   }
   return names;
 }
@@ -422,7 +445,7 @@ export function integrationCandidatePreflight({
     lanes: selection.lanes,
     carriedLanes,
     jobs: [...current.lanesByJob]
-      .filter(([, lane]) => selection.lanes[lane])
+      .filter(([, jobLanes]) => jobLanes.some((lane) => selection.lanes[lane]))
       .map(([id]) => id)
       .sort(),
     jobNames: Object.fromEntries(

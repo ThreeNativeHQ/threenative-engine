@@ -32,7 +32,7 @@ Space, a click or a tap makes it jump.
     <div id="game"></div>
     <p id="status" role="status">Starting ThreeNative. If this line stays, this page cannot run module scripts or reach cdn.jsdelivr.net.</p>
     <script type="module">
-      const url = "https://cdn.jsdelivr.net/npm/threenative@0.3.42/dist/threenative.mjs";
+      const url = "https://cdn.jsdelivr.net/npm/threenative@0.3.43/dist/threenative.mjs";
       const status = document.getElementById("status");
       // Say which stage failed, on the page, instead of leaving it blank.
       const fail = (stage, error) => {
@@ -104,7 +104,7 @@ Space, a click or a tap makes it jump.
 </html>
 ```
 
-The URL pins `threenative` 0.3.42. A pinned URL never changes, so the browser and the CDN cache
+The URL pins `threenative` 0.3.43. A pinned URL never changes, so the browser and the CDN cache
 it. The `threenative` version is always the `@threenative/core` version that it holds. A URL
 without a version (`threenative/dist/threenative.mjs`) loads the newest release, but jsDelivr tells
 the browser to keep that copy for 7 days, so a visitor can run an older release for up to a week.
@@ -186,7 +186,7 @@ an absolute URL from a server that sends CORS headers.
 
 `threenative.mjs` draws with the Three.js renderer. The same package also ships the full engine as
 a folder: the Wasm engine, its physics, and one entry file per package name that a generated project
-imports. The folder is `https://cdn.jsdelivr.net/npm/threenative@0.3.42/dist/engine/`.
+imports. The folder is `https://cdn.jsdelivr.net/npm/threenative@0.3.43/dist/engine/`.
 
 A page uses it through an import map, so the game code is the same code as in a generated project:
 `import { defineGame, Scene } from "@threenative/core"` and `import * as THREE from "three"`.
@@ -204,8 +204,8 @@ The content of `<script type="importmap">`, with two of its names:
 ```json
 {
   "imports": {
-    "three": "https://cdn.jsdelivr.net/npm/threenative@0.3.42/dist/engine/three.mjs",
-    "@threenative/core": "https://cdn.jsdelivr.net/npm/threenative@0.3.42/dist/engine/core.mjs"
+    "three": "https://cdn.jsdelivr.net/npm/threenative@0.3.43/dist/engine/three.mjs",
+    "@threenative/core": "https://cdn.jsdelivr.net/npm/threenative@0.3.43/dist/engine/core.mjs"
   }
 }
 ```
@@ -263,6 +263,9 @@ graphics API, and with the module blocked.
   update function. Keep the status line for failures only.
 - `dt`, and the times you give `ctx.after`, `ctx.every` and `ctx.tween`, are seconds of game time.
 - `telemetry: false` turns off error reports.
+- Loading the file declares the standalone route, because this page has no project and no
+  `threenative.config.ts`. Each `game.start()` warns `TN_CONFIG_STANDALONE` to say so. A page that
+  set `globalThis.__TN_INIT__` before the import keeps its own record.
 
 ## Next
 

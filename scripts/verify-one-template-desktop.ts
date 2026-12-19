@@ -121,6 +121,7 @@ export async function checkArchives(
     "@threenative/runtime-native": [
       "scripts/bundle-native-engine.mjs",
       "scripts/package-engine-desktop.mjs",
+      "scripts/project-config.mjs",
     ],
     "create-threenative": ["dist/index.js", "dist/threenative.js"],
   };

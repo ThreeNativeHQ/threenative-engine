@@ -9,6 +9,7 @@ import { read as readKTX2, write as writeKTX2 } from "ktx-parse";
 import { encodeToKTX2 } from "ktx2-encoder";
 import { PNG } from "pngjs";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { linkConfigLoader } from "../../../test-support/config-loader.js";
 import { buildFixtureGlb } from "../../../test-support/generate-fixture-model.js";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 import {
@@ -57,6 +58,8 @@ async function gameProject(prefix: string): Promise<string> {
     path.join(project, "node_modules/@threenative/core"),
   );
   await writeFile(path.join(project, "package.json"), '{"name":"ktx2-proof","type":"module"}\n');
+  await writeFile(path.join(project, "threenative.config.ts"), "export default {};\n");
+  await linkConfigLoader(project);
   await writeFile(
     path.join(project, "src/game.ts"),
     `import { defineGame } from "@threenative/core";

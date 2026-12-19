@@ -5,6 +5,8 @@
 //   P <0 press | 1 move | 2 release> <x> <y>   pointer event at a point in 0..1 of the window
 //   S                                print TN_PLAYER_STATE {frame,state}
 //   Q                                leave the frame loop
+// A `click` step presses and releases the left button at a viewport pixel; a wait step's
+// `untilResource` ends it on the tick its predicate holds (packages/playtest/src/runner/steps.ts).
 // Step semantics follow packages/playtest/src/runner/deviceRunner.ts.
 import { inspect } from "../../scripts/inspect-js-free.mjs";
 import { sample } from "./replay-player.mjs";
@@ -43,6 +45,8 @@ export async function driveScenario(scenario, bridge, { timeoutScale = 1 } = {})
   const before = await bridge.state();
   const tick = () => bridge.tick([...held]);
   for (const [index, step] of scenario.steps.entries()) {
+    if (step.kind !== undefined && !["wait", "input", "click"].includes(step.kind))
+      throw new Error(`TN_LOCKSTEP_STEP step ${index} kind ${step.kind}`);
     if (step.waitForResource !== undefined) {
       const { id, path } = step.waitForResource;
       const deadline = Date.now() + (step.timeoutMs ?? 60000) * timeoutScale;
@@ -52,14 +56,28 @@ export async function driveScenario(scenario, bridge, { timeoutScale = 1 } = {})
         if (Date.now() > deadline) throw new Error(`TN_LOCKSTEP_WAIT_TIMEOUT step ${index} ${id}.${path} last=${JSON.stringify(readPath(state, path))}`);
         await tick();
       }
+    } else if (step.kind === "click") {
+      const { width, height } = scenario.viewport ?? { width: 1280, height: 720 };
+      const [x, y] = [step.at.x / width, step.at.y / height];
+      await bridge.pointer(0, x, y, 1);
+      await tick();
+      await bridge.pointer(2, x, y, 0);
+      for (let frame = 1; frame < Math.max(1, step.waitTicks ?? 0); frame++) await tick();
+    } else if (step.untilResource !== undefined) {
+      const until = step.untilResource;
+      for (let frame = 0; frame < playtestStepWaitTicks(step); frame++) {
+        if (waitHolds(readPath(await bridge.state(), until.path), until)) break;
+        await tick();
+      }
     } else {
       if (step.pointerPosition !== undefined) {
         const previous = pointerButtons;
         pointerButtons = step.pointerPosition.buttons ?? pointerButtons;
-        if (pointerButtons !== 0) pointerHeld = true;
+        pointerHeld = pointerButtons !== 0;
         px = step.pointerPosition.x;
         py = step.pointerPosition.y;
-        await bridge.pointer(pointerButtons !== 0 && previous === 0 ? 0 : 1, px, py);
+        const kind = pointerButtons !== 0 && previous === 0 ? 0 : pointerButtons === 0 && previous !== 0 ? 2 : 1;
+        await bridge.pointer(kind, px, py, pointerButtons);
       }
       for (const key of keysOf(step.press)) held.add(key);
       const frames = Math.max(1, playtestStepHoldTicks(step,0) + playtestStepWaitTicks(step));
@@ -74,17 +92,26 @@ export async function driveScenario(scenario, bridge, { timeoutScale = 1 } = {})
     if (pointerHeld && step.release) {
       pointerButtons = 0;
       pointerHeld = false;
-      await bridge.pointer(2, px, py);
+      await bridge.pointer(2, px, py, 0);
     }
   }
   return { before, labels, after: await bridge.state() };
 }
 
-// The resource assertion forms the Midway scenarios use. Anything else is reported, never skipped.
-export function evaluateResources(scenario, run) {
+// A line the browser would show as a console error or a runtime diagnostic.
+const FAULT = /TypeError|ReferenceError|RangeError|Uncaught|panic|\bTN_[A-Z0-9_]*(FAILED|ERROR)\b|TN_SCRIPTW_(RENDER|OVERLAY):/;
+
+// The assertion forms the player's log and state can answer. Any other kind is an error, unless the
+// caller names it in `skip`: then it is reported as skipped, never passed silently.
+export const AUDIO = Symbol("audio");
+
+export function evaluateResources(scenario, run, { skip = [] } = {}) {
   const results = [];
-  const {world,audio=[],resources=[],...unsupported}=scenario.assert??{};
-  if(Object.keys(unsupported).length)throw new Error("TN_LOCKSTEP_ASSERT");
+  const {world,audio=[],resources=[],signals=[],diagnostics,...unsupported}=scenario.assert??{};
+  for (const kind of Object.keys(unsupported)) {
+    if (!skip.includes(kind)) throw new Error(`TN_LOCKSTEP_ASSERT ${kind}`);
+    results.push({ id: kind, pass: true, skipped: true });
+  }
   if(world){
     if(Object.keys(world).join()!=="seed"||run.seed===undefined)throw new Error("TN_LOCKSTEP_SEED");
     results.push({id:"world.seed",pass:world.seed===run.seed,got:run.seed});
@@ -97,14 +124,15 @@ export function evaluateResources(scenario, run) {
     results.push({id:cue,pass,got:times});
   }
   for (const assertion of resources) {
-    if(assertion.id!=="state"||!assertion.path||Object.keys(assertion).some(key=>!["id","path","changed","equals","atSteps"].includes(key))){
+    if(!["state","audio"].includes(assertion.id)||!assertion.path||Object.keys(assertion).some(key=>!["id","path","changed","equals","atSteps"].includes(key))){
       results.push({id:assertion.path,pass:false});continue;
     }
-    const resource = (state) => readPath(state, assertion.path);
+    const resource = (state) => readPath(assertion.id === "audio" ? state[AUDIO] : state, assertion.path);
     const checks = [];
     for (const at of assertion.atSteps ?? []) {
       const sample = run.labels.get(at.label);
-      checks.push({ id: `${assertion.path}@${at.label}`, pass: Object.hasOwn(at,"equals") && sample !== undefined && resource(sample)!==undefined && same(resource(sample), at.equals), got: sample === undefined ? "no sample" : resource(sample) });
+      const bounded = Object.hasOwn(at, "equals") || at.gte !== undefined || at.lte !== undefined;
+      checks.push({ id: `${assertion.path}@${at.label}`, pass: bounded && sample !== undefined && waitHolds(resource(sample), at), got: sample === undefined ? "no sample" : resource(sample) });
     }
     if (assertion.changed !== undefined) {
       const first = resource(run.before);
@@ -115,14 +143,24 @@ export function evaluateResources(scenario, run) {
     if (!checks.length) checks.push({ id: `${assertion.path} unsupported`, pass: false, got: Object.keys(assertion) });
     results.push(...checks);
   }
+  const log = run.log ?? [];
+  for (const { entity, name, maxCount = Number.POSITIVE_INFINITY, minCount = maxCount === Number.POSITIVE_INFINITY ? 1 : 0 } of signals) {
+    const count = log.filter((line) => line === `event ${entity} ${name}`).length;
+    results.push({ id: `signal ${entity}.${name}`, pass: count >= minCount && count <= maxCount, got: count });
+  }
+  if (diagnostics !== undefined) {
+    const faults = diagnostics.noConsoleErrors || diagnostics.noRuntimeDiagnostics ? log.filter((line) => FAULT.test(line)) : [];
+    const ready = !diagnostics.runtimeReady || log.some((line) => line.startsWith("TN_SCRIPTW_PRESENT "));
+    results.push({ id: "diagnostics", pass: !faults.length && ready, got: ready ? faults.slice(0, 5) : "never presented" });
+  }
   if(!results.length) throw new Error("TN_LOCKSTEP_ASSERT");
   return results;
 }
 
 /** Spawn the packaged player in lockstep and give driveScenario a bridge to it. */
-export async function runLockstep({ dir, scenario, env = {}, screenshot, beforeQuit }) {
+export async function runLockstep({ dir, scenario, env = {}, screenshot, beforeQuit, skip = [], jsFree = true }) {
   const binary=realpathSync(dir+"/tn-scriptw-player");
-  if(!inspect({binary,resources:dir}).jsFree)throw new Error("TN_REPLAY_PACKAGE");
+  if(jsFree&&!inspect({binary,resources:dir}).jsFree)throw new Error("TN_REPLAY_PACKAGE");
   const child = spawn(dir+"/play", [], {
     env: { ...process.env, ...env, TN_PLAYER_FRAMES:"2147483647", TN_PLAYER_DRIVER: "1", TN_PLAYER_CLOCK: scenario.awaitStartup===false?"frame-step":"fixed-step", TN_PLAYER_WARMUP:scenario.warmupFrames?String(scenario.warmupFrames):undefined, TN_PLAYER_SAMPLE_RESOURCES: "1", TN_UI_REDUCED_MOTION: "0", TN_SCRIPTW_WINDOW: `${scenario.viewport.width}x${scenario.viewport.height}` },
     timeout:1800000,killSignal:"SIGKILL",stdio: ["pipe", "pipe", "pipe"],
@@ -140,7 +178,8 @@ export async function runLockstep({ dir, scenario, env = {}, screenshot, beforeQ
   child.on("error",abort);
   child.stdin.on("error",abort);
   const timer=setInterval(()=>{
-    try{if(sample(child.pid,binary))samples++;}
+    // A WebKit HUD maps JavaScriptCore by design; only a JS-free package is held to no JS runtime.
+    try{if(jsFree?sample(child.pid,binary):realpathSync("/proc/"+child.pid+"/exe")===binary)samples++;}
     catch(e){if(e.code!=="ENOENT"&&e.code!=="ESRCH")abort(e);}
   },100);
   child.stdout.setEncoding("utf8").on("data", (chunk) => {
@@ -153,7 +192,11 @@ export async function runLockstep({ dir, scenario, env = {}, screenshot, beforeQ
       wake?.();
     }
   });
-  child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr = (stderr + chunk).slice(-4000); });
+  const faults = [];
+  child.stderr.setEncoding("utf8").on("data", (chunk) => {
+    stderr = (stderr + chunk).slice(-4000);
+    for (const line of chunk.split("\n")) if (FAULT.test(line)) faults.push(line);
+  });
   const closed=new Promise(resolve=>child.once("close",code=>{exited=code??-1;wake?.();resolve();}));
   const send = (line) => new Promise((resolve, reject) => {
     if (exited !== false) reject(new Error(`TN_LOCKSTEP_EXIT ${exited} ${stderr}`));
@@ -162,7 +205,7 @@ export async function runLockstep({ dir, scenario, env = {}, screenshot, beforeQ
   const bridge = {
     screenshot: name=>screenshot?.(child.pid,name),
     tick: (keys) => send(`T ${keys.join(",")}`),
-    pointer: (kind, x, y) => send(`P ${kind} ${x} ${y}`),
+    pointer: (kind, x, y, buttons) => send(buttons === undefined ? `P ${kind} ${x} ${y}` : `P ${kind} ${x} ${y} ${buttons}`),
     async state() {
       await send("S");
       while (!lines.length) {
@@ -172,7 +215,16 @@ export async function runLockstep({ dir, scenario, env = {}, screenshot, beforeQ
       const row=JSON.parse(lines.shift());
       if(row.state===undefined)throw new Error("TN_LOCKSTEP_STATE");
       seed=row.seed;
-      return row.state;
+      // The web \`audio\` resource: plays per cue so far. Cue lines precede this row on stdout.
+      const cues={};
+      const buses=new Map();
+      for(const line of log){
+        const [kind,name,mode]=line.split(" ");
+        if(kind==="TN_AUDIO_CUE")cues[name]=(cues[name]??0)+1;
+        else if(kind==="TN_AUDIO_BUS")mode==="gone"?buses.delete(name):buses.set(name,mode);
+      }
+      const silent=buses.size>0&&[...buses.values()].every(mode=>mode==="paused");
+      return {...row.state,[AUDIO]:{cues,silent}};
     },
   };
   try {
@@ -186,7 +238,7 @@ export async function runLockstep({ dir, scenario, env = {}, screenshot, beforeQ
       const [,cue,ms]=line.split(" ");
       return {cue,ms:Number(ms)};
     });
-    return { ...run, log, samples, stderr: () => stderr, results: evaluateResources(scenario,{...run,seed,audio}) };
+    return { ...run, log, samples, stderr: () => stderr, results: evaluateResources(scenario,{...run,seed,audio,log:[...log,...faults]},{skip}) };
   } catch(e){
     throw error??new Error(e.message+" "+log.filter(line=>line.startsWith("TN_PLAYER_POINTER")).join(" ")+" "+stderr,{cause:e});
   } finally {

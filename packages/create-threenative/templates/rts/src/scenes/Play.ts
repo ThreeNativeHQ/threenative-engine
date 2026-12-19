@@ -204,11 +204,13 @@ export class Play extends Scene<GameState, undefined> {
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
       isMobile(),
+      { sceneResources: ctx.sceneResources },
     );
     this.#sun = sun;
     // isMobile() arrives as an argument because src/render/ imports no framework package: the
     // platform decision is made here, in portable game code, exactly like createRandom.
     this.#post = setupPost(ctx.renderer, ctx.scene, ctx.camera, {
+      sceneResources: ctx.sceneResources,
       godraysLight: sun.key,
       mobile: isMobile(),
       software: ctx.renderer.softwareAdapter !== undefined,
@@ -321,7 +323,6 @@ export class Play extends Scene<GameState, undefined> {
     this.#drawnAt = -1;
     this.#materialLighting?.dispose();
     this.#materialLighting = undefined;
-    this.#post?.dispose();
     this.#post = undefined;
 
     onSceneIntent(() => undefined);

@@ -99,10 +99,6 @@ const UNSUPPORTED_AT_RULES: Readonly<Record<string, string>> = {
   "counter-style": "@counter-style is not in the Core profile",
 };
 
-const UNSUPPORTED_SELECTORS: readonly (readonly [RegExp, string, string])[] = [
-  [/:has\(/u, ":has()", ":has() is not in the Core selector profile"],
-];
-
 interface IPosition {
   readonly line: number;
   readonly column: number;
@@ -273,9 +269,6 @@ export function findNativeCssViolations(
         if (reason !== undefined && !motion?.offsets.has(offset)) add(offset, `@${at[1]}`, reason);
         stack.push({ declarations: /^@(font-face|page|property|counter-style)\b/u.test(prelude) });
       } else {
-        for (const [pattern, what, why] of UNSUPPORTED_SELECTORS) {
-          if (pattern.test(prelude)) add(offset, what, why);
-        }
         stack.push({ declarations: true });
       }
       start = i + 1;

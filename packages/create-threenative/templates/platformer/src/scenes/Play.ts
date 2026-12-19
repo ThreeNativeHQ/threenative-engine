@@ -85,7 +85,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     coyoteJumps: 0,
     dashes: 0,
     defeated: 0,
-    finished: false,
+    goalReached: false,
     gemTotal: GEMS.length,
     gems: 0,
     hearts: 3,
@@ -114,7 +114,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
    * only appears in `enter()` cannot be placed. That is what makes a stomp reproducible: the
    * walker is where the scenario put it, not where boot time left it.
    */
-  #post: ReturnType<typeof setupPost> | undefined;
   #environmentSample: IEnvironmentSample | undefined;
   #materialLighting: ReturnType<typeof createMaterialLighting> | undefined;
 
@@ -160,6 +159,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
       isMobile(),
+      { sceneResources: ctx.sceneResources },
     );
     // isMobile() arrives as an argument because src/render/ imports no framework package: the
     // platform decision is made here, in portable game code.
@@ -171,7 +171,8 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       software: ctx.renderer.softwareAdapter !== undefined,
     };
     let materialTier: QualityTier = "low";
-    this.#post = setupPost(ctx.renderer, ctx.scene, ctx.camera, {
+    setupPost(ctx.renderer, ctx.scene, ctx.camera, {
+      sceneResources: ctx.sceneResources,
       onTierChanged: (tier) => {
         materialTier = tier;
         this.#materialLighting?.setEnabled(materialLightingEnabled(tier, materialEnvironment));
@@ -254,7 +255,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     // flag's sway, the walkers' hop, the pickups' spin, the blink and the toasts keep running.
     let clock = 0;
     let toastUntil = 0;
-    let finished = false;
+    let goalReached = false;
     const state = ctx.state.getState();
     // Where load() or a scenario's setup left the fox; a `goto` keeps the run's last x.
     const spawn = fox.mesh.position.clone();
@@ -361,12 +362,12 @@ export class Play extends Scene<GameState, IPhysicsContext> {
         checkpoints.respawn(fox);
         toast("OUT OF HEARTS", 2.4);
       }
-      if (!finished && fox.mesh.position.x > stage.goalX - 0.8) {
-        finished = true;
+      if (!goalReached && fox.mesh.position.x > stage.goalX - 0.8) {
+        goalReached = true;
         emitPlaytestEvent({ entity: "game", name: "won" });
         toast("LEVEL CLEAR!", 6);
       }
-      if (!finished) elapsed += dt;
+      if (!goalReached) elapsed += dt;
       clock += dt;
       if (toastUntil !== 0 && clock > toastUntil) {
         toastUntil = 0;
@@ -384,7 +385,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       statePatch.coyoteJumps = fox.coyoteJumps;
       statePatch.dashes = fox.dashes;
       statePatch.defeated = defeated;
-      statePatch.finished = finished;
+      statePatch.goalReached = goalReached;
       statePatch.gems = gems;
       statePatch.hearts = checkpoints.hearts;
       statePatch.jumps = fox.jumps;
@@ -407,8 +408,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     this.#finishLoading = undefined;
     this.#materialLighting?.dispose();
     this.#materialLighting = undefined;
-    this.#post?.dispose();
-    this.#post = undefined;
     this.#environmentSample = undefined;
     super.exit(ctx);
   }

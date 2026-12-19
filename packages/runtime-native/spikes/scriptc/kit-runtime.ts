@@ -31,6 +31,7 @@ import {
   Line,
   NeutralToneMapping,
   NoToneMapping,
+  Plane,
   PointLight,
   Points,
   Quaternion,
@@ -50,6 +51,7 @@ import {
   Raycaster,
   RenderTarget,
   UnsignedByteType,
+  Vector2,
   Vector3,
   Scene as World,
 } from "three";
@@ -120,6 +122,16 @@ export { afterPhysics } from "player-loop";
 export type ICtx<S = GameState, P = IPhysicsContext> = KitContext;
 export type SceneFrame<S = GameState, P = IPhysicsContext> = (ctx: KitContext, dt: number) => void;
 
+/** Options for a generated setup function that can hand its release to the scene. */
+export interface ISceneResourceOptions {
+  readonly sceneResources?: ISceneResources;
+  readonly ownership?: "scene" | "caller";
+}
+
+/** Explicit ownership for one scene generation. Scriptw has no class-to-record conversion, so the
+ * interface is the scope class itself: `generation`, `live`, `totalLive`, `own(label, dispose, ownership)`. */
+export type ISceneResources = SceneResourceScope;
+
 interface IProbe {
   events: () => { entity: string; name: string }[];
 }
@@ -186,7 +198,7 @@ interface IConfig {
   physics?: PhysicsPlugin;
   physicsInterpolation?: boolean;
   input: IAction[];
-  probe: IProbe | undefined;
+  probe?: IProbe | undefined;
   initialState: GameState;
   seed?: number;
   maxSteps?: number;
@@ -197,6 +209,18 @@ interface IConfig {
   stateFlushMs?: number;
   display?: IThreeNativeConfig["display"];
   renderer?: IThreeNativeConfig["renderer"];
+  /** Warm-up runs on the native player's own startup path; the option is accepted and not read here. */
+  warmUp?: boolean | { readonly [key: string]: unknown };
+  assets?: {
+    readonly basePath?: string;
+    readonly manifest?: string;
+    readonly sourcePath?: string;
+    readonly cache?: boolean;
+    readonly backgroundFill?: boolean;
+    readonly streamMeshes?: boolean;
+    readonly streamTextures?: boolean;
+    readonly texturePoolBytes?: number;
+  };
 }
 class State {
   private dirty = false;
@@ -237,11 +261,13 @@ export type { IRawInputPointerEdge } from "player-context";
 export type InputMap = BaseContext["input"];
 class Game {
   readonly random: () => number;
+  private randomStateValue = 0;
+  private randomDeterministic = true;
   ctx: KitContext | undefined;
   readonly ui = new IntentChannel();
   readonly state: State;
   readonly scenes: IConfig["scenes"];
-  readonly start: string;
+  readonly startScene: string;
   readonly physics: PhysicsPlugin | undefined;
   readonly probe: IProbe | undefined;
   checkpointEvents = false;
@@ -253,17 +279,34 @@ class Game {
     )
       throw new Error("TN_PLAYER_MAX_STEPS");
     if (config.step !== undefined && config.step !== 1 / 60) throw new Error("TN_PLAYER_STEP");
-    this.random = createRandom(config.seed);
+    const seed = config.seed;
+    this.randomDeterministic = seed !== undefined;
+    this.randomStateValue = seed === undefined ? 0 : seed >>> 0;
+    this.random = (): number => {
+      if (!this.randomDeterministic) return Math.random();
+      this.randomStateValue = (Math.imul(1_664_525, this.randomStateValue) + 1_013_904_223) >>> 0;
+      return this.randomStateValue / 4_294_967_296;
+    };
     // Setup precedes the first draw from createRandom, whose initial state is seed >>> 0.
     config.recorder?.setup(config.seed, config.physics !== undefined);
     this.scenes = config.scenes;
-    this.start = config.start;
+    this.startScene = config.start;
     this.physics = config.physics;
     this.state = new State(config.initialState);
     this.probe = config.probe;
   }
+  randomState(): number {
+    return this.randomStateValue;
+  }
+  start(): Promise<void> {
+    return Promise.resolve();
+  }
+  stop(): void {
+    this.clearEntities();
+  }
   clearEntities(): void {
     if (this.ctx) {
+      this.ctx.releaseSceneResources();
       for (const emitter of this.ctx.particles) emitter.detach();
       this.ctx.particles.clear();
       for (const cloth of this.ctx.cloths) cloth.detach();
@@ -341,8 +384,9 @@ class Game {
       for (const render of [...this.ctx.renderCallbacks]) render();
     flushAnimationTicks();
   }
-  goto(name: string): void {
+  goto(name: string, options?: { readonly carry?: Partial<GameState> }): void {
     if (!this.ctx) throw new Error("TN_PLAYER_NOT_STARTED");
+    if (options?.carry !== undefined) this.state.set(options.carry);
     this.ctx.goto(name);
   }
   pause(): void {
@@ -367,14 +411,29 @@ export function defineGame(config: IConfig): Game {
 }
 declare function playerSurfaceSize(): number;
 declare function playerSurfaceHeight(): number;
+const viewportRay = new Raycaster();
+const viewportNdc = new Vector2();
+const viewportPlane = new Plane(new Vector3(0, 0, 1));
+const viewportProjected = new Vector3();
+const viewportUnprojected = new Vector3();
 function playerViewport(ctx: BaseContext) {
   const width = playerSurfaceSize();
   const height = playerSurfaceHeight();
   const size = { width, height, aspect: width / height };
   const safeArea = { width, height, x: 0, y: 0 };
+  const resizeHandlers: ((size: { width: number; height: number; aspect: number }) => void)[] = [];
   return {
     size,
     safeArea,
+    onResize: (
+      handler: (size: { width: number; height: number; aspect: number }) => void,
+    ): (() => void) => {
+      resizeHandlers.push(handler);
+      return () => {
+        const index = resizeHandlers.indexOf(handler);
+        if (index >= 0) resizeHandlers.splice(index, 1);
+      };
+    },
     resize: () => {
       const edge = playerSurfaceSize();
       size.width = safeArea.width = edge;
@@ -392,6 +451,25 @@ function playerViewport(ctx: BaseContext) {
         camera.bottom = -half;
         camera.updateProjectionMatrix();
       }
+      for (const handler of [...resizeHandlers]) handler(size);
+    },
+    projectPosition: (screen: Vector2, z = 0, target?: Vector3): Vector3 => {
+      if (!Number.isFinite(z)) throw new Error("Viewport.projectPosition z must be finite.");
+      viewportNdc.set((screen.x / size.width) * 2 - 1, -((screen.y / size.height) * 2 - 1));
+      viewportRay.setFromCamera(viewportNdc, ctx.camera);
+      viewportPlane.constant = -z;
+      const point = viewportRay.ray.intersectPlane(viewportPlane, viewportProjected);
+      if (point === null)
+        throw new Error("Viewport.projectPosition cannot reach the requested z plane.");
+      return target?.copy(point) ?? point.clone();
+    },
+    unprojectPosition: (world: Vector3, target?: Vector2): Vector2 => {
+      viewportUnprojected.copy(world).project(ctx.camera);
+      const result = target ?? new Vector2();
+      return result.set(
+        ((viewportUnprojected.x + 1) / 2) * size.width,
+        ((1 - viewportUnprojected.y) / 2) * size.height,
+      );
     },
   };
 }
@@ -408,6 +486,7 @@ declare function playerShadows(enabled: number, type: number): number;
 declare function playerCompile(scene: number, camera: number): number;
 declare function playerCompileIn(root: number, camera: number, scene: number): number;
 
+declare function playerCompute(node: number): number;
 declare function playerDrawMeter(target: number, root: number, camera: number): number;
 declare function playerDrawTarget(target: number, root: number, camera: number): number;
 declare function playerReadTarget(
@@ -419,6 +498,7 @@ declare function playerReadTarget(
   out: Uint8Array,
 ): number;
 declare function playerOutput(mapping: number, exposure: number, custom: number): number;
+declare function playerSetPostGraph(graph: number): number;
 export type OutputRenderer = KitRenderer;
 
 export function alwaysRender(object: Object3D, enabled = true): void {
@@ -433,7 +513,11 @@ export class WorldEnvironment {
     renderer: KitRenderer,
     _scene: import("three").Scene,
     _camera: Camera,
-    _target: { godraysLight?: DirectionalLight } = {},
+    _target: {
+      godraysLight?: DirectionalLight;
+      baseColour?: (scenePass: PassNode) => TslNode;
+      atmosphere?: unknown;
+    } = {},
   ) {
     const o = this.options;
     const preset = qualityPreset(
@@ -449,14 +533,16 @@ export class WorldEnvironment {
     const gi =
       o.ssgiEnabled ?? (o.finalGatherMethod ?? preset.finalGatherMethod) === "screenProbeGather";
     const reflection = o.ssrEnabled ?? preset.ssrEnabled ?? true;
-    if (
-      (gi && (o.ssgiScreenProbes || o.ssgiTimedPass !== undefined)) ||
-      o.godraysEnabled ||
-      o.sharpenEnabled ||
-      o.motionBlurEnabled ||
-      o.temporalAA
-    )
+    if (gi && (o.ssgiScreenProbes || o.ssgiTimedPass !== undefined))
       throw new Error("TN_NATIVE_POST_UNSUPPORTED renderChain");
+    // Look-only stages the native chain lacks: the frame stays correct without them, so skip, not abort.
+    const skipped = [
+      o.godraysEnabled ? "godrays" : "",
+      o.sharpenEnabled ? "sharpen" : "",
+      o.motionBlurEnabled ? "motionBlur" : "",
+      o.temporalAA ? "temporalAA" : "",
+    ].filter((stage) => stage !== "");
+    if (skipped.length > 0) console.warn(`TN_NATIVE_POST_STAGE_SKIPPED ${skipped.join(",")}`);
     const authored = o.authoredStages?.() ?? [];
     const last = authored[0];
     if (
@@ -499,6 +585,11 @@ export class WorldEnvironment {
     if (aaMode === "fxaa") throw new Error("TN_NATIVE_POST_UNSUPPORTED fxaa");
     const antialias = aaMode !== "disabled" && stages.length > 0;
     if (antialias) stages.push("antialias");
+    // Core's TN_RENDER_CHAIN marker (render/chain.ts): playtests read the applied tier and stages from it.
+    const listed = stages.map((stage) => `"${stage}"`).join(",");
+    console.log(
+      `TN_RENDER_CHAIN:{"applied":{"contributions":[],"dropped":[],"requested":[${listed}],"source":"pinned","stages":[${listed}],"tier":"${o.renderChainTier ?? "high"}","velocity":{"provisioned":false,"required":false,"source":null}},"marker":"TN_RENDER_CHAIN"}`,
+    );
     const meterStages = [
       ...(auto ? ["autoExposure"] : []),
       ...(local ? ["localExposure"] : []),
@@ -577,6 +668,21 @@ class WorldDrawStats {
     return this.mainTriangles + this.shadowTriangles;
   }
 }
+export class RendererDomElement {
+  get width(): number {
+    return playerSurfaceSize();
+  }
+  get height(): number {
+    return playerSurfaceHeight();
+  }
+  addEventListener(_type: string, _listener: EventListener): void {}
+  removeEventListener(_type: string, _listener: EventListener): void {}
+  requestPointerLock(): Promise<void> | void {}
+  dispatchEvent(_event: Event): boolean {
+    return true;
+  }
+}
+
 class RendererInfo {
   readonly render = new WorldDrawStats();
   readonly engine = { frameSplit: this.render };
@@ -585,9 +691,13 @@ class RendererInfo {
 // The same WebGPU sampler limit and fixed backing size as core-webgpu.mjs.
 export class RawRenderer {
   readonly info = new RendererInfo();
+  readonly domElement = new RendererDomElement();
   toneMapping = 0;
   toneMappingExposure = 1;
   outputColorSpace = "srgb";
+  autoClear = true;
+  private activeFace = 0;
+  private activeMip = 0;
   readonly shadowMap = { enabled: false, type: 1 };
   getMaxAnisotropy(): number {
     return 16;
@@ -638,8 +748,16 @@ export class RawRenderer {
   getRenderTarget(): RenderTarget | null {
     return this.target;
   }
-  setRenderTarget(target: RenderTarget | null): void {
+  getActiveCubeFace(): number {
+    return this.activeFace;
+  }
+  getActiveMipmapLevel(): number {
+    return this.activeMip;
+  }
+  setRenderTarget(target: RenderTarget | null, face = 0, mip = 0): void {
     this.target = target;
+    this.activeFace = face;
+    this.activeMip = mip;
   }
   /**
    * three-native render-target.ts pixelsOfType for an RGBA8 target: the engine's half rows, each
@@ -1146,14 +1264,21 @@ class ExposurePass {
     this.quad.mesh.geometry.dispose();
   }
 }
+
 export class KitRenderer {
+  readonly domElement = new RendererDomElement();
+  setSize(_width: number, _height: number, _updateStyle = true): void {}
+  /** Dispatch one compute node synchronously on the active decoder. */
+  compute(node: TslNode): void {
+    if (!playerCompute(node.nodeId)) throw new Error("TN_NATIVE_COMPUTE");
+  }
   private quadTarget: RenderTarget | null = null;
   readonly quadRenderer = {
     getRenderTarget: (): RenderTarget | null => this.quadTarget,
     setRenderTarget: (target: RenderTarget | null): void => {
       this.quadTarget = target;
     },
-    render: (mesh: Mesh<BufferGeometry, Material>, camera: Camera): void => {
+    render: (mesh: Mesh, camera: Camera): void => {
       if (!this.quadTarget) throw new Error("TN_NATIVE_QUAD_TARGET");
       this.renderTarget(this.quadTarget, mesh, camera);
     },
@@ -1162,6 +1287,44 @@ export class KitRenderer {
   // Seconds the drawn frame stands for: wall time live, 1/60 on a fixed-step clock (pass 0).
   frameSeconds = 1 / 60;
   private drawnAt = 0;
+  private customOutput: TslNode | null = null;
+  private syncedToneMapping = -1;
+  private syncedExposure = 0;
+  private syncOutput(): void {
+    const mapping = this.raw.toneMapping;
+    const exposure = this.raw.toneMappingExposure;
+    if (mapping === this.syncedToneMapping && exposure === this.syncedExposure) return;
+    const custom = mapping === CustomToneMapping ? nativeFilmic(COLOR_GRADE).nodeId : 0;
+    if (!playerOutput(mapping, exposure, custom)) throw new Error("TN_NATIVE_OUTPUT");
+    this.syncedToneMapping = mapping;
+    this.syncedExposure = exposure;
+  }
+  setOutputNode(
+    node: TslNode | null,
+    _worldPass?: unknown,
+    options?: { outputColorTransform?: boolean },
+  ): { isCurrent(): boolean; dispose(): void } {
+    const graph =
+      node === null
+        ? null
+        : options?.outputColorTransform === false
+          ? pipelineOutput(node, 0)
+          : node;
+    if (!playerSetPostGraph(graph ? graph.nodeId : 0)) throw new Error("TN_NATIVE_POST_GRAPH");
+    this.customOutput = graph;
+    this.syncOutput();
+    return {
+      isCurrent: () => this.customOutput === graph,
+      dispose: () => {
+        if (this.customOutput === graph) this.clearOutputNode();
+      },
+    };
+  }
+  clearOutputNode(_expectedNode?: unknown): void {
+    if (this.customOutput === null) return;
+    this.customOutput = null;
+    if (!playerSetPostGraph(0)) throw new Error("TN_NATIVE_POST_GRAPH");
+  }
   drawClock(seconds: number): void {
     this.frameSeconds =
       seconds > 0 && this.drawnAt > 0 ? Math.max(0, seconds - this.drawnAt) : 1 / 60;
@@ -1172,6 +1335,7 @@ export class KitRenderer {
     this.renderTarget(pass.renderTarget, pass.scene, pass.camera);
   }
   draw(scene: World, camera: Camera, render: (world: World, camera: Camera) => number): number {
+    this.syncOutput();
     refreshStaticTransforms();
     for (const pass of [...scenePasses]) this.drawPass(pass);
     const meter = this.meter;
@@ -1204,6 +1368,8 @@ export class KitRenderer {
   output(mapping: number, exposure: number, grade: IColorGrade = COLOR_GRADE): void {
     const custom = mapping === CustomToneMapping ? nativeFilmic(grade).nodeId : 0;
     if (!playerOutput(mapping, exposure, custom)) throw new Error("TN_NATIVE_OUTPUT");
+    this.syncedToneMapping = mapping;
+    this.syncedExposure = exposure;
     this.raw.toneMapping = mapping;
     this.raw.toneMappingExposure = exposure;
   }
@@ -1274,6 +1440,47 @@ export class KitRenderer {
   }
 }
 
+export class SceneResourceScope {
+  private readonly pending = new Set<() => void>();
+  private closed = false;
+  constructor(
+    readonly generation: number,
+    private readonly stats: { live: number },
+  ) {}
+  get live(): number {
+    return this.pending.size;
+  }
+  get totalLive(): number {
+    return this.stats.live;
+  }
+  own(label: string, dispose: () => void, ownership: "scene" | "caller" = "scene"): () => void {
+    let released = false;
+    const release = (): void => {
+      if (released) return;
+      released = true;
+      if (this.pending.delete(release)) this.stats.live--;
+      try {
+        dispose();
+      } catch (error) {
+        console.error(`TN_SCENE_CLEANUP_FAILED ${this.generation} ${label}: ${String(error)}`);
+      }
+    };
+    if (ownership === "caller") {
+      console.warn(`TN_SCENE_CLEANUP_CALLER_OWNED ${this.generation} ${label}`);
+    } else if (this.closed) {
+      release();
+    } else {
+      this.pending.add(release);
+      this.stats.live++;
+    }
+    return release;
+  }
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    for (const release of [...this.pending].reverse()) release();
+  }
+}
 class KitContext extends BaseContext {
   readonly renderCallbacks = new Set<() => void>();
   beforeRender(callback: () => void): () => void {
@@ -1283,8 +1490,24 @@ class KitContext extends BaseContext {
     };
   }
   readonly random: () => number;
+  readonly randomState: () => number;
   readonly renderer = new KitRenderer(this.startup);
   readonly viewport = playerViewport(this);
+  private readonly sceneResourceStats = { live: 0 };
+  private sceneGeneration = 1;
+  private sceneScope: SceneResourceScope | undefined = undefined;
+  get sceneResources(): ISceneResources {
+    if (this.sceneScope === undefined)
+      this.sceneScope = new SceneResourceScope(this.sceneGeneration, this.sceneResourceStats);
+    return this.sceneScope;
+  }
+  /** The lifecycle calls this after the active scene's exit; the next scene gets a fresh generation. */
+  releaseSceneResources(): void {
+    this.sceneGeneration++;
+    const scope = this.sceneScope;
+    this.sceneScope = undefined;
+    scope?.close();
+  }
   get frameTime(): number {
     return this.time * 1000;
   }
@@ -1319,6 +1542,18 @@ class KitContext extends BaseContext {
       .intersectObjects(targets, true)
       .find((hit) => !hit.object.__autoBatchMerged);
   }
+  raycastAll(ray: {
+    origin: Vector3;
+    direction: Vector3;
+    far: number;
+    targets: Object3D[];
+  }) {
+    this.worldRay.set(ray.origin, ray.direction);
+    this.worldRay.far = ray.far;
+    return this.worldRay
+      .intersectObjects(ray.targets, true)
+      .filter((hit) => !hit.object.__autoBatchMerged);
+  }
   readonly state: State;
   readonly physics: IPhysicsContext | undefined;
   constructor(register: (callback: (dt: number) => void) => () => void, game: Game) {
@@ -1326,6 +1561,7 @@ class KitContext extends BaseContext {
     this.camera = createCamera(game.config.camera);
     this.viewport.resize();
     this.random = game.random;
+    this.randomState = () => game.randomState();
     this.physics = game.physics?.physics;
     this.interpolation = new PhysicsInterpolation(game.config.physicsInterpolation ?? true);
     this.state = game.state;

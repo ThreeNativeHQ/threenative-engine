@@ -1,4 +1,5 @@
 // Generated for you. This is ordinary Three.js; tune the sun and fill for your snow.
+import type { ISceneResourceOptions } from "@threenative/core";
 import { Color, DirectionalLight, HemisphereLight, PCFShadowMap, type Scene, Vector3 } from "three";
 import { palette } from "./palette.js";
 
@@ -10,7 +11,11 @@ export interface ISnowLights {
   readonly sun: DirectionalLight;
 }
 
-export function setupLighting(scene: Scene, renderer: ShadowRenderer): ISnowLights {
+export function setupLighting(
+  scene: Scene,
+  renderer: ShadowRenderer,
+  options: ISceneResourceOptions = {},
+): ISnowLights {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
   // Bright sky above, a cool grey bounce from the snow below.
@@ -39,6 +44,28 @@ export function setupLighting(scene: Scene, renderer: ShadowRenderer): ISnowLigh
   fill.position.set(8, 6, 15);
   scene.add(fill);
 
+  if (options.sceneResources !== undefined) {
+    const disposeSun = sun.dispose.bind(sun);
+    const sunTarget = sun.target;
+    sun.dispose = options.sceneResources.own(
+      "lighting",
+      () => {
+        sun.removeFromParent();
+        sunTarget.removeFromParent();
+        disposeSun();
+      },
+      options.ownership,
+    );
+    const disposeFill = fill.dispose.bind(fill);
+    fill.dispose = options.sceneResources.own(
+      "lighting",
+      () => {
+        fill.removeFromParent();
+        disposeFill();
+      },
+      options.ownership,
+    );
+  }
   return {
     sun,
     update(target, storm) {

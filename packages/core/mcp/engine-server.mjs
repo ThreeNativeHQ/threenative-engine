@@ -710,11 +710,14 @@ var ENGINE_MCP_TOOL_NAMES = [
 var DEFAULT_MANIFEST_FILE = "capabilities.json";
 var STOP_WORDS = /* @__PURE__ */ new Set([
   "a",
+  "able",
+  "about",
   "add",
   "after",
   "again",
   "all",
   "also",
+  "am",
   "an",
   "and",
   "any",
@@ -731,18 +734,24 @@ var STOP_WORDS = /* @__PURE__ */ new Set([
   "but",
   "by",
   "can",
+  "could",
   "create",
+  "did",
   "do",
   "does",
+  "doing",
+  "done",
   "each",
   "either",
   "else",
   "every",
+  "everywhere",
   "for",
   "from",
   "game",
   "get",
   "give",
+  "got",
   "had",
   "has",
   "have",
@@ -753,13 +762,19 @@ var STOP_WORDS = /* @__PURE__ */ new Set([
   "is",
   "it",
   "its",
+  "just",
   "keep",
+  "know",
   "let",
+  "like",
+  "lot",
   "made",
   "make",
   "may",
+  "me",
   "might",
   "must",
+  "need",
   "no",
   "nor",
   "not",
@@ -772,8 +787,10 @@ var STOP_WORDS = /* @__PURE__ */ new Set([
   "other",
   "our",
   "own",
+  "please",
   "put",
   "rather",
+  "really",
   "same",
   "shall",
   "should",
@@ -783,6 +800,7 @@ var STOP_WORDS = /* @__PURE__ */ new Set([
   "such",
   "take",
   "than",
+  "that",
   "their",
   "them",
   "then",
@@ -795,6 +813,7 @@ var STOP_WORDS = /* @__PURE__ */ new Set([
   "thus",
   "to",
   "too",
+  "us",
   "use",
   "very",
   "was",
@@ -947,6 +966,56 @@ function tokens(value) {
   }
   return cached;
 }
+var USER_QUERY_SYNONYMS = [
+  ["hero", "character player"],
+  ["rival", "enemy"],
+  ["leap", "jump"],
+  ["twice", "double"],
+  ["lives", "health score hud"],
+  ["heart", "health hud"],
+  ["box", "crate prop body"],
+  ["tumble", "roll"],
+  ["rifle", "gun"],
+  ["shoot", "fire gun"],
+  ["shotgun", "pellet"],
+  ["bullet", "hitscan shot"],
+  ["detect", "query find"],
+  ["view", "camera fov"],
+  ["zoom", "fov"],
+  ["wheel", "suspension traction tyre"],
+  ["tire", "exhaust trail"],
+  ["skid", "spray exhaust trail"],
+  ["circuit", "path curve"],
+  ["cruise", "patrol follow"],
+  ["swoosh", "arc trail"],
+  ["dirt", "dust ground"],
+  ["boots", "foot"],
+  ["jog", "walk run"],
+  ["sprint", "run"],
+  ["raindrop", "rain drop fall"],
+  ["loud", "sound audio"],
+  ["lightning", "lightning thunder storm"],
+  ["pond", "pool water"]
+];
+var SYNONYM_WEIGHT = 0.9;
+var QUERY_SYNONYMS = /* @__PURE__ */ new Map();
+for (const [from, to] of USER_QUERY_SYNONYMS) {
+  const [key] = capabilitySituationTokens(from);
+  if (key === void 0) continue;
+  const derived = capabilitySituationTokens(to);
+  if (derived.length === 0) continue;
+  QUERY_SYNONYMS.set(key, [.../* @__PURE__ */ new Set([...QUERY_SYNONYMS.get(key) ?? [], ...derived])]);
+}
+function capabilityQuerySynonyms(words) {
+  const authored = new Set(words);
+  const synonyms = /* @__PURE__ */ new Set();
+  for (const word of words) {
+    for (const synonym of QUERY_SYNONYMS.get(word) ?? []) {
+      if (!authored.has(synonym)) synonyms.add(synonym);
+    }
+  }
+  return [...synonyms];
+}
 function lexicalIndex(rows2, fieldsOf, boosts) {
   const fields = rows2.map(
     (row) => fieldsOf(row).map((phrases) => phrases.map((text2) => ({ text: text2, words: tokens(text2) })))
@@ -988,11 +1057,16 @@ function hasTokenSubsequence(haystack, needle) {
     (word, start) => word === needle[0] && needle.every((part, offset) => haystack[start + offset] === part)
   );
 }
-function lexicalQuery(words, idf, maxWeight = Number.POSITIVE_INFINITY) {
+function lexicalQuery(words, idf, maxWeight = Number.POSITIVE_INFINITY, synonyms = []) {
   const weights = new Map(
     [...new Set(words)].map((word) => [word, Math.min(idf.get(word) ?? 2, maxWeight)])
   );
   const total = [...weights.values()].reduce((sum, weight) => sum + weight, 0);
+  for (const synonym of synonyms) {
+    if (!weights.has(synonym)) {
+      weights.set(synonym, Math.min(idf.get(synonym) ?? 2, maxWeight) * SYNONYM_WEIGHT);
+    }
+  }
   return { total, weights, words };
 }
 function scoreField(phrase, query) {
@@ -1038,7 +1112,7 @@ function bm25f(query, fields, clauses = []) {
     score += weight * saturate(tf);
   }
   if (matched === 0) return 0;
-  let coverage = matched / query.total;
+  let coverage = query.total === 0 ? 0 : Math.min(1, matched / query.total);
   for (const clause of clauses) {
     let clauseMatched = 0;
     let count = 0;
@@ -1047,7 +1121,12 @@ function bm25f(query, fields, clauses = []) {
       clauseMatched += weight;
       count += 1;
     }
-    if (count > 1) coverage = Math.max(coverage, 0.55 * (clauseMatched / clause.total));
+    if (count > 1) {
+      coverage = Math.max(
+        coverage,
+        clause.total === 0 ? 0 : Math.min(1, 0.55 * (clauseMatched / clause.total))
+      );
+    }
   }
   const evidence = 1 - 0.25 * Math.exp(-matched / 5);
   return score / matched * coverage ** 0.65 * evidence;
@@ -1081,10 +1160,12 @@ function capabilityQuery(situation, idf, scope) {
     const qualified = /^([A-Z][\w$]*)\./u.exec(identifier)?.[1];
     if (qualified !== void 0) verbatim.add(qualified);
   }
+  const queryWords = tokens(situation);
+  const queryFor = (words) => lexicalQuery(words, idf, CAPABILITY_IDF_LIMIT, capabilityQuerySynonyms(words));
   return {
-    ...lexicalQuery(tokens(situation), idf, CAPABILITY_IDF_LIMIT),
+    ...queryFor(queryWords),
     clauses,
-    clauseQueries: clauses.length < 2 ? [] : clauses.map((clause) => lexicalQuery(tokens(clause), idf, CAPABILITY_IDF_LIMIT)).filter((clause) => clause.weights.size > 1),
+    clauseQueries: clauses.length < 2 ? [] : clauses.map((clause) => queryFor(tokens(clause))).filter((clause) => clause.weights.size > 1),
     names: spelledNames(situation),
     nameWords: nameWords(situation),
     normalised: normaliseName(situation),
@@ -1819,7 +1900,7 @@ async function handleLine(line2, manifestFile) {
         capabilities: { tools: { listChanged: false } },
         instructions: AUTHORING_INSTRUCTIONS,
         protocolVersion: "2025-06-18",
-        serverInfo: { name: "threenative-engine-mcp", version: "0.2.42" }
+        serverInfo: { name: "threenative-engine-mcp", version: "0.2.43" }
       });
     }
     if (request.method === "tools/list") {

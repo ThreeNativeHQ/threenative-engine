@@ -65,6 +65,7 @@ import {
   validateRegistry,
   validateReport,
 } from "../conformance/run-conformance.mjs";
+import { linkConfigLoader } from "../../../test-support/config-loader.ts";
 import { SDL3_ANDROID_VERSION } from "../scripts/package-android.mjs";
 import {
   buildAndroidConformanceAsset,
@@ -389,6 +390,36 @@ test("the runner applies an active target exclusion before native prerequisites"
   }
 });
 
+test("--only-tests reports every unselected row as not selected, including unimplemented rows", () => {
+  // Both shards used to mark an unimplemented registry row as "Registry row is not implemented",
+  // so merge-reports.mjs saw two shards carrying that row and failed closed as an overlap.
+  const dir = makeTempDirSync("threenative-shard-selection-");
+  try {
+    const out = join(dir, "report.json");
+    const proc = run([
+      "--target",
+      "android-hardware",
+      "--device",
+      "unavailable",
+      "--only-tests",
+      "01-basic-cube",
+      "--out",
+      out,
+    ]);
+    assert.equal(proc.status, 2, proc.stderr || proc.stdout);
+    const report = JSON.parse(readFileSync(out, "utf8"));
+    const selected = report.results.find(({ id }) => id === "01-basic-cube");
+    assert.notEqual(selected?.blockedReason, "Not selected by this bounded execution run.");
+    for (const id of ["100-world-field-hash", "99-scroll-input"]) {
+      const row = report.results.find((entry) => entry.id === id);
+      assert.equal(row?.status, "blocked");
+      assert.equal(row?.blockedReason, "Not selected by this bounded execution run.");
+    }
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
 test("both parity ledgers compute their exit cell with the runner's own rule", async () => {
   // The workflow used to restate the rule inline, and the copy knew only `fail` and `blocked`. A
   // report whose Android multitouch proof failed was therefore written down as exit 2 while the
@@ -681,12 +712,14 @@ test("a uniform owned web capture fails the row and retains its receipt", () => 
   }
 });
 
-test("an owned-engine row whose scene needs an unbound import fails at the bundle, not as a pass", () => {
+test("an owned-engine row whose scene needs an unbound import fails at the bundle, not as a pass", async () => {
   const dir = makeTempDirSync("threenative-owned-conformance-");
   try {
     const id = projectId({ root: dir });
     const out = join(dir, "owned-report.json");
-    writeFileSync(join(dir, "package.json"), JSON.stringify({ threenative: { nativeEntry: "fixture.js" } }));
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "owned-conformance-fixture", threenative: { nativeEntry: "fixture.js" } }));
+    writeFileSync(join(dir, "threenative.config.ts"), "export default {};\n");
+    await linkConfigLoader(dir);
     writeFileSync(join(dir, "fixture.js"), 'import { UnboundFixture } from "three"; export default UnboundFixture;\n');
     mkdirSync(join(dir, "web"));
     writeFileSync(join(dir, `web/${id}.png`), PNG.sync.write(new PNG({ width: 2, height: 2 })));
@@ -706,14 +739,20 @@ test("an owned-engine row whose scene needs an unbound import fails at the bundl
   }
 }, 240_000);
 
-test("project mode resolves the configured native entry and dry-bundles only that project", () => {
+test("project mode resolves the configured native entry and dry-bundles only that project", async () => {
   const dir = makeTempDirSync("threenative-parity-project-");
   try {
     mkdirSync(join(dir, "src"));
     writeFileSync(
       join(dir, "package.json"),
-      JSON.stringify({ threenative: { nativeEntry: "src/portable.ts" } }),
+      JSON.stringify({ name: "parity-project", threenative: { nativeEntry: "src/portable.ts" } }),
     );
+    writeFileSync(
+      join(dir, "threenative.config.ts"),
+      "export default {};\n",
+    );
+    // The scene's init record comes from a config the project's own create-threenative loads.
+    await linkConfigLoader(dir);
     writeFileSync(
       join(dir, "src/portable.ts"),
       "const isDev = import.meta.env?.DEV === true; export default { ctx: null, async start() { this.ctx = { renderer: { isDev }, scene: {}, camera: {} }; } };\n",
@@ -1007,7 +1046,7 @@ test("a leaked rotation lock is reset rather than restored back onto the device"
 test("Android rows uninstall the test package before each large debug APK install", () => {
   const source = readFileSync(runner, "utf8");
   assert.match(source, /androidArgs\(serial, "uninstall", APP_ID\)/u);
-  assert.match(source, /await wait\(2_000\);\s+const install/u);
+  assert.match(source, /await wait\(250\);\s+const install/u);
   assert.match(source, /freshInstall: true/u);
 });
 
@@ -1446,7 +1485,7 @@ test("native workflow runs the complete checksum-locked Android emulator parity 
 
 test("parity lanes restore workspace imports before conformance bundling", () => {
   const workflow = readFileSync(join(root, "../../.github/workflows/native-platforms.yml"), "utf8");
-  for (const name of ["android-emulator-parity", "desktop-parity"]) {
+  for (const name of ["android-parity-shards", "desktop-parity-shards"]) {
     const start = workflow.indexOf(`  ${name}:\n`);
     assert.ok(start >= 0, `missing parity lane: ${name}`);
     const tail = workflow.slice(start + `  ${name}:\n`.length);
@@ -1836,7 +1875,7 @@ test("a timeout preserves its primary error when compiler cleanup also fails", a
   } finally { rmSync(fixture.dir, { recursive: true, force: true }); }
 });
 
-for (const invalid of [false, true]) test(`the compiler service closes after terminal ${invalid ? "error" : "success"}`, () => {
+for (const invalid of [false, true]) test(`the compiler service closes after terminal ${invalid ? "error" : "success"}`, async () => {
   const dir = makeTempDirSync("threenative-service-cleanup-");
   const events = join(dir, "service-events.jsonl");
   const observer = join(dir, "observer.cjs");
@@ -1844,10 +1883,11 @@ for (const invalid of [false, true]) test(`the compiler service closes after ter
 const cp = require('node:child_process');
 const {appendFileSync} = require('node:fs');
 const {syncBuiltinESMExports} = require('node:module');
+const {isMainThread} = require('node:worker_threads');
 const original = cp.spawn;
 cp.spawn = function(command, args, options) {
   const child = original.apply(this, arguments);
-  if (args?.some(value => String(value).startsWith('--service='))) {
+  if (isMainThread && args?.some(value => String(value).startsWith('--service='))) {
     appendFileSync(${JSON.stringify(events)}, JSON.stringify({phase:'start',pid:child.pid})+'\\n');
     // Keep this test's observer alive until close: a missing terminal stop must be detected.
     child.unref = () => child;
@@ -1857,7 +1897,9 @@ cp.spawn = function(command, args, options) {
 };
 syncBuiltinESMExports();
 `);
-  writeFileSync(join(dir, "package.json"), JSON.stringify({ threenative: { nativeEntry: "game.ts" } }));
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "service-cleanup-fixture", threenative: { nativeEntry: "game.ts" } }));
+  writeFileSync(join(dir, "threenative.config.ts"), "export default {};\n");
+  await linkConfigLoader(dir);
   writeFileSync(join(dir, "game.ts"), invalid ? 'import missing from "cleanup-missing-package"; export default missing;' : 'export default { start() {} };');
   try {
     const proc = run(["--dry-run", "--project", dir, "--out", join(dir, "report.json")], {

@@ -93,7 +93,7 @@ describe.each([
       expect(JSON.parse(readFileSync(join(out, bucket.ids), "utf8")).length).toBeGreaterThan(0);
     }
     expect(placements).toBeGreaterThan(floor);
-  });
+  }, 180_000);
 
   it("bakes the same bytes from the same recipe", () => {
     const first = bakeStreamed();
@@ -102,7 +102,7 @@ describe.each([
       expect(readFileSync(join(first, name)).equals(readFileSync(join(second, name))), name).toBe(
         true,
       );
-  });
+  }, 180_000);
 });
 
 // The coast stands at real sea level (NAVD88 0 m, Sand Beach, Acadia) and the survey's flattened

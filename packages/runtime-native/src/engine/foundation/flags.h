@@ -74,11 +74,13 @@ inline constexpr Flag BenchLaunchMs{"TN_BENCH_LAUNCH_MS", Read::Live};
 inline constexpr Flag PlaytestMailboxRoot{"TN_PLAYTEST_MAILBOX_ROOT", Read::Live};
 inline constexpr Flag NativeAssetPackage{"TN_NATIVE_ASSET_PACKAGE", Read::Live};
 inline constexpr Flag NativeJsMath{"TN_NATIVE_JS_MATH", Read::Live};
+inline constexpr Flag AssetMemo{"TN_ASSET_MEMO", Read::Live};
 inline constexpr Flag Debug{"TN_DEBUG", Read::Live};
 inline constexpr Flag DebugStress{"TN_DEBUG_STRESS", Read::Live};
 inline constexpr Flag DebugMax{"TN_DEBUG_MAX", Read::Live};
 inline constexpr Flag PlayerCrossings{"TN_PLAYER_CROSSINGS", Read::Live};
 inline constexpr Flag FrameSpans{"TN_FRAME_SPANS", Read::Live};
+inline constexpr Flag AssetTrace{"TN_ASSET_TRACE", Read::Live};  // PRD-991: core's opt-in TN_ASSET records
 inline constexpr Flag EngineCost{"TN_ENGINE_COST", Read::Live};
 inline constexpr Flag UiRenderer{"TN_UI_RENDERER", Read::Live};
 inline constexpr Flag JsCpuProfileStartFrame{"TN_JS_CPU_PROFILE_START_FRAME", Read::Once};

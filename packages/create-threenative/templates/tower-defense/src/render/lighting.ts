@@ -5,6 +5,7 @@
 // cool sky-to-moss hemisphere that keeps the shaded sides from going black, and a faint cold rim from
 // behind that separates the towers from the slab. The photographed sky in `sky.ts` is the fourth
 // source: it is what metal reflects.
+import type { ISceneResourceOptions } from "@threenative/core";
 import { Color, DirectionalLight, HemisphereLight, PCFShadowMap, type Scene, Vector3 } from "three";
 
 type ShadowRenderer = { shadowMap: { enabled: boolean; type: number } };
@@ -13,6 +14,7 @@ export function setupLighting(
   scene: Scene,
   renderer: ShadowRenderer,
   mobile = false,
+  options: ISceneResourceOptions = {},
 ): { key: DirectionalLight } {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
@@ -40,6 +42,26 @@ export function setupLighting(
   scene.add(rim);
   // The key light is returned because `WorldEnvironment`'s godrays stage raymarches against its
   // shadow map, so `setupPost` needs the light itself.
+  if (options.sceneResources !== undefined) {
+    const disposeKey = key.dispose.bind(key);
+    key.dispose = options.sceneResources.own(
+      "lighting",
+      () => {
+        key.removeFromParent();
+        disposeKey();
+      },
+      options.ownership,
+    );
+    const disposeRim = rim.dispose.bind(rim);
+    rim.dispose = options.sceneResources.own(
+      "lighting",
+      () => {
+        rim.removeFromParent();
+        disposeRim();
+      },
+      options.ownership,
+    );
+  }
   return { key };
 }
 

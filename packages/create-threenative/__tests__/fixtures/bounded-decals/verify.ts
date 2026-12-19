@@ -68,11 +68,25 @@ if (!process.argv.includes("--build-only")) {
       join(directory, "report.json"),
       `${JSON.stringify({ sourceSha, ...report }, null, 2)}\n`,
     );
-    const last = report.observations?.console
-      .filter((entry) => entry.text.startsWith("TN_DECAL_FIXTURE:"))
-      .at(-1);
+    // Read the final component snapshot the bridge recorded after the last step. The console
+    // fixture line is only printed every 30 frames, so on a fast run it can still describe the
+    // scene before the teardown or fade input and misreport a qualified scenario.
+    const components = report.observations?.components?.decals;
     const measurement =
-      last === undefined ? undefined : JSON.parse(last.text.slice("TN_DECAL_FIXTURE:".length));
+      components === undefined
+        ? undefined
+        : (Object.fromEntries(
+            Object.entries(components).map(([field, value]) => [field, value.after]),
+          ) as {
+            active: number;
+            capacity: number;
+            created: number;
+            geometryBytes: number;
+            maxDrawCalls: number;
+            motionError: number;
+            lodHit: boolean;
+            renderTriangles: number;
+          });
     const screenshot = join(directory, "after.png");
     const screenshotPresent = await stat(screenshot)
       .then((file) => file.size > 0)

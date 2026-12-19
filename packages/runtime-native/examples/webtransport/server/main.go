@@ -42,6 +42,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gorilla/websocket"
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 	"github.com/quic-go/webtransport-go"
@@ -325,7 +326,7 @@ func run(opts *options) error {
 				log.Printf("game: handshake rejected: %v", err)
 				return
 			}
-			log.Printf("game: player connected player=%s session=%s", ready.PlayerID, ready.SessionID)
+			log.Printf("game: player connected player=%s session=%s transport=%s", ready.PlayerID, ready.SessionID, ready.Transport)
 			if err := ServeReferenceGame(session.Context(), ready, simulation); err != nil &&
 				session.Context().Err() == nil && !errors.Is(err, context.Canceled) {
 				log.Printf("game: player session ended player=%s session=%s: %v", ready.PlayerID, ready.SessionID, err)
@@ -335,8 +336,55 @@ func run(opts *options) error {
 
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(packetConn) }()
-	fmt.Printf("LISTENING udp=%s admin=%s room=%s path=%s,%s\n",
-		packetConn.LocalAddr(), adminListener.Addr(), opts.room, echoPath, gamePath)
+
+	// PRD-988: the same port and path also answer over a TLS TCP WebSocket for networks
+	// that block UDP. TCP and UDP port spaces are separate, so the listener takes the port
+	// the UDP socket actually bound: --listen host:0 still announces one usable
+	// host:port for both transports.
+	udpLocal, ok := packetConn.LocalAddr().(*net.UDPAddr)
+	if !ok {
+		return fmt.Errorf("UDP listener reported %s, want a UDP address", packetConn.LocalAddr())
+	}
+	wsListener, err := net.ListenTCP("tcp", &net.TCPAddr{IP: udpLocal.IP, Port: udpLocal.Port})
+	if err != nil {
+		return fmt.Errorf("binding the WebSocket TCP listener on port %d: %w", udpLocal.Port, err)
+	}
+	wsUpgrader := websocket.Upgrader{CheckOrigin: originChecker(opts.allowOrigins)}
+	wsMux := http.NewServeMux()
+	wsMux.HandleFunc(gamePath, func(w http.ResponseWriter, r *http.Request) {
+		conn, err := wsUpgrader.Upgrade(w, r, nil)
+		if err != nil {
+			log.Printf("game: websocket upgrade rejected: %v", err)
+			return
+		}
+		go func() {
+			ready, binder, err := ServeGameWebSocket(conn, gameConfig)
+			if err != nil {
+				log.Printf("game: websocket handshake rejected: %v", err)
+				_ = conn.Close()
+				return
+			}
+			log.Printf("game: player connected player=%s session=%s transport=%s", ready.PlayerID, ready.SessionID, ready.Transport)
+			if err := ServeWebSocketGame(context.Background(), conn, ready, binder, simulation); err != nil &&
+				!errors.Is(err, context.Canceled) {
+				log.Printf("game: player session ended player=%s session=%s: %v", ready.PlayerID, ready.SessionID, err)
+			}
+			_ = conn.Close()
+		}()
+	})
+	wsServer := &http.Server{
+		Handler:           wsMux,
+		TLSConfig:         tlsConf.Clone(),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	go func() {
+		if err := wsServer.ServeTLS(wsListener, "", ""); err != nil &&
+			!errors.Is(err, http.ErrServerClosed) {
+			log.Printf("game: websocket listener stopped: %v", err)
+		}
+	}()
+	fmt.Printf("LISTENING udp=%s admin=%s room=%s path=%s,%s tcp=%s\n",
+		packetConn.LocalAddr(), adminListener.Addr(), opts.room, echoPath, gamePath, wsListener.Addr())
 
 	select {
 	case err := <-served:
@@ -354,6 +402,12 @@ func run(opts *options) error {
 		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
 		adminClosed <- adminServer.Shutdown(ctx)
+	}()
+	wsClosed := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+		wsClosed <- wsServer.Shutdown(ctx)
 	}()
 	timer := time.NewTimer(shutdownTimeout)
 	defer timer.Stop()
@@ -373,6 +427,14 @@ func run(opts *options) error {
 		}
 		if err != nil {
 			return fmt.Errorf("shutting down admin: %w", err)
+		}
+	case <-timer.C:
+		return fmt.Errorf("shutdown exceeded %s", shutdownTimeout)
+	}
+	select {
+	case err := <-wsClosed:
+		if err != nil {
+			return fmt.Errorf("shutting down websocket listener: %w", err)
 		}
 		return nil
 	case <-timer.C:

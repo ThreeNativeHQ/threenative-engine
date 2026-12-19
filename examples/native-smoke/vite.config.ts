@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { createWebBrandPlugin, loadConfig } from "create-threenative";
 import { defineConfig } from "vite";
 
 interface IViteNetworkingConfig {
@@ -9,9 +10,18 @@ interface IViteNetworkingConfig {
   issuerUrl?: string;
   room?: string;
   playerId?: string;
+  transport?: "auto" | "webtransport" | "websocket";
 }
 
-const NETWORKING_CONFIG_KEYS = new Set(["enabled", "endpoint", "issuerUrl", "room", "playerId"]);
+const NETWORKING_CONFIG_KEYS = new Set([
+  "enabled",
+  "endpoint",
+  "issuerUrl",
+  "room",
+  "playerId",
+  "transport",
+]);
+const NETWORKING_TRANSPORTS = new Set(["auto", "webtransport", "websocket"]);
 
 function networkingString(value: unknown, name: string): string {
   if (typeof value !== "string" || value.trim().length === 0)
@@ -58,16 +68,29 @@ function readNetworkingConfig(): IViteNetworkingConfig {
   if (typeof record.enabled !== "boolean")
     throw new Error("THREENATIVE_NETWORKING_CONFIG: enabled must be boolean");
   if (!record.enabled) return { enabled: false };
+  if (record.transport !== undefined && !NETWORKING_TRANSPORTS.has(record.transport as string))
+    throw new Error(
+      "THREENATIVE_NETWORKING_CONFIG: transport must be auto, webtransport or websocket",
+    );
   return {
     enabled: true,
     endpoint: networkingUrl(record.endpoint, "endpoint"),
     issuerUrl: networkingUrl(record.issuerUrl, "issuerUrl"),
     playerId: networkingString(record.playerId, "playerId"),
     room: networkingString(record.room, "room"),
+    ...(record.transport === undefined
+      ? {}
+      : { transport: record.transport as IViteNetworkingConfig["transport"] }),
   };
 }
 
 const networkingConfig = readNetworkingConfig();
+/**
+ * The proof runner stages one `networking-session.json` per client. A browser client fetches it
+ * from its own page origin, so each browser client's dev server must serve the directory that
+ * client's grant was written to instead of a shared `public/`. Unset keeps Vite's default.
+ */
+const networkingAssetDir = process.env.THREENATIVE_NETWORKING_ASSET_DIR?.trim();
 
 function integerSetting(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -127,6 +150,7 @@ const jsEngineProfile = {
  * the base is ignored, so the value only has to be a well-formed absolute URL.
  */
 const NATIVE_BUNDLE_URL = "file:///native-smoke.js";
+let nativeInit = "";
 
 const physicsScene =
   process.env.THREENATIVE_PHYSICS_SCENE === "enabled" ||
@@ -167,6 +191,9 @@ const fixture = readFileSync(
 );
 
 export default defineConfig({
+  ...(networkingAssetDir === undefined || networkingAssetDir === ""
+    ? {}
+    : { publicDir: resolve(networkingAssetDir) }),
   build: {
     lib: {
       entry: resolve(
@@ -199,6 +226,28 @@ export default defineConfig({
     __TN_RUNTIME__: JSON.stringify(nativeBackend ? "native" : "web"),
   },
   plugins: [
+    // The dev pages need the marker `game.start()` requires. The one-file library build has no
+    // HTML for the plugin's transform to write, so `threenative-native-project-init` below emits
+    // the record from the project's own config.
+    { ...createWebBrandPlugin(), apply: "serve" },
+    {
+      name: "threenative-native-project-init",
+      apply: "build",
+      async configResolved() {
+        // `bundle.mjs` (and `threenative build`) already writes this record from the project's
+        // config; only the plain Vite library build needs this plugin to add it.
+        if (process.env.THREENATIVE_NATIVE_BUNDLE !== undefined) return;
+        const config = await loadConfig(import.meta.dirname);
+        nativeInit = [
+          `globalThis.__TN_INIT__ = ${JSON.stringify({ route: "project", game: config.app.name })};`,
+          `globalThis.__TN_GAME__ = ${JSON.stringify(config.app.name)};`,
+          `globalThis.__TN_ENGINE__ = ${JSON.stringify(config.engine)};`,
+        ].join("\n");
+      },
+      renderChunk(code: string) {
+        return nativeInit === "" ? null : { code: `${nativeInit}\n${code}`, map: null };
+      },
+    },
     {
       // `import.meta` is only valid inside a module, and the native host evaluates this bundle as
       // a script. JavaScriptCore on iOS refused the whole file for it —

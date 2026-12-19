@@ -12,7 +12,17 @@ import { createNetworkingIssuer, networkingSessionFile } from "./networking-issu
 const HASH = /^[0-9a-f]{64}$/u;
 const PLAYER_ID = /^[A-Za-z0-9_-]{1,64}$/u;
 const DEFAULT_TIMEOUTS = { cleanupMs: 5_000, clientMs: 120_000, serverMs: 15_000 };
-const CLIENT_KEYS = new Set(["args", "assetDir", "command", "cwd", "env", "origin", "playerId"]);
+const CLIENT_KEYS = new Set([
+  "args",
+  "assetDir",
+  "command",
+  "cwd",
+  "env",
+  "expectedTransport",
+  "origin",
+  "playerId",
+  "transport",
+]);
 const SERVER_KEYS = new Set(["args", "command", "cwd", "env"]);
 const CONFIG_KEYS = new Set([
   "buildHashes",
@@ -125,9 +135,23 @@ function validateClient(value, name) {
   exactKeys(client, CLIENT_KEYS, name);
   const playerId = nonEmpty(client.playerId, `${name}.playerId`);
   if (!PLAYER_ID.test(playerId)) invalid(`${name}.playerId is invalid`);
+  if (
+    client.expectedTransport !== undefined &&
+    client.expectedTransport !== "webtransport" &&
+    client.expectedTransport !== "websocket"
+  )
+    invalid(`${name}.expectedTransport must be webtransport or websocket`);
+  if (
+    client.transport !== undefined &&
+    !["auto", "webtransport", "websocket"].includes(client.transport)
+  )
+    invalid(`${name}.transport must be auto, webtransport or websocket`);
   return {
     args: stringArray(client.args, `${name}.args`),
     assetDir: absolutePath(client.assetDir, `${name}.assetDir`),
+    ...(client.expectedTransport === undefined
+      ? {}
+      : { expectedTransport: client.expectedTransport }),
     ...(client.command === undefined
       ? {}
       : { command: nonEmpty(client.command, `${name}.command`) }),
@@ -135,6 +159,7 @@ function validateClient(value, name) {
     env: environment(client.env, `${name}.env`),
     ...(client.origin === undefined ? {} : { origin: nonEmpty(client.origin, `${name}.origin`) }),
     playerId,
+    ...(client.transport === undefined ? {} : { transport: client.transport }),
   };
 }
 
@@ -420,6 +445,16 @@ function appendNetworkingCpuSample(sample, name, frames, samples) {
   samples.push({ frame: sample.frame, webtransportMs });
 }
 
+/**
+ * The native host's own output. The desktop playtest CLI captures host stdout into its console
+ * artifact and prints a report on stdout that quotes console lines JSON-escaped, so the decoded
+ * console is the host log whenever it exists; a client without one is read from its own streams.
+ */
+export function nativeHostOutput(processState, consoleOutput) {
+  if (consoleOutput !== "") return `${consoleOutput}\n${processState.stderr}`;
+  return `${processState.stdout}\n${processState.stderr}`;
+}
+
 export function parseNetworkingCpuSamples(log, name = "native") {
   const samples = [];
   const frames = new Set();
@@ -503,14 +538,18 @@ export function parseNetworkingMetrics(log, name = "client") {
   const keys = Object.keys(value).sort().join(",");
   if (
     keys !==
-    "actionAckLatencyMs,appliedStateAgeMs,clockProbes,collectionDurationMs,jsNetworkingCpuMs,schemaVersion,unmatchedActionAckCount,warmupMs"
+    "actionAckLatencyMs,appliedStateAgeMs,clockProbes,collectionDurationMs,droppedDatagrams,jsNetworkingCpuMs,schemaVersion,unmatchedActionAckCount,warmupMs"
   )
     throw new Error(`${name} metrics have unexpected keys`);
-  if (value.schemaVersion !== 2) throw new Error(`${name} metrics schema version is unsupported`);
+  if (value.schemaVersion !== 3) throw new Error(`${name} metrics schema version is unsupported`);
   const warmupMs = finite(value.warmupMs, `${name}.warmupMs`);
   const collectionDurationMs = finite(value.collectionDurationMs, `${name}.collectionDurationMs`);
   if (warmupMs < 0 || collectionDurationMs < 0)
     throw new Error(`${name} measurement durations cannot be negative`);
+  const droppedDatagrams = metricNonNegativeInteger(
+    value.droppedDatagrams,
+    `${name}.droppedDatagrams`,
+  );
   const unmatchedActionAckCount = metricNonNegativeInteger(
     value.unmatchedActionAckCount,
     `${name}.unmatchedActionAckCount`,
@@ -534,10 +573,11 @@ export function parseNetworkingMetrics(log, name = "client") {
     return { rttMs, offsetMs, uncertaintyMs };
   });
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     appliedStateAgeMs: metricNumberArray(value.appliedStateAgeMs, `${name}.appliedStateAgeMs`),
     actionAckLatencyMs: metricNumberArray(value.actionAckLatencyMs, `${name}.actionAckLatencyMs`),
     collectionDurationMs,
+    droppedDatagrams,
     jsNetworkingCpuMs: metricNumberArray(value.jsNetworkingCpuMs, `${name}.jsNetworkingCpuMs`),
     clockProbes: parsedClockProbes,
     unmatchedActionAckCount,
@@ -584,6 +624,7 @@ export function summarizeNetworkingMetrics(metrics, profile) {
       sampleCount: metrics.clockProbes.length,
       selectedUncertaintyMs: minimumRttProbe.uncertaintyMs,
     },
+    droppedDatagrams: metrics.droppedDatagrams,
     jsNetworkingCpuMs,
   };
 }
@@ -591,10 +632,13 @@ export function summarizeNetworkingMetrics(metrics, profile) {
 function clientObservation(report, client) {
   const sessionId = reportResource(report, "networkSessionId");
   const peerId = reportResource(report, "networkPeerId");
+  const transport = reportResource(report, "networkTransport");
   if (typeof sessionId !== "string" || sessionId.length === 0)
     throw new Error(`${client} did not report a session identity`);
   if (typeof peerId !== "string" || peerId !== client.peerId)
     throw new Error(`${client} reported peer '${String(peerId)}', expected '${client.peerId}'`);
+  if (transport !== "webtransport" && transport !== "websocket")
+    throw new Error(`${client} reported transport '${String(transport)}'`);
   return {
     actionAcks: finite(reportResource(report, "networkActionAcks"), `${client}.networkActionAcks`),
     connected: reportResource(report, "networkConnected"),
@@ -613,6 +657,7 @@ function clientObservation(report, client) {
       `${client}.networkRemoteDistance`,
     ),
     sessionId,
+    transport,
   };
 }
 
@@ -960,6 +1005,7 @@ async function startClient(
         issuerUrl: tokens.ISSUER_URL,
         playerId: client.playerId,
         room: config.room,
+        ...(client.transport === undefined ? {} : { transport: client.transport }),
       },
       null,
       2,
@@ -1039,6 +1085,7 @@ async function collectClient(config, client, label, root, secrets, started) {
       browserProcessMarker: started.browserProcessMarker,
       metricArtifactSha256: consoleArtifact?.sha256 ?? stdoutArtifact.sha256,
       metricOutput: `${processState.stdout}\n${processState.stderr}\n${consoleOutput}`,
+      hostOutput: nativeHostOutput(processState, consoleOutput),
       exitCode,
       processState,
       ...(report === undefined ? {} : { report }),
@@ -1356,14 +1403,8 @@ function collectClientMetricSummaries(config, subject, partner) {
 
 function attachNetworkingCpuMetrics(config, metrics, subject, partner, clientMetrics) {
   if (config.buildHashes.nativeBinaryHash !== null) {
-    const subjectSamples = parseNetworkingCpuSamples(
-      `${subject.processState.stdout}\n${subject.processState.stderr}`,
-      "subject",
-    );
-    const partnerSamples = parseNetworkingCpuSamples(
-      `${partner.processState.stdout}\n${partner.processState.stderr}`,
-      "partner",
-    );
+    const subjectSamples = parseNetworkingCpuSamples(subject.hostOutput, "subject");
+    const partnerSamples = parseNetworkingCpuSamples(partner.hostOutput, "partner");
     metrics.nativeNetworkingCpu = {
       partner: summarizeNetworkingCpu(partnerSamples),
       subject: summarizeNetworkingCpu(subjectSamples),
@@ -1426,6 +1467,13 @@ function validateProofReports(config, subject, partner, server) {
   });
   if (subjectObservation.sessionId === partnerObservation.sessionId)
     throw new Error("subject and partner reused one session identity");
+  for (const [label, observation, expected] of [
+    ["subject", subjectObservation, config.subject.expectedTransport],
+    ["partner", partnerObservation, config.partner.expectedTransport],
+  ]) {
+    if (expected !== undefined && observation.transport !== expected)
+      throw new Error(`${label} connected over ${observation.transport}, expected ${expected}`);
+  }
   for (const [label, observation] of [
     ["subject", subjectObservation],
     ["partner", partnerObservation],

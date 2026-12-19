@@ -4222,6 +4222,8 @@ void mainInstanceFrustumCull() {
     pastAllCam.matrixWorld = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -50, 1};
     pastAllCam.matrixWorldInverse = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 50, 1};
 
+    // The output pass draws one fullscreen triangle in addition to the scene.
+    constexpr uint64_t output = 1;
     // Baseline with TN_INSTANCE_CULL=0 renders all 200 instances in main and shadow passes.
     setenv("TN_INSTANCE_CULL", "0", 1);
     std::vector<uint8_t> baselinePx;
@@ -4231,7 +4233,7 @@ void mainInstanceFrustumCull() {
         renderer.setSize(16, 16);
         renderer.setOutput(OutputState{shader::ToneMapping::Linear, 1, false});
         renderer.render({&item, 1}, frontCam, lights, {0, 0, 0, 1});
-        CHECK(renderer.lastFrame().triangles == uint64_t{kCount} * 2);
+        CHECK(renderer.lastFrame().triangles == output + uint64_t{kCount} * 2);
         CHECK(renderer.lastFrame().shadowTriangles == uint64_t{kCount} * 2);
         baselinePx = read(renderer, events);
     }
@@ -4246,22 +4248,33 @@ void mainInstanceFrustumCull() {
         renderer.setOutput(OutputState{shader::ToneMapping::Linear, 1, false});
 
         renderer.render({&item, 1}, frontCam, lights, {0, 0, 0, 1});
-        CHECK(renderer.lastFrame().triangles == 200);
+        CHECK(renderer.lastFrame().triangles == output + 200);
         CHECK(renderer.lastFrame().shadowTriangles == uint64_t{kCount} * 2);
         CHECK(renderer.lastFrame().instanceCopies == 2);
         const std::vector<uint8_t> culledPx = read(renderer, events);
         CHECK(!culledPx.empty() && culledPx == baselinePx);
 
         renderer.render({&item, 1}, frontCam, lights, {0, 0, 0, 1});
-        CHECK(renderer.lastFrame().triangles == 200);
+        CHECK(renderer.lastFrame().triangles == output + 200);
         CHECK(renderer.lastFrame().instanceCopies == 0);
 
+        // Moving through a batch changes its visible prefix, not its GPU allocation.
+        CameraState midway = frontCam;
+        midway.matrixWorld[14] = -10;
+        midway.matrixWorldInverse[14] = 10;
+        const auto before = renderer.geometry().stats().bytesUploaded;
+        renderer.render({&item, 1}, midway, lights, {0, 0, 0, 1});
+        const auto visible = (renderer.lastFrame().triangles - output) / 2;
+        CHECK(visible > 0 && visible < 100);
+        CHECK(renderer.geometry().stats().bytesUploaded - before == visible * 3 * sizeof(float));
+
+        lights.direct[0].shadow->view[12] += 0.1;  // Redraw the cached shadow for this assertion.
         renderer.render({&item, 1}, pastAllCam, lights, {0, 0, 0, 1});
-        CHECK(renderer.lastFrame().triangles == 0);
+        CHECK(renderer.lastFrame().triangles == output);
         CHECK(renderer.lastFrame().shadowTriangles == uint64_t{kCount} * 2);
 
         renderer.render({&item, 1}, frontCam, lights, {0, 0, 0, 1});
-        CHECK(renderer.lastFrame().triangles == 200);
+        CHECK(renderer.lastFrame().triangles == output + 200);
         const std::vector<uint8_t> recoveredPx = read(renderer, events);
         CHECK(recoveredPx == baselinePx);
     }

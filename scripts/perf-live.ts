@@ -791,6 +791,7 @@ export const TABS = [
   ["/", "Epic scoreboard"],
   ["/midway", "Midway"],
   ["/shadows", "Shadows vs Unreal"],
+  ["/strata", "Strata"],
   ["/ci-speed", "CI speed"],
   ["/asset-perf", "Asset perf"],
   ["/kit-loop", "Kit loop"],
@@ -823,6 +824,10 @@ export function withNav(html: string, current: string, banner = verdictBanner())
 
 /** The loops whose ledger a hub tab renders; each module exports `readLedger` and `renderHtml`. */
 const LEDGER_TABS = {
+  strata: {
+    module: "./strata-loop.mjs",
+    ledger: "../artifacts/native-performance-loop/strata/results.json",
+  },
   "ci-speed": { module: "./ci-speed-loop.mjs", ledger: "../docs/ci-speed/ledger.json" },
   "asset-perf": { module: "./asset-perf-loop.mjs", ledger: "../docs/asset-perf/ledger.json" },
   "kit-loop": { module: "./kit-loop.mjs", ledger: "../docs/kit-loop/ledger.json" },

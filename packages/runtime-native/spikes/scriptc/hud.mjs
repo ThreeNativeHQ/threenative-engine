@@ -3,6 +3,7 @@ import {canvasEffect,canvasElement} from "./hud-canvas.mjs";
 import { copyFileSync,mkdirSync,existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import ts from "typescript";
+import { census, censusMode } from "./census.mjs";
 import { CSS_UI_MESSAGE, CSS_UI_SVG_ATTRIBUTES, CSS_UI_TAGS } from "../../../core/dist/react-css.js";
 
 // TypeScript owns JSX whitespace, entities and fragments. Lower only the
@@ -24,7 +25,19 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
   return ts.createSourceFile(file+".js",result.outputText,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
   }
   const source=parse(file);
-  const fail=node=>{throw new Error("TN_HUD_UNSUPPORTED "+file+" "+(node?.getText().slice(0,100)??"missing Hud"));};
+  const fail=node=>{
+    const detail=node?.getText().slice(0,100).replace(/\s+/gu," ")??"missing Hud";
+    // PRD-1003: record and keep lowering, so one census run lists every construct.
+    if(censusMode()){
+      const tsx=node?.getSourceFile().fileName.replace(/\.js$/u,"")??file;
+      // The node comes from the transpiled module: find its first line in the authored file.
+      const authored=existsSync(tsx)?readFileSync(tsx,"utf8"):"";
+      const at=authored.indexOf(detail.split(" ").slice(0,4).join(" "));
+      census.hole("hud","TN_HUD_UNSUPPORTED",relative(dirname(sourceGame),tsx)+(at<0?"":":"+authored.slice(0,at).split("\n").length),detail);
+      return;
+    }
+    throw new Error("TN_HUD_UNSUPPORTED "+file+" "+detail);
+  };
   const entry=wholeUi?parse(join(dirname(file),"GameUi.tsx")):source;
   if(wholeUi){
     const main=parse(join(dirname(file),"main.tsx"));
@@ -34,7 +47,7 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
        child.arguments.length!==2||child.arguments[0].getText()!=="GameUi"||child.arguments[1].kind!==ts.SyntaxKind.NullKeyword)fail(root);
   }
   const component=entry.statements.find(s=>ts.isFunctionDeclaration(s)&&s.name?.text===(wholeUi?"GameUi":"Hud"));
-  if(!component?.body||component.parameters.length)fail(component);
+  if(!component?.body||component.parameters.length){fail(component);if(!component?.body)return {interactive:false,range:false,weather:false};}
   const fields=new Set();
   const helpers=new Map();
   const constants=new Map();
@@ -57,7 +70,7 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
   function runtimeName(node){
     const name=node.getText();
     const src=importedModules.get(name);
-    if(!src||src.startsWith("..")||!src.endsWith(".js"))fail(node);
+    if(!src||src.startsWith("..")||!src.endsWith(".js")){fail(node);return name;}
     stagePanelImport(src);
     runtimeImports.set(name,'import {'+name+'} from '+quote("./kit/src/"+src)+';');
     return name;
@@ -79,7 +92,7 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
         const item=s.importClause?.namedBindings?.elements?.find(i=>i.name.text===name);
         if(!item||!s.moduleSpecifier.text.startsWith("."))continue;
         const src=relative(dirname(sourceGame),join(dirname(module.fileName),s.moduleSpecifier.text));
-        if(src.startsWith("..")||!src.endsWith(".js"))fail(item);
+        if(src.startsWith("..")||!src.endsWith(".js")){fail(item);continue;}
         stagePanelImport(src);
         runtimeImports.set(name,"import "+(s.importClause.isTypeOnly?"type ":"")+"{"+item.getText()+"} from "+quote("./kit/src/"+src)+";");
         return true;
@@ -92,7 +105,7 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
         ts.forEachChild(n,visit);
       }
       visit(s);
-      if(active.has(s))fail(s);
+      if(active.has(s)){fail(s);return true;}
       active.add(s);
       for(const ref of refs)include(node,ref);
       active.delete(s);
@@ -118,12 +131,12 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
     moduleConstants.set(module,local);
     if(existsSync(stem+".tsx"))for(const statement of module.statements)if(ts.isFunctionDeclaration(statement)&&statement.name) helpers.set(statement.name.text,statement);
     const names=s.importClause?.namedBindings;
-    if(!names||!ts.isNamedImports(names)||s.importClause.name)fail(s);
+    if(!names||!ts.isNamedImports(names)||s.importClause.name){fail(s);continue;}
     for(const item of names.elements){
-      if(item.propertyName)fail(item);
+      if(item.propertyName){fail(item);continue;}
       const name=item.name.text;
       const declaration=module.statements.find(d=>d.name?.text===name||d.declarationList?.declarations.some(c=>c.name.getText()===name));
-      if(!declaration||!declaration.modifiers?.some(m=>m.kind===ts.SyntaxKind.ExportKeyword))fail(item);
+      if(!declaration||!declaration.modifiers?.some(m=>m.kind===ts.SyntaxKind.ExportKeyword)){fail(item);continue;}
       imports.set(name,declaration);
       if(existsSync(stem+".ts"))importedModules.set(name,relative(dirname(sourceGame),stem+".js"));
     }
@@ -151,7 +164,7 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
     if(ts.isFunctionDeclaration(s)&&s.name&&s.body){helpers.set(s.name.text,s);continue;}
     if(ts.isVariableStatement(s)&&s.declarationList.flags&ts.NodeFlags.Const){
       for(const d of s.declarationList.declarations){
-        if(!ts.isIdentifier(d.name)||!d.initializer)fail(d);
+        if(!ts.isIdentifier(d.name)||!d.initializer){fail(d);continue;}
         constants.set(d.name.text,d.initializer);
       }
       continue;
@@ -203,13 +216,13 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
     while(arm){
       const test=ts.isIfStatement(arm)?expression(arm.expression):"true";
       let body=ts.isIfStatement(arm)?arm.thenStatement:arm;
+      arm=ts.isIfStatement(arm)?arm.elseStatement:undefined;
       if(ts.isBlock(body)&&body.statements.length===1)body=body.statements[0];
-      if(!ts.isExpressionStatement(body)||!ts.isBinaryExpression(body.expression)||body.expression.operatorToken.kind!==ts.SyntaxKind.EqualsToken)fail(body);
+      if(!ts.isExpressionStatement(body)||!ts.isBinaryExpression(body.expression)||body.expression.operatorToken.kind!==ts.SyntaxKind.EqualsToken){fail(body);continue;}
       const list=slots.get(body.expression.left.getText());
-      if(!Array.isArray(list))fail(body);
+      if(!Array.isArray(list)){fail(body);continue;}
       list.push({test:"("+prior+test+")",node:body.expression.right});
       prior+="!("+test+")&&";
-      arm=ts.isIfStatement(arm)?arm.elseStatement:undefined;
     }
   }
   const counters=new Set();
@@ -226,9 +239,10 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
       // Native stressReport publishes the same snapshot to TN_STRESS_REPORT.
       // The browser effect just mirrors that snapshot to DevTools.
       const typed=original(fn).statements.find(d=>ts.isFunctionDeclaration(d)&&d.name?.text==="StressPanel");
+      if(!typed?.body||!ts.isBlock(typed.body)){fail(fn);return false;}
       const calc=typed.body.statements.slice(6,-1);
       if(body.length!==10||body[3].getText().replace(/\s/g,"")!=="useEffect(()=>{globalThis.__TN_STRESS__=report;},[report]);"||
-        !calc.every(ts.isVariableStatement)||calc.map(s=>s.declarationList.declarations[0].name.getText()).join()!=="m,ms,rows")fail(fn);
+        !calc.every(ts.isVariableStatement)||calc.map(s=>s.declarationList.declarations[0].name.getText()).join()!=="m,ms,rows"){fail(fn);return false;}
       for(const s of body.slice(0,3)){
         const d=s.declarationList.declarations[0];
         slots.set(d.name.text,d.name.text);
@@ -268,7 +282,7 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
         const init=d.initializer;
         const name=d.name.getText();
         if(projected&&init?.getText().includes("useUiState")){
-          if(!ts.isIdentifier(d.name)||statement.declarationList.declarations.length!==1)fail(d);
+          if(!ts.isIdentifier(d.name)||statement.declarationList.declarations.length!==1){fail(d);continue;}
           lines.push("const "+name+"="+expression(init)+";");
           seen.add(name);
           slots.set(name,name);
@@ -290,13 +304,13 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
           slots.set(name,init);
           continue;
         }
-        if(!ts.isIdentifier(d.name)||statement.declarationList.declarations.length!==1)fail(d);
+        if(!ts.isIdentifier(d.name)||statement.declarationList.declarations.length!==1){fail(d);continue;}
         slots.set(name,name);
         seen.add(name);
       }else if(grouped&&ts.isForOfStatement(statement)&&!statement.awaitModifier&&ts.isExpressionStatement(statement.statement)&&statement.statement.expression.expression?.name?.text==="set"){
         // Keep source insertion order when a repeated item updates an existing key.
       }else if(ts.isIfStatement(statement)&&statement.thenStatement.expression?.kind===ts.SyntaxKind.NullKeyword&&statement.expression.getText()===live+" === undefined")continue;
-      else if(!ts.isIfStatement(statement))fail(statement);
+      else if(!ts.isIfStatement(statement)){fail(statement);continue;}
       collect(statement);
       lines.push(statement.getText());
     }
@@ -305,7 +319,7 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
     return true;
   }
   function inline(fn,bindings,emit){
-    if(active.has(fn))fail(fn);
+    if(active.has(fn)){fail(fn);return "undefined";}
     active.add(fn);
     const outer=slots;
     slots=bindings;
@@ -328,9 +342,8 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
     if(fn.name?.text==="Help" && body.length===2 && body[0].getText().includes("onClose")){
       const effect=body[0].getText().replaceAll(/\s/g,"");
       const call=slots.get("onClose")?.callback?.body;
-      if(!effect.includes('if(event.key==="Escape")onClose();')||!ts.isCallExpression(call)||!setters.has(call.expression.getText())||call.arguments[0].getText()!=="false")fail(fn);
-      locals.push("if(__escape)"+setters.get(call.expression.getText())+"=false;");
-      body=body.slice(1);
+      if(!effect.includes('if(event.key==="Escape")onClose();')||!ts.isCallExpression(call)||!setters.has(call.expression.getText())||call.arguments[0]?.getText()!=="false")fail(fn);
+      else{locals.push("if(__escape)"+setters.get(call.expression.getText())+"=false;");body=body.slice(1);}
     }
     if(fn.name?.text==="Range" && slots.get("send")===intent){
       const text=fn.getText().replaceAll(/\s/g,"");
@@ -359,7 +372,7 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
       if(ts.isIfStatement(s)){assignBranches(s);continue;}
       if(emit!==expression&&ts.isExpressionStatement(s)&&ts.isBinaryExpression(s.expression)&&s.expression.operatorToken.kind===ts.SyntaxKind.PlusEqualsToken){
         const counter=slots.get(s.expression.left.getText());
-        if(!counters.has(counter))fail(s);
+        if(!counters.has(counter)){fail(s);continue;}
         lines.push(counter+"+="+expression(s.expression.right)+";");
         continue;
       }
@@ -368,7 +381,7 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
         const test=s.statement.statements[0];
         const add=test.thenStatement?.expression;
         const counter=slots.get(add?.left?.getText());
-        if(!decl||!ts.isIdentifier(decl.name)||!ts.isIfStatement(test)||test.elseStatement||!counters.has(counter)||add.operatorToken.kind!==ts.SyntaxKind.PlusEqualsToken)fail(s);
+        if(!decl||!ts.isIdentifier(decl.name)||!ts.isIfStatement(test)||test.elseStatement||!counters.has(counter)||add?.operatorToken?.kind!==ts.SyntaxKind.PlusEqualsToken){fail(s);continue;}
         const items=expression(s.expression);
         const prior=slots;
         slots=new Map(slots).set(decl.name.text,"__index");
@@ -376,10 +389,10 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
         slots=prior;
         continue;
       }
-      if(!ts.isVariableStatement(s))fail(s);
+      if(!ts.isVariableStatement(s)){fail(s);continue;}
       if(s.declarationList.flags&ts.NodeFlags.Let){
         const [d]=s.declarationList.declarations;
-        if(s.declarationList.declarations.length!==1||!ts.isIdentifier(d.name)||!d.initializer)fail(s);
+        if(s.declarationList.declarations.length!==1||!ts.isIdentifier(d.name)||!d.initializer){fail(s);continue;}
         if(emit!==expression&&ts.isNumericLiteral(d.initializer)){
           const id="__counter"+(++local);
           counters.add(id);
@@ -387,22 +400,22 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
           slots.set(d.name.text,id);
           continue;
         }
-        if(d.initializer.kind!==ts.SyntaxKind.NullKeyword)fail(s);
+        if(d.initializer.kind!==ts.SyntaxKind.NullKeyword){fail(s);continue;}
         slots.set(d.name.text,[]);
         continue;
       }
-      if(!(s.declarationList.flags&ts.NodeFlags.Const))fail(s);
+      if(!(s.declarationList.flags&ts.NodeFlags.Const)){fail(s);continue;}
       for(const d of s.declarationList.declarations){
         const init=d.initializer;
-        if(!init)fail(d);
+        if(!init){fail(d);continue;}
         if(ts.isCallExpression(init)&&memoizedSnapshot(helpers.get(init.expression.getText()))){
-          if(!ts.isIdentifier(d.name))fail(d);
+          if(!ts.isIdentifier(d.name)){fail(d);continue;}
           slots.set(d.name.text,"__state");
           continue;
         }
         if(ts.isArrayBindingPattern(d.name)&&ts.isCallExpression(init)&&init.expression.getText()==="useState"){
           const [value,setter]=d.name.elements;
-          if(row||d.name.elements.length!==2||!value.name||!setter.name||init.arguments.length!==1||![ts.SyntaxKind.FalseKeyword,ts.SyntaxKind.TrueKeyword].includes(init.arguments[0].kind))fail(d);
+          if(row||d.name.elements.length!==2||!value?.name||!setter?.name||init.arguments.length!==1||![ts.SyntaxKind.FalseKeyword,ts.SyntaxKind.TrueKeyword].includes(init.arguments[0].kind)){fail(d);continue;}
           const field="__flag"+(++local);
           declarations.push("let "+field+"="+expression(init.arguments[0])+";");
           slots.set(value.name.text,field);
@@ -412,7 +425,7 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
         if(ts.isArrayBindingPattern(d.name)&&(ts.isPropertyAccessExpression(init)||ts.isIdentifier(init))){
           const tuple=expression(init);
           for(const [i,part] of d.name.elements.entries()){
-            if(!ts.isBindingElement(part)||!ts.isIdentifier(part.name)||part.initializer||part.dotDotDotToken)fail(part);
+            if(!ts.isBindingElement(part)||!ts.isIdentifier(part.name)||part.initializer||part.dotDotDotToken){fail(part);continue;}
             slots.set(part.name.text,"("+tuple+")["+i+"]");
           }
           continue;
@@ -423,7 +436,7 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
           const value="__tuple"+(++local);
           lines.push("const "+value+"="+expression(init)+";");
           for(const [index,part] of d.name.elements.entries()){
-            if(!ts.isBindingElement(part)||!ts.isIdentifier(part.name)||part.initializer||part.dotDotDotToken)fail(part);
+            if(!ts.isBindingElement(part)||!ts.isIdentifier(part.name)||part.initializer||part.dotDotDotToken){fail(part);continue;}
             slots.set(part.name.text,value+"["+index+"]");
           }
           continue;
@@ -432,7 +445,7 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
           const parts="__parts"+(++local);
           lines.push("const "+parts+"="+expression(init)+";");
           for(const [i,item] of d.name.elements.entries()){
-            if(!ts.isBindingElement(item)||!ts.isIdentifier(item.name)||item.dotDotDotToken||!item.initializer)fail(item);
+            if(!ts.isBindingElement(item)||!ts.isIdentifier(item.name)||item.dotDotDotToken||!item.initializer){fail(item);continue;}
             slots.set(item.name.text,"("+parts+"["+i+"]??"+expression(item.initializer)+")");
           }
           continue;
@@ -441,15 +454,15 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
           const result="__projection"+(++local);
           lines.push("const "+result+"="+slots.get(init.expression.getText())+"("+init.arguments.map(expression).join(",")+");");
           for(const field of d.name.elements){
-            if(!ts.isIdentifier(field.name)||field.initializer||field.propertyName||field.dotDotDotToken)fail(field);
+            if(!ts.isIdentifier(field.name)||field.initializer||field.propertyName||field.dotDotDotToken){fail(field);continue;}
             slots.set(field.name.text,result+"."+field.name.text);
           }
           continue;
         }
-        if(!ts.isIdentifier(d.name))fail(d);
+        if(!ts.isIdentifier(d.name)){fail(d);continue;}
         if(emit!==expression&&isList(init)&&init.expression.getText()==="Array.from"&&!init.getText().includes("__element(")){
           const [size,fn]=init.arguments;
-          if(!ts.isObjectLiteralExpression(size)||size.properties[0]?.name?.text!=="length"||!fn||!ts.isArrowFunction(fn)||fn.parameters.length!==2)fail(init);
+          if(!ts.isObjectLiteralExpression(size)||size.properties[0]?.name?.text!=="length"||!fn||!ts.isArrowFunction(fn)||fn.parameters.length!==2){fail(init);continue;}
           const id="__list"+(++local);
           let body=inline(fn,new Map(slots).set(fn.parameters[1].name.getText(),"__index"),expression);
           // The display may reserve more slots than the published array.
@@ -476,7 +489,7 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
       }
     }
     const result=body.at(-1);
-    if(!result||!ts.isReturnStatement(result)||!result.expression)fail(fn);
+    if(!result||!ts.isReturnStatement(result)||!result.expression){fail(fn);slots=outer;active.delete(fn);return "undefined";}
     let value;
     if(emit===expression){
       value=expression(result.expression);
@@ -510,14 +523,14 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
       return "("+ts.tokenToString(n.operator)+expression(n.operand)+")";
     if(ts.isObjectLiteralExpression(n))return "{"+n.properties.map(p=>{
       if(ts.isShorthandPropertyAssignment(p))return p.name.text+":"+expression(p.name);
-      if(!ts.isPropertyAssignment(p)||!ts.isIdentifier(p.name))fail(p);
+      if(!ts.isPropertyAssignment(p)||!ts.isIdentifier(p.name)){fail(p);return "";}
       return p.name.text+":"+expression(p.initializer);
-    }).join(",")+"}";
+    }).filter(Boolean).join(",")+"}";
     if(ts.isStringLiteralLike(n))return quote(n.text);
     if(ts.isNumericLiteral(n))return n.text;
     if(ts.isIdentifier(n)&&slots.has(n.text)){
       const value=slots.get(n.text);
-      if(typeof value!=="string")fail(n);
+      if(typeof value!=="string"){fail(n);return "undefined";}
       return value;
     }
     if(ts.isPropertyAccessExpression(n)&&n.getText()==="Math.PI")return "Math.PI";
@@ -527,7 +540,7 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
       const value=constant(n,n.text);
       if(imports.has(n.text)&&ts.isObjectLiteralExpression(value))return runtimeName(n);
       if(ts.isCallExpression(value)&&(ts.isArrowFunction(unwrap(value.expression))||value.expression.getText()==="Object.fromEntries")&&include(n,n.text))return n.text;
-      if(active.has(value))fail(value);
+      if(active.has(value)){fail(value);return "undefined";}
       active.add(value);
       const result=expression(value);
       active.delete(value);
@@ -541,7 +554,7 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
     if(record&&ts.isObjectLiteralExpression(record)){
       if(ts.isPropertyAccessExpression(n)){
         const prop=record.properties.find(p=>p.name?.text===n.name.text);
-        if(!prop||!ts.isPropertyAssignment(prop))fail(n);
+        if(!prop||!ts.isPropertyAssignment(prop)){fail(n);return "undefined";}
         return expression(prop.initializer);
       }
       const index=expression(n.argumentExpression);
@@ -561,7 +574,7 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
         return result;
       }
       const lookup=record.properties.reduceRight((otherwise,p)=>{
-        if(!ts.isPropertyAssignment(p))fail(p);
+        if(!ts.isPropertyAssignment(p)){fail(p);return otherwise;}
         const name=ts.isComputedPropertyName(p.name)?expression(p.name.expression):ts.isNumericLiteral(p.name)?p.name.text:quote(p.name.text);
         return "("+key+"==="+name+"?"+expression(p.initializer)+":"+otherwise+")";
       },"undefined");
@@ -581,7 +594,7 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
     if(ts.isBinaryExpression(n)&&n.operatorToken.kind===ts.SyntaxKind.EqualsEqualsEqualsToken&&n.right.kind===ts.SyntaxKind.NullKeyword){
       const list=slots.get(n.left.getText());
       if(!Array.isArray(list))return "("+expression(n.left)+"===null)";
-      if(!list.length)fail(n);
+      if(!list.length){fail(n);return "true";}
       return "!("+list.map(b=>b.test).join("||")+")";
     }
     if(ts.isBinaryExpression(n)&&n.operatorToken.kind===ts.SyntaxKind.EqualsEqualsToken&&n.right.kind===ts.SyntaxKind.NullKeyword)return "("+expression(n.left)+"==null)";
@@ -601,12 +614,12 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
       if(callee==="useUiState"&&n.arguments.length===1){
         const fn=n.arguments[0];
         if(ts.isArrowFunction(fn)&&fn.parameters.length===0)return inline(fn,new Map(slots),expression);
-        if(!ts.isArrowFunction(fn)||fn.parameters.length!==1||!ts.isIdentifier(fn.parameters[0].name))fail(n);
+        if(!ts.isArrowFunction(fn)||fn.parameters.length!==1||!ts.isIdentifier(fn.parameters[0].name)){fail(n);return "undefined";}
         return inline(fn,new Map([[fn.parameters[0].name.text,"__state"]]),expression);
       }
       if(ts.isPropertyAccessExpression(n.expression)&&n.expression.name.text==="reduce"&&n.arguments.length===2){
         const [fn,initial]=n.arguments;
-        if(!ts.isArrowFunction(fn)||fn.parameters.length!==3||!fn.parameters.every(p=>ts.isIdentifier(p.name)))fail(n);
+        if(!ts.isArrowFunction(fn)||fn.parameters.length!==3||!fn.parameters.every(p=>ts.isIdentifier(p.name))){fail(n);return "undefined";}
         const args=["__acc","__entry","__at"];
         const bindings=new Map(slots);
         fn.parameters.forEach((p,i)=>bindings.set(p.name.text,args[i]));
@@ -616,7 +629,7 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
         return "Object.values("+n.arguments[0].text+")";
       if(ts.isPropertyAccessExpression(n.expression)&&["filter","find"].includes(n.expression.name.text)){
         const fn=n.arguments[0];
-        if(!fn||!ts.isArrowFunction(fn)||fn.parameters.length!==1||!ts.isIdentifier(fn.parameters[0].name))fail(n);
+        if(!fn||!ts.isArrowFunction(fn)||fn.parameters.length!==1||!ts.isIdentifier(fn.parameters[0].name)){fail(n);return "undefined";}
         const receiver=expression(n.expression.expression);
         const outer=slots;
         slots=new Map(slots).set(fn.parameters[0].name.text,"__entry");
@@ -627,15 +640,15 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
       if(ts.isPropertyAccessExpression(n.expression)&&n.expression.name.text==="map"&&n.arguments.length===1){
         const project=n.arguments[0];
         const receiver=n.expression.expression;
-        if(!ts.isArrowFunction(project)||!ts.isIdentifier(project.body)||!ts.isObjectBindingPattern(project.parameters[0]?.name)||!project.parameters[0].name.elements.some(p=>p.name.getText()===project.body.text&&!p.propertyName)||!include(n,receiver.getText()))fail(n);
+        if(!ts.isArrowFunction(project)||!ts.isIdentifier(project.body)||!ts.isObjectBindingPattern(project.parameters[0]?.name)||!project.parameters[0].name.elements.some(p=>p.name.getText()===project.body.text&&!p.propertyName)||!include(n,receiver.getText())){fail(n);return "undefined";}
         return receiver.getText()+".map(__entry=>__entry."+project.body.text+")";
       }
       const f=slots.get(callee)??constant(n,callee);const arrow=f?.callback??f;
       if(arrow&&typeof arrow!=="string"&&ts.isArrowFunction(arrow)){
-        if(arrow.parameters.length!==n.arguments.length)fail(n);
+        if(arrow.parameters.length!==n.arguments.length){fail(n);return "undefined";}
         const bindings=new Map(slots);
         for(const [i,p] of arrow.parameters.entries()){
-          if(!ts.isIdentifier(p.name))fail(p);
+          if(!ts.isIdentifier(p.name)){fail(p);continue;}
           bindings.set(p.name.text,expression(n.arguments[i]));
         }
         return inline(arrow,bindings,expression);
@@ -647,10 +660,10 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
         for(const item of module.statements){
           if(!ts.isImportDeclaration(item)||!item.moduleSpecifier.text.startsWith(".")||!item.importClause?.namedBindings?.elements?.some(i=>!i.propertyName&&i.name.text===callee))continue;
           const path=join(dirname(module.fileName),item.moduleSpecifier.text.replace(/\.js$/u,".ts"));
-          if(!existsSync(path))fail(item);
+          if(!existsSync(path)){fail(item);continue;}
           const src=ts.createSourceFile(path,readFileSync(path,"utf8"),ts.ScriptTarget.Latest,true);
           const fn=src.statements.find(s=>ts.isFunctionDeclaration(s)&&s.name?.text===callee&&s.modifiers?.some(m=>m.kind===ts.SyntaxKind.ExportKeyword));
-          if(!fn)fail(item);
+          if(!fn){fail(item);continue;}
           runtimeImports.set(callee,fn.getText());
           return callee+"("+n.arguments.map(expression).join(",")+")";
         }
@@ -660,9 +673,9 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
       if(helpers.has(callee)){
         const fn=helpers.get(callee);
         if(fn.body.statements.some(s=>ts.isExpressionStatement(s)||ts.isReturnStatement(s)&&s.expression&&ts.isArrayLiteralExpression(s.expression)||ts.isVariableStatement(s)&&s.declarationList.declarations.some(d=>ts.isArrayBindingPattern(d.name)))&&include(n,callee))return callee+"("+n.arguments.map(expression).join(",")+")";
-        if(fn.parameters.length!==n.arguments.length)fail(n);
+        if(fn.parameters.length!==n.arguments.length){fail(n);return "undefined";}
         return inline(fn,new Map(fn.parameters.map((p,i)=>{
-          if(!ts.isIdentifier(p.name)||p.initializer)fail(p);
+          if(!ts.isIdentifier(p.name)||p.initializer){fail(p);return ["__bad"+i,"undefined"];}
           return [p.name.text,expression(n.arguments[i])];
         })),expression);
       }
@@ -677,25 +690,26 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
       if(["String","Number","Number.parseInt","Math.atan2","Math.sin","Math.cos","Math.tan","Math.round","Math.ceil","Math.floor","Math.min","Math.max","Math.hypot","Math.abs"].includes(callee))return callee+"("+n.arguments.map(expression).join(",")+")";
     }
     fail(n);
+    return "undefined";
   }
   function style(node){
     let n=node;
     if(ts.isConditionalExpression(n)&&n.whenFalse.getText()==="undefined")
       return "("+expression(n.condition)+"?"+style(n.whenTrue)+":'')";
     if(ts.isIdentifier(n)&&constants.has(n.text))n=constants.get(n.text);
-    if(!ts.isObjectLiteralExpression(n)||!n.properties.length)fail(n);
+    if(!ts.isObjectLiteralExpression(n)||!n.properties.length){fail(n);return "''";}
     return n.properties.map(p=>{
-      if(!ts.isPropertyAssignment(p)||!(ts.isIdentifier(p.name)||ts.isStringLiteral(p.name)&&p.name.text.startsWith("--")))fail(p);
+      if(!ts.isPropertyAssignment(p)||!(ts.isIdentifier(p.name)||ts.isStringLiteral(p.name)&&p.name.text.startsWith("--"))){fail(p);return "";}
       const key=p.name.text.replaceAll(/[A-Z]/gu,c=>"-"+c.toLowerCase());
       if(ts.isNumericLiteral(p.initializer)){
-        if(!["left","top","width","height","bottom","right"].includes(key))fail(p);
+        if(!["left","top","width","height","bottom","right"].includes(key)){fail(p);return "";}
         return quote(key+": "+p.initializer.text+"px");
       }
       const cssValue=expression(p.initializer);
       if(["width","height","left","right","top","bottom"].includes(key)&&ts.isBinaryExpression(p.initializer)&&[ts.SyntaxKind.PlusToken,ts.SyntaxKind.MinusToken,ts.SyntaxKind.AsteriskToken,ts.SyntaxKind.SlashToken].includes(p.initializer.operatorToken.kind))
         return quote(key+": ")+"+"+cssValue+"+'px'";
       return quote(key+": ")+"+"+cssValue;
-    }).join('+"; "+');
+    }).filter(Boolean).join('+"; "+');
   }
   const body=component.body.statements;
   const updates=[];
@@ -705,18 +719,18 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
       guards.push("!("+expression(s.expression)+")");
       continue;
     }
-    if(!ts.isVariableStatement(s)||!(s.declarationList.flags&ts.NodeFlags.Const))fail(s);
+    if(!ts.isVariableStatement(s)||!(s.declarationList.flags&ts.NodeFlags.Const)){fail(s);continue;}
     for(const d of s.declarationList.declarations){
       if(ts.isArrayBindingPattern(d.name)&&d.name.elements.length===2&&ts.isCallExpression(d.initializer)&&d.initializer.expression.getText()==="useState"){
-        const [value,set]=d.name.elements.map(e=>e.name.getText());
+        const [value,set]=d.name.elements.map(e=>e.name?.getText()??"");
         const init=d.initializer.arguments[0]?.getText();
-        if(!["true","false"].includes(init))fail(d);
+        if(!value||!set||!["true","false"].includes(init)){fail(d);continue;}
         declarations.push("let "+value+"="+init+";");
         names.add(value);
         setters.set(set,value);
         continue;
       }
-      if(!ts.isIdentifier(d.name)||d.name.text.startsWith("__")||!d.initializer)fail(d);
+      if(!ts.isIdentifier(d.name)||d.name.text.startsWith("__")||!d.initializer){fail(d);continue;}
       if(ts.isCallExpression(d.initializer)&&d.initializer.expression.getText()==="useUiState"&&!d.initializer.arguments.length){
         stateNames.add(d.name.text);
         names.add(d.name.text);
@@ -802,17 +816,17 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
           }
           else if(isList(receiver)&&receiver.expression.getText()==="Array.from"){
             const [size,fn]=receiver.arguments;
-            if(!ts.isObjectLiteralExpression(size)||size.properties[0]?.name?.text!=="length"||!fn||!ts.isArrowFunction(fn)||fn.parameters.length!==2)fail(receiver);
+            if(!ts.isObjectLiteralExpression(size)||size.properties[0]?.name?.text!=="length"||!fn||!ts.isArrowFunction(fn)||fn.parameters.length!==2){fail(receiver);return;}
             count=expression(size.properties[0].initializer);
             project=fn;
           }else items=expression(receiver);
         }else {
           const length=childNode.arguments[0];
-          if(!ts.isObjectLiteralExpression(length)||length.properties.length!==1||length.properties[0].name?.getText()!=="length")fail(length);
+          if(!length||!ts.isObjectLiteralExpression(length)||length.properties.length!==1||length.properties[0].name?.getText()!=="length"){fail(length);return;}
           count=expression(length.properties[0].initializer);
           callback=childNode.arguments[1];
         }
-        if(!callback||!ts.isArrowFunction(callback)||callback.parameters.length>2)fail(c);
+        if(!callback||!ts.isArrowFunction(callback)||callback.parameters.length>2){fail(c);return;}
         if(items&&callback.parameters.length===1&&ts.isBlock(callback.body)){
           const guard=callback.body.statements[0];
           if(ts.isIfStatement(guard)&&!guard.elseStatement&&guard.thenStatement.expression?.kind===ts.SyntaxKind.NullKeyword){
@@ -829,7 +843,7 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
             if(ts.isArrayBindingPattern(p.name)&&i===0){
               for(const [at,field] of p.name.elements.entries()){
                 if(ts.isOmittedExpression(field))continue;
-                if(field.initializer||field.dotDotDotToken||!ts.isIdentifier(field.name))fail(field);
+                if(field.initializer||field.dotDotDotToken||!ts.isIdentifier(field.name)){fail(field);continue;}
                 slots.set(field.name.text,"("+item+")["+at+"]");
               }
             }else if(ts.isIdentifier(p.name))slots.set(p.name.text,i===0?item:index);
@@ -843,7 +857,7 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
           for(const [index,item] of values.entries())draw(item,String(index),mount);
         }else{
           const parentRow=row;
-          if(owners.has(parentRow))fail(c);
+          if(owners.has(parentRow)){fail(c);slots=outer;return;}
           row=next+1;
           const counter="__count"+row;
           const old=counter+(parentRow?"[__owner]":"");
@@ -880,23 +894,23 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
       element(arm[1],parent,first,[show,arm[0]].filter(Boolean).join("&&"));
       return;
     }
-    if(!ts.isCallExpression(n))fail(n);
+    if(!ts.isCallExpression(n)){fail(n);return;}
     const arrow=slots.get(n.expression.getText());
     if(arrow&&ts.isArrowFunction(arrow)){
-      if(arrow.parameters.length!==n.arguments.length)fail(n);
+      if(arrow.parameters.length!==n.arguments.length){fail(n);return;}
       const bindings=new Map(slots);
       for(const [i,p] of arrow.parameters.entries()){
-        if(!ts.isIdentifier(p.name))fail(p);
+        if(!ts.isIdentifier(p.name)){fail(p);continue;}
         bindings.set(p.name.text,expression(n.arguments[i]));
       }
       inline(arrow,bindings,result=>element(result,parent,first,show));
       return;
     }
-    if(n.expression.getText()!=="__element")fail(n);
+    if(n.expression.getText()!=="__element"){fail(n);return;}
     const [tag,props,...children]=n.arguments;
     if(wholeUi&&tag.getText()==="ControlsHint"){
-      const attrs=new Map(props.properties.map(p=>[p.name.text,expression(p.initializer)]));
-      if(attrs.size!==3||!["labels","device","controls"].every(k=>attrs.has(k)))fail(n);
+      const attrs=ts.isObjectLiteralExpression(props)?new Map(props.properties.map(p=>[p.name.text,expression(p.initializer)])):new Map();
+      if(attrs.size!==3||!["labels","device","controls"].every(k=>attrs.has(k))){fail(n);return;}
       lines.push("const __labels:Record<string,string>="+attrs.get("labels")+";const __parts:string[]=[];",
         "for(const entry of "+attrs.get("controls")+"){const binding="+attrs.get("device")+"==='keyboard'?entry.keyboard:entry.gamepad;if(binding!=='')__parts.push(binding+' '+(__labels[entry.action]??entry.action));}");
       slots.set("__hint","__parts.join(' · ')");
@@ -926,16 +940,16 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
         return;
       }
       const pattern=fn.parameters[0]?.name;
-      if(fn.parameters.length!==1||!ts.isObjectBindingPattern(pattern)||!ts.isObjectLiteralExpression(props))fail(n);
+      if(fn.parameters.length!==1||!ts.isObjectBindingPattern(pattern)||!ts.isObjectLiteralExpression(props)){fail(n);return;}
       const bindings=new Map();
       for(const key of pattern.elements){
-        if(!ts.isIdentifier(key.name)||key.dotDotDotToken||key.propertyName)fail(key);
+        if(!ts.isIdentifier(key.name)||key.dotDotDotToken||key.propertyName){fail(key);continue;}
         bindings.set(key.name.text,key.initializer?expression(key.initializer):"undefined");
       }
       for(const prop of props.properties){
-        if(!ts.isPropertyAssignment(prop))fail(prop);
+        if(!ts.isPropertyAssignment(prop)){fail(prop);continue;}
         if(prop.name.text==="key")continue;
-        if(!bindings.has(prop.name.text))fail(prop);
+        if(!bindings.has(prop.name.text)){fail(prop);continue;}
         const argument=prop.initializer;
         const slot=ts.isIdentifier(argument)&&slots.get(argument.text);
         const component=helpers.get(argument.getText());
@@ -949,7 +963,7 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
       inline(fn,bindings,emit);
       return;
     }
-    if(!ts.isStringLiteral(tag)||!CSS_UI_TAGS.includes(tag.text))fail(n);
+    if(!ts.isStringLiteral(tag)||!CSS_UI_TAGS.includes(tag.text)){fail(n);return;}
     const id=++next;
     const mount=show?"__mount"+id:first;
     mounts.set(id,mount);
@@ -977,8 +991,8 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
       canvasElement({out,node:n,props,id,mount,init,lines,declarations,changes,include,sourceGame,fail});
     }else if(props.kind!==ts.SyntaxKind.NullKeyword){
       if(!ts.isObjectLiteralExpression(props))fail(props);
-      for(const p of props.properties){
-        if(!ts.isPropertyAssignment(p))fail(p);
+      else for(const p of props.properties){
+        if(!ts.isPropertyAssignment(p)){fail(p);continue;}
         if(p.name.text==="key"){expression(p.initializer);continue;}
         if(p.name.text==="autoFocus"&&p.initializer.kind===ts.SyntaxKind.TrueKeyword){init({op:"attr",id,name:"autofocus",value:""});continue;}
         if(p.name.text==="disabled"||p.name.text==="open"){
@@ -992,7 +1006,7 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
         }
         if(weather&&p.name.text==="onChange"){
           const channel=p.initializer.text?.slice("weather".length);
-          if(!weather.channels.includes(channel)&&channel!=="Quality")fail(p);
+          if(!weather.channels.includes(channel)&&channel!=="Quality"){fail(p);continue;}
           interactive=true;
           init({op:"listen",event:"change",id});
           if(channel==="Quality")updates.push("if(id==="+id+")return {name:'setQuality',payload:"+quote(weather.choices)+"[value]};");
@@ -1000,7 +1014,7 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
           continue;
         }
         if(tag.text==="input" && slots.has("__range") && p.name.text.startsWith("on")){
-          if(!["onBlur","onChange","onPointerDown","onPointerUp"].includes(p.name.text))fail(p);
+          if(!["onBlur","onChange","onPointerDown","onPointerUp"].includes(p.name.text)){fail(p);continue;}
           if(p.name.text==="onChange"){
             interactive=true;
             init({op:"listen",event:"change",id});
@@ -1015,7 +1029,7 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
             const [cancel,stop,invoke]=call.statements;
             const event=callback.parameters[0].name.getText();
             const prop=slots.get(invoke?.expression?.expression?.getText());
-            if(call.statements.length!==3||cancel.expression?.getText()!==event+".preventDefault()"||stop.expression?.getText()!==event+".stopPropagation()"||!prop?.callback||prop.callback.parameters.length||invoke.expression.arguments.length)fail(p);
+            if(call.statements.length!==3||cancel.expression?.getText()!==event+".preventDefault()"||stop.expression?.getText()!==event+".stopPropagation()"||!prop?.callback||prop.callback.parameters.length||invoke.expression.arguments.length){fail(p);continue;}
             const body=prop.callback.body;
             interactive=true;
             init({op:"listen",event:"pointerdown",id});
@@ -1024,15 +1038,15 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
             }else{
               const helper=body.statements?.[0]?.expression;
               const request=helpers.get(helper?.expression?.expression?.getText());
-              if(body.statements?.length!==1||helper?.kind!==ts.SyntaxKind.VoidExpression||!request?.body?.getText().includes("document.documentElement.requestFullscreen("))fail(p);
+              if(body.statements?.length!==1||helper?.kind!==ts.SyntaxKind.VoidExpression||!request?.body?.getText().includes("document.documentElement.requestFullscreen(")){fail(p);continue;}
               fullscreen=true;
               lines.push("__fullscreen="+id+";");
             }
             continue;
           }
-          if(!row||tag.text!=="button"||!ts.isArrowFunction(callback)||callback.parameters.length||!ts.isCallExpression(call)||!ts.isPropertyAccessExpression(call.expression)||call.expression.name.text!=="push"||call.arguments.length!==1||props.properties.some(p=>p.name?.text==="onClick"))fail(p);
+          if(!row||tag.text!=="button"||!ts.isArrowFunction(callback)||callback.parameters.length||!ts.isCallExpression(call)||!ts.isPropertyAccessExpression(call.expression)||call.expression.name.text!=="push"||call.arguments.length!==1||props.properties.some(p=>p.name?.text==="onClick")){fail(p);continue;}
           const target=runtimeName(call.expression.expression);
-          if(downTarget&&downTarget!==target)fail(p);
+          if(downTarget&&downTarget!==target){fail(p);continue;}
           downTarget=target;
           interactive=true;
           init({op:"listen",event:"pointerdown",id});
@@ -1061,14 +1075,14 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
             slots=outer;
             continue;
           }
-          if(tag.text!=="button"||!ts.isArrowFunction(callback)||callback.parameters.length>1)fail(p);
+          if(tag.text!=="button"||!ts.isArrowFunction(callback)||callback.parameters.length>1){fail(p);slots=outer;continue;}
           send=unwrap(send);
           const change=ts.isConditionalExpression(send)?send.whenTrue:send;
           const state=slots.get(change.expression?.getText());
           let localGuard;
           if(state&&ts.isArrowFunction(state)&&setters.has(state.body.expression?.getText())){
             const field=setters.get(state.body.expression.getText());
-            if(change.arguments.length!==1||state.parameters.length!==1||state.body.arguments.length!==1)fail(change);
+            if(change.arguments.length!==1||state.parameters.length!==1||state.body.arguments.length!==1){fail(change);slots=outer;continue;}
             const before=slots;
             slots=new Map(slots).set(state.parameters[0].name.getText(),expression(change.arguments[0]));
             const update=expression(state.body.arguments[0]);
@@ -1084,11 +1098,11 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
             const [update,dispatch]=send.statements;
             const setter=update?.expression;
             const field=setters.get(setter?.expression?.getText());
-            if(row||send.statements.length!==2||!field||setter.arguments.length!==1||!ts.isExpressionStatement(dispatch))fail(p);
+            if(row||send.statements.length!==2||!field||setter.arguments.length!==1||!ts.isExpressionStatement(dispatch)){fail(p);slots=outer;continue;}
             changes.push("if(id==="+id+"&&__actions.has(id))"+field+"="+expression(setter.arguments[0])+";");
             send=dispatch.expression;
           }
-          if(!ts.isCallExpression(send)||slots.get(send.expression.getText())!==intent||send.arguments.length<1||send.arguments.length>2)fail(p);
+          if(!ts.isCallExpression(send)||slots.get(send.expression.getText())!==intent||send.arguments.length<1||send.arguments.length>2){fail(p);slots=outer;continue;}
           const [action,payload]=send.arguments;
           if(payload&&ts.isObjectLiteralExpression(payload))objectPayload=true;
           interactive=true;
@@ -1098,7 +1112,7 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
           const put=(map,value)=>lines.push(guard+(disabled?"if(!("+expression(disabled.initializer)+"))":"")+map+".set("+key+",{name:"+expression(action)+",payload:"+(value?expression(value):"undefined")+"});");
           if(callback.parameters.length){
             const event=callback.parameters[0].name.getText();
-            if(!payload||!ts.isConditionalExpression(payload)||payload.condition.getText()!==event+".ctrlKey || "+event+".shiftKey")fail(p);
+            if(!payload||!ts.isConditionalExpression(payload)||payload.condition.getText()!==event+".ctrlKey || "+event+".shiftKey"){fail(p);slots=outer;continue;}
             modifiers=true;
             put("__modified",payload.whenTrue);
             put("__actions",payload.whenFalse);
@@ -1108,7 +1122,7 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
         }
         const svg=Object.hasOwn(CSS_UI_SVG_ATTRIBUTES,p.name.text);
         const name=p.name.text==="htmlFor"?"for":svg?CSS_UI_SVG_ATTRIBUTES[p.name.text]:p.name.text==="className"?"class":p.name.text;
-        if(!svg&&!["class","style","id","role","title","type","for","min","max","step","value"].includes(name)&&!name.startsWith("aria-")&&!name.startsWith("data-"))fail(p);
+        if(!svg&&!["class","style","id","role","title","type","for","min","max","step","value"].includes(name)&&!name.startsWith("aria-")&&!name.startsWith("data-")){fail(p);continue;}
         const op={op:"attr",id,name};
         if(ts.isStringLiteral(p.initializer))init({...op,value:p.initializer.text});
         else if(svg&&ts.isConditionalExpression(p.initializer)&&[p.initializer.whenTrue,p.initializer.whenFalse].some(n=>n.getText()==="undefined")){
@@ -1182,8 +1196,10 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
       init({op:"append",parent:id,child});
     }
   }
-  element(returned.expression,0,"",guards.join("&&")||"true");
-  if(!next)fail(returned);
+  if(returned&&ts.isReturnStatement(returned)&&returned.expression){
+    element(returned.expression,0,"",guards.join("&&")||"true");
+    if(!next)fail(returned);
+  }
   // A returning branch precedes its first already-mounted sibling. On the
   // parent's first mount all children are appended in source order.
   for(const [parent,children] of siblings){
@@ -1216,7 +1232,7 @@ export function stageHud(out, sourceGame, requestedWholeUi=false) {
       const found=/import\s+type\s*\{[^}]*\bGameState\b[^}]*\}\s*from\s*"(\.[^"]+)"/u.exec(readFileSync(path,"utf8"));
       if(!found)continue;
       const from=relative(dirname(sourceGame),join(dirname(path),found[1]));
-      if(from.startsWith(".."))fail();
+      if(from.startsWith("..")){fail(source);return "./kit/src/state.js";}
       return "./kit/src/"+from;
     }
     return "./kit/src/state.js";

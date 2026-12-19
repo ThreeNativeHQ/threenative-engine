@@ -133,7 +133,6 @@ export class Race extends Scene<GameState> {
   #field: IEntrant[] = [];
   #items: CourseItem[] = [];
   #boxes: ItemBoxes | undefined;
-  #post: ReturnType<typeof setupPost> | undefined;
 
   /**
    * Everything a scenario can place is built and registered here: `setup.place` is applied after
@@ -314,8 +313,10 @@ export class Race extends Scene<GameState> {
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
       shadows,
+      { sceneResources: ctx.sceneResources },
     );
-    this.#post = setupPost(ctx.renderer, ctx.scene, ctx.camera, {
+    setupPost(ctx.renderer, ctx.scene, ctx.camera, {
+      sceneResources: ctx.sceneResources,
       ...environment,
       godraysLight: lighting.key,
     });
@@ -397,12 +398,15 @@ export class Race extends Scene<GameState> {
     const fired: Record<string, number> = Object.fromEntries(
       Object.keys(BURSTS).map((kind) => [kind, 0]),
     );
+    // Scratch vectors: the native compiler (ScriptW) takes a burst's origin and direction as Vector3.
+    const burstAt = new Vector3();
+    const burstDirection = new Vector3();
     const burst = (kind: keyof typeof BURSTS, at: { x: number; y: number; z: number }): void => {
       const { count, emitter, shape } = BURSTS[kind];
       emitters[emitter].emitParticle({
         count,
-        direction: { x: shape[0], y: shape[1], z: shape[2] },
-        origin: { x: at.x, y: at.y, z: at.z },
+        direction: burstDirection.set(shape[0], shape[1], shape[2]),
+        origin: burstAt.set(at.x, at.y, at.z),
       });
       fired[kind] = (fired[kind] ?? 0) + 1;
     };
@@ -849,8 +853,6 @@ export class Race extends Scene<GameState> {
   }
 
   override exit(ctx: GameCtx): void {
-    this.#post?.dispose();
-    this.#post = undefined;
     this.#field = [];
     this.#items = [];
     super.exit(ctx);

@@ -8,6 +8,8 @@
 #include <thread>
 #include <utility>
 
+#include "mystral/platform/thread_name.h"
+
 #ifdef _WIN32
 #include <windows.h>
 #include <winhttp.h>
@@ -96,7 +98,10 @@ private:
     std::deque<Event> pending_;
     unsigned int queued_ = 0;
     bool stopping_ = false;
-    std::thread worker_{[this] { run(); }};
+    std::thread worker_{[this] {
+        nameThread("tn-bg-tele");  // PRD-986: known background work
+        run();
+    }};
 
     void run() {
 #ifndef _WIN32

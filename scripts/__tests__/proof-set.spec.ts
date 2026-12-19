@@ -67,6 +67,29 @@ describe("sealed genre proof set", () => {
     expect(input.proofHash).toBe(sealedProofHash(process.cwd(), "platformer"));
   });
 
+  it("gives the platformer run proof the whole route's time and stops at the goal", async () => {
+    const run = JSON.parse(
+      await readFile(
+        path.join(
+          process.cwd(),
+          "docs/benchmark/genres/platformer/proof/platformer-run.playtest.json",
+        ),
+        "utf8",
+      ),
+    ) as {
+      steps?: Array<{ holdTicks?: number; untilResource?: Record<string, unknown> }>;
+    };
+
+    // The controller runs the 97 m kit route at 9.5 m/s plus a fall per gap: a 6 s hold ended it at
+    // x 38.9 before the flag, so the pristine control failed a proof its own game could pass.
+    expect(run.steps?.[0]?.holdTicks).toBeGreaterThanOrEqual(1200);
+    expect(run.steps?.[0]?.untilResource).toEqual({
+      equals: true,
+      id: "state",
+      path: "goalReached",
+    });
+  });
+
   it("keeps the brief-critical action assertions in the sealed proofs", async () => {
     expect(
       sealedProofFiles(process.cwd(), "topdown-action").map(({ relativePath }) => relativePath),

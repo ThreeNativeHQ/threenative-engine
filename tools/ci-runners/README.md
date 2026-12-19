@@ -16,7 +16,7 @@ runs-on: ${{ (github.event.pull_request.head.repo.fork || !vars.TN_RUNNER || !co
 - `TN_RUNNER` (repository variable) set to `tn-local` → the job can run on this pool. Unset → hosted.
 - `TN_RUNNER_SLOTS` (repository variable) is the number of heavy runners the balancer saw idle. The
   `scope` job admits at most that many eligible heavy instances and publishes the one admitted array
-  (`runner_admission`). A job runs on the pool only when its own id (`ci:typecheck`, `integration:csg`,
+  (`runner_admission`). A job runs on the pool only when its own id (`ci:typecheck`, `integration:small`,
   `native:starter-linux:linux-x64`, …) is in the array; anything else stays hosted.
 - The array is one shared budget for `ci.yml`, `integration.yml` and `native-platforms.yml` together,
   never one budget per workflow. A missing count, an unset runner or a fork PR leaves the array empty,

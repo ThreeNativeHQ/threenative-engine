@@ -138,6 +138,9 @@ export const executionContracts = {
   "threenative-local-storage-test": {
     invocations: [{ args: [], passLine: "local_storage bindings: all assertions passed" }],
   },
+  "threenative-derived-asset-store-test": {
+    invocations: [{ args: [], passLine: "native derived-asset store contract passed" }],
+  },
   "threenative-physics-actuation-bindings-test": {
     invocations: [{ args: [], passLine: "native physics actuation bindings passed" }],
   },
@@ -243,6 +246,11 @@ export const executionContracts = {
   },
   "threenative-webtransport-surface-test": {
     invocations: [{ args: [], passLine: "native webtransport surface contract passed" }],
+  },
+  "threenative-websocket-surface-test": {
+    // CMake builds it only off Windows: its loopback server uses POSIX sockets.
+    platforms: ["darwin", "linux"],
+    invocations: [{ args: [], passLine: "native websocket surface contract passed" }],
   },
   "threenative-webtransport-wire-test": {
     invocations: [{ args: [], passLine: "webtransport wire contract passed" }],

@@ -11,6 +11,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Backend adds the full-host client at `@threenative/backend/full` (leagueoflosers PRD-036,
+  threenative-mmorpg PRD-113): accounts, characters, social, chat, store, notifications, world
+  sessions, snapshots and reconnect, copied from the unpublished `@threenative/mmo` SDK. A full-host
+  call that reaches the light host (`handleBackend`) throws `MmoError` with code
+  `TN_BACKEND_UNSUPPORTED` and the method and path. The `.` and `./cloudflare` bundles import none of
+  it; `@threenative/core` is an optional peer that only `./full` needs.
+
+- Backend `@threenative/backend/full` re-syncs the threenative-mmorpg SDK (leagueoflosers PRD-029,
+  PRD-015): `client.lobby()` opens a lobby session with the login JWT and no character, and
+  `lobby.matchmaking` sends party, queue, ready check and draft calls and emits their pushes as typed
+  events (`party`, `queue`, `readyCheck`, `draft`, `matchServer`, `error`). `auth.login` takes an
+  optional `clientRuntime` (`tn_web`, `tn_desktop`, `unity_pc`, `unity_mobile`) for the login JWT
+  `client_runtime` claim, and `auth.loginFederated` and `auth.linkProvider` add Steam, Apple and
+  Google login.
+
+- Backend `ServerClock` takes a tick rate (leagueoflosers PRD-028): `new ServerClock({ tickRate: 30 })`
+  runs a 30 Hz match server, and `tickRate` and `tickMs` read it back. The default stays 20 Hz
+  (`TICK_MS` 50), so full-host games do not change. `interpolate` takes the tick length as an
+  optional third argument for its 250 ms extrapolation cap, and `EntityStore` passes its clock's.
+
 - Core adds `applyEnvironment(scene, renderer, config)` and `applyTriplanarUvs(geometry, scale)`
   (PRD-973). The first sets sky, fog, sun, hemisphere light, IBL, exposure and the `WorldEnvironment`
   post chain from one config, takes every look value from the game, and restores the scene on
@@ -95,6 +115,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `environmentBiomes`): `environmentElements({ biome: "jungle", kind: "tree" })`.
 
 ### Breaking
+
+- `@threenative/backend/full`'s `interpolate` takes an optional third argument `tickMs`
+  (leagueoflosers PRD-028), the server tick length for its 250 ms extrapolation cap. Existing
+  two-argument calls keep the 20 Hz `TICK_MS` and behave as before.
+- `@threenative/core`'s `ctx.assets.memo` takes an optional trailing `options?: IMemoOptions`
+  (PRD-993): `identity` adds content, version, seed, params and layout to the key, and `bypass`
+  forces a rebuild for paired measurements. Existing two-argument calls keep the build-identity key
+  and behavior; native hosts now persist the stored arrays in a bounded app-private store.
+- `@threenative/core/world` adds an optional third argument to `surfaceSampler` (PRD-998).
+  The fallback handles rotated or unevenly scaled meshes. Existing two-argument calls keep
+  returning `null` for unsupported transforms and for points outside the field.
+
+- `@threenative/playtest/runner` adds optional trailing arguments (PRD-987): `advanceTimeoutMs` takes
+  `headroomMs`, and `bridgeWaitTimeoutMs`, `connectPlaytestBridge` and `connectPlaytestBridgeTransport`
+  take `software` to widen waits on a declared software adapter (SwiftShader). Existing callers keep
+  the previous defaults.
 
 - Game state types take any object type (PRD-973): `defineGame`, `Scene`, `replay`, `playtest`, `ICtx`, `IGame`,
   `GameStore` and `acceptHotUpdate` constrain `TState extends object` instead of

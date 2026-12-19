@@ -847,7 +847,8 @@ function needleMaterial(
     float(1),
     solid.mul(smoothstep(float(cutout), float(cutout).mul(8), card.a)),
   );
-  material.colorNode = vec4(lifted, filled);
+  material.colorNode = lifted;
+  material.opacityNode = filled;
   if (relief !== undefined) {
     // Poly Haven's twig atlas carries a real tangent-space normal, so it goes in as one; the
     // generated atlas carries a height field instead, and `bumpMap` turns that into relief.

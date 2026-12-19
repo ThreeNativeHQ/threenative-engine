@@ -448,6 +448,7 @@ describe("threenative build", () => {
     const root = await makeTempDir("threenative-web-failed-");
     roots.push(root);
     await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "web-failed" }));
+    await writeFile(path.join(root, "threenative.config.ts"), "export default {};\n");
     // Writes into whatever outDir it was handed, then fails: the shape of a real build that dies
     // after emptying the directory, which is the write the old in-place outDir could not survive.
     const vite = await installDeterministicVite(root);
@@ -477,6 +478,7 @@ process.exit(1);
     const root = await makeTempDir("threenative-web-published-");
     roots.push(root);
     await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "web-published" }));
+    await writeFile(path.join(root, "threenative.config.ts"), "export default {};\n");
     await installDeterministicVite(root);
     // A file only the previous build wrote: a published outDir is replaced, never merged into.
     await mkdir(path.join(root, "dist"), { recursive: true });
@@ -1643,6 +1645,7 @@ cpSync("public", out, { recursive: true });
       path.join(root, "package.json"),
       JSON.stringify({ name: "missing-entry", threenative: { nativeEntry: "src/portable.ts" } }),
     );
+    await writeFile(path.join(root, "threenative.config.ts"), "export default {};\n");
 
     await expect(build({ cwd: root, target: "desktop" })).rejects.toThrow(
       /TN_NATIVE_ENTRY_MISSING: src\/portable\.ts/u,

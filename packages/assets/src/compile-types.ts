@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { IAssetBudget, IAssetRuntimeDecoderCapabilities } from "./budget.js";
 import type { IModelDedupeSummary } from "./content/model-dedupe.js";
+import type { IStandaloneDedupeSummary } from "./content/standalone-dedupe.js";
 import type { IAssetHealthReport } from "./health.js";
 import type { IModelLodOptions } from "./lod/generate.js";
 import type { IAudioOverride } from "./passes/audio-config.js";
@@ -115,6 +116,11 @@ export interface IAssetSourceConfig {
    * a 6.8 GB pack does not get to decide the machine's fate.
    */
   readonly concurrency?: number;
+  /**
+   * Reuse one cooked output and one encode for standalone textures and sounds with exact source
+   * bytes and identical effective processing. Default true; `false` ships every name separately.
+   */
+  readonly deduplicateStandalone?: boolean;
   /**
    * Model optimization: an object of options, or the string `"none"` to ship every model
    * exactly as committed. Absent means optimization runs with defaults.
@@ -257,6 +263,12 @@ export interface IAssetCompileResult {
    * any model source. `cooked` is the number of distinct outputs those sources produced.
    */
   readonly dedupe?: IModelDedupeSummary;
+  /**
+   * What standalone textures and sounds saved by sharing one output for exact source bytes under
+   * the same effective policy, with logical and physical bytes reported separately. Absent when
+   * the project has no standalone texture or audio source.
+   */
+  readonly standaloneDedupe?: IStandaloneDedupeSummary;
   readonly skipped: number;
   readonly written: number;
 }
@@ -356,6 +368,8 @@ export interface ICompileLayout {
   readonly builtinRegistry: boolean;
   /** `assets.concurrency` from the game config, when it declared one. */
   readonly concurrency: number | undefined;
+  /** `assets.deduplicateStandalone`, default true: share identical standalone bytes once. */
+  readonly deduplicateStandalone: boolean;
   readonly runtimeDecoderCapabilities: IAssetRuntimeDecoderCapabilities;
   readonly outputRoot: string;
   /** The built-in registry's serialisable mirror; empty when the caller supplied passes. */

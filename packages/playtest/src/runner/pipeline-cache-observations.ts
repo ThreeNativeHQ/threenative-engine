@@ -15,6 +15,11 @@ export interface IPipelineCacheObservation {
   readonly loadMs?: number;
   readonly storeMs?: number;
   readonly snapshotMs?: number;
+  /** Dawn only: entries the application cache served, asked for in vain, and kept. */
+  readonly backend?: string;
+  readonly hits?: number;
+  readonly misses?: number;
+  readonly stores?: number;
 }
 const marker = "TN_PIPELINE_CACHE:";
 const malformed = (): never => { throw new Error("TN_PERF_PIPELINE_CACHE_MALFORMED"); };
@@ -32,7 +37,7 @@ export function parsePipelineCacheObservations(text: string): IPipelineCacheObse
     if (record.phase !== "api-probe" && !["attached", "disabled", "unavailable", "unsupported"].includes(String(record.mode))) malformed();
     if (record.load !== undefined && !["accepted", "missing", "rejected", "unavailable", "disabled"].includes(String(record.load))) malformed();
     if (record.store !== undefined && !["stored", "not-attempted", "rejected", "unavailable"].includes(String(record.store))) malformed();
-    for (const field of ["emptyBytes", "serializedBytes", "loadedBytes", "storedBytes", "loadMs", "storeMs", "snapshotMs"]) {
+    for (const field of ["emptyBytes", "serializedBytes", "loadedBytes", "storedBytes", "loadMs", "storeMs", "snapshotMs", "hits", "misses", "stores"]) {
       const number = record[field];
       if (number !== undefined && (typeof number !== "number" || !Number.isFinite(number) || number < 0)) malformed();
     }
@@ -41,7 +46,7 @@ export function parsePipelineCacheObservations(text: string): IPipelineCacheObse
       if (count === undefined || (record.phase === "api-probe" && typeof count === "boolean")) continue;
       if (typeof count !== "number" || !Number.isFinite(count) || count < 0) malformed();
     }
-    for (const field of ["reason", "storeReason"]) if (record[field] !== undefined && typeof record[field] !== "string") malformed();
+    for (const field of ["reason", "storeReason", "backend"]) if (record[field] !== undefined && typeof record[field] !== "string") malformed();
     if (record.identity !== undefined && (typeof record.identity !== "string" || !/^[a-f0-9]{64}$/u.test(record.identity))) malformed();
     const key = JSON.stringify(record);
     if (!seen.has(key)) {
@@ -57,6 +62,9 @@ export function formatPipelineCacheObservations(values: readonly IPipelineCacheO
   return values.map((value) => `pipeline cache ${value.phase}: ${value.mode ?? "API probe"}, ` +
     `load ${value.load ?? "unreported"} (${value.loadedBytes ?? "unreported"} bytes), ` +
     `store ${value.store ?? "unreported"} (${value.storedBytes ?? "unreported"} bytes)` +
+    (value.hits === undefined ? "" : `, application cache ${value.hits} hits, ${value.misses ?? 0} misses, ${value.stores ?? 0} stores`) +
     (value.reason ? `, ${value.reason}` : "") + (value.storeReason ? `, ${value.storeReason}` : "")).join("\n") +
-    "\npipeline cache observations are not hits; compare same-build process-cold pairs for benefit";
+    (values.some((value) => value.hits !== undefined)
+      ? "\nhits are compiled entries the application cache served; a cache-disabled control measures driver warming alone"
+      : "\npipeline cache observations are not hits; compare same-build process-cold pairs for benefit");
 }

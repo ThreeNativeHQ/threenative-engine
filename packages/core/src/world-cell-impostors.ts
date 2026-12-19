@@ -101,6 +101,7 @@ interface IImpostorRecord {
 
 /** The terminal LOD one asset appended once its bake landed; owned and released with the asset. */
 export interface IImpostorState {
+  readonly triangles: number;
   readonly part: IAssetPart;
   readonly surface: WorldImpostorSurface;
   readonly record: IImpostorRecord;
@@ -757,7 +758,7 @@ export class CellImpostors {
     asset.gates = [...asset.gates, switchAt];
     this.#host.noteGate(switchAt);
     asset.threshold = asset.gates.length === 0 ? undefined : Math.min(...asset.gates);
-    asset.impostor = { part, record, surface };
+    asset.impostor = { part, record, surface, triangles: levelTriangles(part.geometry) };
     record.users += 1;
     // The terminal key is part of the same load-time prewarm as the authored levels. Do this before
     // building the far aggregate and before a far-only source is released: either path can bypass
@@ -1337,19 +1338,20 @@ export class CellImpostors {
 
   /** The impostor block {@link stats} reports: assets landed, bakes pending, atlas bytes, terminal tris. */
   impostorStats(): IWorldCellsStats["impostor"] {
+    const far = this.#farStats();
     let assets = 0;
     let terminalTriangles = 0;
     for (const asset of this.#host.assets()) {
       if (asset.impostor === undefined) continue;
       assets += 1;
-      terminalTriangles += levelTriangles(asset.impostor.part.geometry);
+      terminalTriangles += asset.impostor.triangles;
     }
     return {
       assets,
       atlasBytes: this.#impostorRecordBytes,
       budgetBytes: this.#impostorBudgetBytes,
-      drawn: this.#host.drawnImpostorInstances() + this.#farStats().live,
-      far: this.#farStats(),
+      drawn: this.#host.drawnImpostorInstances() + far.live,
+      far,
       pending: this.#impostorQueue.length + (this.#impostorBaking === undefined ? 0 : 1),
       terminalTriangles,
     };

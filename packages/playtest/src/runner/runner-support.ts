@@ -228,6 +228,14 @@ export function addPreflightDiagnostic(
  */
 const SOFTWARE_DEVICE_LOSS = /TN_DEVICE_LOST|TN_WASM_DEVICE_LOST|WebGPU Device Lost|A valid external Instance reference no longer exists|Instance dropped (?:in popErrorScope|error in getCompilationInfo)/iu;
 
+/**
+ * The same loss thrown through a bridge call instead of logged, plus Dawn's cascade once the lost
+ * device's objects are used (`[Invalid Texture] is invalid due to a previous error`).
+ */
+export function isSoftwareDeviceLossError(message: string): boolean {
+  return SOFTWARE_DEVICE_LOSS.test(message) || /TN_WASM_DEVICE_ERROR: .* is invalid due to a previous error/u.test(message);
+}
+
 function isSoftwareDeviceLossEntry(entry: IRunnerConsoleEntry): boolean {
   return (entry.type === "error" || entry.type === "assert" || entry.type === "pageerror")
     && SOFTWARE_DEVICE_LOSS.test(entry.text);

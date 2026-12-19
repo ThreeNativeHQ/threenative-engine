@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import {
   PLAYTEST_PROTOCOL_LIMITS,
   PLAYTEST_PROTOCOL_VERSION,
+  PLAYTEST_SOFTWARE_FRAME_HEADROOM_MS,
   PLAYTEST_STARTUP_COMPILE_BUDGET_MS,
   PLAYTEST_STARTUP_READY_TIMEOUT_MS,
   type IPlaytestBridgeDescription,
@@ -9,6 +10,7 @@ import {
 import {
   advanceTimeoutMs,
   bridgeWaitTimeoutMs,
+  softwareAdvanceTimeoutMs,
   connectPlaytestBridgeTransport,
   type IBridgeTransport,
 } from "../src/runner/bridgeClient.js";
@@ -92,4 +94,51 @@ test("the bridge handshake is budgeted by startup, not by one round trip", async
   // `describe` 370 ms short of it. The handshake therefore gets the whole startup window.
   expect(timeouts.get("describe")).toBeGreaterThanOrEqual(PLAYTEST_STARTUP_READY_TIMEOUT_MS);
   expect(timeouts.get("ready")).toBeGreaterThanOrEqual(PLAYTEST_STARTUP_READY_TIMEOUT_MS);
+});
+
+test("a declared software adapter widens the bridge wait and one advance/frame budget", async () => {
+  // PRD-987: rain reported TN_PLAYTEST_BRIDGE_MISSING at frames: 0 on hosted SwiftShader while the
+  // page was still booting, and sailing exceeded the 20250ms one-frame budget. The declared
+  // software lane (--allow-software / TN_PLAYTEST_ALLOW_SOFTWARE) gets the startup window for the
+  // bridge install and extra headroom per advance; a hardware lane keeps the original budgets.
+  expect(bridgeWaitTimeoutMs()).toBeLessThan(PLAYTEST_STARTUP_READY_TIMEOUT_MS);
+  expect(bridgeWaitTimeoutMs(PLAYTEST_PROTOCOL_LIMITS.operationTimeoutMs, true)).toBe(
+    PLAYTEST_STARTUP_READY_TIMEOUT_MS,
+  );
+  expect(softwareAdvanceTimeoutMs(1)).toBe(
+    advanceTimeoutMs(1) + PLAYTEST_SOFTWARE_FRAME_HEADROOM_MS,
+  );
+  const timeouts: number[] = [];
+  const description: IPlaytestBridgeDescription = {
+    capabilities: [],
+    limits: PLAYTEST_PROTOCOL_LIMITS,
+    name: "software-budget-fixture",
+    protocolVersion: PLAYTEST_PROTOCOL_VERSION,
+  };
+  const transport: IBridgeTransport = {
+    capabilities: [],
+    async call<T>(method: string, _argument?: unknown, timeoutMs?: number): Promise<T> {
+      if (method === "advance") timeouts.push(timeoutMs ?? 0);
+      if (method === "describe") return description as T;
+      if (method === "ready") return { ready: true } as T;
+      return undefined as T;
+    },
+    async close(): Promise<void> {},
+    async waitForBridge(): Promise<boolean> {
+      return true;
+    },
+  };
+  const scenario: IPlaytestScenario = {
+    artifacts: { screenshots: false },
+    name: "software budget",
+    schemaVersion: 1,
+    steps: [{ release: true, waitTicks: 1 }],
+    target: "web",
+    viewport: { height: 180, width: 320 },
+    warmupFrames: 0,
+  };
+  const client = await connectPlaytestBridgeTransport(transport, scenario, 5000, undefined, true);
+  if (client === undefined) throw new Error("Expected a connected transport.");
+  await client.advance(1);
+  expect(timeouts).toEqual([softwareAdvanceTimeoutMs(1)]);
 });

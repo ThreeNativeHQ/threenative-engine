@@ -29,6 +29,8 @@ export function stageScreen(out, source) {
     "viewZ",
     "viewPosition",
     "project",
+    "projectRay",
+    "projectRayDepthFirst",
   ].map((name) => named(camera, name).getText());
   const graph = named(gi, "graph")
     .getText()
@@ -67,7 +69,13 @@ export function stageScreen(out, source) {
       ...projection,
       ...["thickness", "intensity", "screenEdgeFade"].map((name) => named(ssr, name).getText()),
       "const maxDistance=float(distance),maxSteps=float(steps),maxRoughness=float(REFLECTION_CUTOFF);",
-      named(ssr, "graph").getText().replace("options.reflectNonMetals === true ? 1 : 0", "1"),
+      named(ssr, "graph")
+        .getText()
+        .replace("options.reflectNonMetals === true ? 1 : 0", "1")
+        .replace(
+          "options.reflectNonMetals === true ? rough : rough.and(metalness.greaterThan(0))",
+          "rough",
+        ),
       'const result=rtt(graph); effectParameter(result,"resolutionScale",scale);return result; }',
       `export function gather(camera:PerspectiveCamera,colorNode:TslNode,depthNode:TslNode,normalNode:TslNode,
      scale:number,reach:number,quality:string):TslNode {`,

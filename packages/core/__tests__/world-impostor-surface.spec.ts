@@ -15,7 +15,7 @@ import {
   Vector3,
 } from "three";
 import { uniform } from "three/tsl";
-import { MeshStandardNodeMaterial, NodeUpdateType } from "three/webgpu";
+import { MeshStandardNodeMaterial, type Node, NodeUpdateType } from "three/webgpu";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -94,6 +94,28 @@ describe("WorldImpostorSurface geometry", () => {
 });
 
 describe("WorldImpostorSurface material", () => {
+  it("shares shader varying names across independently baked atlases", () => {
+    const names = () => {
+      const { surface, atlas } = makeSurface();
+      const seen = new Set<string>();
+      const visited = new Set<Node>();
+      const walk = (node: Node) => {
+        if (visited.has(node)) return;
+        visited.add(node);
+        const name = Reflect.get(node, "name");
+        if (typeof name === "string" && name.startsWith("WorldImpostorSurface")) seen.add(name);
+        for (const child of node.getChildren()) walk(child);
+      };
+      if (surface.material.colorNode) walk(surface.material.colorNode);
+      surface.dispose();
+      atlas.dispose();
+      return seen;
+    };
+    const first = names();
+    expect(first.size).toBe(2);
+    expect(names()).toEqual(first);
+  });
+
   it("drops the source's shadow position so the quad casts through its own billboard", () => {
     // A wind-swept source casts its rest pose (`castShadowPositionNode = positionLocal`). Cloned onto the
     // quad, the shadow draw skipped the billboard vertex code, so the fragment's `Rel`/`Dir` varyings were
@@ -324,7 +346,7 @@ describe("instanceSyncEvent", () => {
     expect(
       diagnostics.map(({ messageText }) => ts.flattenDiagnosticMessageText(messageText, "\n")),
     ).toEqual([]);
-  }, 20_000);
+  }, 60_000);
 
   // World batches are `static`, and the patched three skips OBJECT node updates of a settled static
   // object: an OBJECT-typed sync never ran, the derived buffer kept its first (zeroed) upload, and

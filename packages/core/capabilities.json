@@ -961,6 +961,879 @@
     },
     {
       "aliases": [],
+      "constraints": [],
+      "example": "const listings = await client.auction.search();",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "apiUrl: string",
+        "auth: Auth",
+        "async search(filter: AuctionSearchFilter = {}): Promise<AuctionListing[]>",
+        "async list(characterId: string, input: AuctionListInput): Promise<AuctionListed>",
+        "async bid(characterId: string, auctionId: string, amount: number): Promise<InventoryDelta>",
+        "async buyout(characterId: string, auctionId: string): Promise<InventoryDelta>",
+        "async cancel(characterId: string, auctionId: string): Promise<InventoryDelta>",
+        "mine(characterId: string): Promise<AuctionListing[]>"
+      ],
+      "signature": "export class Auction { … }",
+      "situations": ["list, search and buy items on the auction house of a full-host game"],
+      "summary": "Auction house HTTP API on the full host: search, list, buy and cancel listings.",
+      "supersedes": [],
+      "symbol": "Auction"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "await client.auth.login(email, password);",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "apiUrl: string",
+        "storage?: TokenStorage",
+        "loginToken: string | null",
+        "async register(email: string, password: string): Promise<{ userId: string }>",
+        "async login(email: string, password: string, clientRuntime?: ClientRuntime): Promise<void>",
+        "async loginFederated( provider: FederatedProvider, token: string, clientRuntime?: ClientRuntime, ): Promise<void>",
+        "async linkProvider( email: string, password: string, provider: FederatedProvider, token: string, ): Promise<void>",
+        "logout(): void",
+        "async verifyEmail(token: string): Promise<void>",
+        "async resendVerification(email: string): Promise<void>",
+        "async forgotPassword(email: string): Promise<void>",
+        "async resetPassword(token: string, password: string): Promise<void>",
+        "async changePassword(email: string, password: string, newPassword: string): Promise<void>",
+        "async changeEmail(email: string, password: string, newEmail: string): Promise<void>",
+        "async deleteAccount(email: string, password: string): Promise<void>"
+      ],
+      "signature": "export class Auth { … }",
+      "situations": [
+        "register, log in and manage a player account on the ThreeNative Backend full host"
+      ],
+      "summary": "Player account on the full host: register, log in, verify email and manage the password.",
+      "supersedes": [],
+      "symbol": "Auth"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const characters = await client.characters.list();",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "apiUrl: string",
+        "auth: Auth",
+        "async list(): Promise<CharacterRecord[]>",
+        "async create(input: CreateCharacter): Promise<CharacterRecord>",
+        "async delete(id: string): Promise<void>",
+        "async lookup(query: { ids?: readonly string[]; names?: readonly string[]; }): Promise<DirectoryEntry[]>",
+        "async joinToken(id: string, options: JoinWait = {}): Promise<string>"
+      ],
+      "signature": "export class Characters { … }",
+      "situations": ["list, create and delete a player's characters on the full host"],
+      "summary": "Character list on the full host: list, create, delete and mint join tokens.",
+      "supersedes": [],
+      "symbol": "Characters"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "session.chat.send(ChatChannel.SAY, \"hello\");",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "send: (channel: number, data: Uint8Array) => void",
+        "send(channel: ChatChannel, text: string): void",
+        "whisper(target: string, text: string): void",
+        "receive(data: Uint8Array): void"
+      ],
+      "signature": "export class Chat extends Emitter<ChatEvents> { … }",
+      "situations": ["send and receive chat messages in a full-host game session"],
+      "summary": "Chat channel of a joined full-host session: sends messages and emits received ones.",
+      "supersedes": [],
+      "symbol": "Chat"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const chat = new ChatState();",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "lastWhisperFrom: string",
+        "snapshot: number",
+        "subscribe: (listener: () => void) => (() => void)",
+        "parse(input: string, plainChannel: ChatChannel = ChatChannel.SAY): ChatParse",
+        "receive(message: IncomingChat): void",
+        "sent(channel: ChatChannel, from: string, to: string, text: string): void",
+        "system(channel: ChatChannel, code: string): void",
+        "lines(channel: ChatChannel): readonly ChatLine[]",
+        "tabLines(tab: ChatTab): readonly ChatLine[]"
+      ],
+      "signature": "export class ChatState { … }",
+      "situations": ["keep chat tabs and history for a full-host chat window"],
+      "summary": "Chat window state: tabs, history and unread counts from full-host chat events.",
+      "supersedes": [],
+      "symbol": "ChatState"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "session.combat.on(\"death\", (event) => console.log(event));",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "send: (channel: number, data: Uint8Array) => void",
+        "selectTarget(entity: EntityId): void",
+        "cast(abilityId: string): void",
+        "stopCast(): void",
+        "handle(type: string, frameTick: number, payload: Uint8Array): PendingEvent[] | undefined"
+      ],
+      "signature": "export class Combat extends Emitter<CombatEvents> { … }",
+      "situations": ["cast abilities and react to hits, auras and deaths from the full host"],
+      "summary": "Combat channel of a joined full-host session: casts and hit, aura and death events.",
+      "supersedes": [],
+      "symbol": "Combat"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const connection = await connectTransport(gatewayUrl, options);",
+      "importPath": "@threenative/backend/full",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "gatewayUrl: string",
+        "options.transport?: TransportMode",
+        "options.applicationProtocol: string",
+        "options.credential: string",
+        "options.channels: readonly INetworkChannel[]",
+        "options.signal?: AbortSignal",
+        "options.connectTimeoutMs?: number",
+        "options.maxReliableMessageBytes?: number",
+        "options.maxQueuedReliableBytes?: number",
+        "options.maxQueuedDatagrams?: number"
+      ],
+      "signature": "export async function connectTransport( gatewayUrl: string, options: MmoNetworkOptions, ): Promise<MmoConnection> { … }",
+      "situations": [
+        "open a WebTransport connection to the full host's gateway with a WebSocket fallback"
+      ],
+      "summary": "Opens a gateway connection over WebTransport, with the WebSocket fallback.",
+      "supersedes": [],
+      "symbol": "connectTransport"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const cooldowns = new CooldownState(session.world.clock, abilities);",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "clock.timeOf(tick: number): number",
+        "abilities: readonly AbilityTiming[]",
+        "now: () => number",
+        "onCastResult(event: CastResultEvent): void",
+        "remainingMs(abilityId: string, nowMs: number = this.now()): number",
+        "globalRemainingMs(nowMs: number = this.now()): number",
+        "cooldownFraction(abilityId: string, nowMs: number = this.now()): number",
+        "globalFraction(nowMs: number = this.now()): number"
+      ],
+      "signature": "export class CooldownState { … }",
+      "situations": ["show ability cooldowns that the full host reports"],
+      "summary": "Cooldowns start at the server `CastResult` tick (the server spends cost and starts them on completion) and end on the server clock estimate.",
+      "supersedes": [],
+      "symbol": "CooldownState"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const client = createMmoClient({ apiUrl, gatewayUrl });",
+      "importPath": "@threenative/backend/full",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "options.apiUrl: string",
+        "options.gatewayUrl: string",
+        "options.storage?: TokenStorage",
+        "options.transport?: TransportMode"
+      ],
+      "signature": "export function createMmoClient(options: MmoClientOptions): MmoClient { … }",
+      "situations": [
+        "connect a game to the ThreeNative Backend full host for accounts, characters and world sessions"
+      ],
+      "summary": "Creates the full-host client: account, characters, store, the joined world session and the lobby.",
+      "supersedes": [],
+      "symbol": "createMmoClient"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const entities = new EntityStore();",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "clock: ServerClock",
+        "clock: ServerClock",
+        "on<E extends EntityEvent>(event: E, listener: (detail: EntityEvents[E]) => void): () => void",
+        "get(id: EntityId): Entity | undefined",
+        "size: number",
+        "*values(): IterableIterator<Entity>",
+        "spawn(id: EntityId, transform: Transform, appearance: Record<string, string> = {}): void",
+        "update( id: EntityId, tick: number, transform: Transform | null, appearance: Record<string, string> | null, ): void",
+        "despawn(id: EntityId): void",
+        "clear(): void"
+      ],
+      "signature": "export class EntityStore { … }",
+      "situations": ["hold the entities a full-host world session can see"],
+      "summary": "Entities visible to a full-host world session, with their interpolation samples.",
+      "supersedes": [],
+      "symbol": "EntityStore"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "session.game.on(\"quest\", (message) => console.log(message));",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "send: (channel: number, data: Uint8Array) => void",
+        "send(type: string, bytes: Uint8Array): void",
+        "receive(frame: GameplayPayload): PendingEvent[]"
+      ],
+      "signature": "export class Game extends Emitter<Record<string, GameMessage>> { … }",
+      "situations": ["exchange game-defined messages with the full host over a joined session"],
+      "summary": "Game-defined messages in both directions over a joined full-host session.",
+      "supersedes": [],
+      "symbol": "Game"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const transform = interpolate(samples, renderTick);",
+      "importPath": "@threenative/backend/full",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": ["samples: readonly Sample[]", "tick: number", "tickMs: number"],
+      "signature": "export function interpolate( samples: readonly Sample[], tick: number, tickMs: number = TICK_MS, ): Transform | null { … }",
+      "situations": ["smooth remote entity movement between full-host snapshots"],
+      "summary": "The transform at fractional server tick `tick`: linear between the two surrounding samples, at most 250 ms of constant-velocity extrapolation from the newest two on loss, then held. `tickMs` is the server tick length (`ServerClock.tickMs`); it defaults to the 20 Hz full host.",
+      "supersedes": [],
+      "symbol": "interpolate"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "session.inventory.on(\"changed\", (delta) => console.log(delta));",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "send: (channel: number, data: Uint8Array) => void",
+        "characterId: string",
+        "replies: Replies",
+        "async load(): Promise<InventoryItem[]>",
+        "equip(itemId: string, slot: string): void",
+        "unequip(slot: string): void",
+        "move(itemId: string, toContainer: string, toSlot: number, expectedVersion?: number): void",
+        "split(itemId: string, quantity: number, toSlot: number, expectedVersion?: number): void",
+        "destroy(itemId: string, expectedVersion?: number): void",
+        "use(itemId: string, targetId: EntityId = 0n): void",
+        "loot(corpse: EntityId, index: number): void",
+        "fail(error: InventoryFailure): void",
+        "handle(type: string, frameTick: number, payload: Uint8Array): PendingEvent[] | undefined"
+      ],
+      "signature": "export class Inventory extends Emitter<InventoryEvents> { … }",
+      "situations": ["move, use and equip items that the full host owns"],
+      "summary": "Inventory channel of a joined full-host session: item calls and changed deltas.",
+      "supersedes": [],
+      "symbol": "Inventory"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const inventory = new InventoryState();",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "source?: InventorySource",
+        "getSnapshot: () => InventoryStateValue",
+        "subscribe: (listener: () => void) => (() => void)",
+        "attach(source: InventorySource): void",
+        "detach(): void",
+        "async load(): Promise<InventoryItem[]>",
+        "replaceItems(items: readonly InventoryItem[]): void",
+        "move(itemId: string, toContainer: string, toSlot: number): void",
+        "split(itemId: string, quantity: number, toSlot: number): void",
+        "equip(itemId: string, slot: string): void",
+        "unequip(slot: string): void",
+        "destroy(itemId: string): void",
+        "use(itemId: string): void",
+        "itemAt(container: string, slot: number): InventoryItem | undefined"
+      ],
+      "signature": "export class InventoryState extends Emitter<InventoryStateEvents> { … }",
+      "situations": ["keep an inventory window in step with the full host's inventory deltas"],
+      "summary": "Inventory window state kept in step with full-host inventory deltas.",
+      "supersedes": [],
+      "symbol": "InventoryState"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const lobby = await client.lobby(); lobby.matchmaking.queue(\"casual_5v5\", \"local\");",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "connection.getStats(): IMmoNetworkStats",
+        "connection.send(channel: number, data: Uint8Array): boolean",
+        "connection.poll(): INetworkPoll",
+        "connection.close(): Promise<void>",
+        "matchmaking: Matchmaking",
+        "chat: Chat",
+        "sessionId: string",
+        "onDisconnected(listener: (reason: string | null) => void): () => void",
+        "async close(): Promise<void>"
+      ],
+      "signature": "export class Lobby { … }",
+      "situations": [
+        "party up, queue, accept a ready check and draft heroes on the ThreeNative Backend full host"
+      ],
+      "summary": "Lobby session without a character: party, queue, ready check, draft and chat over the gateway.",
+      "supersedes": [],
+      "symbol": "Lobby"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const movement = new LocalMovement(options); // a WorldClient owns one",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "options.send: (channel: number, data: Uint8Array) => void",
+        "options.clock: ServerClock",
+        "options.now?: () => number",
+        "pos: Vec3",
+        "yaw: number",
+        "flags: number",
+        "seq: number",
+        "ackTick: number",
+        "reset(): void",
+        "transform(): Transform",
+        "sendMove(move: Move, now = this.now()): void",
+        "tick(now = this.now()): void",
+        "applyCorrection(correction: CorrectedEvent): void",
+        "on(event: \"corrected\", listener: (detail: CorrectedEvent) => void): () => void"
+      ],
+      "signature": "export class LocalMovement { … }",
+      "situations": ["predict local player movement and accept full-host corrections"],
+      "summary": "Client-side prediction of the local character, reconciled with full-host corrections.",
+      "supersedes": [],
+      "symbol": "LocalMovement"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "session.mail.on(\"received\", (mail) => console.log(mail));",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "send: (channel: number, data: Uint8Array) => void",
+        "characterId: string",
+        "replies: Replies",
+        "async list(): Promise<MailMessage[]>",
+        "send(recipientCharacterId: string, subject: string, body: string, itemIds: string[] = []): void",
+        "take(mailId: string): void",
+        "return(mailId: string): void",
+        "handle(type: string, frameTick: number, payload: Uint8Array): PendingEvent[] | undefined"
+      ],
+      "signature": "export class Mail extends Emitter<MailEvents> { … }",
+      "situations": ["send and read in-game mail with attachments on the full host"],
+      "summary": "In-game mail over a joined full-host session: send, read and receive.",
+      "supersedes": [],
+      "symbol": "Mail"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "lobby.matchmaking.on(\"matchServer\", ({ endpoint, token }) => join(endpoint, token));",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "send: (channel: number, data: Uint8Array) => void",
+        "invite(userId: string): void",
+        "accept(partyId: string): void",
+        "leaveParty(): void",
+        "kick(userId: string): void",
+        "promote(userId: string): void",
+        "queue(mode: string, region: string): void",
+        "leaveQueue(): void",
+        "ready(matchId: string, accept: boolean): void",
+        "pick(matchId: string, hero: string): void",
+        "utilities(matchId: string, utilities: string[]): void",
+        "handle(type: string, payload: Uint8Array): boolean"
+      ],
+      "signature": "export class Matchmaking extends Emitter<MatchmakingEvents> { … }",
+      "situations": ["drive matchmaking and the hero draft from a game lobby"],
+      "summary": "Party, queue, ready check and draft calls of a lobby session, with the server pushes as typed events.",
+      "supersedes": [],
+      "symbol": "Matchmaking"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "if (error instanceof MmoError && error.code === \"TN_BACKEND_UNSUPPORTED\") showOfflineMode();",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "code: string",
+        "message: string",
+        "status?: number",
+        "retryAfterMs?: number",
+        "code: string",
+        "status: number | undefined",
+        "retryAfterMs: number | undefined"
+      ],
+      "signature": "export class MmoError extends Error { … }",
+      "situations": [
+        "handle a full-host failure, including TN_BACKEND_UNSUPPORTED on the light host"
+      ],
+      "summary": "The only error the SDK throws. `code` is from the server envelope when there is one.",
+      "supersedes": [],
+      "symbol": "MmoError"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const preferences = await client.notifications.getPreferences();",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "apiUrl: string",
+        "auth: Auth",
+        "async registerDevice(input: DeviceRegistration): Promise<NotificationDevice>",
+        "async removeDevice(id: string): Promise<void>",
+        "async getPreferences(): Promise<NotificationPreferences>",
+        "async updatePreferences(preferences: NotificationPreferences): Promise<NotificationPreferences>"
+      ],
+      "signature": "export class Notifications { … }",
+      "situations": ["register a push device and set notification preferences on the full host"],
+      "summary": "Push devices and notification preferences on the full host.",
+      "supersedes": [],
+      "symbol": "Notifications"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "setTimeout(retry, reconnectDelay(attempt));",
+      "importPath": "@threenative/backend/full",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": ["attempt: number", "random: number"],
+      "signature": "export function reconnectDelay(attempt: number, random: number = Math.random()): number { … }",
+      "situations": ["wait a jittered backoff before reconnecting to the full host"],
+      "summary": "Retry delay for attempt 1, 2, ...: exponential up to 8 s, jittered over the upper half so clients that dropped together do not retry in lockstep.",
+      "supersedes": [],
+      "symbol": "reconnectDelay"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const banner = new ReconnectState();",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "source?: ReconnectSource",
+        "state: ReconnectStateValue",
+        "getSnapshot: () => ReconnectStateValue",
+        "subscribe: (listener: () => void) => (() => void)",
+        "attach(source: ReconnectSource): void",
+        "detach(): void",
+        "markFailed(reason: string, code?: string): void"
+      ],
+      "signature": "export class ReconnectState { … }",
+      "situations": ["show a reconnect banner while a full-host session recovers"],
+      "summary": "`connected` → `reconnecting {try, max}` → `reconnected` or `failed {reason}`.",
+      "supersedes": [],
+      "symbol": "ReconnectState"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "setTimeout(retry, retryAfterDelay(error.retryAfterMs ?? 1000));",
+      "importPath": "@threenative/backend/full",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": ["hintMs: number", "random: number"],
+      "signature": "export function retryAfterDelay(hintMs: number, random: number = Math.random()): number { … }",
+      "situations": ["honor the full host's Retry-After hint with jitter"],
+      "summary": "Delay for a server retry hint (a queue ticket or `Retry-After`, PRD-103): never before the hint, jittered up to 1.5 x so clients that got the same hint do not retry in lockstep.",
+      "supersedes": [],
+      "symbol": "retryAfterDelay"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const clock = new ServerClock({ tickRate: 30 });",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "options.tickRate?: number",
+        "tickRate: number",
+        "tickMs: number",
+        "reset(): void",
+        "observe(tick: number, arrivalMs: number): void",
+        "timeOf(tick: number): number",
+        "tickAt(localMs: number): number",
+        "sent(tick: number, at: number): void",
+        "observeAck(ackTick: number, tick: number): void",
+        "offsetMs: number | null",
+        "rttMs: number | null"
+      ],
+      "signature": "export class ServerClock { … }",
+      "situations": ["estimate the full host's world tick from snapshots"],
+      "summary": "Estimates the full host's world tick from snapshot timing.",
+      "supersedes": [],
+      "symbol": "ServerClock"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const session = await client.join(characterId);",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "options.gatewayUrl: string",
+        "options.characterId: string",
+        "options.connection: MmoConnection",
+        "options.mintJoinToken: (wait?: JoinWait) => Promise<string>",
+        "options.transport?: TransportMode",
+        "options.apiUrl?: string",
+        "options.auth?: Auth | null",
+        "characterId: string",
+        "world: WorldClient",
+        "combat: Combat",
+        "inventory: Inventory",
+        "trade: Trade",
+        "mail: Mail",
+        "game: Game",
+        "chat: Chat",
+        "tasks: Tasks",
+        "social: Social",
+        "objects: ZoneObjects",
+        "store: EntityStore",
+        "sendMove(move: Move): void",
+        "sessionId: string",
+        "stats: IMmoNetworkStats",
+        "connectedTransport: \"webtransport\" | \"websocket\"",
+        "on<E extends SessionEvent>(event: E, listener: (detail: SessionEvents[E]) => void): () => void",
+        "async close(): Promise<void>"
+      ],
+      "signature": "export class Session { … }",
+      "situations": ["play in a joined full-host world session that survives reconnects"],
+      "summary": "A joined full-host world session: channels, world state and automatic reconnect.",
+      "supersedes": [],
+      "symbol": "Session"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const stream = new SnapshotStream(store, clock); // a WorldClient owns one",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "store: EntityStore",
+        "clock: ServerClock",
+        "ackTick: number",
+        "warnings: readonly ThreatWarning[]",
+        "apply(bytes: Uint8Array, arrivalMs: number): number | null",
+        "applyEvents(events: ReliableEvents): void",
+        "applyReliable(bytes: Uint8Array): void",
+        "reset(): void"
+      ],
+      "signature": "export class SnapshotStream { … }",
+      "situations": ["decode the full host's world snapshots with baselines"],
+      "summary": "Decodes full-host world snapshots against their baselines into the entity store.",
+      "supersedes": [],
+      "symbol": "SnapshotStream"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "session.social.on(\"presence\", (change) => console.log(change));",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "send: (channel: number, data: Uint8Array) => void",
+        "characterId: string",
+        "replies: Replies",
+        "async listFriends(): Promise<Friend[]>",
+        "async requestFriend(target: string): Promise<void>",
+        "async acceptFriend(target: string): Promise<void>",
+        "async removeFriend(target: string): Promise<void>",
+        "async blockFriend(target: string): Promise<void>",
+        "async createParty(lootRule = \"\", capacity = 0): Promise<Party>",
+        "async joinParty(partyId: string): Promise<Party>",
+        "async leaveParty(): Promise<Party>",
+        "async kickFromParty(target: string): Promise<Party>",
+        "async setPartyLeader(target: string): Promise<Party>",
+        "async disbandParty(): Promise<Party>",
+        "async getParty(): Promise<Party>",
+        "async createGuild(name: string, realm: string, motd = \"\"): Promise<Guild>",
+        "async getGuild(): Promise<Guild>",
+        "inviteToGuild(guildId: string, target: string): Promise<Guild>",
+        "kickFromGuild(guildId: string, target: string): Promise<Guild>",
+        "promoteInGuild(guildId: string, target: string): Promise<Guild>",
+        "demoteInGuild(guildId: string, target: string): Promise<Guild>",
+        "async leaveGuild(guildId: string): Promise<void>",
+        "async disbandGuild(guildId: string): Promise<void>",
+        "handle(type: string, frameTick: number, payload: Uint8Array): PendingEvent[] | undefined"
+      ],
+      "signature": "export class Social extends Emitter<SocialEvents> { … }",
+      "situations": ["manage friends, parties and guilds through the full host"],
+      "summary": "Friends, parties, guilds and presence over a joined full-host session.",
+      "supersedes": [],
+      "symbol": "Social"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const products = await client.store.listProducts();",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "apiUrl: string",
+        "auth: Auth",
+        "async listProducts(): Promise<StoreProduct[]>",
+        "async createCheckout(characterId: string, productId: string): Promise<StoreCheckout>",
+        "async listOrders(): Promise<StoreOrder[]>",
+        "async listEntitlements(): Promise<StoreEntitlement[]>"
+      ],
+      "signature": "export class Store { … }",
+      "situations": ["sell real-money products with the full host's Stripe store"],
+      "summary": "Stripe store HTTP API on the full host: products, checkout, orders and entitlements.",
+      "supersedes": [],
+      "symbol": "Store"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const tab = tabOf(ChatChannel.Guild);",
+      "importPath": "@threenative/backend/full",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": ["channel: ChatChannel"],
+      "signature": "export function tabOf(channel: ChatChannel): ChatTab { … }",
+      "situations": ["pick the chat tab that shows a full-host chat channel"],
+      "summary": "The tab one channel shows in.",
+      "supersedes": [],
+      "symbol": "tabOf"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "session.tasks.on(\"updated\", (task) => console.log(task));",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "apiUrl: string",
+        "auth: Auth | null",
+        "characterId: string",
+        "async list(): Promise<TaskList>",
+        "async claim(taskId: string, periodKey?: string): Promise<TaskView>",
+        "handle(type: string, frameTick: number, payload: Uint8Array): PendingEvent[] | undefined"
+      ],
+      "signature": "export class Tasks extends Emitter<TasksEvents> { … }",
+      "situations": ["show and claim daily tasks that the full host tracks"],
+      "summary": "Daily tasks on the full host: list, claim and live updates.",
+      "supersedes": [],
+      "symbol": "Tasks"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "session.trade.request(targetId);",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "send: (channel: number, data: Uint8Array) => void",
+        "request(target: string): void",
+        "offer(tradeId: string, itemIds: string[]): void",
+        "lock(tradeId: string): void",
+        "confirm(tradeId: string): void",
+        "cancel(tradeId: string): void",
+        "handle(type: string, frameTick: number, payload: Uint8Array): PendingEvent[] | undefined"
+      ],
+      "signature": "export class Trade extends Emitter<TradeEvents> { … }",
+      "situations": ["trade items between two players with the full host's trade window"],
+      "summary": "Player-to-player trade over a joined full-host session.",
+      "supersedes": [],
+      "symbol": "Trade"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const trade = new TradeState();",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "source?: TradeSource",
+        "getSnapshot: () => TradeStateValue",
+        "subscribe: (listener: () => void) => (() => void)",
+        "attach(source: TradeSource): void",
+        "detach(): void",
+        "applyUpdated(detail: TradeUpdated): void",
+        "applyCompleted(detail: TradeCompleted): void",
+        "offer(itemIds: string[]): void",
+        "lock(): void",
+        "confirm(): void",
+        "cancel(): void"
+      ],
+      "signature": "export class TradeState { … }",
+      "situations": ["drive a trade window from the full host's trade events"],
+      "summary": "Trade window state driven by full-host trade events.",
+      "supersedes": [],
+      "symbol": "TradeState"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const entities = session.world.store;",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "options.send: (channel: number, data: Uint8Array) => void",
+        "options.now?: () => number",
+        "clock: ServerClock",
+        "store: EntityStore",
+        "own: LocalMovement",
+        "stats: { snapshotBytes: number; snapshotFrames: number; reliableBytes: number; }",
+        "sendMove(move: Move): void",
+        "warnings: readonly ThreatWarning[]",
+        "tick(now = this.now()): void",
+        "on(event: \"corrected\", listener: (detail: CorrectedEvent) => void): () => void",
+        "receive(channel: number, data: Uint8Array, now = this.now()): void",
+        "reset(): void"
+      ],
+      "signature": "export class WorldClient { … }",
+      "situations": ["render remote and local characters from one full-host world session"],
+      "summary": "The world view a game renders: `store.get(id).renderTransform(now)` for remote characters and `own` for the local character. The SDK never touches a renderer (PRD-081).",
+      "supersedes": [],
+      "symbol": "WorldClient"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "session.objects.on(\"changed\", (object) => console.log(object));",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "send: (channel: number, data: Uint8Array) => void",
+        "get(object: string): ObjectState | undefined",
+        "all(): ObjectState[]",
+        "command(object: string, profile: string): void",
+        "handle(type: string, tick: number, payload: Uint8Array): PendingEvent[] | undefined",
+        "apply(state: ObjectState): boolean"
+      ],
+      "signature": "export class ZoneObjects extends Emitter<ObjectEvents> { … }",
+      "situations": ["track interactive world objects that the full host streams"],
+      "summary": "Interactive world objects that the full host streams to a session.",
+      "supersedes": [],
+      "symbol": "ZoneObjects"
+    },
+    {
+      "aliases": [],
       "constraints": [
         "the material needs the foliage marker and subsurfaceColor, else nothing is added and false is returned; call once per material",
         "the material needs `twoSidedFoliage = true` and a `subsurfaceColor`, or nothing is added and false is returned; backIrradiance is a vec3 node in the unit of `irradianceNode`; call once per material"
@@ -1320,6 +2193,7 @@
         "renderer.compileCount?: number",
         "renderer.pipelineCensus?: () => IPipelineCensus",
         "renderer.warmUpSettled?(): void",
+        "renderer.markFirstSceneDraw?(): void",
         "renderer.warmUpScopeSettled?(label: string, target?: Object3D): void",
         "renderer.setPresentationHeld?(held: boolean): void",
         "renderer.firstWorldFrame?(): IStartupImageState",
@@ -1346,8 +2220,7 @@
         "renderer.setRenderChainVelocityEnabled?: (enabled: boolean) => void",
         "renderer.setOutputNode: RenderOutputSetter",
         "renderer.createResolutionSubrect?: () => IResolutionSubrect",
-        "renderer.setSize(width: number, height: number, updateStyle?: boolean): void",
-        "+27 more in node_modules/@threenative/core/dist/look/environment-preset.d.ts"
+        "+28 more in node_modules/@threenative/core/dist/look/environment-preset.d.ts"
       ],
       "signature": "export function applyEnvironment( scene: Scene, renderer: IRendererLike, config: IEnvironmentConfig, ): IEnvironmentHandle { … }",
       "situations": [
@@ -2268,6 +3141,7 @@
         "options.cache?: boolean",
         "options.backgroundFill?: boolean",
         "options.streamMeshes?: boolean",
+        "options.shareModelDecode?: boolean",
         "options.streamTextures?: boolean",
         "options.texturePoolBytes?: number",
         "startup?: { readonly manifest?: Promise<IAssetManifest | undefined>; readonly lazyKtx2?: boolean; }"
@@ -2383,6 +3257,23 @@
       "summary": "Record or replay deterministic game input and state.",
       "supersedes": [],
       "symbol": "createReplayDriver"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "call upload after advancing the field and dispose when the material is removed"
+      ],
+      "example": "const map = createRippleMap(ripples);",
+      "importPath": "@threenative/core",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/core",
+      "members": ["ripples: RippleField"],
+      "signature": "export function createRippleMap(ripples: RippleField) { … }",
+      "situations": ["render a RippleField in a WebGPU water material"],
+      "summary": "Upload local ripple height, slope and foam to a filtered GPU texture when the field changes.",
+      "supersedes": [],
+      "symbol": "createRippleMap"
     },
     {
       "aliases": [],
@@ -3708,7 +4599,7 @@
         "maxSlope: number",
         "slopeFade: number",
         "minAltitude: number",
-        "+17 more in node_modules/@threenative/core/dist/grass-field.d.ts"
+        "+16 more in node_modules/@threenative/core/dist/grass-field.d.ts"
       ],
       "signature": "export class GrassField3D extends Group { … }",
       "situations": [
@@ -4673,6 +5564,7 @@
         "beginWorldFrame(root: object): void",
         "endWorldFrame(root: object, completed: boolean): void",
         "firstPresent(): void",
+        "firstSceneDraw(): void",
         "warmUpSettled(): void",
         "warmUpScopeSettled(label: string, target?: object): void",
         "snapshot(): IPipelineCensus"
@@ -5426,9 +6318,9 @@
         "depositFoam(x: number, z: number, radius: number, amount: number): boolean",
         "advance(dt: number): number",
         "heightAt(x: number, z: number): number",
+        "surfaceOffset(x: number, z: number): number",
         "foamAt(x: number, z: number): number",
-        "flowAt(x: number, z: number, out: IRippleFieldFlow = { x: 0, z: 0 }): IRippleFieldFlow",
-        "+2 more in node_modules/@threenative/core/dist/ripple-field.d.ts"
+        "+3 more in node_modules/@threenative/core/dist/ripple-field.d.ts"
       ],
       "signature": "export class RippleField { … }",
       "situations": [
@@ -5499,7 +6391,7 @@
         "maxAltitude: number",
         "drawDistance: number",
         "lodDistances: readonly number[]",
-        "+14 more in node_modules/@threenative/core/dist/scatter-field.d.ts"
+        "+12 more in node_modules/@threenative/core/dist/scatter-field.d.ts"
       ],
       "signature": "export class ScatterField3D extends Group { … }",
       "situations": [
@@ -6326,6 +7218,7 @@
     {
       "aliases": [],
       "constraints": [
+        "physics.enabled is off by default and requires height readback and explicit hull registration",
         "it draws nothing; the game supplies the mesh, the material and every colour",
         "CPU height is a throttled copy carrying staleFrames, never this frame and never exact",
         "an exact free CPU height needs an analytic wave field instead; that is a different contract",
@@ -6337,6 +7230,7 @@
       "overrides": [],
       "package": "@threenative/core",
       "members": [
+        "options.physics?: IOceanPhysicsOptions",
         "options.resolution: number",
         "options.cascades: readonly ISpectralOceanCascade[]",
         "options.windSpeed: number",
@@ -6357,6 +7251,7 @@
         "processCadence: \"fixed\" | \"render\"",
         "warmupNodes: readonly ComputeNode[]",
         "readbackFloats: number",
+        "physics?: OceanPhysics",
         "released: boolean",
         "steps: number",
         "staleFrames: number | undefined",
@@ -6372,6 +7267,7 @@
       "situations": [
         "make an ocean whose surface is the view rather than a background",
         "float a boat on waves the GPU is drawing",
+        "opt into local wakes and impact splashes with FluidForce3D",
         "drive a water material from a wave simulation without writing an FFT",
         "sail a ship on simulated ocean waves with buoyancy"
       ],
@@ -7539,15 +8435,15 @@
     {
       "aliases": [],
       "constraints": [
-        "the URL must use HTTPS and the credential is supplied by the game's identity flow; this API never issues credentials",
-        "channels, message sizes, and queues are validated before WebTransport opens, and reliable overflow returns false",
-        "native qualification depends on the installed host WebTransport bridge; iOS remains unverified"
+        "the URL must use HTTPS (or http on localhost/127.0.0.1 for WebSocket local dev) and the credential is supplied by the game's identity flow; this API never issues credentials",
+        "channels, message sizes, and queues are validated before a transport opens, and reliable overflow returns false",
+        "native qualification depends on the installed host WebTransport bridge until the native host exposes WebSocket; iOS remains unverified"
       ],
       "example": "const connection = await connect(\"https://game.example/game\", { applicationProtocol: \"my-game/1\", credential, channels: [{ id: 1, delivery: \"unreliable\" }] });",
       "importPath": "@threenative/core/net",
       "kind": "function",
       "overrides": [
-        "connectTimeoutMs, maxReliableMessageBytes, maxQueuedReliableBytes, and maxQueuedDatagrams are named per-connection limits"
+        "transport, connectTimeoutMs, maxReliableMessageBytes, maxQueuedReliableBytes, and maxQueuedDatagrams are named per-connection limits"
       ],
       "package": "@threenative/core",
       "members": [
@@ -7556,6 +8452,7 @@
         "options.credential: string",
         "options.channels: readonly INetworkChannel[]",
         "options.signal?: AbortSignal",
+        "options.transport?: \"auto\" | \"webtransport\" | \"websocket\"",
         "options.connectTimeoutMs?: number",
         "options.maxReliableMessageBytes?: number",
         "options.maxQueuedReliableBytes?: number",
@@ -7563,11 +8460,12 @@
       ],
       "signature": "export function connect(url: string, options: INetworkOptions): Promise<INetworkConnection> { … }",
       "situations": [
-        "connect two game clients over the portable WebTransport seam",
+        "connect two game clients over the portable transport seam",
+        "keep players connected over WebSocket when a network blocks UDP",
         "send ordered actions and bounded unreliable state messages between game clients",
         "exchange multiplayer messages without putting replication or gameplay in the engine"
       ],
-      "summary": "Open a bounded, authenticated WebTransport message channel shared by browser and native games.",
+      "summary": "Open a bounded, authenticated message channel shared by browser and native games, with a WebSocket fallback. WebTransport is tried first; where UDP or WebTransport is unavailable and the host has a WebSocket global, the same URL and wire v1 frames are carried over WebSocket instead.",
       "supersedes": [],
       "symbol": "connect"
     },
@@ -10653,13 +11551,17 @@
       "kind": "function",
       "overrides": [],
       "package": "@threenative/core",
-      "members": ["field: Heightfield", "matrixWorld: Matrix4"],
-      "signature": "export function surfaceSampler(field: Heightfield, matrixWorld: Matrix4): SurfaceSampler { … }",
+      "members": [
+        "field: Heightfield",
+        "matrixWorld: Matrix4",
+        "unsupportedTransform?: SurfaceSampler"
+      ],
+      "signature": "export function surfaceSampler( field: Heightfield, matrixWorld: Matrix4, unsupportedTransform?: SurfaceSampler, ): SurfaceSampler { … }",
       "situations": [
         "stand props or a player on the drawn terrain triangles under a moved or scaled mesh",
         "props float or sink where the terrain mesh is drawn under a transform"
       ],
-      "summary": "`Heightfield.surfaceAt` under the transform the game draws the field's mesh with, so a prop or a player stands on the triangles the eye sees rather than on the bilinear field between them. Answers `null` outside the field and for a transform it does not model (any rotation, or an unequal scale), so the caller keeps its own fallback there.",
+      "summary": "`Heightfield.surfaceAt` under the transform the game draws the field's mesh with, so a prop or a player stands on the triangles the eye sees rather than on the bilinear field between them. Answers `null` outside the field. A rotated or unevenly scaled mesh uses the optional `unsupportedTransform` sampler (for example a mesh ray), or returns `null` without one.",
       "supersedes": [],
       "symbol": "surfaceSampler"
     },
@@ -10800,7 +11702,9 @@
     {
       "aliases": [],
       "constraints": [
-        "every station, level, extent and speed comes from the game's own bake; a lake is measured on the field passed in"
+        "every station, level, extent and speed comes from the game's own bake; a lake is measured on the field passed in",
+        "a river with a rock in `obstacles` bakes its current once, at construction, with its bed read from `field`; a river with none keeps its uniform tangent flow",
+        "`foamAt` decides no look: the game's river material reads it"
       ],
       "example": "const water = new WaterBodies({ ribbons, lakes, field }); const height = water.surfaceAt(x, z);",
       "importPath": "@threenative/core/world",
@@ -10812,8 +11716,10 @@
         "options.lakes?: readonly IWaterLake[]",
         "options.ocean?: IWaterOcean",
         "options.field?: Heightfield",
+        "options.obstacles?: readonly IRiverObstacle[]",
         "surfaceAt(x: number, z: number): number | undefined",
         "currentAt(x: number, z: number, out: IWaterCurrent = { x: 0, z: 0 }): IWaterCurrent | undefined",
+        "foamAt(x: number, z: number): number | undefined",
         "footprintAt(x: number, z: number): IWaterFootprint | undefined"
       ],
       "signature": "export class WaterBodies { … }",
@@ -10821,7 +11727,9 @@
         "ask how high the water is where a player swims",
         "ask which way a current carries a body",
         "ask which water body covers a point, and how high its surface is",
-        "share one water store between rendering and physics"
+        "share one water store between rendering and physics",
+        "a river current parts around a rock and slows in the rock's lee",
+        "foam trails behind the rocks in a stream"
       ],
       "summary": "One world's water, queried: surface height, current and footprint from the baked arrays. Rendering and physics read the same store, as they do for `Heightfield`, so the surface a player sees and the surface a swimmer rests on cannot disagree. Every station, level, extent and speed comes from the game, and the shading stays in the game's own `src/render/`. A river's segments sit in a uniform grid, so a query tests the few that can reach its cell instead of every station of every river.",
       "supersedes": [],
@@ -12622,7 +13530,8 @@
         "render: boolean",
         "draw?: IFixedStepDraw",
         "sample?: IFixedStepSample",
-        "untilResource?: IPlaytestResourceWait"
+        "untilResource?: IPlaytestResourceWait",
+        "software: boolean"
       ],
       "signature": "export async function advanceFixedStep( page: Page, bridge: { … }",
       "situations": [
@@ -12641,8 +13550,8 @@
       "kind": "function",
       "overrides": [],
       "package": "@threenative/playtest",
-      "members": ["ticks: number", "perTickMs: number"],
-      "signature": "export function advanceTimeoutMs( ticks: number, perTickMs: number = PLAYTEST_ADVANCE_TICK_BUDGET_MS, ): number { … }",
+      "members": ["ticks: number", "perTickMs: number", "headroomMs: number"],
+      "signature": "export function advanceTimeoutMs( ticks: number, perTickMs: number = PLAYTEST_ADVANCE_TICK_BUDGET_MS, headroomMs = 0, ): number { … }",
       "situations": [
         "run a browser scenario against a game",
         "inspect bridge diagnostics from a runner"
@@ -12713,6 +13622,24 @@
       "kind": "function",
       "overrides": [],
       "package": "@threenative/playtest",
+      "members": ["scenario: Pick<IPlaytestScenario, \"steps\">"],
+      "signature": "export function batchScenarioUsesPointerLook(scenario: Pick<IPlaytestScenario, \"steps\">): boolean { … }",
+      "situations": [
+        "run a complete browser or device playtest",
+        "capture diagnostics and screenshots from a managed server"
+      ],
+      "summary": "Execute scenario steps, assertions, and evidence capture.",
+      "supersedes": [],
+      "symbol": "batchScenarioUsesPointerLook"
+    },
+    {
+      "aliases": [],
+      "constraints": ["missing observations and malformed assertions fail closed"],
+      "example": "const report = await runStandalonePlaytest(options);",
+      "importPath": "@threenative/playtest/runner",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/playtest",
       "members": ["step: Promise<unknown> | undefined", "timeoutMs: number"],
       "signature": "export async function boundedTeardownStep( step: Promise<unknown> | undefined, timeoutMs: number, ): Promise<boolean> { … }",
       "situations": [
@@ -12731,8 +13658,8 @@
       "kind": "function",
       "overrides": [],
       "package": "@threenative/playtest",
-      "members": ["operationMs: number"],
-      "signature": "export function bridgeWaitTimeoutMs( operationMs: number = PLAYTEST_PROTOCOL_LIMITS.operationTimeoutMs, ): number { … }",
+      "members": ["operationMs: number", "software: boolean"],
+      "signature": "export function bridgeWaitTimeoutMs( operationMs: number = PLAYTEST_PROTOCOL_LIMITS.operationTimeoutMs, software = false, ): number { … }",
       "situations": [
         "run a browser scenario against a game",
         "inspect bridge diagnostics from a runner"
@@ -12849,9 +13776,10 @@
         "scenario.target: PlaytestTarget",
         "scenario.viewport: IPlaytestViewport",
         "scenario.warmupFrames: number",
-        "timeoutMs: number"
+        "timeoutMs: number",
+        "software: boolean"
       ],
-      "signature": "export async function connectPlaytestBridge( page: Page, scenario: IPlaytestScenario, timeoutMs: number = PLAYTEST_PROTOCOL_LIMITS.operationTimeoutMs, ): Promise<IPlaytestBridgeClient | undefined> { … }",
+      "signature": "export async function connectPlaytestBridge( page: Page, scenario: IPlaytestScenario, timeoutMs: number = PLAYTEST_PROTOCOL_LIMITS.operationTimeoutMs, software = false, ): Promise<IPlaytestBridgeClient | undefined> { … }",
       "situations": [
         "run a browser scenario against a game",
         "inspect bridge diagnostics from a runner"
@@ -12895,9 +13823,10 @@
         "scenario.viewport: IPlaytestViewport",
         "scenario.warmupFrames: number",
         "timeoutMs: number",
-        "target?: string"
+        "target?: string",
+        "software: boolean"
       ],
-      "signature": "export async function connectPlaytestBridgeTransport( transport: IBridgeTransport, scenario: IPlaytestScenario, timeoutMs: number = bridgeWaitTimeoutMs(), target?: string, ): Promise<IPlaytestBridgeClient | undefined> { … }",
+      "signature": "export async function connectPlaytestBridgeTransport( transport: IBridgeTransport, scenario: IPlaytestScenario, timeoutMs: number = bridgeWaitTimeoutMs(), target?: string, software = false, ): Promise<IPlaytestBridgeClient | undefined> { … }",
       "situations": [
         "run a browser scenario against a game",
         "inspect bridge diagnostics from a runner"
@@ -13136,6 +14065,7 @@
         "summary.boundary?: IPipelineCaptureBoundary",
         "summary.build?: Readonly<Record<string, unknown>>",
         "summary.complete: boolean",
+        "summary.createdPipelines: number",
         "summary.counts: IPipelineCaptureCounts",
         "summary.contributors: readonly IPipelineContributorSummary[]",
         "summary.incompleteReasons: readonly string[]",
@@ -14247,6 +15177,80 @@
     },
     {
       "aliases": [],
+      "constraints": ["the bridge must answer the handshake or the run fails"],
+      "example": "const bridge = await connectPlaytestBridge(page, scenario);",
+      "importPath": "@threenative/playtest/runner",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/playtest",
+      "members": ["ticks: number"],
+      "signature": "export function softwareAdvanceTimeoutMs(ticks: number): number { … }",
+      "situations": [
+        "run a browser scenario against a game",
+        "inspect bridge diagnostics from a runner"
+      ],
+      "summary": "Connect a Playwright page to a playtest bridge.",
+      "supersedes": [],
+      "symbol": "softwareAdvanceTimeoutMs"
+    },
+    {
+      "aliases": [],
+      "constraints": ["missing observations and malformed assertions fail closed"],
+      "example": "const report = await runStandalonePlaytest(options);",
+      "importPath": "@threenative/playtest/runner",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/playtest",
+      "members": [
+        "config.allowSoftwareAdapter?: boolean",
+        "config.android?: { activity: string; packageName: string; user?: string }",
+        "config.adbPath?: string",
+        "config.touchRotation?: number",
+        "config.artifactPath?: string",
+        "config.artifactDirectory: string",
+        "config.buildReportPath?: string",
+        "config.captureArtifactScreenshots?: boolean",
+        "config.omitObservations?: boolean",
+        "config.fullReport?: boolean",
+        "config.outPath?: string",
+        "config.summary?: boolean",
+        "config.mode?: \"logic\"",
+        "config.logicPath?: string",
+        "config.browserArgs?: readonly string[]",
+        "config.browserRecipe?: BrowserRecipe",
+        "config.cpuProfilePath?: string",
+        "config.device?: string",
+        "config.desktop?: { executable: string; hostArgs?: readonly string[] }",
+        "config.endpoint?: string",
+        "config.headless: boolean",
+        "config.ios?: { appPath?: string; bundleId: string; transport: \"device\" | \"simulator\" }",
+        "config.judgeMarkerUrl?: string",
+        "config.liveClock?: boolean",
+        "config.mailboxRoot?: string",
+        "config.performanceBudget?: IPlaytestPerformanceAssertion",
+        "config.port?: number",
+        "config.projectPath: string",
+        "config.scenarioPath: string",
+        "config.scenarioPaths?: readonly string[]",
+        "config.server?: IPlaytestServerConfig",
+        "config.timeoutMs: number",
+        "config.target?: \"android\" | \"browser\" | \"desktop\" | \"ios\"",
+        "config.trace: boolean",
+        "config.url: string",
+        "config.xcrunPath?: string",
+        "scenarios: readonly IPlaytestScenario[]"
+      ],
+      "signature": "export function standaloneBatchConcurrency( config: IStandalonePlaytestConfig, scenarios: readonly IPlaytestScenario[], ): number { … }",
+      "situations": [
+        "run a complete browser or device playtest",
+        "capture diagnostics and screenshots from a managed server"
+      ],
+      "summary": "Execute scenario steps, assertions, and evidence capture.",
+      "supersedes": [],
+      "symbol": "standaloneBatchConcurrency"
+    },
+    {
+      "aliases": [],
       "constraints": ["missing observations and malformed assertions fail closed"],
       "example": "const report = await runStandalonePlaytest(options);",
       "importPath": "@threenative/playtest/runner",
@@ -14282,10 +15286,12 @@
         "capture.build?: Readonly<Record<string, unknown>>",
         "capture.adapter?: Readonly<Record<string, unknown>>",
         "capture.firstPresent?: { readonly boundaryMs: number; readonly eventsSettled: number }",
+        "capture.firstSceneDraw?: { readonly boundaryMs: number; readonly eventsSettled: number }",
         "capture.warmUpSettled?: { readonly boundaryMs: number; readonly eventsSettled: number; readonly nodeBuilds: number; readonly renderPipelineCreations: number; }",
         "capture.warmUpScopes?: readonly { readonly label: string; readonly boundaryMs: number; readonly eventsSettled: number; readonly nodeBuilds: number; readonly renderPipelineCreations: number; readonly firstDraw?: { readonly nodeBuilds: number; readonly renderPipelineCreations: number; }; }[]",
         "capture.counts: IPipelineCaptureCounts",
         "capture.events: readonly IPipelineCaptureEvent[]",
+        "capture.nodeBuildsObserved?: boolean",
         "capture.nodeBuilds?: readonly IPipelineCaptureNodeBuild[]",
         "capture.incompleteReasons: readonly string[]"
       ],
@@ -17926,6 +18932,31 @@
     {
       "aliases": [],
       "constraints": [
+        "Offline only. Store bytes as world/<sha256>.relief.bin and include relief on the horizon field. Auto falls back to CPU. Explicit CUDA fails on missing tools or validation errors."
+      ],
+      "example": "const { bytes, relief } = bakeRelief(field, \"auto\");",
+      "importPath": "@threenative/terrain/kit",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/terrain",
+      "requires": ["npm i @threenative/terrain"],
+      "members": [
+        "source.resolution: number",
+        "source.size: number",
+        "source.heights: number[]",
+        "source.massif?: { columns: number; rows: number; spacing: number; offset: number; heights: string }",
+        "source.relief?: { source: string; sha256: string }",
+        "backend: \"auto\" | \"cuda\" | \"cpu\""
+      ],
+      "signature": "export function bakeRelief(source: IReliefField, backend: \"auto\" | \"cuda\" | \"cpu\" = \"auto\") { … }",
+      "situations": ["bake terrain collar relief and normals once for all devices"],
+      "summary": "Bake the two rectangles without atlas padding. The consumer only needs ordinary asset bytes.",
+      "supersedes": [],
+      "symbol": "bakeRelief"
+    },
+    {
+      "aliases": [],
+      "constraints": [
         "Node authoring only; verifies archive size and SHA256 before atomic extraction"
       ],
       "example": "const assets = await starterAssetsDir();",
@@ -17950,6 +18981,7 @@
       "package": "@threenative/terrain",
       "requires": ["npm i -D @threenative/terrain"],
       "members": [
+        "ctx.sceneResources?: ISceneResources",
         "ctx.alpha: number",
         "ctx.frameTime: number",
         "ctx.interpolate: (object: Object3D) => () => void",
@@ -17988,8 +19020,7 @@
         "spec.edits?: IWorldPlacementEdits",
         "spec.groundCollisionLayer?: number",
         "spec.loadSurface: (ctx: StarterContext, url: string) => Promise<Material>",
-        "spec.lighting: { readonly sky: string; readonly lods: boolean; readonly dress: ( mesh: Mesh, sky: Texture, id: string, originals: ReadonlyMap<MeshStandardMaterial, { color: Color }>, ) => void; }",
-        "+4 more in node_modules/@threenative/terrain/dist/starter.d.ts"
+        "+5 more in node_modules/@threenative/terrain/dist/starter.d.ts"
       ],
       "signature": "export async function addStarterWorld<Extra extends { … }",
       "situations": [
@@ -18318,6 +19349,7 @@
       "package": "@threenative/terrain",
       "requires": ["npm i -D @threenative/terrain"],
       "members": [
+        "ctx.sceneResources?: ISceneResources",
         "ctx.alpha: number",
         "ctx.frameTime: number",
         "ctx.interpolate: (object: Object3D) => () => void",
@@ -18470,6 +19502,31 @@
       "summary": "The baked prop package of one world, fetched as the bake wrote it. The files are the bake's output, not the game's: the manifest names one container, one reach array and one placement-ID list per streamed world, and nothing here derives a placement.",
       "supersedes": [],
       "symbol": "loadPropPackage"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "Pass the same immutable field object to reliefAtlas. Missing or invalid data uses WebGPU when available and otherwise CPU."
+      ],
+      "example": "await loadRelief(field, path => fetchAsset(assets, path));",
+      "importPath": "@threenative/terrain/starter",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/terrain",
+      "requires": ["npm i @threenative/terrain"],
+      "members": [
+        "source.resolution: number",
+        "source.size: number",
+        "source.heights: number[]",
+        "source.massif?: { columns: number; rows: number; spacing: number; offset: number; heights: string }",
+        "source.relief?: { source: string; sha256: string }",
+        "fetchFile: (path: string) => Promise<Response>"
+      ],
+      "signature": "export async function loadRelief( source: IReliefField, fetchFile: (path: string) => Promise<Response>, ) { … }",
+      "situations": ["load a baked terrain relief texture before building a survey collar"],
+      "summary": "Resolve an optional baked atlas through the game's asset roots. Old or edited worlds still work.",
+      "supersedes": [],
+      "symbol": "loadRelief"
     },
     {
       "aliases": [],
@@ -18645,6 +19702,7 @@
       "package": "@threenative/terrain",
       "requires": ["npm i -D @threenative/terrain"],
       "members": [
+        "ctx.sceneResources?: ISceneResources",
         "ctx.alpha: number",
         "ctx.frameTime: number",
         "ctx.interpolate: (object: Object3D) => () => void",
@@ -18683,8 +19741,7 @@
         "manifest.assets: Readonly<Record<string, IWorldAsset>>",
         "manifest.placements: string",
         "manifest.placementIds?: string",
-        "manifest.cells: readonly IWorldCell[]",
-        "+11 more in node_modules/@threenative/terrain/dist/starter.d.ts"
+        "+12 more in node_modules/@threenative/terrain/dist/starter.d.ts"
       ],
       "signature": "export class PropColliders extends Object3D implements IComputeDriven { … }",
       "situations": ["attach nearby prop collision bodies from baked placement records"],
@@ -18837,6 +19894,30 @@
       "summary": "The transform an instance's current pose describes.",
       "supersedes": [],
       "symbol": "readPropTransform"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "Read-only RGBA16F bits. Width is resolution plus massif columns. Height is the larger row count."
+      ],
+      "example": "const pixels = reliefAtlas(field);",
+      "importPath": "@threenative/terrain/starter",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/terrain",
+      "requires": ["npm i @threenative/terrain"],
+      "members": [
+        "source.resolution: number",
+        "source.size: number",
+        "source.heights: number[]",
+        "source.massif?: { columns: number; rows: number; spacing: number; offset: number; heights: string }",
+        "source.relief?: { source: string; sha256: string }"
+      ],
+      "signature": "export function reliefAtlas(source: IReliefField): Uint16Array { … }",
+      "situations": ["get a loaded or CPU-generated survey relief atlas for a ground material"],
+      "summary": "Resolve the collar and the optional survey detail in a single RGBA16F texture.",
+      "supersedes": [],
+      "symbol": "reliefAtlas"
     },
     {
       "aliases": [],
@@ -19415,7 +20496,7 @@
       "package": "@threenative/core",
       "importPath": "src/assets.ts",
       "kind": "function",
-      "signature": "ctx.assets.memo<T>(key: string, build: () => T | Promise<T>): Promise<T>",
+      "signature": "ctx.assets.memo<T>(key: string, build: () => T | Promise<T>, options?: IMemoOptions): Promise<T>",
       "summary": "Returns what `build` returned the last time this build of the game ran, read back from disk, and calls `build` only when nothing is stored. Use it for seeded work that is the same every run: placement lists, painted sky pixels, terrain heights, a generated stage.",
       "situations": [
         "cache generated geometry between page loads",
@@ -19428,11 +20509,14 @@
       "example": "const { pixels } = await ctx.assets.memo(\"sky\", () => ({ pixels: paintSky() }));",
       "constraints": [
         "The value is named typed arrays; a map of names to typed arrays is what is stored.",
-        "On the dev server and on a native host `build` runs every time, and `TN_ASSET_MEMO` reports why: the cache is a build artifact, not a substitute for authoring.",
-        "A new build of the game regenerates: the key alone does not pin a value across a rebuild.",
+        "A new build regenerates: the key pins a value within one build; `options.identity` adds content, version, seed, params and layout so changed inputs invalidate only dependent entries.",
+        "On the dev server, without a store or build identity, or with `options.bypass`, `__TN_ASSET_MEMO_BYPASS__` or native `TN_ASSET_MEMO=0`, `build` runs every time and `TN_ASSET_MEMO` reports why.",
+        "Native hosts persist into a bounded app-private derived-asset store (64 MiB default, evicting oldest entries); a corrupt or truncated entry is rejected, deleted and rebuilt.",
         "A game that drives a loader outside `defineGame` may call it whenever it likes; the reveal is not waited on."
       ],
-      "overrides": ["TN_ASSET_MEMO reports why a run rebuilt instead of reading the store"],
+      "overrides": [
+        "TN_ASSET_MEMO reports hit/miss/read/rebuild ms, bytes, checksum, and rejection or write-failure reasons"
+      ],
       "supersedes": []
     },
     {

@@ -14,8 +14,8 @@ import { regionMetrics } from "../../../../playtest/src/runner/steps.js";
 import { pairedExposureSamples } from "./proof.js";
 
 const fixture = dirname(fileURLToPath(import.meta.url));
-const project = resolve(fixture, "../../..");
-const root = resolve(project, "../..");
+const project = fixture;
+const root = resolve(fixture, "../../../../..");
 const runId = randomUUID();
 const consumer = process.env.TN_EXPOSURE_CONSUMER === "1";
 const output = join(root, "artifacts/prd339-native-exposure", runId);

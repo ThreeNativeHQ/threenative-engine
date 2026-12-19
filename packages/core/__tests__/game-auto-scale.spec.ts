@@ -1,3 +1,4 @@
+import "../../../test-support/project-init.js";
 import { setImmediate as flushAsyncFrame } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 import { defineGame } from "../src/game.js";

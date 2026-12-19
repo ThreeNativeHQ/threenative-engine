@@ -922,6 +922,26 @@ static WGPUFeatureName jsFeatureNameToWGPU(const std::string& featureName) {
     return static_cast<WGPUFeatureName>(0);
 }
 
+// GPUSupportedFeatures is a setlike: games spread it (`requiredFeatures: [...adapter.features]`)
+// and read `size`. List every name the set's own has() accepts, so iteration, size and has()
+// cannot disagree. A bare array with only has() spread to [] and reported a hard-coded size.
+static void listSupportedFeatures(BindingsState* state, js::JSValueHandle features) {
+    static const char* const kNames[] = {
+        "core-features-and-limits", "depth-clip-control", "depth32float-stencil8",
+        "texture-compression-bc", "texture-compression-etc2", "texture-compression-astc",
+        "float32-filterable", "timestamp-query", "transient-attachments",
+        "rg11b10ufloat-renderable", "indirect-first-instance",
+    };
+    auto has = state->engine->getProperty(features, "has");
+    uint32_t count = 0;
+    for (const char* name : kNames) {
+        auto answer = state->engine->call(has, features, {state->engine->newString(name)});
+        if (state->engine->toBoolean(answer))
+            state->engine->setPropertyIndex(features, count++, state->engine->newString(name));
+    }
+    state->engine->setProperty(features, "size", state->engine->newNumber(count));
+}
+
 static js::JSValueHandle configureCanvasContext(
     BindingsState* state,
     BindingDestination,
@@ -1207,6 +1227,12 @@ static js::JSValueHandle handleGpuDevicePopErrorScope(BindingsState* state, Bind
                             if (state->verboseLogging) {
                                 std::cout << "[WebGPU] popErrorScope" << std::endl;
                             }
+                            // Recorded work belongs to the scope it was recorded in. Replay it now, as
+                            // buffer.mapAsync does, or its errors reach the device after the pop.
+                            if (!flushRecordedFrameOps(state))
+                                return rejectedPromise(state,
+                                    "GPUDevice.popErrorScope could not replay recorded work.",
+                                    "popErrorScope-flush-failed");
                             auto* data = new ErrorScopeData();
 #if WGPU_USES_CALLBACK_INFO_PATTERN
                             WGPUPopErrorScopeCallbackInfo callbackInfo = {};
@@ -1258,6 +1284,8 @@ static js::JSValueHandle handleGpuDevicePushErrorScope(BindingsState* state, Bin
                                 state->engine->throwException("GPUDevice.pushErrorScope received an unknown filter");
                                 return state->engine->newUndefined();
                             }
+                            // Work recorded before the push must not report into the new scope.
+                            if (!flushRecordedFrameOps(state)) return state->engine->newUndefined();
                             wgpuDevicePushErrorScope(state->device, filter);
                             if (state->verboseLogging) {
                                 std::cout << "[WebGPU] pushErrorScope: " << filterName << std::endl;
@@ -1633,15 +1661,11 @@ static js::JSValueHandle handleGpuQueueWriteTexture(BindingsState* state, Bindin
                                 if (!state->engine->isUndefined(h)) height = (uint32_t)state->engine->toNumber(h);
                                 if (!state->engine->isUndefined(d)) depthOrArrayLayers = (uint32_t)state->engine->toNumber(d);
                             }
-                            // Parse dataLayout {offset?, bytesPerRow, rowsPerImage?}
+                            // Parse dataLayout {offset?, bytesPerRow?, rowsPerImage?}
                             auto dataLayout = args[2];
-                            auto layoutOffsetVal = state->engine->getProperty(dataLayout, "offset");
-                            uint64_t layoutOffset = state->engine->isUndefined(layoutOffsetVal) ? 0 : (uint64_t)state->engine->toNumber(layoutOffsetVal);
-                            uint32_t bytesPerRow = (uint32_t)state->engine->toNumber(state->engine->getProperty(dataLayout, "bytesPerRow"));
-                            auto rowsPerImageVal = state->engine->getProperty(dataLayout, "rowsPerImage");
-                            // rowsPerImage must be >= height for 2D textures (wgpu validation requirement)
-                            uint32_t rowsPerImage = state->engine->isUndefined(rowsPerImageVal) ? height : (uint32_t)state->engine->toNumber(rowsPerImageVal);
-                            if (rowsPerImage == 0) rowsPerImage = height;
+                            uint64_t layoutOffset = copyOffset(state, dataLayout);
+                            uint32_t bytesPerRow = copyStride(state, dataLayout, "bytesPerRow");
+                            uint32_t rowsPerImage = copyStride(state, dataLayout, "rowsPerImage");
                             // Create copy structures
                             WGPUImageCopyTexture_Compat destCopy = {};
                             destCopy.texture = texture;
@@ -1983,6 +2007,7 @@ static js::JSValueHandle handleGpuAdapterRequestDevice(BindingsState* state, Bin
                             state->engine->getProperty(deviceFeaturesBindingHost, "has"))) {
                         return state->engine->newUndefined();
                     }
+                    listSupportedFeatures(state, deviceFeatures);
                     state->engine->setProperty(device, "features", deviceFeatures);
                     // device.createBuffer(descriptor)
                     if (!installBindingTable(state->engine, state, bindingTable({
@@ -2180,7 +2205,7 @@ static js::JSValueHandle handleGpuRequestAdapter(BindingsState* state, BindingDe
                     state->engine->getProperty(featuresBindingHost, "has"))) {
                 return state->engine->newUndefined();
             }
-            state->engine->setProperty(features, "size", state->engine->newNumber(1));
+            listSupportedFeatures(state, features);
             state->engine->setProperty(adapter, "features", features);
             // adapter.limits
             auto limits = realLimits(state, state->adapter, wgpuAdapterGetLimits);

@@ -1,5 +1,6 @@
 #include "job_pool.h"
 #include "engine/foundation/flags.h"
+#include "mystral/platform/thread_name.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -43,7 +44,12 @@ JobPool::JobPool(unsigned workers) {
             // that did start run the frame; a pool with none fails closed by name instead of running on one
             // thread. On the web a shortfall is the browser's answer, so it is reported and the pool runs.
             try {
-                threads_.emplace_back([this] { work(); });
+                threads_.emplace_back([this] {
+                    // PRD-986: the pool runs jobs inside the frame (the matrix walk, render-pass recording), so the
+                    // Linux priority sweep raises it with the frame-critical threads instead of lowering it.
+                    mystral::platform::nameThread(mystral::platform::kFrameJobThreadName);
+                    work();
+                });
             } catch (const std::system_error&) {
             }
         }

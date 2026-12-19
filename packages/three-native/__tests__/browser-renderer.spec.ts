@@ -851,11 +851,15 @@ describe("the Wasm engine's WebGPURenderer sample count", () => {
       });
       const renderer = new Renderer({ canvas }) as {
         init(): Promise<unknown>;
-        backend: { device: Omit<typeof device, "destroy"> };
+        backend: {
+          device: Omit<typeof device, "destroy">;
+          pipelineCensusDevice?: typeof device;
+        };
       };
       await renderer.init();
       await new Promise((resolve) => setTimeout(resolve, 0));
       const backendDevice = renderer.backend.device;
+      expect(renderer.backend.pipelineCensusDevice).toBe(device);
       backendDevice.pushErrorScope("validation");
       expect(device.pushErrorScope).toHaveBeenCalledWith("validation");
       expect(backendDevice.createBuffer(descriptor)).toBe(buffer);

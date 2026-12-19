@@ -3,6 +3,7 @@
 //
 // One sun. The sky in `sky.ts` is the fill light — its environment reaches every face the
 // sun misses — so there is no hemisphere or ambient light stacked on top to flatten the frame.
+import type { ISceneResourceOptions } from "@threenative/core";
 import { Color, DirectionalLight, PCFShadowMap, type Scene, Vector3 } from "three";
 import {
   SUN_ILLUMINANCE,
@@ -34,6 +35,7 @@ export function setupLighting(
   scene: Scene,
   renderer: ShadowRenderer,
   mobile = false,
+  options: ISceneResourceOptions = {},
 ): { key: DirectionalLight } {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
@@ -62,6 +64,17 @@ export function setupLighting(
   scene.add(key);
   // The key light is returned because `WorldEnvironment`'s godrays stage raymarches against its
   // shadow map, so `setupPost` needs the light itself.
+  if (options.sceneResources !== undefined) {
+    const disposeKey = key.dispose.bind(key);
+    key.dispose = options.sceneResources.own(
+      "lighting",
+      () => {
+        key.removeFromParent();
+        disposeKey();
+      },
+      options.ownership,
+    );
+  }
   return { key };
 }
 /** Material conventions are game-owned; each scene gets independent mutable controls. */

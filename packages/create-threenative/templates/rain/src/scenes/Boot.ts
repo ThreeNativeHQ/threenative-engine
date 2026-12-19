@@ -5,7 +5,7 @@ import { STORM_AUDIO_ENTITY, createStormAudio } from "../audio/storm.js";
 import { createCameraRig, setupCamera } from "../render/camera.js";
 import { type IStormLightning, createStormLightning } from "../render/lightning.js";
 import { createLoadingScreen } from "../render/loading.js";
-import { type IStormPost, setupPost } from "../render/postprocessing.js";
+import { setupPost } from "../render/postprocessing.js";
 import { type IStormRain, createStormRain } from "../render/rain.js";
 import { createWeatherWorld } from "../render/world.js";
 import {
@@ -47,7 +47,6 @@ export class Coast extends Scene<GameState> {
   // Kept on the instance because `enter` builds them and `exit` is the only hook that runs when the
   // scene goes away: a dropped handle is a shader chain and a geometry that never come back.
   #rain: IStormRain | undefined;
-  #post: IStormPost | undefined;
   #lightning: IStormLightning | undefined;
   #measureClouds: (() => GameState["cloudPass"]) | undefined;
   #curtainLifted: (() => boolean) | undefined;
@@ -124,12 +123,12 @@ export class Coast extends Scene<GameState> {
     // Retained, not called and dropped: `update` is where the post pass learns this frame's time,
     // exposure, rain and droplet toggle, and `uRes` is zero until it has run once.
     const post = setupPost(ctx.renderer, ctx.scene, camera, {
+      sceneResources: ctx.sceneResources,
       mobile: isMobile(),
       software: ctx.renderer.softwareAdapter !== undefined,
       gpuClass: ctx.renderer.gpuClass?.class,
     });
     this.#rain = rain;
-    this.#post = post;
     this.#lightning = lightning;
     this.#measureClouds = world.clouds;
     // `loading.ts` lifts its cover by making the canvas layer transparent again; that is the frame
@@ -326,13 +325,10 @@ export class Coast extends Scene<GameState> {
     ctx.state.flush();
   }
 
-  /** The scene is leaving: both passes were built here, so both are released here. */
   override exit(): void {
     this.#rain?.dispose();
-    this.#post?.dispose();
     this.#lightning?.dispose();
     this.#rain = undefined;
-    this.#post = undefined;
     this.#lightning = undefined;
   }
 }

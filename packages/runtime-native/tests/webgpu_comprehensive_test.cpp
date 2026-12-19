@@ -114,6 +114,66 @@ constexpr const char* kScript = R"JS((async () => {
   // float32-filterable is optional. An adapter that offers it must enable it for linear sampling.
   if (adapterFeatures.has("float32-filterable") && !device.features.has("float32-filterable"))
     throw new Error("adapter offers float32-filterable but the device did not enable it");
+  // GPUSupportedFeatures is a setlike: games spread it (`requiredFeatures: [...adapter.features]`)
+  // and read `size`, so iteration, size and has() must agree.
+  for (const [label, set] of [["adapter", adapter.features], ["device", device.features]]) {
+    const listed = [...set];
+    if (listed.length !== set.size)
+      throw new Error(label + ".features size " + set.size + " but iteration lists " + listed.length);
+    for (const name of listed)
+      if (!set.has(name)) throw new Error(label + ".features lists " + name + " but has() denies it");
+    for (const name of ["texture-compression-bc", "float32-filterable", "timestamp-query",
+                        "rg11b10ufloat-renderable", "depth32float-stencil8", "core-features-and-limits"])
+      if (set.has(name) && !listed.includes(name))
+        throw new Error(label + ".features.has('" + name + "') but iteration omits it");
+  }
+
+  // Copy strides and offsets may be omitted for one row of one image (WebGPU spec). They must
+  // reach the backend as "undefined", not as 0 or NaN: writeTexture, copyTextureToBuffer and
+  // copyBufferToTexture round-trip one texel with every stride and offset left out.
+  {
+    const texel = new Uint8Array([11, 22, 33, 44]);
+    const texUsage = 0x01 | 0x02;                                              // COPY_SRC | COPY_DST
+    const first = device.createTexture({ size: [1, 1], format: "rgba8unorm", usage: texUsage });
+    const second = device.createTexture({ size: [1, 1], format: "rgba8unorm", usage: texUsage });
+    const between = device.createBuffer({ size: 4, usage: 0x04 | 0x08 });      // COPY_SRC | COPY_DST
+    const readback = device.createBuffer({ size: 4, usage: 0x01 | 0x08 });     // MAP_READ | COPY_DST
+    device.pushErrorScope("validation");
+    device.queue.writeTexture({ texture: first }, texel, {}, [1, 1]);
+    const copies = device.createCommandEncoder();
+    copies.copyTextureToBuffer({ texture: first }, { buffer: between }, [1, 1]);
+    copies.copyBufferToTexture({ buffer: between }, { texture: second }, [1, 1]);
+    copies.copyTextureToBuffer({ texture: second }, { buffer: readback }, [1, 1]);
+    device.queue.submit([copies.finish()]);
+    const copyError = await device.popErrorScope();
+    if (copyError) throw new Error("copies with omitted strides failed validation: " + copyError.message);
+    await readback.mapAsync(1);
+    const roundTrip = new Uint8Array(readback.getMappedRange().slice(0));
+    readback.unmap();
+    if (roundTrip.join(",") !== texel.join(","))
+      throw new Error("copies with omitted strides read back " + roundTrip.join(",") + ", want " + texel.join(","));
+  }
+
+  // Error scopes see recorded work. Commands wait in the frame-op stream until the frame ends,
+  // so a scope must replay them at push and pop: an invalid copy before the push stays outside,
+  // and an invalid copy inside the scope is reported by its pop.
+  {
+    const texel = device.createTexture({ size: [1, 1], format: "rgba8unorm", usage: 0x01 | 0x02 });
+    const sink = device.createBuffer({ size: 256, usage: 0x08 });              // COPY_DST
+    const badCopy = () => {
+      const encoder = device.createCommandEncoder();
+      encoder.copyTextureToBuffer({ texture: texel }, { buffer: sink, bytesPerRow: 3 }, [1, 1]);
+      device.queue.submit([encoder.finish()]);
+    };
+    device.pushErrorScope("validation");
+    badCopy();
+    device.pushErrorScope("validation");
+    const inner = await device.popErrorScope();
+    const outer = await device.popErrorScope();
+    if (inner !== null) throw new Error("error scope caught a copy recorded before its push: " + inner.message);
+    if (!outer || outer.name !== "GPUValidationError")
+      throw new Error("error scope missed an invalid copy recorded inside it: " + JSON.stringify(outer));
+  }
 
   // Error scopes
   device.pushErrorScope('validation');
@@ -1365,9 +1425,14 @@ int main() {
             WGPUTextureFormat_BC6HRGBUfloat, WGPUTextureFormat_BC6HRGBFloat,
             WGPUTextureFormat_BC7RGBAUnorm, WGPUTextureFormat_BC7RGBAUnormSrgb
         };
+        // Each format must survive enum -> name -> enum. An unmapped one read back as bgra8unorm.
         for (const auto f : allFormats) {
             const char* str = mystral::webgpu::formatToString(f);
-            if (str) mystral::webgpu::stringToFormat(str);
+            if (mystral::webgpu::stringToFormat(str) != f) {
+                std::cerr << "texture format " << static_cast<int>(f) << " does not round-trip: named '"
+                          << str << "'\n";
+                return 1;
+            }
         }
         mystral::webgpu::formatToString(WGPUTextureFormat_Undefined);
         mystral::webgpu::stringToFormat("nonexistent_format");

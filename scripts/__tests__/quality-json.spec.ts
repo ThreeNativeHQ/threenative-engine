@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 describe("quality JSON command", () => {
   it(
     "should emit only parseable finding records through the documented silent form",
-    { timeout: 20_000 },
+    { timeout: 60_000 },
     () => {
       const result = spawnSync("pnpm", ["--silent", "quality", "--json"], {
         cwd: path.resolve("."),

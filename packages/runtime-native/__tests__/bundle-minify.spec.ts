@@ -4,6 +4,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { runInNewContext } from "node:vm";
 import { expect, test } from "vitest";
+import { linkConfigLoader } from "../../../test-support/config-loader.js";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 
 const run = promisify(execFile);
@@ -45,6 +46,8 @@ test("the minified bundle drops formatting and comments but keeps class names", 
   await mkdir(path.join(project, "node_modules"), { recursive: true });
   await symlink(viteInstall, path.join(project, "node_modules/vite"));
   await writeFile(path.join(project, "package.json"), '{"name":"minify-proof","type":"module"}\n');
+  await writeFile(path.join(project, "threenative.config.ts"), "export default {};\n");
+  await linkConfigLoader(project);
   await writeFile(
     path.join(project, "src/game.ts"),
     `class NamedThing {}

@@ -287,6 +287,8 @@ export function devShellScript(mount: string, dashboard = mount): string {
   bar.id = "tn-dev-shell";
   bar.setAttribute("role", "tablist");
   bar.setAttribute("aria-label", "Dev view");
+  // The dev shell is a control, not game input: core's hit-region scan reads this marker.
+  bar.setAttribute("data-tn-interactive", "");
   // A faint DEV pill in the bottom-right corner, out of the game's view; it opens into the two tabs
   // when pointed at or focused, and stays open while the Dashboard shows.
   bar.style.cssText = "position:fixed;right:8px;bottom:8px;z-index:2147483647;display:flex;gap:2px;padding:2px;border-radius:999px;background:#08090ce6;border:1px solid #24262c;font:600 12px " + font + ";transition:opacity .15s";
@@ -363,6 +365,7 @@ export function devShellScript(mount: string, dashboard = mount): string {
     strip = document.createElement("div");
     strip.id = "tn-dev-dock";
     strip.setAttribute("role", "status");
+    strip.setAttribute("data-tn-interactive", "");
     strip.style.cssText = "position:fixed;right:8px;top:8px;z-index:2147483647;display:flex;gap:12px;align-items:center;padding:5px 6px 5px 12px;border-radius:10px;background:#101115ee;border:1px solid #24262c;color:#f4f5f6;font:600 12px ui-monospace,SFMono-Regular,Menlo,monospace";
     const cell = (label) => {
       const wrap = document.createElement("span");

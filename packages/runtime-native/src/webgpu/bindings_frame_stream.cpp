@@ -754,8 +754,6 @@ static bool replayFrameRecords(BindingsState* state, const uint8_t* data, size_t
                 auto z = readExtent();
                 if (!r.ok)
                     break;
-                if (!s.layout.rowsPerImage)
-                    s.layout.rowsPerImage = z.height;
                 wgpuCommandEncoderCopyBufferToTexture(e, &s, &d, &z);
                 break;
             }
@@ -777,8 +775,6 @@ static bool replayFrameRecords(BindingsState* state, const uint8_t* data, size_t
                 auto z = readExtent();
                 if (!r.ok)
                     break;
-                if (!d.layout.rowsPerImage)
-                    d.layout.rowsPerImage = z.height;
                 wgpuCommandEncoderCopyTextureToBuffer(e, &s, &d, &z);
                 break;
             }
@@ -900,8 +896,6 @@ static bool replayFrameRecords(BindingsState* state, const uint8_t* data, size_t
                 auto z = readExtent();
                 if (!r.ok)
                     break;
-                if (!l.rowsPerImage)
-                    l.rowsPerImage = z.height;
                 const uint32_t n = r.u32();
                 if (!r.ok)
                     break;

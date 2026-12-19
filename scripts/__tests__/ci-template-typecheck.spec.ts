@@ -21,9 +21,9 @@ const expected = {
   runId: "123",
   runAttempt: "2",
 };
-const jobs = TEMPLATE_NAMES.map((template: string, i: number) => ({
+const jobs = (plan.templateBuckets.bucket as string[]).map((bucket, i) => ({
   id: 500 + i,
-  name: `template-nonvisual (${template})`,
+  name: `template-nonvisual (${bucket})`,
   head_sha: source,
   run_id: 123,
   run_attempt: 2,

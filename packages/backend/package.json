@@ -1,8 +1,8 @@
 {
   "name": "@threenative/backend",
-  "version": "0.2.19",
+  "version": "0.2.20",
   "license": "MIT",
-  "description": "Cloud saves, shared per-game documents and relay rooms: a local-first client, the Cloudflare Worker handler and the D1 schema behind them.",
+  "description": "Cloud saves, shared per-game documents and relay rooms (light host: a local-first client, the Cloudflare Worker handler and the D1 schema), plus the full-host client at ./full.",
   "keywords": [
     "threenative",
     "backend",
@@ -37,6 +37,10 @@
       "types": "./dist/cloudflare.d.ts",
       "import": "./dist/cloudflare.js"
     },
+    "./full": {
+      "types": "./dist/full.d.ts",
+      "import": "./dist/full.js"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -48,8 +52,20 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --root ../.. backend/__tests__ && pnpm run build && publint --strict"
   },
+  "dependencies": {
+    "@bufbuild/protobuf": "^2.17.0"
+  },
+  "peerDependencies": {
+    "@threenative/core": ">=0.3.40 <0.4.0"
+  },
+  "peerDependenciesMeta": {
+    "@threenative/core": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261108.1",
+    "@threenative/core": "workspace:*",
     "@typescript/native": "catalog:",
     "miniflare": "5.20261104.0-beta",
     "publint": "0.3.22",

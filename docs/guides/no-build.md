@@ -12,7 +12,7 @@ applies the engine's Three.js patch, compiles assets, wires the MCP servers and 
 
 ## The whole game in one file
 
-Save this as `index.html`. Each URL pins the exact version that `@threenative/core` 0.3.42 was built
+Save this as `index.html`. Each URL pins the exact version that `@threenative/core` 0.3.43 was built
 and tested with.
 
 ```html
@@ -30,7 +30,7 @@ and tested with.
     <script type="importmap">
       {
         "imports": {
-          "@threenative/core": "https://cdn.jsdelivr.net/npm/@threenative/core@0.3.42/dist/index.js",
+          "@threenative/core": "https://cdn.jsdelivr.net/npm/@threenative/core@0.3.43/dist/index.js",
           "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
           "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.webgpu.js",
           "three/tsl": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.tsl.js",
@@ -41,6 +41,7 @@ and tested with.
         }
       }
     </script>
+    <script>globalThis.__TN_INIT__ = { route: "standalone", game: "my-game" };</script>
   </head>
   <body>
     <div id="game"></div>
@@ -180,6 +181,11 @@ slow network, ship a bundled build: `pnpm build:web` in a generated project.
 
 ## Notes for the code
 
+- `game.start()` refuses a page with no init record (`TN_CONFIG_MISSING`). A generated project and
+  the Zero Build file write the record for you. This page has no project, so the one-line script in
+  `<head>` declares the standalone route. Keep it. Each standalone start warns
+  `TN_CONFIG_STANDALONE`: no `threenative.config.ts` applies, so assets are not cooked. A project
+  installed from npm does not use this line; it uses `pnpm create threenative`.
 - The start scene declares `static initialState`. Without it, `defineGame` throws
   `Scene 'play' must declare static initialState or provide config.initialState.`
 - `container` puts the canvas inside your element. Without it, the canvas goes to the end of

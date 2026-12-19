@@ -5,6 +5,7 @@ import {
   BufferGeometry,
   type InstancedBufferGeometry,
   type InstancedMesh,
+  Matrix4,
   type Mesh,
   MeshBasicMaterial,
   PerspectiveCamera,
@@ -82,6 +83,28 @@ function originOf(name: string): { x: number; z: number } {
 afterEach(() => vi.restoreAllMocks());
 
 describe("ScatterField3D", () => {
+  it("applies a nonzero tile origin once to the field-local placement", () => {
+    const scene = field({
+      bounds: { maxX: 24, maxZ: -12, minX: 12, minZ: -24 },
+      density: 0.001,
+      place: (_point, out) => {
+        out.x = 16;
+        out.y = 3;
+        out.z = -17;
+        return true;
+      },
+    });
+    scene.position.set(1, 2, 3);
+    scene.prewarm();
+    scene.update(followAt(17, -14));
+    scene.updateMatrixWorld();
+    const mesh = scene.children[0] as InstancedMesh;
+    const matrix = new Matrix4();
+    mesh.getMatrixAt(0, matrix);
+    const world = new Vector3().setFromMatrixPosition(matrix.premultiply(mesh.matrixWorld));
+    expect(world.toArray()).toEqual([17, 5, -14]);
+  });
+
   it("streams the same instances from the same seed, one per part per level", () => {
     const a = field();
     const b = field();

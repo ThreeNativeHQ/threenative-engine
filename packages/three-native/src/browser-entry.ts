@@ -59,6 +59,8 @@ import { defineRendererUtils } from "./renderer-utils.js";
 import { ShadowBaseNode } from "./shadow-node.js";
 import { ReadbackBuffer } from "./storage.js";
 import { defineTextureSources } from "./texture-sources.js";
+import { UNSUPPORTED_FIELDS } from "./unsupported-field-table.js";
+import { defineUnsupportedFieldWarnings } from "./unsupported-fields.js";
 
 // quality-allow: the JSON import is typed by its literal values, which ICatalog does not accept.
 const engineCatalog = catalogJson as unknown as ICatalog;
@@ -210,6 +212,9 @@ export async function bindWebEngine(
         ...args: never[]
       ) => object)[],
       ...(classes.Shape === undefined ? {} : { shape: classes.Shape }),
+      ...(classes.BufferAttribute === undefined
+        ? {}
+        : { bufferAttribute: classes.BufferAttribute as never }),
       materials: extending("Material"),
     });
   // TSL through the engine's shared name table (tn_tsl_call), when the module carries it.
@@ -368,6 +373,8 @@ export async function bindWebEngine(
     updatePasses = passes.updateFramePasses;
     Object.assign(bound, passes);
   }
+  // After every class is bound, the JS-side render targets included.
+  defineUnsupportedFieldWarnings(UNSUPPORTED_FIELDS, bound);
   const exported = bindUpstreamExports(names, engineCatalog, bound);
   // three/webgpu's `TSL` is the three/tsl namespace (`export * as TSL`); here one namespace serves
   // all three modules, so it already holds every TSL name.

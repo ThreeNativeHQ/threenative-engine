@@ -17,14 +17,261 @@
     },
     {
       "kind": "input",
-      "label": "restart",
+      "label": "restart-1",
       "press": "KeyR",
       "holdTicks": 1,
       "release": true
     },
     {
       "kind": "wait",
-      "label": "restarted",
+      "label": "restarted-1",
+      "waitTicks": 120,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "restart-2",
+      "press": "KeyR",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "restarted-2",
+      "waitTicks": 120,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "restart-3",
+      "press": "KeyR",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "restarted-3",
+      "waitTicks": 120,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "restart-4",
+      "press": "KeyR",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "restarted-4",
+      "waitTicks": 120,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "restart-5",
+      "press": "KeyR",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "restarted-5",
+      "waitTicks": 120,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "restart-6",
+      "press": "KeyR",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "restarted-6",
+      "waitTicks": 120,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "restart-7",
+      "press": "KeyR",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "restarted-7",
+      "waitTicks": 120,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "restart-8",
+      "press": "KeyR",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "restarted-8",
+      "waitTicks": 120,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "restart-9",
+      "press": "KeyR",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "restarted-9",
+      "waitTicks": 120,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "restart-10",
+      "press": "KeyR",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "restarted-10",
+      "waitTicks": 120,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "restart-11",
+      "press": "KeyR",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "restarted-11",
+      "waitTicks": 120,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "restart-12",
+      "press": "KeyR",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "restarted-12",
+      "waitTicks": 120,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "restart-13",
+      "press": "KeyR",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "restarted-13",
+      "waitTicks": 120,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "restart-14",
+      "press": "KeyR",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "restarted-14",
+      "waitTicks": 120,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "restart-15",
+      "press": "KeyR",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "restarted-15",
+      "waitTicks": 120,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "restart-16",
+      "press": "KeyR",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "restarted-16",
+      "waitTicks": 120,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "restart-17",
+      "press": "KeyR",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "restarted-17",
+      "waitTicks": 120,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "restart-18",
+      "press": "KeyR",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "restarted-18",
+      "waitTicks": 120,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "restart-19",
+      "press": "KeyR",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "restarted-19",
+      "waitTicks": 120,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "restart-20",
+      "press": "KeyR",
+      "holdTicks": 1,
+      "release": true
+    },
+    {
+      "kind": "wait",
+      "label": "restarted-20",
       "waitTicks": 120,
       "release": true
     }
@@ -41,7 +288,83 @@
         "path": "loadLowest",
         "atSteps": [
           {
-            "label": "restarted",
+            "label": "restarted-1",
+            "lte": 0.99
+          },
+          {
+            "label": "restarted-2",
+            "lte": 0.99
+          },
+          {
+            "label": "restarted-3",
+            "lte": 0.99
+          },
+          {
+            "label": "restarted-4",
+            "lte": 0.99
+          },
+          {
+            "label": "restarted-5",
+            "lte": 0.99
+          },
+          {
+            "label": "restarted-6",
+            "lte": 0.99
+          },
+          {
+            "label": "restarted-7",
+            "lte": 0.99
+          },
+          {
+            "label": "restarted-8",
+            "lte": 0.99
+          },
+          {
+            "label": "restarted-9",
+            "lte": 0.99
+          },
+          {
+            "label": "restarted-10",
+            "lte": 0.99
+          },
+          {
+            "label": "restarted-11",
+            "lte": 0.99
+          },
+          {
+            "label": "restarted-12",
+            "lte": 0.99
+          },
+          {
+            "label": "restarted-13",
+            "lte": 0.99
+          },
+          {
+            "label": "restarted-14",
+            "lte": 0.99
+          },
+          {
+            "label": "restarted-15",
+            "lte": 0.99
+          },
+          {
+            "label": "restarted-16",
+            "lte": 0.99
+          },
+          {
+            "label": "restarted-17",
+            "lte": 0.99
+          },
+          {
+            "label": "restarted-18",
+            "lte": 0.99
+          },
+          {
+            "label": "restarted-19",
+            "lte": 0.99
+          },
+          {
+            "label": "restarted-20",
             "lte": 0.99
           }
         ]
@@ -51,8 +374,354 @@
         "path": "status",
         "atSteps": [
           {
-            "label": "restarted",
+            "label": "restarted-1",
             "equals": "playing"
+          },
+          {
+            "label": "restarted-2",
+            "equals": "playing"
+          },
+          {
+            "label": "restarted-3",
+            "equals": "playing"
+          },
+          {
+            "label": "restarted-4",
+            "equals": "playing"
+          },
+          {
+            "label": "restarted-5",
+            "equals": "playing"
+          },
+          {
+            "label": "restarted-6",
+            "equals": "playing"
+          },
+          {
+            "label": "restarted-7",
+            "equals": "playing"
+          },
+          {
+            "label": "restarted-8",
+            "equals": "playing"
+          },
+          {
+            "label": "restarted-9",
+            "equals": "playing"
+          },
+          {
+            "label": "restarted-10",
+            "equals": "playing"
+          },
+          {
+            "label": "restarted-11",
+            "equals": "playing"
+          },
+          {
+            "label": "restarted-12",
+            "equals": "playing"
+          },
+          {
+            "label": "restarted-13",
+            "equals": "playing"
+          },
+          {
+            "label": "restarted-14",
+            "equals": "playing"
+          },
+          {
+            "label": "restarted-15",
+            "equals": "playing"
+          },
+          {
+            "label": "restarted-16",
+            "equals": "playing"
+          },
+          {
+            "label": "restarted-17",
+            "equals": "playing"
+          },
+          {
+            "label": "restarted-18",
+            "equals": "playing"
+          },
+          {
+            "label": "restarted-19",
+            "equals": "playing"
+          },
+          {
+            "label": "restarted-20",
+            "equals": "playing"
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "sceneGeneration",
+        "atSteps": [
+          {
+            "label": "play-scene-loads",
+            "equals": 0
+          },
+          {
+            "label": "restarted-1",
+            "equals": 1
+          },
+          {
+            "label": "restarted-2",
+            "equals": 2
+          },
+          {
+            "label": "restarted-3",
+            "equals": 3
+          },
+          {
+            "label": "restarted-4",
+            "equals": 4
+          },
+          {
+            "label": "restarted-5",
+            "equals": 5
+          },
+          {
+            "label": "restarted-6",
+            "equals": 6
+          },
+          {
+            "label": "restarted-7",
+            "equals": 7
+          },
+          {
+            "label": "restarted-8",
+            "equals": 8
+          },
+          {
+            "label": "restarted-9",
+            "equals": 9
+          },
+          {
+            "label": "restarted-10",
+            "equals": 10
+          },
+          {
+            "label": "restarted-11",
+            "equals": 11
+          },
+          {
+            "label": "restarted-12",
+            "equals": 12
+          },
+          {
+            "label": "restarted-13",
+            "equals": 13
+          },
+          {
+            "label": "restarted-14",
+            "equals": 14
+          },
+          {
+            "label": "restarted-15",
+            "equals": 15
+          },
+          {
+            "label": "restarted-16",
+            "equals": 16
+          },
+          {
+            "label": "restarted-17",
+            "equals": 17
+          },
+          {
+            "label": "restarted-18",
+            "equals": 18
+          },
+          {
+            "label": "restarted-19",
+            "equals": 19
+          },
+          {
+            "label": "restarted-20",
+            "equals": 20
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "sceneResourcesLive",
+        "atSteps": [
+          {
+            "label": "play-scene-loads",
+            "equals": 4
+          },
+          {
+            "label": "restarted-1",
+            "equals": 4
+          },
+          {
+            "label": "restarted-2",
+            "equals": 4
+          },
+          {
+            "label": "restarted-3",
+            "equals": 4
+          },
+          {
+            "label": "restarted-4",
+            "equals": 4
+          },
+          {
+            "label": "restarted-5",
+            "equals": 4
+          },
+          {
+            "label": "restarted-6",
+            "equals": 4
+          },
+          {
+            "label": "restarted-7",
+            "equals": 4
+          },
+          {
+            "label": "restarted-8",
+            "equals": 4
+          },
+          {
+            "label": "restarted-9",
+            "equals": 4
+          },
+          {
+            "label": "restarted-10",
+            "equals": 4
+          },
+          {
+            "label": "restarted-11",
+            "equals": 4
+          },
+          {
+            "label": "restarted-12",
+            "equals": 4
+          },
+          {
+            "label": "restarted-13",
+            "equals": 4
+          },
+          {
+            "label": "restarted-14",
+            "equals": 4
+          },
+          {
+            "label": "restarted-15",
+            "equals": 4
+          },
+          {
+            "label": "restarted-16",
+            "equals": 4
+          },
+          {
+            "label": "restarted-17",
+            "equals": 4
+          },
+          {
+            "label": "restarted-18",
+            "equals": 4
+          },
+          {
+            "label": "restarted-19",
+            "equals": 4
+          },
+          {
+            "label": "restarted-20",
+            "equals": 4
+          }
+        ]
+      },
+      {
+        "id": "state",
+        "path": "sceneResourcesTotalLive",
+        "atSteps": [
+          {
+            "label": "play-scene-loads",
+            "equals": 4
+          },
+          {
+            "label": "restarted-1",
+            "equals": 4
+          },
+          {
+            "label": "restarted-2",
+            "equals": 4
+          },
+          {
+            "label": "restarted-3",
+            "equals": 4
+          },
+          {
+            "label": "restarted-4",
+            "equals": 4
+          },
+          {
+            "label": "restarted-5",
+            "equals": 4
+          },
+          {
+            "label": "restarted-6",
+            "equals": 4
+          },
+          {
+            "label": "restarted-7",
+            "equals": 4
+          },
+          {
+            "label": "restarted-8",
+            "equals": 4
+          },
+          {
+            "label": "restarted-9",
+            "equals": 4
+          },
+          {
+            "label": "restarted-10",
+            "equals": 4
+          },
+          {
+            "label": "restarted-11",
+            "equals": 4
+          },
+          {
+            "label": "restarted-12",
+            "equals": 4
+          },
+          {
+            "label": "restarted-13",
+            "equals": 4
+          },
+          {
+            "label": "restarted-14",
+            "equals": 4
+          },
+          {
+            "label": "restarted-15",
+            "equals": 4
+          },
+          {
+            "label": "restarted-16",
+            "equals": 4
+          },
+          {
+            "label": "restarted-17",
+            "equals": 4
+          },
+          {
+            "label": "restarted-18",
+            "equals": 4
+          },
+          {
+            "label": "restarted-19",
+            "equals": 4
+          },
+          {
+            "label": "restarted-20",
+            "equals": 4
           }
         ]
       }

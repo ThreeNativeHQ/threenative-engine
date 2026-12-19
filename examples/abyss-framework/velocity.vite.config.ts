@@ -1,7 +1,9 @@
 import { fileURLToPath } from "node:url";
+import { createWebBrandPlugin } from "create-threenative";
 import { defineConfig } from "vite";
 
 export default defineConfig({
+  plugins: [createWebBrandPlugin()],
   publicDir: false,
   build: {
     emptyOutDir: true,

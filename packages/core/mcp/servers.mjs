@@ -52,10 +52,10 @@ export const MCP_SERVERS = Object.freeze({
  * checkout whose bundle has not been built. */
 export const MCP_PACKAGES = Object.freeze({
   assets: Object.freeze({ name: "threenative-asset-mcp", version: "0.24.1" }),
-  terrain: Object.freeze({ name: "@threenative/terrain", version: "0.1.38" }),
+  terrain: Object.freeze({ name: "@threenative/terrain", version: "0.1.39" }),
   sculpt: Object.freeze({ name: "threenative-sculpt-mcp", version: "0.2.4" }),
-  engine: Object.freeze({ name: "threenative-engine-mcp", version: "0.2.42" }),
-  animation: Object.freeze({ name: "threenative-animation-mcp", version: "0.1.39" }),
+  engine: Object.freeze({ name: "threenative-engine-mcp", version: "0.2.43" }),
+  animation: Object.freeze({ name: "threenative-animation-mcp", version: "0.1.40" }),
   // `args` fixes the launch for every host. The Chrome flags are `WEBGPU_BROWSER_ARGS` from
   // `@threenative/playtest`, so a DevTools trace profiles the same adapter a playtest does and not
   // SwiftShader. An isolated profile keeps the user's own Chrome profile out, and the two opt-outs
@@ -68,8 +68,15 @@ export const MCP_PACKAGES = Object.freeze({
       "--no-usage-statistics",
       "--no-performance-crux",
       "--chromeArg=--ozone-platform=x11",
+      // Keep every DevTools Chrome window rendering when several overlap under Xvfb; see
+      // `UNTHROTTLED_WINDOW_ARGS` in packages/playtest/src/runner/browser.ts.
+      "--chromeArg=--disable-backgrounding-occluded-windows",
+      "--chromeArg=--disable-renderer-backgrounding",
+      "--chromeArg=--disable-background-timer-throttling",
+      "--chromeArg=--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling",
       "--chromeArg=--enable-unsafe-webgpu",
       "--chromeArg=--disable-gpu-sandbox",
+      "--chromeArg=--disable-gpu-watchdog",
       "--chromeArg=--ignore-gpu-blocklist",
       "--chromeArg=--enable-features=Vulkan",
     ]),

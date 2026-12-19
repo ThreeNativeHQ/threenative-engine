@@ -282,6 +282,8 @@
     return resourceId(v, v?.__tnCommandBufferId, "command buffer");
   };
   const opt = (v, fallback) => (v === undefined ? fallback : v);
+  // WGPU_COPY_STRIDE_UNDEFINED: an omitted copy stride, which WebGPU tells apart from an explicit 0.
+  const STRIDE_UNDEFINED = 0xffffffff;
   const offsets = (v) => {
     const n = v == null ? 0 : v.length;
     u32(n);
@@ -747,8 +749,8 @@
         u32(encoderIdOf(this));
         u32(bufferId(s.buffer));
         f64(opt(s.offset, 0));
-        u32(opt(s.bytesPerRow, 0));
-        u32(opt(s.rowsPerImage, 0));
+        u32(opt(s.bytesPerRow, STRIDE_UNDEFINED));
+        u32(opt(s.rowsPerImage, STRIDE_UNDEFINED));
         textureCopy(d);
         extent(z);
       });
@@ -759,8 +761,8 @@
         textureCopy(s);
         u32(bufferId(d.buffer));
         f64(opt(d.offset, 0));
-        u32(opt(d.bytesPerRow, 0));
-        u32(opt(d.rowsPerImage, 0));
+        u32(opt(d.bytesPerRow, STRIDE_UNDEFINED));
+        u32(opt(d.rowsPerImage, STRIDE_UNDEFINED));
         extent(z);
       });
     },
@@ -895,8 +897,8 @@
     emit(OP_WRITE_TEXTURE, () => {
       textureCopy(d);
       f64(0);
-      u32(opt(l.bytesPerRow, 0));
-      u32(opt(l.rowsPerImage, 0));
+      u32(opt(l.bytesPerRow, STRIDE_UNDEFINED));
+      u32(opt(l.rowsPerImage, STRIDE_UNDEFINED));
       extent(z);
       u32(copy.byteLength);
       raw(copy);

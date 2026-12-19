@@ -51,6 +51,7 @@ async function project(withWasm: boolean): Promise<string> {
       );
   }
   await writeFile(path.join(root, "package.json"), '{"name":"game","type":"module"}');
+  await writeFile(path.join(root, "threenative.config.ts"), "export default {};\n");
   await writeFile(
     path.join(root, "index.html"),
     '<script type="module" src="/game.js"></script>\n',
@@ -456,9 +457,11 @@ describe("createWebEnginePlugin", () => {
         rejected.restore();
       }
       // A slow download that keeps arriving (a chunk every 30 s for two minutes) is no stall.
+      let fetchedResponse: Response | undefined;
+      let compilerResponse: Response | undefined;
       const pageFetch = vi.fn(async () => {
         let sent = 0;
-        return new Response(
+        fetchedResponse = new Response(
           new ReadableStream<Uint8Array>({
             pull: (stream) =>
               new Promise<void>((resolve) =>
@@ -471,12 +474,13 @@ describe("createWebEnginePlugin", () => {
           }),
           { headers: { "content-type": "application/wasm" } },
         );
+        return fetchedResponse;
       });
       const slow = await bootGenerated(root, {
         bind: passThrough,
         createModule: async () => {
-          const response = await globalThis.fetch("/assets/tn-native-engine-web-threads-x.wasm");
-          return (await response.arrayBuffer()).byteLength;
+          compilerResponse = await globalThis.fetch("/assets/tn-native-engine-web-threads-x.wasm");
+          return (await compilerResponse.arrayBuffer()).byteLength;
         },
         fetch: pageFetch as unknown as typeof fetch,
         reload: () => reloads++,
@@ -488,6 +492,8 @@ describe("createWebEnginePlugin", () => {
         expect(reloads).toBe(1);
         expect(slow.state().kind).toBeUndefined();
         expect(pageFetch).toHaveBeenCalledTimes(1);
+        // Chromium associates the compiled Wasm with the original network response.
+        expect(compilerResponse).toBe(fetchedResponse);
         // The page's fetch is its own again once the engine started.
         expect(globalThis.fetch).toBe(pageFetch);
       } finally {
