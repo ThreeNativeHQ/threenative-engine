@@ -55,6 +55,45 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Swash
+
+- Upstream: <https://github.com/Zicore/swash>
+- Pinned commit: `339d120f44c268ef43c3d9b30b94b7cc63fcadc8`
+- Licence: MIT, Copyright (c) 2026 Zicore
+- Used by: `ShallowWaterField` (`@threenative/core/world`)
+- What was ported, behaviour only:
+  - `src/sim/water.wgsl` `momentum`: the momentum-conserving upwind advection of Stelling and
+    Duinmeijer (2003) on a staggered grid, with each upwind velocity difference weighted by the
+    volume flux through the cell centre and divided by the face depth, floored at 4 mm.
+    Rebuilt on the CPU in `packages/core/src/shallow-water-field.ts` (`#advect`).
+- What was not ported: the raw WGSL compute and shared `GPUDevice`, the surf, foam, sand, spray,
+  sky and audio systems, the app, and every asset (the Poly Haven and TreeGen content keeps its own
+  licence in upstream `CREDITS.md`).
+
+```
+MIT License
+
+Copyright (c) 2026 Zicore
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## frostbitten-hair-webgpu
 
 - Upstream: <https://github.com/Scthe/frostbitten-hair-webgpu>

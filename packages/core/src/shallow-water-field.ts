@@ -14,6 +14,14 @@
  * occupancy that raises the surface the water feels, so the water it pushes aside is moved, not
  * created (`Grid2D_SW_DistributeOverlapVolume` adds depth).
  *
+ * Momentum is carried with the flow by the momentum-conserving upwind advection of Stelling and
+ * Duinmeijer (2003, "A staggered conservative scheme for every Froude number in rapidly varied
+ * shallow water flows", Int. J. Numer. Meth. Fluids 43:1329), as Swash solves its surf
+ * (`github.com/Zicore/swash` `src/sim/water.wgsl` `momentum`, MIT, see THIRD_PARTY_NOTICES.md).
+ * Each face takes velocity only from the upwind side and weighs it by the volume flux that carries
+ * it, so a dry neighbour, whose flux is zero, adds nothing: a bore keeps its speed and a basin at
+ * rest stays at rest, where a semi-Lagrangian pass pumped energy in at the wet/dry front.
+ *
  * The domain edge is a wall: water reaches it and stays. `drain` is the named sink.
  * The solve runs on the CPU at the fixed step, so a physics body reads the very step the water
  * took, on web and on the native host alike.
@@ -24,6 +32,8 @@ const GRAVITY = 9.81;
 const DRY = 1e-4;
 /** Courant number each substep keeps under, measured on the fastest wave the last step carried. */
 const COURANT = 0.4;
+/** Depth in metres the advected momentum is divided by at least, Swash's guard for a thin film. */
+const ADVECT_FLOOR = 0.004;
 
 const finite = (value: number, label: string): number => {
   if (!Number.isFinite(value)) throw new TypeError(`ShallowWaterField.${label} must be finite.`);
@@ -78,6 +88,12 @@ export interface IShallowWaterFieldOptions {
   readonly bedDrag?: number;
   /** Flow speed clamp in m/s, after Niagara's `MaxVelocity`. Default 20. */
   readonly maxVelocity?: number;
+  /**
+   * Carry momentum with the flow, so a dam break runs a bore at its true speed and a fast flow
+   * meeting slow water makes a hydraulic jump. Default true; false keeps only gravity and friction
+   * on each face, the cheaper scheme whose fronts run slow: a quarter on a wet bed, half on a dry one.
+   */
+  readonly advection?: boolean;
   readonly gravity?: number;
 }
 
@@ -90,9 +106,12 @@ export interface IShallowWaterFieldOptions {
  * @situation make a boat push a bow wave and leave a trough in water that flows
  * @constraint it draws nothing; the game supplies the mesh, the material and every colour
  * @constraint the domain edge is a wall; drain is the only sink and recenter drops what scrolls out
- * @constraint volume is conserved to float rounding; no momentum advection, so no hydraulic jumps
+ * @situation a dam break or flash flood runs down a valley as a bore at its true speed
+ * @situation fast flow meets slow water and piles up in a hydraulic jump
+ * @constraint volume is conserved to float rounding; momentum is advected conservatively, so bores keep their speed
  * @override friction, bedDrag, maxVelocity, step and maxSteps tune the solve; each fixed step
  * splits itself by the CFL limit of the fastest wave it carried
+ * @override advection: false drops the momentum transport for a cheaper solve whose fronts run slow
  * @requires @threenative/core/world Heightfield, or any ground with heightAt(x, z)
  * @example import { ShallowWaterField } from "@threenative/core/world";
  * const flood = new ShallowWaterField({ ground: terrain, resolution: 128, size: 128 });
@@ -111,6 +130,8 @@ export class ShallowWaterField {
   friction: number;
   bedDrag: number;
   maxVelocity: number;
+  /** Momentum moves with the flow (Stelling and Duinmeijer). Off, fronts run slow. */
+  readonly advection: boolean;
 
   /** Ground height per cell centre, row-major from the domain's -x/-z corner. */
   readonly bottom: Float32Array;
@@ -136,6 +157,9 @@ export class ShallowWaterField {
   readonly #scratchZ: Float32Array;
   readonly #scratch: Float32Array;
   readonly #outflow: Float32Array;
+  /** Volume flux per unit width through each face, m²/s, for the advection pass. */
+  readonly #fluxX: Float32Array;
+  readonly #fluxZ: Float32Array;
   #remainder = 0;
   /** Whole cells the window has moved since construction, so a written cell keeps its address. */
   #shiftI = 0;
@@ -162,6 +186,7 @@ export class ShallowWaterField {
     this.friction = finite(options.friction ?? 0.2, "friction");
     this.bedDrag = finite(options.bedDrag ?? 0.01, "bedDrag");
     this.maxVelocity = finite(options.maxVelocity ?? 20, "maxVelocity");
+    this.advection = options.advection ?? true;
     if (this.step <= 0) throw new RangeError("ShallowWaterField.step must be positive.");
     if (!Number.isInteger(this.maxSteps) || this.maxSteps < 1)
       throw new RangeError("ShallowWaterField.maxSteps must be a positive integer.");
@@ -183,6 +208,8 @@ export class ShallowWaterField {
     this.#scratchZ = new Float32Array(n * (n + 1));
     this.#scratch = new Float32Array(n * n);
     this.#outflow = new Float32Array(n * n);
+    this.#fluxX = new Float32Array((n + 1) * n);
+    this.#fluxZ = new Float32Array(n * (n + 1));
     this.#captureBottom();
   }
 
@@ -386,11 +413,86 @@ export class ShallowWaterField {
   }
 
   #integrate(dt: number): void {
-    // ponytail: no momentum advection (`Grid2D_SW_Advect`). A semi-Lagrangian pass pumped energy
-    // in at wet/dry fronts and kept a settled basin sloshing at 0.9 m/s; add a conservative
-    // advection when a game needs hydraulic jumps.
+    if (this.advection) this.#advect(dt);
     this.#updateVelocity(dt);
     this.#updateDepth(dt);
+  }
+
+  /**
+   * Momentum-conserving upwind advection (Stelling and Duinmeijer 2003; Swash `water.wgsl`
+   * `momentum`). A face's velocity changes by the upwind velocity difference along and across it,
+   * each weighted by the volume flux through the cell centre on that side and divided by the depth
+   * at the face. The flux picks the same upwind cell the depth step moves water from. Every face
+   * reads the velocities before this pass.
+   */
+  #advect(dt: number): void {
+    const n = this.resolution;
+    const h = this.depth;
+    const vx = this.velocityX;
+    const vz = this.velocityZ;
+    const ux = this.#scratchX;
+    const uz = this.#scratchZ;
+    const qx = this.#fluxX;
+    const qz = this.#fluxZ;
+    ux.set(vx);
+    uz.set(vz);
+    // Flux through every interior face; the wall faces keep zero, they are never written.
+    for (let j = 0; j < n; j++)
+      for (let i = 1; i < n; i++) {
+        const k = j * (n + 1) + i;
+        const v = ux[k] as number;
+        qx[k] = v * (h[v > 0 ? j * n + i - 1 : j * n + i] as number);
+      }
+    for (let j = 1; j < n; j++)
+      for (let i = 0; i < n; i++) {
+        const k = j * n + i;
+        const v = uz[k] as number;
+        qz[k] = v * (h[v > 0 ? k - n : k] as number);
+      }
+    const c = dt / this.dx;
+    // x faces: the low and high cells' centre flux along x, and their -z and +z face fluxes across.
+    for (let j = 0; j < n; j++)
+      for (let i = 1; i < n; i++) {
+        const cell = j * n + i;
+        const depth = 0.5 * ((h[cell - 1] as number) + (h[cell] as number));
+        if (depth <= DRY) continue;
+        const k = j * (n + 1) + i;
+        const v = ux[k] as number;
+        const along0 = (qx[k - 1] as number) + (qx[k] as number);
+        const along1 = (qx[k] as number) + (qx[k + 1] as number);
+        const across0 = (qz[cell - 1] as number) + (qz[cell] as number);
+        const across1 = (qz[cell + n - 1] as number) + (qz[cell + n] as number);
+        const side0 = j > 0 ? (ux[k - n - 1] as number) : v;
+        const side1 = j < n - 1 ? (ux[k + n + 1] as number) : v;
+        const transport =
+          Math.max(along0, 0) * (v - (ux[k - 1] as number)) +
+          Math.min(along1, 0) * ((ux[k + 1] as number) - v) +
+          Math.max(across0, 0) * (v - side0) +
+          Math.min(across1, 0) * (side1 - v);
+        // The sums above are twice the centre fluxes.
+        vx[k] = v - (0.5 * c * transport) / Math.max(depth, ADVECT_FLOOR);
+      }
+    // z faces: the same with the axes swapped.
+    for (let j = 1; j < n; j++)
+      for (let i = 0; i < n; i++) {
+        const k = j * n + i;
+        const depth = 0.5 * ((h[k - n] as number) + (h[k] as number));
+        if (depth <= DRY) continue;
+        const v = uz[k] as number;
+        const f = j * (n + 1) + i;
+        const along0 = (qz[k - n] as number) + (qz[k] as number);
+        const along1 = (qz[k] as number) + (qz[k + n] as number);
+        const across0 = (qx[f - n - 1] as number) + (qx[f] as number);
+        const across1 = (qx[f - n] as number) + (qx[f + 1] as number);
+        const side0 = i > 0 ? (uz[k - 1] as number) : v;
+        const side1 = i < n - 1 ? (uz[k + 1] as number) : v;
+        const transport =
+          Math.max(along0, 0) * (v - (uz[k - n] as number)) +
+          Math.min(along1, 0) * ((uz[k + n] as number) - v) +
+          Math.max(across0, 0) * (v - side0) +
+          Math.min(across1, 0) * (side1 - v);
+        vz[k] = v - (0.5 * c * transport) / Math.max(depth, ADVECT_FLOOR);
+      }
   }
 
   /**

@@ -11285,13 +11285,14 @@
       "constraints": [
         "it draws nothing; the game supplies the mesh, the material and every colour",
         "the domain edge is a wall; drain is the only sink and recenter drops what scrolls out",
-        "volume is conserved to float rounding; no momentum advection, so no hydraulic jumps"
+        "volume is conserved to float rounding; momentum is advected conservatively, so bores keep their speed"
       ],
       "example": "import { ShallowWaterField } from \"@threenative/core/world\";\nconst flood = new ShallowWaterField({ ground: terrain, resolution: 128, size: 128 });\nflood.source(reservoir.x, reservoir.z, 12, 4_000);\nflood.advance(dt);\nconst water = flood.sample(crate.x, crate.z);",
       "importPath": "@threenative/core/world",
       "kind": "class",
       "overrides": [
-        "friction, bedDrag, maxVelocity, step and maxSteps tune the solve; each fixed step"
+        "friction, bedDrag, maxVelocity, step and maxSteps tune the solve; each fixed step",
+        "advection: false drops the momentum transport for a cheaper solve whose fronts run slow"
       ],
       "package": "@threenative/core",
       "requires": ["@threenative/core/world Heightfield, or any ground with heightAt(x, z)"],
@@ -11306,6 +11307,7 @@
         "options.friction?: number",
         "options.bedDrag?: number",
         "options.maxVelocity?: number",
+        "options.advection?: boolean",
         "options.gravity?: number",
         "resolution: number",
         "size: number",
@@ -11316,6 +11318,7 @@
         "friction: number",
         "bedDrag: number",
         "maxVelocity: number",
+        "advection: boolean",
         "bottom: Float32Array",
         "depth: Float32Array",
         "occupied: Float32Array",
@@ -11333,9 +11336,7 @@
         "drain(x: number, z: number, radius: number, volume: number): number",
         "displace( x: number, z: number, radius: number, volume: number, ): IShallowWaterDisplacement | undefined",
         "recenter(x: number, z: number): void",
-        "advance(dt: number): number",
-        "sample( x: number, z: number, out: IShallowWaterSample = { height: 0, depth: 0, velocity: { x: 0, z: 0 } }, ): IShallowWaterSample | undefined",
-        "+3 more in node_modules/@threenative/core/dist/shallow-water-field.d.ts"
+        "+5 more in node_modules/@threenative/core/dist/shallow-water-field.d.ts"
       ],
       "signature": "export class ShallowWaterField { … }",
       "situations": [
@@ -11343,7 +11344,9 @@
         "pour a river or spring into a pit, crater or basin and fill it up",
         "let water run downhill over a heightfield and pool in the low ground",
         "carry a floating crate, boat or debris along with flowing flood water",
-        "make a boat push a bow wave and leave a trough in water that flows"
+        "make a boat push a bow wave and leave a trough in water that flows",
+        "a dam break or flash flood runs down a valley as a bore at its true speed",
+        "fast flow meets slow water and piles up in a hydraulic jump"
       ],
       "summary": "Shallow water over the game's terrain, solved at a fixed step on the CPU. splits itself by the CFL limit of the fastest wave it carried",
       "supersedes": [],
