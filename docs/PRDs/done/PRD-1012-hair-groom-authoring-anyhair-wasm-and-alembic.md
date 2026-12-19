@@ -36,7 +36,7 @@ Add `@threenative/metahuman/hair` (`packages/metahuman/src/hair/`) for groom aut
 
 ## Non-Goals
 
-- Hybrid lock clustering, 3-pass lock/fringe/fine-strand GPU rendering, cloth-hair friction simulation, and 4-LOD / `UHP1` game baking ([PRD-1013](../metahuman-humanoit/PRD-1013-hybrid-hair-rendering-friction-and-game-lod-baking.md)).
+- Hybrid lock clustering, 3-pass lock/fringe/fine-strand GPU rendering, cloth-hair friction simulation, and 4-LOD / `UHP1` game baking ([PRD-1013](PRD-1013-hybrid-hair-rendering-friction-and-game-lod-baking.md)).
 - Bundling USC-HairSalon templates or SAFE-Hair CC BY-NC checkpoints in the ThreeNative repository or CF R2.
 
 ## Integration Ledger

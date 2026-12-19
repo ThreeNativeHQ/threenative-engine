@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1013 — Hybrid `HairGroom3D`, Cloth-Hair Friction & 4-LOD Game Baking
 
-**Status:** COMPLETE — every phase box and both acceptance criteria are ticked with proof. The 2.0 ms hair budget is met at 1080p with the default 4x MSAA on the real display at sustained load (P2/P3): the whole-scene main pass reads at most 1.3 ms on WebGPU and 1.6 ms on desktop in every window, and the hair pass medians are 0.6 ms (WebGPU) and 0.45 to 0.5 ms (desktop).
+**Status:** DONE (2026-12-18). Every box and AC is ticked. The perf wave landed in `e1fc8ccc08`: the owned engine honors material.depthFunc, the fringe pass uses strict depth, and the hair pass measures 0.6 ms (WebGPU) and about 0.45 ms (desktop) at 1080p with 4x MSAA on the real display at P2/P3. Independent Claude Opus 5.5 high review APPROVE at `a4acfccc56`.
 **Priority:** P2 — Unifies Humanoit's hybrid lock/card/strand hair renderer, anisotropic hair-cloth friction physics, 4-LOD game baker, and `UHP1` portrait archive with ThreeNative's `HairStrands3D` and open `PRD-671`/`PRD-914`/`PRD-VQ-15`.
 **Complexity:** 8 (HIGH) — 11+ implementation files (+3), 3-pass lock/fringe/fine-strand renderer + anisotropic cloth-hair friction + `meshoptimizer` Surface-Nets 4-LOD baker (+2), WebGPU + owned C++ engine + `UHP1` palette compute (+2), naming/shader coordination across 4 existing PRDs (+1). Risk override: Resolves `HairStrands3D` symbol collision with `PRD-671` and supplies `PRD-914`'s missing layered groom asset.
 **Owner:** unassigned

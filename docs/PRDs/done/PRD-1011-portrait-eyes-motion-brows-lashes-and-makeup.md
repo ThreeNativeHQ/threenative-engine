@@ -42,7 +42,7 @@ Split cleanly between `@threenative/metahuman/head` (`./eyes`, `./portrait`) for
 ## Non-Goals
 
 - 28-crown dentition & lip photo unwrapping ([PRD-1008](../metahuman-humanoit/PRD-1008-procedural-dentition-occlusion-and-lip-relief.md)).
-- Full 20k-strand groom sculpting, AnyHair WASM, and hybrid lock hair cards ([PRD-1012](../done/PRD-1012-hair-groom-authoring-anyhair-wasm-and-alembic.md), [PRD-1013](../metahuman-humanoit/PRD-1013-hybrid-hair-rendering-friction-and-game-lod-baking.md)).
+- Full 20k-strand groom sculpting, AnyHair WASM, and hybrid lock hair cards ([PRD-1012](../done/PRD-1012-hair-groom-authoring-anyhair-wasm-and-alembic.md), [PRD-1013](PRD-1013-hybrid-hair-rendering-friction-and-game-lod-baking.md)).
 
 ## Integration Ledger
 
