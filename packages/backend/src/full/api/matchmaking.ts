@@ -13,6 +13,8 @@ import {
   DraftPickSchema,
   DraftStateSchema,
   DraftUtilitiesSchema,
+  LobbyChatMessageSchema,
+  LobbyChatSchema,
   MatchCancelledSchema,
   MatchReadySchema,
   MatchServerSchema,
@@ -90,6 +92,9 @@ export interface DraftView {
   slots: DraftSeat[];
 }
 
+/** Lobby chat scope: the caller's party or the draft's team (PRD-065). */
+export type LobbyChatScope = "party" | "draft";
+
 export interface MatchmakingEvents {
   presence: { userId: string; state: LobbyPresence };
   party: LobbyParty;
@@ -103,7 +108,9 @@ export interface MatchmakingEvents {
   matchReady: { matchId: string; manifest: string };
   /** The match server is up (PRD-016): connect to `endpoint` with `token`, the player's match JWT. Sent again after a lobby reconnect. */
   matchServer: { matchId: string; endpoint: string; token: string };
-  /** A refused request: `not_eligible`, `penalized`, `not_leader`, `not_found`, `invalid`, `taken`, `not_your_turn`, `busy` or `full`. */
+  /** A lobby chat line, fanned out to the party (`party`) or the draft's team (`draft`) (PRD-065). */
+  chat: { scope: string; fromUserId: string; text: string };
+  /** A refused request: `not_eligible`, `penalized`, `not_leader`, `not_found`, `invalid`, `taken`, `not_your_turn`, `busy`, `full`, `too_long`, `rate_limited`, `blocked` or `unavailable`. */
   error: { request: string; code: string };
 }
 
@@ -169,6 +176,11 @@ export class Matchmaking extends Emitter<MatchmakingEvents> {
   /** Locks the utility slots (`D`, then `F`) at any time of the draft. */
   utilities(matchId: string, utilities: string[]): void {
     this.send("DraftUtilities", DraftUtilitiesSchema, { matchId, utilities });
+  }
+
+  /** Sends `text` to the caller's party or the draft's team (PRD-065). */
+  say(scope: LobbyChatScope, text: string): void {
+    this.send("LobbyChat", LobbyChatSchema, { scope, text });
   }
 
   /** Emits one pushed frame; returns false when the type is not matchmaking's. */
@@ -254,6 +266,15 @@ export class Matchmaking extends Emitter<MatchmakingEvents> {
           matchId: m.matchId,
           endpoint: m.endpoint,
           token: m.token,
+        });
+        return true;
+      }
+      case "LobbyChatMessage": {
+        const m = fromBinary(LobbyChatMessageSchema, payload);
+        this.emit("chat", {
+          scope: m.scope,
+          fromUserId: m.fromUserId,
+          text: m.text,
         });
         return true;
       }

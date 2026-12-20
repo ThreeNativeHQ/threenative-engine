@@ -30,6 +30,7 @@ export { Game, type GameMessage } from "./full/api/game.js";
 export {
   type DraftSeat,
   type DraftView,
+  type LobbyChatScope,
   type LobbyParty,
   type LobbyPartyMember,
   type LobbyPresence,
