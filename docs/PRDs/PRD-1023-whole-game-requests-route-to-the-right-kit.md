@@ -22,6 +22,8 @@ PRD-1022's frozen set is now spent (measured once, misses public). It becomes tu
 
 Out of scope: hosted embeddings, playability, other lanes' files.
 
+**Frozen 2026-12-20.** Fixture sha256: `c6815558cd366936dc41733b744b327de7a4bf0a899bfe1663021f4f71252ae7`. This hash covers all 30 `heldout` rows in `search-unseen-requests-3.json` before any search runs on them. `search-unseen-3.spec.ts` asserts this hash against both the fixture and this line.
+
 ## Acceptance Criteria
 
 - [ ] AC-1: A new frozen fixture `search-unseen-requests-3.json` holds 30 natural requests (six per genre, at least two whole-game asks per genre), passes the PRD-1002 disjointness rules against every earlier set, and its sha256 was committed before any search on it. proof: `pnpm exec vitest run packages/engine-mcp/__tests__/search-unseen-3.spec.ts` and the freeze commit.
