@@ -1,6 +1,6 @@
 # PRD-986 — The native player holds frame pacing under OS load
 
-**Status:** PARTIAL
+**Status:** BLOCKED (2026-12-20): Linux fixes shipped (#925, #951); only the Windows pass bar and fixes 1-3 Windows proofs remain, which need a Windows host with a GPU and PresentMon.
 **Priority:** P2 — a loaded host still can hitch the player: no load gate, no in-frame GC count and no Windows MMCSS or GPU exports (Phases 1-3).
 **Complexity:** 3 (MEDIUM)
 **Owner:** João (goal set 2026-12-14); an agent executes
