@@ -818,6 +818,14 @@ describe("threenative-engine-mcp", () => {
     );
   });
 
+  it("does not let repeated sibling answers crowd a distinct capability out of the top five", () => {
+    const symbols = searchResults(
+      "The direct proof supplies no gameplay entity identifiers; the replay proof reads resource `state` paths `state.replayPhase` and `state.replayMatch`.",
+      workspaceManifest,
+    ).map((result) => result.symbol);
+    expect(symbols.slice(0, 5)).toContain("subscribeUiState");
+  });
+
   it("finds a cross-system set from a mechanically explicit complete request", () => {
     const results = searchResults(
       "sailing ship on ocean waves with buoyancy, cloth sails in wind, cannonball physics and smoke particles, crew navigating a deck with swords, islands and coastlines, and positional sound",

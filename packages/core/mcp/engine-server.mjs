@@ -1592,6 +1592,12 @@ function capabilityIndex(entries) {
   }
   return index;
 }
+function byScore(left, right) {
+  return right.score - left.score || right.specificity - left.specificity || `${left.entry.importPath}:${left.entry.symbol}`.localeCompare(
+    `${right.entry.importPath}:${right.entry.symbol}`
+  );
+}
+var DUPLICATE_ANSWER_DISCOUNT = 0.7;
 function searchMechanics(situation, manifest, scope, suggest = true) {
   const limit = scope === "request" ? MAX_COMPLETE_REQUEST_RESULTS : MAX_SITUATION_RESULTS;
   const { entries, idf } = capabilityIndex(manifest.entries);
@@ -1606,12 +1612,17 @@ function searchMechanics(situation, manifest, scope, suggest = true) {
   const floor = optionalPackage === void 0 ? RELEVANCE_FLOOR : Number.MIN_VALUE;
   const scored = entries.flatMap(
     ({ entry, fields, symbol }) => includesEntry(entry) ? [{ entry, ...capabilityScore(query, entry, symbol, fields, scope) }] : []
-  ).filter(({ matchedSituation }) => matchedSituation.length > 0).sort(
-    (left, right) => right.score - left.score || right.specificity - left.specificity || `${left.entry.importPath}:${left.entry.symbol}`.localeCompare(
-      `${right.entry.importPath}:${right.entry.symbol}`
-    )
-  );
-  const results = scored.filter(({ score }) => score >= floor).slice(0, limit).map(({ entry, matchedSituation, score }) => ({
+  ).filter(({ matchedSituation }) => matchedSituation.length > 0).sort(byScore);
+  const answerCounts = /* @__PURE__ */ new Map();
+  const diversified = scored.map((row) => {
+    const key = `${row.entry.importPath}
+${row.entry.summary}
+${row.entry.situations.join("\n")}`;
+    const seen = answerCounts.get(key) ?? 0;
+    answerCounts.set(key, seen + 1);
+    return seen === 0 ? row : { ...row, score: row.score * DUPLICATE_ANSWER_DISCOUNT };
+  }).sort(byScore);
+  const results = diversified.filter(({ score }) => score >= floor).slice(0, limit).map(({ entry, matchedSituation, score }) => ({
     constraints: entry.constraints,
     ...entry.deprecated === void 0 ? {} : { deprecated: entry.deprecated },
     example: entry.example,

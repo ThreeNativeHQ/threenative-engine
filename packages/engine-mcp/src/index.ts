@@ -1451,6 +1451,21 @@ function capabilityIndex(entries: readonly ICapabilityEntry[]) {
   return index;
 }
 
+function byScore(
+  left: { readonly score: number; readonly specificity: number; readonly entry: ICapabilityEntry },
+  right: { readonly score: number; readonly specificity: number; readonly entry: ICapabilityEntry },
+): number {
+  return (
+    right.score - left.score ||
+    right.specificity - left.specificity ||
+    `${left.entry.importPath}:${left.entry.symbol}`.localeCompare(
+      `${right.entry.importPath}:${right.entry.symbol}`,
+    )
+  );
+}
+
+const DUPLICATE_ANSWER_DISCOUNT = 0.7;
+
 function searchMechanics(
   situation: string,
   manifest: ICapabilityManifest,
@@ -1484,15 +1499,20 @@ function searchMechanics(
         : [],
     )
     .filter(({ matchedSituation }) => matchedSituation.length > 0)
-    .sort(
-      (left, right) =>
-        right.score - left.score ||
-        right.specificity - left.specificity ||
-        `${left.entry.importPath}:${left.entry.symbol}`.localeCompare(
-          `${right.entry.importPath}:${right.entry.symbol}`,
-        ),
-    );
-  const results = scored
+    .sort(byScore);
+  // Sibling exports keep their own row, but a second export with the same answer (same import
+  // path, summary and situations) votes at a discount so it cannot crowd a distinct capability
+  // out of the fixed top-five slots.
+  const answerCounts = new Map<string, number>();
+  const diversified = scored
+    .map((row) => {
+      const key = `${row.entry.importPath}\n${row.entry.summary}\n${row.entry.situations.join("\n")}`;
+      const seen = answerCounts.get(key) ?? 0;
+      answerCounts.set(key, seen + 1);
+      return seen === 0 ? row : { ...row, score: row.score * DUPLICATE_ANSWER_DISCOUNT };
+    })
+    .sort(byScore);
+  const results = diversified
     .filter(({ score }) => score >= floor)
     .slice(0, limit)
     .map(({ entry, matchedSituation, score }) => ({
