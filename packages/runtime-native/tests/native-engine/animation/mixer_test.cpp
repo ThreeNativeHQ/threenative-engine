@@ -216,9 +216,34 @@ void cpuTiming() {
     CHECK(AnimationMixer::cpuTiming.calls == 0 && AnimationMixer::cpuTiming.ms == 0);
 }
 
+void mixerTimeWrite() {
+    auto root = std::make_shared<Object3D>();
+    auto clip = std::make_shared<AnimationClip>(
+        "slide", 2, std::vector<KeyframeTrack>{KeyframeTrack(".position[x]", TrackType::Number, {0, 2}, {0, 20})});
+    AnimationMixer mixer(root);
+    AnimationAction* action = mixer.clipAction(clip);
+    action->play().fadeIn(2);
+    mixer.time = 1.0;
+    CHECK(mixer.time == 1.0 && action->time == 0.0 && root->position.x == 0.0);
+    mixer.update(0.0);
+    CHECK(mixer.time == 1.0 && action->time == 0.0 && std::abs(action->getEffectiveWeight() - 0.5) < 1e-6);
+    mixer.update(0.5);
+    CHECK(std::abs(mixer.time - 1.5) < 1e-6 && std::abs(action->time - 0.5) < 1e-6);
+
+    auto root2 = std::make_shared<Object3D>();
+    AnimationMixer mixer2(root2);
+    AnimationAction* a2 = mixer2.clipAction(clip);
+    a2->startAt(1.0).play();
+    mixer2.time = 1.5;
+    mixer2.update(0.25);
+    CHECK(std::abs(mixer2.time - 1.75) < 1e-6 && std::abs(a2->time - 0.75) < 1e-6 &&
+          std::abs(root2->position.x - 7.5) < 1e-5);
+}
+
 void mixer() {
     cpuTiming();
     deferredMixer();
+    mixerTimeWrite();
     const std::size_t diffs = differences(rigReplay().samples, kSamples, "sample");
     std::printf("mixer: %zu samples, %zu differ\n", rigReplay().samples.size(), diffs);
     CHECK(diffs == 0);

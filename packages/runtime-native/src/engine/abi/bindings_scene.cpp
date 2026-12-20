@@ -2409,10 +2409,18 @@ Value intersections(Store& store, const std::vector<Intersection>& hits) {
             using V = std::decay_t<decltype(v)>;
             return store.adopt(cls, std::make_shared<V>(v));
         };
-        if (h.index) {  // three's Line hit: the segment index, no face
-            values.push_back(Value::record({{"distance", Value::of(h.distance)}, {"point", vector(h.point, "Vector3")},
-                {"index", Value::of(double(*h.index))}, {"face", Value{}}, {"faceIndex", Value{}},
-                {"barycoord", Value{}}, {"object", foundObject(store, h.object)}}));
+        if (h.index) {  // three's Line or Points hit: index, no face; Points also sets distanceToRay
+            std::vector<std::pair<std::string, Value>> fields;
+            fields.reserve(8);
+            fields.emplace_back("distance", Value::of(h.distance));
+            if (h.distanceToRay) fields.emplace_back("distanceToRay", Value::of(*h.distanceToRay));
+            fields.emplace_back("point", vector(h.point, "Vector3"));
+            fields.emplace_back("index", Value::of(double(*h.index)));
+            fields.emplace_back("face", Value{});
+            fields.emplace_back("faceIndex", Value{});
+            fields.emplace_back("barycoord", Value{});
+            fields.emplace_back("object", foundObject(store, h.object));
+            values.push_back(Value::record(std::move(fields)));
             continue;
         }
         std::vector<std::pair<std::string, Value>> fields;
@@ -2440,10 +2448,18 @@ Value flatIntersections(Store& store, const std::vector<Intersection>& hits) {
     const auto v3 = [](const Vector3& v) { return Value::list({v.x, v.y, v.z}); };
     const auto v2 = [](const Vector2& v) { return Value::list({v.x, v.y}); };
     for (const auto& h : hits) {
-        if (h.index) {  // three's Line hit: the segment index, no face
-            values.push_back(Value::record({{"distance", Value::of(h.distance)}, {"point", v3(h.point)},
-                {"index", Value::of(double(*h.index))}, {"face", Value{}}, {"faceIndex", Value{}},
-                {"barycoord", Value{}}, {"object", foundObject(store, h.object)}}));
+        if (h.index) {  // three's Line or Points hit: index, no face; Points also sets distanceToRay
+            std::vector<std::pair<std::string, Value>> fields;
+            fields.reserve(8);
+            fields.emplace_back("distance", Value::of(h.distance));
+            if (h.distanceToRay) fields.emplace_back("distanceToRay", Value::of(*h.distanceToRay));
+            fields.emplace_back("point", v3(h.point));
+            fields.emplace_back("index", Value::of(double(*h.index)));
+            fields.emplace_back("face", Value{});
+            fields.emplace_back("faceIndex", Value{});
+            fields.emplace_back("barycoord", Value{});
+            fields.emplace_back("object", foundObject(store, h.object));
+            values.push_back(Value::record(std::move(fields)));
             continue;
         }
         std::vector<std::pair<std::string, Value>> fields;
@@ -2506,6 +2522,11 @@ void registerRaycaster(ClassBinding& b) {
         b.getters[name] = [field](void* self) { return Value::of(as<Raycaster>(self)->*field); };
         b.setters[name] = [field](void* self, const Value& v) { as<Raycaster>(self)->*field = number(v); };
     }
+    // Engine-internal thresholds backing the shared JS `raycaster.params.{Line,Points}.threshold`.
+    b.getters["__lineThreshold"] = [](void* self) { return Value::of(as<Raycaster>(self)->lineThreshold); };
+    b.setters["__lineThreshold"] = [](void* self, const Value& v) { as<Raycaster>(self)->lineThreshold = number(v); };
+    b.getters["__pointsThreshold"] = [](void* self) { return Value::of(as<Raycaster>(self)->pointsThreshold); };
+    b.setters["__pointsThreshold"] = [](void* self, const Value& v) { as<Raycaster>(self)->pointsThreshold = number(v); };
     b.members["camera"] = [](void* self, const Args&, Store& store) { return foundObject(store, as<Raycaster>(self)->camera); };
     b.setters["camera"] = [](void* self, const Value& v, Store& store) {
         auto& caster = *as<Raycaster>(self);
@@ -2934,6 +2955,7 @@ void registerAnimationMixer(ClassBinding& b) {
                               {"controlInterpolants",
                                count(mixer->controlInterpolantsTotal(), mixer->controlInterpolantsInUse())}});
     };
+    b.setters["time"] = [](void* self, const Value& v) { as<AnimationMixer>(self)->time = number(v); };
     b.setters["timeScale"] = [](void* self, const Value& v) { as<AnimationMixer>(self)->timeScale = number(v); };
     // A game reads `time` every frame (Midway: 71 a frame); the Wasm back end reads it in place.
     static const AnimationMixer probe(std::make_shared<Object3D>());

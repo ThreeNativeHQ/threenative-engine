@@ -885,6 +885,9 @@ void registerBufferGeometry(ClassBinding& b) {
         auto& geometry = *as<BufferGeometry>(self);
         geometry.copy(source);
         geometry.parameters = source.parameters;  // a generator's copy() keeps its parameters
+        geometry.shapeParameters = source.shapeParameters;
+        geometry.extrudeParameters = source.extrudeParameters;
+        geometry.tubeData = source.tubeData;
         return chain();
     };
     b.methods["translate"] = [](void* self, const Args& a, Store&) {
@@ -1847,29 +1850,93 @@ void registerGeometryBindings(Registry& classes) {
         const auto shapes = shapesArg(a, store, asArray, {{0, 0.5}, {-0.5, -0.5}, {0.5, -0.5}});
         return std::static_pointer_cast<void>(makeShapeGeometry(shapes, asArray, optional(a, 1, 12)));
     };
+    const auto shapesValue = [](const std::vector<std::shared_ptr<Shape>>& shapes, bool asArray, Store& store) {
+        if (!asArray) return store.share("Shape", shapes.at(0));
+        std::vector<Value> list;
+        list.reserve(shapes.size());
+        for (const auto& s : shapes) list.push_back(store.share("Shape", s));
+        return Value::array(std::move(list));
+    };
+    shapeGeometry.getters.erase("parameters");
+    shapeGeometry.members["parameters"] = [shapesValue](void* self, const Args&, Store& store) {
+        const auto& params = as<BufferGeometry>(self)->shapeParameters;
+        if (!params) throw Unsupported{"this geometry has no parameters"};
+        return Value::record({{"shapes", shapesValue(params->shapes, params->asArray, store)},
+                              {"curveSegments", Value::of(params->curveSegments)}});
+    };
     ClassBinding& extrude = classes["ExtrudeGeometry"];
     registerBufferGeometry(extrude);
     extrude.ctor = [](const Args& a, Store& store) {
         bool asArray = false;
         const auto shapes = shapesArg(a, store, asArray, {{0.5, 0.5}, {-0.5, 0.5}, {-0.5, -0.5}, {0.5, -0.5}});
-        return std::static_pointer_cast<void>(makeExtrudeGeometry(shapes, extrudeOptions(constructorOptions(a, 1))));
+        return std::static_pointer_cast<void>(
+            makeExtrudeGeometry(shapes, asArray, extrudeOptions(constructorOptions(a, 1))));
+    };
+    extrude.getters.erase("parameters");
+    extrude.members["parameters"] = [shapesValue](void* self, const Args&, Store& store) {
+        const auto& params = as<BufferGeometry>(self)->extrudeParameters;
+        if (!params) throw Unsupported{"this geometry has no parameters"};
+        std::vector<std::pair<std::string, Value>> opts;
+        const auto& o = params->options;
+        if (o.curveSegments) opts.emplace_back("curveSegments", Value::of(*o.curveSegments));
+        if (o.steps) opts.emplace_back("steps", Value::of(*o.steps));
+        if (o.depth) opts.emplace_back("depth", Value::of(*o.depth));
+        if (o.bevelEnabled) opts.emplace_back("bevelEnabled", Value::of(*o.bevelEnabled));
+        if (o.bevelThickness) opts.emplace_back("bevelThickness", Value::of(*o.bevelThickness));
+        if (o.bevelSize) opts.emplace_back("bevelSize", Value::of(*o.bevelSize));
+        if (o.bevelOffset) opts.emplace_back("bevelOffset", Value::of(*o.bevelOffset));
+        if (o.bevelSegments) opts.emplace_back("bevelSegments", Value::of(*o.bevelSegments));
+        return Value::record(
+            {{"shapes", shapesValue(params->shapes, params->asArray, store)}, {"options", Value::record(std::move(opts))}});
     };
     ClassBinding& tube = classes["TubeGeometry"];
     registerBufferGeometry(tube);
     tube.ctor = [](const Args& a, Store& store) {
-        const auto makeTube = [&](const Curve& path) {
-            return std::static_pointer_cast<void>(makeTubeGeometry(path, optional(a, 1, 64), optional(a, 2, 1),
+        const auto makeTube = [&](std::shared_ptr<Curve> path) {
+            return std::static_pointer_cast<void>(makeTubeGeometry(std::move(path), optional(a, 1, 64), optional(a, 2, 1),
                                                                    optional(a, 3, 8), boolean(a, 4, false)));
         };
         if (a.empty() || a.at(0).kind == Value::Kind::Undefined)
-            return makeTube(QuadraticBezierCurve3(std::make_shared<Vector3>(-1, -1, 0),
-                                                  std::make_shared<Vector3>(-1, 1, 0),
-                                                  std::make_shared<Vector3>(1, 1, 0)));
+            return makeTube(std::make_shared<QuadraticBezierCurve3>(std::make_shared<Vector3>(-1, -1, 0),
+                                                                    std::make_shared<Vector3>(-1, 1, 0),
+                                                                    std::make_shared<Vector3>(1, 1, 0)));
         const auto& arg = a.at(0);
         const auto* object = store.find(arg);
         if (object && object->cls == "QuadraticBezierCurve3")
-            return makeTube(store.ref<QuadraticBezierCurve3>(arg, "QuadraticBezierCurve3"));
-        return makeTube(store.ref<CatmullRomCurve3>(arg, "CatmullRomCurve3"));
+            return makeTube(store.shared<QuadraticBezierCurve3>(arg, "QuadraticBezierCurve3"));
+        if (object && object->cls == "LineCurve3")
+            return makeTube(store.shared<LineCurve3>(arg, "LineCurve3"));
+        if (object && object->cls == "CubicBezierCurve3")
+            return makeTube(store.shared<CubicBezierCurve3>(arg, "CubicBezierCurve3"));
+        return makeTube(store.shared<CatmullRomCurve3>(arg, "CatmullRomCurve3"));
+    };
+    tube.getters.erase("parameters");
+    tube.members["parameters"] = [](void* self, const Args&, Store& store) {
+        const auto& data = as<BufferGeometry>(self)->tubeData;
+        if (!data) throw Unsupported{"this geometry has no parameters"};
+        return Value::record({{"path", store.share(data->path->type, data->path)},
+                              {"tubularSegments", Value::of(data->tubularSegments)},
+                              {"radius", Value::of(data->radius)},
+                              {"radialSegments", Value::of(data->radialSegments)},
+                              {"closed", Value::of(data->closed)}});
+    };
+    const auto shareVecList = [](const std::vector<std::shared_ptr<Vector3>>& list, Store& store) {
+        std::vector<Value> out;
+        out.reserve(list.size());
+        for (const auto& v : list) out.push_back(store.share("Vector3", v));
+        return Value::array(std::move(out));
+    };
+    tube.members["tangents"] = [shareVecList](void* self, const Args&, Store& store) {
+        const auto& data = as<BufferGeometry>(self)->tubeData;
+        return shareVecList(data ? data->tangents : std::vector<std::shared_ptr<Vector3>>{}, store);
+    };
+    tube.members["normals"] = [shareVecList](void* self, const Args&, Store& store) {
+        const auto& data = as<BufferGeometry>(self)->tubeData;
+        return shareVecList(data ? data->normals : std::vector<std::shared_ptr<Vector3>>{}, store);
+    };
+    tube.members["binormals"] = [shareVecList](void* self, const Args&, Store& store) {
+        const auto& data = as<BufferGeometry>(self)->tubeData;
+        return shareVecList(data ? data->binormals : std::vector<std::shared_ptr<Vector3>>{}, store);
     };
 }
 

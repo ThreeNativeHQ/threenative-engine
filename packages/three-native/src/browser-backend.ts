@@ -160,8 +160,8 @@ function disposeObject(this: { dispatchEvent?(event: { type: string }): void }):
 type TraverseCallback = (object: object) => void;
 type EngineMethod = (this: object, ...args: unknown[]) => unknown;
 
-/** The engine classes with their own raycast (`Mesh::raycast`, `Line::raycast`, `LOD::raycast`). */
-const RAYCASTERS = new Set(["Mesh", "Line", "Sprite", "LOD"]);
+/** The engine classes with their own raycast (`Mesh::raycast`, `Line::raycast`, `Points::raycast`, `LOD::raycast`). */
+const RAYCASTERS = new Set(["Mesh", "Line", "Points", "Sprite", "LOD"]);
 
 /**
  * The `traverse` family, written over `children`, as three writes it. A class whose engine binding
