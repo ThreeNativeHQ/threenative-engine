@@ -3007,4 +3007,154 @@ if (runtime.tsl !== undefined) {
     `pivot, Fog.name, AnimationClip, version, intersectsFrustum and BatchedMesh.clone equal three's:\nweb   ${got}\nthree ${want}`,
   );
 }
+// PRD-961 Phase 3: Raycaster.params (Line & Points thresholds), AnimationMixer.time write,
+// Extrude/Shape/TubeGeometry.parameters and TubeGeometry Frenet frames vs upstream three.
+{
+  type Ctor = new (...args: unknown[]) => Record<string, unknown>;
+  const names = [
+    "Raycaster",
+    "Line",
+    "LineLoop",
+    "LineBasicMaterial",
+    "Points",
+    "PointsMaterial",
+    "BufferGeometry",
+    "Object3D",
+    "Vector2",
+    "Vector3",
+    "AnimationClip",
+    "AnimationMixer",
+    "NumberKeyframeTrack",
+    "Shape",
+    "ShapeGeometry",
+    "ExtrudeGeometry",
+    "CatmullRomCurve3",
+    "TubeGeometry",
+  ];
+  const web = (await bindWebEngine(createTnAbi, names)) as Record<string, Ctor>;
+  const upstream = (await import(
+    pathToFileURL(
+      createRequire(path.join(import.meta.dirname, "../../core/package.json")).resolve(
+        "three/webgpu",
+      ),
+    ).href
+  )) as Record<string, Ctor>;
+  const round = (n: number) => Math.round(n * 1e5) / 1e5;
+  const probe = (ns: Record<string, Ctor>): string => {
+    const V2 = ns.Vector2 as Ctor;
+    const V3 = ns.Vector3 as Ctor;
+    const caster = new (ns.Raycaster as Ctor)(new V3(0, 0, 5), new V3(0, 0, -1)) as {
+      params: { Line: { threshold: number }; Points: { threshold: number } };
+      intersectObject(
+        o: unknown,
+        recursive: boolean,
+      ): Array<{ distance: number; distanceToRay?: number; index?: number }>;
+    };
+    const lineGeo = (
+      new (ns.BufferGeometry as Ctor)() as { setFromPoints(p: unknown[]): unknown }
+    ).setFromPoints([new V3(0.4, -1, 0), new V3(0.4, 1, 0)]);
+    const line = new (ns.Line as Ctor)(lineGeo, new (ns.LineBasicMaterial as Ctor)()) as {
+      updateMatrixWorld(f: boolean): void;
+    };
+    line.updateMatrixWorld(true);
+    caster.params.Line.threshold = 0.5;
+    const lineHit = caster.intersectObject(line, false);
+    caster.params.Line.threshold = 0.2;
+    const lineMiss = caster.intersectObject(line, false);
+
+    const ptsGeo = (
+      new (ns.BufferGeometry as Ctor)() as { setFromPoints(p: unknown[]): unknown }
+    ).setFromPoints([new V3(0.4, 0, 0), new V3(2, 0, 0)]);
+    const pts = new (ns.Points as Ctor)(ptsGeo, new (ns.PointsMaterial as Ctor)()) as {
+      updateMatrixWorld(f: boolean): void;
+      raycast(c: unknown, out: unknown[]): void;
+    };
+    pts.updateMatrixWorld(true);
+    caster.params.Points.threshold = 0.5;
+    const ptsHit = caster.intersectObject(pts, false);
+    const ptsDirect: unknown[] = [];
+    pts.raycast(caster, ptsDirect);
+    caster.params.Points.threshold = 0.2;
+    const ptsMiss = caster.intersectObject(pts, false);
+
+    // AnimationMixer.time write
+    const root = new (ns.Object3D as Ctor)() as { position: { x: number } };
+    const track = new (ns.NumberKeyframeTrack as Ctor)(".position[x]", [0, 2], [0, 20]);
+    const clip = new (ns.AnimationClip as Ctor)("slide", 2, [track]);
+    const mixer = new (ns.AnimationMixer as Ctor)(root) as {
+      time: number;
+      clipAction(c: unknown): {
+        time: number;
+        play(): { fadeIn(d: number): { getEffectiveWeight(): number } };
+        getEffectiveWeight(): number;
+      };
+      update(dt: number): void;
+    };
+    const action = mixer.clipAction(clip);
+    action.play().fadeIn(2);
+    mixer.time = 1;
+    mixer.update(0);
+    const atOne = [round(mixer.time), round(action.time), round(action.getEffectiveWeight())];
+    mixer.update(0.5);
+    const atOneFive = [round(mixer.time), round(action.time), round(root.position.x)];
+
+    // Geometry parameters and TubeGeometry Frenet frames
+    const shape = new (ns.Shape as Ctor)([new V2(0, 0), new V2(1, 0), new V2(0, 1)]);
+    const shapeGeo = new (ns.ShapeGeometry as Ctor)(shape, 6) as {
+      parameters: { shapes: unknown; curveSegments: number };
+    };
+    const extrudeGeo = new (ns.ExtrudeGeometry as Ctor)([shape], {
+      depth: 2,
+      bevelEnabled: false,
+    }) as {
+      parameters: { shapes: unknown[]; options: Record<string, unknown> };
+    };
+    const curve = new (ns.CatmullRomCurve3 as Ctor)([
+      new V3(0, 0, 0),
+      new V3(1, 1, 0),
+      new V3(2, 0, 0),
+    ]);
+    const tubeGeo = new (ns.TubeGeometry as Ctor)(curve, 4, 0.5, 6, false) as {
+      parameters: {
+        path: unknown;
+        tubularSegments: number;
+        radius: number;
+        radialSegments: number;
+        closed: boolean;
+      };
+      tangents: Array<{ x: number; y: number; z: number }>;
+      normals: Array<{ x: number; y: number; z: number }>;
+      binormals: Array<{ x: number; y: number; z: number }>;
+    };
+    const vecs = (list: Array<{ x: number; y: number; z: number }>) =>
+      list.map((v) => [round(v.x), round(v.y), round(v.z)]);
+    return JSON.stringify({
+      line: [lineHit.length, lineHit[0]?.index, lineMiss.length],
+      pts: [
+        ptsHit.length,
+        ptsDirect.length,
+        ptsHit[0]?.index,
+        round(ptsHit[0]?.distanceToRay ?? -1),
+        ptsMiss.length,
+      ],
+      mixer: [atOne, atOneFive],
+      shapeParams: [shapeGeo.parameters.shapes === shape, shapeGeo.parameters.curveSegments],
+      extrudeParams: [
+        Array.isArray(extrudeGeo.parameters.shapes),
+        extrudeGeo.parameters.shapes[0] === shape,
+        extrudeGeo.parameters.options,
+      ],
+      tubeParams: [
+        tubeGeo.parameters.path === curve,
+        tubeGeo.parameters.tubularSegments,
+        tubeGeo.parameters.radius,
+        tubeGeo.parameters.radialSegments,
+        tubeGeo.parameters.closed,
+      ],
+      tubeFrames: [vecs(tubeGeo.tangents), vecs(tubeGeo.normals), vecs(tubeGeo.binormals)],
+    });
+  };
+  const [got, want] = [probe(web), probe(upstream)];
+  check(got === want, `PRD-961 Phase 3 parity mismatch:\nweb   ${got}\nthree ${want}`);
+}
 process.stdout.write("TN_BROWSER_BACKEND_OK\n");

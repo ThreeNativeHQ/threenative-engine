@@ -586,6 +586,60 @@ bool Line::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {
         if (index) check(uint64_t(index->getX(uint64_t(i))), uint64_t(index->getX(uint64_t(i + 1))), uint64_t(i));
         else check(uint64_t(i), uint64_t(i + 1), uint64_t(i));
     }
+    if (loop() && end > start) {
+        const uint64_t last = uint64_t(end - 1);
+        const uint64_t first = uint64_t(start);
+        if (index) check(uint64_t(index->getX(last)), uint64_t(index->getX(first)), last);
+        else check(last, first, last);
+    }
+    return true;
+}
+
+// three r187 Points.raycast and testPoint: the bounding sphere grown by the threshold, then
+// each point within the threshold scaled to the point cloud's local space.
+bool Points::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {
+    if (!geometry) return true;
+    const auto position = geometry->getAttribute("position");
+    if (!position) return true;
+    const double threshold = caster.pointsThreshold;
+    if (!geometry->boundingSphere) geometry->computeBoundingSphere();
+    if (!geometry->boundingSphere) return true;
+    Sphere sphere;
+    sphere.copy(*geometry->boundingSphere).applyMatrix4(matrixWorld);
+    sphere.radius += threshold;
+    if (!caster.ray.intersectsSphere(sphere)) return true;
+    Matrix4 inverse;
+    inverse.copy(matrixWorld).invert();
+    Ray local;
+    local.copy(caster.ray).applyMatrix4(inverse);
+    const double localThreshold = threshold / ((scale.x + scale.y + scale.z) / 3);
+    const double localThresholdSq = localThreshold * localThreshold;
+    const auto testPoint = [&](uint64_t a) {
+        const Vector3 point = attribute(*position, a);
+        const double rayPointDistanceSq = local.distanceSqToPoint(point);
+        if (rayPointDistanceSq < localThresholdSq) {
+            Vector3 intersectPoint;
+            local.closestPointToPoint(point, intersectPoint);
+            intersectPoint.applyMatrix4(matrixWorld);
+            const double distance = caster.ray.origin.distanceTo(intersectPoint);
+            if (distance < caster.near || distance > caster.far) return;
+            Intersection hit;
+            hit.distance = distance;
+            hit.distanceToRay = std::sqrt(rayPointDistanceSq);
+            hit.point = intersectPoint;
+            hit.index = a;
+            hit.object = this;
+            hits.push_back(hit);
+        }
+    };
+    const auto index = geometry->index;
+    const double start = jsMax(0, geometry->drawRange.start);
+    const double end = jsMin(double(index ? index->count() : position->count()),
+                             geometry->drawRange.start + geometry->drawRange.count);
+    for (double i = start; i < end; i += 1) {
+        if (index) testPoint(uint64_t(index->getX(uint64_t(i))));
+        else testPoint(uint64_t(i));
+    }
     return true;
 }
 

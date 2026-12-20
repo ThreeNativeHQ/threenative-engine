@@ -132,6 +132,8 @@ public:
     [[nodiscard]] std::string_view type() const override { return "Line"; }
     /** three's LineSegments draws each vertex pair as its own segment (a line list). */
     [[nodiscard]] virtual bool segments() const { return false; }
+    /** three's LineLoop closes the last vertex back to the first in raycast. */
+    [[nodiscard]] virtual bool loop() const { return false; }
     /** three's Line.raycast: each segment within the raycaster's line threshold of the ray. */
     bool raycast(const Raycaster& caster, std::vector<Intersection>& hits) override;
 };
@@ -152,6 +154,7 @@ class LineLoop final : public Line {
 public:
     using Line::Line;
     [[nodiscard]] std::string_view type() const override { return "LineLoop"; }
+    [[nodiscard]] bool loop() const override { return true; }
 };
 
 /**
@@ -166,6 +169,8 @@ class Points final : public Mesh {
 public:
     using Mesh::Mesh;
     [[nodiscard]] std::string_view type() const override { return "Points"; }
+    /** three's Points.raycast: each vertex within the raycaster's points threshold of the ray. */
+    bool raycast(const Raycaster& caster, std::vector<Intersection>& hits) override;
 };
 
 /** three's Sprite: a view-aligned quad; count supports GPUParticles3D's instanced sprites. */

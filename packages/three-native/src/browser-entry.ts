@@ -212,6 +212,7 @@ export async function bindWebEngine(
         ...args: never[]
       ) => object)[],
       ...(classes.Shape === undefined ? {} : { shape: classes.Shape }),
+      ...(classes.Raycaster === undefined ? {} : { raycaster: classes.Raycaster }),
       ...(classes.BufferAttribute === undefined
         ? {}
         : { bufferAttribute: classes.BufferAttribute as never }),

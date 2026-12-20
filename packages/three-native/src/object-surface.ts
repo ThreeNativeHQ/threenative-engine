@@ -14,6 +14,7 @@ export interface ISurfaceClasses {
   readonly bufferGeometry: Constructor;
   readonly geometries: readonly Constructor[];
   readonly shape?: Constructor;
+  readonly raycaster?: Constructor;
   /** The back end's BufferAttribute, which `computeTangents` builds the tangent attribute from. */
   readonly bufferAttribute?: new (
     array: Float32Array,
@@ -220,10 +221,99 @@ export class Material {
 // quality-allow: Material.prototype does not declare dynamic isMaterial property from Three.js class contract.
 (Material.prototype as unknown as Prototype).isMaterial = true;
 
+interface IRaycasterEngine {
+  __lineThreshold: number;
+  __pointsThreshold: number;
+}
+
+function bindThresholdGroup(
+  owner: IRaycasterEngine,
+  field: "__lineThreshold" | "__pointsThreshold",
+  source?: Record<string, unknown>,
+): Record<string, unknown> {
+  const hasSource = source !== null && typeof source === "object";
+  const group: Record<string, unknown> = hasSource ? { ...source } : {};
+  if (hasSource && typeof source.threshold === "number") owner[field] = source.threshold;
+  Object.defineProperty(group, "threshold", {
+    configurable: true,
+    enumerable: true,
+    get: () => owner[field],
+    set: (value: number) => {
+      owner[field] = value;
+    },
+  });
+  return group;
+}
+
+function makeRaycasterParams(
+  owner: IRaycasterEngine,
+  initial?: Record<string, unknown>,
+): Record<string, unknown> {
+  const src = initial !== null && typeof initial === "object" ? initial : undefined;
+  let line = bindThresholdGroup(
+    owner,
+    "__lineThreshold",
+    src?.Line as Record<string, unknown> | undefined,
+  );
+  let points = bindThresholdGroup(
+    owner,
+    "__pointsThreshold",
+    src?.Points as Record<string, unknown> | undefined,
+  );
+  const params: Record<string, unknown> = {
+    ...Object.fromEntries([
+      ["Mesh", src?.Mesh ?? {}],
+      ["Line", line],
+      ["LOD", src?.LOD ?? {}],
+      ["Points", points],
+      ["Sprite", src?.Sprite ?? {}],
+    ]),
+    ...(src ?? {}),
+  };
+  Object.defineProperty(params, "Line", {
+    configurable: true,
+    enumerable: true,
+    get: () => line,
+    set: (next: Record<string, unknown>) => {
+      line = bindThresholdGroup(owner, "__lineThreshold", next);
+    },
+  });
+  Object.defineProperty(params, "Points", {
+    configurable: true,
+    enumerable: true,
+    get: () => points,
+    set: (next: Record<string, unknown>) => {
+      points = bindThresholdGroup(owner, "__pointsThreshold", next);
+    },
+  });
+  return params;
+}
+
+// three's `raycaster.params` (`{ Mesh, Line: { threshold }, LOD, Points: { threshold }, Sprite }`),
+// live-bound to the engine's line and points thresholds on both Wasm and V8.
+function defineRaycasterParams(Raycaster: Constructor): void {
+  const views = new WeakMap<object, Record<string, unknown>>();
+  Object.defineProperty(Raycaster.prototype, "params", {
+    configurable: true,
+    get(this: IRaycasterEngine) {
+      let view = views.get(this);
+      if (view === undefined) {
+        view = makeRaycasterParams(this);
+        views.set(this, view);
+      }
+      return view;
+    },
+    set(this: IRaycasterEngine, value: Record<string, unknown>) {
+      views.set(this, makeRaycasterParams(this, value));
+    },
+  });
+}
+
 /** Attaches the shared views to a back end's engine classes. */
 export function defineObjectSurface(classes: ISurfaceClasses): void {
   defineGeometrySurface(classes.bufferGeometry, classes.geometries, classes.bufferAttribute);
   if (classes.shape !== undefined) defineShapeHoles(classes.shape);
+  if (classes.raycaster !== undefined) defineRaycasterParams(classes.raycaster);
   for (const material of classes.materials) {
     Object.setPrototypeOf(material.prototype, Material.prototype);
     // The browser back end already defines the flag (read-only) from the catalog.

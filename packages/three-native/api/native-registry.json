@@ -304,7 +304,7 @@
         "update"
       ],
       "getters": ["__address", "stats", "time", "timeScale"],
-      "setters": ["timeScale"],
+      "setters": ["time", "timeScale"],
       "members": [],
       "callbacks": [],
       "events": ["finished", "loop"],
@@ -3185,7 +3185,6 @@
         "indirectOffset",
         "morphTargetsRelative",
         "name",
-        "parameters",
         "parameters.arc",
         "parameters.capSegments",
         "parameters.depth",
@@ -3239,7 +3238,8 @@
         "index",
         "indirect",
         "morphAttributes.normal",
-        "morphAttributes.position"
+        "morphAttributes.position",
+        "parameters"
       ],
       "callbacks": [],
       "events": ["dispose"],
@@ -9774,8 +9774,8 @@
         "set",
         "setFromCamera"
       ],
-      "getters": ["far", "near"],
-      "setters": ["camera", "far", "near"],
+      "getters": ["__lineThreshold", "__pointsThreshold", "far", "near"],
+      "setters": ["__lineThreshold", "__pointsThreshold", "camera", "far", "near"],
       "members": ["camera", "layers", "ray"],
       "callbacks": [],
       "events": [],
@@ -10399,7 +10399,6 @@
         "indirectOffset",
         "morphTargetsRelative",
         "name",
-        "parameters",
         "parameters.arc",
         "parameters.capSegments",
         "parameters.depth",
@@ -10453,7 +10452,8 @@
         "index",
         "indirect",
         "morphAttributes.normal",
-        "morphAttributes.position"
+        "morphAttributes.position",
+        "parameters"
       ],
       "callbacks": [],
       "events": ["dispose"],
@@ -12572,7 +12572,6 @@
         "indirectOffset",
         "morphTargetsRelative",
         "name",
-        "parameters",
         "parameters.arc",
         "parameters.capSegments",
         "parameters.depth",
@@ -12621,12 +12620,16 @@
         "attributes.normal",
         "attributes.position",
         "attributes.uv",
+        "binormals",
         "boundingBox",
         "boundingSphere",
         "index",
         "indirect",
         "morphAttributes.normal",
-        "morphAttributes.position"
+        "morphAttributes.position",
+        "normals",
+        "parameters",
+        "tangents"
       ],
       "callbacks": [],
       "events": ["dispose"],

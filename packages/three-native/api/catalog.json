@@ -386,7 +386,7 @@
         {
           "name": "time",
           "type": "number",
-          "mutable": false,
+          "mutable": true,
           "lifetime": "owned",
           "status": {
             "kind": "supported"
@@ -24441,7 +24441,35 @@
       },
       "extends": "BufferGeometry",
       "constructor": [],
-      "fields": [],
+      "fields": [
+        {
+          "name": "binormals",
+          "type": "Vector3[]",
+          "mutable": false,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "normals",
+          "type": "Vector3[]",
+          "mutable": false,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "tangents",
+          "type": "Vector3[]",
+          "mutable": false,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        }
+      ],
       "methods": []
     },
     {
