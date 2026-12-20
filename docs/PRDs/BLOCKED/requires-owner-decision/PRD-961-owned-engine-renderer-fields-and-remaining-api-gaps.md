@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-961 — Close the owned-engine API gaps PRD-960 left in its baseline
 
-**Status:** PARTIAL (Phases 1, 2 and 3 done; Blocked on owner decisions below, 2026-12-20)
+**Status:** BLOCKED (Phases 1, 2 and 3 done; only the owner decisions under Blocked on remain, 2026-12-20)
 **Priority:** P2 (777 known gaps stay in `sweep-baseline.json`). A game that writes a material field such as `wireframe`, `alphaMap` or a stencil value on the default engine gets no error and no effect.
 **Owner:** João
 **Depends on:** `PRD-960` (the sweep and its ratchet). Related: `PRD-952` (transmission, environment mapping).
