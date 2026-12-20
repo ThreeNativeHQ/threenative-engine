@@ -86,4 +86,4 @@ AC-1 through AC-6 define a usable baseline. Flag growth when the candidate value
 
 ## Non-Goals
 
-Mobile qualification remains with [PRD-213](../performance/PRD-213-gpu-memory-is-accounted-and-bounded.md) and [physical device qualification](../BLOCKED/requires-physical-device/PRD-056-physical-mobile-qualification.md). No fixed cross-device RAM ceiling, release gate, new asset format or dependency on CUDA.
+Mobile qualification remains with [PRD-213](../BLOCKED/requires-physical-device/PRD-213-gpu-memory-is-accounted-and-bounded.md) and [physical device qualification](../BLOCKED/requires-physical-device/PRD-056-physical-mobile-qualification.md). No fixed cross-device RAM ceiling, release gate, new asset format or dependency on CUDA.
