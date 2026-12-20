@@ -1,3 +1,4 @@
+import "../../../test-support/project-init.js";
 import { DirectionalLight, Texture } from "three";
 import { describe, expect, it } from "vitest";
 import { defineGame } from "../src/game.js";
@@ -75,6 +76,10 @@ describe("startup timeline", () => {
       await capturedCtx?.startup.whenReady();
       const ready = capturedCtx?.startup.timeline;
       expect(capturedCtx?.startup.progress).toBe(1);
+      expect(capturedCtx?.startup.warmup).toMatchObject({
+        status: "incomplete",
+        reason: "no startup cover",
+      });
       expect(ready?.compileSettledMs).toBeTypeOf("number");
       expect(ready?.readyMs).toBeTypeOf("number");
       expect(ready?.readyMs ?? 0).toBeGreaterThanOrEqual(

@@ -18,6 +18,7 @@
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <thread>
 #include <vector>
 
@@ -347,54 +348,123 @@ void shutdownAsyncBufferMaps(BindingsState* state) {
     pollBufferMapCallbacks(state);
 }
 
-/**
- * Convert texture format enum to string
- */
+// Every GPUTextureFormat name the pinned three.js can request (tests/texture-format-names.test.mjs
+// diffs this table against three's WebGPUConstants.js). Both conversions read it, so a name maps
+// both ways or not at all. Before, a name missing from either hand list became bgra8unorm: a wrong
+// texture one way, and a compressed texture counted at 4 bytes per texel the other.
+static const std::pair<const char*, WGPUTextureFormat> kTextureFormats[] = {
+    {"r8unorm", WGPUTextureFormat_R8Unorm},
+    {"r8snorm", WGPUTextureFormat_R8Snorm},
+    {"r8uint", WGPUTextureFormat_R8Uint},
+    {"r8sint", WGPUTextureFormat_R8Sint},
+    {"r16uint", WGPUTextureFormat_R16Uint},
+    {"r16sint", WGPUTextureFormat_R16Sint},
+    {"r16float", WGPUTextureFormat_R16Float},
+    {"rg8unorm", WGPUTextureFormat_RG8Unorm},
+    {"rg8snorm", WGPUTextureFormat_RG8Snorm},
+    {"rg8uint", WGPUTextureFormat_RG8Uint},
+    {"rg8sint", WGPUTextureFormat_RG8Sint},
+    {"r32uint", WGPUTextureFormat_R32Uint},
+    {"r32sint", WGPUTextureFormat_R32Sint},
+    {"r32float", WGPUTextureFormat_R32Float},
+    {"rg16uint", WGPUTextureFormat_RG16Uint},
+    {"rg16sint", WGPUTextureFormat_RG16Sint},
+    {"rg16float", WGPUTextureFormat_RG16Float},
+    {"rgba8unorm", WGPUTextureFormat_RGBA8Unorm},
+    {"rgba8unorm-srgb", WGPUTextureFormat_RGBA8UnormSrgb},
+    {"rgba8snorm", WGPUTextureFormat_RGBA8Snorm},
+    {"rgba8uint", WGPUTextureFormat_RGBA8Uint},
+    {"rgba8sint", WGPUTextureFormat_RGBA8Sint},
+    {"bgra8unorm", WGPUTextureFormat_BGRA8Unorm},
+    {"bgra8unorm-srgb", WGPUTextureFormat_BGRA8UnormSrgb},
+    {"rgb9e5ufloat", WGPUTextureFormat_RGB9E5Ufloat},
+    {"rgb10a2uint", WGPUTextureFormat_RGB10A2Uint},  // WebGPU core; not in three r187's list
+    {"rgb10a2unorm", WGPUTextureFormat_RGB10A2Unorm},
+    {"rg11b10ufloat", WGPUTextureFormat_RG11B10Ufloat},
+    {"rg32uint", WGPUTextureFormat_RG32Uint},
+    {"rg32sint", WGPUTextureFormat_RG32Sint},
+    {"rg32float", WGPUTextureFormat_RG32Float},
+    {"rgba16uint", WGPUTextureFormat_RGBA16Uint},
+    {"rgba16sint", WGPUTextureFormat_RGBA16Sint},
+    {"rgba16float", WGPUTextureFormat_RGBA16Float},
+    {"rgba32uint", WGPUTextureFormat_RGBA32Uint},
+    {"rgba32sint", WGPUTextureFormat_RGBA32Sint},
+    {"rgba32float", WGPUTextureFormat_RGBA32Float},
+    {"stencil8", WGPUTextureFormat_Stencil8},
+    {"depth16unorm", WGPUTextureFormat_Depth16Unorm},
+    {"depth24plus", WGPUTextureFormat_Depth24Plus},
+    {"depth24plus-stencil8", WGPUTextureFormat_Depth24PlusStencil8},
+    {"depth32float", WGPUTextureFormat_Depth32Float},
+    {"depth32float-stencil8", WGPUTextureFormat_Depth32FloatStencil8},
+    {"bc1-rgba-unorm", WGPUTextureFormat_BC1RGBAUnorm},
+    {"bc1-rgba-unorm-srgb", WGPUTextureFormat_BC1RGBAUnormSrgb},
+    {"bc2-rgba-unorm", WGPUTextureFormat_BC2RGBAUnorm},
+    {"bc2-rgba-unorm-srgb", WGPUTextureFormat_BC2RGBAUnormSrgb},
+    {"bc3-rgba-unorm", WGPUTextureFormat_BC3RGBAUnorm},
+    {"bc3-rgba-unorm-srgb", WGPUTextureFormat_BC3RGBAUnormSrgb},
+    {"bc4-r-unorm", WGPUTextureFormat_BC4RUnorm},
+    {"bc4-r-snorm", WGPUTextureFormat_BC4RSnorm},
+    {"bc5-rg-unorm", WGPUTextureFormat_BC5RGUnorm},
+    {"bc5-rg-snorm", WGPUTextureFormat_BC5RGSnorm},
+    {"bc6h-rgb-ufloat", WGPUTextureFormat_BC6HRGBUfloat},
+    {"bc6h-rgb-float", WGPUTextureFormat_BC6HRGBFloat},
+    {"bc7-rgba-unorm", WGPUTextureFormat_BC7RGBAUnorm},
+    {"bc7-rgba-unorm-srgb", WGPUTextureFormat_BC7RGBAUnormSrgb},
+    {"etc2-rgb8unorm", WGPUTextureFormat_ETC2RGB8Unorm},
+    {"etc2-rgb8unorm-srgb", WGPUTextureFormat_ETC2RGB8UnormSrgb},
+    {"etc2-rgb8a1unorm", WGPUTextureFormat_ETC2RGB8A1Unorm},
+    {"etc2-rgb8a1unorm-srgb", WGPUTextureFormat_ETC2RGB8A1UnormSrgb},
+    {"etc2-rgba8unorm", WGPUTextureFormat_ETC2RGBA8Unorm},
+    {"etc2-rgba8unorm-srgb", WGPUTextureFormat_ETC2RGBA8UnormSrgb},
+    {"eac-r11unorm", WGPUTextureFormat_EACR11Unorm},
+    {"eac-r11snorm", WGPUTextureFormat_EACR11Snorm},
+    {"eac-rg11unorm", WGPUTextureFormat_EACRG11Unorm},
+    {"eac-rg11snorm", WGPUTextureFormat_EACRG11Snorm},
+    {"astc-4x4-unorm", WGPUTextureFormat_ASTC4x4Unorm},
+    {"astc-4x4-unorm-srgb", WGPUTextureFormat_ASTC4x4UnormSrgb},
+    {"astc-5x4-unorm", WGPUTextureFormat_ASTC5x4Unorm},
+    {"astc-5x4-unorm-srgb", WGPUTextureFormat_ASTC5x4UnormSrgb},
+    {"astc-5x5-unorm", WGPUTextureFormat_ASTC5x5Unorm},
+    {"astc-5x5-unorm-srgb", WGPUTextureFormat_ASTC5x5UnormSrgb},
+    {"astc-6x5-unorm", WGPUTextureFormat_ASTC6x5Unorm},
+    {"astc-6x5-unorm-srgb", WGPUTextureFormat_ASTC6x5UnormSrgb},
+    {"astc-6x6-unorm", WGPUTextureFormat_ASTC6x6Unorm},
+    {"astc-6x6-unorm-srgb", WGPUTextureFormat_ASTC6x6UnormSrgb},
+    {"astc-8x5-unorm", WGPUTextureFormat_ASTC8x5Unorm},
+    {"astc-8x5-unorm-srgb", WGPUTextureFormat_ASTC8x5UnormSrgb},
+    {"astc-8x6-unorm", WGPUTextureFormat_ASTC8x6Unorm},
+    {"astc-8x6-unorm-srgb", WGPUTextureFormat_ASTC8x6UnormSrgb},
+    {"astc-8x8-unorm", WGPUTextureFormat_ASTC8x8Unorm},
+    {"astc-8x8-unorm-srgb", WGPUTextureFormat_ASTC8x8UnormSrgb},
+    {"astc-10x5-unorm", WGPUTextureFormat_ASTC10x5Unorm},
+    {"astc-10x5-unorm-srgb", WGPUTextureFormat_ASTC10x5UnormSrgb},
+    {"astc-10x6-unorm", WGPUTextureFormat_ASTC10x6Unorm},
+    {"astc-10x6-unorm-srgb", WGPUTextureFormat_ASTC10x6UnormSrgb},
+    {"astc-10x8-unorm", WGPUTextureFormat_ASTC10x8Unorm},
+    {"astc-10x8-unorm-srgb", WGPUTextureFormat_ASTC10x8UnormSrgb},
+    {"astc-10x10-unorm", WGPUTextureFormat_ASTC10x10Unorm},
+    {"astc-10x10-unorm-srgb", WGPUTextureFormat_ASTC10x10UnormSrgb},
+    {"astc-12x10-unorm", WGPUTextureFormat_ASTC12x10Unorm},
+    {"astc-12x10-unorm-srgb", WGPUTextureFormat_ASTC12x10UnormSrgb},
+    {"astc-12x12-unorm", WGPUTextureFormat_ASTC12x12Unorm},
+    {"astc-12x12-unorm-srgb", WGPUTextureFormat_ASTC12x12UnormSrgb},
+#if defined(MYSTRAL_WEBGPU_DAWN)
+    // 16-bit normalized formats: Dawn only; wgpu-native's header has no enum for them.
+    {"r16unorm", WGPUTextureFormat_R16Unorm},
+    {"r16snorm", WGPUTextureFormat_R16Snorm},
+    {"rg16unorm", WGPUTextureFormat_RG16Unorm},
+    {"rg16snorm", WGPUTextureFormat_RG16Snorm},
+    {"rgba16unorm", WGPUTextureFormat_RGBA16Unorm},
+    {"rgba16snorm", WGPUTextureFormat_RGBA16Snorm},
+#endif
+};
+
+/** Texture format enum to its WebGPU name; unknown formats read as "bgra8unorm". */
 const char* formatToString(WGPUTextureFormat format) {
-    switch (format) {
-        case WGPUTextureFormat_BGRA8Unorm: return "bgra8unorm";
-        case WGPUTextureFormat_BGRA8UnormSrgb: return "bgra8unorm-srgb";
-        case WGPUTextureFormat_RGBA8Unorm: return "rgba8unorm";
-        case WGPUTextureFormat_RGBA8UnormSrgb: return "rgba8unorm-srgb";
-        case WGPUTextureFormat_R8Unorm: return "r8unorm";
-        case WGPUTextureFormat_RG8Unorm: return "rg8unorm";
-        case WGPUTextureFormat_R16Float: return "r16float";
-        case WGPUTextureFormat_RG16Float: return "rg16float";
-        case WGPUTextureFormat_R32Float: return "r32float";
-        case WGPUTextureFormat_RG32Float: return "rg32float";
-        case WGPUTextureFormat_RGBA16Float: return "rgba16float";
-        case WGPUTextureFormat_RGBA32Float: return "rgba32float";
-        // Integer formats. three.js reaches for these whenever it stores indices rather than
-        // colour in a texture — `BatchedMesh` keeps its per-draw indirection in an `r32uint`
-        // texture — and a renderer that cannot name them cannot render a batch.
-        case WGPUTextureFormat_R8Uint: return "r8uint";
-        case WGPUTextureFormat_R8Sint: return "r8sint";
-        case WGPUTextureFormat_RG8Uint: return "rg8uint";
-        case WGPUTextureFormat_RG8Sint: return "rg8sint";
-        case WGPUTextureFormat_RGBA8Uint: return "rgba8uint";
-        case WGPUTextureFormat_RGBA8Sint: return "rgba8sint";
-        case WGPUTextureFormat_R16Uint: return "r16uint";
-        case WGPUTextureFormat_R16Sint: return "r16sint";
-        case WGPUTextureFormat_RG16Uint: return "rg16uint";
-        case WGPUTextureFormat_RG16Sint: return "rg16sint";
-        case WGPUTextureFormat_RGBA16Uint: return "rgba16uint";
-        case WGPUTextureFormat_RGBA16Sint: return "rgba16sint";
-        case WGPUTextureFormat_R32Uint: return "r32uint";
-        case WGPUTextureFormat_R32Sint: return "r32sint";
-        case WGPUTextureFormat_RG32Uint: return "rg32uint";
-        case WGPUTextureFormat_RG32Sint: return "rg32sint";
-        case WGPUTextureFormat_RGBA32Uint: return "rgba32uint";
-        case WGPUTextureFormat_RGBA32Sint: return "rgba32sint";
-        case WGPUTextureFormat_R8Snorm: return "r8snorm";
-        case WGPUTextureFormat_RG8Snorm: return "rg8snorm";
-        case WGPUTextureFormat_RGBA8Snorm: return "rgba8snorm";
-        case WGPUTextureFormat_RGB10A2Unorm: return "rgb10a2unorm";
-        case WGPUTextureFormat_RG11B10Ufloat: return "rg11b10ufloat";
-        case WGPUTextureFormat_Depth24Plus: return "depth24plus";
-        case WGPUTextureFormat_Depth24PlusStencil8: return "depth24plus-stencil8";
-        case WGPUTextureFormat_Depth32Float: return "depth32float";
-        default: return "bgra8unorm";  // Default
+    for (const auto& entry : kTextureFormats) {
+        if (entry.second == format) return entry.first;
     }
+    return "bgra8unorm";
 }
 
 static uint64_t textureMetricBytes(const TextureInfo& info) {
@@ -561,89 +631,15 @@ void releaseBufferRegistryEntry(BindingsState* state, uint64_t bufferId) {
         state->registries.nextBufferId = bufferId;
 }
 
-/**
- * Parse texture format string to enum
- */
+/** WebGPU texture format name to its enum; unknown names warn and read as BGRA8Unorm. */
 WGPUTextureFormat stringToFormat(const std::string& format) {
-    if (format == "bgra8unorm") return WGPUTextureFormat_BGRA8Unorm;
-    if (format == "bgra8unorm-srgb") return WGPUTextureFormat_BGRA8UnormSrgb;
-    if (format == "rgba8unorm") return WGPUTextureFormat_RGBA8Unorm;
-    if (format == "rgba8unorm-srgb") return WGPUTextureFormat_RGBA8UnormSrgb;
-    if (format == "r8unorm") return WGPUTextureFormat_R8Unorm;
-    if (format == "rg8unorm") return WGPUTextureFormat_RG8Unorm;
-    if (format == "r16float") return WGPUTextureFormat_R16Float;
-    if (format == "rg16float") return WGPUTextureFormat_RG16Float;
-    if (format == "r32float") return WGPUTextureFormat_R32Float;
-    if (format == "rg32float") return WGPUTextureFormat_RG32Float;
-    if (format == "rgba16float") return WGPUTextureFormat_RGBA16Float;
-    if (format == "rgba32float") return WGPUTextureFormat_RGBA32Float;
-    // Three's KTX2Loader selects these when the device advertises texture-compression-bc. The
-    // device feature was already requested, but falling through here silently created BGRA8
-    // textures and then uploaded block-compressed bytes with invalid row geometry.
-    if (format == "bc1-rgba-unorm") return WGPUTextureFormat_BC1RGBAUnorm;
-    if (format == "bc1-rgba-unorm-srgb") return WGPUTextureFormat_BC1RGBAUnormSrgb;
-    if (format == "bc2-rgba-unorm") return WGPUTextureFormat_BC2RGBAUnorm;
-    if (format == "bc2-rgba-unorm-srgb") return WGPUTextureFormat_BC2RGBAUnormSrgb;
-    if (format == "bc3-rgba-unorm") return WGPUTextureFormat_BC3RGBAUnorm;
-    if (format == "bc3-rgba-unorm-srgb") return WGPUTextureFormat_BC3RGBAUnormSrgb;
-    if (format == "bc4-r-unorm") return WGPUTextureFormat_BC4RUnorm;
-    if (format == "bc4-r-snorm") return WGPUTextureFormat_BC4RSnorm;
-    if (format == "bc5-rg-unorm") return WGPUTextureFormat_BC5RGUnorm;
-    if (format == "bc5-rg-snorm") return WGPUTextureFormat_BC5RGSnorm;
-    if (format == "bc6h-rgb-ufloat") return WGPUTextureFormat_BC6HRGBUfloat;
-    if (format == "bc6h-rgb-float") return WGPUTextureFormat_BC6HRGBFloat;
-    if (format == "bc7-rgba-unorm") return WGPUTextureFormat_BC7RGBAUnorm;
-    if (format == "bc7-rgba-unorm-srgb") return WGPUTextureFormat_BC7RGBAUnormSrgb;
-    // The mobile counterparts, selected when the device advertises texture-compression-etc2 or
-    // -astc (Android). Unmapped, they took the same BGRA8 fall-through as BC once did.
-    if (format == "etc2-rgb8unorm") return WGPUTextureFormat_ETC2RGB8Unorm;
-    if (format == "etc2-rgb8unorm-srgb") return WGPUTextureFormat_ETC2RGB8UnormSrgb;
-    if (format == "etc2-rgb8a1unorm") return WGPUTextureFormat_ETC2RGB8A1Unorm;
-    if (format == "etc2-rgb8a1unorm-srgb") return WGPUTextureFormat_ETC2RGB8A1UnormSrgb;
-    if (format == "etc2-rgba8unorm") return WGPUTextureFormat_ETC2RGBA8Unorm;
-    if (format == "etc2-rgba8unorm-srgb") return WGPUTextureFormat_ETC2RGBA8UnormSrgb;
-    if (format == "eac-r11unorm") return WGPUTextureFormat_EACR11Unorm;
-    if (format == "eac-r11snorm") return WGPUTextureFormat_EACR11Snorm;
-    if (format == "eac-rg11unorm") return WGPUTextureFormat_EACRG11Unorm;
-    if (format == "eac-rg11snorm") return WGPUTextureFormat_EACRG11Snorm;
-    if (format == "astc-4x4-unorm") return WGPUTextureFormat_ASTC4x4Unorm;
-    if (format == "astc-4x4-unorm-srgb") return WGPUTextureFormat_ASTC4x4UnormSrgb;
-    // Integer formats, the absence of which is not a missing feature but a wrong picture. An
-    // unrecognized name fell through to the BGRA8Unorm default below, so a texture three.js asked
-    // to sample as `uint` came back as a float colour format, every bind group built against it
-    // failed validation, and the draw using it silently did not happen. `BatchedMesh` allocates an
-    // `r32uint` indirection texture, so on this host every batched draw was invalid.
-    if (format == "r8uint") return WGPUTextureFormat_R8Uint;
-    if (format == "r8sint") return WGPUTextureFormat_R8Sint;
-    if (format == "rg8uint") return WGPUTextureFormat_RG8Uint;
-    if (format == "rg8sint") return WGPUTextureFormat_RG8Sint;
-    if (format == "rgba8uint") return WGPUTextureFormat_RGBA8Uint;
-    if (format == "rgba8sint") return WGPUTextureFormat_RGBA8Sint;
-    if (format == "r16uint") return WGPUTextureFormat_R16Uint;
-    if (format == "r16sint") return WGPUTextureFormat_R16Sint;
-    if (format == "rg16uint") return WGPUTextureFormat_RG16Uint;
-    if (format == "rg16sint") return WGPUTextureFormat_RG16Sint;
-    if (format == "rgba16uint") return WGPUTextureFormat_RGBA16Uint;
-    if (format == "rgba16sint") return WGPUTextureFormat_RGBA16Sint;
-    if (format == "r32uint") return WGPUTextureFormat_R32Uint;
-    if (format == "r32sint") return WGPUTextureFormat_R32Sint;
-    if (format == "rg32uint") return WGPUTextureFormat_RG32Uint;
-    if (format == "rg32sint") return WGPUTextureFormat_RG32Sint;
-    if (format == "rgba32uint") return WGPUTextureFormat_RGBA32Uint;
-    if (format == "rgba32sint") return WGPUTextureFormat_RGBA32Sint;
-    if (format == "r8snorm") return WGPUTextureFormat_R8Snorm;
-    if (format == "rg8snorm") return WGPUTextureFormat_RG8Snorm;
-    if (format == "rgba8snorm") return WGPUTextureFormat_RGBA8Snorm;
-    if (format == "rgb10a2unorm") return WGPUTextureFormat_RGB10A2Unorm;
-    if (format == "rg11b10ufloat") return WGPUTextureFormat_RG11B10Ufloat;
-    if (format == "depth24plus") return WGPUTextureFormat_Depth24Plus;
-    if (format == "depth24plus-stencil8") return WGPUTextureFormat_Depth24PlusStencil8;
-    if (format == "depth32float") return WGPUTextureFormat_Depth32Float;
-    // Log unrecognized formats for debugging
+    for (const auto& entry : kTextureFormats) {
+        if (format == entry.first) return entry.second;
+    }
     if (!format.empty()) {
         std::cerr << "[WebGPU] Warning: Unrecognized format '" << format << "', defaulting to BGRA8Unorm" << std::endl;
     }
-    return WGPUTextureFormat_BGRA8Unorm;  // Default to non-sRGB
+    return WGPUTextureFormat_BGRA8Unorm;
 }
 
 /**

@@ -40,13 +40,15 @@ function files(root, directory) {
   return found;
 }
 
-/** sha256 over each source's path and bytes, in path order. */
+/** sha256 over each source's path and bytes, in path order, line endings normalized. */
 export function engineSourceHash(root = ROOT) {
   const hash = createHash("sha256");
   const paths = SOURCES.flatMap((source) => files(root, source)).sort();
   for (const path of paths) {
     hash.update(`${path}\0`);
-    hash.update(readFileSync(join(root, path)));
+    // A Windows checkout writes CRLF for the same source bytes a Linux runner compiled the module
+    // from. Hash the normalized text so the prebuilt Linux module stays valid after download.
+    hash.update(readFileSync(join(root, path), "utf8").replace(/\r\n/gu, "\n"), "utf8");
     hash.update("\0");
   }
   return hash.digest("hex");

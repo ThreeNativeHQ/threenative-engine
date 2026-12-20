@@ -5,6 +5,7 @@
 // light, and nothing stacked on top. A hemisphere or ambient light next to an image-based
 // environment fills the same faces twice and flattens the shadow side the sun is there to make.
 // The shadow is one map fitted to the road round the player's kart and travelling with it.
+import type { ISceneResourceOptions } from "@threenative/core";
 import { DirectionalLight, PCFShadowMap, type Scene, type Vector3 } from "three";
 import { SUN_DIRECTION } from "./sky.js";
 
@@ -20,6 +21,7 @@ export function setupLighting(
   scene: Scene,
   renderer: ShadowRenderer,
   castShadows: boolean,
+  options: ISceneResourceOptions = {},
 ): ILighting {
   // No caster draws until the renderer's own shadow map is on.
   renderer.shadowMap.enabled = castShadows;
@@ -47,6 +49,19 @@ export function setupLighting(
   scene.add(key);
   scene.add(key.target);
   const offset = SUN_DIRECTION.clone().multiplyScalar(60);
+  if (options.sceneResources !== undefined) {
+    const disposeKey = key.dispose.bind(key);
+    const keyTarget = key.target;
+    key.dispose = options.sceneResources.own(
+      "lighting",
+      () => {
+        key.removeFromParent();
+        keyTarget.removeFromParent();
+        disposeKey();
+      },
+      options.ownership,
+    );
+  }
   return {
     follow(target: Vector3): void {
       key.position.set(target.x + offset.x, target.y + offset.y, target.z + offset.z);

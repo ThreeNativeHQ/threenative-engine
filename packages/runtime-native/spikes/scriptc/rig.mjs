@@ -25,6 +25,7 @@ export function rigSource(source) {
     "cornerZ",
     "cornerOrder",
     "clipRootMotionSpeed",
+    "tracksTargetRoot",
     "cameraCarried",
     "contactBox",
     "contactPoint",
@@ -119,6 +120,7 @@ export function rigSource(source) {
   return `
  import {AnimationAction,AnimationClip,AnimationMixer,Camera,LoopOnce,LoopRepeat,SkeletonUtils,VectorKeyframeTrack} from "./gen/bindings.js";
  ${helpers}
+ function localTrs(_object:Object3D):readonly number[]|undefined{return undefined}
  declare function playerAnimationTick(mixer:number,action:number,body:number,dt:number,speed:number,rate:number,sync:boolean,reset:boolean,step:boolean,out:Uint8Array):number;
  let animationFrame=0;
  const rates:number[]=[], observed:number[]=[];
@@ -283,7 +285,7 @@ export function rigSource(source) {
  }
  ${source("skeletal-mesh").find(s=>s.name?.text==="mapSizeToClone").getText()}
  export class SkeletalMesh3D extends AnimationPlayer {
- constructor(options:{source:Object3D;size?:INormaliseToMetresOptions;clips?:readonly AnimationClip[];requiredClips?:readonly string[];strideRoot?:Object3D;strideSync?:boolean;updateRate?:"auto"|number}) {
+ constructor(options:{source:Object3D;size?:INormaliseToMetresOptions;clips?:readonly AnimationClip[];requiredClips?:readonly string[];strideRoot?:Object3D;strideSync?:boolean;updateRate?:"auto"|number;gpuPose?:boolean}) {
   const root=new SkeletonUtils().clone(options.source);
   root.readModelChildren();
   super({root,clips:options.clips,requiredClips:options.requiredClips,strideRoot:options.strideRoot,strideSync:options.strideSync,updateRate:options.updateRate});

@@ -292,12 +292,19 @@ Default: owned C++ engine. Override: `engine: "threejs"` only when the user asks
 
 Engine: The owned C++ engine is the default for a new game: the Wasm engine on web and the engine player on desktop. `engine: "threejs"` switches to upstream Three.js only when the user asks for it; it is never a fix for a build error.
 
+### Project config
+
+Default: the game builds and starts only through `threenative.config.ts` and the `threenative()` plugin in `vite.config.ts`. `loadConfig` fails with `TN_CONFIG_MISSING` when the file is absent, the native bundlers refuse a project whose config does not load and validate through its own create-threenative (`TN_CONFIG_LOADER_MISSING` when none is installed), and `game.start()` fails with `TN_CONFIG_MISSING` before any renderer exists when the page has no `__TN_INIT__` record, which the plugin and `threenative build` write from the config (`TN_CONFIG_INIT_INVALID` when the record is malformed). `__TN_GAME__` alone is a telemetry name and does not count. Override: none for a project. Only a one-file HTML page with no project and no npm install takes the standalone route (the Zero Build file, or the engine's no-build guide), and core warns `TN_CONFIG_STANDALONE` on each such start. Do not write `__TN_INIT__` by hand in a project; `threenative doctor` warns when `index.html` does. Reports: TN_CONFIG_MISSING.
+
+Without the file, every tool took its defaults in silence. The web build served raw models while the native bundle cooked them, and the cook's flatten pass removed the named groups a game looks up with `getObjectByName`, because only the config's `assets.models.compact.protectedNames` guards a name. Do not delete `threenative.config.ts` or drop `threenative()` from the plugins. Add a Vite plugin after it, never instead of it.
+
 <a id="engine-catalog"></a>
 ## Refused imports
 
 Default: refused `three` imports fail at their line. Override: `createEngineCatalogPlugin({ mode: "warn" })`. Reports: TN_ENGINE_CATALOG.
 
 Refused imports: `createEngineCatalogPlugin()` in `vite.config.ts` reads every `import { … } from "three"`, `"three/webgpu"` and `"three/tsl"` in game source. When the installed Wasm engine refuses a name, the dev overlay and `threenative build` fail at that import line with the code the page would throw at first use (`TN_NATIVE_UNCATALOGUED_<NAME>`, or the catalog entry's own diagnostic). Pick a bound class instead: `engine_search_capabilities` names it. `mode: "warn"` reports instead of failing and prints `TN_ENGINE_CATALOG: warn`. Under `engine: "threejs"` the check is off and prints `TN_ENGINE_CATALOG: off (engine threejs)`. Member and argument gaps of a `partial` entry stay runtime diagnostics.
+
 
 <a id="telemetry"></a>
 ## Error telemetry

@@ -210,6 +210,27 @@ describe("the browser-JS back end", () => {
     expect(Object.hasOwn(geometry, "boundingBox")).toBe(false);
   });
 
+  it("keeps a list getter live when the engine also takes the whole array", () => {
+    // The registry holds both `morphTargetInfluences` (whole array) and its indexed setters, and
+    // three hands the game a plain array: an index write has to reach the engine too.
+    const writes: unknown[][] = [];
+    const runtime: IBrowserRuntime = {
+      ...surfaceOnly(),
+      construct: (name) => ({ key: name, type: runtime.typeId(name) }),
+      get: (_self, property) => (property === "morphTargetInfluences" ? [0.25, 0.5] : 0),
+      set: (_self, property, value) => void writes.push([property, value]),
+    };
+    const { classes: bound } = defineBrowserClasses(registry, runtime);
+    const Mesh = bound.Mesh as new () => { morphTargetInfluences: number[] };
+    const mesh = new Mesh();
+    mesh.morphTargetInfluences[0] = 0.75;
+    mesh.morphTargetInfluences = [1, 0];
+    expect(writes).toEqual([
+      ["morphTargetInfluences.0", 0.75],
+      ["morphTargetInfluences", [1, 0]],
+    ]);
+  });
+
   it.each(["Fog", "FogExp2"])(
     "caches %s color aliases while preserving live channels and read-only ownership",
     (name) => {

@@ -84,6 +84,10 @@ export function resolveLayout(cwd: string, options: IAssetCompileOptions): IComp
   if (typeof nativePackage !== "boolean") {
     throw new Error("TN_ASSETS_CONFIG_INVALID: assets.nativePackage must be a boolean.");
   }
+  const deduplicateStandalone = config.deduplicateStandalone ?? true;
+  if (typeof deduplicateStandalone !== "boolean") {
+    throw new Error("TN_ASSETS_CONFIG_INVALID: assets.deduplicateStandalone must be a boolean.");
+  }
   const modelCompressionDecoders: readonly ("meshopt" | "KTX2")[] =
     configuredModels === undefined
       ? []
@@ -239,6 +243,7 @@ export function resolveLayout(cwd: string, options: IAssetCompileOptions): IComp
     builtinRegistry: options.passes === undefined,
     exclude,
     concurrency: config.concurrency as number | undefined,
+    deduplicateStandalone,
     runtimeDecoderCapabilities,
     lod: configuredLod,
     lodLegacy: {

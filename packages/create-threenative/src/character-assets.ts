@@ -83,6 +83,21 @@ async function extract(archive: Buffer, target: string) {
   fail("END");
 }
 
+/**
+ * Fetch, retrying a network failure (not an HTTP status) twice: parallel first downloads on a cold
+ * machine can drop one connection.
+ */
+async function fetchWithRetry(url: URL): Promise<Response> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fetch(url);
+    } catch (error) {
+      if (attempt === 3) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
+    }
+  }
+}
+
 /** Resolve the pinned shared character archive into the toolchain cache. */
 async function resolveCharacterAssetsDir(root: string): Promise<string> {
   const manifest = JSON.parse(
@@ -113,7 +128,7 @@ async function resolveCharacterAssetsDir(root: string): Promise<string> {
     if (url.protocol === "file:") archive = await readFile(url);
     else {
       if (url.protocol !== "https:" && url.protocol !== "http:") fail("URL");
-      const response = await fetch(url);
+      const response = await fetchWithRetry(url);
       if (!response.ok) fail(`HTTP: ${response.status} ${url.href}`);
       const declared = Number(response.headers.get("content-length") ?? manifest.bytes);
       if (declared !== manifest.bytes || !response.body) fail("SIZE");

@@ -104,7 +104,7 @@ export function commentBody({ job, runId, repository }) {
     `The merge queue stopped on \`${job.name}\` (${job.conclusion}).`,
     "",
     `- First failing job: [${job.name}](${job.html_url ?? run})`,
-    `- Merge-group run: [${runId}](${run}) (the rest of its jobs were cancelled)`,
+    `- Merge-group run: [${runId}](${run})`,
     "",
     "Fix, push, re-enqueue.",
   ].join("\n");
@@ -160,7 +160,89 @@ function sleep(seconds) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, seconds * 1000);
 }
 
+/**
+ * PRD-987: report a completed CI run's red legs on its pull request, with no runner held open while
+ * the board runs. A promotion board (into `main`) names every red leg in one comment; a merge
+ * queue run names its first red; a flake-only red is left to `ci-janitor.yml`'s retry. Runs when
+ * the workflow_run completes, so the board is no longer cancelled at its first red.
+ */
+export function reportCompletedRun({
+  repository,
+  runId,
+  baseRef,
+  queueRef,
+  pullNumber,
+  signatures,
+  jobs,
+  readLog,
+  comment,
+  output = () => {},
+}) {
+  const red = redJobs(jobs, true);
+  if (red.length === 0) {
+    output(`completed run ${runId}: no red legs`);
+    return { commented: false, red };
+  }
+  if (red.every((job) => isInfraFailure(job, readLog(job), signatures))) {
+    output(`completed run ${runId}: every red leg is an infra failure: left to the janitor`);
+    return { commented: false, red };
+  }
+  const promotion = showsEveryRed(baseRef) ? Number(pullNumber) || null : null;
+  const number = promotion ?? queuePullNumber(queueRef);
+  if (number === null) {
+    output(`completed run ${runId}: ${String(red.length)} red leg(s), no pull request to tell`);
+    return { commented: false, red };
+  }
+  const body =
+    promotion !== null
+      ? promotionCommentBody({ jobs: red, runId, repository })
+      : commentBody({ job: red[0], runId, repository });
+  comment(number, body);
+  output(`completed run ${runId}: ${String(red.length)} red leg(s) named on #${String(number)}`);
+  return { commented: true, number, red };
+}
+
+function reportMode() {
+  const {
+    GITHUB_REPOSITORY: repository,
+    TN_CI_RUN_ID: runId,
+    TN_CI_QUEUE_REF: queueRef,
+    TN_CI_BASE_REF: baseRef,
+    TN_CI_PULL_NUMBER: pullNumber,
+  } = process.env;
+  if (!repository || !runId) {
+    console.error("CI_QUEUE_WATCH_INPUT: the repository or run id is missing");
+    process.exit(2);
+  }
+  const signatures = janitorSignatures(
+    readFileSync(new URL("../.github/workflows/ci-janitor.yml", import.meta.url), "utf8"),
+  );
+  try {
+    reportCompletedRun({
+      repository,
+      runId,
+      baseRef,
+      queueRef,
+      pullNumber,
+      signatures,
+      jobs: runJobs(repository, runId),
+      readLog: (job) => jobLog(repository, job.id),
+      comment: (number, body) =>
+        gh(["api", `repos/${repository}/issues/${number}/comments`, "-f", `body=${body}`]),
+      output: (line) => console.log(line),
+    });
+  } catch (error) {
+    // A board that stayed red and told nobody is the failure this cannot hide.
+    console.error(error instanceof Error ? error.message : error);
+    process.exit(1);
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.argv.includes("--report")) {
+    reportMode();
+    process.exit(0);
+  }
   const {
     GITHUB_REPOSITORY: repository,
     GITHUB_RUN_ID: runId,

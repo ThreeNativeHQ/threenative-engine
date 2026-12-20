@@ -29,6 +29,7 @@ export function integrationEvidence(
     nativeTier?: string;
     qualification?: boolean;
     templateMatrix?: { template: string[] };
+    templateBuckets?: { bucket: string[] };
     jobs?: Record<string, { required: boolean }>;
   },
   includeNative = true,
@@ -72,9 +73,9 @@ export function integrationEvidence(
       ? nativeEvidence(plan, workflowHeadSha)
       : { jobs: [], summary: undefined };
   const templates = plan.qualification
-    ? (plan.templateMatrix?.template ?? []).map((template, i) => ({
+    ? (plan.templateBuckets?.bucket ?? []).map((bucket, i) => ({
         id: 500 + i,
-        name: `template-nonvisual (${template})`,
+        name: `template-nonvisual (${bucket})`,
         run_id: 123,
         run_attempt: 2,
         head_sha: workflowHeadSha,
@@ -119,16 +120,30 @@ export function nativeEvidence(
   },
   workflowHeadSha = plan.candidateSha,
 ) {
-  const singles = [
-    ["scope", "Validate caller selection and candidate"],
-    ["web-reference", "Commit-keyed web conformance reference"],
-    ["android-v8-source", "Android V8 source payload"],
-    ["android-emulator-parity", "Android emulator visual parity"],
-    ["desktop-parity", "Desktop web/native parity"],
-    ["release-reports", "Gate-schema release evidence reports"],
-    ["performance-coverage", "Native collector evidence coverage"],
-    ["networking-matrix", "Networking qualification matrix"],
-  ].map(([job, name]) => ({ job: job ?? "", name, platform: "" }));
+  const singles = (
+    [
+      ["scope", "Validate caller selection and candidate"],
+      ["web-reference", "Commit-keyed web conformance reference"],
+      ["android-v8-source", "Android V8 source payload"],
+      ["android-emulator-parity", "Android emulator visual parity"],
+      ["android-parity-host", "Android emulator parity APK producer"],
+      ["android-parity-shards", "Android emulator visual parity shard 0"],
+      ["android-parity-shards", "Android emulator visual parity shard 1"],
+      ["android-parity-shards", "Android emulator visual parity shard 2"],
+      ["desktop-parity", "Desktop web/native parity"],
+      ["desktop-parity-host", "Desktop web/native parity host"],
+      ["desktop-parity-shards", "Desktop web/native parity shard 0"],
+      ["desktop-parity-shards", "Desktop web/native parity shard 1"],
+      ["release-reports", "Gate-schema release evidence reports"],
+      ["performance-coverage", "Native collector evidence coverage"],
+      ["networking-matrix", "Networking qualification matrix"],
+    ] as Array<[string, string]>
+  ).map(([job, name]) => ({
+    job,
+    name,
+    platform:
+      job === "desktop-parity-shards" || job === "android-parity-shards" ? name.slice(-1) : "",
+  }));
   const matrix = [
     {
       job: "starter-linux",

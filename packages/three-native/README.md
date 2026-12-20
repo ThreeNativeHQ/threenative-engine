@@ -23,3 +23,7 @@ prove a particular platform; use the native conformance and playtest results for
 ## License
 
 MIT.
+
+## Community
+
+Ask questions and share feedback on [Discord](https://discord.gg/mWxTQByxFR).

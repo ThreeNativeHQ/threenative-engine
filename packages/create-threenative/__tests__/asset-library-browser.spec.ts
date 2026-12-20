@@ -284,6 +284,15 @@ describe("asset library in a browser", () => {
     expect(await page.locator("iframe").count()).toBe(0);
     // Collapsed to a DEV pill in a corner until pointed at, so it stays out of the game's view.
     expect(await page.locator('#tn-dev-shell [data-view="dashboard"]').isVisible()).toBe(false);
+    // The pill's own buttons carry the hit-region marker, so core's TN_UI_UNMARKED_CONTROLS scan
+    // does not blame every kit's dev session for the dev shell.
+    const unmarked = await page.evaluate(
+      () =>
+        [...document.querySelectorAll("#tn-dev-shell button")].filter(
+          (button) => !button.closest("[data-tn-interactive]"),
+        ).length,
+    );
+    expect(unmarked).toBe(0);
     // The passive TN_* ring (PRD-923): one entry per kept marker, nothing for other lines, capped.
     const ring = await page.evaluate(() => {
       const kept = () => (window as unknown as { __tnDevMarkers: unknown[] }).__tnDevMarkers.length;

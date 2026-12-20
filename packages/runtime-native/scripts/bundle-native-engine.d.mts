@@ -7,7 +7,9 @@ export function bundleNativeEngine(options: {
   define?: Record<string, string>;
   /** Install the player's core host (rAF, timers, `performance`, the canvas global) before a script entry; booted games always get it. */
   host?: boolean;
-  /** The game's name, written to `__TN_GAME__` ahead of every module for error telemetry (PRD-905); omitted writes nothing. */
+  /** The game's project directory. Its `threenative.config.ts` is loaded and validated by the project's own create-threenative (`loadConfig`); only then does the bundle carry the `__TN_INIT__` record `game.start()` checks. A missing, unloadable or invalid config rejects with its `TN_CONFIG_*` code. Without `project`, a bundle that starts a game fails with `TN_CONFIG_MISSING`. */
+  project?: string;
+  /** The game's name (default: the config's `app.name`), written to `__TN_GAME__` ahead of every module for error telemetry (PRD-905); omitted writes nothing. */
   gameName?: string;
   /** Prevents launch environment variables from enabling dev telemetry in the shipped bundle. */
   production?: boolean;

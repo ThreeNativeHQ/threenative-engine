@@ -28,7 +28,7 @@ Full text and rationale: [PRD-497 § Decisions](PRD-497-n00-architecture-decisio
 | --- | --- | --- |
 | 1 | now | N00 [PRD-497](PRD-497-n00-architecture-decision-and-compatibility-inventory.md), N01 [PRD-498](PRD-498-n01-baseline-and-differential-fixture-runner.md), N02 [PRD-499](PRD-499-n02-the-host-links-without-a-js-engine.md), N03 [PRD-500](PRD-500-n03-api-catalog-binding-abi-and-version-protocol.md) |
 | 2 | N02 + N03 land | N04a–d, N07 [PRD-509](PRD-509-n07-gpu-resources-presentation-and-device-loss.md), N08a [PRD-510](N08-native-tsl-and-shader-packages/PRD-510-n08a-a-typed-shader-ir-with-ordered-effects.md); N05 spike alongside, off the critical path |
-| 3 | N04 + N07 land | N06 [PRD-508](PRD-508-n06-native-scene-graph-transforms-cameras-geometry.md), N08b–d, N10 [PRD-515](PRD-515-n10-native-gltf-cooked-assets-and-decoders.md), N18 phases 1–2 [PRD-531](PRD-531-n18-v8-game-runtime-adapter.md) |
+| 3 | N04 + N07 land | N06 [PRD-508](PRD-508-n06-native-scene-graph-transforms-cameras-geometry.md), N08b–d, N10 [PRD-515](../done/PRD-515-n10-native-gltf-cooked-assets-and-decoders.md), N18 phases 1–2 [PRD-531](PRD-531-n18-v8-game-runtime-adapter.md) |
 | 4 | N06 + N08 land | N09 [PRD-514](PRD-514-n09-native-renderer-and-standard-materials.md), then **CP1 [PRD-534](PRD-534-cp1-the-native-engine-earns-the-port.md) — go/stop** |
 | 5 | CP1 passes | N11, N12, N13, N14, N15, N16, N18 phase 3; N19 may start at wave 4 because CP1 does not gate it |
 | 6 | wave 5 done | N20 [PRD-533](PRD-533-n20-platform-qualification-performance-default-promotion.md) promotion, then N21 [PRD-535](PRD-535-n21-the-js-engine-is-deleted.md) one release later |
@@ -58,7 +58,7 @@ Full text and rationale: [PRD-497 § Decisions](PRD-497-n00-architecture-decisio
 | N08d | ↳ [PRD-513 — Compute, multipass and a dynamic graph](N08-native-tsl-and-shader-packages/PRD-513-n08d-compute-multipass-and-a-dynamic-graph.md) | N08b, N05b |
 | N09 | [PRD-514 — Native renderer and standard materials](PRD-514-n09-native-renderer-and-standard-materials.md) | N06, N07, N08 |
 | CP1 | [PRD-534 — The native engine earns the port](PRD-534-cp1-the-native-engine-earns-the-port.md) | N01, N06, N09, N18 phases 1–2 |
-| N10 | [PRD-515 — Native glTF, cooked assets and decoders](PRD-515-n10-native-gltf-cooked-assets-and-decoders.md) | N06, N07 |
+| N10 | [PRD-515 — Native glTF, cooked assets and decoders](../done/PRD-515-n10-native-gltf-cooked-assets-and-decoders.md) | N06, N07 |
 | N11 | [Native animation, morphs and skinning](N11-native-animation/README.md) | CP1, N06, N08, N10 |
 | N11a | ↳ [PRD-516 — AnimationMixer semantics in native](N11-native-animation/PRD-516-n11a-animation-mixer-semantics-in-native.md) | N06 |
 | N11b | ↳ [PRD-517 — Morph targets and property tracks](N11-native-animation/PRD-517-n11b-morph-targets-and-property-tracks.md) | N11a, N08 |

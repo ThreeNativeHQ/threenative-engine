@@ -2,14 +2,13 @@
 // and the variant, gate and stats tables `streamProps` hands to `WorldCells`. Kept apart from the
 // loader so neither file carries the whole mechanism.
 import type { WorldCells } from "@threenative/core/world";
-import type { Quaternion, Vector3 } from "three";
 import type { IPlacement } from "../core/types.js";
 import {
   type IPropBucketEntry,
   type IPropBucketPackage,
   decodePropBucket,
 } from "../package/prop-package.js";
-import { type preparePose, propKey } from "./prop-pose.js";
+import { propKey } from "./prop-pose.js";
 import type { IPropWorldOptions } from "./prop-world.js";
 
 /** One placement as its container stores it: the record's numbers and the world it draws in. */
@@ -26,11 +25,8 @@ export interface IRecord {
 export interface IGroundedRecord {
   readonly key: string;
   readonly placement: IPlacement;
-  readonly pose: ReturnType<typeof preparePose>;
   readonly reach: number;
-  readonly ratio: Vector3;
-  readonly position: Vector3;
-  readonly quaternion: Quaternion;
+  readonly y: number;
   readonly scale: number;
 }
 

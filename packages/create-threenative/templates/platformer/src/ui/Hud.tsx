@@ -62,7 +62,7 @@ export function Hud() {
         <div className="mt-2 flex gap-5 text-xs text-dim">
           <span id="clock">{clock(state.time)}</span>
           <span>checkpoint {state.checkpoint}</span>
-          {state.finished ? <span className="text-lume">level clear</span> : null}
+          {state.goalReached ? <span className="text-lume">level clear</span> : null}
         </div>
       </div>
       {state.toast !== "" ? (

@@ -67,6 +67,7 @@ import {
   CLOUD_BOTTOM_KM,
   CLOUD_MATERIAL,
   CLOUD_MODEL,
+  CLOUD_SEED,
   CLOUD_TOP_KM,
   PATTERN_SIZE,
   VOLUME_SIZE,
@@ -88,7 +89,9 @@ const GPU_SKY_SIZES = {
   transmittance: [256, 64],
   multi: [32, 32],
   sky: [192, 108],
-  clouds: [4096, 2048],
+  // 2048x1024, not 4096x2048: the full-resolution cloud march is one long GPU draw that hangs
+  // Intel i915 (GPU HANG, VK_ERROR_DEVICE_LOST on an HD 620) — a quarter of the fragment work.
+  clouds: [2048, 1024],
 } as const;
 const GPU_CLOUD_STEPS = {
   view: CLOUD_MODEL.maxViewSteps,
@@ -198,7 +201,7 @@ function material(colour: Node) {
 
 /** The cloud material's density on the GPU: the same generated textures as cloudDensityField. */
 function cloudNoise() {
-  const { pattern, volume } = cloudTextures();
+  const { pattern, volume } = cloudTextures(CLOUD_SEED);
   const rgba = new Float32Array(VOLUME_SIZE ** 3 * 4);
   for (let i = 0; i < VOLUME_SIZE ** 3; i++) {
     rgba[i * 4] = volume[i * 2] ?? 0;
@@ -270,7 +273,7 @@ class GpuSkyNode extends Node<"vec3"> {
   readonly materials: NodeMaterial[] = [];
   readonly sun = uniform(new Vector3());
   readonly #quad = new QuadMesh(new NodeMaterial());
-  readonly #noise = cloudNoise();
+  readonly #noise: ReturnType<typeof cloudNoise> | undefined;
   readonly #fog = uniform(new Color());
   readonly #scale = vec3(...temperatureColour(SUN_KELVIN)).mul(SUN_ILLUMINANCE);
   readonly #light = uniform(new Vector3());
@@ -289,6 +292,9 @@ class GpuSkyNode extends Node<"vec3"> {
     readonly fog?: ISkyFog,
   ) {
     super("vec3");
+    // No cloud consumer exists with clouds off: skip the noise textures and the cloud pass graph.
+    const noise = clouds ? cloudNoise() : undefined;
+    this.#noise = noise;
     this.updateBeforeType = NodeUpdateType.FRAME;
     const trans = texture(this.targets.transmittance.texture);
     // Distance-to-top parametrisation resolves the grazing optical depth without a discontinuity.
@@ -450,120 +456,127 @@ class GpuSkyNode extends Node<"vec3"> {
     this.targets.sky.texture.wrapS = RepeatWrapping;
     this.targets.clouds.texture.wrapS = RepeatWrapping;
     const sky = texture(this.targets.sky.texture);
-    this.materials.push(
-      material(
-        Fn(() => {
-          // Equirectangular cloud target; sky-view keeps its own horizon-focused parametrisation.
-          const theta = uv().y.mul(PI);
-          const phi = uv()
-            .x.sub(0.5)
-            .mul(2 * PI);
-          const d = vec3(theta.sin().mul(phi.cos()), theta.cos(), theta.sin().mul(phi.sin()));
-          const clear = sky.sample(skyUv(d)).level(float(0)).rgb.toVar();
-          const result = clear.toVar();
-          const cloudThrough = float(1).toVar();
-          const entry = exit(float(R0), d.y, BOTTOM_KM + CLOUD_BOTTOM_KM);
-          If(d.y.greaterThan(0).and(entry.lessThanEqual(350)), () => {
-            const length = exit(float(R0), d.y, BOTTOM_KM + CLOUD_TOP_KM)
-              .sub(entry)
-              .min(CLOUD_MODEL.tracingKm);
-            const steps = clamp(
-              length.mul(1000 / CLOUD_MODEL.viewStepMetres).ceil(),
-              CLOUD_MODEL.minViewSteps,
-              GPU_CLOUD_STEPS.view,
-            );
-            const dt = length.div(steps);
-            const fadeT = clamp(
-              entry
-                .sub(CLOUD_MODEL.horizonFadeStartKm)
-                .div(CLOUD_MODEL.horizonFadeEndKm - CLOUD_MODEL.horizonFadeStartKm),
-              0,
-              1,
-            );
-            const fade = float(1).sub(fadeT.mul(fadeT).mul(float(3).sub(fadeT.mul(2))));
-            const through = float(1).toVar();
-            const light = vec3(0).toVar();
-            const forward = gpuHg(d.dot(this.sun), CLOUD_MATERIAL.phase.g);
-            const phase = forward.add(
-              gpuHg(d.dot(this.sun), CLOUD_MATERIAL.phase.g2)
-                .sub(forward)
-                .mul(CLOUD_MATERIAL.phase.blend),
-            );
-            const airDepth = vec3(0).toVar();
-            Loop(8, ({ i }) => {
-              const p = vec3(0, R0, 0).add(d.mul(entry.mul(float(i).add(0.5).div(8))));
-              const h = p.length().sub(BOTTOM_KM);
-              airDepth.addAssign(
-                vec3(...RAYLEIGH)
-                  .mul(h.div(-8).exp())
-                  .add(
-                    h
-                      .div(-1.2)
-                      .exp()
-                      .mul(MIE_SCATTER + MIE_ABSORB),
-                  )
-                  .mul(entry.div(8)),
+    if (noise !== undefined) {
+      const cloudNoiseGraph = noise;
+      this.materials.push(
+        material(
+          Fn(() => {
+            // Equirectangular cloud target; sky-view keeps its own horizon-focused parametrisation.
+            const theta = uv().y.mul(PI);
+            const phi = uv()
+              .x.sub(0.5)
+              .mul(2 * PI);
+            const d = vec3(theta.sin().mul(phi.cos()), theta.cos(), theta.sin().mul(phi.sin()));
+            const clear = sky.sample(skyUv(d)).level(float(0)).rgb.toVar();
+            const result = clear.toVar();
+            const cloudThrough = float(1).toVar();
+            const entry = exit(float(R0), d.y, BOTTOM_KM + CLOUD_BOTTOM_KM);
+            If(d.y.greaterThan(0).and(entry.lessThanEqual(350)), () => {
+              const length = exit(float(R0), d.y, BOTTOM_KM + CLOUD_TOP_KM)
+                .sub(entry)
+                .min(CLOUD_MODEL.tracingKm);
+              const steps = clamp(
+                length.mul(1000 / CLOUD_MODEL.viewStepMetres).ceil(),
+                CLOUD_MODEL.minViewSteps,
+                GPU_CLOUD_STEPS.view,
               );
-            });
-            Loop(GPU_CLOUD_STEPS.view, ({ i }) => {
-              If(float(i).lessThan(steps).and(through.greaterThan(0.005)), () => {
-                const p = vec3(0, R0, 0).add(d.mul(entry.add(float(i).add(0.5).mul(dt))));
-                const extinction = this.#noise.density(p).mul(1000).mul(fade);
-                If(extinction.greaterThan(0), () => {
-                  const rr = p.length();
-                  const shadowLength = exit(
-                    rr,
-                    p.dot(this.sun).div(rr),
-                    BOTTOM_KM + CLOUD_TOP_KM,
-                  ).min(15);
-                  const shadow = float(0).toVar();
-                  Loop(GPU_CLOUD_STEPS.light, ({ i: j }) => {
-                    const s = float(j).add(0.5).div(GPU_CLOUD_STEPS.light).pow(2).mul(shadowLength);
-                    const ds = float(j)
-                      .mul(2)
-                      .add(1)
-                      .mul(shadowLength)
-                      .div(GPU_CLOUD_STEPS.light ** 2);
-                    shadow.addAssign(
-                      this.#noise
-                        .density(p.add(this.sun.mul(s)))
-                        .mul(1000)
-                        .mul(ds),
-                    );
-                  });
-                  const direct = float(0).toVar();
-                  for (const o of cloudOctaves())
-                    direct.addAssign(
-                      shadow
-                        .mul(-o.extinction)
+              const dt = length.div(steps);
+              const fadeT = clamp(
+                entry
+                  .sub(CLOUD_MODEL.horizonFadeStartKm)
+                  .div(CLOUD_MODEL.horizonFadeEndKm - CLOUD_MODEL.horizonFadeStartKm),
+                0,
+                1,
+              );
+              const fade = float(1).sub(fadeT.mul(fadeT).mul(float(3).sub(fadeT.mul(2))));
+              const through = float(1).toVar();
+              const light = vec3(0).toVar();
+              const forward = gpuHg(d.dot(this.sun), CLOUD_MATERIAL.phase.g);
+              const phase = forward.add(
+                gpuHg(d.dot(this.sun), CLOUD_MATERIAL.phase.g2)
+                  .sub(forward)
+                  .mul(CLOUD_MATERIAL.phase.blend),
+              );
+              const airDepth = vec3(0).toVar();
+              Loop(8, ({ i }) => {
+                const p = vec3(0, R0, 0).add(d.mul(entry.mul(float(i).add(0.5).div(8))));
+                const h = p.length().sub(BOTTOM_KM);
+                airDepth.addAssign(
+                  vec3(...RAYLEIGH)
+                    .mul(h.div(-8).exp())
+                    .add(
+                      h
+                        .div(-1.2)
                         .exp()
-                        .mul(o.scatter)
-                        .mul(float(1 / (4 * PI)).add(phase.sub(1 / (4 * PI)).mul(o.anisotropy))),
+                        .mul(MIE_SCATTER + MIE_ABSORB),
+                    )
+                    .mul(entry.div(8)),
+                );
+              });
+              Loop(GPU_CLOUD_STEPS.view, ({ i }) => {
+                If(float(i).lessThan(steps).and(through.greaterThan(0.005)), () => {
+                  const p = vec3(0, R0, 0).add(d.mul(entry.add(float(i).add(0.5).mul(dt))));
+                  const extinction = cloudNoiseGraph.density(p).mul(1000).mul(fade);
+                  If(extinction.greaterThan(0), () => {
+                    const rr = p.length();
+                    const shadowLength = exit(
+                      rr,
+                      p.dot(this.sun).div(rr),
+                      BOTTOM_KM + CLOUD_TOP_KM,
+                    ).min(15);
+                    const shadow = float(0).toVar();
+                    Loop(GPU_CLOUD_STEPS.light, ({ i: j }) => {
+                      const s = float(j)
+                        .add(0.5)
+                        .div(GPU_CLOUD_STEPS.light)
+                        .pow(2)
+                        .mul(shadowLength);
+                      const ds = float(j)
+                        .mul(2)
+                        .add(1)
+                        .mul(shadowLength)
+                        .div(GPU_CLOUD_STEPS.light ** 2);
+                      shadow.addAssign(
+                        cloudNoiseGraph
+                          .density(p.add(this.sun.mul(s)))
+                          .mul(1000)
+                          .mul(ds),
+                      );
+                    });
+                    const direct = float(0).toVar();
+                    for (const o of cloudOctaves())
+                      direct.addAssign(
+                        shadow
+                          .mul(-o.extinction)
+                          .exp()
+                          .mul(o.scatter)
+                          .mul(float(1 / (4 * PI)).add(phase.sub(1 / (4 * PI)).mul(o.anisotropy))),
+                      );
+                    const source = this.#light
+                      .mul(direct)
+                      .add(this.#ambient.mul(CLOUD_MATERIAL.skyOcclusion));
+                    const stepT = extinction.mul(dt).negate().exp();
+                    light.addAssign(
+                      through.mul(float(1).sub(stepT)).mul(CLOUD_MATERIAL.albedo).mul(source),
                     );
-                  const source = this.#light
-                    .mul(direct)
-                    .add(this.#ambient.mul(CLOUD_MATERIAL.skyOcclusion));
-                  const stepT = extinction.mul(dt).negate().exp();
-                  light.addAssign(
-                    through.mul(float(1).sub(stepT)).mul(CLOUD_MATERIAL.albedo).mul(source),
-                  );
-                  through.mulAssign(stepT);
+                    through.mulAssign(stepT);
+                  });
                 });
               });
+              cloudThrough.assign(through);
+              result.addAssign(
+                airDepth
+                  .negate()
+                  .exp()
+                  .mul(light.sub(clear.mul(float(1).sub(through)))),
+              );
             });
-            cloudThrough.assign(through);
-            result.addAssign(
-              airDepth
-                .negate()
-                .exp()
-                .mul(light.sub(clear.mul(float(1).sub(through)))),
-            );
-          });
-          // Alpha carries cloud transmission for the separately drawn analytic sun disc.
-          return vec4(result, cloudThrough);
-        })(),
-      ),
-    );
+            // Alpha carries cloud transmission for the separately drawn analytic sun disc.
+            return vec4(result, cloudThrough);
+          })(),
+        ),
+      );
+    }
   }
   override setup(_builder: NodeBuilder): Direction {
     const d = positionWorldDirection.normalize();
@@ -652,7 +665,7 @@ class GpuSkyNode extends Node<"vec3"> {
     this.#disposed = true;
     for (const t of Object.values(this.targets)) t.dispose();
     for (const m of this.materials) m.dispose();
-    this.#noise.map.dispose();
+    this.#noise?.map.dispose();
     super.dispose();
   }
 }
@@ -685,11 +698,11 @@ function bakedRadiance(
   ground: boolean,
   clouds: boolean,
 ): Float32Array {
-  const key = `${sun.x},${sun.y},${sun.z},${w},${h},${ground},${clouds}`;
+  const key = `${sun.x},${sun.y},${sun.z},${w},${h},${ground},${clouds},${CLOUD_SEED}`;
   const cached = radianceCache.get(key);
   if (cached) return cached;
   const data = bakeSkyRadiance(sun, w, h, ground);
-  if (clouds) bakeCloudRadiance(data, sun, w, h);
+  if (clouds) bakeCloudRadiance(data, sun, w, h, CLOUD_SEED);
   radianceCache.set(key, data);
   if (radianceCache.size > RADIANCE_CACHE_SUNS)
     radianceCache.delete(radianceCache.keys().next().value as string);

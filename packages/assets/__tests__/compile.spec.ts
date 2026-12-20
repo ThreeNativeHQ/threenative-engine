@@ -21,6 +21,28 @@ import { sine, wavClip } from "./audio-fixtures.js";
 const TRANSCODER = basisTranscoderPaths();
 const THREE_INSTALL = path.resolve(import.meta.dirname, "../node_modules/three");
 
+/** Counts whole-file reads of one bake's source tree, for the grouping-read proof (PRD-994 AC-2). */
+const sourceReadProbe = vi.hoisted(() => ({ count: 0, root: undefined as string | undefined }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const original = await importOriginal<typeof import("node:fs/promises")>();
+  const pathModule = await import("node:path");
+  return {
+    ...original,
+    readFile: async (...args: Parameters<typeof original.readFile>) => {
+      const filename = String(args[0]);
+      if (
+        sourceReadProbe.root !== undefined &&
+        pathModule
+          .resolve(filename)
+          .startsWith(`${pathModule.join(sourceReadProbe.root, "assets")}${pathModule.sep}`)
+      ) {
+        sourceReadProbe.count += 1;
+      }
+      return original.readFile(...args);
+    },
+  };
+});
+
 async function installThree(root: string): Promise<void> {
   await mkdir(path.join(root, "node_modules"), { recursive: true });
   await symlink(THREE_INSTALL, path.join(root, "node_modules/three"));
@@ -359,7 +381,15 @@ describe("compileAssets", () => {
       width: 64,
     });
     await writeFile(path.join(root, "assets", "rock.png"), source);
-    await writeFile(path.join(root, "assets", "wall.png"), source);
+    // Distinct bytes: two identical textures would ship as one shared output (PRD-994).
+    const wall = rgbaPng({
+      blue: (x, y) => (x * 17 + y * 5) % 256,
+      green: (x, y) => (x * 3 + y * 23) % 256,
+      height: 64,
+      red: (x, y) => (x * 29 + y * 7) % 256,
+      width: 64,
+    });
+    await writeFile(path.join(root, "assets", "wall.png"), wall);
     const lines: string[] = [];
     vi.spyOn(console, "log").mockImplementation((line: unknown) => lines.push(String(line)));
 
@@ -370,7 +400,7 @@ describe("compileAssets", () => {
     });
 
     expect(result.skippedCompression).toEqual([
-      { bytes: source.length * 2, files: 2, kind: "texture", reason: "config" },
+      { bytes: source.length + wall.length, files: 2, kind: "texture", reason: "config" },
     ]);
     expect(
       lines.some((line) => line.startsWith("TN_ASSETS_COMPRESSION_SKIPPED texture: 2 file(s)")),
@@ -1831,4 +1861,269 @@ describe("manifest and per-kind pass isolation", () => {
     expect(after["tone.wav"]).not.toEqual(before["tone.wav"]);
     expect(after["notes.txt"]).toEqual(before["notes.txt"]);
   }, 30_000);
+});
+
+describe("content-identical standalone textures and sounds (PRD-994)", () => {
+  const permissiveFloor = { ssim: 0, meanDeltaE00: 100 };
+  function standalonePng(size = 128): Buffer {
+    return rgbaPng({
+      blue: (x, y) => ((x + y) * 3) % 256,
+      green: (x, y) => (x * 7 + y * 29) % 256,
+      height: size,
+      red: (x, y) => (x * 13 + y * 11) % 256,
+      width: size,
+    });
+  }
+  function standaloneWav(frames = 4_410): Buffer {
+    return wavClip({ frames, sample: sine(440) });
+  }
+  async function writeCopy(root: string, logical: string, bytes: Buffer): Promise<void> {
+    const target = path.join(root, "assets", logical);
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, bytes);
+  }
+
+  it("cooks two copies each of a PNG and a WAV once across worker counts", async () => {
+    const bake = async (concurrency: number) => {
+      const root = await makeTempDir(`threenative-standalone-dedupe-c${String(concurrency)}-`);
+      const png = standalonePng();
+      const wav = standaloneWav();
+      for (const logical of ["textures/level-a/rock.png", "textures/level-b/rock.png"]) {
+        await writeCopy(root, logical, png);
+      }
+      for (const logical of ["sounds/level-a/chime.wav", "sounds/level-b/chime.wav"]) {
+        await writeCopy(root, logical, wav);
+      }
+      const lines: string[] = [];
+      const log = vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+        lines.push(String(line));
+      });
+      try {
+        const result = await compileAssets({
+          concurrency,
+          config: { textures: { floor: permissiveFloor } },
+          cwd: root,
+          transcoder: TRANSCODER,
+        });
+        const manifestRaw = await readFile(
+          path.join(root, "public", "assets.manifest.json"),
+          "utf8",
+        );
+        return { lines, manifestRaw, result, root };
+      } finally {
+        log.mockRestore();
+      }
+    };
+
+    const one = await bake(1);
+    const four = await bake(4);
+    expect(four.manifestRaw).toBe(one.manifestRaw);
+    for (const run of [one, four]) {
+      const entries = (
+        JSON.parse(run.manifestRaw) as {
+          entries: Record<string, { bytes: number; output: string }>;
+        }
+      ).entries;
+      const pngA = entries["textures/level-a/rock.png"];
+      const pngB = entries["textures/level-b/rock.png"];
+      const wavA = entries["sounds/level-a/chime.wav"];
+      const wavB = entries["sounds/level-b/chime.wav"];
+      expect(pngA?.output).toBe(pngB?.output);
+      expect(wavA?.output).toBe(wavB?.output);
+      expect(pngA?.output).toMatch(/^textures\/level-a\/rock\.[0-9a-f]{8}\.ktx2$/u);
+      expect(wavA?.output).toMatch(/^sounds\/level-a\/chime\.[0-9a-f]{8}\.ogg$/u);
+      expect(run.result.written).toBe(2);
+      expect(run.result.skipped).toBe(2);
+      for (const pass of ["audio", "ktx2"]) {
+        expect(run.result.passCosts.find((row) => row.pass === pass)).toMatchObject({
+          cachedInputs: 2,
+          ranInputs: 2,
+        });
+      }
+      expect(run.result.standaloneDedupe).toMatchObject({
+        bypassReason: "none",
+        outputs: 2,
+        skippedJobs: 2,
+        sources: 4,
+      });
+      const summary = run.result.standaloneDedupe;
+      expect(summary?.logicalBytes).toBe((summary?.physicalBytes ?? 0) * 2);
+      expect(summary?.logicalBytes).toBe((pngA?.bytes ?? 0) * 2 + (wavA?.bytes ?? 0) * 2);
+      expect(summary?.physicalBytes).toBe((pngA?.bytes ?? 0) + (wavA?.bytes ?? 0));
+      expect(await readdir(path.join(run.root, "public", "textures"))).toEqual(["level-a"]);
+      expect(await readdir(path.join(run.root, "public", "sounds"))).toEqual(["level-a"]);
+      const pngBytes = await readFile(path.join(run.root, "public", pngA?.output ?? "missing"));
+      expect([...pngBytes.subarray(1, 7)].map((byte) => String.fromCharCode(byte)).join("")).toBe(
+        "KTX 20",
+      );
+      const wavBytes = await readFile(path.join(run.root, "public", wavA?.output ?? "missing"));
+      expect(wavBytes.subarray(0, 4).toString("ascii")).toBe("OggS");
+      expect(run.lines.join("\n")).toContain(
+        "TN_ASSETS_STANDALONE_DEDUPE sources=4 outputs=2 skipped=2",
+      );
+      expect(run.lines.join("\n")).toContain("bypass=none");
+    }
+  });
+
+  it("keeps identical inputs under different normal, codec, loop and custom-pass policies separate", async () => {
+    // Normal-map inference and resize rules: identical bytes, one plain and one *_normal.
+    const normalRoot = await makeTempDir("threenative-standalone-policy-normal-");
+    const small = standalonePng(32);
+    await writeCopy(normalRoot, "a.png", small);
+    await writeCopy(normalRoot, "b_normal.png", small);
+    await compileAssets({
+      config: {
+        textures: {
+          floor: permissiveFloor,
+          maxSize: { baseColorTexture: 32, normalTexture: 16 },
+        },
+      },
+      cwd: normalRoot,
+      transcoder: TRANSCODER,
+    });
+    const normalEntries = (
+      JSON.parse(
+        await readFile(path.join(normalRoot, "public", "assets.manifest.json"), "utf8"),
+      ) as { entries: Record<string, { output: string }> }
+    ).entries;
+    expect(normalEntries["a.png"]?.output).not.toBe(normalEntries["b_normal.png"]?.output);
+
+    // Explicit codec override matching only one path.
+    const codecRoot = await makeTempDir("threenative-standalone-policy-codec-");
+    const codecPng = standalonePng(64);
+    await writeCopy(codecRoot, "textures/a.png", codecPng);
+    await writeCopy(codecRoot, "ui/b.png", codecPng);
+    await compileAssets({
+      config: {
+        textures: {
+          floor: permissiveFloor,
+          overrides: [{ codec: "none", glob: "ui/*" }],
+        },
+      },
+      cwd: codecRoot,
+      transcoder: TRANSCODER,
+    });
+    const codecEntries = (
+      JSON.parse(
+        await readFile(path.join(codecRoot, "public", "assets.manifest.json"), "utf8"),
+      ) as { entries: Record<string, { output: string }> }
+    ).entries;
+    expect(codecEntries["textures/a.png"]?.output).not.toBe(codecEntries["ui/b.png"]?.output);
+    expect(
+      await readFile(path.join(codecRoot, "public", codecEntries["ui/b.png"]?.output ?? "")),
+    ).toEqual(codecPng);
+
+    // Audio loop conditioning matching only one path.
+    const audioRoot = await makeTempDir("threenative-standalone-policy-loop-");
+    const wav = standaloneWav(8_820);
+    await writeCopy(audioRoot, "music/bed.wav", wav);
+    await writeCopy(audioRoot, "sfx/bed.wav", wav);
+    await compileAssets({
+      config: {
+        audio: { overrides: [{ glob: "music/*", loop: { crossFadeMs: 0 } }] },
+        models: "none",
+        textures: "none",
+      },
+      cwd: audioRoot,
+      transcoder: TRANSCODER,
+    });
+    const audioEntries = (
+      JSON.parse(
+        await readFile(path.join(audioRoot, "public", "assets.manifest.json"), "utf8"),
+      ) as {
+        entries: Record<string, { audio?: { loop: boolean }; output: string }>;
+      }
+    ).entries;
+    expect(audioEntries["music/bed.wav"]?.output).not.toBe(audioEntries["sfx/bed.wav"]?.output);
+    expect(audioEntries["music/bed.wav"]?.audio?.loop).toBe(true);
+    expect(audioEntries["sfx/bed.wav"]?.audio?.loop).toBe(false);
+
+    // A caller-supplied pass is unknown and may be path-sensitive: never group under it.
+    const customRoot = await makeTempDir("threenative-standalone-policy-custom-");
+    await writeCopy(customRoot, "a.png", small);
+    await writeCopy(customRoot, "b.png", small);
+    const custom = await compileAssets({
+      cwd: customRoot,
+      passes: [{ appliesTo: ["texture"], apply: (input: Buffer) => input, name: "path-tag" }],
+    });
+    const customEntries = (
+      JSON.parse(
+        await readFile(path.join(customRoot, "public", "assets.manifest.json"), "utf8"),
+      ) as { entries: Record<string, { output: string }> }
+    ).entries;
+    expect(customEntries["a.png"]?.output).not.toBe(customEntries["b.png"]?.output);
+    expect(customEntries["a.png"]?.output).toMatch(/^a\.[0-9a-f]{8}\.png$/u);
+    expect(customEntries["b.png"]?.output).toMatch(/^b\.[0-9a-f]{8}\.png$/u);
+    expect(custom.standaloneDedupe?.bypassReason).toBe("unknown-pass");
+  });
+
+  it("ships duplicates separately when deduplicateStandalone is false and reports the bypass", async () => {
+    const root = await makeTempDir("threenative-standalone-bypass-");
+    const png = standalonePng(32);
+    await writeCopy(root, "a.png", png);
+    await writeCopy(root, "b.png", png);
+    const lines: string[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation((line: unknown) => {
+      lines.push(String(line));
+    });
+    try {
+      const result = await compileAssets({
+        config: {
+          deduplicateStandalone: false,
+          models: "none",
+          textures: "none",
+        },
+        cwd: root,
+      });
+      const entries = (
+        JSON.parse(await readFile(path.join(root, "public", "assets.manifest.json"), "utf8")) as {
+          entries: Record<string, { bytes: number; output: string }>;
+        }
+      ).entries;
+      expect(entries["a.png"]?.output).not.toBe(entries["b.png"]?.output);
+      expect(result.written).toBe(2);
+      expect(result.skipped).toBe(0);
+      expect(result.standaloneDedupe).toMatchObject({
+        bypassReason: "assets.deduplicateStandalone=false",
+        outputs: 2,
+        skippedJobs: 0,
+        sources: 2,
+      });
+      expect(result.standaloneDedupe?.logicalBytes).toBe(result.standaloneDedupe?.physicalBytes);
+      expect(lines.join("\n")).toContain("bypass=assets.deduplicateStandalone=false");
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("rejects a non-boolean deduplicateStandalone through the assets config path", async () => {
+    await expect(
+      compileAssets({
+        config: { deduplicateStandalone: "no" } as unknown as IAssetSourceConfig,
+      }),
+    ).rejects.toThrow(/TN_ASSETS_CONFIG_INVALID: assets\.deduplicateStandalone must be a boolean/u);
+  });
+
+  it("reads no source file for grouping in a unique-only project (AC-2)", async () => {
+    const root = await makeTempDir("threenative-standalone-unique-reads-");
+    await writeCopy(root, "one.png", standalonePng(16));
+    await writeCopy(root, "two.png", rgbaPng({ height: 24, width: 24 }));
+    const base = { audio: "none", models: "none", textures: "none" } as const;
+    const measure = async (config: Record<string, unknown>): Promise<number> => {
+      await rm(path.join(root, "public"), { force: true, recursive: true });
+      sourceReadProbe.count = 0;
+      sourceReadProbe.root = root;
+      try {
+        const result = await compileAssets({ config: { ...base, ...config }, cwd: root });
+        expect(result.standaloneDedupe).toMatchObject({ outputs: 2, sources: 2 });
+        return sourceReadProbe.count;
+      } finally {
+        sourceReadProbe.root = undefined;
+      }
+    };
+    const deduplicated = await measure({});
+    const bypass = await measure({ deduplicateStandalone: false });
+    expect(deduplicated).toBe(2);
+    expect(deduplicated).toBe(bypass);
+  });
 });

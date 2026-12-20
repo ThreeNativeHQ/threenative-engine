@@ -146,7 +146,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   #warden: Warden | undefined;
   #block: Block | undefined;
   #chests: Chest[] = [];
-  #post: ReturnType<typeof setupPost> | undefined;
 
   /**
    * Both places are built here, and everything a scenario can place is registered here:
@@ -320,8 +319,10 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
       isMobile(),
+      { sceneResources: ctx.sceneResources },
     );
-    this.#post = setupPost(ctx.renderer, ctx.scene, ctx.camera, {
+    setupPost(ctx.renderer, ctx.scene, ctx.camera, {
+      sceneResources: ctx.sceneResources,
       godraysLight: lighting.key,
       gpuClass: ctx.renderer.gpuClass?.class,
       mobile: isMobile(),
@@ -357,12 +358,14 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       spark: ctx.add(new GPUParticles3D(EFFECTS.spark())),
       wisp: ctx.add(new GPUParticles3D(EFFECTS.wisp())),
     };
+    // Scratch vectors: the native compiler (ScriptW) takes a burst's origin and direction as Vector3.
+    const burstDirection = new Vector3();
     const burst = (kind: keyof typeof BURSTS, at: Vector3): void => {
       const { count, emitter, shape } = BURSTS[kind];
       emitters[emitter].emitParticle({
         count,
-        direction: { x: shape[0], y: shape[1], z: shape[2] },
-        origin: { x: at.x, y: at.y, z: at.z },
+        direction: burstDirection.set(shape[0], shape[1], shape[2]),
+        origin: at,
       });
     };
     ctx.entities.add("effects", {
@@ -1042,8 +1045,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   }
 
   override exit(ctx: GameCtx): void {
-    this.#post?.dispose();
-    this.#post = undefined;
     this.#dummies = [];
     this.#mosslings = [];
     this.#flickers = [];

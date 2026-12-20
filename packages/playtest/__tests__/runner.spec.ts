@@ -9,6 +9,7 @@ import {
   loadPlaytestScenario,
   PLAYTEST_PROTOCOL_LIMITS,
   PLAYTEST_PROTOCOL_VERSION,
+  PLAYTEST_STARTUP_READY_TIMEOUT_MS,
   type IPlaytestObservationSnapshot,
   type IPlaytestScenario,
 } from "../src/index.js";
@@ -18,6 +19,7 @@ import type { IPlaytestReport } from "../src/report.js";
 import type { IStandalonePlaytestConfig } from "../src/runner/config.js";
 import { exitCodeForReport } from "../src/runner/cli.js";
 import {
+  batchScenarioUsesPointerLook,
   boundedTeardownStep,
   advanceFixedStep,
   buildReport,
@@ -2183,6 +2185,26 @@ test("an ordinary navigation failure is not retried and is not relabelled", asyn
   expect(goto).toHaveBeenCalledTimes(1);
 });
 
+test("a declared software adapter gives page navigation the startup readiness budget", async () => {
+  const goto = vi.fn(async () => {
+    throw new Error("net::ERR_CONNECTION_REFUSED at http://127.0.0.1:5173");
+  });
+  const page = {
+    goto,
+    waitForLoadState: vi.fn(async () => undefined),
+  } as unknown as Page;
+
+  await expect(openPageAndConnectBridge(
+    page,
+    { ...CONFIG, allowSoftwareAdapter: true, timeoutMs: 15_000 },
+    scenario(undefined),
+  )).rejects.toThrow("ERR_CONNECTION_REFUSED");
+  expect(goto).toHaveBeenCalledWith(
+    CONFIG.url,
+    expect.objectContaining({ timeout: PLAYTEST_STARTUP_READY_TIMEOUT_MS }),
+  );
+});
+
 test("a renderer crash is reported as a crash, not as an unexplained runner error", () => {
   const destroyed = new Error("page.evaluate: Execution context was destroyed, most likely because of a navigation");
 
@@ -2324,4 +2346,26 @@ test("a signal requests shared managed-server cleanup before exiting", async () 
 
   expect(teardown).toHaveBeenCalledWith(true);
   expect(events).toEqual(["teardown:true", "teardown-settled", "exit-code:2", "exit:2"]);
+});
+
+
+test("a batch keeps pointer-lock look scenarios out of the parallel pool", () => {
+  const scenario = (steps: readonly unknown[]) =>
+    ({ steps }) as unknown as Pick<IPlaytestScenario, "steps">;
+  expect(
+    batchScenarioUsesPointerLook(
+      scenario([
+        { at: { x: 640, y: 360 }, kind: "click" },
+        { kind: "input", pointerPosition: { x: 0.9, y: 0.5 } },
+      ]),
+    ),
+  ).toBe(true);
+  expect(
+    batchScenarioUsesPointerLook(scenario([{ at: { x: 640, y: 360 }, kind: "click" }])),
+  ).toBe(false);
+  expect(
+    batchScenarioUsesPointerLook(
+      scenario([{ kind: "input", pointerPosition: { x: 0.5, y: 0.5, buttons: 1 } }]),
+    ),
+  ).toBe(false);
 });

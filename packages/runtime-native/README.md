@@ -316,3 +316,4 @@ playing the signed release on a 16 KB Android emulator or device.
 - [Repository](https://github.com/ThreeNativeHQ/threenative)
 - [MIT License](https://github.com/ThreeNativeHQ/threenative/blob/main/LICENSE)
 - Start a project with `pnpm create threenative my-game`.
+- Questions and feedback: [Discord](https://discord.gg/mWxTQByxFR)

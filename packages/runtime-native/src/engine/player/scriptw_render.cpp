@@ -39,13 +39,15 @@ extern "C" tn_handle_t bind_handle(double id);
 
 using namespace tn::engine;
 
-// The two qualification surfaces are fixed for the lifetime of the player.
+// The surface is fixed for the lifetime of the player: any 16:9 size, as a playtest viewport asks.
 extern "C" uint32_t playerSurfaceSize() {
     const char* mode = flags::read<flags::ScriptwWindow>();
     if (!mode) return 128;
-    if (!std::strcmp(mode, "1920x1080")) return 1920;
-    if (!std::strcmp(mode, "1280x720")) return 1280;
-    std::fprintf(stderr, "TN_SCRIPTW_WINDOW expects 1920x1080 or 1280x720\n");
+    unsigned width = 0, height = 0;
+    char tail = 0;
+    if (std::sscanf(mode, "%ux%u%c", &width, &height, &tail) == 2 && width >= 64 && width <= 16384 &&
+        width % 16 == 0 && height == width * 9 / 16) return width;
+    std::fprintf(stderr, "TN_SCRIPTW_WINDOW expects a 16:9 WIDTHxHEIGHT with WIDTH a multiple of 16, got %s\n", mode);
     std::exit(2);
 }
 extern "C" uint32_t playerSurfaceHeight() {
@@ -78,11 +80,16 @@ static std::vector<uint8_t> readBeside(const std::string& model, const std::stri
     const char* root = flags::read<flags::PlayerAssets>();
     if (!root || uri.empty() || uri.starts_with('/') || uri.find("://") != std::string::npos ||
         uri.find('\\') != std::string::npos) return {};
-    const auto separator = model.find_last_of('/');
-    const std::string directory = separator == std::string::npos ? std::string{} : model.substr(0, separator + 1);
+    // A site-absolute model URL (/village/houses.glb) names the asset root, as the web serves it.
+    const std::string_view path = std::string_view(model).substr(model.find_first_not_of('/') == std::string::npos ? model.size() : model.find_first_not_of('/'));
+    const auto separator = path.find_last_of('/');
+    const std::string directory = separator == std::string::npos ? std::string{} : std::string(path.substr(0, separator + 1));
     const auto relative = std::filesystem::path(directory + uri).lexically_normal();
     if (relative.empty() || relative.has_root_path() || *relative.begin() == "..") return {};
     std::FILE* file = std::fopen((std::filesystem::path(root) / relative).c_str(), "rb");
+    // A model loaded by its source URL (assets/x.glb, see host.c) reads its cooked images beside x.glb.
+    if (!file && *relative.begin() == "assets")
+        file = std::fopen((std::filesystem::path(root) / relative.lexically_relative("assets")).c_str(), "rb");
     if (!file) return {};
     std::vector<uint8_t> data;
     uint8_t chunk[65536];
@@ -104,14 +111,16 @@ extern "C" double playerDecodeModel(const uint8_t* bytes, size_t size, const uin
     auto model = gltf::load({bytes, size}, options);
     if (!model.error.empty()) throw std::runtime_error(model.error);
     if (!model.scene) throw std::runtime_error("missing default scene");
-    bool undecoded = false;
+    std::string undecoded;
     model.scene->traverse([](Object3D& object, void* result) {
         auto* mesh = dynamic_cast<Mesh*>(&object);
         if (!mesh || !mesh->material) return;
         for (const auto& [slot, map] : mesh->material->maps)
-            if (map && !map->hasImage()) *static_cast<bool*>(result) = true;
+            if (map && !map->hasImage() && static_cast<std::string*>(result)->empty())
+                *static_cast<std::string*>(result) = slot + " on " + object.name;
     }, &undecoded);
-    if (undecoded) throw std::runtime_error("TN_NATIVE_GLTF_IMAGE_UNSUPPORTED");
+    if (!undecoded.empty())
+        throw std::runtime_error("TN_NATIVE_GLTF_IMAGE_UNSUPPORTED " + modelPath + ": " + undecoded);
     pendingClips = std::move(model.animations);
     return playerAdopt(tn::abi::shareObject(tn_context(), "Group", model.scene));
 } catch (const std::exception& error) {
@@ -238,6 +247,10 @@ struct Desktop {
             return;
         }
         SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "x11");
+#ifdef TN_SCRIPTW_WEB_UI
+        // As the V8 player: the web view attaches to an X11 surface, so GTK takes X11 too.
+        setenv("GDK_BACKEND", "x11", 1);
+#endif
         if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) throw std::runtime_error(SDL_GetError());
         const auto size = playerSurfaceSize();
         SDL_WindowFlags flags = SDL_WINDOW_VULKAN;
@@ -249,6 +262,11 @@ struct Desktop {
             if (mode && mode->w == static_cast<int>(size) && mode->h == static_cast<int>(playerSurfaceHeight()))
                 flags |= SDL_WINDOW_FULLSCREEN;
         }
+        // TN_PLAYER_FULLSCREEN, as the V8 player reads it (run.cpp): the launcher sets it from
+        // `display.fullscreen`, and --fullscreen or --windowed override it.
+        if (const char* full = flags::read<flags::PlayerFullscreen>();
+            full && (std::strcmp(full, "1") == 0 || std::strcmp(full, "on") == 0))
+            flags |= SDL_WINDOW_FULLSCREEN;
         window = SDL_CreateWindow("ThreeNative Scriptw", size, playerSurfaceHeight(), flags);
         if (!window) throw std::runtime_error(SDL_GetError());
         if (flags & SDL_WINDOW_FULLSCREEN) SDL_SyncWindow(window);
@@ -264,8 +282,15 @@ struct Desktop {
 #ifdef TN_SCRIPTW_HUD
         mystral::platform::setUiOverlayWindow(window);
         const char* dir = flags::read<flags::ScriptwUi>();
+#ifdef TN_SCRIPTW_WEB_UI
+        // PRD-1003: the game's own web UI in the WebKit overlay the V8 player uses, fed tn:state frames.
+        if (!dir || !mystral::platform::attachDesktopUiOverlay(dir))
+            throw std::runtime_error("TN_SCRIPTW_HUD_ATTACH");
+        hudActive = true;
+#else
         if (!dir || !mystral::platform::attachDesktopCssUi(dir))
             throw std::runtime_error("TN_SCRIPTW_HUD_ATTACH");
+#endif
         if (tn_css_ui_backdrop(playerBackdrop) != 1)
             throw std::runtime_error("TN_SCRIPTW_HUD_BACKDROP");
 #endif
@@ -442,14 +467,17 @@ static std::vector<uint8_t> readPixels(RenderTarget* target, uint32_t x, uint32_
     };
     const auto status = target ? readRenderTarget(*target, x, y, width, height, done) :
                         presented ? renderer.readPresented(done) : renderer.readPixels(done);
-    if (status != GpuStatus::Ok)
+    if (status != GpuStatus::Ok) {
+        std::fprintf(stderr, "TN_SCRIPTW_READBACK: status=%d target=%p presented=%d\n", int(status), (void*)target, presented ? 1 : 0);
         return {};
+    }
     // Bounded by a deadline, never by a sleep (native_engine_no_blocking_waits): the copy lands on a later drain.
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     while (!capture->done && std::chrono::steady_clock::now() < deadline) {
         renderer.poll();
         events.drain();
     }
+    if (!capture->done) std::fprintf(stderr, "TN_SCRIPTW_READBACK: timeout target=%p\n", (void*)target);
     return std::move(capture->pixels);
 }
 
@@ -519,10 +547,22 @@ static uint32_t draw(double sceneId, double cameraId, bool warmup, RenderTarget*
         return 1;
     }
     renderer.setGpuTimerSourceFrame(meter.frame);
-    if (!database.render(renderer, *static_cast<Object3D*>(scene->ptr.get()), *static_cast<Camera*>(camera->ptr.get()),
-                         {0, 0, 0, 1}) ||
-        !renderer.lastFrame().draws)
+    uint64_t result = 0;
+    const auto renderDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    do {
+        result = database.render(renderer, *static_cast<Object3D*>(scene->ptr.get()), *static_cast<Camera*>(camera->ptr.get()), {0, 0, 0, 1});
+        if (result || !renderer.environmentPending()) break;
+        renderer.poll();
+        events.drain();
+        if (std::chrono::steady_clock::now() >= renderDeadline)
+            throw std::runtime_error("environment bake timed out");
+    } while (true);
+    if (!result || !renderer.lastFrame().draws) {
+        std::fprintf(stderr, "TN_SCRIPTW_RENDER: empty result=%llu draws=%u\n",
+                     static_cast<unsigned long long>(result), renderer.lastFrame().draws);
+        for (const auto& d : renderer.diagnostics()) std::fprintf(stderr, "  %s\n", d.c_str());
         return 0;
+    }
 
     // Match V8Game::frameDrawn. An asynchronous resolve during swap belongs to the next draw.
     const bool timed = meter.gpu && renderer.gpuSamples() && meter.frame >= renderer.gpuSourceFrame();
@@ -532,16 +572,17 @@ static uint32_t draw(double sceneId, double cameraId, bool warmup, RenderTarget*
     lastWorldPass[7] = double(renderer.pipelines().compiles());
     if (desktop().presenter) return 1;
     const auto pixels = readPixels(nullptr, 0, 0, size, playerSurfaceHeight());
-    if (pixels.size() != size * playerSurfaceHeight() * 4)
+    if (pixels.size() != size * playerSurfaceHeight() * 4) {
+        std::fprintf(stderr, "TN_SCRIPTW_READBACK: got=%zu want=%zu size=%u height=%u draws=%u\n",
+                     pixels.size(), size_t(size) * playerSurfaceHeight() * 4, size, playerSurfaceHeight(), renderer.lastFrame().draws);
         return 0;
-    // A clear-only frame has a checksum too. Require visible variation for this first-tick probe.
-    bool varied = false;
-    uint32_t hash = 2166136261u;
-    for (size_t i = 0; i < pixels.size(); ++i) {
-        varied |= pixels[i] != pixels[i % 4];
-        hash = (hash ^ pixels[i]) * 16777619u;
     }
-    return varied ? hash : 0;
+    // A loading cover or fade-to-black is a uniform frame, not a failed draw: the headless loop
+    // requires a non-zero checksum, so return one rather than rejecting the frame.
+    uint32_t hash = 2166136261u;
+    for (size_t i = 0; i < pixels.size(); ++i)
+        hash = (hash ^ pixels[i]) * 16777619u;
+    return hash == 0 ? 1 : hash;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "TN_SCRIPTW_RENDER: %s\n", error.what());
     return 0;
@@ -553,6 +594,25 @@ extern "C" uint32_t playerCompileIn(double rootId, double cameraId, double scene
     return draw(rootId, cameraId, true, nullptr, sceneId);
 }
 extern "C" uint32_t playerRender(double sceneId, double cameraId) { return draw(sceneId, cameraId, false); }
+
+// core's transparent canvas layer (a canvas HUD) over this frame's output, as v8_main.cpp drawOverlay
+// draws it: its own renderer and database, no clear, no post, no tone curve.
+extern "C" uint32_t playerRenderOverlay(double sceneId, double cameraId) try {
+    auto* scene = tn::abi::objectOf(bind_handle(sceneId));
+    auto* camera = tn::abi::objectOf(bind_handle(cameraId));
+    if (!scene || !tn::binding::isObject3DClass(scene->cls) || !camera || camera->cls != "OrthographicCamera") return 0;
+    auto& renderer = playerRenderer().renderer;
+    if (!renderer.outputColorView()) return 0;
+    static RenderDatabase overlayDatabase;
+    Renderer& target = renderer.overlayRenderer();
+    Renderer::PresentScope present(target, renderer.outputColorView(), WGPUTextureFormat_RGBA8Unorm);
+    overlayDatabase.render(target, *static_cast<Object3D*>(scene->ptr.get()), *static_cast<Camera*>(camera->ptr.get()), {0, 0, 0, 0});
+    for (const auto& diagnostic : overlayDatabase.diagnostics()) std::fprintf(stderr, "TN_SCRIPTW_OVERLAY: %s\n", diagnostic.c_str());
+    return 1;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "TN_SCRIPTW_OVERLAY: %s\n", error.what());
+    return 0;
+}
 
 extern "C" uint32_t playerDrawTarget(double targetId, double rootId, double cameraId) try {
     auto* target = targetOf(targetId);
@@ -574,6 +634,18 @@ extern "C" uint32_t playerOutput(double mapping, double exposure, double customI
     return 1;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "TN_NATIVE_OUTPUT: %s\n", error.what());
+    return 0;
+}
+
+// three's RenderPipeline / renderer.setOutputNode on the main player renderer.
+extern "C" uint32_t playerSetPostGraph(double graphId) try {
+    if (!(graphId >= 0 && graphId <= 9007199254740991. && graphId == std::floor(graphId))) return 0;
+    auto graph = graphId ? tn::abi::tslNode(tn_context(), static_cast<uint64_t>(graphId)) : shader::graph::Node{};
+    if (graphId && !graph) return 0;
+    playerRenderer().renderer.setPostGraph(graph);
+    return 1;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "TN_NATIVE_POST_GRAPH: %s\n", error.what());
     return 0;
 }
 
@@ -875,6 +947,31 @@ extern "C" int32_t playerHudSetFullscreen(bool enabled) {
 
 extern "C" int tn_css_ui_canvas(uint32_t id, uint32_t width, uint32_t height, const uint8_t* pixels, size_t size);
 extern "C" int tn_css_ui_canvas_pointer(uint32_t kind, float x, float y, uint32_t button);
+#ifdef TN_SCRIPTW_WEB_UI
+// The WebKit page paints its own canvases and backdrop; the native-css hooks have nothing to do.
+extern "C" int tn_css_ui_backdrop(int (*)(uint8_t*, size_t)) { return 1; }
+extern "C" int tn_css_ui_canvas(uint32_t, uint32_t, uint32_t, const uint8_t*, size_t) { return 1; }
+extern "C" int tn_css_ui_canvas_pointer(uint32_t, float, float, uint32_t) { return 0; }
+// The game posts tn:state frames and reads tn:intent / tn:ready frames back, as core's UI bridge does.
+extern "C" uint32_t playerWebUi(const uint8_t* bytes, size_t length) {
+    if (!bytes || !length || std::memchr(bytes, 0, length)) return 0;
+    return mystral::platform::postUiMessage(std::string(reinterpret_cast<const char*>(bytes), length)) ? 1 : 0;
+}
+extern "C" int32_t playerWebUiTake(uint8_t* out, size_t capacity) {
+    static std::string held;
+    // The host's own frames stay here, as in the V8 player: hit regions decide which clicks the
+    // page gets, so a page whose regions never land here can never be clicked.
+    while (held.empty()) {
+        if (!mystral::platform::takeUiMessage(held)) return -1;
+        if (mystral::platform::applyUiHitRegionsFrame(held) || mystral::platform::applyUiFullscreenFrame(held)) held.clear();
+    }
+    if (held.size() > capacity) return -static_cast<int32_t>(held.size()) - 2;
+    std::memcpy(out, held.data(), held.size());
+    const auto size = static_cast<int32_t>(held.size());
+    held.clear();
+    return size;
+}
+#endif
 
 // A first paint and its CSS element can arrive together. Hold each raster
 // until the batch has mounted the element in the CSS document.
@@ -1061,8 +1158,35 @@ extern "C" uint32_t playerPresent() try {
     if (app.hudActive) {
         mystral::platform::pumpUiOverlay();
         mystral::platform::UiOverlayFrame ui;
+#ifdef TN_SCRIPTW_WEB_UI
+        // WebKit paints on its own thread: compose its newest frame when there is one, as V8 does.
+        static uint64_t uiCounter = 0, readyCounter = 0;
+        static bool armed = false, revealed = false;
+        static std::chrono::steady_clock::time_point readyAt;
+        if (mystral::platform::uiOverlayFrame(ui)) {
+            playerRenderer().renderer.setOverlay(ui.pixels, ui.width, ui.height, ui.counter, ui.stride, !ui.isRgba);
+            uiCounter = ui.counter;
+        }
+        // On the web the page is the first paint, so the world never shows without its UI. Hold the
+        // window until the page has said tn:ready and a frame painted after that is composed. The
+        // 500 ms fallback keeps a page that paints nothing new from holding the window forever.
+        if (!revealed) {
+            const auto now = std::chrono::steady_clock::now();
+            if (!armed && mystral::platform::uiReadyIntentReceived()) {
+                armed = true;
+                readyCounter = uiCounter;
+                readyAt = now;
+            }
+            revealed = armed && (uiCounter > readyCounter || now - readyAt > std::chrono::milliseconds(500));
+            if (!revealed) {
+                SDL_Delay(4);
+                return 1;
+            }
+        }
+#else
         if (!mystral::platform::uiOverlayFrame(ui)) return 0;
         playerRenderer().renderer.setOverlay(ui.pixels, ui.width, ui.height, ui.counter, ui.stride, !ui.isRgba);
+#endif
     }
 #endif
     if (!app.presenter->begin(frame)) return 0;

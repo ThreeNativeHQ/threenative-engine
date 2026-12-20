@@ -37,6 +37,60 @@ int main() {
     require(!readyBoundary.observe(true, 4), "new ready observation rearms the boundary");
     require(readyBoundary.observe(true, 5), "later present crosses first-playable boundary");
     require(!readyBoundary.observe(true, 6), "first-playable boundary is emitted exactly once");
+    {
+        // Dawn's device blob cache: many key/value entries, one envelope payload. PRD-368.
+        PipelineBlobCache blob;
+        const std::string key = "pipeline-key", value = "compiled-bytes";
+        blob.store(key.data(), key.size(), value.data(), value.size());
+        require(blob.load(key.data(), key.size(), nullptr, 0) == 0 && blob.stores() == 0, "a disarmed blob cache neither stores nor serves");
+        blob.arm(true);
+        require(blob.load(key.data(), key.size(), nullptr, 0) == 0 && blob.misses() == 1, "an unknown key is a counted miss");
+        blob.store(key.data(), key.size(), value.data(), value.size());
+        require(blob.stores() == 1, "an armed blob cache stores");
+        require(blob.load(key.data(), key.size(), nullptr, 0) == value.size(), "the size query reports the stored value");
+        std::string copy(value.size(), '\0');
+        require(blob.load(key.data(), key.size(), copy.data(), copy.size()) == value.size() && copy == value, "the copy returns the stored bytes");
+        require(blob.hits() == 1, "one served entry is one hit, not two calls");
+        std::string small(3, '\0');
+        require(blob.load(key.data(), key.size(), small.data(), small.size()) == 0, "a mismatched buffer is never overrun");
+        const auto payload = blob.encode();
+        PipelineBlobCache restarted;
+        restarted.arm(true);
+        require(restarted.decode(payload) && restarted.bytes() == blob.bytes(), "a relaunch decodes every entry");
+        require(restarted.load(key.data(), key.size(), copy.data(), copy.size()) == value.size() && restarted.hits() == 1, "a relaunch serves the persisted entry");
+        for (size_t cut : {size_t(0), size_t(7), payload.size() - 1}) {
+            PipelineBlobCache truncated; truncated.arm(true);
+            require(!truncated.decode({payload.begin(), payload.begin() + static_cast<long>(cut)}) && truncated.bytes() == 0, "a truncated payload is rejected and leaves the cache empty");
+        }
+        auto trailing = payload; trailing.push_back(0);
+        auto counted = payload; counted[0] = 2;
+        auto stretched = payload; stretched[8] = 0xff; stretched[15] = 0x7f;
+        for (const auto* bad : {&trailing, &counted, &stretched}) {
+            PipelineBlobCache malformed; malformed.arm(true);
+            malformed.store(key.data(), key.size(), value.data(), value.size());
+            require(!malformed.decode(*bad) && malformed.bytes() == 0, "a malformed payload is rejected and leaves the cache empty");
+        }
+        blob.reset();
+        require(blob.armed() && blob.bytes() == 0 && blob.hits() == 0 && blob.misses() == 0 && blob.stores() == 0,
+                "reset clears every entry and counter and keeps the armed state");
+        require(blob.load(key.data(), key.size(), nullptr, 0) == 0, "a reset cache serves nothing");
+        PipelineBlobCache bounded; bounded.arm(true);
+        const std::string huge(kPipelineCacheMaxBytes, 'x');
+        bounded.store(key.data(), key.size(), huge.data(), huge.size());
+        require(bounded.stores() == 0 && bounded.encode().size() <= kPipelineCacheMaxBytes, "the payload stays inside the storage bound");
+        PipelineBlobCache shared; shared.arm(true);
+        std::vector<std::thread> writers;
+        for (int index = 0; index < 4; ++index) writers.emplace_back([&shared, index] {
+            for (int entry = 0; entry < 100; ++entry) {
+                const std::string k = std::to_string(index) + ":" + std::to_string(entry);
+                shared.store(k.data(), k.size(), k.data(), k.size());
+                shared.load(k.data(), k.size(), nullptr, 0);
+            }
+        });
+        for (auto& writer : writers) writer.join();
+        PipelineBlobCache reread; reread.arm(true);
+        require(shared.stores() == 400 && reread.decode(shared.encode()) && reread.bytes() == shared.bytes(), "concurrent compiler threads store every entry");
+    }
 #ifndef _WIN32
     char temporary[] = "/tmp/tn-pipeline-cache-XXXXXX";
     char* made = mkdtemp(temporary);

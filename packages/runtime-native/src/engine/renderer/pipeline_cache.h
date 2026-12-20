@@ -27,19 +27,31 @@ namespace tn::engine {
 /** A nonblocking compile result; only renderer-thread poll/get observes a worker's completion. */
 class PipelineCompilation {
 public:
+    enum class Outcome : uint8_t { Pending, Created, Refused, Cancelled };
+    explicit PipelineCompilation(uint64_t requestId = 0) : requestId_(requestId) {}
     ~PipelineCompilation();
     bool ready() const { return status_.load(std::memory_order_acquire) != 0; }
     /** Throws if still pending or refused; never waits on the game thread. */
     WGPURenderPipeline get() const;
+    /** The request that initiated this compile; retained through cancellation and retry. */
+    uint64_t requestId() const { return requestId_; }
+    /** How the record settled; Pending until complete. */
+    Outcome outcome() const { return outcome_.load(std::memory_order_acquire); }
+    /** True when a synchronous draw fulfilled this speculative request. */
+    bool retried() const { return retried_.load(std::memory_order_acquire); }
 private:
     friend class PipelineCache;
-    void complete(WGPURenderPipeline pipeline, const std::string& error = {}, bool replace = false);
+    void complete(WGPURenderPipeline pipeline, const std::string& error = {}, bool replace = false, bool cancelled = false);
+    void cancel(const std::string& error) { complete(nullptr, error, false, true); }
 #ifndef __EMSCRIPTEN__
     std::mutex completionMutex_;  // publication only; GPU creation never holds this lock
 #endif
     WGPURenderPipeline pipeline_ = nullptr;
     std::string error_;
     std::atomic<int> status_{0};
+    uint64_t requestId_ = 0;
+    std::atomic<Outcome> outcome_{Outcome::Pending};
+    std::atomic<bool> retried_{false};
 };
 
 /** What a render pipeline depends on besides its shaders. */
@@ -202,6 +214,7 @@ private:
     std::unordered_map<IdKey, WGPURenderPipeline, IdKeyHash> byId_;  // aliases of pipelines_, never owners
     std::atomic<uint64_t> compiles_{0};  // read by the game thread while the render thread encodes
     uint64_t textLookups_ = 0;
+    uint64_t nextRequestId_ = 1;
 };
 
 /**

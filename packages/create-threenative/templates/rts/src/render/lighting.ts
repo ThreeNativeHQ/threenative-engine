@@ -3,6 +3,7 @@
 //
 // One sun. The sky image in `sky.ts` is the fill light — its environment reaches every face the
 // sun misses — so there is no hemisphere or ambient light stacked on top to flatten the frame.
+import type { ISceneResourceOptions } from "@threenative/core";
 import {
   type Camera,
   Color,
@@ -32,7 +33,12 @@ export interface ISun {
   readonly follow: (x: number, z: number, camera: Camera) => void;
 }
 
-export function setupLighting(scene: Scene, renderer: ShadowRenderer, mobile = false): ISun {
+export function setupLighting(
+  scene: Scene,
+  renderer: ShadowRenderer,
+  mobile = false,
+  options: ISceneResourceOptions = {},
+): ISun {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
 
@@ -67,6 +73,28 @@ export function setupLighting(scene: Scene, renderer: ShadowRenderer, mobile = f
   const target = new Object3D();
   scene.add(target);
   key.target = target;
+  if (options.sceneResources !== undefined) {
+    const disposeFill = fill.dispose.bind(fill);
+    fill.dispose = options.sceneResources.own(
+      "lighting",
+      () => {
+        fill.removeFromParent();
+        disposeFill();
+      },
+      options.ownership,
+    );
+    const disposeKey = key.dispose.bind(key);
+    const keyTarget = key.target;
+    key.dispose = options.sceneResources.own(
+      "lighting",
+      () => {
+        key.removeFromParent();
+        keyTarget.removeFromParent();
+        disposeKey();
+      },
+      options.ownership,
+    );
+  }
   return {
     key,
     follow: (x, z, camera) => {

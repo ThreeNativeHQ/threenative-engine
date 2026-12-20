@@ -1,6 +1,6 @@
 {
   "name": "create-threenative",
-  "version": "0.2.47",
+  "version": "0.2.48",
   "license": "MIT",
   "description": "Scaffold a readable ThreeNative game project.",
   "keywords": [
@@ -35,6 +35,10 @@
     "template-assets",
     "!template-assets/assets/mannequin-combat.glb",
     "!template-assets/assets/player-viewmodel.glb",
+    "!template-assets/realistic-ocean/index.html",
+    "!template-assets/realistic-ocean/preview.js",
+    "!template-assets/realistic-ocean/beach.js",
+    "!template-assets/realistic-ocean/lake.js",
     "template-character-assets.json",
     "agent-docs",
     "agent-files",
@@ -123,6 +127,6 @@
     "@types/estree": "1.0.8"
   },
   "peerDependencies": {
-    "@threenative/assets": ">=0.3.44 <0.4.0"
+    "@threenative/assets": ">=0.3.45 <0.4.0"
   }
 }

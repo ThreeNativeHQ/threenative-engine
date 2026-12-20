@@ -115,9 +115,19 @@ bool Mailbox::answerScreenshot(std::span<const uint8_t> frame, uint32_t width, u
     const std::size_t expected = static_cast<std::size_t>(width) * height * 4;
     if (frame.size() < expected)
         return false; // the readback is still in flight; answer on the next frame
-    if (stbi_write_png(screenshotPath_.c_str(), static_cast<int>(width), static_cast<int>(height), 4, frame.data(),
-                       static_cast<int>(width) * 4) == 0)
+    // The runner reads the capture once its path exists, so the PNG arrives whole, like writeFile's.
+    const std::string temporary = screenshotPath_ + ".tmp";
+    std::error_code renamed;
+    if (stbi_write_png(temporary.c_str(), static_cast<int>(width), static_cast<int>(height), 4, frame.data(),
+                       static_cast<int>(width) * 4) != 0)
+        fs::rename(temporary, screenshotPath_, renamed);
+    else
+        renamed = std::make_error_code(std::errc::io_error);
+    if (renamed) {
+        std::error_code ignored;
+        fs::remove(temporary, ignored);
         std::printf("[Playtest] Native screenshot request failed: %s\n", screenshotPath_.c_str());
+    }
     screenshotPath_.clear();
     answered_ = true;
     return true;

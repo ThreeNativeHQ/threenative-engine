@@ -1,3 +1,4 @@
+import "../../../test-support/project-init.js";
 import {
   AmbientLight,
   BoxGeometry,

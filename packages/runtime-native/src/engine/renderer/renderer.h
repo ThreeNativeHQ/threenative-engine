@@ -718,12 +718,13 @@ public:
     /**
      * From now on a main-pass or post-target draw whose pipeline is not built yet waits for its async compile instead of
      * compiling in the draw (PipelineCache::getOrDefer). Off by default, as three compiles on first draw; the Wasm host
-     * turns it on at core's startup reveal, after compileAsync built what the first frames draw.
+     * turns it on while presentation is held so hidden batches can compile behind the cover.
      */
     void deferUncompiledDraws(bool on) { deferUncompiled_ = on; }
+    bool defersUncompiledDraws() const { return deferUncompiled_; }
     /** Whether the startup cover is gone; a program built behind the cover is precache progress, not late. */
     void setPresentationRevealed(bool on) { revealed_ = on; }
-    /** Whether a program built now lands in a drawn frame: the cover is gone and draws defer (RenderDatabase's idle precache runs then). */
+    /** Whether a program built now lands in a drawn frame: the cover is gone and draws defer. */
     bool precachesAfterReveal() const { return deferUncompiled_ && revealed_; }
     bool postInputsReady() const { return !switchingPost_; }
     /** Pipelines still compiling off the queue: a frame planned while one is pending skipped the draws that need it. */

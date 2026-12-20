@@ -88,7 +88,13 @@ function kitDefaults() {
       return {
         server: {
           watch: {
-            ignored: ["**/artifacts/**", "**/screenshots/**", "**/playtests/**"],
+            ignored: [
+              "**/artifacts/**",
+              "**/captures/**",
+              "**/screenshots/**",
+              "**/playtests/**",
+              "**/proof-artifacts/**",
+            ],
             usePolling: true,
           },
         },

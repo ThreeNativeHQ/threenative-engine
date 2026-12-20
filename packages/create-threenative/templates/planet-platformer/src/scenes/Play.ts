@@ -23,7 +23,6 @@ import {
 } from "../level.js";
 import { emitPlaytestEvent } from "../playtest-events.js";
 import { createPlanetCamera } from "../render/camera.js";
-import { cloudTextures, primeCloudTextures } from "../render/clouds.js";
 import { setupLighting } from "../render/lighting.js";
 import { createLoadingScreen } from "../render/loading.js";
 import { createMaterialLighting } from "../render/materialLighting.js";
@@ -33,7 +32,7 @@ import {
   isWebGLFallbackRenderer,
   materialLightingEnabled,
 } from "../render/quality.js";
-import { setupSky } from "../render/sky.js";
+import { prepareSky, setupSky } from "../render/sky.js";
 import { TouchControls } from "../render/touch-controls.js";
 import { ADRIFT_LIMIT, TOP_SPEED } from "../sim/tuning.js";
 import type { GameState } from "../state.js";
@@ -104,14 +103,14 @@ export class Play extends Scene<GameState> {
   };
 
   #mannequin: IMannequin | undefined;
-  #post: ReturnType<typeof setupPost> | undefined;
   #environmentSample: IEnvironmentSample | undefined;
   #materialLighting: ReturnType<typeof createMaterialLighting> | undefined;
 
   override async load(ctx: GameCtx): Promise<void> {
     // One rig: the hero is the combat mannequin (Quaternius' Universal Animation Library, CC0).
     this.#mannequin = await ctx.assets.model<IMannequin>("mannequin-combat.glb");
-    primeCloudTextures(await ctx.assets.memo("clouds", () => cloudTextures()));
+    // Sky preparation stays behind the generated sky path, which knows which cloud data it needs.
+    await prepareSky(ctx.assets.memo);
     setupSky(ctx.scene, ctx.renderer.softwareAdapter !== undefined);
     this.#environmentSample = await sampleEnvironment(ctx.renderer.raw, ctx.scene, {
       web: getPlatform().runtime === "web",
@@ -132,6 +131,7 @@ export class Play extends Scene<GameState> {
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
       isMobile(),
+      { sceneResources: ctx.sceneResources },
     );
     const materialEnvironment = {
       web: getPlatform().runtime === "web",
@@ -141,7 +141,8 @@ export class Play extends Scene<GameState> {
       software: ctx.renderer.softwareAdapter !== undefined,
     };
     let materialTier: QualityTier = "low";
-    this.#post = setupPost(ctx.renderer, ctx.scene, camera, {
+    setupPost(ctx.renderer, ctx.scene, camera, {
+      sceneResources: ctx.sceneResources,
       onTierChanged: (tier) => {
         materialTier = tier;
         this.#materialLighting?.setEnabled(materialLightingEnabled(tier, materialEnvironment));
@@ -403,8 +404,6 @@ export class Play extends Scene<GameState> {
   override exit(): void {
     this.#materialLighting?.dispose();
     this.#materialLighting = undefined;
-    this.#post?.dispose();
-    this.#post = undefined;
     this.#environmentSample = undefined;
   }
 }

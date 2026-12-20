@@ -489,7 +489,7 @@ export class CoastalScene extends Scene<TerrainState, IPhysicsContext> {
         debug: () => ({ steps: ocean.steps, staleFrames: ocean.staleFrames }),
         dispose: () => {
           water.geometry.dispose();
-          (water.material as MeshStandardMaterial).dispose();
+          water.material.dispose();
         },
       });
     }

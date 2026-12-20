@@ -4,7 +4,7 @@ import type { IPlaytestToneCaptureObservation } from "../tone.js";
 import { advanceFixedStep, completionWindowEnvironment, completionWindowLabel, measureCompletionWindow, sampleFootSlip, samplePathPosition, sampleSightLine, setPointerButtons, setBrowserPointers, type ICompletionWindow, waitFrames, waitWarmupFrames, captureVisualSurface, assertBrowserCaptureNotBlank, runStep, sampleVisualElementBounds, screenshotObservations, sampleAfterTransition } from "./steps.js";
 import type { StepInputState } from "./steps.js";
 import { withPerformanceBudget } from "./buildReport.js";
-import { alignScenarioStartTick, preflightDisplay, acquireRunnerCaptureLock, provideRunDisplay, buildReport, addNonFiniteTransformFailure, addPreflightDiagnostic, isJudgeMarkerRequestFailure } from "./runner-support.js";
+import { alignScenarioStartTick, preflightDisplay, acquireRunnerCaptureLock, provideRunDisplay, buildReport, addNonFiniteTransformFailure, addPreflightDiagnostic, isJudgeMarkerRequestFailure, isSoftwareDeviceLossError } from "./runner-support.js";
 import type { IPageLifecycle } from "./server.js";
 import { stopManagedServer, boundedTeardownStep, settledTeardownValue, assertManagedUrlAvailable, startManagedServer, waitForUrl, openPageAndConnectBridge, pageLifecycleDiagnostic, findFreePort, withPort } from "./server.js";
 import { sampleHud, sampleHudAudit } from "./sampling.js";
@@ -32,6 +32,7 @@ import type {
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { availableParallelism } from "node:os";
 import { PNG } from "pngjs";
 import {
   evaluateRichPlaytestAssertions,
@@ -55,7 +56,7 @@ import { CaptureGuardError, collectRegionalTone } from "../capture.js";
 import { captureWithRetry } from "./capture-retry.js";
 import { chromium, type Browser, type BrowserContext, type CDPSession, type Page } from "playwright";
 
-import { connectPlaytestBridge, PlaytestBridgeError, type IPlaytestBridgeClient } from "./bridgeClient.js";
+import { connectPlaytestBridge, PlaytestBridgeError, softwareAdvanceTimeoutMs, type IPlaytestBridgeClient } from "./bridgeClient.js";
 import { waitForStartupReady } from "./startupReady.js";
 import { recordStartupCover } from "./startupCover.js";
 import {
@@ -93,6 +94,7 @@ import {
   type IRemoteBrowserSession,
 } from "./browserSession.js";
 import { startBrowserCpuProfile, type IBrowserCpuProfile } from "./cpuProfile.js";
+import { browserMemorySample, memoryOutFile, recordMemorySample } from "./memory-probe.js";
 import { browserCpuProcess, cpuWindowLabels, measureCpuWindow, type ICpuWindow } from "./linuxCpuWindow.js";
 import { formatScenarioSummary } from "./scenario-summary.js";
 
@@ -212,6 +214,8 @@ class WorkerGameRelaunch extends Error {}
  */
 export interface IPlaytestBatchSession {
   browser(args: readonly string[] | undefined, headless: boolean | undefined): Promise<Browser>;
+  /** Closes the current browser so the next call launches a fresh process (a stalled software GPU). */
+  restart?(): Promise<void>;
   close(): Promise<void>;
   display: IProvidedDisplay | undefined;
   /** How many Chromium processes the batch launched, for the report and its test. */
@@ -233,26 +237,44 @@ export async function openPlaytestBatchSession(
   const profilesBefore = playwrightProfileDirectories();
   let current: { browser: Browser; key: string } | undefined;
   let launches = 0;
+  // PRD-987: a parallel batch calls this from several scenarios at once. Serialize the calls so a
+  // shared batch still launches one browser; the second caller finds the same key live. Calls with
+  // different flags relaunch as they always did, and only a scenario that is not sharing this
+  // browser (a relaunch with its own measurement flags) can need that mid-batch.
+  let browserQueue: Promise<unknown> = Promise.resolve();
   const closeCurrent = async (): Promise<void> => {
     if (current === undefined) return;
     const closing = current.browser;
     current = undefined;
     await teardownBrowserSession(undefined, undefined, closing, undefined, undefined);
   };
+  const openBrowser = async (
+    args: readonly string[] | undefined,
+    headless: boolean | undefined,
+  ): Promise<Browser> => {
+    const resolved = args === undefined ? undefined : resolveBrowserArguments(args);
+    const key = JSON.stringify([resolved ?? [], headless === true]);
+    if (current?.key === key && current.browser.isConnected()) return current.browser;
+    await closeCurrent();
+    const browser = await launch({
+      ...(resolved === undefined ? {} : { args: resolved }),
+      ...(display === undefined ? {} : { env: display.env }),
+      headless,
+    });
+    launches += 1;
+    current = { browser, key };
+    return browser;
+  };
   return {
-    browser: async (args, headless) => {
-      const resolved = args === undefined ? undefined : resolveBrowserArguments(args);
-      const key = JSON.stringify([resolved ?? [], headless === true]);
-      if (current?.key === key && current.browser.isConnected()) return current.browser;
-      await closeCurrent();
-      const browser = await launch({
-        ...(resolved === undefined ? {} : { args: resolved }),
-        ...(display === undefined ? {} : { env: display.env }),
-        headless,
-      });
-      launches += 1;
-      current = { browser, key };
-      return browser;
+    browser: (args, headless) => {
+      const next = browserQueue.then(() => openBrowser(args, headless));
+      browserQueue = next.catch(() => undefined);
+      return next;
+    },
+    restart: () => {
+      const next = browserQueue.then(() => closeCurrent());
+      browserQueue = next.catch(() => undefined);
+      return next;
     },
     close: async () => {
       await closeCurrent();
@@ -437,8 +459,10 @@ async function runStandalonePlaytestOnce(
   // whenever Linux offers no usable X display), so the wrapper-only preflight advice is
   // muted exactly where provisioning answers it; every other run keeps it.
   const needsPixels = options.remoteBrowser === undefined && (completionLabel !== undefined || activeConfig.headless !== true || requiresPixels(scenario));
-  // A batch browser is shared unless this run measures its own process tree.
+  // A batch browser is shared unless this run measures its own process tree or is the relaunch
+  // that needs the worker-related measurement flags in its own process.
   const sharedBatch = options.batch !== undefined && options.remoteBrowser === undefined && cpuLabels.length === 0 && completionLabel === undefined
+    && options.gameThread === undefined
     && (!needsPixels || options.batch.display !== undefined)
     ? options.batch
     : undefined;
@@ -832,7 +856,7 @@ async function runStandalonePlaytestOnce(
           }
           return;
         }
-        await waitFrames(page, 1);
+        await waitFrames(page, 1, activeConfig.allowSoftwareAdapter === true ? softwareAdvanceTimeoutMs(1) : undefined);
       }
     };
     const pathEntity = scenario.assert?.movement?.pathLength === undefined
@@ -877,7 +901,16 @@ async function runStandalonePlaytestOnce(
       || activeConfig.liveClock === true || !bridge.description.capabilities.includes("runtime.fixedStep")
       ? undefined
       : async (ticks: number) => {
-          await advanceFixedStep(activePage, bridge, ticks, true);
+          await advanceFixedStep(
+            activePage,
+            bridge,
+            ticks,
+            true,
+            undefined,
+            undefined,
+            undefined,
+            activeConfig.allowSoftwareAdapter === true,
+          );
           await samplePathPosition(bridge, pathEntity, pathPositions);
           await sampleSightLine(bridge, sightLine);
         };
@@ -946,6 +979,7 @@ async function runStandalonePlaytestOnce(
         },
         sightLine,
         scenario.drawEvery,
+        activeConfig.allowSoftwareAdapter === true,
       );
       if (movementBaselineSnapshot === undefined && movementNeedsBaseline && movementEntity !== undefined) {
         const candidate = stepSamples.afterStep ?? stepSamples.afterInput;
@@ -983,6 +1017,8 @@ async function runStandalonePlaytestOnce(
           ? await bridge.drainEvents()
           : [];
         labeledSamples.push({ label: step.label, signals, snapshot });
+        const memoryOut = memoryOutFile();
+        if (memoryOut !== undefined) recordMemorySample(memoryOut, await browserMemorySample(step.label, activePage));
       }
       const wantsStepTone = step.label !== undefined && scenario.assert?.tone?.some(({ atStep }) => atStep === step.label) === true;
       if (step.screenshot !== undefined) {
@@ -993,7 +1029,12 @@ async function runStandalonePlaytestOnce(
     }
     timings.stepsMs = Math.round(globalThis.performance.now() - stepsStartedAt);
     timings.simulationMs = Math.round(bridge?.simulationMs?.() ?? 0);
-    const afterSnapshot = await sampleAfterTransition(page, bridge, sampleRequest);
+    const afterSnapshot = await sampleAfterTransition(
+      page,
+      bridge,
+      sampleRequest,
+      activeConfig.allowSoftwareAdapter === true,
+    );
     if (afterSnapshot !== undefined && pathEntity !== undefined) {
       const position = entityPosition(afterSnapshot, pathEntity);
       if (position !== undefined) pathPositions.push(position);
@@ -1118,19 +1159,13 @@ export async function runStandalonePlaytests(
   if (scenarioPaths.length <= 1) {
     return [await runStandalonePlaytestInternal({ ...config, scenarioPath: scenarioPaths[0]! })];
   }
+  const scenarios = await Promise.all(
+    scenarioPaths.map((scenarioPath) => loadPlaytestScenario(config.projectPath, scenarioPath)),
+  );
   if (config.server === undefined) {
-    const batch = await openBatchFor(config, scenarioPaths);
+    const batch = await openBatchFor(config, scenarioPaths, scenarios);
     try {
-      const reports: IStandalonePlaytestReport[] = [];
-      for (const [index, scenarioPath] of scenarioPaths.entries()) {
-        reports.push(await runStandalonePlaytestInternal({
-          ...config,
-          artifactDirectory: batchArtifactDirectory(config.artifactDirectory, scenarioPath, index),
-          scenarioPath,
-          scenarioPaths: undefined,
-        }, { batch }));
-      }
-      return reports;
+      return await runBatchScenarios(config, scenarioPaths, scenarios, batch, undefined);
     } finally {
       await batch.close();
     }
@@ -1138,39 +1173,20 @@ export async function runStandalonePlaytests(
 
   const usesFreePort = config.port === 0;
   const activeConfig = usesFreePort ? await resolveManagedServerConfig(config) : config;
-  const scenarios = [] as IPlaytestScenario[];
-  for (const scenarioPath of scenarioPaths) {
-    scenarios.push(withPerformanceBudget(
-      await loadPlaytestScenario(activeConfig.projectPath, scenarioPath),
-      activeConfig.performanceBudget,
-    ));
-  }
+  const budgeted = scenarios.map((scenario) =>
+    withPerformanceBudget(scenario, activeConfig.performanceBudget),
+  );
   let server: ChildProcess | undefined;
   let batch: IPlaytestBatchSession | undefined;
   try {
     if (!usesFreePort) await assertManagedUrlAvailable(activeConfig.url);
     server = startManagedServer(activeConfig, usesFreePort ? activeConfig.port : undefined);
     await waitForUrl(activeConfig.url, activeConfig.server?.timeoutMs ?? activeConfig.timeoutMs, server);
-    batch = await openBatchFor(activeConfig, scenarioPaths, scenarios);
-    const reports: IStandalonePlaytestReport[] = [];
-    for (const [index, scenarioPath] of scenarioPaths.entries()) {
-      const report = await runStandalonePlaytestInternal({
-        ...activeConfig,
-        artifactDirectory: batchArtifactDirectory(activeConfig.artifactDirectory, scenarioPath, index),
-        scenarioPath,
-        scenarioPaths: undefined,
-      }, { batch, managedServer: server });
-      reports.push(report);
-      // A batch prints one JSON document at the end, and a CI log viewer truncates it — a run of
-      // sixteen scenarios reported `"pass": false` with only the first scenario's report readable,
-      // so the failing one could not be named at all. One line per scenario, to stderr, as each
-      // finishes: the verdict survives truncation and arrives while the run is still going.
-      process.stderr.write(`${JSON.stringify(formatScenarioSummary(report))}\n`);
-    }
-    return reports;
+    batch = await openBatchFor(activeConfig, scenarioPaths, budgeted);
+    return await runBatchScenarios(activeConfig, scenarioPaths, budgeted, batch, server);
   } catch (error) {
     if (!(error instanceof ManagedServerError)) throw error;
-    return scenarios.map((scenario, index) => failureReport({
+    return budgeted.map((scenario, index) => failureReport({
       ...activeConfig,
       artifactDirectory: batchArtifactDirectory(activeConfig.artifactDirectory, scenarioPaths[index]!, index),
       scenarioPath: scenarioPaths[index]!,
@@ -1180,6 +1196,146 @@ export async function runStandalonePlaytests(
     await batch?.close();
     await stopManagedServer(server);
   }
+}
+
+/**
+ * PRD-987: how many scenarios of a `--no-screenshots` batch run at once. The batch already shares
+ * one dev server and one browser, so a bounded pool of scenarios is fresh contexts against the
+ * same processes (`shooter` took 26m serial). A scenario that measures its own process tree,
+ * asserts a performance ceiling, or captures frames stays serial: its numbers or its artifact
+ * would race a sibling's. `TN_PLAYTEST_BATCH_CONCURRENCY` bounds the pool. A software adapter
+ * renders every window on the CPU through one GPU process, so its default is one scenario per two
+ * CPUs: four SwiftShader windows on a 4-vCPU runner starved that process until Chromium disabled
+ * the GPU for the rest of the batch (shooter, run 49657889784).
+ */
+export function standaloneBatchConcurrency(
+  config: IStandalonePlaytestConfig,
+  scenarios: readonly IPlaytestScenario[],
+): number {
+  if (config.captureArtifactScreenshots !== false) return 1;
+  if (
+    scenarios.some(
+      (scenario) =>
+        scenario.assert?.performance !== undefined ||
+        cpuWindowLabels(scenario, "browser", config.liveClock === true).length > 0 ||
+        completionWindowLabel(scenario, "browser", config.liveClock === true) !== undefined,
+    )
+  )
+    return 1;
+  const raw = Number(process.env.TN_PLAYTEST_BATCH_CONCURRENCY);
+  const fallback = config.allowSoftwareAdapter === true ? Math.min(4, Math.max(1, Math.floor(availableParallelism() / 2))) : 4;
+  const requested = Number.isFinite(raw) && raw >= 1 ? Math.floor(raw) : fallback;
+  return Math.max(1, Math.min(requested, scenarios.length));
+}
+
+/** Runs a batch's scenarios through the bounded pool, keeping report order and one summary each. */
+/**
+ * A scenario that clicks to capture the pointer and then feeds relative mouse input needs the
+ * browser's pointer lock to belong to its page. Parallel contexts in one browser compete for that
+ * lock (adventure-look saw the click land in a sibling's focus and the camera never turned), so
+ * these scenarios run serially after the parallel pool, on a freshly launched browser.
+ */
+export function batchScenarioUsesPointerLook(scenario: Pick<IPlaytestScenario, "steps">): boolean {
+  const clicks = scenario.steps.some((step) => step.kind === "click");
+  const relativeMouse = scenario.steps.some((step) => step.pointerPosition !== undefined);
+  return clicks && relativeMouse;
+}
+
+async function runBatchScenarios(
+  config: IStandalonePlaytestConfig,
+  scenarioPaths: readonly string[],
+  scenarios: readonly IPlaytestScenario[],
+  batch: IPlaytestBatchSession,
+  managedServer: ChildProcess | undefined,
+): Promise<IStandalonePlaytestReport[]> {
+  const reports = new Array<IStandalonePlaytestReport>(scenarioPaths.length);
+  const work = scenarioPaths.map((scenarioPath, index) => ({
+    index,
+    scenarioPath,
+    pointerLook: batchScenarioUsesPointerLook(scenarios[index]!),
+  }));
+  const parallel = work.filter((entry) => !entry.pointerLook);
+  const serial = work.filter((entry) => entry.pointerLook);
+  const runScenario = async (index: number, scenarioPath: string): Promise<IStandalonePlaytestReport> => {
+    const scenarioConfig = {
+      ...config,
+      artifactDirectory: batchArtifactDirectory(config.artifactDirectory, scenarioPath, index),
+      scenarioPath,
+      scenarioPaths: undefined,
+    };
+    try {
+      return await runStandalonePlaytestInternal(scenarioConfig, { batch, managedServer });
+    } catch (error) {
+      // A software adapter's lost device can surface as an uncaught page error inside a bridge
+      // call (shooter, run 49657889784). It ended the whole batch before its retries; record it on
+      // this scenario instead, so the serial retry below takes it and the others keep their verdict.
+      const message = error instanceof Error ? error.message : String(error);
+      if (config.allowSoftwareAdapter !== true || !isSoftwareDeviceLossError(message)) throw error;
+      return failureReport(scenarioConfig, scenarios[index]!, {
+        code: "TN_PLAYTEST_SOFTWARE_DEVICE_LOST",
+        fix: { instruction: "Expected on a CPU rasteriser under load; rerun on a hardware adapter before reading any pixels." },
+        message: `The software adapter lost its WebGPU device while the scenario ran: ${message}`,
+        severity: "error",
+      });
+    }
+  };
+  const runOne = async (next: { index: number; scenarioPath: string }): Promise<void> => {
+    const report = await runScenario(next.index, next.scenarioPath);
+    reports[next.index] = report;
+    // A batch prints one JSON document at the end, and a CI log viewer truncates it — a run of
+    // sixteen scenarios reported `"pass": false` with only the first scenario's report readable,
+    // so the failing one could not be named at all. One line per scenario, to stderr, as each
+    // finishes: the verdict survives truncation and arrives while the run is still going.
+    process.stderr.write(`${JSON.stringify(formatScenarioSummary(report))}\n`);
+  };
+  const worker = async (): Promise<void> => {
+    for (let next = parallel.shift(); next !== undefined; next = parallel.shift()) {
+      await runOne(next);
+    }
+  };
+  const concurrency = standaloneBatchConcurrency(config, scenarios);
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, parallel.length) }, () => worker()),
+  );
+  let browserReused = parallel.length > 0;
+  for (const next of serial) {
+    if (browserReused) await batch.restart?.();
+    await runOne(next);
+    browserReused = true;
+  }
+  // SwiftShader under concurrent software contexts occasionally loses its WebGPU adapter for a
+  // single scenario while its GPU process restarts (TN_PLAYTEST_CAPTURE_PROVENANCE_MISSING,
+  // STARTUP_NOT_READY, ENGINE_FALLBACK or SOFTWARE_DEVICE_LOST). Retry those once, serially, on a
+  // freshly launched browser; a hardware run or an ordinary assertion failure is never retried.
+  if (config.allowSoftwareAdapter === true) {
+    for (const [index, report] of reports.entries()) {
+      if (!isSoftwareTransientFailure(report)) continue;
+      const scenarioPath = scenarioPaths[index]!;
+      process.stderr.write(
+        `${JSON.stringify({ softwareRetry: true, scenario: report.scenario, diagnostics: report.diagnostics.map(({ code }) => code) })}\n`,
+      );
+      await batch.restart?.();
+      const retried = await runScenario(index, scenarioPath);
+      reports[index] = retried;
+      process.stderr.write(`${JSON.stringify(formatScenarioSummary(retried))}\n`);
+    }
+  }
+  return reports;
+}
+
+const SOFTWARE_TRANSIENT_DIAGNOSTICS = new Set([
+  "TN_PLAYTEST_CAPTURE_PROVENANCE_MISSING",
+  "TN_PLAYTEST_ENGINE_FALLBACK",
+  "TN_PLAYTEST_SOFTWARE_DEVICE_LOST",
+  "TN_PLAYTEST_STARTUP_NOT_READY",
+]);
+
+function isSoftwareTransientFailure(report: IStandalonePlaytestReport | undefined): boolean {
+  return (
+    report !== undefined &&
+    report.pass !== true &&
+    report.diagnostics.some(({ code }) => SOFTWARE_TRANSIENT_DIAGNOSTICS.has(code))
+  );
 }
 
 /** A batch holds a display only when one of its scenarios draws pixels, exactly as a single run would. */

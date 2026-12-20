@@ -576,6 +576,29 @@ public final class MetadataProbe {
     // Match counts fail closed: a rename or another native on this path breaks loudly here
     // instead of silently testing a stale copy. JNI-backed behavior has its own real-APK proof.
     // MystralActivity calls the streamed-fetch bridge (PRD-979); compile the production class.
+    // MystralActivity also calls the WebSocket bridge (PRD-989): the production class, with stubs
+    // for the two platform types it reads.
+    'android/util/Base64.java': `package android.util;
+
+public final class Base64 {
+  public static final int NO_WRAP = 2;
+  public static String encodeToString(byte[] input, int flags) {
+    return java.util.Base64.getEncoder().encodeToString(input);
+  }
+}
+`,
+    'android/security/NetworkSecurityPolicy.java': `package android.security;
+
+public final class NetworkSecurityPolicy {
+  private static final NetworkSecurityPolicy INSTANCE = new NetworkSecurityPolicy();
+  public static NetworkSecurityPolicy getInstance() { return INSTANCE; }
+  public boolean isCleartextTrafficPermitted(String host) { return false; }
+}
+`,
+    'com/threenative/runtime/TnWebSocket.java': readFileSync(
+      new URL('../android/app/src/main/java/com/mystral/engine/TnWebSocket.java', import.meta.url),
+      'utf8',
+    ),
     'com/threenative/runtime/TnHttpStream.java': readFileSync(
       new URL('../android/app/src/main/java/com/mystral/engine/TnHttpStream.java', import.meta.url),
       'utf8',

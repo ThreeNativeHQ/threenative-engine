@@ -1,3 +1,4 @@
+import "../../../test-support/project-init.js";
 import { BoxGeometry, Mesh, MeshBasicMaterial, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import { Registry } from "../src/entities.js";

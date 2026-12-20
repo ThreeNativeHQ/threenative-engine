@@ -19,7 +19,7 @@
           }
         ],
         "id": "state",
-        "path": "finished"
+        "path": "goalReached"
       },
       {
         "atSteps": [

@@ -4,20 +4,25 @@ import {
   type BufferGeometry,
   CylinderGeometry,
   Group,
+  MeshStandardMaterial,
   PlaneGeometry,
   Quaternion,
   Scene,
   Skeleton,
   SkinnedMesh,
   Vector3,
+  type Vector4,
 } from "three";
-import { MeshStandardNodeMaterial } from "three/webgpu";
+import { Fn, context, instanceIndex, instancedArray, normalize, uint } from "three/tsl";
+import { MeshStandardNodeMaterial, WGSLNodeBuilder } from "three/webgpu";
 import { describe, expect, it, vi } from "vitest";
 import type { IRendererLike } from "../src/renderer.js";
 import {
   MAX_BODY_CAPSULES,
   buildClothAdjacency,
   buildTethers,
+  clothMaskFromBones,
+  clothSettingsFromUserData,
   colourClothConstraints,
   createSkinnedCloth,
   fictitiousAngularVelocity,
@@ -25,6 +30,7 @@ import {
   frameCarry,
   measureBodyCapsules,
   readClothMask,
+  resolveClothOptions,
   skinnedWorldPosition,
 } from "../src/softbody-skinned.js";
 import { SoftBody3D, buildClothTopology } from "../src/softbody.js";
@@ -83,21 +89,25 @@ function character(capeSegments: readonly [number, number] = [4, 6]) {
   chest.position.set(0, 0.4, 0);
   const head = new Bone();
   head.position.set(0, 0.4, 0);
+  // The cape's own bone: what the cloth's pins and free vertices ride, apart from the body's bones.
+  const capeBone = new Bone();
+  capeBone.position.set(0, 0.3, -0.25);
   hips.add(chest);
   chest.add(head);
+  chest.add(capeBone);
   const root = new Group();
   root.add(hips);
   const scene = new Scene();
   scene.add(root);
   root.updateMatrixWorld(true);
-  const skeleton = new Skeleton([hips, chest, head]);
+  const skeleton = new Skeleton([hips, chest, head, capeBone]);
   const bodyGeometry = skin(new CylinderGeometry(0.15, 0.15, 0.4, 24, 6).translate(0, 1.6, 0), 1);
   const body = new SkinnedMesh(bodyGeometry, new MeshStandardNodeMaterial());
   root.add(body);
   body.bind(skeleton);
   const capeGeometry = skin(
     new PlaneGeometry(0.5, 0.8, capeSegments[0], capeSegments[1]).translate(0, 1.4, -0.25),
-    1,
+    3,
   );
   const colour = new Float32Array(capeGeometry.getAttribute("position").count * 3);
   const position = capeGeometry.getAttribute("position");
@@ -107,7 +117,7 @@ function character(capeSegments: readonly [number, number] = [4, 6]) {
   root.add(cape);
   cape.bind(skeleton);
   root.updateMatrixWorld(true);
-  return { scene, root, hips, chest, cape };
+  return { scene, root, hips, chest, capeBone, cape };
 }
 
 describe("skinned SoftBody3D helpers", () => {
@@ -283,11 +293,11 @@ describe("skinned SoftBody3D helpers", () => {
       skin(new CylinderGeometry(0.15, 0.15, 0.4, 24, 6).translate(0, 1.6, 0), 1),
       skin(
         new CylinderGeometry(0.05, 0.05, 0.3, 12, 4).rotateZ(Math.PI / 2).translate(0.55, 1.4, 0),
-        3,
+        4,
       ),
       skin(
         new CylinderGeometry(0.01, 0.01, 0.06, 8, 2).rotateZ(Math.PI / 2).translate(0.75, 1.4, 0),
-        4,
+        5,
       ),
     ];
     for (const geometry of parts) {
@@ -379,6 +389,212 @@ describe("skinnedWorldPosition", () => {
       const expected = cape.applyBoneTransform(v, raw).applyMatrix4(cape.matrixWorld);
       expect(skinnedWorldPosition(cape, v, new Vector3()).distanceTo(expected)).toBeLessThan(1e-6);
     }
+  });
+});
+
+describe("skinned cloth fixes", () => {
+  it("never puts a body capsule on the cloth's own bones, even when another mesh is skinned to them", () => {
+    const { scene, root, capeBone, cape } = character();
+    // An outline shell skinned to the same cape bone, big enough to pass the MinBoneSize and vertex-count rules.
+    const shell = new SkinnedMesh(
+      skin(new CylinderGeometry(0.2, 0.2, 0.6, 24, 6).translate(0, 1.5, -0.25), 3),
+      new MeshStandardNodeMaterial(),
+    );
+    root.add(shell);
+    shell.bind(cape.skeleton);
+    root.updateMatrixWorld(true);
+    const bones = (list: ReadonlyArray<{ readonly bone: unknown }>) => list.map((c) => c.bone);
+    expect(bones(measureBodyCapsules(cape))).toContain(capeBone);
+    expect(bones(measureBodyCapsules(cape, 16, [], 0, new Set([capeBone])))).not.toContain(
+      capeBone,
+    );
+    const cloth = new SoftBody3D(cape, {});
+    scene.add(cloth);
+    expect(cloth.debug()).toMatchObject({ bodyCapsules: 1 }); // the body on the chest; none on CapeL0
+  });
+
+  it("ignores quantised dust weights when it collects pin bones", () => {
+    const { root, hips, chest, capeBone, cape } = character();
+    const dust = Array.from({ length: 10 }, () => {
+      const bone = new Bone();
+      chest.add(bone);
+      return bone;
+    });
+    root.updateMatrixWorld(true);
+    cape.bind(new Skeleton([hips, chest, capeBone, ...dust]));
+    const count = cape.geometry.getAttribute("position").count;
+    const index = cape.geometry.getAttribute("skinIndex");
+    const weight = cape.geometry.getAttribute("skinWeight");
+    for (let v = 0; v < count; v++) {
+      index.setXYZW(v, 2, 3 + (v % dust.length), 0, 0);
+      weight.setXYZW(v, 0.9999, 0.0001, 0, 0);
+    }
+    const half = new Array<number>(count).fill(0.5).map((m, v) => (v < 5 ? 1 : m));
+    expect(() => new SoftBody3D(cape, { cloth: half, bodyColliders: false })).not.toThrow();
+  });
+
+  it("shades the cloth from its simulated surface: the material's normal node reads the particle positions", () => {
+    const { scene, cape } = character();
+    // What GLTFLoader gives.
+    cape.material = new MeshStandardMaterial() as unknown as MeshStandardNodeMaterial;
+    const cloth = new SoftBody3D(cape, { bodyColliders: false });
+    scene.add(cloth);
+    expect((cloth.material as MeshStandardNodeMaterial).normalNode).not.toBeNull();
+    // Build the normal into a kernel: it loops over the particle's triangles and reads the positions buffer.
+    const state = createSkinnedCloth(cape, { bodyColliders: false });
+    const out = instancedArray(1, "vec3");
+    const kernel = Fn(() => {
+      out.element(instanceIndex).assign(normalize(state.normalAt(uint(0))));
+    })().compute(1);
+    const gpu = {
+      contextNode: context(),
+      backend: {
+        capabilities: { getUniformBufferLimit: () => 65_536 },
+        compatibilityMode: false,
+        device: {},
+        utils: {},
+      },
+      hasCompatibility: () => true,
+      hasFeature: () => false,
+      debug: { diagnostics: { keywords: false } },
+    };
+    const builder = new WGSLNodeBuilder(null as never, gpu as never) as unknown as {
+      build(): void;
+      computeShader: string;
+    };
+    Reflect.set(builder, "compute", kernel);
+    builder.build();
+    expect(builder.computeShader).toMatch(/for\s*\(/);
+    expect(builder.computeShader).toMatch(/cross\(/);
+  });
+
+  it("builds a binary cloth mask from bone names: 1 where no ticked bone weighs in, 0 elsewhere", () => {
+    const { chest, capeBone, cape } = character();
+    const weight = cape.geometry.getAttribute("skinWeight");
+    const index = cape.geometry.getAttribute("skinIndex");
+    // Vertex 0 blends chest with 0.4 of the cape bone, vertex 1 carries 1e-4 of dust on the cape bone.
+    index.setXYZW(0, 1, 3, 0, 0);
+    weight.setXYZW(0, 0.6, 0.4, 0, 0);
+    index.setXYZW(1, 1, 3, 0, 0);
+    weight.setXYZW(1, 0.9999, 0.0001, 0, 0);
+    capeBone.name = "CapeL0"; // a glTF always names its bones
+    chest.name = "Chest";
+    const picked = clothMaskFromBones(cape, ["CapeL0"]);
+    expect(picked[0]).toBe(0);
+    expect(picked[1]).toBe(1); // dust does not count
+    expect(picked[2]).toBe(0); // the rest of the cape is skinned to the cape bone
+    expect([...new Set(picked)].sort()).toEqual([0, 1]);
+    expect(clothMaskFromBones(cape, ["Chest"]).every((m) => m === 0 || m === 1)).toBe(true);
+  });
+
+  it("reads the lab's export from userData.tn_cloth when no options are given, or with fromUserData", () => {
+    const { scene, capeBone, cape } = character();
+    capeBone.name = "CapeL0";
+    // The cape's top row hangs from the chest; the rest rides the cape bone.
+    const skinIndex = cape.geometry.getAttribute("skinIndex");
+    const at = cape.geometry.getAttribute("position");
+    for (let v = 0; v < at.count; v++) if (at.getY(v) > 1.79) skinIndex.setX(v, 1);
+    cape.userData.tn_cloth = JSON.stringify({
+      model: "hero.glb",
+      mesh: "Cape",
+      clothBones: ["CapeL0"],
+      clip: "Run",
+      moveSpeed: 3.15,
+      options: { bendStiffness: 0.4, density: 0.5, tethers: 0, bogus: 9, substeps: 3 },
+    });
+    const stored = clothSettingsFromUserData(cape);
+    expect(stored?.options).toEqual({
+      bendStiffness: 0.4,
+      density: 0.5,
+      tethers: false,
+      substeps: 3,
+    });
+    const resolved = resolveClothOptions(cape, undefined);
+    expect(resolved).toMatchObject({
+      bendStiffness: 0.4,
+      density: 0.5,
+      tethers: false,
+      substeps: 3,
+    });
+    expect((resolved.cloth as Float32Array).length).toBe(
+      cape.geometry.getAttribute("position").count,
+    );
+    // Explicit options win, and only fromUserData merges the stored ones in.
+    expect(resolveClothOptions(cape, { fromUserData: true, density: 0.9 })).toMatchObject({
+      bendStiffness: 0.4,
+      density: 0.9,
+    });
+    expect(resolveClothOptions(cape, { density: 0.9 })).toEqual({ density: 0.9 });
+    const cloth = new SoftBody3D(cape, { bodyColliders: false, fromUserData: true });
+    scene.add(cloth);
+    expect(cloth.debug()).toMatchObject({ skinned: true, substeps: 3, maskSource: "array" });
+    // No stored settings: no options is an empty set, but asking for them is an error.
+    cape.userData = {};
+    expect(resolveClothOptions(cape, undefined)).toEqual({});
+    expect(() => resolveClothOptions(cape, { fromUserData: true })).toThrow(/userData\.tn_cloth/);
+    cape.userData.tn_cloth = { options: { friction: 0.3 } }; // an object works as well as a string
+    expect(clothSettingsFromUserData(cape)?.options).toEqual({ friction: 0.3 });
+  });
+
+  it("starts the first step from the pose the character is in then, at rest, not the pose it had at construction", () => {
+    const { root, cape } = character();
+    const cloth = createSkinnedCloth(cape, { bodyColliders: false });
+    const x = cloth.positions.value.array as Float32Array;
+    const built = Float32Array.from(x);
+    // The game places the character after the cloth is built: 2 m sideways, turned a quarter.
+    root.position.set(2, 0, -1);
+    root.rotation.y = Math.PI / 2;
+    root.updateMatrixWorld(true);
+    cloth.step(() => undefined);
+    cape.skeleton.update();
+    const point = new Vector3();
+    const first = cloth.originalToUnique.value.array as Uint32Array;
+    let moved = 0;
+    for (let original = 0; original < first.length; original++) {
+      const unique = first[original] as number;
+      skinnedWorldPosition(cape, original, point);
+      expect(x[unique * 3]).toBeCloseTo(point.x, 5);
+      expect(x[unique * 3 + 1]).toBeCloseTo(point.y, 5);
+      expect(x[unique * 3 + 2]).toBeCloseTo(point.z, 5);
+      moved += Math.abs((built[unique * 3] as number) - point.x);
+    }
+    expect(moved).toBeGreaterThan(1); // the construction pose really was elsewhere
+    // A later step leaves the particles to the solver: it does not re-measure the rest pose.
+    root.position.x += 0.1;
+    root.updateMatrixWorld(true);
+    const before = Float32Array.from(x);
+    cloth.step(() => undefined);
+    expect([...x]).toEqual([...before]);
+  });
+
+  it("puts every particle at rest on the GPU on the first step only, without counting a reset", () => {
+    // On a real GPU the CPU rest copy does not reach buffers the warm-up compute owns; the carry
+    // pass's rest flag is the path reset() proves, so the first step raises it too.
+    const { root, cape } = character();
+    const cloth = createSkinnedCloth(cape, { bodyColliders: false });
+    root.position.set(2, 0, -1);
+    root.updateMatrixWorld(true);
+    cloth.step(() => undefined);
+    expect((cloth.carry.array[3] as Vector4).y).toBe(1);
+    expect(cloth.resets).toBe(0);
+    expect(cloth.lastReset).toBeUndefined();
+    root.position.x += 0.1;
+    root.updateMatrixWorld(true);
+    cloth.step(() => undefined);
+    expect((cloth.carry.array[3] as Vector4).y).toBe(0);
+  });
+
+  it("measures the rest pose from current bone matrices when the bones have not been updated yet", () => {
+    const { root, cape } = character();
+    root.position.x += 3; // moved by the game, no updateMatrixWorld yet: every bone matrix is stale
+    const cloth = createSkinnedCloth(cape, { bodyColliders: false });
+    cape.skeleton.update();
+    const point = new Vector3();
+    const x = cloth.positions.value.array as Float32Array;
+    const unique = (cloth.originalToUnique.value.array as Uint32Array)[0] as number;
+    skinnedWorldPosition(cape, 0, point);
+    expect(x[unique * 3]).toBeCloseTo(point.x, 5);
+    expect(point.x).toBeGreaterThan(2.5);
   });
 });
 

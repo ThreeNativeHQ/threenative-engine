@@ -20,7 +20,6 @@ import { describeDrops, rollDrops } from "../loot/drops.js";
 import { emitPlaytestEvent } from "../playtest-events.js";
 import { hydrateProgress, loadProgress, saveProgress } from "../progress.js";
 import { createDungeonCamera } from "../render/camera.js";
-import { cloudTextures, primeCloudTextures } from "../render/clouds.js";
 import { createDungeon, isSolid } from "../render/dungeon.js";
 import { setupLighting } from "../render/lighting.js";
 import { createLoadingScreen } from "../render/loading.js";
@@ -32,7 +31,7 @@ import {
   isWebGLFallbackRenderer,
   materialLightingEnabled,
 } from "../render/quality.js";
-import { SKY_OPTIONS, setupSky } from "../render/sky.js";
+import { SKY_OPTIONS, prepareSky, setupSky } from "../render/sky.js";
 import { TouchControls } from "../render/touch-controls.js";
 import {
   type IActionRpgVfxOptions,
@@ -99,7 +98,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   #mannequin: IMannequin | undefined;
   #sky: Texture | undefined;
 
-  #post: ReturnType<typeof setupPost> | undefined;
   #environmentSample: IEnvironmentSample | undefined;
   #materialLighting: ReturnType<typeof createMaterialLighting> | undefined;
 
@@ -115,8 +113,8 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       SKY_OPTIONS.sky === "photo" ? ctx.assets.texture("sky.jpg") : undefined,
       hydrateProgress(Play.initialState),
     ]);
-    // The cloud noise is the same every run of this build: generate it once, then read it back.
-    primeCloudTextures(await ctx.assets.memo("clouds", () => cloudTextures()));
+    // Sky preparation stays behind the generated sky path, which knows which cloud data it needs.
+    await prepareSky(ctx.assets.memo);
     setupSky(ctx.scene, this.#sky, ctx.renderer.softwareAdapter !== undefined);
     this.#environmentSample = await sampleEnvironment(ctx.renderer.raw, ctx.scene, {
       web: getPlatform().runtime === "web",
@@ -142,6 +140,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
       isMobile(),
+      { sceneResources: ctx.sceneResources },
     );
     // isMobile() arrives as an argument because src/render/ imports no framework package: the
     // platform decision is made here, in portable game code, exactly like createRandom.
@@ -153,7 +152,8 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       software: ctx.renderer.softwareAdapter !== undefined,
     };
     let materialTier: QualityTier = "low";
-    this.#post = setupPost(ctx.renderer, ctx.scene, camera, {
+    setupPost(ctx.renderer, ctx.scene, camera, {
+      sceneResources: ctx.sceneResources,
       onTierChanged: (tier) => {
         materialTier = tier;
         this.#materialLighting?.setEnabled(materialLightingEnabled(tier, materialEnvironment));
@@ -249,12 +249,17 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     const spellObservations = { casts: 0 };
     ctx.entities.add("spell", spellObservations);
     // A burst is a request: the engine gives it its own slots, so an older burst keeps flying where it began.
+    // Scratch vectors: the native compiler (ScriptW) takes a burst's origin and direction as Vector3.
+    const burstAt = new Vector3();
     const burst = (
       vfx: ReturnType<typeof emitter>,
       position: { readonly x: number; readonly y: number; readonly z: number },
       name: string,
     ): void => {
-      vfx.particles.emitParticle({ count: vfx.count, origin: position });
+      vfx.particles.emitParticle({
+        count: vfx.count,
+        origin: burstAt.set(position.x, position.y, position.z),
+      });
       emitPlaytestEvent({ entity: "player", name });
     };
 
@@ -618,8 +623,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   override exit(ctx: GameCtx): void {
     this.#materialLighting?.dispose();
     this.#materialLighting = undefined;
-    this.#post?.dispose();
-    this.#post = undefined;
     this.#environmentSample = undefined;
     super.exit(ctx);
   }

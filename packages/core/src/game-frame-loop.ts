@@ -101,6 +101,8 @@ export function startFrameLoop<TState extends object, TPhysics>(
     timeline,
   } = startup;
 
+  let firstWorldDrawObserved = false;
+
   // The scaler exists whenever the scale is automatic, which now includes a game that said
   // nothing about it. A pinned number leaves this undefined, which is what makes "pinned" a
   // guarantee rather than a preference the loop may overrule. `maxFps: 0` removes the ceiling,
@@ -412,16 +414,15 @@ export function startFrameLoop<TState extends object, TPhysics>(
       const mustPresentLoader =
         firstWorldPass && canvasLayer.opaque && loaderHasPixels && !loadingFramePresented;
       if (firstWorldPass && !explicitWarmUpPending) {
-        game.startupGateStarted = true;
         // `startupCompile` is the fallback that compiles inside the readiness gate. When warm-up
         // is on it has already happened behind the loading screen, so running it again here
         // would pay the same cost twice.
+        const explicitWarmUp = game.warmUpConfiguredExplicitly();
+        const covered = startupCoverActive();
+        if (!explicitWarmUp && !covered && !game.startupGateStarted) startup.skipStartupWarmUp();
+        game.startupGateStarted = true;
         startupReadiness.start(
-          game.warmUpConfiguredExplicitly()
-            ? undefined
-            : startupCoverActive()
-              ? startupCompile
-              : startupEnvironment(),
+          explicitWarmUp ? undefined : covered ? startupCompile : startupEnvironment(),
         );
       }
       // Ordinary render compute waits for startup readiness. Streaming explicitly opts in
@@ -624,6 +625,10 @@ export function startFrameLoop<TState extends object, TPhysics>(
           // Count declined frames without treating them as drawn-frame render cost.
           const gateSkips = rendererFrameGateSkips(renderer.raw);
           const declined = gateSkips !== undefined && gateSkips > lastGateSkips;
+          if (!firstWorldDrawObserved && game.sceneEntered && !declined) {
+            firstWorldDrawObserved = true;
+            startup.observeFirstWorldDraw();
+          }
           if (gateSkips !== undefined) {
             if (declined) frameBudget?.addRenderSkip();
             lastGateSkips = gateSkips;
@@ -742,7 +747,7 @@ export function startFrameLoop<TState extends object, TPhysics>(
                 shadow: gpuSample.shadow,
                 other: gpuSample.other,
               });
-            renderer.noteGpuMainMs?.(undefined);
+            renderer.noteGpuMainMs?.(gpuSample?.main, gpuSample?.frame);
           }
           if (!depthCoupledOutput && game.sceneEntered) game.scene?.render(ctx);
           if (game.sceneEntered) {

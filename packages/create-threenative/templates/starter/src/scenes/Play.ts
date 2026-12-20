@@ -26,7 +26,6 @@ import { Goal, ISLAND } from "../entities/Goal.js";
 import { type IPlayerModel, PLAYER_STAND_Y, Player } from "../entities/Player.js";
 import { createArena, platform } from "../render/arena.js";
 import { createSpringArm } from "../render/camera.js";
-import { cloudTextures, primeCloudTextures } from "../render/clouds.js";
 import { pickupRiseEase } from "../render/easing.js";
 import { setupLighting, shadeLikeSubstrate } from "../render/lighting.js";
 import { createLoadingScreen } from "../render/loading.js";
@@ -35,7 +34,7 @@ import { createPennantMaterial, propMaterial } from "../render/materials.js";
 import { setupPost } from "../render/postprocessing.js";
 import { isWebGLFallbackRenderer, materialLightingEnabled } from "../render/quality.js";
 import { ball, block, spike, tube } from "../render/shapes.js";
-import { SKY_OPTIONS, setupSky } from "../render/sky.js";
+import { SKY_OPTIONS, prepareSky, setupSky } from "../render/sky.js";
 import { TouchControls } from "../render/touch-controls.js";
 import { STARTER_MIST, createVolumetricFog } from "../render/volumetricFog.js";
 import type { GameState } from "../state.js";
@@ -82,6 +81,9 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     restored: false,
     saves: 0,
     score: 0,
+    sceneGeneration: -1,
+    sceneResourcesLive: 0,
+    sceneResourcesTotalLive: 0,
     status: "playing",
     uiReady: false,
   };
@@ -107,9 +109,11 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     ]);
     this.#playerModel = playerModel;
     this.#sky = sky;
-    // The cloud noise is the same every run of this build: generate it once, then read it back.
-    primeCloudTextures(await ctx.assets.memo("clouds", () => cloudTextures()));
-    setupSky(ctx.scene, sky, ctx.renderer.softwareAdapter !== undefined);
+    // Sky preparation stays behind the generated sky path, which knows which cloud data it needs.
+    await prepareSky(ctx.assets.memo);
+    setupSky(ctx.scene, sky, ctx.renderer.softwareAdapter !== undefined, undefined, undefined, {
+      sceneResources: ctx.sceneResources,
+    });
     this.#environmentSample = await sampleEnvironment(ctx.renderer.raw, ctx.scene, {
       web: getPlatform().runtime === "web",
       rendererKind: ctx.renderer.kind,
@@ -238,15 +242,24 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     const audio = ctx.entities.add("audio", new AudioBus({ camera: ctx.camera }));
     const pickupAudio = ctx.assets.audio("pickup.wav");
     void pickupAudio.catch(() => undefined);
-    setupSky(ctx.scene, this.#sky, ctx.renderer.softwareAdapter !== undefined);
+    setupSky(
+      ctx.scene,
+      this.#sky,
+      ctx.renderer.softwareAdapter !== undefined,
+      undefined,
+      undefined,
+      { sceneResources: ctx.sceneResources },
+    );
     // isMobile() arrives as an argument because src/render/ imports no framework package:
     // the platform decision is made here, in portable game code, exactly like createRandom.
-    const { key, dispose: disposeLighting } = setupLighting(
+    const { key } = setupLighting(
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
       isMobile(),
+      undefined,
+      undefined,
+      { sceneResources: ctx.sceneResources },
     );
-    this.#disposeLighting = disposeLighting;
     const materialEnvironment = {
       web: getPlatform().runtime === "web",
       rendererKind: ctx.renderer.kind,
@@ -257,6 +270,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     this.#post = ctx.entities.add(
       "quality",
       setupPost(ctx.renderer, ctx.scene, ctx.camera, {
+        sceneResources: ctx.sceneResources,
         godraysLight: key,
         onTierChanged: (tier) =>
           this.#materialLighting?.setEnabled(materialLightingEnabled(tier, materialEnvironment)),
@@ -420,6 +434,11 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     // -99 -> seeded transition, which made the assertion a race against boot time: it was sampled
     // at tick 6 on a workstation and tick 47 in CI, and only the slow sample missed the change.
     ctx.state.set({ levelX: seededLevelX });
+    ctx.state.set({
+      sceneGeneration: ctx.sceneResources?.generation ?? -1,
+      sceneResourcesLive: ctx.sceneResources?.live ?? 0,
+      sceneResourcesTotalLive: ctx.sceneResources?.totalLive ?? 0,
+    });
     const frameState: Partial<GameState> = {};
     // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: starter frame coordinates existing gameplay state transitions.
     return (frameCtx, dt) => {
@@ -487,7 +506,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   }
 
   #post: ReturnType<typeof setupPost> | undefined;
-  #disposeLighting: (() => void) | undefined;
   #materialLighting: ReturnType<typeof createMaterialLighting> | undefined;
 
   override render(): void {
@@ -510,12 +528,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     this.#observeMotion = undefined;
     this.#materialLighting?.dispose();
     this.#materialLighting = undefined;
-    // Also releases the medium `setupPost` built, with the graph it composed into.
-    this.#post?.dispose();
     this.#post = undefined;
-    // After the post graph, whose godrays stage reads the sun's shadow map.
-    this.#disposeLighting?.();
-    this.#disposeLighting = undefined;
     super.exit(ctx);
   }
 }

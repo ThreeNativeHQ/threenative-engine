@@ -74,6 +74,28 @@ export const FIXTURES = [
     ],
   },
   {
+    name: "selectors-has",
+    size: [320, 240],
+    css: `
+      .box{width:60px;height:30px;margin:4px;background:#444}
+      #p1:has(.hit){background:#f00}
+      #p2:has(.hit){background:#f00}
+      #p3:has(> .a + .b){height:60px;background:#0f0}
+      #p4:has(+ #p5){background:#00f}
+      #p5:has(~ #p7){background:#ff0}
+      .hit{width:20px;height:10px;background:#fff}
+    `,
+    tree: [
+      h("div", { class: "box", id: "p1" }, h("div", { class: "hit" })),
+      h("div", { class: "box", id: "p2" }),
+      h("div", { class: "box", id: "p3" }, h("div", { class: "a" }), h("div", { class: "b" })),
+      h("div", { class: "box", id: "p4" }),
+      h("div", { class: "box", id: "p5" }),
+      h("div", { class: "box", id: "p6" }),
+      h("div", { class: "box", id: "p7" }),
+    ],
+  },
+  {
     name: "variables-and-inheritance",
     size: [320, 160],
     css: `

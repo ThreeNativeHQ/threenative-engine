@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { rmSync, writeFileSync } from "node:fs";
-import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { join } from "node:path";
 import { NodeIO } from "@gltf-transform/core";
@@ -17,6 +17,7 @@ import {
   watchAssets,
 } from "../src/index.js";
 import { unpackGlb } from "../src/passes/shared-images.js";
+import { sine, wavClip } from "./audio-fixtures.js";
 
 const DEBOUNCE_MS = 25;
 // The burst test needs a window wider than the burst that is supposed to fit inside it, and a
@@ -947,6 +948,128 @@ describe("watchAssets", () => {
       const healed = await readManifestEntries(manifestPath);
       expect(await readOutput(requireEntry(healed, "bomb.png"))).toBe("bomb v1");
       expect(await readOutput(requireEntry(healed, "gem.png"))).toBe("gem v2");
+      await expectOnlyOwnedOutputs(publicDirectory, []);
+    } finally {
+      stderrSpy.mockRestore();
+    }
+  });
+});
+
+describe("watchAssets keeps content-identical standalone aliases readable (PRD-994)", () => {
+  const clip = (frequency: number): Buffer => wavClip({ frames: 4_410, sample: sine(frequency) });
+
+  it("should keep a surviving alias readable when the representative is edited or removed", async () => {
+    const root = await makeTempDir("threenative-watch-standalone-alias-");
+    const assets = path.join(root, "assets");
+    await mkdir(assets);
+    const original = clip(440);
+    await writeFile(path.join(assets, "a.wav"), original);
+    await writeFile(path.join(assets, "b.wav"), original);
+    const recorder = createBurstRecorder();
+    const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation((() => true) as never);
+    try {
+      openHandles.push(
+        watchAssets({ cwd: root, debounceMs: DEBOUNCE_MS, onChange: recorder.onChange }),
+      );
+      await openHandles.at(-1)?.ready;
+      const publicDirectory = path.join(root, "public");
+      const manifestPath = path.join(publicDirectory, "assets.manifest.json");
+      const initial = await readManifestEntries(manifestPath);
+      const sharedOutput = requireEntry(initial, "a.wav").output;
+      expect(requireEntry(initial, "b.wav").output).toBe(sharedOutput);
+      const originalCooked = await readFile(path.join(publicDirectory, sharedOutput));
+
+      // Edit the representative: the alias keeps serving the old bytes readable.
+      await writeFile(path.join(assets, "a.wav"), clip(660));
+      await recorder.waitForCount(1);
+      const afterEdit = await readManifestEntries(manifestPath);
+      expect(requireEntry(afterEdit, "a.wav").output).not.toBe(
+        requireEntry(afterEdit, "b.wav").output,
+      );
+      expect(
+        await readFile(path.join(publicDirectory, requireEntry(afterEdit, "b.wav").output)),
+      ).toEqual(originalCooked);
+
+      // Remove the representative: the surviving alias stays readable and owns its output.
+      await rm(path.join(assets, "a.wav"));
+      await waitUntil("the removed representative leaves the manifest", async () => {
+        const entries = await readManifestEntries(manifestPath);
+        return entries["a.wav"] === undefined;
+      });
+      const afterRemove = await readManifestEntries(manifestPath);
+      expect(
+        await readFile(path.join(publicDirectory, requireEntry(afterRemove, "b.wav").output)),
+      ).toEqual(originalCooked);
+
+      // Rename the alias: the old name leaves the manifest and the new name stays readable.
+      await rename(path.join(assets, "b.wav"), path.join(assets, "c.wav"));
+      await waitUntil("the renamed alias replaces the old name", async () => {
+        const entries = await readManifestEntries(manifestPath);
+        return entries["b.wav"] === undefined && entries["c.wav"] !== undefined;
+      });
+      const afterRename = await readManifestEntries(manifestPath);
+      expect(
+        await readFile(path.join(publicDirectory, requireEntry(afterRename, "c.wav").output)),
+      ).toEqual(originalCooked);
+      // The manifest is published before the receipt and the pending journal is cleared last, so a
+      // test that watches only the manifest can read the half-published bake the ownership check
+      // rejects.
+      await waitUntil("the renamed alias's receipt owns its output", async () => {
+        const entries = await readManifestEntries(manifestPath);
+        const output = entries["c.wav"]?.output;
+        const receipt = JSON.parse(
+          await readFile(path.join(publicDirectory, "bake.receipt.json"), "utf8"),
+        ) as { outputs?: readonly { path: string }[] };
+        return (
+          output !== undefined &&
+          (receipt.outputs ?? []).some((entry) => entry.path === output) &&
+          !(await readdir(publicDirectory)).includes(".bake.pending-receipt.json")
+        );
+      });
+      await expectOnlyOwnedOutputs(publicDirectory, []);
+    } finally {
+      stderrSpy.mockRestore();
+    }
+  });
+
+  it("should keep the last good alias output readable when a recook fails after the representative is removed", async () => {
+    const root = await makeTempDir("threenative-watch-standalone-failed-");
+    const assets = path.join(root, "assets");
+    await mkdir(assets);
+    const original = clip(440);
+    await writeFile(path.join(assets, "a.wav"), original);
+    await writeFile(path.join(assets, "b.wav"), original);
+    const recorder = createBurstRecorder();
+    const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation((() => true) as never);
+    try {
+      openHandles.push(
+        watchAssets({ cwd: root, debounceMs: DEBOUNCE_MS, onChange: recorder.onChange }),
+      );
+      await openHandles.at(-1)?.ready;
+      const publicDirectory = path.join(root, "public");
+      const manifestPath = path.join(publicDirectory, "assets.manifest.json");
+      const initial = await readManifestEntries(manifestPath);
+      const sharedOutput = requireEntry(initial, "a.wav").output;
+      const originalCooked = await readFile(path.join(publicDirectory, sharedOutput));
+
+      // One burst loses the representative and breaks the alias's own recook.
+      rmSync(path.join(assets, "a.wav"));
+      writeFileSync(path.join(assets, "b.wav"), Buffer.from("corrupt audio"));
+      await recorder.waitForCount(1);
+      expect(recorder.summaries[0]?.failed).toEqual(["b.wav"]);
+      const duringFailure = await readManifestEntries(manifestPath);
+      expect(duringFailure).not.toHaveProperty("a.wav");
+      expect(requireEntry(duringFailure, "b.wav").output).toBe(sharedOutput);
+      expect(await readFile(path.join(publicDirectory, sharedOutput))).toEqual(originalCooked);
+      await expectOnlyOwnedOutputs(publicDirectory, []);
+
+      // Healing the alias recooks it and releases the shared output.
+      await writeFile(path.join(assets, "b.wav"), original);
+      await recorder.waitForCount(2);
+      const healed = await readManifestEntries(manifestPath);
+      expect(
+        await readFile(path.join(publicDirectory, requireEntry(healed, "b.wav").output)),
+      ).toEqual(originalCooked);
       await expectOnlyOwnedOutputs(publicDirectory, []);
     } finally {
       stderrSpy.mockRestore();

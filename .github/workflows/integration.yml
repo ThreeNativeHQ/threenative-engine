@@ -114,144 +114,116 @@ jobs:
           node scripts/ci-integration-scope.mjs
           node scripts/ci-runner-admission.mjs --validate-admission
 
-  csg:
-    name: csg
-    if: ${{ needs.paths.outputs.csg == 'true' && !github.event.pull_request.draft }}
+  # PRD-904 Phase 2: the six standalone lanes share one checkout, install and runner slot, so a
+  # selected lane no longer pays a full queue wait and setup of its own. Each lane keeps its own
+  # path gate and its own step names; a failed lane does not cancel the others.
+  small:
+    name: standalone lanes
+    if: ${{ !github.event.pull_request.draft && (needs.paths.outputs.csg == 'true' || needs.paths.outputs.ik == 'true' || needs.paths.outputs.playstation == 'true' || needs.paths.outputs.decals == 'true' || needs.paths.outputs.fluid-particles == 'true' || needs.paths.outputs.exposure == 'true') }}
     needs: paths
     # PRD-620: generic lanes route to idle tn-local with hosted fallback; forks fall through to hosted.
-    runs-on: ${{ (github.event.pull_request.head.repo.fork || !vars.TN_RUNNER || !contains(fromJSON(needs.paths.outputs.runner_admission || '[]'), 'integration:csg')) && 'ubuntu-24.04' || vars.TN_RUNNER }}
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: examples/integrations/csg
+    runs-on: ${{ (github.event.pull_request.head.repo.fork || !vars.TN_RUNNER || !contains(fromJSON(needs.paths.outputs.runner_admission || '[]'), 'integration:small')) && 'ubuntu-24.04' || vars.TN_RUNNER }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-          ref: ${{ inputs.candidate_sha }}
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '22'
-      - run: npm install --ignore-scripts --no-audit --no-fund
-      - id: build
-        run: npm run build
-      - run: npm run test:contracts
-      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: npm run test:integration
-      - name: Record exact current-attempt integration receipt
-        if: ${{ always() }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TN_CI_JOB_RESULT: ${{ job.status }}
-        run: node "$GITHUB_WORKSPACE/scripts/ci-integration-receipts.mjs" --write
-      - uses: actions/upload-artifact@v7
-        if: ${{ always() }}
-        with:
-          name: ci-integration-receipt-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.candidate_sha }}-${{ github.job }}
-          path: ${{ github.workspace }}/artifacts/ci-integration-receipts/${{ github.job }}.json
-          if-no-files-found: error
-
-  ik:
-    name: ik
-    if: ${{ needs.paths.outputs.ik == 'true' && !github.event.pull_request.draft }}
-    needs: paths
-    runs-on: ${{ (github.event.pull_request.head.repo.fork || !vars.TN_RUNNER || !contains(fromJSON(needs.paths.outputs.runner_admission || '[]'), 'integration:ik')) && 'ubuntu-24.04' || vars.TN_RUNNER }}
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: examples/integrations/ik
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-          ref: ${{ inputs.candidate_sha }}
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '22'
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: npm test
-      - name: Record exact current-attempt integration receipt
-        if: ${{ always() }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TN_CI_JOB_RESULT: ${{ job.status }}
-        run: node "$GITHUB_WORKSPACE/scripts/ci-integration-receipts.mjs" --write
-      - uses: actions/upload-artifact@v7
-        if: ${{ always() }}
-        with:
-          name: ci-integration-receipt-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.candidate_sha }}-${{ github.job }}
-          path: ${{ github.workspace }}/artifacts/ci-integration-receipts/${{ github.job }}.json
-          if-no-files-found: error
-
-  # PRD-784: the PS4 visual parity lock, only when PS4 code changes. It checks the driver patches, the
-  # CPU mip chain and the region claims on the kept Cube Spin frames. PS4 code inside the engine tree
-  # (texture_copy.h, gamepads.cpp) selects the native-engine job instead, and the `test` job runs these
-  # same files. The emulator capture needs the OpenOrbis toolchain, a PS4 V8 build and shadPS4, which
-  # no runner has: it stays local (`run-experiment.mjs e5`, then `check-frame.mjs` on its screenshots).
-  playstation:
-    name: playstation
-    if: ${{ needs.paths.outputs.playstation == 'true' && !github.event.pull_request.draft }}
-    needs: paths
-    runs-on: ${{ (github.event.pull_request.head.repo.fork || !vars.TN_RUNNER || !contains(fromJSON(needs.paths.outputs.runner_admission || '[]'), 'integration:playstation')) && 'ubuntu-24.04' || vars.TN_RUNNER }}
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
+          fetch-depth: 0
           ref: ${{ inputs.candidate_sha }}
       - uses: ./.github/actions/pnpm
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
           cache: pnpm
-      - run: pnpm install --frozen-lockfile --filter @threenative/runtime-native
+      # csg: its own npm project, built from the checkout above.
+      - name: csg install
+        if: ${{ !cancelled() && needs.paths.outputs.csg == 'true' }}
+        working-directory: examples/integrations/csg
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: csg build
+        id: csg-build
+        if: ${{ !cancelled() && needs.paths.outputs.csg == 'true' }}
+        working-directory: examples/integrations/csg
+        run: npm run build
+      - name: csg contracts
+        if: ${{ !cancelled() && needs.paths.outputs.csg == 'true' }}
+        working-directory: examples/integrations/csg
+        run: npm run test:contracts
+      - name: csg integration
+        if: ${{ !cancelled() && needs.paths.outputs.csg == 'true' && steps.csg-build.outcome == 'success' }}
+        working-directory: examples/integrations/csg
+        run: npm run test:integration
+      # ik: its own npm project.
+      - name: ik install
+        if: ${{ !cancelled() && needs.paths.outputs.ik == 'true' }}
+        working-directory: examples/integrations/ik
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: ik tests
+        if: ${{ !cancelled() && needs.paths.outputs.ik == 'true' }}
+        working-directory: examples/integrations/ik
+        run: npm test
+      # The pnpm lanes share one frozen install.
+      - name: Install the workspace
+        if: ${{ !cancelled() && (needs.paths.outputs.playstation == 'true' || needs.paths.outputs.decals == 'true' || needs.paths.outputs.fluid-particles == 'true' || needs.paths.outputs.exposure == 'true') }}
+        run: pnpm install --frozen-lockfile
       - name: PS4 parity lock (patches, CPU mip chain, Cube Spin frame claims)
+        if: ${{ !cancelled() && needs.paths.outputs.playstation == 'true' }}
         working-directory: packages/runtime-native
         run: pnpm exec vitest run --config vitest.config.ts tests/ps4-stage-guest-ui.test.mjs tests/ps4-frame-check.test.mjs
-      - name: Record exact current-attempt integration receipt
-        if: ${{ always() }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TN_CI_JOB_RESULT: ${{ job.status }}
-        run: node "$GITHUB_WORKSPACE/scripts/ci-integration-receipts.mjs" --write
-      - uses: actions/upload-artifact@v7
-        if: ${{ always() }}
-        with:
-          name: ci-integration-receipt-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.candidate_sha }}-${{ github.job }}
-          path: ${{ github.workspace }}/artifacts/ci-integration-receipts/${{ github.job }}.json
-          if-no-files-found: error
-
-  decals:
-    name: decals
-    if: ${{ needs.paths.outputs.decals == 'true' && !github.event.pull_request.draft }}
-    needs: paths
-    runs-on: ${{ (github.event.pull_request.head.repo.fork || !vars.TN_RUNNER || !contains(fromJSON(needs.paths.outputs.runner_admission || '[]'), 'integration:decals')) && 'ubuntu-24.04' || vars.TN_RUNNER }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-          ref: ${{ inputs.candidate_sha }}
-      - uses: ./.github/actions/pnpm
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '22'
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      # Browser lanes share one workspace build and one Chromium install.
       - uses: ./.github/actions/workspace-dist
+        if: ${{ !cancelled() && (needs.paths.outputs.decals == 'true' || needs.paths.outputs.exposure == 'true') }}
         with:
           shared-artifact: ${{ inputs.workspace_artifact }}
           pack-archives: 'false'
           save-bundles: 'false'
       - uses: ./.github/actions/playwright-chromium
-      - run: pnpm exec vitest run --maxWorkers=1 packages/create-threenative/__tests__/shooter-decals-projection.spec.ts packages/create-threenative/__tests__/shooter-decals-fixture.spec.ts packages/create-threenative/__tests__/shooter-decals-lifetime.spec.ts packages/create-threenative/__tests__/template-runtime-cost.spec.ts
+        if: ${{ !cancelled() && (needs.paths.outputs.decals == 'true' || needs.paths.outputs.fluid-particles == 'true' || needs.paths.outputs.exposure == 'true') }}
+      # decals
+      - name: decals contracts
+        if: ${{ !cancelled() && needs.paths.outputs.decals == 'true' }}
+        run: pnpm exec vitest run --maxWorkers=1 packages/create-threenative/__tests__/shooter-decals-projection.spec.ts packages/create-threenative/__tests__/shooter-decals-fixture.spec.ts packages/create-threenative/__tests__/shooter-decals-lifetime.spec.ts packages/create-threenative/__tests__/template-runtime-cost.spec.ts
       - name: Capture actual receiver projection, motion, removal and restart
+        if: ${{ !cancelled() && needs.paths.outputs.decals == 'true' }}
         run: node --import tsx packages/create-threenative/__tests__/fixtures/bounded-decals/verify.ts
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && needs.paths.outputs.decals == 'true' }}
         with:
           name: vq11-decals-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.candidate_sha }}
           path: artifacts/vq11-decals
+          if-no-files-found: error
+      # fluid-collision
+      - name: Build the public core and its workspace dependency closure
+        if: ${{ !cancelled() && needs.paths.outputs.fluid-particles == 'true' }}
+        run: pnpm --filter '@threenative/core...' --workspace-concurrency=1 build
+      - name: Validate solver and fail-closed proof contracts
+        if: ${{ !cancelled() && needs.paths.outputs.fluid-particles == 'true' }}
+        run: pnpm exec vitest run --maxWorkers=1 packages/core/__tests__/fluid-particles.spec.ts packages/core/__tests__/gpu-readback.spec.ts scripts/__tests__/fluid-collision-proof.spec.ts scripts/__tests__/fluid-collision-view.spec.ts
+      - name: Render real GPU readbacks and the missing-gate control
+        if: ${{ !cancelled() && needs.paths.outputs.fluid-particles == 'true' }}
+        run: sh scripts/xvfb.sh pnpm exec tsx scripts/verify-fluid-collision.ts
+      - name: Retain captured pixels and minimal source provenance
+        if: ${{ always() && needs.paths.outputs.fluid-particles == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: fluid-collision-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.candidate_sha }}
+          path: |
+            artifacts/fluid-collision/**/*.png
+            artifacts/fluid-collision/summary.json
+            artifacts/fluid-collision/failure.json
+          if-no-files-found: error
+      # exposure
+      - name: exposure contracts
+        if: ${{ !cancelled() && needs.paths.outputs.exposure == 'true' }}
+        run: pnpm exec vitest run --maxWorkers=1 packages/create-threenative/__tests__/auto-exposure.spec.ts packages/create-threenative/__tests__/auto-exposure-node.spec.ts packages/create-threenative/__tests__/auto-exposure-proof.spec.ts packages/create-threenative/__tests__/auto-exposure-mutations.spec.ts packages/create-threenative/__tests__/auto-exposure-clock.spec.ts packages/create-threenative/__tests__/auto-exposure-camera.spec.ts
+      - name: Capture the real exposure graph
+        if: ${{ !cancelled() && needs.paths.outputs.exposure == 'true' }}
+        run: node --import tsx packages/create-threenative/__tests__/fixtures/auto-exposure/verify.ts
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && needs.paths.outputs.exposure == 'true' }}
+        with:
+          name: prd339-exposure-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.candidate_sha }}
+          path: artifacts/prd339-exposure
           if-no-files-found: error
       - name: Record exact current-attempt integration receipt
         if: ${{ always() }}
@@ -268,7 +240,8 @@ jobs:
 
   decals-native:
     name: Linux native decal correctness
-    needs: [decals]
+    if: ${{ needs.paths.outputs.decals == 'true' && !github.event.pull_request.draft }}
+    needs: paths
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     env:
@@ -359,7 +332,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - uses: ./.github/actions/playwright-chromium
       - name: Build this commit's standalone bridge and runner
-        run: pnpm --filter @threenative/playtest build
+        run: pnpm --filter 'create-threenative...' --workspace-concurrency=1 build
       - name: Validate histogram and fail-closed assertion paths
         run: pnpm exec vitest run --maxWorkers=1 packages/playtest/__tests__/capture.spec.ts packages/playtest/__tests__/tone.spec.ts packages/playtest/__tests__/tone-runner.spec.ts scripts/__tests__/tone-capture-proof.spec.ts
       - name: Render underexposed and restored scene through the real runner
@@ -401,7 +374,7 @@ jobs:
           node-version: '22'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @threenative/playtest build
+      - run: pnpm --filter 'create-threenative...' --workspace-concurrency=1 build
       - uses: ./.github/actions/playwright-chromium
       - name: Validate actual TRAANode and history lifecycle contracts
         run: pnpm exec vitest run packages/core/__tests__/temporal-chain.spec.ts packages/core/__tests__/render-chain.spec.ts packages/core/__tests__/render-velocity.spec.ts packages/create-threenative/__tests__/temporal-aa.spec.ts packages/create-threenative/__tests__/temporal-initial-projection.spec.ts packages/create-threenative/__tests__/temporal-resolve.spec.ts packages/runtime-native/__tests__/temporal-velocity-probe.spec.ts scripts/__tests__/temporal-aa-evidence.spec.ts scripts/__tests__/temporal-aa-quality.spec.ts --maxWorkers=2
@@ -450,7 +423,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - uses: ./.github/actions/playwright-chromium
       - name: Build this commit's public bridge and runner
-        run: pnpm --filter @threenative/playtest build
+        run: pnpm --filter 'create-threenative...' --workspace-concurrency=1 build
       - name: Verify motion history and fail-closed capture guards
         run: pnpm exec vitest run --maxWorkers=1 scripts/__tests__/velocity-capture-proof.spec.ts scripts/__tests__/velocity-cost-proof.spec.ts packages/core/__tests__/velocity-coverage-proof.spec.ts packages/core/__tests__/skinned-velocity-bind-history.spec.ts packages/core/__tests__/render-velocity.spec.ts packages/core/__tests__/instance-velocity-upload.spec.ts packages/core/__tests__/three-static-settled.spec.ts packages/core/__tests__/batched-velocity.spec.ts packages/core/__tests__/render-projection-pipeline.spec.ts packages/core/__tests__/renderProjection.spec.ts
       - name: Check the exact source-wired fixture types
@@ -768,7 +741,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - uses: ./.github/actions/playwright-chromium
       - name: Build runner, runtime, and Vite asset cooker from this commit
-        run: pnpm --filter '@threenative/playtest...' --filter '@threenative/core...' --filter '@threenative/assets...' --filter '@threenative/physics...' --filter '@threenative/ui...' --workspace-concurrency=1 build
+        run: pnpm --filter '@threenative/playtest...' --filter '@threenative/core...' --filter '@threenative/assets...' --filter '@threenative/physics...' --filter '@threenative/ui...' --filter 'create-threenative...' --workspace-concurrency=1 build
       - name: Verify capture rejection and importer contracts
         run: pnpm exec vitest run --maxWorkers=1 scripts/__tests__/verify-world-capture.spec.ts scripts/__tests__/world-capture-manifest.spec.ts scripts/__tests__/world-visual-gate.spec.ts packages/core/__tests__/world-capture-fixture.spec.ts
       - name: Capture 34 real frames and confirm strict software rejection
@@ -782,53 +755,6 @@ jobs:
         with:
           name: world-capture-diagnostic-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.candidate_sha }}
           path: artifacts/world-capture
-      - name: Record exact current-attempt integration receipt
-        if: ${{ always() }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TN_CI_JOB_RESULT: ${{ job.status }}
-        run: node "$GITHUB_WORKSPACE/scripts/ci-integration-receipts.mjs" --write
-      - uses: actions/upload-artifact@v7
-        if: ${{ always() }}
-        with:
-          name: ci-integration-receipt-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.candidate_sha }}-${{ github.job }}
-          path: ${{ github.workspace }}/artifacts/ci-integration-receipts/${{ github.job }}.json
-          if-no-files-found: error
-
-  fluid-collision:
-    name: fluid collision
-    if: ${{ needs.paths.outputs.fluid-particles == 'true' && !github.event.pull_request.draft }}
-    needs: paths
-    runs-on: ${{ (github.event.pull_request.head.repo.fork || !vars.TN_RUNNER || !contains(fromJSON(needs.paths.outputs.runner_admission || '[]'), 'integration:fluid-collision')) && 'ubuntu-24.04' || vars.TN_RUNNER }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-          ref: ${{ inputs.candidate_sha }}
-      - uses: ./.github/actions/pnpm
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '22'
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - uses: ./.github/actions/playwright-chromium
-      - name: Build the public core and its workspace dependency closure
-        run: pnpm --filter '@threenative/core...' --workspace-concurrency=1 build
-      - name: Validate solver and fail-closed proof contracts
-        run: pnpm exec vitest run --maxWorkers=1 packages/core/__tests__/fluid-particles.spec.ts packages/core/__tests__/gpu-readback.spec.ts scripts/__tests__/fluid-collision-proof.spec.ts scripts/__tests__/fluid-collision-view.spec.ts
-      - name: Render real GPU readbacks and the missing-gate control
-        run: sh scripts/xvfb.sh pnpm exec tsx scripts/verify-fluid-collision.ts
-      - name: Retain captured pixels and minimal source provenance
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: fluid-collision-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.candidate_sha }}
-          path: |
-            artifacts/fluid-collision/**/*.png
-            artifacts/fluid-collision/summary.json
-            artifacts/fluid-collision/failure.json
-          if-no-files-found: error
       - name: Record exact current-attempt integration receipt
         if: ${{ always() }}
         env:
@@ -1004,52 +930,6 @@ jobs:
           path: ${{ github.workspace }}/artifacts/ci-integration-receipts/${{ github.job }}.json
           if-no-files-found: error
 
-  exposure:
-    name: auto-exposure
-    if: ${{ !github.event.pull_request.draft && needs.paths.outputs.exposure == 'true' }}
-    needs: paths
-    runs-on: ${{ (github.event.pull_request.head.repo.fork || !vars.TN_RUNNER || !contains(fromJSON(needs.paths.outputs.runner_admission || '[]'), 'integration:exposure')) && 'ubuntu-24.04' || vars.TN_RUNNER }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-          ref: ${{ inputs.candidate_sha }}
-      - uses: ./.github/actions/pnpm
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '22'
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - uses: ./.github/actions/workspace-dist
-        with:
-          shared-artifact: ${{ inputs.workspace_artifact }}
-          pack-archives: 'false'
-          save-bundles: 'false'
-      - uses: ./.github/actions/playwright-chromium
-      - run: pnpm exec vitest run --maxWorkers=1 packages/create-threenative/__tests__/auto-exposure.spec.ts packages/create-threenative/__tests__/auto-exposure-node.spec.ts packages/create-threenative/__tests__/auto-exposure-proof.spec.ts packages/create-threenative/__tests__/auto-exposure-mutations.spec.ts packages/create-threenative/__tests__/auto-exposure-clock.spec.ts packages/create-threenative/__tests__/auto-exposure-camera.spec.ts
-      - name: Capture the real exposure graph
-        run: node --import tsx packages/create-threenative/__tests__/fixtures/auto-exposure/verify.ts
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: prd339-exposure-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.candidate_sha }}
-          path: artifacts/prd339-exposure
-          if-no-files-found: error
-      - name: Record exact current-attempt integration receipt
-        if: ${{ always() }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TN_CI_JOB_RESULT: ${{ job.status }}
-        run: node "$GITHUB_WORKSPACE/scripts/ci-integration-receipts.mjs" --write
-      - uses: actions/upload-artifact@v7
-        if: ${{ always() }}
-        with:
-          name: ci-integration-receipt-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.candidate_sha }}-${{ github.job }}
-          path: ${{ github.workspace }}/artifacts/ci-integration-receipts/${{ github.job }}.json
-          if-no-files-found: error
-
   cold-boot:
     name: auto-exposure cold boot
     if: ${{ !github.event.pull_request.draft && needs.paths.outputs.cold-boot == 'true' }}
@@ -1100,7 +980,7 @@ jobs:
 
   completion:
     name: Verify required integration receipts
-    needs: [paths, csg, ik, playstation, decals, decals-native, tone, animation, animation-native, fog, fog-native, capture, fluid-collision, fluid-collision-native, packaged-quickjs, exposure, cold-boot, temporal, velocity]
+    needs: [paths, small, decals-native, tone, animation, animation-native, fog, fog-native, capture, fluid-collision-native, packaged-quickjs, cold-boot, temporal, velocity]
     if: ${{ always() }}
     runs-on: ${{ (github.event.pull_request.head.repo.fork || !vars.TN_RUNNER_LIGHT) && 'ubuntu-24.04' || vars.TN_RUNNER_LIGHT }}
     # 5 was read off a quiet runner: 40534772948 (develop) collected in 3m35s. It has no headroom —

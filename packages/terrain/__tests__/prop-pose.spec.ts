@@ -1,4 +1,4 @@
-import { BoxGeometry } from "three";
+import { BoxGeometry, Matrix4 } from "three";
 /**
  * PRD-892: the prop pose mechanism, out of the forest kit.
  *
@@ -6,7 +6,7 @@ import { BoxGeometry } from "three";
  * forest's snap, burial, footprint and base-ring order, and the rows that decide *which* assets bury
  * stay in the kit. These cases pin the parts a copied environment can get wrong.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { IPlacement } from "../src/core/types.js";
 import {
   type IPropGroundRules,
@@ -77,6 +77,29 @@ describe("the prop pose", () => {
     expect(authoredQuaternion(placement())).toEqual([0, 0, 0, 1]);
   });
 
+  it("owns each grounded matrix without copying one per placement", () => {
+    const geometry = cube();
+    const pose = () =>
+      preparePose(
+        geometry,
+        null as never,
+        placement({ asset: "fern" }),
+        undefined,
+        AT_TEN,
+        GROUND_RULES,
+      );
+    const first = pose();
+    const clone = vi.spyOn(Matrix4.prototype, "clone");
+    try {
+      const second = pose();
+      expect(second.matrix).not.toBe(first.matrix);
+      expect(second.matrix.elements).toEqual(first.matrix.elements);
+      expect(clone).not.toHaveBeenCalled();
+    } finally {
+      clone.mockRestore();
+    }
+  });
+
   it("snaps the lowest posed point onto the ground and applies the authored offset", () => {
     const pose = preparePose(
       cube(),
@@ -141,4 +164,35 @@ describe("the prop pose", () => {
     // Half of the 2 m world-space height sinks from the snapped 1 m to the ground.
     expect(crag.matrix.elements[13]).toBeCloseTo(0, 6);
   });
+});
+
+it("composes once even when the ground snap and burial both shift Y", () => {
+  const geometry = cube();
+  const compose = vi.spyOn(Matrix4.prototype, "compose");
+  try {
+    const result = preparePose(
+      geometry,
+      null as never,
+      placement(),
+      undefined,
+      AT_TEN,
+      GROUND_RULES,
+    );
+    expect(result.matrix.elements[13]).toBeCloseTo(9.6);
+    expect(compose).toHaveBeenCalledTimes(1);
+  } finally {
+    compose.mockRestore();
+  }
+});
+it("rejects finite doubles outside the renderer float range", () => {
+  expect(() =>
+    preparePose(
+      cube(),
+      null as never,
+      placement({ position: [1e39, 0, 0] }),
+      undefined,
+      AT_TEN,
+      GROUND_RULES,
+    ),
+  ).toThrow(/renderer range/);
 });

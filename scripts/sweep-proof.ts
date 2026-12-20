@@ -309,6 +309,14 @@ export function reportFromOutput(
   }
 }
 
+/**
+ * A fresh scaffold cooks the kit's assets on its first `pnpm dev`, before the server accepts
+ * connections. The shooter kit's GLB/texture cook outlived a 30 s server-ready timeout on the
+ * laptop (TN_PLAYTEST_SERVER_FAILED before the first frame), so the proof lends it the same
+ * 120 s budget the template playtest sweep already gives a fresh scaffold.
+ */
+export const PROOF_SERVER_TIMEOUT_MS = 120_000;
+
 function runScenario(
   project: string,
   scenario: string,
@@ -329,7 +337,7 @@ function runScenario(
     "--server-command",
     serverCommand,
     "--server-timeout",
-    "30000",
+    String(PROOF_SERVER_TIMEOUT_MS),
     "--timeout",
     "30000",
     "--artifacts",

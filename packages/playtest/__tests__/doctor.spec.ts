@@ -3,7 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 
-import { diagnoseHarness, type IHarnessEnvironment } from "../src/runner/doctor.js";
+import { diagnoseHarness, readHarnessEnvironment, type IHarnessEnvironment } from "../src/runner/doctor.js";
 
 const EQUIPPED: IHarnessEnvironment = {
   browserExecutable: () => "/home/agent/.cache/ms-playwright/chromium/headless_shell",
@@ -25,6 +25,19 @@ function check(report: ReturnType<typeof diagnoseHarness>, name: string) {
 }
 
 describe("playtest doctor", () => {
+  it("treats missing adb as a warning, not a harness-diagnosis crash, for a failed browser report", () => {
+    // finishReports runs diagnoseHarness when a browser scenario fails. discoverAdb throws when
+    // Android platform-tools are absent; that used to abort report finalization (empty
+    // runner-report.json) instead of leaving the scenario's own failure on screen.
+    const environment = readHarnessEnvironment(() => {
+      throw new Error("adb was not found");
+    });
+    expect(environment.discoverAdbPath?.()).toBeUndefined();
+    // A developer machine may carry an adb of its own on PATH; the check is about one without it.
+    const report = diagnoseHarness({ ...environment, hasCommand: (command) => command !== "adb" });
+    expect(check(report, "adb").status).toBe("warn");
+  });
+
   it("passes on a fully equipped machine and still reports every check it made", () => {
     const report = diagnoseHarness(EQUIPPED);
     expect(report.pass).toBe(true);

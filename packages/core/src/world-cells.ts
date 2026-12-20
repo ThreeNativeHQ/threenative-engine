@@ -554,7 +554,9 @@ export class WorldCells extends Group implements IComputeDriven {
     // had a grid of its own.
     this.#cellsPerCullCell =
       MAIN_CULL_SQUARE_METRES % this.#cellSize === 0 ? MAIN_CULL_SQUARE_METRES / this.#cellSize : 1;
-    this.#invalidateShadows = init.shadows?.invalidate;
+    // A world that casts nothing draws into no shadow page, so its records changing tells no level.
+    // Grass and fern stream with `cast: false` and told the finest levels ~1,100 boxes a second (PRD-994).
+    this.#invalidateShadows = this.#castShadowLevels > 0 ? init.shadows?.invalidate : undefined;
     if (this.#transparentScatter !== "cutout" && this.#transparentScatter !== "blend")
       throw new Error("WorldCells transparentScatter must be 'cutout' or 'blend'.");
     this.#hasColliders = init.terrain !== false && init.createCollider !== undefined;

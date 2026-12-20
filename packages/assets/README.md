@@ -366,3 +366,7 @@ Measured over one game's nineteen generated clips: the three declared beds cross
 ratios of `0.10x`, `0.03x` and `0.10x`, and the other sixteen pass through byte-identical. The
 declared-band checks fail the build on both of that game's real defects — the chime that came back
 a hum, and the footsteps built out of sub-bass — neither of which any seam check would have seen.
+
+## Community
+
+Ask questions and share feedback on [Discord](https://discord.gg/mWxTQByxFR).

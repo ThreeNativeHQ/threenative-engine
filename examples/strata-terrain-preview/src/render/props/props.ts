@@ -7,15 +7,16 @@
 //     are the picture, and the picture is the game's (AGENTS rule 3).
 //   - preparePose grounds each pose on plain math; propWorld.ts delegates instancing and LOD to WorldCells.
 import { createRandom } from "@threenative/core";
-import { type IBaseRing, baseRingGap, footprintGap, staticLowestY } from "@threenative/core/world";
+import { staticLowestY } from "@threenative/core/world";
 import type { IPlacement, IPlacementOverride } from "@threenative/terrain";
+import { type IPropGroundRules, preparePose as preparePoseIn } from "@threenative/terrain/starter";
 import {
   type BufferGeometry,
   DoubleSide,
   Euler,
   Group,
   type Material,
-  Matrix4,
+  type Matrix4,
   MeshStandardMaterial,
   Quaternion,
   Vector3,
@@ -574,130 +575,51 @@ export interface IPropPoseOverride {
   readonly quaternion: readonly [number, number, number, number];
 }
 
+const GROUND_RULES: IPropGroundRules = {
+  burial: (placement) => {
+    if (
+      ![
+        "boulder",
+        "riverrock",
+        "pebble",
+        "scree",
+        "cliff",
+        "mountain",
+        "volcanic",
+        "reveal",
+      ].includes(placement.asset)
+    )
+      return undefined;
+    const crag = ["mountain", "volcanic", "reveal"].includes(placement.asset);
+    return {
+      share: placement.id.endsWith(":outcrop")
+        ? 0.35
+        : placement.asset === "mountain"
+          ? 0.82
+          : crag
+            ? 0.55
+            : BOULDER_BURIAL,
+      crag,
+    };
+  },
+  footprint: (placement) => ["boulder", "riverrock", "scree"].includes(placement.asset),
+  footprintThreshold: 0.08,
+  baseRing: (placement) => placement.asset === "mountain" && !placement.id.endsWith(":outcrop"),
+  baseRingClearance: 0.5,
+};
+
+/** The package's pose, grounded by this world's rules and the placement's variant. */
 export function preparePose(
   geometry: BufferGeometry,
-  _material: Material,
+  material: Material,
   placement: IPlacement,
   transform: IPlacementOverride | undefined,
   groundAt: PropGroundQuery,
   pose?: IPropPoseOverride,
 ) {
-  // Plain math, not a Mesh: on the owned engine every Object3D is an engine object, and a detached
-  // Mesh per placement cost 30 s of the forest's load (218,816 placements, 0.14 ms each).
-  const model = {
-    position: new Vector3(),
-    quaternion: new Quaternion(),
-    scale: new Vector3(1, 1, 1),
-    matrix: new Matrix4(),
-    updateMatrix() {
-      this.matrix.compose(this.position, this.quaternion, this.scale);
-    },
-  };
-  model.position.fromArray(transform?.position ?? placement.position);
-  if (transform) {
-    model.quaternion.fromArray(transform.quaternion);
-    model.scale.fromArray(transform.scale);
-  } else {
-    model.quaternion.fromArray(pose?.quaternion ?? authoredQuaternion(placement));
-    model.scale.setScalar(placement.scale);
-  }
-  const grounding = transform?.grounding ?? true;
-  const ground = groundAt(placement, model.position.toArray());
-  // GroundSnap's rule: the lowest posed point meets the surface, then the authored offset applies.
-  let clearance: number | null = null;
-  if (ground.height === null) {
-    if (grounding)
-      throw new Error(
-        `Missing terrain ground for '${placement.id}' at ${JSON.stringify(model.position.toArray())}`,
-      );
-  } else {
-    model.updateMatrix();
-    clearance = lowestY(geometry, model.matrix) - ground.height;
-    if (grounding) {
-      model.position.y += ground.offset - clearance;
-      clearance = ground.offset;
-    }
-  }
-  // A boulder is a rock that is part buried: GroundSnap puts its lowest point on the surface, and on a
-  // slope the downhill side then hangs in the air. Sinking it by a share of its own height closes that.
-  if (
-    grounding &&
-    !transform &&
-    ["boulder", "riverrock", "pebble", "scree", "cliff", "mountain", "volcanic", "reveal"].includes(
-      placement.asset,
-    ) &&
-    ground.height !== null
-  ) {
-    geometry.computeBoundingBox();
-    const box = geometry.boundingBox;
-    if (box) {
-      model.updateMatrix();
-      const crag = ["mountain", "volcanic", "reveal"].includes(placement.asset);
-      const height = crag
-        ? box.clone().applyMatrix4(model.matrix).getSize(new Vector3()).y
-        : (box.max.y - box.min.y) * model.scale.y;
-      model.position.y -=
-        (placement.id.endsWith(":outcrop")
-          ? 0.35
-          : placement.asset === "mountain"
-            ? 0.82
-            : crag
-              ? 0.55
-              : BOULDER_BURIAL) * height;
-    }
-  }
-  // Bury the flat footprint on the downhill side too; a centre-only snap leaves a visible lip.
-  if (grounding && !transform && ["boulder", "riverrock", "scree"].includes(placement.asset)) {
-    model.updateMatrix();
-    let gap: number;
-    try {
-      gap = footprintGap(
-        geometry,
-        model.matrix,
-        (x, z) => groundAt(placement, [x, 0, z]).height,
-        0.08,
-      );
-    } catch (error) {
-      throw new Error(`Missing ground under rock '${placement.id}'`, { cause: error });
-    }
-    model.position.y -= gap;
-  }
-  let cragBaseClearance: number | undefined;
-  let cragRingSamples: number | undefined;
-  if (
-    grounding &&
-    !transform &&
-    placement.asset === "mountain" &&
-    !placement.id.endsWith(":outcrop")
-  ) {
-    // Lowest rim vertex per angular sector: a narrow buried stem must not support a wide scan
-    // collar hanging above the downhill ground.
-    if (!geometry.boundingBox) throw new Error(`Crag '${placement.id}' has no bounds`);
-    model.updateMatrix();
-    let ring: IBaseRing;
-    try {
-      ring = baseRingGap(geometry, model.matrix, (x, z) => groundAt(placement, [x, 0, z]).height);
-    } catch (error) {
-      throw new Error(`Missing ground under crag ring '${placement.id}'`, { cause: error });
-    }
-    const highestGap = ring.gap;
-    cragRingSamples = ring.samples;
-    if (cragRingSamples < 4) throw new Error(`Incomplete base ring for crag '${placement.id}'`);
-    const sink = Math.max(0, highestGap + 0.5);
-    model.position.y -= sink;
-    cragBaseClearance = highestGap - sink;
-  }
-  model.updateMatrix();
-  if (!new Float32Array(model.matrix.elements).every(Number.isFinite))
-    throw new Error(`Transform exceeds the renderer range for '${placement.id}'`);
-  return {
-    matrix: model.matrix.clone(),
-    grounding,
-    clearance,
-    cragBaseClearance,
-    cragRingSamples,
-  };
+  return preparePoseIn(geometry, material, placement, transform, groundAt, GROUND_RULES, pose);
 }
+
 export function preparePropTransform(
   instance: IPropInstance,
   transform: IPlacementOverride | undefined,

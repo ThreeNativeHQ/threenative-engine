@@ -733,6 +733,59 @@ void synchronousAdoption() {
     CHECK(workerCreates == 3);  // two active jobs plus the barrier; the fulfilled queued job was skipped
 }
 
+void interleavedTickets() {
+    CompileDevice d;
+    CHECK(d.device);
+    if (!d.device) return;
+    frameThread = std::this_thread::get_id();
+    workerCreates = 0; refusal = 0; holdWorkers = true;
+    const auto standard = shader::buildStandard(shader::StandardMaterial{});
+    const auto vs = shader::buildStage(standard.vertex, 0), fs = shader::buildStage(standard.fragment, 1);
+    auto cache = std::make_unique<PipelineCache>(d.device);
+    PipelineTarget a; a.depthBias = 11;
+    PipelineTarget b; b.depthBias = 12;
+    PipelineTarget c; c.depthBias = 13;
+    const auto ticketA = cache->getAsync(vs, &fs, a);
+    const auto ticketB = cache->getAsync(vs, &fs, b);
+    const auto ticketC = cache->getAsync(vs, &fs, c);
+    waitFor([] { return workerCreates == 2; });
+    // A duplicate in-flight request keeps the initiating request id.
+    const auto againA = cache->getAsync(vs, &fs, a);
+    CHECK(againA == ticketA);
+    CHECK(ticketA->requestId() != 0);
+    CHECK(ticketA->requestId() != ticketB->requestId());
+    CHECK(ticketB->requestId() != ticketC->requestId());
+    CHECK(ticketC->requestId() != ticketA->requestId());
+    const uint64_t idA = ticketA->requestId(), idB = ticketB->requestId(), idC = ticketC->requestId();
+    // A draw retry fulfils B's speculative ticket synchronously and keeps B's request id.
+    const WGPURenderPipeline drawn = cache->get(vs, &fs, b);
+    CHECK(drawn != nullptr);
+    CHECK(ticketB->ready());
+    CHECK(ticketB->outcome() == PipelineCompilation::Outcome::Created);
+    CHECK(ticketB->retried());
+    CHECK(ticketB->requestId() == idB);
+    // C is queued behind the two held workers; shutdown cancels it under its own request id.
+    std::thread shutdown([&] { cache.reset(); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    holdWorkers = false;
+    shutdown.join();
+    CHECK(ticketC->ready());
+    CHECK(ticketC->outcome() == PipelineCompilation::Outcome::Cancelled);
+    CHECK(ticketC->requestId() == idC);
+    bool rejected = false;
+    try { ticketC->get(); } catch (const std::exception&) { rejected = true; }
+    CHECK(rejected);
+    // A's worker completed under A's own id; B's worker left the retried record untouched.
+    waitFor([&] { return ticketA->ready(); });
+    CHECK(ticketA->outcome() == PipelineCompilation::Outcome::Created);
+    CHECK(!ticketA->retried());
+    CHECK(ticketA->requestId() == idA);
+    CHECK(ticketB->outcome() == PipelineCompilation::Outcome::Created);
+    CHECK(ticketB->retried());
+    CHECK(ticketB->requestId() == idB);
+    CHECK(workerCreates == 2);
+}
+
 void shutdownQueue() {
     CompileDevice d;
     CHECK(d.device);
@@ -963,6 +1016,6 @@ TN_TEST_MAIN({"attribute_disposal_lifetime", attributeDisposalLifetime}, {"sync_
 #ifdef TN_TEST_PIPELINE_WORKERS
     , {"failed_ticket", failedTicket}, {"synchronous_adoption", synchronousAdoption},
     {"shutdown_queue", shutdownQueue}, {"nonstandard_exception", nonStandardException},
-    {"deferred_draw", deferredDraw}
+    {"deferred_draw", deferredDraw}, {"interleaved_tickets", interleavedTickets}
 #endif
 )

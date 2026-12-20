@@ -109,3 +109,7 @@ observations, reports and adapter provenance are retained under `artifacts/tone-
 summary names the exact source SHA. It also runs after `pnpm test:templates`. The maintained
 `integration-tone` workflow permits software WebGPU for pixel correctness only, not native
 execution, hardware performance or aesthetic qualification.
+
+## Community
+
+Ask questions and share feedback on [Discord](https://discord.gg/mWxTQByxFR).

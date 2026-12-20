@@ -102,6 +102,8 @@ export interface IResolvedThreeNativeConfig {
     readonly exclude?: readonly string[];
     /** The bound on how many workers a bake may use; absent means the driver's default. */
     readonly concurrency?: number;
+    /** Share one cooked output for exact-byte standalone textures and sounds; default true. */
+    readonly deduplicateStandalone?: boolean;
     /** Validated, not yet resolved: per-asset resolution happens where the asset is known. */
     readonly lod?: boolean | IThreeNativeLodConfig;
     readonly models?: "none" | IThreeNativeModelsConfig;
@@ -488,7 +490,18 @@ async function importConfig(
     try {
       await access(sourcePath);
     } catch {
-      return undefined;
+      // A game with no config took every default in silence: its web build served raw models while
+      // the native bundle cooked them, and the cook's flatten pass removed the named groups the game
+      // looked up, because only the config's `assets.models.compact.protectedNames` guards a name.
+      configFailure(
+        "TN_CONFIG_MISSING",
+        loadingContext(
+          cwd,
+          sourcePath,
+          `create '${sourcePath}' with: import type { IThreeNativeConfig } from "@threenative/core"; const config: IThreeNativeConfig = {}; export default config; (or scaffold a project with 'npx create-threenative'); put threenative() from "create-threenative" in the plugins of vite.config.ts; then rerun ${CONFIG_BUILD_COMMAND}`,
+        ),
+        "threenative.config.ts is missing, and a game does not start or build without it.",
+      );
     }
   }
 
@@ -1277,6 +1290,7 @@ export const ASSETS_CONFIG_KEYS = [
   "budget",
   "exclude",
   "concurrency",
+  "deduplicateStandalone",
   "lod",
   "models",
   "nativePackage",
@@ -1754,6 +1768,12 @@ function validateAssets(raw: unknown): IResolvedThreeNativeConfig["assets"] {
   if (assets.nativePackage !== undefined && typeof assets.nativePackage !== "boolean") {
     fail("TN_CONFIG_ASSETS_INVALID", "assets.nativePackage must be true or false.");
   }
+  if (
+    assets.deduplicateStandalone !== undefined &&
+    typeof assets.deduplicateStandalone !== "boolean"
+  ) {
+    fail("TN_CONFIG_ASSETS_INVALID", "assets.deduplicateStandalone must be true or false.");
+  }
   return {
     ...(assets.audio === undefined ? {} : { audio: validateAudio(assets.audio) }),
     ...(assets.exclude === undefined ? {} : { exclude: assets.exclude as readonly string[] }),
@@ -1771,6 +1791,9 @@ function validateAssets(raw: unknown): IResolvedThreeNativeConfig["assets"] {
             "assets.concurrency",
           ),
         }),
+    ...(assets.deduplicateStandalone === undefined
+      ? {}
+      : { deduplicateStandalone: assets.deduplicateStandalone as boolean }),
     ...(assets.source === undefined
       ? {}
       : { source: nonEmptyString(assets.source, "TN_CONFIG_ASSETS_INVALID", "assets.source") }),

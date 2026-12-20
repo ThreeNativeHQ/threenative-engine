@@ -598,3 +598,39 @@ describe("SpectralOcean lifetime", () => {
     ocean.detach();
   });
 });
+
+it("requires a real height source only for enabled ocean physics", async () => {
+  const { SpectralOcean } = await import("../src/ocean/spectral.js");
+  const off = new SpectralOcean(options({ readbackResolution: 0 }));
+  expect(off.physics).toBeUndefined();
+  off.detach();
+  expect(
+    () => new SpectralOcean(options({ readbackResolution: 0, physics: { enabled: true } })),
+  ).toThrow(/readback/);
+  expect(
+    () => new SpectralOcean(options({ physics: { enabled: true, simulationRadius: 0 } })),
+  ).toThrow(/size/);
+});
+
+it.each([
+  { twoWayInteraction: false, wakes: true, impactSplashes: true, wake: false, splash: false },
+  { twoWayInteraction: true, wakes: false, impactSplashes: true, wake: false, splash: true },
+  { twoWayInteraction: true, wakes: true, impactSplashes: false, wake: true, splash: false },
+])(
+  "respects independent wake, impact and two-way switches %o",
+  async ({ wake, splash, ...physics }) => {
+    const { SpectralOcean } = await import("../src/ocean/spectral.js");
+    const sea = new SpectralOcean(options({ physics: { enabled: true, ...physics } }));
+    const fluid = sea.physics;
+    if (!fluid) throw new Error("Missing ocean physics");
+    fluid.surface = () => 0;
+    const v = { x: 4, y: 0, z: 0 };
+    fluid.interact(0, 0, 0.6, 0.5, 0.5, v, 1 / 60);
+    expect(fluid.ripples.energy() > 0).toBe(wake);
+    let impacts = 0;
+    fluid.onImpact = () => impacts++;
+    fluid.interact(0, 0, 0.6, 0, 0.2, { ...v, y: -4 }, 1 / 60);
+    expect(impacts).toBe(Number(splash));
+    sea.detach();
+  },
+);

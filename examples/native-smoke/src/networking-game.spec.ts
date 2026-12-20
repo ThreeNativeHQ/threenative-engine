@@ -164,4 +164,64 @@ describe("native-smoke networking snapshot publication", () => {
       game.exit();
     }
   });
+
+  it("publishes the transport and sends an input heartbeat before any peer is observed", async () => {
+    const { state, store } = createStore();
+    const connection: INetworkConnection = {
+      close: vi.fn(async () => undefined),
+      getStats: vi.fn(() => ({ sessionId: "session-1", transport: "websocket" }) as never),
+      poll: vi.fn(() => ({ disconnected: false, messages: [], reason: null })),
+      send: vi.fn(() => true),
+    };
+    connectMock.mockResolvedValue(connection);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        if (input === "networking-session.json") {
+          return {
+            json: async () => ({
+              expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+              issuerAuthorization: "grant-token",
+            }),
+            ok: true,
+            status: 200,
+          };
+        }
+        return {
+          json: async () => ({
+            credential: "join-token",
+            expiresAt: new Date(Date.now() + 60 * 1000).toISOString(),
+          }),
+          ok: true,
+          status: 200,
+        };
+      }),
+    );
+    const game = createNetworkingGame<typeof state>({
+      enabled: true,
+      endpoint: "wss://game.example.test/connect",
+      issuerUrl: "https://issuer.example.test/token",
+      playerId: "local-player",
+      transport: "websocket",
+    });
+
+    try {
+      game.enter(store);
+      await vi.waitFor(() => expect(state.networkConnected).toBe(true));
+      expect(connectMock.mock.calls.at(-1)?.[1]).toMatchObject({ transport: "websocket" });
+      expect(state.networkTransport).toBe("websocket");
+      expect(state.networkPeerObserved).toBeUndefined();
+      game.update(store);
+      const sends = vi.mocked(connection.send).mock.calls;
+      expect(sends).toHaveLength(1);
+      expect(sends[0]?.[0]).toBe(1);
+      expect(JSON.parse(new TextDecoder().decode(sends[0]?.[1]))).toEqual({
+        tick: 0,
+        x: 0,
+        z: 0,
+      });
+    } finally {
+      game.exit();
+    }
+  });
 });

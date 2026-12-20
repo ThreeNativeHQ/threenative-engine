@@ -447,7 +447,19 @@ tn_status_t tn_object_release(tn_handle_t object, tn_diagnostic_t* diagnostic) {
                 tn::binding::Object& slot = context->values[object.index];
                 // An alias of one of its members still holds the object, so the record outlives the
                 // handle that named it; the aliasing shared_ptr is what keeps it alive.
-                if (slot.ptr) context->dropOwner(slot.ptr.get());
+                if (slot.ptr) {
+                    const void* address = slot.ptr.get();
+                    const auto lives = [&](const tn_handle_t& other) {
+                        return !(other.index == object.index && other.generation == object.generation && other.type == object.type) &&
+                               context->object(other) != nullptr;
+                    };
+                    bool shared = false;
+                    if (const auto known = context->identities_.find(address); known != context->identities_.end())
+                        for (const auto& [cls, other] : known->second) shared = shared || lives(other);
+                    if (const auto primary = context->primary_.find(address); primary != context->primary_.end())
+                        shared = shared || lives(primary->second);
+                    if (!shared) context->dropOwner(address);
+                }
                 context->ownCopy(slot.ptr, -1);
                 slot = tn::binding::Object{};
             }

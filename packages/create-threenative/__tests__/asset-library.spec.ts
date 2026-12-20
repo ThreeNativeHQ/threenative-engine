@@ -137,7 +137,12 @@ beforeAll(async () => {
       {
         name: "stand-in-web-engine",
         enforce: "pre",
-        resolveId: (source: string) => (source === "three" ? WEB_ENGINE_ID : null),
+        // Addons go to the engine too, but only for the Cloth Lab entry: the shell inlines its own.
+        resolveId: (source: string, importer?: string) =>
+          source === "three" ||
+          (source.startsWith("three/addons/") && importer?.includes("tn-asset-library/cloth"))
+            ? WEB_ENGINE_ID
+            : null,
         load: (id: string) => (id === WEB_ENGINE_ID ? "export const engine = true;" : null),
       },
       createAssetLibraryPlugin(),
@@ -244,6 +249,21 @@ describe("asset library server", () => {
     );
     const frame = /from "([^"]+story-frame\.js)"/u.exec(story.body)?.[1] ?? "";
     expect(await (await fetch(`${base}${frame}`)).text()).toContain("threenative:web-engine");
+  });
+
+  it("serves the Cloth Lab frame, which gets core and the glTF loader from the game's own graph", async () => {
+    const page = await get("cloth.html");
+    expect(page.status).toBe(200);
+    expect(page.body).toContain("/@id/virtual:tn-asset-library/cloth");
+    const entry = await get("../@id/virtual:tn-asset-library/cloth");
+    expect(entry.body).toMatch(/import \* as core from "[^"]*core\/dist\/index\.js"/u);
+    expect(entry.body).toMatch(/GLTFLoader/u);
+    const frame = /from "([^"]+cloth-frame\.js)"/u.exec(entry.body)?.[1] ?? "";
+    expect(frame).not.toBe("");
+    // The frame imports the game's engine and neither core nor the loader itself.
+    const module = await (await fetch(`${base}${frame}`)).text();
+    expect(module).toContain("threenative:web-engine");
+    expect(module).not.toMatch(/from "@threenative\/core"/u);
   });
 
   it("lists every @threenative/core/vfx effect as a story that imports it from the game's core", async () => {

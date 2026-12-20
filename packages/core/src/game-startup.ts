@@ -1,5 +1,6 @@
 import { type Object3D, Scene as ThreeScene, Vector2 } from "three";
 import { installApplicationLifecycle, quitGame } from "./app-lifecycle.js";
+import { assetTraceEnabled, traceAssetSpan } from "./asset-trace.js";
 import { createAssetLoader, manifestNeedsRawAstc, preloadAssetManifest } from "./assets.js";
 import { AutoBatch } from "./auto-batch.js";
 import { CanvasLayer } from "./canvas-layer.js";
@@ -8,6 +9,7 @@ import { Registry } from "./entities.js";
 import {
   type IBootPhase,
   type ILoopPhase,
+  SceneScope,
   clearScene,
   runAll,
   throwFirst,
@@ -34,6 +36,7 @@ import {
 import { type FixedStepLoop, createAfterPhysicsPhase } from "./loop.js";
 import { MatrixWorldPass } from "./matrix-world.js";
 import { ScenePicker } from "./picking.js";
+import type { IPipelineCensus } from "./pipeline-census.js";
 import { getPlatform, hostDocument, hostWindow } from "./platform.js";
 import { PointerEvents3D } from "./pointer-events.js";
 import { debugRequested, startDebugSession } from "./profiling/debug-telemetry.js";
@@ -77,6 +80,7 @@ import {
   type IWarmUpReport,
   observeWarmUpInputs,
   prepareSceneEnvironment,
+  readPipelineCensus,
   sceneNeedsEnvironmentPreparation,
   warmUpScene,
   warmUpSceneWithCompletion,
@@ -138,6 +142,54 @@ function createRuntimeObservations(): IGameRuntimeObservations {
   };
 }
 
+type StartupWarmUp = NonNullable<IStartupStatus["warmup"]>;
+
+function startupWarmUpReport(report: IWarmUpReport | undefined): StartupWarmUp {
+  if (report === undefined) return { status: "unavailable", reason: "warm-up failed" };
+  return {
+    attempted: report.attempted,
+    candidates: report.candidates,
+    observed: report.observed,
+    status: report.observed.status,
+    ...(report.cache === "hit"
+      ? { reason: "metadata cache hit skipped compilation" }
+      : report.timedOut || report.computeTimedOut === true
+        ? { reason: "warm-up timed out" }
+        : report.abandoned > 0 || (report.computeAbandoned ?? 0) > 0
+          ? { reason: "warm-up work was abandoned" }
+          : {}),
+  };
+}
+
+/** @internal Reconcile the measured first world draw with the earlier warm-up boundary. */
+export function reconcileStartupWarmUp(
+  report: StartupWarmUp,
+  census: IPipelineCensus | undefined,
+): StartupWarmUp {
+  if (census === undefined || census.unsupported)
+    return report.status === "complete"
+      ? { ...report, status: "unavailable", reason: "pipeline census unavailable" }
+      : report;
+  const { firstSceneDraw, warmUpSettled } = census;
+  if (
+    !census.complete ||
+    firstSceneDraw === undefined ||
+    warmUpSettled === undefined ||
+    firstSceneDraw.boundaryMs < warmUpSettled.boundaryMs
+  )
+    return report.status === "complete"
+      ? { ...report, status: "incomplete", reason: "missing complete first-draw observation" }
+      : report;
+  const lateCreations = firstSceneDraw.eventsSettled - warmUpSettled.eventsSettled;
+  return {
+    ...report,
+    lateCreations,
+    ...(lateCreations > 0 && report.status === "complete"
+      ? { status: "incomplete", reason: "pipelines created after warm-up settled" }
+      : {}),
+  };
+}
+
 /** The first phase of `#boot`: everything up to the entered start scene. */
 
 export async function startGameWorld<TState extends object, TPhysics>(
@@ -152,7 +204,7 @@ export async function startGameWorld<TState extends object, TPhysics>(
     stateHandOffFrames: 0,
     stateHandOffFrameLimit: STARTUP_HANDOFF_FRAMES,
     updates: 0,
-    warmUpStatus: undefined as IStartupStatus["warmup"] | undefined,
+    warmUpStatus: { status: "incomplete", reason: "warm-up pending" } as StartupWarmUp,
     worldRendered: false,
   };
   const debug = debugRequested();
@@ -639,6 +691,26 @@ export async function startGameWorld<TState extends object, TPhysics>(
       timeline.compileSettledMs ??= now();
       timeline.frameworkReadyMs ??= now();
       timeline.readyMs ??= now();
+      // Which hold the reveal waited on (PRD-998): each hold's span, and the wait after the last one.
+      const holds = startupReadiness.holdTimings;
+      if (holds.length > 0) {
+        const lastSettled = Math.max(
+          ...holds.map((hold) => hold.settledMs ?? timeline.readyMs ?? 0),
+        );
+        console.log(
+          `TN_STARTUP_HOLDS:${JSON.stringify({
+            frameworkReadyMs: Math.round(timeline.frameworkReadyMs),
+            readyMs: Math.round(timeline.readyMs),
+            afterLastHoldMs: Math.round(timeline.readyMs - lastSettled),
+            holds: holds.map((hold) => ({
+              label: hold.label,
+              startedMs: Math.round(hold.startedMs),
+              ms: hold.settledMs === null ? null : Math.round(hold.settledMs - hold.startedMs),
+              expired: hold.expired,
+            })),
+          })}`,
+        );
+      }
       progress.projectionSettled = true;
       // The first world frame the player sees is the next one this renderer draws, so the hold comes off
       // at readiness. A failed launch releases it through failStartup or teardown.
@@ -659,6 +731,11 @@ export async function startGameWorld<TState extends object, TPhysics>(
       // than on five in-budget frames, so a fast 300-frame run finishes before the world is shown
       // and captures the loading state. The native screenshot path waits on this flag.
       (globalThis as Record<string, unknown>)[STARTUP_READY_GLOBAL] = true;
+      // PRD-991: the reveal on the trace's own clock, so a native player log needs no page clock.
+      if (assetTraceEnabled())
+        console.log(
+          `TN_ASSET_REVEAL:${JSON.stringify({ clock: "performance", readyMs: timeline.readyMs })}`,
+        );
       // Measurement only: what the reveal waited for that the spawn camera does not show. A throw
       // here must cost the report, never the game that is already ready.
       try {
@@ -715,6 +792,7 @@ export async function startGameWorld<TState extends object, TPhysics>(
     let failure: string | undefined;
     let heldFailure: unknown;
     let heldFailed = false;
+    const traceStart = assetTraceEnabled() ? now() : undefined;
     try {
       projection.reconcile();
       // The frame loop's own walk, run here too because the warm-up draws before that loop does.
@@ -725,14 +803,20 @@ export async function startGameWorld<TState extends object, TPhysics>(
       game.matrixWorld?.apply(projection.root);
       const options = game.warmUpOptions();
       const remember = stamp ? rememberWarmUp() : undefined;
-      const result = await warmUpSceneWithCompletion(renderer, projection.root, camera, {
-        afterCoveredDraw: repaintCover,
-        budgetMs,
-        computeNodes: game.computeDriven.warmupNodes,
-        renderPasses: options.renderPasses,
-        includeHidden: options.includeHidden,
-        yieldFrame: options.yieldFrame,
-      });
+      const result = await warmUpSceneWithCompletion(
+        renderer,
+        projection.root,
+        camera,
+        {
+          afterCoveredDraw: repaintCover,
+          budgetMs,
+          computeNodes: game.computeDriven.warmupNodes,
+          renderPasses: options.renderPasses,
+          includeHidden: options.includeHidden,
+          yieldFrame: options.yieldFrame,
+        },
+        !stamp,
+      );
       report = result.report;
       remember?.(report);
       if (!stamp) heldCompletion = result.completion;
@@ -747,23 +831,34 @@ export async function startGameWorld<TState extends object, TPhysics>(
     // the explicit pass so its own pipelines remain inside the settled boundary; without one,
     // this is the only warm-up completion.
     if (stamp || !game.warmUpConfiguredExplicitly()) renderer.warmUpSettled?.();
-    progress.warmUpStatus =
-      report === undefined
-        ? { status: "unavailable" }
-        : {
-            attempted: report.attempted,
-            candidates: report.candidates,
-            observed: report.observed,
-            status: report.observed.status,
-          };
+    const measured = startupWarmUpReport(report);
+    if (stamp) progress.warmUpStatus = measured;
+    else if (measured.status !== "complete" && progress.warmUpStatus.status === "complete") {
+      progress.warmUpStatus = {
+        ...progress.warmUpStatus,
+        status: measured.status,
+        reason: measured.reason ?? "held warm-up observation incomplete",
+      };
+    }
     if (stamp) timeline.compileSettledMs ??= now();
+    // PRD-991: the pipeline compile as one span on the opt-in startup trace, so the readiness
+    // remainder names compile time instead of leaving it unexplained. A held pass still holds
+    // readiness on its completion; that wait is outside this span.
+    if (traceStart !== undefined)
+      traceAssetSpan({
+        endMs: now(),
+        kind: "pipeline",
+        ...(progress.projectionSettled ? {} : { parent: "reveal" as const }),
+        path: marker,
+        stage: "compile",
+        startMs: traceStart,
+      });
     console.log(
       `${marker}:${JSON.stringify(
         report === undefined
           ? { failed: failure ?? "unknown" }
           : {
               compiled: report.compiled,
-              pipelines: report.pipelines,
               candidates: report.candidates,
               attempted: report.attempted,
               observed: report.observed,
@@ -811,6 +906,10 @@ export async function startGameWorld<TState extends object, TPhysics>(
   const ctx: ICtx<TState, TPhysics> = {
     get frameTime() {
       return loopState.current?.frameTime ?? 0;
+    },
+    /** The entered scene generation's resources; undefined while no scene is entered. */
+    get sceneResources() {
+      return game.sceneScope?.resources;
     },
     get alpha() {
       return loopState.current?.alpha ?? 0;
@@ -896,8 +995,11 @@ export async function startGameWorld<TState extends object, TPhysics>(
         usesDomCover = true;
         return true;
       },
-      get warmup() {
-        return progress.warmUpStatus;
+      get warmup(): StartupWarmUp {
+        const report = progress.warmUpStatus;
+        return report.status === "complete" && report.lateCreations === undefined
+          ? { ...report, status: "incomplete", reason: "first world draw pending" }
+          : report;
       },
       get phase() {
         // The projection is reconciled before the first world draw, but readiness is not reported
@@ -1005,6 +1107,19 @@ export async function startGameWorld<TState extends object, TPhysics>(
     repaintCover,
     scheduler,
     startupCompile,
+    skipStartupWarmUp() {
+      progress.warmUpStatus = { status: "incomplete", reason: "no startup cover" };
+      renderer.warmUpSettled?.();
+      console.log('TN_STARTUP_WARMUP:{"skipped":"no-startup-cover"}');
+    },
+    observeFirstWorldDraw() {
+      renderer.markFirstSceneDraw?.();
+      progress.warmUpStatus = reconcileStartupWarmUp(
+        progress.warmUpStatus,
+        readPipelineCensus(renderer),
+      );
+      console.log(`TN_STARTUP_WARMUP_COVERAGE:${JSON.stringify(progress.warmUpStatus)}`);
+    },
     startupCoverActive,
     bootSplash,
     rememberWarmUp,
@@ -1117,15 +1232,30 @@ export async function startScenes<TState extends object, TPhysics>(
     );
   });
   game.cleanup.push(() => {
-    try {
-      if (game.sceneEntered) game.scene?.exit(ctx);
-    } finally {
-      game.sceneFrame = undefined;
-      game.sceneEntered = false;
-    }
+    const scope = game.sceneScope;
+    const entered = scope?.entered ?? game.sceneEntered;
+    game.sceneScope = undefined;
+    game.sceneFrame = undefined;
+    game.sceneEntered = false;
+    const failures = runAll([
+      () => {
+        if (entered) game.scene?.exit(scope?.ctx ?? ctx);
+      },
+    ]);
+    failures.push(...(scope?.close() ?? []));
+    throwFirst(failures);
   });
   // Pushed last of all, so the loop stops before anything it drives is released.
   game.cleanup.push(() => gameLoop.stop());
+  const scene = game.scene;
+  if (scene === undefined) {
+    game.teardown();
+    return;
+  }
+  const scope =
+    game.sceneScope ?? new SceneScope(ctx, game.sceneGeneration, game.sceneResourceStats);
+  const initialScope = game.sceneScope === undefined;
+  game.sceneScope = scope;
   // A boot that throws must end exactly like an aborted boot: every cleanup attempted, every
   // resource released — and the original error rethrown, not a teardown error standing in
   // for it. The abort branches below stay outside these guards: they tear down themselves.
@@ -1149,11 +1279,6 @@ export async function startScenes<TState extends object, TPhysics>(
     if (typeof plugin !== "function") game.activePlugins.push(plugin);
     if (cleanup !== undefined) pluginCleanups.push(cleanup);
   }
-  const scene = game.scene;
-  if (scene === undefined) {
-    game.teardown();
-    return;
-  }
   // Held: the loop renders every frame from here but steps nothing. On native the render loop
   // is the only thing that can put pixels on the screen, so an async load starts it before the
   // await; a synchronous load has already completed and starts it after the call. Holding rather
@@ -1165,18 +1290,19 @@ export async function startScenes<TState extends object, TPhysics>(
   };
   try {
     timeline.loadStartedMs ??= now();
-    const loaded = scene.load(ctx);
+    const loaded = initialScope && game.sceneScope === scope ? scene.load(scope.ctx) : undefined;
     startHeldLoop();
     if (loaded !== undefined) await loaded;
     settleLoaded();
   } catch (error) {
-    reportSceneLoadFailure(error);
-    settleLoaded(error);
-    // A runner's describe waits on these: answer it with the failure now, as every other start
-    // failure below does, instead of leaving it to run out its whole handshake budget.
-    for (const startGate of startGates) startGate.rejectEntered(error);
-    game.teardown();
-    throw error;
+    if (game.sceneScope === scope || game.aborted) {
+      reportSceneLoadFailure(error);
+      settleLoaded(error);
+      // The runner waits for the scene, so forward its load error before teardown.
+      for (const startGate of startGates) startGate.rejectEntered(error);
+      throw error;
+    }
+    settleLoaded();
   }
   if (game.aborted) {
     game.teardown();
@@ -1205,7 +1331,11 @@ export async function startScenes<TState extends object, TPhysics>(
     game.onStartSceneEntered = () => {
       for (const startGate of startGates) startGate.resolveEntered();
     };
-    game.enterScene(scene, ctx);
+    if (initialScope && game.sceneScope === scope) game.enterScene(scene, scope.ctx);
+    else if (game.sceneScope?.entered) {
+      game.onStartSceneEntered();
+      game.onStartSceneEntered = undefined;
+    }
     timeline.enteredMs ??= now();
     // The scene's loads are done: what the spawn camera sees refines behind the cover, so a
     // texture on screen at the reveal is not its mip tail (and exposure meters the real image).
@@ -1215,7 +1345,6 @@ export async function startScenes<TState extends object, TPhysics>(
     });
   } catch (error) {
     for (const startGate of startGates) startGate.rejectEntered(error);
-    game.teardown();
     throw error;
   }
   if (game.aborted) {
@@ -1235,6 +1364,7 @@ export async function startScenes<TState extends object, TPhysics>(
     // start, so the failure is reported and boot carries on.
     let report: IWarmUpReport | undefined;
     let failure: string | undefined;
+    const traceStart = assetTraceEnabled() ? now() : undefined;
     try {
       projection.reconcile();
       // Same walk as the held warm-up above: the explicit warm-up also draws before the frame
@@ -1252,15 +1382,17 @@ export async function startScenes<TState extends object, TPhysics>(
       failure = error instanceof Error ? error.message : String(error);
     }
     game.renderer.warmUpSettled?.();
-    startup.warmUpStatus =
-      report === undefined
-        ? { status: "unavailable" }
-        : {
-            attempted: report.attempted,
-            candidates: report.candidates,
-            observed: report.observed,
-            status: report.observed.status,
-          };
+    startup.warmUpStatus = startupWarmUpReport(report);
+    // PRD-991: the explicit warm-up runs before the loop starts, so readiness always waits on it.
+    if (traceStart !== undefined)
+      traceAssetSpan({
+        endMs: now(),
+        kind: "pipeline",
+        parent: "reveal",
+        path: "TN_WARMUP",
+        stage: "compile",
+        startMs: traceStart,
+      });
     // One greppable line on every platform, so a device lane reads what the warm-up did without
     // instrumenting anything -- including the cases where it could do nothing, ran out of
     // budget, or threw.
@@ -1270,7 +1402,6 @@ export async function startScenes<TState extends object, TPhysics>(
           ? { failed: failure ?? "unknown" }
           : {
               compiled: report.compiled,
-              pipelines: report.pipelines,
               candidates: report.candidates,
               attempted: report.attempted,
               observed: report.observed,

@@ -47,7 +47,7 @@ import { runAndroidMultitouchProof, shouldRunAndroidMultitouch } from "./parity-
 import {
   createProjectRegistry,
   projectId,
-  resolveParityProject,
+  loadParityProject,
   writeProjectScene,
 } from "./project-mode.mjs";
 
@@ -1952,12 +1952,27 @@ function sha256(contents) {
   return createHash("sha256").update(contents).digest("hex");
 }
 
-export function verifyApkBundle(apk, bundle, javaHome, extract = runCommand) {
+export function verifyApkBundle(
+  apk,
+  bundle,
+  javaHome,
+  extract = runCommand,
+  abis = ["x86_64", "arm64-v8a"],
+) {
   const temporary = mkdtempSync(join(tmpdir(), "threenative-conformance-apk-"));
   try {
+    // Extract only the packaged JS and the runtime library of each ABI this build shipped.
+    // Extracting the whole `lib` directory unpacked V8, SDL3 and the C++ runtime for every
+    // scenario, several hundred megabytes of disk churn inside the shard's critical path.
     extract(
       join(javaHome, "bin", process.platform === "win32" ? "jar.exe" : "jar"),
-      ["--extract", "--file", apk, "assets/scripts/main.js", "lib"],
+      [
+        "--extract",
+        "--file",
+        apk,
+        "assets/scripts/main.js",
+        ...abis.map((abi) => `lib/${abi}/libmystral-runtime.so`),
+      ],
       { cwd: temporary },
     );
     const packaged = join(temporary, "assets/scripts/main.js");
@@ -1965,11 +1980,13 @@ export function verifyApkBundle(apk, bundle, javaHome, extract = runCommand) {
     assertPackagedAndroidBundle(readFileSync(packaged), {
       outputSha256: sha256(readFileSync(bundle)),
     });
-    const libraries = join(temporary, "lib");
-    return Object.fromEntries(readdirSync(libraries, { withFileTypes: true })
-      .filter(entry => entry.isDirectory())
-      .map(entry => [entry.name, fileSha256(join(libraries, entry.name, "libmystral-runtime.so"))]));
-
+    return Object.fromEntries(abis.map((abi) => {
+      const library = join(temporary, "lib", abi, "libmystral-runtime.so");
+      if (!existsSync(library)) {
+        throw new Error(`Android APK is missing lib/${abi}/libmystral-runtime.so.`);
+      }
+      return [abi, fileSha256(library)];
+    }));
   } finally {
     rmSync(temporary, { recursive: true, force: true });
   }
@@ -2041,6 +2058,20 @@ async function runAndroid(
   stageAndroidAssets(assets);
   const gradlew = process.platform === "win32" ? join(androidDir, "gradlew.bat") : "bash";
   const bundleHash = sha256(readFileSync(bundlePath));
+  const deviceAbi = String(
+    runCommand(tools.adb, androidArgs(serial, "shell", "getprop", "ro.product.cpu.abi"), {
+      timeout: 10_000,
+    }).stdout || "",
+  ).trim();
+  if (!["arm64-v8a", "x86_64"].includes(deviceAbi)) {
+    result.status = "fail";
+    result.native = {
+      completed: false,
+      phase: "device-abi",
+      error: `TN_PARITY_ANDROID_ABI_UNSUPPORTED: ${serial} reported ABI '${deviceAbi || "empty"}'; expected arm64-v8a or x86_64.`,
+    };
+    return;
+  }
   const gradleEnv = {
     ...process.env,
     JAVA_HOME: tools.javaHome,
@@ -2054,6 +2085,9 @@ async function runAndroid(
       "--console=plain",
       `-PthreenativeConformanceBundle=${bundlePath}`,
       `-PthreenativeConformanceBundleSha256=${bundleHash}`,
+      // The shard emulator is x86_64 (and a physical device is one ABI): building both slices
+      // doubled the APK, install and bundle-verification cost of every one of the 55 rows.
+      `-PthreenativeAbis=${deviceAbi}`,
     ];
     runCommand(gradlew, gradleArgs, { cwd: androidDir, env: gradleEnv, timeout: 900_000 });
   } catch (error) {
@@ -2068,7 +2102,7 @@ async function runAndroid(
   const apk = join(androidDir, "app/build/outputs/apk/debug/app-debug.apk");
   let runtimeLibraries;
   try {
-    runtimeLibraries = verifyApkBundle(apk, bundlePath, tools.javaHome);
+    runtimeLibraries = verifyApkBundle(apk, bundlePath, tools.javaHome, undefined, [deviceAbi]);
   } catch (error) {
     result.status = "fail";
     result.native = {
@@ -2102,7 +2136,9 @@ async function runAndroid(
       allowFailure: true,
       timeout: 120_000,
     });
-    await wait(2_000);
+    // adb uninstall is synchronous; a small settle replaces the old 2 s pause that cost almost
+    // two minutes of the shard's 55-row loop.
+    await wait(250);
     const install = common("install", "-r", "-t", apk);
     if (!/Success/iu.test(String(install.stdout)))
       throw new Error(`adb install did not report Success: ${install.stdout}`);
@@ -2586,7 +2622,11 @@ function androidDeviceProperties(adb, serial) {
       runCommand(adb, androidArgs(serial, "shell", "getprop", name), { timeout: 10_000 }).stdout ||
         "",
     ).trim();
-  return { qemu: getprop("ro.kernel.qemu"), hardware: getprop("ro.hardware") };
+  return {
+    qemu: getprop("ro.kernel.qemu"),
+    hardware: getprop("ro.hardware"),
+    abi: getprop("ro.product.cpu.abi"),
+  };
 }
 
 function installedAvdNames(sdkRoot) {
@@ -2909,7 +2949,7 @@ async function main(argv = process.argv.slice(2)) {
     throw new Error(`Invalid conformance registry:\n- ${baseRegistryErrors.join("\n- ")}`);
   }
   const projectArgument = valueAfter(argv, "--project");
-  const project = projectArgument ? resolveParityProject(projectArgument) : null;
+  const project = projectArgument ? await loadParityProject(projectArgument) : null;
   const projectScene = join(
     runtimeRoot,
     `artifacts/conformance/project-scene${project ? `-${projectId(project)}` : ""}.js`,
@@ -3037,7 +3077,13 @@ async function main(argv = process.argv.slice(2)) {
         (entry) => entry.target === target && entry.row === test.id,
       );
       const rowExclusion = activeRowExclusions.get(`${target}\u0000${test.id}`);
-      if (expiredRowExclusion !== undefined) {
+      // Selection wins over every static row state: a shard that was not given this row reports
+      // it as "not selected", so merge-reports.mjs sees exactly one shard carrying real evidence
+      // (an unimplemented or excluded row selected by both halves is not an overlap).
+      if (selectedIds !== null && !selectedIds.includes(test.id)) {
+        result.status = "blocked";
+        result.blockedReason = "Not selected by this bounded execution run.";
+      } else if (expiredRowExclusion !== undefined) {
         result.status = "blocked";
         result.blockedReason =
           `TN_PARITY_EXCLUSION_EXPIRED: ${expiredRowExclusion.id} expired on ${expiredRowExclusion.expires}.`;
@@ -3047,9 +3093,6 @@ async function main(argv = process.argv.slice(2)) {
       } else if (test.status !== "implemented") {
         result.status = dryRun ? "planned" : "blocked";
         if (!dryRun) result.blockedReason = "Registry row is not implemented.";
-      } else if (selectedIds !== null && !selectedIds.includes(test.id)) {
-        result.status = "blocked";
-        result.blockedReason = "Not selected by this bounded execution run.";
       } else if (targetBlocker) {
         result.status = "blocked";
         result.blockedReason = targetBlocker;

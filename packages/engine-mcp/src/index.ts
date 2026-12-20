@@ -180,11 +180,14 @@ const DEFAULT_MANIFEST_FILE = "capabilities.json";
  */
 const STOP_WORDS = new Set([
   "a",
+  "able",
+  "about",
   "add",
   "after",
   "again",
   "all",
   "also",
+  "am",
   "an",
   "and",
   "any",
@@ -201,18 +204,24 @@ const STOP_WORDS = new Set([
   "but",
   "by",
   "can",
+  "could",
   "create",
+  "did",
   "do",
   "does",
+  "doing",
+  "done",
   "each",
   "either",
   "else",
   "every",
+  "everywhere",
   "for",
   "from",
   "game",
   "get",
   "give",
+  "got",
   "had",
   "has",
   "have",
@@ -223,13 +232,19 @@ const STOP_WORDS = new Set([
   "is",
   "it",
   "its",
+  "just",
   "keep",
+  "know",
   "let",
+  "like",
+  "lot",
   "made",
   "make",
   "may",
+  "me",
   "might",
   "must",
+  "need",
   "no",
   "nor",
   "not",
@@ -242,8 +257,10 @@ const STOP_WORDS = new Set([
   "other",
   "our",
   "own",
+  "please",
   "put",
   "rather",
+  "really",
   "same",
   "shall",
   "should",
@@ -253,6 +270,7 @@ const STOP_WORDS = new Set([
   "such",
   "take",
   "than",
+  "that",
   "their",
   "them",
   "then",
@@ -265,6 +283,7 @@ const STOP_WORDS = new Set([
   "thus",
   "to",
   "too",
+  "us",
   "use",
   "very",
   "was",
@@ -534,6 +553,65 @@ function tokens(value: string): readonly string[] {
   return cached;
 }
 
+/**
+ * General game vocabulary mapped onto manifest words. Every entry is grounded in ordinary player
+ * words present in the tuning fixture; no frozen-set-only wording is included.
+ */
+const USER_QUERY_SYNONYMS: readonly (readonly [string, string])[] = [
+  ["hero", "character player"],
+  ["rival", "enemy"],
+  ["leap", "jump"],
+  ["twice", "double"],
+  ["lives", "health score hud"],
+  ["heart", "health hud"],
+  ["box", "crate prop body"],
+  ["tumble", "roll"],
+  ["rifle", "gun"],
+  ["shoot", "fire gun"],
+  ["shotgun", "pellet"],
+  ["bullet", "hitscan shot"],
+  ["detect", "query find"],
+  ["view", "camera fov"],
+  ["zoom", "fov"],
+  ["wheel", "suspension traction tyre"],
+  ["tire", "exhaust trail"],
+  ["skid", "spray exhaust trail"],
+  ["circuit", "path curve"],
+  ["cruise", "patrol follow"],
+  ["swoosh", "arc trail"],
+  ["dirt", "dust ground"],
+  ["boots", "foot"],
+  ["jog", "walk run"],
+  ["sprint", "run"],
+  ["raindrop", "rain drop fall"],
+  ["loud", "sound audio"],
+  ["lightning", "lightning thunder storm"],
+  ["pond", "pool water"],
+];
+
+/** Expanded terms vote at a discount; the authored query keeps its full weight and denominator. */
+const SYNONYM_WEIGHT = 0.9;
+
+const QUERY_SYNONYMS = new Map<string, readonly string[]>();
+for (const [from, to] of USER_QUERY_SYNONYMS) {
+  const [key] = capabilitySituationTokens(from);
+  if (key === undefined) continue;
+  const derived = capabilitySituationTokens(to);
+  if (derived.length === 0) continue;
+  QUERY_SYNONYMS.set(key, [...new Set([...(QUERY_SYNONYMS.get(key) ?? []), ...derived])]);
+}
+
+function capabilityQuerySynonyms(words: readonly string[]): readonly string[] {
+  const authored = new Set(words);
+  const synonyms = new Set<string>();
+  for (const word of words) {
+    for (const synonym of QUERY_SYNONYMS.get(word) ?? []) {
+      if (!authored.has(synonym)) synonyms.add(synonym);
+    }
+  }
+  return [...synonyms];
+}
+
 /** Field normalization is independent of how much prose a package documents for an export. */
 interface IIndexedPhrase {
   readonly text: string;
@@ -599,11 +677,18 @@ function lexicalQuery(
   words: readonly string[],
   idf: ReadonlyMap<string, number>,
   maxWeight = Number.POSITIVE_INFINITY,
+  synonyms: readonly string[] = [],
 ) {
   const weights = new Map(
     [...new Set(words)].map((word) => [word, Math.min(idf.get(word) ?? 2, maxWeight)]),
   );
+  // Authored words set the denominator; synonym matches only add evidence up to full coverage.
   const total = [...weights.values()].reduce((sum, weight) => sum + weight, 0);
+  for (const synonym of synonyms) {
+    if (!weights.has(synonym)) {
+      weights.set(synonym, Math.min(idf.get(synonym) ?? 2, maxWeight) * SYNONYM_WEIGHT);
+    }
+  }
   return { total, weights, words };
 }
 
@@ -678,7 +763,7 @@ function bm25f(
     score += weight * saturate(tf);
   }
   if (matched === 0) return 0;
-  let coverage = matched / query.total;
+  let coverage = query.total === 0 ? 0 : Math.min(1, matched / query.total);
   for (const clause of clauses) {
     let clauseMatched = 0;
     let count = 0;
@@ -687,7 +772,12 @@ function bm25f(
       clauseMatched += weight;
       count += 1;
     }
-    if (count > 1) coverage = Math.max(coverage, 0.55 * (clauseMatched / clause.total));
+    if (count > 1) {
+      coverage = Math.max(
+        coverage,
+        clause.total === 0 ? 0 : Math.min(1, 0.55 * (clauseMatched / clause.total)),
+      );
+    }
   }
   // Reward corroborating terms with diminishing returns so one rare scene detail cannot lead.
   const evidence = 1 - 0.25 * Math.exp(-matched / 5);
@@ -737,14 +827,17 @@ function capabilityQuery(
     if (qualified !== undefined) verbatim.add(qualified);
   }
   // Rare props and scene details should leave room for the mechanic a request asks for.
+  const queryWords = tokens(situation);
+  const queryFor = (words: readonly string[]) =>
+    lexicalQuery(words, idf, CAPABILITY_IDF_LIMIT, capabilityQuerySynonyms(words));
   return {
-    ...lexicalQuery(tokens(situation), idf, CAPABILITY_IDF_LIMIT),
+    ...queryFor(queryWords),
     clauses,
     clauseQueries:
       clauses.length < 2
         ? []
         : clauses
-            .map((clause) => lexicalQuery(tokens(clause), idf, CAPABILITY_IDF_LIMIT))
+            .map((clause) => queryFor(tokens(clause)))
             .filter((clause) => clause.weights.size > 1),
     names: spelledNames(situation),
     nameWords: nameWords(situation),
@@ -1756,7 +1849,7 @@ export async function handleLine(line: string, manifestFile: string): Promise<st
         capabilities: { tools: { listChanged: false } },
         instructions: AUTHORING_INSTRUCTIONS,
         protocolVersion: "2025-06-18",
-        serverInfo: { name: "threenative-engine-mcp", version: "0.2.42" },
+        serverInfo: { name: "threenative-engine-mcp", version: "0.2.43" },
       });
     }
     if (request.method === "tools/list") {

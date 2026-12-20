@@ -8,6 +8,7 @@ const url = new URL("../ci-integration-scope.mjs", import.meta.url).href;
 const {
   integrationSelection,
   integrationGitSelection,
+  integrationJobNamesByLane,
   INDEPENDENT_CORE_MODULES,
   INDEPENDENT_PACKAGES,
   INDEPENDENT_PROOFS,
@@ -252,9 +253,9 @@ describe("integration work applies to the changed source", () => {
     ["shared paths job", "timeout-minutes: 10", "timeout-minutes: 11"],
     ["entry cross-lane dependency", "needs: paths", "needs: [paths,csg]"],
     ["entry self-cycle", "needs: paths", "needs: [paths,tone]"],
-    ["unknown dependency", "needs: [decals]", "needs: [missing-job]"],
-    ["cycle", "needs: [decals]", "needs: [decals-native]"],
-    ["ambiguous needs", "needs: [decals]", "needs: ${{ inputs.jobs }}"],
+    ["unknown dependency", "needs: paths", "needs: [missing-job]"],
+    ["cycle", "needs: [animation]", "needs: [animation-native]"],
+    ["ambiguous needs", "needs: [animation]", "needs: ${{ inputs.jobs }}"],
     ["unknown shape", "  tone:\n", "  tone: &alias\n"],
   ])("fails closed for %s edits", (_name, before, after) => {
     expect(select(workflow.replace(before, after))).toEqual(all);
@@ -354,11 +355,11 @@ describe("integration exact Git source selection", () => {
           target,
           baseSha: base,
         });
-        expect(inventory.jobs).not.toContain("fluid-consumers");
-        expect(inventory.jobs).toContain("fluid-collision");
+        expect(inventory.jobs).not.toContain("fluid-collision");
+        expect(inventory.jobs).toContain("small");
         expect(inventory.jobs).toContain("fluid-collision-native");
       }
-      expect(preflight.jobs).toEqual(["csg"]);
+      expect(preflight.jobs).toEqual(["small"]);
       // A push runs cold boot only when its own diff reaches exposure code; the nightly always does.
       const pushPlan = selectionPlan("full", "push", [], head, true, 0, "main", true);
       const inventory = (eventName: string) =>
@@ -431,7 +432,7 @@ describe("integration exact Git source selection", () => {
         }),
       ).toThrow("CI_INTEGRATION_CANDIDATE_MISMATCH");
       for (const malformed of [
-        workflow.replace("  decals-native:\n", "  decals-native:\n    if: ${{ false }}\n"),
+        workflow.replace("  animation-native:\n", "  animation-native:\n    if: ${{ false }}\n"),
         workflow.replace(
           "candidate_sha: ${{ steps.filter.outputs.candidate_sha }}",
           "candidate_sha: 'wrong'",
@@ -611,7 +612,8 @@ describe("additive registration safety boundaries", () => {
     const after = workflow
       .replace(/^ {6}ik:.*\n/mu, "")
       .replace(/^ {12}ik .*\n/mu, "")
-      .replace(/\n {2}ik:\n[\s\S]*?(?=\n {2}[a-z][a-z-]*:\n)/u, "\n");
+      .replace(" || needs.paths.outputs.ik == 'true'", "")
+      .replaceAll("needs.paths.outputs.ik == 'true'", "false");
     const result = select(after);
     expect(Object.values(result).every(Boolean)).toBe(true);
   });
@@ -639,17 +641,17 @@ describe("additive registration safety boundaries", () => {
   });
 });
 
-describe("additive exposure registration on the live workflow", () => {
-  // The live workflow already registers both lanes. Stripping them gives the "before" side, so the
-  // registration case runs on today's bytes and needs no copy of a past candidate.
+describe("additive cold-boot registration on the live workflow", () => {
+  // cold-boot is a separate root job, so stripping it gives the "before" side and adding it back
+  // stays an additive lane without waking unrelated lanes.
   const before = workflow
-    .replace(/^ {6}(exposure|cold-boot):.*\n/gmu, "")
-    .replace(/^ {12}(exposure|cold-boot) .*\n/gmu, "")
-    .replace(/\n {2}exposure:\n[\s\S]*$/u, "");
+    .replace(/^ {6}cold-boot:.*\n/gmu, "")
+    .replace(/^ {12}cold-boot .*\n/gmu, "")
+    .replace(/\n {2}cold-boot:\n[\s\S]*$/u, "\n");
   const selectAdded = (files = [".github/workflows/integration.yml"]) =>
     integrationSelection({ before, after: workflow, files }).lanes;
-  it("selects the registered roots without unrelated lanes", () => {
-    expect(selectAdded()).toEqual({ ...none, exposure: true, "cold-boot": true });
+  it("selects the registered root without unrelated lanes", () => {
+    expect(selectAdded()).toEqual({ ...none, "cold-boot": true });
   });
   it("retains exposure module routing with the registered roots", () => {
     for (const name of [
@@ -685,18 +687,36 @@ describe("additive exposure registration on the live workflow", () => {
   });
 });
 
+describe("standalone integration lane bundle", () => {
+  it("runs the six small lanes as one job while keeping every lane's name and gate", () => {
+    const source = readFileSync(
+      new URL("../../.github/workflows/integration.yml", import.meta.url),
+      "utf8",
+    );
+    const names = integrationJobNamesByLane(source);
+    for (const lane of ["csg", "ik", "playstation", "decals", "fluid-particles", "exposure"])
+      expect(names[lane], lane).toContain("integration / standalone lanes");
+    expect(names.decals).toEqual([
+      "integration / standalone lanes",
+      "integration / Linux native decal correctness",
+    ]);
+    expect(source).toContain("\n  small:\n");
+    expect(source).not.toMatch(/\n {2}(?:csg|ik|playstation|decals|fluid-collision|exposure):\n/u);
+  });
+});
+
 describe("root gates bind the actual job condition", () => {
   it("rejects a gate mentioned only in a step comment", () => {
     const after = workflow.replace(
-      "if: ${{ needs.paths.outputs.csg == 'true' && !github.event.pull_request.draft }}",
-      "if: false # needs.paths.outputs.csg == 'true'",
+      "if: ${{ needs.paths.outputs.tone == 'true' && !github.event.pull_request.draft }}",
+      "if: false # needs.paths.outputs.tone == 'true'",
     );
     expect(() => select(after)).toThrow("unknown root gate");
   });
   it("rejects an overriding false condition even with a canonical output reference", () => {
     const after = workflow.replace(
-      "if: ${{ needs.paths.outputs.csg == 'true' && !github.event.pull_request.draft }}",
-      "if: ${{ false && needs.paths.outputs.csg == 'true' }}",
+      "if: ${{ needs.paths.outputs.tone == 'true' && !github.event.pull_request.draft }}",
+      "if: ${{ false && needs.paths.outputs.tone == 'true' }}",
     );
     expect(() => select(after)).toThrow("unknown root gate");
   });

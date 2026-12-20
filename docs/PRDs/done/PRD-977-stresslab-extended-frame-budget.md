@@ -1,6 +1,6 @@
 # PRD-977 — StressLab Extended: fair comparison harness and first frame-cost cuts
 
-**Status:** DONE (re-scoped). The 60 and 30 FPS targets moved unmet to [PRD-978](../performance/PRD-978-stresslab-extended-60-30-fps.md) on 2026-12-12.
+**Status:** DONE (re-scoped). The 60 and 30 FPS targets moved unmet to [PRD-978](PRD-978-stresslab-extended-60-30-fps.md) on 2026-12-12.
 **Priority:** P1 — Extended misses both throughput targets and the RTX frame-time budget.
 **Complexity:** 6 (MEDIUM)
 **Owner:** João · 2026-12-11

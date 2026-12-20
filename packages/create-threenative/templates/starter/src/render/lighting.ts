@@ -3,7 +3,7 @@
 //
 // One sun. The sky in `sky.ts` is the fill light — its environment reaches every face the sun
 // misses — so there is no hemisphere or ambient light stacked on top to flatten the frame.
-import { useRoughDiffuse } from "@threenative/core";
+import { type ISceneResourceOptions, useRoughDiffuse } from "@threenative/core";
 import { Color, DirectionalLight, type Object3D, PCFShadowMap, type Scene, Vector3 } from "three";
 import type { Node } from "three/webgpu";
 import { ARENA, GROUND_Y } from "./arena.js";
@@ -42,6 +42,7 @@ export function setupLighting<T extends Node = never>(
   mobile = false,
   shadowExtents?: readonly number[],
   VirtualShadowNode?: VirtualShadowClass<T>,
+  options: ISceneResourceOptions = {},
 ): { key: DirectionalLight; shadows?: T; dispose: () => void } {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
@@ -93,14 +94,21 @@ export function setupLighting<T extends Node = never>(
   scene.add(key);
   // The key light is returned because `WorldEnvironment`'s godrays stage raymarches against its
   // shadow map, so `setupPost` needs the light itself.
+  let disposed = false;
+  const dispose = (): void => {
+    if (disposed) return;
+    disposed = true;
+    try {
+      shadows?.dispose();
+    } finally {
+      key.removeFromParent();
+      key.dispose();
+    }
+  };
   return {
     key,
     shadows,
-    dispose: () => {
-      shadows?.dispose();
-      key.removeFromParent();
-      key.dispose();
-    },
+    dispose: options.sceneResources?.own("lighting", dispose, options.ownership) ?? dispose,
   };
 }
 

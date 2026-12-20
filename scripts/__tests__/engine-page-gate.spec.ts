@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { singlePageHtml } from "../../packages/threenative/scripts/single-page.mjs";
 import { parityProblems, scenarioResults } from "../engine-page-gate.js";
@@ -61,5 +63,25 @@ describe("engine page gate", () => {
     expect(html.indexOf('document.getElementById("tn-status")?.remove();')).toBeLessThan(
       html.indexOf("import * as THREE"),
     );
+  });
+
+  it("declares the standalone init record in the engine-folder core entry", () => {
+    const entry = readFileSync(
+      path.resolve(import.meta.dirname, "../../packages/threenative/engine-src/core.js"),
+      "utf8",
+    );
+    expect(entry).toMatch(/from "@threenative\/core"/u);
+    const statement = entry.match(/globalThis\.__TN_INIT__\s*\?\?=\s*\{[\s\S]*?\};/u)?.[0] ?? "";
+    expect(statement).toMatch(/route:\s*"standalone"/u);
+    const fresh: Record<string, unknown> = {};
+    new Function("globalThis", statement)(fresh);
+    expect(fresh.__TN_INIT__).toEqual({ route: "standalone", game: "engine-folder" });
+    const named: Record<string, unknown> = { __TN_GAME__: "ocean" };
+    new Function("globalThis", statement)(named);
+    expect(named.__TN_INIT__).toEqual({ route: "standalone", game: "ocean" });
+    const project = { route: "project", game: "fox" };
+    const kept: Record<string, unknown> = { __TN_INIT__: project };
+    new Function("globalThis", statement)(kept);
+    expect(kept.__TN_INIT__).toBe(project);
   });
 });

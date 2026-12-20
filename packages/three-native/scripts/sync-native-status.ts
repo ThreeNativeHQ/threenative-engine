@@ -285,6 +285,17 @@ const METHOD_OVERRIDE: Record<string, { parameters: ICatalogParameter[]; returns
       returns: "boolean",
     },
   ],
+  // @types/three types updateMatrices over the unpublished Light base; the binding accepts any light, which
+  // every concrete class publishes under Object3D.
+  ...Object.fromEntries(
+    ["DirectionalLightShadow", "PointLightShadow", "SpotLightShadow"].flatMap((owner) => [
+      [
+        `${owner}.updateMatrices`,
+        [{ parameters: [{ name: "light", type: "Object3D", optional: false }], returns: "void" }],
+      ],
+      [`${owner}.getFrustum`, [{ parameters: [], returns: "Frustum" }]],
+    ]),
+  ),
   ...Object.fromEntries(
     ["NumberKeyframeTrack", "QuaternionKeyframeTrack", "VectorKeyframeTrack"].flatMap((owner) => [
       [

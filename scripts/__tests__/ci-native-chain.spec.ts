@@ -253,7 +253,7 @@ describe("actual native receipt writer, collector and protected verdict", () => 
           TN_CI_HEAD_SHA: f.sha,
         });
       expect(verdict().status, verdict().stderr).toBe(0);
-      const compiler = f.listing.find((row) => row.name === "template-nonvisual (starter)");
+      const compiler = f.listing.find((row) => String(row.name).startsWith("template-nonvisual ("));
       if (!compiler || !("steps" in compiler)) throw new Error("missing fixture compiler step");
       const successfulSteps = compiler.steps;
       compiler.steps = [];
@@ -398,6 +398,7 @@ describe("actual native receipt writer, collector and protected verdict", () => 
         "ci-attempt-receipts.mjs",
         "ci-change-scope.mjs",
         "ci/classify.mjs",
+        "ci/template-buckets.mjs",
         "ci/reuse.mjs",
         "lib/gh.mjs",
       ]) {
@@ -575,7 +576,14 @@ describe("opt-in Linux arm64 V8 auxiliary producer", () => {
       "web-reference",
       "android-v8-source",
       "android-emulator-parity",
+      "android-parity-host",
+      "android-parity-shards:0",
+      "android-parity-shards:1",
+      "android-parity-shards:2",
       "desktop-parity",
+      "desktop-parity-host",
+      "desktop-parity-shards:0",
+      "desktop-parity-shards:1",
       "release-reports",
       "performance-coverage",
       "networking-matrix",
@@ -602,7 +610,12 @@ describe("opt-in Linux arm64 V8 auxiliary producer", () => {
       "inputs.build_linux_arm64_v8 != false",
     ],
     ["producer registration", "  linux-arm64-v8-source:\n", "  unknown-cache-producer:\n"],
-    ["completion join", ", linux-arm64-v8-source, publish-linux-arm64-v8]", "]"],
+    ["completion join", ", linux-arm64-v8-source, publish-linux-arm64-v8, scriptw-census]", "]"],
+    [
+      "ScriptW census advisory",
+      "    runs-on: ubuntu-24.04\n    continue-on-error: true\n    timeout-minutes: 90\n    env:\n      SCRIPTW_SRC",
+      "    runs-on: ubuntu-24.04\n    timeout-minutes: 90\n    env:\n      SCRIPTW_SRC",
+    ],
   ])("rejects a changed %s", (_label, before, after) => {
     expect(workflow).toContain(before);
     expect(() => validateNativeWorkflow(workflow.replace(before, after))).toThrow(

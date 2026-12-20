@@ -13,7 +13,15 @@ inputs:
     required: true
   template:
     description: create-threenative template name.
-    required: true
+    required: false
+    default: ""
+  templates:
+    description: >-
+      PRD-987: space-separated template names to scaffold in one step into
+      `<target>/threenative-<template>`; when set, `template` and the exact `target` directory are
+      ignored. One job scaffolds a whole bucket of kits on a single setup.
+    required: false
+    default: ""
   engine:
     description: >-
       Set to `threejs` to name the Three.js engine override in the scaffolded config. Leave empty for the
@@ -32,6 +40,7 @@ runs:
         TN_SCAFFOLD_SPECS: ${{ inputs.specs-file }}
         TN_SCAFFOLD_TARGET: ${{ inputs.target }}
         TN_SCAFFOLD_TEMPLATE: ${{ inputs.template }}
+        TN_SCAFFOLD_TEMPLATES: ${{ inputs.templates }}
       run: |
         set -euo pipefail
         package_args=()
@@ -49,8 +58,15 @@ runs:
           esac
           package_args+=("$package_flag" "$archive")
         done < "$TN_SCAFFOLD_SPECS"
-        node packages/create-threenative/dist/index.js "$TN_SCAFFOLD_TARGET" \
-          --template "$TN_SCAFFOLD_TEMPLATE" --no-install "${package_args[@]}"
+        if [ -n "$TN_SCAFFOLD_TEMPLATES" ]; then
+          for template in $TN_SCAFFOLD_TEMPLATES; do
+            node packages/create-threenative/dist/index.js "$TN_SCAFFOLD_TARGET/threenative-$template" \
+              --template "$template" --no-install "${package_args[@]}"
+          done
+        else
+          node packages/create-threenative/dist/index.js "$TN_SCAFFOLD_TARGET" \
+            --template "$TN_SCAFFOLD_TEMPLATE" --no-install "${package_args[@]}"
+        fi
     - if: inputs.engine == 'threejs'
       shell: bash
       env:

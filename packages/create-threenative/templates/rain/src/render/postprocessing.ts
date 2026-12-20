@@ -16,6 +16,7 @@ import { WorldEnvironment } from "@threenative/core";
 //
 // To change how the storm looks, edit the two `.frag` sources and run the generator. To change how
 // much of it there is, edit `quality.ts`.
+import type { ISceneResourceOptions } from "@threenative/core";
 import { type Camera, DoubleSide, Mesh, OrthographicCamera, PlaneGeometry, Scene } from "three";
 import { convertToTexture, positionGeometry, uv, vec4 } from "three/tsl";
 import { MeshBasicNodeMaterial, PassNode } from "three/webgpu";
@@ -85,7 +86,7 @@ export function setupPost(
   renderer: OutputRenderer & IRendererSurface,
   scene: Scene,
   camera: Camera,
-  environment: {
+  environment: ISceneResourceOptions & {
     /** The renderer named a software adapter; this game's answer is its `low` tier. */
     software?: boolean;
     /** The renderer's GPU family (`ctx.renderer.gpuClass?.class`); `quality.ts` maps it to a start tier. */
@@ -139,7 +140,7 @@ export function setupPost(
     );
   }
 
-  return {
+  const controller: IStormPost = {
     get applied(): IStormPost["applied"] {
       return applied;
     },
@@ -181,6 +182,10 @@ export function setupPost(
       bloomMaterial.dispose();
     },
   };
+  controller.dispose =
+    environment.sceneResources?.own("post", controller.dispose, environment.ownership) ??
+    controller.dispose;
+  return controller;
 
   /**
    * The one authored stage: the demo's bloom and `POST`, in that order, as the last thing in the

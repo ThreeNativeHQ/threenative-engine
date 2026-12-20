@@ -6,6 +6,7 @@
 // bright because a named source is pointing at it, so the temptation to raise the fill until the
 // crates are comfortably visible has to be resisted: the moment the floor stops being near-black
 // the picture stops being a vault.
+import type { ISceneResourceOptions } from "@threenative/core";
 import { Color, DirectionalLight, HemisphereLight, PCFShadowMap, type Scene, Vector3 } from "three";
 
 type ShadowRenderer = { shadowMap: { enabled: boolean; type: number } };
@@ -15,6 +16,7 @@ export function setupLighting(
   scene: Scene,
   renderer: ShadowRenderer,
   mobile = false,
+  options: ISceneResourceOptions = {},
 ): DirectionalLight {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
@@ -53,6 +55,26 @@ export function setupLighting(
   rim.position.set(9, 5, -7);
   scene.add(rim);
 
+  if (options.sceneResources !== undefined) {
+    const disposeKey = key.dispose.bind(key);
+    key.dispose = options.sceneResources.own(
+      "lighting",
+      () => {
+        key.removeFromParent();
+        disposeKey();
+      },
+      options.ownership,
+    );
+    const disposeRim = rim.dispose.bind(rim);
+    rim.dispose = options.sceneResources.own(
+      "lighting",
+      () => {
+        rim.removeFromParent();
+        disposeRim();
+      },
+      options.ownership,
+    );
+  }
   return key;
 }
 

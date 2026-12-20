@@ -1,4 +1,10 @@
-import { type Heightfield, type IWaterOcean, WaterBodies } from "@threenative/core/world";
+import {
+  type Heightfield,
+  type IRiverObstacle,
+  type IWaterOcean,
+  WaterBodies,
+} from "@threenative/core/world";
+import { type IPropPackage, propAssetOf } from "@threenative/terrain";
 import {
   type IBakedLake,
   type IBakedRiver,
@@ -20,9 +26,11 @@ export function waterBodies(
   lakes: readonly IBakedLake[],
   field: Heightfield,
   sea?: IWaterOcean,
+  rocks?: readonly IRiverObstacle[],
 ): WaterBodies {
   return new WaterBodies({
     field,
+    obstacles: rocks,
     lakes: lakes.map((lake) => ({
       at: lake.at,
       level: lake.level,
@@ -62,13 +70,39 @@ export function waterSurfaceAt(
  *
  * The direction is the downstream tangent at the nearest spline station — the direction the surface
  * is drawn flowing in — at `RIVER_FLOW_MPS`, so the ripples and the swimmer travel at one speed.
+ * With `rocks`, the river's current parts around each rock and slows in its lee instead (PRD-1021).
  */
 export function waterCurrentAt(
   rivers: readonly IBakedRiver[],
   lakes: readonly IBakedLake[],
   field: Heightfield,
   sea?: IWaterOcean,
+  rocks?: readonly IRiverObstacle[],
 ): (x: number, z: number) => { x: number; z: number } | undefined {
-  const bodies = waterBodies(rivers, lakes, field, sea);
+  const bodies = waterBodies(rivers, lakes, field, sea, rocks);
   return (x, z) => bodies.currentAt(x, z);
+}
+
+/**
+ * The river rocks the bake placed, as the stones a current parts around: each record's centre, and
+ * half its drawn height (`metres` at scale 1, from the pack's species row) as its waterline radius.
+ * Read straight from the package's records, so the 400 000 other placements are never decoded.
+ */
+export function riverRocks(pkg: IPropPackage, metres: number): IRiverObstacle[] {
+  const rocks: IRiverObstacle[] = [];
+  for (const bucket of pkg.buckets) {
+    const { buffer, byteOffset, byteLength } = bucket.placements;
+    const floats = new Float32Array(buffer, byteOffset, byteLength / 4);
+    for (const cell of bucket.cells)
+      for (const run of cell.runs) {
+        if (propAssetOf(run.asset) !== "riverrock") continue;
+        for (let index = run.offset; index < run.offset + run.count; index += 1)
+          rocks.push({
+            radius: 0.5 * metres * (floats[index * 8 + 7] as number),
+            x: floats[index * 8] as number,
+            z: floats[index * 8 + 2] as number,
+          });
+      }
+  }
+  return rocks;
 }

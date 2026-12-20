@@ -478,6 +478,12 @@ export interface IThreeNativeConfig {
      */
     readonly concurrency?: number;
     /**
+     * Share one cooked output and one encode for standalone textures and sounds whose source
+     * bytes and effective processing are identical. Default true; `false` ships every name
+     * separately.
+     */
+    readonly deduplicateStandalone?: boolean;
+    /**
      * Automatic discrete LOD. `assets.lod: {}` opts in with the balanced default; `false` or
      * `{ enabled: false }` is the absolute kill switch, and per-asset overrides key off canonical
      * source asset paths. Omission currently bakes nothing — the default-on front door opens only

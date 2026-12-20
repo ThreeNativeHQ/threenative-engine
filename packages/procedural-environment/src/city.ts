@@ -114,6 +114,19 @@ interface IApex {
 const SOURCE = fileURLToPath(new URL("../vendor/apex/apex-city-kit.js", import.meta.url));
 let script: vm.Script | undefined;
 let catalog: ICityModule[] | undefined;
+let encodeSequence = 0;
+let nextEncode = 0;
+const encodedBlobs = new Map<number, { blob: OrderedBlob; done: (blob: OrderedBlob) => void }>();
+
+/** Run a finished encoding's callback once every earlier call has run, whatever order the encodes finish in. */
+function finishEncode(index: number, blob: OrderedBlob, done: (blob: OrderedBlob) => void): void {
+  encodedBlobs.set(index, { blob, done });
+  for (let next = encodedBlobs.get(nextEncode); next; next = encodedBlobs.get(nextEncode)) {
+    encodedBlobs.delete(nextEncode);
+    nextEncode += 1;
+    next.done(next.blob);
+  }
+}
 
 /** A Blob that resolves in call order, so the exporter lays the GLB out the same on every run. */
 class OrderedBlob {
@@ -153,9 +166,11 @@ function pageCanvas(): Canvas {
     style: {},
     toBlob(done: (blob: OrderedBlob) => void, type = "image/png"): void {
       // ponytail: PNG and JPEG only, the two types GLTFExporter writes here; the browser's JPEG quality is 0.92.
-      const bytes =
-        type === "image/jpeg" ? canvas.encodeSync("jpeg", 92) : canvas.encodeSync("png");
-      queueMicrotask(() => done(new OrderedBlob([bytes], { type })));
+      // The native thread pool encodes the images in parallel; callbacks stay in call order, so the GLB
+      // layout is stable. Same encoder and bytes as encodeSync, without blocking generation on it.
+      const index = encodeSequence++;
+      const encoded = type === "image/jpeg" ? canvas.encode("jpeg", 92) : canvas.encode("png");
+      encoded.then((bytes) => finishEncode(index, new OrderedBlob([bytes], { type }), done));
     },
   });
   // A browser canvas has no `data`; napi's raw-pixel method would send GLTFExporter down its
@@ -221,11 +236,46 @@ function apex(errors: string[] = [], hostArrays = false): IApex {
 /** Export a static kit mesh with the isolated Node-compatible exporter, without loading city maps. */
 export async function exportStaticGlb(group: Object3D): Promise<Uint8Array> {
   const errors: string[] = [];
+  shareEquivalentMaterials(group);
   // The exporter uses instanceof to choose the glTF accessor type.
   const kit = apex(errors, true);
   const bytes = await new kit.GLTFExporter().parseAsync(group, { binary: true });
   if (errors.length) throw new Error(`Could not export "${group.name}": ${errors.join("; ")}`);
   return new Uint8Array(bytes);
+}
+
+/**
+ * Repeated pieces carry a material per copy: the riverside district holds 641 materials for 40
+ * looks, and the exporter merges metalness/roughness maps and encodes textures once per material
+ * object (847 canvases, 6.3 GB of its export's 7.9 GB peak). Materials that export identically are
+ * shared before export, so one look costs one merge and one encode.
+ */
+function shareEquivalentMaterials(group: Object3D): void {
+  const textureIds = new Map<object, number>();
+  const textureId = (texture: IVmTexture | null | undefined): number | null => {
+    if (texture === null || texture === undefined) return null;
+    let id = textureIds.get(texture);
+    if (id === undefined) {
+      id = textureIds.size;
+      textureIds.set(texture, id);
+    }
+    return id;
+  };
+  const canonical = new Map<string, IVmMaterial>();
+  const share = (material: IVmMaterial): IVmMaterial => {
+    const key = materialSignature(material, textureId);
+    const existing = canonical.get(key);
+    if (existing !== undefined) return existing;
+    canonical.set(key, material);
+    return material;
+  };
+  group.traverse((object) => {
+    const mesh = object as IVmMesh;
+    if (mesh.isMesh !== true || mesh.material === undefined) return;
+    mesh.material = Array.isArray(mesh.material)
+      ? mesh.material.map((material) => share(material))
+      : share(mesh.material);
+  });
 }
 
 /** The 75 modules of the vendored Apex City Kit, in the page's order. */

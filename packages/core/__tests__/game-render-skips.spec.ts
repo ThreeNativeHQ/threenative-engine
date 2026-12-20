@@ -1,3 +1,4 @@
+import "../../../test-support/project-init.js";
 import { describe, expect, it, vi } from "vitest";
 import type { IFrameBudgetWindow } from "../src/frame-budget.js";
 import { defineGame } from "../src/game.js";

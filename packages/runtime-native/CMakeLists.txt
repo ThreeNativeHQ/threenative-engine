@@ -727,6 +727,23 @@ if(MYSTRAL_USE_DAWN)
             add_compile_definitions(MYSTRAL_WEBGPU_DAWN)
             set(MYSTRAL_WEBGPU_BACKEND_SET ON)
             message(STATUS "Using Dawn as WebGPU backend")
+            # PRD-368. Dawn persists compiled pipelines through the device blob cache callbacks
+            # (`WGPUDawnCacheDeviceDescriptor`). Compile the host's use only where the installed
+            # header declares them, as the wgpu-native cache API is detected above.
+            set(MYSTRAL_DAWN_BLOB_CACHE OFF)
+            foreach(TN_DAWN_INCLUDE IN LISTS DAWN_INCLUDE_DIR)
+                if(NOT MYSTRAL_DAWN_BLOB_CACHE AND EXISTS ${TN_DAWN_INCLUDE}/dawn/webgpu.h)
+                    file(READ ${TN_DAWN_INCLUDE}/dawn/webgpu.h TN_DAWN_HEADER_TEXT)
+                    string(FIND "${TN_DAWN_HEADER_TEXT}" "WGPUDawnLoadCacheDataFunction loadDataFunction"
+                        TN_DAWN_BLOB_CACHE_DECLARED_AT)
+                    unset(TN_DAWN_HEADER_TEXT)
+                    if(NOT TN_DAWN_BLOB_CACHE_DECLARED_AT EQUAL -1)
+                        set(MYSTRAL_DAWN_BLOB_CACHE ON)
+                        add_compile_definitions(MYSTRAL_DAWN_BLOB_CACHE)
+                    endif()
+                endif()
+            endforeach()
+            message(STATUS "Dawn blob cache API: ${MYSTRAL_DAWN_BLOB_CACHE}")
         else()
             message(STATUS "Dawn found but wgpu-native already configured as WebGPU backend")
         endif()
@@ -1553,6 +1570,7 @@ set(TN_RUNTIME_SCRIPT_NAMES
     image-bitmap-polyfill
     webtransport-polyfill
     webtransport-stub
+    websocket-polyfill
     install-async-audio-decode
     webcodecs-audio-decoder
     audio-context-constructor
@@ -1626,6 +1644,7 @@ set(MYSTRAL_SOURCES
     src/http/http_client.cpp
     src/http/async_http_client.cpp
     src/webtransport/webtransport.cpp
+    src/websocket/websocket.cpp
     src/fs/async_file.cpp
     src/fs/file_watcher.cpp
     src/audio/audio_context.cpp
@@ -1634,6 +1653,7 @@ set(MYSTRAL_SOURCES
     src/audio/vorbis_impl.c
     src/vfs/embedded_bundle.cpp
     src/storage/local_storage.cpp
+    src/storage/derived_asset_store.cpp
     src/async/event_loop.cpp
 )
 
@@ -2482,10 +2502,12 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     set(TN_EXPOSURE_BUNDLE "${CMAKE_CURRENT_BINARY_DIR}/generated/exposure-graph.js")
     add_custom_command(OUTPUT "${TN_EXPOSURE_BUNDLE}"
         COMMAND "${TN_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/bundle.mjs"
-            --project "${CMAKE_CURRENT_SOURCE_DIR}/../create-threenative"
-            --entry "__tests__/fixtures/auto-exposure/native-contract.ts"
+            --project "${TN_EXPOSURE_FIXTURE}"
+            --entry "native-contract.ts"
             --target desktop --output "${TN_EXPOSURE_BUNDLE}"
         DEPENDS "${TN_EXPOSURE_FIXTURE}/native-contract.ts"
+            "${TN_EXPOSURE_FIXTURE}/threenative.config.ts"
+            "${TN_EXPOSURE_FIXTURE}/package.json"
             "${CMAKE_CURRENT_SOURCE_DIR}/../core/src/look/auto-exposure.ts"
             "${CMAKE_CURRENT_SOURCE_DIR}/../core/src/look/exposure-graph.ts"
             "${CMAKE_CURRENT_SOURCE_DIR}/../core/src/look/exposure-readback.ts"
@@ -2573,6 +2595,16 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         # same contract `tn_register_blocked_test` already carries for the video recorder.
         tn_register_blocked_test(threenative-webtransport-wire-test "quiche not found")
         tn_register_blocked_test(threenative-webtransport-surface-test "quiche not found")
+    endif()
+
+    # PRD-989: the WebSocket global against an in-process loopback server (POSIX sockets).
+    if(NOT WIN32)
+        add_executable(threenative-websocket-surface-test EXCLUDE_FROM_ALL
+            tests/websocket_surface_test.cpp)
+        target_link_libraries(threenative-websocket-surface-test PRIVATE mystral-runtime)
+        tn_register_contract_test(threenative-websocket-surface-test)
+    else()
+        tn_register_blocked_test(threenative-websocket-surface-test "loopback server uses POSIX sockets")
     endif()
 
     add_executable(threenative-webgpu-bindings-reentrancy-test EXCLUDE_FROM_ALL
@@ -2685,6 +2717,15 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
             "-Wl,--wrap=fsync"
             "-Wl,--wrap=close")
     endif()
+
+    # PRD-993: the app-private derived-asset store behind ctx.assets.memo on native hosts. Real
+    # filesystem faults: corrupt/truncated entries, partial writes, byte-budget eviction and a
+    # read-only directory must all fail soft while a valid entry stays readable.
+    add_executable(threenative-derived-asset-store-test EXCLUDE_FROM_ALL
+        tests/derived_asset_store_test.cpp)
+    target_include_directories(threenative-derived-asset-store-test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(threenative-derived-asset-store-test PRIVATE mystral-runtime)
 
     # Pure platform decisions (resize plan, font backend) that only a device would otherwise show.
     add_executable(threenative-platform-policy-test EXCLUDE_FROM_ALL
@@ -2850,6 +2891,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     tn_register_contract_test(threenative-js-engine-contract-test)
     tn_register_contract_test(threenative-lifecycle-policy-test)
     tn_register_contract_test(threenative-local-storage-test)
+    tn_register_contract_test(threenative-derived-asset-store-test)
     if(TN_ENABLE_NATIVE_PHYSICS)
         tn_register_contract_test(threenative-physics-actuation-bindings-test)
     else()
@@ -2922,6 +2964,19 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     tn_register_contract_test(threenative-runtime-platform-comprehensive-test)
     tn_register_contract_test(threenative-canvas-audio-comprehensive-test)
     tn_register_contract_test(threenative-cli-network-fs-test)
+    # PRD-368: real independent relaunches through the host (missing, accepted, corrupt,
+    # malformed, changed source, read-only, device loss and both disabled controls).
+    # Linux only: the verifier drives XDG_DATA_HOME and POSIX permissions, and the host persists only
+    # Vulkan caches with POSIX storage, so macOS (Metal) and Windows (D3D12) would always fail it.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (MYSTRAL_DAWN_BLOB_CACHE OR MYSTRAL_WGPU_PIPELINE_CACHE))
+        find_program(TN_NODE_EXECUTABLE node REQUIRED)
+        add_test(NAME threenative-pipeline-cache-relaunch-test
+            COMMAND ${TN_NODE_EXECUTABLE} scripts/verify-pipeline-cache-relaunch.mjs
+                $<TARGET_FILE:threenative-pipeline-cache-api-test>
+                ${CMAKE_CURRENT_BINARY_DIR}/pipeline-cache-relaunch)
+        set_tests_properties(threenative-pipeline-cache-relaunch-test PROPERTIES
+            LABELS "native-contract" WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    endif()
     tn_mark_sanitizer_contract_test(threenative-bindings-creation-test)
     tn_mark_sanitizer_contract_test(threenative-dom-dispatch-lifetime-test)
     tn_mark_sanitizer_contract_test(threenative-frame-op-stream-replay-test)

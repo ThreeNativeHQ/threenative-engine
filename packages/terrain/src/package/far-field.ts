@@ -64,13 +64,21 @@ export function collarSampler(collar: HeightfieldCollar) {
   const paint = (attribute: BufferAttribute, x: number, z: number, value: number): void => {
     const quad = collar.locate(x, z);
     if (quad === undefined) return;
+    // The array, not setX: on the owned engine each setX is an engine call, and four per far tree
+    // cost 0.88 s of the forest's load. A normalized attribute keeps setX, which encodes the value.
+    const array = attribute.normalized ? undefined : attribute.array;
     for (const index of [
       collar.index(quad.lower, quad.from),
       collar.index(quad.lower, quad.to),
       collar.index(quad.upper, quad.from),
       collar.index(quad.upper, quad.to),
-    ])
-      attribute.setX(index, Math.max(attribute.getX(index), value));
+    ]) {
+      if (array === undefined) attribute.setX(index, Math.max(attribute.getX(index), value));
+      else {
+        const at = index * attribute.itemSize;
+        array[at] = Math.max(array[at] as number, value);
+      }
+    }
   };
   return { at, paint };
 }

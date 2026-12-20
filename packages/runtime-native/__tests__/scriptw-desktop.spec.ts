@@ -292,7 +292,7 @@ it("keeps the start marker the HUD package stages around in a kit with plugin ho
     const core = readFileSync(kit.core, "utf8");
     expect(core).toContain("for(const plugin of game.config.hooks)");
     // player.mjs inserts the web HUD's ready intent before exactly this line.
-    expect(core).toContain("\n  ctx.goto(game.start);");
+    expect(core).toContain("\n  ctx.goto(game.startScene);");
   } finally {
     rmSync(out, { recursive: true, force: true });
   }
@@ -521,7 +521,7 @@ it.runIf(process.platform === "linux")(
       const binary = join(out, "player");
       execFileSync("cc", ["-x", "c", "-", "-o", binary], { input: "int main(void) { return 0; }" });
       await packagePlayer(out, entry, binary, await packageHud(entry));
-      expect(readdirSync(join(out, "linux/public/basis"))).toEqual(["notice.txt"]);
+      expect(readdirSync(join(out, "linux/assets/public/basis"))).toEqual(["notice.txt"]);
       const ui = join(out, "linux/ui");
       const { stylesheets } = JSON.parse(readFileSync(join(ui, "stylesheets.json"), "utf8"));
       expect(stylesheets).toHaveLength(1);

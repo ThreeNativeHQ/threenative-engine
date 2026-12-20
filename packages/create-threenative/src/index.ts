@@ -29,6 +29,10 @@ import {
   serverEntryPath,
 } from "./mcp-servers.js";
 
+// The one config loader every tool uses. runtime-native's native bundlers resolve this package from
+// the game project and call it, so a native bundle carries the project init record only for a
+// config that loads and validates (TN_CONFIG_*), never for a file that merely exists.
+export { type IResolvedThreeNativeConfig, loadConfig } from "./config.js";
 export { createEngineCatalogPlugin } from "./engine-catalog.js";
 export { createEngineFreshnessPlugin, hashEngineDist } from "./engine-freshness.js";
 export { createWebBrandPlugin, renderWebManifest } from "./web-brand.js";

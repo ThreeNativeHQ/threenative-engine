@@ -1,6 +1,6 @@
 {
   "name": "@threenative/runtime-native",
-  "version": "0.3.43",
+  "version": "0.3.44",
   "description": "ThreeNative-owned native host for desktop and Android",
   "keywords": [
     "threenative",
@@ -72,6 +72,7 @@
     "scripts/xvfb.sh",
     "scripts/package-engine-desktop.mjs",
     "scripts/bundle-native-engine.mjs",
+    "scripts/project-config.mjs",
     "src/engine/player/*.mjs"
   ],
   "scripts": {
@@ -91,6 +92,7 @@
     "native:physics:parity:device": "node scripts/verify-android-physics-parity.mjs",
     "native:qualify:physical": "node scripts/qualify-physical-mobile.mjs",
     "native:verify:desktop": "node scripts/verify-desktop-audio.mjs && node scripts/verify-desktop-stability.mjs && node scripts/verify-desktop-core.mjs && node scripts/verify-desktop-physics.mjs && sh ../../scripts/xvfb.sh node scripts/verify-native-contracts.mjs && pnpm --dir ../playtest build && sh ../../scripts/xvfb.sh node scripts/verify-desktop-loading.mjs && sh ../../scripts/xvfb.sh node scripts/verify-desktop-ui-frame.mjs && vitest run --config vitest.config.ts tests/external-bundle-discovery.test.mjs tests/host-cli.test.mjs tests/host-window.test.mjs",
+    "native:verify:desktop:smoke": "node scripts/verify-desktop-binary-smoke.mjs",
     "native:verify:metahuman": "node scripts/verify-desktop-metahuman.mjs",
     "native:verify:loading": "pnpm --dir ../playtest build && sh ../../scripts/xvfb.sh node scripts/verify-desktop-loading.mjs",
     "native:verify:ui-frame": "pnpm --dir ../playtest build && sh ../../scripts/xvfb.sh node scripts/verify-desktop-ui-frame.mjs",
@@ -100,7 +102,11 @@
     "parity": "node conformance/run-conformance.mjs",
     "prepack": "node scripts/web-engine-stamp.mjs --check",
     "test": "vitest run --config vitest.config.ts && pnpm native:physics:parity && publint --strict",
-    "native:css:licenses": "node scripts/native-css-license-inventory.mjs"
+    "native:css:licenses": "node scripts/native-css-license-inventory.mjs",
+    "scriptw:compile": "node spikes/scriptc/check-compile.mjs",
+    "scriptw:census": "node spikes/scriptc/check-compile.mjs --census",
+    "scriptw:census:static": "node spikes/scriptc/check-compile.mjs --census --static-only",
+    "scriptw:audit": "node spikes/scriptc/audit-api-surface.mjs"
   },
   "devDependencies": {
     "@dimforge/rapier3d-compat": "catalog:",

@@ -7,6 +7,7 @@ so a change here is a change to the published docs.
 
 - [Why ThreeNative?](why-threenative.md)
 - [Get started](getting-started.md)
+- [Build with your own AI subscription](own-ai-subscription.md)
 - [Zero Build: one import, one HTML file](zero-build.md)
 - [No build step (CDN)](no-build.md)
 - [Agent instructions](agents.md)

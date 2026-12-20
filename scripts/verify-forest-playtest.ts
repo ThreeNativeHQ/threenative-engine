@@ -19,10 +19,13 @@ const LOAD_ANCHOR = "  override async load(ctx: GameCtx): Promise<void> {\n";
 const CLASS_ANCHOR = "export class Play extends Scene<GameState, IPhysicsContext> {\n";
 const SPAWN_X = "Number.isFinite(state.playerX) ? state.playerX : Play.initialState.playerX";
 const SPAWN_ANCHOR = `        x: ${SPAWN_X},\n        y: PLAYER_STAND_Y,\n`;
-const LIGHTING_ANCHOR = `    const { key, dispose: disposeLighting } = setupLighting(
+const LIGHTING_ANCHOR = `    const { key } = setupLighting(
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
       isMobile(),
+      undefined,
+      undefined,
+      { sceneResources: ctx.sceneResources },
     );
 `;
 const MATERIAL_ANCHOR = "    const materialEnvironment = {\n";
@@ -84,6 +87,7 @@ export function insertWorldLoad(source: string, lines: readonly string[]): strin
       isMobile(),
       [terrainShadowExtent / 16, terrainShadowExtent / 4, terrainShadowExtent].filter((extent) => extent > 14),
       VirtualShadowNode,
+      { sceneResources: ctx.sceneResources },
     );
 `,
     )

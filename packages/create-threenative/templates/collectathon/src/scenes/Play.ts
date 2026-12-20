@@ -77,7 +77,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   #hero: Hero | undefined;
   #pickups: Pickup[] = [];
   #walkers: Walker[] = [];
-  #post: ReturnType<typeof setupPost> | undefined;
   #loading: ReturnType<typeof createLoadingScreen> | undefined;
 
   /**
@@ -194,8 +193,10 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
       isMobile(),
+      { sceneResources: ctx.sceneResources },
     );
-    this.#post = setupPost(ctx.renderer, ctx.scene, ctx.camera, {
+    setupPost(ctx.renderer, ctx.scene, ctx.camera, {
+      sceneResources: ctx.sceneResources,
       godraysLight: lighting.key,
       gpuClass: ctx.renderer.gpuClass?.class,
       mobile: isMobile(),
@@ -259,12 +260,15 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     const fired: Record<string, number> = Object.fromEntries(
       Object.keys(BURSTS).map((kind) => [kind, 0]),
     );
+    // Scratch vectors: the native compiler (ScriptW) takes a burst's origin and direction as Vector3.
+    const burstAt = new Vector3();
+    const burstDirection = new Vector3();
     const burst = (kind: keyof typeof BURSTS, x: number, y: number, z: number): void => {
       const { count, emitter, shape } = BURSTS[kind];
       emitters[emitter].emitParticle({
         count,
-        direction: { x: shape[0], y: shape[1], z: shape[2] },
-        origin: { x, y, z },
+        direction: burstDirection.set(shape[0], shape[1], shape[2]),
+        origin: burstAt.set(x, y, z),
       });
       fired[kind] = (fired[kind] ?? 0) + 1;
     };
@@ -485,8 +489,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   }
 
   override exit(ctx: GameCtx): void {
-    this.#post?.dispose();
-    this.#post = undefined;
     this.#pickups = [];
     this.#walkers = [];
     super.exit(ctx);

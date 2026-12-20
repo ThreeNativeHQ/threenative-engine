@@ -1,6 +1,8 @@
 import { Object3D, Quaternion, Vector3 } from "three";
 
 declare function playerAudioDecode(bytes: Uint8Array): number;
+declare function playerAudioCreate(sampleRate: number, channels: number, length: number): number;
+declare function playerAudioFill(buffer: number, channel: number, bytes: Uint8Array): void;
 declare function playerAudioBus(): number;
 declare function playerAudioPlay(
   bus: number,
@@ -44,22 +46,89 @@ declare function playerAudioHold(bus: number, paused: boolean): void;
 declare function playerAudioStop(bus: number, voice: number): boolean;
 declare function playerAudioRate(voice: number, rate: number): void;
 declare function playerAudioDispose(bus: number): void;
+declare function playerLoad(path: Uint8Array): bigint;
+declare function playerPoll(asset: bigint): number;
+declare function playerCopy(asset: bigint, out: Uint8Array): boolean;
 export declare function playerAudioPaused(paused: boolean): void;
 export declare function playerAudioClose(): void;
 
 declare function playerAudioDuration(buffer: number): number;
+export interface IAudioBufferOptions {
+  readonly length: number;
+  readonly sampleRate: number;
+  readonly numberOfChannels?: number;
+}
 export class AudioBuffer {
+  readonly id: number;
   readonly duration: number;
-  constructor(readonly id: number) {
-    const seconds = playerAudioDuration(id);
-    if (!(seconds >= 0)) throw new Error("TN_PLAYER_AUDIO_BUFFER");
-    this.duration = seconds;
+  readonly sampleRate: number;
+  readonly numberOfChannels: number;
+  readonly length: number;
+  readonly channels: Float32Array[];
+  constructor(source: number | IAudioBufferOptions) {
+    if (typeof source === "number") {
+      const seconds = playerAudioDuration(source);
+      if (!(seconds >= 0)) throw new Error("TN_PLAYER_AUDIO_BUFFER");
+      this.id = source;
+      this.duration = seconds;
+      this.sampleRate = 0;
+      this.numberOfChannels = 0;
+      this.length = 0;
+      this.channels = [];
+      return;
+    }
+    const rate = source.sampleRate;
+    const numberOfChannels = source.numberOfChannels ?? 1;
+    const length = source.length;
+    if (!(length > 0) || !(rate > 0) || !(numberOfChannels > 0))
+      throw new RangeError("TN_PLAYER_AUDIO_BUFFER_OPTIONS");
+    const id = playerAudioCreate(rate, numberOfChannels, length);
+    if (!id) throw new Error("TN_PLAYER_AUDIO_BUFFER_CREATE");
+    this.id = id;
+    this.duration = length / rate;
+    this.sampleRate = rate;
+    this.numberOfChannels = numberOfChannels;
+    this.length = length;
+    this.channels = [];
+    for (let channel = 0; channel < numberOfChannels; channel += 1)
+      this.channels.push(new Float32Array(length));
+  }
+  getChannelData(channel: number): Float32Array {
+    const data = this.channels[channel];
+    if (data === undefined) throw new RangeError("TN_PLAYER_AUDIO_CHANNEL");
+    return data;
+  }
+  upload(): void {
+    for (let channel = 0; channel < this.channels.length; channel += 1) {
+      const samples = this.channels[channel] as Float32Array;
+      playerAudioFill(this.id, channel, new Uint8Array(samples.buffer as ArrayBuffer));
+    }
   }
 }
 export function decodeAudio(bytes: Uint8Array, path: string): AudioBuffer {
   const id = playerAudioDecode(bytes);
   if (!id) throw new Error(`TN_PLAYER_AUDIO_DECODE ${path}`);
   return new AudioBuffer(id);
+}
+/** Native has no streaming decoder: the whole file through the asset loader, decoded once. */
+async function loadAudio(source: string): Promise<AudioBuffer> {
+  const encoder = new TextEncoder();
+  const path = source.startsWith("/") ? source.slice(1) : source;
+  let asset = playerLoad(encoder.encode(path));
+  if (asset === 0n) asset = playerLoad(encoder.encode(`public/${path}`));
+  if (asset === 0n) throw new Error(`TN_PLAYER_LOAD ${source}`);
+  for (;;) {
+    const size = playerPoll(asset);
+    if (size < 0) throw new Error(`TN_PLAYER_ASSET ${source}`);
+    if (size > 0) {
+      const bytes = new Uint8Array(size);
+      if (!playerCopy(asset, bytes)) throw new Error(`TN_PLAYER_COPY ${source}`);
+      return decodeAudio(bytes, source);
+    }
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
+  }
 }
 
 function checkGain(value: number) {
@@ -110,6 +179,11 @@ export class Audio {
   /** World anchor: an Object3D the voice rides, or the object a fixed point is local to. */
   anchor: Object3D | undefined = undefined;
   readonly offset = new Vector3();
+  get position(): Vector3 {
+    return this.offset;
+  }
+  cutoffSeconds = 0;
+  startedAt = 0;
   constructor(
     readonly bus: number,
     readonly id: number,
@@ -140,6 +214,9 @@ export class Audio {
     playerAudioRate(this.id, combined);
     return this;
   }
+  stop(): void {
+    playerAudioStop(this.bus, this.id);
+  }
 }
 interface IAudioOptions {
   cue?: string;
@@ -150,10 +227,15 @@ interface IAudioOptions {
   fade?: number;
   refDistance?: number;
   rolloffFactor?: number;
+  cutoffSeconds?: number;
 }
 class AudioClock {
   get currentTime(): number {
     return playerAudioTime();
+  }
+  /** Web Audio's createBuffer: a game that synthesizes a clip fills it and plays it on the bus. */
+  createBuffer(numberOfChannels: number, length: number, sampleRate: number): AudioBuffer {
+    return new AudioBuffer({ numberOfChannels, length, sampleRate });
   }
 }
 class Listener extends Object3D {
@@ -215,11 +297,13 @@ export class AudioBus {
   pause(): void {
     this.held = true;
     playerAudioHold(this.id, true);
+    console.log(`TN_AUDIO_BUS ${this.id} paused`);
   }
   resume(): void {
     this.held = false;
     this.pending.clear();
     playerAudioHold(this.id, false);
+    console.log(`TN_AUDIO_BUS ${this.id} live`);
   }
   stop(): void {
     this.pending.clear();
@@ -260,6 +344,8 @@ export class AudioBus {
     this.compressor = c;
     this.id = playerAudioBus();
     if (!this.id) throw new Error("TN_PLAYER_AUDIO_DEVICE");
+    // The lockstep runner's \`audio.silent\`: every live bus paused, and at least one bus.
+    console.log(`TN_AUDIO_BUS ${this.id} live`);
     if (c) playerAudioCompress(this.id, c.threshold, c.knee, c.ratio, c.attack, c.release);
     this.setCamera(options.camera);
     buses.add(this);
@@ -285,7 +371,11 @@ export class AudioBus {
       up.z,
     );
     const now = playerAudioTime();
-    for (const voice of this.live) {
+    for (const voice of [...this.live]) {
+      if (voice.cutoffSeconds > 0 && now - voice.startedAt >= voice.cutoffSeconds) {
+        this.stopVoice(voice);
+        continue;
+      }
       this.place(voice);
       voice.tick(now);
     }
@@ -312,7 +402,7 @@ export class AudioBus {
    * or the camera's own when it has no parent, exactly as core's AudioBus parents the voice. */
   playAt(
     buffer: AudioBuffer,
-    source: Object3D | { x: number; y: number; z: number },
+    source: Object3D | Vector3 | { x: number; y: number; z: number },
     options: IAudioOptions = {},
   ): Audio {
     const voice = this.start(buffer, options, true);
@@ -327,6 +417,35 @@ export class AudioBus {
   music(buffer: AudioBuffer, options: IAudioOptions = {}): Audio {
     return this.start(buffer, { ...options, loop: options.loop ?? true }, false);
   }
+  /** Whole-file playback in place of core's Vorbis stream: loops by default, finishes on stop. */
+  stream(
+    source: string,
+    options: { volume?: number; loop?: boolean } = {},
+  ): { finished: Promise<void>; stop(): void } {
+    let stopped = false;
+    let finish = (): void => {};
+    const finished = loadAudio(source).then((buffer) => {
+      if (stopped) return;
+      const voice = this.start(
+        buffer,
+        { loop: options.loop ?? true, volume: options.volume ?? 1 },
+        false,
+      );
+      return new Promise<void>((resolve) => {
+        finish = () => {
+          this.stopVoice(voice);
+          resolve();
+        };
+      });
+    });
+    return {
+      finished,
+      stop: () => {
+        stopped = true;
+        finish();
+      },
+    };
+  }
   private start(buffer: AudioBuffer, options: IAudioOptions, positional: boolean): Audio {
     const volume = options.volume ?? 1;
     checkGain(volume);
@@ -340,7 +459,11 @@ export class AudioBus {
     const refDistance = options.refDistance ?? 1;
     const rolloff = options.rolloffFactor ?? 1;
     if (!(refDistance >= 0) || !(rolloff >= 0)) throw new RangeError("TN_AUDIO_FALLOFF");
+    const cutoffSeconds = options.cutoffSeconds ?? 0;
+    if (!Number.isFinite(cutoffSeconds) || cutoffSeconds < 0)
+      throw new RangeError("cutoffSeconds must be finite and non-negative.");
     const loop = options.loop ?? false;
+    buffer.upload();
     const id = playerAudioPlay(
       this.id,
       buffer.id,
@@ -358,6 +481,8 @@ export class AudioBus {
     if (options.cue) console.log(`TN_AUDIO_CUE ${options.cue} ${playerAudioTime() * 1000}`);
     if (this.held) this.pending.add(id);
     const voice = new Audio(this.id, id, pitch, volume, loop);
+    voice.cutoffSeconds = cutoffSeconds;
+    voice.startedAt = playerAudioTime();
     this.live.push(voice);
     this.enforceCeiling();
     return voice;
@@ -381,7 +506,10 @@ export class AudioBus {
     buses.delete(this);
     this.live = [];
     this.pending.clear();
-    if (this.id) playerAudioDispose(this.id);
+    if (this.id) {
+      playerAudioDispose(this.id);
+      console.log(`TN_AUDIO_BUS ${this.id} gone`);
+    }
     this.id = 0;
   }
 }

@@ -432,7 +432,7 @@ hunk 3 is ~94, almost all of it `draw_inline_decorations`, and deletes the 40-li
   rectangle changed from opaque black to red, the stroked line paints green, and escaped
   text cannot add an image element.
 
-## `stylo-0.20.0` — 119 added code lines and 22 TOML lines, and `stylo_atoms-0.20.0` — 4 added lines
+## `stylo-0.20.0` — 120 added code lines and 22 TOML lines, and `stylo_atoms-0.20.0` — 4 added lines
 
 ### 1. a colour transition to an `oklch()` value interpolated in sRGB
 
@@ -709,6 +709,17 @@ to delete once the query worked.
   element's classes are walked on their own, so a snapshot without attributes has nothing to add.
 * **Proves it:** `tests/interaction.rs::a_new_sheet_after_a_hover_restyles_instead_of_panicking`, and
   the host contract `tests/css_ui_overlay_test.cpp` ("the input fixture reaches the document").
+
+### 18. `:has()` did not parse, so relational selectors were dropped
+
+* **Where:** `servo/selector_parser.rs` (`SelectorParser::parse_has` returns `true`).
+* **Why:** the servo build already carried the relative-selector matcher and the selector flags
+  blitz-dom answers, and blitz-dom's mutation path restyles the subtree, but Stylo's parser gate
+  returned `false`, so every `:has()` rule was discarded before matching. Midway's web-view loading
+  screen is kept visible by `#briefing.hidden:has(#loading:not(.hidden))`, which the native-css
+  compat gate rejected.
+* **Proves it:** `tests/has.rs` (dynamic class toggle and sibling removal) and the Chromium-oracle
+  fixture `selectors-has` (10 boxes, 0 edge misses, SSIM 1).
 
 ## `parley-0.11.1` — 240 added code lines
 

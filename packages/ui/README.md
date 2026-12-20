@@ -76,3 +76,4 @@ absolutely positioned `GameCanvas` and its diagnostics are invisible:
 - [Repository](https://github.com/ThreeNativeHQ/threenative)
 - [MIT License](https://github.com/ThreeNativeHQ/threenative/blob/main/LICENSE)
 - Start a project with `pnpm create threenative my-game`.
+- Questions and feedback: [Discord](https://discord.gg/mWxTQByxFR)

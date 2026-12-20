@@ -15,14 +15,13 @@ import { FLOOR } from "../arena/layout.js";
 import { CAR_LAYER, type GameCtx, WORLD_LAYER } from "../entities/layers.js";
 import { buildArena } from "../render/arena.js";
 import { ChaseCamera } from "../render/camera.js";
-import { cloudTextures, primeCloudTextures } from "../render/clouds.js";
 import { setupLighting } from "../render/lighting.js";
 import { createLoadingScreen } from "../render/loading.js";
 import { createMaterialLighting } from "../render/materialLighting.js";
 import { floorMaterial, laneMarkMaterial, roadMaterial } from "../render/materials.js";
 import { setupPost } from "../render/postprocessing.js";
 import { isWebGLFallbackRenderer, materialLightingEnabled } from "../render/quality.js";
-import { SUN_DIRECTION, setupSky } from "../render/sky.js";
+import { SUN_DIRECTION, prepareSky, setupSky } from "../render/sky.js";
 import { type GameState, INITIAL_STATE } from "../state.js";
 import { World } from "../systems/World.js";
 import { STATIONS } from "../systems/stations.js";
@@ -42,7 +41,8 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   #post: ReturnType<typeof setupPost> | undefined;
 
   override async load(ctx: GameCtx): Promise<void> {
-    primeCloudTextures(await ctx.assets.memo("clouds", () => cloudTextures()));
+    // Sky preparation stays behind the generated sky path, which knows which cloud data it needs.
+    await prepareSky(ctx.assets.memo);
     setupSky(ctx.scene, ctx.renderer.softwareAdapter !== undefined);
     this.#environmentSample = await sampleEnvironment(ctx.renderer.raw, ctx.scene, {
       web: getPlatform().runtime === "web",
@@ -62,6 +62,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
       isMobile(),
+      { sceneResources: ctx.sceneResources },
     );
     ctx.add(lighting.key.target);
     const materialEnvironment = {
@@ -72,6 +73,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       software: ctx.renderer.softwareAdapter !== undefined,
     };
     this.#post = setupPost(ctx.renderer, ctx.scene, ctx.camera, {
+      sceneResources: ctx.sceneResources,
       godraysLight: lighting.key,
       onTierChanged: (tier) =>
         this.#materialLighting?.setEnabled(materialLightingEnabled(tier, materialEnvironment)),
@@ -218,7 +220,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
   override exit(): void {
     this.#materialLighting?.dispose();
     this.#materialLighting = undefined;
-    this.#post?.dispose();
     this.#post = undefined;
   }
 }

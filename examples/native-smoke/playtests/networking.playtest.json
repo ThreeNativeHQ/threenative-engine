@@ -7,6 +7,7 @@
       "noRuntimeDiagnostics": false,
       "runtimeDiagnosticsOptOutReason": "The WebGPU browser lane emits the known popErrorScope diagnostic; networking state assertions remain authoritative."
     },
+    "performance": { "maxFrameMsP95": 16.7 },
     "resources": [
       {
         "allowTrivial": "The authenticated connection may complete during runner startup; the live runner still requires both client reports and distinct sessions.",
@@ -60,6 +61,10 @@
       "label": "network-settled",
       "timeoutMs": 15000,
       "waitForResource": { "gte": 1, "id": "state", "path": "networkActionAcks" }
+    },
+    {
+      "label": "metrics-collection",
+      "waitFrames": 4500
     }
   ],
   "target": "web",

@@ -64,6 +64,8 @@ import type {
 } from "./compile-types.js";
 import type { IModelDedupeSummary } from "./content/model-dedupe.js";
 import { formatModelDedupe, groupModelSources } from "./content/model-dedupe.js";
+import type { IStandaloneDedupeSummary } from "./content/standalone-dedupe.js";
+import { formatStandaloneDedupe, groupStandaloneSources } from "./content/standalone-dedupe.js";
 import {
   modelCookCache,
   readModelCook,
@@ -76,12 +78,13 @@ import { formatHealthReport, runHealthReport } from "./health.js";
 import { readTextureQuality } from "./image-quality.js";
 import { NATIVE_PACKAGE_NAME } from "./native-package.js";
 import { applyPasses } from "./pass-chain.js";
-import { audioPass } from "./passes/audio.js";
+import { audioPass, audioPolicy } from "./passes/audio.js";
 import { BLENDER_IMPORT_PASS, needsBlenderImport } from "./passes/blender-import.js";
 import { globMatch } from "./passes/glob.js";
 import { BASIS_TRANSCODER_BYTES } from "./passes/model-textures.js";
 import { modelPass } from "./passes/model.js";
 import { createSharedImageStore, unpackGlb } from "./passes/shared-images.js";
+import { texturePolicy, textureResizePolicy } from "./passes/texture.js";
 import type { IAudioRow, IModelSizeRow, ISkippedReportRow, ITextureSizeRow } from "./report.js";
 import {
   formatAudioSizes,
@@ -395,7 +398,7 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCookResult
     typeof layout.lod === "object" && layout.lod !== null && layout.lod.overrides !== undefined
       ? new Set(Object.keys(layout.lod.overrides))
       : new Set<string>();
-  const canonicalOf = await groupModelSources(
+  const modelCanonicalOf = await groupModelSources(
     layout.sourceRoot,
     modelSources.filter((logical) => !perAssetLod.has(logical) && !cookedWorlds.has(logical)),
     readSource,
@@ -454,6 +457,102 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCookResult
     other: passConfigurationFor("other"),
     texture: passConfigurationFor("texture"),
   };
+
+  /**
+   * PRD-994: standalone textures and sounds that are identical under two names cook once.
+   *
+   * A game copying one sound into two levels keeps both names without paying two encodes and two
+   * files. Grouping keys on exact source bytes plus the effective policy each path resolves to:
+   * kind, input format, target, ordered passes and every path-sensitive setting the texture and
+   * audio policy resolvers decide (normal-map inference, explicit overrides, resize rules, loop
+   * conditioning). A caller-supplied pass may depend on the logical path in a way this cannot
+   * know, so an unknown path-sensitive pass excludes grouping instead of guessing.
+   */
+  const standaloneLogicals = logicals.filter((logical) => {
+    const kind = classify(logical);
+    return kind === "texture" || kind === "audio";
+  });
+  const knownStandalonePasses: Readonly<Record<"audio" | "texture", ReadonlySet<string>>> = {
+    audio: new Set(["audio"]),
+    texture: new Set(["ktx2", "texture-resize"]),
+  };
+  const unknownStandalonePass = activePasses.some((pass) => {
+    const kinds = pass.appliesTo ?? (["audio", "model", "other", "texture"] as const);
+    return kinds.some((kind) => {
+      if (kind !== "audio" && kind !== "texture") return false;
+      if (!layout.builtinRegistry) return true;
+      return !knownStandalonePasses[kind].has(pass.name);
+    });
+  });
+  const standaloneBypassReason = !layout.deduplicateStandalone
+    ? "assets.deduplicateStandalone=false"
+    : unknownStandalonePass
+      ? "unknown-pass"
+      : "none";
+  const standaloneTextureSpec = layout.passSpecs.find((spec) => spec.kind === "texture");
+  const standaloneTextureOptions =
+    standaloneTextureSpec?.kind === "texture" ? standaloneTextureSpec.options : undefined;
+  const standaloneResizeSpec = layout.passSpecs.find((spec) => spec.kind === "texture-resize");
+  const standaloneResizeOptions =
+    standaloneResizeSpec?.kind === "texture-resize" ? standaloneResizeSpec.options : undefined;
+  const standaloneAudioSpec = layout.passSpecs.find((spec) => spec.kind === "audio");
+  const standaloneAudioOptions =
+    standaloneAudioSpec?.kind === "audio" ? standaloneAudioSpec.options : undefined;
+  const standalonePassNames = (kind: AssetKind): readonly string[] =>
+    activePasses
+      .filter((pass) => pass.appliesTo === undefined || pass.appliesTo.includes(kind))
+      .map((pass) => pass.name);
+  const capKey = (value: number): number | "unbounded" =>
+    Number.isFinite(value) ? value : "unbounded";
+  const standaloneProcessingKey = (logical: string, kind: "audio" | "texture"): string => {
+    const policy: Record<string, unknown> = {};
+    if (kind === "texture") {
+      if (standaloneTextureOptions !== undefined) {
+        const choice = texturePolicy(logical, standaloneTextureOptions);
+        policy.texture = {
+          codec: choice.codec,
+          explicit: choice.explicit,
+          maxSize: capKey(choice.maxSize),
+          normalMap: choice.normalMap,
+          quality: choice.quality,
+        };
+      }
+      if (standaloneResizeOptions !== undefined) {
+        const choice = textureResizePolicy(logical, standaloneResizeOptions);
+        policy.resize = {
+          excluded: choice.excluded,
+          maxSize: capKey(choice.maxSize),
+          normalMap: choice.normalMap,
+        };
+      }
+    } else if (standaloneAudioOptions !== undefined) {
+      policy.audio = audioPolicy(logical, standaloneAudioOptions);
+    }
+    return JSON.stringify({
+      configuration: passConfigurations[kind],
+      format: path.extname(logical).toLowerCase(),
+      kind,
+      passes: standalonePassNames(kind),
+      policy,
+      target: {
+        platform: options.platform ?? "web",
+        runtimeDecoders: layout.runtimeDecoderCapabilities,
+        runtimeIdentity: options.runtimeIdentity ?? null,
+      },
+    });
+  };
+  const standaloneCanonicalOf =
+    standaloneLogicals.length === 0 || standaloneBypassReason !== "none"
+      ? new Map<string, string>()
+      : await groupStandaloneSources({
+          candidates: standaloneLogicals.map((logical) => ({
+            logical,
+            policyKey: standaloneProcessingKey(logical, classify(logical) as "audio" | "texture"),
+          })),
+          read: readSource,
+          sizeOf: (logical) => sourceFileSize(layout.sourceRoot, logical),
+        });
+  const canonicalOf = new Map<string, string>([...modelCanonicalOf, ...standaloneCanonicalOf]);
   const entries: Record<string, IAssetManifestEntry> = {};
   const receiptOutputs: IBakeReceiptOutput[] = [];
   // Cooked terrain owns its geometry and look; native only needs a portable buffer layout.
@@ -500,6 +599,8 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCookResult
   let skipped = 0;
   /** Cooked bytes the content-identical model sources saved by sharing one output. */
   let dedupeSavedBytes = 0;
+  /** Duplicate standalone texture or sound jobs skipped under a canonical source. */
+  let standaloneSkippedJobs = 0;
   let textureCount = 0;
   let ktx2TextureCount = 0;
   let compressedModelCount = 0;
@@ -840,31 +941,39 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCookResult
    * its own. Its auxiliary outputs and its health measurement are the canonical's, which is what
    * sharing one output means: the same embedded images, the same geometry.
    */
-  const cookedModels = new Map<string, Promise<ICookedModel>>();
+  const cookedByCanonical = new Map<string, Promise<ICookedModel>>();
   const processOne = async (logical: string): Promise<void> => {
     const canonical = canonicalOf.get(logical);
     if (canonical === undefined) {
       // Registered before the cook's first await, so a duplicate queued behind it always finds
       // the cook it reuses.
       const pending = cookOne(logical);
-      cookedModels.set(logical, pending);
+      cookedByCanonical.set(logical, pending);
       await pending;
       return;
     }
-    const pending = cookedModels.get(canonical);
+    const pending = cookedByCanonical.get(canonical);
     if (pending === undefined) {
       throw new Error(
-        `TN_ASSETS_MODEL_DEDUPE_ORDER: '${logical}' is content-identical to '${canonical}', which this cook has not reached; the queue must place every canonical before the members that share it.`,
+        `TN_ASSETS_DEDUPE_ORDER: '${logical}' is content-identical to '${canonical}', which this cook has not reached; the queue must place every canonical before the members that share it.`,
       );
     }
     const cooked = await pending;
-    dedupeSavedBytes += cooked.entry.bytes;
+    if (cooked.entry.kind === "model") dedupeSavedBytes += cooked.entry.bytes;
+    if (cooked.entry.kind === "texture" || cooked.entry.kind === "audio") {
+      standaloneSkippedJobs += 1;
+    }
     // A generated proxy exists only in the overlay, so its own bytes are the measurement; a real
-    // duplicate is measured from disk.
+    // duplicate is measured from disk. The audio row is per-path metadata, so it names its own
+    // logical path rather than the canonical member's.
     const overlaid = overlay.get(logical);
+    const shared =
+      cooked.entry.audio === undefined
+        ? cooked.entry
+        : { ...cooked.entry, audio: { ...cooked.entry.audio, logicalPath: logical } };
     const entry = withFreshLodRuntime(
       {
-        ...cooked.entry,
+        ...shared,
         bytesBefore: overlaid?.length ?? (await sourceFileSize(layout.sourceRoot, logical)),
       },
       logical,
@@ -1018,11 +1127,37 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCookResult
     modelSources.length === 0
       ? undefined
       : {
-          cooked: modelSources.length - canonicalOf.size,
+          cooked: modelSources.length - modelCanonicalOf.size,
           savedBytes: dedupeSavedBytes,
           sources: modelSources.length,
         };
   if (dedupe !== undefined) console.log(formatModelDedupe(dedupe));
+  const standaloneEntries = Object.values(entries).filter(
+    (entry) => entry.kind === "texture" || entry.kind === "audio",
+  );
+  const standaloneOutputBytes = new Map<string, number>();
+  let standaloneLogicalBytes = 0;
+  for (const entry of standaloneEntries) {
+    standaloneLogicalBytes += entry.bytes;
+    if (!standaloneOutputBytes.has(entry.output)) {
+      standaloneOutputBytes.set(entry.output, entry.bytes);
+    }
+  }
+  const standaloneDedupe: IStandaloneDedupeSummary | undefined =
+    standaloneLogicals.length === 0
+      ? undefined
+      : {
+          bypassReason: standaloneBypassReason,
+          logicalBytes: standaloneLogicalBytes,
+          outputs: standaloneOutputBytes.size,
+          physicalBytes: [...standaloneOutputBytes.values()].reduce(
+            (total, bytes) => total + bytes,
+            0,
+          ),
+          skippedJobs: standaloneSkippedJobs,
+          sources: standaloneEntries.length,
+        };
+  if (standaloneDedupe !== undefined) console.log(formatStandaloneDedupe(standaloneDedupe));
   if (
     isRecord(options.config) &&
     isRecord(options.config.models) &&
@@ -1081,6 +1216,7 @@ async function compileOnce(options: IAssetCookOptions): Promise<IAssetCookResult
   const shared = {
     concurrencyUsed,
     ...(dedupe === undefined ? {} : { dedupe }),
+    ...(standaloneDedupe === undefined ? {} : { standaloneDedupe }),
     passCosts,
     receipt,
     skipped,

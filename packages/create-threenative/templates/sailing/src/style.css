@@ -1,8 +1,10 @@
-@import "tailwindcss";
+@import "tailwindcss" source(none);
 
 /* `src/render/` is shader and material source: a word in its comments ("blur", "filter",
    "table") became a real utility rule, which is what made a clean HUD look like a native-css
    profile failure. Tailwind scans what it is told to scan. */
+@source "../index.html";
+@source "./";
 @source not "./render";
 
 @theme {

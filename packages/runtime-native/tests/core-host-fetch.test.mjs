@@ -3,6 +3,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { linkConfigLoader } from "../../../test-support/config-loader.ts";
 import { makeTempDirSync } from "../../../test-support/temp-dir.js";
 
 const endpoint = "https://threenative.com/api/telemetry";
@@ -77,6 +78,9 @@ it("marks the packaged desktop bundle as production before any game module runs"
   const entry = join(root, "game.mjs");
   const output = join(root, "dist");
   writeFileSync(player, "");
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "tn-telemetry-package" }));
+  writeFileSync(join(root, "threenative.config.ts"), "export default {};\n");
+  await linkConfigLoader(root);
   writeFileSync(entry, "export default {}");
   await packageEngineDesktop({ project: root, entry, player, output }, { cook: async () => undefined });
   expect(readFileSync(join(output, "game.js"), "utf8")).toMatch(/^globalThis\.__TN_BUILD_ID__ = "desktop";\n/u);

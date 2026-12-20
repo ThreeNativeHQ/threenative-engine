@@ -581,9 +581,9 @@ static js::JSValueHandle handleGpuCommandEncoderCopyTextureToBuffer(BindingsStat
     }
                                     // Destination (buffer info)
                                     WGPUBuffer buffer = (WGPUBuffer)state->engine->getPrivateData(state->engine->getProperty(destProp, "buffer"));
-                                    uint64_t offset = (uint64_t)state->engine->toNumber(state->engine->getProperty(destProp, "offset"));
-                                    uint32_t bytesPerRow = (uint32_t)state->engine->toNumber(state->engine->getProperty(destProp, "bytesPerRow"));
-                                    uint32_t rowsPerImage = (uint32_t)state->engine->toNumber(state->engine->getProperty(destProp, "rowsPerImage"));
+                                    uint64_t offset = copyOffset(state, destProp);
+                                    uint32_t bytesPerRow = copyStride(state, destProp, "bytesPerRow");
+                                    uint32_t rowsPerImage = copyStride(state, destProp, "rowsPerImage");
                                     // Copy size - can be array [w,h,d] or object {width, height, depthOrArrayLayers}
                                     uint32_t width = 0, height = 0, depthOrLayers = 1;
                                     auto widthProp = state->engine->getProperty(sizeProp, "width");
@@ -615,7 +615,7 @@ static js::JSValueHandle handleGpuCommandEncoderCopyTextureToBuffer(BindingsStat
                                         dstCopy.buffer = buffer;
                                         dstCopy.layout.offset = offset;
                                         dstCopy.layout.bytesPerRow = bytesPerRow;
-                                        dstCopy.layout.rowsPerImage = rowsPerImage > 0 ? rowsPerImage : height;
+                                        dstCopy.layout.rowsPerImage = rowsPerImage;
                                         WGPUExtent3D copySize = {width, height, depthOrLayers};
                                         wgpuCommandEncoderCopyTextureToBuffer(state->registries.jsCommandEncoder,
                                                                               &srcCopy, &dstCopy, &copySize);
@@ -631,9 +631,9 @@ static js::JSValueHandle handleGpuCommandEncoderCopyBufferToTexture(BindingsStat
     auto sizeProp = args[2];
     // Source (buffer info)
     WGPUBuffer buffer = (WGPUBuffer)state->engine->getPrivateData(state->engine->getProperty(sourceProp, "buffer"));
-    uint64_t offset = (uint64_t)state->engine->toNumber(state->engine->getProperty(sourceProp, "offset"));
-    uint32_t bytesPerRow = (uint32_t)state->engine->toNumber(state->engine->getProperty(sourceProp, "bytesPerRow"));
-    uint32_t rowsPerImage = (uint32_t)state->engine->toNumber(state->engine->getProperty(sourceProp, "rowsPerImage"));
+    uint64_t offset = copyOffset(state, sourceProp);
+    uint32_t bytesPerRow = copyStride(state, sourceProp, "bytesPerRow");
+    uint32_t rowsPerImage = copyStride(state, sourceProp, "rowsPerImage");
     // Destination (texture info)
     WGPUTexture texture = (WGPUTexture)state->engine->getPrivateData(state->engine->getProperty(destProp, "texture"));
     uint32_t mipLevel = (uint32_t)state->engine->toNumber(state->engine->getProperty(destProp, "mipLevel"));
@@ -654,7 +654,7 @@ static js::JSValueHandle handleGpuCommandEncoderCopyBufferToTexture(BindingsStat
                                         srcCopy.buffer = buffer;
                                         srcCopy.layout.offset = offset;
                                         srcCopy.layout.bytesPerRow = bytesPerRow;
-                                        srcCopy.layout.rowsPerImage = rowsPerImage > 0 ? rowsPerImage : height;
+                                        srcCopy.layout.rowsPerImage = rowsPerImage;
                                         WGPUImageCopyTexture_Compat dstCopy = {};
                                         dstCopy.texture = texture;
                                         dstCopy.mipLevel = mipLevel;

@@ -150,11 +150,50 @@ type Config struct {
 // per-channel DATA exchange. No game state is allocated before Ready exists.
 type Ready struct {
 	Session         *webtransport.Session
+	Link            sessionLink
 	Limits          Limits
 	SessionID       string
 	Channels        []Channel
 	PlayerID        string
 	ReliableStreams map[uint16]*webtransport.Stream
+	Transport       string
+}
+
+// sessionLink is the transport-neutral outbound side of one authenticated /game session.
+// The reference simulation sends snapshots through it and the gameplay loop replies and
+// closes through it, so neither knows whether the peer is a WebTransport session or a
+// WebSocket connection. On WebTransport a reliable frame travels on its channel stream and
+// an unreliable frame as one QUIC datagram; on WebSocket both are one binary message.
+type sessionLink interface {
+	// SendUnreliable writes one complete wire v1 frame on an unreliable channel.
+	SendUnreliable(frame []byte) error
+	// SendReliable writes one complete wire v1 frame on a reliable channel, in channel order.
+	SendReliable(ctx context.Context, channel uint16, frame []byte) error
+	// Close ends the session with one of the adapter's application close codes.
+	Close(code webtransport.SessionErrorCode, reason string)
+}
+
+// webTransportLink adapts one WebTransport session to sessionLink.
+type webTransportLink struct {
+	session *webtransport.Session
+	streams map[uint16]*webtransport.Stream
+}
+
+func (l *webTransportLink) SendUnreliable(frame []byte) error {
+	return l.session.SendDatagram(frame)
+}
+
+func (l *webTransportLink) SendReliable(ctx context.Context, channel uint16, frame []byte) error {
+	stream := l.streams[channel]
+	if stream == nil {
+		return fmt.Errorf("no reliable stream for channel %d", channel)
+	}
+	_, err := writeFull(ctx, stream, frame)
+	return err
+}
+
+func (l *webTransportLink) Close(code webtransport.SessionErrorCode, reason string) {
+	_ = l.session.CloseWithError(code, reason)
 }
 
 const (
@@ -469,9 +508,13 @@ func (s *GameSimulation) Run(ctx context.Context) {
 			for _, packet := range packets {
 				frame := EncodeFrame(kindData, channelState, packet.Payload)
 				for _, recipient := range packet.Recipients {
-					// quic-go applies the negotiated peer datagram limit in
-					// SendDatagram; a snapshot is never split or reassembled.
-					_ = recipient.Session.SendDatagram(frame)
+					if recipient.Link == nil {
+						continue
+					}
+					// The transport applies its own datagram limit: quiche and quic-go
+					// bound a WebTransport datagram, WebSocket sends one binary message.
+					// A snapshot is never split or reassembled.
+					_ = recipient.Link.SendUnreliable(frame)
 				}
 			}
 		}
@@ -1254,17 +1297,18 @@ func ServeGame(ctx context.Context, session *webtransport.Session, cfg Config) (
 	}
 	return &Ready{
 		Session:         session,
+		Link:            &webTransportLink{session: session, streams: reliableStreams},
 		Limits:          limits,
 		SessionID:       sessionID,
 		Channels:        cfg.Channels,
 		PlayerID:        playerID,
 		ReliableStreams: reliableStreams,
+		Transport:       "webtransport",
 	}, nil
 }
 
 type gameplayEvent struct {
 	channel uint16
-	stream  *webtransport.Stream
 	payload []byte
 }
 
@@ -1276,11 +1320,6 @@ func ServeReferenceGame(ctx context.Context, ready *Ready, simulation *GameSimul
 	if ready == nil || simulation == nil {
 		return fmt.Errorf("reference game needs a ready session and simulation")
 	}
-	if err := simulation.Join(ready); err != nil {
-		_ = ready.Session.CloseWithError(closeAuthentication, "player unavailable")
-		return err
-	}
-	defer simulation.Leave(ready.PlayerID)
 	gameCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	events := make(chan gameplayEvent, 64)
@@ -1289,6 +1328,27 @@ func ServeReferenceGame(ctx context.Context, ready *Ready, simulation *GameSimul
 		go receiveGameplayStream(gameCtx, stream, channel, events, errs)
 	}
 	go receiveGameplayDatagrams(gameCtx, ready.Session, events, errs)
+	return runGameplay(gameCtx, ready, simulation, events, errs)
+}
+
+// runGameplay is the transport-neutral part of the reference game: join the simulation,
+// dispatch validated DATA payloads and write replies through ready.Link. The inbound
+// readers are transport-specific and feed events/errs, so nothing here knows which
+// transport carried the payloads.
+func runGameplay(
+	ctx context.Context,
+	ready *Ready,
+	simulation *GameSimulation,
+	events <-chan gameplayEvent,
+	errs <-chan error,
+) error {
+	if err := simulation.Join(ready); err != nil {
+		ready.Link.Close(closeAuthentication, "player unavailable")
+		return err
+	}
+	defer simulation.Leave(ready.PlayerID)
+	gameCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	activityTicker := time.NewTicker(100 * time.Millisecond)
 	defer activityTicker.Stop()
 	lastActivity := time.Now()
@@ -1323,7 +1383,8 @@ func ServeReferenceGame(ctx context.Context, ready *Ready, simulation *GameSimul
 				if err != nil {
 					return err
 				}
-				if _, err := writeFull(gameCtx, event.stream, EncodeFrame(kindData, channelActions, payload)); err != nil {
+				if err := ready.Link.SendReliable(gameCtx, channelActions,
+					EncodeFrame(kindData, channelActions, payload)); err != nil {
 					return fmt.Errorf("writing action acknowledgement: %w", err)
 				}
 			case channelClock:
@@ -1336,7 +1397,8 @@ func ServeReferenceGame(ctx context.Context, ready *Ready, simulation *GameSimul
 				if err != nil {
 					return err
 				}
-				if _, err := writeFull(gameCtx, event.stream, EncodeFrame(kindData, channelClock, payload)); err != nil {
+				if err := ready.Link.SendReliable(gameCtx, channelClock,
+					EncodeFrame(kindData, channelClock, payload)); err != nil {
 					return fmt.Errorf("writing clock reply: %w", err)
 				}
 			}
@@ -1391,7 +1453,7 @@ func receiveGameplayStream(
 					return
 				}
 				select {
-				case events <- gameplayEvent{channel: channel, stream: stream, payload: frame.Payload}:
+				case events <- gameplayEvent{channel: channel, payload: frame.Payload}:
 				case <-ctx.Done():
 					return
 				}

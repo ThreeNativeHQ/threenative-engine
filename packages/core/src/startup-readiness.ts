@@ -101,7 +101,7 @@ export interface IStartupReadinessOptions {
    * *framework* is ready, which for a game that streams a second asset tier is before most of the
    * world exists — so the pass sees the critical scene and nothing else, and every material the
    * game attaches afterwards compiles the first time the player walks into view of it. Measured on
-   * a forest of 46,190 instances: `TN_STARTUP_WARMUP` reported **8 pipelines**, and the session
+   * a forest of 46,190 instances: `TN_STARTUP_WARMUP` reported **8 candidates**, and the session
    * then hit 28 main-thread tasks over 40 ms, the worst 267 ms, dominated by TSL graph `build` and
    * by the main thread idling on GPU pipeline creation.
    *
@@ -161,6 +161,14 @@ export const STARTUP_HOLD_BUDGET_MS = 45_000;
 export const STARTUP_IMAGE_TIMEOUT_MS = 3_000;
 
 /** One registered hold: the game's own launch work, and the bounded wait for it. */
+/** One startup hold's timing: registration and settlement on `performance.now()`, `null` while pending. */
+export interface IStartupHoldTiming {
+  readonly label: string;
+  readonly startedMs: number;
+  readonly settledMs: number | null;
+  readonly expired: boolean;
+}
+
 interface IHold {
   readonly label: string;
   /** Polled for a predicate hold; absent for a promise hold or a failed-open predicate. */
@@ -171,6 +179,8 @@ interface IHold {
   expired: boolean;
   progress: (() => number) | undefined;
   completed: number;
+  readonly startedMs: number;
+  settledMs: number | null;
 }
 
 export class StartupReadiness {
@@ -335,6 +345,16 @@ export class StartupReadiness {
     return [...this.#holds.values()].map((hold) => ({ expired: hold.expired, label: hold.label }));
   }
 
+  /** Each hold's registration and settlement on `performance.now()`, so a launch names the hold it waited on. */
+  get holdTimings(): readonly IStartupHoldTiming[] {
+    return [...this.#holds.values()].map(({ label, startedMs, settledMs, expired }) => ({
+      label,
+      startedMs,
+      settledMs,
+      expired,
+    }));
+  }
+
   /**
    * Add the game's own launch work to the readiness gate.
    *
@@ -378,6 +398,8 @@ export class StartupReadiness {
       label,
       progress,
       settled: false,
+      settledMs: null,
+      startedMs: performance.now(),
       timer: undefined,
       ...(typeof work === "function" ? { ready: work } : {}),
     };
@@ -388,6 +410,7 @@ export class StartupReadiness {
       this.#sampleHold(hold);
       hold.progress = undefined;
       hold.settled = true;
+      hold.settledMs = performance.now();
       hold.expired = expired;
       if (hold.timer !== undefined) clearTimeout(hold.timer);
       hold.timer = undefined;

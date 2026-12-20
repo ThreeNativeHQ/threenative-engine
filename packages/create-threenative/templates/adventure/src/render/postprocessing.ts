@@ -8,6 +8,7 @@
 // To force one tier for one run — a desktop that is dropping frames, a capture you want to
 // compare — pass it: `setupPost(renderer, scene, camera, { tier: "low" })`. Overriding does not
 // silence the report: `TN_QUALITY_TIER` names the tier that ran either way.
+import type { ISceneResourceOptions } from "@threenative/core";
 import { type OutputRenderer, WorldEnvironment } from "@threenative/core";
 import type { Camera, DirectionalLight, Scene } from "three";
 import { type QualityTier, qualityPreset, resolveQualityTier } from "./quality.js";
@@ -22,7 +23,7 @@ export function setupPost(
   renderer: OutputRenderer,
   scene: Scene,
   camera: Camera,
-  environment: {
+  environment: ISceneResourceOptions & {
     godraysLight?: DirectionalLight;
     mobile?: boolean;
     /** The renderer named a software adapter; this game's answer is its `low` tier. */
@@ -59,7 +60,7 @@ export function setupPost(
   });
   const applied = world.apply(renderer, scene, camera, { godraysLight: environment.godraysLight });
   let disposed = false;
-  return {
+  const controller = {
     tier,
     dispose(): void {
       if (disposed) return;
@@ -67,4 +68,8 @@ export function setupPost(
       applied.dispose?.();
     },
   };
+  controller.dispose =
+    environment.sceneResources?.own("post", controller.dispose, environment.ownership) ??
+    controller.dispose;
+  return controller;
 }

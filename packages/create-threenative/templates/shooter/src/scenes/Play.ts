@@ -36,7 +36,6 @@ import { MAGAZINE, RESERVE, Rifle } from "../entities/Rifle.js";
 import { Target } from "../entities/Target.js";
 import { TouchControls } from "../entities/TouchControls.js";
 import { onAfterPhysics } from "../postPhysics.js";
-import { cloudTextures, primeCloudTextures } from "../render/clouds.js";
 import { DecalField, bulletHoleTexture } from "../render/decals.js";
 import { ImpactBursts, MuzzleFlash, MuzzleFlashPool, softCircleTexture } from "../render/gunfx.js";
 import { setupLighting } from "../render/lighting.js";
@@ -51,7 +50,7 @@ import {
   materialLightingEnabled,
 } from "../render/quality.js";
 import { scale } from "../render/scale.js";
-import { SKY_OPTIONS, setupSky } from "../render/sky.js";
+import { SKY_OPTIONS, prepareSky, setupSky } from "../render/sky.js";
 import { loadSurfaces } from "../render/surface.js";
 import { TOWN_HALF, type Town, type TownCollider, buildTown } from "../render/town.js";
 import { createTownMaterials } from "../render/townMaterials.js";
@@ -120,7 +119,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     | undefined;
 
   #stopSwell: (() => void) | undefined;
-  #post: ReturnType<typeof setupPost> | undefined;
   #environmentSample: IEnvironmentSample | undefined;
   #materialLighting: ReturnType<typeof createMaterialLighting> | undefined;
 
@@ -145,8 +143,8 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     // The town's five generated surfaces (`render/surface.ts`), before `enter` builds the town.
     await loadSurfaces(ctx.assets);
     this.#assets = { enemy, viewmodel, sky };
-    // The cloud noise is the same every run of this build: generate it once, then read it back.
-    primeCloudTextures(await ctx.assets.memo("clouds", () => cloudTextures()));
+    // Sky preparation stays behind the generated sky path, which knows which cloud data it needs.
+    await prepareSky(ctx.assets.memo);
     setupSky(ctx.scene, this.#assets.sky, ctx.renderer.softwareAdapter !== undefined);
     this.#environmentSample = await sampleEnvironment(ctx.renderer.raw, ctx.scene, {
       web: getPlatform().runtime === "web",
@@ -162,8 +160,6 @@ export class Play extends Scene<GameState, IPhysicsContext> {
     this.#stopSwell = undefined;
     this.#materialLighting?.dispose();
     this.#materialLighting = undefined;
-    this.#post?.dispose();
-    this.#post = undefined;
     this.#environmentSample = undefined;
 
     // The hook closes over this scene's player. Leaving it registered means a restart keeps
@@ -188,6 +184,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
       TOWN_HALF,
       mobile,
+      { sceneResources: ctx.sceneResources },
     );
     const materialEnvironment = {
       web: getPlatform().runtime === "web",
@@ -197,7 +194,8 @@ export class Play extends Scene<GameState, IPhysicsContext> {
       software: ctx.renderer.softwareAdapter !== undefined,
     };
     let materialTier: QualityTier = "low";
-    this.#post = setupPost(ctx.renderer, ctx.scene, camera, {
+    setupPost(ctx.renderer, ctx.scene, camera, {
+      sceneResources: ctx.sceneResources,
       onTierChanged: (tier) => {
         materialTier = tier;
         this.#materialLighting?.setEnabled(materialLightingEnabled(tier, materialEnvironment));

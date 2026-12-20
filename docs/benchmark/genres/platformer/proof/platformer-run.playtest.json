@@ -15,7 +15,12 @@
       "kind": "input",
       "label": "run-collect-reach-restart",
       "press": "ArrowRight",
-      "holdTicks": 360,
+      "holdTicks": 1800,
+      "untilResource": {
+        "id": "state",
+        "path": "goalReached",
+        "equals": true
+      },
       "release": true
     }
   ],

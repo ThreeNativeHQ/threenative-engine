@@ -17,6 +17,8 @@
     "three": "catalog:"
   },
   "devDependencies": {
+    "@threenative/runtime-native": "workspace:*",
+    "create-threenative": "workspace:*",
     "@types/three": "0.187.0",
     "typescript": "catalog:",
     "vite": "catalog:",

@@ -132,7 +132,13 @@ for (const name of ["publish", "finalize"]) {
 
   test(`${name} rehearses on a proof run and not on an ordinary pull request`, () => {
     const proof = { "validate-tag": "skipped" } as const;
-    assert.equal(allowed(name, "pull_request", "branch", proof, "push", { base: "main" }), true);
+    assert.equal(
+      allowed(name, "pull_request", "branch", proof, "push", {
+        base: "main",
+        labels: ["release-proof"],
+      }),
+      true,
+    );
     assert.equal(allowed(name, "workflow_dispatch", "branch", proof), true);
     assert.equal(
       allowed(name, "pull_request", "branch", { ...proof, gates: "skipped", publish: "skipped" }),
@@ -166,11 +172,37 @@ test("a proof run publishes only a draft rehearsal release, never the tag", () =
 
 test("the proof runs the npm cohort dry run against the rehearsal lock", () => {
   const dryRun = job("npm-dry-run");
-  assert.match(dryRun, /needs: \[publish\]/u);
+  // PRD-987: the dry run packs the workspace `pack-workspace` built and packed once for this run.
+  assert.match(dryRun, /needs: \[publish, pack-workspace\]/u);
   assert.match(dryRun, /--pattern prebuilt-lock\.json/u);
   assert.match(dryRun, /scripts\/release\.ts --dry-run --skip-gates --lock/u);
   assert.doesNotMatch(dryRun, /--yes|NPM_TOKEN/u, "the rehearsal must not be able to publish");
   assert.match(job("cleanup-rehearsal"), /needs: \[publish, finalize, npm-dry-run\]/u);
+});
+
+test("a promotion proof smokes the release binaries while a tag rebuild keeps the full desktop suite", () => {
+  const build = job("build");
+  // PRD-987 Track B #2 revisited: the proof ran ~46 min; 11-15 of those minutes were repeating
+  // the desktop suite its promotion PR's CI board already runs on the same commit.
+  assert.match(build, /native:verify:desktop:smoke/u);
+  assert.match(
+    build,
+    /name: Smoke the release desktop binaries\n\s+if: github\.event_name == 'pull_request' && github\.base_ref == 'main'/u,
+  );
+  assert.match(
+    build,
+    /name: Verify the desktop runtime with MSVC\n\s+if: runner\.os == 'Windows' && \(github\.event_name != 'pull_request' \|\| github\.base_ref != 'main'\)/u,
+  );
+  assert.match(
+    build,
+    /if: runner\.os != 'Windows' && \(github\.event_name != 'pull_request' \|\| github\.base_ref != 'main'\)\n\s+env:\n\s+TN_PLAYTEST_ALLOW_SOFTWARE: "1"\n\s+run: pnpm --filter @threenative\/runtime-native native:verify:desktop/u,
+  );
+  for (const platform of ["Linux", "macOS", "Windows"])
+    assert.match(build, new RegExp(`platform: ${platform}`, "u"));
+  assert.match(
+    build,
+    /native-ccache-\$\{\{ runner\.os \}\}-\$\{\{ runner\.arch \}\}-\$\{\{ matrix\.platform \}\}-/u,
+  );
 });
 
 test("the tag-only publication rides nothing a proof run did not run", () => {
@@ -198,9 +230,7 @@ for (const name of [
         "branch",
         { "validate-tag": "skipped", publish: "success" },
         "push",
-        {
-          base: "main",
-        },
+        { base: "main", labels: ["release-proof"] },
       ),
       true,
     );
@@ -234,9 +264,17 @@ test("the release proof runs only for a promotion PR, the release-proof label, d
       `${name} still runs on an ordinary PR push to develop`,
     );
   }
-  // develop -> main, the promotion PRD-373 defines.
-  assert.equal(allowed("gates", "pull_request", "branch", proof, "push", { base: "main" }), true);
-  // The label is the owner's manual route for any other PR.
+  // PRD-987: a develop -> main promotion needs the explicit label too, so a long-lived promotion
+  // PR stops restarting the multi-OS proof on every develop merge.
+  assert.equal(allowed("gates", "pull_request", "branch", proof, "push", { base: "main" }), false);
+  assert.equal(
+    allowed("gates", "pull_request", "branch", proof, "push", {
+      base: "main",
+      labels: ["release-proof"],
+    }),
+    true,
+  );
+  // The label is the owner's route for any other PR too.
   assert.equal(
     allowed("gates", "pull_request", "branch", proof, "push", {
       base: "develop",
@@ -287,10 +325,9 @@ test("native builds and consumers refuse failed dependencies rather than treatin
     }),
     false,
   );
-  assert.equal(
-    allowed("clean-consumer", "workflow_dispatch", "tag", { publish: "failure" }),
-    false,
-  );
+  // PRD-987: clean-consumer overlaps publish, so it no longer waits on publish; `finalize` still
+  // requires both publish and clean-consumer success before promotion.
+  assert.equal(allowed("clean-consumer", "workflow_dispatch", "tag", { publish: "failure" }), true);
   assert.equal(
     allowed("clean-consumer-windows", "pull_request", "branch", {
       "validate-tag": "skipped",

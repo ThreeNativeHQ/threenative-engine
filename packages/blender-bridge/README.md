@@ -43,3 +43,7 @@ Blender is GPLv2-or-later. This package holds the boundary in two places:
 ThreeNative drives Blender as a separate process. It never reimplements modelling, sculpting,
 shading, rigging or rendering, ships no geometry-authoring UI, and adds no `bpy` feature. When
 Blender is absent the framework says so and does less; it never substitutes.
+
+## Community
+
+Ask questions and share feedback on [Discord](https://discord.gg/mWxTQByxFR).

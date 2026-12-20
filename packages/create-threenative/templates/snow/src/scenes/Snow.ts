@@ -118,6 +118,7 @@ export class Snow extends Scene<GameState, IPhysicsContext> {
     const lights = setupLighting(
       ctx.scene,
       ctx.renderer.raw as Parameters<typeof setupLighting>[1],
+      { sceneResources: ctx.sceneResources },
     );
     const materialEnvironment = {
       web: getPlatform().runtime === "web",
@@ -127,6 +128,7 @@ export class Snow extends Scene<GameState, IPhysicsContext> {
       software: ctx.renderer.softwareAdapter !== undefined,
     };
     this.#post = setupPost(ctx.renderer, ctx.scene, ctx.camera, {
+      sceneResources: ctx.sceneResources,
       onTierChanged: (tier) =>
         this.#materialLighting?.setEnabled(materialLightingEnabled(tier, materialEnvironment)),
       mobile,
@@ -638,7 +640,6 @@ export class Snow extends Scene<GameState, IPhysicsContext> {
   override exit(): void {
     this.#materialLighting?.dispose();
     this.#materialLighting = undefined;
-    this.#post?.dispose();
     this.#post = undefined;
   }
 }
