@@ -3,9 +3,12 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   GOLD_RELATIVE_PATH,
+  type IArmModule,
   type IGoldRow,
   loadGoldSet,
+  reportArm,
 } from "../../../scripts/capability-search-ab.js";
+import { capabilityDetails, searchCapabilities } from "../src/index.js";
 
 const workspaceManifest = path.resolve("packages/core/capabilities.json");
 const unseen3File = path.resolve(
@@ -20,7 +23,9 @@ const unseen1File = path.resolve(
 const tuningFile = path.resolve(
   "packages/engine-mcp/__tests__/fixtures/search-tuning-requests.json",
 );
-const prdFile = path.resolve("docs/PRDs/PRD-1023-whole-game-requests-route-to-the-right-kit.md");
+const prdFile = path.resolve(
+  "docs/PRDs/done/PRD-1023-whole-game-requests-route-to-the-right-kit.md",
+);
 const goldFile = path.resolve(GOLD_RELATIVE_PATH);
 const recallCorpusFile = path.resolve("scripts/fixtures/capability-recall/corpus.json");
 
@@ -33,6 +38,33 @@ const UNSEEN_GENRES = [
 ] as const;
 const SEARCH_UNSEEN_3_COUNT = 30;
 const SEARCH_UNSEEN_3_SHA256 = "c6815558cd366936dc41733b744b327de7a4bf0a899bfe1663021f4f71252ae7";
+/** Single honest measurement 2026-12-20 on commit 7e00301c91: recall@1 0.767 (23/30), recall@5 0.933 (28/30), MRR 0.840. */
+const SEARCH_UNSEEN_3_RECALL_1 = 0.75;
+const SEARCH_UNSEEN_3_RECALL_5 = 0.9;
+
+const arm: IArmModule = { capabilityDetails, searchCapabilities };
+
+const kitAwareArm: IArmModule = {
+  capabilityDetails: arm.capabilityDetails,
+  searchCapabilities(situation, manifestFile, scope) {
+    const response = arm.searchCapabilities(situation, manifestFile, scope);
+    const kits = response.starterKits ?? [];
+    if (kits.length === 0) return response;
+    return {
+      ...response,
+      results: [
+        ...kits.map((kit) => ({
+          importPath: `starter-kit:${kit.name}`,
+          matchedSituation: kit.name,
+          score: 5,
+          signature: "starter kit",
+          symbol: kit.name,
+        })),
+        ...response.results,
+      ],
+    };
+  },
+};
 
 const normalize = (query: string) =>
   query
@@ -129,5 +161,14 @@ describe("capability search unseen requests 3 (PRD-1023)", () => {
     const gold = await loadGoldSet(workspaceManifest, unseen3File);
     expect(gold.heldoutSha256).toBe(SEARCH_UNSEEN_3_SHA256);
     expect(await readFile(prdFile, "utf8")).toContain(gold.heldoutSha256);
+  });
+
+  it("measures top-1 and top-5 recall on the frozen set once and locks the honest floor", async () => {
+    const gold = await loadGoldSet(workspaceManifest, unseen3File);
+    const report = reportArm(kitAwareArm, gold, workspaceManifest, "heldout");
+
+    expect(report.rows).toBe(SEARCH_UNSEEN_3_COUNT);
+    expect(report.recall1).toBeGreaterThanOrEqual(SEARCH_UNSEEN_3_RECALL_1);
+    expect(report.recall5).toBeGreaterThanOrEqual(SEARCH_UNSEEN_3_RECALL_5);
   });
 });
