@@ -771,7 +771,9 @@ export class RawRenderer {
     height: number,
   ): Promise<Uint8Array> {
     const count = width * height * 4;
-    if (target.texture.type !== UnsignedByteType || !Number.isInteger(count) || count < 4)
+    if (target.texture.type !== UnsignedByteType)
+      return Promise.reject(new Error("TN_NATIVE_READ_TARGET_UNSUPPORTED"));
+    if (!Number.isInteger(count) || count < 4)
       return Promise.reject(new Error("TN_NATIVE_READ_TARGET"));
     const halves = new Uint16Array(count);
     if (!playerReadTarget(target.handle.id, x, y, width, height, new Uint8Array(halves.buffer)))
@@ -1387,8 +1389,8 @@ export class KitRenderer {
     width: number,
     height: number,
   ): Promise<Float32Array> {
+    if (target.texture.type !== FloatType) throw new Error("TN_NATIVE_READ_TARGET_UNSUPPORTED");
     if (
-      target.texture.type !== FloatType ||
       !Number.isInteger(x) ||
       !Number.isInteger(y) ||
       !Number.isInteger(width) ||

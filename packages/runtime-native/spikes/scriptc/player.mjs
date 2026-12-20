@@ -655,19 +655,21 @@ export function playerEntry(out,sourceGame,ffi,frames,hud,{staticOnly=false}={})
  // the WebKit overlay the V8 player uses (Linux), fed tn:state frames, so no game hits this wall.
  let overlay=false;
  let lowered;
+ let hudBefore=census.count;
+ const allowWebOverlay=hud?.web!==false;
  if (hud) {
    if (!kit.context) {
      if (censusMode()) census.hole("hud", "TN_SCRIPTW_HUD", relative(resolve(sourceGame,"../.."), resolve(sourceGame)), "TN_SCRIPTW_HUD requires a typed game entry");
      else throw new Error("TN_SCRIPTW_HUD requires a typed game entry");
    } else {
-     const before=census.count;
+     hudBefore=census.count;
      try { lowered=hud(out,resolve(sourceGame)); } catch (error) {
        const message=String(error?.message ?? error);
-       if (message.startsWith("TN_HUD_UNSUPPORTED")) overlay=true;
+       if (allowWebOverlay && message.startsWith("TN_HUD_UNSUPPORTED")) overlay=true;
        else if (censusMode()) census.hole("hud", /^(TN_[A-Z0-9_]+)/u.exec(message)?.[1] ?? "TN_HUD_FAILED", "hud", message.slice(0, 160));
        else throw error;
      }
-     if (!overlay && lowered!==undefined && censusMode() && census.count>before) overlay=true;
+     if (!overlay && allowWebOverlay && lowered!==undefined && lowered.web!==false && censusMode() && census.count>hudBefore) overlay=true;
    }
  }
  if (overlay && process.platform!=="linux") {
@@ -679,7 +681,7 @@ export function playerEntry(out,sourceGame,ffi,frames,hud,{staticOnly=false}={})
    }
  }
  if (overlay) {
-   const rejected=census.drop("hud");
+   const rejected=census.dropSince("hud", hudBefore);
    console.log(`TN_SCRIPTW_HUD_ROUTE web-overlay${rejected?` (${rejected} native-css lowering rejections)`:""}`);
    hud.overlay=true;
    const present="const presented = playerPresent();";

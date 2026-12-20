@@ -1193,6 +1193,19 @@ void bindPoint3(ClassBinding& b, const char* name, std::shared_ptr<Vector3> C::*
     b.setters[name] = [point](void* self, const Value& value, Store& store) {
         as<C>(self)->*point = store.shared<Vector3>(value, "Vector3");
     };
+    for (int i = 0; i < 3; ++i) {
+        const std::string path = std::string(name) + "." + "xyz"[i];
+        b.getters[path] = [point, i, name](void* self) {
+            const auto& pt = as<C>(self)->*point;
+            if (!pt) throw Unsupported{std::string(name) + " is null"};
+            return Value::of(i == 0 ? pt->x : (i == 1 ? pt->y : pt->z));
+        };
+        b.setters[path] = [point, i, name](void* self, const Value& value) {
+            const auto& pt = as<C>(self)->*point;
+            if (!pt) throw Unsupported{std::string(name) + " is null"};
+            (i == 0 ? pt->x : (i == 1 ? pt->y : pt->z)) = number(value);
+        };
+    }
 }
 
 /** The Vector3 argument `index` of a 3D curve's constructor, or the new default three gives it. */

@@ -4,6 +4,8 @@ import { expect, it } from "vitest";
 import { makeTempDirSync } from "../../../test-support/temp-dir.js";
 import {
   Census,
+  SHIM_HOLE_SCAN_RE,
+  applyConditionalHoles,
   bindingHoles,
   bindingProcessHoles,
   census,
@@ -140,15 +142,23 @@ it("leaves a throw whose guard checks values to the run stage, and keeps a prese
     if (o.stages !== undefined && o.stages.length > 1) throw new Error("TN_NATIVE_STAGES_UNSUPPORTED");
   }
 }`;
-  const game = `const chain = new Chain(); chain.apply({ stages: ["one"], bloom: true });`;
+  const dynGame =
+    "declare const stages: string[]; const chain = new Chain(); chain.apply({ stages, bloom: true });";
   expect(
-    runtimeHoles([{ file: "shim/chain.ts", text: shim }], game).map(
+    runtimeHoles([{ file: "shim/chain.ts", text: shim }], dynGame).map(
       (h: { code: string; conditional?: boolean }) => [h.code, h.conditional === true],
     ),
   ).toEqual([
     ["TN_NATIVE_BLOOM_UNSUPPORTED", false],
     ["TN_NATIVE_STAGES_UNSUPPORTED", true],
   ]);
+
+  const staticGame = `const chain = new Chain(); chain.apply({ stages: ["one"], bloom: true });`;
+  expect(
+    runtimeHoles([{ file: "shim/chain.ts", text: shim }], staticGame).map(
+      (h: { code: string; conditional?: boolean }) => [h.code, h.conditional === true],
+    ),
+  ).toEqual([["TN_NATIVE_BLOOM_UNSUPPORTED", false]]);
 });
 
 it("captures uncatalogued top-level exports without a trailing reason and binding process crashes", () => {
@@ -338,7 +348,7 @@ elseBranch({ ok: true });
     ["TN_NATIVE_UNSUPPORTED", "MeshoptDecoder.decodeGltfBuffer", false],
     ["TN_NATIVE_UNSUPPORTED", "WorldEnvironment.apply: renderChain", false],
     ["TN_NATIVE_UNSUPPORTED", "WorldEnvironment.apply: authoredStages", false],
-    ["TN_NATIVE_POST_STAGE_SKIPPED", "WorldEnvironment.apply: fxaa", true],
+    ["TN_NATIVE_POST_STAGE_SKIPPED", "WorldEnvironment.apply: fxaa", false],
     ["TN_NATIVE_POST_STAGE_SKIPPED", "WorldEnvironment.apply: skipped", true],
     ["TN_NATIVE_DATA_UNSUPPORTED", "WorldEnvironment.apply", false],
     ["TN_NATIVE_UNSUPPORTED", "attachInstancedLod: InstancedLod", false],
@@ -749,4 +759,300 @@ it("flags prototype-less class property bags and publish refusals in emitted LLV
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+it("keeps conditional holes on errored/static runs and drops them once live frames execute", () => {
+  const logs: string[] = [];
+  const cond = [
+    {
+      stage: "runtime",
+      code: "TN_NATIVE_FOO",
+      where: "shim.ts:1",
+      detail: "foo",
+      conditional: true,
+    },
+  ];
+
+  const cStatic = new Census();
+  applyConditionalHoles(cStatic, cond, false, (m: string) => logs.push(m));
+  expect(cStatic.count).toBe(1);
+  expect(cStatic.table()).toContain("TN_NATIVE_FOO");
+  expect(logs).toEqual([]);
+
+  const cLive = new Census();
+  applyConditionalHoles(cLive, cond, true, (m: string) => logs.push(m));
+  expect(cLive.count).toBe(0);
+  expect(logs[logs.length - 1]).toContain("TN_SCRIPTW_CENSUS_CONDITIONAL");
+
+  cStatic.hole("hud", "TN_HUD_UNSUPPORTED", "hud.ts:1", "useEffect");
+  expect(cStatic.count).toBe(2);
+  expect(cStatic.dropSince("hud", 0)).toBe(1);
+  expect(cStatic.count).toBe(1);
+  expect(cStatic.table()).toContain("TN_NATIVE_FOO");
+  expect(cStatic.table()).not.toContain("TN_HUD_UNSUPPORTED");
+});
+
+it("recognizes all newly added unported shim hole codes across SHIM_HOLE_SCAN_RE and runtimeHoles", () => {
+  const codes = [
+    "TN_SCRIPTW_SHAPE",
+    "TN_NATIVE_READ_TARGET_UNSUPPORTED",
+    "TN_NATIVE_TEXTURE_UNSUPPORTED",
+    "TN_NATIVE_MERGE_ATTRIBUTES",
+    "TN_PLAYER_FIXED_PIXEL_RATIO",
+    "TN_PLAYER_COLOR_SPACE",
+    "TN_PLAYER_SHADOW_TYPE",
+    "TN_NATIVE_FRACTAL_OCTAVES",
+  ];
+  for (const code of codes) {
+    expect(SHIM_HOLE_SCAN_RE.test(`throw new Error("${code} bad");`)).toBe(true);
+    const holes = runtimeHoles(
+      [{ file: "shim.ts", text: `export function f() { throw new Error("${code}"); }` }],
+      "f();",
+    );
+    expect(holes.map((h: { code: string }) => h.code)).toEqual([code]);
+  }
+});
+
+it("tracks factory returns, inherited methods, shim-local receivers, private/computed members, scoped non-nullish types, and wrappers/aliases", () => {
+  const holesOf = (shimText: string, gameText: string) =>
+    runtimeHoles([{ file: "shim.ts", text: shimText }], gameText).map(
+      (h: { code: string; conditional?: boolean }) => `${h.code}${h.conditional ? "(cond)" : ""}`,
+    );
+
+  // (a) Factory return class
+  expect(
+    holesOf(
+      `export class Thing { boom() { throw new Error("TN_NATIVE_FACTORY_UNSUPPORTED"); } }
+       export function createThing(): Thing { return new Thing(); }`,
+      "createThing().boom();",
+    ),
+  ).toEqual(["TN_NATIVE_FACTORY_UNSUPPORTED"]);
+
+  // (b) Subclass inherited method
+  expect(
+    holesOf(
+      `export class Base { boom() { throw new Error("TN_NATIVE_SUB_UNSUPPORTED"); } }
+       export class Sub extends Base {}`,
+      "new Sub().boom();",
+    ),
+  ).toEqual(["TN_NATIVE_SUB_UNSUPPORTED"]);
+
+  // (c) Local shim receiver
+  expect(
+    holesOf(
+      `class Helper { fail() { throw new Error("TN_NATIVE_LOCAL_RECV_UNSUPPORTED"); } }
+       export function run() { const h = new Helper(); h.fail(); }`,
+      "run();",
+    ),
+  ).toEqual(["TN_NATIVE_LOCAL_RECV_UNSUPPORTED"]);
+
+  // (d) Private / computed methods + module-init IIFE
+  expect(
+    holesOf(
+      `(() => { throw new Error("TN_NATIVE_MOD_IIFE_UNSUPPORTED"); })();
+       export class Box {
+         #secret() { throw new Error("TN_NATIVE_PRIV_UNSUPPORTED"); }
+         ["dyn"]() { throw new Error("TN_NATIVE_COMP_UNSUPPORTED"); }
+         go() { this.#secret(); this["dyn"](); }
+       }`,
+      `import "./shim"; new Box().go();`,
+    ).sort(),
+  ).toEqual([
+    "TN_NATIVE_COMP_UNSUPPORTED",
+    "TN_NATIVE_MOD_IIFE_UNSUPPORTED",
+    "TN_NATIVE_PRIV_UNSUPPORTED",
+  ]);
+
+  // (e) Scoped nonNullishFns + recursive type alias expansion
+  expect(
+    holesOf(
+      `type Maybe<T> = T | undefined;
+       class B { get(): string { return "ok"; } }
+       class C { get(): Maybe<string> { return undefined; } }
+       export function runSafe() {
+         const v = new B().get();
+         if (v == null) throw new Error("TN_NATIVE_SCOPED_SAFE_UNSUPPORTED");
+       }
+       export function runNullable() {
+         const v = new C().get();
+         if (v == null) throw new Error("TN_NATIVE_SCOPED_NULLABLE_UNSUPPORTED");
+       }`,
+      "runSafe(); runNullable();",
+    ),
+  ).toEqual(["TN_NATIVE_SCOPED_NULLABLE_UNSUPPORTED(cond)"]);
+
+  // (f) Variable message indirection, throw wrapper helper, local aliases, and shadowing exclusion
+  expect(
+    holesOf(
+      `function fail(message: string): never { throw new Error(message); }
+       export function merge() { const m = "TN_NATIVE_VAR_MSG_UNSUPPORTED"; throw new Error(m); }
+       export function mergeWrap() { fail("TN_NATIVE_WRAPPER_UNSUPPORTED"); }
+       export function connect() { throw new Error("TN_NET_UNAVAILABLE offline"); }`,
+      `function run() {
+         function connect() {}
+         connect();
+         merge();
+         mergeWrap();
+       }
+       const go = connect;
+       run();`,
+    ).sort(),
+  ).toEqual(["TN_NATIVE_VAR_MSG_UNSUPPORTED", "TN_NATIVE_WRAPPER_UNSUPPORTED"]);
+  expect(
+    holesOf(
+      `export function connect() { throw new Error("TN_NET_UNAVAILABLE offline"); }`,
+      "const go = connect; go();",
+    ),
+  ).toEqual(["TN_NET_UNAVAILABLE"]);
+});
+
+it("catches native crashes, promises, assertions, wasm traps, sanitizers, and TN_NATIVE_ENGINE_UNBOUND in runHoles", () => {
+  const markers = [
+    ["Segmentation fault (core dumped)", "TN_NATIVE_CRASH"],
+    ["UnhandledPromiseRejection: boom", "TN_SCRIPTW_UNCAUGHT"],
+    ["AssertionError: bad invariant", "TN_SCRIPTW_UNCAUGHT"],
+    ["WebAssembly.RuntimeError: unreachable", "TN_SCRIPTW_UNCAUGHT"],
+    ["InternalError: too much recursion", "TN_SCRIPTW_UNCAUGHT"],
+    ["DOMException: InvalidStateError", "TN_SCRIPTW_UNCAUGHT"],
+    ["terminate called after throwing an instance of std::runtime_error", "TN_NATIVE_CRASH"],
+    ["Bus error (core dumped)", "TN_NATIVE_CRASH"],
+    ["double free or corruption (fasttop)", "TN_NATIVE_CRASH"],
+    ["WARNING: ThreadSanitizer: data race", "TN_NATIVE_CRASH"],
+    ["TN_NATIVE_ENGINE_UNBOUND: missing symbol", "TN_NATIVE_ENGINE_UNBOUND"],
+  ] as const;
+  for (const [line, expectedCode] of markers) {
+    const holes = runHoles(line, { status: 0, signal: null, expected: 5, reached: 5 });
+    expect(holes.map((h: { code: string }) => h.code)).toContain(expectedCode);
+  }
+});
+
+it("handles mutated options, exact primitives, early-return guards, class-scoped methods, and block-scoped constants accurately", () => {
+  const holesOf = (shimText: string, gameText: string) =>
+    runtimeHoles([{ file: "shim.ts", text: shimText }], gameText).map(
+      (h: { code: string; conditional?: boolean }) => `${h.code}${h.conditional ? "(cond)" : ""}`,
+    );
+
+  // (a) Mutated object literal (unconditional vs conditional)
+  const playShim = `export function play(o: any = {}) { if (o.rootMotion) throw new Error("TN_NATIVE_UNSUPPORTED_A"); }`;
+  expect(holesOf(playShim, "const o: any = {}; o.rootMotion = true; play(o);")).toEqual([
+    "TN_NATIVE_UNSUPPORTED_A",
+  ]);
+  expect(
+    holesOf(playShim, "const o: any = {}; if (Math.random() > 0.5) o.rootMotion = true; play(o);"),
+  ).toEqual(["TN_NATIVE_UNSUPPORTED_A(cond)"]);
+
+  // (b) Distinct nonzero numeric defaults
+  const numShim = `export function run(o: any = {}) { const m = o.m ?? 2; if (m === 4) throw new Error("TN_NATIVE_UNSUPPORTED_B"); }`;
+  expect(holesOf(numShim, "run({});")).toEqual([]);
+  expect(holesOf(numShim, "run({ m: 4 });")).toEqual(["TN_NATIVE_UNSUPPORTED_B"]);
+
+  // (c) Early-return !== and guard-chain contradictions
+  const aaShim = `export function run(opts: any = {}) { if (opts.aa !== "fxaa") return; throw new Error("TN_NATIVE_UNSUPPORTED_C"); }`;
+  expect(holesOf(aaShim, `run({ aa: "smaa" });`)).toEqual([]);
+  expect(holesOf(aaShim, "run({});")).toEqual([]);
+  expect(holesOf(aaShim, `run({ aa: "fxaa" });`)).toEqual(["TN_NATIVE_UNSUPPORTED_C"]);
+  expect(
+    holesOf(
+      `export function run(opts: any = {}) { if (opts.aa !== "fxaa") return; if (opts.aa !== "fxaa") throw new Error("TN_NATIVE_UNSUPPORTED_C"); }`,
+      "declare const aa: string; run({ aa });",
+    ),
+  ).toEqual([]);
+
+  // (d) Class-scoped method call isolation
+  const clsShim = `export class A { add(o: any = {}) {} }
+export class B { add(o: any = {}) { if (o.bad) throw new Error("TN_NATIVE_UNSUPPORTED_D"); } }`;
+  expect(holesOf(clsShim, "const a = new A(); a.add({ bad: true }); new B().add({});")).toEqual([]);
+  expect(holesOf(clsShim, "new A().add({ bad: true }); new B().add({});")).toEqual([]);
+  expect(holesOf(clsShim, "new A().add({}); new B().add({ bad: true });")).toEqual([
+    "TN_NATIVE_UNSUPPORTED_D",
+  ]);
+
+  // (e) Block-scoped const & inner let shadowing
+  const scopeShim = `export function run(x: boolean) { if (x) throw new Error("TN_NATIVE_UNSUPPORTED_E"); }`;
+  expect(
+    holesOf(
+      scopeShim,
+      "const x = true; function go() { if (Math.random() > 0.5) { const x = false; } run(x); } go();",
+    ),
+  ).toEqual(["TN_NATIVE_UNSUPPORTED_E"]);
+  expect(holesOf(scopeShim, "{ const x = false; } const x = true; run(x);")).toEqual([
+    "TN_NATIVE_UNSUPPORTED_E",
+  ]);
+  expect(
+    holesOf(scopeShim, "const x = true; function go() { let x = false; run(x); } go();"),
+  ).toEqual(["TN_NATIVE_UNSUPPORTED_E(cond)"]);
+
+  // Real-pattern precision: Data3DTexture.unpackAlignment & WorldEnvironment.apply authoredStages
+  const texShim = `export class Data3DTexture {
+  private _unpackAlignment = 1;
+  get unpackAlignment(): number { return this._unpackAlignment; }
+  set unpackAlignment(v: number) { this._unpackAlignment = v; }
+  set needsUpdate(v: boolean) {
+    if (v && this.unpackAlignment === 8) throw new Error("TN_NATIVE_TEXTURE_UNSUPPORTED");
+  }
+}`;
+  expect(
+    holesOf(texShim, "const t = new Data3DTexture(); t.unpackAlignment = 1; t.needsUpdate = true;"),
+  ).toEqual([]);
+  expect(
+    holesOf(texShim, "const t = new Data3DTexture(); t.unpackAlignment = 8; t.needsUpdate = true;"),
+  ).toEqual(["TN_NATIVE_TEXTURE_UNSUPPORTED"]);
+
+  const envShim = `export class WorldEnvironment {
+  constructor(private readonly options: any = {}) {}
+  apply() {
+    const o = this.options;
+    const authored = o.authoredStages?.() ?? [];
+    const last = authored[0];
+    if (
+      authored.length > 1 ||
+      (last && (last.after !== "gradualBackground" || last.before || last.afterOutputTransform || !last.build)) ||
+      (o.authoredStageNames?.length && (o.authoredStageNames.length !== 1 || o.authoredStageNames[0] !== last?.name))
+    ) throw new Error("TN_NATIVE_POST_UNSUPPORTED authoredStages");
+  }
+}`;
+  expect(
+    holesOf(
+      envShim,
+      `function setup() {
+        const w = new WorldEnvironment({ authoredStageNames: ["stormPost"], authoredStages: () => [storm()] });
+        w.apply();
+        function storm() { return { name: "stormPost", after: "gradualBackground", build: (x: unknown) => x }; }
+      }
+      setup();`,
+    ),
+  ).toEqual([]);
+  expect(
+    holesOf(
+      envShim,
+      `const w = new WorldEnvironment({
+        authoredStageNames: ["a", "b"],
+        authoredStages: () => [{ name: "a", after: "wrong", build: () => null }, { name: "b", after: "gradualBackground", build: () => null }],
+      });
+      w.apply();`,
+    ),
+  ).toEqual(["TN_NATIVE_POST_UNSUPPORTED"]);
+});
+
+it("flags dynamic template imports, require(), angle-bracket casts, and chained downcast property access", () => {
+  const imp = unmappedImportHoles(
+    [
+      {
+        file: "/out/player/kit/src/game.ts",
+        text: 'const a = import(`three/a`); const b = require("three/b");',
+      },
+    ],
+    new Set(["three"]),
+  );
+  expect(imp.map((h: { detail: string }) => h.detail)).toEqual(["three/a", "three/b"]);
+
+  const crash = crashHoles([
+    {
+      file: "/out/player/kit/src/cast.ts",
+      text: `declare const h: any;
+if ((<Mesh>h).isMesh) {}
+if ((h.object as Mesh).isMesh) {}`,
+    },
+  ]);
+  expect(crash.length).toBe(2);
 });
