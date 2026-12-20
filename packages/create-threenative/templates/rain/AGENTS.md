@@ -1,7 +1,7 @@
 <!-- shared: kit-identity -->
 # AGENTS.md — __PROJECT_NAME__ (Rain, the rain kit)
 
-A real-time coastal weather study: shape rain, cloud, wind, fog and wetness, and watch a coastline answer. Routing words: rain. `CLAUDE.md` is a copy of this file.
+A real-time coastal weather study: shape rain, cloud, wind, fog and wetness, and watch a coastline answer. Routing words: rain, weather, storm, rainy. `CLAUDE.md` is a copy of this file.
 <!-- /shared -->
 
 <!-- shared: kit-router -->
