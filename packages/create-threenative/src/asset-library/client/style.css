@@ -101,6 +101,8 @@ html[data-sheet] #rail {
   display: none !important;
 }
 /* Dashboard sections (PRD-918, PRD-923): a panel section covers the library's tree and stage. */
+html[data-section="cloth"] #sidebar,
+html[data-section="cloth"] #library-main,
 html[data-section="settings"] #sidebar,
 html[data-section="settings"] #library-main,
 html[data-section="performance"] #sidebar,
@@ -110,6 +112,7 @@ html[data-section="playtests"] #library-main,
 html[data-section="stage"] #sidebar {
   display: none !important;
 }
+html:not([data-section="cloth"]) #section-cloth,
 html:not([data-section="settings"]) #section-settings,
 html:not([data-section="performance"]) #section-performance,
 html:not([data-section="playtests"]) #section-playtests {

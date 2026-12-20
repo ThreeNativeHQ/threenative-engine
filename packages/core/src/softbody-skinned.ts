@@ -165,7 +165,49 @@ export interface ISkinnedSoftBody3DOptions {
   readonly readbackEveryFrames?: number;
   /** Copies of the GPU state kept in flight for `takeSamples()`; default 1, the gameplay path. */
   readonly readbackInFlight?: number;
+  /**
+   * Take the settings the Dev Dashboard's Cloth Lab wrote into the mesh's `userData.tn_cloth` (a
+   * glTF node's `extras`, set from Blender with the lab's script). Any option given here wins over
+   * the stored one. Omitting the options argument altogether reads `userData.tn_cloth` the same way.
+   */
+  readonly fromUserData?: boolean;
 }
+
+/**
+ * The Cloth Lab's export, as it rides on a mesh in `userData.tn_cloth`. `model`, `clip` and
+ * `moveSpeed` describe the lab view only; `clothBones` and `options` are what the solver takes.
+ */
+export interface ISoftBodyClothSettings {
+  readonly model?: string;
+  readonly mesh?: string;
+  /** Names of the bones that move the cloth: a vertex with no weight on them follows the skin. */
+  readonly clothBones?: readonly string[];
+  readonly clip?: string;
+  readonly moveSpeed?: number;
+  /** Only the values that differ from the engine defaults. */
+  readonly options?: Partial<ISkinnedSoftBody3DOptions>;
+}
+
+/** The solver options a lab export may carry: the ones that change look and feel. */
+export const CLOTH_LAB_OPTION_KEYS = [
+  "substeps",
+  "iterations",
+  "stretchStiffness",
+  "bendStiffness",
+  "damping",
+  "gravity",
+  "wind",
+  "drag",
+  "lift",
+  "fluidDensity",
+  "density",
+  "velocityScale",
+  "angularVelocityScale",
+  "colliderThickness",
+  "friction",
+  "tethers",
+  "tetherSlack",
+] as const;
 
 function boneTable(mesh: SkinnedMesh): Float32Array {
   const table = mesh.skeleton.boneMatrices;
@@ -203,6 +245,78 @@ export function skinnedWorldPosition(mesh: SkinnedMesh, vertex: number, out: Vec
     sum.addScaledVector(part.copy(base).applyMatrix4(bone), weight);
   }
   return out.copy(sum).applyMatrix4(mesh.bindMatrixInverse).applyMatrix4(mesh.matrixWorld);
+}
+
+/**
+ * The cloth mask for a set of bones: 1 (follows the skin) for a vertex with no weight on any of the
+ * named bones, 0 (simulates) for the rest. Binary on purpose: a partial mask puts every bone of the
+ * blended vertices among the pins, and the pins take at most `MAX_PIN_BONES`. A weight at or below
+ * 1e-3 counts as none, as it does for the pins.
+ * @situation pick which part of a rigged mesh is cloth from its bone names
+ * @example const cloth = clothMaskFromBones(capeSkinnedMesh, ["CapeL0", "CapeC0", "CapeR0"]); new SoftBody3D(capeSkinnedMesh, { cloth });
+ */
+export function clothMaskFromBones(mesh: SkinnedMesh, boneNames: Iterable<string>): Float32Array {
+  const names = new Set(boneNames);
+  const index = mesh.geometry.getAttribute("skinIndex");
+  const weight = mesh.geometry.getAttribute("skinWeight");
+  if (index === undefined || weight === undefined)
+    throw new Error("clothMaskFromBones needs skinIndex and skinWeight attributes.");
+  const bones = mesh.skeleton.bones;
+  const mask = new Float32Array(index.count).fill(1);
+  for (let v = 0; v < index.count; v++)
+    for (let k = 0; k < 4; k++) {
+      const bone = bones[index.getComponent(v, k)];
+      if (bone !== undefined && names.has(bone.name) && weight.getComponent(v, k) > MIN_BONE_WEIGHT)
+        mask[v] = 0;
+    }
+  return mask;
+}
+
+/**
+ * @internal The lab settings stored on a mesh, or undefined. `userData.tn_cloth` is a JSON string
+ * (what Blender writes) or an object; the options keep only the lab's own keys, and a boolean that
+ * Blender stored as 0 or 1 is read as a boolean.
+ */
+export function clothSettingsFromUserData(mesh: SkinnedMesh): ISoftBodyClothSettings | undefined {
+  // quality-allow: tn_cloth is the Blender custom property name the lab writes into extras.
+  // biome-ignore lint/style/useNamingConvention: the key is the Blender custom property name.
+  const stored: unknown = (mesh.userData as { tn_cloth?: unknown }).tn_cloth;
+  if (stored === undefined || stored === null) return undefined;
+  const parsed = (typeof stored === "string" ? JSON.parse(stored) : stored) as Record<
+    string,
+    unknown
+  >;
+  if (typeof parsed !== "object" || parsed === null)
+    throw new Error(`SoftBody3D: ${mesh.name}.userData.tn_cloth must be a JSON object.`);
+  const given = (parsed.options ?? {}) as Record<string, unknown>;
+  const options: Record<string, unknown> = {};
+  for (const key of CLOTH_LAB_OPTION_KEYS) {
+    const value = given[key];
+    if (value === undefined) continue;
+    options[key] = key === "tethers" ? value === true || value === 1 : value;
+  }
+  return { ...(parsed as object), options } as ISoftBodyClothSettings;
+}
+
+/**
+ * @internal The options a skinned `SoftBody3D` runs with: the ones given, or, when none were given or
+ * `fromUserData` is true, the mesh's stored lab settings with the cloth mask built from its bones.
+ */
+export function resolveClothOptions(
+  mesh: SkinnedMesh,
+  given: ISkinnedSoftBody3DOptions | undefined,
+): ISkinnedSoftBody3DOptions {
+  if (given !== undefined && given.fromUserData !== true) return given;
+  const stored = clothSettingsFromUserData(mesh);
+  if (stored === undefined) {
+    if (given === undefined) return {};
+    throw new Error(
+      `SoftBody3D fromUserData: ${mesh.name || "the mesh"} has no userData.tn_cloth.`,
+    );
+  }
+  const mask =
+    stored.clothBones === undefined ? {} : { cloth: clothMaskFromBones(mesh, stored.clothBones) };
+  return { ...stored.options, ...mask, ...given };
 }
 
 /** @internal Up to this many bones move the pinned vertices (unrolled at constant indices). */
