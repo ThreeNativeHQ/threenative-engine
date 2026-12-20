@@ -474,17 +474,78 @@ function summarizeNetworkingCpu(samples) {
   };
 }
 
+const HOST_GAP_WINDOW_SAMPLES = 300;
+
+function nativeCpuByFrame(nativeSamples, name) {
+  const samples = new Map();
+  for (const sample of nativeSamples) {
+    const frame = sample?.frame;
+    if (!Number.isSafeInteger(frame) || frame <= 0)
+      throw new Error(`${name} native networking CPU sample has an invalid frame identity`);
+    if (samples.has(frame))
+      throw new Error(`${name} native networking CPU samples duplicate frame ${frame}`);
+    const webtransportMs = finite(sample?.webtransportMs, `${name}.native.webtransportMs`);
+    if (webtransportMs < 0) throw new Error(`${name}.native.webtransportMs cannot be negative`);
+    samples.set(frame, webtransportMs);
+  }
+  return samples;
+}
+
+function jsCpuByFrame(jsSamples, name) {
+  const samples = new Map();
+  for (const sample of jsSamples) {
+    const frame = sample?.frame;
+    if (!Number.isSafeInteger(frame) || frame <= 0)
+      throw new Error(`${name} JS networking CPU sample has no host frame identity`);
+    const ms = finite(sample?.ms, `${name}.jsNetworkingCpuMs`);
+    if (ms < 0) throw new Error(`${name}.jsNetworkingCpuMs cannot be negative`);
+    samples.set(frame, (samples.get(frame) ?? 0) + ms);
+  }
+  return samples;
+}
+
+function joinCpuByFrame(jsByFrame, nativeByFrame, name) {
+  const lastNativeFrame = Math.max(...nativeByFrame.keys());
+  const values = [];
+  let unmatchedJsTailSamples = 0;
+  for (const frame of [...jsByFrame.keys()].sort((left, right) => left - right)) {
+    const nativeMs = nativeByFrame.get(frame);
+    if (nativeMs === undefined) {
+      if (frame > lastNativeFrame) {
+        unmatchedJsTailSamples += 1;
+        continue;
+      }
+      throw new Error(
+        `${name} JS networking CPU sample on frame ${frame} has no native host sample`,
+      );
+    }
+    values.push(jsByFrame.get(frame) + nativeMs);
+  }
+  return { unmatchedJsTailSamples, values };
+}
+
 export function summarizeCombinedNetworkingCpu(jsSamples, nativeSamples, name = "client") {
   if (!Array.isArray(jsSamples) || jsSamples.length === 0)
     throw new Error(`${name} has no JS networking CPU samples`);
   if (!Array.isArray(nativeSamples) || nativeSamples.length === 0)
     throw new Error(`${name} has no native networking CPU samples`);
-  const nativeMaximum = Math.max(...nativeSamples.map((sample) => sample.webtransportMs));
-  const values =
-    jsSamples.length === nativeSamples.length
-      ? jsSamples.map((sample, index) => sample + nativeSamples[index].webtransportMs)
-      : jsSamples.map((sample) => sample + nativeMaximum);
-  return summarizeSamples(values, `${name} combined networking CPU`);
+  const nativeByFrame = nativeCpuByFrame(nativeSamples, name);
+  const jsByFrame = jsCpuByFrame(jsSamples, name);
+  const { unmatchedJsTailSamples, values } = joinCpuByFrame(jsByFrame, nativeByFrame, name);
+  if (values.length === 0)
+    throw new Error(`${name} has no paired JS and native networking CPU samples`);
+  if (unmatchedJsTailSamples >= HOST_GAP_WINDOW_SAMPLES)
+    throw new Error(
+      `${name} has ${unmatchedJsTailSamples} unmatched JS tail samples; more than one host window (${HOST_GAP_WINDOW_SAMPLES} frames) means native samples stopped arriving`,
+    );
+  const unmatchedNativeSamples = [...nativeByFrame.keys()].filter(
+    (frame) => !jsByFrame.has(frame),
+  ).length;
+  return {
+    ...summarizeSamples(values, `${name} combined networking CPU`),
+    unmatchedJsTailSamples,
+    unmatchedNativeSamples,
+  };
 }
 
 function nearestRank(values, quantile) {
@@ -518,6 +579,21 @@ function metricNonNegativeInteger(value, name) {
   return value;
 }
 
+function metricCpuSamples(value, name) {
+  if (!Array.isArray(value)) throw new Error(`${name} must be an array`);
+  return value.map((sample, index) => {
+    if (sample === null || typeof sample !== "object" || Array.isArray(sample))
+      throw new Error(`${name}[${index}] must be an object`);
+    if (Object.keys(sample).sort().join(",") !== "frame,ms")
+      throw new Error(`${name}[${index}] has unexpected keys`);
+    if (sample.frame !== null && (!Number.isSafeInteger(sample.frame) || sample.frame <= 0))
+      throw new Error(`${name}[${index}].frame must be null or a positive safe integer`);
+    const ms = finite(sample.ms, `${name}[${index}].ms`);
+    if (ms < 0) throw new Error(`${name}[${index}].ms cannot be negative`);
+    return { frame: sample.frame, ms };
+  });
+}
+
 export function parseNetworkingMetrics(log, name = "client") {
   const prefix = "TN_NETWORK_METRICS:";
   const matches = String(log)
@@ -538,10 +614,10 @@ export function parseNetworkingMetrics(log, name = "client") {
   const keys = Object.keys(value).sort().join(",");
   if (
     keys !==
-    "actionAckLatencyMs,appliedStateAgeMs,clockProbes,collectionDurationMs,droppedDatagrams,jsNetworkingCpuMs,schemaVersion,unmatchedActionAckCount,warmupMs"
+    "actionAckLatencyMs,appliedStateAgeMs,clockProbes,collectionDurationMs,droppedDatagrams,jsNetworkingCpuSamples,schemaVersion,unmatchedActionAckCount,warmupMs"
   )
     throw new Error(`${name} metrics have unexpected keys`);
-  if (value.schemaVersion !== 3) throw new Error(`${name} metrics schema version is unsupported`);
+  if (value.schemaVersion !== 4) throw new Error(`${name} metrics schema version is unsupported`);
   const warmupMs = finite(value.warmupMs, `${name}.warmupMs`);
   const collectionDurationMs = finite(value.collectionDurationMs, `${name}.collectionDurationMs`);
   if (warmupMs < 0 || collectionDurationMs < 0)
@@ -573,12 +649,15 @@ export function parseNetworkingMetrics(log, name = "client") {
     return { rttMs, offsetMs, uncertaintyMs };
   });
   return {
-    schemaVersion: 3,
+    schemaVersion: 4,
     appliedStateAgeMs: metricNumberArray(value.appliedStateAgeMs, `${name}.appliedStateAgeMs`),
     actionAckLatencyMs: metricNumberArray(value.actionAckLatencyMs, `${name}.actionAckLatencyMs`),
     collectionDurationMs,
     droppedDatagrams,
-    jsNetworkingCpuMs: metricNumberArray(value.jsNetworkingCpuMs, `${name}.jsNetworkingCpuMs`),
+    jsNetworkingCpuSamples: metricCpuSamples(
+      value.jsNetworkingCpuSamples,
+      `${name}.jsNetworkingCpuSamples`,
+    ),
     clockProbes: parsedClockProbes,
     unmatchedActionAckCount,
     warmupMs,
@@ -589,7 +668,10 @@ export function summarizeNetworkingMetrics(metrics, profile) {
   if (metrics.appliedStateAgeMs.length === 0 || metrics.clockProbes.length === 0)
     throw new Error("missing applied-state or clock samples");
   const actionAckLatencyMs = summarizeSamples(metrics.actionAckLatencyMs, "action acknowledgement");
-  const jsNetworkingCpuMs = summarizeSamples(metrics.jsNetworkingCpuMs, "JS networking CPU");
+  const jsNetworkingCpuMs = summarizeSamples(
+    metrics.jsNetworkingCpuSamples.map((sample) => sample.ms),
+    "JS networking CPU",
+  );
   const appliedStateAgeMs = summarizeSamples(metrics.appliedStateAgeMs, "applied-state age");
   if (metrics.actionAckLatencyMs.length < 100)
     throw new Error(
@@ -1414,14 +1496,14 @@ function attachNetworkingCpuMetrics(config, metrics, subject, partner, clientMet
         "subject",
         clientMetrics.summaries.subject.jsNetworkingCpuMs,
         metrics.nativeNetworkingCpu.subject,
-        clientMetrics.samples.subject.jsNetworkingCpuMs,
+        clientMetrics.samples.subject.jsNetworkingCpuSamples,
         subjectSamples,
       ],
       [
         "partner",
         clientMetrics.summaries.partner.jsNetworkingCpuMs,
         metrics.nativeNetworkingCpu.partner,
-        clientMetrics.samples.partner.jsNetworkingCpuMs,
+        clientMetrics.samples.partner.jsNetworkingCpuSamples,
         partnerSamples,
       ],
     ]) {
@@ -1431,6 +1513,9 @@ function attachNetworkingCpuMetrics(config, metrics, subject, partner, clientMet
         throw new Error(`${label} networking CPU p95 ${totalP95Ms}ms exceeds 1ms`);
       metrics.networking[label].nativeNetworkingCpuP95Ms = nativeSummary.p95Ms;
       metrics.networking[label].totalNetworkingCpuP95Ms = totalP95Ms;
+      metrics.networking[label].matchedNetworkingCpuSamples = combined.sampleCount;
+      metrics.networking[label].unmatchedJsTailSamples = combined.unmatchedJsTailSamples;
+      metrics.networking[label].unmatchedNativeSamples = combined.unmatchedNativeSamples;
     }
     return;
   }

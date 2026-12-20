@@ -95,6 +95,11 @@ interface IClockProbe {
   readonly receivedAtMs: number;
 }
 
+interface INetworkingCpuSample {
+  readonly frame: number | null;
+  readonly ms: number;
+}
+
 interface INetworkingMetricSamples {
   readonly appliedStateAgeMs: number[];
   readonly actionAckLatencyMs: number[];
@@ -104,7 +109,7 @@ interface INetworkingMetricSamples {
   nextActionAtMs: number | undefined;
   nextClockProbeAtMs: number | undefined;
   nextHeartbeatAtMs: number | undefined;
-  readonly jsNetworkingCpuMs: number[];
+  readonly jsNetworkingCpuSamples: INetworkingCpuSample[];
   droppedDatagrams: number;
   unmatchedActionAckCount: number;
   readonly clockProbes: IClockProbe[];
@@ -117,7 +122,7 @@ const APPLICATION_PROTOCOL = "threenative-smoke/1";
 const INPUT_TICKS_PER_SECOND = 60;
 const INPUT_DURATION_TICKS = INPUT_TICKS_PER_SECOND * 2;
 const MAX_METRIC_SAMPLES = 10_000;
-const METRIC_SCHEMA_VERSION = 3;
+const METRIC_SCHEMA_VERSION = 4;
 const METRIC_WARMUP_MS = 10_000;
 const PEER_SILENCE_TIMEOUT_MS = 500;
 const CHANNELS = [
@@ -644,7 +649,7 @@ function metricsSignature(metrics: INetworkingMetricSamples): string {
     metrics.actionAckLatencyMs.length,
     metrics.appliedStateAgeMs.length,
     metrics.clockProbes.length,
-    metrics.jsNetworkingCpuMs.length,
+    metrics.jsNetworkingCpuSamples.length,
     metrics.droppedDatagrams,
   ].join(":");
 }
@@ -671,7 +676,7 @@ function metricsPayload(metrics: INetworkingMetricSamples): Record<string, unkno
     clockProbes: metrics.clockProbes.map(({ receivedAtMs: _receivedAtMs, ...probe }) => probe),
     collectionDurationMs,
     droppedDatagrams: metrics.droppedDatagrams,
-    jsNetworkingCpuMs: metrics.jsNetworkingCpuMs,
+    jsNetworkingCpuSamples: metrics.jsNetworkingCpuSamples.map(({ frame, ms }) => ({ frame, ms })),
     schemaVersion: METRIC_SCHEMA_VERSION,
     unmatchedActionAckCount: metrics.unmatchedActionAckCount,
     warmupMs,
@@ -720,6 +725,17 @@ function sendClockProbe<TState extends INetworkingState>(
   return probeId + 1;
 }
 
+function hostFrameId(): number | null {
+  const host = (
+    globalThis as {
+      __THREENATIVE_NATIVE__?: { hostFrameId?: () => unknown };
+    }
+  ).__THREENATIVE_NATIVE__;
+  if (typeof host?.hostFrameId !== "function") return null;
+  const frame = host.hostFrameId();
+  return typeof frame === "number" && Number.isSafeInteger(frame) && frame > 0 ? frame : null;
+}
+
 function recordNetworkingPoll<TState extends INetworkingState>(
   store: INetworkingStore<TState>,
   metrics: INetworkingMetricSamples,
@@ -727,7 +743,9 @@ function recordNetworkingPoll<TState extends INetworkingState>(
 ): void {
   const finishedAtMs = performance.now();
   const elapsedMs = finishedAtMs - startedAtMs;
-  appendMeasuredSample(metrics, metrics.jsNetworkingCpuMs, elapsedMs, finishedAtMs);
+  if (metricCollectionActive(metrics, finishedAtMs)) {
+    appendSample(metrics.jsNetworkingCpuSamples, { frame: hostFrameId(), ms: elapsedMs });
+  }
   patch(store, { networkJsNetworkingCpuMs: elapsedMs });
 }
 
@@ -761,7 +779,7 @@ export function createNetworkingGame<TState extends INetworkingState>(
     nextClockProbeAtMs: undefined,
     nextHeartbeatAtMs: undefined,
     clockProbes: [],
-    jsNetworkingCpuMs: [],
+    jsNetworkingCpuSamples: [],
     droppedDatagrams: 0,
     pendingActions: new Map(),
     pendingClockProbes: new Map(),
@@ -778,7 +796,7 @@ export function createNetworkingGame<TState extends INetworkingState>(
     metrics.nextClockProbeAtMs = undefined;
     metrics.nextHeartbeatAtMs = undefined;
     metrics.clockProbes.length = 0;
-    metrics.jsNetworkingCpuMs.length = 0;
+    metrics.jsNetworkingCpuSamples.length = 0;
     metrics.droppedDatagrams = 0;
     metrics.unmatchedActionAckCount = 0;
     metrics.pendingActions.clear();

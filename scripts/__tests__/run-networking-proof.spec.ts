@@ -20,6 +20,10 @@ const hashes = {
   serverBinaryHash: "b".repeat(64),
 };
 
+function cpuSamples(values: readonly number[]): Array<{ frame: number; ms: number }> {
+  return values.map((ms, index) => ({ frame: index + 1, ms }));
+}
+
 function config(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     buildHashes: hashes,
@@ -167,16 +171,20 @@ describe("networking proof contract", () => {
     expect(() => validateNetworkingProofConfig(value)).toThrow(/transport must be auto/u);
   });
 
-  it("parses real clock, age, action, drop, and JS CPU samples", () => {
+  it("parses real clock, age, action, drop, and frame-keyed JS CPU samples", () => {
     const log =
-      'TN_NETWORK_METRICS:{"schemaVersion":3,"appliedStateAgeMs":[10,20,30],"actionAckLatencyMs":[4,8,12],"collectionDurationMs":60000,"clockProbes":[{"rttMs":4,"offsetMs":2,"uncertaintyMs":2}],"droppedDatagrams":3,"jsNetworkingCpuMs":[0.1,0.2,0.3],"unmatchedActionAckCount":0,"warmupMs":10000}';
+      'TN_NETWORK_METRICS:{"schemaVersion":4,"appliedStateAgeMs":[10,20,30],"actionAckLatencyMs":[4,8,12],"collectionDurationMs":60000,"clockProbes":[{"rttMs":4,"offsetMs":2,"uncertaintyMs":2}],"droppedDatagrams":3,"jsNetworkingCpuSamples":[{"frame":11,"ms":0.1},{"frame":null,"ms":0.2},{"frame":12,"ms":0.3}],"unmatchedActionAckCount":0,"warmupMs":10000}';
     expect(parseNetworkingMetrics(log, "subject")).toEqual({
-      schemaVersion: 3,
+      schemaVersion: 4,
       appliedStateAgeMs: [10, 20, 30],
       actionAckLatencyMs: [4, 8, 12],
       collectionDurationMs: 60000,
       droppedDatagrams: 3,
-      jsNetworkingCpuMs: [0.1, 0.2, 0.3],
+      jsNetworkingCpuSamples: [
+        { frame: 11, ms: 0.1 },
+        { frame: null, ms: 0.2 },
+        { frame: 12, ms: 0.3 },
+      ],
       clockProbes: [{ rttMs: 4, offsetMs: 2, uncertaintyMs: 2 }],
       unmatchedActionAckCount: 0,
       warmupMs: 10000,
@@ -185,7 +193,7 @@ describe("networking proof contract", () => {
 
   it("rejects metrics with a missing, negative or non-integer drop count", () => {
     const base =
-      '{"schemaVersion":3,"appliedStateAgeMs":[10],"actionAckLatencyMs":[4],"collectionDurationMs":60000,"clockProbes":[{"rttMs":4,"offsetMs":2,"uncertaintyMs":2}],"droppedDatagrams":0,"jsNetworkingCpuMs":[0.1],"unmatchedActionAckCount":0,"warmupMs":10000}';
+      '{"schemaVersion":4,"appliedStateAgeMs":[10],"actionAckLatencyMs":[4],"collectionDurationMs":60000,"clockProbes":[{"rttMs":4,"offsetMs":2,"uncertaintyMs":2}],"droppedDatagrams":0,"jsNetworkingCpuSamples":[{"frame":1,"ms":0.1}],"unmatchedActionAckCount":0,"warmupMs":10000}';
     const withoutDrops = base.replace('"droppedDatagrams":0,', "");
     expect(() => parseNetworkingMetrics(`TN_NETWORK_METRICS:${withoutDrops}`)).toThrow(
       /unexpected keys/u,
@@ -196,15 +204,32 @@ describe("networking proof contract", () => {
     expect(() => parseNetworkingMetrics(`TN_NETWORK_METRICS:${fractional}`)).toThrow(/dropped/u);
   });
 
+  it("rejects JS CPU samples without a valid host frame identity", () => {
+    const base =
+      'TN_NETWORK_METRICS:{"schemaVersion":4,"appliedStateAgeMs":[10],"actionAckLatencyMs":[4],"collectionDurationMs":60000,"clockProbes":[{"rttMs":4,"offsetMs":2,"uncertaintyMs":2}],"droppedDatagrams":0,"jsNetworkingCpuSamples":[SAMPLE],"unmatchedActionAckCount":0,"warmupMs":10000}';
+    for (const sample of [
+      { frame: 0, ms: 0.1 },
+      { frame: -1, ms: 0.1 },
+      { frame: 1.5, ms: 0.1 },
+      { frame: "1", ms: 0.1 },
+      { frame: 1, ms: -0.1 },
+      { frame: 1 },
+      [1, 0.1],
+    ])
+      expect(() => parseNetworkingMetrics(base.replace("SAMPLE", JSON.stringify(sample)))).toThrow(
+        /jsNetworkingCpuSamples/u,
+      );
+  });
+
   it("summarizes samples with nearest-rank percentiles and rejects missing clocks", () => {
     const summary = summarizeNetworkingMetrics(
       {
-        schemaVersion: 3,
+        schemaVersion: 4,
         appliedStateAgeMs: Array.from({ length: 100 }, () => 10),
         actionAckLatencyMs: Array.from({ length: 100 }, () => 4),
         collectionDurationMs: 60000,
         droppedDatagrams: 0,
-        jsNetworkingCpuMs: Array.from({ length: 100 }, () => 0.1),
+        jsNetworkingCpuSamples: cpuSamples(Array.from({ length: 100 }, () => 0.1)),
         clockProbes: [{ rttMs: 4, offsetMs: 2, uncertaintyMs: 2 }],
         unmatchedActionAckCount: 0,
         warmupMs: 10000,
@@ -219,10 +244,10 @@ describe("networking proof contract", () => {
     expect(() =>
       summarizeNetworkingMetrics(
         {
-          schemaVersion: 3,
+          schemaVersion: 4,
           appliedStateAgeMs: [],
           actionAckLatencyMs: [1],
-          jsNetworkingCpuMs: [0.1],
+          jsNetworkingCpuSamples: cpuSamples([0.1]),
           droppedDatagrams: 0,
           clockProbes: [],
           collectionDurationMs: 60000,
@@ -236,12 +261,12 @@ describe("networking proof contract", () => {
 
   it("rejects injected 500ms snapshot age and 5ms polling CPU", () => {
     const base = {
-      schemaVersion: 3,
+      schemaVersion: 4,
       appliedStateAgeMs: Array.from({ length: 100 }, () => 500),
       actionAckLatencyMs: Array.from({ length: 100 }, () => 10),
       collectionDurationMs: 60000,
       droppedDatagrams: 0,
-      jsNetworkingCpuMs: [0.5],
+      jsNetworkingCpuSamples: cpuSamples([0.5]),
       clockProbes: [{ rttMs: 4, offsetMs: 2, uncertaintyMs: 2 }],
       unmatchedActionAckCount: 0,
       warmupMs: 10000,
@@ -252,7 +277,7 @@ describe("networking proof contract", () => {
         {
           ...base,
           appliedStateAgeMs: Array.from({ length: 100 }, () => 10),
-          jsNetworkingCpuMs: [5],
+          jsNetworkingCpuSamples: cpuSamples([5]),
         },
         "clean-lan",
       ),
@@ -267,12 +292,12 @@ describe("networking proof contract", () => {
 
   it("rejects incomplete workload windows and unmatched acknowledgements", () => {
     const base = {
-      schemaVersion: 3,
+      schemaVersion: 4,
       appliedStateAgeMs: Array.from({ length: 100 }, () => 10),
       actionAckLatencyMs: Array.from({ length: 100 }, () => 10),
       collectionDurationMs: 60000,
       droppedDatagrams: 0,
-      jsNetworkingCpuMs: Array.from({ length: 100 }, () => 0.1),
+      jsNetworkingCpuSamples: cpuSamples(Array.from({ length: 100 }, () => 0.1)),
       clockProbes: [{ rttMs: 4, offsetMs: 2, uncertaintyMs: 2 }],
       unmatchedActionAckCount: 0,
       warmupMs: 10000,
@@ -291,28 +316,88 @@ describe("networking proof contract", () => {
     ).toThrow(/unmatched/u);
   });
 
-  it("uses paired CPU samples when aligned and a conservative native maximum otherwise", () => {
-    expect(
-      summarizeCombinedNetworkingCpu(
-        [0.2, 0.8],
-        [
-          { frame: 1, webtransportMs: 0.2 },
-          { frame: 2, webtransportMs: 0.8 },
-        ],
-        "subject",
-      ).p95Ms,
-    ).toBe(1.6);
-    expect(
-      summarizeCombinedNetworkingCpu([0.2, 0.8], [{ frame: 1, webtransportMs: 0.8 }], "subject")
-        .p95Ms,
-    ).toBe(1.6);
-    const delayedNative = parseNetworkingCpuSamples(
-      'TN_HOST_GAP:{"frames":1,"samples":[{"frame":1,"webtransportMs":5}]}',
+  it("joins JS and native CPU samples by host frame id, never padding with a native maximum", () => {
+    const combined = summarizeCombinedNetworkingCpu(
+      [
+        { frame: 11, ms: 0.2 },
+        { frame: 12, ms: 0.8 },
+      ],
+      [
+        { frame: 10, webtransportMs: 100 },
+        { frame: 11, webtransportMs: 0.2 },
+        { frame: 12, webtransportMs: 0.8 },
+        { frame: 13, webtransportMs: 0.1 },
+      ],
       "subject",
     );
-    expect(summarizeCombinedNetworkingCpu([0.1], delayedNative, "subject").p95Ms).toBe(5.1);
-    expect(summarizeCombinedNetworkingCpu([0.1], delayedNative, "subject").p95Ms).toBeGreaterThan(
-      1,
+    expect(combined.p95Ms).toBe(1.6);
+    expect(combined.sampleCount).toBe(2);
+    expect(combined.unmatchedNativeSamples).toBe(2);
+    expect(combined.unmatchedJsTailSamples).toBe(0);
+  });
+
+  it("sums every JS update in one host frame and adds that frame's native cost once", () => {
+    const combined = summarizeCombinedNetworkingCpu(
+      [
+        { frame: 7, ms: 0.2 },
+        { frame: 7, ms: 0.3 },
+        { frame: 8, ms: 0.4 },
+      ],
+      [
+        { frame: 7, webtransportMs: 0.5 },
+        { frame: 8, webtransportMs: 0.1 },
+      ],
+      "subject",
     );
+    expect(combined.maxMs).toBe(1);
+    expect(combined.sampleCount).toBe(2);
+  });
+
+  it("fails closed on a measured JS frame without a native sample or host frame identity", () => {
+    expect(() =>
+      summarizeCombinedNetworkingCpu(
+        [
+          { frame: 11, ms: 0.1 },
+          { frame: 12, ms: 0.1 },
+        ],
+        [
+          { frame: 11, webtransportMs: 0.1 },
+          { frame: 13, webtransportMs: 0.1 },
+        ],
+        "subject",
+      ),
+    ).toThrow(/no native host sample/u);
+    expect(() =>
+      summarizeCombinedNetworkingCpu(
+        [{ frame: null, ms: 0.1 }],
+        [{ frame: 1, webtransportMs: 0.1 }],
+        "subject",
+      ),
+    ).toThrow(/no host frame identity/u);
+  });
+
+  it("reports an unmatched JS tail beyond the last emitted host sample and refuses more than one window", () => {
+    const combined = summarizeCombinedNetworkingCpu(
+      [
+        { frame: 1, ms: 0.1 },
+        { frame: 2, ms: 0.2 },
+        { frame: 3, ms: 5 },
+      ],
+      [
+        { frame: 1, webtransportMs: 0.1 },
+        { frame: 2, webtransportMs: 0.1 },
+      ],
+      "subject",
+    );
+    expect(combined.p95Ms).toBeCloseTo(0.3, 10);
+    expect(combined.unmatchedJsTailSamples).toBe(1);
+    const tail = Array.from({ length: 300 }, (_, index) => ({ frame: index + 2, ms: 0.1 }));
+    expect(() =>
+      summarizeCombinedNetworkingCpu(
+        [{ frame: 1, ms: 0.1 }, ...tail],
+        [{ frame: 1, webtransportMs: 0.1 }],
+        "subject",
+      ),
+    ).toThrow(/unmatched JS tail/u);
   });
 });
