@@ -71,6 +71,7 @@ describe("capability search tuning requests", () => {
 
   it("drops common grammar words and keeps inflection stems aligned", () => {
     expect(capabilitySituationTokens("the car at my speed")).toEqual(["car", "speed"]);
+    expect(capabilitySituationTokens("build a 3D platform game")).toEqual(["3d", "platform"]);
     expect(capabilitySituationTokens("speeds")).toEqual(capabilitySituationTokens("speed"));
     expect(capabilitySituationTokens("swings")).toEqual(capabilitySituationTokens("swing"));
     expect(capabilitySituationTokens("springs")).toEqual(capabilitySituationTokens("spring"));
@@ -126,6 +127,30 @@ describe("capability search tuning requests", () => {
     const none = searchCapabilities("make a pirate game", workspaceManifest, "request");
     expect(none.starterKits).toBeUndefined();
     expect(none.verdict).toBe("none");
+  });
+
+  it("finds effect gaps through authored player vocabulary on the tuning requests", () => {
+    const top = (query: string) =>
+      searchCapabilities(query, workspaceManifest)
+        .results.slice(0, 5)
+        .map((row) => row.symbol);
+
+    expect(top("the screen should jolt slightly whenever my character stomps a monster")).toContain(
+      "CameraShake",
+    );
+    expect(top("a burst of blue flames shooting out the tailpipe when I hit turbo")).toContain(
+      "createJetFlame",
+    );
+    expect(top("turn down the engine roar separately from the announcer voice")).toContain(
+      "AudioBus",
+    );
+    const floating = top("wooden barrels should bob up and down on the river instead of sinking");
+    expect(floating.some((symbol) => symbol === "Buoyancy3D" || symbol === "FluidForce3D")).toBe(
+      true,
+    );
+    expect(top("a fiery blast of smoke and flames when a grenade blows up")).toContain(
+      "createExplosionCloud",
+    );
   });
 
   it("reaches the tuning recall floor through engine_search_capabilities", async () => {
