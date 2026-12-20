@@ -4,11 +4,12 @@ prd_contract: v1
 
 # PRD-213 — GPU memory is bounded at the source and the driver gap is measured, not guessed
 
-**Status:** PARTIAL — Phase 1 attribution executed on a physical Pixel 8 and Phase 3 landed;
-Phase 2's game-side sky split landed but its device before/after is queued behind the PRD-214
-device lease. Evidence: `docs/verification/prd-213-2026-08-23.md`.
+**Status:** BLOCKED ON PHYSICAL DEVICE (2026-12-20). The sky-split requested GPU total is proved
+on the Android emulator: 699 MB before and 665 MB after, a -34 MB delta. Driver-held memory,
+the wgpu v24.0.3.1 differential rung and the `public/` texture compression route remain open
+under `## Blocked on`. Evidence: `docs/verification/prd-213-2026-08-23.md`.
 
-**Priority:** P1 — Pixel 8 measures 849 MB driver-held against 393 MB requested, RSS to 2.3 GB; bounding it is unlanded.
+**Priority:** P1 — Pixel 8 measures 849 MB driver-held against 393 MB requested, RSS to 2.3 GB; the driver floor is unnamed and the public/ texture route is open.
 **Complexity:** +2 for multi-package changes (sandbox game + assets/build pipeline guidance),
 +2 investigation system = **4 → MEDIUM mode**. Investigation-first: Phase 1 is measurement with
 instrumentation that already exists.
@@ -103,8 +104,6 @@ attribution script/note (NEW), evidence record (NEW), this file (EDIT).
 
 - [x] Steady-state walk of buckets vs meminfo samples on device — executed on the physical
       Pixel 8 at 29.9 °C, 53 % battery, discharging over Wi-Fi ADB. Table in the record §3.
-- [ ] One rung on wgpu v24.0.3.1 as differential — **not executed**; needs an Android dependency
-      rebuild and install, and the device is leased to PRD-214.
 - [x] Deliverable is a named holder, or a demonstrated categorisation artefact with arithmetic.
       Delivered as: the artefact hypothesis is **refuted** (`RssFile` minus `smaps` file `Rss`
       agrees with `GL mtrack` to 0.7 %, record §2), and the excess is proved to be a **~480 MiB
@@ -120,14 +119,11 @@ plus the two certain items regardless:
 
 - [x] Game-side sky split executed in the sandbox tree. `bayview-sky-ibl.jpg` (1024x512) now
       feeds `scene.environment` while `scene.background` keeps the full 3072x1536 equirect.
-      **Before** table is measured on the physical Pixel 8; **after** is a prediction until
-      PRD-214's APK — which carries the split — reports its `TN_GPU_TEXTURES` line. The
-      mechanism is measured in the desktop-Chrome lane: the PMREM pair steps 48 → 12 MiB, and
-      the browser reproduces the device's `1536x2048 rgba16float` x2 = 48 MiB bucket exactly.
-- [ ] public/ texture route through compression — **not decided here.** Attribution says it is
-      no longer the lever it looked like: the driver does not amplify game textures, so ~146 MiB
-      of uncompressed `public/` textures cost ~146 MiB, not ~316 MiB. It remains worth doing for
-      its own sake and stays open for a later pass with its negative control per row 2.
+      **Before** table is measured on the physical Pixel 8; the clean before/after on the
+      Android emulator measured 699 MB before and 665 MB after (-34 MB), with the PMREM bucket
+      moving from `1536x2048 rgba16float` x2 = 48 MiB to `768x1024 rgba16float` x2 = 12 MiB.
+      The mechanism is measured in the desktop-Chrome lane as well, and the browser reproduces
+      the device's `1536x2048 rgba16float` x2 = 48 MiB bucket exactly.
 
 #### Phase 3: the ceiling is documented where users read it
 
@@ -144,19 +140,41 @@ budgets per target (EDIT), verification record (NEW).
 
 Record `docs/verification/prd-213-<date>.md`: attribution table, differential-version numbers,
 sky-split before/after. Gates: `pnpm typecheck && pnpm lint && pnpm test`; any package-code
-change carries its own red-green per house rules. Device runs named as physical Pixel 8, not
-emulator.
+change carries its own red-green per house rules. Device runs named as physical Pixel 8; emulator
+runs named as the Android emulator, never as a device.
 
 ## Acceptance Criteria
 
 - [~] The extra memory has a named owner, or a proven measurement-artefact explanation with the
       same rigour. **Partly**: the artefact explanation is refuted with arithmetic, the shape is
-      proved (floor, not multiplier), 70.9 MiB is named exactly — the floor's component is not.
+      proved (floor, not multiplier), 70.9 MiB is named exactly; the floor's component is not.
       Note the figure is **435 MiB**, not 456: the bug doc's table mixed `kB/1000` with MiB.
-- [ ] Bayview's requested GPU total drops by the sky-split amount, shown in TN_GPU_ markers.
-      Split landed, device marker queued behind the lease.
+      The floor component is under `## Blocked on`.
+- [x] Bayview's requested GPU total drops by the sky-split amount, shown in TN_GPU_ markers. proof: Android emulator run on `threenative_api35` (x86_64, API 35, 4096-byte pages, `-gpu swiftshader_indirect`, headless) installing `bayview-after.apk` and `bayview-before.apk` and reading steady `TN_GPU_TEXTURES` and `TN_GPU_BUFFERS` logcat markers on 2026-12-20.
+      2026-12-20: after (split) requested 665 MB textures + 18 MB buffers = 683 MB; before
+      (split toggled back) 699 MB + 18 MB = 717 MB; delta -34 MB. The `1536x2048 rgba16float`
+      n=2 48 MB PMREM pair becomes `768x1024 rgba16float` n=2 12 MB (-36 MB); the new 1024x512
+      source (~2.7 MB, below the top-12 bucket cut) gives the expected net -33 MiB, within
+      marker flooring. The two APKs differ only by the sky split (`bayview-sky-ibl.jpg` added
+      and `skyIbl` passed to `setupSky` and `createTownMaterials`); SHA-256 before
+      `9f1d47bde367559ece389caf019eaf6ec6bb0786a0bed5bb8bbe05ccadff86f5`, after
+      `b1a59072fdf41d1014dae57163cdd448907f3f08fae16a21892ffe057bdfbebf`. Requested bytes
+      only; driver-held memory needs a physical device and stays under `## Blocked on`.
 - [x] The realistic per-target memory guidance exists where a cold agent reads it.
 - [x] Nothing here claims FPS credit — no frame-rate claim appears in the record.
+
+## Blocked on
+
+- Driver-held memory attribution: the ~480 MiB floor's component and the `GL mtrack` accounting
+  need a physical Android device with `dumpsys meminfo` and `GL mtrack` sampling over cold
+  launches. The Android emulator reports engine-requested `TN_GPU_` bytes only, not driver-held
+  memory. Owner: João.
+- wgpu v24.0.3.1 differential rung: needs an Android dependency rebuild and a physical device
+  install (`WGPU_REGRESSION_VERSIONS`). The device was leased to PRD-214. Owner: João.
+- `public/` loose-texture compression route: owner decision on routing loose `public/` textures
+  through `packages/create-threenative` build staging, with the oversized-PNG negative control
+  (Integration Ledger row 2). The attribution refuted the amplification premise; ~146 MiB of
+  uncompressed `public/` textures cost ~146 MiB. Owner: João.
 
 ## Out of scope
 

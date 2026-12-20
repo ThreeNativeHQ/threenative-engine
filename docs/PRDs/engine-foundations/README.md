@@ -28,7 +28,7 @@ Order reflects dependencies and scarce hardware. Independent work can proceed to
 | --- | --- | --- |
 | 6 | [996 · Scene cleanup](../done/PRD-996-scene-cleanup.md) | Merged in [#944](https://github.com/ThreeNativeHQ/threenative-engine/pull/944). PRD-1001 phase 2 reuses its 20-restart workload (measured 2026-12-16 on the Starter). A stable object count alone cannot bound bytes. |
 | 7 | [961 · Renderer compatibility](../BLOCKED/requires-owner-decision/PRD-961-owned-engine-renderer-fields-and-remaining-api-gaps.md) · source P2 | Promote only kit-visible failures for this epic. Reproduce the [964 matrix](../BLOCKED/requires-dependent-prds/PRD-964-parallel-wasm-asset-decode-and-amortized-gpu-uploads.md) at one revision. Classify reference, capture and engine failures before ranking fields. The earlier 60 desktop and 45 Wasm failures overlap unknown portions of the 815 sweep entries. |
-| 8 | [213 · Mobile memory](../performance/PRD-213-gpu-memory-is-accounted-and-bounded.md) | When a physical Pixel is available, rerun the pending before/after with requested bytes, driver allocation and RSS reported separately. Keep [physical qualification](../BLOCKED/requires-physical-device/PRD-056-physical-mobile-qualification.md) open until measured. |
+| 8 | [213 · Mobile memory](../BLOCKED/requires-physical-device/PRD-213-gpu-memory-is-accounted-and-bounded.md) | When a physical Pixel is available, rerun the pending before/after with requested bytes, driver allocation and RSS reported separately. Keep [physical qualification](../BLOCKED/requires-physical-device/PRD-056-physical-mobile-qualification.md) open until measured. |
 
 ## P2 · Start when the prerequisite is met
 
