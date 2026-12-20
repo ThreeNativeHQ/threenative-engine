@@ -1,3 +1,4 @@
+import { channel as diagnosticsChannel } from "node:diagnostics_channel";
 import { existsSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { Worker } from "node:worker_threads";
@@ -100,6 +101,53 @@ export const DEFAULT_AMBIENT_OCCLUSION: IAmbientOcclusion = {
   indirectFraction: 1,
   maxDistance: 2,
 };
+
+/** Diagnostics channel for phase timings; publishes only while a subscriber is attached. */
+export const LIGHTMAP_TIMING_CHANNEL = "threenative:assets:lightmap-timing";
+
+export interface ILightmapTimingSpan {
+  readonly detail?: Readonly<Record<string, unknown>>;
+  readonly durationMs: number;
+  readonly endedAt: number;
+  readonly name: string;
+  readonly startedAt: number;
+}
+
+const lightmapTiming = diagnosticsChannel(LIGHTMAP_TIMING_CHANNEL);
+
+/** Publishes one phase span; no listener means no output and no extra allocation. */
+export function publishLightmapSpan(
+  name: string,
+  startedAt: number,
+  detail?: Readonly<Record<string, unknown>>,
+): void {
+  if (!lightmapTiming.hasSubscribers) return;
+  const endedAt = performance.now();
+  lightmapTiming.publish({
+    durationMs: endedAt - startedAt,
+    endedAt,
+    name,
+    startedAt,
+    ...(detail === undefined ? {} : { detail }),
+  });
+}
+
+/** Publishes a span timed by another process, such as the CUDA kernel child. */
+export function publishLightmapDuration(
+  name: string,
+  durationMs: number,
+  detail?: Readonly<Record<string, unknown>>,
+): void {
+  if (!lightmapTiming.hasSubscribers) return;
+  const endedAt = performance.now();
+  lightmapTiming.publish({
+    durationMs,
+    endedAt,
+    name,
+    startedAt: endedAt - durationMs,
+    ...(detail === undefined ? {} : { detail }),
+  });
+}
 
 export interface ILightmapBakeResult {
   /** The backend that actually shaded the texels; an explicit `cuda` never reports a CPU bake. */
@@ -1309,6 +1357,7 @@ async function checkedCudaRaster(
   height: number,
   options: ILightmapBakeOptions,
 ): Promise<IRaster & { device: string }> {
+  const rasterStartedAt = performance.now();
   const { rasterizeCuda } = await import("./lightmap-bake-cuda.js");
   const cuda = await rasterizeCuda(
     scene.triangles,
@@ -1318,7 +1367,10 @@ async function checkedCudaRaster(
     options.cuda,
     scene.indirect,
   );
+  publishLightmapSpan("cuda.raster", rasterStartedAt, { deviceBytes: cuda.deviceBytes });
+  const spotStartedAt = performance.now();
   const difference = cudaSpotCheck(scene, width, height, cuda);
+  publishLightmapSpan("spotCheck", spotStartedAt);
   if (difference !== null) {
     throw new Error(
       `TN_ASSETS_LIGHTMAP_CUDA_MISMATCH: the CPU spot check disagrees with the GPU bake: ${difference}.`,
@@ -1344,11 +1396,16 @@ export async function bakeStaticLightmap(
   backend: LightmapBackend = "auto",
   options: ILightmapBakeOptions = {},
 ): Promise<ILightmapBakeResult> {
+  const sceneStartedAt = performance.now();
   const indirect = validateLightmapIndirect(options.indirect ?? DIRECT_LIGHT_ONLY);
   const { lights, triangles } = lightmapSceneInputs(
     document,
     bakesIndirect(indirect) ? await lightmapMaterialAlbedo(document) : factorAlbedo,
   );
+  publishLightmapSpan("scene", sceneStartedAt, {
+    lights: lights.length,
+    triangles: triangles.length,
+  });
   if (lights.length === 0) {
     throw new Error(
       "TN_ASSETS_LIGHTMAP_LIGHTS_MISSING: the static scene contains no punctual light.",
@@ -1358,37 +1415,50 @@ export async function bakeStaticLightmap(
     backend === "auto"
       ? (autoSkipReason(width, height, triangles.length, indirect) ?? undefined)
       : undefined;
+  const indexStartedAt = performance.now();
   const occlusion = await lightmapOcclusionIndex(triangles);
+  publishLightmapSpan("occlusionIndex", indexStartedAt, { triangles: triangles.length });
   const scene: IGatherScene = { indirect, lights, occlusion, triangles };
   let raster: IRaster & { device?: string };
   try {
-    const cuda =
-      backend === "cpu" || fallbackReason !== undefined
-        ? undefined
-        : await checkedCudaRaster(scene, width, height, {
-            cuda: {
-              timeoutMs: cudaDeadline(
-                backend === "auto" ? AUTO_CUDA_TIMEOUT_MS : CUDA_BAKE_TIMEOUT_MS,
-                width,
-                height,
-                indirect,
-              ),
-              ...options.cuda,
-            },
-          }).catch((error: unknown) => {
-            // An explicit request fails closed; `auto` keeps the CPU answer and says why.
-            if (backend === "cuda") throw error;
-            fallbackReason = error instanceof Error ? error.message : String(error);
-            return undefined;
-          });
-    raster = cuda ?? (await rasterizeOnCpu(scene, width, height, options.cpuThreads));
+    let cuda: (IRaster & { device: string }) | undefined;
+    if (backend !== "cpu" && fallbackReason === undefined) {
+      try {
+        cuda = await checkedCudaRaster(scene, width, height, {
+          cuda: {
+            timeoutMs: cudaDeadline(
+              backend === "auto" ? AUTO_CUDA_TIMEOUT_MS : CUDA_BAKE_TIMEOUT_MS,
+              width,
+              height,
+              indirect,
+            ),
+            ...options.cuda,
+          },
+        });
+      } catch (error: unknown) {
+        // An explicit request fails closed; `auto` keeps the CPU answer and says why.
+        if (backend === "cuda") throw error;
+        fallbackReason = error instanceof Error ? error.message : String(error);
+      }
+    }
+    if (cuda === undefined) {
+      const cpuStartedAt = performance.now();
+      raster = await rasterizeOnCpu(scene, width, height, options.cpuThreads);
+      publishLightmapSpan("cpuShade", cpuStartedAt);
+    } else {
+      raster = cuda;
+    }
   } finally {
     occlusion.dispose();
   }
+  const composeStartedAt = performance.now();
   composeIndirect(scene, width, height, raster);
+  publishLightmapSpan("compose", composeStartedAt);
   const device = raster.device;
   const validTexels = raster.valid.reduce((sum, value) => sum + (value === 1 ? 1 : 0), 0);
+  const dilateStartedAt = performance.now();
   const dilatedTexels = dilate(raster.pixels, raster.valid, width, height, padding);
+  publishLightmapSpan("dilate", dilateStartedAt);
   return {
     backend: device === undefined ? "cpu" : "cuda",
     ...(device === undefined ? {} : { device }),

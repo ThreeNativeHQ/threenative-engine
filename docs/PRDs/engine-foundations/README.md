@@ -56,6 +56,33 @@ The [current selector](../../../packages/assets/src/passes/lightmap-bake.ts) alr
 3. If repeated process and transfer costs dominate, test batching independent atlases in one bounded job. If dilation dominates, test identical border filling before readback. If encoding dominates, retain the threaded encoder until a byte-identical faster path is demonstrated.
 4. Open a dedicated implementation PRD only if the measured avoidable share can support a **10% whole-cook gain** beyond baseline noise. Require five paired comparisons, matching GLB and KTX2 hashes, bounded peak memory, CPU-only operation and explicit CUDA failure reporting. The 10% hurdle is a proposed investment threshold.
 
+### Measured result (2026-12-20, `fleet/cuda-p3`)
+
+Host: NVIDIA GeForce RTX 2080 8 GiB, driver 620.85.02, CUDA 13.5 (`V13.5.79`, `/opt/cuda/bin/nvcc`), Linux 7.3.8-1-cachyos, Node v22.22.0; shared host load 2 to 34 on 24 cores. Inputs: `lightmapRoomGlb` detail 0.5, 1, 2, 3 are 71,200, 206,648, 707,708, 1,515,700 bytes with SHA-256 `a192b77a5b990180620de3103a96178f17ed53f902367fa247304ebcaac7f423`, `6a5ff67fcbeaea6f5ce8f3ef4a1e5eb311f27b67548df169918b9b8f43ae0a71`, `4a6fee09c9802708c76f9aad1e130f0b4e9e1da34da989105fe9f0e2ba8c7ccc`, `381934e600657540595e2d0dc228239e01c002ac73768087f09caaa94a2abf2d`; kernel source `6dcee1ad44678ad538a5b59449ab363ccbb89fa249fe660ed7a5f010c76b85fb`, xatlas Wasm `a71411380f486d4bef114d59157d3075f8eb4d099c82d814517264b49b187b78`, threaded Basis `2e8a6982c7767e93033faaaae7254faf0bcf10f678e33497688c62aabce8fb53`, benchmark script `5340b005147d547c961d76257dd3f8a2161aa1eb5c47dc66e38dcf3fbf99bae3`. Cold `nvcc` compile 2.5 s direct, 3.8 s GI. 0 differing bytes at every size in both runs.
+
+Step 1, `scripts/bench-lightmap-backends.ts --reps 3` and `--reps 3 --gi` (pass is one run, bake is the median of 3 reps after warm-up; CUDA bake includes spawn, transfer, spot check and dilation; device is the kernel span):
+
+| Atlas | Direct CPU bake | Direct CUDA bake (device) | Direct CPU pass | Direct CUDA pass | GI CPU bake | GI CUDA bake (device) | GI CPU pass | GI CUDA pass |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 544x540 | 494 | 249 (109) | 1,900 | 1,087 | 11,284 | 2,963 (1,989) | 15,348 | 3,694 |
+| 1036x1036 | 1,704 | 546 (228) | 3,431 | 2,173 | 67,443 | 9,565 (7,928) | 43,975 | 16,130 |
+| 2056x2072 | 3,110 | 851 (250) | 8,463 | 6,736 | 161,790 | 35,541 (32,228) | 164,153 | 40,319 |
+| 3692x4296 | 11,356 | 1,827 (283) | 28,518 | 19,508 | - | - | - | - |
+
+Step 2, `scripts/bench-lightmap-cook.ts --atlas 4096 --detail 3 --pairs 5` (direct light, `bounces: 0`, one warm-up per arm, alternating pairs, median ms on the shared host). All 10 timed runs and both warm-ups wrote the same GLB SHA-256 `969d53433505d9a70c13dd6c014293858c0ed08ba0c1c53db78fae7cd50ed105` and KTX2 SHA-256 `b0a6a6db12440812803f9ca0b053ab39c7a1f9b641db280fbe9ef2843e6e672f`; metadata matched except the demanded CUDA backend label. CUDA whole cook 23,340 ms; CPU whole cook 35,456 ms (CPU shading 14,716 ms, CPU KTX2 encode 18,960 ms, CPU unwrap 1,732 ms, CPU dilation 284 ms).
+
+| CUDA phase | ms | Share |
+| --- | --- | --- |
+| KTX2 encode | 19,418 | 83.2% |
+| Unwrap (xatlas + remap) | 1,753 | 7.5% |
+| Shading (kernel device span) | 596 | 2.6% |
+| Dilation | 358 | 1.5% |
+| Transfers (request encode, pipe write, pipe read, decode) | 299 | 1.3% |
+| Child process launch and setup | 99 | 0.4% |
+| Other (parse, scene, BVH, spot check, GLB write) | 817 | 3.5% |
+
+Dominant share: KTX2 encode is 19.4 s, 83% of the CUDA cook. The avoidable CUDA overheads (launch, transfers, dilation) total 0.76 s, 3.3% of the CUDA cook and 2.1% of the CPU cook; dilation is the largest of them at 0.36 s. Step 3 says to retain the threaded encoder when encoding dominates until a byte-identical faster path is demonstrated, and none is measured here. No measured avoidable share can support a 10% whole-cook gain above noise. **Decision: no new implementation PRD.** Retain the threaded encoder and the current single-bake CUDA child; record this result.
+
 Keep CUDA out of the browser, mobile and desktop player dependencies. This experiment targets build time. It cannot fix CPU submission, native thread scheduling or web startup holds.
 
 ## Deferred and completed work

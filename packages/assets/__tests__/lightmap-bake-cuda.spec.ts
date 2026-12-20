@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { channel } from "node:diagnostics_channel";
 import { chmodSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Document } from "@gltf-transform/core";
@@ -17,8 +18,10 @@ import {
 import {
   AUTO_CUDA_MIN_TEXELS,
   DIRECT_LIGHT_ONLY,
+  type ILightmapTimingSpan,
   type IPunctualLight,
   type ITriangle,
+  LIGHTMAP_TIMING_CHANNEL,
   bakeStaticLightmap,
   cudaSpotCheck,
   lightmapOcclusionIndex,
@@ -461,6 +464,31 @@ describe.skipIf(!available && !required)("CUDA lightmap backend on this GPU", ()
     expect(cudaMap?.metadata).toEqual({ ...cpuMap?.metadata, backend: "cuda" });
     expect(cpuMap?.metadata).not.toHaveProperty("backend");
     expect(Number(cpuMap?.metadata?.occludedTexels)).toBeGreaterThan(0);
+  });
+
+  it("publishes CUDA launch, transfer, shading and dilation spans", async () => {
+    const spans: ILightmapTimingSpan[] = [];
+    const listener = (message: unknown) => spans.push(message as ILightmapTimingSpan);
+    channel(LIGHTMAP_TIMING_CHANNEL).subscribe(listener);
+    try {
+      await bakeStaticLightmap(blockerScene([0, 0, 1, 0, 1, 1, 0, 1]), 8, 8, 1, "cuda");
+    } finally {
+      channel(LIGHTMAP_TIMING_CHANNEL).unsubscribe(listener);
+    }
+    expect(spans.map((span) => span.name)).toEqual(
+      expect.arrayContaining([
+        "cuda.binary",
+        "cuda.request",
+        "cuda.launch",
+        "cuda.requestTransfer",
+        "cuda.wait",
+        "cuda.response",
+        "cuda.decode",
+        "cuda.kernel",
+        "spotCheck",
+        "dilate",
+      ]),
+    );
   });
 
   it("fails closed, naming the reason, when the GPU is hidden instead of baking on the CPU", async () => {

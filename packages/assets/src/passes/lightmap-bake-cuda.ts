@@ -20,6 +20,8 @@ import {
   type ILightmapIndirect,
   type IPunctualLight,
   type ITriangle,
+  publishLightmapDuration,
+  publishLightmapSpan,
 } from "./lightmap-bake.js";
 
 /**
@@ -347,17 +349,29 @@ export function runCudaKernel(
   maxBytes = Number.POSITIVE_INFINITY,
 ): Promise<Buffer> {
   return new Promise((resolve, reject) => {
+    const spawnStartedAt = performance.now();
     const child = spawn(binary, [], { env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     const chunks: Buffer[] = [];
     let stderr = "";
     let timedOut = false;
     let received = 0;
     let oversized = false;
+    let spawnedAt: number | undefined;
+    let writtenAt: number | undefined;
+    let firstChunkAt: number | undefined;
+    child.once("spawn", () => {
+      spawnedAt = performance.now();
+      publishLightmapSpan("cuda.launch", spawnStartedAt);
+    });
     const timer = setTimeout(() => {
       timedOut = true;
       child.kill("SIGKILL");
     }, timeoutMs);
     child.stdout.on("data", (chunk: Buffer) => {
+      if (firstChunkAt === undefined) {
+        firstChunkAt = performance.now();
+        if (writtenAt !== undefined) publishLightmapSpan("cuda.wait", writtenAt);
+      }
       received += chunk.length;
       if (received > maxBytes) {
         oversized = true;
@@ -402,7 +416,10 @@ export function runCudaKernel(
         return;
       }
       try {
-        resolve(Buffer.concat(chunks));
+        const response = Buffer.concat(chunks);
+        if (firstChunkAt !== undefined)
+          publishLightmapSpan("cuda.response", firstChunkAt, { bytes: received });
+        resolve(response);
       } catch (error) {
         reject(
           new Error(
@@ -411,7 +428,12 @@ export function runCudaKernel(
         );
       }
     });
-    child.stdin.end(input);
+    child.stdin.end(input, () => {
+      writtenAt = performance.now();
+      publishLightmapSpan("cuda.requestTransfer", spawnedAt ?? spawnStartedAt, {
+        bytes: input.length,
+      });
+    });
   });
 }
 
@@ -432,14 +454,28 @@ export async function rasterizeCuda(
       `TN_ASSETS_LIGHTMAP_CUDA_FAILED: a ${String(width)}x${String(height)} response needs ${String(expected)} bytes, above Node's ${String(constants_.MAX_LENGTH)}-byte Buffer limit.`,
     );
   }
+  const binaryStartedAt = performance.now();
   const binary = await cudaLightmapBinary(env, options.nvccFallbacks ?? STANDARD_NVCC);
+  publishLightmapSpan("cuda.binary", binaryStartedAt);
   if (!existsSync(binary)) throw cudaUnavailable(`the compiled kernel '${binary}' is missing`);
+  const requestStartedAt = performance.now();
+  const request = encodeCudaRequest(triangles, lights, width, height, indirect);
+  publishLightmapSpan("cuda.request", requestStartedAt, { bytes: request.length });
+  const kernelStartedAt = performance.now();
   const output = await runCudaKernel(
     binary,
-    encodeCudaRequest(triangles, lights, width, height, indirect),
+    request,
     options.timeoutMs ?? BAKE_TIMEOUT_MS,
     env,
     expected,
   );
-  return decodeCudaResponse(output, width, height, gathers);
+  publishLightmapSpan("cuda.kernelWall", kernelStartedAt, { bytes: output.length });
+  const decodeStartedAt = performance.now();
+  const raster = decodeCudaResponse(output, width, height, gathers);
+  publishLightmapSpan("cuda.decode", decodeStartedAt, { bytes: output.length });
+  publishLightmapDuration("cuda.kernel", raster.kernelMs, {
+    device: raster.device,
+    deviceBytes: raster.deviceBytes,
+  });
+  return raster;
 }

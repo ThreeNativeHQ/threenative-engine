@@ -14,6 +14,7 @@ import {
   type ILightmapIndirect,
   type LightmapBackend,
   bakeStaticLightmap,
+  publishLightmapSpan,
   validateLightmapIndirect,
 } from "./lightmap-bake.js";
 import { encodeLinearRgbaKtx2 } from "./texture.js";
@@ -368,10 +369,22 @@ async function bakeUv2(
     api.destroyAtlas();
   }
   writeAtlas(document, rows, atlas);
+  publishLightmapSpan("unwrap", startedAt, {
+    atlas: `${String(atlas.width)}x${String(atlas.height)}`,
+  });
+  const bakeStartedAt = performance.now();
   const bake = await bakeStaticLightmap(document, atlas.width, atlas.height, padding, backend, {
     indirect,
   });
+  publishLightmapSpan("bake", bakeStartedAt, { backend: bake.backend });
+  const encodeStartedAt = performance.now();
   const lightmap = await encodeLinearRgbaKtx2(bake.pixels, bake.width, bake.height, astc);
+  publishLightmapSpan("ktx2", encodeStartedAt, { bytes: lightmap.length });
+  const writeStartedAt = performance.now();
+  const buffer = Buffer.from(
+    await new NodeIO().registerExtensions(ALL_EXTENSIONS).writeBinary(document),
+  );
+  publishLightmapSpan("glbWrite", writeStartedAt, { bytes: buffer.length });
   return {
     auxiliaryOutputs: [
       {
@@ -393,9 +406,7 @@ async function bakeUv2(
         role: "lightmap",
       },
     ],
-    buffer: Buffer.from(
-      await new NodeIO().registerExtensions(ALL_EXTENSIONS).writeBinary(document),
-    ),
+    buffer,
     entry: {
       lightmapBakeMs: performance.now() - startedAt,
       lightmapBackend: bake.backend,
@@ -465,9 +476,11 @@ export function createLightmapPass(options: ILightmapPassOptions, astc = false):
     name: "lightmap-uv2",
     async apply(input: Buffer, logicalPath: string): Promise<Buffer | IAssetPassOutput> {
       if (!/\.glb$/iu.test(logicalPath)) return input;
+      const parseStartedAt = performance.now();
       const document = await readDocument(input, logicalPath);
       assertStatic(document, logicalPath);
       const rows = primitivesOf(document);
+      publishLightmapSpan("parse", parseStartedAt, { rows: rows.length });
       if (rows.length === 0) return input;
       return bakeUv2(document, rows, atlasSize, padding, logicalPath, astc, backend, indirect);
     },
