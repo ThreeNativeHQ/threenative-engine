@@ -514,27 +514,27 @@ function undouble(stem: string): string {
  * zero against every pointer capability, and the agent hand-wrote a `Raycaster` the framework
  * already ships. Identifiers use unstemmed words so ordinary inflections cannot spell a symbol.
  */
-const IRREGULAR_PLURALS: Readonly<Record<string, string>> = {
-  axes: "axis",
-  calves: "calf",
-  children: "child",
-  elves: "elf",
-  feet: "foot",
-  halves: "half",
-  knives: "knife",
-  leaves: "leaf",
-  loaves: "loaf",
-  men: "man",
-  mice: "mouse",
-  shelves: "shelf",
-  teeth: "tooth",
-  thieves: "thief",
-  wolves: "wolf",
-  women: "woman",
-};
+const IRREGULAR_PLURALS: ReadonlyMap<string, string> = new Map([
+  ["axes", "axis"],
+  ["calves", "calf"],
+  ["children", "child"],
+  ["elves", "elf"],
+  ["feet", "foot"],
+  ["halves", "half"],
+  ["knives", "knife"],
+  ["leaves", "leaf"],
+  ["loaves", "loaf"],
+  ["men", "man"],
+  ["mice", "mouse"],
+  ["shelves", "shelf"],
+  ["teeth", "tooth"],
+  ["thieves", "thief"],
+  ["wolves", "wolf"],
+  ["women", "woman"],
+]);
 
 function stem(token: string): string {
-  const irregular = IRREGULAR_PLURALS[token];
+  const irregular = IRREGULAR_PLURALS.get(token);
   const stripped = irregular ?? suffixStripped(token);
   // Drop a trailing silent `e` last, on every word rather than only on the stripped ones, so that
   // `hinge` and `hinged` land on one token instead of two. Stripping `-ed` alone leaves `hing`

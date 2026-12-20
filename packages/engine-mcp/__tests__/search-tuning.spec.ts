@@ -77,6 +77,16 @@ describe("capability search tuning requests", () => {
     expect(capabilitySituationTokens("feet")).toEqual(capabilitySituationTokens("foot"));
     expect(capabilitySituationTokens("focus")).toEqual(capabilitySituationTokens("focused"));
     expect(capabilitySituationTokens("smoothly")).toEqual(capabilitySituationTokens("smooth"));
+    expect(capabilitySituationTokens("RigidBody3D constructor")).toEqual([
+      "rigid",
+      "body3",
+      "constructor",
+    ]);
+    expect(capabilitySituationTokens("toString valueOf __proto__")).toEqual([
+      "string",
+      "valu",
+      "proto",
+    ]);
   });
 
   it("combines evidence across multiple situations and fields on tuning misses", () => {

@@ -956,26 +956,26 @@ function undouble(stem2) {
   const last = stem2.at(-1);
   return stem2.length > 3 && last !== void 0 && last === stem2.at(-2) && !"aeiou".includes(last) ? stem2.slice(0, -1) : stem2;
 }
-var IRREGULAR_PLURALS = {
-  axes: "axis",
-  calves: "calf",
-  children: "child",
-  elves: "elf",
-  feet: "foot",
-  halves: "half",
-  knives: "knife",
-  leaves: "leaf",
-  loaves: "loaf",
-  men: "man",
-  mice: "mouse",
-  shelves: "shelf",
-  teeth: "tooth",
-  thieves: "thief",
-  wolves: "wolf",
-  women: "woman"
-};
+var IRREGULAR_PLURALS = /* @__PURE__ */ new Map([
+  ["axes", "axis"],
+  ["calves", "calf"],
+  ["children", "child"],
+  ["elves", "elf"],
+  ["feet", "foot"],
+  ["halves", "half"],
+  ["knives", "knife"],
+  ["leaves", "leaf"],
+  ["loaves", "loaf"],
+  ["men", "man"],
+  ["mice", "mouse"],
+  ["shelves", "shelf"],
+  ["teeth", "tooth"],
+  ["thieves", "thief"],
+  ["wolves", "wolf"],
+  ["women", "woman"]
+]);
 function stem(token) {
-  const irregular = IRREGULAR_PLURALS[token];
+  const irregular = IRREGULAR_PLURALS.get(token);
   const stripped = irregular ?? suffixStripped(token);
   return stripped.length > 3 && stripped.endsWith("e") ? stripped.slice(0, -1) : stripped;
 }
