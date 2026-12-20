@@ -50,3 +50,7 @@ metalness is decided here.
 Absorbed from the standalone `three-ueformat-loader` package (MIT, ThreeNative contributors, 2026)
 into the engine. The parser is pure TypeScript with no browser or Node globals — the same code runs
 in the browser, in Node, and on the native arm.
+
+## Community
+
+Ask questions and share feedback on [Discord](https://discord.gg/mWxTQByxFR).

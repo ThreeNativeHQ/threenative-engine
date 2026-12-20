@@ -106,3 +106,7 @@ pnpm exec threenative doctor --fix
 - **Conversion is unavailable.** Install Blender with the command doctor prints. A project with no
   `.fbx`, `.blend`, `.obj` or `.dae` in it needs none, and stays green without it — the hard
   failure lives in the build, where the source is actually read.
+
+## Community
+
+Ask questions and share feedback on [Discord](https://discord.gg/mWxTQByxFR).

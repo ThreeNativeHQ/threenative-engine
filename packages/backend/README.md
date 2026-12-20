@@ -167,3 +167,7 @@ call returns at most 100 items. Keys, collection names and document ids are 1–
 
 The client writes every value, so players can edit their own saves. Progress and game data are
 fine; anything with money value is not.
+
+## Community
+
+Ask questions and share feedback on [Discord](https://discord.gg/mWxTQByxFR).

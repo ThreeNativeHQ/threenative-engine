@@ -90,3 +90,7 @@ it that lane is skipped, never passed.
 `node packages/runtime-native/scripts/verify-desktop-metahuman.mjs` builds and runs the same
 reference vectors through the native C++ backend; add `--sanitize` for the same contract under
 AddressSanitizer and UBSan in a build directory of its own.
+
+## Community
+
+Ask questions and share feedback on [Discord](https://discord.gg/mWxTQByxFR).

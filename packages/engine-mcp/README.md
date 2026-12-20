@@ -76,3 +76,7 @@ a finished session's searches can be read back:
 A rejected call is logged with its `error`, which is where an agent asked for something the engine
 could not answer. `THREENATIVE_ENGINE_MCP_LOG` names another file, or `off` to disable the log. A
 log that cannot be written reports once on stderr and never fails a tool call.
+
+## Community
+
+Ask questions and share feedback on [Discord](https://discord.gg/mWxTQByxFR).

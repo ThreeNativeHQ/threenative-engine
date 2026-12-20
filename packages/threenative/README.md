@@ -72,3 +72,7 @@ engine, core subpaths such as `@threenative/core/playtest`, or the MCP servers. 
 MIT. The module also bundles third-party packages, Three.js among them. Their names, versions and
 full license texts are in `dist/THIRD-PARTY-NOTICES.txt`, which ships in this package beside
 `threenative.mjs`, so the CDN serves it next to the module.
+
+## Community
+
+Ask questions and share feedback on [Discord](https://discord.gg/mWxTQByxFR).

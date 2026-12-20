@@ -18,3 +18,7 @@ Rapier versions, operating systems, or architectures.
 They expose Rapier objects on web and opaque handles on native, so code that uses `raw` is
 not portable. Per-frame movement belongs in `PhysicsSimulation.step()`'s reusable typed-array
 input; visible transforms are returned in bulk through `readVisibleTransforms()`.
+
+## Community
+
+Ask questions and share feedback on [Discord](https://discord.gg/mWxTQByxFR).

@@ -100,3 +100,7 @@ render buffers, Nanite clusters, skeletal meshes and skin weights, textures and 
 walk declines rather than guessing, so bulk data in those packages is not reached), material-slot
 *names* from FRawMesh packages (the section indices are real; the names need the package name map),
 and full `.umap` actor reconstruction.
+
+## Community
+
+Ask questions and share feedback on [Discord](https://discord.gg/mWxTQByxFR).

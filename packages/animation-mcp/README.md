@@ -63,3 +63,7 @@ cannot disagree. It is a calibrator for one GLB, not a scene editor.
 
 `asset_list_bundle_animations`, `asset_download_bundle_animation` and the `creature_*` tools stay
 in `threenative-asset-mcp`: they download or compile assets and do not edit animation.
+
+## Community
+
+Ask questions and share feedback on [Discord](https://discord.gg/mWxTQByxFR).
