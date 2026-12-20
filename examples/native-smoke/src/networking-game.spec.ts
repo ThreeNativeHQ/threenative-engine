@@ -289,9 +289,7 @@ describe("native-smoke networking snapshot publication", () => {
     expect(lastLine).toBeDefined();
     const payload = JSON.parse((lastLine ?? "").slice("TN_NETWORK_METRICS:".length));
     expect(payload.schemaVersion).toBe(4);
-    expect(payload.jsNetworkingCpuSamples).toEqual([
-      { frame: 41, ms: 0 },
-      { frame: 42, ms: 0 },
-    ]);
+    expect(payload.jsNetworkingCpuFrames).toEqual([41, 42]);
+    expect(payload.jsNetworkingCpuMs).toEqual([0, 0]);
   });
 });

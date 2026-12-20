@@ -579,19 +579,21 @@ function metricNonNegativeInteger(value, name) {
   return value;
 }
 
-function metricCpuSamples(value, name) {
+function metricCpuFrames(value, name) {
   if (!Array.isArray(value)) throw new Error(`${name} must be an array`);
-  return value.map((sample, index) => {
-    if (sample === null || typeof sample !== "object" || Array.isArray(sample))
-      throw new Error(`${name}[${index}] must be an object`);
-    if (Object.keys(sample).sort().join(",") !== "frame,ms")
-      throw new Error(`${name}[${index}] has unexpected keys`);
-    if (sample.frame !== null && (!Number.isSafeInteger(sample.frame) || sample.frame <= 0))
-      throw new Error(`${name}[${index}].frame must be null or a positive safe integer`);
-    const ms = finite(sample.ms, `${name}[${index}].ms`);
-    if (ms < 0) throw new Error(`${name}[${index}].ms cannot be negative`);
-    return { frame: sample.frame, ms };
+  return value.map((frame, index) => {
+    if (frame !== null && (!Number.isSafeInteger(frame) || frame <= 0))
+      throw new Error(`${name}[${index}] must be null or a positive safe integer`);
+    return frame;
   });
+}
+
+function metricCpuSamples(framesValue, msValue, name) {
+  const frames = metricCpuFrames(framesValue, `${name}.jsNetworkingCpuFrames`);
+  const values = metricNumberArray(msValue, `${name}.jsNetworkingCpuMs`);
+  if (frames.length !== values.length)
+    throw new Error(`${name} jsNetworkingCpuFrames and jsNetworkingCpuMs lengths differ`);
+  return frames.map((frame, index) => ({ frame, ms: values[index] }));
 }
 
 export function parseNetworkingMetrics(log, name = "client") {
@@ -614,7 +616,7 @@ export function parseNetworkingMetrics(log, name = "client") {
   const keys = Object.keys(value).sort().join(",");
   if (
     keys !==
-    "actionAckLatencyMs,appliedStateAgeMs,clockProbes,collectionDurationMs,droppedDatagrams,jsNetworkingCpuSamples,schemaVersion,unmatchedActionAckCount,warmupMs"
+    "actionAckLatencyMs,appliedStateAgeMs,clockProbes,collectionDurationMs,droppedDatagrams,jsNetworkingCpuFrames,jsNetworkingCpuMs,schemaVersion,unmatchedActionAckCount,warmupMs"
   )
     throw new Error(`${name} metrics have unexpected keys`);
   if (value.schemaVersion !== 4) throw new Error(`${name} metrics schema version is unsupported`);
@@ -655,8 +657,9 @@ export function parseNetworkingMetrics(log, name = "client") {
     collectionDurationMs,
     droppedDatagrams,
     jsNetworkingCpuSamples: metricCpuSamples(
-      value.jsNetworkingCpuSamples,
-      `${name}.jsNetworkingCpuSamples`,
+      value.jsNetworkingCpuFrames,
+      value.jsNetworkingCpuMs,
+      name,
     ),
     clockProbes: parsedClockProbes,
     unmatchedActionAckCount,

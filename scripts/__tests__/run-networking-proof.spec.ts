@@ -173,7 +173,7 @@ describe("networking proof contract", () => {
 
   it("parses real clock, age, action, drop, and frame-keyed JS CPU samples", () => {
     const log =
-      'TN_NETWORK_METRICS:{"schemaVersion":4,"appliedStateAgeMs":[10,20,30],"actionAckLatencyMs":[4,8,12],"collectionDurationMs":60000,"clockProbes":[{"rttMs":4,"offsetMs":2,"uncertaintyMs":2}],"droppedDatagrams":3,"jsNetworkingCpuSamples":[{"frame":11,"ms":0.1},{"frame":null,"ms":0.2},{"frame":12,"ms":0.3}],"unmatchedActionAckCount":0,"warmupMs":10000}';
+      'TN_NETWORK_METRICS:{"schemaVersion":4,"appliedStateAgeMs":[10,20,30],"actionAckLatencyMs":[4,8,12],"collectionDurationMs":60000,"clockProbes":[{"rttMs":4,"offsetMs":2,"uncertaintyMs":2}],"droppedDatagrams":3,"jsNetworkingCpuFrames":[11,null,12],"jsNetworkingCpuMs":[0.1,0.2,0.3],"unmatchedActionAckCount":0,"warmupMs":10000}';
     expect(parseNetworkingMetrics(log, "subject")).toEqual({
       schemaVersion: 4,
       appliedStateAgeMs: [10, 20, 30],
@@ -193,7 +193,7 @@ describe("networking proof contract", () => {
 
   it("rejects metrics with a missing, negative or non-integer drop count", () => {
     const base =
-      '{"schemaVersion":4,"appliedStateAgeMs":[10],"actionAckLatencyMs":[4],"collectionDurationMs":60000,"clockProbes":[{"rttMs":4,"offsetMs":2,"uncertaintyMs":2}],"droppedDatagrams":0,"jsNetworkingCpuSamples":[{"frame":1,"ms":0.1}],"unmatchedActionAckCount":0,"warmupMs":10000}';
+      '{"schemaVersion":4,"appliedStateAgeMs":[10],"actionAckLatencyMs":[4],"collectionDurationMs":60000,"clockProbes":[{"rttMs":4,"offsetMs":2,"uncertaintyMs":2}],"droppedDatagrams":0,"jsNetworkingCpuFrames":[1],"jsNetworkingCpuMs":[0.1],"unmatchedActionAckCount":0,"warmupMs":10000}';
     const withoutDrops = base.replace('"droppedDatagrams":0,', "");
     expect(() => parseNetworkingMetrics(`TN_NETWORK_METRICS:${withoutDrops}`)).toThrow(
       /unexpected keys/u,
@@ -206,19 +206,22 @@ describe("networking proof contract", () => {
 
   it("rejects JS CPU samples without a valid host frame identity", () => {
     const base =
-      'TN_NETWORK_METRICS:{"schemaVersion":4,"appliedStateAgeMs":[10],"actionAckLatencyMs":[4],"collectionDurationMs":60000,"clockProbes":[{"rttMs":4,"offsetMs":2,"uncertaintyMs":2}],"droppedDatagrams":0,"jsNetworkingCpuSamples":[SAMPLE],"unmatchedActionAckCount":0,"warmupMs":10000}';
-    for (const sample of [
-      { frame: 0, ms: 0.1 },
-      { frame: -1, ms: 0.1 },
-      { frame: 1.5, ms: 0.1 },
-      { frame: "1", ms: 0.1 },
-      { frame: 1, ms: -0.1 },
-      { frame: 1 },
-      [1, 0.1],
+      'TN_NETWORK_METRICS:{"schemaVersion":4,"appliedStateAgeMs":[10],"actionAckLatencyMs":[4],"collectionDurationMs":60000,"clockProbes":[{"rttMs":4,"offsetMs":2,"uncertaintyMs":2}],"droppedDatagrams":0,"jsNetworkingCpuFrames":FRAMES,"jsNetworkingCpuMs":MS,"unmatchedActionAckCount":0,"warmupMs":10000}';
+    for (const [frames, ms] of [
+      [[0], [0.1]],
+      [[-1], [0.1]],
+      [[1.5], [0.1]],
+      [["1"], [0.1]],
+      [[1], [-0.1]],
+      [[1, 2], [0.1]],
+      [[1], [0.1, 0.2]],
+      ["1", [0.1]],
     ])
-      expect(() => parseNetworkingMetrics(base.replace("SAMPLE", JSON.stringify(sample)))).toThrow(
-        /jsNetworkingCpuSamples/u,
-      );
+      expect(() =>
+        parseNetworkingMetrics(
+          base.replace("FRAMES", JSON.stringify(frames)).replace("MS", JSON.stringify(ms)),
+        ),
+      ).toThrow(/jsNetworkingCpu(?:Frames|Ms)/u);
   });
 
   it("summarizes samples with nearest-rank percentiles and rejects missing clocks", () => {
