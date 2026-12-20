@@ -323,6 +323,10 @@ struct HostGapMeter {
         current_.frameId = ++nextFrameId_;
     }
 
+    // The id of the rAF frame currently dispatching, or the last one that ran. Exposed to JS through
+    // `__THREENATIVE_NATIVE__.hostFrameId()` so JS samples can join TN_HOST_GAP samples by frame.
+    uint64_t frameId() const { return nextFrameId_; }
+
     // Wall duration of dispatching the callbacks this frame, from the caller's dispatch start.
     // Deliberately not a segment: it wraps recorder JS and renderer work the game itself owns.
     void noteRafCallbacks(Clock::time_point dispatchStart) {
@@ -3984,6 +3988,11 @@ private:
             jsEngine_->newFunction("captureScreenshot", [this](void*, const std::vector<js::JSValueHandle>& args) {
                 if (args.empty()) return jsEngine_->newBoolean(false);
                 return jsEngine_->newBoolean(saveScreenshot(jsEngine_->toString(args[0])));
+            })
+        );
+        jsEngine_->setProperty(nativeHost, "hostFrameId",
+            jsEngine_->newFunction("hostFrameId", [this](void*, const std::vector<js::JSValueHandle>&) {
+                return jsEngine_->newNumber(static_cast<double>(hostGapMeter_.frameId()));
             })
         );
         auto playtestHost = jsEngine_->newObject();

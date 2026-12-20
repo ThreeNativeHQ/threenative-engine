@@ -224,4 +224,72 @@ describe("native-smoke networking snapshot publication", () => {
       game.exit();
     }
   });
+
+  it("emits each JS networking CPU sample with its host frame identity", async () => {
+    const { state, store } = createStore();
+    const connection: INetworkConnection = {
+      close: vi.fn(async () => undefined),
+      getStats: vi.fn(() => ({ sessionId: "session-1" }) as never),
+      poll: vi.fn(() => ({ disconnected: false, messages: [], reason: null })),
+      send: vi.fn(() => true),
+    };
+    connectMock.mockResolvedValue(connection);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        if (input === "networking-session.json") {
+          return {
+            json: async () => ({
+              expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+              issuerAuthorization: "grant-token",
+            }),
+            ok: true,
+            status: 200,
+          };
+        }
+        return {
+          json: async () => ({
+            credential: "join-token",
+            expiresAt: new Date(Date.now() + 60 * 1000).toISOString(),
+          }),
+          ok: true,
+          status: 200,
+        };
+      }),
+    );
+    let nowMs = 1_000;
+    vi.spyOn(performance, "now").mockImplementation(() => nowMs);
+    let hostFrame = 41;
+    vi.stubGlobal("__THREENATIVE_NATIVE__", { hostFrameId: () => hostFrame });
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const game = createNetworkingGame<typeof state>({
+      enabled: true,
+      endpoint: "https://game.example.test/connect",
+      issuerUrl: "https://issuer.example.test/token",
+      playerId: "local-player",
+    });
+
+    try {
+      game.enter(store);
+      await vi.waitFor(() => expect(state.networkConnected).toBe(true));
+      nowMs = 11_000;
+      game.update(store);
+      nowMs = 11_016;
+      hostFrame = 42;
+      game.update(store);
+      game.exit();
+    } finally {
+      game.exit();
+    }
+    const lines = log.mock.calls
+      .map((args) => String(args[0]))
+      .filter((line) => line.startsWith("TN_NETWORK_METRICS:"));
+    expect(lines.length).toBeGreaterThan(0);
+    const lastLine = lines.at(-1);
+    expect(lastLine).toBeDefined();
+    const payload = JSON.parse((lastLine ?? "").slice("TN_NETWORK_METRICS:".length));
+    expect(payload.schemaVersion).toBe(4);
+    expect(payload.jsNetworkingCpuFrames).toEqual([41, 42]);
+    expect(payload.jsNetworkingCpuMs).toEqual([0, 0]);
+  });
 });
