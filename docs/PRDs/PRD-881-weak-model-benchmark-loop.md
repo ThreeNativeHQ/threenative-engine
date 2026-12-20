@@ -1,6 +1,6 @@
 # PRD-881 — A weak model builds the sealed platformer and fps briefs
 
-**Status:** PARTIAL — platformer floor met; fps control green, arms pending
+**Status:** DONE — platformer and fps floors met; two consecutive VALID fps runs pass 2/2
 **Priority:** P1 — remote sessions run DeepSeek V4.1 Flash on leanpi; the platformer floor is met and the pristine shooter control now passes its sealed proof on the local HD 620.
 
 The `weak-model-benchmark` skill (`.claude/skills/weak-model-benchmark/SKILL.md`) runs DeepSeek V4.1
@@ -82,14 +82,16 @@ without a cached schema (`select.ts` `hydrate`). A `tools` hint alone fills only
 
 ### Phase 3 — fps floor
 
-- [ ] Two consecutive VALID fps runs pass the full sealed proof. proof: `pnpm sweep:proof` on each
-  `wm-fps-<n>` archive.
+- [x] Two consecutive VALID fps runs pass the full sealed proof. proof: `pnpm sweep:proof` and
+  `pnpm sweep:capture` on `wm-fps-2`; 2/2 headed display `:0` (fire/reload: shots 1, reloads 1,
+  reserve 90→89; move/hit: distance 2.27 m, targetsHit 1, score 100; zero diagnostics); `wm-fps-1`
+  2/2 recorded in the Rounds table.
 
 ## Acceptance criteria
 
 - [x] Skill stop rule 1 holds for platformer: two VALID runs in a row pass the full sealed proof. proof: the Rounds table (`wm-platformer-12`, `wm-platformer-13`); cost per successful game
   $0.226 for the pair ($0.171 + $0.055).
-- [ ] Skill stop rule 1 holds for fps: two VALID runs in a row pass the full sealed proof. proof: the Rounds table.
+- [x] Skill stop rule 1 holds for fps: two VALID runs in a row pass the full sealed proof. proof: the Rounds table (`wm-fps-1`, `wm-fps-2`; 2/2 each).
 
 ## Rounds
 
@@ -112,6 +114,7 @@ without a cached schema (`select.ts` `hydrate`). A `tools` hint alone fills only
 | control (pristine kit, fixed) | n/a | 2/2: run passes `goalReached` at x 91.32, 23 coins, 3 respawns, zero diagnostics | — | — | — | — | 0 / 0 | — | kit publishes `state.goalReached`; run proof holds until flag (SHA `7627b158d0a5…`) |
 | control (pristine shooter kit, fixed) | n/a | 2/2 twice in a row (`pnpm sweep:capture`, 4/4 scenarios): fire/reload and move/hit pass, zero diagnostics, zero GPU hangs | — | — | — | — | 0 / 0 | — | Tailwind proof-artifact ignores + 2048x1024 cloud target cap; visual judge NEUTRAL |
 | wm-fps-1 | VALID, jailed, leanpi 0.1.33, `max` held | 2/2 (`pnpm sweep:capture`, headed display `:0`; fire/reload: shots 1, reloads 1, reserve 90→89; move/hit: distance 2.27 m, targetsHit 1, score 150; zero diagnostics) | call 79 | 0 | 10 | 1 | 2 / 15 | $0.208 | no framework fix needed: the sealed proof passes on the fixed kit; arm used the photo-sky override |
+| wm-fps-2 | VALID, jailed, leanpi 1.10.0, `max` held | 2/2 (`pnpm sweep:proof` and `pnpm sweep:capture`, headed display `:0`; fire/reload: shots 1, reloads 1, reserve 90→89; move/hit: distance 2.27 m, targetsHit 1, score 100; zero diagnostics) | call 106 | 0 | 4 | 16 | 15 / 59 | $0.406 | no framework fix needed: the sealed proof passes on the fixed kit; two consecutive VALID fps runs complete the floor |
 
 ## Decisions
 
