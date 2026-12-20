@@ -25,17 +25,19 @@ Out of scope: network or hosted embedding services (the MCP server runs offline 
 3. **Fix the cause class, not words.** Choose the smallest general change that the classification supports, for example light stemming, field weights for `aliases`/`genre`/`situations`, kit `aliases` and `genre` matched on whole-game asks, or authored `situations` written from the capability's behaviour (not from any query). Each change is red/green on the tuning data. No entry may exist only to make one query rank.
 4. **Measure the new set once.** Record recall@1, recall@5, MRR and every miss here. Lock the measured floor in a spec. Keep PRD-865's held-out floor and both PRD-1002 floors green.
 
+**Frozen 2026-12-20.** Fixture sha256: `e59b2643a25ae5aa1dcd1675b4ee988d97605704e6f203c4093f200325672c43`. This hash covers all 30 `heldout` rows in `search-unseen-requests-2.json` before any search runs on them. `search-unseen-2.spec.ts` asserts this hash against both the fixture and this line.
+
 ## Acceptance Criteria
 
-- [ ] AC-1: The new fixture holds 30 natural requests (six per genre), every expected id exists in `capabilities.json`, the disjointness rules hold, and its sha256 was committed before the first measurement. proof: `pnpm exec vitest run packages/engine-mcp/__tests__/search-unseen-2.spec.ts` and the freeze commit.
+- [x] AC-1: The new fixture holds 30 natural requests (six per genre), every expected id exists in `capabilities.json`, the disjointness rules hold, and its sha256 was committed before the first measurement. proof: `pnpm exec vitest run packages/engine-mcp/__tests__/search-unseen-2.spec.ts` and the freeze commit. Evidence: 3/3 tests pass; 30 rows (6 per genre), 0 unknown ids, 0 query overlaps across PRD-865 gold, the recall corpus, PRD-1002 frozen and tuning sets, 0 copied manifest phrases, sha256 `e59b2643a25ae5aa1dcd1675b4ee988d97605704e6f203c4093f200325672c43` frozen before any search ran on it.
 - [ ] AC-2: A general ranking change lands red/green on the tuning data, with no query-specific entry. proof: `pnpm exec vitest run packages/engine-mcp/__tests__/search-tuning.spec.ts` and the miss classification in Decisions.
 - [ ] AC-3: Recall@5 on the new frozen set is ≥0.80 after one measurement, or the honest number and every miss are recorded. PRD-865 and PRD-1002 floors stay green. proof: `pnpm exec vitest run packages/engine-mcp/__tests__/search-gold.spec.ts packages/engine-mcp/__tests__/search-unseen.spec.ts packages/engine-mcp/__tests__/search-unseen-2.spec.ts packages/engine-mcp/__tests__/search-tuning.spec.ts`.
 
 ## Execution Phases
 
 #### Phase 1: Freeze the new set
-**Status:** OPEN
-- [ ] Write, validate and commit `search-unseen-requests-2.json` with its sha256 here, before any search on it. proof: AC-1 spec and commit SHA.
+**Status:** DONE (2026-12-20, sha256 `e59b2643`)
+- [x] Write, validate and commit `search-unseen-requests-2.json` with its sha256 here, before any search on it. proof: AC-1 spec and commit SHA. Evidence: `pnpm exec vitest run packages/engine-mcp/__tests__/search-unseen-2.spec.ts` passed 3/3 with no search calls; frozen sha256 `e59b2643a25ae5aa1dcd1675b4ee988d97605704e6f203c4093f200325672c43`.
 
 #### Phase 2: Diagnose and fix on tuning data
 **Status:** OPEN
