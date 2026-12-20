@@ -1,6 +1,6 @@
 # PRD-989 — native games fall back to WebSocket like browser games
 
-**Status:** IN PROGRESS (2026-12-20): desktop and Android `WebSocket` shipped; AC-1 and AC-2 green; the Android emulator joins over WebSocket; Windows, macOS, physical Android and iOS stay blocked (see Blocked on).
+**Status:** BLOCKED (2026-12-20): desktop and Android `WebSocket` shipped; AC-1 and AC-2 green; the Android emulator joins over WebSocket; Windows, macOS, physical Android and iOS stay blocked (see Blocked on).
 **Priority:** P2 — A native player on a UDP-blocked network still cannot connect after PRD-988.
 **Complexity:** 7 (HIGH); risk override: none
 **Owner:** Claude

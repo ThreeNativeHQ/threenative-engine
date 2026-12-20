@@ -112,7 +112,7 @@ The commands, probe reproduction and limits are retained in the
 | geckos.io / WebRTC | Appropriate for a deliberate Node/WebRTC product. Would introduce another native transport integration here; not the default for this dedicated-server scope. |
 | GameNetworkingSockets | Good native candidate, but does not supply our common browser path. P2P/Steam integration is outside this PRD. |
 | Raw UDP or bare QUIC | Do not implement reliability/congestion/encryption ourselves. Bare QUIC alone is not browser WebTransport interoperability. |
-| WebSocket fallback | Deferred here. It cannot preserve datagram behavior under loss. [PRD-988](../done/PRD-988-core-net-falls-back-to-websocket.md) adds it to `core/net` (decision 2026-12-14), and [PRD-989](./PRD-989-native-host-has-websocket.md) adds the native host side. |
+| WebSocket fallback | Deferred here. It cannot preserve datagram behavior under loss. [PRD-988](../done/PRD-988-core-net-falls-back-to-websocket.md) adds it to `core/net` (decision 2026-12-14), and [PRD-989](../BLOCKED/requires-physical-device/PRD-989-native-host-has-websocket.md) adds the native host side. |
 
 No automatic fallback in this PRD (PRD-988 adds it). An unsupported browser or UDP-blocked network gets a bounded
 connection failure and an actionable message. No transport works through every network policy.

@@ -36,7 +36,7 @@ Both headline grades are rounded, equal-weight means across 15 pillars. Individu
 
 | Pillar | Health | Opportunity | Evidence and next decision |
 | --- | ---: | ---: | --- |
-| ❌ Multiplayer transports | 68 | 82 | Browser fallback works. Native lacks the WebSocket route when UDP is blocked. Finish [PRD-989](../PRDs/networking/PRD-989-native-host-has-websocket.md) using [PRD-988](../PRDs/done/PRD-988-core-net-falls-back-to-websocket.md) for the paired-client test. |
+| ❌ Multiplayer transports | 68 | 82 | Browser fallback works. Native lacks the WebSocket route when UDP is blocked. Finish [PRD-989](../PRDs/BLOCKED/requires-physical-device/PRD-989-native-host-has-websocket.md) using [PRD-988](../PRDs/done/PRD-988-core-net-falls-back-to-websocket.md) for the paired-client test. |
 | ⚠️ Audio | 74 | 59 | Streaming tests passed. Android emulator playback has evidence. [PRD-979](../PRDs/BLOCKED/requires-ios-ecossystem/PRD-979-audio-streaming.md) still needs an iOS adapter and simulator proof. |
 | ✅ Input and HUD | 83 | 52 | Input and loading-touch tests passed. Keep [PRD-970](../PRDs/done/PRD-970-ui-safe-area-controls-hint-loading-touch.md) safe-area and binding checks. Measure native layout differences under [PRD-843](../PRDs/native/tailwind-parity-2026-11-07/PRD-843-tailwind-parity-scene-and-meter.md) before expanding styling support. |
 | ⚠️ AI discovery and playable results | 64 | 93 | Search passed its quality gate. The archived benchmark ranked the right result first for only 1 of 5 broad requests. Run pristine controls under [PRD-881](../PRDs/done/PRD-881-weak-model-benchmark-loop.md) and extend [PRD-865](../PRDs/done/PRD-865-capability-search-finds-by-name-and-answers-in-one-call.md) with proposal B. |
@@ -96,7 +96,7 @@ These are test rows. Reference failures, harness faults and engine defects requi
 
 [PRD-986](../PRDs/native/PRD-986-native-player-holds-frame-pacing-under-os-load.md) passed the Linux synthetic load test, while the shooter moved from 24.72 to 30.52 ms p99. Temporarily disabling priority lowering produced 26.09 to 25.44 ms. The [player](../../packages/runtime-native/src/engine/player/run.cpp) still lowers background threads. Test a policy limited to known background work. Require both the relative load gate and absolute idle p99 so slower idle performance cannot manufacture a win.
 
-The [December 15 native stall test](../verification/prd-359-task7stall-2026-12-15.md) found zero drops and 67–71 ms added p99 under a forced 100 ms stall. The [browser fallback proof](../verification/prd-988-websocket-fallback-2026-12-15.md) joined WebSocket and WebTransport clients in one session. Prioritize [PRD-989](../PRDs/networking/PRD-989-native-host-has-websocket.md) over a new I/O thread.
+The [December 15 native stall test](../verification/prd-359-task7stall-2026-12-15.md) found zero drops and 67–71 ms added p99 under a forced 100 ms stall. The [browser fallback proof](../verification/prd-988-websocket-fallback-2026-12-15.md) joined WebSocket and WebTransport clients in one session. Prioritize [PRD-989](../PRDs/BLOCKED/requires-physical-device/PRD-989-native-host-has-websocket.md) over a new I/O thread.
 
 ### 5. Grade AI by playable results
 
