@@ -1,7 +1,11 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { GOLD_RELATIVE_PATH, type IGoldRow, loadGoldSet } from "../../../scripts/capability-search-ab.js";
+import {
+  GOLD_RELATIVE_PATH,
+  type IGoldRow,
+  loadGoldSet,
+} from "../../../scripts/capability-search-ab.js";
 
 const workspaceManifest = path.resolve("packages/core/capabilities.json");
 const unseen3File = path.resolve(
@@ -16,9 +20,7 @@ const unseen1File = path.resolve(
 const tuningFile = path.resolve(
   "packages/engine-mcp/__tests__/fixtures/search-tuning-requests.json",
 );
-const prdFile = path.resolve(
-  "docs/PRDs/PRD-1023-whole-game-requests-route-to-the-right-kit.md",
-);
+const prdFile = path.resolve("docs/PRDs/PRD-1023-whole-game-requests-route-to-the-right-kit.md");
 const goldFile = path.resolve(GOLD_RELATIVE_PATH);
 const recallCorpusFile = path.resolve("scripts/fixtures/capability-recall/corpus.json");
 
@@ -108,8 +110,7 @@ describe("capability search unseen requests 3 (PRD-1023)", () => {
     const existingQueries = await Promise.all(
       files.map(
         async (file) =>
-          (JSON.parse(await readFile(file, "utf8")) as { rows: readonly { query: string }[] })
-            .rows,
+          (JSON.parse(await readFile(file, "utf8")) as { rows: readonly { query: string }[] }).rows,
       ),
     );
     const existing = new Set(existingQueries.flat().map((row) => normalize(row.query)));

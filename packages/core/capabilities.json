@@ -2465,6 +2465,7 @@
         "keep a gunshot audible at 20 metres by tuning positional falloff",
         "hold a loud mix below clipping with a compressor on the bus",
         "play cannon, wave, and ship sound effects",
+        "lower one category of sound, such as a roaring engine or a narrator voice, without touching the others",
         "stream a long music track from a URL without downloading the whole file first"
       ],
       "summary": "Route effects through a named audio bus.",
@@ -2767,7 +2768,7 @@
       "symbol": "bvhIntersectFirstHit"
     },
     {
-      "aliases": [],
+      "aliases": ["jolt the screen"],
       "constraints": [
         "amplitude, rotationAmplitude, frequency, decay, and curve are required game choices",
         "update returns an offset and never writes to a camera"
@@ -2798,7 +2799,8 @@
       "signature": "export class CameraShake { … }",
       "situations": [
         "add a hit, explosion, or landing shake to a camera",
-        "compose a transient camera offset after camera damping"
+        "compose a transient camera offset after camera damping",
+        "the camera and screen jolt and rattle on a stomp, crash or heavy landing"
       ],
       "summary": "Produce a game-authored camera shake offset for a template-owned camera rig.",
       "supersedes": [],
@@ -9875,7 +9877,8 @@
       "signature": "export function createExplosionCloud(overrides: IVfxOverrides = { … }",
       "situations": [
         "an explosion with a fire cloud",
-        "a barrel or a car that explodes in fire and smoke"
+        "a barrel or a car that explodes in fire and smoke",
+        "an explosive blast throws flame and dark smoke outward in a rolling fireball"
       ],
       "summary": "A fireball cloud that blooms and rolls into smoke.",
       "supersedes": [],
@@ -10194,7 +10197,7 @@
       "symbol": "createImpactSparks"
     },
     {
-      "aliases": [],
+      "aliases": ["turbo flame"],
       "constraints": [
         "every colour, size, count and timing is a named override on the call",
         "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
@@ -10212,7 +10215,11 @@
         "overrides.lifetime?: number"
       ],
       "signature": "export function createJetFlame(overrides: IVfxOverrides = { … }",
-      "situations": ["a rocket thruster or jet engine exhaust", "a flamethrower stream"],
+      "situations": [
+        "a rocket thruster or jet engine exhaust",
+        "a flamethrower stream",
+        "blue flame spits from a turbo tailpipe or thruster nozzle"
+      ],
       "summary": "A fast, narrow jet of flame, like a thruster or a flamethrower.",
       "supersedes": [],
       "symbol": "createJetFlame"
@@ -12164,7 +12171,11 @@
         "dispose(): void"
       ],
       "signature": "export class Buoyancy3D { … }",
-      "situations": ["float a boat on waves", "keep a hull above a moving water surface"],
+      "situations": [
+        "float a boat on waves",
+        "keep a hull above a moving water surface",
+        "keep a floating barrel or crate bobbing on the surface so it does not sink"
+      ],
       "summary": "Float a rigid body on a game-owned height source with fixed-step force ordering.",
       "supersedes": [],
       "symbol": "Buoyancy3D"
@@ -12345,6 +12356,7 @@
       "situations": [
         "carry a floating crate, log or boat along with flood water or a river current",
         "make a boat push a bow wave in shallow water it moves through",
+        "a floating log or boat drifts along a flowing river and bobs on the current",
         "float a body on FluidParticles3D water, which does not push bodies by itself"
       ],
       "summary": "Couple a rigid body both ways to a fluid that flows: buoyancy and drag toward the fluid's own velocity under each hull point, and the body's volume written back so it pushes the water aside.",
@@ -21723,7 +21735,7 @@
       "blurb": "A real-time coastal weather study: shape rain, cloud, wind, fog and wetness, and watch a coastline answer.",
       "name": "rain",
       "title": "Rain",
-      "words": ["rain"]
+      "words": ["rain", "weather", "storm", "rainy"]
     },
     {
       "blurb": "A grid-material stage with a beat clock and a teacher who calls a line of button prompts: answer on the beat, graded cool, good, bad or miss, ride a rating meter up to freestyle or fall off the bottom.",

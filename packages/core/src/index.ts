@@ -134,6 +134,8 @@ export type { BillboardLockAxis, IBillboard3DOptions } from "./billboard.js";
  * Produce a game-authored camera shake offset for a template-owned camera rig.
  * @situation add a hit, explosion, or landing shake to a camera
  * @situation compose a transient camera offset after camera damping
+ * @situation the camera and screen jolt and rattle on a stomp, crash or heavy landing
+ * @alias jolt the screen
  * @constraint amplitude, rotationAmplitude, frequency, decay, and curve are required game choices
  * @constraint update returns an offset and never writes to a camera
  * @example const shake = new CameraShake({ amplitude, rotationAmplitude, frequency, decay, curve });
@@ -227,6 +229,7 @@ export type {
  * @situation keep a gunshot audible at 20 metres by tuning positional falloff
  * @situation hold a loud mix below clipping with a compressor on the bus
  * @situation play cannon, wave, and ship sound effects
+ * @situation lower one category of sound, such as a roaring engine or a narrator voice, without touching the others
  * @situation stream a long music track from a URL without downloading the whole file first
  * @constraint stream takes Ogg Vorbis from https:, http: or an asset path, buffers at most 4 s of decoded audio and needs WebCodecs AudioDecoder
  * @constraint create buses before playing clips and dispose them with the game

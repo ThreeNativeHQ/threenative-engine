@@ -587,7 +587,7 @@ function splitSymbolCase(value: string): string {
 }
 
 export function capabilitySituationTokens(value: string): string[] {
-  return splitSymbolCase(value)
+  return splitSymbolCase(value.replace(/\b([2-4])D\b/giu, (_, digit: string) => `${digit}d`))
     .toLocaleLowerCase()
     .split(/[^a-z0-9]+/u)
     .filter((token) => token.length > 1 && !STOP_WORDS.has(token))
@@ -1180,20 +1180,6 @@ function isSpecificNotOwnedMatch(query: readonly string[], matchedSituation: str
   return new Set(phrase.filter((token) => query.includes(token))).size >= 2;
 }
 
-function capabilitySearchKey(entry: ICapabilityEntry): string {
-  // One export declaration can expose a primary helper plus inspection aliases. The manifest
-  // correctly keeps every public symbol for detail lookup, but returning the same declaration
-  // twice wastes a broad authoring search slot.
-  //
-  // The signature was part of this key and defeated it: `androidMailboxPaths`,
-  // `DeviceBridgeTransport`, `deviceMailboxPaths`, `DeviceMailboxTransport`,
-  // `deviceTimeoutDiagnostic` and `validateDeviceEndpoint` carry one summary and one pair of
-  // situations between them and differ only in how they are declared. Six of a request's fifteen
-  // slots went to that one answer, and the capabilities the request had named by word were pushed
-  // out below them. Same import path, same summary, same situations is one answer.
-  return `${entry.importPath}\n${entry.summary}\n${entry.situations.join("\n")}`;
-}
-
 /** Kits whose genre or kit.json alias is a whole word or phrase of the request, earliest first. */
 function matchedStarterKits(
   situation: string,
@@ -1239,9 +1225,10 @@ function matchedStarterKits(
 
 interface IIndexedStarterKit {
   readonly kit: IStarterKit;
-  readonly titleWords: ReadonlySet<string>;
-  readonly aliasWords: ReadonlySet<string>;
-  readonly allWords: ReadonlySet<string>;
+  /** Genre plus each alias as its own token phrase, so a match can cover the phrase. */
+  readonly wordPhrases: readonly (readonly string[])[];
+  readonly titleWords: readonly string[];
+  readonly blurbWords: readonly string[];
 }
 
 const starterKitIndexes = new WeakMap<
@@ -1254,11 +1241,12 @@ function starterKitIndex(kits: readonly IStarterKit[]) {
   if (cached !== undefined) return cached;
   const frequency = new Map<string, number>();
   const indexed = kits.map((kit): IIndexedStarterKit => {
-    const titleWords = new Set(tokens(`${kit.name} ${kit.title}`));
-    const aliasWords = new Set(kit.words.flatMap((word) => [...tokens(word)]));
-    const allWords = new Set([...titleWords, ...aliasWords, ...tokens(kit.blurb)]);
-    for (const word of allWords) frequency.set(word, (frequency.get(word) ?? 0) + 1);
-    return { aliasWords, allWords, kit, titleWords };
+    const wordPhrases = kit.words.map((word) => [...new Set(tokens(word))]);
+    const titleWords = [...new Set(tokens(`${kit.name} ${kit.title}`))];
+    const blurbWords = [...new Set(tokens(kit.blurb))];
+    for (const word of new Set([...wordPhrases.flat(), ...titleWords, ...blurbWords]))
+      frequency.set(word, (frequency.get(word) ?? 0) + 1);
+    return { blurbWords, kit, titleWords, wordPhrases };
   });
   const idf = new Map<string, number>();
   for (const [word, df] of frequency) {
@@ -1270,12 +1258,41 @@ function starterKitIndex(kits: readonly IStarterKit[]) {
 }
 
 const KIT_FALLBACK_TERM_IDF = 2.2;
-const KIT_FALLBACK_SCORE_FLOOR = 8;
+const KIT_FALLBACK_SCORE_FLOOR = 6.5;
+const KIT_ALIAS_BOOST = 1.8;
+const KIT_TITLE_BOOST = 1.3;
+const KIT_CORROBORATION_BOOST = 1.2;
+
+/** Whole-word or shared-stem-prefix match for a kit's genre, alias, title or blurb terms. */
+function kitTermMatch(queryWord: string, kitWord: string): number {
+  if (queryWord === kitWord) return 1;
+  if (queryWord.length < 4 || kitWord.length < 4) return 0;
+  return kitWord.startsWith(queryWord) || queryWord.startsWith(kitWord) ? 0.85 : 0;
+}
+
+/** One phrase's contribution per matched query word, discounted by how much of the phrase matched. */
+function kitPhraseMatches(
+  queryWords: readonly string[],
+  phrase: readonly string[],
+  idfOf: (word: string) => number,
+): readonly { readonly query: string; readonly weight: number }[] {
+  const hits: { query: string; weight: number }[] = [];
+  for (const query of queryWords) {
+    let best = 0;
+    for (const term of phrase) best = Math.max(best, kitTermMatch(query, term));
+    if (best > 0) hits.push({ query, weight: idfOf(query) * best });
+  }
+  if (hits.length === 0) return hits;
+  const coverage = 0.6 + (0.4 * hits.length) / Math.max(1, phrase.length);
+  return hits.map(({ query, weight }) => ({ query, weight: weight * coverage }));
+}
 
 /**
  * Fallback for whole-game requests (`scope === "request"`) whose wording does not spell a kit's
- * literal alias. Uses the kits' own titles, aliases and blurbs with IDF weighting, and requires
- * at least two distinctive kit terms so generic or not-owned requests never trigger a kit.
+ * literal alias. Genre and aliases lead, title words corroborate the same request words, and the
+ * blurb is weak evidence. Phrase coverage and shared word stems keep a near-name kit from
+ * outranking the kit whose own genre or alias covers the ask, and two distinctive terms are
+ * required so a generic or not-owned request never triggers a kit.
  */
 function lexicalStarterKits(
   situation: string,
@@ -1285,17 +1302,43 @@ function lexicalStarterKits(
   const { idf, kits: indexed } = starterKitIndex(kits);
   const queryWords = [...new Set(tokens(situation))];
   if (queryWords.length < 2) return [];
+  const unknownIdf = Math.log1p((kits.length + 0.5) / 0.5);
+  const idfOf = (word: string) => idf.get(word) ?? unknownIdf;
   const scored = indexed
-    .map(({ aliasWords, allWords, kit, titleWords }) => {
+    .map(({ blurbWords, kit, titleWords, wordPhrases }) => {
+      const hits = new Map<string, { max: number; title: boolean; word: boolean }>(
+        queryWords.map((query) => [query, { max: 0, title: false, word: false }]),
+      );
+      for (const phrase of wordPhrases) {
+        for (const { query, weight } of kitPhraseMatches(queryWords, phrase, idfOf)) {
+          const hit = hits.get(query);
+          if (hit === undefined) continue;
+          hit.word = true;
+          hit.max = Math.max(hit.max, weight * KIT_ALIAS_BOOST);
+        }
+      }
+      for (const { query, weight } of kitPhraseMatches(queryWords, titleWords, idfOf)) {
+        const hit = hits.get(query);
+        if (hit === undefined) continue;
+        hit.title = true;
+        hit.max = Math.max(hit.max, weight * KIT_TITLE_BOOST);
+      }
+      for (const query of queryWords) {
+        let best = 0;
+        for (const term of blurbWords) best = Math.max(best, kitTermMatch(query, term));
+        if (best === 0) continue;
+        const hit = hits.get(query);
+        if (hit !== undefined) hit.max = Math.max(hit.max, idfOf(query) * best);
+      }
       let score = 0;
       let strong = 0;
-      for (const word of queryWords) {
-        if (!allWords.has(word)) continue;
-        const weight = idf.get(word) ?? 0;
-        if (weight <= 0) continue;
+      for (const query of queryWords) {
+        const hit = hits.get(query);
+        if (hit === undefined || hit.max <= 0) continue;
+        score += hit.max;
+        const weight = idfOf(query);
         if (weight >= KIT_FALLBACK_TERM_IDF) strong += 1;
-        const fieldBoost = titleWords.has(word) ? 2 : aliasWords.has(word) ? 1.8 : 1;
-        score += weight * fieldBoost;
+        if (hit.word && hit.title) score += weight * KIT_CORROBORATION_BOOST;
       }
       return { kit, score, strong };
     })
@@ -1434,7 +1477,6 @@ function searchMechanics(
   }
   // A specific not-owned match already ties the request to the optional package.
   const floor = optionalPackage === undefined ? RELEVANCE_FLOOR : Number.MIN_VALUE;
-  const seen = new Set<string>();
   const scored = entries
     .flatMap(({ entry, fields, symbol }) =>
       includesEntry(entry)
@@ -1449,13 +1491,7 @@ function searchMechanics(
         `${left.entry.importPath}:${left.entry.symbol}`.localeCompare(
           `${right.entry.importPath}:${right.entry.symbol}`,
         ),
-    )
-    .filter(({ entry }) => {
-      const key = capabilitySearchKey(entry);
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
+    );
   const results = scored
     .filter(({ score }) => score >= floor)
     .slice(0, limit)

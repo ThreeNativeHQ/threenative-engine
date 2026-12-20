@@ -51,6 +51,7 @@ export type { ICollisionShapeHandle } from "./CollisionShape3D.js";
  * Float a rigid body on a game-owned height source with fixed-step force ordering.
  * @situation float a boat on waves
  * @situation keep a hull above a moving water surface
+ * @situation keep a floating barrel or crate bobbing on the surface so it does not sink
  * @constraint supply hull points, density, drag, and the height source
  * @override buoyancy disables force application while submergedFraction remains measured
  * @example new Buoyancy3D({ body, surface: field, hullPoints, density: 1_000, drag: 4 });
@@ -69,6 +70,7 @@ export type {
  * velocity under each hull point, and the body's volume written back so it pushes the water aside.
  * @situation carry a floating crate, log or boat along with flood water or a river current
  * @situation make a boat push a bow wave in shallow water it moves through
+ * @situation a floating log or boat drifts along a flowing river and bobs on the current
  * @situation float a body on FluidParticles3D water, which does not push bodies by itself
  * @constraint supply hull points and a fluid with sample(x, z); displace makes it two-way
  * @override displace: false keeps the coupling one way; force: false stops forces, measurement stays

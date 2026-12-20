@@ -90,6 +90,8 @@ export function createFire(overrides: IVfxOverrides = {}): readonly IParticleOpt
  * A fast, narrow jet of flame, like a thruster or a flamethrower.
  * @situation a rocket thruster or jet engine exhaust
  * @situation a flamethrower stream
+ * @situation blue flame spits from a turbo tailpipe or thruster nozzle
+ * @alias turbo flame
  * @constraint every colour, size, count and timing is a named override on the call
  * @constraint add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect
  * @override seed, amount, color, size, lifetime
@@ -181,6 +183,7 @@ export function createAshPlume(overrides: IVfxOverrides = {}): readonly IParticl
  * A fireball cloud that blooms and rolls into smoke.
  * @situation an explosion with a fire cloud
  * @situation a barrel or a car that explodes in fire and smoke
+ * @situation an explosive blast throws flame and dark smoke outward in a rolling fireball
  * @constraint every colour, size, count and timing is a named override on the call
  * @constraint add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect
  * @override seed, amount, color, size, lifetime

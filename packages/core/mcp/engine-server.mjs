@@ -1009,7 +1009,7 @@ function splitSymbolCase(value) {
   return value.replace(/([a-z0-9])([A-Z])/gu, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2");
 }
 function capabilitySituationTokens(value) {
-  return splitSymbolCase(value).toLocaleLowerCase().split(/[^a-z0-9]+/u).filter((token) => token.length > 1 && !STOP_WORDS.has(token)).map(stem).filter((token) => !STOP_WORD_STEMS.has(token));
+  return splitSymbolCase(value.replace(/\b([2-4])D\b/giu, (_, digit) => `${digit}d`)).toLocaleLowerCase().split(/[^a-z0-9]+/u).filter((token) => token.length > 1 && !STOP_WORDS.has(token)).map(stem).filter((token) => !STOP_WORD_STEMS.has(token));
 }
 var tokenCache = /* @__PURE__ */ new Map();
 var TOKEN_CACHE_LIMIT = 2e4;
@@ -1403,11 +1403,6 @@ function isSpecificNotOwnedMatch(query, matchedSituation) {
   if (query.length > phrase.length + 1) return false;
   return new Set(phrase.filter((token) => query.includes(token))).size >= 2;
 }
-function capabilitySearchKey(entry) {
-  return `${entry.importPath}
-${entry.summary}
-${entry.situations.join("\n")}`;
-}
 function matchedStarterKits(situation, kits) {
   const words = (text2) => ` ${text2.toLowerCase().replace(/[^a-z0-9]+/gu, " ").trim()} `;
   const request = words(situation);
@@ -1439,11 +1434,12 @@ function starterKitIndex(kits) {
   if (cached !== void 0) return cached;
   const frequency = /* @__PURE__ */ new Map();
   const indexed = kits.map((kit) => {
-    const titleWords = new Set(tokens(`${kit.name} ${kit.title}`));
-    const aliasWords = new Set(kit.words.flatMap((word) => [...tokens(word)]));
-    const allWords = /* @__PURE__ */ new Set([...titleWords, ...aliasWords, ...tokens(kit.blurb)]);
-    for (const word of allWords) frequency.set(word, (frequency.get(word) ?? 0) + 1);
-    return { aliasWords, allWords, kit, titleWords };
+    const wordPhrases = kit.words.map((word) => [...new Set(tokens(word))]);
+    const titleWords = [...new Set(tokens(`${kit.name} ${kit.title}`))];
+    const blurbWords = [...new Set(tokens(kit.blurb))];
+    for (const word of /* @__PURE__ */ new Set([...wordPhrases.flat(), ...titleWords, ...blurbWords]))
+      frequency.set(word, (frequency.get(word) ?? 0) + 1);
+    return { blurbWords, kit, titleWords, wordPhrases };
   });
   const idf = /* @__PURE__ */ new Map();
   for (const [word, df] of frequency) {
@@ -1454,22 +1450,67 @@ function starterKitIndex(kits) {
   return cached;
 }
 var KIT_FALLBACK_TERM_IDF = 2.2;
-var KIT_FALLBACK_SCORE_FLOOR = 8;
+var KIT_FALLBACK_SCORE_FLOOR = 6.5;
+var KIT_ALIAS_BOOST = 1.8;
+var KIT_TITLE_BOOST = 1.3;
+var KIT_CORROBORATION_BOOST = 1.2;
+function kitTermMatch(queryWord, kitWord) {
+  if (queryWord === kitWord) return 1;
+  if (queryWord.length < 4 || kitWord.length < 4) return 0;
+  return kitWord.startsWith(queryWord) || queryWord.startsWith(kitWord) ? 0.85 : 0;
+}
+function kitPhraseMatches(queryWords, phrase, idfOf) {
+  const hits = [];
+  for (const query of queryWords) {
+    let best = 0;
+    for (const term of phrase) best = Math.max(best, kitTermMatch(query, term));
+    if (best > 0) hits.push({ query, weight: idfOf(query) * best });
+  }
+  if (hits.length === 0) return hits;
+  const coverage = 0.6 + 0.4 * hits.length / Math.max(1, phrase.length);
+  return hits.map(({ query, weight }) => ({ query, weight: weight * coverage }));
+}
 function lexicalStarterKits(situation, kits) {
   if (kits.length === 0) return [];
   const { idf, kits: indexed } = starterKitIndex(kits);
   const queryWords = [...new Set(tokens(situation))];
   if (queryWords.length < 2) return [];
-  const scored = indexed.map(({ aliasWords, allWords, kit, titleWords }) => {
+  const unknownIdf = Math.log1p((kits.length + 0.5) / 0.5);
+  const idfOf = (word) => idf.get(word) ?? unknownIdf;
+  const scored = indexed.map(({ blurbWords, kit, titleWords, wordPhrases }) => {
+    const hits = new Map(
+      queryWords.map((query) => [query, { max: 0, title: false, word: false }])
+    );
+    for (const phrase of wordPhrases) {
+      for (const { query, weight } of kitPhraseMatches(queryWords, phrase, idfOf)) {
+        const hit = hits.get(query);
+        if (hit === void 0) continue;
+        hit.word = true;
+        hit.max = Math.max(hit.max, weight * KIT_ALIAS_BOOST);
+      }
+    }
+    for (const { query, weight } of kitPhraseMatches(queryWords, titleWords, idfOf)) {
+      const hit = hits.get(query);
+      if (hit === void 0) continue;
+      hit.title = true;
+      hit.max = Math.max(hit.max, weight * KIT_TITLE_BOOST);
+    }
+    for (const query of queryWords) {
+      let best = 0;
+      for (const term of blurbWords) best = Math.max(best, kitTermMatch(query, term));
+      if (best === 0) continue;
+      const hit = hits.get(query);
+      if (hit !== void 0) hit.max = Math.max(hit.max, idfOf(query) * best);
+    }
     let score = 0;
     let strong = 0;
-    for (const word of queryWords) {
-      if (!allWords.has(word)) continue;
-      const weight = idf.get(word) ?? 0;
-      if (weight <= 0) continue;
+    for (const query of queryWords) {
+      const hit = hits.get(query);
+      if (hit === void 0 || hit.max <= 0) continue;
+      score += hit.max;
+      const weight = idfOf(query);
       if (weight >= KIT_FALLBACK_TERM_IDF) strong += 1;
-      const fieldBoost = titleWords.has(word) ? 2 : aliasWords.has(word) ? 1.8 : 1;
-      score += weight * fieldBoost;
+      if (hit.word && hit.title) score += weight * KIT_CORROBORATION_BOOST;
     }
     return { kit, score, strong };
   }).filter(({ score, strong }) => strong >= 2 && score >= KIT_FALLBACK_SCORE_FLOOR).sort((left, right) => right.score - left.score || left.kit.name.localeCompare(right.kit.name));
@@ -1563,19 +1604,13 @@ function searchMechanics(situation, manifest, scope, suggest = true) {
     return { guidance: notOwned.entry.guidance, results: [], verdict: "none" };
   }
   const floor = optionalPackage === void 0 ? RELEVANCE_FLOOR : Number.MIN_VALUE;
-  const seen = /* @__PURE__ */ new Set();
   const scored = entries.flatMap(
     ({ entry, fields, symbol }) => includesEntry(entry) ? [{ entry, ...capabilityScore(query, entry, symbol, fields, scope) }] : []
   ).filter(({ matchedSituation }) => matchedSituation.length > 0).sort(
     (left, right) => right.score - left.score || right.specificity - left.specificity || `${left.entry.importPath}:${left.entry.symbol}`.localeCompare(
       `${right.entry.importPath}:${right.entry.symbol}`
     )
-  ).filter(({ entry }) => {
-    const key = capabilitySearchKey(entry);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  );
   const results = scored.filter(({ score }) => score >= floor).slice(0, limit).map(({ entry, matchedSituation, score }) => ({
     constraints: entry.constraints,
     ...entry.deprecated === void 0 ? {} : { deprecated: entry.deprecated },
