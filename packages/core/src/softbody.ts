@@ -381,7 +381,7 @@ function clothPass(options: {
  * @example const cape = ctx.add(new SoftBody3D(capeSkinnedMesh, { cloth: "color.r" }));
  * @situation tune a cape in the Dev Dashboard Cloth Lab and ship its settings with the model
  * @override fromUserData (or no options at all) reads the Cloth Lab's export from the mesh's userData.tn_cloth, which Blender writes into the glTF node's extras
- * @example const cape = ctx.add(new SoftBody3D(capeSkinnedMesh)); // settings and cloth bones come from capeSkinnedMesh.userData.tn_cloth
+ * @example const labCape = ctx.add(new SoftBody3D(capeSkinnedMesh)); // settings and cloth bones come from capeSkinnedMesh.userData.tn_cloth
  */
 export class SoftBody3D extends Mesh<BufferGeometry, NodeMaterial> implements IComputeDriven {
   readonly processCadence = "fixed" as const;

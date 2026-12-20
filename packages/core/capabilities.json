@@ -6965,7 +6965,7 @@
         "a skinned source simulates in world space: add the SoftBody3D to the scene root",
         "a skinned source needs an indexed geometry, at least one vertex with mask 1, and pins weighted to at most 8 bones"
       ],
-      "example": "const flag = new SoftBody3D(flagMesh, { pinned: topEdge, stiffness: 35, damping: 1.8, gravity: [0, -9.81, 0], wind: [1.5, 0, 0.4] });\nconst cape = ctx.add(new SoftBody3D(capeSkinnedMesh, { cloth: \"color.r\" }));\nconst cape = ctx.add(new SoftBody3D(capeSkinnedMesh)); // settings and cloth bones come from capeSkinnedMesh.userData.tn_cloth",
+      "example": "const flag = new SoftBody3D(flagMesh, { pinned: topEdge, stiffness: 35, damping: 1.8, gravity: [0, -9.81, 0], wind: [1.5, 0, 0.4] });\nconst cape = ctx.add(new SoftBody3D(capeSkinnedMesh, { cloth: \"color.r\" }));\nconst labCape = ctx.add(new SoftBody3D(capeSkinnedMesh)); // settings and cloth bones come from capeSkinnedMesh.userData.tn_cloth",
       "importPath": "@threenative/core",
       "kind": "class",
       "overrides": [
