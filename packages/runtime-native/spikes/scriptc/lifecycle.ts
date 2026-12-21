@@ -436,7 +436,7 @@ export async function runGame(
         checkpoint++;
       }
       if (presented === 2) {
-        if (frame === frames) console.log(`frame ${frame} presented`);
+        if (frame === frames || frames < 100000) console.log(`frame ${frame} presented`);
       } else console.log(`frame ${frame} pixels ${pixels}`);
     }
     // Drain a host timer turn only when background loaders, addInSlices, or window timers are pending;

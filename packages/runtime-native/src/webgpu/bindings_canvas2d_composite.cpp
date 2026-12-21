@@ -1,5 +1,6 @@
 /** Canvas2D-to-WebGPU compositing. */
 
+#include "bindings_presentation.h"
 #include "bindings_state.h"
 #include "mystral/webgpu/bindings.h"
 #include "mystral/webgpu/checked_handle.h"
@@ -245,7 +246,7 @@ void compositeCanvas2DToWebGPU(BindingsState* state) {
 
     // Get surface texture
     WGPUSurfaceTexture surfaceTexture;
-    acquirePresentationSurface(state->surface, &surfaceTexture);
+    acquireSurfaceImage(state, &surfaceTexture);
     if (!wgpuSurfaceTextureStatusIsSuccess(surfaceTexture.status)) {
         return;
     }

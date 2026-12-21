@@ -67,7 +67,20 @@ const pack = args.includes("--package");
 const censusRun = args.includes("--census");
 if (censusRun && !player) throw new Error("--census requires --player <src/game.ts>");
 if (censusRun) process.env.TN_SCRIPTW_CENSUS = "1";
-const { census, bindingHoles, bindingProcessHoles, crashHoles, llvmIrHoles, reachableGameFiles, runHoles, runtimeHoles, typeHole, unmappedImportHoles } = await import("./census.mjs");
+const {
+  SHIM_HOLE_SCAN_RE,
+  applyConditionalHoles,
+  bindingHoles,
+  bindingProcessHoles,
+  census,
+  crashHoles,
+  llvmIrHoles,
+  reachableGameFiles,
+  runHoles,
+  runtimeHoles,
+  typeHole,
+  unmappedImportHoles,
+} = await import("./census.mjs");
 const errorCodeOf = (error, fallback) => /^(TN_[A-Z0-9_]+)/u.exec(String(error?.message ?? error))?.[1] ?? fallback;
 const errorDetailOf = (error) => String(error?.message ?? error).split("\n")[0].slice(0, 160);
 if (pack && (!player || !args.includes("--canvas") || args.includes("--web") || args.includes("--compile-only")))
@@ -128,7 +141,10 @@ function generate(out,entry,fast,{churn,paths,link}) {
     const r = spawnSync(process.execPath, generator, { encoding: "utf8", maxBuffer: 1 << 28 });
     const holes = bindingProcessHoles(r);
     for (const h of holes) census.hole(h.stage, h.code, h.where, h.detail);
-    hadTopLevelBindingHoles = holes.some((h) => h.detail.includes("#") && !h.detail.includes("."));
+    hadTopLevelBindingHoles = holes.some((h) => {
+      const hash = h.detail.indexOf("#");
+      return hash >= 0 && !h.detail.slice(hash + 1).includes(".");
+    });
   } else execFileSync(process.execPath, generator, { stdio: "inherit" });
   if (censusRun && !existsSync(join(gen, "bindings.ts"))) return { hadTopLevelBindingHoles };
   try {
@@ -444,17 +460,20 @@ export class GLTFLoader {
   const { compile } = await import(pathToFileURL(join(src, "packages/compiler/dist/index.js")).href);
   const bin = join(out, "bin");
   const llvmPath = join(bin, "entry.ll");
+  const compileOpts = {
+    outDir: bin,
+    backend: "llvm",
+    conditions: ["wasmgc"],
+    ffiProfilePath: join(gen, "ffi.json"),
+    nativeExports: [{ name: "dispatch", symbol: "bind_dispatch", params: ["f64", "f64"], returns: "f64" }],
+    ...(devOpt ? { optimization: "dev" } : {}),
+  };
   let result;
   try {
     result = await compile(join(gen, "entry.ts"), {
-      outDir: bin,
+      ...compileOpts,
       outPath: staticOnly ? llvmPath : join(bin, "game"),
       outputKind: staticOnly ? "llvm" : "exe",
-      backend: "llvm",
-      conditions: ["wasmgc"],
-      ffiProfilePath: join(gen, "ffi.json"),
-      nativeExports: [{ name: "dispatch", symbol: "bind_dispatch", params: ["f64", "f64"], returns: "f64" }],
-      ...(devOpt ? { optimization: "dev" } : {}),
     });
   } catch (error) {
     if (!censusRun) throw error;
@@ -468,7 +487,23 @@ export class GLTFLoader {
     return null;
   }
   if (!result.ok) throw new Error(result.diagnostics.map((d) => `${d.code}: ${d.message}${d.loc?.file ? " (" + d.loc.file + "@" + d.loc.start + ")" : ""}`).join("\n"));
-  return staticOnly ? { binaryPath: null, llvmPath } : { binaryPath: result.binaryPath, llvmPath: null };
+  let emittedLlvmPath = staticOnly ? llvmPath : null;
+  if (censusRun && !staticOnly) {
+    try {
+      const llvmOutDir = join(bin, "llvm");
+      const liveLlvmPath = join(llvmOutDir, "entry.ll");
+      const llvmResult = await compile(join(gen, "entry.ts"), {
+        ...compileOpts,
+        outDir: llvmOutDir,
+        outPath: liveLlvmPath,
+        outputKind: "llvm",
+      });
+      if (llvmResult?.ok) emittedLlvmPath = liveLlvmPath;
+    } catch {
+      // Preserve executable build even if auxiliary LLVM IR emission fails.
+    }
+  }
+  return staticOnly ? { binaryPath: null, llvmPath: emittedLlvmPath } : { binaryPath: result.binaryPath, llvmPath: emittedLlvmPath };
 }
 
 /** The engine's Wasm module with the shim linked in, and game.ts compiled to WasmGC against it (AC-6). */
@@ -611,7 +646,7 @@ if (censusRun) {
   }
   const shim = [...shimByPath.values()];
   for (const gf of gameFiles) {
-    if (/TN_(?:NATIVE|SCRIPTW|NET)_[A-Z0-9_]*(?:UNSUPPORTED|STAGE_SKIPPED|UNAVAILABLE|WELD_MORPH|WEB_RENDERER)/u.test(gf.text)) {
+    if (SHIM_HOLE_SCAN_RE.test(gf.text)) {
       shim.push(gf);
     }
   }
@@ -622,10 +657,9 @@ if (censusRun) {
       census.hole(h.stage, h.code, h.where, h.detail);
   }
   for (const h of crashHoles(gameFiles)) census.hole(h.stage, h.code, h.where, h.detail);
-  // A value-guarded throw is a hole only if reached: skip false-positives when compilation succeeded.
-  const deferred = Boolean(built);
+  const conditionalHoles = [];
   for (const h of runtimeHoles(shim, gameFiles))
-    if (h.conditional && deferred) console.log(`TN_SCRIPTW_CENSUS_CONDITIONAL ${h.code} ${h.where} ${h.detail}`);
+    if (h.conditional) conditionalHoles.push(h);
     else census.hole(h.stage, h.code, h.where, h.detail);
   // The run stage: a static census cannot see a value trap or a refused stage that only a frame reaches.
   if (binary && censusFrames > 0) {
@@ -662,6 +696,7 @@ if (censusRun) {
       census.hole("hud", errorCodeOf(error, "TN_SCRIPTW_UI_BUILD_FAILED"), "src/ui", errorDetailOf(error));
     }
   }
+  applyConditionalHoles(conditionalHoles);
   console.log(census.table());
   process.exit(census.count ? 1 : 0);
 }

@@ -2549,6 +2549,17 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         TN_TIMER_ENGINE_FIRST_TEST)
     target_link_libraries(threenative-timer-engine-first-test PRIVATE mystral-runtime)
 
+    add_executable(threenative-raf-exception-latch-test EXCLUDE_FROM_ALL
+        tests/raf_exception_latch_test.cpp)
+    target_link_libraries(threenative-raf-exception-latch-test PRIVATE mystral-runtime)
+    if(MYSTRAL_USE_DAWN)
+        target_include_directories(threenative-raf-exception-latch-test PRIVATE
+            ${DAWN_INCLUDE_DIR})
+    elseif(MYSTRAL_USE_WGPU AND TARGET wgpu::wgpu)
+        target_include_directories(threenative-raf-exception-latch-test PRIVATE
+            ${WGPU_INCLUDE_DIR})
+    endif()
+
     add_executable(threenative-shim-bootstrap-test EXCLUDE_FROM_ALL
         tests/shim_bootstrap_test.cpp)
     target_link_libraries(threenative-shim-bootstrap-test PRIVATE mystral-runtime)
@@ -2918,11 +2929,12 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         PROPERTIES LABELS "native-contract")
     tn_register_contract_test(threenative-timer-delivery-test)
     tn_register_contract_test(threenative-timer-engine-first-test)
+    tn_register_contract_test(threenative-raf-exception-latch-test)
     tn_register_contract_test(threenative-shim-bootstrap-test)
     # The two extra modes the contract lane runs. `verify-native-contracts.mjs` lists three
     # invocations for this target, and the coverage lane builds its execution list from the CTest
     # inventory, so a missing registration reads as `CTest registered 1 invocation(s), expected 3`.
-    foreach(mode worker-rollback callback-retention)
+    foreach(mode worker-rollback callback-retention asset-trace)
         add_test(NAME threenative-shim-bootstrap-test-${mode}
             COMMAND $<TARGET_FILE:threenative-shim-bootstrap-test> --${mode})
         set_tests_properties(threenative-shim-bootstrap-test-${mode}

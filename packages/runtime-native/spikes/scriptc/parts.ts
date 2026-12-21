@@ -810,7 +810,7 @@ class CompressedTexture extends Texture {
   private readonly sent: Uint8Array[] = [];
 
   private sendLevels(): void {
-    if (this.mipmaps.length > 16) throw new RangeError("TN_NATIVE_TEXTURE_INVALID mip count");
+    if (this.mipmaps.length > 16) throw new RangeError("TN_NATIVE_TEXTURE_UNSUPPORTED mip count");
     for (let level = this.mipmaps.length - 1; level >= 0; level--) {
       const data = this.mipmaps[level]?.data;
       if (!data) throw new Error("TN_NATIVE_TEXTURE_INVALID missing mip data");

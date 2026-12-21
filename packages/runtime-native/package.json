@@ -40,6 +40,8 @@
     "android/app/src/main/AndroidManifest.xml",
     "android/app/src/main/java",
     "android/app/src/main/res",
+    "android/app/src/standard/java",
+    "android/app/src/benchmark/java",
     "android/build.gradle.kts",
     "android/gradle.properties",
     "android/gradle/wrapper/gradle-wrapper.jar",

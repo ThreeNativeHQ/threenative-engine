@@ -289,4 +289,22 @@ inline bool wgpuSurfaceTextureStatusNeedsReconfigure(int status) {
     return status == WGPUSurfaceGetCurrentTextureStatus_Outdated_Compat;
 }
 
+/**
+ * The native swapchain behind the surface is gone and only a surface rebuild can restore it.
+ *
+ * Android loses the swapchain on rotation or resume; the `ANativeWindow` can be replaced or can
+ * survive the rotation, but a `WGPUSurface` attached to the lost swapchain reports `Lost` on every
+ * acquire, and configuring it again does not bring the swapchain back. The host has to release
+ * that surface and build one against the window Android owns now. Desktop surfaces do not lose
+ * their swapchain this way, so only Android turns `Lost` into a rebuild request.
+ */
+inline bool wgpuSurfaceTextureStatusNeedsSurfaceRebuild(int status) {
+#if defined(__ANDROID__)
+    return status == WGPUSurfaceGetCurrentTextureStatus_Lost;
+#else
+    (void)status;
+    return false;
+#endif
+}
+
 #endif // MYSTRAL_WEBGPU_COMPAT_H

@@ -138,16 +138,19 @@ bool canFlush = true;
 std::vector<std::string> calls;
 WGPUSurfaceConfiguration lastConfig{};
 struct WGPUSurfaceTexture { int status = 0; WGPUTexture texture = nullptr; };
-constexpr int success = 1, outdated = 2, timeout = 3;
+constexpr int success = 1, outdated = 2, timeout = 3, lost = 4;
 int firstStatus = outdated, secondStatus = success, acquireCalls = 0;
+int surfaceRebuildRequests = 0;
 std::vector<WGPUTexture> releasedTextures;
 bool wgpuSurfaceTextureStatusNeedsReconfigure(int status) { return status == outdated; }
+bool wgpuSurfaceTextureStatusNeedsSurfaceRebuild(int status) { return status == lost; }
 void acquirePresentationSurface(void*, WGPUSurfaceTexture* texture) {
   calls.push_back("acquire");
   texture->status = acquireCalls == 0 ? firstStatus : secondStatus;
   texture->texture = reinterpret_cast<void*>(static_cast<uintptr_t>(100 + ++acquireCalls));
 }
 namespace mystral::platform {
+  void requestSurfaceRevalidation() { ++surfaceRebuildRequests; }
   bool getWindowDrawableSize(void*, int* w, int* h) {
     *w = drawableWidth; *h = drawableHeight; return *w > 0 && *h > 0;
   }
@@ -242,6 +245,32 @@ int main() {
   acquireSurfaceImage(&state, &acquired);
   if (calls != std::vector<std::string>{"acquire", "texture"} || acquired.status != outdated ||
       acquired.texture || state.presentation.currentTexture != reinterpret_cast<void*>(4)) return 14;
+  // Lost names a dead window behind the surface: queue the host's surface rebuild once, without
+  // trying to reconfigure a swapchain whose window is gone.
+  calls.clear(); releasedTextures.clear(); acquireCalls = 0; surfaceRebuildRequests = 0;
+  state.presentation.currentTexture = nullptr;
+  firstStatus = lost;
+  acquireSurfaceImage(&state, &acquired);
+  if (calls != std::vector<std::string>{"acquire"} || acquired.status != lost ||
+      acquired.texture != reinterpret_cast<void*>(101) || releasedTextures.size() != 0 ||
+      surfaceRebuildRequests != 1) return 15;
+  // An Outdated acquire that retries into Lost queues the rebuild after the single reconfigure.
+  calls.clear(); releasedTextures.clear(); acquireCalls = 0; surfaceRebuildRequests = 0;
+  firstStatus = outdated; secondStatus = lost;
+  acquireSurfaceImage(&state, &acquired);
+  if (calls != std::vector<std::string>{"acquire", "texture", "configure", "acquire"} ||
+      acquired.status != lost || acquired.texture != reinterpret_cast<void*>(102) ||
+      releasedTextures != std::vector<WGPUTexture>{reinterpret_cast<void*>(101)} ||
+      surfaceRebuildRequests != 1) return 16;
+  // Success and Timeout are not surface rebuild signals.
+  calls.clear(); releasedTextures.clear(); acquireCalls = 0; surfaceRebuildRequests = 0;
+  firstStatus = success; secondStatus = success;
+  acquireSurfaceImage(&state, &acquired);
+  if (surfaceRebuildRequests != 0 || acquired.status != success) return 17;
+  calls.clear(); releasedTextures.clear(); acquireCalls = 0; surfaceRebuildRequests = 0;
+  firstStatus = timeout;
+  acquireSurfaceImage(&state, &acquired);
+  if (surfaceRebuildRequests != 0 || acquired.status != timeout) return 18;
   std::cout << "native canvas and drawable extent contract passed\\n";
 }
 `);

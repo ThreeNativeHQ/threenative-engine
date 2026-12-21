@@ -7,7 +7,7 @@ prd_contract: v1
 **Status:** BLOCKED: the 2026-12-20 RTX desktop web and native asset-set re-measurement still found the maximum geometry saving inside benchmark noise. Android native trace parity needs a physical device, and the full forest starter needs native bindings before its desktop trace. Reopen when a shipped scene shows geometry time outside noise.
 **Priority:** P1 — Repeated geometry reconstruction can delay the first scene.
 **Complexity:** 8 (HIGH) — 6–10 files, binary layout, ownership and cross-build compatibility.
-**Depends on:** [515](../../done/PRD-515-n10-native-gltf-cooked-assets-and-decoders.md) and [991](../requires-physical-device/PRD-991-startup-critical-path.md).
+**Depends on:** [515](../../done/PRD-515-n10-native-gltf-cooked-assets-and-decoders.md) and [991](../../done/PRD-991-startup-critical-path.md).
 
 ## Context
 
@@ -67,7 +67,7 @@ The forest starter was scaffolded as above and built with `pnpm build:web` at co
 ## Blocked on
 
 - A shipped static scene whose measured GLB parse + accessor reconstruction + meshopt wait on the startup path exceeds the run-to-run spread and ~5% of cold ready. (Measured 2026-12-20: forest geometry-only at most 450.9 ms cold on RTX 2080 web against a 12,031 ms spread and 1,732.3 ms threshold; native forest asset harness at most 24.5 ms against a 2,657.3 ms spread and 104.8 ms threshold; earlier sailing at most 30.2 ms against 77 ms and adventure whole parse 105.5 ms against 208 ms.)
-- Native TNPK trace parity (PRD-991 follow-up item 4): Android needs a physical Android device; the Android player also does not forward `TN_ASSET_TRACE` until it is added to `runtime.cpp` with that lane. Desktop parity is measured on the RTX 2080 asset-set harness (41 `parse` sub-stage spans and 84 `cache:"off"` asset spans per launch), but a full native desktop build of the forest starter stays refused by `TN_NATIVE_ENGINE_UNBOUND` for the 11 bindings named above.
+- Native TNPK trace parity (PRD-991 follow-up item 4): the Android player now forwards `TN_ASSET_TRACE` (commit b0245d002) and the forwarding is emulator-proven. Android emulator (API 35, KVM), `csg-doorway` APK built with `-PthreenativeJsEngine=quickjs -PthreenativeAbis=x86_64`: red (forwarding hunks reverted) emitted 0 `TN_ASSET` records while the same game reached first frame; green (this branch) emitted the model `asset` and `parse` sub-stage spans for `doorway.glb` and `TN_ASSET_REVEAL` (`Asset trace: 1`, 3 unique records, 6 mirrored lines). Only Pixel-class timing stays blocked on a dedicated physical test device. Desktop parity is measured on the RTX 2080 asset-set harness (41 `parse` sub-stage spans and 84 `cache:"off"` asset spans per launch), but a full native desktop build of the forest starter stays refused by `TN_NATIVE_ENGINE_UNBOUND` for the 11 bindings named above.
 
 ## Non-Goals
 

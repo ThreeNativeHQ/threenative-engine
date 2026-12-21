@@ -225,6 +225,9 @@ export const executionContracts = {
   "threenative-timer-engine-first-test": {
     invocations: [{ args: [], passLine: "native engine-first timer delivery contract passed" }],
   },
+  "threenative-raf-exception-latch-test": {
+    invocations: [{ args: [], passLine: "rAF exception latch contract passed" }],
+  },
   "threenative-webgpu-wrapper-bag-test": {
     invocations: [{ args: [], passLine: "native webgpu wrapper bag contract " }],
   },
@@ -236,6 +239,7 @@ export const executionContracts = {
       { args: [], passLine: "native shim bootstrap contract passed" },
       { args: ["--worker-rollback"], passLine: "native worker rollback contract passed" },
       { args: ["--callback-retention"], passLine: "native callback retention contract passed" },
+      { args: ["--asset-trace"], passLine: "native asset trace flag contract passed" },
     ],
   },
   "threenative-video-recorder-state-test": {

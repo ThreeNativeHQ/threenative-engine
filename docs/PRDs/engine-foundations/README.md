@@ -1,6 +1,6 @@
 # Engine foundations epic
 
-**Start with [PRD-991](../BLOCKED/requires-physical-device/PRD-991-startup-critical-path.md) on native and [PRD-1001](../done/PRD-1001-player-footprint.md) phase 1 on web.** Reserve the first quiet RTX and Iris slots for [PRD-978](../done/PRD-978-stresslab-extended-60-30-fps.md). Run the [AI control](../done/PRD-881-weak-model-benchmark-loop.md) on another available host.
+**Start with [PRD-991](../done/PRD-991-startup-critical-path.md) on native and [PRD-1001](../done/PRD-1001-player-footprint.md) phase 1 on web.** Reserve the first quiet RTX and Iris slots for [PRD-978](../done/PRD-978-stresslab-extended-60-30-fps.md). Run the [AI control](../done/PRD-881-weak-model-benchmark-loop.md) on another available host.
 
 The goal is a lightweight engine that starts quickly, sustains its frame budget and lets an agent deliver the same playable game on web and native. This index selects existing PRDs without moving them. Their checkboxes remain authoritative. The new footprint PRD lives here.
 
@@ -16,7 +16,7 @@ Order reflects dependencies and scarce hardware. Independent work can proceed to
 
 | Order | Work | First action | Exit condition |
 | --- | --- | --- | --- |
-| 1 | [991 · Startup attribution](../BLOCKED/requires-physical-device/PRD-991-startup-critical-path.md) | Add cache outcome and parse, decode and compile spans to native asset records. Reuse the landed web trace on a dense scene. | A desktop trace explains the blocking interval and remainder. Verify restart versus persistent reuse separately on Android. |
+| 1 | [991 · Startup attribution](../done/PRD-991-startup-critical-path.md) | Add cache outcome and parse, decode and compile spans to native asset records. Reuse the landed web trace on a dense scene. | A desktop trace explains the blocking interval and remainder. Verify restart versus persistent reuse separately on Android. |
 | 2 | [1001 · Player footprint](../done/PRD-1001-player-footprint.md) · new | Establish cold and repeat bytes for Starter and Collectathon. Measure shipped Linux packages separately. | Delivery budgets are repeatable. Finish phase 2 after the restart scenario below is available. |
 | 3 | [978 · Sustained web performance](../done/PRD-978-stresslab-extended-60-30-fps.md) | Qualify same-build noise before the candidate on both GPUs. Trace render submission on RTX and shadow GPU time on Iris. | Meet the full fixed-quality criteria including 60/30 FPS, RTX frame-start p95 ≤20 ms and unchanged replay. The earlier 58.87/35.28 FPS trial was unqualified. |
 | 4 | [881 · AI-built games](../done/PRD-881-weak-model-benchmark-loop.md) | Reproduce the platformer goal on an untouched kit before scoring the model. Run the sealed FPS brief separately. | Two consecutive valid full passes per brief. Track cost per successful game. A failing pristine control invalidates attribution to the agent. |
@@ -28,14 +28,14 @@ Order reflects dependencies and scarce hardware. Independent work can proceed to
 | --- | --- | --- |
 | 6 | [996 · Scene cleanup](../done/PRD-996-scene-cleanup.md) | Merged in [#944](https://github.com/ThreeNativeHQ/threenative-engine/pull/944). PRD-1001 phase 2 reuses its 20-restart workload (measured 2026-12-16 on the Starter). A stable object count alone cannot bound bytes. |
 | 7 | [961 · Renderer compatibility](../BLOCKED/requires-owner-decision/PRD-961-owned-engine-renderer-fields-and-remaining-api-gaps.md) · source P2 | Promote only kit-visible failures for this epic. Reproduce the [964 matrix](../BLOCKED/requires-dependent-prds/PRD-964-parallel-wasm-asset-decode-and-amortized-gpu-uploads.md) at one revision. Classify reference, capture and engine failures before ranking fields. The earlier 60 desktop and 45 Wasm failures overlap unknown portions of the 815 sweep entries. |
-| 8 | [213 · Mobile memory](../BLOCKED/requires-physical-device/PRD-213-gpu-memory-is-accounted-and-bounded.md) | When a physical Pixel is available, rerun the pending before/after with requested bytes, driver allocation and RSS reported separately. Keep [physical qualification](../BLOCKED/requires-physical-device/PRD-056-physical-mobile-qualification.md) open until measured. |
+| 8 | [213 · Mobile memory](../done/PRD-213-gpu-memory-is-accounted-and-bounded.md) | Closed 2026-12-20 with the physical Pixel 8 driver-held attribution recorded; keep [physical qualification](../BLOCKED/requires-physical-device/PRD-056-physical-mobile-qualification.md) open until measured. |
 
 ## P2 · Start when the prerequisite is met
 
 | Order | Work | Start when | Acceptance focus |
 | --- | --- | --- | --- |
 | 9 | [993 · Persistent generated assets](../done/PRD-993-persistent-derived-assets.md) | Native cache outcomes from 991 are readable. | Verify reuse across two desktop processes and Android eviction recovery. The measured 305 ms repeat gain belongs to web Collectathon only. |
-| 10 | [989 · Native WebSocket fallback](../BLOCKED/requires-physical-device/PRD-989-native-host-has-websocket.md) | A Linux host and the Go reference server are free. This can run during a GPU queue. | Join with WebTransport disabled and prove binary and close behavior. Preserve the Android leg. |
+| 10 | [989 · Native WebSocket fallback](../done/PRD-989-native-host-has-websocket.md) | A Linux host and the Go reference server are free. This can run during a GPU queue. | Join with WebTransport disabled and prove binary and close behavior. Preserve the Android leg. |
 | 11 | [995 · Sky preparation](../done/PRD-995-sky-preparation.md) | The 996 owner has released shared template setup files. | Skip unused noise work, preserve seeded output and verify setup on re-entry. Measure readiness with 991. |
 | 12 | [865 · Search baseline](../done/PRD-865-capability-search-finds-by-name-and-answers-in-one-call.md), [881 · Sealed briefs](../done/PRD-881-weak-model-benchmark-loop.md), [1002 · Unseen search recall](../done/PRD-1002-capability-search-recall-on-unseen-requests.md), [1022 · Broad request recall](../done/PRD-1022-capability-search-recall-follow-up.md) and [1023 · Whole-game kit routing](../done/PRD-1023-whole-game-requests-route-to-the-right-kit.md) | The pristine game passes. Scope a new search follow-up only if broad requests still miss. | Freeze 30 unseen requests across five genres and target ≥80% top-five recall. Report playability separately. The earlier 1/5 top-one result is too small to generalize. |
 
