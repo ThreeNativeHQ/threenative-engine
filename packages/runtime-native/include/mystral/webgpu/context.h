@@ -128,6 +128,14 @@ public:
     /** The native window the live surface was built from, or nullptr. */
     void* getSurfaceNativeHandle() const { return surfaceNativeHandle_; }
     int getSurfacePlatformType() const { return surfacePlatformType_; }
+    /** True once after a lost surface asked the owning host to rebuild it. */
+    bool takeSurfaceRebuildRequest() {
+        const bool requested = surfaceRebuildRequested_;
+        surfaceRebuildRequested_ = false;
+        return requested;
+    }
+    /** True while a lost surface still needs the owning host loop to rebuild it. */
+    bool needsSurfaceRebuild() const { return surfaceRebuildRequested_; }
 
     /**
      * Get the current texture to render to
@@ -245,6 +253,7 @@ private:
     uint32_t deviceCreations_ = 0, surfaceCreations_ = 0;
     WGPUInstance instance_ = nullptr;
     WGPUSurface surface_ = nullptr;
+    bool surfaceRebuildRequested_ = false;
     WGPUTexture surfaceTexture_ = nullptr;
     WGPUTextureView surfaceView_ = nullptr;
     void* surfaceNativeHandle_ = nullptr;

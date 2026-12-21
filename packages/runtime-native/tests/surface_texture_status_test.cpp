@@ -37,6 +37,13 @@ int main() {
         std::cerr << "outdated surface acquisition was not recognised as recoverable\n";
         return 3;
     }
+#if defined(__ANDROID__)
+    // Android loses the window itself; the host must rebuild the surface, not just the swapchain.
+    if (!wgpuSurfaceTextureStatusNeedsSurfaceRebuild(WGPUSurfaceGetCurrentTextureStatus_Lost)) {
+        std::cerr << "android lost surface acquisition was not recognised as rebuildable\n";
+        return 4;
+    }
+#endif
     for (const auto status : {WGPUSurfaceGetCurrentTextureStatus_Success_Compat,
                               WGPUSurfaceGetCurrentTextureStatus_Timeout,
                               WGPUSurfaceGetCurrentTextureStatus_Lost,
@@ -45,6 +52,18 @@ int main() {
             std::cerr << "only an outdated surface acquisition is recoverable\n";
             return 3;
         }
+#if !defined(__ANDROID__)
+        if (wgpuSurfaceTextureStatusNeedsSurfaceRebuild(status)) {
+            std::cerr << "only android rebuilds a lost surface\n";
+            return 4;
+        }
+#else
+        if (status != WGPUSurfaceGetCurrentTextureStatus_Lost &&
+            wgpuSurfaceTextureStatusNeedsSurfaceRebuild(status)) {
+            std::cerr << "only a lost surface acquisition needs a rebuild\n";
+            return 4;
+        }
+#endif
     }
     std::cout << "native surface acquisition status contract passed\n";
     return 0;

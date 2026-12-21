@@ -1684,7 +1684,9 @@ int Session::step() {
     placement.sweepIfDue();
 
 #if defined(__ANDROID__)
-    if (window.resumeSurface) {
+    const bool resumeSurface = window.resumeSurface;
+    const bool lostSurface = context->takeSurfaceRebuildRequest();
+    if (resumeSurface || lostSurface) {
         auto* native = static_cast<ANativeWindow*>(SDL_GetPointerProperty(
             SDL_GetWindowProperties(window.handle), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr));
         if (!native || ANativeWindow_getWidth(native) <= 0 || ANativeWindow_getHeight(native) <= 0 ||

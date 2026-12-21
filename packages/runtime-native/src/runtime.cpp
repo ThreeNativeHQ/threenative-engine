@@ -917,8 +917,25 @@ public:
 
         // Startup built and configured this surface itself, so whatever WINDOW_SHOWN the watch
         // saw while the host was still waiting for its first valid window is not a resume. Drop
-        // the request rather than rebuilding a surface that is seconds old.
+        // that request rather than rebuilding a surface that is seconds old, unless Android has
+        // already swapped the window under it (a landscape activity rotates right after launch),
+        // in which case the surface points at the old window and resume's rebuild owns it. A
+        // same-window rotation is still caught later when the acquire reports Lost.
+#if defined(__ANDROID__)
+        bool startupWindowChanged = false;
+        if (SDL_Window* sdlWindow = platform::getSDLWindow()) {
+            void* currentWindow = SDL_GetPointerProperty(SDL_GetWindowProperties(sdlWindow),
+                SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
+            startupWindowChanged = currentWindow != nullptr &&
+                                   currentWindow != webgpu_->getSurfaceNativeHandle();
+        }
+        if (startupWindowChanged)
+            platform::requestSurfaceRevalidation();
+        else
+            platform::clearSurfaceRevalidationRequest();
+#else
         platform::clearSurfaceRevalidationRequest();
+#endif
 
         // Set up the public ray tracing surface; hardware backends remain optional.
         setupRayTracing();
@@ -1976,6 +1993,12 @@ private:
         for (auto& raf : callbacks) {
             std::vector<js::JSValueHandle> args = {jsEngine_->newNumber(timestamp)};
             jsEngine_->call(raf.callback, jsEngine_->newUndefined(), args);
+            // The engine already reported a frame exception. Consume its sticky host-side latch
+            // so the next frame's WebGPU wrapper installs do not fail as if that exception were
+            // still pending: a refused swapchain wrapper strands the acquired image and the
+            // retries end in Lost with no visible frame.
+            if (jsEngine_->hasException())
+                (void)jsEngine_->getException();
             jsEngine_->freeHandle(raf.callback);
         }
 #if TN_ANDROID_JS_PROFILE

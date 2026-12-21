@@ -225,6 +225,9 @@ export const executionContracts = {
   "threenative-timer-engine-first-test": {
     invocations: [{ args: [], passLine: "native engine-first timer delivery contract passed" }],
   },
+  "threenative-raf-exception-latch-test": {
+    invocations: [{ args: [], passLine: "rAF exception latch contract passed" }],
+  },
   "threenative-webgpu-wrapper-bag-test": {
     invocations: [{ args: [], passLine: "native webgpu wrapper bag contract " }],
   },
