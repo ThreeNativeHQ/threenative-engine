@@ -2,6 +2,7 @@ import { expect, test } from 'vitest';
 
 import {
   ColdStartError,
+  activityLaunchArgs,
   DESKTOP_REQUIRED_MARKERS,
   DESKTOP_SEGMENTS,
   REQUIRED_MARKERS,
@@ -185,4 +186,47 @@ test('a desktop launch is bounded and fails closed rather than hanging', () => {
       { spawnSync: failing },
     ),
   ).toThrow(ColdStartError);
+});
+
+test('device launch extras reach am start, and malformed or desktop-lane extras are refused', () => {
+  // PRD-991: an Android app inherits no environment, so the two launch flags a paired arm needs
+  // (TN_ASSET_MEMO=0 for the restart arm, TN_ASSET_TRACE=1 for the trace run) travel as intent extras.
+  const options = parseArgs([
+    '--device',
+    '192.168.1.192:37303',
+    '--launches',
+    '3',
+    '--launch-extra',
+    'TN_ASSET_MEMO=0',
+    '--launch-extra',
+    'TN_ASSET_TRACE=1',
+  ]);
+  expect(options.launchExtra).toEqual([
+    ['TN_ASSET_MEMO', '0'],
+    ['TN_ASSET_TRACE', '1'],
+  ]);
+  expect(parseArgs(['--desktop']).launchExtra).toEqual([]);
+  expect(
+    activityLaunchArgs('com.threenative.game/com.threenative.runtime.MystralActivity', options.launchExtra),
+  ).toEqual([
+    'shell',
+    'am',
+    'start',
+    '-n',
+    'com.threenative.game/com.threenative.runtime.MystralActivity',
+    '--es',
+    'TN_ASSET_MEMO',
+    '0',
+    '--es',
+    'TN_ASSET_TRACE',
+    '1',
+  ]);
+  for (const bad of ['TN_ASSET_MEMO', '=0', 'tn_asset=1', 'TN_ASSET_MEMO=', 'TN_ASSET_MEMO=a b']) {
+    expect(() => parseArgs(['--device', 'serial1', '--launch-extra', bad])).toThrow(
+      `TN_COLD_START_LAUNCH_EXTRA_INVALID:${bad}`,
+    );
+  }
+  expect(() => parseArgs(['--desktop', '--launch-extra', 'TN_ASSET_MEMO=0'])).toThrow(
+    'TN_COLD_START_LAUNCH_EXTRA_DESKTOP',
+  );
 });

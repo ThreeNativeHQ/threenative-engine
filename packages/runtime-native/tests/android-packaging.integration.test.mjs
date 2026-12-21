@@ -497,6 +497,7 @@ public final class MetadataProbe {
       System.getProperty("java.io.tmpdir"), "tn-mailbox-" + System.nanoTime());
     activity.getIntent().putExtra("TN_PLAYTEST_MAILBOX_ROOT", mailbox.getAbsolutePath());
     activity.getIntent().putExtra("TN_ASSET_TRACE", "1");
+    activity.getIntent().putExtra("TN_ASSET_MEMO", "0");
     String[] arguments = activity.arguments();
 
     require((activity.getPackageManager().lastFlags & PackageManager.GET_META_DATA) != 0,
@@ -512,6 +513,8 @@ public final class MetadataProbe {
       "the created playtest mailbox must be forwarded to native");
     require("1".equals(arguments[11]),
       "the TN_ASSET_TRACE intent extra must be forwarded to native");
+    require("0".equals(arguments[12]),
+      "the TN_ASSET_MEMO intent extra must be forwarded to native");
     require(activity.externalFilesDirCallCount() == 1,
       "Android must initialize app external storage even when the runner supplies a mailbox path");
     require(activity.requestedFrameRate() == 120.0f,
@@ -550,6 +553,7 @@ public final class MetadataProbe {
     typo.create();
     require(TnUiOverlay.attachCount == 1, "an unrecognised ui.renderer must not attach an overlay");
     require("".equals(typo.arguments()[7]), "only native-css hands the runtime a CSS UI root");
+    require("".equals(typo.arguments()[12]), "an absent TN_ASSET_MEMO extra must arrive empty");
 
     // native-css: no WebView, and the packaged ui/ tree extracted to a real directory whose path
     // reaches the runtime, replacing whatever a previous launch left there.
