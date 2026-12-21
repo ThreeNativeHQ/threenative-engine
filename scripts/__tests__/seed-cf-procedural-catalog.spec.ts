@@ -124,7 +124,8 @@ describe("seed-cf-procedural-catalog", () => {
     const core = await seeds();
     const lib = await assetLibraryCatalog();
     expect(lib.filter(({ kind }) => kind === "narva")).toHaveLength(76);
-    expect(lib.filter(({ kind }) => kind !== "narva")).toHaveLength(500);
+    // 500 before PRD-1025 added 6 fungi and 14 trees out of leaf.
+    expect(lib.filter(({ kind }) => kind !== "narva")).toHaveLength(520);
 
     const combined = [
       ...core.map((s) => ({
@@ -151,6 +152,23 @@ describe("seed-cf-procedural-catalog", () => {
       expect(row.tags.length).toBeLessThanOrEqual(200);
       expect(row.license.length).toBeGreaterThan(0);
     }
+  });
+
+  it("publishes dead, burnt and winter trees as rows of their own, with the donor's notice", async () => {
+    const lib = await assetLibraryCatalog();
+    const states = lib.filter(({ condition }) => condition !== undefined);
+    expect(states.map(({ slug }) => slug)).toContain("tree-oak-dead");
+    expect(states).toHaveLength(14);
+    const [dead, living] = ["tree-oak-dead", "tree-oak"].map((slug) =>
+      lib.find((item) => item.slug === slug),
+    );
+    if (!dead || !living) throw new Error("The oak rows are missing from the seeder");
+    expect(dead.prompt).toContain("standing dead tree");
+    expect(dead.tags).toContain("dead");
+    const bytes = Buffer.from(await bakeDescriptorBytes(dead));
+    expect(bytes.equals(Buffer.from(await bakeDescriptorBytes(living)))).toBe(false);
+    const json = bytes.subarray(20, 20 + bytes.readUInt32LE(12)).toString("utf8");
+    expect(json).toContain("SamG-Coder and contributors");
   });
 
   it("cooks a Narva module even below the normal compression threshold", async () => {

@@ -94,7 +94,29 @@ export interface IAssetLibraryDescriptor {
   readonly license: string;
   readonly biomes: readonly string[];
   readonly runtime: boolean;
+  /** A tree row's state; its `id` is then the preset. */
+  readonly condition?: TreeCondition;
 }
+
+type TreeCondition = NonNullable<Parameters<typeof bakeVegetation>[0]["condition"]>;
+
+/** The leafless, dead and burnt trees worth a row of their own; every other one is a bake option. */
+const TREE_CONDITIONS: Readonly<Record<string, readonly TreeCondition[]>> = {
+  oak: ["winter", "dead", "charred"],
+  beech: ["winter"],
+  birch: ["winter", "dead"],
+  bigleafmaple: ["winter"],
+  scotspine: ["dead", "charred"],
+  spruce: ["dead", "charred"],
+  blackspruce: ["dead"],
+  olive: ["dead"],
+  acacia: ["dead"],
+};
+const CONDITION_NAMES: Readonly<Record<TreeCondition, string>> = {
+  winter: "bare winter tree without leaves",
+  dead: "standing dead tree, snag",
+  charred: "burnt tree after a forest fire",
+};
 
 interface IThreeModule {
   Color: new (
@@ -256,14 +278,32 @@ export async function assetLibraryCatalog(): Promise<IAssetLibraryDescriptor[]> 
     kinds: Record<string, { runtime?: boolean }>;
   };
   const seen = new Set<string>();
-  return [...catalog.elements, desertCourtyardScene].map((element) => {
+  const states = catalog.elements.flatMap((element) =>
+    element.kind === "tree"
+      ? (TREE_CONDITIONS[element.id] ?? []).map((condition) => ({ condition, element }))
+      : [],
+  );
+  const conditioned = states.map(({ condition, element }) => ({
+    ...element,
+    condition,
+    id: `${element.id}-${condition}`,
+    name: `${element.name}, ${CONDITION_NAMES[condition]}`,
+    preset: element.id,
+  }));
+  const elements: (IRawCatalogElement & { condition?: TreeCondition; preset?: string })[] = [
+    ...catalog.elements,
+    ...conditioned,
+    desertCourtyardScene,
+  ];
+  return elements.map((element) => {
     const slug = slugForElement(element.kind, element.id);
     if (seen.has(slug)) throw new Error(`Duplicate Asset Library slug "${slug}"`);
     seen.add(slug);
     const runtime = catalog.kinds[element.kind]?.runtime === true;
     return {
       biomes: element.biomes ?? [],
-      id: element.id,
+      ...(element.condition === undefined ? {} : { condition: element.condition }),
+      id: element.preset ?? element.id,
       kind: element.kind,
       // The district embeds these attributed donors; its original kit parts remain MIT.
       license: ["narva-car-wreck", "narva-truck-wreck", "narva-riverside-district"].includes(
@@ -438,7 +478,13 @@ async function runBakeDescriptor(
     case "tree":
     case "cover":
     case "debris":
-      return await bakeVegetation({ lods: [0], out, preset: item.id, seed: 1 });
+      return await bakeVegetation({
+        lods: [0],
+        out,
+        preset: item.id,
+        seed: 1,
+        ...(item.condition === undefined ? {} : { condition: item.condition }),
+      });
     case "rock":
       return await bakeRock({
         biome: item.biomes[0] ?? "hills",

@@ -4,7 +4,9 @@ Optional bake-first procedural nature: trees, cover, the forest floor and rocks,
 biome. An agent asks for `oak`, `reeds`, `log` or a coastal `cliff` and gets a GLB it owns. The
 generators are [Arbor](LICENSES/Arbor-MIT.txt), [forest-kit](LICENSES/forest-kit-MIT.txt),
 [Outcrop](LICENSES/Outcrop-MIT.txt) and the [Apex City Kit](LICENSES/Apex-MIT.txt), all written by João Paulo Furtado and vendored under the
-MIT licence. `Arbor.three`, forest-kit's `build()`,
+MIT licence. The tree conditions and the fungi are adapted from
+[ProcThreeTree](https://github.com/SamG-Coder/ProcThreeTree) under the
+[MIT licence](LICENSES/ProcThreeTree-MIT.txt), Copyright (c) 2026 SamG-Coder and contributors. `Arbor.three`, forest-kit's `build()`,
 its three shapes and the browser PNG encoder are cut: the game owns the look and the sway, so no
 game ships the generator.
 
@@ -469,13 +471,24 @@ const lods = await bakeVegetation({ preset: "oak", seed: 7, lods: [0, 1, 2], out
 // assets/trees/oak-7-lod0.glb ... each entry: { lod, path, triangles, bounds: { min, max } }
 await bakeVegetation({ preset: "log", seed: 3, out: "assets/debris" });
 await bakeVegetation({ preset: "reeds", seed: 4, out: "assets/cover" });
+await bakeVegetation({ preset: "oak", seed: 7, condition: "dead", out: "assets/trees" });
+await bakeVegetation({ preset: "flyagaric", seed: 2, fungi: { count: 3 }, out: "assets/cover" });
 ```
+
+- `condition` takes a tree out of leaf: `winter` is the bare crown, `dead` a grey snag with snapped
+  limbs, `charred` a burnt, shortened one. The same seed keeps the living tree's trunk and limbs, so a
+  game can swap one for the other. `breakage` (0 to 1) sets the share of snapped limbs. The GLB has the
+  `bark` slot only, and a `barkImage` is worn as drawn. It fits the 22 trees with one trunk and a crown
+  of limbs. A palm, cactus, Joshua tree, bamboo, cover or debris preset throws.
+- Fungi are cover presets: `flyagaric`, `porcini`, `chanterelle`, `morel`, `inkcap` and `puffball`, 8 to
+  21 cm tall. They have one opaque material slot, `fungus`, coloured by `COLOR_0`. `fungi.count` (1 to
+  12) sets the cluster and `fungi.capColor` (`#rrggbb`) the cap.
 
 - The same preset, seed and lods write the same bytes. Files are written to a temporary name,
   then renamed.
 - Fail closed: an unknown preset throws and names the nearest ids, the seed must be an
   integer, each lod is 0 (full) to 2 (far).
-- Each GLB holds two primitives, `bark` and `foliage`, with `COLOR_0`, `TEXCOORD_0` and a
+- A plant's GLB holds two primitives, `bark` and `foliage`, with `COLOR_0`, `TEXCOORD_0` and a
   `_WIND` vec4 per vertex: x trunk sway (m), y branch sway (m), z leaf flutter (m), w phase.
   Units are metres, +Y is up, the plant stands on the origin.
 - Textures are CC0 scans by default (`scans/credits.json`). Bark: species bark from Poly Haven on
@@ -611,8 +624,9 @@ agent asked for "a realistic forest" should not have to find nine places by itse
 
 | Piece | Where it lives | Import path |
 | --- | --- | --- |
-| Trees (28 species) | `bakeVegetation`, Arbor presets, kind `tree` | `@threenative/procedural-environment` |
+| Trees (28 species; 22 also as `winter`, `dead` or `charred`) | `bakeVegetation`, Arbor presets, kind `tree` | `@threenative/procedural-environment` |
 | Cover (grasses, ferns, flowers, shrubs) | `bakeVegetation`, Arbor presets plus forest-kit `reeds`, `tussock`, `seedgrass`, `clover`, `dock`, `plume`, kind `cover` | `@threenative/procedural-environment` |
+| Fungi (`flyagaric`, `porcini`, `chanterelle`, `morel`, `inkcap`, `puffball`) | `bakeVegetation`, kind `cover` | `@threenative/procedural-environment` |
 | Debris (`log`, `stump`, `twig`, `branch`, `leaflitter`, `rock`) | `bakeVegetation`, forest-kit presets, kind `debris` | `@threenative/procedural-environment` |
 | Rocks, cliffs, arches, mesas, sea stacks, mountains | `bakeRock`, Outcrop forms, kind `rock` | `@threenative/procedural-environment` |
 | Baltic city modules with damage and seasonal variants, road, bridge and rail sockets | [Narva City Kit guide](https://gateway.threenative.com/api/assets/public/42a71eb2-43c1-4abc-9bf5-0318b6b7a6f0/members/0), `bakeNarva`, kind `narva` | `@threenative/procedural-environment` |
