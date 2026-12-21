@@ -4,6 +4,8 @@ import { createReadStream, existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import ts from "typescript";
+import { SHIM_HOLE_SCAN_RE, local, parseTs, runtimeHoles } from "./census-runtime.mjs";
+export { SHIM_HOLE_SCAN_RE, runtimeHoles };
 
 /** Census mode is process-wide: run.mjs sets it before the stage modules run. */
 export const censusMode = () => process.env.TN_SCRIPTW_CENSUS === "1";
@@ -18,6 +20,15 @@ export class Census {
   drop(stage) {
     let dropped = 0;
     for (const [key, row] of this.#holes) if (row.stage === stage && this.#holes.delete(key)) dropped++;
+    return dropped;
+  }
+  /** Forget rows from `stage` recorded at or after insertion index `sinceCount`. */
+  dropSince(stage, sinceCount) {
+    let dropped = 0;
+    let index = 0;
+    for (const [key, row] of [...this.#holes]) {
+      if (index++ >= sinceCount && row.stage === stage && this.#holes.delete(key)) dropped++;
+    }
     return dropped;
   }
   get count() {
@@ -39,13 +50,6 @@ export class Census {
 }
 
 export const census = new Census();
-
-/** Paths print relative to the staged player or scriptc dir so one table reads the same on every machine. */
-const local = (path) =>
-  path
-    .replace(/^.*?\/player\//u, "")
-    .replace(/^.*?\/packages\/runtime-native\/spikes\/scriptc\//u, "scriptc/")
-    .replace(/^.*?\/packages\//u, "packages/");
 
 /** The bindings generator prints every unbound export or missing member it meets, then exits 1. */
 export function bindingHoles(stderr) {
@@ -125,9 +129,10 @@ export function unmappedImportHoles(
         if (!typeOnly) record(node.moduleSpecifier.text, node.moduleSpecifier);
       } else if (
         ts.isCallExpression(node) &&
-        node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+        (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+          (ts.isIdentifier(node.expression) && node.expression.text === "require")) &&
         node.arguments[0] &&
-        ts.isStringLiteral(node.arguments[0])
+        ts.isStringLiteralLike(node.arguments[0])
       ) {
         record(node.arguments[0].text, node.arguments[0]);
       } else if (
@@ -155,8 +160,13 @@ export function typeHole(diagnostic, readText) {
   return { stage: "types", code: diagnostic.code, where, detail: diagnostic.message };
 }
 
-const SHIM_HOLE_CODE =
-  /^(?:TN_(?:NATIVE|SCRIPTW|PLAYER)_[A-Z0-9_]*(?:UNSUPPORTED|NOT_IMPLEMENTED)[A-Z0-9_]*|TN_NATIVE_POST_STAGE_SKIPPED|TN_NATIVE_WELD_MORPH|TN_NATIVE_WEB_RENDERER|TN_NET_UNAVAILABLE)$/u;
+/** Report conditional holes into census unless the live player actually ran. */
+export function applyConditionalHoles(targetCensus, conditionalHoles, ranLive, log = console.log) {
+  for (const h of conditionalHoles) {
+    if (ranLive) log(`TN_SCRIPTW_CENSUS_CONDITIONAL ${h.code} ${h.where} ${h.detail}`);
+    else targetCensus.hole(h.stage, h.code, h.where, h.detail);
+  }
+}
 
 /**
  * A shim `throw "TN_NATIVE_*_UNSUPPORTED"` the game can reach. A guarded throw counts when the game
@@ -215,7 +225,6 @@ const RUN_NON_FAULTS = new Set([
   "TN_LIFECYCLE",
   "TN_LIFECYCLE_SURFACE",
   "TN_LOD_BIAS",
-  "TN_NATIVE_ENGINE_UNBOUND",
   "TN_NATIVE_WORKER_CREATED",
   "TN_NATIVE_WORKER_TERMINATED",
   "TN_PIPELINE_CACHE",
@@ -306,11 +315,11 @@ const RUN_NON_FAULTS = new Set([
 ]);
 
 const RUN_UNCAUGHT =
-  /^(?:\[[^\]]+\]\s*)*(?:Unhandled promise rejection: |Uncaught (?:exception: )?|(?:Type|Range|Reference|Syntax|URI|Eval|Aggregate)?Error:\s*)(.*)$/u;
+  /^(?:\[[^\]]+\]\s*)*(?:Unhandled(?:PromiseRejection:| promise rejection: )\s*|Uncaught (?:exception: )?|(?:(?:Type|Range|Reference|Syntax|URI|Eval|Aggregate|Internal|Assertion|WebAssembly\.Runtime)?Error|DOMException)(?:\s*\[[^\]]+\])?:\s*)(.*)$/u;
 const RUN_SCRIPTC = /^(?:\[[^\]]+\]\s*)*scriptc:\s*(.*)$/iu;
 const RUN_RUST_PANIC = /(?:thread '[^']+' panicked at|\bpanicked at\b)/u;
 const RUN_SANITIZER_OR_FATAL =
-  /(?:==\d+==\s*ERROR:\s*(?:AddressSanitizer|LeakSanitizer|ThreadSanitizer)|(?:AddressSanitizer|LeakSanitizer|UndefinedBehaviorSanitizer):|\bruntime error:\s|Assertion\s+[`'"][^`'"]+[`'"]\s+failed|^(?:FATAL|Fatal error)\b)/u;
+  /(?:==\d+==\s*(?:ERROR|WARNING):\s*(?:AddressSanitizer|LeakSanitizer|ThreadSanitizer)|(?:AddressSanitizer|LeakSanitizer|UndefinedBehaviorSanitizer):|\bWARNING:\s*ThreadSanitizer:|\bruntime error:\s|\bSegmentation fault\b|\bBus error\b|\bterminate called after throwing\b|\bdouble free or corruption\b|Assertion\s+[`'"][^`'"]+[`'"]\s+failed|^(?:FATAL|Fatal error)\b)/u;
 const RUN_WEBGPU = /\b(?:Validation Error:|Uncaptured (?:device )?error\b|Device lost\b|wgpu error:)/iu;
 
 const isBenignCaptureLine = (line) =>
@@ -394,1277 +403,6 @@ export function runHoles(output, { status, signal, error, expected, reached }) {
   return holes;
 }
 
-const parsedSourceCache = new Map();
-function parseTs(file, text) {
-  const cached = parsedSourceCache.get(file);
-  if (cached && cached.text === text) return cached.source;
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
-  if (parsedSourceCache.size > 256) parsedSourceCache.clear();
-  parsedSourceCache.set(file, { text, source });
-  return source;
-}
-
-/** Reachable runtime, skipped-stage, and unsupported-path faults in staged/external shims. */
-export function runtimeHoles(files, gameInput) {
-  const gameFiles =
-    typeof gameInput === "string"
-      ? [{ file: "game.ts", text: gameInput }]
-      : Array.isArray(gameInput)
-        ? gameInput
-        : [];
-  const gameIndex = buildGameIndex(gameFiles);
-  const shimIndex = buildShimIndex(files);
-  const seen = new Set();
-  const holes = [];
-  for (const fault of shimIndex.faults) {
-    const ownerLabel = fault.entity.label;
-    const key = `${fault.code}\u0000${ownerLabel}\u0000${fault.tag}`;
-    if (seen.has(key)) continue;
-    const reach = evaluateFaultReachability(fault, shimIndex, gameIndex);
-    if (!reach) continue;
-    seen.add(key);
-    const detail = fault.tag && fault.tag !== ownerLabel ? `${ownerLabel}: ${fault.tag}` : ownerLabel;
-    const hole = { stage: "runtime", code: fault.code, where: `${local(fault.file)}:${fault.line}`, detail };
-    holes.push(reach === "conditional" ? { ...hole, conditional: true } : hole);
-  }
-  return holes;
-}
-
-function parseMarkerText(raw) {
-  const trimmed = raw.trim();
-  const match = /^(TN_[A-Z0-9_]+)(?:[\s:]+([^\n]+?))?\s*$/u.exec(trimmed);
-  if (!match) return undefined;
-  const code = match[1];
-  if (!SHIM_HOLE_CODE.test(code)) return undefined;
-  const tag = (match[2] ?? "").replace(/[:\s]+$/u, "").trim();
-  return { code, tag };
-}
-
-function findLiteral(node) {
-  if (!node) return undefined;
-  if (ts.isStringLiteralLike(node)) return parseMarkerText(node.text);
-  if (ts.isTemplateExpression(node)) return parseMarkerText(node.head.text);
-  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-    return findLiteral(node.left) ?? findLiteral(node.right);
-  }
-  let found;
-  ts.forEachChild(node, (child) => {
-    found ??= findLiteral(child);
-  });
-  return found;
-}
-
-const isIIFE = (fn) => {
-  let cur = fn;
-  while (cur.parent && ts.isParenthesizedExpression(cur.parent)) cur = cur.parent;
-  return Boolean(cur.parent && ts.isCallExpression(cur.parent) && cur.parent.expression === cur);
-};
-
-function enclosingClassLikeName(node) {
-  for (let at = node; at; at = at.parent) {
-    if (ts.isClassLike(at) && at.name) return at.name.text;
-    if (ts.isObjectLiteralExpression(at) && at.parent) {
-      if (ts.isVariableDeclaration(at.parent) && ts.isIdentifier(at.parent.name)) return at.parent.name.text;
-      if (ts.isBinaryExpression(at.parent) && at.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(at.parent.left))
-        return at.parent.left.text;
-    }
-  }
-  return undefined;
-}
-
-function functionMetadata(fn) {
-  let label = "";
-  let cls;
-  let method;
-  let fnName;
-  let kind = "fn";
-  if (ts.isConstructorDeclaration(fn)) {
-    cls = enclosingClassLikeName(fn.parent);
-    kind = "ctor";
-    label = cls ? `${cls}.constructor` : "constructor";
-  } else if (ts.isSetAccessorDeclaration(fn) && ts.isIdentifier(fn.name)) {
-    cls = enclosingClassLikeName(fn.parent);
-    method = fn.name.text;
-    kind = "setter";
-    label = cls ? `${cls}.set ${method}` : `set ${method}`;
-  } else if (ts.isGetAccessorDeclaration(fn) && ts.isIdentifier(fn.name)) {
-    cls = enclosingClassLikeName(fn.parent);
-    method = fn.name.text;
-    kind = "getter";
-    label = cls ? `${cls}.get ${method}` : `get ${method}`;
-  } else if (ts.isMethodDeclaration(fn) && ts.isIdentifier(fn.name)) {
-    cls = enclosingClassLikeName(fn.parent);
-    method = fn.name.text;
-    kind = cls ? "method" : "fn";
-    label = cls ? `${cls}.${method}` : method;
-  } else if (ts.isFunctionDeclaration(fn) && fn.name) {
-    fnName = fn.name.text;
-    label = fnName;
-  } else if (fn.parent && ts.isPropertyAssignment(fn.parent) && ts.isIdentifier(fn.parent.name)) {
-    cls = enclosingClassLikeName(fn.parent);
-    method = fn.parent.name.text;
-    kind = cls ? "method" : "fn";
-    if (!cls) fnName = method;
-    label = cls ? `${cls}.${method}` : method;
-  } else if (fn.parent && ts.isPropertyDeclaration(fn.parent) && ts.isIdentifier(fn.parent.name)) {
-    cls = enclosingClassLikeName(fn.parent);
-    method = fn.parent.name.text;
-    kind = cls ? "method" : "fn";
-    label = cls ? `${cls}.${method}` : method;
-  } else if (fn.parent && ts.isVariableDeclaration(fn.parent) && ts.isIdentifier(fn.parent.name)) {
-    fnName = fn.parent.name.text;
-    label = fnName;
-  } else if (
-    fn.parent &&
-    ts.isBinaryExpression(fn.parent) &&
-    fn.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
-  ) {
-    const left = fn.parent.left;
-    if (ts.isPropertyAccessExpression(left) && ts.isIdentifier(left.name)) {
-      cls = ts.isIdentifier(left.expression) ? left.expression.text : left.expression.getText();
-      method = left.name.text;
-      kind = "method";
-      label = `${cls}.${method}`;
-    } else if (ts.isIdentifier(left)) {
-      fnName = left.text;
-      label = fnName;
-    }
-  } else if ("name" in fn && fn.name && ts.isIdentifier(fn.name)) {
-    fnName = fn.name.text;
-    label = fnName;
-  }
-  return { label, cls, method, fnName, kind };
-}
-
-function enclosingFunctionUnit(node) {
-  for (let at = node.parent; at; at = at.parent) {
-    if (!ts.isFunctionLike(at)) continue;
-    if (isIIFE(at)) continue;
-    if (ts.isArrowFunction(at) || ts.isFunctionExpression(at)) {
-      const meta = functionMetadata(at);
-      if (!meta.label) continue;
-    }
-    return at;
-  }
-  return undefined;
-}
-
-function stmtAlwaysReturns(stmt) {
-  if (!stmt) return false;
-  if (ts.isReturnStatement(stmt)) return true;
-  if (ts.isBlock(stmt) && stmt.statements.length > 0) return stmtAlwaysReturns(stmt.statements[stmt.statements.length - 1]);
-  return false;
-}
-
-function collectGuardChain(node, stopAtFn) {
-  const chain = [];
-  let child = node;
-  for (let at = node.parent; at && at !== stopAtFn; child = at, at = at.parent) {
-    if (ts.isIfStatement(at)) {
-      if (child === at.thenStatement) chain.push({ ifStmt: at, inElse: false });
-      else if (child === at.elseStatement) chain.push({ ifStmt: at, inElse: true });
-    } else if (ts.isBlock(at)) {
-      for (const st of at.statements) {
-        if (st === child) break;
-        // Only happy-path `return` short-circuits later code statically; an earlier `throw` is itself a hole.
-        if (ts.isIfStatement(st) && !st.elseStatement && stmtAlwaysReturns(st.thenStatement)) {
-          chain.push({ ifStmt: st, inElse: true });
-        }
-      }
-    }
-  }
-  return chain;
-}
-
-function collectExprGuards(node, stopAtFn) {
-  const guards = [];
-  let cur = node;
-  while (cur && cur !== stopAtFn && !ts.isStatement(cur)) {
-    const p = cur.parent;
-    if (!p || p === stopAtFn) break;
-    if (ts.isBinaryExpression(p) && p.right === cur) {
-      const op = p.operatorToken.kind;
-      if (op === ts.SyntaxKind.AmpersandAmpersandToken) guards.push({ kind: "truthy", expr: p.left, atNode: p });
-      else if (op === ts.SyntaxKind.BarBarToken) guards.push({ kind: "falsy", expr: p.left, atNode: p });
-      else if (op === ts.SyntaxKind.QuestionQuestionToken) guards.push({ kind: "nil", expr: p.left, atNode: p });
-    } else if (ts.isConditionalExpression(p)) {
-      if (p.whenTrue === cur) guards.push({ kind: "truthy", expr: p.condition, atNode: p });
-      else if (p.whenFalse === cur) guards.push({ kind: "falsy", expr: p.condition, atNode: p });
-    }
-    cur = p;
-  }
-  return guards;
-}
-
-function isNullableTypeNode(typeNode) {
-  if (!typeNode) return true;
-  const K = ts.SyntaxKind;
-  if (ts.isParenthesizedTypeNode(typeNode)) return isNullableTypeNode(typeNode.type);
-  if (
-    typeNode.kind === K.NullKeyword ||
-    typeNode.kind === K.UndefinedKeyword ||
-    typeNode.kind === K.VoidKeyword ||
-    typeNode.kind === K.AnyKeyword ||
-    typeNode.kind === K.UnknownKeyword
-  ) {
-    return true;
-  }
-  if (ts.isLiteralTypeNode(typeNode)) {
-    return typeNode.literal.kind === K.NullKeyword || (ts.isIdentifier(typeNode.literal) && typeNode.literal.text === "undefined");
-  }
-  if (ts.isUnionTypeNode(typeNode)) return typeNode.types.some(isNullableTypeNode);
-  return false;
-}
-
-function buildShimIndex(files) {
-  const entitiesByAst = new Map();
-  const byName = new Map();
-  const faults = [];
-  const rawEdges = [];
-  const staticConsts = new Map(); // "ClassName.MEMBER" -> initializer AST node
-  const nonNullishFns = new Set(); // fn/method names whose return type excludes null/undefined/void/any/unknown
-
-  const registerEntity = (fn, source, file) => {
-    if (entitiesByAst.has(fn)) return entitiesByAst.get(fn);
-    const meta = functionMetadata(fn);
-    const id = `${file}#${fn.getStart()}`;
-    const entity = { id, fn, source, file, ...meta };
-    entitiesByAst.set(fn, entity);
-    if (meta.fnName) {
-      if (!byName.has(`fn:${meta.fnName}`)) byName.set(`fn:${meta.fnName}`, []);
-      byName.get(`fn:${meta.fnName}`).push(entity);
-    }
-    if (meta.cls && meta.kind === "ctor") {
-      if (!byName.has(`ctor:${meta.cls}`)) byName.set(`ctor:${meta.cls}`, []);
-      byName.get(`ctor:${meta.cls}`).push(entity);
-    }
-    if (meta.method) {
-      const key = meta.cls ? `method:${meta.cls}.${meta.method}` : `method:*.${meta.method}`;
-      if (!byName.has(key)) byName.set(key, []);
-      byName.get(key).push(entity);
-    }
-    if (fn.type && !isNullableTypeNode(fn.type)) {
-      if (meta.fnName) nonNullishFns.add(meta.fnName);
-      if (meta.method) nonNullishFns.add(meta.method);
-    }
-    return entity;
-  };
-
-  for (const { file, text } of files) {
-    const source = parseTs(file, text);
-    const isFaultCall = (node) => {
-      if (!ts.isCallExpression(node)) return false;
-      if (ts.isPropertyAccessExpression(node.expression) && ts.isIdentifier(node.expression.expression)) {
-        const obj = node.expression.expression.text;
-        const m = node.expression.name.text;
-        return (obj === "Promise" && m === "reject") || (obj === "console" && (m === "warn" || m === "error"));
-      }
-      return false;
-    };
-    const isStandaloneErrorNew = (node) => {
-      if (!ts.isNewExpression(node) || !ts.isIdentifier(node.expression)) return false;
-      if (!["Error", "TypeError", "RangeError"].includes(node.expression.text)) return false;
-      let p = node.parent;
-      while (p && ts.isParenthesizedExpression(p)) p = p.parent;
-      if (p && (ts.isThrowStatement(p) || (ts.isCallExpression(p) && isFaultCall(p)))) return false;
-      return true;
-    };
-
-    const visit = (node) => {
-      if (ts.isClassLike(node) && node.name) {
-        for (const member of node.members) {
-          if (
-            ts.isPropertyDeclaration(member) &&
-            ts.isIdentifier(member.name) &&
-            member.modifiers?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword) &&
-            member.initializer
-          ) {
-            staticConsts.set(`${node.name.text}.${member.name.text}`, member.initializer);
-          }
-        }
-      }
-      if (ts.isFunctionLike(node) && !isIIFE(node)) {
-        const meta = functionMetadata(node);
-        if (meta.label) registerEntity(node, source, file);
-      }
-      const fn = enclosingFunctionUnit(node);
-      if (fn) {
-        const entity = entitiesByAst.get(fn) ?? registerEntity(fn, source, file);
-        let marker;
-        if (ts.isThrowStatement(node) && node.expression) {
-          marker = findLiteral(node.expression);
-        } else if (isFaultCall(node)) {
-          marker = node.arguments[0] && findLiteral(node.arguments[0]);
-        } else if (isStandaloneErrorNew(node)) {
-          marker = node.arguments?.[0] && findLiteral(node.arguments[0]);
-        }
-        if (marker) {
-          const line = source.getLineAndCharacterOfPosition(node.getStart()).line + 1;
-          faults.push({
-            ...marker,
-            file,
-            line,
-            entity,
-            guardChain: collectGuardChain(node, fn),
-            exprGuards: collectExprGuards(node, fn),
-          });
-        }
-        if (ts.isNewExpression(node) && ts.isIdentifier(node.expression)) {
-          rawEdges.push({
-            caller: entity,
-            targetKey: `ctor:${node.expression.text}`,
-            argNodes: node.arguments ?? [],
-            guardChain: collectGuardChain(node, fn),
-            exprGuards: collectExprGuards(node, fn),
-          });
-        } else if (ts.isCallExpression(node)) {
-          if (ts.isIdentifier(node.expression)) {
-            rawEdges.push({
-              caller: entity,
-              targetKey: `fn:${node.expression.text}`,
-              argNodes: node.arguments,
-              guardChain: collectGuardChain(node, fn),
-              exprGuards: collectExprGuards(node, fn),
-            });
-          } else if (ts.isPropertyAccessExpression(node.expression) && ts.isIdentifier(node.expression.name)) {
-            const mName = node.expression.name.text;
-            const recv = node.expression.expression;
-            if (recv.kind === ts.SyntaxKind.ThisKeyword && entity.cls) {
-              rawEdges.push({
-                caller: entity,
-                targetKey: `method:${entity.cls}.${mName}`,
-                argNodes: node.arguments,
-                guardChain: collectGuardChain(node, fn),
-                exprGuards: collectExprGuards(node, fn),
-              });
-            } else if (ts.isIdentifier(recv)) {
-              rawEdges.push({
-                caller: entity,
-                targetKey: `method:${recv.text}.${mName}`,
-                argNodes: node.arguments,
-                guardChain: collectGuardChain(node, fn),
-                exprGuards: collectExprGuards(node, fn),
-              });
-            }
-          }
-        }
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(source);
-  }
-
-  const incoming = new Map();
-  for (const edge of rawEdges) {
-    for (const target of byName.get(edge.targetKey) ?? []) {
-      if (target === edge.caller) continue;
-      if (!incoming.has(target.id)) incoming.set(target.id, []);
-      incoming.get(target.id).push({
-        caller: edge.caller,
-        target,
-        argNodes: edge.argNodes ?? [],
-        guardChain: edge.guardChain,
-        exprGuards: edge.exprGuards ?? [],
-      });
-    }
-  }
-  return { faults, incoming, staticConsts, nonNullishFns };
-}
-
-function isStaticBoolOrUndefinedLiteral(node) {
-  const K = ts.SyntaxKind;
-  if (!node) return undefined;
-  if (node.kind === K.TrueKeyword) return "truthy";
-  if (node.kind === K.FalseKeyword) return "falsy";
-  if (node.kind === K.NullKeyword) return "nil";
-  if (ts.isIdentifier(node) && node.text === "undefined") return "nil";
-  if (ts.isStringLiteralLike(node)) return node.text ? "truthy" : "falsy";
-  if (ts.isNumericLiteral(node)) return Number(node.text) !== 0 ? "truthy" : "falsy";
-  if (ts.isArrayLiteralExpression(node) || ts.isObjectLiteralExpression(node)) return "truthy";
-  // Web-only runtime guards (`getPlatform().runtime === "web"`) are statically false in native Scriptw.
-  if (
-    ts.isBinaryExpression(node) &&
-    (node.operatorToken.kind === K.EqualsEqualsEqualsToken || node.operatorToken.kind === K.EqualsEqualsToken) &&
-    ts.isPropertyAccessExpression(node.left) &&
-    (node.left.name.text === "runtime" || node.left.name.text === "platform") &&
-    ts.isStringLiteralLike(node.right) &&
-    (node.right.text === "web" || node.right.text === "browser")
-  ) {
-    return "falsy";
-  }
-  return "dynamic";
-}
-
-function buildGameIndex(gameFiles) {
-  const named = new Set();
-  const bareCalls = new Set();
-  const bareCallbackRefs = new Set();
-  const methodCalls = new Set();
-  const nsCalls = new Set();
-  const constructed = new Set();
-  const optionKeys = new Set();
-  const optionValues = new Map(); // prop -> Set<"truthy"|"falsy"|"nil"|"dynamic">
-  const assignedProps = new Set();
-  const readProps = new Set();
-  const nonCallPropReads = new Set();
-  const callArgLiterals = new Map(); // targetKey -> Array<Map<prop, Set<kind>> | null>
-  const callSites = new Map(); // targetKey -> Array<Array<ts.Node>>
-  const fileAliases = new WeakMap(); // SourceFile -> Map<localName, origName>
-  const classBase = new Map(); // subclass -> direct base class name
-  const hasOwnCtor = new Set();
-
-  const noteOptionValue = (prop, kind) => {
-    optionKeys.add(prop);
-    if (!optionValues.has(prop)) optionValues.set(prop, new Set());
-    optionValues.get(prop).add(kind);
-  };
-
-  const addCallSite = (targetKey, args) => {
-    if (!callSites.has(targetKey)) callSites.set(targetKey, []);
-    callSites.get(targetKey).push([...(args ?? [])]);
-  };
-
-  const recordCallArgs = (targetKey, args) => {
-    if (!callArgLiterals.has(targetKey)) callArgLiterals.set(targetKey, []);
-    const slots = callArgLiterals.get(targetKey);
-    const maxSlots = Math.max(slots.length, args.length);
-    for (let i = 0; i < maxSlots; i++) {
-      if (i >= args.length) {
-        slots[i] = null;
-        continue;
-      }
-      if (slots[i] === null) continue;
-      const arg = args[i];
-      if (!arg || !ts.isObjectLiteralExpression(arg) || arg.properties.some((p) => ts.isSpreadAssignment(p))) {
-        slots[i] = null;
-        continue;
-      }
-      if (!slots[i]) slots[i] = new Map();
-      const map = slots[i];
-      for (const p of arg.properties) {
-        let name;
-        let kind;
-        if (ts.isPropertyAssignment(p) && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name))) {
-          name = p.name.text;
-          kind = isStaticBoolOrUndefinedLiteral(p.initializer);
-        } else if (ts.isShorthandPropertyAssignment(p)) {
-          name = p.name.text;
-          kind = "dynamic";
-        }
-        if (name) {
-          if (!map.has(name)) map.set(name, new Set());
-          map.get(name).add(kind);
-        }
-      }
-    }
-  };
-
-  for (const { file, text } of gameFiles) {
-    const isManifest = /[/\\]threenative\.config\.[cm]?[jt]sx?$/u.test(file);
-    const source = parseTs(file, text);
-    const aliases = new Map();
-    fileAliases.set(source, aliases);
-    const namespaces = new Set();
-    for (const st of source.statements) {
-      if (ts.isImportDeclaration(st) && st.importClause && !st.importClause.isTypeOnly) {
-        if (st.importClause.name) {
-          named.add(st.importClause.name.text);
-          aliases.set(st.importClause.name.text, st.importClause.name.text);
-        }
-        const nb = st.importClause.namedBindings;
-        if (nb && ts.isNamespaceImport(nb)) {
-          namespaces.add(nb.name.text);
-          named.add(nb.name.text);
-        } else if (nb && ts.isNamedImports(nb)) {
-          for (const el of nb.elements) {
-            if (el.isTypeOnly) continue;
-            const orig = (el.propertyName ?? el.name).text;
-            aliases.set(el.name.text, orig);
-            named.add(orig);
-            named.add(el.name.text);
-          }
-        }
-      }
-    }
-
-    const resolveName = (id) => aliases.get(id) ?? id;
-    const visit = (node) => {
-      if (ts.isImportDeclaration(node) || ts.isTypeNode(node) || ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) return;
-      if (ts.isClassLike(node) && node.name) {
-        const clsName = node.name.text;
-        for (const clause of node.heritageClauses ?? []) {
-          if (clause.token === ts.SyntaxKind.ExtendsKeyword && clause.types.length > 0) {
-            const ext = clause.types[0].expression;
-            const baseName = ts.isIdentifier(ext)
-              ? resolveName(ext.text)
-              : ts.isPropertyAccessExpression(ext) && ts.isIdentifier(ext.name)
-                ? ext.name.text
-                : undefined;
-            if (baseName) classBase.set(clsName, baseName);
-          }
-        }
-        if (node.members.some(ts.isConstructorDeclaration)) hasOwnCtor.add(clsName);
-      }
-      if (ts.isIdentifier(node)) {
-        named.add(node.text);
-        named.add(resolveName(node.text));
-      } else if (ts.isNewExpression(node)) {
-        let clsName;
-        if (ts.isIdentifier(node.expression)) clsName = resolveName(node.expression.text);
-        else if (ts.isPropertyAccessExpression(node.expression) && ts.isIdentifier(node.expression.name)) {
-          clsName = node.expression.name.text;
-        }
-        if (clsName) {
-          constructed.add(clsName);
-          if (!isManifest) {
-            recordCallArgs(`ctor:${clsName}`, node.arguments ?? []);
-            addCallSite(`ctor:${clsName}`, node.arguments ?? []);
-          }
-        }
-      } else if (ts.isCallExpression(node)) {
-        if (node.expression.kind === ts.SyntaxKind.SuperKeyword) {
-          const sub = enclosingClassLikeName(node);
-          const base = sub ? classBase.get(sub) : undefined;
-          if (base) {
-            constructed.add(base);
-            if (!isManifest) {
-              recordCallArgs(`ctor:${base}`, node.arguments ?? []);
-              addCallSite(`ctor:${base}`, node.arguments ?? []);
-            }
-          }
-        } else if (ts.isIdentifier(node.expression)) {
-          const resolvedFn = resolveName(node.expression.text);
-          bareCalls.add(node.expression.text);
-          bareCalls.add(resolvedFn);
-          if (!isManifest) {
-            recordCallArgs(`fn:${node.expression.text}`, node.arguments);
-            addCallSite(`fn:${node.expression.text}`, node.arguments);
-            if (resolvedFn !== node.expression.text) {
-              recordCallArgs(`fn:${resolvedFn}`, node.arguments);
-              addCallSite(`fn:${resolvedFn}`, node.arguments);
-            }
-          }
-        } else if (ts.isPropertyAccessExpression(node.expression) && ts.isIdentifier(node.expression.name)) {
-          const prop = node.expression.name.text;
-          methodCalls.add(prop);
-          if (ts.isIdentifier(node.expression.expression) && namespaces.has(node.expression.expression.text)) {
-            nsCalls.add(prop);
-            if (!isManifest) addCallSite(`fn:${prop}`, node.arguments);
-          }
-          if (!isManifest) {
-            recordCallArgs(`method:${prop}`, node.arguments);
-            addCallSite(`method:${prop}`, node.arguments);
-          }
-        }
-        for (const arg of node.arguments) {
-          if (ts.isIdentifier(arg) && aliases.has(arg.text)) {
-            const resolvedArg = resolveName(arg.text);
-            bareCalls.add(resolvedArg);
-            bareCallbackRefs.add(resolvedArg);
-          }
-        }
-      } else if (ts.isObjectLiteralExpression(node)) {
-        if (!isManifest) {
-          for (const p of node.properties) {
-            if (ts.isPropertyAssignment(p) && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name))) {
-              noteOptionValue(p.name.text, isStaticBoolOrUndefinedLiteral(p.initializer));
-            } else if (ts.isShorthandPropertyAssignment(p)) {
-              noteOptionValue(p.name.text, "dynamic");
-            }
-          }
-        }
-      } else if (
-        ts.isBinaryExpression(node) &&
-        node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-        ts.isPropertyAccessExpression(node.left) &&
-        ts.isIdentifier(node.left.name)
-      ) {
-        const prop = node.left.name.text;
-        assignedProps.add(prop);
-        if (!isManifest) noteOptionValue(prop, isStaticBoolOrUndefinedLiteral(node.right));
-      } else if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.name)) {
-        readProps.add(node.name.text);
-        const isDirectCallee = Boolean(
-          (ts.isCallExpression(node.parent) || ts.isNewExpression(node.parent)) && node.parent.expression === node,
-        );
-        if (!isDirectCallee) nonCallPropReads.add(node.name.text);
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(source);
-  }
-
-  // Forward inherited `new Sub(...)` calls to superclass constructors when Sub omits its own ctor.
-  for (const sub of classBase.keys()) {
-    if (!constructed.has(sub) || hasOwnCtor.has(sub)) continue;
-    const subSites = callSites.get(`ctor:${sub}`) ?? [];
-    const seenCls = new Set([sub]);
-    let cur = sub;
-    while (!hasOwnCtor.has(cur) && classBase.has(cur)) {
-      const base = classBase.get(cur);
-      if (seenCls.has(base)) break;
-      seenCls.add(base);
-      constructed.add(base);
-      for (const site of subSites) {
-        recordCallArgs(`ctor:${base}`, site);
-        addCallSite(`ctor:${base}`, site);
-      }
-      cur = base;
-    }
-  }
-
-  const contextAliases = {
-    KitContext: ["ctx", "context", "KitContext"],
-    KitRenderer: ["renderer", "KitRenderer"],
-    RawRenderer: ["renderer", "RawRenderer"],
-  };
-  const hasNamed = (name) => named.has(name) || (contextAliases[name]?.some((a) => named.has(a)) ?? false);
-
-  return {
-    named,
-    bareCalls,
-    bareCallbackRefs,
-    methodCalls,
-    nsCalls,
-    constructed,
-    optionKeys,
-    optionValues,
-    callArgLiterals,
-    callSites,
-    fileAliases,
-    assignedProps,
-    readProps,
-    nonCallPropReads,
-    hasNamed,
-    hasOptionKey: (k) => optionKeys.has(k),
-  };
-}
-
-function resolveVarDecl(name, fromNode, stopAtFn) {
-  const findBinding = (pattern) => {
-    if (!ts.isObjectBindingPattern(pattern)) return undefined;
-    for (const el of pattern.elements) {
-      if (ts.isIdentifier(el.name) && el.name.text === name) {
-        return el.propertyName && ts.isIdentifier(el.propertyName) ? el.propertyName.text : el.name.text;
-      }
-    }
-    return undefined;
-  };
-  for (let at = fromNode.parent; at; at = at.parent) {
-    if (ts.isBlock(at) || at === stopAtFn || ts.isSourceFile(at)) {
-      let found;
-      const scan = (n) => {
-        if (found !== undefined) return;
-        if (ts.isVariableDeclaration(n)) {
-          if (ts.isIdentifier(n.name) && n.name.text === name) {
-            found = { kind: "decl", decl: n };
-            return;
-          }
-          const prop = findBinding(n.name);
-          if (prop) {
-            found = { kind: "destructured", prop, init: n.initializer };
-            return;
-          }
-        }
-        if (n !== stopAtFn && ts.isFunctionLike(n)) return;
-        ts.forEachChild(n, scan);
-      };
-      scan(at.body ?? at);
-      if (found) return found;
-      if (ts.isFunctionLike(at)) {
-        for (let idx = 0; idx < at.parameters.length; idx++) {
-          const p = at.parameters[idx];
-          if (ts.isIdentifier(p.name) && p.name.text === name) return { kind: "param", name, index: idx };
-          const prop = findBinding(p.name);
-          if (prop) return { kind: "destructured", prop, paramIndex: idx };
-        }
-      }
-    }
-    if (at === stopAtFn) break;
-  }
-  return undefined;
-}
-
-const DERIVING_METHODS = new Set([
-  "at",
-  "find",
-  "findLast",
-  "filter",
-  "slice",
-  "map",
-  "flat",
-  "flatMap",
-  "concat",
-  "toSorted",
-  "toReversed",
-  "trim",
-  "toLowerCase",
-  "toUpperCase",
-  "split",
-]);
-
-function traceOptionProp(node, fromNode, stopAtFn, depth = 0) {
-  if (!node || depth > 5) return undefined;
-  if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node) || ts.isAsExpression(node)) {
-    return traceOptionProp(node.expression, fromNode, stopAtFn, depth + 1);
-  }
-  if (ts.isElementAccessExpression(node)) {
-    const opt = traceOptionProp(node.expression, fromNode, stopAtFn, depth + 1);
-    return opt ? { ...opt, derived: true } : undefined;
-  }
-  if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && ts.isIdentifier(node.expression.name)) {
-    if (DERIVING_METHODS.has(node.expression.name.text)) {
-      const opt = traceOptionProp(node.expression.expression, fromNode, stopAtFn, depth + 1);
-      return opt ? { ...opt, derived: true } : undefined;
-    }
-    if (node.arguments.length === 0) {
-      const parentOpt = traceOptionProp(node.expression, fromNode, stopAtFn, depth + 1);
-      if (parentOpt) return { ...parentOpt, derived: true };
-    }
-  }
-  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) {
-    const opt = traceOptionProp(node.left, fromNode, stopAtFn, depth + 1);
-    if (!opt) return undefined;
-    const defLit = ts.isStringLiteralLike(node.right) ? node.right.text : isStaticBoolOrUndefinedLiteral(node.right);
-    const defaultEmptyArray = ts.isArrayLiteralExpression(node.right) && node.right.elements.length === 0;
-    return { ...opt, defaultVal: defLit, defaultEmptyArray: opt.defaultEmptyArray || defaultEmptyArray };
-  }
-  if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.name)) {
-    const prop = node.name.text;
-    const root = node.expression;
-    if (root.kind === ts.SyntaxKind.ThisKeyword) return { prop };
-    if (ts.isPropertyAccessExpression(root) && root.expression.kind === ts.SyntaxKind.ThisKeyword) {
-      if (prop === "length") return { prop: root.name.text, derived: true };
-      return { prop };
-    }
-    if (ts.isPropertyAccessExpression(root) || ts.isElementAccessExpression(root) || ts.isCallExpression(root)) {
-      const parentOpt = traceOptionProp(root, fromNode, stopAtFn, depth + 1);
-      if (parentOpt) return { ...parentOpt, derived: true };
-    }
-    if (ts.isIdentifier(root)) {
-      const resolved = resolveVarDecl(root.text, fromNode, stopAtFn);
-      if (!resolved) return { prop };
-      if (resolved.kind === "param") return { prop, paramIndex: resolved.index };
-      if (resolved.kind === "destructured") return { prop: resolved.prop, derived: true, paramIndex: resolved.paramIndex };
-      if (resolved.kind === "decl" && resolved.decl.initializer) {
-        const init = resolved.decl.initializer;
-        if (ts.isIdentifier(init)) {
-          const initRes = resolveVarDecl(init.text, resolved.decl, stopAtFn);
-          if (!initRes) return { prop };
-          if (initRes.kind === "param") return { prop, paramIndex: initRes.index };
-          const parentOpt = traceOptionProp(init, resolved.decl, stopAtFn, depth + 1);
-          if (parentOpt) return { ...parentOpt, derived: true };
-          return { prop };
-        }
-        if (ts.isPropertyAccessExpression(init) && init.expression.kind === ts.SyntaxKind.ThisKeyword) {
-          return { prop };
-        }
-        const parentOpt = traceOptionProp(init, resolved.decl, stopAtFn, depth + 1);
-        if (parentOpt) return { ...parentOpt, derived: true };
-      }
-    }
-  }
-  if (ts.isIdentifier(node)) {
-    const resolved = resolveVarDecl(node.text, fromNode, stopAtFn);
-    if (resolved?.kind === "destructured") return { prop: resolved.prop, paramIndex: resolved.paramIndex };
-    if (resolved?.kind === "decl" && resolved.decl.initializer) {
-      return traceOptionProp(resolved.decl.initializer, resolved.decl, stopAtFn, depth + 1);
-    }
-  }
-  return undefined;
-}
-
-function optionLookup(opt, gameIndex, entityScope) {
-  const scopedMap = opt.paramIndex !== undefined ? entityScope?.[opt.paramIndex] : undefined;
-  if (scopedMap instanceof Map) {
-    return {
-      hasKey: (p) => scopedMap.has(p),
-      getVals: (p) => scopedMap.get(p),
-    };
-  }
-  return {
-    hasKey: (p) => gameIndex.hasOptionKey(p),
-    getVals: (p) => gameIndex.optionValues.get(p),
-  };
-}
-
-const combineAnd = (a, b) => {
-  if (a === "unreachable" || b === "unreachable") return "unreachable";
-  if (a === "true" && b === "true") return "true";
-  return "conditional";
-};
-
-const combineOr = (a, b) => {
-  if (a === "true" || b === "true") return "true";
-  if (a === "unreachable" && b === "unreachable") return "unreachable";
-  return "conditional";
-};
-
-function arrayGuardState(arrayName, stopAtFn, gameIndex, paramBindings, entityScope) {
-  let sawPush = false;
-  let allPushesUnreachable = true;
-  let init;
-  const scan = (n) => {
-    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === arrayName && n.initializer && !init) {
-      init = n.initializer;
-    }
-    if (
-      ts.isCallExpression(n) &&
-      ts.isPropertyAccessExpression(n.expression) &&
-      ts.isIdentifier(n.expression.expression) &&
-      n.expression.expression.text === arrayName &&
-      n.expression.name.text === "push"
-    ) {
-      sawPush = true;
-      const pushRes = evaluateGuardChain(collectGuardChain(n, stopAtFn), stopAtFn, gameIndex, paramBindings, entityScope);
-      if (pushRes !== "unreachable") allPushesUnreachable = false;
-    }
-    if (n !== stopAtFn && ts.isFunctionLike(n) && !isIIFE(n)) return;
-    ts.forEachChild(n, scan);
-  };
-  scan(stopAtFn.body ?? stopAtFn);
-  if (sawPush && allPushesUnreachable && !init) return "unreachable";
-  if (init) {
-    let base = init;
-    while (
-      ts.isCallExpression(base) &&
-      ts.isPropertyAccessExpression(base.expression) &&
-      base.expression.name.text === "filter"
-    ) {
-      base = base.expression.expression;
-    }
-    if (ts.isArrayLiteralExpression(base)) {
-      if (base.elements.length === 0) return sawPush && allPushesUnreachable ? "unreachable" : "conditional";
-      let allElementsEmpty = true;
-      for (const el of base.elements) {
-        if (ts.isConditionalExpression(el)) {
-          const falseEmpty = ["falsy", "nil"].includes(isStaticBoolOrUndefinedLiteral(el.whenFalse));
-          if (!falseEmpty || evaluateExprGuard(el.condition, false, el, stopAtFn, gameIndex, 0, paramBindings, entityScope) !== "unreachable") {
-            allElementsEmpty = false;
-            break;
-          }
-        } else {
-          allElementsEmpty = false;
-          break;
-        }
-      }
-      if (allElementsEmpty && (!sawPush || allPushesUnreachable)) return "unreachable";
-    }
-  }
-  return "conditional";
-}
-
-const SYNTHETIC_NIL = Object.freeze({ __syntheticNil: true });
-
-function resolveConstVarInit(name, fromNode, stopAtFn) {
-  for (let at = fromNode?.parent; at; at = at.parent) {
-    if (ts.isBlock(at) || at === stopAtFn || ts.isSourceFile(at)) {
-      let found;
-      const scan = (n) => {
-        if (found !== undefined) return;
-        if (ts.isVariableDeclarationList(n) && (n.flags & ts.NodeFlags.Const) !== 0) {
-          for (const d of n.declarations) {
-            if (ts.isIdentifier(d.name) && d.name.text === name && d.initializer) {
-              found = d.initializer;
-              return;
-            }
-          }
-        }
-        if (n !== at && ts.isFunctionLike(n)) return;
-        ts.forEachChild(n, scan);
-      };
-      scan(at);
-      if (found) return found;
-    }
-    if (at === stopAtFn) break;
-  }
-  return undefined;
-}
-
-function truthyStateOf(res) {
-  if (!res) return "dynamic";
-  if (res.kind === "str") return res.val.length > 0 ? "truthy" : "falsy";
-  if (res.kind === "num") return res.val !== 0 && !Number.isNaN(res.val) ? "truthy" : "falsy";
-  if (res.kind === "bool") return res.val ? "truthy" : "falsy";
-  if (res.kind === "nil") return "falsy";
-  if (res.kind === "obj") return "truthy";
-  return "dynamic";
-}
-
-function eqStateOf(l, r, strict) {
-  if (!l || !r || l.kind === "dynamic" || r.kind === "dynamic") return undefined;
-  if (l.kind === "nil") {
-    if (r.kind !== "nil") return false;
-    if (!strict) return true;
-    return l.exact && r.exact ? l.exact === r.exact : undefined;
-  }
-  if (r.kind === "nil") return false;
-  if (l.kind === r.kind && (l.kind === "str" || l.kind === "num" || l.kind === "bool")) {
-    return l.val === r.val;
-  }
-  if (strict && l.kind !== r.kind && l.kind !== "nonnil" && r.kind !== "nonnil") return false;
-  return undefined;
-}
-
-function resolveValue(node, paramEnv, shimIndex, gameIndex, depth = 0) {
-  if (!node || depth > 10) return { kind: "dynamic" };
-  if (node === SYNTHETIC_NIL) return { kind: "nil", exact: "undef", bound: true };
-  let cur = node;
-  while (cur && (ts.isParenthesizedExpression(cur) || ts.isAsExpression(cur) || ts.isNonNullExpression(cur))) {
-    cur = cur.expression;
-  }
-  if (!cur) return { kind: "dynamic" };
-  const K = ts.SyntaxKind;
-  if (cur.kind === K.TrueKeyword) return { kind: "bool", val: true };
-  if (cur.kind === K.FalseKeyword) return { kind: "bool", val: false };
-  if (cur.kind === K.NullKeyword) return { kind: "nil", exact: "null" };
-  if (ts.isStringLiteralLike(cur)) return { kind: "str", val: cur.text };
-  if (ts.isNumericLiteral(cur)) return { kind: "num", val: Number(cur.text) };
-  if (ts.isObjectLiteralExpression(cur) || ts.isArrayLiteralExpression(cur)) {
-    return { kind: "obj", node: cur, env: paramEnv };
-  }
-  if (ts.isNewExpression(cur)) return { kind: "obj", node: cur, env: paramEnv };
-  if (ts.isIdentifier(cur)) {
-    if (paramEnv?.map?.has(cur.text)) {
-      const bound = paramEnv.map.get(cur.text);
-      const inner = resolveValue(bound.node, bound.env, shimIndex, gameIndex, depth + 1);
-      return { ...inner, bound: true };
-    }
-    if (cur.text === "undefined") return { kind: "nil", exact: "undef" };
-    const init = resolveConstVarInit(cur.text, cur, paramEnv?.fn);
-    if (init) return resolveValue(init, paramEnv, shimIndex, gameIndex, depth + 1);
-    return { kind: "dynamic" };
-  }
-  if (ts.isPropertyAccessExpression(cur) && ts.isIdentifier(cur.name)) {
-    if (ts.isIdentifier(cur.expression)) {
-      const sf = cur.getSourceFile?.();
-      const origCls = (sf && gameIndex?.fileAliases?.get(sf)?.get(cur.expression.text)) ?? cur.expression.text;
-      const staticInit = shimIndex?.staticConsts?.get(`${origCls}.${cur.name.text}`);
-      if (staticInit) return resolveValue(staticInit, undefined, shimIndex, gameIndex, depth + 1);
-    }
-    const base = resolveValue(cur.expression, paramEnv, shimIndex, gameIndex, depth + 1);
-    if (base.kind === "nil" && cur.questionDotToken) return { kind: "nil", exact: "undef", bound: true };
-    if (base.kind === "obj" && base.node && ts.isObjectLiteralExpression(base.node)) {
-      for (const p of base.node.properties) {
-        if (ts.isPropertyAssignment(p) && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) && p.name.text === cur.name.text) {
-          const propVal = resolveValue(p.initializer, base.env, shimIndex, gameIndex, depth + 1);
-          return { ...propVal, bound: true };
-        }
-        if (ts.isShorthandPropertyAssignment(p) && p.name.text === cur.name.text) {
-          const propVal = resolveValue(p.name, base.env, shimIndex, gameIndex, depth + 1);
-          return { ...propVal, bound: true };
-        }
-      }
-      if (!base.node.properties.some(ts.isSpreadAssignment)) return { kind: "nil", exact: "undef", bound: true };
-    }
-    return { kind: "dynamic" };
-  }
-  if (ts.isConditionalExpression(cur)) {
-    const cond = evaluateExprGuard(cur.condition, false, cur, paramEnv?.fn, gameIndex, depth + 1, paramEnv, undefined, shimIndex);
-    if (cond === "true") return resolveValue(cur.whenTrue, paramEnv, shimIndex, gameIndex, depth + 1);
-    if (cond === "unreachable") return resolveValue(cur.whenFalse, paramEnv, shimIndex, gameIndex, depth + 1);
-    return { kind: "dynamic" };
-  }
-  if (ts.isCallExpression(cur)) {
-    const callee = ts.isIdentifier(cur.expression)
-      ? cur.expression.text
-      : ts.isPropertyAccessExpression(cur.expression) && ts.isIdentifier(cur.expression.name)
-        ? cur.expression.name.text
-        : undefined;
-    if (callee && shimIndex?.nonNullishFns?.has(callee)) return { kind: "nonnil", bound: true };
-  }
-  return { kind: "dynamic" };
-}
-
-function evaluateExprGuard(expr, inElse, atNode, stopAtFn, gameIndex, depth = 0, paramEnv = undefined, entityScope = undefined, shimIndex = undefined) {
-  if (!expr || depth > 8) return "conditional";
-  const K = ts.SyntaxKind;
-  if (ts.isParenthesizedExpression(expr)) {
-    return evaluateExprGuard(expr.expression, inElse, atNode, stopAtFn, gameIndex, depth + 1, paramEnv, entityScope, shimIndex);
-  }
-  if (ts.isPrefixUnaryExpression(expr) && expr.operator === K.ExclamationToken) {
-    return evaluateExprGuard(expr.operand, !inElse, atNode, stopAtFn, gameIndex, depth + 1, paramEnv, entityScope, shimIndex);
-  }
-  const lit = isStaticBoolOrUndefinedLiteral(expr);
-  if (lit !== "dynamic") {
-    const holds = (lit === "truthy") !== inElse;
-    return holds ? "true" : "unreachable";
-  }
-  if (ts.isBinaryExpression(expr)) {
-    const op = expr.operatorToken.kind;
-    if (op === K.AmpersandAmpersandToken) {
-      return inElse
-        ? combineOr(
-            evaluateExprGuard(expr.left, true, atNode, stopAtFn, gameIndex, depth + 1, paramEnv, entityScope, shimIndex),
-            evaluateExprGuard(expr.right, true, atNode, stopAtFn, gameIndex, depth + 1, paramEnv, entityScope, shimIndex),
-          )
-        : combineAnd(
-            evaluateExprGuard(expr.left, false, atNode, stopAtFn, gameIndex, depth + 1, paramEnv, entityScope, shimIndex),
-            evaluateExprGuard(expr.right, false, atNode, stopAtFn, gameIndex, depth + 1, paramEnv, entityScope, shimIndex),
-          );
-    }
-    if (op === K.BarBarToken) {
-      return inElse
-        ? combineAnd(
-            evaluateExprGuard(expr.left, true, atNode, stopAtFn, gameIndex, depth + 1, paramEnv, entityScope, shimIndex),
-            evaluateExprGuard(expr.right, true, atNode, stopAtFn, gameIndex, depth + 1, paramEnv, entityScope, shimIndex),
-          )
-        : combineOr(
-            evaluateExprGuard(expr.left, false, atNode, stopAtFn, gameIndex, depth + 1, paramEnv, entityScope, shimIndex),
-            evaluateExprGuard(expr.right, false, atNode, stopAtFn, gameIndex, depth + 1, paramEnv, entityScope, shimIndex),
-          );
-    }
-    const isEq = op === K.EqualsEqualsEqualsToken || op === K.EqualsEqualsToken;
-    const isNeq = op === K.ExclamationEqualsEqualsToken || op === K.ExclamationEqualsToken;
-    if (isEq || isNeq) {
-      const strict = op === K.EqualsEqualsEqualsToken || op === K.ExclamationEqualsEqualsToken;
-      const resL = resolveValue(expr.left, paramEnv, shimIndex, gameIndex, depth + 1);
-      const resR = resolveValue(expr.right, paramEnv, shimIndex, gameIndex, depth + 1);
-      const eq = eqStateOf(resL, resR, strict);
-      if (eq !== undefined) {
-        const holds = (isEq ? eq : !eq) !== inElse;
-        return holds ? "true" : "unreachable";
-      }
-      const checkNil = (n) => n.kind === K.NullKeyword || (ts.isIdentifier(n) && n.text === "undefined");
-      const targetNode = checkNil(expr.right) ? expr.left : checkNil(expr.left) ? expr.right : undefined;
-      if (targetNode) {
-        const wantAbsence = inElse ? isNeq : isEq;
-        const opt = traceOptionProp(targetNode, atNode, stopAtFn);
-        if (opt) {
-          const lookup = optionLookup(opt, gameIndex, entityScope);
-          const passed = lookup.hasKey(opt.prop);
-          if (!wantAbsence) return opt.derived ? (passed ? "conditional" : "unreachable") : (passed ? "true" : "unreachable");
-          if (!passed) return "true";
-          if (opt.derived) return "conditional";
-          const vals = lookup.getVals(opt.prop);
-          if (vals && ![...vals].some((v) => v === "nil" || v === "dynamic")) return "unreachable";
-          return "conditional";
-        }
-        return "conditional";
-      }
-      // Value comparison (e.g. `aaMode === "fxaa"` or `skipped.length > 0`)
-      const litR = resR.kind === "str" ? resR.val : isStaticBoolOrUndefinedLiteral(expr.right);
-      const litL = resL.kind === "str" ? resL.val : isStaticBoolOrUndefinedLiteral(expr.left);
-      const optL = traceOptionProp(expr.left, atNode, stopAtFn);
-      const optR = traceOptionProp(expr.right, atNode, stopAtFn);
-      const opt = optL ?? optR;
-      const cmpVal = optL ? litR : litL;
-      if (opt) {
-        const lookup = optionLookup(opt, gameIndex, entityScope);
-        if (!lookup.hasKey(opt.prop)) {
-          if (isEq && !inElse && opt.defaultVal !== undefined && cmpVal !== "dynamic") {
-            return opt.defaultVal === cmpVal ? "true" : "unreachable";
-          }
-          if (isEq && !inElse && opt.defaultVal === undefined) return "unreachable";
-        }
-        return "conditional";
-      }
-    }
-    if (
-      (op === K.GreaterThanToken || op === K.GreaterThanEqualsToken) &&
-      ts.isPropertyAccessExpression(expr.left) &&
-      expr.left.name.text === "length" &&
-      ts.isNumericLiteral(expr.right) &&
-      Number(expr.right.text) >= (op === K.GreaterThanEqualsToken ? 1 : 0)
-    ) {
-      if (!inElse) {
-        if (ts.isIdentifier(expr.left.expression)) {
-          const arrState = arrayGuardState(expr.left.expression.text, stopAtFn, gameIndex, paramEnv, entityScope);
-          if (arrState === "unreachable") return "unreachable";
-          const opt = traceOptionProp(expr.left.expression, atNode, stopAtFn);
-          if (opt?.defaultEmptyArray && !optionLookup(opt, gameIndex, entityScope).hasKey(opt.prop)) return "unreachable";
-        }
-        const opt = traceOptionProp(expr.left, atNode, stopAtFn);
-        if (opt?.defaultEmptyArray && !optionLookup(opt, gameIndex, entityScope).hasKey(opt.prop)) return "unreachable";
-      }
-    }
-    return "conditional";
-  }
-  if (paramEnv && (ts.isIdentifier(expr) || ts.isPropertyAccessExpression(expr))) {
-    const resolved = resolveValue(expr, paramEnv, shimIndex, gameIndex, depth + 1);
-    const t = truthyStateOf(resolved);
-    if (t !== "dynamic") {
-      const holds = (t === "truthy") !== inElse;
-      return holds ? "true" : "unreachable";
-    }
-  }
-  const opt = traceOptionProp(expr, atNode, stopAtFn);
-  if (opt) {
-    const lookup = optionLookup(opt, gameIndex, entityScope);
-    const passed = lookup.hasKey(opt.prop);
-    if (!inElse) {
-      if (!passed) return "unreachable";
-      if (opt.derived) return "conditional";
-      const vals = lookup.getVals(opt.prop);
-      if (vals && ![...vals].some((v) => v === "truthy" || v === "dynamic")) return "unreachable";
-      return "true";
-    }
-    if (!passed) return "true";
-    if (opt.derived) return "conditional";
-    const vals = lookup.getVals(opt.prop);
-    if (vals && ![...vals].some((v) => v === "falsy" || v === "nil" || v === "dynamic")) return "unreachable";
-    return "conditional";
-  }
-  if (ts.isPropertyAccessExpression(expr) && expr.name.text === "length" && ts.isIdentifier(expr.expression) && !inElse) {
-    return arrayGuardState(expr.expression.text, stopAtFn, gameIndex, paramEnv, entityScope);
-  }
-  return "conditional";
-}
-
-function evaluateGuardChain(chain, stopAtFn, gameIndex, paramEnv = undefined, entityScope = undefined, shimIndex = undefined) {
-  let state = "true";
-  for (const link of chain) {
-    state = combineAnd(state, evaluateExprGuard(link.ifStmt.expression, link.inElse, link.ifStmt, stopAtFn, gameIndex, 0, paramEnv, entityScope, shimIndex));
-    if (state === "unreachable") return "unreachable";
-  }
-  return state;
-}
-
-function evaluateExprGuards(exprGuards, stopAtFn, gameIndex, paramEnv, entityScope, shimIndex) {
-  let state = "true";
-  for (const g of exprGuards ?? []) {
-    if (g.kind === "nil") {
-      const resolved = resolveValue(g.expr, paramEnv, shimIndex, gameIndex);
-      let nilState = "conditional";
-      if (resolved.kind === "nil") nilState = "true";
-      else if (resolved.kind !== "dynamic") nilState = "unreachable";
-      state = combineAnd(state, nilState);
-    } else {
-      state = combineAnd(state, evaluateExprGuard(g.expr, g.kind === "falsy", g.atNode, stopAtFn, gameIndex, 0, paramEnv, entityScope, shimIndex));
-    }
-    if (state === "unreachable") return "unreachable";
-  }
-  return state;
-}
-
-function scopedOptionsForEntity(entity, gameIndex) {
-  if (entity.kind === "ctor" && entity.cls) return gameIndex.callArgLiterals.get(`ctor:${entity.cls}`);
-  if (entity.kind === "method" && entity.method) return gameIndex.callArgLiterals.get(`method:${entity.method}`);
-  if (entity.fnName) return gameIndex.callArgLiterals.get(`fn:${entity.fnName}`);
-  return undefined;
-}
-
-function directCallSitesForEntity(entity, gameIndex) {
-  if (entity.kind === "ctor" && entity.cls) {
-    return { sites: gameIndex.callSites.get(`ctor:${entity.cls}`), exact: true };
-  }
-  if (entity.kind === "method" && entity.method) {
-    return {
-      sites: gameIndex.callSites.get(`method:${entity.method}`),
-      exact: !gameIndex.nonCallPropReads.has(entity.method),
-    };
-  }
-  if (entity.fnName) {
-    return {
-      sites: gameIndex.callSites.get(`fn:${entity.fnName}`),
-      exact: !gameIndex.bareCallbackRefs.has(entity.fnName) && !gameIndex.nonCallPropReads.has(entity.fnName),
-    };
-  }
-  return { sites: undefined, exact: false };
-}
-
-function directEntityReach(entity, gameIndex) {
-  if (entity.kind === "ctor") return Boolean(entity.cls && gameIndex.constructed.has(entity.cls));
-  if (entity.kind === "setter") {
-    return Boolean(entity.cls && gameIndex.hasNamed(entity.cls) && (gameIndex.assignedProps.has(entity.method) || gameIndex.optionKeys.has(entity.method)));
-  }
-  if (entity.kind === "getter") {
-    return Boolean(entity.cls && gameIndex.hasNamed(entity.cls) && gameIndex.readProps.has(entity.method));
-  }
-  if (entity.kind === "method" && entity.cls) {
-    return gameIndex.hasNamed(entity.cls) && (gameIndex.methodCalls.has(entity.method) || gameIndex.nsCalls.has(entity.method));
-  }
-  if (entity.fnName) {
-    return gameIndex.bareCalls.has(entity.fnName) || gameIndex.nsCalls.has(entity.fnName);
-  }
-  return false;
-}
-
-function bindParamEnv(fn, argNodes, parentEnv = undefined) {
-  if (!fn?.parameters?.length) return undefined;
-  const map = new Map();
-  for (let i = 0; i < fn.parameters.length; i++) {
-    const p = fn.parameters[i];
-    if (!ts.isIdentifier(p.name)) continue;
-    if (argNodes && i < argNodes.length) {
-      const raw = argNodes[i];
-      const explicitUndef = Boolean(raw && ts.isIdentifier(raw) && raw.text === "undefined");
-      map.set(p.name.text, { node: explicitUndef && p.initializer ? p.initializer : raw, env: parentEnv });
-    } else if (p.initializer) {
-      map.set(p.name.text, { node: p.initializer, env: undefined });
-    } else {
-      map.set(p.name.text, { node: SYNTHETIC_NIL, env: undefined });
-    }
-  }
-  return map.size ? { fn, map, parent: parentEnv } : undefined;
-}
-
-function evaluatePath(startEnv, pathEdges, fault, shimIndex, gameIndex, startScope = undefined) {
-  let state = "true";
-  let env = startEnv;
-  let scope = startScope;
-  for (const edge of pathEdges) {
-    state = combineAnd(state, evaluateGuardChain(edge.guardChain, edge.caller.fn, gameIndex, env, scope, shimIndex));
-    if (state === "unreachable") return "unreachable";
-    state = combineAnd(state, evaluateExprGuards(edge.exprGuards, edge.caller.fn, gameIndex, env, scope, shimIndex));
-    if (state === "unreachable") return "unreachable";
-    env = bindParamEnv(edge.target.fn, edge.argNodes, env);
-    scope = undefined;
-  }
-  state = combineAnd(state, evaluateGuardChain(fault.guardChain, fault.entity.fn, gameIndex, env, scope, shimIndex));
-  if (state === "unreachable") return "unreachable";
-  return combineAnd(state, evaluateExprGuards(fault.exprGuards, fault.entity.fn, gameIndex, env, scope, shimIndex));
-}
-
-function evaluateDirectEntry(entryEntity, pathEdges, fault, shimIndex, gameIndex) {
-  const scope = scopedOptionsForEntity(entryEntity, gameIndex);
-  const { sites, exact } = directCallSitesForEntity(entryEntity, gameIndex);
-  if (exact && sites && sites.length > 0) {
-    let worst = "unreachable";
-    for (const siteArgs of sites) {
-      const startEnv = bindParamEnv(entryEntity.fn, siteArgs, undefined);
-      const outcome = evaluatePath(startEnv, pathEdges, fault, shimIndex, gameIndex, scope);
-      if (outcome === "true") return "true";
-      if (outcome === "conditional") worst = "conditional";
-    }
-    return worst;
-  }
-  return evaluatePath(undefined, pathEdges, fault, shimIndex, gameIndex, scope);
-}
-
-function evaluateFaultReachability(fault, shimIndex, gameIndex) {
-  if (directEntityReach(fault.entity, gameIndex)) {
-    const directState = evaluateDirectEntry(fault.entity, [], fault, shimIndex, gameIndex);
-    if (directState !== "unreachable") return directState === "conditional" ? "conditional" : true;
-  }
-
-  // Intra-shim BFS backward along incoming calls, evaluating concrete call-chain environments.
-  const queue = [{ entity: fault.entity, pathEdges: [], pathIds: new Set([fault.entity.id]), depth: 0 }];
-  let result = false;
-  let steps = 0;
-  while (queue.length > 0 && steps < 256) {
-    const cur = queue.shift();
-    steps++;
-    if (cur.depth >= 8) continue;
-    for (const edge of shimIndex.incoming.get(cur.entity.id) ?? []) {
-      if (cur.pathIds.has(edge.caller.id)) continue;
-      const newPath = [edge, ...cur.pathEdges];
-      const callerDirect = directEntityReach(edge.caller, gameIndex);
-      if (callerDirect) {
-        const directState = evaluateDirectEntry(edge.caller, newPath, fault, shimIndex, gameIndex);
-        if (directState === "true") return true;
-        if (directState === "conditional") result = "conditional";
-      }
-      const openState = evaluatePath(undefined, newPath, fault, shimIndex, gameIndex, undefined);
-      if (openState === "unreachable") continue;
-      const nextIds = new Set(cur.pathIds);
-      nextIds.add(edge.caller.id);
-      queue.push({ entity: edge.caller, pathEdges: newPath, pathIds: nextIds, depth: cur.depth + 1 });
-    }
-  }
-  return result;
-}
-
 const ENGINE_SUBCLASS_TYPES = new Set([
   "Mesh",
   "SkinnedMesh",
@@ -1728,9 +466,21 @@ function extractTargetSubclassName(typeNode) {
 
 const unwrapExpr = (node) => {
   let cur = node;
-  while (cur && (ts.isParenthesizedExpression(cur) || ts.isAsExpression(cur))) cur = cur.expression;
+  while (cur && (ts.isParenthesizedExpression(cur) || ts.isAsExpression(cur) || ts.isTypeAssertionExpression(cur)))
+    cur = cur.expression;
   return cur;
 };
+
+function exprPath(node) {
+  const cur = unwrapExpr(node);
+  if (!cur) return undefined;
+  if (ts.isIdentifier(cur)) return cur.text;
+  if (ts.isPropertyAccessExpression(cur)) {
+    const base = exprPath(cur.expression);
+    return base ? `${base}.${cur.name.text}` : undefined;
+  }
+  return undefined;
+}
 
 function matchesInstanceof(expr, varName, className, negated) {
   const K = ts.SyntaxKind;
@@ -1742,7 +492,7 @@ function matchesInstanceof(expr, varName, className, negated) {
   if (ts.isBinaryExpression(expr)) {
     const op = expr.operatorToken.kind;
     if (!negated && op === K.InstanceOfKeyword) {
-      return ts.isIdentifier(expr.left) && expr.left.text === varName && ts.isIdentifier(expr.right) && expr.right.text === className;
+      return exprPath(expr.left) === varName && ts.isIdentifier(expr.right) && expr.right.text === className;
     }
     if (!negated && op === K.AmpersandAmpersandToken) {
       return matchesInstanceof(expr.left, varName, className, false) || matchesInstanceof(expr.right, varName, className, false);
@@ -1831,10 +581,10 @@ export function crashHoles(gameFiles) {
   for (const { file, text } of gameFiles) {
     const source = parseTs(file, text);
     const visit = (node) => {
-      if (ts.isAsExpression(node)) {
+      if (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) {
         const cls = extractTargetSubclassName(node.type);
-        const base = unwrapExpr(node.expression);
-        if (cls && ts.isIdentifier(base) && !hasDominatingInstanceof(node, base.text, cls)) {
+        const basePath = exprPath(node.expression);
+        if (cls && basePath && !hasDominatingInstanceof(node, basePath, cls)) {
           let aliasName;
           let p = node.parent;
           while (p && ts.isParenthesizedExpression(p)) p = p.parent;
@@ -1843,7 +593,7 @@ export function crashHoles(gameFiles) {
           const trav = traverseCallbackParam(node);
           const reason = probe
             ? `checked via .${probe} without instanceof ${cls}`
-            : trav && trav.param === base.text
+            : trav && trav.param === basePath
               ? `inside traverse without instanceof ${cls}`
               : undefined;
           if (reason) {
@@ -1856,7 +606,7 @@ export function crashHoles(gameFiles) {
                 stage: "crash",
                 code: "TN_SCRIPTW_UNSAFE_DOWNCAST",
                 where: `${local(file)}:${line}`,
-                detail: `${base.text} as ${cls} (${reason})`,
+                detail: `${basePath} as ${cls} (${reason})`,
               });
             }
           }
@@ -1943,7 +693,7 @@ export function llvmIrHolesFromText(text) {
 /** Stream-scan emitted LLVM IR (`entry.ll`) in O(1) memory for static crash vectors. */
 export async function llvmIrHoles(filePath) {
   const scanner = createLlvmIrScanner();
-  const rl = createInterface({ input: createReadStream(filePath, { encoding: "utf8" }), crlfDelay: Infinity });
+  const rl = createInterface({ input: createReadStream(filePath, { encoding: "utf8" }), crlfDelay: Number.POSITIVE_INFINITY });
   for await (const line of rl) scanner.feed(line);
   return scanner.finish();
 }

@@ -38,14 +38,18 @@ export async function packageHud(sourceGame) {
         throw new Error("TN_HUD_UNSUPPORTED separate native UI");
       const {stageHud}=await import("./hud.mjs");
       // V8 loads no web view for a native renderer, so its UI never announces ready.
-      return (out,game)=>({...stageHud(out,game,true),web:false});
+      const fn=(out,game)=>({...stageHud(out,game,true),web:false});
+      fn.web=false;
+      return fn;
     }
     return undefined;
   }
   // A game without a separate UI tree (Omaha's page shell) has no HUD to stage.
   if(!existsSync(join(root,"src/ui"))&&!existsSync(join(root,"src/ui-css")))return undefined;
   const {stageHud}=await import("./hud.mjs");
-  return (out,game)=>({...stageHud(out,game,existsSync(join(root,"src/ui/GameUi.tsx"))||existsSync(join(root,"src/ui-css/GameUi.tsx"))),web:true});
+  const fn=(out,game)=>({...stageHud(out,game,existsSync(join(root,"src/ui/GameUi.tsx"))||existsSync(join(root,"src/ui-css/GameUi.tsx"))),web:true});
+  fn.web=true;
+  return fn;
 }
 
 // The V8 desktop package reads the cook's output (meshopt, quantized, flattened), never the

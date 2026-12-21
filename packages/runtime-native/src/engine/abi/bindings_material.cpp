@@ -21,6 +21,7 @@
 #include "engine/scene/texture.h"
 #include "engine/shader/standard.h"
 
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <memory>
@@ -333,6 +334,19 @@ void registerTypeFields(ClassBinding& b, MaterialType type) {
         as<Material>(self)->clearcoatNormalScale.copy(store.ref<Vector2>(v, "Vector2"));
         as<Material>(self)->needsUpdate();
     };
+    // Scriptw's live Vector2 reads and writes each component through the owner.
+    for (bool x : {true, false}) {
+        const char* path = x ? "clearcoatNormalScale.x" : "clearcoatNormalScale.y";
+        b.getters[path] = [x](void* self) {
+            const auto& scale = as<Material>(self)->clearcoatNormalScale;
+            return Value::of(x ? scale.x : scale.y);
+        };
+        b.setters[path] = [x](void* self, const Value& value) {
+            auto& material = *as<Material>(self);
+            (x ? material.clearcoatNormalScale.x : material.clearcoatNormalScale.y) = number(value);
+            material.needsUpdate();
+        };
+    }
     materialNumber(b, "sheen", &Material::sheen);
     materialNumber(b, "transmission", &Material::transmission);
     materialNumber(b, "iridescence", &Material::iridescence);
@@ -754,6 +768,15 @@ void registerLightShadow(ClassBinding& b, bool spot) {
     fixedMember(b, "matrix", [](void* self, const Args&, Store& store) {
         return memberAlias(store, self, as<LightShadow>(self)->matrix, "Matrix4");
     });
+    b.getters["matrix.elements"] = [](void* self) {
+        const auto& m = as<LightShadow>(self)->matrix.elements;
+        return Value::list(std::vector<double>(m.begin(), m.end()));
+    };
+    b.setters["matrix.elements"] = [](void* self, const Value& v) {
+        const std::vector<double> values = numbersOf(v);
+        if (values.size() != 16) throw Unsupported{"matrix.elements needs sixteen numbers"};
+        std::copy(values.begin(), values.end(), as<LightShadow>(self)->matrix.elements.begin());
+    };
 }
 
 void registerDirectionalLight(ClassBinding& b) {
