@@ -3,6 +3,7 @@ package com.threenative.runtime;
 import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.os.Build;
 import android.os.Bundle;
@@ -147,6 +148,15 @@ public class MystralActivity extends SDLActivity {
         super.onResume();
         armPresentationFrames();
         if (mSurface != null) requestPreferredFrameRate(mSurface.getHolder(), applicationMetadata());
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        // Rotation with configChanges does not fire surfaceCreated; refresh SDL's native window
+        // property from the activity's current Surface so a lost Vulkan surface rebuilds against
+        // the window Android owns now instead of the stale pre-rotation one.
+        if (mSurface != null) SDLActivity.onNativeSurfaceCreated();
     }
 
     @Override

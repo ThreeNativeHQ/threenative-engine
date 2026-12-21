@@ -6,6 +6,7 @@
 #include "bindings_presentation.h"
 #include "bindings_state.h"
 #include "mystral/platform/window.h"
+#include "mystral/platform/lifecycle.h"
 #include "mystral/console_markers.h"
 #include "mystral/cold_start.h"
 #include "mystral/pump_silence.h"
@@ -193,13 +194,32 @@ static bool reconfigureSurfaceForAcquire(BindingsState* state) {
  * Acquires the current surface image, rebuilding the swapchain once when it reports itself stale.
  * Ownership of the returned texture is the caller's, exactly as the raw call's is.
  */
-static void acquireSurfaceImage(BindingsState* state, WGPUSurfaceTexture* surfaceTexture) {
+void acquireSurfaceImage(BindingsState* state, WGPUSurfaceTexture* surfaceTexture) {
     acquirePresentationSurface(state->surface, surfaceTexture);
-    if (!wgpuSurfaceTextureStatusNeedsReconfigure(surfaceTexture->status)) return;
-    if (surfaceTexture->texture) wgpuTextureRelease(surfaceTexture->texture);
-    surfaceTexture->texture = nullptr;
-    if (!reconfigureSurfaceForAcquire(state)) return;
-    acquirePresentationSurface(state->surface, surfaceTexture);
+    if (wgpuSurfaceTextureStatusNeedsReconfigure(surfaceTexture->status)) {
+        if (surfaceTexture->texture) wgpuTextureRelease(surfaceTexture->texture);
+        surfaceTexture->texture = nullptr;
+        if (reconfigureSurfaceForAcquire(state))
+            acquirePresentationSurface(state->surface, surfaceTexture);
+    }
+    // Android can lose the swapchain on rotation or resume, whether it replaces the window or
+    // keeps the same ANativeWindow; a surface attached to the lost swapchain reports Lost forever
+    // and reconfiguring it cannot restore it. Ask the host loop to rebuild the surface before the
+    // next frame.
+    if (wgpuSurfaceTextureStatusNeedsSurfaceRebuild(surfaceTexture->status))
+        platform::requestSurfaceRevalidation();
+    static uint64_t dbgCalls = 0;
+    ++dbgCalls;
+#if defined(__ANDROID__)
+    if (dbgCalls <= 1200)
+        __android_log_print(ANDROID_LOG_INFO, "MystralDbg",
+                            "TN_DBG_ACQ n=%llu status=%u tex=%p surface=%p",
+                            static_cast<unsigned long long>(dbgCalls),
+                            static_cast<unsigned>(surfaceTexture->status),
+                            surfaceTexture->texture, state->surface);
+#else
+    (void)dbgCalls;
+#endif
 }
 
 void trackCurrentSurfaceTextureView(BindingsState* state, uint64_t viewId, WGPUTextureView view) {

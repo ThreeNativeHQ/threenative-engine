@@ -1454,13 +1454,20 @@ bool Context::rebuildSurface(void* nativeHandle, int platformType) {
         return false;
     }
 
+    // Release the old surface before creating the replacement: on Android rotation can lose the
+    // Vulkan swapchain while the ANativeWindow stays alive, and Vulkan refuses a second
+    // VkSurfaceKHR on the same window (ERROR_NATIVE_WINDOW_IN_USE_KHR). The old surface is already
+    // lost, so drop it first and fail closed if the replacement cannot be made.
+    releaseSurface();
+#if defined(__ANDROID__)
+    __android_log_print(ANDROID_LOG_INFO, "MystralDbg", "TN_DBG_REBUILD released old surface new window=%p", nativeHandle);
+#endif
     WGPUSurface replacement = makeSurface(nativeHandle, platformType);
     if (!replacement) {
         std::cerr << "[WebGPU] Failed to rebuild surface for the new native window" << std::endl;
         return false;
     }
 
-    releaseSurface();
     surface_ = replacement;
     surfaceNativeHandle_ = nativeHandle;
     surfacePlatformType_ = platformType;
@@ -1481,6 +1488,7 @@ void Context::releaseSurface() {
     surfaceNativeHandle_ = nullptr;
     surfacePlatformType_ = -1;
     surfaceWidth_ = surfaceHeight_ = 0;
+    surfaceRebuildRequested_ = false;
 }
 
 void Context::resizeSurface(uint32_t width, uint32_t height) {
@@ -1501,6 +1509,8 @@ void* Context::getCurrentTextureView() {
     acquirePresentationSurface(surface_, &surfaceTexture);
 
     if (!wgpuSurfaceTextureStatusIsSuccess(surfaceTexture.status)) {
+        if (wgpuSurfaceTextureStatusNeedsSurfaceRebuild(surfaceTexture.status))
+            surfaceRebuildRequested_ = true;
         std::cerr << "[WebGPU] Failed to get current texture, status: " << surfaceTexture.status << std::endl;
         if (surfaceTexture.texture) wgpuTextureRelease(surfaceTexture.texture);
         return nullptr;

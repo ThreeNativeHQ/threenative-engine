@@ -20,6 +20,8 @@ void reportSurfaceFormatMarker(
 bool blitPresentationTexture(BindingsState* state, WGPUTextureView sourceView,
                              WGPUTextureView surfaceView);
 bool requiresPresentationBridge(const BindingsState* state);
+/** Acquire the swapchain image, recovering Outdated in place and queueing Android rebuilds on Lost. */
+void acquireSurfaceImage(BindingsState* state, WGPUSurfaceTexture* surfaceTexture);
 bool syncSurfaceSizeToCanvas(BindingsState* state, js::JSValueHandle canvas);
 WGPUTexture getCurrentSwapchainTexture(BindingsState* state);
 void trackCurrentSurfaceTextureView(BindingsState* state, uint64_t viewId, WGPUTextureView view);
