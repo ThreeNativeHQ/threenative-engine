@@ -455,7 +455,9 @@ function meshLeaves(out, sk, Q, lod) {
  */
 function mesh(sk, opts = {}) {
   const lod = clamp(opts.lod | 0, 0, 2), Q = LODS[lod], P = sk.preset, nLv = P.levels.length;
-  const maxLvl = lod === 0 ? 9 : lod === 1 ? Math.max(1, nLv - 2) : nLv >= 4 ? 1 : Math.min(1, nLv - 1);
+  // ThreeNative: a stripped tree (`bare`) keeps one branch level more, because no card hides the lost twigs.
+  const more = opts.bare ? 1 : 0;
+  const maxLvl = more + (lod === 0 ? 9 : lod === 1 ? Math.max(1, nLv - 2) : nLv >= 4 ? 1 : Math.min(1, nLv - 1));
   const bark = newPart(), leaves = newPart();
   if (!P.noBark) for (const b of sk.branches) meshBranch(bark, sk, b, Q, maxLvl);
   meshLeaves(leaves, sk, Q, lod);
@@ -1636,10 +1638,11 @@ function toGLB(tree, png = {}) {
     });
   };
   const bt = texOf(png.bark), bn = texOf(png.barkNormal), lt = texOf(png.leaf), ln = texOf(png.leafNormal);
-  part(tree.bark, Object.assign({ name: 'bark', pbrMetallicRoughness: Object.assign({ metallicFactor: 0, roughnessFactor: 0.92 }, bt ? { baseColorTexture: bt } : { baseColorFactor: [0.35, 0.28, 0.22, 1] }) }, bn ? { normalTexture: bn } : null));
+  // ThreeNative: a `slot` names the opaque material and leaves its COLOR_0 palette as painted.
+  part(tree.bark, Object.assign({ name: tree.slot || 'bark', pbrMetallicRoughness: Object.assign({ metallicFactor: 0, roughnessFactor: tree.slot ? 0.7 : 0.92 }, bt ? { baseColorTexture: bt } : { baseColorFactor: tree.slot ? [1, 1, 1, 1] : [0.35, 0.28, 0.22, 1] }) }, bn ? { normalTexture: bn } : null));
   part(tree.leaves, Object.assign({ name: 'foliage', alphaMode: 'MASK', alphaCutoff: 0.5, doubleSided: true, pbrMetallicRoughness: Object.assign({ metallicFactor: 0, roughnessFactor: 0.85 }, lt ? { baseColorTexture: lt } : { baseColorFactor: [0.25, 0.4, 0.12, 1] }) }, ln ? { normalTexture: Object.assign({}, ln, { scale: 0.5 }) } : null));
   const json = {
-    asset: { version: '2.0', generator: 'Arbor' }, scene: 0, scenes: [{ nodes: [0] }],
+    asset: Object.assign({ version: '2.0', generator: 'Arbor' }, tree.notice), scene: 0, scenes: [{ nodes: [0] }],
     nodes: [{ mesh: 0, name: tree.preset.id }], meshes: [{ name: tree.preset.name, primitives: prims }],
     materials, accessors, bufferViews: views, buffers: [{ byteLength: offset }],
   };

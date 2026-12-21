@@ -58,6 +58,7 @@ import {
   pickupAccent,
   pickupModules,
 } from "./pickups.js";
+import { procThreeTreeNotice } from "./procthreetree-notice.js";
 import { type IBakeRailOptions, buildRail, railAccent, railModules } from "./rail.js";
 import { type IScan, barkScan, coverScan, detailScan, foliageHook } from "./scans.js";
 import { type IBakeSportsOptions, buildSports, sportsDimensions, sportsModules } from "./sports.js";
@@ -75,6 +76,13 @@ import {
   stationRoofModules,
 } from "./station.js";
 import { type IBakeTavernOptions, buildTavern, tavernAccent, tavernModules } from "./tavern.js";
+import {
+  type TreeCondition,
+  conditionBark,
+  conditionedTree,
+  conditionedTrees,
+  treeConditions,
+} from "./tree-condition.js";
 import { leafNormal, rgbaWebp, webpImages } from "./webp.js";
 import {
   type IBakeWorkshopOptions,
@@ -168,6 +176,21 @@ export interface IBakeVegetationOptions {
    * raw Arbor and forest-kit pages draw it.
    */
   readonly textures?: "scans" | "generated";
+  /**
+   * A tree out of leaf: `"winter"` is the living tree's bare crown, `"dead"` a grey snag with snapped
+   * limbs, `"charred"` a burnt, shortened one. The same seed keeps the living tree's trunk and limbs.
+   * A trunk with a crown of limbs only; a palm, cactus, yucca, bamboo, cover or debris throws. A `barkImage` is worn as drawn.
+   */
+  readonly condition?: TreeCondition;
+  /** Share of the limbs snapped to a stub, 0 to 1. Default 0 winter, 0.51 dead, 0.75 charred. */
+  readonly breakage?: number;
+  /** A fungus's own choices; throws on any other preset. */
+  readonly fungi?: {
+    /** Mushrooms in the cluster, 1 to 12. */
+    readonly count?: number;
+    /** The cap's colour, `#rrggbb`. */
+    readonly capColor?: string;
+  };
 }
 
 export interface IEnvironmentBake {
@@ -206,7 +229,8 @@ const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0
 /**
  * List every preset a bake can grow: id, name, latin name and kind.
  * Trees and cover come from Arbor; the `debris` rows (log, stump, twig, branch, leaflitter, rock)
- * and the extra cover rows (reeds, tussock, seedgrass, clover, dock, plume) come from forest-kit.
+ * and the extra cover rows (reeds, tussock, seedgrass, clover, dock, plume) come from forest-kit. The
+ * fungi (flyagaric, porcini, chanterelle, morel, inkcap, puffball) are cover rows too.
  * @situation list the oak, pine, spruce, palm and other tree species a bake can grow
  * @situation choose a tree species id for bakeVegetation or a terrain arbor: species
  * @situation what deadwood, leaf litter, boulders, reeds and tussocks can I bake for a forest floor
@@ -225,6 +249,7 @@ export function vegetationPresets(): IVegetationPreset[] {
     ...Object.entries(ForestKit.PRESETS).map(([id, preset]) => ({
       id,
       name: preset.name,
+      ...(preset.latin ? { latin: preset.latin } : {}),
       kind: preset.kind,
     })),
   ];
@@ -444,7 +469,53 @@ function resolveBake(
       `bakeVegetation: barkNormalImage ${options.barkNormalImage} has no barkImage to shade; pass the albedo it was drawn for`,
     );
   checkSeedAndLods("bakeVegetation", seed, lods);
+  checkCondition(preset, arbor, options);
+  checkFungi(preset, forest, options.fungi);
   return { arbor, forest, lods, seed };
+}
+
+function checkCondition(
+  preset: string,
+  arbor: IArborPreset | null,
+  { breakage, condition, leafImage, leafSize }: IBakeVegetationOptions,
+): void {
+  if (condition === undefined) {
+    if (breakage !== undefined)
+      throw new Error("bakeVegetation: breakage needs a condition (winter, dead or charred)");
+    return;
+  }
+  if (!Object.hasOwn(treeConditions, condition))
+    throw new Error(
+      `bakeVegetation: unknown condition "${condition}". Conditions: ${Object.keys(treeConditions).join(", ")}.`,
+    );
+  if (!conditionedTrees().includes(preset))
+    throw new Error(
+      `bakeVegetation: "${preset}" has no branches to strip${arbor?.kind === "tree" ? "" : "; a condition is for a tree"}. Trees: ${conditionedTrees().join(", ")}.`,
+    );
+  if (leafImage !== undefined || leafSize !== undefined)
+    throw new Error(
+      `bakeVegetation: a ${condition} tree has no leaves, so leafImage and leafSize do nothing`,
+    );
+  if (breakage !== undefined && !(Number.isFinite(breakage) && breakage >= 0 && breakage <= 1))
+    throw new Error(`bakeVegetation: breakage must be 0 to 1, got ${breakage}`);
+}
+
+function checkFungi(
+  preset: string,
+  forest: IForestKitPreset | null,
+  fungi: IBakeVegetationOptions["fungi"],
+): void {
+  if (fungi === undefined) return;
+  if (forest?.slot !== "fungus")
+    throw new Error(`bakeVegetation: "${preset}" is not a fungus, so it takes no fungi options`);
+  for (const key of Object.keys(fungi))
+    if (key !== "count" && key !== "capColor")
+      throw new Error(`bakeVegetation: unknown fungi key "${key}". Keys: count, capColor.`);
+  const { capColor, count } = fungi;
+  if (count !== undefined && !(Number.isInteger(count) && count >= 1 && count <= 12))
+    throw new Error(`bakeVegetation: fungi.count must be an integer 1 to 12, got ${count}`);
+  if (capColor !== undefined && !/^#[0-9a-f]{6}$/iu.test(capColor))
+    throw new Error(`bakeVegetation: fungi.capColor must be #rrggbb, got "${capColor}"`);
 }
 
 function checkSeedAndLods(caller: string, seed: number, lods: readonly number[]): void {
@@ -486,7 +557,11 @@ async function writeAtomic(file: string, bytes: Uint8Array): Promise<void> {
  * @alias shrubs
  * @alias bushes and shrubs
  * @alias grass, flowers and ferns as ground cover
+ * @situation a dead, burnt or leafless winter tree for a graveyard, a battlefield or a forest after a fire
+ * @situation mushrooms and toadstools on the forest floor, such as fly agaric, porcini and morels
  * @alias dead trees, fallen logs and stumps
+ * @alias bare tree without leaves
+ * @alias mushrooms
  * @alias low poly tree with level of detail
  * @alias realistic textured tree model
  * @alias foliage
@@ -498,10 +573,14 @@ async function writeAtomic(file: string, bytes: Uint8Array): Promise<void> {
  * @constraint bake-time only, so keep it a dev dependency; the game owns the look and the sway (a TSL render/wind.ts reading _WIND), because Arbor.three is not shipped
  * @constraint _WIND is vec4 (trunk sway, branch sway, flutter, phase): forest-kit sway is flutter in z, and debris writes all four zero
  * @constraint textures default to "scans" (the bake's `scan` and `leafScan` name them); nine presets with no fitting CC0 leaf scan (ginkgo, palms, banana, joshua, flowers, elephantear) keep Arbor's drawn leaf card; textures: "generated" keeps every generator texture byte for byte
+ * @constraint condition (winter, dead, charred) strips a branched tree and keeps the living tree's trunk and limbs for the same seed; breakage 0 to 1 sets the share of snapped limbs; palms, cacti, bamboo, joshua, cover and debris throw
+ * @constraint a fungus has one opaque material, fungus, coloured by COLOR_0; fungi: { count, capColor } sets the cluster and the cap and throws on any other preset
  * @constraint form, leafImage, barkImage and barkNormalImage patch an Arbor preset only; a forest-kit debris or cover preset throws when given any
  * @requires npm i -D @threenative/procedural-environment
  * @example await bakeVegetation({ preset: "oak", seed: 7, lods: [0, 1], out: "assets/trees" });
  * @example await bakeVegetation({ preset: "log", seed: 3, out: "assets/debris" });
+ * @example await bakeVegetation({ preset: "oak", seed: 7, condition: "dead", breakage: 0.6, out: "assets/trees" });
+ * @example await bakeVegetation({ preset: "flyagaric", seed: 2, fungi: { count: 3 }, out: "assets/cover" });
  */
 export async function bakeVegetation(options: IBakeVegetationOptions): Promise<IEnvironmentBake[]> {
   const { preset, out } = options;
@@ -509,7 +588,7 @@ export async function bakeVegetation(options: IBakeVegetationOptions): Promise<I
   const scans = options.textures !== "generated";
   if (forest !== null) {
     const [scan, cover] = scans ? [await detailScan(preset), await coverScan(preset)] : [];
-    return bakeForestKit(preset, forest, { cover, lods, out, scan, seed });
+    return bakeForestKit(preset, forest, { cover, fungi: options.fungi, lods, out, scan, seed });
   }
   const formed = withForm(preset, arbor as IArborPreset, options.form);
   const source = options.leafImage === undefined ? formed : topDownCells(formed);
@@ -530,18 +609,23 @@ export async function bakeVegetation(options: IBakeVegetationOptions): Promise<I
     .update(`leaf${options.leafSize ?? 0}`);
   for (const image of [images.leaf, images.bark, images.barkNormal])
     if (image !== undefined) patch.update(image);
+  const { breakage, condition } = options;
+  const state = `${condition ? `-${condition}` : ""}${breakage === undefined ? "" : `-b${breakage}`}`;
   const tag =
     options.form === undefined &&
     options.leafSize === undefined &&
     Object.values(images).every((image) => image === undefined)
       ? ""
       : `-f${patch.digest("hex").slice(0, 8)}`;
+  const leafy = condition === undefined ? source : { ...source, leaves: [] };
   const {
     leaf,
     leafNormal: leafRelief,
     leafScan,
-  } = await leafOf(source, images.leaf, options.leafSize, scans);
+  } = await leafOf(leafy, images.leaf, options.leafSize, scans);
   const { scan, ...barkImages } = await barkOf(source, images.bark, images.barkNormal, scans);
+  const stockBark = images.bark === undefined;
+  if (stockBark) barkImages.bark = await conditionBark(barkImages.bark, condition);
   const textures = {
     ...barkImages,
     ...(leaf ? { leaf } : {}),
@@ -551,8 +635,11 @@ export async function bakeVegetation(options: IBakeVegetationOptions): Promise<I
   await mkdir(out, { recursive: true });
   const baked: IEnvironmentBake[] = [];
   for (const lod of lods) {
-    const tree = Arbor.generate(source, { seed, lod });
-    const file = path.join(out, `${preset}-${seed}${tag}-lod${lod}.glb`);
+    const tree =
+      condition === undefined
+        ? Arbor.generate(source, { seed, lod })
+        : conditionedTree(source, { breakage, condition, lod, seed, stockBark });
+    const file = path.join(out, `${preset}-${seed}${state}${tag}-lod${lod}.glb`);
     await writeAtomic(file, Arbor.toGLB(tree, textures));
     baked.push({
       bounds: { max: tree.bounds.max, min: tree.bounds.min },
@@ -564,6 +651,14 @@ export async function bakeVegetation(options: IBakeVegetationOptions): Promise<I
   }
   return baked;
 }
+
+/** The caller's cluster and cap in the file name, so a variant never overwrites the stock bake. */
+function fungiTag({ capColor, count }: IBakeVegetationOptions["fungi"] = {}): string {
+  const cluster = count === undefined ? "" : `-n${count}`;
+  return capColor === undefined ? cluster : `${cluster}-c${capColor.slice(1).toLowerCase()}`;
+}
+
+const fungiNotice = procThreeTreeNotice("Fungus");
 
 const EMPTY_PART: IArborPart = {
   color: new Float32Array(0),
@@ -596,7 +691,7 @@ function toPart(mesh: IForestKitMesh): IArborPart {
 function forestKitTree(
   id: string,
   preset: IForestKitPreset,
-  options: { lod: number; seed: number; onBark: boolean },
+  options: { lod: number; seed: number; onBark: boolean } & IBakeVegetationOptions["fungi"],
 ): IArborTree {
   const mesh = preset.generate(options);
   if (mesh.idx.length === 0)
@@ -625,6 +720,7 @@ function forestKitTree(
     leaves: onBark ? EMPTY_PART : part,
     preset: { bark: "", id, name: preset.name },
     triangles: mesh.idx.length / 3,
+    ...(preset.slot === undefined ? {} : { notice: fungiNotice, slot: preset.slot }),
   };
 }
 
@@ -643,6 +739,7 @@ async function bakeForestKit(
     out: string;
     scan: IScan | undefined;
     cover: IScan | undefined;
+    fungi: IBakeVegetationOptions["fungi"];
     seed: number;
   },
 ): Promise<IEnvironmentBake[]> {
@@ -657,12 +754,14 @@ async function bakeForestKit(
   const named = grey === undefined ? {} : { [onBark ? "scan" : "leafScan"]: grey.id };
   // Arbor's toGLB multiplies an untextured part by this factor; a textured part gets none, so it
   // moves into COLOR_0 and the scanned bake keeps the generated look.
+  const { fungi } = options;
+  const own = fungiTag(fungi);
   const look = source.part === "bark" ? [0.35, 0.28, 0.22] : [0.25, 0.4, 0.12];
   await mkdir(options.out, { recursive: true });
   const baked: IEnvironmentBake[] = [];
   for (const lod of options.lods) {
-    const tree = forestKitTree(preset, source, { lod, onBark, seed: options.seed });
-    const file = path.join(options.out, `${preset}-${options.seed}-lod${lod}.glb`);
+    const tree = forestKitTree(preset, source, { ...fungi, lod, onBark, seed: options.seed });
+    const file = path.join(options.out, `${preset}-${options.seed}${own}-lod${lod}.glb`);
     const part = onBark ? tree.bark : tree.leaves;
     if (grey)
       part.color.set(part.color.map((v, i) => Math.min(1, v * 2 * (look[i % 3] as number))));

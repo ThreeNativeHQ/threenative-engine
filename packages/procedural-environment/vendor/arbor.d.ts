@@ -6,6 +6,26 @@ export interface IArborPart {
   readonly wind: Float32Array;
   readonly index: Uint32Array;
 }
+/** One grown branch: `n` points (xyz), a radius and a sway weight at each, and its parent's index. */
+export interface IArborBranch {
+  readonly lvl: number;
+  readonly n: number;
+  readonly pts: Float32Array;
+  readonly rr: Float32Array;
+  readonly wb: Float32Array;
+  readonly rad: number;
+  readonly parent: number;
+}
+export interface IArborSkeleton {
+  readonly seed: number;
+  readonly height: number;
+  readonly branches: readonly IArborBranch[];
+  readonly leaves: readonly number[];
+}
+export interface IArborNotice {
+  readonly copyright: string;
+  readonly extras: Readonly<Record<string, string>>;
+}
 export interface IArborTree {
   readonly preset: { readonly id: string; readonly name: string; readonly bark: string };
   readonly bark: IArborPart;
@@ -15,6 +35,10 @@ export interface IArborTree {
     readonly max: [number, number, number];
   };
   readonly triangles: number;
+  /** The opaque material's name when it is not wood; its COLOR_0 is then the whole colour. */
+  readonly slot?: string;
+  /** Written to the glTF `asset`. */
+  readonly notice?: IArborNotice;
 }
 export interface IArborTexture {
   readonly width: number;
@@ -60,6 +84,8 @@ export interface IArborLeafHook {
 }
 declare const Arbor: {
   readonly PRESETS: Record<string, IArborPreset>;
+  grow(preset: string | IArborPreset, opts?: { seed?: number }): IArborSkeleton;
+  mesh(skeleton: IArborSkeleton, opts?: { lod?: number; bare?: boolean }): IArborTree;
   generate(preset: string | IArborPreset, opts?: { seed?: number; lod?: number }): IArborTree;
   barkTexture(id: string): IArborTexture;
   leafTexture(
