@@ -394,6 +394,9 @@ public class MystralActivity extends SDLActivity {
         // last two arguments. Empty unless a playtest launch supplied them.
         String fixedStepMs = getIntent().getStringExtra("TN_CSS_UI_FIXED_STEP_MS");
         String stateTrace = getIntent().getStringExtra("TN_CSS_UI_STATE_TRACE");
+        // `TN_ASSET_TRACE` is the opt-in startup trace (PRD-991); an Android app inherits no
+        // environment, so the runner hands the flag over as an intent extra like the two above.
+        String assetTrace = getIntent().getStringExtra("TN_ASSET_TRACE");
         return new String[] {
             "asset://scripts/main.js",
             endpoint == null ? "" : endpoint,
@@ -405,7 +408,8 @@ public class MystralActivity extends SDLActivity {
             cssUiRoot,
             fixedStepMs == null ? "" : fixedStepMs,
             stateTrace == null ? "" : stateTrace,
-            priority == null ? "game" : priority
+            priority == null ? "game" : priority,
+            assetTrace == null ? "" : assetTrace
         };
     }
 

@@ -347,6 +347,14 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int argc, char* a
 
     LOGI("Creating Mystral runtime...");
 
+    // `TN_ASSET_TRACE=1`: core's opt-in per-asset startup trace (PRD-991). An Android app inherits
+    // no environment, so the activity hands the flag over as an intent extra. Set before
+    // Runtime::create() reads it for the engine's `process.env` and the trace global.
+    if (argc > 12 && argv[12] && argv[12][0] != '\0') {
+        ::setenv("TN_ASSET_TRACE", argv[12], 1);
+        LOGI("Asset trace: %s", argv[12]);
+    }
+
     // Create runtime
     auto runtime = mystral::Runtime::create(config);
     if (!runtime) {

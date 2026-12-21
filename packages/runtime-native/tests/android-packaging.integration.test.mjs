@@ -496,6 +496,7 @@ public final class MetadataProbe {
     java.io.File mailbox = new java.io.File(
       System.getProperty("java.io.tmpdir"), "tn-mailbox-" + System.nanoTime());
     activity.getIntent().putExtra("TN_PLAYTEST_MAILBOX_ROOT", mailbox.getAbsolutePath());
+    activity.getIntent().putExtra("TN_ASSET_TRACE", "1");
     String[] arguments = activity.arguments();
 
     require((activity.getPackageManager().lastFlags & PackageManager.GET_META_DATA) != 0,
@@ -509,6 +510,8 @@ public final class MetadataProbe {
     require(mailbox.isDirectory(), "an explicit playtest mailbox must exist before native startup");
     require(mailbox.getAbsolutePath().equals(arguments[2]),
       "the created playtest mailbox must be forwarded to native");
+    require("1".equals(arguments[11]),
+      "the TN_ASSET_TRACE intent extra must be forwarded to native");
     require(activity.externalFilesDirCallCount() == 1,
       "Android must initialize app external storage even when the runner supplies a mailbox path");
     require(activity.requestedFrameRate() == 120.0f,

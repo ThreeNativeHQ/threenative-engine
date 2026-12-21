@@ -236,6 +236,7 @@ export const executionContracts = {
       { args: [], passLine: "native shim bootstrap contract passed" },
       { args: ["--worker-rollback"], passLine: "native worker rollback contract passed" },
       { args: ["--callback-retention"], passLine: "native callback retention contract passed" },
+      { args: ["--asset-trace"], passLine: "native asset trace flag contract passed" },
     ],
   },
   "threenative-video-recorder-state-test": {
