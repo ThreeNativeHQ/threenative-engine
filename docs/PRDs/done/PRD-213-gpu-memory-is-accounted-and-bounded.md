@@ -4,7 +4,8 @@ prd_contract: v1
 
 # PRD-213 — GPU memory is bounded at the source and the driver gap is measured, not guessed
 
-**Status:** CLOSED (2026-12-20) by owner decision, with the physical Pixel 8 proof recorded in
+**Status:** CLOSED (2026-12-20) by owner decision, with the Pixel 8 (API 37.1, wireless adb)
+proof recorded in
 [`docs/verification/prd-213-attribution.md`](../../verification/prd-213-attribution.md). Four
 complete cold launches on the Pixel 8 measured 696 MiB requested against 1,301 to 1,467 MiB
 `Graphics` (GL mtrack + EGL mtrack) and attributed the old ~480 MiB floor to its components.
@@ -163,7 +164,7 @@ runs named as the Android emulator, never as a device.
 ## Acceptance Criteria
 
 - [x] The extra memory has a named owner, or a proven measurement-artefact explanation with the same rigour. proof: [`docs/verification/prd-213-attribution.md`](../../verification/prd-213-attribution.md),
-      physical Pixel 8 (API 37.1, wireless adb). 2026-12-20: four complete cold launches of
+      Pixel 8 (API 37.1, wireless adb). 2026-12-20: four complete cold launches of
       Bayview measured 696 MiB requested (665 MiB textures / 78 plus 31 MiB buffers) against
       1,301 to 1,467 MiB `Graphics` (`GL mtrack` 1,225 to 1,377 plus `EGL mtrack` 76 to 90),
       with `dumpsys gpu` process total matching `Graphics` within 0.01 MiB. Components: base

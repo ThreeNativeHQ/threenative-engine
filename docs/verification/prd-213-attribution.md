@@ -1,7 +1,7 @@
 # PRD-213: driver-held GPU memory attribution on a physical Pixel 8
 
 **Date:** 2026-12-20. **PRD:** [PRD-213](../PRDs/done/PRD-213-gpu-memory-is-accounted-and-bounded.md).
-**Lane:** physical Pixel 8 (API 37.1, wireless adb), serial
+**Lane:** Pixel 8 (API 37.1, wireless adb), serial
 `adb-37251FDJH0037Z-LeYscu._adb-tls-connect._tcp`. Every number in this record is from that
 phone unless a row says otherwise.
 
