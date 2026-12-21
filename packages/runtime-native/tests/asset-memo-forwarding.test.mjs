@@ -66,6 +66,17 @@ test("only the benchmark variant reads TN_ASSET_MEMO from the launch intent", ()
     /TN_ASSET_MEMO_BYPASS/u,
     "no manifest metadata may enable the memo bypass",
   );
+  const packed = JSON.parse(read("package.json"));
+  for (const dir of [
+    "android/app/src/main/java",
+    "android/app/src/standard/java",
+    "android/app/src/benchmark/java",
+  ]) {
+    assert.ok(
+      (packed.files ?? []).includes(dir),
+      `the published package must carry ${dir}; the Android project cannot compile without it`,
+    );
+  }
   const packaging = read("scripts/package-android.mjs");
   assert.match(
     packaging,
