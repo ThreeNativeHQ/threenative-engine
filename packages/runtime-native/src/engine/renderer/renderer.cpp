@@ -649,6 +649,12 @@ std::shared_ptr<GpuJointScene> Renderer::prepareGpuJoints(Object3D& scene, std::
 }
 
 Renderer::~Renderer() {
+    // A failed deferred job may leave a planned frame whose encode never ran. Destruction owns that
+    // cancellation path; workers are already joined by the owner before a renderer is destroyed.
+    pendingEncode_ = false;
+    encoding_ = false;
+    deferred_.clear();
+    job_.reset();
     flushTargetEncoder();
     if (ownedTargetEncoder_) {
         ownedTargetEncoder_->gpu = nullptr;
@@ -1084,6 +1090,13 @@ void Renderer::encodePending() {
     encodeFrame(*job_);
 }
 
+void Renderer::cancelPendingFrame() {
+    if (encoding_.load()) throw std::logic_error("TN_RENDER_THREAD_BATON: cannot cancel while encoding");
+    pendingEncode_ = false;
+    deferred_.clear();
+    job_.reset();
+}
+
 void Renderer::deferTarget(const void* key, std::weak_ptr<void> owner, std::vector<std::function<void()>> jobs) {
     flushDeferred(key);
     deferred_.push_back({key, std::move(owner), std::move(jobs)});
@@ -1386,7 +1399,7 @@ void Renderer::encodeFrame(FrameJob& job) {
                 shadowInfo.height = cubeShadowMaps_[shadowPlan.virtualLight].height;
             }
         }
-        WGPURenderPassEncoder shadowPass = beginTimedRenderPass(encoder, &shadowDesc, !ownsPassTimer_ ? 2 : shadowPlan.lamp ? kGpuLampShadowSegment : 0, shadowInfo);
+        WGPURenderPassEncoder shadowPass = beginTimedRenderPass(encoder, &shadowDesc, !worldTimerSegments_ ? 2 : shadowPlan.lamp ? kGpuLampShadowSegment : 0, shadowInfo);
         if (shadowPlan.lamp) {
             // A lamp's map is redrawn when its first face is: a cube's six passes are one redraw.
             lastFrame_.lampRedraws += &shadowPlan == shadowPasses.data() || (&shadowPlan - 1)->virtualLight != shadowPlan.virtualLight || !(&shadowPlan - 1)->lamp;
@@ -1760,7 +1773,7 @@ void Renderer::encodeFrame(FrameJob& job) {
         wgpuRenderPassEncoderRelease(prepassPass);
         depth.depthLoadOp = WGPULoadOp_Load;
     }
-    WGPURenderPassEncoder pass = beginTimedRenderPass(encoder, &passDesc, ownsPassTimer_ ? 1 : 2, {"scene", inputWidth_, inputHeight_});
+    WGPURenderPassEncoder pass = beginTimedRenderPass(encoder, &passDesc, worldTimerSegments_ ? 1 : 2, {"scene", inputWidth_, inputHeight_});
     WGPURenderBundle mainBundles[3] = {mainBundle_};
     std::size_t mainCount = 1;
     for (const WGPURenderBundle more : {mainDelta_, tailBundle_})

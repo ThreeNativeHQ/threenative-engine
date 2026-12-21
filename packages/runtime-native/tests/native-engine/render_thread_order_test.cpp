@@ -291,6 +291,52 @@ void baton() {
     CHECK(read(renderer, events).size() == 64 * 48 * 4);
 }
 
+void cancelFailure() {
+    mystral::webgpu::Context context;
+    CHECK(context.initializeHeadless());
+    EventQueue events;
+    Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
+    renderer.setSize(64, 48);
+    Lit s;
+    RenderDatabase database;
+    GpuThread thread;
+    std::vector<std::function<void()>> jobs;
+    database.encodeJobs = &jobs;
+    database.render(renderer, s.scene, s.camera);
+    database.encodeJobs = nullptr;
+    CHECK(renderer.framePending());
+    std::exception_ptr failure;
+    thread.post([&] {
+        try {
+            for (auto& job : jobs) {
+                (void)job;
+                throw std::runtime_error("TN_TEST_WORKER_FAILURE");
+            }
+        } catch (...) {
+            failure = std::current_exception();
+            if (renderer.framePending()) renderer.cancelPendingFrame();
+        }
+    });
+    thread.wait();
+    CHECK(failure != nullptr);
+    CHECK(!renderer.framePending());
+    // The failed queued frame was cancelled once, and the next plan/encode succeeds on the same renderer.
+    database.render(renderer, s.scene, s.camera);
+    CHECK(read(renderer, events).size() == 64 * 48 * 4);
+    // Destroying a renderer with an unencoded planned frame also follows the cancellation path.
+    {
+        Renderer abandoned(context.getInstance(), context.getDevice(), context.getQueue(), events);
+        abandoned.setSize(64, 48);
+        RenderDatabase other;
+        std::vector<std::function<void()>> pending;
+        other.encodeJobs = &pending;
+        other.render(abandoned, s.scene, s.camera);
+        other.encodeJobs = nullptr;
+        CHECK(abandoned.framePending());
+    }
+}
+
 }  // namespace
 
-TN_TEST_MAIN({"order", order}, {"uniform_node", uniformNode}, {"reflection_order", reflectionOrder}, {"baton", baton})
+TN_TEST_MAIN({"order", order}, {"uniform_node", uniformNode}, {"reflection_order", reflectionOrder}, {"baton", baton},
+             {"cancel_failure", cancelFailure})

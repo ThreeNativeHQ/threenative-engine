@@ -11,6 +11,7 @@ async function play(
   counted = false,
   warmup = false,
   paused = false,
+  opaqueCover = true,
 ) {
   const events: string[] = [];
   // The frame's own marks, in the order the loop made them: draw, state publication, present.
@@ -36,7 +37,11 @@ async function play(
     tick() {
       if (!this.input.waitingForState) events.push("input");
     },
-    canvasLayer: { scene: { children: [] } },
+    canvasLayer: {
+      opaque: opaqueCover,
+      scene: { children: [], updateMatrixWorld: () => {} },
+      camera: {},
+    },
     startup: {
       phase: "loading",
       presented() {
@@ -114,12 +119,14 @@ async function play(
     tslUpdateReferences: noop,
     tslRelease: noop,
     flushAnimationFrames: noop,
+    hostPendingWork: () => false,
     playerBeginFrame: (frame: number) => {
       now = frame === 1 ? 0 : maxSteps === 2 ? 0.05 : 2.5 / 60;
       return 1;
     },
     playerClock: () => now,
     playerPresent: () => 2,
+    playerDrain: () => 1,
     playerLaunchOption: (which: number, out: Uint8Array) => {
       const text = which === 7 && counted ? "1" : which === 4 && fixed ? "fixed-step" : "";
       if (out.length) out.set(new TextEncoder().encode(text));
@@ -154,13 +161,17 @@ it("presents held startup before consuming input without warmup", async () => {
 });
 it("stops outgoing substeps and physics on a restart", async () => {
   const { events } = await play(false, false, 5, true);
+  // Frame 1 takes 1 initial live step (avoiding bind-pose frame 0) and restarts before physics; frame 2 does the same.
   expect(events.filter((e) => ["input", "update play", "physics", "phase"].includes(e))).toEqual([
+    "input",
+    "update play",
     "input",
     "update play",
   ]);
 });
 it("respects the configured live step limit", async () => {
-  expect((await play(false, false, 2)).events.filter((e) => e === "physics")).toHaveLength(2);
+  // 1 initial live step on frame 1 + maxSteps (2) on frame 2.
+  expect((await play(false, false, 2)).events.filter((e) => e === "physics")).toHaveLength(3);
 });
 it("interpolates only live frames", async () => {
   expect((await play(false)).alphas[1]).toBeCloseTo(0.5);
@@ -187,7 +198,7 @@ it("steps cloth on every solved tick and samples FPS only for draws", async () =
   expect(fixed.computeTicks).toBe(61);
   expect(fixed.draws).toBe(1);
   const live = await play(false, false, 2);
-  expect(live.computeTicks).toBe(2);
+  expect(live.computeTicks).toBe(3);
   expect(live.draws).toBe(2);
 });
 
@@ -232,4 +243,14 @@ it("publishes the frame's state after the world draw, as core's loop does", asyn
   expect(order.indexOf("flush")).toBeGreaterThan(drawn);
   // The publication belongs to the frame that drew, so it lands before that frame presents.
   expect(order.slice(drawn, order.indexOf("present", drawn))).toContain("flush");
+});
+
+it("steps one initial simulation tick during an uncovered live startup hold while still respecting restart and maxSteps", async () => {
+  const restarted = await play(false, false, 5, true, false, false, false, false);
+  expect(
+    restarted.events.filter((e) => ["input", "update play", "physics", "phase"].includes(e)),
+  ).toEqual(["input", "update play", "input", "update play"]);
+  const limited = await play(false, false, 2, false, false, false, false, false);
+  expect(limited.events.filter((e) => e === "physics")).toHaveLength(3);
+  expect(limited.computeTicks).toBe(3);
 });

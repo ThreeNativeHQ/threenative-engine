@@ -69,6 +69,12 @@
   "parts": "parts.ts",
   "callbacks": [],
   "flush": [],
+  "readonly": [
+    "InstancedMesh.setMatrixAt",
+    "InstancedMesh.setColorAt",
+    "BatchedMesh.setMatrixAt",
+    "BatchedMesh.setColorAt"
+  ],
   "memory": {
     "Object3D.position": 0,
     "Object3D.rotation": {

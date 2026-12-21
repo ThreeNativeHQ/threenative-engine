@@ -43,7 +43,9 @@ describe("Scriptw post chain matches the V8 path", () => {
 it("feeds the finished quad including authored effects to the native AA graph", () => {
   expect(contact).not.toContain("this.smooth(lit)");
   const update = runtime.slice(runtime.indexOf("this.contact?.draw()"));
-  expect(update).toMatch(/this\.quad\.material = this\.authored\.material;[\s\S]*playerDrawPost\(/);
+  expect(update).toMatch(
+    /finalMaterial = this\.authored\.material;[\s\S]*this\.quad\.material = finalMaterial;[\s\S]*playerSetPostGraph\(this\.aaGraph\.nodeId\)/,
+  );
 });
 
 it("keeps one world graph and shadow cache when the exposure history changes", () => {

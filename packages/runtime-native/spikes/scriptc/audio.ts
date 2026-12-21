@@ -125,9 +125,7 @@ async function loadAudio(source: string): Promise<AudioBuffer> {
       if (!playerCopy(asset, bytes)) throw new Error(`TN_PLAYER_COPY ${source}`);
       return decodeAudio(bytes, source);
     }
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, 0);
-    });
+    await hostTurnYield();
   }
 }
 

@@ -356,7 +356,7 @@ export class GLTFLoader {
         if(!playerCopy(asset,out)) throw new Error("TN_PLAYER_COPY "+path);
         return decodeModel(out,assetPath);
       }
-      await new Promise<void>((resolve)=>{ setTimeout(resolve,0); });
+      await hostTurnYield();
     }
   }
 }
@@ -439,7 +439,7 @@ export class GLTFLoader {
     try {
       objects = [join(gen, "shim.c"), join(here, "context.c"), ...(tsl || player ? [join(here,"tsl.c")] : [])].map((source, i) => {
         const object = join(gen, `${i}.o`);
-        execFileSync("clang", ["-std=c11", ...(canvas.length ? ["-DSCRIPTW_CANVAS"] : []), "-O2", "-Wall", "-Wextra", "-I", include, "-I", gen, "-c", source, "-o", object], censusRun ? { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] } : undefined);
+        execFileSync("clang", ["-std=c11", ...(canvas.length ? ["-DSCRIPTW_CANVAS"] : []), "-O3", "-Wall", "-Wextra", "-I", include, "-I", gen, "-c", source, "-o", object], censusRun ? { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] } : undefined);
         return object;
       });
       // Scriptw 0.5.1 misses promise adapters emitted for deferred record materialization.

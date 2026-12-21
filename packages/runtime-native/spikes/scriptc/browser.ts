@@ -33,6 +33,10 @@ declare global {
   var flushAnimationFrames: (time: number) => void;
   /** Scene loads present no frame. Frame callbacks then run on the next host turn. */
   var sceneLoading: (loading: boolean) => void;
+  /** True when background host timers, async polls, or slice yields need a macrotask turn. */
+  var hostPendingWork: () => boolean;
+  /** Yield one macrotask turn and track it in hostPendingWork() until it resumes. */
+  var hostTurnYield: () => Promise<void>;
   // Web-only globals core probes behind its typeof/instanceof guards. The native
   // player initializes safe host descriptors so runtime property reads do not throw.
   var BroadcastChannel:
@@ -203,9 +207,21 @@ const caf = (id: number): void => {
 // collectVirtualJsMethods treats assignments matching class method names as dynamic overrides,
 // which lack prototype fallback on generic Object3D subclasses (Mesh<G, M>) in Object3D.add.
 // Window/document/canvas event targets live on tnWindow, EngineDocument, and HTMLCanvasElement.
+let hostYieldPending = 0;
+function turnYield(): Promise<void> {
+  hostYieldPending++;
+  return new Promise<void>((resolve) => {
+    setTimeout(() => {
+      if (hostYieldPending > 0) hostYieldPending--;
+      resolve();
+    }, 0);
+  });
+}
 globalThis.requestAnimationFrame = raf;
 globalThis.cancelAnimationFrame = caf;
 globalThis.flushAnimationFrames = flush;
+globalThis.hostTurnYield = turnYield;
+globalThis.hostPendingWork = (): boolean => hostYieldPending > 0 || windowTimers.size > 0 || armed;
 globalThis.sceneLoading = (value) => {
   loading = value;
   arm();
