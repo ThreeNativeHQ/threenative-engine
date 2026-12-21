@@ -122,6 +122,7 @@ export function rigSource(source) {
  ${helpers}
  function localTrs(_object:Object3D):readonly number[]|undefined{return undefined}
  declare function playerAnimationTick(mixer:number,action:number,body:number,dt:number,speed:number,rate:number,sync:boolean,reset:boolean,step:boolean,out:Uint8Array):number;
+ declare function playerAnimationTickBatch(count:number,input:Uint8Array,output:Uint8Array):number;
  let animationFrame=0;
  const rates:number[]=[], observed:number[]=[];
  export function prepareAnimation(scene:Object3D,camera:Camera,scale:number):void {
@@ -134,10 +135,73 @@ export function rigSource(source) {
    observed[id]=animationFrame;
   }
  }
- const pendingTicks:(()=>void)[]=[];
+ const pendingPlayers:(AnimationPlayer|undefined)[]=[];
+ const pendingActions:number[]=[];
+ const pendingBodies:number[]=[];
+ const pendingDts:number[]=[];
+ const pendingSpeeds:number[]=[];
+ const pendingRates:number[]=[];
+ const pendingFlags:number[]=[];
+ let pendingCount=0;
+ const singleTickOut=new Float64Array(3);
+ const singleTickOutBytes=new Uint8Array(singleTickOut.buffer);
+ let batchCap=0;
+ let batchIn=new Float64Array(0);
+ let batchInBytes=new Uint8Array(0);
+ let batchOut=new Float64Array(0);
+ let batchOutBytes=new Uint8Array(0);
+ function ensureBatchCapacity(count:number):void{
+  if(count<=batchCap)return;
+  batchCap=count;
+  batchIn=new Float64Array(count*7);
+  batchInBytes=new Uint8Array(batchIn.buffer);
+  batchOut=new Float64Array(count*3);
+  batchOutBytes=new Uint8Array(batchOut.buffer);
+ }
  export function flushAnimationTicks():void{
-  for(const apply of pendingTicks)apply();
-  pendingTicks.length=0;
+  const count=pendingCount;
+  if(count===0)return;
+  pendingCount=0;
+  if(count===1){
+   const player=pendingPlayers[0]!;
+   pendingPlayers[0]=undefined;
+   const flags=pendingFlags[0]!;
+   const step=(flags&1)!==0;
+   const sync=(flags&2)!==0;
+   const reset=(flags&4)!==0;
+   const inPlace=(flags&8)!==0;
+   const dt=pendingDts[0]!;
+   const speed=pendingSpeeds[0]!;
+   if(!playerAnimationTick(player.mixer.handle.id,pendingActions[0]!,pendingBodies[0]!,dt,speed,pendingRates[0]!,sync,reset,step,singleTickOutBytes))
+    throw new Error("TN_NATIVE_ANIMATION");
+   player.__applyTickResult(dt,speed,sync,inPlace,step,singleTickOut[0]!,singleTickOut[1]!,singleTickOut[2]!);
+   return;
+  }
+  ensureBatchCapacity(count);
+  for(let i=0;i<count;i++){
+   const base=i*7;
+   batchIn[base]=pendingPlayers[i]!.mixer.handle.id;
+   batchIn[base+1]=pendingActions[i]!;
+   batchIn[base+2]=pendingBodies[i]!;
+   batchIn[base+3]=pendingDts[i]!;
+   batchIn[base+4]=pendingSpeeds[i]!;
+   batchIn[base+5]=pendingRates[i]!;
+   batchIn[base+6]=pendingFlags[i]!&7;
+  }
+  const inView=count===batchCap?batchInBytes:new Uint8Array(batchIn.buffer,0,count*7*8);
+  const outView=count===batchCap?batchOutBytes:new Uint8Array(batchOut.buffer,0,count*3*8);
+  if(!playerAnimationTickBatch(count,inView,outView))
+   throw new Error("TN_NATIVE_ANIMATION");
+  for(let i=0;i<count;i++){
+   const player=pendingPlayers[i]!;
+   pendingPlayers[i]=undefined;
+   const flags=pendingFlags[i]!;
+   const step=(flags&1)!==0;
+   const sync=(flags&2)!==0;
+   const inPlace=(flags&8)!==0;
+   const outBase=i*3;
+   player.__applyTickResult(pendingDts[i]!,pendingSpeeds[i]!,sync,inPlace,step,batchOut[outBase]!,batchOut[outBase+1]!,batchOut[outBase+2]!);
+  }
  }
  export class AnimationPlayer {
  readonly #staggerOffset=rates.length;
@@ -194,6 +258,19 @@ export function rigSource(source) {
   if(action && !playerAnimationTick(this.mixer.handle.id,action.handle.id,0,0,0,0,false,false,true,this.#tickBytes))
    throw new Error("TN_NATIVE_ANIMATION");
  }
+ __applyTickResult(dt:number,speed:number,sync:boolean,inPlace:boolean,step:boolean,r0:number,r1:number,r2:number):void{
+  this.#batchQueued=false;
+  this.#engineBank=!step;
+  if(step)this.#skippedFrames=0;
+  this.#batchReset = false;
+  this.#jsGapDt+=dt;
+  this.#strideRate=r0;
+  this.#strideGroundSpeed=r1;
+  this.#strideInPlace=inPlace;
+  this.#strideSynced=speed>=CLIP_GROUND_FLOOR&&sync;
+  this.#strideOverridden=speed>=CLIP_GROUND_FLOOR&&!sync;
+  if(r2&2)this.#advancedFrames++;
+ }
  update(dt:number,force=false):void{
   if (!Number.isFinite(dt) || dt < 0) throw new Error("AnimationPlayer.update requires a finite non-negative dt.");
   this.#settle();
@@ -213,22 +290,14 @@ export function rigSource(source) {
       const step=force || (this.#updateFrame + this.#staggerOffset)%rate===0 || this.#skippedFrames>=rate;
       this.#evaluated=step;
       this.#batchQueued=true;
-      pendingTicks.push(()=>{
-      this.#batchQueued=false;
-      if(!playerAnimationTick(this.mixer.handle.id,action.handle.id,this.#strideRoot.handle.id,dt,
-        measured.groundSpeed,this.#strideSynced?this.#strideRate:0,sync,this.#batchReset,step,this.#tickBytes))
-        throw new Error("TN_NATIVE_ANIMATION");
-      this.#engineBank=!step;
-      if(step)this.#skippedFrames=0;
-      this.#batchReset = false;
-      this.#jsGapDt += dt;
-      this.#strideRate=this.#tickResult[0]!;
-      this.#strideGroundSpeed=this.#tickResult[1]!;
-      this.#strideInPlace=measured.inPlace;
-      this.#strideSynced=measured.groundSpeed>=CLIP_GROUND_FLOOR && sync;
-      this.#strideOverridden=measured.groundSpeed>=CLIP_GROUND_FLOOR && !sync;
-      if(this.#tickResult[2]! & 2)this.#advancedFrames++;
-      });
+      const idx=pendingCount++;
+      pendingPlayers[idx]=this;
+      pendingActions[idx]=action.handle.id;
+      pendingBodies[idx]=this.#strideRoot.handle.id;
+      pendingDts[idx]=dt;
+      pendingSpeeds[idx]=measured.groundSpeed;
+      pendingRates[idx]=this.#strideSynced?this.#strideRate:0;
+      pendingFlags[idx]=(step?1:0)|(sync?2:0)|(this.#batchReset?4:0)|(measured.inPlace?8:0);
       return;
     }
   }

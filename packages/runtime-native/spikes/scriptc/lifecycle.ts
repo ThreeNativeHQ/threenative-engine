@@ -105,6 +105,7 @@ async function enterScene(
 }
 declare function playerBeginFrame(frame: number): number;
 declare function playerPresent(): number;
+declare function playerDrain(): number;
 declare function playerRenderOverlay(scene: number, camera: number): number;
 declare function playerClock(): number;
 declare function playerLaunchOption(which: number, out: Uint8Array): number;
@@ -200,6 +201,30 @@ export async function runGame(
   let lastClock = -1;
   let active: Scene | null = null;
   const held: { scene: Scene | null; warming: boolean } = { scene: null, warming: false };
+  const stepSimulation = (count: number, active: Scene, holdWarming: boolean): void => {
+    for (let step = 0; step < count && !ctx.next; step++) {
+      // Core's update stage returns before it samples input, ticks the scheduler and dispatches
+      // pointer events (game-frame-loop.ts:831), so a paused frame reads none of them: a press
+      // made during the pause is still an edge on the frame the game resumes. The tick reads the
+      // clock of the step before it, so the clock advances after it, as it did before the guard.
+      if (!game.paused) ctx.tick();
+      ctx.simulatedTime = ++ticks * dt;
+      if (ctx.next) break;
+      if (!game.paused) {
+        // Core runs neither frame nor update before enter, only the physics step.
+        const entered = active !== held.scene && !holdWarming;
+        if (entered) {
+          if (active.frame !== undefined) active.frame(ctx, dt);
+          else active.update(ctx, dt);
+        }
+        if (ctx.next) break;
+        game.physics?.update(dt);
+        if (ctx.next) break;
+        if (entered) game.afterTick?.();
+        if (!ctx.next) phase.run(dt);
+      }
+    }
+  };
   ctx.goto(game.startScene);
   for (let frame = 1; frame <= frames; frame++) {
     if (!playerBeginFrame(frame)) throw new Error("TN_PLAYER_METRICS");
@@ -217,12 +242,25 @@ export async function runGame(
           // world before its first tick, and it stayed up for the ~1 s the first live frame takes.
           if (ctx.startup.phase === "ready") break;
           if (!playerBeginFrame(0)) throw new Error("TN_PLAYER_METRICS");
+          const cover = ctx.canvasLayer;
+          // Without an opaque cover, advance one initial simulation step before presenting so
+          // startup warmup renders the live camera/actors instead of the uninitialized origin.
+          if (
+            !cover.opaque &&
+            !clock &&
+            !driver &&
+            !game.paused &&
+            ticks === 0 &&
+            active !== null
+          ) {
+            lastClock = playerClock();
+            stepSimulation(1, active, false);
+          }
           game.beforeRender?.();
           ctx.scene.__tnUpdateMatrixWorld(false, true);
           render(ctx.scene, ctx.camera);
           // The loading cover draws over startup frames as over every later one: without it the
           // player watches the scene before its first tick (bind poses, no shadows) while web is covered.
-          const cover = ctx.canvasLayer;
           if (cover.opaque) {
             cover.scene.updateMatrixWorld();
             render(cover.scene, cover.camera);
@@ -327,41 +365,22 @@ export async function runGame(
       let steps = 1;
       if (!clock) {
         const now = playerClock();
-        // As core loop.ts: the first live frame banks no time, so it runs no step.
-        banked += Math.min(
-          Math.max(0, now - (lastClock < 0 ? now : lastClock)),
-          MAX_PHYSICS_DELTA_SECONDS,
-        );
-        lastClock = now;
-        steps = 0;
-        while (banked + Number.EPSILON >= dt && steps < MAX_STEPS) {
-          banked -= dt;
-          steps++;
-        }
-        if (steps === MAX_STEPS && banked >= dt) banked = 0;
-      }
-      for (let step = 0; step < steps && !ctx.next; step++) {
-        // Core's update stage returns before it samples input, ticks the scheduler and dispatches
-        // pointer events (game-frame-loop.ts:831), so a paused frame reads none of them: a press
-        // made during the pause is still an edge on the frame the game resumes. The tick reads the
-        // clock of the step before it, so the clock advances after it, as it did before the guard.
-        if (!game.paused) ctx.tick();
-        ctx.simulatedTime = ++ticks * dt;
-        if (ctx.next) break;
-        if (!game.paused) {
-          // Core runs neither frame nor update before enter, only the physics step.
-          const entered = active !== held.scene && !(settle > 0 && held.warming);
-          if (entered) {
-            if (active.frame !== undefined) active.frame(ctx, dt);
-            else active.update(ctx, dt);
+        if (lastClock < 0) {
+          // Run one initial tick on the first live frame so the first rendered image has updated transforms.
+          lastClock = now;
+          steps = driver || game.paused || ticks > 0 ? 0 : 1;
+        } else {
+          banked += Math.min(Math.max(0, now - lastClock), MAX_PHYSICS_DELTA_SECONDS);
+          lastClock = now;
+          steps = 0;
+          while (banked + Number.EPSILON >= dt && steps < MAX_STEPS) {
+            banked -= dt;
+            steps++;
           }
-          if (ctx.next) break;
-          game.physics?.update(dt);
-          if (ctx.next) break;
-          if (entered) game.afterTick?.();
-          if (!ctx.next) phase.run(dt);
+          if (steps === MAX_STEPS && banked >= dt) banked = 0;
         }
       }
+      stepSimulation(steps, active, settle > 0 && held.warming);
       if (settle > 0) {
         settle--;
         frame--;
@@ -420,14 +439,20 @@ export async function runGame(
         if (frame === frames) console.log(`frame ${frame} presented`);
       } else console.log(`frame ${frame} pixels ${pixels}`);
     }
-    // Drain one host turn per frame once startup holds have cleared so async background loaders, addInSlices, and rAF continuations advance without settling startup ahead of loading-frame probes.
+    // Drain a host timer turn only when background loaders, addInSlices, or window timers are pending;
+    // otherwise flush microtasks without sleeping ~1 ms in libuv when the turn queue is empty.
     if (ctx.startup.phase === "ready") {
-      await new Promise<void>((resolve) => {
-        setTimeout(resolve, 0);
-      });
+      if (hostPendingWork()) {
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, 0);
+        });
+      } else {
+        await Promise.resolve();
+      }
     }
   }
   if (active !== null) {
+    if (!playerDrain()) throw new Error("TN_SCRIPTW_DRAIN");
     active.frame = undefined;
     phase.clear();
     active.exit(ctx);

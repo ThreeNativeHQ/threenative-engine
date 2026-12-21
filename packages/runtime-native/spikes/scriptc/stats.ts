@@ -60,8 +60,23 @@ export interface IFrameBudgetWindow {
   presented: ISummary;
   frame: ISummary;
   hitches: number;
-  phases: { update: ISummary; render: ISummary };
+  phases: {
+    update: ISummary;
+    render: ISummary;
+    activeUpdate?: ISummary;
+    activeRender?: ISummary;
+    zeroStepUpdate?: ISummary;
+    zeroStepRender?: ISummary;
+  };
   substeps: ISummary;
+  presentation?: {
+    posted: number;
+    completed: number;
+    failed: number;
+    missedCompletions: number;
+    completedFps: number | null;
+    completedIntervals?: ISummary;
+  };
   passes?: {
     main: { draws: ISummary; triangles: ISummary };
     shadow?: { draws: ISummary; triangles: ISummary };
@@ -80,12 +95,26 @@ export interface IFrameBudgetWindow {
     bridgeCrossings?: ISummary;
   };
 }
+const nativeGpuSegments: number[][] = [];
 class NativeBudget {
   readonly gpu: number[] = [];
   private resolved = -1;
   private compiles = 0;
   readonly update: number[] = [];
   readonly render: number[] = [];
+  readonly activeUpdate: number[] = [];
+  readonly activeRender: number[] = [];
+  readonly zeroStepUpdate: number[] = [];
+  readonly zeroStepRender: number[] = [];
+  readonly completedIntervals: number[] = [];
+  private lastCompleted = -1;
+  private missedCompletions = 0;
+  private windowPosted = 0;
+  private windowCompleted = 0;
+  private windowFailed = 0;
+  private closedPosted = 0;
+  private closedCompleted = 0;
+  private closedFailed = 0;
   readonly substeps: number[] = [];
   readonly main: number[] = [];
   readonly triangles: number[] = [];
@@ -97,11 +126,51 @@ class NativeBudget {
     if (resolved >= 0 && resolved !== this.resolved) {
       this.resolved = resolved;
       const ms = playerWorldCounter(5);
-      if (Number.isFinite(ms) && ms > 0) this.gpu.push(ms);
+      if (Number.isFinite(ms) && ms > 0) {
+        this.gpu.push(ms);
+        const s0 = playerWorldCounter(8);
+        if (Number.isFinite(s0) && s0 >= 0) {
+          nativeGpuSegments.push([
+            ms,
+            s0,
+            playerWorldCounter(9),
+            playerWorldCounter(10),
+            playerWorldCounter(11),
+            playerWorldCounter(12),
+            playerWorldCounter(13),
+          ]);
+          if (nativeGpuSegments.length > 4000) nativeGpuSegments.shift();
+        }
+      }
     }
     this.update.push(update);
     this.render.push(render);
+    if (substeps > 0) {
+      this.activeUpdate.push(update);
+      this.activeRender.push(render);
+    } else {
+      this.zeroStepUpdate.push(update);
+      this.zeroStepRender.push(render);
+    }
     this.substeps.push(substeps);
+    // C++ publishes only completed successful present calls; queued posts and failures stay distinct.
+    const posted = playerWorldCounter(14);
+    const completed = playerWorldCounter(15);
+    const failed = playerWorldCounter(16);
+    const interval = playerWorldCounter(18);
+    if (Number.isFinite(completed)) {
+      if (this.lastCompleted >= 0 && completed > this.lastCompleted) {
+        const delta = completed - this.lastCompleted;
+        if (Number.isFinite(interval) && interval > 0) this.completedIntervals.push(interval);
+        else if (delta > 0) this.missedCompletions += delta;
+        if (delta > 1 && Number.isFinite(interval) && interval > 0)
+          this.missedCompletions += delta - 1;
+      }
+      this.lastCompleted = completed;
+    }
+    if (Number.isFinite(posted)) this.windowPosted = posted;
+    if (Number.isFinite(failed)) this.windowFailed = failed;
+    if (Number.isFinite(completed)) this.windowCompleted = completed;
     const draws = playerWorldCounter(0);
     if (draws > 0) {
       this.main.push(draws);
@@ -130,6 +199,31 @@ class NativeBudget {
     const compiles = playerWorldCounter(7);
     const compiling = compiles !== this.compiles;
     this.compiles = compiles;
+    const phases: IFrameBudgetWindow["phases"] = {
+      update: summary(this.update),
+      render: summary(this.render),
+    };
+    if (this.activeUpdate.length) {
+      phases.activeUpdate = summary(this.activeUpdate);
+      phases.activeRender = summary(this.activeRender);
+    }
+    if (this.zeroStepUpdate.length) {
+      phases.zeroStepUpdate = summary(this.zeroStepUpdate);
+      phases.zeroStepRender = summary(this.zeroStepRender);
+    }
+    const completed = this.completedIntervals.length ? summary(this.completedIntervals) : undefined;
+    const presentation = {
+      posted: this.windowPosted - this.closedPosted,
+      completed: this.windowCompleted - this.closedCompleted,
+      failed: this.windowFailed - this.closedFailed,
+      missedCompletions: this.missedCompletions,
+      completedFps: completed?.mean ? Math.round(100000 / completed.mean) / 100 : null,
+      completedIntervals: completed,
+    };
+    this.closedPosted = this.windowPosted;
+    this.closedCompleted = this.windowCompleted;
+    this.closedFailed = this.windowFailed;
+    this.missedCompletions = 0;
     return {
       gpu,
       gpuMs: gpu?.mean,
@@ -142,7 +236,8 @@ class NativeBudget {
       frame: summary(frameMs),
       fps: presented.mean ? Math.round(100000 / presented.mean) / 100 : 0,
       longTasks: { available: false, count: 0 },
-      phases: { update: summary(this.update), render: summary(this.render) },
+      phases,
+      presentation,
       substeps: summary(this.substeps),
       passes: this.main.length
         ? {

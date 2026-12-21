@@ -323,7 +323,8 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_render_thread_order=order
         native_engine_render_thread_uniform_order=uniform_node
         native_engine_render_thread_reflection_order=reflection_order
-        native_engine_render_thread_baton=baton)
+        native_engine_render_thread_baton=baton
+        native_engine_render_thread_cancel_failure=cancel_failure)
     target_link_libraries(tn-native-engine-render-thread-order-test PRIVATE tn_engine_renderer tn_host_services)
 
     tn_native_engine_test(tn-native-engine-compute-test tests/native-engine/compute_test.cpp

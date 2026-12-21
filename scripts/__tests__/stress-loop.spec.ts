@@ -269,12 +269,12 @@ describe("stress-loop", () => {
       new Date(0),
     );
     const fps = cellsOf(html, "FPS");
-    expect(fps).toHaveLength(5);
+    expect(fps).toHaveLength(7);
     expect(fps[0]).toContain("✅");
     expect(fps[1]).toContain("❌");
     expect(fps[2]).not.toMatch(/✅|❌/u);
-    // Unreal and Godot have no row here: each reads pending, never a rank.
-    for (const rival of [fps[3], fps[4]]) {
+    // Unreal, Godot, Native ScriptW and Native V8 have no row here: each reads pending, never a rank.
+    for (const rival of [fps[3], fps[4], fps[5], fps[6]]) {
       expect(rival).toContain('class="n dim"');
       expect(rival).toContain("pending");
     }
@@ -846,5 +846,107 @@ describe("stress-loop record (PRD-770)", () => {
     expect(gpu[0]).toContain("12 ms");
     expect(gpu[2]).toContain("✅");
     expect(gpu[2]).not.toContain("⚠️");
+  });
+
+  it("records Native ScriptW and Native V8 StressLab Extended rows and renders comparison", () => {
+    let ledger = readLedger(ledgerPath());
+    const extendedReport = (fps: number, gpuP95Ms: number) =>
+      report({
+        layers: [
+          "trees",
+          "rocks",
+          "houses",
+          "props",
+          "crowd",
+          "bodies",
+          "fires",
+          "lights",
+          "billboards",
+          "audio",
+        ],
+        counts: {
+          trees: 4000,
+          rocks: 6000,
+          houses: 120,
+          props: 600,
+          crowd: 120,
+          bodies: 300,
+          particles: 18000,
+          lights: 16,
+          billboards: 120,
+          audio: 24,
+        },
+        metrics: {
+          ...(report().metrics as Record<string, unknown>),
+          fps,
+          presentedP50Ms: 1000 / fps,
+          presentedP95Ms: (1000 / fps) * 1.15,
+          frameP50Ms: (1000 / fps) * 0.9,
+          frameP95Ms: (1000 / fps) * 1.05,
+          updateP50Ms: 1.5,
+          renderP50Ms: 4.5,
+          gpuP50Ms: gpuP95Ms * 0.85,
+          gpuP95Ms,
+          gpuMainMs: 1.2,
+          gpuShadowMs: 1.8,
+          gpuOtherMs: 1.1,
+        },
+      });
+    ledger = recordRun(
+      ledger,
+      {
+        report: extendedReport(95, 5.1),
+        pass: "uncapped",
+        build: { kind: "native-v8", sha256: "aaaaaaaaaaaa", commit: "dev123" },
+        adapterInfo: "nvidia / turing",
+        load: [2.1, 2.3],
+      },
+      {
+        engine: "threenative-native-v8",
+        variant: "systems&extended&uncapped",
+        label: "native v8 baseline",
+      },
+    );
+    ledger = recordRun(
+      ledger,
+      {
+        report: extendedReport(142, 4.9),
+        pass: "uncapped",
+        build: { kind: "native-scriptw", sha256: "bbbbbbbbbbbb", commit: "dev123" },
+        adapterInfo: "nvidia / turing",
+        load: [1.9, 2.0],
+      },
+      {
+        engine: "threenative-native-scriptw",
+        variant: "systems&extended&uncapped",
+        label: "native scriptw",
+      },
+    );
+    expect(() =>
+      recordRun(
+        ledger,
+        {
+          report: extendedReport(140, 5.0),
+          build: { kind: "wasm", sha256: "cccccccccccc", commit: "dev123" },
+          adapterInfo: "nvidia / turing",
+          load: [1.9],
+        },
+        { engine: "threenative-native-scriptw", variant: "systems&extended&uncapped" },
+      ),
+    ).toThrow(/build\.kind/u);
+    const html = renderHtml(ledger, new Date());
+    expect(html).toContain("data-native-extended");
+    expect(html).toContain("StressLab Extended · Native ScriptW vs V8");
+    expect(html).toContain("StressLab Extended (Native desktop · Virtual shadows)");
+    expect(html).toContain("142");
+    expect(html).toContain("95");
+    expect(html).toContain("+49.5%");
+    // Verdict still only counts external rivals (4 slots), never treats Native V8 as an external rival.
+    expect(verdictOf(ledger.iterations, { loadVoid: 18, shadowOf: () => "virtual" })).toMatchObject(
+      {
+        measured: 0,
+        pending: 4,
+      },
+    );
   });
 });

@@ -567,6 +567,7 @@ public:
         child->textures_ = textures_;
         child->passTimer_ = passTimer_;
         child->ownsPassTimer_ = false;
+        child->worldTimerSegments_ = false;
         child->gpu_.shareSubmissions(gpu_);
         child->geometry_ = geometry_;
         child->layouts_ = layouts_;
@@ -766,6 +767,8 @@ public:
                             std::span<const DirtyPrimitive> dirtyPrimitives = {}, bool hasDirtyTracking = false,
                             uint64_t topologyVersion = 0);
     void encodePending();
+    /** Cancels a planned frame whose worker job failed before its encode job ran (game thread, workers idle). */
+    void cancelPendingFrame();
     /**
      * A game's RenderTarget whose draw was planned and not yet recorded (`jobs`: one encodePending per renderer it planned).
      * A target the post graph samples is recorded where the frame first reads it, after the render-to-texture passes its own
@@ -1099,6 +1102,8 @@ public:
     uint32_t gpuTimestampPasses() const { return timing_->passes; }
     /** The caller's frame id of the most recent resolved GPU time: the frame it was submitted with, not the one that read it back. */
     uint64_t gpuSourceFrame() const { return timing_->source; }
+    /** Attributes shadow and scene passes of this sibling under world GPU segments (used by ScriptW ContactPass). */
+    void setWorldTimerSegments(bool on) { worldTimerSegments_ = on; }
     /** Whether the device negotiated timestamp-query, independent of this frame's sampling flag. */
     bool gpuTimerAvailable() const { return passTimer_->supported(); }
     /** Whether frames are actually timed: the device negotiated timestamp-query and the timer is on. */
@@ -1803,6 +1808,7 @@ private:
     bool timerBeganAtShadow_ = false;
     std::shared_ptr<FrameGpuTimer> passTimer_;
     bool ownsPassTimer_ = true;
+    bool worldTimerSegments_ = true;
     bool debugTimestampRequested_ = true;
     uint64_t sourceFrame_ = 0;  // the caller frame id the next timed frame is submitted with
     Handle timestampResolve_;

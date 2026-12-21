@@ -32,10 +32,12 @@ ${section("const unrealBloomSettings", "export interface IBloomStageSize")}
 export class BloomPass {
   readonly input: RenderTarget;
   readonly colour: TslNode;
+  private readonly ownsInput: boolean;
   private readonly passes:{material:NodeMaterial;target:RenderTarget}[]=[];
-  constructor(side:number,height:number){
-    this.input=scratch();
-    this.input.setSize(side,height);
+  constructor(side:number,height:number,externalInput?:RenderTarget){
+    this.ownsInput=externalInput===undefined;
+    this.input=externalInput??scratch();
+    if(this.ownsInput)this.input.setSize(side,height);
     const colour=texture(this.input.texture);
     const levels:ColourTexture[]=[colour];
     for(let level=1;level<=STAGES;level++){
@@ -76,7 +78,7 @@ export class BloomPass {
     for(const pass of this.passes)draw(pass.material,pass.target);
   }
   dispose():void{
-    this.input.dispose();
+    if(this.ownsInput)this.input.dispose();
     for(const pass of this.passes){pass.material.dispose();pass.target.dispose();}
   }
 }

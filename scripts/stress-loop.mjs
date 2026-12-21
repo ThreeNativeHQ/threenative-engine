@@ -23,6 +23,8 @@ export const ENGINES = [
   { key: "three-vanilla", short: "Vanilla three.js" },
   { key: "unreal", short: "Unreal 5.8.3" },
   { key: "godot", short: "Godot 4.7" },
+  { key: "threenative-native-scriptw", short: "ThreeNative Native (ScriptW)" },
+  { key: "threenative-native-v8", short: "ThreeNative Native (V8)" },
 ];
 const PENDING =
   "pending: no stress-lab iterations yet. Run the stress-lab sandbox scene, then `pnpm stress:loop record <report.json> --label ...`";
@@ -309,6 +311,13 @@ export function checkedRun(raw, engine) {
       'must be "wasm": the Wasm arm loaded no .wasm, so it ran another engine',
       build.kind,
     );
+  if (
+    engine === "threenative-native-scriptw" &&
+    !["native-scriptw", "scriptw"].includes(build.kind)
+  )
+    fail("build.kind", 'must be "native-scriptw" or "scriptw" for Native (ScriptW)', build.kind);
+  if (engine === "threenative-native-v8" && !["native-v8", "native"].includes(build.kind))
+    fail("build.kind", 'must be "native-v8" or "native" for Native (V8)', build.kind);
   const named = (adapter) => typeof adapter === "string" && /[a-z0-9]/iu.test(adapter);
   const adapter = named(report.adapter) ? report.adapter : raw.adapterInfo;
   if (!named(adapter))
@@ -572,11 +581,35 @@ export function renderHtml(ledger, now = new Date()) {
     plainAnchor === undefined
       ? ""
       : `<h3>Apples to apples: one plain sun map on every engine (<code>?stress&amp;plainShadow</code>)</h3>${comparisonTable(comparisonArms(rows, "plainShadow"))}`;
+  const extendedEngines = [
+    "threenative-native-v8",
+    "threenative-native-scriptw",
+    "threenative-wasm",
+  ];
+  const nativeExtendedComparison = rows.some(
+    (row) =>
+      sceneOf(row) === "systems&extended&uncapped" &&
+      ["threenative-native-scriptw", "threenative-native-v8"].includes(engineOf(row)),
+  )
+    ? `<h3>StressLab Extended (<code>?stress&amp;systems&amp;extended&amp;uncapped</code>): Native ScriptW vs Native V8</h3>${comparisonTable(
+        extendedEngines.map((key) => {
+          const short = ENGINES.find((item) => item.key === key)?.short ?? key;
+          const of = rows.filter(
+            (row) =>
+              engineOf(row) === key &&
+              sceneOf(row) === "systems&extended&uncapped" &&
+              row.decision !== "reject",
+          );
+          return { key, short, row: of.findLast((row) => row.decision === "keep") ?? of.at(-1) };
+        }),
+      )}`
+    : "";
   const comparison = `<h2>Engine comparison (same scene, latest row per engine)</h2>
 <p class="dim">Only arms with the same counts and shadow mode as ThreeNative (Wasm) are ranked; any other gets ⚠️ and is left out of best and worst. ✅ best and ❌ worst in the row. Under each other cell: ▲ better or ▼ worse than ThreeNative (Wasm). A higher FPS wins. For every other metric, lower wins. Triangles is a workload, so it has no best or worst. ⚠️ marks a count that looks wrong. Hover for the reason.</p>
 ${plainComparison}
 <h3>Virtual shadow maps (<code>?stress</code>): ThreeNative only, vanilla three.js has no equivalent</h3>
-${comparisonTable(comparisonArms(rows, "stress"))}`;
+${comparisonTable(comparisonArms(rows, "stress"))}
+${nativeExtendedComparison}`;
   const header =
     latest === undefined
       ? PENDING
@@ -605,11 +638,12 @@ export function recordRun(
   { engine = ENGINES[0].key, variant = "stress", ...options } = {},
 ) {
   const { report, extra } = checkedRun(raw, engine);
+  const pass = raw.pass ?? (variant.split("&").includes("uncapped") ? "uncapped" : "vsync");
   return appendRow(ledger, measureReport(report, { counted: engine !== "unreal" }), {
     ...options,
     engine,
     variant,
-    extra: { ...extra, shadow: shadowModeOf(engine, variant) },
+    extra: { ...extra, pass, shadow: shadowModeOf(engine, variant) },
   });
 }
 

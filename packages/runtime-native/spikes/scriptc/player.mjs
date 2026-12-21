@@ -230,7 +230,7 @@ export class AnimationComposer {
  writeFileSync(join(out,"streaming.ts"),[
   // Scriptw's native timer queue is the host turn, including during scene load.
   "declare function playerClock():number; const now=():number=>playerClock()*1000;",
-  "const yieldSlice=():Promise<void>=>new Promise<void>((resolve)=>{setTimeout(resolve,0);});",
+  "const yieldSlice=():Promise<void>=>hostTurnYield();",
   "const yieldToHost=yieldSlice;",
   "const sliceBudget=():number=>DEFAULT_SLICE_BUDGET_MS;",
   ...streaming.filter(s=>["IAddInSlicesProgress","IAddInSlicesOptions","IAddInSlicesReport","ILoadAllProgress","ILoadAllOptions","assertWholeAtLeastOne","addInSlices","loadAll","DEFAULT_SLICE_BUDGET_MS","DEFAULT_CONCURRENCY"].includes(s.name?.text??s.declarationList?.declarations[0].name.text))
@@ -286,24 +286,38 @@ export class AnimationComposer {
   "function copyMatrixWorld(_object:Object3D,_target:Matrix4):boolean{return false}",
   // Use the portable snapshot path until Scriptw can pass arrays of Object3D handles.
   "const worldSilenced=new Set<Object3D>(), composeSilenced=new Set<Object3D>();",
-  ...source("static-transform").filter(s=>["freeze","thaw","writeSnapshot","snapshotMatches","IFrozenRoot"].includes(s.name?.text)||
-    ["SNAPSHOT_LENGTH","IDENTITY","scratch","frozen","parentWorldScratch"].includes(s.declarationList?.declarations[0].name.text))
+  ...source("static-transform").filter(s=>["freeze","thaw","IFrozenRoot"].includes(s.name?.text)||
+    ["frozen"].includes(s.declarationList?.declarations[0].name.text))
     .map(s=>s.getText().replace("setThreeStatic(object, true);","object.static=true;")),
-  `export function markStatic(root:Object3D):number {
+  `let engineRoots: Object3D[] | undefined;
+  let firstRoot: Object3D | undefined;
+  const emptySnapshot = new Float64Array(0);
+  export function markStatic(root:Object3D):number {
     const existing=frozen.get(root);
     if(existing)thaw(root);
     const objects=freeze(root);
+    root.__tnStaticWatch();
+    if(existing===undefined){engineRoots=undefined;firstRoot=undefined;}
     const version=(existing?.version??0)+1;
-    const snapshot=existing?.snapshot??new Float64Array(SNAPSHOT_LENGTH);
-    writeSnapshot(root,snapshot);
-    frozen.set(root,{root,objects,version,snapshot});
+    frozen.set(root,{root,objects,version,snapshot:emptySnapshot});
     return version;
   }
   export function refreshStaticTransforms():void {
-    for(const item of frozen.values())if(!snapshotMatches(item.root,item.snapshot,scratch))markStatic(item.root);
+    if(frozen.size===0)return;
+    if(engineRoots===undefined){
+      engineRoots=[];
+      for(const root of frozen.keys())engineRoots.push(root);
+      firstRoot=engineRoots[0];
+      firstRoot?.__tnStaticRoots(engineRoots);
+    }
+    const first=firstRoot;
+    if(first===undefined)return;
+    for(const index of first.__tnStaticChanged())markStatic(engineRoots[index]!);
   }
   export function unmarkStatic(root:Object3D):void {
     if(!frozen.delete(root))return;
+    engineRoots=undefined;
+    firstRoot=undefined;
     thaw(root);
     root.traverse(child=>{child.static=false;});
   }`,
@@ -311,11 +325,32 @@ export class AnimationComposer {
   source("geometry-capture").find(s=>s.getText().startsWith("export const GEOMETRY_ASSET_KEY ")).getText(),
   ...provenance.filter(s=>ts.isVariableStatement(s) || ["ancestorAssetProvenance","collectUnique","readAssetProvenance","writeAssetProvenance","copyAssetProvenance"].includes(s.name?.text)).map(s=>s.getText()),
   source("instanced-batch-lod").find(s=>s.name?.text==="IInstancedLodOptions").getText(),
-  `function pooledMesh(geometry:BufferGeometry,material:Material,capacity:number):InstancedMesh {
+  `declare function playerInstancedLodAttach(mesh:number,geometries:Uint8Array,distances:Uint8Array):number;
+  function pooledMesh(geometry:BufferGeometry,material:Material,capacity:number):InstancedMesh {
     return new InstancedMesh(geometry,material,pooledCapacity(capacity));
   }
-  function attachInstancedLod(_mesh:InstancedMesh,options:IInstancedLodOptions):void {
-    if(options.lods!==undefined || (options.autoLod!==undefined && options.autoLod!==false))
+  function attachInstancedLod(mesh:InstancedMesh,options:IInstancedLodOptions):void {
+    if(options.lods!==undefined) {
+      let previous=0;
+      const ids:number[]=[];
+      const dists:number[]=[];
+      for(const rung of options.lods){
+        if(!Number.isFinite(rung.distance)||rung.distance<=previous)
+          throw new Error("InstancedBatch.lods distances must be positive and strictly increasing.");
+        previous=rung.distance;
+        const elements=rung.geometry?.index?.count??(rung.geometry?.hasAttribute("position")?rung.geometry.getAttribute("position").count:0);
+        if(rung.geometry===undefined||elements<3) continue;
+        ids.push(rung.geometry.handle.id);
+        dists.push(rung.distance);
+      }
+      if(ids.length===0) return;
+      const idBuf=new Float64Array(ids);
+      const distBuf=new Float64Array(dists);
+      if(!playerInstancedLodAttach(mesh.handle.id,new Uint8Array(idBuf.buffer),new Uint8Array(distBuf.buffer)))
+        throw new Error("TN_NATIVE_INSTANCED_LOD_FAILED");
+      return;
+    }
+    if(options.autoLod!==undefined && options.autoLod!==false)
       throw new Error("TN_NATIVE_INSTANCED_LOD_UNSUPPORTED");
   }`,
   ...batch.filter(s=>!ts.isImportDeclaration(s)).map(s=>s.getText()),
@@ -503,7 +538,7 @@ function meshSections(mesh: Mesh): IMeshSection[] {
    writeFileSync(join(out,"atmosphere.ts"),readFileSync(new URL("atmosphere.ts",import.meta.url),"utf8"));
    const billboard=readFileSync(join(packages,"core/src/billboard.ts"),"utf8")
      .replace(/import \{ billboardFace \} from "\.\/engine-hooks\.js";\n/,"")
-     .replace(/if \(\s*billboardFace\([\s\S]*?return this;/,"");
+     .replace(/if \(\s*billboardFace\([\s\S]*?\n {2}\}\n/,"this.object.__tnBillboardFace(camera, this.lockAxis === undefined ? 0 : LOCK_AXIS_CODE[this.lockAxis]);\n    return this;\n  }\n");
    writeFileSync(join(out,"billboard.ts"),billboard);
    const sprite=readFileSync(join(packages,"core/src/sprite-animator.ts"),"utf8")
      .replace(/const image = options\.texture\.image as \{ height\?: unknown; width\?: unknown \} \| null \| undefined;/,
@@ -744,8 +779,9 @@ function webUiIntent(frame:string):string|undefined{
    ffi.functions.push({name:"playerHud",symbol:"playerHud",params:["bytes"],returns:"u32"});
    ffi.functions.push({name:"playerHudClose",symbol:"playerHudClose",params:[],returns:"void"});
    const present="const presented = playerPresent();";
+   const startupPresent="const startupPresent = playerPresent();";
    const staged=readFileSync(core,"utf8");
-   if(!staged.includes(present))throw new Error("Missing native presentation");
+   if(!staged.includes(present)||!staged.includes(startupPresent))throw new Error("Missing native presentation");
    const start=nativeStart;
    if(!staged.includes(start))throw new Error("Missing native start");
    const enter="active = await enterScene(game, ctx, active, phase, held, settle > 0 && !counted);";
@@ -755,6 +791,7 @@ function webUiIntent(frame:string):string|undefined{
       const action=hudAction(id,playerHudModifiers()${range?",playerHudValue(),playerHudDragging()!==0":""});
       if(action!==undefined && !ctx.canvasLayer.opaque)${weather?"weatherAction(action,relay)":"game.ui.send(action.name,action.payload)"};
     }`:"";
+   const hudPost=`if(!ctx.canvasLayer.opaque){const nextHud=renderHud(ctx.state.getState(),playerSurfaceHeight()${timing});if(nextHud!==lastHud){lastHud=nextHud;if(!playerHud(hudEncoder.encode(nextHud)))throw new Error("TN_SCRIPTW_HUD_POST");}}`;
    writeFileSync(core, `${web?'import {UI_READY_INTENT} from "@threenative/core/ui-layer";':""}
 import {renderHud${weather?",weatherFrame,weatherAction":""}${interactive?",hudAction":""}} from "./hud.js";
 ${interactive?"declare function playerHudAction():number;declare function playerHudModifiers():number;":""}
@@ -762,11 +799,14 @@ ${range?"declare function playerHudValue():number; declare function playerHudDra
 declare function playerHud(batch:Uint8Array):number;
 declare function playerHudClose():void;
 const hudEncoder=new TextEncoder();
+let lastHud:string|null=null;
 `+staged.replace("tslRelease();","playerHudClose(); tslRelease();").replace(enter,
     // V8's web UI mounts after the first scene has loaded and announces ready then, so the
     // announcement follows the scene's initial state instead of being overwritten by it.
-    web?`${enter}\n    if (!game.ui.connected) {\n      game.ui.connected = true;\n      game.ui.send(UI_READY_INTENT);\n    }`:enter).replace(present,`${weatherTick}${events}
-    if(!ctx.canvasLayer.opaque && !playerHud(hudEncoder.encode(renderHud(ctx.state.getState(),playerSurfaceHeight()${timing}))))throw new Error("TN_SCRIPTW_HUD_POST");
+    web?`${enter}\n    if (!game.ui.connected) {\n      game.ui.connected = true;\n      game.ui.send(UI_READY_INTENT);\n    }`:enter)
+    .replace(startupPresent,`${hudPost}\n    ${startupPresent}`)
+    .replace(present,`${weatherTick}${events}
+    ${hudPost}
     ${present}`));
  }
  const game=kit.game;

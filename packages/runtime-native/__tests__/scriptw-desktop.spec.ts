@@ -131,8 +131,9 @@ it("settles a redirecting start scene on the destination's loaded world before i
     /if \(settling && transitions > 1\) \{\s+held\.scene = active;\s+return active;/,
   );
   expect(lifecycle).toMatch(
-    /const entered = active !== held\.scene && !\(settle > 0 && held\.warming\);\s+if \(entered\) \{\s+if \(active\.frame !== undefined\) active\.frame\(ctx, dt\);/,
+    /const entered = active !== held\.scene && !holdWarming;\s+if \(entered\) \{\s+if \(active\.frame !== undefined\) active\.frame\(ctx, dt\);/,
   );
+  expect(lifecycle).toContain("stepSimulation(steps, active, settle > 0 && held.warming);");
   expect(lifecycle).toMatch(
     /if \(active !== null && active === held\.scene\) \{\s+held\.scene = null;\s+active\.frame = active\.enter\(ctx\);/,
   );
@@ -398,6 +399,8 @@ it.runIf(process.platform === "linux" && existsSync(player))(
           file,
           `globalThis.__TN_BUILD_ID__ = "desktop";
 if (globalThis.process.env?.TN_DEBUG_STRESS !== "1" ||
+    globalThis.process.env?.TN_DEBUG_SYSTEMS !== "1" ||
+    globalThis.process.env?.TN_DEBUG_EXTENDED !== "1" ||
     globalThis.process.env?.TN_DEBUG_MAX !== "${max}" ||
     globalThis.process.env?.TN_UNRELATED_TEST !== undefined) throw new Error("TN_FLAGS_MISMATCH");
 tn.scene = new Scene();
@@ -405,7 +408,14 @@ tn.camera = new PerspectiveCamera(50,1,0.1,10);
 tn.onUpdate(() => {});`,
         );
         execFileSync(player, ["--check-game", file], {
-          env: { ...process.env, TN_DEBUG_STRESS: "1", TN_DEBUG_MAX: max, TN_UNRELATED_TEST: "1" },
+          env: {
+            ...process.env,
+            TN_DEBUG_STRESS: "1",
+            TN_DEBUG_SYSTEMS: "1",
+            TN_DEBUG_EXTENDED: "1",
+            TN_DEBUG_MAX: max,
+            TN_UNRELATED_TEST: "1",
+          },
         });
       }
     } finally {
@@ -610,7 +620,8 @@ it("uses core's composed double-precision contact points to measure a rig's stri
   // A continuous JS-only stride sample advanced Portal's jog at 0.707 instead of 0.15.
   expect(rig).toContain("playerAnimationTick(");
   expect(rig).toContain("if (this.#batchQueued) flushAnimationTicks();");
-  expect(rig).toContain("pendingTicks.push(");
+  expect(rig).toContain("pendingPlayers[idx]=this;");
+  expect(rig).toContain("playerAnimationTickBatch(");
   expect(rig).toContain("scene.__bandAnimation(");
   // core render-camera-cull.ts refreshes the camera before it bands; FpsPlayer moves it without one.
   expect(rig).toMatch(
@@ -632,7 +643,10 @@ it("uses core's composed double-precision contact points to measure a rig's stri
   // three's renderer walks a root only when the root asks; the game scene's walk is the frame's own.
   expect(runtime).toContain("if (root.matrixWorldAutoUpdate) root.updateMatrixWorld();");
   expect(runtime).not.toMatch(/^\s+(scene|root)\.updateMatrixWorld\(\);/m);
-  expect(stage).toContain('.replaceAll("ctx.scene.__tnUpdateMatrixWorld(false, true);"');
+  expect(stage).toContain("ctx.autoBatch?.update(ticks);");
+  expect(stage).toMatch(
+    /ctx\.interpolation\.render\(ctx\.alpha,\s*\(\)\s*=>\s*\{\s*ctx\.scene\.__tnUpdateMatrixWorld\(false, true\);/,
+  );
   // As core's frame loop: rigs a beforeRender callback queued advance before this draw, not the next.
   expect(
     readFileSync(resolve("packages/runtime-native/spikes/scriptc/kit-runtime.ts"), "utf8"),
