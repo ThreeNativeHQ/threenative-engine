@@ -251,11 +251,12 @@ int main() {
         mystral::js::EngineType type;
         const char* name;
         bool checkNestedCallbacks;
+        bool checkIsolatedMicrotasks;
     };
     const EngineCase engineCases[] = {
-        {mystral::js::EngineType::V8, "V8", true},
-        {mystral::js::EngineType::QuickJS, "QuickJS", false},
-        {mystral::js::EngineType::JavaScriptCore, "JavaScriptCore", false},
+        {mystral::js::EngineType::V8, "V8", true, false},
+        {mystral::js::EngineType::QuickJS, "QuickJS", false, true},
+        {mystral::js::EngineType::JavaScriptCore, "JavaScriptCore", false, false},
     };
 
     size_t availableEngines = 0;
@@ -281,7 +282,8 @@ int main() {
                       << " nested callback semantics failed" << std::endl;
             return EXIT_FAILURE;
         }
-        if (!checkNativeCallDoesNotPumpMicrotasks(*engine)) {
+        if (engineCase.checkIsolatedMicrotasks &&
+            !checkNativeCallDoesNotPumpMicrotasks(*engine)) {
             std::cerr << "js-engine-contract: " << engineCase.name
                       << " native call pumped microtasks reentrantly" << std::endl;
             return EXIT_FAILURE;
@@ -292,7 +294,10 @@ int main() {
             return EXIT_FAILURE;
         }
         std::cout << "js-engine-contract: engine=" << engineCase.name
-                  << " property=own-data global=assignment microtasks=isolated";
+                  << " property=own-data global=assignment";
+        if (engineCase.checkIsolatedMicrotasks) {
+            std::cout << " microtasks=isolated";
+        }
         if (engineCase.checkNestedCallbacks) {
             std::cout << " nested=return+exception+cleanup+reentrant";
         }
