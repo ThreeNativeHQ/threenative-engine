@@ -121,7 +121,7 @@ attribution script/note (NEW), evidence record (NEW), this file (EDIT).
       named next to `TN_GPU_` totals in
       [`prd-213-attribution.md`](../../verification/prd-213-attribution.md) §4 — base runtime +
       WebView + initial targets 304 MiB Graphics before game content, EGL swapchain 76 to 90 MiB
-      (32 MiB with native UI), WebView delta 116 to 282 MiB Graphics (275 MiB paired), 696 MiB
+      (32 MiB with native UI), WebView delta 115 to 282 MiB Graphics (275 MiB paired), 696 MiB
       requested resources (AK47 4K maps 340 MiB), and 329 to 495 MiB driver overhead above base
       plus request. The ~480 MiB reading is a point on the cold-launch loading staircase
       (crossed at 4.8 to 5.2 s), not a fixed arena.
@@ -169,7 +169,7 @@ runs named as the Android emulator, never as a device.
       with `dumpsys gpu` process total matching `Graphics` within 0.01 MiB. Components: base
       runtime + WebView + initial targets 304 MiB Graphics before game content (233.5 GL + 70.5
       EGL, 28 MiB requested); EGL surface queue 76 to 90 MiB (32 MiB native UI); WebView overlay
-      +116 to +282 MiB Graphics (275 MiB paired); requested resources named by bucket (AK47 4K
+      +115 to +282 MiB Graphics (275 MiB paired); requested resources named by bucket (AK47 4K
       maps 340, sky/IBL 89, shadows 64, frame targets 26, town/viewmodel about 120 to 130,
       buffers 31); driver overhead above base plus request 329 to 495 MiB. The artefact
       hypothesis is refuted by `RssFile` minus `smaps` agreement (0.7 %), and the old ~480 MiB
