@@ -28,12 +28,6 @@
         android:theme="@style/Theme.ThreeNative"
         android:hasCode="true">
         <!-- package-android.mjs writes the project adaptive launcher icon here. -->
-        <!-- PRD-991 benchmark builds only: the launcher forwards `TN_ASSET_MEMO=0` from an intent
-             extra only when this metadata is true. The standard build passes false so another app
-             cannot force a derived-asset rebuild through the exported launcher. -->
-        <meta-data
-            android:name="TN_ASSET_MEMO_BYPASS"
-            android:value="${tnAssetMemoBypass}" />
 
         <!-- Main SDL Activity -->
         <!-- configChanges must cover every axis a mid-play environment change can hit. An

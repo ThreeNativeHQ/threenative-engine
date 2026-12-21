@@ -22,28 +22,54 @@ test("the Android entry exports TN_ASSET_MEMO from argv[13] before creating the 
   assert.ok(exportAt < create, "TN_ASSET_MEMO must be exported before the runtime is created");
 });
 
-test("only a benchmark build opts the launcher into the TN_ASSET_MEMO intent extra", () => {
-  const manifest = read("android/app/src/main/AndroidManifest.xml");
-  assert.match(
-    manifest,
-    /android:name="TN_ASSET_MEMO_BYPASS"\s+android:value="\$\{tnAssetMemoBypass\}"/u,
-    "the manifest must carry the TN_ASSET_MEMO_BYPASS placeholder",
-  );
-  const gradle = read("android/app/build.gradle.kts");
-  assert.match(
-    gradle,
-    /gradleProperty\("threenativeAssetMemoBypass"\)\.orElse\("false"\)/u,
-    "the standard build must default the memo bypass opt-in to false",
-  );
-  assert.match(
-    gradle,
-    /manifestPlaceholders\["tnAssetMemoBypass"\] = assetMemoBypass/u,
-    "the opt-in must reach the manifest placeholder",
-  );
+test("only the benchmark variant reads TN_ASSET_MEMO from the launch intent", () => {
   const activity = read("android/app/src/main/java/com/mystral/engine/MystralActivity.java");
   assert.match(
     activity,
-    /metadata\.getBoolean\("TN_ASSET_MEMO_BYPASS", false\)/u,
-    "the launcher must gate the memo extra on the manifest opt-in",
+    /AssetMemo\.value\(getIntent\(\)\)/u,
+    "the activity must take the memo argument from the variant's AssetMemo helper",
+  );
+  assert.doesNotMatch(
+    activity,
+    /getStringExtra\("TN_ASSET_MEMO"\)/u,
+    "the shared activity must not read the bypass intent extra",
+  );
+  const standard = read("android/app/src/standard/java/com/threenative/runtime/AssetMemo.java");
+  assert.doesNotMatch(
+    standard,
+    /TN_ASSET_MEMO|getStringExtra/u,
+    "standard and release variants ship a no-op AssetMemo that ignores the intent",
+  );
+  const benchmark = read("android/app/src/benchmark/java/com/threenative/runtime/AssetMemo.java");
+  assert.match(
+    benchmark,
+    /getStringExtra\("TN_ASSET_MEMO"\)/u,
+    "the benchmark helper must forward TN_ASSET_MEMO from the launch intent",
+  );
+  const gradle = read("android/app/build.gradle.kts");
+  assert.match(gradle, /create\("benchmark"\)\s*\{/u, "the benchmark build type must exist");
+  assert.doesNotMatch(
+    gradle,
+    /threenativeAssetMemoBypass|tnAssetMemoBypass/u,
+    "no shared Gradle switch may enable the memo bypass",
+  );
+  for (const variant of ["debug", "release"]) {
+    assert.match(
+      gradle,
+      new RegExp(`getByName\\("${variant}"\\)\\s*\\{\\s*java\\.srcDir\\("src/standard/java"\\)\\s*\\}`, "u"),
+      `the ${variant} variant must compile the standard no-op AssetMemo`,
+    );
+  }
+  const manifest = read("android/app/src/main/AndroidManifest.xml");
+  assert.doesNotMatch(
+    manifest,
+    /TN_ASSET_MEMO_BYPASS/u,
+    "no manifest metadata may enable the memo bypass",
+  );
+  const packaging = read("scripts/package-android.mjs");
+  assert.match(
+    packaging,
+    /resolvedMode === 'benchmark'\s*\?\s*'assembleBenchmark'/u,
+    "the packager must build the benchmark type only on explicit --mode benchmark",
   );
 });
