@@ -29,9 +29,9 @@ The realistic set had no standing dead, burnt or leafless tree and no fungus. Th
 
 #### Phase 1: Bake
 
-- [x] `condition` and `breakage` on 22 trees, fail closed elsewhere. proof: `__tests__/tree-condition.spec.ts`, 8 passed. One test failed first on 148 limbs that floated above a burnt trunk, a defect the review found (2026-12-21).
+- [x] `condition` and `breakage` on 22 trees, fail closed elsewhere. proof: `__tests__/tree-condition.spec.ts`, 9 passed. One test failed first on 148 limbs that floated above a burnt trunk, a defect the review found (2026-12-21).
 - [x] Six fungi with `count` and `capColor`. proof: `__tests__/fungi.spec.ts`, 10 passed (2026-12-21).
-- [x] Notices in the source, the package and each GLB. proof: both specs require the full MIT text, source address and revision in `asset.extras` of each GLB (first version had the copyright line only), and the package tarball lists the licence file (2026-12-21).
+- [x] Notices in the source, the package and each GLB. proof: both specs require the full MIT text, source address and revision in `asset.extras`, on oak in all three conditions and on all six fungi (the first version had the copyright line only). A one-time check of the 20 catalog GLBs and 37 option variants found it in each one, and the package tarball lists the licence file (2026-12-21).
 
 #### Phase 2: Catalog and viewer
 
