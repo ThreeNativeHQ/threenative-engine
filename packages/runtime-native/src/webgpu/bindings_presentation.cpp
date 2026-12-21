@@ -208,18 +208,6 @@ void acquireSurfaceImage(BindingsState* state, WGPUSurfaceTexture* surfaceTextur
     // next frame.
     if (wgpuSurfaceTextureStatusNeedsSurfaceRebuild(surfaceTexture->status))
         platform::requestSurfaceRevalidation();
-    static uint64_t dbgCalls = 0;
-    ++dbgCalls;
-#if defined(__ANDROID__)
-    if (dbgCalls <= 1200)
-        __android_log_print(ANDROID_LOG_INFO, "MystralDbg",
-                            "TN_DBG_ACQ n=%llu status=%u tex=%p surface=%p",
-                            static_cast<unsigned long long>(dbgCalls),
-                            static_cast<unsigned>(surfaceTexture->status),
-                            surfaceTexture->texture, state->surface);
-#else
-    (void)dbgCalls;
-#endif
 }
 
 void trackCurrentSurfaceTextureView(BindingsState* state, uint64_t viewId, WGPUTextureView view) {

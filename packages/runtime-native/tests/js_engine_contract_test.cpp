@@ -164,6 +164,58 @@ bool checkNestedNativeCallbacks(mystral::js::Engine& engine) {
         engine.outstandingHandleCount() == 0;
 }
 
+bool checkNativeCallDoesNotPumpMicrotasks(mystral::js::Engine& engine) {
+    if (!engine.evalScript(R"JS((() => {
+        globalThis.__tnCallMicrotaskRan = false;
+        globalThis.__tnCallMicrotaskSchedule = (nativeCallback) => {
+            Promise.resolve().then(() => {
+                globalThis.__tnCallMicrotaskRan = true;
+            });
+            nativeCallback();
+        };
+    })())JS", "js-engine-call-microtask-setup.js")) {
+        return false;
+    }
+
+    int nativeCallbackCalls = 0;
+    const auto nativeCallback = engine.newFunction(
+        "callMicrotaskNativeCallback",
+        [&engine, &nativeCallbackCalls](
+            void*, const std::vector<mystral::js::JSValueHandle>&) {
+            nativeCallbackCalls += 1;
+            return engine.newUndefined();
+        });
+    const auto schedule = engine.getGlobalProperty("__tnCallMicrotaskSchedule");
+    const auto global = engine.getGlobal();
+    if (!nativeCallback.ptr || !schedule.ptr || !engine.isFunction(schedule) || !global.ptr) {
+        engine.freeHandle(schedule);
+        engine.freeHandle(global);
+        engine.freeHandle(nativeCallback);
+        return false;
+    }
+
+    const auto callResult = engine.call(schedule, global, {nativeCallback});
+    engine.freeHandle(callResult);
+    const auto ranAfterCall = engine.getGlobalProperty("__tnCallMicrotaskRan");
+    const bool pumpedInsideCall =
+        engine.isBoolean(ranAfterCall) && engine.toBoolean(ranAfterCall);
+    engine.freeHandle(ranAfterCall);
+    engine.processMicrotasks();
+    const auto ranAfterPump = engine.getGlobalProperty("__tnCallMicrotaskRan");
+    const bool pumpedByProcessMicrotasks =
+        engine.isBoolean(ranAfterPump) && engine.toBoolean(ranAfterPump);
+    engine.freeHandle(ranAfterPump);
+
+    engine.deleteProperty(global, "__tnCallMicrotaskSchedule");
+    engine.deleteProperty(global, "__tnCallMicrotaskRan");
+    engine.freeHandle(schedule);
+    engine.freeHandle(global);
+    engine.freeHandle(nativeCallback);
+    engine.clearFrameHandles();
+    return nativeCallbackCalls == 1 && !pumpedInsideCall && pumpedByProcessMicrotasks &&
+        !engine.hasException();
+}
+
 }  // namespace
 
 // PR #595, macOS desktop core: a worker's loop pumps microtasks between its queue check and its
@@ -225,13 +277,18 @@ int main() {
                       << " nested callback semantics failed" << std::endl;
             return EXIT_FAILURE;
         }
+        if (!checkNativeCallDoesNotPumpMicrotasks(*engine)) {
+            std::cerr << "js-engine-contract: " << engineCase.name
+                      << " native call pumped microtasks reentrantly" << std::endl;
+            return EXIT_FAILURE;
+        }
         if (!checkConsumedWakeReleasesWait(*engine)) {
             std::cerr << "js-engine-contract: " << engineCase.name
                       << " a wake consumed before the wait stranded the wait" << std::endl;
             return EXIT_FAILURE;
         }
         std::cout << "js-engine-contract: engine=" << engineCase.name
-                  << " property=own-data global=assignment";
+                  << " property=own-data global=assignment microtasks=isolated";
         if (engineCase.checkNestedCallbacks) {
             std::cout << " nested=return+exception+cleanup+reentrant";
         }

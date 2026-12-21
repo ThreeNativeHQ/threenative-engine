@@ -1459,9 +1459,6 @@ bool Context::rebuildSurface(void* nativeHandle, int platformType) {
     // VkSurfaceKHR on the same window (ERROR_NATIVE_WINDOW_IN_USE_KHR). The old surface is already
     // lost, so drop it first and fail closed if the replacement cannot be made.
     releaseSurface();
-#if defined(__ANDROID__)
-    __android_log_print(ANDROID_LOG_INFO, "MystralDbg", "TN_DBG_REBUILD released old surface new window=%p", nativeHandle);
-#endif
     WGPUSurface replacement = makeSurface(nativeHandle, platformType);
     if (!replacement) {
         std::cerr << "[WebGPU] Failed to rebuild surface for the new native window" << std::endl;

@@ -1049,19 +1049,6 @@ static js::JSValueHandle createRenderPipelineImpl(BindingsState* state, BindingD
                             auto descriptor = args[0];
                             // Get vertex stage
                             auto vertex = state->engine->getProperty(descriptor, "vertex");
-#if defined(__ANDROID__)
-                            {
-                                auto label = state->engine->getProperty(descriptor, "label");
-                                std::cerr << "TN_DBG_PIPE descNull=" << state->engine->isNull(descriptor)
-                                          << " descUndef=" << state->engine->isUndefined(descriptor)
-                                          << " descObj=" << state->engine->isObject(descriptor)
-                                          << " vertexNull=" << state->engine->isNull(vertex)
-                                          << " vertexUndef=" << state->engine->isUndefined(vertex)
-                                          << " vertexObj=" << state->engine->isObject(vertex)
-                                          << " label=" << (state->engine->isString(label) ? state->engine->toString(label) : "?")
-                                          << std::endl;
-                            }
-#endif
                             auto vertexModule = state->engine->getProperty(vertex, "module");
                             WGPUShaderModule vsModule =
                                 (WGPUShaderModule)state->engine->getPrivateData(vertexModule);
