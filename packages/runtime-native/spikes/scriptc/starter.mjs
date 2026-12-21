@@ -145,7 +145,7 @@ ${text
   .replace("interface IConfig {",`interface IConfig { frameBudget?: {onWindow:(w:IFrameBudgetWindow)=>void};`)
   .replace("  const dt = 1 / 60;",`  const dt = 1 / 60;
   const frameMs:number[]=[]; const intervals:number[]=[];
-  let window=0; let prior=0; let windowTicks=0;
+  let window=0; let prior=0; let windowTicks=0; let phaseWindow=0;
   const budget=new NativeBudget();
   const reportEvery=${period};`)
   .replace('    if (!playerBeginFrame(frame)) throw new Error("TN_PLAYER_METRICS");\n', '$&    const startTime=playerClock();\n')
@@ -164,7 +164,7 @@ ${text
     // Core reports on simulation ticks. A live, entirely held window counts frames.
     if(windowTicks >= reportEvery || (!clock && !windowTicks && frameMs.length>=reportEvery)){
       game.config.frameBudget.onWindow(budget.close(++window,intervals,frameMs));
-      if (phaseTimingOn()) phaseFlushWindow(window);
+      if (phaseTimingOn()) phaseWindow=window;
       windowTicks=0;
     }
   }
@@ -186,6 +186,7 @@ ${text
     if (phaseTimingOn()) {
       phaseRecord(22, playerClock() - afterPresent);
       phaseCommitFrame();
+      if (phaseWindow) { phaseFlushWindow(phaseWindow); phaseWindow=0; }
     }`
   )}
 ${stats.slice(stats.indexOf("interface ISummary"))}`;

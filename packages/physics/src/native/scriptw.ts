@@ -105,6 +105,8 @@ interface IRayHit {
   distance: number;
 }
 const empty = new Uint8Array(0);
+const rayOutput = new Float32Array(8);
+const rayBytes = new Uint8Array(rayOutput.buffer);
 export class ScriptwSimulation {
   private world: bigint;
   private nextId = 0;
@@ -247,7 +249,6 @@ export class ScriptwSimulation {
     const mask = query.collisionMask ?? 65535;
     if (!Number.isInteger(mask) || mask < 0 || mask > 65535)
       throw new Error("TN_NATIVE_PHYSICS_INVALID: ray mask");
-    const out = new Float32Array(8);
     const hit = physicsRay(
       this.world,
       a.x,
@@ -258,15 +259,15 @@ export class ScriptwSimulation {
       b.z,
       mask,
       query.hitFromInside ?? false,
-      new Uint8Array(out.buffer),
+      rayBytes,
     );
     if (hit < 0) throw new Error("TN_NATIVE_PHYSICS_INVALID: ray");
     if (!hit) return undefined;
     return {
-      body: { id: out[0] as number },
-      position: { x: out[1] as number, y: out[2] as number, z: out[3] as number },
-      normal: { x: out[4] as number, y: out[5] as number, z: out[6] as number },
-      distance: out[7] as number,
+      body: { id: rayOutput[0] as number },
+      position: { x: rayOutput[1] as number, y: rayOutput[2] as number, z: rayOutput[3] as number },
+      normal: { x: rayOutput[4] as number, y: rayOutput[5] as number, z: rayOutput[6] as number },
+      distance: rayOutput[7] as number,
     };
   }
   step(dt: number, input: Float32Array): void {

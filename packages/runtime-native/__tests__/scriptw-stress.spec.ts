@@ -266,6 +266,17 @@ it("holds completed storage copies until the synchronous settle yields to a draw
   }
 });
 
+it("flushes a closed phase window after the commit of that frame", () => {
+  const stage = readFileSync(new URL("../spikes/scriptc/starter.mjs", import.meta.url), "utf8");
+  const windowEnd = stage.indexOf("const endTime = playerClock();");
+  const commit = stage.indexOf("phaseCommitFrame();");
+  const flush = stage.indexOf("phaseFlushWindow(phaseWindow);");
+  expect(windowEnd).toBeGreaterThan(0);
+  expect(commit).toBeGreaterThan(windowEnd);
+  expect(flush).toBeGreaterThan(commit);
+  expect(stage.slice(windowEnd, commit)).not.toContain("phaseFlushWindow");
+});
+
 it("closes a frozen budget on ticks and snapshots the GPU source before polling the swap", () => {
   const stage = readFileSync(new URL("../spikes/scriptc/starter.mjs", import.meta.url), "utf8");
   expect(stage).toContain("ticks - ticksAtStart");
@@ -536,7 +547,7 @@ it("wires native PhysicsInterpolation, zero-sleep host yield, batched AnimationP
     new URL("../spikes/scriptc/starter.mjs", import.meta.url),
     "utf8",
   );
-  expect(starterMjs).toContain("phaseFlushWindow(window)");
+  expect(starterMjs).toContain("phaseFlushWindow(phaseWindow)");
 });
 
 it("consolidates ExposurePass SMAA into playerSetPostGraph, freezes offscreen quad targets, and batches particle compute", () => {
