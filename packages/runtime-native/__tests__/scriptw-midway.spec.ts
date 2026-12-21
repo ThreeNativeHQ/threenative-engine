@@ -221,9 +221,11 @@ it("paints a HUD action before exposing its new state to the next pointer", () =
     player.indexOf(".replace(present,"),
     player.indexOf("const game=kit.game"),
   );
-  expect(post).toMatch(
-    /\$\{events\}[\s\S]*renderHud\(ctx\.state\.getState\(\)[\s\S]*\$\{present\}/,
-  );
+  // The HUD post is built once (hudPost) and spliced between the frame's events and its present.
+  const start = player.indexOf("const hudPost=");
+  const hudPost = player.slice(start, player.indexOf("\n", start));
+  expect(hudPost).toMatch(/renderHud\(ctx\.state\.getState\(\)/);
+  expect(post).toMatch(/\$\{events\}[\s\S]*\$\{hudPost\}[\s\S]*\$\{present\}/);
 });
 
 it("preserves the extended record type through every flight state write", async () => {
