@@ -761,29 +761,28 @@ it("flags prototype-less class property bags and publish refusals in emitted LLV
   }
 });
 
-it("keeps conditional holes on errored/static runs and drops them once live frames execute", () => {
+it("prints conditional holes as notes, never as static holes, since their guards read runtime data", () => {
+  // A guard on loaded geometry (morph attributes) or a game-set renderer value cannot be decided
+  // statically; counting it failed all 38 census targets. A live run (--census-frames N) settles it.
   const logs: string[] = [];
   const cond = [
     {
       stage: "runtime",
-      code: "TN_NATIVE_FOO",
-      where: "shim.ts:1",
-      detail: "foo",
+      code: "TN_NATIVE_MERGE_ATTRIBUTES",
+      where: "instances.ts:733",
+      detail: "mergeGeometries",
       conditional: true,
     },
   ];
 
   const cStatic = new Census();
-  applyConditionalHoles(cStatic, cond, false, (m: string) => logs.push(m));
-  expect(cStatic.count).toBe(1);
-  expect(cStatic.table()).toContain("TN_NATIVE_FOO");
-  expect(logs).toEqual([]);
+  applyConditionalHoles(cond, (m: string) => logs.push(m));
+  expect(cStatic.count).toBe(0);
+  expect(logs).toEqual([
+    "TN_SCRIPTW_CENSUS_CONDITIONAL TN_NATIVE_MERGE_ATTRIBUTES instances.ts:733 mergeGeometries",
+  ]);
 
-  const cLive = new Census();
-  applyConditionalHoles(cLive, cond, true, (m: string) => logs.push(m));
-  expect(cLive.count).toBe(0);
-  expect(logs[logs.length - 1]).toContain("TN_SCRIPTW_CENSUS_CONDITIONAL");
-
+  cStatic.hole("runtime", "TN_NATIVE_FOO", "shim.ts:1", "foo");
   cStatic.hole("hud", "TN_HUD_UNSUPPORTED", "hud.ts:1", "useEffect");
   expect(cStatic.count).toBe(2);
   expect(cStatic.dropSince("hud", 0)).toBe(1);

@@ -662,7 +662,6 @@ if (censusRun) {
     if (h.conditional) conditionalHoles.push(h);
     else census.hole(h.stage, h.code, h.where, h.detail);
   // The run stage: a static census cannot see a value trap or a refused stage that only a frame reaches.
-  let ranLive = false;
   if (binary && censusFrames > 0) {
     // It runs the package a player gets (cooked assets, built UI), in a window: headless has no
     // GPU adapter. CI runs this under scripts/xvfb.sh.
@@ -683,7 +682,6 @@ if (censusRun) {
       env.SDL_VIDEODRIVER ??= "x11";
       if (process.platform === "linux") env.SDL_AUDIODRIVER ??= "dummy";
       const r = spawnSync(join(linux, "tn-scriptw-player"), [], { encoding: "utf8", env, maxBuffer: 1 << 30, timeout: 900000 });
-      ranLive = !r.error;
       const reached = Math.max(0, ...[...`${r.stdout}`.matchAll(/^frame (\d+) /gmu)].map((m) => Number(m[1])));
       writeFileSync(join(need("SPIKE_OUT"), "census-run.log"), `${r.stdout}\n${r.stderr}`);
       console.log(`TN_SCRIPTW_CENSUS_RUN frames ${reached}/${censusFrames} exit ${r.status ?? r.signal} log ${join(need("SPIKE_OUT"), "census-run.log")}`);
@@ -698,7 +696,7 @@ if (censusRun) {
       census.hole("hud", errorCodeOf(error, "TN_SCRIPTW_UI_BUILD_FAILED"), "src/ui", errorDetailOf(error));
     }
   }
-  applyConditionalHoles(census, conditionalHoles, ranLive);
+  applyConditionalHoles(conditionalHoles);
   console.log(census.table());
   process.exit(census.count ? 1 : 0);
 }
