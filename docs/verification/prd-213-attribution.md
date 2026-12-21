@@ -17,9 +17,10 @@ game asks for loaded and the Play scene rendered.
 
 ## 1. Method
 
-- Cold launch sequence per run: force-stop `com.threenative.bayview`, wait for the process to
-  disappear, install the APK, optionally seed `files/mystral/storage/default.json` for an
-  ablation arm, clear logcat, launch `MystralActivity`.
+- Session sequence: install the APK once, then per cold launch force-stop `com.threenative.bayview`,
+  wait for the process to disappear, optionally seed
+  `files/mystral/storage/default.json` for an ablation arm, clear logcat and launch
+  `MystralActivity`.
 - `dumpsys meminfo com.threenative.bayview` was sampled continuously for 30 to 60 s with host
   timestamps recorded before and after each call (about 2 Hz, one call at a time over adb).
   logcat captured `TN_GPU_TEXTURES`, `TN_GPU_BUFFERS`, `TN_PRESENTS_TICK`, `TN_FPS_BOOT_MS` and
@@ -82,9 +83,10 @@ finished loading all textures when sampling ended. Steady rows are the `meminfo-
 | Baseline60 (paired window) | 35.7 | 696 | 1,369.4 | 90.2 | 1,459.6 | 673.4 | 763.6 | 2,617.9 |
 
 For every steady row, `Graphics = GL mtrack + EGL mtrack` exactly, and `dumpsys gpu`'s
-`Proc <pid> total` equals `Graphics` within 0.01 MiB (L1: 1,466.7 MiB, L2: 1,445.1 MiB, L3: 1,301.1 MiB,
-baseline60: 1,459.6 MiB). The GPU-side service and kernel accounting therefore agree with `meminfo`: the
-`Graphics` bytes are attributed to this process, not to a reporting artefact.
+`Proc <pid> total` equals `Graphics` within 0.01 MiB on the four complete runs and within 1 MiB
+on `slow45` (L1: 1,466.7 MiB, L2: 1,445.1 MiB, L3: 1,301.1 MiB, baseline60: 1,459.6 MiB). The
+GPU-side service and kernel accounting therefore agree with `meminfo`: the `Graphics` bytes are
+attributed to this process, not to a reporting artefact.
 
 `GL excess` is `GL mtrack - requested`; `Graphics excess` is `Graphics - requested` and
 includes the EGL swapchain.
@@ -144,7 +146,7 @@ localStorage switches. `min` is all four switches at once.
 | Town hidden | 632 | 1,170.6 | 76.0 | 1,246.6 | 538.6 | -55 to -220 |
 | Sky + IBL hidden | 609 | 1,245.2 | 76.0 | 1,321.2 | 636.2 | no drop beyond spread |
 | All hidden (`min`) | 173 | 580.3 | 76.0 | 656.3 | 407.3 | -645 to -810 |
-| Native UI (45 s, WebView removed) | 696 | 1,152.7 | 32.0 | 1,184.8 | 456.7 | -116 to -282 (-275 paired) |
+| Native UI (45 s, WebView removed) | 696 | 1,152.7 | 32.0 | 1,184.8 | 456.7 | -115 to -282 (-275 paired) |
 | Native UI (30 s runs, two) | 663 | 1,153 to 1,155 | 32.0 | 1,185 to 1,187 | 492 | same |
 | Baseline range (L1 to L3) | 696 | 1,225 to 1,377 | 76 to 90 | 1,301 to 1,467 | 529 to 681 | reference |
 
@@ -169,8 +171,8 @@ Reading the arms:
   `web` to `native` removes the WebView (`WebViews: 0`, threads 85 to 45) with the game source
   otherwise unchanged. Three native-UI runs hold GL at 1,153 to 1,155 MiB and EGL at 32.0 MiB
   (Graphics 1,185 to 1,187 MiB), against 1,225 to 1,377 MiB GL and 76 to 90 MiB EGL for the
-  WebView baseline. Against all loaded baseline runs that is **+44 to +58 MiB EGL and +72 to
-  +224 MiB GL for WebView**, or **+116 to +282 MiB Graphics**; the paired `nativeui45` against
+  WebView baseline. Against all loaded baseline runs that is **+44 to +58 MiB EGL and +71 to
+  +224 MiB GL for WebView**, or **+115 to +282 MiB Graphics**; the paired `nativeui45` against
   `baseline60` gives +58 EGL and +217 GL, or **+275 MiB Graphics**. On the CPU side, native UI
   reports 45 threads and 0 WebViews against 84 to 85 threads and 1 WebView; its steady Total PSS
   is 2,074 to 2,153 MiB against 2,602 to 2,711 MiB, and process RSS is 2,179 to 2,228 MiB against
@@ -194,7 +196,7 @@ Combining sections 3 and 4a, the old "~480 MiB floor" is not one component:
 | --- | ---: | --- |
 | Base runtime, wgpu device, initial render targets and WebView before game content | 304 MiB Graphics (233.5 GL + 70.5 EGL) | Measured on the loading probe; includes 28 MiB requested |
 | EGL surface BufferQueue at steady state (WebView build) | 76 to 90 MiB | Separate line in `dumpsys meminfo`; 32.0 MiB with native UI |
-| WebView overlay above the native-UI build | 116 to 282 MiB Graphics (44 to 58 EGL + remainder GL) | Measured by the native-UI differential |
+| WebView overlay above the native-UI build | 115 to 282 MiB Graphics (44 to 58 EGL + remainder GL) | Measured by the native-UI differential |
 | Game requested textures and buffers | 696 MiB | Exact bucket table in section 2 |
 | Driver overhead that scales with the game's resources | 329 to 495 MiB above base + request | Measured residual; ablations show about 1.2 to 1.6x incremental cost on the AK47 block |
 
@@ -217,8 +219,8 @@ exposes staging versus suballocation versus pipeline cache inside GL. Splitting 
 needs a wgpu allocator trace or an instrumented runtime build. That was not attempted here;
 the owner closed the PRD on 2026-12-20 (see the PRD's `## Decisions`).
 
-The 45 s cold launches also do not prove a long-run flat plateau: the last 10 s rose by 84 MiB
-(L1), 39 MiB (L2) and 53 MiB (L3) as the final textures and first presented frames completed.
+The 45 s cold launches also do not prove a long-run flat plateau: the last 10 s rose by 82 MiB
+(L1), 38 MiB (L2) and 52 MiB (L3) as the final textures and first presented frames completed.
 The three primary runs hit the full 665 MiB texture total at 36 to 45 s (baseline60 at about
 63 s), so the steady row is the state at that end point, not a soak-tested plateau. A longer
 soak was not run.
