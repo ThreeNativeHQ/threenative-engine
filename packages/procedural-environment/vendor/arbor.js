@@ -1642,7 +1642,7 @@ function toGLB(tree, png = {}) {
   part(tree.bark, Object.assign({ name: tree.slot || 'bark', pbrMetallicRoughness: Object.assign({ metallicFactor: 0, roughnessFactor: tree.slot ? 0.7 : 0.92 }, bt ? { baseColorTexture: bt } : { baseColorFactor: tree.slot ? [1, 1, 1, 1] : [0.35, 0.28, 0.22, 1] }) }, bn ? { normalTexture: bn } : null));
   part(tree.leaves, Object.assign({ name: 'foliage', alphaMode: 'MASK', alphaCutoff: 0.5, doubleSided: true, pbrMetallicRoughness: Object.assign({ metallicFactor: 0, roughnessFactor: 0.85 }, lt ? { baseColorTexture: lt } : { baseColorFactor: [0.25, 0.4, 0.12, 1] }) }, ln ? { normalTexture: Object.assign({}, ln, { scale: 0.5 }) } : null));
   const json = {
-    asset: Object.assign({ version: '2.0', generator: 'Arbor' }, tree.notice ? { copyright: tree.notice } : null), scene: 0, scenes: [{ nodes: [0] }],
+    asset: Object.assign({ version: '2.0', generator: 'Arbor' }, tree.notice), scene: 0, scenes: [{ nodes: [0] }],
     nodes: [{ mesh: 0, name: tree.preset.id }], meshes: [{ name: tree.preset.name, primitives: prims }],
     materials, accessors, bufferViews: views, buffers: [{ byteLength: offset }],
   };

@@ -22,6 +22,10 @@ export interface IArborSkeleton {
   readonly branches: readonly IArborBranch[];
   readonly leaves: readonly number[];
 }
+export interface IArborNotice {
+  readonly copyright: string;
+  readonly extras: Readonly<Record<string, string>>;
+}
 export interface IArborTree {
   readonly preset: { readonly id: string; readonly name: string; readonly bark: string };
   readonly bark: IArborPart;
@@ -33,8 +37,8 @@ export interface IArborTree {
   readonly triangles: number;
   /** The opaque material's name when it is not wood; its COLOR_0 is then the whole colour. */
   readonly slot?: string;
-  /** Written to `asset.copyright`. */
-  readonly notice?: string;
+  /** Written to the glTF `asset`. */
+  readonly notice?: IArborNotice;
 }
 export interface IArborTexture {
   readonly width: number;

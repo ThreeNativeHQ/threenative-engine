@@ -12,6 +12,7 @@ import Arbor, {
   type IArborPart,
   type IArborSkeleton,
 } from "../vendor/arbor.js";
+import { procThreeTreeNotice } from "./procthreetree-notice.js";
 
 export type TreeCondition = "winter" | "dead" | "charred";
 
@@ -43,8 +44,7 @@ export function conditionedTrees(): string[] {
     .map(({ id }) => id);
 }
 
-const notice =
-  "Tree condition adapted from ProcThreeTree, MIT, Copyright (c) 2026 SamG-Coder and contributors";
+const notice = procThreeTreeNotice("Tree condition");
 
 /** A stream per branch, so breaking one limb more never moves the others. */
 function hash(seed: number, branch: number, salt: number): number {

@@ -6,7 +6,8 @@ generators are [Arbor](LICENSES/Arbor-MIT.txt), [forest-kit](LICENSES/forest-kit
 [Outcrop](LICENSES/Outcrop-MIT.txt) and the [Apex City Kit](LICENSES/Apex-MIT.txt), all written by João Paulo Furtado and vendored under the
 MIT licence. The tree conditions and the fungi are adapted from
 [ProcThreeTree](https://github.com/SamG-Coder/ProcThreeTree) under the
-[MIT licence](LICENSES/ProcThreeTree-MIT.txt), Copyright (c) 2026 SamG-Coder and contributors. `Arbor.three`, forest-kit's `build()`,
+[MIT licence](LICENSES/ProcThreeTree-MIT.txt), Copyright (c) 2026 SamG-Coder and contributors. Each
+of those GLBs carries the full licence text, the source address and the revision in `asset.extras`. `Arbor.three`, forest-kit's `build()`,
 its three shapes and the browser PNG encoder are cut: the game owns the look and the sway, so no
 game ships the generator.
 

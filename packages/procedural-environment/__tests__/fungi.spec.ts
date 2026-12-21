@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -10,11 +11,19 @@ import {
   vegetationPresets,
 } from "../src/index.js";
 
+/** The donor's whole notice, as a GLB that travels without this package must carry it. */
+const PROVENANCE = {
+  license: "MIT",
+  licenseText: readFileSync(new URL("../LICENSES/ProcThreeTree-MIT.txt", import.meta.url), "utf8"),
+  revision: "2bb8c3a6348533b3d3d4b739ebeff6338530f264",
+  source: "https://github.com/SamG-Coder/ProcThreeTree",
+};
+
 const FUNGI = ["flyagaric", "porcini", "chanterelle", "morel", "inkcap", "puffball"];
 
 interface IGltf {
   accessors: { bufferView: number; count: number; componentType: number }[];
-  asset: { copyright?: string };
+  asset: { copyright?: string; extras?: unknown };
   bufferViews: { byteOffset: number }[];
   materials: {
     name: string;
@@ -67,6 +76,7 @@ describe("woodland fungi", () => {
     expect(gltf.materials[0]?.alphaMode).toBeUndefined();
     expect(gltf.materials[0]?.pbrMetallicRoughness.baseColorFactor).toEqual([1, 1, 1, 1]);
     expect(gltf.asset.copyright).toContain("SamG-Coder");
+    expect(gltf.asset.extras).toEqual(PROVENANCE);
     expect(entry.bounds.min[1]).toBeCloseTo(0, 5);
     expect(entry.bounds.max[1]).toBeGreaterThan(0.04);
     expect(entry.bounds.max[1]).toBeLessThan(0.3);

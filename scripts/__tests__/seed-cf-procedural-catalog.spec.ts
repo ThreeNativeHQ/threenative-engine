@@ -167,8 +167,16 @@ describe("seed-cf-procedural-catalog", () => {
     expect(dead.tags).toContain("dead");
     const bytes = Buffer.from(await bakeDescriptorBytes(dead));
     expect(bytes.equals(Buffer.from(await bakeDescriptorBytes(living)))).toBe(false);
-    const json = bytes.subarray(20, 20 + bytes.readUInt32LE(12)).toString("utf8");
-    expect(json).toContain("SamG-Coder and contributors");
+    const fungus = lib.find((item) => item.slug === "cover-flyagaric");
+    if (!fungus) throw new Error("The fly agaric row is missing from the seeder");
+    for (const glb of [bytes, Buffer.from(await bakeDescriptorBytes(fungus))]) {
+      const { asset } = JSON.parse(
+        glb.subarray(20, 20 + glb.readUInt32LE(12)).toString("utf8"),
+      ) as { asset: { copyright: string; extras?: Record<string, string> } };
+      expect(asset.copyright).toContain("SamG-Coder and contributors");
+      expect(asset.extras?.licenseText).toContain("Permission is hereby granted, free of charge");
+      expect(asset.extras?.revision).toBe("2bb8c3a6348533b3d3d4b739ebeff6338530f264");
+    }
   });
 
   it("cooks a Narva module even below the normal compression threshold", async () => {

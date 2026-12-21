@@ -58,6 +58,7 @@ import {
   pickupAccent,
   pickupModules,
 } from "./pickups.js";
+import { procThreeTreeNotice } from "./procthreetree-notice.js";
 import { type IBakeRailOptions, buildRail, railAccent, railModules } from "./rail.js";
 import { type IScan, barkScan, coverScan, detailScan, foliageHook } from "./scans.js";
 import { type IBakeSportsOptions, buildSports, sportsDimensions, sportsModules } from "./sports.js";
@@ -657,8 +658,7 @@ function fungiTag({ capColor, count }: IBakeVegetationOptions["fungi"] = {}): st
   return capColor === undefined ? cluster : `${cluster}-c${capColor.slice(1).toLowerCase()}`;
 }
 
-const fungiNotice =
-  "Fungus adapted from ProcThreeTree, MIT, Copyright (c) 2026 SamG-Coder and contributors";
+const fungiNotice = procThreeTreeNotice("Fungus");
 
 const EMPTY_PART: IArborPart = {
   color: new Float32Array(0),

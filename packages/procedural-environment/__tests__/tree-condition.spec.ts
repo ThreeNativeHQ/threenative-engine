@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
@@ -8,9 +9,17 @@ import { type IBakeVegetationOptions, bakeVegetation } from "../src/index.js";
 import { applyCondition, conditionedTree, conditionedTrees } from "../src/tree-condition.js";
 import Arbor, { type IArborPreset } from "../vendor/arbor.js";
 
+/** The donor's whole notice, as a GLB that travels without this package must carry it. */
+const PROVENANCE = {
+  license: "MIT",
+  licenseText: readFileSync(new URL("../LICENSES/ProcThreeTree-MIT.txt", import.meta.url), "utf8"),
+  revision: "2bb8c3a6348533b3d3d4b739ebeff6338530f264",
+  source: "https://github.com/SamG-Coder/ProcThreeTree",
+};
+
 interface IGltf {
   accessors: { bufferView: number; count: number }[];
-  asset: { copyright?: string };
+  asset: { copyright?: string; extras?: unknown };
   bufferViews: { byteLength: number; byteOffset: number }[];
   images?: { bufferView: number }[];
   materials: { name: string }[];
@@ -61,7 +70,17 @@ describe("bakeVegetation condition", () => {
     expect(winter.height).toBeGreaterThan(alive.height * 0.85);
     expect(winter.file).toBe("oak-7-winter-lod0.glb");
     expect(winter.gltf.asset.copyright).toContain("SamG-Coder");
-    expect(alive.gltf.asset.copyright).toBeUndefined();
+    expect(alive.gltf.asset).toEqual({ generator: "Arbor", version: "2.0" });
+  });
+
+  it("carries the donor's full licence, address and revision in every condition and level", async () => {
+    for (const condition of ["winter", "dead", "charred"] as const)
+      for (const lod of [0, 2] as const) {
+        const { gltf } = await bake({ condition, lods: [lod] });
+        expect(gltf.asset.extras, `${condition} lod ${lod}`).toEqual(PROVENANCE);
+      }
+    const { gltf } = await bake({ breakage: 1, condition: "dead", textures: "generated" });
+    expect(gltf.asset.extras).toEqual(PROVENANCE);
   });
 
   it("snaps limbs on a dead tree, and burns, shortens and darkens a charred one", async () => {
