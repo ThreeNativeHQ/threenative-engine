@@ -64,6 +64,16 @@ try {
       const gl = renderer.getContext();
       const pixels = new Uint8Array(SIZE * SIZE * 4);
       gl.readPixels(0, 0, SIZE, SIZE, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      // Perspective can push the near corners of a deep model outside the tile.
+      for (let i = 0; i < SIZE; i++) {
+        const edge = [i, SIZE * (SIZE - 1) + i, i * SIZE, (i + 1) * SIZE - 1];
+        if (edge.some(p => pixels[4*p] !== 32 || pixels[4*p+1] !== 40 || pixels[4*p+2] !== 48)) {
+          camera.position.sub(center).multiplyScalar(1.3).add(center);
+          renderer.render(scene, camera);
+          gl.readPixels(0, 0, SIZE, SIZE, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+          break;
+        }
+      }
       let sum = 0, sum2 = 0;
       for (let i = 0; i < pixels.length; i += 4) { const v = pixels[i]; sum += v; sum2 += v * v; }
       const mean = sum / (SIZE * SIZE);
