@@ -2323,11 +2323,18 @@ private:
         // carry is a leak, and one line per flag is the price of not having one.
         // `TN_AUDIO_STREAM` configures the PRD-979 stream proof (examples/native-smoke), which reads
         // its check, source and origin from it the way the page reads its query string.
-        for (const char* flag : {"TN_FRAME_SPANS", "TN_RENDERLIST_VALIDATE", "TN_DEBUG", "TN_AUDIO_STREAM"}) {
+        for (const char* flag : {"TN_FRAME_SPANS", "TN_RENDERLIST_VALIDATE", "TN_DEBUG", "TN_AUDIO_STREAM",
+                                 "TN_ASSET_TRACE"}) {
             const char* value = std::getenv(flag);
             if (value != nullptr && value[0] != '\0') {
                 jsEngine_->setProperty(env, flag, jsEngine_->newString(value));
             }
+        }
+        // TN_ASSET_TRACE=1: core's opt-in per-asset startup trace (PRD-991), the browser's
+        // __TN_ASSET_TRACE__ global, set before the game bundle runs as `v8_main.cpp` does.
+        if (const char* assetTrace = std::getenv("TN_ASSET_TRACE");
+            assetTrace != nullptr && std::strcmp(assetTrace, "1") == 0) {
+            jsEngine_->setGlobalProperty("__TN_ASSET_TRACE__", jsEngine_->newBoolean(true));
         }
         // The engine's debug switches, every `TN_DEBUG_*` variable, for `debugFlag()`. A prefix
         // rather than the two named flags above because the set is open — a game reads

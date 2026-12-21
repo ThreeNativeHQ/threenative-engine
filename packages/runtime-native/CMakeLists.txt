@@ -2922,7 +2922,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     # The two extra modes the contract lane runs. `verify-native-contracts.mjs` lists three
     # invocations for this target, and the coverage lane builds its execution list from the CTest
     # inventory, so a missing registration reads as `CTest registered 1 invocation(s), expected 3`.
-    foreach(mode worker-rollback callback-retention)
+    foreach(mode worker-rollback callback-retention asset-trace)
         add_test(NAME threenative-shim-bootstrap-test-${mode}
             COMMAND $<TARGET_FILE:threenative-shim-bootstrap-test> --${mode})
         set_tests_properties(threenative-shim-bootstrap-test-${mode}
