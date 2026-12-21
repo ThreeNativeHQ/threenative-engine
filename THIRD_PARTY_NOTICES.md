@@ -18,7 +18,8 @@ pins the revisions. The GLBs carry the notices in `asset.copyright`.
 | [AlltagJS](https://github.com/maxliebscher/AlltagJS/tree/9866b1f56572d27fef1ef18699b199734b22a22c) | Tools, furniture, containers and street fixtures |
 | [KonstruktJS](https://github.com/maxliebscher/KonstruktJS/tree/775647dcb532eee16b64e0167267565c5227a1fd) | Bridges, gates, walls, paths and garden structures, including [Split Rail Fence](https://github.com/maxliebscher/KonstruktJS/blob/775647dcb532eee16b64e0167267565c5227a1fd/docs/SPLIT-RAIL-LICENSE.txt) joinery |
 | [Fachwerk3D](https://github.com/maxliebscher/Fachwerk3D/tree/b6f151151affeccdda1370ce0d9a53eb6bd270c6) | Half-timbered houses and gallery configurations from `index.html`. See the [component notices](https://github.com/maxliebscher/Fachwerk3D/blob/b6f151151affeccdda1370ce0d9a53eb6bd270c6/LICENSES.md). |
-| [animaJS](https://github.com/maxliebscher/animaJS/tree/4cb310b469c8c917e209c82b7dc1855bd3d57631) | Original farm animal geometry and motion sampled into standalone animation clips |
+| [animaJS](https://github.com/maxliebscher/animaJS/tree/4cb310b469c8c917e209c82b7dc1855bd3d57631) | Original farm animal geometry and [motion](https://github.com/maxliebscher/animaJS/blob/4cb310b469c8c917e209c82b7dc1855bd3d57631/docs/MOTION.md) sampled into standalone animation clips |
+| [WeedsJS](https://github.com/maxliebscher/WeedsJS/tree/57807cb2974ddbe8e5281c88e56713352e596be2) | Seven reef animals identified as Animalia in the upstream taxonomy |
 
 ```text
 MIT License

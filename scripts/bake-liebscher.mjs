@@ -14,6 +14,7 @@ import { assertValidSelfContainedGlb } from "./seed-cf-asset-library.ts";
 
 const [, , root, out, selection] = process.argv;
 const revisions = new Map([
+  ["WeedsJS", "57807cb2974ddbe8e5281c88e56713352e596be2"],
   ["animaJS", "4cb310b469c8c917e209c82b7dc1855bd3d57631"],
   ["AlltagJS", "9866b1f56572d27fef1ef18699b199734b22a22c"],
   ["KonstruktJS", "775647dcb532eee16b64e0167267565c5227a1fd"],
@@ -68,6 +69,7 @@ try {
   });
   await page.goto("http://bake.local/");
   const models = await page.evaluate(async () => {
+    const { plantTaxa } = await import("/WeedsJS/src/geometry.js");
     const { animalSpecies } = await import("/animaJS/src/animals.js");
     const packs = [
       "farmBirds",
@@ -84,6 +86,9 @@ try {
     const { kinds } = await import("/AlltagJS/src/plan.js");
     const { catalog } = await import("/KonstruktJS/demo/catalog.js");
     return [
+      ...Object.keys(plantTaxa)
+        .filter((key) => plantTaxa[key].kingdom === "Animalia")
+        .map((key) => ["WeedsJS", key, key]),
       ...Object.values(animalSpecies)
         .filter((x) => packs.includes(x.pack))
         .map((x) => ["animaJS", x.key, x.name]),
@@ -101,7 +106,8 @@ try {
     // The engine sources live vegetation separately.
     if (repo === "KonstruktJS" && ["livingWillow", "hedge"].includes(kind)) continue;
     const words = name.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
-    const slug = `${repo.toLowerCase()}-${kind.replace(/([a-z])([A-Z])/g, "$1-$2").toLowerCase()}`;
+    const prefix = repo === "WeedsJS" ? "weeds" : repo.toLowerCase();
+    const slug = `${prefix}-${kind.replace(/([a-z])([A-Z])/g, "$1-$2").toLowerCase()}`;
     if (seen.has(slug)) throw Error(slug);
     seen.add(slug);
     console.log(slug);
@@ -113,6 +119,24 @@ try {
         if (repo === "animaJS") {
           const { animal } = await import("/animal.js");
           model = await animal(kind);
+        } else if (repo === "WeedsJS") {
+          const { createPlantGeometry } = await import("/WeedsJS/src/geometry.js");
+          const { Mesh, MeshStandardMaterial, DoubleSide } = await import("three");
+          const geometry = createPlantGeometry(kind, { lod: "near" });
+          const { roughness, metalness } = geometry.userData.material;
+          const material = new MeshStandardMaterial({
+            vertexColors: true,
+            side: DoubleSide,
+            roughness,
+            metalness,
+          });
+          model = {
+            group: new Mesh(geometry, material),
+            dispose() {
+              geometry.dispose();
+              material.dispose();
+            },
+          };
         } else if (repo === "AlltagJS") {
           const { planObject } = await import("/AlltagJS/src/plan.js");
           const { loadObject } = await import("/AlltagJS/src/lazy.js");
@@ -248,6 +272,7 @@ try {
         tags: [
           repo.toLowerCase(),
           ...(repo === "animaJS" ? ["animal", "animated", "farm"] : []),
+          ...(repo === "WeedsJS" ? ["animal", "reef", "marine"] : []),
           ...words.split(" "),
         ].join(","),
       }),
