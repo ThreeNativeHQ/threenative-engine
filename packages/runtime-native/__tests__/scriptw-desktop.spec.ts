@@ -948,6 +948,8 @@ it("emits intermediate presented frame markers in windowed mode when frames < 10
     "playerLaunchOption",
     "playerDriverLine",
     "playerReplayPointer",
+    "playerDrain",
+    "hostPendingWork",
     "console",
     js,
   );
@@ -969,6 +971,8 @@ it("emits intermediate presented frame markers in windowed mode when frames < 10
     () => 0,
     () => -1,
     () => 0,
+    () => 1,
+    () => false,
     { log: (line: string) => logs.push(line) },
   );
   const runGame = mod.exports.runGame as (
@@ -979,8 +983,11 @@ it("emits intermediate presented frame markers in windowed mode when frames < 10
   let draws = 0;
   const game = {
     startScene: "play",
-    scenes: [{ name: "play", load: async () => {}, enter() {}, exit() {}, render() {} }],
-    physics: { exit() {} },
+    // The player runs one initial step on the first live frame, so the scene needs an update.
+    scenes: [
+      { name: "play", load: async () => {}, enter() {}, exit() {}, update() {}, render() {} },
+    ],
+    physics: { exit() {}, update() {} },
   };
   await expect(
     runGame(game, 5, () => {
