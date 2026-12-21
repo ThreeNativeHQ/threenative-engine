@@ -397,9 +397,13 @@ public class MystralActivity extends SDLActivity {
         // `TN_ASSET_TRACE` is the opt-in startup trace (PRD-991); an Android app inherits no
         // environment, so the runner hands the flag over as an intent extra like the two above.
         String assetTrace = getIntent().getStringExtra("TN_ASSET_TRACE");
-        // `TN_ASSET_MEMO=0` is the derived-asset store's paired bypass (PRD-991's restart arm):
-        // a launch rebuilds every memo instead of reading the persisted store.
-        String assetMemo = getIntent().getStringExtra("TN_ASSET_MEMO");
+        // `TN_ASSET_MEMO=0` is the derived-asset store's paired bypass (PRD-991's restart arm). An
+        // exported launcher must not let another app force every game to rebuild its derived
+        // assets, so a standard build ignores the extra and only a benchmark build with the
+        // `TN_ASSET_MEMO_BYPASS` manifest metadata forwards it.
+        String assetMemo = metadata != null && metadata.getBoolean("TN_ASSET_MEMO_BYPASS", false)
+            ? getIntent().getStringExtra("TN_ASSET_MEMO")
+            : null;
         return new String[] {
             "asset://scripts/main.js",
             endpoint == null ? "" : endpoint,

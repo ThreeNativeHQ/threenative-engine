@@ -256,6 +256,9 @@ const REFUSALS = [
   [(o) => o.desktop && o.device !== undefined, "TN_COLD_START_LANE_AMBIGUOUS"],
   // Intent extras only exist on an Android activity launch. A desktop run that passed one would
   // look configured while the option reached nothing.
+  // The paired pipeline-cache run launches its own fixed command and never reaches the cold-start
+  // launch path, so an intent extra here would be silently dropped.
+  [(o) => o.pipelineCachePairs !== undefined && o.launchExtra.length > 0, "TN_COLD_START_LAUNCH_EXTRA_PIPELINE_PAIRS"],
   [(o) => o.desktop && o.launchExtra.length > 0, "TN_COLD_START_LAUNCH_EXTRA_DESKTOP"],
   [(o) => !o.desktop && o.device === undefined, "TN_COLD_START_DEVICE_REQUIRED"],
   [(o) => o.desktop && (!Number.isInteger(o.frames) || o.frames < 1), "TN_COLD_START_FRAMES_INVALID"],

@@ -229,4 +229,9 @@ test('device launch extras reach am start, and malformed or desktop-lane extras 
   expect(() => parseArgs(['--desktop', '--launch-extra', 'TN_ASSET_MEMO=0'])).toThrow(
     'TN_COLD_START_LAUNCH_EXTRA_DESKTOP',
   );
+  // The paired pipeline-cache run launches its own fixed command, so a launch extra is refused
+  // rather than silently dropped.
+  expect(() =>
+    parseArgs(['--device', 'serial1', '--pipeline-cache-pairs', '2', '--launch-extra', 'TN_ASSET_MEMO=0']),
+  ).toThrow('TN_COLD_START_LAUNCH_EXTRA_PIPELINE_PAIRS');
 });

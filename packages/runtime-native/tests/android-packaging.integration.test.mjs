@@ -489,6 +489,8 @@ public final class MetadataProbe {
     metadata.putBoolean("TN_FULLSCREEN", false);
     metadata.putString("TN_ORIENTATION", "landscape");
     metadata.putInt("TN_MAX_FPS", 120);
+    // The standard launcher ships this false, so the memo bypass extra is ignored.
+    metadata.putBoolean("TN_ASSET_MEMO_BYPASS", false);
 
     ProbeActivity activity = new ProbeActivity();
     activity.configureMetadata(metadata);
@@ -513,12 +515,22 @@ public final class MetadataProbe {
       "the created playtest mailbox must be forwarded to native");
     require("1".equals(arguments[11]),
       "the TN_ASSET_TRACE intent extra must be forwarded to native");
-    require("0".equals(arguments[12]),
-      "the TN_ASSET_MEMO intent extra must be forwarded to native");
+    require("".equals(arguments[12]),
+      "the standard launcher must ignore the TN_ASSET_MEMO intent extra");
     require(activity.externalFilesDirCallCount() == 1,
       "Android must initialize app external storage even when the runner supplies a mailbox path");
     require(activity.requestedFrameRate() == 120.0f,
       "max-fps metadata was not requested from the Android surface");
+    // PRD-991: only a benchmark build that sets the TN_ASSET_MEMO_BYPASS manifest metadata
+    // forwards the paired memo bypass; the standard launcher above ignores the extra.
+    ProbeActivity benchmark = new ProbeActivity();
+    Bundle benchmarkMetadata = new Bundle();
+    benchmarkMetadata.putBoolean("TN_ASSET_MEMO_BYPASS", true);
+    benchmark.configureMetadata(benchmarkMetadata);
+    benchmark.create();
+    benchmark.getIntent().putExtra("TN_ASSET_MEMO", "0");
+    require("0".equals(benchmark.arguments()[12]),
+      "a benchmark launcher must forward the TN_ASSET_MEMO intent extra");
     int requestsBeforeResume = activity.frameRateRequestCount();
     activity.resume();
     require(activity.frameRateRequestCount() > requestsBeforeResume,

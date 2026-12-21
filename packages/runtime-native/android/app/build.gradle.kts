@@ -80,6 +80,17 @@ val nativeJsProfileBusyLoop = providers.gradleProperty("threenativeJsProfileBusy
 // `ui.renderer: "native-css"`: link the CPU CSS UI (`native/css-ui`) into the runtime. Off by
 // default, so every other game's APK carries none of it; `package-android.mjs` turns it on.
 val nativeCssUi = providers.gradleProperty("threenativeCssUi").orElse("false")
+// PRD-991 benchmark builds only: the exported launcher forwards `TN_ASSET_MEMO=0` (the
+// derived-asset store bypass) from an intent extra only when its manifest metadata
+// `TN_ASSET_MEMO_BYPASS` is true. The default keeps the standard launcher ignoring the extra, so
+// another app cannot force every game to rebuild its derived assets.
+val assetMemoBypass = providers.gradleProperty("threenativeAssetMemoBypass").orElse("false").map { value ->
+    when (value.lowercase()) {
+        "true", "on", "1" -> "true"
+        "false", "off", "0" -> "false"
+        else -> throw GradleException("-PthreenativeAssetMemoBypass must be true or false, got '$value'")
+    }
+}.get()
 // V8 is the Android default, decided by the product owner on 2026-08-16 (PRD-130) on PRD-118's
 // measurement: 115.64 ms of script per frame under QuickJS against 5.25 ms under V8. It needs
 // third_party/v8-android, which `scripts/download-deps.mjs --android` now provisions.
@@ -345,6 +356,7 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+        manifestPlaceholders["tnAssetMemoBypass"] = assetMemoBypass
 
         ndk {
             // Target modern 64-bit architectures
