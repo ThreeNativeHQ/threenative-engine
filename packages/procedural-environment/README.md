@@ -480,8 +480,8 @@ await bakeVegetation({ preset: "flyagaric", seed: 2, fungi: { count: 3 }, out: "
   game can swap one for the other. `breakage` (0 to 1) sets the share of snapped limbs. The GLB has the
   `bark` slot only, and a `barkImage` is worn as drawn. It fits the 22 trees with one trunk and a crown
   of limbs. A palm, cactus, Joshua tree, bamboo, cover or debris preset throws.
-- Fungi are cover presets: `flyagaric`, `porcini`, `chanterelle`, `morel`, `inkcap` and `puffball`, 8 to
-  21 cm tall. They have one opaque material slot, `fungus`, coloured by `COLOR_0`. `fungi.count` (1 to
+- Fungi are cover presets: `flyagaric`, `porcini`, `chanterelle`, `morel`, `inkcap` and `puffball`, about 8 to
+  23 cm tall. They have one opaque material slot, `fungus`, coloured by `COLOR_0`. `fungi.count` (1 to
   12) sets the cluster and `fungi.capColor` (`#rrggbb`) the cap.
 
 - The same preset, seed and lods write the same bytes. Files are written to a temporary name,

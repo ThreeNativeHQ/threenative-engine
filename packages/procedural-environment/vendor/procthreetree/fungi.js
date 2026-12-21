@@ -3,7 +3,7 @@
 // `src/nature/forest-floor.js` (fungi), `src/nature/brush.js` (patch, sweep, bead) and the fungi rows
 // of `src/nature/catalog.js`. MIT, Copyright (c) 2026 SamG-Coder and contributors.
 // Changed: plain arrays into forest-kit's GeoBuilder instead of three vectors and a leaf batch, three
-// levels of detail, bounded `count` and `capColor`, every surface wound outward and a closed volume.
+// levels of detail, bounded `count` and `capColor`, and every surface wound outward.
 // The bracket forms (oyster, turkey tail) stay out: they need a host trunk.
 import { GeoBuilder, lin, mixc, scalec } from "../forest-kit/GeoBuilder.js";
 import { clamp, hash01, mulberry32 } from "../forest-kit/random.js";
@@ -153,10 +153,13 @@ function mushroom(b, form, i, foot, a, h, r, flesh, cap, seed, grid, ring) {
       (t, x) => {
         const z = 2 * t - 1;
         // Scales on an ink cap and a puffball: uneven spots, one per grid point.
-        const scale = 1 - 0.3 * hash01(round((x * cols) / TAU), round(t * rows), seed) ** 2;
+        const scale =
+          1 -
+          (form === "ink" ? 0.5 : 0.3) *
+            hash01(round((x * cols) / TAU), round(t * rows), seed) ** 2;
         if (form === "ink") {
           const crown = mixc(skin, lin("#7d5a3a"), 0.7 * clamp((t - 0.78) * 6));
-          return mixc(ink, scalec(crown, scale), clamp(t * 7));
+          return mixc(ink, scalec(crown, scale), clamp(t * 4 - 0.4));
         }
         if (form === "puff") return scalec(skin, (0.6 + 0.4 * t) * scale);
         // The pits of a morel are darker than its ridges.

@@ -1,7 +1,7 @@
 // Leafless, dead and burnt trees, adapted from ProcThreeTree (see ../LICENSES/ProcThreeTree-MIT.txt):
 // https://github.com/SamG-Coder/ProcThreeTree at 2bb8c3a6348533b3d3d4b739ebeff6338530f264,
-// `src/conditions.js` (conditionShape, fracture, conditionMaterial) and the broken-limb stub of
-// `src/grow.js`. MIT, Copyright (c) 2026 SamG-Coder and contributors.
+// `src/conditions.js` (conditionShape, fracture, conditionMaterial) and the broken-limb stub
+// and scorched streaks of `src/grow.js`. MIT, Copyright (c) 2026 SamG-Coder and contributors.
 // Changed: it edits the skeleton Arbor already grew instead of the growth recipe, so a condition keeps
 // the living tree's trunk and limbs for the same seed, and `breakage` is the caller's.
 import sharp from "sharp";
@@ -55,9 +55,13 @@ function hash(seed: number, branch: number, salt: number): number {
   return ((h ^ (h >>> 15)) >>> 0) / 4294967296;
 }
 
+/** The last point a branch cut at `keep` of its length still has. */
+const cutAt = (branch: IArborBranch, keep: number): number =>
+  Math.max(1, Math.round((branch.n - 1) * keep));
+
 /** The branch cut at `keep` of its length, closed by a short splintered point. */
 function snap(branch: IArborBranch, keep: number, seed: number, index: number): IArborBranch {
-  const last = Math.max(1, Math.round((branch.n - 1) * keep));
+  const last = cutAt(branch, keep);
   const n = last + 2;
   const pts = new Float32Array(n * 3);
   pts.set(branch.pts.subarray(0, (last + 1) * 3));
@@ -81,7 +85,7 @@ function snap(branch: IArborBranch, keep: number, seed: number, index: number): 
 }
 
 /** Strips, snaps and thins the skeleton `Arbor.grow` returned. */
-function applyCondition(
+export function applyCondition(
   skeleton: IArborSkeleton,
   condition: TreeCondition,
   breakage: number | undefined,
@@ -91,12 +95,11 @@ function applyCondition(
   const { seed } = skeleton;
   const gone = new Set<number>();
   const branches: IArborBranch[] = [];
-  /** A limb that grew above the height a shortened trunk keeps. */
+  /** A limb that grew above the point where a shortened trunk is cut. */
   const aboveLeader = (branch: IArborBranch): boolean => {
     const trunk = skeleton.branches[branch.parent];
     if (rule.leader === 1 || trunk?.lvl !== 0) return false;
-    const top = trunk.pts[(trunk.n - 1) * 3 + 1] as number;
-    return (branch.pts[1] as number) > top * rule.leader;
+    return (branch.pts[1] as number) > (trunk.pts[cutAt(trunk, rule.leader) * 3 + 1] as number);
   };
   skeleton.branches.forEach((branch, index) => {
     const lostTwig = branch.lvl >= 2 && hash(seed, index, 1) < rule.twigs;

@@ -5,7 +5,7 @@ import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { type IBakeVegetationOptions, bakeVegetation } from "../src/index.js";
-import { conditionedTree, conditionedTrees } from "../src/tree-condition.js";
+import { applyCondition, conditionedTree, conditionedTrees } from "../src/tree-condition.js";
 import Arbor, { type IArborPreset } from "../vendor/arbor.js";
 
 interface IGltf {
@@ -131,6 +131,33 @@ describe("bakeVegetation condition", () => {
         expect(tree.leaves.index, `${id} ${condition}`).toHaveLength(0);
         expect(tree.bounds.max[1], `${id} ${condition}`).toBeGreaterThan(1.5);
       }
+  });
+
+  it("leaves no limb hanging in the air above a trunk that burnt short", () => {
+    const floating: string[] = [];
+    for (const id of conditionedTrees())
+      for (let seed = 1; seed <= 12; seed++) {
+        const grown = Arbor.grow(Arbor.PRESETS[id] as IArborPreset, { seed });
+        const { branches } = applyCondition(grown, "charred", undefined);
+        const trunk = branches.find(({ lvl }) => lvl === 0);
+        if (trunk === undefined) throw new Error(`${id} has no trunk`);
+        const at = (branch: typeof trunk, i: number) => branch.pts.subarray(i * 3, i * 3 + 3);
+        for (const limb of branches.filter(({ lvl }) => lvl === 1)) {
+          let gap = Number.POSITIVE_INFINITY;
+          for (let i = 1; i < trunk.n; i++) {
+            const [a, b, p] = [at(trunk, i - 1), at(trunk, i), at(limb, 0)];
+            const dot = (k: number) => ((b[k] ?? 0) - (a[k] ?? 0)) * ((p[k] ?? 0) - (a[k] ?? 0));
+            const length = Math.hypot(...[0, 1, 2].map((k) => (b[k] ?? 0) - (a[k] ?? 0)));
+            const t = Math.min(1, Math.max(0, (dot(0) + dot(1) + dot(2)) / length ** 2));
+            const away = [0, 1, 2].map(
+              (k) => (p[k] ?? 0) - (a[k] ?? 0) - t * ((b[k] ?? 0) - (a[k] ?? 0)),
+            );
+            gap = Math.min(gap, Math.hypot(...away) - (trunk.rr[i] ?? 0));
+          }
+          if (gap > 0.02) floating.push(`${id}@${seed} ${gap.toFixed(3)} m`);
+        }
+      }
+    expect(floating).toEqual([]);
   });
 
   it("fails closed on a wrong condition, breakage or plant", async () => {

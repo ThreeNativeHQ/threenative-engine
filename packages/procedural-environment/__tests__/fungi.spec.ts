@@ -72,6 +72,7 @@ describe("woodland fungi", () => {
     expect(entry.bounds.max[1]).toBeLessThan(0.3);
     expect(entry.triangles).toBeLessThan(12_000);
     let agree = 0;
+    let volume = 0;
     let faces = 0;
     for (let i = 0; i < index.length; i += 3) {
       const [a, b, c] = [0, 1, 2].map((k) => (index[i + k] as number) * 3) as [
@@ -87,11 +88,14 @@ describe("woodland fungi", () => {
         u[2] * w[0] - u[0] * w[2],
         u[0] * w[1] - u[1] * w[0],
       ];
+      // Normals and winding come from one grid, so only the enclosed volume shows an inside-out mesh.
+      volume += face.reduce((sum, v, k) => sum + v * at(a, k), 0) / 6;
       if (Math.hypot(...face) < 1e-12) continue;
       faces++;
       if (face.reduce((sum, v, k) => sum + v * (normal[a + k] as number), 0) > 0) agree++;
     }
     expect(agree / faces).toBeGreaterThan(0.97);
+    expect(volume).toBeGreaterThan(0);
   });
 
   it("repeats its bytes, changes with the seed and thins with each lod", async () => {
