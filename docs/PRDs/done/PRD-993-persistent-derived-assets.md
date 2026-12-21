@@ -7,7 +7,7 @@ prd_contract: v1
 **Status:** DONE — every box is proven: web repeat reuse (Collectathon), two desktop processes and concurrent writers on one store, and Android eviction recovery on the emulator. No native readiness gain is claimed.
 **Priority:** P2 — Native launches rebuild generated arrays that the browser can already memoize.
 **Complexity:** 8 (HIGH) — 6–10 files, persistent storage, concurrent writers and native integration.
-**Depends on:** [991](../BLOCKED/requires-physical-device/PRD-991-startup-critical-path.md) and the [992](../BLOCKED/requires-measured-geometry-cost/PRD-992-prepared-static-meshes.md) measurements or documented deferral.
+**Depends on:** [991](PRD-991-startup-critical-path.md) and the [992](../BLOCKED/requires-measured-geometry-cost/PRD-992-prepared-static-meshes.md) measurements or documented deferral.
 
 ## Context
 

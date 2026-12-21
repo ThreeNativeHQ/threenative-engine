@@ -159,7 +159,7 @@ jar --create --file "$out" -C app/src/main AndroidManifest.xml
   return runtime;
 }
 
-function runActivityMetadataProbe() {
+function runActivityMetadataProbe({ assetMemo, expectedMemo }) {
   const root = makeTempDirSync('threenative-android-metadata-');
   roots.push(root);
   const sources = {
@@ -483,6 +483,7 @@ public final class MetadataProbe {
   }
 
   public static void main(String[] args) {
+    String expectedMemo = args.length > 0 ? args[0] : "";
     Bundle metadata = new Bundle();
     metadata.putBoolean("TN_KEEP_SCREEN_ON", true);
     metadata.putString("TN_WINDOW_TITLE", "Fox \\\"Deluxe\\\"");
@@ -497,6 +498,7 @@ public final class MetadataProbe {
       System.getProperty("java.io.tmpdir"), "tn-mailbox-" + System.nanoTime());
     activity.getIntent().putExtra("TN_PLAYTEST_MAILBOX_ROOT", mailbox.getAbsolutePath());
     activity.getIntent().putExtra("TN_ASSET_TRACE", "1");
+    activity.getIntent().putExtra("TN_ASSET_MEMO", "0");
     String[] arguments = activity.arguments();
 
     require((activity.getPackageManager().lastFlags & PackageManager.GET_META_DATA) != 0,
@@ -512,6 +514,8 @@ public final class MetadataProbe {
       "the created playtest mailbox must be forwarded to native");
     require("1".equals(arguments[11]),
       "the TN_ASSET_TRACE intent extra must be forwarded to native");
+    require(expectedMemo.equals(arguments[12]),
+      "the launcher's AssetMemo variant must produce '" + expectedMemo + "' from the TN_ASSET_MEMO extra");
     require(activity.externalFilesDirCallCount() == 1,
       "Android must initialize app external storage even when the runner supplies a mailbox path");
     require(activity.requestedFrameRate() == 120.0f,
@@ -550,6 +554,7 @@ public final class MetadataProbe {
     typo.create();
     require(TnUiOverlay.attachCount == 1, "an unrecognised ui.renderer must not attach an overlay");
     require("".equals(typo.arguments()[7]), "only native-css hands the runtime a CSS UI root");
+    require("".equals(typo.arguments()[12]), "an absent TN_ASSET_MEMO extra must arrive empty");
 
     // native-css: no WebView, and the packaged ui/ tree extracted to a real directory whose path
     // reaches the runtime, replacing whatever a previous launch left there.
@@ -606,6 +611,7 @@ public final class NetworkSecurityPolicy {
       new URL('../android/app/src/main/java/com/mystral/engine/TnHttpStream.java', import.meta.url),
       'utf8',
     ),
+    'AssetMemo.java': assetMemo,
     'MystralActivity.java': (() => {
       const production = readFileSync(
         new URL('../android/app/src/main/java/com/mystral/engine/MystralActivity.java', import.meta.url),
@@ -649,13 +655,31 @@ public final class NetworkSecurityPolicy {
   const classes = join(root, 'classes');
   mkdirSync(classes);
   execFileSync('javac', ['-d', classes, ...sourcePaths], { stdio: 'pipe' });
-  execFileSync('java', ['-cp', classes, 'com.threenative.runtime.MetadataProbe'], {
+  execFileSync('java', ['-cp', classes, 'com.threenative.runtime.MetadataProbe', expectedMemo], {
     stdio: 'pipe',
   });
 }
 
 test('Android activity retrieves config metadata through PackageManager', () => {
-  runActivityMetadataProbe();
+  runActivityMetadataProbe({
+    assetMemo: readFileSync(
+      new URL('../android/app/src/standard/java/com/threenative/runtime/AssetMemo.java', import.meta.url),
+      'utf8',
+    ),
+    expectedMemo: '',
+  });
+});
+
+// PRD-991: only the benchmark build type's AssetMemo source reads the launch intent, so standard
+// and release launchers ignore the TN_ASSET_MEMO extra another app could send.
+test('only the benchmark Android launcher forwards the TN_ASSET_MEMO intent extra', () => {
+  runActivityMetadataProbe({
+    assetMemo: readFileSync(
+      new URL('../android/app/src/benchmark/java/com/threenative/runtime/AssetMemo.java', import.meta.url),
+      'utf8',
+    ),
+    expectedMemo: '0',
+  });
 });
 
 test('real Android packaging emits configured and no-config artifacts through the default path', async () => {
@@ -1184,9 +1208,15 @@ test('unsupported mode/format pairs fail before any work', () => {
   assert.throws(() => androidBuildRequest('release', 'zip'), /TN_ANDROID_BUILD_FORMAT_INVALID/u);
   assert.equal(androidBuildRequest('release', 'aab').task, 'bundleRelease');
   assert.equal(androidBuildRequest('release', 'apk').task, 'assembleRelease');
+  assert.throws(() => androidBuildRequest('benchmark', 'aab'), /TN_ANDROID_BUILD_UNSUPPORTED/u);
+  assert.equal(androidBuildRequest('benchmark', 'apk').task, 'assembleBenchmark');
   assert.deepEqual(
     androidArtifactCandidates('/runtime', androidBuildRequest('debug', 'apk')),
     ['/runtime/android/app/build/outputs/apk/debug/app-debug.apk'],
+  );
+  assert.deepEqual(
+    androidArtifactCandidates('/runtime', androidBuildRequest('benchmark', 'apk')),
+    ['/runtime/android/app/build/outputs/apk/benchmark/app-benchmark.apk'],
   );
 });
 

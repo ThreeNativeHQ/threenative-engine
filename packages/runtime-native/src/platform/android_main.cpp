@@ -354,6 +354,12 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int argc, char* a
         ::setenv("TN_ASSET_TRACE", argv[12], 1);
         LOGI("Asset trace: %s", argv[12]);
     }
+    // `TN_ASSET_MEMO=0`: the persisted derived-asset store's paired bypass (PRD-991's restart arm),
+    // handed over as the next intent extra before Runtime::create() reads the environment.
+    if (argc > 13 && argv[13] && argv[13][0] != '\0') {
+        ::setenv("TN_ASSET_MEMO", argv[13], 1);
+        LOGI("Asset memo: %s", argv[13]);
+    }
 
     // Create runtime
     auto runtime = mystral::Runtime::create(config);
