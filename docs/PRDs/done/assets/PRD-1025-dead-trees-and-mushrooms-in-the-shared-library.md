@@ -1,6 +1,6 @@
 # PRD-1025: Dead trees and mushrooms in the shared library
 
-**Status:** IN PROGRESS
+**Status:** DONE (2026-12-21)
 **Priority:** P3. No player is blocked. Two common requests return no realistic asset.
 **Owner:** João
 
@@ -36,8 +36,8 @@ The realistic set had no standing dead, burnt or leafless tree and no fungus. Th
 #### Phase 2: Catalog and viewer
 
 - [x] Biome rows, viewer controls, Docs call and 20 catalog rows. proof: `scripts/__tests__/seed-cf-procedural-catalog.spec.ts` and a viewer run. 10 passed, and the dry run wrote 81 valid GLBs and uploaded nothing (2026-12-21).
-- [ ] A fresh visual judge accepts the result against the living trees and existing cover. proof: verdict on the PR
+- [x] A fresh visual judge accepts the result against the living trees and existing cover. proof: the first review failed burnt spruce for floating limbs. The re-check on the fix passed, overall IMPROVEMENT. The ink cap is marginal: it reads mostly as smooth white caps (2026-12-21).
 
-## Blocked on
+## Outside this PRD
 
-- Publication to the shared library needs João's approval. The no-upload dry run is the last step here.
+- Publication to the shared library needs João's approval. This PRD ends at the no-upload dry run.

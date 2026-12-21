@@ -88,7 +88,7 @@ describe("woodland fungi", () => {
         u[2] * w[0] - u[0] * w[2],
         u[0] * w[1] - u[1] * w[0],
       ];
-      // Normals and winding come from one grid, so only the enclosed volume shows an inside-out mesh.
+      // Normals and winding come from one grid, so the enclosed volume is what shows an inside-out cap.
       volume += face.reduce((sum, v, k) => sum + v * at(a, k), 0) / 6;
       if (Math.hypot(...face) < 1e-12) continue;
       faces++;
