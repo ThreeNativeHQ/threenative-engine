@@ -160,12 +160,12 @@ export function typeHole(diagnostic, readText) {
   return { stage: "types", code: diagnostic.code, where, detail: diagnostic.message };
 }
 
-/** Report conditional holes into census unless the live player actually ran. */
-export function applyConditionalHoles(targetCensus, conditionalHoles, ranLive, log = console.log) {
-  for (const h of conditionalHoles) {
-    if (ranLive) log(`TN_SCRIPTW_CENSUS_CONDITIONAL ${h.code} ${h.where} ${h.detail}`);
-    else targetCensus.hole(h.stage, h.code, h.where, h.detail);
-  }
+/**
+ * Print conditional holes as notes, not holes. Their guards read runtime data (loaded geometry,
+ * game-set renderer values) a static pass cannot decide; a live run (--census-frames N) settles them.
+ */
+export function applyConditionalHoles(conditionalHoles, log = console.log) {
+  for (const h of conditionalHoles) log(`TN_SCRIPTW_CENSUS_CONDITIONAL ${h.code} ${h.where} ${h.detail}`);
 }
 
 /**
