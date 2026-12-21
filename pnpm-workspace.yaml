@@ -7,9 +7,9 @@ confirmModulesPurge: false
 
 catalog:
   '@pmndrs/labs': 0.9.0
-  three: 0.187.0
+  three: 0.188.0
   '@types/node': 20.19.43
-  '@types/three': 0.187.0
+  '@types/three': 0.188.0
   tsup: 8.5.1
   '@napi-rs/canvas': 1.1.1
   procedural-animals: https://codeload.github.com/majidmanzarpour/threejs-procedural-animals/tar.gz/c95ae49346aa8e140a924376cec6cf0073d99512
@@ -54,7 +54,7 @@ catalog:
   '@vitest/coverage-v8': 4.1.10
 
 patchedDependencies:
-  three@0.187.0: packages/core/patches/three@0.187.0.patch
+  three@0.188.0: packages/core/patches/three@0.188.0.patch
   tsup@8.5.1: patches/tsup@8.5.1.patch
   vite@8.2.0: patches/vite@8.2.0.patch
   "@tailwindcss/node@4.3.3": patches/@tailwindcss__node@4.3.3.patch
