@@ -54,7 +54,11 @@ bool Presenter::begin(Frame& frame) {
             frame = Frame{view, depthView_, width_, height_};
             return true;
         }
-        // Outdated or lost surface: reconfigure at the current size, then try once more.
+        // Lost names a dead Android window: Context already asked the player loop to rebuild the
+        // surface against the new window. Reconfiguring this one would retry against the dead
+        // window and can fail fatally before the rebuild runs.
+        if (context_.needsSurfaceRebuild()) return false;
+        // Outdated: reconfigure at the current size, then try once more.
         context_.configureSurface(width_, height_);
     }
     return false;

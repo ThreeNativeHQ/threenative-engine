@@ -134,6 +134,8 @@ public:
         surfaceRebuildRequested_ = false;
         return requested;
     }
+    /** True while a lost surface still needs the owning host loop to rebuild it. */
+    bool needsSurfaceRebuild() const { return surfaceRebuildRequested_; }
 
     /**
      * Get the current texture to render to

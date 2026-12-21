@@ -1993,6 +1993,12 @@ private:
         for (auto& raf : callbacks) {
             std::vector<js::JSValueHandle> args = {jsEngine_->newNumber(timestamp)};
             jsEngine_->call(raf.callback, jsEngine_->newUndefined(), args);
+            // The engine already reported a frame exception. Consume its sticky host-side latch
+            // so the next frame's WebGPU wrapper installs do not fail as if that exception were
+            // still pending: a refused swapchain wrapper strands the acquired image and the
+            // retries end in Lost with no visible frame.
+            if (jsEngine_->hasException())
+                (void)jsEngine_->getException();
             jsEngine_->freeHandle(raf.callback);
         }
 #if TN_ANDROID_JS_PROFILE

@@ -164,6 +164,10 @@ bool checkNestedNativeCallbacks(mystral::js::Engine& engine) {
         engine.outstandingHandleCount() == 0;
 }
 
+// Native bindings call back into JS while a script stack is live (`pushErrorScope` flushes
+// recorded frame ops through `engine.call`). Draining microtasks inside `call` runs game promise
+// continuations reentrantly there and resets three's shared pipeline descriptor under the outer
+// call; the runtime pumps microtasks once per frame through `processMicrotasks` instead.
 bool checkNativeCallDoesNotPumpMicrotasks(mystral::js::Engine& engine) {
     if (!engine.evalScript(R"JS((() => {
         globalThis.__tnCallMicrotaskRan = false;
