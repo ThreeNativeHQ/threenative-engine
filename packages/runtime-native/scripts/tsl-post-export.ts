@@ -32,10 +32,12 @@ function image(node: Record<string, unknown>, kind: string, key: string, name: s
  */
 export function exportNativePost(
   source: Record<string, unknown>,
-  kind: string,
+  sourceKind: string,
   id: number,
   visit: (node: unknown) => number,
 ): ISerializedTslNode | undefined {
+  // The engine patch's name for r187's filter, `denoise(node, { singlePass: true })`: the filter the engine draws.
+  const kind = sourceKind === "SinglePassDenoiseNode" ? "DenoiseNode" : sourceKind;
   if (!["GTAONode", "DenoiseNode", "SMAANode"].includes(kind)) return;
   // The engine draws r187's single-pass filter for every denoise(), r188's five-pass node included: export that filter
   // over the same input and guides.
