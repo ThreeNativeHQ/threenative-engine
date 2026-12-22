@@ -1668,6 +1668,20 @@ extern "C" uint32_t playerDrawPost(double targetId, double rootId, double camera
     return 0;
 }
 
+// Drain every queued encode/present and release post siblings before the generated teardown
+// disposes scenes and TSL state. A late worker failure reaches JS here instead of running on freed resources.
+extern "C" uint32_t playerDrain() try {
+    waitGpuThread(true);
+    releasePostRenderers();
+    return 1;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "TN_SCRIPTW_DRAIN: %s\n", error.what());
+    return 0;
+} catch (...) {
+    std::fprintf(stderr, "TN_SCRIPTW_DRAIN\n");
+    return 0;
+}
+
 #ifdef TN_SCRIPTW_HUD
 // Read the resolved game texture before UI composition. The CSS painter
 // requests it at most once per frame and only for a live backdrop blur.
@@ -1686,20 +1700,6 @@ static int playerBackdrop(uint8_t* dst, size_t size) try {
 }
 
 // The CSS document is thread-local. Release it before C++ static destruction.
-// Drain every queued encode/present and release post siblings before the generated teardown
-// disposes scenes and TSL state. A late worker failure reaches JS here instead of running on freed resources.
-extern "C" uint32_t playerDrain() try {
-    waitGpuThread(true);
-    releasePostRenderers();
-    return 1;
-} catch (const std::exception& error) {
-    std::fprintf(stderr, "TN_SCRIPTW_DRAIN: %s\n", error.what());
-    return 0;
-} catch (...) {
-    std::fprintf(stderr, "TN_SCRIPTW_DRAIN\n");
-    return 0;
-}
-
 extern "C" void playerHudClose() {
     if (!playerDrain()) std::fprintf(stderr, "TN_SCRIPTW_SHUTDOWN_DRAIN\n");
 #if defined(TN_SCRIPTW_HUD) && !defined(TN_SCRIPTW_WEB_UI)

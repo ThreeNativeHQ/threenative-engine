@@ -1,0 +1,59 @@
+{
+  "name": "textures-data-float",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "original — a gradient FloatType (RGBA32Float) DataTexture, Linear filter and ClampToEdge, on a lit MeshStandardMaterial plane and a MeshBasicMaterial box",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "tex",
+      "kind": "string",
+      "path": "colorSpace",
+      "value": "s:",
+      "decimal": ""
+    },
+    {
+      "index": 1,
+      "id": "tex",
+      "kind": "number",
+      "path": "wrapS",
+      "value": "n:408f480000000000",
+      "decimal": "1001"
+    },
+    {
+      "index": 2,
+      "id": "tex",
+      "kind": "number",
+      "path": "magFilter",
+      "value": "n:408f700000000000",
+      "decimal": "1006"
+    },
+    {
+      "index": 3,
+      "id": "boxMaterial",
+      "kind": "string",
+      "path": "type",
+      "value": "s:MeshBasicMaterial",
+      "decimal": "MeshBasicMaterial"
+    },
+    {
+      "index": 4,
+      "id": "scene",
+      "kind": "pixels",
+      "value": "s:cb160a037f4e822f846ed3b485d7c88b6daa162f32272b3ec296d6164747b0c5",
+      "decimal": "cb160a037f4e822f846ed3b485d7c88b6daa162f32272b3ec296d6164747b0c5"
+    }
+  ],
+  "render": {
+    "png": "textures-data-float.png",
+    "pngSha256": "cb160a037f4e822f846ed3b485d7c88b6daa162f32272b3ec296d6164747b0c5",
+    "width": 256,
+    "height": 128,
+    "adapter": {
+      "architecture": "gen-9",
+      "description": "",
+      "device": "",
+      "vendor": "intel"
+    }
+  }
+}

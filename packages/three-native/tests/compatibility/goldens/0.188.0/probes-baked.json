@@ -1,0 +1,27 @@
+{
+  "name": "probes-baked",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "PRD-525: shipped ProbeVolume capture, packed SH sampling, cooked coefficients and isolated light rebake",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "scene",
+      "kind": "pixels",
+      "value": "s:d6c68c8dd99dd86af760cc15a32e4a53e2bd1cf5b65e0c2aea39efd42e2738f5",
+      "decimal": "d6c68c8dd99dd86af760cc15a32e4a53e2bd1cf5b65e0c2aea39efd42e2738f5"
+    }
+  ],
+  "render": {
+    "png": "probes-baked.png",
+    "pngSha256": "d6c68c8dd99dd86af760cc15a32e4a53e2bd1cf5b65e0c2aea39efd42e2738f5",
+    "width": 320,
+    "height": 240,
+    "adapter": {
+      "architecture": "gen-9",
+      "description": "",
+      "device": "",
+      "vendor": "intel"
+    }
+  }
+}

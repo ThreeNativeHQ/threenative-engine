@@ -1,0 +1,27 @@
+{
+  "name": "fog-exp2",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "original — nodes/fog/Fog.js exp2 factor over -positionView.z before tone mapping, alpha retained, material.fog=false. Red control: force fogFactor to constant 0 (all three panels stay red).",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "scene",
+      "kind": "pixels",
+      "value": "s:ace6242926157fefedb10f0e3cc3743790ece2dcd809cef47e4f8755048b81df",
+      "decimal": "ace6242926157fefedb10f0e3cc3743790ece2dcd809cef47e4f8755048b81df"
+    }
+  ],
+  "render": {
+    "png": "fog-exp2.png",
+    "pngSha256": "ace6242926157fefedb10f0e3cc3743790ece2dcd809cef47e4f8755048b81df",
+    "width": 320,
+    "height": 240,
+    "adapter": {
+      "architecture": "gen-9",
+      "description": "",
+      "device": "",
+      "vendor": "intel"
+    }
+  }
+}

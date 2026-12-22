@@ -1,3 +1,4 @@
+import { installGpuTimestamps } from "../../../../core/src/gpu-timestamps.ts";
 import { SCALER_ROUTE, createTemporalAAFixture } from "./temporal-aa-fixture.js";
 import { assertRejectionCounts } from "./temporal-aa-scaled.js";
 import { assertCondition, startVisualScene } from "./scene-support.js";
@@ -108,6 +109,7 @@ export function startScene(canvas, dimensions) {
     dimensions,
     "temporal-aa-scaler-route",
     async ({ renderer, scene, camera }) => {
+      installGpuTimestamps(renderer);
       const fixture = createTemporalAAFixture(
         renderer,
         scene,
@@ -178,6 +180,5 @@ export function startScene(canvas, dimensions) {
       console.info(`TN_ROUTE_DETAIL ${JSON.stringify(detail)}`);
       return { ...fixture, detail };
     },
-    { renderer: { trackTimestamp: true } },
   );
 }

@@ -102,6 +102,8 @@ function fixture(mode: string) {
     "getOcclusionData",
     "_resetRenderContextData",
     "_copyFramebufferToTexture",
+    // r188 restarts a pass's timestamp writes after a framebuffer copy.
+    "_continueTimestampQuery",
     "getBufferAttribute",
     "_hasExternalTexture",
   ])

@@ -1,0 +1,27 @@
+{
+  "name": "material-ao-environment",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "original — the packed ORM plate of material-pbr-maps, smoother and more metallic, under scene.environment (pbr-grid-envmap's equirect): the aoMap also takes PhysicalLightingModel's specular occlusion off the environment's indirect specular",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "scene",
+      "kind": "pixels",
+      "value": "s:f5403519e8a4fb2302df9bc515aff543680a9d3ed7da665d5a525369378d5f54",
+      "decimal": "f5403519e8a4fb2302df9bc515aff543680a9d3ed7da665d5a525369378d5f54"
+    }
+  ],
+  "render": {
+    "png": "material-ao-environment.png",
+    "pngSha256": "f5403519e8a4fb2302df9bc515aff543680a9d3ed7da665d5a525369378d5f54",
+    "width": 300,
+    "height": 200,
+    "adapter": {
+      "architecture": "gen-9",
+      "description": "",
+      "device": "",
+      "vendor": "intel"
+    }
+  }
+}

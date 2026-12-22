@@ -109,7 +109,14 @@ describe("starter post bindings", () => {
     expect(tsl.film).toHaveBeenCalledWith(input, intensity, uv);
     effects.lut3D(input, lut, 9, intensity);
     expect(tsl.lut3D).toHaveBeenCalledWith(input, lut, 9, intensity);
+    // three r188's options form reaches the same native filter as r187's positional form.
+    const normal = {};
+    effects.denoise(input, { depth, normal, camera, ssgiInput: 2 });
+    expect(tsl.denoise).toHaveBeenLastCalledWith(input, depth, normal, camera, 2);
+    effects.denoise(input, { depth, camera });
+    expect(tsl.denoise).toHaveBeenLastCalledWith(input, depth, null, camera);
     const filter = effects.denoise(input, depth, null, camera) as unknown as { gpuStage?: string };
+    expect(tsl.denoise).toHaveBeenLastCalledWith(input, depth, null, camera);
     expect(filter.gpuStage).toBeUndefined();
     filter.gpuStage = "SSGI";
     expect(values.get("stage")).toBe(1);
@@ -189,7 +196,8 @@ describe("starter post bindings", () => {
         context.onAfterRenderPipeline?.();
         reference.clearViewOffset();
         expect(camera.projectionMatrix.elements).toEqual(referenceCamera.projectionMatrix.elements);
-        expect((camera as unknown as { view?: { enabled: boolean } }).view?.enabled).toBe(false);
+        // r188 jitters the projection itself and leaves the camera's view offset alone.
+        expect((camera as unknown as { view?: unknown }).view ?? null).toBeNull();
         expect(state.get("viewOffset")).toBe(0);
       }
       reference.dispose();

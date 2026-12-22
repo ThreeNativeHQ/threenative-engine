@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { PerspectiveCamera, Scene } from "three";
-import { vec4 } from "three/tsl";
+import { screenSize, vec4 } from "three/tsl";
 import type { Node } from "three/webgpu";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -75,6 +75,11 @@ const HANDLERS: Record<string, (node: IGraph, next: Next, pixel: IPixel) => Valu
   JoinNode: (node, next) => (node.nodes ?? []).flatMap((input) => next(input)),
   ScreenNode: (node, _, pixel) =>
     node.scope === "size" ? [pixel.width, pixel.height] : unsupported(`screen ${node.scope}`),
+  // r188 makes `screenSize` a plain render-group uniform rather than a ScreenNode scope.
+  UniformNode: (node, _, pixel) =>
+    node === (screenSize as unknown as IGraph)
+      ? [pixel.width, pixel.height]
+      : unsupported("a uniform other than screenSize"),
   AttributeNode: (node, _, pixel) =>
     node._attributeName === "uv"
       ? [pixel.u, pixel.v]

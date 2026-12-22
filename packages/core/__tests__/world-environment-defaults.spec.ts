@@ -8,7 +8,6 @@ import {
   Texture,
   type Vector2,
 } from "three";
-import DenoiseNode from "three/addons/tsl/display/DenoiseNode.js";
 import { ssr } from "three/addons/tsl/display/SSRNode.js";
 import { pass, texture, vec4 } from "three/tsl";
 import {
@@ -230,7 +229,9 @@ it.each([
     expect(flow.result).toBeTruthy();
     const producers = [...builder.nodes].filter(
       (node) =>
-        Reflect.get(node, "isRTTNode") === true && Reflect.get(node, "node") instanceof DenoiseNode,
+        Reflect.get(node, "isRTTNode") === true &&
+        // The engine patch's copy of r187's filter: r188's own one darkens every crease.
+        Reflect.get(node, "node").constructor.name === "SinglePassDenoiseNode",
     );
     expect(producers).toHaveLength(count);
     if (count === 1) {

@@ -1,0 +1,27 @@
+{
+  "name": "traa-history",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "PRD-526/523: real TRAANode, 20 moving frames, complementary dense pattern on a camera cut, capture fourth cut frame (history accumulation and reset)",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "scene",
+      "kind": "pixels",
+      "value": "s:45d33cf5ed180a900151f31ef6d9b97082b9edb3dfca436cf8af54babe653aca",
+      "decimal": "45d33cf5ed180a900151f31ef6d9b97082b9edb3dfca436cf8af54babe653aca"
+    }
+  ],
+  "render": {
+    "png": "traa-history.png",
+    "pngSha256": "45d33cf5ed180a900151f31ef6d9b97082b9edb3dfca436cf8af54babe653aca",
+    "width": 320,
+    "height": 240,
+    "adapter": {
+      "architecture": "gen-9",
+      "description": "",
+      "device": "",
+      "vendor": "intel"
+    }
+  }
+}

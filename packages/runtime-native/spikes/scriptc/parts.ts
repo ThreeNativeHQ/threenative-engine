@@ -1297,8 +1297,8 @@ class HTMLCanvasElement {
   querySelectorAll(_selector: string): HTMLCanvasElement[] {
     return [];
   }
-  addEventListener(_type: string, _listener: EventListener): void {}
-  removeEventListener(_type: string, _listener: EventListener): void {}
+  addEventListener(_type: string, _listener: (event: Event) => void): void {}
+  removeEventListener(_type: string, _listener: (event: Event) => void): void {}
   dispatchEvent(_event: Event): boolean {
     return true;
   }

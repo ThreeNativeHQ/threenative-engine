@@ -5,6 +5,7 @@ import type { Node } from "three/webgpu";
 import { MeshBasicNodeMaterial, WGSLNodeBuilder, WebGPURenderer } from "three/webgpu";
 import { describe, expect, it, vi } from "vitest";
 import { createTemporalAA } from "../templates/starter/src/render/temporalAA.js";
+import { pinTemporalHistory } from "../templates/starter/src/render/temporalAAInput.js";
 import { createTemporalClampRelease } from "../templates/starter/src/render/temporalClampRelease.js";
 import { createTemporalMoire } from "../templates/starter/src/render/temporalMoire.js";
 import { createTemporalRejectionCounter } from "../templates/starter/src/render/temporalRejectionCounter.js";
@@ -60,11 +61,13 @@ describe("authored temporal reconstruction kernel", () => {
     const camera = new PerspectiveCamera();
     const scenePass = pass(new Scene(), camera);
     scenePass.setSize(426, 240);
-    const source = traa(
-      scenePass.getTextureNode(),
-      scenePass.getTextureNode("depth"),
-      scenePass.getTextureNode("velocity"),
-      camera,
+    const source = pinTemporalHistory(
+      traa(
+        scenePass.getTextureNode(),
+        scenePass.getTextureNode("depth"),
+        scenePass.getTextureNode("velocity"),
+        camera,
+      ),
     );
     const mesh = new Mesh(new PlaneGeometry(2, 2), new MeshBasicNodeMaterial());
     try {
@@ -106,11 +109,13 @@ describe("authored temporal reconstruction kernel", () => {
     const renderer = offlineRenderer();
     const camera = new PerspectiveCamera();
     const scenePass = pass(new Scene(), camera);
-    const source = traa(
-      scenePass.getTextureNode(),
-      scenePass.getTextureNode("depth"),
-      scenePass.getTextureNode("velocity"),
-      camera,
+    const source = pinTemporalHistory(
+      traa(
+        scenePass.getTextureNode(),
+        scenePass.getTextureNode("depth"),
+        scenePass.getTextureNode("velocity"),
+        camera,
+      ),
     );
     source.edgeDepthDiff = 1;
     const mesh = new Mesh(new PlaneGeometry(2, 2), new MeshBasicNodeMaterial());
@@ -168,11 +173,13 @@ describe("authored temporal reconstruction kernel", () => {
     temporal.node.setup(builder);
     const installed = (temporal.node as unknown as { _resolveMaterial: { colorNode: unknown } })
       ._resolveMaterial.colorNode;
-    const bare = traa(
-      scenePass.getTextureNode(),
-      scenePass.getTextureNode("depth"),
-      scenePass.getTextureNode("velocity"),
-      camera,
+    const bare = pinTemporalHistory(
+      traa(
+        scenePass.getTextureNode(),
+        scenePass.getTextureNode("depth"),
+        scenePass.getTextureNode("velocity"),
+        camera,
+      ),
     );
     const mesh = new Mesh(new PlaneGeometry(2, 2), new MeshBasicNodeMaterial());
     try {
@@ -390,11 +397,8 @@ describe("authored temporal reconstruction kernel", () => {
     const scenePass = pass(new Scene(), camera);
     scenePass.setResolutionScale(2 / 3);
     const beauty = scenePass.getTextureNode();
-    const source = traa(
-      beauty,
-      scenePass.getTextureNode("depth"),
-      scenePass.getTextureNode("velocity"),
-      camera,
+    const source = pinTemporalHistory(
+      traa(beauty, scenePass.getTextureNode("depth"), scenePass.getTextureNode("velocity"), camera),
     );
     const mesh = new Mesh(new PlaneGeometry(2, 2), new MeshBasicNodeMaterial());
     try {

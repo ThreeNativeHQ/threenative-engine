@@ -1,0 +1,35 @@
+{
+  "name": "vsm-deformation",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "PRD-524: native page atlas versus the shipped VirtualShadowNode; positionNode caster silhouette",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "camera",
+      "kind": "numbers",
+      "path": "projectionMatrix.elements",
+      "value": "n:3ff9bbecddd39c58,n:0000000000000000,n:0000000000000000,n:0000000000000000,n:0000000000000000,n:400127f33e8d12e5,n:0000000000000000,n:0000000000000000,n:0000000000000000,n:0000000000000000,n:bff0083340520083,n:bff0000000000000,n:0000000000000000,n:0000000000000000,n:bfc9a02900419a02,n:0000000000000000",
+      "decimal": "1.608380190382169, 0, 0, 0, 0, 2.1445069205095586, 0, 0, 0, 0, -1.002002002002002, -1, 0, 0, -0.20020020020020018, 0"
+    },
+    {
+      "index": 1,
+      "id": "scene",
+      "kind": "pixels",
+      "value": "s:df1f32e675e2422e04120c2bfa3e396b0645c2d1a522af86389c20d87acff9f9",
+      "decimal": "df1f32e675e2422e04120c2bfa3e396b0645c2d1a522af86389c20d87acff9f9"
+    }
+  ],
+  "render": {
+    "png": "vsm-deformation.png",
+    "pngSha256": "df1f32e675e2422e04120c2bfa3e396b0645c2d1a522af86389c20d87acff9f9",
+    "width": 320,
+    "height": 240,
+    "adapter": {
+      "architecture": "gen-9",
+      "description": "",
+      "device": "",
+      "vendor": "intel"
+    }
+  }
+}

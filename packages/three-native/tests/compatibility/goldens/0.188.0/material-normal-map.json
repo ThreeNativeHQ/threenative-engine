@@ -1,0 +1,27 @@
+{
+  "name": "material-normal-map",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "original — a MeshStandardMaterial with a tangent-space normalMap (an 8x8 data texture repeated 3x2, so the map's uv transform differs from the geometry's uv) and a non-uniform, y-flipped normalScale set as properties, lit by one directional light",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "scene",
+      "kind": "pixels",
+      "value": "s:1ae1371abdc9d3849a0f03eaaf97444ccbd6b0683fa3ada3927ae305f567737e",
+      "decimal": "1ae1371abdc9d3849a0f03eaaf97444ccbd6b0683fa3ada3927ae305f567737e"
+    }
+  ],
+  "render": {
+    "png": "material-normal-map.png",
+    "pngSha256": "1ae1371abdc9d3849a0f03eaaf97444ccbd6b0683fa3ada3927ae305f567737e",
+    "width": 300,
+    "height": 200,
+    "adapter": {
+      "architecture": "gen-9",
+      "description": "",
+      "device": "",
+      "vendor": "intel"
+    }
+  }
+}

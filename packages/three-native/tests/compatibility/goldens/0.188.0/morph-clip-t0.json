@@ -1,0 +1,43 @@
+{
+  "name": "morph-clip-t0",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "original — a glTF morph-influence clip (test-support/fixtures/morph-clip.glb, two targets, LINEAR weights) played by AnimationMixer and sampled at 0.4 s",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "mixer",
+      "kind": "number",
+      "path": "time",
+      "value": "n:3fd999999999999a",
+      "decimal": "0.4"
+    },
+    {
+      "index": 1,
+      "id": "breathe",
+      "kind": "number",
+      "path": "duration",
+      "value": "n:4000000000000000",
+      "decimal": "2"
+    },
+    {
+      "index": 2,
+      "id": "scene",
+      "kind": "pixels",
+      "value": "s:356596b359a2e29b0f71977db3b0e28e23f34a99e8963e9ef324ac8c30c1a756",
+      "decimal": "356596b359a2e29b0f71977db3b0e28e23f34a99e8963e9ef324ac8c30c1a756"
+    }
+  ],
+  "render": {
+    "png": "morph-clip-t0.png",
+    "pngSha256": "356596b359a2e29b0f71977db3b0e28e23f34a99e8963e9ef324ac8c30c1a756",
+    "width": 320,
+    "height": 240,
+    "adapter": {
+      "architecture": "gen-9",
+      "description": "",
+      "device": "",
+      "vendor": "intel"
+    }
+  }
+}

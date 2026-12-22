@@ -10,7 +10,7 @@ import {
   RendererUtils,
   type TextureNode,
 } from "three/webgpu";
-import { createTemporalAAInput } from "./temporalAAInput.js";
+import { appliedJitter, createTemporalAAInput } from "./temporalAAInput.js";
 import type { TemporalClampRelease } from "./temporalClampRelease.js";
 import { createHistoryPresent } from "./temporalHistoryResolve.js";
 import type { TemporalMoire } from "./temporalMoire.js";
@@ -70,19 +70,18 @@ export function createTemporalAAFrame(
       throw new Error("Temporal AA cannot resolve to a display raster below its input raster.");
     // Snapshot the input's actual camera before late first-compile synchronization installs jitter
     // for a subsequent draw. The saved depth and its inverse projection must describe one raster.
+    // Three 0.188 jitters by premultiplying the projection, not through `camera.view`.
+    const jitter = internals._viewOffsetEnabled
+      ? appliedJitter(internals, camera, input)
+      : undefined;
     if (internals._currentJitterUV !== undefined && internals._previousJitterUV !== undefined) {
       internals._previousJitterUV.value.copy(internals._currentJitterUV.value);
-      const view = camera.view;
       internals._currentJitterUV.value.set(
-        view?.enabled === true ? view.offsetX / input.x : 0,
-        view?.enabled === true ? view.offsetY / input.y : 0,
+        jitter === undefined ? 0 : jitter.x / input.x,
+        jitter === undefined ? 0 : jitter.y / input.y,
       );
     }
-    const reconstructionView = camera.view;
-    internals._reconstructionJitterOffset?.value.set(
-      reconstructionView?.enabled === true ? reconstructionView.offsetX : 0,
-      reconstructionView?.enabled === true ? reconstructionView.offsetY : 0,
-    );
+    internals._reconstructionJitterOffset?.value.set(jitter?.x ?? 0, jitter?.y ?? 0);
     // Store previous frame matrices before updating current ones.
     internals._previousCameraWorldMatrix.value.copy(internals._cameraWorldMatrix.value);
     internals._previousCameraProjectionMatrixInverse.value.copy(

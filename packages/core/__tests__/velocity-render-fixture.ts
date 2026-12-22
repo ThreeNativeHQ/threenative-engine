@@ -263,12 +263,16 @@ function buildVelocityUpdateNodes(object: Object3D, node: Node): IInspectableVel
   return builder;
 }
 
-function runObjectUpdate(builder: IInspectableVelocityBuilder, object: Object3D): void {
-  const event =
-    [...builder.nodes].find((node) => Reflect.get(node, "eventType") === "beforeObject") ??
-    [...builder.nodes].find(isObjectEvent);
-  if (event === undefined) throw new Error("velocity fixture did not build an object update");
-  event.update({ frameId: 2, object });
+export function runObjectUpdate(builder: IInspectableVelocityBuilder, object: Object3D): void {
+  // r188's skinning registers several object events (the history copy and the texture handle), and
+  // the renderer runs them all: before-object events first, then object events.
+  const nodes = [...builder.nodes];
+  const events = [
+    ...nodes.filter((node) => Reflect.get(node, "eventType") === "beforeObject"),
+    ...nodes.filter(isObjectEvent),
+  ];
+  if (events.length === 0) throw new Error("velocity fixture did not build an object update");
+  for (const event of events) event.update({ frameId: 2, object });
 }
 
 /**
@@ -302,9 +306,17 @@ export function previousBuffer(
   return buffer;
 }
 
-function historyArray(node: { readonly isBufferNode?: boolean; readonly value?: unknown }):
-  | Float32Array
-  | undefined {
+function historyArray(node: {
+  readonly isBufferNode?: boolean;
+  readonly isTextureNode?: boolean;
+  readonly value?: unknown;
+}): Float32Array | undefined {
+  // r188 keeps a skeleton's bone matrices, current and previous, in DataTextures.
+  if (node.isTextureNode === true) {
+    const data = (node.value as { readonly image?: { readonly data?: unknown } } | undefined)?.image
+      ?.data;
+    return data instanceof Float32Array ? data : undefined;
+  }
   if (node.isBufferNode !== true) return undefined;
   if (node.value instanceof Float32Array) return node.value;
   const array = (node.value as { readonly array?: unknown } | undefined)?.array;

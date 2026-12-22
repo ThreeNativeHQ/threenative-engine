@@ -1,6 +1,6 @@
 import { DepthTexture, GreaterEqualCompare, LessEqualCompare } from "three";
-import { Fn, context, float, texture, vec2 } from "three/tsl";
-import { WGSLNodeBuilder } from "three/webgpu";
+import { Fn, context, float, storage, texture, vec2 } from "three/tsl";
+import { StorageBufferAttribute, WGSLNodeBuilder } from "three/webgpu";
 import { describe, expect, it } from "vitest";
 
 /** A depth map as a shadow level makes one: a comparison texture. */
@@ -29,9 +29,12 @@ function compile(maps: readonly DepthTexture[]): string {
     build(): void;
     computeShader: string;
   };
+  // r188 drops a variable nothing reads, so the kernel stores its sum.
+  const out = storage(new StorageBufferAttribute(1, 1), "float");
   const kernel = Fn(() => {
     const lit = float(0).toVar();
     for (const map of maps) lit.addAssign(texture(map, vec2(0.5)).compare(0.5));
+    out.element(0).assign(lit);
   });
   Reflect.set(builder, "compute", kernel().compute(1));
   builder.build();

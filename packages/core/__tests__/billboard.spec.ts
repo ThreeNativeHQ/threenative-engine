@@ -143,6 +143,7 @@ describe("Billboard3D", () => {
     let worldCalls = 0;
     label.updateWorldMatrix = () => {
       worldCalls += 1;
+      return false;
     };
     const seen: unknown[] = [];
     Object.assign(label, {

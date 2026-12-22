@@ -1,0 +1,179 @@
+{
+  "name": "shapes-extrude-clockwise",
+  "adaptedFrom": "original \u2014 a clockwise outline with a clockwise and a counter-clockwise hole; r188 turns the clockwise hole whatever the outline's direction",
+  "tolerance": {
+    "abs": 0
+  },
+  "ops": [
+    {
+      "op": "new",
+      "id": "outline",
+      "class": "Shape",
+      "args": []
+    },
+    {
+      "op": "call",
+      "id": "outline",
+      "method": "moveTo",
+      "args": [-2, -1]
+    },
+    {
+      "op": "call",
+      "id": "outline",
+      "method": "lineTo",
+      "args": [-2, 1]
+    },
+    {
+      "op": "call",
+      "id": "outline",
+      "method": "lineTo",
+      "args": [2, 1]
+    },
+    {
+      "op": "call",
+      "id": "outline",
+      "method": "lineTo",
+      "args": [2, -1]
+    },
+    {
+      "op": "call",
+      "id": "outline",
+      "method": "closePath",
+      "args": []
+    },
+    {
+      "op": "new",
+      "id": "cw",
+      "class": "Path",
+      "args": []
+    },
+    {
+      "op": "call",
+      "id": "cw",
+      "method": "moveTo",
+      "args": [-1.5, -0.5]
+    },
+    {
+      "op": "call",
+      "id": "cw",
+      "method": "lineTo",
+      "args": [-1.5, 0.5]
+    },
+    {
+      "op": "call",
+      "id": "cw",
+      "method": "lineTo",
+      "args": [-0.5, 0.5]
+    },
+    {
+      "op": "call",
+      "id": "cw",
+      "method": "lineTo",
+      "args": [-0.5, -0.5]
+    },
+    {
+      "op": "call",
+      "id": "cw",
+      "method": "closePath",
+      "args": []
+    },
+    {
+      "op": "new",
+      "id": "ccw",
+      "class": "Path",
+      "args": []
+    },
+    {
+      "op": "call",
+      "id": "ccw",
+      "method": "moveTo",
+      "args": [0.5, -0.5]
+    },
+    {
+      "op": "call",
+      "id": "ccw",
+      "method": "lineTo",
+      "args": [1.5, -0.5]
+    },
+    {
+      "op": "call",
+      "id": "ccw",
+      "method": "lineTo",
+      "args": [1.5, 0.5]
+    },
+    {
+      "op": "call",
+      "id": "ccw",
+      "method": "lineTo",
+      "args": [0.5, 0.5]
+    },
+    {
+      "op": "call",
+      "id": "ccw",
+      "method": "closePath",
+      "args": []
+    },
+    {
+      "op": "set",
+      "id": "outline",
+      "path": "holes",
+      "value": {
+        "refs": ["cw", "ccw"]
+      }
+    },
+    {
+      "op": "new",
+      "id": "plate",
+      "class": "ExtrudeGeometry",
+      "args": [
+        {
+          "ref": "outline"
+        },
+        {
+          "record": {
+            "depth": 0.5,
+            "bevelEnabled": false
+          }
+        }
+      ]
+    },
+    {
+      "op": "call",
+      "id": "plate",
+      "method": "getAttribute",
+      "args": ["position"],
+      "result": "position"
+    },
+    {
+      "op": "call",
+      "id": "plate",
+      "method": "getAttribute",
+      "args": ["normal"],
+      "result": "normal"
+    },
+    {
+      "op": "call",
+      "id": "plate",
+      "method": "getAttribute",
+      "args": ["uv"],
+      "result": "uv"
+    }
+  ],
+  "observe": [
+    {
+      "id": "position",
+      "kind": "numbers",
+      "path": "array"
+    },
+    {
+      "id": "normal",
+      "kind": "numbers",
+      "path": "array"
+    },
+    {
+      "id": "uv",
+      "kind": "numbers",
+      "path": "array"
+    }
+  ]
+}

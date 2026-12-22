@@ -50,6 +50,9 @@ class Interpolant {
         float32_ = false;
     }
 
+    /** three's `_cachedIndex = 0`: the next evaluate searches its interval again. */
+    void resetCache() { cachedIndex_ = 0; }
+
     /** The cubic endings, shared like three's `settings` object; read when the interval changes. */
     std::shared_ptr<const InterpolantSettings> settings = std::make_shared<InterpolantSettings>();
 

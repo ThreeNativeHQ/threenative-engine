@@ -1,0 +1,27 @@
+{
+  "name": "sky-equirect",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "original — starter setupSky: sRGB equirect background/environment, intensity 2.5, sharp cubemap, PMREM fill, rotated asymmetric sky. Red control: clear backgroundTexture (sky black); clear environment (both spheres black).",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "scene",
+      "kind": "pixels",
+      "value": "s:16e8d3dba0fcaecd65a9f850260bd19100c5718e71f51159572752d6cc246a69",
+      "decimal": "16e8d3dba0fcaecd65a9f850260bd19100c5718e71f51159572752d6cc246a69"
+    }
+  ],
+  "render": {
+    "png": "sky-equirect.png",
+    "pngSha256": "16e8d3dba0fcaecd65a9f850260bd19100c5718e71f51159572752d6cc246a69",
+    "width": 320,
+    "height": 240,
+    "adapter": {
+      "architecture": "gen-9",
+      "description": "",
+      "device": "",
+      "vendor": "intel"
+    }
+  }
+}

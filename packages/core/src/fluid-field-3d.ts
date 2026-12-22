@@ -153,7 +153,7 @@ export class FluidField3D extends Group {
     const decode = (i: Node<"uint">) =>
       ivec3(i.mod(n).toInt(), i.div(n).mod(n).toInt(), i.div(n * n).toInt());
     const index = (p: Cell) => uint(p.x.add(p.y.mul(n)).add(p.z.mul(n * n)));
-    const read = (grid: Grid) => storage(grid.value, "vec4", count).toReadOnly();
+    const read = (grid: Grid) => storage(grid.value, "vec4").toReadOnly();
     const velocityRead = read(velocity);
     const scalarRead = read(scalars);
     // Native TSL treats a one-argument ivec3 constructor as a scalar splat.
@@ -382,8 +382,13 @@ export class FluidField3D extends Group {
     if (density < 0) throw new Error("FluidField3D splat density must be non-negative.");
     if ((density === 0 && temperature === 0) || this.#queuedSplats === this.#maxSplats) return;
     const unit = (v: number) => Math.min(1, Math.max(0, v));
-    (this.#positions.array[this.#queuedSplats] as Vector4).set(unit(x), unit(y), unit(z), density);
-    (this.#impulses.array[this.#queuedSplats] as Vector4).set(
+    ((this.#positions.array as Vector4[])[this.#queuedSplats] as Vector4).set(
+      unit(x),
+      unit(y),
+      unit(z),
+      density,
+    );
+    ((this.#impulses.array as Vector4[])[this.#queuedSplats] as Vector4).set(
       velocity.x,
       velocity.y,
       velocity.z,

@@ -98,9 +98,9 @@ describe("GroundSnap measures once per apply", () => {
   function countWalks(figure: Object3D): () => number {
     let walks = 0;
     const original = figure.updateWorldMatrix.bind(figure);
-    figure.updateWorldMatrix = (parents: boolean, children: boolean) => {
+    figure.updateWorldMatrix = (parents?: boolean, children?: boolean) => {
       if (parents && children) walks += 1;
-      original(parents, children);
+      return original(parents, children);
     };
     return () => walks;
   }

@@ -1,4 +1,4 @@
-export const EXPECTED_THREE_VERSION = "0.187.0";
+export const EXPECTED_THREE_VERSION = "0.188.0";
 
 export interface IRendererStageSample {
   readonly calls: number;

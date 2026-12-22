@@ -260,6 +260,11 @@ Vector3& SkinnedMesh::getVertexPosition(uint64_t index, Vector3& target) const {
     return applyBoneTransform(index, target);
 }
 
+Vector3& SkinnedMesh::getVertexNormal(uint64_t index, Vector3& target) const {
+    Mesh::getVertexNormal(index, target);
+    return applyBoneTransform(index, target, 0);  // three 0.188.0: src/objects/SkinnedMesh.js:222-231
+}
+
 // The largest stretch of a matrix's linear part: the longest axis when the axes are orthogonal,
 // else the Frobenius norm (a sheared bone chain can stretch past its longest axis).
 static double linearStretch(const Matrix4& m) {
@@ -477,13 +482,12 @@ bool SkinnedMesh::boneReachBounds(Box3& target, uint64_t planStamp) const {
     return !target.isEmpty();
 }
 
-Vector3& SkinnedMesh::applyBoneTransform(uint64_t index, Vector3& target) const {
+Vector3& SkinnedMesh::applyBoneTransform(uint64_t index, Vector3& target, double w) const {
     const auto indices = geometry->attributes.at("skinIndex");
     const auto weights = geometry->attributes.at("skinWeight");
-    Vector4 base(target.x, target.y, target.z, 1), vertex;
+    Vector4 base(target.x, target.y, target.z, w), vertex;
     base.applyMatrix4(bindMatrix);
     target.set(0, 0, 0);
-    Matrix4 matrix;
     Vector3 xyz;
     for (int i = 0; i < 4; ++i) {
         const double weight = weights->getComponent(index, i);
@@ -495,11 +499,14 @@ Vector3& SkinnedMesh::applyBoneTransform(uint64_t index, Vector3& target) const 
             throw std::out_of_range("SkinnedMesh.applyBoneTransform needs a valid bone index");
         const auto j = size_t(boneIndex);
         skeleton->bone(j)->materializeWorldTransformIfPending();
-        matrix.multiplyMatrices(skeleton->bone(j)->matrixWorld, skeleton->boneInverses[j]);
-        vertex.copy(base).applyMatrix4(matrix);
+        // The inverse first, then the bone, with no combined matrix (three 0.188.0: src/objects/SkinnedMesh.js:363).
+        vertex.copy(base).applyMatrix4(skeleton->boneInverses[j]).applyMatrix4(skeleton->bone(j)->matrixWorld);
         target.addScaledVector(xyz.set(vertex.x, vertex.y, vertex.z), weight);
     }
-    return target.applyMatrix4(bindMatrixInverse);
+    if (w == 1) return target.applyMatrix4(bindMatrixInverse);
+    vertex = Vector4(target.x, target.y, target.z, base.w);
+    vertex.applyMatrix4(bindMatrixInverse);
+    return target.set(vertex.x, vertex.y, vertex.z);
 }
 
 void SkinnedMesh::computeBoundingBox() {

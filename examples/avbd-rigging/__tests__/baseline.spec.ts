@@ -1,8 +1,8 @@
 import { BufferAttribute, BufferGeometry, Mesh } from "three";
 import {
+  type ArrayElementNode,
   MeshBasicNodeMaterial,
   ReadbackBuffer,
-  type StorageArrayElementNode,
   type StorageBufferNode,
 } from "three/webgpu";
 import { describe, expect, it, vi } from "vitest";
@@ -197,7 +197,7 @@ it("accepts the actual Three GPU-mutated padded vec3 attribute without changing 
   const f = fixture(0);
   try {
     f.cloth.attachRenderer(f.renderer);
-    const element = f.cloth.material.positionNode as StorageArrayElementNode<BufferAttribute>;
+    const element = f.cloth.material.positionNode as ArrayElementNode<"vec3">;
     const node = element.node as StorageBufferNode<BufferAttribute>;
     node.value.itemSize = 4;
     node.value.array = new Float32Array(16);
@@ -237,7 +237,7 @@ it("retires immediately but defers GPU storage disposal until the pending final 
   );
   try {
     f.cloth.attachRenderer(f.renderer);
-    const element = f.cloth.material.positionNode as StorageArrayElementNode<BufferAttribute>;
+    const element = f.cloth.material.positionNode as ArrayElementNode<"vec3">;
     const disposed = vi.spyOn(
       (element.node as StorageBufferNode<BufferAttribute>).value,
       "dispose",

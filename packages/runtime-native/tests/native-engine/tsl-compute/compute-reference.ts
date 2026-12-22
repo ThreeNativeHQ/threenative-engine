@@ -11,7 +11,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
-import { transformSync } from "esbuild";
+import { buildSync } from "esbuild";
 import {
   CAPTURE_TIMEOUT_MS,
   SOFTWARE_ADAPTER,
@@ -32,18 +32,26 @@ interface IOutcome {
 function served(): Map<string, [string, string]> {
   const build = threeBuildDir();
   const files = new Map<string, [string, string]>();
-  for (const name of ["three.webgpu.js", "three.core.js", "three.tsl.js"])
+  for (const name of ["three.webgpu.js", "three.core.js", "three.nodes.js", "three.tsl.js"])
     files.set(`/build/${name}`, ["text/javascript", readFileSync(path.join(build, name), "utf8")]);
   files.set("/programs.js", [
     "text/javascript",
     readFileSync(path.join(HERE, "programs.js"), "utf8"),
   ]);
-  // Real core classes, transpiled as served; type-only imports disappear.
+  // Real core classes, bundled so a module these import later is not one more path to serve.
   for (const name of ["particles", "fluid-field", "fluid-particles", "gpu-readback"]) {
-    const source = transformSync(readFileSync(path.join(CORE_SRC, `${name}.ts`), "utf8"), {
-      loader: "ts",
+    const source = buildSync({
+      entryPoints: [path.join(CORE_SRC, `${name}.ts`)],
+      bundle: true,
+      format: "esm",
+      platform: "browser",
+      external: ["three", "three/*"],
+      write: false,
     });
-    files.set(`/core/${name}.js`, ["text/javascript", source.code]);
+    files.set(`/core/${name}.js`, [
+      "text/javascript",
+      (source.outputFiles[0] as { text: string }).text,
+    ]);
   }
   files.set("/", [
     "text/html",

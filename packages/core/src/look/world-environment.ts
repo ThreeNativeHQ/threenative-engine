@@ -43,6 +43,7 @@ import {
   emissive,
   float,
   getViewPosition,
+  ivec2,
   max,
   metalness,
   min,
@@ -723,6 +724,20 @@ function stage(definition: {
 function denoised(node: Node): ChainNode {
   return node as typeof node & ChainNode;
 }
+type DenoiseFilter = ReturnType<typeof denoise> & {
+  gpuStage?: string;
+  resolutionScale?: number;
+  radius?: { value: number };
+  index?: { value: number };
+};
+/** Sets a denoise radius, or says so when the filter has none: stock three, without the engine's patch. */
+function setDenoiseRadius(filter: DenoiseFilter, option: string, value: number): void {
+  if (filter.radius) filter.radius.value = value;
+  else
+    console.warn(
+      `TN_DENOISE_RADIUS_UNSUPPORTED: this engine's denoise has no radius; ${option} ${value} is not applied`,
+    );
+}
 type OutputInstallation = { isCurrent(): boolean; dispose(): void };
 type ResolutionSubrectTarget = {
   setSize(width: number, height: number, depth?: number): void;
@@ -740,8 +755,11 @@ type OutputSetter =
   | ((node: unknown, worldPass?: unknown) => OutputInstallation);
 
 type SampledTexture = TextureNode & {
-  setupUV(builder: NodeBuilder, coordinates: Node<"vec2">): Node<"vec2">;
+  setupUV(builder: NodeBuilder, coordinates: Node<"vec2"> | Node<"ivec2">): Node<"vec2">;
 };
+
+/** Texels a view-less load may address: the clamp then does nothing. */
+const UNCLAMPED_TEXELS = 1 << 16;
 
 /** Cloned neighbourhood samplers retain the same per-texture viewport clamp. */
 function bindSubrectSampler(
@@ -760,10 +778,29 @@ function bindSubrectSampler(
   const half = uniform(zero).onRenderUpdate(() =>
     view.active ? (view.textureView(node.value)?.halfTexel ?? zero) : zero,
   );
+  // The view's texel extent: its fraction of the capacity that the half texel measures.
+  const extent = new Vector2();
+  const texels = uniform(new Vector2()).onRenderUpdate(() => {
+    const retained = view.active ? view.textureView(node.value) : undefined;
+    if (retained === undefined) return extent.set(UNCLAMPED_TEXELS, UNCLAMPED_TEXELS);
+    const { viewFraction, halfTexel } = retained;
+    return extent.set(
+      Math.round(viewFraction.x / (2 * halfTexel.x)),
+      Math.round(viewFraction.y / (2 * halfTexel.y)),
+    );
+  });
   const setup = sampled.setupUV;
   sampled.uvNode ??= uv();
   sampled.setupUV = function (builder, coordinates) {
-    return setup.call(this, builder, coordinates.mul(fraction).clamp(half, fraction.sub(half)));
+    // three r188 routes integer `load()` texels here too (`TRAANode`'s taps): keep them inside the
+    // view's texels rather than scaling them like UVs.
+    if (this.sampler === false) {
+      // TSL's types give integer vectors no math; float holds every texel index exactly.
+      const texel = vec2(coordinates).clamp(vec2(0), texels.sub(1));
+      return setup.call(this, builder, ivec2(texel));
+    }
+    const scaled = vec2(coordinates).mul(fraction);
+    return setup.call(this, builder, scaled.clamp(half, fraction.sub(half)));
   };
   const clone = sampled.clone;
   sampled.clone = function () {
@@ -1279,12 +1316,19 @@ export class WorldEnvironment {
       sample(texture);
       return texture;
     };
+    // `singlePass` is the engine patch's name for three r187's filter, which the owned engine also runs:
+    // r188's own filter darkens every crease. The owned engine reads `ssgiInput` there and
+    // ignores the rest; stock three ignores both.
+    const screenDenoise = (node: ChainNode | TextureNode, ssgiInput?: 1 | 2): DenoiseFilter => {
+      const guides = { depth: depth(), normal: normal(), camera: view, singlePass: true };
+      return denoise(node, {
+        ...guides,
+        ...(ssgiInput === undefined ? {} : { ssgiInput }),
+      } as Parameters<typeof denoise>[1]) as DenoiseFilter;
+    };
     const giFilter = (node: ChainNode, pass: number, ssgiInput?: 1 | 2): ChainNode => {
-      const defineFilter = denoise as (
-        ...args: [...Parameters<typeof denoise>, ssgiInput?: 1 | 2]
-      ) => ReturnType<typeof denoise> & { gpuStage?: string; resolutionScale?: number };
-      const filter = defineFilter(node, depth(), normal(), view, ssgiInput);
-      filter.index.value = pass;
+      const filter = screenDenoise(node, ssgiInput);
+      if (filter.index) filter.index.value = pass;
       // The owned engine filters at the gather's extent and reports its time with the SSGI stage.
       filter.resolutionScale = options.ssgiResolutionScale;
       if (options.ssgiTimedPass === undefined || options.ssgiTimedPass === "denoise")
@@ -1315,8 +1359,7 @@ export class WorldEnvironment {
       const occlusion = giDenoise(gi.getAONode()).r;
       const indirect = giDenoise(gi.getGINode());
       if (options.denoiseEnabled && options.ssgiDenoiseRadius !== undefined)
-        (indirect as typeof indirect & { radius: { value: number } }).radius.value =
-          options.ssgiDenoiseRadius;
+        setDenoiseRadius(indirect as DenoiseFilter, "ssgiDenoiseRadius", options.ssgiDenoiseRadius);
       return { occlusion, indirect };
     };
 
@@ -1565,18 +1608,23 @@ export class WorldEnvironment {
           // plain floor most of all — which is exactly the "not smooth" a player notices first.
           const filter =
             options.denoiseEnabled && options.gtaoDenoiseRadius !== 0
-              ? denoise(contact.getTextureNode(), depth(), normal(), view)
+              ? screenDenoise(contact.getTextureNode())
               : undefined;
+          if (filter && resolutionSubrect && !ownedEngine && !("_resolution" in filter)) {
+            // Stock three's filter maps texels over the whole target, so a subrect would misplace the occlusion. The
+            // chain reads this after the build, reports the refusal and resizes the targets instead.
+            const own = stages.find((entry) => entry.name === "ambientOcclusion");
+            if (own) Object.assign(own, { supportsResolutionSubrect: false });
+          }
           if (filter && options.gtaoDenoiseRadius !== undefined)
-            (filter as typeof filter & { radius: { value: number } }).radius.value =
-              options.gtaoDenoiseRadius;
+            setDenoiseRadius(filter, "gtaoDenoiseRadius", options.gtaoDenoiseRadius);
           // Filtered at the AO resolution, as Unreal's GTAO spatial filter reads the AO texture at its own size (UE
           // 5.8.3: Engine/Shaders/Private/PostProcessAmbientOcclusion.usf:1600-1602). The owned engine runs the filter
           // as its own pass and sizes it by this; upstream three filters inline and ignores it.
           if (filter)
             (filter as typeof filter & { resolutionScale: number }).resolutionScale =
               options.gtaoResolutionScale;
-          if (filter && resolutionSubrect) {
+          if (filter && resolutionSubrect && "_resolution" in filter) {
             const denoiser = filter as typeof filter & {
               textureNode: TextureNode;
               _resolution: { value: Vector2 };
@@ -1682,7 +1730,7 @@ export class WorldEnvironment {
           // silhouettes the depth term owns. Denoise before the floor: the floor's
           // subtraction amplifies relative noise on near-floor values.
           let shaft: ChainNode = convertToTexture(shafts);
-          if (options.denoiseEnabled) shaft = denoised(denoise(shaft, depth(), normal(), view));
+          if (options.denoiseEnabled) shaft = denoised(screenDenoise(shaft));
           // Floor, then scale, then tint. The floor is what turns this from a whole-frame
           // brightener into a shaft renderer; the tint by the light's own colour is what
           // stops a warm sun throwing a white beam.
@@ -1764,7 +1812,17 @@ export class WorldEnvironment {
           const traced = float(1).sub(
             smoothstep(REFLECTION_CUTOFF - REFLECTION_FADE, REFLECTION_CUTOFF, rough().g),
           );
-          return base.add(reflections.mul(traced));
+          if (ownedEngine) return base.add(reflections.mul(traced));
+          // The owned march weights its reflections by metalness and by 1 - cos² of the view angle, as three r187 did.
+          // three r188 returns the light alone, for a material to weight, so the composite does it here.
+          const incident = view.isPerspectiveCamera
+            ? getViewPosition(uv(), float(0.5), uniform(view.projectionMatrixInverse)).normalize()
+            : vec3(0, 0, -1);
+          // A background with no mesh clears the normal to zero, and normalize(0) is NaN.
+          const surface = normal().xyz;
+          const facing = incident.dot(surface.div(surface.length().max(1e-4)));
+          const weight = metal().r.mul(float(1).sub(facing.mul(facing)));
+          return base.add(vec4(reflections.rgb.mul(weight).mul(traced), 0));
         },
       }),
       stage({
