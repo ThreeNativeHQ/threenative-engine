@@ -200,9 +200,9 @@ export function worldSphere(
  * The coarsest level whose projected error fits the budget in every supplied view, then stabilized
  * against the current level.
  *
- * Refines immediately: a selected level over budget is replaced by the finest one that fits. Coarsens
- * only when the candidate is comfortably inside `(1 - hysteresis) * budget`, which stops a camera
- * breathing across a boundary from flipping levels. `levels[0]` is LOD0 and must carry error 0.
+ * Refines immediately: a selected level over budget is replaced by the coarsest one that fits. Coarsens
+ * only to a level comfortably inside `(1 - hysteresis) * budget`, which stops a camera breathing
+ * across a boundary from flipping levels. `levels[0]` is LOD0 and must carry error 0.
  */
 export function selectLodLevel(
   absoluteErrors: readonly number[],
@@ -231,15 +231,19 @@ export function selectLodLevel(
 
   if (target <= clampedCurrent) return target;
 
-  // Coarsening: reject it unless the candidate is under the hysteresis-adjusted budget in every view.
+  // Coarsening: the coarsest level under the hysteresis-adjusted budget in every view. A marginal
+  // candidate hands over to the next finer one, so a mesh does not hold LOD0 across its whole band.
   const threshold = (1 - hysteresis) * budgetPixels;
-  for (const view of views) {
-    if (view.degenerate || view.finest === true) return clampedCurrent;
-    const error = absoluteErrors[target] as number;
-    if (projectedLodError(error, view.camera, view.viewportHeight, view.depth) >= threshold)
-      return clampedCurrent;
+  coarser: for (let index = target; index > clampedCurrent; index -= 1) {
+    const error = absoluteErrors[index] as number;
+    for (const view of views) {
+      if (view.degenerate || view.finest === true) return clampedCurrent;
+      if (projectedLodError(error, view.camera, view.viewportHeight, view.depth) >= threshold)
+        continue coarser;
+    }
+    return index;
   }
-  return target;
+  return clampedCurrent;
 }
 
 /** The glTF extension the asset pipeline writes the discrete chain into. */

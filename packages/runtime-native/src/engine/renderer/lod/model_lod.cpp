@@ -128,23 +128,30 @@ bool selectLodLevel(const std::vector<double>& absoluteErrors, int current, doub
         return true;
     }
 
-    // Coarsening: reject it unless the candidate is under the hysteresis-adjusted budget in every view.
+    // Coarsening: the coarsest level under the hysteresis-adjusted budget in every view.
     const double threshold = (1 - hysteresis) * budgetPixels;
-    for (const LodView& view : views) {
-        if (view.degenerate || view.finest) {
-            out = clampedCurrent;
-            return true;
+    for (int index = target; index > clampedCurrent; index -= 1) {
+        bool comfortable = true;
+        for (const LodView& view : views) {
+            if (view.degenerate || view.finest) {
+                out = clampedCurrent;
+                return true;
+            }
+            double projected = 0;
+            if (!projectedLodError(absoluteErrors[static_cast<std::size_t>(index)], *view.camera, view.viewportHeight,
+                                   view.depth, projected, error))
+                return false;
+            if (projected >= threshold) {
+                comfortable = false;
+                break;
+            }
         }
-        double projected = 0;
-        if (!projectedLodError(absoluteErrors[static_cast<std::size_t>(target)], *view.camera, view.viewportHeight,
-                               view.depth, projected, error))
-            return false;
-        if (projected >= threshold) {
-            out = clampedCurrent;
+        if (comfortable) {
+            out = index;
             return true;
         }
     }
-    out = target;
+    out = clampedCurrent;
     return true;
 }
 

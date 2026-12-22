@@ -67,9 +67,11 @@ int selectDiscreteLevel(const std::vector<double>& absoluteErrors, int current, 
     if (degenerate)
         return clampedCurrent;
     const double threshold = (1.0 - hysteresis) * budgetPixels;
-    const double projected =
-        discreteProjectedError(absoluteErrors[static_cast<std::size_t>(target)], baseScale, isOrtho, depth);
-    return projected >= threshold ? clampedCurrent : target;
+    for (int index = target; index > clampedCurrent; index -= 1)
+        if (discreteProjectedError(absoluteErrors[static_cast<std::size_t>(index)], baseScale, isOrtho, depth) <
+            threshold)
+            return index;
+    return clampedCurrent;
 }
 
 void minMaxViewZForBounds(const InstancedLodState::PartitionBounds& b, double vz0, double vz1, double vz2, double vz3,

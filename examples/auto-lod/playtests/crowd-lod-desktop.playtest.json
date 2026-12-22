@@ -1,7 +1,7 @@
 {
   "name": "crowd-lod-desktop",
   "schemaVersion": 1,
-  "subject": "256 mannequin-combat rigs receding to 120 m submit at most 40% of the LOD0 arm's 3,518,464 triangles; Space swaps in the LOD0 arm and back",
+  "subject": "256 mannequin-combat rigs receding to 120 m draw at least four baked levels and at most 40% of the LOD0 arm's 3,518,464 triangles; Space swaps in the LOD0 arm",
   "target": "desktop",
   "viewport": {
     "width": 1280,
@@ -14,10 +14,22 @@
   },
   "steps": [
     {
-      "kind": "wait",
-      "label": "chain-settled",
-      "waitTicks": 120,
-      "release": true
+      "label": "chain-levels",
+      "timeoutMs": 30000,
+      "waitForResource": {
+        "id": "GameState",
+        "path": "levels",
+        "gte": 4
+      }
+    },
+    {
+      "label": "chain-at-most-40-percent",
+      "timeoutMs": 30000,
+      "waitForResource": {
+        "id": "GameState",
+        "path": "crowdTriangles",
+        "lte": 1407385
+      }
     },
     {
       "kind": "input",
@@ -34,19 +46,6 @@
         "path": "crowdTriangles",
         "equals": 3518464
       }
-    },
-    {
-      "kind": "input",
-      "label": "swap-to-chain",
-      "press": "Space",
-      "release": true,
-      "holdTicks": 2
-    },
-    {
-      "kind": "wait",
-      "label": "chain-again",
-      "waitTicks": 30,
-      "release": true
     }
   ],
   "assert": {
@@ -54,9 +53,7 @@
       {
         "id": "GameState",
         "path": "crowdTriangles",
-        "lte": 1407385,
-        "gte": 1,
-        "allowTrivial": "The chain arm is the start arm; the full-arm step drives this value to 3518464 and back, which proves the selection and not a constant."
+        "equals": 3518464
       },
       {
         "id": "GameState",
@@ -67,8 +64,7 @@
       {
         "id": "GameState",
         "path": "levels",
-        "gte": 4,
-        "allowTrivial": "Two primitives over at least two levels each; the full arm holds two geometries."
+        "equals": 2
       }
     ]
   }

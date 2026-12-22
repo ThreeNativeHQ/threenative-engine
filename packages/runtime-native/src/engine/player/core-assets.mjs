@@ -1,11 +1,49 @@
 // The owned engine consumes verified TNPK entries, never browser loaders or network fallbacks.
 import { createAssetMemo } from "../../../../core/src/asset-memo.ts";
 import { assetTraceEnabled, nextAssetTraceId, traceAssetSpan, traceClockMs } from "../../../../core/src/asset-trace.ts";
+import { attachInstancedLod } from "../../../../core/src/instanced-batch-lod.ts";
+import { DiscreteLodPlugin, TN_DISCRETE_LOD } from "../../../../core/src/model-lod.ts";
 import { audio } from "./core-audio.mjs";
 
 // Desktop starts from its installed TNPK, so there is no browser manifest or raw ASTC probe.
 export async function preloadAssetManifest() {}
 export async function manifestNeedsRawAstc() { return false; }
+
+/** The cook's pixel budget and hysteresis for one model, or undefined for a file the cook did not name. */
+function lodPolicy(path) {
+  let bytes;
+  try {
+    bytes = globalThis.tn.loadAsset("buffer", `${path}#lod`).value;
+  } catch (error) {
+    if (/TN_NATIVE_ASSET_MISSING/.test(String(error?.message))) return undefined;
+    throw error;
+  }
+  return JSON.parse(String.fromCharCode(...new Uint8Array(bytes)));
+}
+
+/**
+ * Hands the chains the C++ loader read to core's plugin, as the web engine's GLTFLoader does. A chain
+ * the file declares and cannot deliver rejects the load. ponytail: joined rungs (one far mesh for
+ * several primitives) are not hosted, here or on the web engine; each primitive keeps its own chain.
+ */
+async function attachLods(model, path) {
+  const { lods, lodIndices } = model;
+  delete model.lods;
+  delete model.lodIndices;
+  const plugin = new DiscreteLodPlugin({ failClosed: true });
+  plugin.setParser({
+    associations: new Map(lods.map(({ mesh }, primitives) => [mesh, { meshes: 0, primitives }])),
+    getDependency: async (type, index) => {
+      const array = type === "accessor" ? lodIndices.get(index) : undefined;
+      if (array === undefined) throw new Error(`${type} ${String(index)} is not in the file.`);
+      return { array };
+    },
+    json: { meshes: [{ primitives: lods.map(({ def }) => ({ extensions: { [TN_DISCRETE_LOD]: JSON.parse(def) } })) }] },
+  });
+  await plugin.afterRoot(model);
+  plugin.attach(model.scene, lodPolicy(path), attachInstancedLod);
+  return model;
+}
 
 export function createAssetLoader(options = {}) {
   if (Object.keys(options).some((key) => !["renderer", "basePath", "manifest", "sourcePath", "cache", "backgroundFill", "shareModelDecode"].includes(key)))
@@ -67,6 +105,8 @@ export function createAssetLoader(options = {}) {
       progress.settledBytes += record.bytes;
       resolved.set(path, { url: record.url, via });
       // Audio is a Buffer entry of encoded bytes; the shared context decodes it, as three's AudioLoader does.
+      if (kind === "model" && record.value.lods !== undefined)
+        return attachLods(record.value, via === "source" ? `${sourcePath}/${path.replace(/^\/+/, "")}` : path);
       if (kind !== "audio") return record.value;
       const decodeStart = trace ? traceClockMs() : 0;
       const decoded = audio.AudioContext.getContext().decodeAudioData(record.value);

@@ -1905,7 +1905,6 @@ void registerObject3D(ClassBinding& b) {
                     double scale = 0;
                     bool haveScale = false;
                     int target = 0;
-                    double targetProjected = 0;
                     const int clampedCurrent =
                         static_cast<int>(std::min(std::max(static_cast<double>(state.current), 0.0),
                                                   static_cast<double>(last)));
@@ -1927,14 +1926,21 @@ void registerObject3D(ClassBinding& b) {
                         }
                         if (projected > budgetPixels) continue;
                         target = index;
-                        targetProjected = projected;
                         break;
                     }
                     if (target <= clampedCurrent) {
                         level = target;
                     } else {
+                        // As lod::selectLodLevel: the coarsest level under the hysteresis-adjusted budget. The
+                        // walk above resolved `scale` for `target`, and errors only shrink below it.
                         const double threshold = (1.0 - state.hysteresis) * budgetPixels;
-                        level = (targetProjected >= threshold) ? clampedCurrent : target;
+                        level = clampedCurrent;
+                        for (int index = target; index > clampedCurrent; index -= 1) {
+                            const double levelError = state.errors[static_cast<std::size_t>(index)];
+                            if ((levelError > 0 ? levelError * scale : 0) >= threshold) continue;
+                            level = index;
+                            break;
+                        }
                     }
                 }
             }
