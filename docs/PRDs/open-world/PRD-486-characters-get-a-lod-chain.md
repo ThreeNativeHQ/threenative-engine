@@ -1,6 +1,6 @@
 # PRD-486 — Characters get a LOD chain
 
-**Status:** PARTIAL — skinned characters are done through [PRD-1026](../performance/PRD-1026-tmp-unreal-performance-chain.md); morph targets are open
+**Status:** PARTIAL — skinned characters are done through [PRD-1026](../done/PRD-1026-tmp-unreal-performance-chain.md); morph targets are open
 **Priority:** P2 — AutoLOD still declines skinned and morph primitives; shared-attribute chains unbuilt.
 **Complexity:** 4 (MEDIUM) — 6–10 engine files (+2: `lod/eligibility.ts`, `lod/generate.ts`, `model-lod.ts`, `projection-skinned.ts`, the crowd example); pose-sampled error is a new module in `packages/assets/src/lod/` (+2); risk override: none
 **Owner:** João
@@ -65,5 +65,5 @@ Two existing facts keep this small:
 **Files:** `examples/skinned-crowd/src/scenes/`, `examples/skinned-crowd/playtests/crowd-lod.playtest.json`
 - [ ] [local] Web: 256 `mannequin-combat` rigs receding to 120 m submit at most 40% of the LOD0 arm's triangles, with GPU p95 no higher than LOD0, both arms from one build. proof: `crowd-lod.playtest.json --browser-recipe webgpu` with `playtest perf`, adapter named. — 2026-12-22 (PRD-1026): on Iris Xe the crowd submits 1,290,912 of 3,518,464 triangles (36.7%) and `crowd-lod.playtest.json` passes. GPU p95 falls from 6.7 to 4.8 ms in four alternating pairs. Open because those GPU arms are two builds (chain start and chain end), not one build.
 - [x] [local] Native desktop: the same scenario passes its triangle assertion. proof: `node packages/playtest/dist/runner/cli.js examples/skinned-crowd/playtests/crowd-lod.playtest.json --target desktop`. — 2026-12-22 (PRD-1026): `examples/auto-lod/playtests/crowd-lod-desktop.playtest.json` passes on RTX 2080 with the same 1,290,912 triangles. The scene lives in `examples/auto-lod`, not in `examples/skinned-crowd`.
-- [ ] [local] The crowd at 10, 40 and 120 m shows no visible loss against LOD0. proof: `pnpm visuals:ab --before <lod0> --after <chain> --out <dir>` plus a fresh judge subagent.
+- [x] [local] The crowd at 10, 40 and 120 m shows no visible loss against LOD0. proof: `pnpm visuals:ab --before <lod0> --after <chain> --out <dir>` plus a fresh judge subagent. — 2026-12-22 (PRD-1026): **NEUTRAL** from a fresh judge on Iris Xe, with one held pose of the crowd from 4 to 120 m, shadows on, two runs per arm. Both arms come from one page that swaps them in place, so the lane used its own capture script and not `pnpm visuals:ab`. Not judged: motion and the moment of a level change.
 - [ ] [local] Morph cost measured: `specimen.glb` far-rung GPU time with all morph targets against the stripped arm, recorded under Decisions. proof: `metahuman-lab/playtests/presets-replay-lod.playtest.json` with `playtest perf`, both arms.

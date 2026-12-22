@@ -368,7 +368,7 @@
 <rect x="778.4633449410053" y="85" width="138.06715719701253" height="194.00996789592028" rx="4" fill="#232826"/>
 <text x="782.4633449410053" y="96" class="s">Anim budget + AnimGra…</text>
 <rect x="779.4633449410053" y="98" width="135.06715719701253" height="179.00996789592028" rx="2" fill="#d9961f"><title>Anim budget + AnimGraphRuntime · Whole system (not split) · In progress</title></rect>
-<rect x="779.4633449410053" y="274.0099678959203" width="103.28664962124488" height="3" fill="#fff" opacity=".85"/>
+<rect x="779.4633449410053" y="274.0099678959203" width="111.2317765151868" height="3" fill="#fff" opacity=".85"/>
 <text x="782.4633449410053" y="109" class="l">Whole system (not split)</text>
 <rect x="918.5305021380178" y="85" width="131.26689286498333" height="194.00996789592028" rx="4" fill="#232826"/>
 <text x="922.5305021380178" y="96" class="s">Chaos Cloth + groom …</text>

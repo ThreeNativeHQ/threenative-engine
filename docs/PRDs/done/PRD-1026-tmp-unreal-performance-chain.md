@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1026 — Temporary chain: the most frame time for the least work
 
-**Status:** IN PROGRESS
+**Status:** DONE. The skinned levels stay and save 3.53 ms GPU in the stress scene. Steps 2 and 3 are reverted under their stop rules
 **Priority:** P1 — a crowd still draws every character at full detail, and local exposure still costs about 2.4 ms on Iris Xe.
 **Complexity:** 5 (MEDIUM) — 1–5 implementation files in the work this PRD owns (+1), a compute path with a raster fallback (+2), web Wasm and native builds (+2); risk override: none
 **Owner:** João
@@ -87,10 +87,10 @@ Compare arms from one code state, at least three pairs in alternating order. Rec
 ## Execution Phases
 
 #### Phase 1: Far characters draw fewer triangles
-**Status:** IN PROGRESS
+**Status:** DONE
 **Files:** the asset and core files that PRD-486 names
 - [x] A skinned character gets a chain in the bake and draws its far level at run time, on web and native desktop. proof: `pnpm exec vitest run packages/assets/__tests__/lod-skinned.spec.ts packages/core/__tests__/model-lod-runtime.spec.ts`, then `crowd-lod.playtest.json` on both targets — 2026-12-22: both specs pass. `crowd-lod.playtest.json` passes in Chromium on Iris Xe and `crowd-lod-desktop.playtest.json` passes on the native desktop player on RTX 2080. Both draw 1,290,912 of 3,518,464 triangles (36.7%) with six levels in use on the web, and the desktop run fails (exit 2) with the old player.
-- [ ] The crowd costs at least 1 ms less GPU time on Iris Xe, with a NEUTRAL or IMPROVEMENT judge verdict. proof: three `?stress&adaptive` pairs and the judge sheets on the PR
+- [x] The crowd costs at least 1 ms less GPU time on Iris Xe, with a NEUTRAL or IMPROVEMENT judge verdict. proof: three `?stress&adaptive` pairs and the judge sheets on the PR — 2026-12-22, Iris Xe (`intel / gen-12lp`): `?stress&adaptive` GPU p50 falls 3.53 ms in eight pairs (AC-1). The crowd scene falls from 6.36 to 4.25 ms in four pairs. **Judge: NEUTRAL**, from two fresh judges. The first judged four held stress poses (still, close-up, orbit, aerial), tier pinned to `high`, two runs per arm. It marked the first crowd sheets as weak, because the poses did not match and the scene had no shadows. The second judged a held-pose crowd with shadows on, 1,290,912 against 3,518,464 triangles: characters, shadows and world are all NEUTRAL, and 0.14% of the pixels differ at all. Not judged: motion, and the moment a character changes level.
 
 #### Phase 2: The temporal history takes half the memory
 **Status:** DEFERRED, reverted under its stop rule
@@ -116,3 +116,4 @@ Compare arms from one code state, at least three pairs in alternating order. Rec
 - 2026-12-22 (agent): Phase 3 is reverted under its stop rule. The estimate came from PRD-741, where the grid passes cost 1.28 ms. They cost 0.42 ms now, so even a free grid could not save 0.5 ms. The Phase 3 cost box now names the revert as an outcome, as the stop rule in the step table already did.
 - 2026-12-22 (agent): Phase 2 was measured in Hop Garden with `temporalAA: true`, not in the Strata forest. The owned engine drops the forest's `?on=traa` stage (`TN_NATIVE_UNSUPPORTED_VELOCITY`), so a first forest run compared two frames without temporal AA and proves nothing. Hop Garden runs the engine's own resolve.
 - 2026-12-22 (agent): Phase 2 is reverted under its stop rule. The format halves the history memory and saves no time on Iris Xe, so memory traffic of the history is not what sets the resolve cost.
+- 2026-12-22 (agent): the judge crowd is a capture-only copy of `examples/auto-lod` with a held animation and a shadow light. It is not in the repository, because the shipped scene keeps its animation for the playtest and the timing.
