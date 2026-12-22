@@ -361,7 +361,7 @@ export function installOutdoorOcclusion(
     normal: normals,
     camera,
     // three r187's filter, from the engine's three patch; three's types do not name it.
-    ...({ quality: "single" } as object),
+    ...{ singlePass: true },
   });
   const occlusion = filtered as unknown as Node<"vec4">;
   const chain = renderer.createRenderChain({

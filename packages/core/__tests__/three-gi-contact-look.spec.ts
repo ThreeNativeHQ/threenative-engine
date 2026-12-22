@@ -16,7 +16,7 @@ type Filter = { constructor: { name: string }; radius?: { value: number }; index
 it("filters like three r187 when asked for the single pass", () => {
   const filter = denoise(texture(new Texture()), {
     ...guides,
-    ...({ quality: "single" } as object),
+    ...{ singlePass: true },
   }) as Filter;
   expect(filter).not.toBeInstanceOf(DenoiseNode);
   expect(filter.radius?.value).toBe(5);

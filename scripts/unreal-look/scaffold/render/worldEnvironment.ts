@@ -533,7 +533,7 @@ function stage(definition: {
 }
 
 /** three r187's filter, from the engine's three patch; three's types do not name it. */
-const SINGLE_PASS = { quality: "single" } as object;
+const SINGLE_PASS = { singlePass: true };
 
 /**
  * `three/addons` declares each TSL stage as its raw node class, and `DenoiseNode` is the only
@@ -1022,7 +1022,7 @@ export class WorldEnvironment {
       if (!options.denoiseEnabled) return node;
       let result = node;
       for (let pass = 0; pass < options.giDenoisePasses; pass += 1) {
-        // `quality: "single"` is the engine patch's name for three r187's filter, which has the per-pass `index`.
+        // `singlePass` is the engine patch's name for three r187's filter, which has the per-pass `index`.
         const filter = denoise(result, {
           depth: depth(),
           normal: normal(),

@@ -1316,10 +1316,11 @@ export class WorldEnvironment {
       sample(texture);
       return texture;
     };
-    // `quality: "single"` is the engine patch's name for three r187's filter, which the owned engine also runs:
-    // r188's own filter darkens every crease. The owned engine reads `ssgiInput` there and ignores the quality.
+    // `singlePass` is the engine patch's name for three r187's filter, which the owned engine also runs:
+    // r188's own filter darkens every crease. The owned engine reads `ssgiInput` there and
+    // ignores the rest; stock three ignores both.
     const screenDenoise = (node: ChainNode | TextureNode, ssgiInput?: 1 | 2): DenoiseFilter => {
-      const guides = { depth: depth(), normal: normal(), camera: view, quality: "single" };
+      const guides = { depth: depth(), normal: normal(), camera: view, singlePass: true };
       return denoise(node, {
         ...guides,
         ...(ssgiInput === undefined ? {} : { ssgiInput }),
@@ -1605,10 +1606,17 @@ export class WorldEnvironment {
           // Denoised with the same depth-aware filter as the GI gather: GTAO's interleaved
           // sampling otherwise reads as a speckled halo around every contact — around feet on a
           // plain floor most of all — which is exactly the "not smooth" a player notices first.
-          const filter =
+          let filter =
             options.denoiseEnabled && options.gtaoDenoiseRadius !== 0
               ? screenDenoise(contact.getTextureNode())
               : undefined;
+          if (filter && resolutionSubrect && !ownedEngine && !("_resolution" in filter)) {
+            // Stock three's filter maps texels over the whole target, so a subrect would misplace the occlusion.
+            console.warn(
+              "TN_DENOISE_SUBRECT_UNSUPPORTED: stock three's denoise cannot filter a resolution subrect; the contact occlusion stays raw",
+            );
+            filter = undefined;
+          }
           if (filter && options.gtaoDenoiseRadius !== undefined)
             setDenoiseRadius(filter, "gtaoDenoiseRadius", options.gtaoDenoiseRadius);
           // Filtered at the AO resolution, as Unreal's GTAO spatial filter reads the AO texture at its own size (UE

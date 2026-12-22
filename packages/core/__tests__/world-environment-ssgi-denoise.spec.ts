@@ -2,6 +2,7 @@ import { PerspectiveCamera, Scene } from "three";
 import { float, vec4 } from "three/tsl";
 import { expect, it, vi } from "vitest";
 import { type OutputRenderer, WorldEnvironment } from "../src/look/world-environment.js";
+import { ResolutionSubrect } from "../src/render/resolution-subrect.js";
 
 const filters = vi.hoisted(() => [] as { resolutionScale?: number; ssgiInput?: number }[]);
 vi.mock("three/addons/tsl/display/DenoiseNode.js", async (actual) => {
@@ -86,3 +87,32 @@ it.each([
     for (const filter of filters) expect(filter.resolutionScale).toBe(0.5);
   },
 );
+
+// The mocked filter has no `_resolution`, like stock three r188's: its texels cover the target, not the view.
+it("leaves the contact occlusion raw, and says so, when stock three meets a resolution subrect", () => {
+  vi.spyOn(console, "info").mockImplementation(() => {});
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  let built = false;
+  const target: OutputRenderer = {
+    kind: "webgpu",
+    raw: { info: {} },
+    createResolutionSubrect: () => new ResolutionSubrect(),
+    createRenderChain({ stages }) {
+      const stage = stages?.find((entry) => entry.name === "ambientOcclusion");
+      built = stage?.build(vec4(1), { tier: "medium" }) !== undefined;
+      return { applied: { stages: ["ambientOcclusion"], dropped: [] }, dispose() {} };
+    },
+  };
+  new WorldEnvironment({
+    autoExposureEnabled: false,
+    tonemapMode: "aces",
+    gtaoEnabled: true,
+    gtaoRadius: 0.35,
+    bloomEnabled: false,
+    screenSpaceAA: "disabled",
+  })
+    .apply(target, new Scene(), new PerspectiveCamera())
+    ?.dispose?.();
+  expect(built).toBe(true);
+  expect(warn.mock.calls.flat().join()).toContain("TN_DENOISE_SUBRECT_UNSUPPORTED");
+});

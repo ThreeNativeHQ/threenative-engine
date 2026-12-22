@@ -3053,7 +3053,7 @@ index 56cd17d29de6ab47a00c89b4fbdbfd5ff40dc561..2bf22ccc74e75e0795efa561684ad0a5
  	 * Generates mipmaps for the given texture.
  	 *
 diff --git a/examples/jsm/tsl/display/DenoiseNode.js b/examples/jsm/tsl/display/DenoiseNode.js
-index c686361d449b8ba6dffbada2ec3ed1ca0cc0205b..5821a273dc76d3fce5fb870650e5b38002ad4e15 100644
+index c686361d449b8ba6dffbada2ec3ed1ca0cc0205b..bdc2e1e21568f010866821e0f5da9f90d3ef063f 100644
 --- a/examples/jsm/tsl/display/DenoiseNode.js
 +++ b/examples/jsm/tsl/display/DenoiseNode.js
 @@ -1,5 +1,6 @@
@@ -3072,7 +3072,7 @@ index c686361d449b8ba6dffbada2ec3ed1ca0cc0205b..5821a273dc76d3fce5fb870650e5b380
 +/**
 + * ThreeNative patch: three r187's DenoiseNode, unchanged but for its name. It filters in one pass inside the shader
 + * that reads it, and has the `radius` and per-pass `index` uniforms. The filter of r188 above keeps more of the dark
-+ * contact of ambient occlusion, which visibly darkens creases. `denoise( node, { quality: 'single' } )` selects it.
++ * contact of ambient occlusion, which visibly darkens creases. `denoise( node, { singlePass: true } )` selects it.
 + *
 + * @augments Node
 + */
@@ -3409,7 +3409,7 @@ index c686361d449b8ba6dffbada2ec3ed1ca0cc0205b..5821a273dc76d3fce5fb870650e5b380
   * @returns {DenoiseNode}
   */
 -export const denoise = ( node, options = {} ) => new DenoiseNode( convertToTexture( nodeObject( node ) ), { ...options, temporal: false } );
-+export const denoise = ( node, options = {} ) => options.quality === 'single'
++export const denoise = ( node, options = {} ) => options.singlePass === true
 +	? new SinglePassDenoiseNode( convertToTexture( nodeObject( node ) ), nodeObject( options.depth ), nodeObject( options.normal || null ), options.camera )
 +	: new DenoiseNode( convertToTexture( nodeObject( node ) ), { ...options, temporal: false } );
  
