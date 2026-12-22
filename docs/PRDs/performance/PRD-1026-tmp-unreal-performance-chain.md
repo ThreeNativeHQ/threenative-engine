@@ -74,7 +74,7 @@ Compare arms from one code state, at least three pairs in alternating order. Rec
 
 ## Acceptance Criteria
 
-- [ ] AC-1 [local]: On Iris Xe, `?stress&adaptive` GPU p50 falls by at least 1 ms from the chain's start commit to its end commit, and `?play` stays within 5%. proof: `pnpm stress:loop fair` paired rows on the laptop — Evidence: pending.
+- [x] AC-1 [local]: On Iris Xe, `?stress&adaptive` GPU p50 falls by at least 1 ms from the chain's start commit to its end commit, and `?play` stays within 5%. proof: `pnpm stress:loop fair` paired rows on the laptop — Evidence: 2026-12-22, Iris Xe (`intel / gen-12lp`), 1280×720, start commit `34c264aef6` against end code `c747dc6f81`, both GPU slots held. `?stress&adaptive`, eight pairs in alternating order, load 1 to 4.2: GPU p50 17.17 → 13.64 ms (**3.53 ms less**, spread 0.41 and 0.37), presented p95 17.73 → 17.65 ms, 54 → 67 fps. CPU frame p95 rises from 15.00 to 15.72 ms (+4.8%). `?play`, four pairs in alternating order: GPU p50 13.22 → 13.37 ms (**+1.1%**), presented p95 17.75 → 17.76 ms. Two earlier `?play` pairs ran while another job used the GPU (load up to 8.2) and the host stopped that attempt. With them included the change is +1.9%.
 
 ## Integration Ledger
 
