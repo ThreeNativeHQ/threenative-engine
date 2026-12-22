@@ -23,7 +23,6 @@ import {
   Scene,
   Texture,
 } from "three";
-import { denoise } from "three/addons/tsl/display/DenoiseNode.js";
 import GTAONode, { ao } from "three/addons/tsl/display/GTAONode.js";
 import { lut3D } from "three/addons/tsl/display/Lut3DNode.js";
 import { smaa } from "three/addons/tsl/display/SMAANode.js";
@@ -31,6 +30,7 @@ import { float, texture, texture3D, uniform, vec2 } from "three/tsl";
 import { TempNode } from "three/webgpu";
 import { type IRenderChainOptions, RenderChain } from "../../../core/src/render/chain.js";
 import { createProject } from "../../../create-threenative/src/index.js";
+import { denoise } from "../../../three-native/tests/compatibility/render/denoise-r187.js";
 import { exportTslGraph } from "../../scripts/tsl-export.js";
 import { functionFixtures } from "./tsl-function-fixtures.js";
 
@@ -40,7 +40,7 @@ const templates =
 const [native, tint, work] = process.argv.slice(2);
 if (!native || !tint || !work)
   throw new Error("Usage: template-post-packages.ts <compiler> <tint> <build-dir>");
-if (REVISION !== "187") throw new Error(`Expected three r187, got r${REVISION}`);
+if (REVISION !== "188") throw new Error(`Expected three r188, got r${REVISION}`);
 const directory = mkdtempSync(path.join(work, "template-post-"));
 // SMAA embeds two PNG lookup tables. Decode those real tables on CPU; no DOM or GPU is needed
 // to construct the shader graph. Do not replace the textures or the antialiasing node.
@@ -109,7 +109,8 @@ function standIn(exported: ReturnType<typeof exportTslGraph>): string[] {
   for (const node of exported.nodes) {
     if (node.kind !== "PassTextureNode" || !node.dependencies.some((id) => giOwners.has(id)))
       continue;
-    if (node.name !== "SSGI_AO" && node.name !== "SSGI_GI")
+    // three names them "SSGI / AO" and "SSGI / GI"; the exporter keeps only identifier characters.
+    if (node.name !== "SSGI___AO" && node.name !== "SSGI___GI")
       throw new Error(`TN_TEMPLATE_POST_HOST_RUN: unknown SSGI output '${node.name}'`);
     node.name = `host_${node.name}`;
   }
