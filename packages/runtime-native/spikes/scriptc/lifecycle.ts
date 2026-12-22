@@ -236,11 +236,22 @@ export async function runGame(
     if (settle > 0 || frame > warmup) {
       if (settle === 0 && ctx.startup.phase !== "ready" && !(driver && clock === "frame-step")) {
         // Startup holds can depend on presented frames. Keep their draws out of the input and capture clocks.
+        // Loading work advances one slice per host turn. When a frame costs more than a slice, as on a
+        // CPU driver, one turn per frame turns a second of work into minutes: give it as long as the
+        // last frame took, up to a quarter second so the cover keeps moving.
+        let turnSeconds = 0;
         while (ctx.startup.phase !== "ready") {
-          await new Promise<void>((done) => setTimeout(done, 0));
+          const turnStart = playerClock();
+          do await new Promise<void>((done) => setTimeout(done, 0));
+          while (
+            ctx.startup.phase !== "ready" &&
+            hostPendingWork() &&
+            playerClock() - turnStart < turnSeconds
+          );
           // Readiness can land during that turn and lift the cover: a draw now would present the
           // world before its first tick, and it stayed up for the ~1 s the first live frame takes.
           if (ctx.startup.phase === "ready") break;
+          const drawStart = playerClock();
           if (!playerBeginFrame(0)) throw new Error("TN_PLAYER_METRICS");
           const cover = ctx.canvasLayer;
           // Without an opaque cover, advance one initial simulation step before presenting so
@@ -268,6 +279,7 @@ export async function runGame(
           const startupPresent = playerPresent();
           if (!startupPresent || startupPresent === 3) throw new Error("TN_PLAYER_PRESENT");
           flushAnimationFrames(playerClock() * 1000);
+          turnSeconds = Math.min(playerClock() - drawStart, 0.25);
           ctx.startup.presented();
         }
         await ctx.startup.whenReady();
