@@ -756,7 +756,7 @@ type OutputSetter =
   | ((node: unknown, worldPass?: unknown) => OutputInstallation);
 
 type SampledTexture = TextureNode & {
-  setupUV(builder: NodeBuilder, coordinates: Node<"vec2">): Node<"vec2">;
+  setupUV(builder: NodeBuilder, coordinates: Node<"vec2"> | Node<"ivec2">): Node<"vec2">;
 };
 
 /** Texels a view-less load may address: the clamp then does nothing. */
@@ -800,15 +800,12 @@ function bindSubrectSampler(
     // three r188 routes integer `load()` texels here too (its denoiser's taps): keep them inside the
     // view's texels rather than scaling them like UVs.
     if (this.sampler === false) {
-      // TSL's types give integer vectors no math; the nodes are ivec2 when built.
-      const [texel, first, last] = [ivec2(coordinates), ivec2(0), ivec2(texels)] as unknown as [
-        Node<"vec2">,
-        Node<"vec2">,
-        Node<"vec2">,
-      ];
-      return setup.call(this, builder, texel.clamp(first, last.sub(1)));
+      // TSL's types give integer vectors no math; float holds every texel index exactly.
+      const texel = vec2(coordinates).clamp(vec2(0), texels.sub(1));
+      return setup.call(this, builder, ivec2(texel));
     }
-    return setup.call(this, builder, coordinates.mul(fraction).clamp(half, fraction.sub(half)));
+    const scaled = vec2(coordinates).mul(fraction);
+    return setup.call(this, builder, scaled.clamp(half, fraction.sub(half)));
   };
   const clone = sampled.clone;
   sampled.clone = function () {

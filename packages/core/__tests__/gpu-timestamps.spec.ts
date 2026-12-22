@@ -42,7 +42,9 @@ function renderer(features = ["timestamp-query"]) {
     _initialized: true,
     backend,
     info,
-    resolveTimestampsAsync: undefined as undefined | ((type?: string) => Promise<number | undefined>),
+    resolveTimestampsAsync: undefined as
+      | undefined
+      | ((type?: string) => Promise<number | undefined>),
   };
   backend.renderer = raw;
   const pass = (context: object) => {
