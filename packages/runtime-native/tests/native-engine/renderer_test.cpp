@@ -279,9 +279,6 @@ void traaValidation() {
         }
         CHECK(pass.resultView() != nullptr && pass.resultView() != pass.velocityView());
         CHECK(pass.needsSeed());
-        // This device was asked for no feature, so an opaque frame falls back to the wide history.
-        CHECK(!wgpuDeviceHasFeature(device, WGPUFeatureName_RG11B10UfloatRenderable));
-        CHECK(pass.historyFormat() == WGPUTextureFormat_RGBA16Float);
         // Use real begin/resolve calls so frame advancement and matrix column/sign mistakes
         // are checked against upstream cameras by traa_reference_test.mjs, without a GPU.
         WGPUTextureDescriptor texture{};
@@ -756,10 +753,6 @@ void traaAlpha() {
             for (int c = 0; c < 4; ++c) CHECK(std::abs(int(temporal[center + c]) - int(plain[center + c])) <= 1);
             CHECK(temporal[center + 3] == plain[center + 3]);
         }
-        // Only an opaque frame may drop the history's alpha.
-        const bool narrow = alpha == 1 && wgpuDeviceHasFeature(context.getDevice(), WGPUFeatureName_RG11B10UfloatRenderable);
-        CHECK(renderer.traaDebugPass()->historyFormat() ==
-              (narrow ? WGPUTextureFormat_RG11B10Ufloat : WGPUTextureFormat_RGBA16Float));
     }
 }
 
@@ -1294,7 +1287,6 @@ void traaHistoryClipping() {
                               bool moving = false, bool redHalf = false, bool purple = false, bool centreMoves = false) {
         constexpr uint32_t outputSize = 24;
         TraaPass temporal(device, queue, TraaOptions{});
-        temporal.setHistoryAlpha(true);  // the alpha this reads back is not 1
         temporal.resize(inputSize, inputSize, outputSize, outputSize);
         temporal.enableDebugDump();
         WGPUTextureDescriptor descriptor{};
@@ -1574,12 +1566,9 @@ void traaHistorySwapIsBitIdentical() {
         ("traa-history-swap-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     // A camera sliding over a ramp that scrolls with it. The pass's velocity target stays zero, so every pixel takes the
     // dynamic clamp and the mask the resolve writes feeds the next frame: a wrong slot shows in the pixels.
-    const auto arm = [&](bool copyHistory, bool keepAlpha = false) {
-        const auto folder = directory / (keepAlpha ? "wide" : copyHistory ? "copy" : "swap");
+    const auto arm = [&](bool copyHistory) {
+        const auto folder = directory / (copyHistory ? "copy" : "swap");
         TraaPass temporal(device, queue, TraaOptions{});
-        temporal.setHistoryAlpha(keepAlpha);
-        CHECK(temporal.historyFormat() == (keepAlpha || !wgpuDeviceHasFeature(device, WGPUFeatureName_RG11B10UfloatRenderable)
-                                               ? WGPUTextureFormat_RGBA16Float : WGPUTextureFormat_RG11B10Ufloat));
         temporal.resize(inputWidth, inputHeight, outputWidth, outputHeight);
         temporal.setHistoryCopyForTest(copyHistory);
         temporal.enableDebugDump(0, frames - 1);
@@ -1630,27 +1619,6 @@ void traaHistorySwapIsBitIdentical() {
     std::fprintf(stderr, "TN_TRAA_HISTORY_SWAP %zu frames compared, %zu differing\n", compared, differing);
     CHECK(compared == size_t(frames) * 2);
     CHECK(differing == 0);
-    // The narrow history (PRD-1026) shows the wide one's image: the history feeds itself, so a biased round adds up over
-    // the frames. The mean of the last half must agree per channel, which a history written without the dither fails.
-    const auto wide = arm(false, true);
-    std::array<double, 3> narrowMean{}, wideMean{};
-    for (int frame = frames / 2; frame < frames; ++frame) for (const bool isWide : {false, true}) {
-        const auto raw = bytes((isWide ? wide : swapped) / ("frame-" + std::to_string(frame) + "-resolved.bin"));
-        CHECK(raw.size() == size_t{outputWidth} * outputHeight * 4 * sizeof(float));
-        for (size_t at = 0; at + 4 <= raw.size() / sizeof(float); at += 4) for (size_t c = 0; c < 3; ++c) {
-            float value;
-            std::memcpy(&value, raw.data() + (at + c) * sizeof(float), sizeof value);
-            (isWide ? wideMean : narrowMean)[c] += value;
-        }
-    }
-    // The scene's red runs to 2048 beside a blue near zero, so the error counts against the pixel's brightest channel.
-    const double brightest = std::max({wideMean[0], wideMean[1], wideMean[2]});
-    CHECK(brightest > 0);
-    for (size_t c = 0; c < 3; ++c) {
-        const double drift = (narrowMean[c] - wideMean[c]) / brightest;
-        std::fprintf(stderr, "TN_TRAA_NARROW_HISTORY channel %zu drift %.5f\n", c, drift);
-        CHECK(std::abs(drift) < 0.002);
-    }
     std::filesystem::remove_all(directory);
     wgpuTextureViewRelease(depthView); wgpuTextureRelease(depth);
     wgpuTextureViewRelease(beautyView); wgpuTextureRelease(beauty);
@@ -1745,22 +1713,12 @@ void traaResetSeed() {
         CHECK(file.good());
         return std::string(std::istreambuf_iterator<char>(file), {});
     };
-    // r187 TRAANode.js:390-400 resets the history from the beauty buffer of the frame it resolves: the cut frame shows
-    // its own image, not the frame before it. A narrow history takes no copy and gets there with no valid history.
-    const bool narrow = pass->historyFormat() == WGPUTextureFormat_RG11B10Ufloat;
-    const auto shown = bytes(narrow ? "frame-20-resolved.bin" : "frame-20-history.bin");
-    CHECK(shown.size() == 16 * 16 * 4 * sizeof(float));
-    const auto off = [&](const std::string& other) {
-        float worst = other.size() == shown.size() ? 0.f : 1.f;
-        for (size_t at = 0; worst < 1 && at < shown.size(); at += sizeof(float)) {
-            float a, b;
-            std::memcpy(&a, shown.data() + at, sizeof a); std::memcpy(&b, other.data() + at, sizeof b);
-            worst = std::max(worst, std::abs(a - b));
-        }
-        return worst;
-    };
-    CHECK(off(bytes("frame-20-beauty.bin")) <= (narrow ? 0.001f : 0.f));  // the resolve divides by its own weight
-    CHECK(off(bytes("frame-19-beauty.bin")) > 0.1f);
+    const auto history = bytes("frame-20-history.bin");
+    CHECK(history.size() == 16 * 16 * 4 * sizeof(float));
+    // r187 TRAANode.js:390-400 resets the history from the beauty buffer of the frame it resolves: the cut frame seeds
+    // its own image, not the frame before it.
+    CHECK(history == bytes("frame-20-beauty.bin"));
+    CHECK(history != bytes("frame-19-beauty.bin"));
 }
 
 // The resolve blends the current frame with its history clipped to the 3x3 neighbourhood, weighted by a luminance

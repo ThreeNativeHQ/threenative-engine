@@ -27,17 +27,16 @@ void TraaPass::enableDebugDump(uint64_t first, uint64_t last) {
 
 void TraaPass::stageDebugTexture(WGPUCommandEncoder encoder, WGPUTexture texture, const char* name) {
     if (!debugDump_ || history_.frame() < debugDump_->first || history_.frame() > debugDump_->last) return;
-    const auto format = wgpuTextureGetFormat(texture);
-    if (format != WGPUTextureFormat_RGBA16Float && format != WGPUTextureFormat_RG11B10Ufloat)
+    if (wgpuTextureGetFormat(texture) != WGPUTextureFormat_RGBA16Float)
         throw std::runtime_error("TN_TRAA_DUMP_FORMAT_INVALID");
     const auto width = wgpuTextureGetWidth(texture), height = wgpuTextureGetHeight(texture);
-    const uint32_t pitch = (width * (format == WGPUTextureFormat_RGBA16Float ? 8 : 4) + 255u) & ~255u;
+    const uint32_t pitch = (width * 8 + 255u) & ~255u;
     const uint64_t size = uint64_t(pitch) * height;
     WGPUBufferDescriptor desc{};
     desc.size = size; desc.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
     auto buffer = wgpuDeviceCreateBuffer(device_, &desc);
     if (!buffer) throw std::runtime_error("TN_TRAA_DUMP_BUFFER_FAILED");
-    debugDump_->pending.push_back({buffer, name, pitch, size, width, height, format});
+    debugDump_->pending.push_back({buffer, name, pitch, size, width, height});
     WGPUImageCopyTexture_Compat source{}; source.texture = texture; source.aspect = WGPUTextureAspect_All;
     WGPUImageCopyBuffer_Compat destination{}; destination.buffer = buffer;
     destination.layout.bytesPerRow = pitch; destination.layout.rowsPerImage = height;
@@ -118,33 +117,20 @@ struct Params {
 @group(0) @binding(6) var linearSampler: sampler;
 @group(0) @binding(7) var<storage, read_write> stats: array<atomic<u32>, 2>;
 @group(0) @binding(8) var previousDynamic: texture_2d<f32>;
-// RG11B10 keeps 6, 6 and 5 mantissa bits. History feeds itself, so a plain round drifts dark (or stalls a slow fade):
-// add a random part of one step, then drop the bits the format has no room for, whatever way the adapter rounds.
-// UE 5.8.3 Quantization.ush:13-44 and TemporalAA.usf:2388-2396 dither the same write by the same step sizes.
-const narrowStep = vec3<f32>(0.015625, 0.015625, 0.03125);
-fn quantizeHistory(color: vec3<f32>, pixel: vec2<f32>) -> vec3<f32> {
-    let noise = fract(52.9829189 * fract(dot(pixel + 64.0 * u.jitter, vec2(0.06711056, 0.00583715))));
-    let bounded = clamp(color, vec3(0.0), vec3(63488.0));
-    let exponent = bitcast<vec3<f32>>(bitcast<vec3<u32>>(bounded) & vec3(0x7f800000u));
-    let dithered = bounded + exponent * narrowStep * noise;
-    return bitcast<vec3<f32>>(bitcast<vec3<u32>>(dithered) & vec3(0xfffe0000u, 0xfffe0000u, 0xfffc0000u));
-}
 struct Vertex { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> }
 @vertex fn vs(@builtin(vertex_index) index: u32) -> Vertex {
     var positions = array<vec2<f32>, 3>(vec2(-1, -1), vec2(3, -1), vec2(-1, 3));
     let p = positions[index];
     return Vertex(vec4(p, 0, 1), p * vec2(0.5, -0.5) + 0.5);
 }
-fn clipAABB(current: vec4<f32>, old: vec4<f32>, low: vec4<f32>, high: vec4<f32>, slack: vec3<f32>) -> vec4<f32> {
+fn clipAABB(current: vec4<f32>, old: vec4<f32>, low: vec4<f32>, high: vec4<f32>) -> vec4<f32> {
     let center = (high.rgb + low.rgb) * 0.5;
-    let extent = (high.rgb - low.rgb) * 0.5 + 1e-7 + slack;
+    let extent = (high.rgb - low.rgb) * 0.5 + 1e-7;
     let delta = old - vec4(center, current.a);
     let unit = abs(delta.rgb / extent);
     let largest = max(max(unit.x, unit.y), unit.z);
-    var bounded = old;
-    if (largest > 1) { bounded = vec4(center, current.a) + delta / largest; }
-    if (narrowHistory) { bounded = vec4(clamp(bounded.rgb, low.rgb, high.rgb), bounded.a); }
-    return bounded;
+    if (largest > 1) { return vec4(center, current.a) + delta / largest; }
+    return old;
 }
 const rgbToNeighborhood = mat3x3<f32>(vec3<f32>(1,2,-1), vec3<f32>(2,0,2), vec3<f32>(1,-2,-1));
 const neighborhoodToRgb = mat3x3<f32>(vec3<f32>(.25), vec3<f32>(.25,0,-.25), vec3<f32>(-.25,.25,-.25));
@@ -357,17 +343,11 @@ fn catmullRomHistory(uv: vec2<f32>, size: vec2<f32>) -> vec4<f32> {
         }
     }
     var clipped = old;
-    // A channel the neighbourhood holds flat (the chroma of grey) has no extent, so one rounding step of a narrow history
-    // there would shrink the whole history to the box centre: a silhouette lost its antialiasing. The shrink
-    // allows that step, and the clip then clamps each channel to the true box, so no stale colour outlives it.
-    let historyStep = select(vec3(0.0), old.rgb * narrowStep, narrowHistory);
     if (highClamp) {
         let historyColor = vec4(rgbToNeighborhood * old.rgb, old.a);
         // Near a mover, clip toward the box centre so history keeps its hue; elsewhere UE's per-channel clamp, which
         // leaves in-range channels alone and so keeps static edges resolved.
-        let bounded = clipAABB(vec4(0, 0, 0, clamp(old.a, low.a, high.a)), historyColor, low, high,
-                               vec3(historyStep.r + 2 * historyStep.g + historyStep.b, 2 * (historyStep.r + historyStep.b),
-                                    historyStep.r + 2 * historyStep.g + historyStep.b));
+        let bounded = clipAABB(vec4(0, 0, 0, clamp(old.a, low.a, high.a)), historyColor, low, high);
         if (dynamicNeighborhood && any(bounded != historyColor)) { clipped = vec4(neighborhoodToRgb * bounded.rgb, bounded.a); }
         // Static history: UE's per-channel clamp (in-range channels stay, so static edges stay resolved), first in RGB,
         // then in YCoCg. YCoCg alone turns a white rim over red and dark grey or orange (the kart start lamps); RGB alone
@@ -383,7 +363,7 @@ fn catmullRomHistory(uv: vec2<f32>, size: vec2<f32>) -> vec4<f32> {
         let variance = sqrt(max(moment2 / 9 - mean * mean, vec4(0.0))) * gamma;
         low = mean - variance;
         high = mean + variance;
-        clipped = clipAABB(clamp(mean, low, high), old, low, high, historyStep);
+        clipped = clipAABB(clamp(mean, low, high), old, low, high);
     }
     if (counting && valid && any(clipped.rgb != old.rgb)) { atomicAdd(&stats[1], 1u); }
     let compressedCurrent = current / (max(max(current.r, current.g), current.b) + 1);
@@ -393,9 +373,7 @@ fn catmullRomHistory(uv: vec2<f32>, size: vec2<f32>) -> vec4<f32> {
     currentWeight /= dot(compressedCurrent.rgb, luminance) + 1;
     let resolved = (current * currentWeight + clipped * historyWeight) / max(currentWeight + historyWeight, 0.00001);
     // The same resolved colour becomes the next frame's history, written beside it rather than copied after the pass.
-    var stored = resolved;
-    if (narrowHistory) { stored = vec4(quantizeHistory(resolved.rgb, input.position.xy), 1.0); }
-    return Resolved(resolved, vec2(select(0.f, 1.f, dynamic || (valid && oldDynamic)), overlay), stored);
+    return Resolved(resolved, vec2(select(0.f, 1.f, dynamic || (valid && oldDynamic)), overlay), resolved);
 }
 )WGSL";
     static constexpr auto stripped = wgslStrip<wgslStripLength(source)>(source);
@@ -449,9 +427,23 @@ TraaPass::TraaPass(WGPUDevice device, WGPUQueue queue, TraaOptions options)
     sampler.magFilter = sampler.minFilter = WGPUFilterMode_Linear;
     sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = WGPUAddressMode_ClampToEdge;
     sampler_ = wgpuDeviceCreateSampler(device_, &sampler);
-    narrowHistory_ = narrowSupported();
-    buildResolvePipeline();
+    WGPUShaderModuleWGSLDescriptor_Compat wgsl{};
+    WGPUShaderModuleDescriptor moduleDesc{};
+    setupShaderModuleWGSL(&moduleDesc, &wgsl, traaResolveWgsl());
+    auto module = wgpuDeviceCreateShaderModule(device_, &moduleDesc);
     WGPUColorTargetState color{}; color.format = WGPUTextureFormat_RGBA16Float; color.writeMask = WGPUColorWriteMask_All;
+    // Resolved colour, the motion mask, and the next frame's history beside the resolved colour: the pass writes the
+    // history it will read, so neither it nor the mask is copied (PRD-755).
+    WGPUColorTargetState colors[3] = {color, color, color}; colors[1].format = WGPUTextureFormat_RG8Unorm;
+    WGPUFragmentState fragment{}; fragment.module = module; WGPU_SET_ENTRY_POINT(fragment, "fs");
+    fragment.targetCount = 3; fragment.targets = colors;
+    WGPURenderPipelineDescriptor pipeline{};
+    pipeline.vertex.module = module; WGPU_SET_ENTRY_POINT(pipeline.vertex, "vs");
+    pipeline.fragment = &fragment; pipeline.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+    pipeline.multisample.count = 1; pipeline.multisample.mask = 0xffffffffu;
+    pipeline_ = wgpuDeviceCreateRenderPipeline(device_, &pipeline);
+    wgpuShaderModuleRelease(module);
+    if (!pipeline_) throw std::runtime_error("TN_TRAA_PIPELINE_REFUSED");
     buffer.size = 384 + 16;  // six matrices and the frame size, padded to the next 16 bytes
     fillUniforms_ = wgpuDeviceCreateBuffer(device_, &buffer);
     WGPUShaderModuleWGSLDescriptor_Compat fillWgsl{};
@@ -467,44 +459,6 @@ TraaPass::TraaPass(WGPUDevice device, WGPUQueue queue, TraaOptions options)
     fillPipeline_ = wgpuDeviceCreateRenderPipeline(device_, &fillPipeline);
     wgpuShaderModuleRelease(fillModule);
     if (!fillPipeline_) throw std::runtime_error("TN_TRAA_PIPELINE_REFUSED: camera velocity");
-}
-bool TraaPass::narrowSupported() const {
-    return wgpuDeviceHasFeature(device_, WGPUFeatureName_RG11B10UfloatRenderable);
-}
-void TraaPass::setHistoryAlpha(bool keep) {
-    const bool narrow = !keep && narrowSupported();
-    if (narrow == narrowHistory_) return;
-    narrowHistory_ = narrow;
-    if (layout_) wgpuBindGroupLayoutRelease(layout_);
-    layout_ = nullptr;
-    wgpuRenderPipelineRelease(pipeline_);
-    buildResolvePipeline();
-    if (!width_) return;
-    const uint32_t width = width_, height = height_;
-    width_ = 0;  // resize returns early at the same extent
-    resize(width, height, outputWidth_, outputHeight_);
-}
-void TraaPass::buildResolvePipeline() {
-    const std::string source = std::string("const narrowHistory = ") + (narrowHistory_ ? "true" : "false") + ";\n" +
-                               traaResolveWgsl();
-    WGPUShaderModuleWGSLDescriptor_Compat wgsl{};
-    WGPUShaderModuleDescriptor moduleDesc{};
-    setupShaderModuleWGSL(&moduleDesc, &wgsl, source.c_str());
-    auto module = wgpuDeviceCreateShaderModule(device_, &moduleDesc);
-    WGPUColorTargetState color{}; color.format = WGPUTextureFormat_RGBA16Float; color.writeMask = WGPUColorWriteMask_All;
-    // Resolved colour, the motion mask, and the next frame's history beside the resolved colour: the pass writes the
-    // history it will read, so neither it nor the mask is copied (PRD-755).
-    WGPUColorTargetState colors[3] = {color, color, color}; colors[1].format = WGPUTextureFormat_RG8Unorm;
-    colors[2].format = historyFormat();
-    WGPUFragmentState fragment{}; fragment.module = module; WGPU_SET_ENTRY_POINT(fragment, "fs");
-    fragment.targetCount = 3; fragment.targets = colors;
-    WGPURenderPipelineDescriptor pipeline{};
-    pipeline.vertex.module = module; WGPU_SET_ENTRY_POINT(pipeline.vertex, "vs");
-    pipeline.fragment = &fragment; pipeline.primitive.topology = WGPUPrimitiveTopology_TriangleList;
-    pipeline.multisample.count = 1; pipeline.multisample.mask = 0xffffffffu;
-    pipeline_ = wgpuDeviceCreateRenderPipeline(device_, &pipeline);
-    wgpuShaderModuleRelease(module);
-    if (!pipeline_) throw std::runtime_error("TN_TRAA_PIPELINE_REFUSED");
 }
 TraaPass::~TraaPass() {
     releaseTargets();
@@ -561,24 +515,23 @@ void TraaPass::resize(uint32_t width, uint32_t height, uint32_t outputWidth, uin
     };
     dynamic_[0] = texture(WGPUTextureFormat_RG8Unorm, true); dynamicView_[0] = view(dynamic_[0]);
     dynamic_[1] = texture(WGPUTextureFormat_RG8Unorm, true); dynamicView_[1] = view(dynamic_[1]);
-    historyColor_[0] = texture(historyFormat(), true); historyView_[0] = view(historyColor_[0]);
-    historyColor_[1] = texture(historyFormat(), true); historyView_[1] = view(historyColor_[1]);
+    historyColor_[0] = texture(WGPUTextureFormat_RGBA16Float, true); historyView_[0] = view(historyColor_[0]);
+    historyColor_[1] = texture(WGPUTextureFormat_RGBA16Float, true); historyView_[1] = view(historyColor_[1]);
     resolve_ = texture(WGPUTextureFormat_RGBA16Float, true); resolveView_ = view(resolve_);
     velocity_ = texture(WGPUTextureFormat_RGBA16Float, false); velocityView_ = view(velocity_);
     historyDepth_ = texture(WGPUTextureFormat_Depth32Float, false); historyDepthView_ = view(historyDepth_);
     graph_ = {};
     const graph::TextureDesc hdr{width, height, WGPUTextureFormat_RGBA16Float, WGPUTextureUsage_TextureBinding};
     const graph::TextureDesc outputHdr{outputWidth, outputHeight, WGPUTextureFormat_RGBA16Float, WGPUTextureUsage_TextureBinding};
-    const graph::TextureDesc historyHdr{outputWidth, outputHeight, historyFormat(), WGPUTextureUsage_TextureBinding};
     const graph::TextureDesc depth{width, height, WGPUTextureFormat_Depth32Float, WGPUTextureUsage_TextureBinding};
     const auto beauty = graph_.external("beauty", hdr), z = graph_.external("depth", depth);
-    const auto motion = graph_.external("velocity", hdr), old = graph_.external("traa-history", historyHdr);
+    const auto motion = graph_.external("velocity", hdr), old = graph_.external("traa-history", outputHdr);
     const auto oldZ = graph_.external("traa-previous-depth", depth), result = graph_.external("traa-resolve", outputHdr);
     const graph::TextureDesc mask{outputWidth, outputHeight, WGPUTextureFormat_RG8Unorm, WGPUTextureUsage_TextureBinding};
     const auto oldMask = graph_.external("traa-history-dynamic", mask), currentMask = graph_.external("traa-dynamic", mask);
     graph_.pass("traa-velocity", graph::PassKind::Render, {{z}}, {motion});
     graph_.pass("traa-resolve", graph::PassKind::Render, {{beauty}, {z}, {motion}, {old}, {oldZ}, {oldMask}}, {result, currentMask});
-    const auto next = graph_.external("traa-next-history", historyHdr), nextZ = graph_.external("traa-next-depth", depth);
+    const auto next = graph_.external("traa-next-history", outputHdr), nextZ = graph_.external("traa-next-depth", depth);
     const auto nextMask = graph_.external("traa-next-dynamic", mask);
     graph_.pass("traa-store-history", graph::PassKind::Render, {{result}, {z}, {currentMask}}, {next, nextZ, nextMask});
     if (!graph_.compile().ok()) throw std::runtime_error("TN_GRAPH_INVALID: TRAA");
@@ -662,9 +615,8 @@ void TraaPass::resolve(WGPUCommandEncoder encoder, WGPUTexture beauty, WGPUTextu
         ++count;
     };
     // r187 TRAANode.js:390-400 resets the history with the beauty buffer of the frame it is about to resolve, so a
-    // first, cut or resized frame blends the current frame with itself instead of fading from an older one. A narrow
-    // history is another format, so nothing copies into it: that frame has no valid history and shows itself.
-    if (needsSeed() && !narrowHistory_ && width_ == outputWidth_ && height_ == outputHeight_)
+    // first, cut or resized frame blends the current frame with itself instead of fading from an older one.
+    if (needsSeed() && width_ == outputWidth_ && height_ == outputHeight_)
         copy(beauty, historyColor_[historySlot_], false, copiesLastFrame_.color);
     // On the initial render/resize there is no previous depth allocation to sample.
     if (history_.frame() == 0 || history_.generation(0) > depthGeneration_) {
@@ -685,7 +637,7 @@ void TraaPass::resolve(WGPUCommandEncoder encoder, WGPUTexture beauty, WGPUTextu
     // One frame in kMeasureEvery counts. The first frame has no history to judge, so it never counts.
     measured_ = history_.historyValid(0) && history_.frame() % kMeasureEvery == 0;
     data[14] = measured_ ? 1.f : 0.f;
-    data[15] = (!narrowHistory_ && width_ == outputWidth_ && height_ == outputHeight_) || history_.historyValid(0) ? 1.f : 0.f;
+    data[15] = (width_ == outputWidth_ && height_ == outputHeight_) || history_.historyValid(0) ? 1.f : 0.f;
     data[16] = float(jitter_[0]); data[17] = float(jitter_[1]);
     data[18] = float(previousJitter_[0]); data[19] = float(previousJitter_[1]);
     if (measured_) {

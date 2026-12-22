@@ -1,6 +1,6 @@
 # PRD-756 — The temporal resolve feeds one shared post chain and keeps a half-size history
 
-**Status:** PARTIAL — Phase 1 Deferred (0.44 ms removable, under its 1 ms bar)
+**Status:** PARTIAL — Phase 1 Deferred (0.44 ms removable, under its 1 ms bar). Phase 2 Deferred: the `RG11B10Ufloat` history saves 0.00 ms on Iris Xe
 **Priority:** P1 — on Iris Xe at the 0.72 tier start, the TRAA resolve (4.36 ms), bloom at display size (1.55 + 1.21 ms) and local exposure (2.9-3.2 ms) are most of the 14.0 ms that does not scale with resolution ([PRD-741](../../done/PRD-741-the-owned-engine-shades-fewer-pixels-and-its-temporal-resolve-writes-the-display-frame.md), measured per pass).
 **Complexity:** 6 (MEDIUM) — the resolve outputs and the native post passes (+2), core's bloom and local exposure nodes (+1), a history format with an adapter fallback (+1), visual judge rounds (+2).
 **Owner:** João
@@ -47,6 +47,8 @@ The default frame on Iris Xe loses at least 1.5 ms of GPU time with a NEUTRAL or
 
 ### Phase 2: Half-size history
 
+**DEFERRED 2026-12-22 (PRD-1026):** the format half was built, measured and reverted. `traaResolve` costs 2.681 ms with `RGBA16Float` and 2.686 ms with `RG11B10Ufloat` (Hop Garden `medium`, `temporalAA: true`, 1920×1080, Iris Xe, four alternating pairs, spread under 0.19 ms). Both formats passed their ctests on RTX 2080. The code is in commit `e7333b69b2` on `feat/prd-1026-perf-chain`. The 16-bit math was not built or measured.
+
 - [ ] Audit who reads the history alpha and whether the adapters in the supported matrix expose `rg11b10ufloat-renderable` and `shader-f16`. proof: the findings here, with file:line.
 - [ ] The history moves to `RG11B10Ufloat` (alpha kept elsewhere if it is read) with 16-bit math where the adapter allows it, and the current path where it does not. proof: ctests on both paths; the resolve ms on Iris Xe, two runs per arm.
 - [ ] Visual judge NEUTRAL or IMPROVEMENT on the same kits, two runs per arm. proof: the verdict here and the sheets on the follow-up PR.
@@ -62,5 +64,6 @@ Every box is ticked, or a phase is Deferred with its measured number.
 ## Decisions
 
 - 2026-10-28, lead: Phase 1 is Deferred with its number, as its sizing box set: a shared chain removes at most 0.44 ms on Iris Xe at 0.72. Revisit when a `?tnGpuPasses=1` profile shows the display-frame downsample levels at 1 ms or more, for example at a 4K display. The larger cost is the resolve itself (4.5 ms), which is Phase 2's target.
+- 2026-12-22, PRD-1026: Phase 2 is Deferred. The result does not support the inference above that memory traffic sets the resolve cost, at least for the history texture. Revisit only with a profile that shows history bandwidth, or as a memory saving on mobile.
 
 ## Blocked on

@@ -81,7 +81,7 @@ Compare arms from one code state, at least three pairs in alternating order. Rec
 | Capability | Reachable consumer/trigger | Replaces / disposition | Evidence |
 | --- | --- | --- | --- |
 | Skinned LOD | The ledger of PRD-486 | As PRD-486 states | Phase 1 |
-| Smaller history | `TraaPass` in the owned engine | `RGBA16Float` history, kept only where the adapter lacks the format | Phase 2 |
+| Smaller history | None: reverted | The `RGBA16Float` history stays | Phase 2 |
 | Compute exposure grid | None: reverted | The row and grid raster passes stay | Phase 3 |
 
 ## Execution Phases
@@ -93,10 +93,10 @@ Compare arms from one code state, at least three pairs in alternating order. Rec
 - [ ] The crowd costs at least 1 ms less GPU time on Iris Xe, with a NEUTRAL or IMPROVEMENT judge verdict. proof: three `?stress&adaptive` pairs and the judge sheets on the PR
 
 #### Phase 2: The temporal history takes half the memory
-**Status:** IN PROGRESS
+**Status:** DEFERRED, reverted under its stop rule
 **Files:** `packages/runtime-native/src/engine/renderer/post/traa.cpp` and its native test
-- [x] The history uses `RG11B10Ufloat` where the adapter allows it and `RGBA16Float` where it does not. proof: a native ctest on both paths — 2026-12-21, NVIDIA RTX 2080: `ctest -R 'lod|abi|gltf_hierarchy|traa'` passes 129 of 129, both formats included. The narrow path without its dither fails, as it must.
-- [ ] The resolve costs at least 1 ms less on Iris Xe with a NEUTRAL or IMPROVEMENT judge verdict, or PRD-756 Phase 2 is `DEFERRED` with the number. proof: `?tnGpuPasses=1`, three pairs, recorded in PRD-756
+- [x] The history uses `RG11B10Ufloat` where the adapter allows it and `RGBA16Float` where it does not. proof: a native ctest on both paths — 2026-12-21, NVIDIA RTX 2080: `ctest -R 'lod|abi|gltf_hierarchy|traa'` passes 129 of 129, both formats included. The narrow path without its dither fails, as it must. The code left the branch with the revert; commit `e7333b69b2` holds it.
+- [x] The resolve costs at least 1 ms less on Iris Xe with a NEUTRAL or IMPROVEMENT judge verdict, or PRD-756 Phase 2 is `DEFERRED` with the number. proof: `?tnGpuPasses=1`, three pairs, recorded in PRD-756 — 2026-12-22: **DEFERRED and reverted, 0.00 ms saved.** Hop Garden `medium` with `temporalAA: true`, 1920×1080, Iris Xe (`intel / gen-12lp`), four pairs in alternating order. The `traaResolve` pass costs 2.681 ms with `RGBA16Float` and 2.686 ms with `RG11B10Ufloat` (spread 0.16 and 0.19). A probe of the created textures shows the two `rg11b10ufloat` history targets only in the new arm.
 
 #### Phase 3: Local exposure builds its grid in compute
 **Status:** DONE, reverted under its stop rule
@@ -114,3 +114,5 @@ Compare arms from one code state, at least three pairs in alternating order. Rec
 - 2026-12-21 (agent): the crowd playtest found two defects that predate this chain, and both are fixed here. The owned desktop player read no baked chain, so static props and characters both drew LOD0. The level selector fell back to the current level when only the coarsest level was marginal, so 5 of 32 crowd rows held LOD0 at 90 to 107 m. The desktop crowd now draws 1,290,912 of 3,518,464 triangles (37%).
 - 2026-12-21 (agent): follow-up, not fixed here. Mesh quantization moves a rigid model's scale into its node, and the runtime then multiplies the baked error by that scale again. Models larger than 2 m keep too much detail and smaller ones lose too much. `lod-far-desktop.playtest.json` shows it: the hull passes at 368 triangles, and the cards stay at 2,400 because their error reads 0.87 px where 0.77 px is correct. Skinned models are not affected. The correction moves the detail of every quantized prop, so it needs its own change and judge.
 - 2026-12-22 (agent): Phase 3 is reverted under its stop rule. The estimate came from PRD-741, where the grid passes cost 1.28 ms. They cost 0.42 ms now, so even a free grid could not save 0.5 ms. The Phase 3 cost box now names the revert as an outcome, as the stop rule in the step table already did.
+- 2026-12-22 (agent): Phase 2 was measured in Hop Garden with `temporalAA: true`, not in the Strata forest. The owned engine drops the forest's `?on=traa` stage (`TN_NATIVE_UNSUPPORTED_VELOCITY`), so a first forest run compared two frames without temporal AA and proves nothing. Hop Garden runs the engine's own resolve.
+- 2026-12-22 (agent): Phase 2 is reverted under its stop rule. The format halves the history memory and saves no time on Iris Xe, so memory traffic of the history is not what sets the resolve cost.
