@@ -302,6 +302,14 @@ bool isApproximatedLayerMap(const std::string& slot) {
            slot == "iridescenceMap" || slot == "iridescenceThicknessMap";
 }
 
+// ponytail: one value for the process, as a host drives one game renderer; a second one with its own answer needs a field.
+std::atomic<bool> cutoutCoverage{false};
+
+/** core's cutout rule (alpha-antialiasing.ts `isCutout`): opaque, and carved by an alpha test. */
+bool isCutout(const Material& m) {
+    return !m.transparent && !m.alphaHash && (m.alphaTest > 0 || m.nodes.alphaTestNode);
+}
+
 shader::StandardMaterial paramsOf(const Material& m) {
     shader::StandardMaterial p;
     p.color = {float(m.color.r), float(m.color.g), float(m.color.b)};
@@ -309,7 +317,7 @@ shader::StandardMaterial paramsOf(const Material& m) {
     p.alphaTest = float(m.alphaTest);
     p.maxPositionOffset = m.maxPositionOffset;
     p.alphaHash = m.alphaHash;
-    p.alphaToCoverage = m.alphaToCoverage;
+    p.alphaToCoverage = m.alphaToCoverage || (cutoutCoverage.load(std::memory_order_relaxed) && isCutout(m));
     p.roughness = float(m.roughness);
     p.metalness = float(m.metalness);
     p.envMapIntensity = float(m.envMapIntensity);
@@ -3095,5 +3103,7 @@ void RenderDatabase::renderReflections(Renderer& renderer, Object3D& scene, Came
         }
     }
 }
+
+void setAlphaAntialiasing(bool on) { cutoutCoverage.store(on, std::memory_order_relaxed); }
 
 } // namespace tn::engine

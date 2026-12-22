@@ -74,7 +74,8 @@ namespace {
 // 12 = tnw_web_load_gltf_begin/done/finish (PRD-860, the loader thread).
 // 13 = the merged host: the Strata lane's 12 and 13 (tnw_web_load_gltf returns every scene, tnw_web_device_feature)
 // over PRD-860's 12, with tnw_web_load_gltf_finish returning the scenes too.
-constexpr uint32_t kWebHostAbi = 15;
+// 16 = the cutout convention (alphaAntialiasing) in renderer state.
+constexpr uint32_t kWebHostAbi = 16;
 
 enum WebState : int { Pending = 0, Ready = 1, Failed = 2 };
 
@@ -1060,7 +1061,8 @@ extern "C" int tnw_web_delete_storage(const tn_handle_t* attributeHandle) {
  * leaves the renderer running.
  */
 extern "C" int tnw_web_renderer_state(double toneMapping, double exposure, const char* colorSpace, int shadowEnabled,
-                                      double shadowType, double samples, double scale, int trackTimestamp) {
+                                      double shadowType, double samples, double scale, int trackTimestamp,
+                                      int alphaAntialiasing) {
     std::string refusal;
     const auto next = outputStateOf(toneMapping, exposure, colorSpace, refusal, customToneMapping);
     // PCFShadowMap and PCFSoftShadowMap are the filters the engine draws (PCFShadowFilter, PCFSoftShadowFilter).
@@ -1081,6 +1083,7 @@ extern "C" int tnw_web_renderer_state(double toneMapping, double exposure, const
     sampleCount = static_cast<uint32_t>(samples);
     renderScale = static_cast<float>(scale);
     timestampTracking = trackTimestamp != 0;
+    setAlphaAntialiasing(alphaAntialiasing != 0);
     if (renderer) renderer->setGpuTimer(timestampTracking);
     return 0;
 }

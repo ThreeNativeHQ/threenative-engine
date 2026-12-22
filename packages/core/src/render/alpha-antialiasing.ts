@@ -100,7 +100,7 @@ export class AlphaAntialiasing {
    * is looked at once ever.
    */
   convertTree(root: unknown): void {
-    if (this.#active() && isTraversable(root)) {
+    if (this.active && isTraversable(root)) {
       root.traverse((child) => {
         const material = (child as Object3D & Record<string, unknown>).material;
         if (Array.isArray(material)) for (const one of material) this.convertMaterial(one);
@@ -116,7 +116,7 @@ export class AlphaAntialiasing {
    * so there is nothing to rebuild. Per draw call, and a `WeakSet` hit after the first sight.
    */
   convertMaterial(material: unknown): void {
-    if (!this.#active()) return;
+    if (!this.active) return;
     if (typeof material !== "object" || material === null) return;
     if (this.#converted.has(material)) return;
     this.#converted.add(material);
@@ -146,7 +146,7 @@ export class AlphaAntialiasing {
   }
 
   /** True while the convention can still do something. The sample count cannot move after boot. */
-  #active(): boolean {
+  get active(): boolean {
     this.#armed ??= this.#enabled && this.#sampleCount() > 1;
     return this.#armed;
   }

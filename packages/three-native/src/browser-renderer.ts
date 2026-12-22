@@ -76,7 +76,7 @@ export function isWebHostModule(module: TnAbiModule): module is WebEngineModule 
  * The tnw_* contract this facade speaks (web_host.cpp `kWebHostAbi`). Bump both on every tnw_*
  * signature change: web-host-abi.spec.ts pins the signatures per number, and a mismatch fails init.
  */
-export const WEB_HOST_ABI = 15;
+export const WEB_HOST_ABI = 16;
 
 /**
  * The device features three reads by name, as `tnw_web_device_feature`'s argument (web_host.cpp): every
@@ -381,6 +381,8 @@ export function defineWebRenderer(
     };
     /** three's WebGPURenderer: `antialias` is 4x MSAA, `samples` 0 or 1 is none; the engine draws 1 or 4. */
     readonly samples: number;
+    /** Core's `renderer.alphaAntialiasing`: the engine draws every cutout with alphaToCoverage, late ones too. */
+    alphaAntialiasing = false;
     autoClear = true;
     readonly library = defineToneMappingLibrary(
       () => {
@@ -460,6 +462,7 @@ export function defineWebRenderer(
           samples: number;
           renderScale: number;
           trackTimestamp: boolean;
+          alphaAntialiasing: boolean;
         }
       | undefined;
     #gpuSamples = 0;
@@ -950,6 +953,7 @@ export function defineWebRenderer(
         shadowMap,
         samples,
         renderScale,
+        alphaAntialiasing,
       } = this;
       this.library.apply(toneMapping);
       const shadowEnabled = shadowMap.enabled;
@@ -965,7 +969,8 @@ export function defineWebRenderer(
         prev.shadowType === shadowType &&
         prev.samples === samples &&
         prev.renderScale === renderScale &&
-        prev.trackTimestamp === trackTimestamp
+        prev.trackTimestamp === trackTimestamp &&
+        prev.alphaAntialiasing === alphaAntialiasing
       )
         return;
       const space = string(String(outputColorSpace));
@@ -980,6 +985,7 @@ export function defineWebRenderer(
             samples,
             renderScale,
             trackTimestamp ? 1 : 0,
+            alphaAntialiasing ? 1 : 0,
           ),
         );
       } finally {
@@ -994,6 +1000,7 @@ export function defineWebRenderer(
         samples,
         renderScale,
         trackTimestamp,
+        alphaAntialiasing,
       };
     }
 

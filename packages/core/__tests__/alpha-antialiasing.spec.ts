@@ -33,22 +33,23 @@ async function renderer(
 ) {
   const canvas = testCanvas();
   const lines: string[] = [];
+  const raw = {
+    compileAsync: async () => undefined,
+    domElement: canvas,
+    render: () => undefined,
+    ...(options.samples === undefined ? {} : { samples: options.samples }),
+    setSize: () => undefined,
+    ...extra,
+  };
   const created = await createRenderer({
     alphaAntialiasing: options.alphaAntialiasing,
     antialias: true,
     canvas,
     preferWebGPU: false,
     report: (line) => lines.push(line),
-    webgl2Factory: () => ({
-      compileAsync: async () => undefined,
-      domElement: canvas,
-      render: () => undefined,
-      ...(options.samples === undefined ? {} : { samples: options.samples }),
-      setSize: () => undefined,
-      ...extra,
-    }),
+    webgl2Factory: () => raw,
   });
-  return { created, lines };
+  return { created, lines, raw };
 }
 
 describe("alpha antialiasing", () => {
@@ -134,6 +135,20 @@ describe("alpha antialiasing", () => {
     expect(drawn).toHaveLength(1);
     created.dispose();
   });
+
+  // The owned engine has no per-draw hook. Forest grass that streamed in after warm-up drew hard-edged there (PRD-1027).
+  it.each([
+    [{ samples: 4 }, true],
+    [{ samples: 1 }, false],
+    [{ alphaAntialiasing: false, samples: 4 }, false],
+  ])(
+    "hands the convention to an engine that converts late materials itself (%j)",
+    async (options, expected) => {
+      const { created, raw } = await renderer(options, { alphaAntialiasing: !expected });
+      created.dispose();
+      expect(raw).toHaveProperty("alphaAntialiasing", expected);
+    },
+  );
 
   it("prints one marker line naming what it decided", async () => {
     const { created, lines } = await renderer({ samples: 4 });

@@ -276,6 +276,21 @@ describe("the owned engine's temporal render scale", () => {
   });
 });
 
+it("hands the cutout convention to the engine when core turns it on", async () => {
+  const { Renderer, canvas, scene, camera, state } = host();
+  const renderer = new Renderer({ canvas }) as {
+    alphaAntialiasing: boolean;
+    init(): Promise<unknown>;
+    render(scene: unknown, camera: unknown): void;
+  };
+  await renderer.init();
+  renderer.render(scene, camera);
+  expect(state.mock.calls.at(-1)?.[8]).toBe(0);
+  renderer.alphaAntialiasing = true;
+  renderer.render(scene, camera);
+  expect(state.mock.calls.at(-1)?.[8]).toBe(1);
+});
+
 describe("the Wasm engine's web host ABI", () => {
   async function init(engine: (() => number) | undefined) {
     const { Renderer, canvas, initCalls, module } = host();
