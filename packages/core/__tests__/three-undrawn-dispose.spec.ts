@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import Bindings from "three/src/renderers/common/Bindings.js";
 import { describe, expect, it } from "vitest";
 
@@ -34,5 +35,12 @@ describe("an object disposed before its first draw", () => {
 
     manager.deleteForRender(drawn);
     expect(destroyed, "the last drawn object releases the buffer").toEqual(shared.bindings);
+  });
+
+  it("carries the same guard in the build that games load", () => {
+    const build = readFileSync(new URL(import.meta.resolve("three/webgpu")), "utf8");
+    expect(build).toMatch(
+      /deleteForRender\( renderObject \) \{\s+\/\/.*\s+if \( this\.get\( renderObject \)\.initialized === true \) this\._destroyBindings/,
+    );
   });
 });
