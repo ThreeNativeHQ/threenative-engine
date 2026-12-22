@@ -1178,10 +1178,8 @@ function wrapRenderer(
       const resolveTimestampsAsync = raw.resolveTimestampsAsync;
       if (resolveTimestampsAsync === undefined) return;
       // Three records nothing on a frame its own cadence turned off (`setTimestampTracking`), and
-      // r187 answers the resolve with "WebGPURenderer: Timestamp tracking is disabled"
-      // (src/renderers/common/Backend.js:682). Ask only on a sampled frame. A renderer this engine
-      // never sampled (`timestampCapable` false) keeps three's tracking on and keeps resolving.
-      if (timestampCapable && raw.backend?.trackTimestamp !== true) return;
+      // three r188 has no tracking at all: its `resolveTimestampsAsync` only warns that it is removed.
+      if (raw.backend?.trackTimestamp !== true) return;
       const observationBatch = gpuObservation !== undefined ? gpuObservation.capture() : undefined;
       void resolveTimestampsAsync.call(raw)?.catch(() => undefined);
       gpuObservation?.submitted(observationBatch);
@@ -2339,12 +2337,9 @@ async function openRenderer(
     canvas.style.height = "100%";
   }
   const preferWebGPU = options.preferWebGPU ?? true;
-  // `trackTimestamp` is on so GPU time is measured, not inferred from wall clock; it is inert on an
-  // adapter without `timestamp-query`, and `gpuTimestampFrameInterval` samples it (PRD-446).
-  const rendererParameters = {
-    antialias: options.antialias ?? true,
-    trackTimestamp: true,
-  } as const;
+  // GPU time: the owned engine tracks timestamps by default and `gpuTimestampFrameInterval` samples it
+  // (PRD-446). three r188 removed `trackTimestamp`, so on `engine: "threejs"` GPU time is absent.
+  const rendererParameters = { antialias: options.antialias ?? true } as const;
   const report = options.report ?? ((line: string) => console.log(line));
   // Bound to the instance rather than to the request: the whole point is that `antialias: true`
   // and "this surface has samples to resolve into" are different facts, and only the second one
