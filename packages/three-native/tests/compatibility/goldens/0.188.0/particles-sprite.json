@@ -1,0 +1,27 @@
+{
+  "name": "particles-sprite",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "original — PRD-527: real core GPUParticles3D with game-supplied SpriteNodeMaterial, ten compute steps, oblique camera and transformed sprite",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "scene",
+      "kind": "pixels",
+      "value": "s:894b2f19a4cceeaefad96cc0175e523491e62a9b11486cf2e8696f2ab0d7647c",
+      "decimal": "894b2f19a4cceeaefad96cc0175e523491e62a9b11486cf2e8696f2ab0d7647c"
+    }
+  ],
+  "render": {
+    "png": "particles-sprite.png",
+    "pngSha256": "894b2f19a4cceeaefad96cc0175e523491e62a9b11486cf2e8696f2ab0d7647c",
+    "width": 320,
+    "height": 240,
+    "adapter": {
+      "architecture": "gen-9",
+      "description": "",
+      "device": "",
+      "vendor": "intel"
+    }
+  }
+}

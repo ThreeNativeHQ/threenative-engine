@@ -262,7 +262,7 @@ fn sampleMip(coord: vec2<f32>, level: i32) -> vec4<f32> {
 // Engine/Source/Runtime/Renderer/Private/Lumen/LumenScreenProbeGather.cpp:2665). The same switch takes Unreal's
 // step jitter (LumenScreenSpaceBentNormal.usf:355) and foreground reject, fraction .3 and power 1
 // (LumenScreenSpaceBentNormal.cpp:121-129, usf:271), in place of the metre `thickness` cutoff. That path is
-// engine-owned: the r187 port sits below it and does not touch it.
+// engine-owned: the r188 port sits below it and does not touch it.
 TN_WGSL_STRIPPED(kGtao, R"WGSL(
 fn screenPosition(view: vec3<f32>) -> vec2<f32> {
     let clip = u._cameraProjectionMatrix*vec4<f32>(view,1.0);
@@ -284,7 +284,7 @@ fn randNoise(uv: vec2<f32>) -> f32 {
     let sn = dt-3.141592653589793*floor(dt/3.141592653589793);
     return fract(sin(sn)*43758.5453);
 }
-// r187 GTAONode.js:420-433 isValidSample: an off-image tap and the centre texel are both rejected.
+// r188 GTAONode.js isValidSample: an off-image tap and the centre texel are both rejected.
 fn isValidSample(uv: vec2<f32>, centerTexel: vec2<f32>, size: vec2<f32>) -> bool {
     let texel = floor(uv*size);
     return uv.x>0.0 && uv.x<1.0 && uv.y>0.0 && uv.y<1.0 && (texel.x!=centerTexel.x || texel.y!=centerTexel.y);
@@ -300,13 +300,17 @@ fn isValidSample(uv: vec2<f32>, centerTexel: vec2<f32>, size: vec2<f32>) -> bool
 const kAoFadeDistance = 80.0;
 const kAoFadeRadius = 50.0;
 const kAoInvFadeRadius = 0.02;
-// r187 GTAONode.js:412 sampleCenterDepth: the 2x2 depthGather's minimum, taken below full resolution.
-fn gatherMinDepth(coord: vec2<f32>) -> f32 {
+// r188 GTAONode.setup below full resolution: the nearest depth of the 2x2 gather (x) and that texel's uv (yz), tested in
+// upstream's gather order w, z, y, x.
+fn gatherMinDepth(coord: vec2<f32>) -> vec3<f32> {
     let size = vec2<i32>(textureDimensions(t_depth));
     let last = size-vec2<i32>(1);
     let base = vec2<i32>(floor(coord*vec2<f32>(size)-vec2<f32>(0.5)));
-    return min(min(loadDepth(clamp(base,vec2<i32>(0),last)),loadDepth(clamp(base+vec2<i32>(1,0),vec2<i32>(0),last))),
-               min(loadDepth(clamp(base+vec2<i32>(0,1),vec2<i32>(0),last)),loadDepth(clamp(base+vec2<i32>(1,1),vec2<i32>(0),last))));
+    let w = loadDepth(clamp(base,vec2<i32>(0),last)); let z = loadDepth(clamp(base+vec2<i32>(1,0),vec2<i32>(0),last));
+    let y = loadDepth(clamp(base+vec2<i32>(1,1),vec2<i32>(0),last)); let x = loadDepth(clamp(base+vec2<i32>(0,1),vec2<i32>(0),last));
+    let d = min(min(x,y),min(z,w));
+    let offset = select(select(select(vec2<f32>(0.5,1.5),vec2<f32>(1.5,1.5),y==d),vec2<f32>(1.5,0.5),z==d),vec2<f32>(0.5,0.5),w==d);
+    return vec3<f32>(d,(vec2<f32>(base)+offset)/vec2<f32>(size));
 }
 @fragment fn main(@location(0) coord: vec2<f32>, @builtin(position) fragCoord: vec4<f32>) -> @location(0) vec4<f32> {
     // The engine-owned extension: `reachPx` > 0 is Unreal's short-range search, not a three port. Every
@@ -412,19 +416,24 @@ fn gatherMinDepth(coord: vec2<f32>) -> f32 {
     // GTAO's RedFormat render target samples as (r,0,0,1).
     return vec4<f32>(ao,0,0,1);
     }
-    // r187 GTAONode.setup (examples/jsm/tsl/display/GTAONode.js:405-584), same order and constants.
+    // r188 GTAONode.setup (examples/jsm/tsl/display/GTAONode.js), same order and constants.
     let depthSize = vec2<f32>(textureDimensions(t_depth));
     let centerTexel = floor(coord*depthSize);
-    // :438 `_resolutionScale.lessThan(1).select(sampleCenterDepth, sampleDepth)`: a scaled effect reads the
-    // depth target at a lower resolution than the one it renders into.
-    let depth = select(sampleDepth(coord),gatherMinDepth(coord),any(u.resolution!=depthSize));
-    // :445 isBackgroundDepth(depth).discard() — the near-1 test is the non-reversed-depth branch.
+    // A scaled effect takes the nearest texel of the 2x2 depth gather, and the normal from that same texel: a normal
+    // blended across two surfaces belongs to neither.
+    let nearest = gatherMinDepth(coord);
+    let scaled = any(u.resolution!=depthSize);
+    let depth = select(sampleDepth(coord),nearest.x,scaled);
+    // isBackgroundDepth(depth).discard() — the near-1 test is the non-reversed-depth branch.
     if (depth>=1.0) { discard; }
     let position = viewPosition(coord,depth);
-    let normal = sampleNormal(coord);
+    let normal = sampleNormal(select(coord,nearest.yz,scaled));
     let radius = u.radius;
     let invRadius = 1.0/radius;
     let viewDir = normalize(-position);
+    // Toward the camera by a depth-proportional nudge, so depth and normal quantization do not make coplanar
+    // neighbours occlude a grazing surface (XeGTAO).
+    let biased = position+viewDir*(abs(position.z)*0.0005);
     let clipPosition = u._cameraProjectionMatrix*vec4<f32>(position,1.0);
     let noiseUv = vec2<f32>(coord.x,1.0-coord.y)*u.resolution/vec2<f32>(textureDimensions(t_noise));
     let noise = textureSampleLevel(t_noise,smp_noise,noiseUv,0.0);
@@ -432,18 +441,17 @@ fn gatherMinDepth(coord: vec2<f32>) -> f32 {
     let tangent = normalize(vec3<f32>(randomVec.xy,0.0));
     let bitangent = vec3<f32>(-tangent.y,tangent.x,0.0);
     let kernel = mat3x3<f32>(tangent,bitangent,vec3<f32>(0,0,1));
-    // :462-467 the sample count is baked into the shader so the loops unroll: STEPS = ceil(SAMPLES/DIRECTIONS).
+    // The sample count is baked into the shader so the loops unroll: STEPS = ceil(SAMPLES/DIRECTIONS).
     let directions = i32(select(3.0,5.0,u.samples>=30.0));
     let steps = i32(ceil(u.samples/f32(directions)));
     let invSteps = 1.0/f32(steps);
     var ao = 0.0;
-    // :474-475 per-step phase jitter for spatio-temporal decorrelation: IGN at the fragment coordinate plus
-    // rand() of the uv. Temporal filtering is off, so _temporalOffset is 1 (:357-361) and the direction 0.
+    // The offset of the march's steps in [0, 1), so every step stays inside the radius: IGN at the fragment
+    // coordinate plus rand() of the uv. Temporal filtering is off, so _temporalOffset is 1 and the direction 0.
     let noiseJitterIdx = u._temporalDirection*0.02;
     // WGSLNodeBuilder.getFragCoord is the position builtin and isFlipY() is false, so screenCoordinate is
     // the framebuffer coordinate itself.
-    let stepJitter = interleavedGradientNoise(fragCoord.xy+vec2<f32>(1.0))
-        +randNoise((coord+vec2<f32>(noiseJitterIdx))*2.0-vec2<f32>(1.0));
+    let stepJitter = fract(interleavedGradientNoise(fragCoord.xy+vec2<f32>(1.0))+randNoise(coord+vec2<f32>(noiseJitterIdx)));
     let M = u._cameraProjectionMatrixInverse;
     let c0 = 2.0*M[0]; let c1 = -2.0*M[1]; let c2 = M[2]; let c3 = M[3]-M[0]+M[1];
     let baseScreen = clipScreenPosition(clipPosition);
@@ -452,7 +460,8 @@ fn gatherMinDepth(coord: vec2<f32>) -> f32 {
     let depthSizeI = vec2<i32>(textureDimensions(t_depth));
     let depthMax = depthSizeI-vec2<i32>(1);
     for (var i=0; i<directions; i++) {
-        let angle = f32(i)/f32(directions)*3.141592653589793+u._temporalDirection;
+        // The temporal rotation is a fraction of the slice spacing.
+        let angle = (f32(i)+u._temporalDirection)/f32(directions)*3.141592653589793;
         let sampleDir = kernel*vec3<f32>(cos(angle),sin(angle),0.0);
         let clipDirRadius = u._cameraProjectionMatrix*vec4<f32>(sampleDir,0.0)*radius;
         let affineClip = abs(clipDirRadius.w)<1e-7;
@@ -468,9 +477,9 @@ fn gatherMinDepth(coord: vec2<f32>) -> f32 {
         let angleN = select(-1.0,1.0,nSin>=0.0)*acos(nCos);
         let cosHorizon = dot(viewDir,cross(projN,sliceBitangent));
         var cosHorizons = vec2<f32>(cosHorizon,-cosHorizon);
-        // :505-511 the march is quadratic in clip space: t = (j + 1 + stepJitter)/STEPS, sampleDist = t*t.
+        // The march is quadratic in clip space: t = (j + stepJitter)/STEPS, sampleDist = t*t.
         for (var j=0; j<steps; j++) {
-            let t = (f32(j)+1.0+stepJitter)*invSteps;
+            let t = (f32(j)+stepJitter)*invSteps;
             let tt = t*t;
             var sx = vec2<f32>(0.0); var sy = vec2<f32>(0.0);
             var dx = vec3<f32>(0.0); var dy = vec3<f32>(0.0);
@@ -479,21 +488,21 @@ fn gatherMinDepth(coord: vec2<f32>) -> f32 {
                 let vOff = vStep*tt;
                 sx = baseScreen+sOff;
                 let vx = vBase+vOff+c2*loadDepth(clamp(vec2<i32>(sx*depthSize),vec2<i32>(0),depthMax));
-                dx = vx.xyz/vx.w-position;
+                dx = vx.xyz/vx.w-biased;
                 sy = baseScreen-sOff;
                 let vy = vBase-vOff+c2*loadDepth(clamp(vec2<i32>(sy*depthSize),vec2<i32>(0),depthMax));
-                dy = vy.xyz/vy.w-position;
+                dy = vy.xyz/vy.w-biased;
             } else {
                 let clipOffset = clipDirRadius*tt;
                 sx = clipScreenPosition(clipPosition+clipOffset);
-                dx = viewPosition(sx,loadDepth(clamp(vec2<i32>(sx*depthSize),vec2<i32>(0),depthMax)))-position;
+                dx = viewPosition(sx,loadDepth(clamp(vec2<i32>(sx*depthSize),vec2<i32>(0),depthMax)))-biased;
                 sy = clipScreenPosition(clipPosition-clipOffset);
-                dy = viewPosition(sy,loadDepth(clamp(vec2<i32>(sy*depthSize),vec2<i32>(0),depthMax)))-position;
+                dy = viewPosition(sy,loadDepth(clamp(vec2<i32>(sy*depthSize),vec2<i32>(0),depthMax)))-biased;
             }
             let lenX = length(dx);
             let sHX = dot(viewDir,dx)/max(lenX,0.0001);
             let distFacX = min(lenX*invRadius,1.0);
-            // :533 is the tap on screen and not in the centre texel; :535 fades the horizon back as the
+            // Is the tap on screen and not in the centre texel? The mix fades the horizon back as the
             // sample nears the radius boundary (Section 4.3's squared near-field attenuation).
             if (isValidSample(sx,centerTexel,depthSize) && abs(dx.z)<u.thickness) {
                 cosHorizons.x = mix(max(cosHorizons.x,sHX),cosHorizons.x,distFacX*distFacX);
@@ -505,8 +514,8 @@ fn gatherMinDepth(coord: vec2<f32>) -> f32 {
                 cosHorizons.y = mix(max(cosHorizons.y,sHY),cosHorizons.y,distFacY*distFacY);
             }
         }
-        // :560-574 cosine-weighted inner integral (Eq. 7); the gamma sign reads hPos from cosHorizons.y.
-        let hPos = acos(cosHorizons.y); let hNeg = -acos(cosHorizons.x);
+        // Cosine-weighted inner integral (Eq. 7); the gamma sign reads hPos from cosHorizons.y.
+        let hPos = acos(clamp(cosHorizons.y,-1.0,1.0)); let hNeg = -acos(clamp(cosHorizons.x,-1.0,1.0));
         let termPos = -cos(2.0*hPos-angleN)+nCos+2.0*hPos*nSin;
         let termNeg = -cos(2.0*hNeg-angleN)+nCos+2.0*hNeg*nSin;
         ao += projNLen*((termPos+termNeg)*0.25);

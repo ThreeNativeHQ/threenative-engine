@@ -1,0 +1,35 @@
+{
+  "name": "materials-force-single-pass",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "original — two transparent DoubleSide torus knots: the left draws three's back-then-front two passes, the right sets forceSinglePass and draws once",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "singleMat",
+      "kind": "boolean",
+      "path": "forceSinglePass",
+      "value": "b:1",
+      "decimal": "true"
+    },
+    {
+      "index": 1,
+      "id": "scene",
+      "kind": "pixels",
+      "value": "s:f165f92a9182d49ba02a33304620d081063cd6a8b4f506bba27a5da605a3da23",
+      "decimal": "f165f92a9182d49ba02a33304620d081063cd6a8b4f506bba27a5da605a3da23"
+    }
+  ],
+  "render": {
+    "png": "materials-force-single-pass.png",
+    "pngSha256": "f165f92a9182d49ba02a33304620d081063cd6a8b4f506bba27a5da605a3da23",
+    "width": 320,
+    "height": 160,
+    "adapter": {
+      "architecture": "gen-9",
+      "description": "",
+      "device": "",
+      "vendor": "intel"
+    }
+  }
+}

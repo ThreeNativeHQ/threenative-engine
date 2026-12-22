@@ -1,0 +1,43 @@
+{
+  "name": "morph-targets-a",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "original — a sphere with two morph targets (a squash and a twist, positions and normals), absolute on the left and relative on the right, at influences 0.6, 0.3",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "absolute",
+      "kind": "numbers",
+      "path": "morphTargetInfluences",
+      "value": "n:3fe3333333333333,n:3fd3333333333333",
+      "decimal": "0.6, 0.3"
+    },
+    {
+      "index": 1,
+      "id": "relative",
+      "kind": "numbers",
+      "path": "morphTargetInfluences",
+      "value": "n:3fe3333333333333,n:3fd3333333333333",
+      "decimal": "0.6, 0.3"
+    },
+    {
+      "index": 2,
+      "id": "scene",
+      "kind": "pixels",
+      "value": "s:bf310ef155804924c6297826a5fb7e6718f13db1987ae5669efde4fda8cdb9ea",
+      "decimal": "bf310ef155804924c6297826a5fb7e6718f13db1987ae5669efde4fda8cdb9ea"
+    }
+  ],
+  "render": {
+    "png": "morph-targets-a.png",
+    "pngSha256": "bf310ef155804924c6297826a5fb7e6718f13db1987ae5669efde4fda8cdb9ea",
+    "width": 320,
+    "height": 240,
+    "adapter": {
+      "architecture": "gen-9",
+      "description": "",
+      "device": "",
+      "vendor": "intel"
+    }
+  }
+}

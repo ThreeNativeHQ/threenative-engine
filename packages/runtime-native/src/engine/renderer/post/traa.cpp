@@ -91,8 +91,7 @@ std::array<float, 8> TraaPass::historyDepthRows(const Matrix& projection, const 
 // TRAANode.setup() with the previous-depth camera transform composed on the host, WebGPU depth (0..1).
 // The host composes previousWorld, view and previousInverseProjection into the two rows above, so the
 // shader's previous depth is two dot products against the same clip position, not a camera chain.
-// Out-of-image loads: depth reads zero, as upstream; a beauty neighbour reads (0, 0, 0, 1), which
-// is what the browser returns there (WGSL leaves it implementation-defined; measured with TN_TRAA_DUMP).
+// Every depth and beauty tap is clamped to the image, as r188 does (TAAUtils.js sampleCurrentDepth, TRAANode.js).
 // Counted frames record rejection/clipping only. Projection jitter has the opposite sign to UE's;
 // depth uses nearest sampling and CPU-composed reprojection rows. The current radial filter shares
 // its nine texels with the UE High clamp; incomplete motion uses responsive history.
@@ -132,6 +131,8 @@ fn clipAABB(current: vec4<f32>, old: vec4<f32>, low: vec4<f32>, high: vec4<f32>)
     if (largest > 1) { return vec4(center, current.a) + delta / largest; }
     return old;
 }
+// r188 safeHalfFloat: a NaN, negative or infinite value would never leave the history.
+fn safeHalfFloat(color: vec4<f32>) -> vec4<f32> { return select(vec4(0.0), min(color, vec4(65504.0)), color > vec4(0.0)); }
 const rgbToNeighborhood = mat3x3<f32>(vec3<f32>(1,2,-1), vec3<f32>(2,0,2), vec3<f32>(1,-2,-1));
 const neighborhoodToRgb = mat3x3<f32>(vec3<f32>(.25), vec3<f32>(.25,0,-.25), vec3<f32>(-.25,.25,-.25));
 struct Resolved { @location(0) color: vec4<f32>, @location(1) dynamic: vec2<f32>, @location(2) history: vec4<f32> }
@@ -165,7 +166,7 @@ fn catmullRomHistory(uv: vec2<f32>, size: vec2<f32>) -> vec4<f32> {
     var closestPosition = vec2<f32>(0);
     for (var x = -1; x <= 1; x++) {
         for (var y = -1; y <= 1; y++) {
-            let neighbor = currentUV * u.size + vec2<f32>(f32(x), f32(y));
+            let neighbor = clamp(currentUV * u.size + vec2<f32>(f32(x), f32(y)), vec2<f32>(0), u.size - 1);
             let d = textureLoad(depth, vec2<i32>(neighbor), 0);
             if (d < closest) { closest = d; closestPosition = neighbor; }
             if (d > farthest) { farthest = d; }
@@ -315,9 +316,9 @@ fn catmullRomHistory(uv: vec2<f32>, size: vec2<f32>) -> vec4<f32> {
             }
         }
     } else {
-        current = textureSampleLevel(beauty, linearSampler, input.uv, 0.0);
+        current = safeHalfFloat(textureSampleLevel(beauty, linearSampler, input.uv, 0.0));
     }
-    var old = textureSampleLevel(history, linearSampler, historyUV, 0.0);
+    var old = safeHalfFloat(textureSampleLevel(history, linearSampler, historyUV, 0.0));
     if (upsampling) { old = max(catmullRomHistory(historyUV, outputSize), vec4(0)); }
     let motion = clamp(length((input.uv - historyUV) * u.size) / u.maxVelocityLength, 0.0, 1.0);
     var currentWeight = 0.05;
@@ -338,7 +339,7 @@ fn catmullRomHistory(uv: vec2<f32>, size: vec2<f32>) -> vec4<f32> {
         moment1 = centreSample;
         moment2 = centreSample * centreSample;
         for (var i = 0u; i < 8u; i++) {
-            let neighbor = max(select(vec4(0.0, 0.0, 0.0, 1.0), textureLoad(beauty, texel + offsets[i], 0), all(texel + offsets[i] >= vec2<i32>(0)) && all(texel + offsets[i] < vec2<i32>(u.size))), vec4(0.0));
+            let neighbor = safeHalfFloat(textureLoad(beauty, clamp(texel + offsets[i], vec2<i32>(0), vec2<i32>(u.size) - 1), 0));
             moment1 += neighbor; moment2 += neighbor * neighbor;
         }
     }

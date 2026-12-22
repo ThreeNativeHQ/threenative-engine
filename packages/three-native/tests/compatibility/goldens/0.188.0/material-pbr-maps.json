@@ -1,0 +1,27 @@
+{
+  "name": "material-pbr-maps",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "original — a MeshStandardMaterial with one packed ORM data texture as roughnessMap (g), metalnessMap (b) and aoMap (r, aoMapIntensity 0.7), and a repeated emissiveMap, under a hemisphere and a directional light",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "scene",
+      "kind": "pixels",
+      "value": "s:230d201afc558ded59cc5d4b406a9990935269e92d12ce701b7a796be3a69ebb",
+      "decimal": "230d201afc558ded59cc5d4b406a9990935269e92d12ce701b7a796be3a69ebb"
+    }
+  ],
+  "render": {
+    "png": "material-pbr-maps.png",
+    "pngSha256": "230d201afc558ded59cc5d4b406a9990935269e92d12ce701b7a796be3a69ebb",
+    "width": 300,
+    "height": 200,
+    "adapter": {
+      "architecture": "gen-9",
+      "description": "",
+      "device": "",
+      "vendor": "intel"
+    }
+  }
+}

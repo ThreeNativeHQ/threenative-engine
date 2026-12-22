@@ -1,0 +1,35 @@
+{
+  "name": "materials-metal-rough-maps",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "original — a lit MeshStandardMaterial sphere whose metalnessMap and roughnessMap are one 2x2 metallicRoughness DataTexture (glTF packing: roughness in green, metalness in blue), Nearest filtered, so four quarters are rough/smooth metal/dielectric under a directional and a hemisphere light",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "material",
+      "kind": "number",
+      "path": "metalness",
+      "value": "n:3ff0000000000000",
+      "decimal": "1"
+    },
+    {
+      "index": 1,
+      "id": "scene",
+      "kind": "pixels",
+      "value": "s:55209456290ead516326364c3c8f7caba13102fb965eae28aaa532eeb7907efe",
+      "decimal": "55209456290ead516326364c3c8f7caba13102fb965eae28aaa532eeb7907efe"
+    }
+  ],
+  "render": {
+    "png": "materials-metal-rough-maps.png",
+    "pngSha256": "55209456290ead516326364c3c8f7caba13102fb965eae28aaa532eeb7907efe",
+    "width": 320,
+    "height": 240,
+    "adapter": {
+      "architecture": "gen-9",
+      "description": "",
+      "device": "",
+      "vendor": "intel"
+    }
+  }
+}

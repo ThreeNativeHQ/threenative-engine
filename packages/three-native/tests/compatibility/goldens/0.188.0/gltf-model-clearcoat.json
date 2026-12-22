@@ -1,0 +1,35 @@
+{
+  "name": "gltf-model-clearcoat",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "original — two rough dark dielectric spheres loaded by three's GLTFLoader and the native glTF loader with KHR_materials_clearcoat: one coated by factors only (clearcoat 1, clearcoatRoughness 0.05), one with clearcoatTexture and clearcoatRoughnessTexture over factors 0.9 and 1.0 (fully rough where the map does not sharpen it). Each becomes a MeshPhysicalMaterial whose coat highlight the plain base lacks",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "model",
+      "kind": "string",
+      "path": "name",
+      "value": "s:",
+      "decimal": ""
+    },
+    {
+      "index": 1,
+      "id": "scene",
+      "kind": "pixels",
+      "value": "s:80ba21a9ceada3f3b3d23f4ba0bd9e2eb41316a6999483636bb57791e8194615",
+      "decimal": "80ba21a9ceada3f3b3d23f4ba0bd9e2eb41316a6999483636bb57791e8194615"
+    }
+  ],
+  "render": {
+    "png": "gltf-model-clearcoat.png",
+    "pngSha256": "80ba21a9ceada3f3b3d23f4ba0bd9e2eb41316a6999483636bb57791e8194615",
+    "width": 320,
+    "height": 240,
+    "adapter": {
+      "architecture": "gen-9",
+      "description": "",
+      "device": "",
+      "vendor": "intel"
+    }
+  }
+}
