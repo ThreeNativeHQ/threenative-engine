@@ -31,7 +31,7 @@ beforeAll(async () => {
   }
   await writeFile(join(root, "package.json"), '{"type":"module"}\n');
   if (process.env.TN_THREE_PATCH_STOCK === "1") {
-    const patch = readFileSync(new URL("../patches/three@0.187.0.patch", import.meta.url), "utf8")
+    const patch = readFileSync(new URL("../patches/three@0.188.0.patch", import.meta.url), "utf8")
       .split(/(?=^diff --git )/mu)
       .filter((block) => files.includes(/^diff --git a\/(\S+) /mu.exec(block)?.[1] ?? ""))
       .join("");

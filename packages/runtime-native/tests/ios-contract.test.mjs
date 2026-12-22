@@ -118,7 +118,7 @@ test('Linux can validate the iOS lane without claiming simulator execution', () 
   const report = JSON.parse(result.stdout);
   assert.equal(report.checked, true);
   assert.equal(report.execution, false);
-  assert.equal(report.threeVersion, '0.187.0');
+  assert.equal(report.threeVersion, '0.188.0');
 });
 
 // The three-argument `JSObjectSetPrototype` form is checked by the compiler: `verify-ios-simulator.mjs`
