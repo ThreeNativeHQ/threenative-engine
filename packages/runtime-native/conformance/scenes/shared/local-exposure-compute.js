@@ -46,13 +46,25 @@ export function startScene(canvas, dimensions) {
     source.generateMipmaps = false;
     source.needsUpdate = true;
 
-    const draw = (node, target) => {
+    // Only a RenderPipeline draw runs the node's own passes, as WorldEnvironment draws it, and it draws to the canvas.
+    // A second frame covers a host that builds the graph in the first. The quads below then copy what those passes left.
+    const produce = async (local) => {
+      const pipeline = new THREE.RenderPipeline(renderer);
+      pipeline.outputNode = vec4(local.gainNode, local.gainNode, local.gainNode, 1);
+      for (let i = 0; i < 3; i++) {
+        await pipeline.render();
+        await new Promise(requestAnimationFrame);
+      }
+      pipeline.dispose();
+    };
+    const copy = (node, target) => {
       const material = new THREE.NodeMaterial();
       material.fragmentNode = node;
       const quad = new THREE.QuadMesh(material);
       renderer.setRenderTarget(target);
       quad.render(renderer);
       renderer.setRenderTarget(null);
+      material.dispose();
     };
     renderer.render(scene, camera);
     await new Promise(requestAnimationFrame);
@@ -61,8 +73,9 @@ export function startScene(canvas, dimensions) {
       const local = new LocalExposureNode(texture(source), float(1), path);
       const gain = floatTarget(width, height);
       const grid = floatTarget(cells[0] * BINS, cells[1]);
-      draw(vec4(local.gainNode, 0, 0, 1), gain);
-      draw(vec4(local.gridNode), grid);
+      await produce(local);
+      copy(vec4(local.gainNode, 0, 0, 1), gain);
+      copy(local.gridNode, grid);
       read[path] = {
         gain: await readFloatTarget(renderer, gain, width, height),
         grid: await readFloatTarget(renderer, grid, cells[0] * BINS, cells[1]),
