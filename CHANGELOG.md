@@ -174,6 +174,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The web HUD no longer measures every `data-tn-interactive` element after each DOM change, or on every
+  frame while a CSS animation loops. Only a native host reads those rectangles, so on the web
+  `publishHitRegions` now measures once at mount and when `refresh()` is called.
+
 - Skinned `SoftBody3D` cloth (a cape on a GLB character): it no longer collides with capsules measured
   from a mesh skinned to its own bones, which inflated it; its first step starts at rest where the
   character stands then, not where it stood when the cloth was built; a plain `MeshStandardMaterial` or
