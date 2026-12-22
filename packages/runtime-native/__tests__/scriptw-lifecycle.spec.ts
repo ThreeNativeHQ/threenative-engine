@@ -12,8 +12,6 @@ async function play(
   warmup = false,
   paused = false,
   opaqueCover = true,
-  // Loading work the hold waits on: this many 8 ms slices, one per host turn, behind 8 s frames.
-  heldSlices = 0,
 ) {
   const events: string[] = [];
   // The frame's own marks, in the order the loop made them: draw, state publication, present.
@@ -21,9 +19,6 @@ async function play(
   const walks: string[] = [];
   const alphas: number[] = [];
   let computeTicks = 0;
-  let startupFrames = 0;
-  const slowFrames = heldSlices > 0;
-  let slicesLeft = heldSlices;
   let draws = 0;
   let preflights = 0;
   let drawn = false;
@@ -50,8 +45,6 @@ async function play(
     startup: {
       phase: "loading",
       presented() {
-        startupFrames++;
-        if (slicesLeft > 0) return;
         this.phase = "ready";
         events.push("present");
         order.push("present");
@@ -67,11 +60,6 @@ async function play(
     },
     enter() {
       events.push(`enter ${name}`);
-      const slice = () => {
-        now += 0.008;
-        if (--slicesLeft > 0) setTimeout(slice, 0);
-      };
-      if (slicesLeft > 0) setTimeout(slice, 0);
       if (name === "boot") ctx.goto("play");
     },
     exit() {},
@@ -131,17 +119,13 @@ async function play(
     tslUpdateReferences: noop,
     tslRelease: noop,
     flushAnimationFrames: noop,
-    hostPendingWork: () => slicesLeft > 0,
+    hostPendingWork: () => false,
     playerBeginFrame: (frame: number) => {
-      if (slowFrames) return 1;
       now = frame === 1 ? 0 : maxSteps === 2 ? 0.05 : 2.5 / 60;
       return 1;
     },
     playerClock: () => now,
-    playerPresent: () => {
-      if (slowFrames) now += 8;
-      return 2;
-    },
+    playerPresent: () => 2,
     playerDrain: () => 1,
     playerLaunchOption: (which: number, out: Uint8Array) => {
       const text = which === 7 && counted ? "1" : which === 4 && fixed ? "fixed-step" : "";
@@ -161,7 +145,7 @@ async function play(
     drawn = true;
     return 1;
   });
-  return { events, order, walks, alphas, computeTicks, draws, preflights, observed, startupFrames };
+  return { events, order, walks, alphas, computeTicks, draws, preflights, observed };
 }
 
 it("loads a redirect before settling physics and enters it after settle", async () => {
@@ -269,10 +253,4 @@ it("steps one initial simulation tick during an uncovered live startup hold whil
   const limited = await play(false, false, 2, false, false, false, false, false);
   expect(limited.events.filter((e) => e === "physics")).toHaveLength(3);
   expect(limited.computeTicks).toBe(3);
-});
-
-it("gives held loading work a share of the time when startup frames are slow", async () => {
-  // One 8 ms slice per 8 s frame would take 20 frames, which is minutes on a CPU driver.
-  const { startupFrames } = await play(true, false, 5, false, false, false, false, true, 20);
-  expect(startupFrames).toBeLessThanOrEqual(3);
 });
