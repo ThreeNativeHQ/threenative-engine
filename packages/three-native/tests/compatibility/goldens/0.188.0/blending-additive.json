@@ -1,0 +1,27 @@
+{
+  "name": "blending-additive",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "original — MeshBasicMaterial planes over an opaque red band: AdditiveBlending on a transparent green, AdditiveBlending on an opaque blue (three blends a non-Normal mode even when transparent is false and keeps its alpha), and a NormalBlending transparent control between them",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "scene",
+      "kind": "pixels",
+      "value": "s:8e03c8359fbea3f03cf1c8fdc7a3a1071ef385417264c9a8ef21941bf645080a",
+      "decimal": "8e03c8359fbea3f03cf1c8fdc7a3a1071ef385417264c9a8ef21941bf645080a"
+    }
+  ],
+  "render": {
+    "png": "blending-additive.png",
+    "pngSha256": "8e03c8359fbea3f03cf1c8fdc7a3a1071ef385417264c9a8ef21941bf645080a",
+    "width": 256,
+    "height": 128,
+    "adapter": {
+      "architecture": "gen-9",
+      "description": "",
+      "device": "",
+      "vendor": "intel"
+    }
+  }
+}

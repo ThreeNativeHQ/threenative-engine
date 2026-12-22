@@ -188,4 +188,17 @@ void mixedCompare() {
         CHECK(WgslEmitter::emit(p).ok());
     }
 }
-TN_TEST_MAIN({"shared", [] { shared(); probe(); mixedCompare(); callOnce(); normalSharesSlots(); hoistedInputsFirst(); }}, {"scopes", scopes})
+// r188 safeHalfFloat: `color.greaterThan(0).select(color.min(65504), 0)` compares and picks each lane.
+void laneSelect() {
+    g::Block block;
+    const auto color = g::storage("colors", Type::vec(4)).element(g::int_(0));
+    block.assign(g::storage("out", Type::vec(4)).element(g::int_(0)),
+                 g::select(g::greaterThan(color, g::float_(0)), color, g::float_(0)));
+    Program p(Stage::Compute); tsl::Build build(p);
+    g::lower(block.node(), p);
+    CHECK(p.ok());
+    const auto wgsl = WgslEmitter::emit(p);
+    if (std::getenv("TN_TEST_DUMP")) std::fprintf(stderr, "%s\n", wgsl.code.c_str());
+    CHECK(wgsl.ok() && wgsl.code.find("select(") != std::string::npos && wgsl.code.find("if (") == std::string::npos);
+}
+TN_TEST_MAIN({"shared", [] { shared(); probe(); mixedCompare(); laneSelect(); callOnce(); normalSharesSlots(); hoistedInputsFirst(); }}, {"scopes", scopes})

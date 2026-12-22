@@ -1,0 +1,35 @@
+{
+  "name": "reflector-plane",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "original — reflector() (three r185 ReflectorNode.js): a floor that samples the scene mirrored in its plane, with a box and a sphere above it and a post through it that the oblique clip must cut",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "camera",
+      "kind": "numbers",
+      "path": "projectionMatrix.elements",
+      "value": "n:3ff9bbecddd39c58,n:0000000000000000,n:0000000000000000,n:0000000000000000,n:0000000000000000,n:400127f33e8d12e5,n:0000000000000000,n:0000000000000000,n:0000000000000000,n:0000000000000000,n:bff0083340520083,n:bff0000000000000,n:0000000000000000,n:0000000000000000,n:bfc9a02900419a02,n:0000000000000000",
+      "decimal": "1.608380190382169, 0, 0, 0, 0, 2.1445069205095586, 0, 0, 0, 0, -1.002002002002002, -1, 0, 0, -0.20020020020020018, 0"
+    },
+    {
+      "index": 1,
+      "id": "scene",
+      "kind": "pixels",
+      "value": "s:967a330e5fc8226da0bd553ee9e5a2d4cdb55a03bea99f35a995c4e7448c9c62",
+      "decimal": "967a330e5fc8226da0bd553ee9e5a2d4cdb55a03bea99f35a995c4e7448c9c62"
+    }
+  ],
+  "render": {
+    "png": "reflector-plane.png",
+    "pngSha256": "967a330e5fc8226da0bd553ee9e5a2d4cdb55a03bea99f35a995c4e7448c9c62",
+    "width": 320,
+    "height": 240,
+    "adapter": {
+      "architecture": "gen-9",
+      "description": "",
+      "device": "",
+      "vendor": "intel"
+    }
+  }
+}

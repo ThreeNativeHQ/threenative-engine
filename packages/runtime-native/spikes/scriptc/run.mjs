@@ -236,8 +236,8 @@ function generate(out,entry,fast,{churn,paths,link}) {
   click(): void { if (!this.disabled) this.onclick?.(); }
   querySelector(_selector: string): HTMLCanvasElement | null { return new HTMLCanvasElement(); }
   querySelectorAll(_selector: string): HTMLCanvasElement[] { return []; }
-  addEventListener(_type: string, _listener: EventListener): void {}
-  removeEventListener(_type: string, _listener: EventListener): void {}
+  addEventListener(_type: string, _listener: (event: Event) => void): void {}
+  removeEventListener(_type: string, _listener: (event: Event) => void): void {}
   requestPointerLock(): Promise<void> | void {}`);
       }
       if (bindings.includes(anchor) && !bindings.includes("ellipse(aX: number")) {

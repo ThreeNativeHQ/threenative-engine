@@ -334,8 +334,8 @@ export class FluidField2D extends Group {
     if (amount === 0) return;
     if (this.#queuedSplats >= this.maxSplats) return;
     const offset = this.#queuedSplats * 4;
-    const position = this.#splatPositions.array[offset / 4] as Vector4;
-    const splatAmount = this.#splatAmounts.array[offset / 4] as Vector4;
+    const position = (this.#splatPositions.array as Vector4[])[offset / 4] as Vector4;
+    const splatAmount = (this.#splatAmounts.array as Vector4[])[offset / 4] as Vector4;
     position.set(clampNumber(uv.x, 0, 1), clampNumber(uv.y, 0, 1), velocity.x, velocity.y);
     splatAmount.set(amount, 0, 0, 0);
     this.#queuedSplats += 1;

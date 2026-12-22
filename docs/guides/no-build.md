@@ -12,8 +12,9 @@ applies the engine's Three.js patch, compiles assets, wires the MCP servers and 
 
 ## The whole game in one file
 
-Save this as `index.html`. Each URL pins the exact version that `@threenative/core` 0.3.43 was built
-and tested with.
+Save this as `index.html`. It loads the published `@threenative/core` 0.3.43. Every other URL pins the
+version that the current engine source is built with. Right after a Three.js upgrade, the published
+core can be one Three.js version older than these URLs until the next release.
 
 ```html
 <!doctype html>
@@ -31,10 +32,10 @@ and tested with.
       {
         "imports": {
           "@threenative/core": "https://cdn.jsdelivr.net/npm/@threenative/core@0.3.43/dist/index.js",
-          "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
-          "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.webgpu.js",
-          "three/tsl": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.tsl.js",
-          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/",
+          "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js",
+          "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.webgpu.js",
+          "three/tsl": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.tsl.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/",
           "three-mesh-bvh": "https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.9.14/src/index.js",
           "three-mesh-bvh/webgpu": "https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.9.14/src/webgpu/index.js",
           "zustand/vanilla": "https://cdn.jsdelivr.net/npm/zustand@5.0.14/esm/vanilla.mjs"
@@ -148,8 +149,8 @@ arrow keys moved the box.
 
 ## A CDN serves stock Three.js, not the patched one
 
-A generated project installs `three@0.187.0`, and installing `@threenative/core` applies
-[the engine's patch](../../packages/core/patches/three@0.187.0.patch) to it. That patched copy is
+A generated project installs `three@0.188.0`, and installing `@threenative/core` applies
+[the engine's patch](../../packages/core/patches/three@0.188.0.patch) to it. That patched copy is
 what the `engine: "threejs"` renderer draws with. The patch changes the
 renderer code that both backends share, and the WebGPU backend:
 
@@ -157,9 +158,10 @@ renderer code that both backends share, and the WebGPU backend:
 - environment-map (PMREM) bakes split into fenced GPU submissions;
 - skinned and instanced meshes keep the previous frame's pose for motion vectors;
 - a shared GPU buffer stays alive until its last user releases it;
+- ambient occlusion and bounce light keep the lighter creases of Three.js r187;
 - fixes in shadow filtering, `SSRNode` and `SMAANode`.
 
-A CDN serves the files as npm published them, so a no-build page runs stock `three@0.187.0`. The
+A CDN serves the files as npm published them, so a no-build page runs stock `three@0.188.0`. The
 example above renders correctly on it. The patch matters for large scenes, environment maps, motion
 blur and many static meshes: build those in a generated project.
 

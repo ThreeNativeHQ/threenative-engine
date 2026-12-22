@@ -350,14 +350,9 @@ Vector3 barycoord(const Vector3& point, const Vector3& a, const Vector3& b, cons
     const double v = (dot00 * dot12 - dot01 * dot02) * invDenom;
     return {1 - u - v, v, u};
 }
-template<class V> V interpolate(const BufferAttribute& attr, uint64_t a, uint64_t b, uint64_t c, const Vector3& bary) {
-    V target;
-    const auto value = [&](uint64_t i) {
-        V v;
-        v.x = attr.getX(i); v.y = attr.getY(i);
-        if constexpr (std::is_same_v<V, Vector3>) v.z = attr.getZ(i);
-        return v;
-    };
+Vector2 interpolate(const BufferAttribute& attr, uint64_t a, uint64_t b, uint64_t c, const Vector3& bary) {
+    Vector2 target;
+    const auto value = [&](uint64_t i) { return Vector2(attr.getX(i), attr.getY(i)); };
     target.setScalar(0);
     target.addScaledVector(value(a), bary.x).addScaledVector(value(b), bary.y).addScaledVector(value(c), bary.z);
     return target;
@@ -409,17 +404,24 @@ std::vector<Intersection>& Raycaster::intersectObjects(const std::vector<Object3
 std::vector<Intersection> Raycaster::intersectObjects(const std::vector<Object3D*>& objects, bool recursive) const {
     std::vector<Intersection> target; intersectObjects(objects, recursive, target); return target;
 }
-Vector3& Mesh::getVertexPosition(uint64_t index, Vector3& target) const {
-    target.copy(attribute(*geometry->attributes.at("position"), index));
+static Vector3& morphedVertex(const Mesh& mesh, const BufferAttribute& stored,
+                              const std::vector<std::shared_ptr<BufferAttribute>>& targets, uint64_t index, Vector3& target) {
+    target.copy(attribute(stored, index));
     Vector3 morph, temp;
-    for (size_t i = 0; i < geometry->morphPositions.size(); ++i) {
-        const double influence = i < morphTargetInfluences.size() ? morphTargetInfluences[i] : 0;
+    for (size_t i = 0; i < targets.size(); ++i) {
+        const double influence = i < mesh.morphTargetInfluences.size() ? mesh.morphTargetInfluences[i] : 0;
         if (influence == 0) continue;
-        temp.copy(attribute(*geometry->morphPositions[i], index));
-        if (!geometry->morphTargetsRelative) temp.sub(target);
+        temp.copy(attribute(*targets[i], index));
+        if (!mesh.geometry->morphTargetsRelative) temp.sub(target);
         morph.addScaledVector(temp, influence);
     }
     return target.add(morph);
+}
+Vector3& Mesh::getVertexPosition(uint64_t index, Vector3& target) const {
+    return morphedVertex(*this, *geometry->attributes.at("position"), geometry->morphPositions, index, target);
+}
+Vector3& Mesh::getVertexNormal(uint64_t index, Vector3& target) const {
+    return morphedVertex(*this, *geometry->attributes.at("normal"), geometry->morphNormals, index, target);
 }
 bool Mesh::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {
     ++meshesTested;
@@ -530,10 +532,14 @@ bool Mesh::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {
         }
         hit.object = this;
         hit.barycoord = barycoord(point, vA, vB, vC);
-        if (uv) hit.uv = interpolate<Vector2>(*uv, a, b, c, hit.barycoord);
-        if (uv1) hit.uv1 = interpolate<Vector2>(*uv1, a, b, c, hit.barycoord);
+        if (uv) hit.uv = interpolate(*uv, a, b, c, hit.barycoord);
+        if (uv1) hit.uv1 = interpolate(*uv1, a, b, c, hit.barycoord);
         if (normal) {
-            hit.normal = interpolate<Vector3>(*normal, a, b, c, hit.barycoord);
+            // The posed normal, as the hit's position is posed (three 0.188.0: src/objects/Mesh.js:524-540).
+            Vector3 nA, nB, nC;
+            getVertexNormal(a, nA); getVertexNormal(b, nB); getVertexNormal(c, nC);
+            hit.normal = Vector3().addScaledVector(nA, hit.barycoord.x).addScaledVector(nB, hit.barycoord.y)
+                                  .addScaledVector(nC, hit.barycoord.z);
             if (hit.normal->dot(local.direction) > 0) hit.normal->multiplyScalar(-1);
         }
         hit.face = {a, b, c, {}, 0};
@@ -547,7 +553,7 @@ bool Mesh::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {
     }
     return true;
 }
-// three r185 Line.raycast and its checkIntersection: the bounding sphere grown by the threshold, then
+// three r188 Line.raycast and its checkIntersection: the bounding sphere grown by the threshold, then
 // every segment (LineSegments steps by two) within the threshold scaled to the line's local space.
 bool Line::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {
     if (!geometry) return true;
@@ -562,7 +568,8 @@ bool Line::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {
     inverse.copy(matrixWorld).invert();
     Ray local;
     local.copy(caster.ray).applyMatrix4(inverse);
-    const double localThreshold = caster.lineThreshold / ((scale.x + scale.y + scale.z) / 3);
+    // r188 scales the threshold by the world matrix (three 0.188.0: src/objects/Line.js:214).
+    const double localThreshold = caster.lineThreshold / matrixWorld.getMaxScaleOnAxis();
     const double localThresholdSq = localThreshold * localThreshold;
     const auto check = [&](uint64_t a, uint64_t b, uint64_t i) {
         const Vector3 start = attribute(*position, a), end = attribute(*position, b);
@@ -595,7 +602,7 @@ bool Line::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {
     return true;
 }
 
-// three r187 Points.raycast and testPoint: the bounding sphere grown by the threshold, then
+// three r188 Points.raycast and testPoint: the bounding sphere grown by the threshold, then
 // each point within the threshold scaled to the point cloud's local space.
 bool Points::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {
     if (!geometry) return true;
@@ -612,7 +619,8 @@ bool Points::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {
     inverse.copy(matrixWorld).invert();
     Ray local;
     local.copy(caster.ray).applyMatrix4(inverse);
-    const double localThreshold = threshold / ((scale.x + scale.y + scale.z) / 3);
+    // r188 scales the threshold by the world matrix (three 0.188.0: src/objects/Points.js:152).
+    const double localThreshold = threshold / matrixWorld.getMaxScaleOnAxis();
     const double localThresholdSq = localThreshold * localThreshold;
     const auto testPoint = [&](uint64_t a) {
         const Vector3 point = attribute(*position, a);

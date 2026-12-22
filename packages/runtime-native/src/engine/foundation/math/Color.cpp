@@ -445,8 +445,11 @@ Color& Color::lerpColors(const Color& color1, const Color& color2, double alpha)
 }
 
 Color& Color::lerpHSL(const Color& color, double alpha) {
-    const IColorHsl a = getHSL();
-    const IColorHsl b = color.getHSL();
+    IColorHsl a = getHSL();
+    IColorHsl b = color.getHSL();
+    // Grays have no hue, so they take the other color's (three 0.188.0: src/math/Color.js).
+    if (a.s == 0) a.h = b.h;
+    if (b.s == 0) b.h = a.h;
     const double h = tn::engine::lerp(a.h, b.h, alpha);
     const double s = tn::engine::lerp(a.s, b.s, alpha);
     const double l = tn::engine::lerp(a.l, b.l, alpha);

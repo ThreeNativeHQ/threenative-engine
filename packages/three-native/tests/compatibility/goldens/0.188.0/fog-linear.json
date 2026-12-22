@@ -1,0 +1,27 @@
+{
+  "name": "fog-linear",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "original — nodes/fog/Fog.js linear factor over -positionView.z before tone mapping, alpha retained, material.fog=false. Red control: force fogFactor to constant 0 (all three panels stay red).",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "scene",
+      "kind": "pixels",
+      "value": "s:92b9119c7ef76eb9a11a93d35fc9f9ccbc47f0d0a6b8670442b6ecc17ab9f2d4",
+      "decimal": "92b9119c7ef76eb9a11a93d35fc9f9ccbc47f0d0a6b8670442b6ecc17ab9f2d4"
+    }
+  ],
+  "render": {
+    "png": "fog-linear.png",
+    "pngSha256": "92b9119c7ef76eb9a11a93d35fc9f9ccbc47f0d0a6b8670442b6ecc17ab9f2d4",
+    "width": 320,
+    "height": 240,
+    "adapter": {
+      "architecture": "gen-9",
+      "description": "",
+      "device": "",
+      "vendor": "intel"
+    }
+  }
+}

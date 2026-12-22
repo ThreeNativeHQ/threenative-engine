@@ -314,11 +314,11 @@ export class SkinnedBatch {
     geometry.instanceCount = 0;
 
     const count = capacity * this.bones;
-    const current = storage(this.#currentAttribute, "mat4", count).toReadOnly();
+    const current = storage(this.#currentAttribute, "mat4").toReadOnly();
     const previous =
       this.#previousAttribute === undefined
         ? undefined
-        : storage(this.#previousAttribute, "mat4", count).toReadOnly();
+        : storage(this.#previousAttribute, "mat4").toReadOnly();
     const boneIndex = attribute<"uvec4">("skinIndex", "uvec4");
     const weight = attribute<"vec4">("skinWeight", "vec4");
     const base = instanceIndex.mul(uint(this.bones));
@@ -343,16 +343,12 @@ export class SkinnedBatch {
         this.#rawAttributes.push(a);
         return a;
       };
-      const metadata = storage(input(this.#rawMeta, 4), "vec4", capacity).toReadOnly();
+      const metadata = storage(input(this.#rawMeta, 4), "vec4").toReadOnly();
       rawMeta = metadata;
-      const raw = storage(input(this.#rawData, 4), "vec4", capacity * 144).toReadOnly();
-      const oldRaw = storage(input(this.#rawPrevious, 4), "vec4", capacity * 144).toReadOnly();
-      const roots = storage(input(this.#rawRoots, 16), "mat4", capacity * 2).toReadOnly();
-      const oldRoots = storage(
-        input(this.#rawPreviousRoots, 16),
-        "mat4",
-        capacity * 2,
-      ).toReadOnly();
+      const raw = storage(input(this.#rawData, 4), "vec4").toReadOnly();
+      const oldRaw = storage(input(this.#rawPrevious, 4), "vec4").toReadOnly();
+      const roots = storage(input(this.#rawRoots, 16), "mat4").toReadOnly();
+      const oldRoots = storage(input(this.#rawPreviousRoots, 16), "mat4").toReadOnly();
       rawMatrix = (old) => {
         const data = old ? oldRaw : raw;
         const root = old ? oldRoots : roots;

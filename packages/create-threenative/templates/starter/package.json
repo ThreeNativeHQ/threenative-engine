@@ -26,7 +26,7 @@
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "react-reconciler": "0.33.0",
-    "three": "0.187.0"
+    "three": "0.188.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.3",
@@ -34,7 +34,7 @@
     "@threenative/playtest": ">=0.3.43",
     "@types/react": "19.2.0",
     "@types/react-dom": "19.2.0",
-    "@types/three": "0.187.0",
+    "@types/three": "0.188.0",
     "@vitejs/plugin-react": "6.0.5",
     "create-threenative": "0.2.48",
     "esbuild": "0.27.0",
@@ -65,7 +65,7 @@
     "supportedArchitectures": { "libc": ["current"] },
     "onlyBuiltDependencies": ["@threenative/core"],
     "patchedDependencies": {
-      "three@0.187.0": "patches/three@0.187.0.patch",
+      "three@0.188.0": "patches/three@0.188.0.patch",
       "vite@8.2.0": "patches/vite@8.2.0.patch",
       "@tailwindcss/node@4.3.3": "patches/@tailwindcss__node@4.3.3.patch"
     }

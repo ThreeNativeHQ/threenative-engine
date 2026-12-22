@@ -1,5 +1,6 @@
 import { PerspectiveCamera, Scene } from "three";
 import { vec3 } from "three/tsl";
+import { type NodeBuilder, PhysicalLightingModel } from "three/webgpu";
 import { describe, expect, it, vi } from "vitest";
 import {
   createRealisticOcean,
@@ -97,6 +98,34 @@ describe("realistic ocean graph", () => {
       ocean.detach();
     }
     expect(mirror.dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it("scatters the sky from foam through the irradiance the lighting model reads", () => {
+    const ocean = createRealisticSea();
+    const maps = createRealisticMaps(ocean);
+    const surface = createRealisticWaterMesh(ocean, maps, fakeMirror());
+    let read: unknown;
+    const base = vi
+      .spyOn(PhysicalLightingModel.prototype, "indirectDiffuse")
+      .mockImplementation((builder) => {
+        read = (builder.context as { irradiance: unknown }).irradiance;
+      });
+    try {
+      const material = surface.mesh.material as unknown as {
+        setupLightingModel(): PhysicalLightingModel;
+      };
+      const irradiance = vec3(0.2, 0.3, 0.4);
+      const context = { irradiance };
+      material.setupLightingModel().indirectDiffuse({ context } as unknown as NodeBuilder);
+      expect(read).toBeDefined();
+      expect(read).not.toBe(irradiance);
+      expect(context.irradiance).toBe(irradiance);
+    } finally {
+      base.mockRestore();
+      surface.dispose();
+      maps.detach();
+      ocean.detach();
+    }
   });
 
   it("builds the cheap software material without the maps' normals, foam or mirror", () => {

@@ -1,0 +1,35 @@
+{
+  "name": "gltf-model-physical",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "original — four dark dielectric spheres loaded by three's GLTFLoader and the native glTF loader: plain standard, KHR_materials_ior 2.2, KHR_materials_specular (factor 0.7, orange colour), and Midway's shape (ior 0, read as 1000, grey specular colour 0.3). Each extension makes a MeshPhysicalMaterial whose highlight differs from the standard sphere's.",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "model",
+      "kind": "string",
+      "path": "name",
+      "value": "s:",
+      "decimal": ""
+    },
+    {
+      "index": 1,
+      "id": "scene",
+      "kind": "pixels",
+      "value": "s:420cf5822b6d5a3ddbe810c1c98f9afa9bef707bb34f1d9c13aea34f158acf01",
+      "decimal": "420cf5822b6d5a3ddbe810c1c98f9afa9bef707bb34f1d9c13aea34f158acf01"
+    }
+  ],
+  "render": {
+    "png": "gltf-model-physical.png",
+    "pngSha256": "420cf5822b6d5a3ddbe810c1c98f9afa9bef707bb34f1d9c13aea34f158acf01",
+    "width": 320,
+    "height": 240,
+    "adapter": {
+      "architecture": "gen-9",
+      "description": "",
+      "device": "",
+      "vendor": "intel"
+    }
+  }
+}

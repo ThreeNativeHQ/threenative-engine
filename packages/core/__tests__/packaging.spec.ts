@@ -177,7 +177,7 @@ test("should ship the Three.js batched velocity patch with core", async () => {
     await readFile(new URL("../package.json", import.meta.url), "utf8"),
   ) as { files?: string[] };
   expect(manifest.files).toContain("patches");
-  const patch = await readFile(new URL("../patches/three@0.187.0.patch", import.meta.url), "utf8");
+  const patch = await readFile(new URL("../patches/three@0.188.0.patch", import.meta.url), "utf8");
   expect(patch).toContain("this.object.userData?.useVelocity === true");
   // r187 owns batched previous matrices itself (`getPreviousMatricesTexture` in
   // `build/three.tsl.js`), so the patch's half of the contract is only the capability flag.
@@ -220,13 +220,13 @@ test("should apply the packed Three.js patch in a clean consumer and remain idem
     await run("tar", ["-xzf", join(archiveDirectory, archive), "-C", archiveDirectory]);
 
     const packed = join(archiveDirectory, "package");
-    // 0.3.10 and 0.3.11 already patched r187, so a project upgrading from them is in a predecessor
-    // patch state: the upgrade patch ships beside this release's patch (release run 42307165770).
-    expect(
-      await readFile(join(packed, "patches", "three@0.187.0-prd269-upgrade.patch"), "utf8"),
-    ).toBe(await readFile(join(coreRoot, "patches", "three@0.187.0-prd269-upgrade.patch"), "utf8"));
-    expect(await readFile(join(packed, "patches", "three@0.187.0.patch"), "utf8")).toBe(
-      await readFile(join(coreRoot, "patches", "three@0.187.0.patch"), "utf8"),
+    // The package ships exactly the patch files core holds; r188 has no released predecessor patch
+    // state yet, so no upgrade file ships beside it (release run 42307165770 is why one may).
+    expect((await readdir(join(packed, "patches"))).sort()).toEqual(
+      (await readdir(join(coreRoot, "patches"))).sort(),
+    );
+    expect(await readFile(join(packed, "patches", "three@0.188.0.patch"), "utf8")).toBe(
+      await readFile(join(coreRoot, "patches", "three@0.188.0.patch"), "utf8"),
     );
     const packageManifest = JSON.parse(await readFile(join(packed, "package.json"), "utf8")) as {
       scripts?: { postinstall?: string };
@@ -244,7 +244,7 @@ test("should apply the packed Three.js patch in a clean consumer and remain idem
         "--silent",
         "-p1",
         "-i",
-        join(packed, "patches", "three@0.187.0.patch"),
+        join(packed, "patches", "three@0.188.0.patch"),
       ],
       { cwd: consumerThree },
     );
@@ -272,7 +272,7 @@ test("should apply the packed Three.js patch in a clean consumer and remain idem
       "src/renderers/webgpu/utils/WebGPUBindingUtils.js",
       "src/renderers/webgpu/WebGPUBackend.js",
       "build/three.core.js",
-      "build/three.tsl.js",
+      "build/three.nodes.js",
     ];
     const firstRun = await Promise.all(
       patchedFiles.map(
@@ -282,10 +282,10 @@ test("should apply the packed Three.js patch in a clean consumer and remain idem
     expect(firstRun[0]?.[1]).toContain("threeNativeBatchedVelocityPatch");
     expect(firstRun[1]?.[1]).toContain("threenative.velocity.previousInstanceMatrices");
     const patched = new Map(firstRun);
-    // Batched previous matrices are upstream r187's: the nodes moved to `build/three.tsl.js`, which
+    // Batched previous matrices are upstream since r187: r188 bundles the nodes in `build/three.nodes.js`, which
     // `build/three.webgpu.js` imports from, and this package's patch only flags the capability.
     expect(patched.get("build/three.core.js")).toContain("threeNativeBatchedVelocityPatch");
-    expect(patched.get("build/three.tsl.js")).toContain("getPreviousMatricesTexture");
+    expect(patched.get("build/three.nodes.js")).toContain("getPreviousMatricesTexture");
     expect(patched.get("src/renderers/common/RenderContexts.js")).toContain(
       "this.renderer.currentSamples",
     );
@@ -419,7 +419,7 @@ test("should prefer core's nested Three.js when the consumer has another version
           "--silent",
           "-p1",
           "-i",
-          join(packed, "patches", "three@0.187.0.patch"),
+          join(packed, "patches", "three@0.188.0.patch"),
         ],
         { cwd: threeRoot },
       );
@@ -471,7 +471,7 @@ test("should apply the patch to a valid workspace-hoisted Three.js", async () =>
         "--silent",
         "-p1",
         "-i",
-        join(packed, "patches", "three@0.187.0.patch"),
+        join(packed, "patches", "three@0.188.0.patch"),
       ],
       { cwd: hoistedThree },
     );
@@ -512,7 +512,7 @@ test("should reject Three.js resolved only through a NODE_PATH fallback", async 
         "--silent",
         "-p1",
         "-i",
-        join(packed, "patches", "three@0.187.0.patch"),
+        join(packed, "patches", "three@0.188.0.patch"),
       ],
       { cwd: fallbackThree },
     );

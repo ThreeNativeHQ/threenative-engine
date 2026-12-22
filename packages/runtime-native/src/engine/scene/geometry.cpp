@@ -496,13 +496,16 @@ Box3& Box3::setFromBufferAttribute(const BufferAttribute& attribute) {
 // three's BufferGeometry.computeBoundingBox: the positions' box, grown by each morph target's.
 static void boxWithMorphs(const BufferGeometry& geometry, const BufferAttribute& position, Box3& box) {
     box.setFromBufferAttribute(position);
-    Vector3 point;
+    Vector3 min, max;
     Box3 morphBox;
     for (const auto& morph : geometry.morphPositions) {
         morphBox.setFromBufferAttribute(*morph);
         if (geometry.morphTargetsRelative) {
-            box.expandByPoint(point.addVectors(box.min, morphBox.min));
-            box.expandByPoint(point.addVectors(box.max, morphBox.max));
+            // Both corners come from the box before it grows (three 0.188.0: src/core/BufferGeometry.js:685-689).
+            min.addVectors(box.min, morphBox.min);
+            max.addVectors(box.max, morphBox.max);
+            box.expandByPoint(min);
+            box.expandByPoint(max);
         } else {
             box.expandByPoint(morphBox.min);
             box.expandByPoint(morphBox.max);

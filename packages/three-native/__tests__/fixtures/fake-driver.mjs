@@ -54,7 +54,8 @@ const observations = commands
     };
   });
 
-const [version] = readdirSync(path.join(COMPATIBILITY, "goldens")).sort();
+// The newest recorded version: an upgrade keeps the previous version's goldens beside it.
+const version = readdirSync(path.join(COMPATIBILITY, "goldens")).sort().at(-1);
 const golden = JSON.parse(
   readFileSync(path.join(COMPATIBILITY, "goldens", version, `${name}.json`), "utf8"),
 );

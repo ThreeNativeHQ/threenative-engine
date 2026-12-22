@@ -565,14 +565,19 @@ double AnimationAction::updateTime(double deltaTime) {
 
 void AnimationAction::setEndings(bool atStart, bool atEnd, bool pingPong) {
     InterpolantSettings& settings = *interpolantSettings_;
+    const Ending endingStart = settings.endingStart, endingEnd = settings.endingEnd;
     if (pingPong) {
         settings.endingStart = Ending::ZeroSlope;
         settings.endingEnd = Ending::ZeroSlope;
-        return;
+    } else {
+        settings.endingStart =
+            atStart ? (zeroSlopeAtStart ? Ending::ZeroSlope : Ending::ZeroCurvature) : Ending::WrapAround;
+        settings.endingEnd =
+            atEnd ? (zeroSlopeAtEnd ? Ending::ZeroSlope : Ending::ZeroCurvature) : Ending::WrapAround;
     }
-    settings.endingStart =
-        atStart ? (zeroSlopeAtStart ? Ending::ZeroSlope : Ending::ZeroCurvature) : Ending::WrapAround;
-    settings.endingEnd = atEnd ? (zeroSlopeAtEnd ? Ending::ZeroSlope : Ending::ZeroCurvature) : Ending::WrapAround;
+    // Changed endings invalidate each interpolant's cached interval (three 0.188.0: src/animation/AnimationAction.js:919-929).
+    if (settings.endingStart != endingStart || settings.endingEnd != endingEnd)
+        for (const auto& interpolant : interpolants_) interpolant->resetCache();
 }
 
 AnimationAction& AnimationAction::scheduleFading(double duration, double weightNow, double weightThen) {
@@ -904,8 +909,11 @@ void AnimationMixer::flushEvents() {
 
 AnimationMixer& AnimationMixer::setTime(double t) {
     time = 0;
-    for (AnimationAction* action : actions_)
+    // r188 counts the given time from the start of every loop (three 0.188.0: src/animation/AnimationMixer.js:728).
+    for (AnimationAction* action : actions_) {
         action->time = 0;
+        action->loopCount_ = -1;
+    }
     return update(t);
 }
 

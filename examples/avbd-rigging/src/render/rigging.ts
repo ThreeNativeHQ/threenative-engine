@@ -60,7 +60,7 @@ export function candidateDraw(
   bodyAttribute: StorageBufferAttribute,
 ): Group {
   const group = new Group();
-  const bodies = storage(bodyAttribute, "vec4", model.solver.bodies.length * 10).toReadOnly();
+  const bodies = storage(bodyAttribute, "vec4").toReadOnly();
   const bind = (geometry: BufferGeometry, ids: Uint32Array, color: number, name: string): void => {
     geometry.setAttribute("riggingBody", new Uint32BufferAttribute(ids, 1));
     const offset = attribute<"uint">("riggingBody", "uint").mul(10);

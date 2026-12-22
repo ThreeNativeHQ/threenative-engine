@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Texture, WebGPUCoordinateSystem } from "three";
+import { DataTexture, Texture, WebGPUCoordinateSystem } from "three";
 import { float, vec3 } from "three/tsl";
 import { PMREMGenerator, PMREMNode } from "three/webgpu";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -12,7 +12,7 @@ import { applyThreePatch } from "../scripts/apply-three-patch.mjs";
 
 const roots: string[] = [];
 
-// three's declarations omit the members packages/core/patches/three@0.187.0.patch adds to PMREMNode.
+// three's declarations omit the members packages/core/patches/three@0.188.0.patch adds to PMREMNode.
 const PatchedPMREMNode = PMREMNode as typeof PMREMNode & {
   prepareTextureAsync(renderer: unknown, texture: Texture): Promise<boolean>;
 };
@@ -54,7 +54,7 @@ async function tempRoot(): Promise<string> {
   return root;
 }
 
-const THREE_VERSION = "0.187.0";
+const THREE_VERSION = "0.188.0";
 const STOCK = [
   "const alpha = 1;",
   "const beta = 2;",
@@ -153,19 +153,21 @@ it("fences each PMREM cube face and restores target, MRT and mipmap state before
     state.draws += 1;
   };
   const generator = Object.create(PMREMGenerator.prototype) as {
-    _boxMesh: { material: unknown };
-    _cubeCamera: unknown;
+    _cubeMapGenerator: { _boxMesh: { material: unknown }; _cubeCamera: unknown };
     _fenceBudget: number;
     _fencePending: number;
     _renderCubeAsync(target: unknown, lod: number, material: unknown): Promise<void>;
     _renderer: unknown;
   };
   generator._renderer = renderer;
-  generator._boxMesh = { material: null };
-  generator._cubeCamera = {
-    children: Array.from({ length: 6 }, (_unused, face) => ({ face })),
-    coordinateSystem: renderer.coordinateSystem,
-    parent: {},
+  // r188 keeps the box mesh and cube camera on the generator's CubeMapGenerator.
+  generator._cubeMapGenerator = {
+    _boxMesh: { material: null },
+    _cubeCamera: {
+      children: Array.from({ length: 6 }, (_unused, face) => ({ face })),
+      coordinateSystem: renderer.coordinateSystem,
+      parent: {},
+    },
   };
   // A face costs `size² · samples`; a budget of one sample means every face earns its own fence.
   generator._fenceBudget = 1;
@@ -181,7 +183,7 @@ it("fences each PMREM cube face and restores target, MRT and mipmap state before
       "fence",
     ]).flat(),
   );
-  expect(generator._boxMesh.material).toBe(material);
+  expect(generator._cubeMapGenerator._boxMesh.material).toBe(material);
   expect(pmremTarget.texture).toEqual({ mipmapsAutoUpdate: true, needsPMREMUpdate: true });
   expect(renderer.xr.enabled).toBe(true);
   expect(state.mrt).toBe(interveningMRT);
@@ -225,19 +227,21 @@ it("restores renderer state when a PMREM face fence rejects", async () => {
     },
   };
   const generator = Object.create(PMREMGenerator.prototype) as {
-    _boxMesh: { material: unknown };
-    _cubeCamera: unknown;
+    _cubeMapGenerator: { _boxMesh: { material: unknown }; _cubeCamera: unknown };
     _fenceBudget: number;
     _fencePending: number;
     _renderCubeAsync(target: unknown, lod: number, material: unknown): Promise<void>;
     _renderer: unknown;
   };
   generator._renderer = renderer;
-  generator._boxMesh = { material: null };
-  generator._cubeCamera = {
-    children: Array.from({ length: 6 }, (_unused, face) => ({ face })),
-    coordinateSystem: renderer.coordinateSystem,
-    parent: {},
+  // r188 keeps the box mesh and cube camera on the generator's CubeMapGenerator.
+  generator._cubeMapGenerator = {
+    _boxMesh: { material: null },
+    _cubeCamera: {
+      children: Array.from({ length: 6 }, (_unused, face) => ({ face })),
+      coordinateSystem: renderer.coordinateSystem,
+      parent: {},
+    },
   };
   generator._fenceBudget = 1;
   generator._fencePending = 0;
@@ -297,8 +301,11 @@ it("fences groups of PMREM faces by GPU cost and fences once more before publish
   source.dispose();
 });
 
+// r188's PMREMNode reaches the generator class through the renderer, as stock PMREMNode does.
+const stockGenerator = () => Object.create(PMREMGenerator.prototype);
 const fencedRenderer = () => ({
   backend: { device: { queue: { onSubmittedWorkDone: vi.fn(async () => undefined) } } },
+  getPMREMGenerator: stockGenerator,
 });
 
 it("never bakes a ready equirect synchronously on a queue-fenced backend", async () => {
@@ -368,7 +375,7 @@ it("logs a rejected fenced preparation once per texture version and retries on a
     expect(generateAsync).toHaveBeenCalledOnce();
     expect(generateSync).not.toHaveBeenCalled();
 
-    source.pmremVersion += 1;
+    (source as { pmremVersion: number }).pmremVersion += 1;
     node.updateBefore({ renderer } as never);
     await vi.waitFor(() => expect(logged).toHaveBeenCalledTimes(2));
     expect(generateAsync).toHaveBeenCalledTimes(2);
@@ -380,7 +387,7 @@ it("logs a rejected fenced preparation once per texture version and retries on a
 });
 
 it("reuses an asynchronously prepared PMREM from the same renderer cache", async () => {
-  const renderer = {};
+  const renderer = { getPMREMGenerator: stockGenerator };
   const source = new Texture({ height: 8 } as never);
   const generatedTexture = pmremTexture();
   const target = { texture: generatedTexture, dispose: vi.fn() };
@@ -417,7 +424,7 @@ it("reuses an asynchronously prepared PMREM from the same renderer cache", async
 });
 
 it("restarts an in-flight PMREM preparation when its source version changes", async () => {
-  const renderer = {};
+  const renderer = { getPMREMGenerator: stockGenerator };
   const source = new Texture({ height: 8 } as never);
   const staleTarget = { texture: pmremTexture(), dispose: vi.fn() };
   const currentTarget = { texture: pmremTexture(), dispose: vi.fn() };
@@ -435,7 +442,7 @@ it("restarts an in-flight PMREM preparation when its source version changes", as
   try {
     const stale = PatchedPMREMNode.prepareTextureAsync(renderer, source);
     await vi.waitFor(() => expect(generateAsync).toHaveBeenCalledOnce());
-    source.pmremVersion += 1;
+    (source as { pmremVersion: number }).pmremVersion += 1;
     const current = PatchedPMREMNode.prepareTextureAsync(renderer, source);
     releaseStale?.(staleTarget as never);
 
@@ -454,7 +461,7 @@ it("restarts an in-flight PMREM preparation when its source version changes", as
 });
 
 it("does not cache a PMREM when its queue-fenced preparation fails", async () => {
-  const renderer = {};
+  const renderer = { getPMREMGenerator: stockGenerator };
   const source = new Texture({ height: 8 } as never);
   const generateAsync = vi
     .spyOn(PMREMGenerator.prototype, "fromEquirectangularAsync")
@@ -482,7 +489,7 @@ it("does not cache a PMREM when its queue-fenced preparation fails", async () =>
 });
 
 it("disposes a PMREM generated after its source is disposed and does not cache it", async () => {
-  const renderer = {};
+  const renderer = { getPMREMGenerator: stockGenerator };
   const source = new Texture({ height: 8 } as never);
   const pendingTarget = { texture: pmremTexture(), dispose: vi.fn() };
   let releasePreparation: ((target: never) => void) | undefined;
@@ -555,6 +562,27 @@ async function fixture(lines: readonly string[]): Promise<{
   return { packageRoot, target, threeRoot };
 }
 
+// r188 counts a new texture with its creation options; the patch's extracted initializer must receive them.
+it("initializes a new data texture with the options three's texture info counts", async () => {
+  const { default: Textures } = await import(
+    // @ts-expect-error -- three ships no declarations for its renderer internals.
+    "three/src/renderers/common/Textures.js"
+  );
+  const created: unknown[] = [];
+  const backend = {
+    get: () => ({}),
+    createTexture: vi.fn(),
+    updateTexture: vi.fn(),
+    createSampler: vi.fn(),
+  };
+  const info = { createTexture: (_texture: unknown, options: unknown) => created.push(options) };
+  const textures = new Textures({}, backend, info);
+  const texture = new DataTexture(new Uint8Array(4), 1, 1);
+  texture.needsUpdate = true;
+  textures.updateTexture(texture);
+  expect(created).toEqual([expect.objectContaining({ width: 1, height: 1 })]);
+});
+
 describe("the Three.js patch on stock three", () => {
   it("is idempotent once the whole patch is on disk", async () => {
     const { packageRoot, target, threeRoot } = await fixture(FULLY_PATCHED);
@@ -607,7 +635,7 @@ ${after
   .map((line) => `+${line}`)
   .join("\n")}
 `;
-  const migration = join(packageRoot, "patches/three@0.187.0-prd269-upgrade.patch");
+  const migration = join(packageRoot, `patches/three@${THREE_VERSION}-prd269-upgrade.patch`);
   await writeFile(
     migration,
     transition(STOCK, PARTIALLY_PATCHED) + transition(PARTIALLY_PATCHED, FULLY_PATCHED),
@@ -628,7 +656,13 @@ ${after
 // installs; a patch edit without a regenerated upgrade file fails here instead of in the release proof.
 it("lands every known upgrade on the blob the current patch installs", async () => {
   const patches = join(import.meta.dirname, "../patches");
-  const upgrade = await readFile(join(patches, "three@0.187.0-prd269-upgrade.patch"), "utf8");
+  const names = await readdir(patches);
+  // A three version bump leaves no patch or upgrade file of the previous version behind.
+  expect(names.filter((name) => !name.startsWith(`three@${THREE_VERSION}`))).toEqual([]);
+  const upgradeName = `three@${THREE_VERSION}-prd269-upgrade.patch`;
+  // A new three version has no released patch blob to upgrade from until its patch ships and changes.
+  if (!names.includes(upgradeName)) return;
+  const upgrade = await readFile(join(patches, upgradeName), "utf8");
   const targets = [
     ...upgrade.matchAll(/^diff --git a\/(\S+) b\/\S+\nindex [0-9a-f]{40}\.\.([0-9a-f]{40})/gmu),
   ];

@@ -404,14 +404,14 @@ export interface ICullKernelInput {
  */
 export function buildCullKernel(input: ICullKernelInput): IGpuKernel {
   const { buffers } = input;
-  const source = nodes(storage(buffers.source, "vec4", buffers.source.count));
-  const drawn = nodes(storage(buffers.drawn, "mat4", buffers.drawn.count));
-  const argsPlain = nodes(storage(buffers.args, "uint", buffers.args.count));
-  const argsAtomic = nodes(storage(buffers.args, "uint", buffers.args.count).toAtomic());
-  const keys = nodes(storage(buffers.keys, "vec4", buffers.keys.count));
-  const locals = nodes(storage(buffers.locals, "mat4", buffers.locals.count));
-  const gates = nodes(storage(buffers.gates, "vec4", buffers.gates.count));
-  const levels = nodes(storage(buffers.levels, "vec4", buffers.levels.count));
+  const source = nodes(storage(buffers.source, "vec4"));
+  const drawn = nodes(storage(buffers.drawn, "mat4"));
+  const argsPlain = nodes(storage(buffers.args, "uint"));
+  const argsAtomic = nodes(storage(buffers.args, "uint").toAtomic());
+  const keys = nodes(storage(buffers.keys, "vec4"));
+  const locals = nodes(storage(buffers.locals, "mat4"));
+  const gates = nodes(storage(buffers.gates, "vec4"));
+  const levels = nodes(storage(buffers.levels, "vec4"));
   const counts = nodes(input.counts);
   const eye = nodes(input.eye);
   const bias = nodes(input.bias);

@@ -125,8 +125,8 @@ line, put `{"version":1,"entries":{}}` in an `assets.manifest.json` file next to
 
 ## What the page renders with
 
-The file runs the `engine: "threejs"` renderer on Three.js `0.187.0` with the engine's
-[Three.js patch](../../packages/core/patches/three@0.187.0.patch): the same code that a generated
+The file runs the `engine: "threejs"` renderer on Three.js `0.188.0` with the engine's
+[Three.js patch](../../packages/core/patches/three@0.188.0.patch): the same code that a generated
 project's `pnpm build:web` ships on that renderer. A generated project runs ThreeNative's own Wasm
 engine by default. Its build step binds that engine, so one ESM file cannot select it.
 [Architecture](architecture.md#choose-the-engine) compares the two.

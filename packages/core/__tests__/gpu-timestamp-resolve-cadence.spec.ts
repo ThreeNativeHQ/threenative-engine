@@ -52,6 +52,8 @@ describe("GPU timestamp queries are resolved often enough to stay readable", () 
         canvas,
         preferWebGPU: false,
         webgl2Factory: () => ({
+          // The owned engine tracks timestamps; three r188 does not, and is never asked to resolve.
+          backend: { trackTimestamp: true },
           domElement: canvas,
           info: { render: { timestamp: 0 } },
           render: () => undefined,

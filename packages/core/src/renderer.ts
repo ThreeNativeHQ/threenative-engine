@@ -26,6 +26,7 @@ import {
   type IGpuFrameObservation,
   type IGpuFrameObservationOptions,
 } from "./gpu-frame-observation.js";
+import { installGpuTimestamps } from "./gpu-timestamps.js";
 import {
   GPU_MEMORY_EXHAUSTED,
   GPU_MEMORY_SETTLE_MS,
@@ -1177,11 +1178,9 @@ function wrapRenderer(
       // reported absence rather than a frame-time error.
       const resolveTimestampsAsync = raw.resolveTimestampsAsync;
       if (resolveTimestampsAsync === undefined) return;
-      // Three records nothing on a frame its own cadence turned off (`setTimestampTracking`), and
-      // r187 answers the resolve with "WebGPURenderer: Timestamp tracking is disabled"
-      // (src/renderers/common/Backend.js:682). Ask only on a sampled frame. A renderer this engine
-      // never sampled (`timestampCapable` false) keeps three's tracking on and keeps resolving.
-      if (timestampCapable && raw.backend?.trackTimestamp !== true) return;
+      // Nothing was recorded on a frame the cadence turned off (`setTimestampTracking`), and on a
+      // renderer without per-pass pools three r188's own method only warns that it is removed.
+      if (raw.backend?.trackTimestamp !== true) return;
       const observationBatch = gpuObservation !== undefined ? gpuObservation.capture() : undefined;
       void resolveTimestampsAsync.call(raw)?.catch(() => undefined);
       gpuObservation?.submitted(observationBatch);
@@ -2339,12 +2338,9 @@ async function openRenderer(
     canvas.style.height = "100%";
   }
   const preferWebGPU = options.preferWebGPU ?? true;
-  // `trackTimestamp` is on so GPU time is measured, not inferred from wall clock; it is inert on an
-  // adapter without `timestamp-query`, and `gpuTimestampFrameInterval` samples it (PRD-446).
-  const rendererParameters = {
-    antialias: options.antialias ?? true,
-    trackTimestamp: true,
-  } as const;
+  // GPU time is on without a parameter: the owned engine tracks its own timestamps, and
+  // `installGpuTimestamps` adds them to three r188. `gpuTimestampFrameInterval` samples both (PRD-446).
+  const rendererParameters = { antialias: options.antialias ?? true } as const;
   const report = options.report ?? ((line: string) => console.log(line));
   // Bound to the instance rather than to the request: the whole point is that `antialias: true`
   // and "this surface has samples to resolve into" are different facts, and only the second one
@@ -2513,6 +2509,7 @@ async function openRenderer(
       // A game that sets `toneMapping` on the renderer later (WorldEnvironment, Daylight) replaces this.
       applyRendererToneMapping(instance, options.toneMapping ?? "filmic", report);
       const alphaAntialiasing = arm(instance);
+      installGpuTimestamps(instance);
       const timestampCapable = instance.backend?.trackTimestamp === true;
       const adapter = onWebglBackend
         ? readWebGlAdapterFacts(instance.backend?.gl ?? context)

@@ -285,6 +285,36 @@ describe("the interactive-rect registry", () => {
     mutationCallback?.();
     expect((posted.at(-1)?.regions as { x: number }[]).at(0)?.x).toBe(0.2);
   });
+
+  test("should not follow the page on the web, where no host reads the rects", () => {
+    scope = fakeScope([[{ left: 0, top: 0, width: 40, height: 40 }]]);
+    let mutationCallback: (() => void) | undefined;
+    scope.MutationObserver = class {
+      constructor(callback: () => void) {
+        mutationCallback = callback;
+      }
+      observe(): void {}
+      disconnect(): void {}
+    };
+    const registry = publishHitRegions({
+      bridge: { ...bridge(), transport: "in-process" as const },
+      scope,
+    });
+    expect(registry.regions()).toHaveLength(1);
+
+    // A looping CSS animation starts and never ends, and the HUD commits: neither may read layout.
+    scope.fire("animationstart");
+    scope.move(80);
+    scope.frames(3);
+    mutationCallback?.();
+    scope.fire("resize");
+    expect(posted).toHaveLength(1);
+
+    registry.refresh();
+    expect((posted.at(-1)?.regions as { x: number }[]).at(0)?.x).toBe(0.2);
+    registry.stop();
+    expect(posted.at(-1)).toEqual({ type: HIT_REGIONS_MESSAGE, regions: [] });
+  });
 });
 
 /**

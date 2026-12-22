@@ -149,6 +149,8 @@ class RenderDatabase {
     /** How many projection decisions batching has made (PRD-613): a settled scene makes none per frame. */
     [[nodiscard]] uint64_t batchDecisions() const { return batchDecisions_; }
     [[nodiscard]] uint64_t paletteBuilds() const { return paletteBuilds_; }
+    /** Shadow LOD chains built so far, the hidden precache's included. */
+    [[nodiscard]] uint64_t autoShadowLodBuilds() const { return autoShadowLods_->builds; }
 
     /** Refreshed texture(object) bindings when `material` has no reflectors, storages, or PMREM source. */
     const std::vector<std::pair<std::string, const Texture*>>* simpleMaterialTextures(const Material& material) {
@@ -491,8 +493,12 @@ class RenderDatabase {
         bool skinned = false;
         shadows::ShadowLodChain chain;
     };
-    std::unordered_map<const BufferGeometry*, AutoShadowLodEntry> autoShadowLods_;
-    std::size_t autoShadowLodSweepAt_ = 64;
+    struct AutoShadowLods {
+        std::unordered_map<const BufferGeometry*, AutoShadowLodEntry> entries;
+        std::size_t sweepAt = 64;
+        uint64_t builds = 0;
+    };
+    std::shared_ptr<AutoShadowLods> autoShadowLods_ = std::make_shared<AutoShadowLods>();
     const shadows::ShadowLodChain* autoShadowLodFor(const std::shared_ptr<const BufferGeometry>& geometry,
                                                     const BufferAttribute* skinIndex,
                                                     const BufferAttribute* skinWeight);

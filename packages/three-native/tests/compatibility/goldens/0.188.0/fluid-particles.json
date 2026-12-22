@@ -1,0 +1,27 @@
+{
+  "name": "fluid-particles",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "original — PRD-527: real core FluidParticles3D packed emits, default PBF density iterations/viscosity/cohesion/vorticity, ten fixed steps; game sprite material over live positions",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "scene",
+      "kind": "pixels",
+      "value": "s:7ad9045bd84a8ac1a3b2c0d65b8434dcb03fa7fd468272bd0a4156f554dc4565",
+      "decimal": "7ad9045bd84a8ac1a3b2c0d65b8434dcb03fa7fd468272bd0a4156f554dc4565"
+    }
+  ],
+  "render": {
+    "png": "fluid-particles.png",
+    "pngSha256": "7ad9045bd84a8ac1a3b2c0d65b8434dcb03fa7fd468272bd0a4156f554dc4565",
+    "width": 320,
+    "height": 240,
+    "adapter": {
+      "architecture": "gen-9",
+      "description": "",
+      "device": "",
+      "vendor": "intel"
+    }
+  }
+}

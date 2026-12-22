@@ -341,7 +341,7 @@ export class DepthPyramid {
 
   /** One storage binding for the table and the distances together, as the cull kernel reads it. */
   get chain(): Kernel {
-    return nodes(storage(this.#words, "float", this.#words.count));
+    return nodes(storage(this.#words, "float"));
   }
 
   /**

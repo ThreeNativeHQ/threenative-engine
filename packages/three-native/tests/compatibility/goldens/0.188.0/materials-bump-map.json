@@ -1,0 +1,27 @@
+{
+  "name": "materials-bump-map",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "original — MeshStandardMaterial.bumpMap: an 8x8 height texture repeated 3x2 with bumpScale 3 on a lit plate, three's BumpMapNode (height derivatives from three samples, perturbNormalArb)",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "scene",
+      "kind": "pixels",
+      "value": "s:5fa7f40726d8d3bccd30d95dca0f71be06334cf1d33b7d421654ee1d5db63258",
+      "decimal": "5fa7f40726d8d3bccd30d95dca0f71be06334cf1d33b7d421654ee1d5db63258"
+    }
+  ],
+  "render": {
+    "png": "materials-bump-map.png",
+    "pngSha256": "5fa7f40726d8d3bccd30d95dca0f71be06334cf1d33b7d421654ee1d5db63258",
+    "width": 300,
+    "height": 200,
+    "adapter": {
+      "architecture": "gen-9",
+      "description": "",
+      "device": "",
+      "vendor": "intel"
+    }
+  }
+}

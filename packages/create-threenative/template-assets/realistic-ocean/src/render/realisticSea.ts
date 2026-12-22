@@ -336,22 +336,27 @@ class SeaLightingModel extends PhysicalLightingModel {
     reflected.directSpecular.addAssign(this.#filter ? specular.mul(this.#filter) : specular);
   }
 
+  override indirectDiffuse(builder: NodeBuilder): void {
+    const context = builder.context as Record<"irradiance", Node<"vec3">>;
+    const irradiance = context.irradiance;
+    // Foam is a layer of bubbles that scatters the whole sky into the eye, about twice what one
+    // Lambert surface returns, and mostly grey: the sky's colour averages out between the bubbles.
+    const scattered = mix(irradiance, vec3(luminance(irradiance)), 0.85).mul(2);
+    context.irradiance = mix(irradiance, scattered, this.#foam);
+    super.indirectDiffuse(builder);
+    context.irradiance = irradiance;
+  }
+
   override indirectSpecular(builder: NodeBuilder): void {
-    const context = builder.context as Record<"radiance" | "iblIrradiance", Node<"vec3">>;
+    const context = builder.context as Record<"radiance", Node<"vec3">>;
     const radiance = context.radiance;
-    const irradiance = context.iblIrradiance;
     const { scene } = builder as unknown as { scene: Scene };
     const drawn = reference("backgroundIntensity", "float", scene);
     const fill = reference("environmentIntensity", "float", scene);
     const sky = radiance.mul(drawn.div(fill.max(1e-4)));
     context.radiance = this.#filter ? sky.mul(this.#filter) : sky;
-    // Foam is a layer of bubbles that scatters the whole sky into the eye, about twice what one
-    // Lambert surface returns, and mostly grey: the sky's colour averages out between the bubbles.
-    const scattered = mix(irradiance, vec3(luminance(irradiance)), 0.85).mul(2);
-    context.iblIrradiance = mix(irradiance, scattered, this.#foam);
     super.indirectSpecular(builder);
     context.radiance = radiance;
-    context.iblIrradiance = irradiance;
   }
 }
 
