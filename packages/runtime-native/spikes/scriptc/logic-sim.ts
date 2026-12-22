@@ -1,7 +1,6 @@
 // The game-logic workload: ordinary gameplay TypeScript with no engine call, so an arm's time is its language runtime.
 // One tick runs eight systems a game writes by hand. Everything is seeded, and `checksum` folds every system's state,
-// so two runtimes that disagree on one bit cannot report a comparison. StressLab's `?stress&logic` layer runs a copy
-// (threenative-sandbox/stress-lab/src/sim/logicSim.ts); `logic.ts` runs it headless.
+// so two runtimes that disagree on one bit cannot report a comparison. `logic.ts` runs it headless.
 
 export const LOGIC_SYSTEMS = [
   "grid",

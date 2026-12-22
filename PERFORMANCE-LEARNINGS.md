@@ -1536,3 +1536,17 @@ no COOP/COEP); that lane is open.
   - Removing the per-frame GPU-present join from the main thread loses the backpressure, and present order needs a join somewhere. Moving that join to the render thread did not help.
   - V8 `--jitless` (`TN_V8_FLAGS=--jitless`, the PS4 mode) runs the full StressLab and is a usable no-JIT proxy for iOS and consoles on desktop.
   - Other agents push host load to 20-60. Gate every RTX run on `--quiet-load 12` and record the load per run. Discard any run whose load rose during it.
+
+### 2026-12-21 — ScriptW: game-logic benchmark, x86-64-v2, and the serial frame chain (PAUSED, 200 FPS not reached)
+
+- New benchmark `packages/runtime-native/spikes/scriptc/logic-bench.mjs`: 8 gameplay systems, 1500 agents, no engine call, identical checksum required across arms. Best of 6 on a pinned core at host load about 15, ms per tick: V8 JIT `2.914`, ScriptW baseline x86-64 `2.820`, x86-64-v2 `2.860`, x86-64-v3 `2.702`. V8 `--jitless` was about 10x slower on a busier host. Best-of-N has no uncertainty interval, so read V8 and ScriptW as about equal.
+- Per system, V8 / ScriptW v2: grid `.118/.043`, steering `1.402/1.149`, inventory `.389/.189`, brains `.046/.040`; ScriptW loses paths `.155/.280`, terrain `.450/.728`, projectiles `.201/.251`, combat `.067/.079`.
+- KEEP: `targetCpu: x86-64-v2` (`target-cpu.mjs`). The compiler defaulted to 2003-era x86-64, so `Math.floor` was a libm call: `5.6 ms` against V8's `1.34` in a micro loop, `1.36` after. The whole benchmark did not move, because `floor` is a small part of it. A player on a CPU without SSE4.2/POPCNT exits with `TN_SCRIPTW_CPU`.
+- Upstream compiler, not shipped: Scriptw's `ToInt32` makes two float compares before it converts. A `cvttsd2si` plus sentinel shape in the IR took the benchmark to `2.563 ms` (1.14x faster than V8), same checksum. Array reads also carry an `undefined` check. That is a design cost.
+- INCONCLUSIVE: clang ThinLTO, v3 and PGO engine builds. PGO read `1.50/1.27/1.07/0.78x` in 4 pairs at load 20-32. No engine build flag changed.
+- Attribution (timestamps on each thread, PGO build, load about 17, medians): matrices and references `1.4 ms`, prepare `1.7`, plan `2.4`, encode `3.8-4.0` on `tn-render`, main-thread work after the post `4.0`, waits on the workers `0.8` (mean about `2.0`). One frame in flight makes prepare, plan and encode serial, about 8 ms. That chain is the limit, not compiled game code (6% of main-thread self time).
+- CANDIDATE, not shipped: hold the particle compute batch in `playerComputeBatch` and run it at the next `waitGpuThread()`, so matrix updates overlap the previous encode. One process switched arms every 60 frames. Median frame time was lower in 7 of 8 windows (`0.89-1.00x`, about 5% at the middle) and the mean in 6 of 8, at load 30-77. Still open: a quiet run, frame-capture parity and a visual judge. A uniform bound to an `Object3D` position would read the interpolated pose, and `renderCallbacks` would run before the dispatch: resolve both before it ships.
+- Lessons:
+  - Compare arms inside one process, alternating every 60 frames and dropping the first 6. It gave a consistent sign at load 30-77, where paired processes swung from `0.78x` to `1.50x`.
+  - Cycles and instructions per frame are not a proxy: one binary read `37.9` and `58.0` Mcycles as the host load changed, and spin waits inflate instructions.
+  - The `particles` phase is mostly a join, so split it into render wait, GPU wait and dispatch before you optimize it.
