@@ -89,17 +89,22 @@ it.each([
 );
 
 // The mocked filter has no `_resolution`, like stock three r188's: its texels cover the target, not the view.
-it("leaves the contact occlusion raw, and says so, when stock three meets a resolution subrect", () => {
+it.each([
+  { name: "stock three", ownedEngine: false, supported: false },
+  { name: "the owned engine", ownedEngine: true, supported: true },
+])("on $name filters the contact occlusion, resolution subrect $supported", (row) => {
+  filters.length = 0;
   vi.spyOn(console, "info").mockImplementation(() => {});
-  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  let built = false;
+  let supported: boolean | undefined;
   const target: OutputRenderer = {
     kind: "webgpu",
-    raw: { info: {} },
+    raw: { info: row.ownedEngine ? { engine: {} } : {} },
     createResolutionSubrect: () => new ResolutionSubrect(),
     createRenderChain({ stages }) {
       const stage = stages?.find((entry) => entry.name === "ambientOcclusion");
-      built = stage?.build(vec4(1), { tier: "medium" }) !== undefined;
+      stage?.build(vec4(1), { tier: "medium" });
+      // The chain reads it here, after the build.
+      supported = stage?.supportsResolutionSubrect;
       return { applied: { stages: ["ambientOcclusion"], dropped: [] }, dispose() {} };
     },
   };
@@ -113,6 +118,6 @@ it("leaves the contact occlusion raw, and says so, when stock three meets a reso
   })
     .apply(target, new Scene(), new PerspectiveCamera())
     ?.dispose?.();
-  expect(built).toBe(true);
-  expect(warn.mock.calls.flat().join()).toContain("TN_DENOISE_SUBRECT_UNSUPPORTED");
+  expect(filters).toHaveLength(1);
+  expect(supported).toBe(row.supported);
 });

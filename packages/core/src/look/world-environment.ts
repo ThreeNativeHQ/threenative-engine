@@ -1606,16 +1606,15 @@ export class WorldEnvironment {
           // Denoised with the same depth-aware filter as the GI gather: GTAO's interleaved
           // sampling otherwise reads as a speckled halo around every contact — around feet on a
           // plain floor most of all — which is exactly the "not smooth" a player notices first.
-          let filter =
+          const filter =
             options.denoiseEnabled && options.gtaoDenoiseRadius !== 0
               ? screenDenoise(contact.getTextureNode())
               : undefined;
           if (filter && resolutionSubrect && !ownedEngine && !("_resolution" in filter)) {
-            // Stock three's filter maps texels over the whole target, so a subrect would misplace the occlusion.
-            console.warn(
-              "TN_DENOISE_SUBRECT_UNSUPPORTED: stock three's denoise cannot filter a resolution subrect; the contact occlusion stays raw",
-            );
-            filter = undefined;
+            // Stock three's filter maps texels over the whole target, so a subrect would misplace the occlusion. The
+            // chain reads this after the build, reports the refusal and resizes the targets instead.
+            const own = stages.find((entry) => entry.name === "ambientOcclusion");
+            if (own) Object.assign(own, { supportsResolutionSubrect: false });
           }
           if (filter && options.gtaoDenoiseRadius !== undefined)
             setDenoiseRadius(filter, "gtaoDenoiseRadius", options.gtaoDenoiseRadius);
