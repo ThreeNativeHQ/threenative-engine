@@ -742,7 +742,7 @@ index bcedf5d02069be1169fd6f9a6fbf01f845954ce3..16f1b8664fa87f33675539483a421421
  	}
  
 diff --git a/build/three.webgpu.js b/build/three.webgpu.js
-index 56cd17d29de6ab47a00c89b4fbdbfd5ff40dc561..2bf22ccc74e75e0795efa561684ad0a59bab9232 100644
+index 56cd17d29de6ab47a00c89b4fbdbfd5ff40dc561..252a8046532c9460c36b530a4a7a43f5e811cefc 100644
 --- a/build/three.webgpu.js
 +++ b/build/three.webgpu.js
 @@ -5539,7 +5539,7 @@ class Animation {
@@ -1008,11 +1008,11 @@ index 56cd17d29de6ab47a00c89b4fbdbfd5ff40dc561..2bf22ccc74e75e0795efa561684ad0a5
 -			const index = geometry.index;
 -
 -			if ( index !== null ) {
+-
+-				this.attributes.delete( index );
 +			// index and geometry attributes: release this geometry's owners, so a buffer another
 +			// geometry still draws stays alive until its last owner lets it go
  
--				this.attributes.delete( index );
--
 -			}
 -
 -			// geometry attributes
@@ -1045,10 +1045,10 @@ index 56cd17d29de6ab47a00c89b4fbdbfd5ff40dc561..2bf22ccc74e75e0795efa561684ad0a5
 -		const currentAttributes = new Set( Object.values( renderObject.geometry.attributes ) );
 -
 -		for ( const attribute of renderObject.getAttributes() ) {
+-
+-			if ( currentAttributes.has( attribute ) === false ) {
 +		// node attributes can be shared with other render objects: release this object's owners
  
--			if ( currentAttributes.has( attribute ) === false ) {
--
 -				this.attributes.delete( this.backend.getBufferAttribute( attribute ) );
 -
 -			}
@@ -1066,6 +1066,18 @@ index 56cd17d29de6ab47a00c89b4fbdbfd5ff40dc561..2bf22ccc74e75e0795efa561684ad0a5
 +		this._updateBindings( this.getForRender( renderObject ), this.nodes.isSettled( renderObject ) );
  
  	}
+ 
+@@ -9177,9 +9342,9 @@ class Bindings extends DataMap {
+ 	 */
+ 	deleteForRender( renderObject ) {
+ 
+-		const bindings = renderObject.getBindings();
++		// an object that was never drawn has not retained its (shared) bind groups, so it releases none
+ 
+-		this._destroyBindings( bindings );
++		if ( this.get( renderObject ).initialized === true ) this._destroyBindings( renderObject.getBindings() );
+ 
+ 		this.delete( renderObject );
  
 @@ -9211,10 +9376,16 @@ class Bindings extends DataMap {
  
@@ -4315,7 +4327,7 @@ index 1e0237a48c974041a66fdff4ab745c33a800d676..2fda6605a914e66296015584752da0bd
  	 * Constructs a new batched mesh.
  	 *
 diff --git a/src/renderers/common/Bindings.js b/src/renderers/common/Bindings.js
-index 14ea2bb6c4866907fedb00a74100ad37a35ad7fe..036289abf03da3bd7e222cd0130695c641641e9a 100644
+index 14ea2bb6c4866907fedb00a74100ad37a35ad7fe..e70ed05876a73b1d04d72451b05eea6de860e62d 100644
 --- a/src/renderers/common/Bindings.js
 +++ b/src/renderers/common/Bindings.js
 @@ -235,7 +235,7 @@ class Bindings extends DataMap {
@@ -4326,6 +4338,18 @@ index 14ea2bb6c4866907fedb00a74100ad37a35ad7fe..036289abf03da3bd7e222cd0130695c6
 +		this._updateBindings( this.getForRender( renderObject ), this.nodes.isSettled( renderObject ) );
  
  	}
+ 
+@@ -299,9 +299,9 @@ class Bindings extends DataMap {
+ 	 */
+ 	deleteForRender( renderObject ) {
+ 
+-		const bindings = renderObject.getBindings();
++		// an object that was never drawn has not retained its (shared) bind groups, so it releases none
+ 
+-		this._destroyBindings( bindings );
++		if ( this.get( renderObject ).initialized === true ) this._destroyBindings( renderObject.getBindings() );
+ 
+ 		this.delete( renderObject );
  
 @@ -333,10 +333,16 @@ class Bindings extends DataMap {
  
