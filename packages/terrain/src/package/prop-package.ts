@@ -111,6 +111,13 @@ export function deferFarProps(
   );
 }
 
+function checkEntry(entry: IPropBucketEntry, kind: IPropBucketKind): void {
+  if (!KINDS.includes(kind))
+    throw Error(`Prop package: '${entry.bucket}' names unknown kind '${String(kind)}'.`);
+  if (!Number.isFinite(entry.reach) && entry.reach !== Number.POSITIVE_INFINITY)
+    throw Error(`Prop package: '${entry.placement.id}' has a non-finite reach.`);
+}
+
 interface IBucketAcc {
   readonly bucket: string;
   readonly later: boolean;
@@ -143,10 +150,7 @@ export function compilePropBuckets(
   const buckets = new Map<string, IBucketAcc>();
   for (const entry of entries) {
     const kind = entry.kind ?? DEFAULT_KIND;
-    if (!KINDS.includes(kind))
-      throw Error(`Prop package: '${entry.bucket}' names unknown kind '${String(kind)}'.`);
-    if (!Number.isFinite(entry.reach) && entry.reach !== Number.POSITIVE_INFINITY)
-      throw Error(`Prop package: '${entry.placement.id}' has a non-finite reach.`);
+    checkEntry(entry, kind);
     const seen = buckets.get(entry.bucket);
     if (seen === undefined)
       buckets.set(entry.bucket, {

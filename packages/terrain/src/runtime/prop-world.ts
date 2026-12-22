@@ -332,6 +332,15 @@ export async function loadSky(
   return Float32Array.from(new Uint8Array(await response.arrayBuffer()), (byte) => byte / 255);
 }
 
+/** A placement's drawn parts, and the one that stands on the ground: a trunk or a stone, else the first. */
+function standingParts(options: IPropWorldOptions, placement: IPlacement) {
+  const variant = `${placement.asset}:${options.variantOf(placement)}`;
+  const chosen = options.parts.get(variant);
+  const foot = chosen?.find((part) => part.role === "bark" || part.role === "stone") ?? chosen?.[0];
+  if (!chosen || !foot) throw new Error(`Prop asset '${variant}' has no parts`);
+  return { chosen, foot };
+}
+
 /**
  * Load the prop worlds, pose every record on the ground, and hand each bucket to `WorldCells`.
  *
@@ -427,6 +436,12 @@ export async function streamProps(options: IPropWorldOptions) {
   async function stage(
     buckets: readonly { plan: IPropBucketPackage; records: readonly IRecord[] }[],
   ): Promise<boolean> {
+    const before = worlds.length;
+    // Only this call's worlds: a later bucket that fails must not take the player's forest with it.
+    const abandon = (): false => {
+      for (const world of worlds.splice(before)) world.dispose();
+      return false;
+    };
     const total = buckets.reduce((sum, bucket) => sum + bucket.records.length, 0);
 
     // Pack each pose in record order before reusing the decomposition scratch.
@@ -452,11 +467,7 @@ export async function streamProps(options: IPropWorldOptions) {
         bucket.records.map((record) => ({ bucket: bucket.plan, record })),
       ),
       ({ bucket, record }) => {
-        const variant = `${record.placement.asset}:${options.variantOf(record.placement)}`;
-        const chosen = options.parts.get(variant);
-        const foot =
-          chosen?.find((part) => part.role === "bark" || part.role === "stone") ?? chosen?.[0];
-        if (!chosen || !foot) throw new Error(`Prop asset '${variant}' has no parts`);
+        const { chosen, foot } = standingParts(options, record.placement);
         // A record's own pose is the authored one, which the bake stored; a live placement the editor
         // edited carries its transform, and the pose steps that burial owns run on the authored one.
         const pose = preparePose(
@@ -508,10 +519,7 @@ export async function streamProps(options: IPropWorldOptions) {
 
     try {
       for (const [plan, { list, placements }] of grouped) {
-        if (!options.whileCurrent()) {
-          for (const world of worlds) world.dispose();
-          return false;
-        }
+        if (!options.whileCurrent()) return abandon();
         let minY = Number.POSITIVE_INFINITY;
         let maxY = Number.NEGATIVE_INFINITY;
         let maxReach = 0;
@@ -579,10 +587,8 @@ export async function streamProps(options: IPropWorldOptions) {
               lods,
             };
           }))
-        ) {
-          for (const world of worlds) world.dispose();
-          return false;
-        }
+        )
+          return abandon();
         const manifest: IWorldPackage = {
           version: 1,
           extent: plan.extent,
@@ -671,7 +677,7 @@ export async function streamProps(options: IPropWorldOptions) {
       currentBucket = "";
       progress(total, total);
     } catch (error) {
-      for (const world of worlds) world.dispose();
+      abandon();
       throw error;
     }
     return true;

@@ -1,4 +1,5 @@
 import { createAssetLoader } from "@threenative/core";
+import { WorldCells } from "@threenative/core/world";
 import { BoxGeometry, MeshBasicMaterial, Vector3 } from "three";
 import { expect, it, vi } from "vitest";
 import type { IPlacement } from "../src/core/types.js";
@@ -45,7 +46,12 @@ it("defers only records beyond their reach and the walking margin, and only in b
   expect(deferFarProps(endless, SPAWN).some((entry) => entry.later)).toBe(false);
 });
 
-it("fetches a later bucket only when asked, then streams it into the same report", async () => {
+async function meadowWorld(
+  run: (
+    streamed: NonNullable<Awaited<ReturnType<typeof streamProps>>>,
+    fetched: readonly string[],
+  ) => Promise<void>,
+): Promise<void> {
   const entries = meadow(400).map((entry, index) =>
     index < 100 ? entry : { ...entry, bucket: "later:local:false", later: true },
   );
@@ -87,6 +93,17 @@ it("fetches a later bucket only when asked, then streams it into the same report
       whileCurrent: () => true,
     });
     if (!streamed) throw new Error("cancelled");
+    await run(streamed, fetched);
+    streamed.dispose();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  }
+}
+
+it("fetches a later bucket only when asked, then streams it into the same report", async () => {
+  let added: readonly { readonly released: boolean }[] = [];
+  await meadowWorld(async (streamed, fetched) => {
     expect(streamed.byId.size).toBe(100);
     const later = await streamed.streamLater();
     expect(fetched.filter((name) => name.includes("later"))).toHaveLength(3);
@@ -94,12 +111,19 @@ it("fetches a later bucket only when asked, then streams it into the same report
     expect(later.instances).toHaveLength(300);
     expect(streamed.worlds).toHaveLength(2);
     expect(streamed.byId.size).toBe(400);
+    expect(streamed.worlds.every((world) => !world.released)).toBe(true);
     // Once: a second call adds nothing.
     expect((await streamed.streamLater()).worlds).toHaveLength(0);
-    streamed.dispose();
-    expect(later.worlds[0]?.released).toBe(true);
-  } finally {
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-  }
+    added = later.worlds;
+  });
+  expect(added.map((world) => world.released)).toEqual([true]);
+});
+
+it("keeps the world the player stands in when a later bucket fails", async () => {
+  await meadowWorld(async (streamed) => {
+    vi.spyOn(WorldCells, "load").mockRejectedValue(new Error("lost"));
+    await expect(streamed.streamLater()).rejects.toThrow("lost");
+    expect(streamed.worlds).toHaveLength(1);
+    expect(streamed.worlds[0]?.released).toBe(false);
+  });
 });
