@@ -42,10 +42,10 @@
     "width": 320,
     "height": 128,
     "adapter": {
-      "architecture": "gen-9",
+      "architecture": "turing",
       "description": "",
       "device": "",
-      "vendor": "intel"
+      "vendor": "nvidia"
     }
   }
 }

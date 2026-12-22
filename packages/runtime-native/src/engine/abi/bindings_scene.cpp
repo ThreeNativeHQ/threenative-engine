@@ -366,7 +366,23 @@ struct ModelLodState {
     Sphere worldSphere{};
     double maxScale = 1.0;
     bool worldValid = false;
+    // PRD-486: a rig's vertices follow its bones, so its sphere sits on one central bone. `local` is then that
+    // bone's place in the mesh's space at attach time, which answers while the GPU owns the bone's pose.
+    int rigBone = -1;
+    double rigRadius = 0;
 };
+
+// The rig's sphere from its central bone. Reads the bone's published world matrix only: `boneReachBounds` here
+// would run before the frame's world update and leave the renderer a stale box under the new pose version.
+bool rigLodSphere(const SkinnedMesh& rig, const ModelLodState& state, Sphere& out) {
+    const Skeleton* skeleton = rig.skeleton.get();
+    if (skeleton == nullptr || static_cast<std::size_t>(state.rigBone) >= skeleton->bones.size()) return false;
+    const Bone* bone = skeleton->bone(static_cast<std::size_t>(state.rigBone));
+    if (bone == nullptr || bone->hasDeferredTransformPublication()) return false;
+    out.center.setFromMatrixPosition(bone->matrixWorld);
+    out.radius = state.rigRadius * bone->matrixWorld.getMaxScaleOnAxis();
+    return true;
+}
 
 // The batched set core handed over last (`__tnModelLodMeshes`), in its order. The state it selects against is
 // captured here, so a frame's selection takes no map probe per mesh.
@@ -1812,6 +1828,15 @@ void registerObject3D(ClassBinding& b) {
         state.maxPixelError = number(a.at(2));
         state.hysteresis = number(a.at(3));
         state.current = static_cast<int>(number(a.at(4)));
+        if (a.size() > 6) {
+            auto* rig = dynamic_cast<SkinnedMesh*>(as<Object3D>(self));
+            state.rigBone = static_cast<int>(number(a.at(5)));
+            state.rigRadius = number(a.at(6));
+            if (rig == nullptr || state.rigBone < 0)
+                throw Unsupported{"__tnModelLodAttach takes a bone and its reach for a SkinnedMesh only"};
+            Sphere posed;
+            if (rigLodSphere(*rig, state, posed)) state.local = posed.applyMatrix4(Matrix4().copy(rig->matrixWorld).invert());
+        }
         modelLodOf(*as<Object3D>(self)) = std::move(state);
         return Value::undefined();
     };
@@ -1861,11 +1886,14 @@ void registerObject3D(ClassBinding& b) {
                 state.cachedRevision = mesh.revision();
                 state.worldValid = true;
             }
+            Sphere posed;
+            const bool onBone =
+                state.rigBone >= 0 && rigLodSphere(static_cast<const SkinnedMesh&>(mesh), state, posed);
             const int last = static_cast<int>(state.errors.size()) - 1;
             const double budgetPixels = state.maxPixelError / state.maxScale;
             int level = 0;
             if (budgetPixels > 0 && last >= 1) {
-                const Sphere& world = state.worldSphere;
+                const Sphere& world = onBone ? posed : state.worldSphere;
                 const double w = 1.0 / (m3 * world.center.x + m7 * world.center.y + m11 * world.center.z + m15);
                 const double nearestZ =
                     (m2 * world.center.x + m6 * world.center.y + m10 * world.center.z + m14) * w;
@@ -1877,7 +1905,6 @@ void registerObject3D(ClassBinding& b) {
                     double scale = 0;
                     bool haveScale = false;
                     int target = 0;
-                    double targetProjected = 0;
                     const int clampedCurrent =
                         static_cast<int>(std::min(std::max(static_cast<double>(state.current), 0.0),
                                                   static_cast<double>(last)));
@@ -1899,14 +1926,21 @@ void registerObject3D(ClassBinding& b) {
                         }
                         if (projected > budgetPixels) continue;
                         target = index;
-                        targetProjected = projected;
                         break;
                     }
                     if (target <= clampedCurrent) {
                         level = target;
                     } else {
+                        // As lod::selectLodLevel: the coarsest level under the hysteresis-adjusted budget. The
+                        // walk above resolved `scale` for `target`, and errors only shrink below it.
                         const double threshold = (1.0 - state.hysteresis) * budgetPixels;
-                        level = (targetProjected >= threshold) ? clampedCurrent : target;
+                        level = clampedCurrent;
+                        for (int index = target; index > clampedCurrent; index -= 1) {
+                            const double levelError = state.errors[static_cast<std::size_t>(index)];
+                            if ((levelError > 0 ? levelError * scale : 0) >= threshold) continue;
+                            level = index;
+                            break;
+                        }
                     }
                 }
             }

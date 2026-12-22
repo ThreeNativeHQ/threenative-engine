@@ -48,20 +48,20 @@
       "index": 5,
       "id": "scene",
       "kind": "pixels",
-      "value": "s:7364b56b02aa0e0d347f9a982461d9ad82e5964e648444b73901e0d4694ed05b",
-      "decimal": "7364b56b02aa0e0d347f9a982461d9ad82e5964e648444b73901e0d4694ed05b"
+      "value": "s:2f4cf1b24db4842c597beca98952285db834bd5a6869555d23c3d3adc2fcd971",
+      "decimal": "2f4cf1b24db4842c597beca98952285db834bd5a6869555d23c3d3adc2fcd971"
     }
   ],
   "render": {
     "png": "gltf-lights-cameras.png",
-    "pngSha256": "7364b56b02aa0e0d347f9a982461d9ad82e5964e648444b73901e0d4694ed05b",
+    "pngSha256": "2f4cf1b24db4842c597beca98952285db834bd5a6869555d23c3d3adc2fcd971",
     "width": 320,
     "height": 240,
     "adapter": {
-      "architecture": "gen-9",
+      "architecture": "turing",
       "description": "",
       "device": "",
-      "vendor": "intel"
+      "vendor": "nvidia"
     }
   }
 }

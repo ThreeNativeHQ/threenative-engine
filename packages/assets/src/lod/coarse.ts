@@ -71,8 +71,12 @@ function coarseIndices(primitive: Primitive, chain: DiscreteLod): Accessor | und
   return undefined;
 }
 
-/** The coarse copy, or undefined when no primitive carries a chain. Textures keep their order. */
+/**
+ * The coarse copy, or undefined when no primitive carries a chain. Textures keep their order. A rig
+ * gets none: a player binds clips, attachments and bone edits to the nodes that arrive first.
+ */
 export async function coarseDocument(document: Document): Promise<Document | undefined> {
+  if (document.getRoot().listSkins().length > 0) return undefined;
   const coarse = cloneDocument(document);
   let chained = 0;
   for (const mesh of coarse.getRoot().listMeshes())

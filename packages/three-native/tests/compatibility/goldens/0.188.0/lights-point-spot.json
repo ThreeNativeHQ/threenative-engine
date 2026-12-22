@@ -40,20 +40,20 @@
       "index": 4,
       "id": "scene",
       "kind": "pixels",
-      "value": "s:4c4e9ac8750add860a22a632a7aa8c5503cd011beb08af0d0635f4e9966820bd",
-      "decimal": "4c4e9ac8750add860a22a632a7aa8c5503cd011beb08af0d0635f4e9966820bd"
+      "value": "s:d324b661cfae23f34108dbd2dec2158cea1483af52fa4b15bd22b2bba7747c7f",
+      "decimal": "d324b661cfae23f34108dbd2dec2158cea1483af52fa4b15bd22b2bba7747c7f"
     }
   ],
   "render": {
     "png": "lights-point-spot.png",
-    "pngSha256": "4c4e9ac8750add860a22a632a7aa8c5503cd011beb08af0d0635f4e9966820bd",
+    "pngSha256": "d324b661cfae23f34108dbd2dec2158cea1483af52fa4b15bd22b2bba7747c7f",
     "width": 320,
     "height": 240,
     "adapter": {
-      "architecture": "gen-9",
+      "architecture": "turing",
       "description": "",
       "device": "",
-      "vendor": "intel"
+      "vendor": "nvidia"
     }
   }
 }
