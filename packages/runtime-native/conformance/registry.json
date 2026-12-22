@@ -2335,23 +2335,6 @@
       "required": true
     },
     {
-      "id": "local-exposure-compute",
-      "title": "local exposure's compute grid and gain match the raster grid and gain",
-      "category": "rendering",
-      "status": "implemented",
-      "scene": "conformance/scenes/shared/local-exposure-compute.js",
-      "captureFrames": 2,
-      "browserRecipe": "webgpu",
-      "requiresHardwareAdapter": true,
-      "tolerance": {
-        "channelRounding": 1,
-        "pixelMismatchRatio": 0.01,
-        "perceptualDeltaE": 3
-      },
-      "desktopGate": true,
-      "required": true
-    },
-    {
       "id": "material-custom-blending",
       "title": "CustomBlending, separate alpha state and premultipliedAlpha blend modes",
       "category": "webgpu-tsl",

@@ -82,7 +82,7 @@ Compare arms from one code state, at least three pairs in alternating order. Rec
 | --- | --- | --- | --- |
 | Skinned LOD | The ledger of PRD-486 | As PRD-486 states | Phase 1 |
 | Smaller history | `TraaPass` in the owned engine | `RGBA16Float` history, kept only where the adapter lacks the format | Phase 2 |
-| Compute exposure grid | `setupPost` → `packages/core/src/look/world-environment.ts` → `local-exposure.ts` | The row and grid raster passes, kept only as the no-compute fallback | Phase 3 |
+| Compute exposure grid | None: reverted | The row and grid raster passes stay | Phase 3 |
 
 ## Execution Phases
 
@@ -99,10 +99,10 @@ Compare arms from one code state, at least three pairs in alternating order. Rec
 - [ ] The resolve costs at least 1 ms less on Iris Xe with a NEUTRAL or IMPROVEMENT judge verdict, or PRD-756 Phase 2 is `DEFERRED` with the number. proof: `?tnGpuPasses=1`, three pairs, recorded in PRD-756
 
 #### Phase 3: Local exposure builds its grid in compute
-**Status:** IN PROGRESS
+**Status:** DONE, reverted under its stop rule
 **Files:** `packages/core/src/look/local-exposure.ts`, a facade binding in `packages/three-native/` only if `atomicAdd` does not fit, `packages/core/__tests__/local-exposure-compute.spec.ts` (new), one conformance case
-- [x] The compute grid matches the raster grid within float tolerance on web and native desktop, and a renderer without compute reports and uses the raster path. proof: red-green `pnpm exec vitest run packages/core/__tests__/local-exposure-compute.spec.ts`, then `pnpm parity --only-tests local-exposure-compute` — 2026-12-21: the spec went red (3 of 4) then green (4 of 4). The conformance scene passes in Chromium on Iris Xe and on the owned desktop player on RTX 2080: largest grid error 0.0029, largest gain error 1.4e-6, all 230,400 samples counted. The desktop row passes against the Iris Xe web capture with no pixel more than one 8-bit step apart. A 1% weight error fails it. The scene ran through the lane scripts, not through `pnpm parity`, because the browser and the native host are on two machines.
-- [ ] The local exposure chain costs at least 0.5 ms less GPU time on Iris Xe, with a NEUTRAL or IMPROVEMENT judge verdict. proof: `?tnGpuPasses=1`, three pairs, and the judge sheets on the PR
+- [x] The compute grid matches the raster grid within float tolerance on web and native desktop, and a renderer without compute reports and uses the raster path. proof: red-green `pnpm exec vitest run packages/core/__tests__/local-exposure-compute.spec.ts`, then `pnpm parity --only-tests local-exposure-compute` — 2026-12-21: the spec went red (3 of 4) then green (4 of 4). The conformance scene passes in Chromium on Iris Xe and on the owned desktop player on RTX 2080: largest grid error 0.0029, largest gain error 1.4e-6, all 230,400 samples counted. The desktop row passes against the Iris Xe web capture with no pixel more than one 8-bit step apart. A 1% weight error fails it. The scene ran through the lane scripts, not through `pnpm parity`, because the browser and the native host are on two machines. The kernel, its spec and its scene left the branch with the revert; commits `564d1f5dcf`, `7088bf6d7a` and `442c447d16` hold them.
+- [x] The local exposure chain costs at least 0.5 ms less GPU time on Iris Xe with a NEUTRAL or IMPROVEMENT judge verdict, or the work is reverted with the number. proof: `?tnGpuPasses=1`, three pairs, and the judge sheets on the PR — 2026-12-22: **REVERTED, 0.32 ms saved.** Hop Garden `medium`, 1920×1080, Iris Xe (`intel / gen-12lp`), four pairs in alternating order, load under 4. The two raster grid passes cost 0.367 + 0.051 = 0.418 ms (spread 0.02). The compute grid costs 0.100 ms (spread 0.007). All GPU passes together cost 22.66 ms before and 22.51 ms after, inside the run-to-run spread. No visual judge ran, because the code did not stay.
 
 ## Decisions
 
@@ -113,3 +113,4 @@ Compare arms from one code state, at least three pairs in alternating order. Rec
 - 2026-12-21 (agent): the crowd scene lives in `examples/auto-lod` (`?crowdLod`, and `src/crowd-lod.ts` as the native entry), not in `examples/skinned-crowd`. That example already cooks models with baked detail levels.
 - 2026-12-21 (agent): the crowd playtest found two defects that predate this chain, and both are fixed here. The owned desktop player read no baked chain, so static props and characters both drew LOD0. The level selector fell back to the current level when only the coarsest level was marginal, so 5 of 32 crowd rows held LOD0 at 90 to 107 m. The desktop crowd now draws 1,290,912 of 3,518,464 triangles (37%).
 - 2026-12-21 (agent): follow-up, not fixed here. Mesh quantization moves a rigid model's scale into its node, and the runtime then multiplies the baked error by that scale again. Models larger than 2 m keep too much detail and smaller ones lose too much. `lod-far-desktop.playtest.json` shows it: the hull passes at 368 triangles, and the cards stay at 2,400 because their error reads 0.87 px where 0.77 px is correct. Skinned models are not affected. The correction moves the detail of every quantized prop, so it needs its own change and judge.
+- 2026-12-22 (agent): Phase 3 is reverted under its stop rule. The estimate came from PRD-741, where the grid passes cost 1.28 ms. They cost 0.42 ms now, so even a free grid could not save 0.5 ms. The Phase 3 cost box now names the revert as an outcome, as the stop rule in the step table already did.

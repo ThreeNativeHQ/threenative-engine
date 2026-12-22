@@ -93,11 +93,7 @@ import {
   resolveColorGrade,
 } from "./filmic-tone-mapping.js";
 import { cacheFallback, giCache } from "./gi-registry.js";
-import {
-  type LocalExposureGridPath,
-  LocalExposureNode,
-  localExposureGridPath,
-} from "./local-exposure.js";
+import { LocalExposureNode } from "./local-exposure.js";
 import { lookDiagnostics } from "./look-diagnostics.js";
 import { motionBlur } from "./motion-blur.js";
 import { qualityPreset } from "./quality.js";
@@ -859,7 +855,6 @@ type UnsetOptions =
 
 export class WorldEnvironment {
   // The picked options stay optional: unset, each one keeps the engine's own value.
-  #localExposureGrid: LocalExposureGridPath | undefined;
   readonly #options: Required<Omit<IWorldEnvironmentOptions, UnsetOptions>> &
     Pick<IWorldEnvironmentOptions, UnsetOptions>;
 
@@ -1247,13 +1242,8 @@ export class WorldEnvironment {
     // Harness: Unreal's local exposure (ladder layer L9). It acts on the exposed frame, so with the meter
     // off it measures against the fixed exposure, as Unreal's does with r.DefaultFeature.AutoExposure 0.
     const localExposure = options.localExposureEnabled
-      ? new LocalExposureNode(
-          colour,
-          exposure?.exposureNode ?? float(options.exposure),
-          localExposureGridPath(raw),
-        )
+      ? new LocalExposureNode(colour, exposure?.exposureNode ?? float(options.exposure))
       : undefined;
-    this.#localExposureGrid = localExposure?.gridPath;
     // The frame's exposure multiplier. Every chain stage reads pre-exposed light, as Lumen's passes do.
     const gain = exposure === undefined ? float(options.exposure) : exposure.exposureNode;
     const frameGain = localExposure === undefined ? gain : gain.mul(localExposure.gainNode);
@@ -2161,7 +2151,6 @@ export class WorldEnvironment {
         exposure: options.exposure,
         finalGatherMethod: options.finalGatherMethod,
         localExposure: options.localExposureEnabled,
-        localExposureGrid: this.#localExposureGrid,
         marker: "TN_WORLD_ENVIRONMENT",
         screenSpaceAA: options.screenSpaceAA,
         temporalAA: options.temporalAA,
