@@ -174,6 +174,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The web HUD no longer measures every `data-tn-interactive` element after each DOM change, or on every
+  frame while a CSS animation loops. Only a native host reads those rectangles, so on the web
+  `publishHitRegions` now measures once at mount and when `refresh()` is called.
 - An object that waits hidden no longer has its shadow LOD chain built a second time. The hidden precache kept
   a cache of its own, so the engine simplified each mesh again in a match frame; both now share one cache.
 - A new copy of a rigged model no longer makes the engine read every vertex again. The bounds of a skinned
