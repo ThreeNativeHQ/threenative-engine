@@ -20,7 +20,7 @@ function transport(maxQueries = 32) {
   let rejectMap: ((error: Error) => void) | undefined;
   const times = new BigUint64Array(maxQueries);
   const result = {
-    mapState: "unmapped",
+    mapState: "unmapped" as "mapped" | "pending" | "unmapped",
     mapAsync: () => {
       result.mapState = "pending";
       return new Promise<void>((resolve, reject) => {
@@ -37,7 +37,7 @@ function transport(maxQueries = 32) {
   const device = {
     createQuerySet: () => ({ destroy: () => undefined }),
     createBuffer: ({ label }: { label: string }) =>
-      label.includes("result") ? result : { destroy: () => undefined },
+      label.includes("result") ? result : { ...result },
     createCommandEncoder: () => ({
       resolveQuerySet: () => undefined,
       copyBufferToBuffer: () => undefined,
