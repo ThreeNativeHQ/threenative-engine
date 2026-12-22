@@ -24,20 +24,20 @@
       "index": 2,
       "id": "scene",
       "kind": "pixels",
-      "value": "s:6188a14b0e227a48ee3be5e42d28949d5d21a60d8875d8bfec0869141e87c424",
-      "decimal": "6188a14b0e227a48ee3be5e42d28949d5d21a60d8875d8bfec0869141e87c424"
+      "value": "s:f2245a103bfae6ff23321d1c05c2047ec67fa0956f90da13a81cb74bce063068",
+      "decimal": "f2245a103bfae6ff23321d1c05c2047ec67fa0956f90da13a81cb74bce063068"
     }
   ],
   "render": {
     "png": "gltf-model-doorway.png",
-    "pngSha256": "6188a14b0e227a48ee3be5e42d28949d5d21a60d8875d8bfec0869141e87c424",
+    "pngSha256": "f2245a103bfae6ff23321d1c05c2047ec67fa0956f90da13a81cb74bce063068",
     "width": 320,
     "height": 240,
     "adapter": {
-      "architecture": "gen-9",
+      "architecture": "turing",
       "description": "",
       "device": "",
-      "vendor": "intel"
+      "vendor": "nvidia"
     }
   }
 }

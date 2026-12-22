@@ -56,20 +56,20 @@
       "index": 6,
       "id": "scene",
       "kind": "pixels",
-      "value": "s:0603e2fa69bfc986c32125bf859a6077c357b69d57a2df926f8b95087be82337",
-      "decimal": "0603e2fa69bfc986c32125bf859a6077c357b69d57a2df926f8b95087be82337"
+      "value": "s:f6f02afb4b0682f78f1319dc3282c482afc8e8114453762eb8890b8e4f7d606f",
+      "decimal": "f6f02afb4b0682f78f1319dc3282c482afc8e8114453762eb8890b8e4f7d606f"
     }
   ],
   "render": {
     "png": "materials-lambert.png",
-    "pngSha256": "0603e2fa69bfc986c32125bf859a6077c357b69d57a2df926f8b95087be82337",
+    "pngSha256": "f6f02afb4b0682f78f1319dc3282c482afc8e8114453762eb8890b8e4f7d606f",
     "width": 320,
     "height": 240,
     "adapter": {
-      "architecture": "gen-9",
+      "architecture": "turing",
       "description": "",
       "device": "",
-      "vendor": "intel"
+      "vendor": "nvidia"
     }
   }
 }

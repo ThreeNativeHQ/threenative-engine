@@ -32,20 +32,20 @@
       "index": 3,
       "id": "scene",
       "kind": "pixels",
-      "value": "s:8a2fe897c598de2a9aa33bda823fd394e00b1258550665656cd1b3d45220a49c",
-      "decimal": "8a2fe897c598de2a9aa33bda823fd394e00b1258550665656cd1b3d45220a49c"
+      "value": "s:5aaaeca49aa6b82203fbfef0ddf6a97787167278ddeea7f2b88bead0d0463717",
+      "decimal": "5aaaeca49aa6b82203fbfef0ddf6a97787167278ddeea7f2b88bead0d0463717"
     }
   ],
   "render": {
     "png": "shadows-point.png",
-    "pngSha256": "8a2fe897c598de2a9aa33bda823fd394e00b1258550665656cd1b3d45220a49c",
+    "pngSha256": "5aaaeca49aa6b82203fbfef0ddf6a97787167278ddeea7f2b88bead0d0463717",
     "width": 320,
     "height": 240,
     "adapter": {
-      "architecture": "gen-9",
+      "architecture": "turing",
       "description": "",
       "device": "",
-      "vendor": "intel"
+      "vendor": "nvidia"
     }
   }
 }

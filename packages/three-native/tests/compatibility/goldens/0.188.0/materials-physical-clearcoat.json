@@ -56,20 +56,20 @@
       "index": 6,
       "id": "scene",
       "kind": "pixels",
-      "value": "s:e3d1adcdbb3d5b9689b40b3bff1a45d6794adef6ba4495665426328ef4b8d8b5",
-      "decimal": "e3d1adcdbb3d5b9689b40b3bff1a45d6794adef6ba4495665426328ef4b8d8b5"
+      "value": "s:65809d6f861b6b1fad8970818ffd2d31497b2d64b8dae55281a3e30a0dd73006",
+      "decimal": "65809d6f861b6b1fad8970818ffd2d31497b2d64b8dae55281a3e30a0dd73006"
     }
   ],
   "render": {
     "png": "materials-physical-clearcoat.png",
-    "pngSha256": "e3d1adcdbb3d5b9689b40b3bff1a45d6794adef6ba4495665426328ef4b8d8b5",
+    "pngSha256": "65809d6f861b6b1fad8970818ffd2d31497b2d64b8dae55281a3e30a0dd73006",
     "width": 320,
     "height": 240,
     "adapter": {
-      "architecture": "gen-9",
+      "architecture": "turing",
       "description": "",
       "device": "",
-      "vendor": "intel"
+      "vendor": "nvidia"
     }
   }
 }

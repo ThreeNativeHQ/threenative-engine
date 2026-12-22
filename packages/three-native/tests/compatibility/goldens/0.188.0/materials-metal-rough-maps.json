@@ -16,20 +16,20 @@
       "index": 1,
       "id": "scene",
       "kind": "pixels",
-      "value": "s:55209456290ead516326364c3c8f7caba13102fb965eae28aaa532eeb7907efe",
-      "decimal": "55209456290ead516326364c3c8f7caba13102fb965eae28aaa532eeb7907efe"
+      "value": "s:20afd5cbb29841cfef666eb57a2b7953e2469beca094ae42f48373e50f1e8e80",
+      "decimal": "20afd5cbb29841cfef666eb57a2b7953e2469beca094ae42f48373e50f1e8e80"
     }
   ],
   "render": {
     "png": "materials-metal-rough-maps.png",
-    "pngSha256": "55209456290ead516326364c3c8f7caba13102fb965eae28aaa532eeb7907efe",
+    "pngSha256": "20afd5cbb29841cfef666eb57a2b7953e2469beca094ae42f48373e50f1e8e80",
     "width": 320,
     "height": 240,
     "adapter": {
-      "architecture": "gen-9",
+      "architecture": "turing",
       "description": "",
       "device": "",
-      "vendor": "intel"
+      "vendor": "nvidia"
     }
   }
 }
