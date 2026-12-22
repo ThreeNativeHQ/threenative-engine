@@ -128,7 +128,15 @@ The phases touch different systems, so separate lanes can build them at the same
 
   The held warm-up took 3.0 to 3.2 s on the RTX in all four traced loads (two per arm, unlimited link): one main-thread task of 1.4 to 1.8 s first, then a wait of about 1.1 to 1.6 s for the last 50 to 57 asynchronous pipelines. On Iris Xe it reached its cap of about 5 s.
 
-  Visual judge, 2026-12-22, fresh read-only agent, five views, two loads per arm: **REGRESSION**. Four views are NEUTRAL. At view `v1` the near grass is brighter and fuller: mean RGB rows 500 to 620 went from (46, 69, 19) to (58, 89, 27), the same in both loads. The settled instance counts match, so no plant is missing or added by count. The cause is open. The suspect is the scatter that now streams after the reveal (`later:local:false`), because that view draws from it. The load gain does not count until this view is NEUTRAL.
+  Visual judge, 2026-12-22, fresh read-only agent, five views, two loads per arm: **REGRESSION**. Four views are NEUTRAL. At view `v1` the near grass is brighter and fuller: mean RGB rows 500 to 620 went from (46, 69, 19) to (58, 89, 27), the same in both loads. The settled instance counts match, so no plant is missing or added by count. The load gain of that build does not count.
+
+  Cause, proven on Iris Xe: the renderer converts alpha-tested foliage to alpha-to-coverage only during the warm-up. The props that now stream later arrived after it, so their grass kept hard edges. One flag in the built bundle restored the old brightness in 14 of 14 shots (68 to 69, old build 68, broken build 88).
+
+  An engine-wide fix (`d695e5fdc5`) was judged **REGRESSION** at `v4`: it also softened grass that has always arrived late, and bright-green pixels on the front hill fell from 31.9% to 18.7%. It is reverted. The replacement (`a9b76c830d`) changes only the props that this PRD split off.
+
+  Second defect in the same split, fixed in `56187a6a38`: after a jump to `v1` 3 s after the reveal, the grass was complete after 14 and 17 s before the split and up to 40 s after it. It is now complete after 9 s in both loads.
+
+  Visual judge, 2026-12-22, build `a9b76c830d`, fresh read-only agent, Iris Xe, five views, two loads per arm, 25 s settle: **NEUTRAL** in all five views, confidence medium. The sky is not visibly softer. Stills do not cover shimmer, pop-in or the first 25 s. Run-to-run difference is larger in the new build (for example 6.4 against 2.8 at `v1`), on moving foliage. The judge suspects the wind phase, unverified.
 - [ ] The largest term is cut in the PRD that owns it: startup holds in PRD-998, bytes before reveal in PRD-745, boot order in PRD-962. proof: the box of that PRD, and the same table measured again
 
 ## Decisions
@@ -137,4 +145,6 @@ The phases touch different systems, so separate lanes can build them at the same
 - 2026-12-21 (agent): occlusion culling is the last route in Gate 1, not the plan. PRD-489 measured it as too small in Machinefall.
 - 2026-12-21 (agent, proposed): the bars are 2 ms (AC-1), 1.5 ms (Gate 2) and 40% (AC-3). The 40% bar sits under the 57% that the laptop image probe reached. João can change them.
 - 2026-12-22 (João): "do it here". The Phase 3 and Gate 2 runs may use the desktop RTX 2080. The Debian proofs named in AC-1 to AC-3 stay as written.
+- 2026-12-22 (João): finish the runs on the laptops. The desktop runs stay paused.
+- 2026-12-22 (agent): the engine still draws every cutout that arrives after the warm-up with hard edges, while the same material present at startup is soft. A general fix changes how shipped games look, so it needs its own PRD and visual review. This PRD fixes only the props it split.
 - 2026-12-21 (agent, proposed): do the phases in the order 1, 2, 3 when only one lane is free.
