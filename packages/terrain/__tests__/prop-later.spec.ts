@@ -1,6 +1,6 @@
 import { createAssetLoader } from "@threenative/core";
 import { WorldCells } from "@threenative/core/world";
-import { BoxGeometry, MeshBasicMaterial, Vector3 } from "three";
+import { BoxGeometry, type Material, Mesh, MeshBasicMaterial, Vector3 } from "three";
 import { expect, it, vi } from "vitest";
 import type { IPlacement } from "../src/core/types.js";
 import {
@@ -64,7 +64,7 @@ async function meadowWorld(
     fetched.push(name);
     return new Response((name === "test.props.json" ? manifest : files[name]) as BodyInit);
   });
-  const material = new MeshBasicMaterial();
+  const material = new MeshBasicMaterial({ alphaTest: 0.5 });
   try {
     const pkg = await loadPropPackage(assets, "test");
     expect(fetched.filter((name) => name.includes("later"))).toEqual([]);
@@ -125,5 +125,30 @@ it("keeps the world the player stands in when a later bucket fails", async () =>
     await expect(streamed.streamLater()).rejects.toThrow("lost");
     expect(streamed.worlds).toHaveLength(1);
     expect(streamed.worlds[0]?.released).toBe(false);
+  });
+});
+
+// Late grass that shared the spawn half's surface drew hard-edged and brighter: the renderer had
+// already converted the spawn half's copies at warm-up (PRD-1027).
+it("gives the late half its own cutout surfaces, so a game can match the warmed-up half", async () => {
+  const load = vi.spyOn(WorldCells, "load");
+  await meadowWorld(async (streamed) => {
+    const { cutouts } = await streamed.streamLater();
+    const drawn = await Promise.all(
+      load.mock.calls.map(async ([init]) => {
+        let found: unknown;
+        (await init.loadModel?.("grass:0/0.glb"))?.traverse((node) => {
+          if (node instanceof Mesh) found = node.material;
+        });
+        return found as Material;
+      }),
+    );
+    expect(cutouts).toHaveLength(1);
+    expect(drawn).toHaveLength(2);
+    expect(drawn[1]).toBe(cutouts[0]);
+    expect(drawn[0]).not.toBe(cutouts[0]);
+    expect(cutouts[0]?.alphaTest).toBe(0.5);
+    if (cutouts[0]) cutouts[0].alphaToCoverage = true;
+    expect(drawn[0]?.alphaToCoverage).toBe(false);
   });
 });

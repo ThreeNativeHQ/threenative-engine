@@ -191,6 +191,20 @@ function standMaterial(
   return shaded;
 }
 
+/** The late half's own copy of a cutout surface, so its coverage can follow the half the warm-up saw. */
+function lateCutout(source: Material, copies: Map<Material, Material>): Material {
+  if (!(source.alphaTest > 0) || source.transparent || source.alphaHash || source.alphaToCoverage)
+    return source;
+  let copy = copies.get(source);
+  if (!copy) {
+    copy = source.clone();
+    // NodeMaterial.copy skips the inherited alphaTest accessor.
+    copy.alphaTest = source.alphaTest;
+    copies.set(source, copy);
+  }
+  return copy;
+}
+
 /**
  * Keep WorldCells' changed caster bounds when forwarding to the existing shadow renderer.
  *
@@ -358,6 +372,7 @@ export async function streamProps(options: IPropWorldOptions) {
   if (!options.whileCurrent()) return undefined;
   let compileSlices = 0;
   const worlds: WorldCells[] = [];
+  const cutouts = new Map<Material, Material>();
   const warmed = new Set<WorldCells>();
   let phase: IPropPreparationProgress["phase"] = "grounding";
   let currentBucket = "";
@@ -550,7 +565,8 @@ export async function streamProps(options: IPropWorldOptions) {
             for (const level of levels) {
               const group = new Group();
               for (const part of shape.parts.filter((part) => (part.level ?? 0) === level)) {
-                const own = part.material ?? options.materials[part.role] ?? options.surface;
+                const source = part.material ?? options.materials[part.role] ?? options.surface;
+                const own = plan.later ? lateCutout(source, cutouts) : source;
                 const mesh = new Mesh(
                   part.geometry,
                   options.standShade && gate
@@ -692,13 +708,18 @@ export async function streamProps(options: IPropWorldOptions) {
   let laterStarted = false;
   /**
    * Fetches, grounds and loads the buckets the spawn view cannot draw. Call it once, when the spawn
-   * cells stand; behind the curtain its slices take idle time, in play the frame loop paces them. Resolves with the new worlds and what stands in them.
+   * cells stand; behind the curtain its slices take idle time, in play the frame loop paces them.
+   *
+   * `cutouts` are the late worlds' own alpha-tested surfaces. A renderer puts the cutouts it warms up
+   * on the coverage mask, and these arrive after it: where `renderer.alphaAntialiasing().applied`,
+   * set their `alphaToCoverage` before the worlds join, or the two halves of one meadow differ. Resolves with the new worlds and what stands in them.
    */
   async function streamLater(): Promise<{
     readonly worlds: readonly WorldCells[];
     readonly instances: readonly IPropInstance[];
+    readonly cutouts: readonly Material[];
   }> {
-    const nothing = { instances: [], worlds: [] };
+    const nothing = { cutouts: [], instances: [], worlds: [] };
     if (laterStarted || options.package?.later === undefined) return nothing;
     laterStarted = true;
     const before = worlds.length;
@@ -711,6 +732,7 @@ export async function streamProps(options: IPropWorldOptions) {
     }
     if (!(await stage(staged))) return nothing;
     return {
+      cutouts: [...cutouts.values()],
       instances: staged.flatMap(({ records }) =>
         records.map(({ placement }) => byId.get(placement.id) as IPropInstance),
       ),
@@ -766,6 +788,7 @@ export async function streamProps(options: IPropWorldOptions) {
     },
     dispose() {
       for (const world of worlds) world.dispose();
+      for (const cutout of cutouts.values()) cutout.dispose();
       byId.clear();
     },
   };

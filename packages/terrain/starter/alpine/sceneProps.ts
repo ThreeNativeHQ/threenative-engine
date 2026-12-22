@@ -507,6 +507,9 @@ export function createMeadow(options: IMeadowOptions): IMeadow {
         ])
           .then(async ([later]) => {
             if (released()) return;
+            // The renderer softened the cutout edges it warmed up; the late half of a meadow matches.
+            if (ctx.renderer.alphaAntialiasing?.().applied)
+              for (const cutout of later.cutouts) cutout.alphaToCoverage = true;
             for (const stream of later.worlds) ctx.add(stream);
             const solids: ReturnType<typeof solidOf> = [];
             await addInSlices(later.instances, (instance) => solids.push(...solidOf(instance)));
