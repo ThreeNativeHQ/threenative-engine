@@ -547,7 +547,7 @@ bool Mesh::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {
     }
     return true;
 }
-// three r185 Line.raycast and its checkIntersection: the bounding sphere grown by the threshold, then
+// three r188 Line.raycast and its checkIntersection: the bounding sphere grown by the threshold, then
 // every segment (LineSegments steps by two) within the threshold scaled to the line's local space.
 bool Line::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {
     if (!geometry) return true;
@@ -562,7 +562,8 @@ bool Line::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {
     inverse.copy(matrixWorld).invert();
     Ray local;
     local.copy(caster.ray).applyMatrix4(inverse);
-    const double localThreshold = caster.lineThreshold / ((scale.x + scale.y + scale.z) / 3);
+    // r188 scales the threshold by the world matrix (three 0.188.0: src/objects/Line.js:214).
+    const double localThreshold = caster.lineThreshold / matrixWorld.getMaxScaleOnAxis();
     const double localThresholdSq = localThreshold * localThreshold;
     const auto check = [&](uint64_t a, uint64_t b, uint64_t i) {
         const Vector3 start = attribute(*position, a), end = attribute(*position, b);
@@ -595,7 +596,7 @@ bool Line::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {
     return true;
 }
 
-// three r187 Points.raycast and testPoint: the bounding sphere grown by the threshold, then
+// three r188 Points.raycast and testPoint: the bounding sphere grown by the threshold, then
 // each point within the threshold scaled to the point cloud's local space.
 bool Points::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {
     if (!geometry) return true;
@@ -612,7 +613,8 @@ bool Points::raycast(const Raycaster& caster, std::vector<Intersection>& hits) {
     inverse.copy(matrixWorld).invert();
     Ray local;
     local.copy(caster.ray).applyMatrix4(inverse);
-    const double localThreshold = threshold / ((scale.x + scale.y + scale.z) / 3);
+    // r188 scales the threshold by the world matrix (three 0.188.0: src/objects/Points.js:152).
+    const double localThreshold = threshold / matrixWorld.getMaxScaleOnAxis();
     const double localThresholdSq = localThreshold * localThreshold;
     const auto testPoint = [&](uint64_t a) {
         const Vector3 point = attribute(*position, a);

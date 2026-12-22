@@ -1019,11 +1019,16 @@ export class WorldEnvironment {
       if (!options.denoiseEnabled) return node;
       let result = node;
       for (let pass = 0; pass < options.giDenoisePasses; pass += 1) {
-        const filter = denoise(result, depth(), normal(), view) as unknown as {
+        // three r188 takes the guides as options and its SVGF filter has no per-pass `index`.
+        const filter = denoise(result, {
+          depth: depth(),
+          normal: normal(),
+          camera: view,
+        }) as unknown as {
           gpuStage?: string;
-          index: { value: number };
+          index?: { value: number };
         };
-        filter.index.value = pass;
+        if (filter.index) filter.index.value = pass;
         // The owned engine times the gather's denoise with the gather (`GI_STAGES`); three ignores the property.
         if (options.ssgiTimedPass === undefined || options.ssgiTimedPass === "denoise")
           filter.gpuStage = "SSGI";
@@ -1246,11 +1251,21 @@ export class WorldEnvironment {
           // which is exactly the "not smooth" a player notices first.
           const filter =
             options.denoiseEnabled && options.gtaoDenoiseRadius !== 0
-              ? denoise(source as unknown as TextureNode, depth(), normal(), view)
+              ? denoise(source as unknown as TextureNode, {
+                  depth: depth(),
+                  normal: normal(),
+                  camera: view,
+                })
               : undefined;
-          if (filter && options.gtaoDenoiseRadius !== undefined)
-            (filter as unknown as { radius: { value: number } }).radius.value =
-              options.gtaoDenoiseRadius;
+          const filterRadius = (filter as unknown as { radius?: { value: number } } | undefined)
+            ?.radius;
+          if (filter && options.gtaoDenoiseRadius !== undefined) {
+            if (filterRadius) filterRadius.value = options.gtaoDenoiseRadius;
+            else
+              console.warn(
+                `TN_DENOISE_RADIUS_UNSUPPORTED: this engine's denoise has no radius; gtaoDenoiseRadius ${options.gtaoDenoiseRadius} is not applied`,
+              );
+          }
           if (filter && resolutionSubrect) {
             const denoiser = filter as unknown as {
               textureNode: TextureNode;
@@ -1383,7 +1398,8 @@ export class WorldEnvironment {
           // silhouettes the depth term owns. Denoise before the floor: the floor's
           // subtraction amplifies relative noise on near-floor values.
           let shaft: ChainNode = convertToTexture(shafts);
-          if (options.denoiseEnabled) shaft = denoised(denoise(shaft, depth(), normal(), view));
+          if (options.denoiseEnabled)
+            shaft = denoised(denoise(shaft, { depth: depth(), normal: normal(), camera: view }));
           // Floor, then scale, then tint. The floor is what turns this from a whole-frame
           // brightener into a shaft renderer; the tint by the light's own colour is what
           // stops a warm sun throwing a white beam.

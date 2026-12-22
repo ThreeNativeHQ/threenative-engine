@@ -8,13 +8,8 @@ vi.mock("three/addons/tsl/display/DenoiseNode.js", async (actual) => {
   const real = await actual<typeof import("three/addons/tsl/display/DenoiseNode.js")>();
   return {
     ...real,
-    denoise: (
-      _input: unknown,
-      _depth: unknown,
-      _normal: unknown,
-      _camera: unknown,
-      ssgiInput?: number,
-    ) => {
+    // r188's denoise(node, options): the owned engine reads `ssgiInput` from the options.
+    denoise: (_input: unknown, { ssgiInput }: { ssgiInput?: number } = {}) => {
       const node = Object.assign(vec4(0), { index: { value: 0 }, radius: { value: 0 }, ssgiInput });
       filters.push(node);
       return node;

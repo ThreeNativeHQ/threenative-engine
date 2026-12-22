@@ -453,7 +453,6 @@ Vector3& SkinnedMesh::applyBoneTransform(uint64_t index, Vector3& target) const 
     Vector4 base(target.x, target.y, target.z, 1), vertex;
     base.applyMatrix4(bindMatrix);
     target.set(0, 0, 0);
-    Matrix4 matrix;
     Vector3 xyz;
     for (int i = 0; i < 4; ++i) {
         const double weight = weights->getComponent(index, i);
@@ -465,8 +464,8 @@ Vector3& SkinnedMesh::applyBoneTransform(uint64_t index, Vector3& target) const 
             throw std::out_of_range("SkinnedMesh.applyBoneTransform needs a valid bone index");
         const auto j = size_t(boneIndex);
         skeleton->bone(j)->materializeWorldTransformIfPending();
-        matrix.multiplyMatrices(skeleton->bone(j)->matrixWorld, skeleton->boneInverses[j]);
-        vertex.copy(base).applyMatrix4(matrix);
+        // The inverse first, then the bone, with no combined matrix (three 0.188.0: src/objects/SkinnedMesh.js:363).
+        vertex.copy(base).applyMatrix4(skeleton->boneInverses[j]).applyMatrix4(skeleton->bone(j)->matrixWorld);
         target.addScaledVector(xyz.set(vertex.x, vertex.y, vertex.z), weight);
     }
     return target.applyMatrix4(bindMatrixInverse);

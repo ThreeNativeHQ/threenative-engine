@@ -77,14 +77,14 @@ export interface IShadowKernelInput {
  */
 export function buildShadowKernel(input: IShadowKernelInput): IGpuKernel {
   const { buffers, shadow } = input;
-  const source = nodes(storage(buffers.source, "vec4", buffers.source.count));
-  const drawn = nodes(storage(shadow.drawn, "mat4", shadow.drawn.count));
-  const argsPlain = nodes(storage(shadow.args, "uint", shadow.args.count));
-  const argsAtomic = nodes(storage(shadow.args, "uint", shadow.args.count).toAtomic());
-  const keys = nodes(storage(buffers.keys, "vec4", buffers.keys.count));
-  const locals = nodes(storage(buffers.locals, "mat4", buffers.locals.count));
-  const gates = nodes(storage(buffers.gates, "vec4", buffers.gates.count));
-  const levels = nodes(storage(buffers.levels, "vec4", buffers.levels.count));
+  const source = nodes(storage(buffers.source, "vec4"));
+  const drawn = nodes(storage(shadow.drawn, "mat4"));
+  const argsPlain = nodes(storage(shadow.args, "uint"));
+  const argsAtomic = nodes(storage(shadow.args, "uint").toAtomic());
+  const keys = nodes(storage(buffers.keys, "vec4"));
+  const locals = nodes(storage(buffers.locals, "mat4"));
+  const gates = nodes(storage(buffers.gates, "vec4"));
+  const levels = nodes(storage(buffers.levels, "vec4"));
   const counts = nodes(input.counts);
   // The main pass's own eye and bias, which this frame's main dispatch set: a shadow map draws each
   // placement at the level the main pass draws it, as the cluster path does.

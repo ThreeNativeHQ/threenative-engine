@@ -155,7 +155,7 @@ export function createOutdoorSky(
     // The deterministic filter avoids the forest's fine screen-space rotation hatching. r186 removed
     // `PCFSoftShadowFilter` (WebGPU's `PCFSoftShadowMap` falls back to PCF), so `PCFShadowFilter` is
     // the only filter left that carries a render group to share; see `three-shared-render-group.spec.ts`.
-    (sun.shadow as typeof sun.shadow & { filterNode?: unknown }).filterNode = PCFShadowFilter;
+    (sun.shadow as { filterNode: unknown }).filterNode = PCFShadowFilter;
   }
   if (omitted.has("sun")) sun.intensity = 0;
   const mapSize = look.shadowMapSize;
@@ -356,7 +356,7 @@ export function installOutdoorOcclusion(
   contact.scale.value = 0.8;
   contact.samples.value = 8;
   contact.resolutionScale = 0.5;
-  const filtered = denoise(contact.getTextureNode(), depth, normals, camera);
+  const filtered = denoise(contact.getTextureNode(), { depth, normal: normals, camera });
   const occlusion = filtered as unknown as Node<"vec4">;
   const chain = renderer.createRenderChain({
     input: airOutput,

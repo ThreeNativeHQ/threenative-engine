@@ -70,7 +70,10 @@ describe("matched cheap visibility material", () => {
     skin.add(bone);
     skin.bind(new Skeleton([bone]));
     const instance = new InstancedMesh(new PlaneGeometry(), source, 2);
-    scene.add(skin, instance);
+    // r188 drops unread shader variables: an unlit scene computes no PBR, so light the scene.
+    const sun = new DirectionalLight();
+    scene.add(skin, instance, sun);
+    const lights = r.lighting.getNode(scene).setLights([sun]);
     tracker.update(scene);
     const frozenBones = readVelocityPreviousBoneMatrices(skin);
     const frozenInstances = readVelocityPreviousMatrices(instance);
@@ -84,6 +87,7 @@ describe("matched cheap visibility material", () => {
       };
       Reflect.set(b, "camera", camera);
       Reflect.set(b, "scene", scene);
+      Reflect.set(b, "lightsNode", lights);
       b.build();
       return b;
     };

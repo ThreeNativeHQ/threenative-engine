@@ -742,7 +742,7 @@ index bcedf5d02069be1169fd6f9a6fbf01f845954ce3..16f1b8664fa87f33675539483a421421
  	}
  
 diff --git a/build/three.webgpu.js b/build/three.webgpu.js
-index 56cd17d29de6ab47a00c89b4fbdbfd5ff40dc561..e989d5a1b93c20d735074864b4807f86714596c0 100644
+index 56cd17d29de6ab47a00c89b4fbdbfd5ff40dc561..2bf22ccc74e75e0795efa561684ad0a59bab9232 100644
 --- a/build/three.webgpu.js
 +++ b/build/three.webgpu.js
 @@ -5539,7 +5539,7 @@ class Animation {
@@ -1289,7 +1289,7 @@ index 56cd17d29de6ab47a00c89b4fbdbfd5ff40dc561..e989d5a1b93c20d735074864b4807f86
 -						backend.updateTexture( texture, options );
 +						if ( upload ) {
 +
-+							this._initializeTexture( texture, textureData );
++							this._initializeTexture( texture, textureData, options );
 +							uploadPromise = upload( texture, options );
 +
 +						} else {
@@ -1316,7 +1316,7 @@ index 56cd17d29de6ab47a00c89b4fbdbfd5ff40dc561..e989d5a1b93c20d735074864b4807f86
  
  		}
  
-+		this._initializeTexture( texture, textureData );
++		this._initializeTexture( texture, textureData, options );
 +
 +		if ( upload ) return uploadPromise;
 +
@@ -1328,7 +1328,7 @@ index 56cd17d29de6ab47a00c89b4fbdbfd5ff40dc561..e989d5a1b93c20d735074864b4807f86
 +
 +	}
 +
-+	_initializeTexture( texture, textureData ) {
++	_initializeTexture( texture, textureData, options ) {
 +
  		// dispose handler
  
@@ -4569,7 +4569,7 @@ index 8d37195e2a6f586227a1da959711ae754aa27f1f..5d1601a02998db3b4db538fc5e2225b3
  		} else if ( this._currentRenderBundle !== null ) {
  
 diff --git a/src/renderers/common/Textures.js b/src/renderers/common/Textures.js
-index 6d7f122bf32a6755ef667701ca3336e28086d200..908b0cbecd221d3ddb301ceabbfd6e52f57b76f4 100644
+index 6d7f122bf32a6755ef667701ca3336e28086d200..c4547738bddd23be0929f65179c0f62971ed1895 100644
 --- a/src/renderers/common/Textures.js
 +++ b/src/renderers/common/Textures.js
 @@ -76,6 +76,10 @@ class Textures extends DataMap {
@@ -4652,7 +4652,7 @@ index 6d7f122bf32a6755ef667701ca3336e28086d200..908b0cbecd221d3ddb301ceabbfd6e52
 -						backend.updateTexture( texture, options );
 +						if ( upload ) {
 +
-+							this._initializeTexture( texture, textureData );
++							this._initializeTexture( texture, textureData, options );
 +							uploadPromise = upload( texture, options );
 +
 +						} else {
@@ -4679,7 +4679,7 @@ index 6d7f122bf32a6755ef667701ca3336e28086d200..908b0cbecd221d3ddb301ceabbfd6e52
  
  		}
  
-+		this._initializeTexture( texture, textureData );
++		this._initializeTexture( texture, textureData, options );
 +
 +		if ( upload ) return uploadPromise;
 +
@@ -4691,7 +4691,7 @@ index 6d7f122bf32a6755ef667701ca3336e28086d200..908b0cbecd221d3ddb301ceabbfd6e52
 +
 +	}
 +
-+	_initializeTexture( texture, textureData ) {
++	_initializeTexture( texture, textureData, options ) {
 +
  		// dispose handler
  

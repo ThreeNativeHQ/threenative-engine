@@ -309,7 +309,7 @@ export function installOutdoorOcclusion(
   contact.scale.value = 0.8;
   contact.samples.value = 8;
   contact.resolutionScale = 0.5;
-  const filtered = denoise(contact.getTextureNode(), depth, normals, camera);
+  const filtered = denoise(contact.getTextureNode(), { depth, normal: normals, camera });
   const occlusion = filtered as unknown as Node<"vec4">;
   const chain = renderer.createRenderChain({
     input: airOutput,

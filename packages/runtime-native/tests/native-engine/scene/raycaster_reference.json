@@ -1,5 +1,5 @@
 {
- "three": "0.187.0",
+ "three": "0.188.0",
  "scene": {
   "name": "root",
   "kind": "group",
@@ -2714,23 +2714,6 @@
     {
      "distance": "4010000000000000",
      "point": [
-      "404c53bdec543248",
-      "bff3333333333333",
-      "c00ea3fbfb36f630"
-     ],
-     "object": "segments",
-     "faceIndex": null,
-     "index": 0,
-     "face": null,
-     "uv": null,
-     "uv1": null,
-     "normal": null,
-     "instanceId": null,
-     "barycoord": null
-    },
-    {
-     "distance": "4010000000000000",
-     "point": [
       "404c2bcab8723f91",
       "bfc33333333332cf",
       "c00e83ff64eb36f2"
@@ -2925,46 +2908,12 @@
      "distance": "400fffffffffffff",
      "point": [
       "404c23cd47ab756c",
-      "bff3333333333333",
-      "c00e7d99ad427719"
-     ],
-     "object": "segments",
-     "faceIndex": null,
-     "index": 0,
-     "face": null,
-     "uv": null,
-     "uv1": null,
-     "normal": null,
-     "instanceId": null,
-     "barycoord": null
-    },
-    {
-     "distance": "400fffffffffffff",
-     "point": [
-      "404c23cd47ab756c",
       "bfc99999999999b2",
       "c00e7d99ad427719"
      ],
      "object": "segments",
      "faceIndex": null,
      "index": 2,
-     "face": null,
-     "uv": null,
-     "uv1": null,
-     "normal": null,
-     "instanceId": null,
-     "barycoord": null
-    },
-    {
-     "distance": "400fffffffffffff",
-     "point": [
-      "404c23cd47ab756c",
-      "3fe999999999999a",
-      "c00e7d99ad427719"
-     ],
-     "object": "segments",
-     "faceIndex": null,
-     "index": 4,
      "face": null,
      "uv": null,
      "uv1": null,

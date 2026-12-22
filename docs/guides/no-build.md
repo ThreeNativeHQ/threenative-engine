@@ -31,10 +31,10 @@ and tested with.
       {
         "imports": {
           "@threenative/core": "https://cdn.jsdelivr.net/npm/@threenative/core@0.3.43/dist/index.js",
-          "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
-          "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.webgpu.js",
-          "three/tsl": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.tsl.js",
-          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/",
+          "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js",
+          "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.webgpu.js",
+          "three/tsl": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.tsl.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/",
           "three-mesh-bvh": "https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.9.14/src/index.js",
           "three-mesh-bvh/webgpu": "https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.9.14/src/webgpu/index.js",
           "zustand/vanilla": "https://cdn.jsdelivr.net/npm/zustand@5.0.14/esm/vanilla.mjs"
@@ -148,8 +148,8 @@ arrow keys moved the box.
 
 ## A CDN serves stock Three.js, not the patched one
 
-A generated project installs `three@0.187.0`, and installing `@threenative/core` applies
-[the engine's patch](../../packages/core/patches/three@0.187.0.patch) to it. That patched copy is
+A generated project installs `three@0.188.0`, and installing `@threenative/core` applies
+[the engine's patch](../../packages/core/patches/three@0.188.0.patch) to it. That patched copy is
 what the `engine: "threejs"` renderer draws with. The patch changes the
 renderer code that both backends share, and the WebGPU backend:
 
@@ -159,7 +159,7 @@ renderer code that both backends share, and the WebGPU backend:
 - a shared GPU buffer stays alive until its last user releases it;
 - fixes in shadow filtering, `SSRNode` and `SMAANode`.
 
-A CDN serves the files as npm published them, so a no-build page runs stock `three@0.187.0`. The
+A CDN serves the files as npm published them, so a no-build page runs stock `three@0.188.0`. The
 example above renders correctly on it. The patch matters for large scenes, environment maps, motion
 blur and many static meshes: build those in a generated project.
 

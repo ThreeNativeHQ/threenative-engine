@@ -10,6 +10,8 @@ export interface ITemporalAANode extends ITemporalResolvePinned {
   _resolveMaterial: NodeMaterial;
   _historyValidUniform: Node<"float"> & { value: number };
   _originalProjectionMatrix: Matrix4;
+  /** Three 0.188: true from `setViewOffset` to `clearViewOffset`, while the jitter is applied. */
+  _viewOffsetEnabled: boolean;
   _velocityNode: {
     projectionMatrix: Matrix4 | null;
     setProjectionMatrix(matrix: Matrix4 | null): void;
@@ -40,7 +42,7 @@ export function guardTemporalAASeams(node: ITemporalAANode): void {
     !Number.isFinite(node._resolveRenderTarget?.width) ||
     !Number.isFinite(node._historyRenderTarget?.height)
   )
-    throw new Error("Temporal AA requires the pinned TRAANode resolve seams of Three 0.185.1.");
+    throw new Error("Temporal AA requires the pinned TRAANode resolve seams of Three 0.188.0.");
 }
 
 /** The pipeline's context in a node builder: three keeps one callback list per boundary. */

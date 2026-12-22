@@ -1504,11 +1504,12 @@ std::shared_ptr<BufferGeometry> makeCapsuleGeometry(double radius, double height
 
         const double v = std::max(0.0, std::min(1.0, currentArcLength / totalArcLength));
 
+        // r188 swapped the pole offsets (three 0.188.0: src/geometries/CapsuleGeometry.js:126-130).
         double uOffset = 0;
         if (iy == 0) {
-            uOffset = 0.5 / radialSeg;
-        } else if (iy == numVerticalSegments) {
             uOffset = -0.5 / radialSeg;
+        } else if (iy == numVerticalSegments) {
+            uOffset = 0.5 / radialSeg;
         }
 
         for (int ix = 0; ix <= radialSeg; ++ix) {

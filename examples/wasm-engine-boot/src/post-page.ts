@@ -139,12 +139,11 @@ try {
   contact.radius.value = 0.35;
   // three's typings give the effect nodes no swizzles; the template casts them the same way.
   type ChainNode = typeof colour;
-  const occlusion = denoise(
-    contact.getTextureNode(),
+  const occlusion = denoise(contact.getTextureNode(), {
     depth,
     normal,
     camera,
-  ) as unknown as ChainNode;
+  }) as unknown as ChainNode;
   const occluded = colour.mul(occlusion.r);
   const lit = occluded.add(bloom(occluded, 1, 0.6, 0.5));
   const vignette = sub(
