@@ -1678,7 +1678,7 @@ function auditLayer5(cppReg, layer2, layer4, patchedEntries = [], threeDts = "")
   }
 
   const coreExportedAll = new Set();
-  for (const pkg of ["@threenative/core", "@threenative/physics", "@threenative/backend"]) {
+  for (const pkg of Object.keys(layer4).filter((key) => key.startsWith("@threenative/"))) {
     for (const [spec, info] of Object.entries(layer4[pkg] ?? {})) {
       for (const m of info.missingExports ?? []) coreExportedAll.add(`${spec}::${m}`);
     }
