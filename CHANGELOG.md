@@ -174,6 +174,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- An object that waits hidden no longer has its shadow LOD chain built a second time. The hidden precache kept
+  a cache of its own, so the engine simplified each mesh again in a match frame; both now share one cache.
+- A new copy of a rigged model no longer makes the engine read every vertex again. The bounds of a skinned
+  mesh need each bone's reach, and each mesh measured it alone. Clones that share a geometry, bind matrix
+  and inverse bind matrices now share one scan, so only the first of them pays for it.
 - Skinned `SoftBody3D` cloth (a cape on a GLB character): it no longer collides with capsules measured
   from a mesh skinned to its own bones, which inflated it; its first step starts at rest where the
   character stands then, not where it stood when the cloth was built; a plain `MeshStandardMaterial` or
