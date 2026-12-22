@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1026 — Temporary chain: the most frame time for the least work
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Priority:** P1 — a crowd still draws every character at full detail, and local exposure still costs about 2.4 ms on Iris Xe.
 **Complexity:** 5 (MEDIUM) — 1–5 implementation files in the work this PRD owns (+1), a compute path with a raster fallback (+2), web Wasm and native builds (+2); risk override: none
 **Owner:** João
@@ -87,19 +87,19 @@ Compare arms from one code state, at least three pairs in alternating order. Rec
 ## Execution Phases
 
 #### Phase 1: Far characters draw fewer triangles
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Files:** the asset and core files that PRD-486 names
 - [ ] A skinned character gets a chain in the bake and draws its far level at run time, on web and native desktop. proof: `pnpm exec vitest run packages/assets/__tests__/lod-skinned.spec.ts packages/core/__tests__/model-lod-runtime.spec.ts`, then `crowd-lod.playtest.json` on both targets
 - [ ] The crowd costs at least 1 ms less GPU time on Iris Xe, with a NEUTRAL or IMPROVEMENT judge verdict. proof: three `?stress&adaptive` pairs and the judge sheets on the PR
 
 #### Phase 2: The temporal history takes half the memory
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Files:** `packages/runtime-native/src/engine/renderer/post/traa.cpp` and its native test
-- [ ] The history uses `RG11B10Ufloat` where the adapter allows it and `RGBA16Float` where it does not. proof: a native ctest on both paths
+- [x] The history uses `RG11B10Ufloat` where the adapter allows it and `RGBA16Float` where it does not. proof: a native ctest on both paths — 2026-12-21, NVIDIA RTX 2080: `ctest -R 'lod|abi|gltf_hierarchy|traa'` passes 129 of 129, both formats included. The narrow path without its dither fails, as it must.
 - [ ] The resolve costs at least 1 ms less on Iris Xe with a NEUTRAL or IMPROVEMENT judge verdict, or PRD-756 Phase 2 is `DEFERRED` with the number. proof: `?tnGpuPasses=1`, three pairs, recorded in PRD-756
 
 #### Phase 3: Local exposure builds its grid in compute
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Files:** `packages/core/src/look/local-exposure.ts`, a facade binding in `packages/three-native/` only if `atomicAdd` does not fit, `packages/core/__tests__/local-exposure-compute.spec.ts` (new), one conformance case
 - [ ] The compute grid matches the raster grid within float tolerance on web and native desktop, and a renderer without compute reports and uses the raster path. proof: red-green `pnpm exec vitest run packages/core/__tests__/local-exposure-compute.spec.ts`, then `pnpm parity --only-tests local-exposure-compute`
 - [ ] The local exposure chain costs at least 0.5 ms less GPU time on Iris Xe, with a NEUTRAL or IMPROVEMENT judge verdict. proof: `?tnGpuPasses=1`, three pairs, and the judge sheets on the PR
@@ -110,3 +110,6 @@ Compare arms from one code state, at least three pairs in alternating order. Rec
 - 2026-12-21 (agent): step 1 covers skinned characters only. PRD-486 keeps its morph boxes and stays open after this chain.
 - 2026-12-21 (agent): step 2 is a format trial. It leaves out the 16-bit math and the shared chain of PRD-756.
 - 2026-12-21 (agent, proposed): the chain uses one draft PR, because the steps are one body of related work.
+- 2026-12-21 (agent): the crowd scene lives in `examples/auto-lod` (`?crowdLod`, and `src/crowd-lod.ts` as the native entry), not in `examples/skinned-crowd`. That example already cooks models with baked detail levels.
+- 2026-12-21 (agent): the crowd playtest found two defects that predate this chain, and both are fixed here. The owned desktop player read no baked chain, so static props and characters both drew LOD0. The level selector fell back to the current level when only the coarsest level was marginal, so 5 of 32 crowd rows held LOD0 at 90 to 107 m. The desktop crowd now draws 1,290,912 of 3,518,464 triangles (37%).
+- 2026-12-21 (agent): follow-up, not fixed here. Mesh quantization moves a rigid model's scale into its node, and the runtime then multiplies the baked error by that scale again. Models larger than 2 m keep too much detail and smaller ones lose too much. `lod-far-desktop.playtest.json` shows it: the hull passes at 368 triangles, and the cards stay at 2,400 because their error reads 0.87 px where 0.77 px is correct. Skinned models are not affected. The correction moves the detail of every quantized prop, so it needs its own change and judge.
