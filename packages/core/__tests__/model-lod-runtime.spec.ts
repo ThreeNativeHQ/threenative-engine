@@ -1,4 +1,5 @@
 import {
+  Bone,
   BufferAttribute,
   BufferGeometry,
   Group,
@@ -8,6 +9,8 @@ import {
   PerspectiveCamera,
   RepeatWrapping,
   Scene,
+  Skeleton,
+  SkinnedMesh,
   Texture,
 } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -19,6 +22,7 @@ import {
   markStreamedGeometry,
   setLodBias,
   updateModelLods,
+  updateRigLods,
   upgradeStreamedGeometry,
 } from "../src/model-lod.js";
 import { streamedTextureUpgrade } from "../src/streamed-textures.js";
@@ -648,5 +652,81 @@ describe("ModelLod on the owned engine (PRD-898 J2)", () => {
     expect(m0.geometry.index?.count).toBe(18);
     expect(attachContainer).toHaveBeenCalledTimes(2);
     expect(attachContainer.mock.calls[1]?.[4]).toBe(0);
+  });
+});
+
+describe("ModelLod on a skinned mesh (PRD-486)", () => {
+  /** Two bones, the vertices on the second one, which sits in the middle of them. */
+  async function rig(): Promise<{ bones: Bone[]; target: SkinnedMesh }> {
+    const geometry = baseGeometry();
+    const { count } = geometry.getAttribute("position");
+    const joints = new Uint16Array(count * 4);
+    const weights = new Float32Array(count * 4);
+    for (let vertex = 0; vertex < count; vertex += 1) {
+      joints[vertex * 4] = 1;
+      weights[vertex * 4] = 1;
+    }
+    geometry.setAttribute("skinIndex", new BufferAttribute(joints, 4));
+    geometry.setAttribute("skinWeight", new BufferAttribute(weights, 4));
+    const target = new SkinnedMesh(geometry, new MeshBasicMaterial());
+    const bones = [new Bone(), new Bone()];
+    (bones[0] as Bone).add(bones[1] as Bone);
+    (bones[1] as Bone).position.set(1, 0, 0.5);
+    target.add(bones[0] as Bone);
+    target.updateMatrixWorld(true);
+    target.bind(new Skeleton(bones));
+    const plugin = new DiscreteLodPlugin();
+    plugin.setParser(parserFor(target, definition()) as never);
+    await plugin.afterRoot({ scene: target });
+    expect(plugin.attach(target, { hysteresis: 0.15, maxPixelError: 1 })).toBe(1);
+    return { bones, target };
+  }
+
+  it("measures the distance to the bones, not to the mesh node", async () => {
+    const { bones, target } = await rig();
+    const scene = new Scene();
+    scene.add(target);
+    target.position.z = -40_000;
+    scene.updateMatrixWorld(true);
+    const camera = new PerspectiveCamera(60, 1, 0.1, 100_000);
+    expect(updateModelLods(scene, camera, 1080)).toBe(2);
+    // Root motion or a ragdoll brings the body to the camera while its mesh node stays far away.
+    (bones[0] as Bone).position.z = 39_995;
+    scene.updateMatrixWorld(true);
+    expect(updateModelLods(scene, camera, 1080)).toBe(6);
+  });
+
+  it("hands the engine the central bone and its reach", async () => {
+    const { target } = await rig();
+    const attach = vi.fn();
+    (target as SkinnedMesh & Record<string, unknown>).__tnModelLodAttach = attach;
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    const host = camera as PerspectiveCamera & Record<string, unknown>;
+    host.__tnModelLodSelect = vi.fn().mockReturnValue([]);
+    host.__tnModelLodMeshes = vi.fn();
+    const scene = new Scene();
+    scene.add(target);
+    updateModelLods(scene, camera, 1080);
+    const [, , , , , bone, reach] = attach.mock.calls[0] as number[];
+    expect(bone).toBe(1);
+    expect(reach).toBeCloseTo(Math.hypot(1, 0.5), 6);
+  });
+
+  it("selects authored rigs for a JavaScript mirror and leaves plain meshes to the mirror", async () => {
+    const { target } = await rig();
+    const plain = mesh();
+    const plugin = new DiscreteLodPlugin();
+    plugin.setParser(parserFor(plain, definition()) as never);
+    await plugin.afterRoot({ scene: plain });
+    plugin.attach(plain, { hysteresis: 0.15, maxPixelError: 1 });
+    const scene = new Scene();
+    scene.add(target, plain);
+    target.position.z = -40_000;
+    plain.position.z = -40_000;
+    scene.updateMatrixWorld(true);
+    const base = plain.geometry;
+    updateRigLods(scene, new PerspectiveCamera(60, 1, 0.1, 100_000), 1080);
+    expect(target.geometry.index?.count).toBe(6);
+    expect(plain.geometry).toBe(base);
   });
 });

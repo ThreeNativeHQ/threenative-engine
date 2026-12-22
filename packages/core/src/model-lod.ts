@@ -8,6 +8,7 @@ import {
   Matrix4,
   type Mesh,
   Object3D,
+  type SkinnedMesh,
   Sphere,
   Vector3,
 } from "three";
@@ -347,6 +348,45 @@ export interface ILodChain {
   readonly base: BufferGeometry;
   /** Local-space bounds of the base, shared by every mesh over the chain; the mesh matrix is not. */
   readonly sphere: Sphere;
+  /** Present on a skinned chain, whose vertices follow the bones and not the mesh matrix. */
+  readonly rig?: IRigReach;
+}
+
+/**
+ * A rig's selection bounds: its most central bone, and the farthest any vertex sits from that bone in
+ * the bone's own units. Bones place a character, so root motion and a ragdoll carry the bounds along,
+ * and one bone answers for the rig where posed vertices would cost a skinning pass (PRD-486).
+ */
+interface IRigReach {
+  readonly bone: number;
+  readonly radius: number;
+}
+
+function rigReach(mesh: Mesh): IRigReach | undefined {
+  const { skeleton, bindMatrix } = mesh as Partial<SkinnedMesh>;
+  const position = mesh.geometry.getAttribute("position");
+  const joints = mesh.geometry.getAttribute("skinIndex");
+  const weights = mesh.geometry.getAttribute("skinWeight");
+  if (skeleton === undefined || bindMatrix === undefined) return undefined;
+  if (position === undefined || joints === undefined || weights === undefined) return undefined;
+  const points: Vector3[] = [];
+  const weighted = new Set<number>();
+  for (let vertex = 0; vertex < position.count; vertex += 1) {
+    points.push(new Vector3().fromBufferAttribute(position, vertex).applyMatrix4(bindMatrix));
+    for (let slot = 0; slot < 4; slot += 1)
+      if (weights.getComponent(vertex, slot) > 0) weighted.add(joints.getComponent(vertex, slot));
+  }
+  let best: IRigReach | undefined;
+  const local = new Vector3();
+  for (const bone of weighted) {
+    const inverse = skeleton.boneInverses[bone];
+    if (inverse === undefined) continue;
+    let radius = 0;
+    for (const point of points)
+      radius = Math.max(radius, local.copy(point).applyMatrix4(inverse).length());
+    if (best === undefined || radius < best.radius) best = { bone, radius };
+  }
+  return best;
 }
 
 const levelTriangles = new WeakMap<BufferGeometry, number>();
@@ -437,6 +477,7 @@ class ModelLod {
     const container = rung !== undefined && this.#authority ? this.#resolveContainer() : null;
     const target = container ?? this.#mesh;
     if (!this.#attached) {
+      const { rig } = this.#chain;
       const sphere = container !== null && rung !== undefined ? rung.sphere : this.#chain.sphere;
       const errors =
         container !== null && rung !== undefined
@@ -449,6 +490,7 @@ class ModelLod {
         this.#policy.maxPixelError,
         this.#policy.hysteresis,
         this.#current,
+        ...(rig === undefined ? [] : [rig.bone, rig.radius]),
       );
       this.#attached = true;
     }
@@ -493,13 +535,24 @@ class ModelLod {
     return drawTriangles(this.#chain.levels[this.#current] as BufferGeometry);
   }
 
+  #worldSphere(): Sphere {
+    const { rig, sphere } = this.#chain;
+    const bone = rig && (this.#mesh as SkinnedMesh).skeleton?.bones[rig.bone]?.matrixWorld;
+    if (rig === undefined || bone === undefined)
+      return worldSphere(sphere, this.#mesh, undefined, this.#mesh.matrixWorld);
+    return new Sphere(
+      new Vector3().setFromMatrixPosition(bone),
+      rig.radius * bone.getMaxScaleOnAxis(),
+    );
+  }
+
   update(camera: Camera, viewportHeight: number): void {
     const rung = this.#rung;
     if (rung !== undefined && this.#authority) {
       this.#updateJoined(rung, camera, viewportHeight);
       return;
     }
-    const world = worldSphere(this.#chain.sphere, this.#mesh, undefined, this.#mesh.matrixWorld);
+    const world = this.#worldSphere();
     const { biased, degenerate } = selectLodFor(
       camera,
       world,
@@ -592,6 +645,7 @@ interface IModelLodEngineMesh {
     maxPixelError: number,
     hysteresis: number,
     current: number,
+    ...rig: readonly number[] // a skinned mesh's central bone and its reach
   ): void;
 }
 
@@ -1283,8 +1337,15 @@ export class DiscreteLodPlugin {
       const sphere = new Sphere();
       if (base.boundingSphere !== null && base.boundingSphere !== undefined)
         sphere.copy(base.boundingSphere);
+      const rig = rigReach(mesh);
       const registered: IRegisteredChain = {
-        chain: { base, errors: [0, ...pending.absoluteErrors], levels, sphere },
+        chain: {
+          base,
+          errors: [0, ...pending.absoluteErrors],
+          levels,
+          sphere,
+          ...(rig && { rig }),
+        },
         policy: applied,
       };
       // Every level, not just the base: a clone made after a selection already swapped the source to
@@ -1690,4 +1751,17 @@ export function updateModelLods(
     tracking.trianglesVersion = -1;
   }
   return triangles;
+}
+
+/**
+ * Selects the levels of the authored rigs under `root` before a JavaScript projection mirror reads
+ * them. The mirror draws a rig from a palette keyed by its geometry and holds no mesh for it, so
+ * {@link updateModelLods} on the mirror's own root cannot see one.
+ */
+export function updateRigLods(root: Object3D, camera: Camera, viewportHeight: number): void {
+  if (!isGraphNode(root)) return;
+  camera.updateMatrixWorld();
+  for (const mesh of trackRoot(root).items)
+    if ((mesh as Partial<SkinnedMesh>).isSkinnedMesh === true)
+      controllerFor(mesh)?.update(camera, viewportHeight);
 }

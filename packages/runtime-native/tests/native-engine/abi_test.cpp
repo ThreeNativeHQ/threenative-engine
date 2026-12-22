@@ -5460,6 +5460,32 @@ void ground_snap_apply() {
     lodMeshPtr->updateWorldMatrix(true, false);
     CHECK(tn_invoke(lodCamera, "__tnModelLodSelect", lodSelect, 2, &out, &d.value) == TN_OK);
     CHECK(out.kind == TN_VALUE_NUMBERS && out.count == 2 && out.numbers[0] == 0.0 && out.numbers[1] == 1.0);
+    // PRD-486: a rig is measured at its central bone, so root motion and a ragdoll carry the bounds along.
+    auto lodBone = std::make_shared<Bone>();
+    auto lodRig = std::make_shared<SkinnedMesh>(lodMeshPtr->geometry, lodMeshPtr->material);
+    lodRig->add(*lodBone);
+    lodRig->position.set(0.0, 0.0, -10000.0);
+    lodRig->updateWorldMatrix(true, true);
+    lodRig->bind(std::make_shared<Skeleton>(std::vector<std::shared_ptr<Bone>>{lodBone}));
+    tn_handle_t lodRigHandle = tn::abi::shareObject(ctx, "SkinnedMesh", lodRig);
+    const tn_value_t lodRigAttach[] = {lodErrors, lodLocal, num(100.0), num(0.1), num(0), num(0), num(1.0)};
+    CHECK(tn_invoke(lodRigHandle, "__tnModelLodAttach", lodRigAttach, 7, &out, &d.value) == TN_OK);
+    const tn_value_t lodRigObjects[] = {ref(lodRigHandle)};
+    tn_value_t lodRigList{};
+    lodRigList.kind = TN_VALUE_ARRAY;
+    lodRigList.count = 1;
+    lodRigList.values = lodRigObjects;
+    CHECK(tn_invoke(lodCamera, "__tnModelLodMeshes", &lodRigList, 1, &out, &d.value) == TN_OK);
+    CHECK(tn_invoke(lodCamera, "__tnModelLodSelect", lodSelect, 2, &out, &d.value) == TN_OK);
+    CHECK(out.kind == TN_VALUE_NUMBERS && out.count == 2 && out.numbers[1] == 2.0);
+    lodBone->position.z = 9990.0;
+    lodBone->updateWorldMatrix(true, false);
+    CHECK(tn_invoke(lodCamera, "__tnModelLodSelect", lodSelect, 2, &out, &d.value) == TN_OK);
+    CHECK(out.kind == TN_VALUE_NUMBERS && out.count == 2 && out.numbers[1] == 0.0);
+    // A bone index on a mesh with no skin is a caller's mistake, not a silent bind sphere.
+    CHECK(tn_invoke(lodMesh, "__tnModelLodAttach", lodRigAttach, 7, &out, &d.value) == TN_ERROR_UNSUPPORTED);
+    CHECK(tn_invoke(lodMesh, "__tnModelLodAttach", lodAttach, 5, &out, &d.value) == TN_OK);
+    CHECK(tn_invoke(lodCamera, "__tnModelLodMeshes", &lodList, 1, &out, &d.value) == TN_OK);
     // A mesh that died since the set was handed over fails closed, so the game hands the set over again.
     CHECK(tn_object_release(lodMesh, &d.value) == TN_OK);
     lodMeshPtr.reset();

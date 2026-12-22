@@ -34,8 +34,10 @@ import {
   authoredLodName,
   classifyJoinCandidate,
   classifyPrimitive,
+  fanVertices,
   primitiveTriangleCount,
 } from "./eligibility.js";
+import { posedLevelErrors } from "./posed-error.js";
 import type { Simplify } from "./simplify-pool.js";
 
 export type { DiscreteLodSkipReason, LodMinTrianglesScope } from "./eligibility.js";
@@ -130,7 +132,7 @@ export const LOD_GENERATOR = "threenative-discrete-lod";
  * Bumped when the *generated levels* change, so a stale cook cache cannot serve the old chain. The
  * artifact schema stays put: a chain with or without the terminal level reads the same.
  */
-export const LOD_GENERATOR_VERSION = 4;
+export const LOD_GENERATOR_VERSION = 5;
 /** Bumped with the output layout so a stale cache entry cannot hide a schema change. */
 export const LOD_ARTIFACT_SCHEMA_VERSION = 1;
 /** The pinned simplifier this artifact's error metric was produced with. */
@@ -588,12 +590,16 @@ interface IAttributePack {
  * Packs the non-position attributes the simplifier may weight: normals, tangents, UV0/UV1 and
  * vertex colours. A normalized change of `1/weight` over distance `d` is about a change of `d` in
  * position, so normalized attributes get weight 1. Application data (`_` semantics) is left out:
- * its range is the application's own, and every level shares it unchanged.
+ * its range is the application's own, and every level shares it unchanged. Joint indices are left out
+ * too: they are names, not distances. Joint weights stay in, so a collapse across an influence
+ * boundary costs error (PRD-486).
  */
 function packAttributes(primitive: Primitive, vertexCount: number): IAttributePack {
   const semantics = primitive
     .listSemantics()
-    .filter((semantic) => semantic !== "POSITION" && !semantic.startsWith("_"));
+    .filter(
+      (semantic) => semantic !== "POSITION" && semantic !== "JOINTS_0" && !semantic.startsWith("_"),
+    );
   const accessors = semantics
     .map((semantic) => ({ accessor: primitive.getAttribute(semantic), semantic }))
     .filter(
@@ -672,6 +678,8 @@ async function generateChain(
   if (lod0Triangles <= 0) return null;
   const scale = MeshoptSimplifier.getScale(positions, 3);
   const attributes = packAttributes(primitive, vertexCount);
+  // Only a rig reaches here with a fan edge; eligibility declines a rigid one.
+  const locks = fanVertices(primitive);
 
   const inputIndices = simplify ? new Uint32Array(sharedBuffer(indices)) : indices;
   const inputPositions = simplify ? new Float32Array(sharedBuffer(positions)) : positions;
@@ -688,7 +696,7 @@ async function generateChain(
         inputAttributes,
         attributes.stride,
         attributes.weights,
-        null,
+        locks,
         3,
         targetError,
         ["LockBorder"],
@@ -709,6 +717,7 @@ async function generateChain(
     terminalLevelTriangles(lod0Triangles),
     previous.triangles,
     previous.error,
+    locks,
   );
   if (terminal !== null) chain.push(terminal);
   return {
@@ -719,6 +728,38 @@ async function generateChain(
     errors: chain.map((level) => level.error),
     indices: chain.map((level) => level.indices),
     lod0Triangles,
+  };
+}
+
+/**
+ * A skinned chain with its bind-pose errors replaced by the posed ones, which are the errors a player
+ * sees (PRD-486). Kept non-decreasing, as the artifact's reader requires.
+ */
+function withPosedErrors(
+  document: Document,
+  mesh: Mesh,
+  primitive: Primitive,
+  chain: IGeneratedChain,
+): IGeneratedChain {
+  const positions = positionsOf(primitive);
+  if (positions === null) return chain;
+  const measured = posedLevelErrors(
+    document,
+    mesh,
+    primitive,
+    positions,
+    sourceIndices(primitive, positions.length / 3),
+    chain.indices,
+  );
+  let largest = 0;
+  const absoluteErrors = measured.map((error) => {
+    largest = Math.max(largest, error);
+    return largest;
+  });
+  return {
+    ...chain,
+    absoluteErrors,
+    errors: absoluteErrors.map((error) => error / chain.errorScale),
   };
 }
 
@@ -799,6 +840,7 @@ function terminalLevel(
   terminalTriangles: number,
   previousTriangles: number,
   previousError: number,
+  locks: Uint8Array | null = null,
 ): { error: number; indices: Uint32Array; triangles: number } | null {
   if (terminalTriangles >= previousTriangles) return null;
   const target = terminalTriangles * 3;
@@ -812,7 +854,7 @@ function terminalLevel(
       attributes.data,
       attributes.stride,
       attributes.weights,
-      null,
+      locks,
       target,
       TERMINAL_TARGET_ERROR,
       ["Prune"],
@@ -1539,7 +1581,7 @@ export async function generateDiscreteLod(
         constraints.simplify,
       );
       const thinned =
-        chain === null && !constraints.preserveVertices
+        chain === null && !constraints.preserveVertices && !meshState.skinned
           ? generateCardsChain(primitive, policy.generation.maxLevels, policy.generation.minSaving)
           : null;
       chain ??= thinned;
@@ -1563,6 +1605,7 @@ export async function generateDiscreteLod(
         trianglesAfter += before;
         continue;
       }
+      if (meshState.skinned) chain = withPosedErrors(document, mesh, primitive, chain);
       if (chain.vertexCopies !== undefined) appendCardCopies(primitive, chain.vertexCopies);
       extension ??= document.createExtension(TNDiscreteLod).setRequired(false);
       const property = attachDiscreteLod(document, extension, primitive, {

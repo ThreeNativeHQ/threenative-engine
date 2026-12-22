@@ -1267,7 +1267,7 @@ describe("terminal coarse level (PRD-473)", () => {
     // The chain layout did not change, so a file cooked before this feature still reads. The cache
     // identity moved instead, which is what makes a re-cook pick the terminal level up.
     expect(LOD_SCHEMA_VERSION).toBe(1);
-    expect(LOD_GENERATOR_VERSION).toBe(4);
+    expect(LOD_GENERATOR_VERSION).toBe(5);
     const document = await readWithLod(await oldChainGlb());
     const primitive = document
       .getRoot()
