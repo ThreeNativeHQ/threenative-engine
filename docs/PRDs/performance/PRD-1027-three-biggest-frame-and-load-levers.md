@@ -107,11 +107,11 @@ The phases touch different systems, so separate lanes can build them at the same
 - [ ] Gate 2: the time that can overlap is known. It is the smaller of update p50 and the plan time that touches no GPU object. proof: `TN_FRAME_BUDGET` stages on `?stress&systems&extended`, two quiet runs, recorded in PRD-774. At 1.5 ms or more, build PRD-774 Phase 3. Below that, set it to `DEFERRED` with the number
 
 #### Phase 3: The forest starts faster on a slow link
-**Status:** IN PROGRESS
+**Status:** DONE
 **Files:** set by the PRD that owns the largest term
-- [ ] Gate 3: one table splits the forest cold start into transfer, decode, each startup hold, pipeline compile and unexplained time, at 20 Mbit/s and unlimited. It explains why the image probe disagreed between hosts. proof: `pnpm bench:load --asset-trace --json` joined with `TN_STARTUP_HOLDS`, five cold runs per arm
+- [x] Gate 3: one table splits the forest cold start into transfer, decode, each startup hold, pipeline compile and unexplained time, at 20 Mbit/s and unlimited. It explains why the image probe disagreed between hosts. proof: `pnpm bench:load --asset-trace --json` joined with `TN_STARTUP_HOLDS`, five cold runs per arm
 
-  First table, RTX 2080 on a LOADED desktop (2026-12-22, host load 17 to 65 on 24 threads), first visit, medians in seconds. Before = develop `34c264aef6`. After = `64a3234d10`. The box stays open: the last unlimited run, the Debian runs and the image-probe comparison on Debian are missing.
+  First table, RTX 2080 on a LOADED desktop (2026-12-22, host load 17 to 65 on 24 threads), first visit, medians in seconds. Before = develop `34c264aef6`. After = `64a3234d10`. The Debian table below is the proof of record.
 
   | Arm | Runs | Ready | Transfer | Decode | Compile | Holds | Unexplained | `strata-spawn` | `strata-props` |
   | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -148,6 +148,7 @@ The phases touch different systems, so separate lanes can build them at the same
   | After, unlimited | 10.9 | 0.4 | 1.6 | 2.9 | 5.1 | 0.8 | 6.7 | 2.8 | 39.8 |
 
   The gain comes from the slow link: with no limit it is 6%, inside the spread of the old build (11.0 to 13.3 s). The deferred props load under the cover, so a fast link fetches them before the reveal and counts more bytes.
+  The host disagreement is explained. Three alternating pairs on the quiet Debian laptop (2026-12-22, load 2 to 3) with all model images replaced by 1×1 pixels: 33.2 → 31.7 s, 54.0 → 50.2 MB. That is the same 1.6 s that the RTX 2080 showed, and it is the transfer time of 3.8 MB. The older laptop pair (54.4 → 23.6 s) does not reproduce. Its first value matches single runs on a loaded laptop (49.5 and 61.8 s), where the hold for the spawn area took 31 to 42 s because the loader admitted a fixed amount of work per frame at about 9 fps. So the old pair compared two host loads, not two image sets. This last step is an inference: the load of the old pair was not recorded. Images are not the lever.
 - [x] The largest term is cut in the PRD that owns it: startup holds in PRD-998, bytes before reveal in PRD-745, boot order in PRD-962. proof: the box of that PRD, and the same table measured again — 2026-12-22: transfer is the largest term at 20 Mbit/s. It fell from 22.4 to 12.4 s (PRD-745), and the holds fell from 6.8 to 3.3 s (PRD-998). Both PRDs carry the record, and the Debian table above is the second measurement.
 
 ## Decisions
