@@ -53,6 +53,7 @@ import {
   pass,
   roughness,
   smoothstep,
+  textureSize,
   uniform,
   uv,
   vec2,
@@ -817,6 +818,40 @@ function bindSubrectSampler(
   };
 }
 
+type ScreenGuides = { guideCoord: Node<"ivec2">; guideUV: Node<"vec2"> };
+/** three r188's DenoiseNode members that map a texel of its input to the scene. */
+type ScreenDenoiser = {
+  readonly inputNode: TextureNode;
+  readonly depthNode: TextureNode;
+  readonly _size: Node<"vec2">;
+  _guideUV(coord: Node<"ivec2">): ScreenGuides;
+  _rays(coord: Node<"ivec2">): unknown;
+};
+
+/**
+ * three r188's denoiser maps texels to the scene over its whole targets. Under a subrect the view fills
+ * only a part of them, so both of its mappings take the view's extent of the texture they measure.
+ */
+function bindSubrectDenoiser(filter: object, view: ResolutionSubrectController): void {
+  if (!("_guideUV" in filter)) return; // The owned engine's filter reads its view itself.
+  const denoiser = filter as ScreenDenoiser;
+  const full = new Vector2(1, 1);
+  const fraction = (node: TextureNode) =>
+    uniform(full).onRenderUpdate(() =>
+      view.active ? (view.textureView(node.value)?.viewFraction ?? full) : full,
+    );
+  const size = denoiser._size.mul(fraction(denoiser.inputNode));
+  const depthFraction = fraction(denoiser.depthNode);
+  // three's own `_guideUV`, over the two views; `guideUV` is then the view's uv, as the bound guide samplers expect.
+  denoiser._guideUV = (coord) => {
+    const guideSize = vec2(textureSize(denoiser.depthNode)).mul(depthFraction);
+    const guideCoord = ivec2(vec2(coord).add(0.5).mul(guideSize).div(size));
+    return { guideCoord, guideUV: vec2(guideCoord).add(0.5).div(guideSize) };
+  };
+  const rays = denoiser._rays;
+  denoiser._rays = (coord) => rays.call(Object.create(denoiser, { _size: { value: size } }), coord);
+}
+
 function bindSubrectTexture(
   node: TextureNode,
   view: ResolutionSubrectController,
@@ -1325,13 +1360,16 @@ export class WorldEnvironment {
     };
     // three r188's denoise takes its guides as options. The owned engine's filter also reads
     // `ssgiInput` there and has the `radius` and per-pass `index` uniforms r188's SVGF filter lacks.
-    const screenDenoise = (node: ChainNode | TextureNode, ssgiInput?: 1 | 2): DenoiseFilter =>
-      denoise(node, {
+    const screenDenoise = (node: ChainNode | TextureNode, ssgiInput?: 1 | 2): DenoiseFilter => {
+      const filter = denoise(node, {
         depth: depth(),
         normal: normal(),
         camera: view,
         ...(ssgiInput === undefined ? {} : { ssgiInput }),
       } as Parameters<typeof denoise>[1]) as DenoiseFilter;
+      if (resolutionSubrect) bindSubrectDenoiser(filter, resolutionSubrect);
+      return filter;
+    };
     const giFilter = (node: ChainNode, pass: number, ssgiInput?: 1 | 2): ChainNode => {
       const filter = screenDenoise(node, ssgiInput);
       if (filter.index) filter.index.value = pass;

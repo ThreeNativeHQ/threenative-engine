@@ -10,7 +10,7 @@ import {
 } from "three";
 import DenoiseNode from "three/addons/tsl/display/DenoiseNode.js";
 import { ssr } from "three/addons/tsl/display/SSRNode.js";
-import { pass, texture, vec4 } from "three/tsl";
+import { ivec2, pass, texture, vec4 } from "three/tsl";
 import {
   type Node,
   NodeFrame,
@@ -296,6 +296,16 @@ it.each([
       expect(denoiser.inputNode.value.name).toBe("GTAO / AO");
       controller.setSize(2560, 1440);
       producer.updateBefore(frame);
+      // The view fills half of each target, so the AO view's last texel is the view's last uv, not its middle.
+      // The mocked draw renders no scene pass and never runs the denoiser's own update: size both here.
+      Reflect.get(denoiser, "_size").value.set(640, 360);
+      Object.assign(Reflect.get(denoiser, "depthNode").value.image, { width: 2560, height: 1440 });
+      const guide = Reflect.get(denoiser, "_guideUV").call(denoiser, ivec2(319, 179));
+      const [u, v] = evaluate(guide.guideUV);
+      expect(u).toBeGreaterThan(0.99);
+      expect(u).toBeLessThan(1);
+      expect(v).toBeGreaterThan(0.99);
+      expect(v).toBeLessThan(1);
       expect([producer.renderTarget.width, producer.renderTarget.height]).toEqual([640, 360]);
       expect(producer.renderTarget.viewport.toArray()).toEqual([0, 0, 320, 180]);
       const disposeTarget = vi.spyOn(producer.renderTarget, "dispose");
@@ -325,6 +335,36 @@ it.each([
     material.dispose();
   },
 );
+
+/** The value of a vec2 expression over constants, uniforms and texture sizes. */
+function evaluate(node: unknown): number[] {
+  const at = (key: string) => Reflect.get(node as object, key);
+  const pair = (value: number[]) => (value.length === 1 ? [value[0], value[0]] : value) as number[];
+  if (at("isTextureSizeNode") || at("type") === "TextureSizeNode" || at("textureNode")) {
+    const { width, height } = at("textureNode").value.image;
+    return [width, height];
+  }
+  if (at("op") !== undefined) {
+    const [a, b] = [pair(evaluate(at("aNode"))), pair(evaluate(at("bNode")))];
+    const op = at("op") as "+" | "*" | "/";
+    const apply = {
+      "+": (x: number, y: number) => x + y,
+      "*": (x: number, y: number) => x * y,
+      "/": (x: number, y: number) => x / y,
+    }[op];
+    return a.map((x, i) => apply(x, b[i] as number));
+  }
+  if (at("convertTo") !== undefined) {
+    const value = evaluate(at("node"));
+    return at("convertTo").startsWith("ivec") ? value.map(Math.trunc) : value;
+  }
+  if (at("nodes") !== undefined) return at("nodes").flatMap(evaluate);
+  if (at("isUniformNode")) at("update")?.call(node, {});
+  const value = at("value");
+  if (typeof value === "number") return [value];
+  if (value?.isVector2) return value.toArray();
+  throw new Error(`cannot evaluate ${at("type")}`);
+}
 
 const noPost = {
   autoExposureEnabled: false,
