@@ -48,6 +48,49 @@ it("hands the reflection march a normal sampled at level 0, so FXC compiles the 
   for (const normal of normals) expect(normal.levelNode ?? null).not.toBeNull();
 });
 
+// three r188's SSRNode returns the reflected light without a BRDF; r187 had weighted it by metalness and by
+// 1 - cos² of the view angle. Added as it comes, every smooth non-metal edge in the frame glinted like a mirror.
+it.each([
+  { engine: "three", raw: {}, weighted: true },
+  { engine: "owned", raw: { info: { engine: {} } }, weighted: false },
+])("weights the $engine march's reflections by metalness: $weighted", ({ raw, weighted }) => {
+  vi.spyOn(console, "info").mockImplementation(() => {});
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  let composite: object | undefined;
+  const target: OutputRenderer = {
+    kind: "webgpu",
+    raw,
+    createRenderChain({ stages }) {
+      const stage = stages?.find((entry) => entry.name === "ssr");
+      if (!stage) throw new Error("missing ssr stage");
+      composite = stage.build(vec4(1), { tier: "high" }) as object;
+      return { applied: { stages: ["ssr"], dropped: [] }, dispose() {} };
+    },
+  };
+  new WorldEnvironment({
+    autoExposureEnabled: false,
+    tonemapMode: "aces",
+    ssrEnabled: true,
+    bloomEnabled: false,
+    screenSpaceAA: "disabled",
+  })
+    .apply(target, new Scene(), new PerspectiveCamera())
+    ?.dispose?.();
+  const reads = new Set<string>();
+  const seen = new Set<object>();
+  const visit = (value: unknown): void => {
+    if (typeof value !== "object" || value === null || seen.has(value)) return;
+    seen.add(value);
+    const name = Reflect.get(value, "textureName");
+    if (typeof name === "string") reads.add(name);
+    if (Array.isArray(value)) value.forEach(visit);
+    else if (Reflect.get(value, "isNode") === true) Object.values(value).forEach(visit);
+  };
+  visit(composite);
+  expect(reads.has("roughness")).toBe(true); // The cut-off reads it on both engines: the walk reaches the composite.
+  expect(reads.has("metalness")).toBe(weighted);
+});
+
 // A game hands the chain its scene's triangles (`reflectionTrace` on the target), and the stage traces them
 // instead of marching the screen, so a chrome ball reflects what stands around it (Unreal's Lumen reflections).
 it("traces the target's reflectionTrace instead of marching the screen", () => {

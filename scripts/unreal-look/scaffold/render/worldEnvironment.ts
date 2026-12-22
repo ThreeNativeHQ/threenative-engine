@@ -1460,7 +1460,14 @@ export class WorldEnvironment {
           const traced = float(1).sub(
             smoothstep(REFLECTION_CUTOFF - REFLECTION_FADE, REFLECTION_CUTOFF, rough().g),
           );
-          return base.add(reflections.mul(traced));
+          if (ownedEngine) return base.add(reflections.mul(traced));
+          // three r188 returns the light alone; r187 and the owned march weight it by metalness and 1 - cos².
+          const incident = view.isPerspectiveCamera
+            ? getViewPosition(uv(), float(0.5), uniform(view.projectionMatrixInverse)).normalize()
+            : vec3(0, 0, -1);
+          const facing = incident.dot(normal().xyz.normalize());
+          const weight = metal().r.mul(float(1).sub(facing.mul(facing)));
+          return base.add(vec4(reflections.rgb.mul(weight).mul(traced), 0));
         },
       }),
       stage({
