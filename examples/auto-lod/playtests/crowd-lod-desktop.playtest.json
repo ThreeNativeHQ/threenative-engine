@@ -1,0 +1,75 @@
+{
+  "name": "crowd-lod-desktop",
+  "schemaVersion": 1,
+  "subject": "256 mannequin-combat rigs receding to 120 m submit at most 40% of the LOD0 arm's 3,518,464 triangles; Space swaps in the LOD0 arm and back",
+  "target": "desktop",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 90,
+  "artifacts": {
+    "screenshots": false,
+    "console": true
+  },
+  "steps": [
+    {
+      "kind": "wait",
+      "label": "chain-settled",
+      "waitTicks": 120,
+      "release": true
+    },
+    {
+      "kind": "input",
+      "label": "swap-to-full",
+      "press": "Space",
+      "release": true,
+      "holdTicks": 2
+    },
+    {
+      "label": "full-arm",
+      "timeoutMs": 30000,
+      "waitForResource": {
+        "id": "GameState",
+        "path": "crowdTriangles",
+        "equals": 3518464
+      }
+    },
+    {
+      "kind": "input",
+      "label": "swap-to-chain",
+      "press": "Space",
+      "release": true,
+      "holdTicks": 2
+    },
+    {
+      "kind": "wait",
+      "label": "chain-again",
+      "waitTicks": 30,
+      "release": true
+    }
+  ],
+  "assert": {
+    "resources": [
+      {
+        "id": "GameState",
+        "path": "crowdTriangles",
+        "lte": 1407385,
+        "gte": 1,
+        "allowTrivial": "The chain arm is the start arm; the full-arm step drives this value to 3518464 and back, which proves the selection and not a constant."
+      },
+      {
+        "id": "GameState",
+        "path": "fullTriangles",
+        "equals": 3518464,
+        "allowTrivial": "The LOD0 arm's size is fixed by the asset; it is the denominator of the 40% bound."
+      },
+      {
+        "id": "GameState",
+        "path": "levels",
+        "gte": 4,
+        "allowTrivial": "Two primitives over at least two levels each; the full arm holds two geometries."
+      }
+    ]
+  }
+}
