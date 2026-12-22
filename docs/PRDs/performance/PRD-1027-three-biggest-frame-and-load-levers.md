@@ -127,6 +127,8 @@ The phases touch different systems, so separate lanes can build them at the same
   RTX half of the host disagreement: the image probe removed only 3.8 MB, about 1.5 s at 20 Mbit/s, which fits 34.6 → 33.6 s.
 
   The held warm-up took 3.0 to 3.2 s on the RTX in all four traced loads (two per arm, unlimited link): one main-thread task of 1.4 to 1.8 s first, then a wait of about 1.1 to 1.6 s for the last 50 to 57 asynchronous pipelines. On Iris Xe it reached its cap of about 5 s.
+
+  Visual judge, 2026-12-22, fresh read-only agent, five views, two loads per arm: **REGRESSION**. Four views are NEUTRAL. At view `v1` the near grass is brighter and fuller: mean RGB rows 500 to 620 went from (46, 69, 19) to (58, 89, 27), the same in both loads. The settled instance counts match, so no plant is missing or added by count. The cause is open. The suspect is the scatter that now streams after the reveal (`later:local:false`), because that view draws from it. The load gain does not count until this view is NEUTRAL.
 - [ ] The largest term is cut in the PRD that owns it: startup holds in PRD-998, bytes before reveal in PRD-745, boot order in PRD-962. proof: the box of that PRD, and the same table measured again
 
 ## Decisions
