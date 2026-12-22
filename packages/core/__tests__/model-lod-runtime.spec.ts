@@ -684,6 +684,7 @@ describe("ModelLod on a skinned mesh (PRD-486)", () => {
 
   it("measures the distance to the bones, not to the mesh node", async () => {
     const { bones, target } = await rig();
+    const vertexWalk = vi.spyOn(target, "computeBoundingSphere");
     const scene = new Scene();
     scene.add(target);
     target.position.z = -40_000;
@@ -694,6 +695,7 @@ describe("ModelLod on a skinned mesh (PRD-486)", () => {
     (bones[0] as Bone).position.z = 39_995;
     scene.updateMatrixWorld(true);
     expect(updateModelLods(scene, camera, 1080)).toBe(6);
+    expect(vertexWalk).not.toHaveBeenCalled();
   });
 
   it("hands the engine the central bone and its reach", async () => {

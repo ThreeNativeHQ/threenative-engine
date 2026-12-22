@@ -101,34 +101,39 @@ describe("skinned discrete LOD", () => {
     for (const clip of animations) {
       mixer.stopAllAction();
       mixer.clipAction(clip).play();
-      // One of the poses the bake samples: the fourth of eight, inside the clip.
-      mixer.setTime((clip.duration * 3) / 7);
-      scene.updateMatrixWorld(true);
-      for (const [at, mesh] of meshes.entries()) {
-        const chain = chains[at] as DiscreteLod;
-        const posed = Array.from(
-          { length: mesh.geometry.getAttribute("position").count },
-          (_, vertex) =>
-            mesh.getVertexPosition(vertex, new Vector3()).applyMatrix4(mesh.matrixWorld),
-        );
-        const level = chain.getIndices().at(-1)?.getArray() as Uint16Array;
-        const recorded = chain.getAbsoluteErrors().at(-1) as number;
-        for (let vertex = at; vertex < posed.length; vertex += 97) {
-          const point = posed[vertex] as Vector3;
-          let distance = Number.POSITIVE_INFINITY;
-          for (let index = 0; index < level.length; index += 3) {
-            triangle.set(
-              posed[level[index] as number] as Vector3,
-              posed[level[index + 1] as number] as Vector3,
-              posed[level[index + 2] as number] as Vector3,
-            );
-            distance = Math.min(
-              distance,
-              triangle.closestPointToPoint(point, nearest).distanceTo(point),
-            );
+      // The eight poses the bake samples.
+      for (let pose = 0; pose < 8; pose += 1) {
+        // The mixer wraps a clip at its exact end, so the last pose stays just inside it.
+        mixer.setTime(Math.min((clip.duration * pose) / 7, clip.duration - 1e-4));
+        scene.updateMatrixWorld(true);
+        for (const [at, mesh] of meshes.entries()) {
+          const chain = chains[at] as DiscreteLod;
+          const posed = Array.from(
+            { length: mesh.geometry.getAttribute("position").count },
+            (_, vertex) =>
+              mesh.getVertexPosition(vertex, new Vector3()).applyMatrix4(mesh.matrixWorld),
+          );
+          for (const [rung, indices] of chain.getIndices().entries()) {
+            const level = indices.getArray() as Uint16Array;
+            const recorded = chain.getAbsoluteErrors()[rung] as number;
+            for (let vertex = at + pose; vertex < posed.length; vertex += 397) {
+              const point = posed[vertex] as Vector3;
+              let distance = Number.POSITIVE_INFINITY;
+              for (let index = 0; index < level.length; index += 3) {
+                triangle.set(
+                  posed[level[index] as number] as Vector3,
+                  posed[level[index + 1] as number] as Vector3,
+                  posed[level[index + 2] as number] as Vector3,
+                );
+                distance = Math.min(
+                  distance,
+                  triangle.closestPointToPoint(point, nearest).distanceTo(point),
+                );
+              }
+              expect(distance).toBeLessThanOrEqual(recorded + 1e-4);
+              measured = Math.max(measured, distance);
+            }
           }
-          expect(distance).toBeLessThanOrEqual(recorded + 1e-4);
-          measured = Math.max(measured, distance);
         }
       }
     }

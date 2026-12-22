@@ -1,6 +1,6 @@
 # PRD-486 — Characters get a LOD chain
 
-**Status:** PROPOSED
+**Status:** PARTIAL — skinned characters are done through [PRD-1026](../performance/PRD-1026-tmp-unreal-performance-chain.md); morph targets are open
 **Priority:** P2 — AutoLOD still declines skinned and morph primitives; shared-attribute chains unbuilt.
 **Complexity:** 4 (MEDIUM) — 6–10 engine files (+2: `lod/eligibility.ts`, `lod/generate.ts`, `model-lod.ts`, `projection-skinned.ts`, the crowd example); pose-sampled error is a new module in `packages/assets/src/lod/` (+2); risk override: none
 **Owner:** João
@@ -49,21 +49,21 @@ Two existing facts keep this small:
 ## Execution Phases
 
 #### Phase 1: The bake admits characters
-**Status:** NOT STARTED
+**Status:** PARTIAL (morph targets open)
 **Files:** `packages/assets/src/lod/eligibility.ts`, `packages/assets/src/lod/generate.ts`, a pose sampler beside them; `packages/assets/__tests__/lod-generation.spec.ts`
-- [ ] [local] A skinned primitive and a morph-target primitive each get a chain. Every level shares `JOINTS_0`, `WEIGHTS_0` and every morph target unchanged. proof: red-green cases in `pnpm exec vitest run packages/assets/__tests__/lod-generation.spec.ts` on `test-support/fixtures/skinned-character.glb` plus a morph fixture.
-- [ ] [local] On `mannequin-combat.glb`, each level's recorded error bounds the skinned deviation from LOD0 at every pose sampled from its 33 clips, and the far rung is at most 25% of 13,744 triangles. proof: new `packages/assets/__tests__/lod-skinned.spec.ts`.
+- [ ] [local] A skinned primitive and a morph-target primitive each get a chain. Every level shares `JOINTS_0`, `WEIGHTS_0` and every morph target unchanged. proof: red-green cases in `pnpm exec vitest run packages/assets/__tests__/lod-generation.spec.ts` on `test-support/fixtures/skinned-character.glb` plus a morph fixture. — 2026-12-22 (PRD-1026): the skinned half is done: `lod-skinned.spec.ts` checks that each skinned primitive gets a chain and that `JOINTS_0` and `WEIGHTS_0` stay unchanged. Open for morph targets, which the bake still refuses.
+- [x] [local] On `mannequin-combat.glb`, each level's recorded error bounds the skinned deviation from LOD0 at every pose sampled from its 33 clips, and the far rung is at most 25% of 13,744 triangles. proof: new `packages/assets/__tests__/lod-skinned.spec.ts`. — 2026-12-22 (PRD-1026): green. Each level is checked at the eight poses that the bake samples from each of the 33 clips, on every 397th vertex, with three's own loader, mixer and skinning. The far rung is at most 25% of 13,744 triangles.
 
 #### Phase 2: The runtime selects for rigs
-**Status:** NOT STARTED
+**Status:** DONE
 **Files:** `packages/core/src/model-lod.ts`, `packages/core/src/projection-skinned.ts`
-- [ ] [local] A `SkinnedMesh` whose clip carries it 3 m from its bind-pose bounds selects from the bone-built posed sphere, not the bind-pose one, and the selector never calls `SkinnedMesh.computeBoundingSphere` per frame. proof: red-green case in `pnpm exec vitest run packages/core/__tests__/model-lod-runtime.spec.ts`.
-- [ ] [local] 64 palette rigs split across three levels draw as three instanced draws per pass, each with the right instance count. proof: `pnpm exec vitest run packages/core/__tests__/projection-skinned.spec.ts`.
+- [x] [local] A `SkinnedMesh` whose clip carries it 3 m from its bind-pose bounds selects from the bone-built posed sphere, not the bind-pose one, and the selector never calls `SkinnedMesh.computeBoundingSphere` per frame. proof: red-green case in `pnpm exec vitest run packages/core/__tests__/model-lod-runtime.spec.ts`. — 2026-12-22 (PRD-1026): green. The rig stands 40 km from its mesh node and selects from its bones, and `computeBoundingSphere` gets no call.
+- [x] [local] 64 palette rigs split across three levels draw as three instanced draws per pass, each with the right instance count. proof: `pnpm exec vitest run packages/core/__tests__/projection-skinned.spec.ts`. — 2026-12-22 (PRD-1026): green: three instanced draws at each of three level assignments.
 
 #### Phase 3: A crowd, measured
-**Status:** NOT STARTED
+**Status:** PARTIAL
 **Files:** `examples/skinned-crowd/src/scenes/`, `examples/skinned-crowd/playtests/crowd-lod.playtest.json`
-- [ ] [local] Web: 256 `mannequin-combat` rigs receding to 120 m submit at most 40% of the LOD0 arm's triangles, with GPU p95 no higher than LOD0, both arms from one build. proof: `crowd-lod.playtest.json --browser-recipe webgpu` with `playtest perf`, adapter named.
-- [ ] [local] Native desktop: the same scenario passes its triangle assertion. proof: `node packages/playtest/dist/runner/cli.js examples/skinned-crowd/playtests/crowd-lod.playtest.json --target desktop`.
+- [ ] [local] Web: 256 `mannequin-combat` rigs receding to 120 m submit at most 40% of the LOD0 arm's triangles, with GPU p95 no higher than LOD0, both arms from one build. proof: `crowd-lod.playtest.json --browser-recipe webgpu` with `playtest perf`, adapter named. — 2026-12-22 (PRD-1026): on Iris Xe the crowd submits 1,290,912 of 3,518,464 triangles (36.7%) and `crowd-lod.playtest.json` passes. GPU p95 falls from 6.7 to 4.8 ms in four alternating pairs. Open because those GPU arms are two builds (chain start and chain end), not one build.
+- [x] [local] Native desktop: the same scenario passes its triangle assertion. proof: `node packages/playtest/dist/runner/cli.js examples/skinned-crowd/playtests/crowd-lod.playtest.json --target desktop`. — 2026-12-22 (PRD-1026): `examples/auto-lod/playtests/crowd-lod-desktop.playtest.json` passes on RTX 2080 with the same 1,290,912 triangles. The scene lives in `examples/auto-lod`, not in `examples/skinned-crowd`.
 - [ ] [local] The crowd at 10, 40 and 120 m shows no visible loss against LOD0. proof: `pnpm visuals:ab --before <lod0> --after <chain> --out <dir>` plus a fresh judge subagent.
 - [ ] [local] Morph cost measured: `specimen.glb` far-rung GPU time with all morph targets against the stripped arm, recorded under Decisions. proof: `metahuman-lab/playtests/presets-replay-lod.playtest.json` with `playtest perf`, both arms.
