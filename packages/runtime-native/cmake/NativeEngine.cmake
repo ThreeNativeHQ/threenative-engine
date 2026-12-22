@@ -342,6 +342,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
 
     tn_native_engine_test(tn-native-engine-render-database-test tests/native-engine/render_database_test.cpp
         native_engine_cloned_rigs_share_one_reach_scan=cloned_rigs_share_one_reach_scan
+        native_engine_hidden_precache_shares_shadow_lod_chains=hidden_precache_shares_shadow_lod_chains
         native_engine_virtual_shadow_page_jobs=virtual_shadow_page_jobs
         native_engine_virtual_shadow_pages_instance_skinned_casters=virtual_shadow_pages_instance_skinned_casters
         native_engine_mover_pages_keep_entering_skinned_casters=mover_pages_keep_entering_skinned_casters
