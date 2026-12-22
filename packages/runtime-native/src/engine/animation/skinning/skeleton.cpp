@@ -336,6 +336,16 @@ const std::vector<Skeleton::PlanPose>& Skeleton::planPoses(uint64_t stamp) {
     return planPoses_;
 }
 
+/** One vertex scan of `bindBoneReach`, with all it was measured from. */
+struct SkinReach {
+    uint64_t revision;
+    std::array<uint64_t, 9> attributes;
+    std::array<double, 16> bind;
+    std::vector<Matrix4> inverses;
+    std::vector<double> reach;
+    bool holds;
+};
+
 const std::vector<double>* SkinnedMesh::bindBoneReach() const {
     if (!skeleton || !geometry || !geometry->attributes.count("position") || !geometry->attributes.count("skinIndex") ||
         !geometry->attributes.count("skinWeight") || skeleton->boneInverses.size() < skeleton->bones.size())
@@ -362,6 +372,21 @@ const std::vector<double>* SkinnedMesh::bindBoneReach() const {
         boneReachGeometry_ = geometry.get();
         boneReachRevision_ = geometry->revision();
         boneReachSkeleton_ = skeleton.get();
+        // Morph influences are the mesh's own, so a morphed geometry has no one answer to share.
+        const bool shareable = geometry->morphPositions.empty();
+        const auto inversesMatch = [&](const std::vector<Matrix4>& inverses) {
+            for (std::size_t j = 0; j < bones; ++j)
+                if (inverses[j].elements != skeleton->boneInverses[j].elements) return false;
+            return true;
+        };
+        if (const auto& shared = geometry->skinReach;
+            shareable && shared && shared->revision == boneReachRevision_ && shared->attributes == attributes &&
+            shared->bind == boneReachBind_ && shared->reach.size() == bones && inversesMatch(shared->inverses)) {
+            boneReach_ = shared->reach;
+            boneReachHolds_ = shared->holds;
+            return boneReachHolds_ ? &boneReach_ : nullptr;
+        }
+        ++geometry->skinReachScans;
         boneReach_.assign(bones, -1);
         boneReachHolds_ = true;
         // Each bone's bind-pose position: the translation of its inverse bind matrix's inverse.
@@ -398,6 +423,11 @@ const std::vector<double>* SkinnedMesh::bindBoneReach() const {
         // a 4x4 multiply per bone per frame (PRD-871: 0.87 ms a frame for the stress lab's 120-rig crowd).
         for (std::size_t j = 0; j < bones; ++j)
             if (boneReach_[j] >= 0) boneReach_[j] *= linearStretch(skeleton->boneInverses[j]);
+        if (shareable)
+            geometry->skinReach = std::make_shared<const SkinReach>(SkinReach{
+                boneReachRevision_, attributes, boneReachBind_,
+                {skeleton->boneInverses.begin(), skeleton->boneInverses.begin() + std::ptrdiff_t(bones)},
+                boneReach_, boneReachHolds_});
     }
     return boneReachHolds_ ? &boneReach_ : nullptr;
 }
