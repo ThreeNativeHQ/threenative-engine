@@ -107,6 +107,7 @@ bool Box3::intersectsBox(const Box3& box) const {
 }
 
 bool Box3::intersectsSphere(const Sphere& sphere) const {
+    if (sphere.isEmpty()) return false;  // three 0.188.0: src/math/Box3.js
     // the closest point on the AABB decides; if it is inside the sphere, they intersect
     static Vector3 vector;
     clampPoint(sphere.center, vector);
@@ -283,7 +284,8 @@ Sphere& Sphere::makeEmpty() {
 }
 
 bool Sphere::containsPoint(const Vector3& point) const {
-    return point.distanceToSquared(center) <= (radius * radius);
+    // An empty sphere holds nothing (three 0.188.0: src/math/Sphere.js).
+    return radius >= 0 && point.distanceToSquared(center) <= (radius * radius);
 }
 
 double Sphere::distanceToPoint(const Vector3& point) const {
@@ -291,6 +293,7 @@ double Sphere::distanceToPoint(const Vector3& point) const {
 }
 
 bool Sphere::intersectsSphere(const Sphere& sphere) const {
+    if (isEmpty() || sphere.isEmpty()) return false;
     const double radiusSum = radius + sphere.radius;
     return sphere.center.distanceToSquared(center) <= (radiusSum * radiusSum);
 }

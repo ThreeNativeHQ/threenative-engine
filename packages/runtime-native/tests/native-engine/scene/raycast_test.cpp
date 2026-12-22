@@ -39,6 +39,9 @@ std::shared_ptr<BufferGeometry> geometry(const J& s) {
         std::vector<double> m;
         for (uint64_t i = 0; i < pos->count(); ++i) { m.push_back(pos->getX(i)); m.push_back(pos->getY(i)); m.push_back(0.5); }
         g->morphPositions.push_back(BufferAttribute::fromFloats(m, 3));
+        std::vector<double> n;
+        for (uint64_t i = 0; i < pos->count(); ++i) n.insert(n.end(), {0.6, 0, 0.8});
+        g->morphNormals.push_back(BufferAttribute::fromFloats(n, 3));
     }
     if (flag(s, "box", false)) g->computeBoundingBox();
     if (flag(s, "clippedBox", false)) { g->boundingBox = std::make_shared<Box3>(); g->boundingBox->set({-1,-1,-1},{-0.5,1,1}); }

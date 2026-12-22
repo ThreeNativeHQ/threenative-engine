@@ -1,0 +1,344 @@
+{
+  "name": "math-r188-edges",
+  "adaptedFrom": "original \u2014 the math edges three r188 changed: a quaternion past unit w, an empty sphere, and lerpHSL from or to a gray",
+  "tolerance": {
+    "abs": 0
+  },
+  "ops": [
+    {
+      "op": "new",
+      "id": "over",
+      "class": "Quaternion",
+      "args": [0, 0, 0, 1.0000000000000002]
+    },
+    {
+      "op": "new",
+      "id": "under",
+      "class": "Quaternion",
+      "args": [0, 0, 0, -1.0000000000000002]
+    },
+    {
+      "op": "new",
+      "id": "axisOver",
+      "class": "Vector4",
+      "args": []
+    },
+    {
+      "op": "new",
+      "id": "axisUnder",
+      "class": "Vector4",
+      "args": []
+    },
+    {
+      "op": "call",
+      "id": "axisOver",
+      "method": "setAxisAngleFromQuaternion",
+      "args": [
+        {
+          "ref": "over"
+        }
+      ]
+    },
+    {
+      "op": "call",
+      "id": "axisUnder",
+      "method": "setAxisAngleFromQuaternion",
+      "args": [
+        {
+          "ref": "under"
+        }
+      ]
+    },
+    {
+      "op": "new",
+      "id": "origin",
+      "class": "Vector3",
+      "args": [0, 0, 0]
+    },
+    {
+      "op": "new",
+      "id": "near",
+      "class": "Vector3",
+      "args": [0.5, 0, 0]
+    },
+    {
+      "op": "new",
+      "id": "empty",
+      "class": "Sphere",
+      "args": []
+    },
+    {
+      "op": "new",
+      "id": "unit",
+      "class": "Sphere",
+      "args": []
+    },
+    {
+      "op": "call",
+      "id": "unit",
+      "method": "set",
+      "args": [
+        {
+          "ref": "origin"
+        },
+        3
+      ]
+    },
+    {
+      "op": "new",
+      "id": "lo",
+      "class": "Vector3",
+      "args": [-1, -1, -1]
+    },
+    {
+      "op": "new",
+      "id": "hi",
+      "class": "Vector3",
+      "args": [1, 1, 1]
+    },
+    {
+      "op": "new",
+      "id": "box",
+      "class": "Box3",
+      "args": [
+        {
+          "ref": "lo"
+        },
+        {
+          "ref": "hi"
+        }
+      ]
+    },
+    {
+      "op": "new",
+      "id": "whiteToBlue",
+      "class": "Color",
+      "args": [1, 1, 1]
+    },
+    {
+      "op": "new",
+      "id": "whiteToBlueEnd",
+      "class": "Color",
+      "args": [0, 0, 1]
+    },
+    {
+      "op": "call",
+      "id": "whiteToBlue",
+      "method": "lerpHSL",
+      "args": [
+        {
+          "ref": "whiteToBlueEnd"
+        },
+        0.25
+      ]
+    },
+    {
+      "op": "new",
+      "id": "greenToGray",
+      "class": "Color",
+      "args": [0, 1, 0]
+    },
+    {
+      "op": "new",
+      "id": "greenToGrayEnd",
+      "class": "Color",
+      "args": [0.5, 0.5, 0.5]
+    },
+    {
+      "op": "call",
+      "id": "greenToGray",
+      "method": "lerpHSL",
+      "args": [
+        {
+          "ref": "greenToGrayEnd"
+        },
+        0.25
+      ]
+    },
+    {
+      "op": "new",
+      "id": "grayToGray",
+      "class": "Color",
+      "args": [0.2, 0.2, 0.2]
+    },
+    {
+      "op": "new",
+      "id": "grayToGrayEnd",
+      "class": "Color",
+      "args": [0.8, 0.8, 0.8]
+    },
+    {
+      "op": "call",
+      "id": "grayToGray",
+      "method": "lerpHSL",
+      "args": [
+        {
+          "ref": "grayToGrayEnd"
+        },
+        0.25
+      ]
+    },
+    {
+      "op": "call",
+      "id": "empty",
+      "method": "containsPoint",
+      "args": [
+        {
+          "ref": "near"
+        }
+      ],
+      "result": "emptyHolds"
+    },
+    {
+      "op": "call",
+      "id": "empty",
+      "method": "intersectsSphere",
+      "args": [
+        {
+          "ref": "unit"
+        }
+      ],
+      "result": "emptyMeets"
+    },
+    {
+      "op": "call",
+      "id": "unit",
+      "method": "intersectsSphere",
+      "args": [
+        {
+          "ref": "empty"
+        }
+      ],
+      "result": "meetsEmpty"
+    },
+    {
+      "op": "call",
+      "id": "box",
+      "method": "intersectsSphere",
+      "args": [
+        {
+          "ref": "empty"
+        }
+      ],
+      "result": "boxMeetsEmpty"
+    },
+    {
+      "op": "call",
+      "id": "empty",
+      "method": "intersectsBox",
+      "args": [
+        {
+          "ref": "box"
+        }
+      ],
+      "result": "emptyMeetsBox"
+    }
+  ],
+  "observe": [
+    {
+      "id": "axisOver",
+      "kind": "number",
+      "path": "x"
+    },
+    {
+      "id": "axisOver",
+      "kind": "number",
+      "path": "y"
+    },
+    {
+      "id": "axisOver",
+      "kind": "number",
+      "path": "z"
+    },
+    {
+      "id": "axisOver",
+      "kind": "number",
+      "path": "w"
+    },
+    {
+      "id": "axisUnder",
+      "kind": "number",
+      "path": "x"
+    },
+    {
+      "id": "axisUnder",
+      "kind": "number",
+      "path": "y"
+    },
+    {
+      "id": "axisUnder",
+      "kind": "number",
+      "path": "z"
+    },
+    {
+      "id": "axisUnder",
+      "kind": "number",
+      "path": "w"
+    },
+    {
+      "id": "whiteToBlue",
+      "kind": "number",
+      "path": "r"
+    },
+    {
+      "id": "whiteToBlue",
+      "kind": "number",
+      "path": "g"
+    },
+    {
+      "id": "whiteToBlue",
+      "kind": "number",
+      "path": "b"
+    },
+    {
+      "id": "greenToGray",
+      "kind": "number",
+      "path": "r"
+    },
+    {
+      "id": "greenToGray",
+      "kind": "number",
+      "path": "g"
+    },
+    {
+      "id": "greenToGray",
+      "kind": "number",
+      "path": "b"
+    },
+    {
+      "id": "grayToGray",
+      "kind": "number",
+      "path": "r"
+    },
+    {
+      "id": "grayToGray",
+      "kind": "number",
+      "path": "g"
+    },
+    {
+      "id": "grayToGray",
+      "kind": "number",
+      "path": "b"
+    },
+    {
+      "id": "emptyHolds",
+      "kind": "boolean"
+    },
+    {
+      "id": "emptyMeets",
+      "kind": "boolean"
+    },
+    {
+      "id": "meetsEmpty",
+      "kind": "boolean"
+    },
+    {
+      "id": "boxMeetsEmpty",
+      "kind": "boolean"
+    },
+    {
+      "id": "emptyMeetsBox",
+      "kind": "boolean"
+    }
+  ]
+}

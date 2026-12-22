@@ -199,8 +199,10 @@ class SkinnedMesh : public Mesh {
     void updateMatrixWorld(bool force = false) override;
     void afterMatrixWorld() override;
     Vector3& getVertexPosition(uint64_t index, Vector3& target) const override;
+    Vector3& getVertexNormal(uint64_t index, Vector3& target) const override;
     [[nodiscard]] bool posesVertices() const override { return true; }
-    Vector3& applyBoneTransform(uint64_t index, Vector3& target) const;
+    /** `w` 1 moves a point; 0 turns a direction, as three does through a Vector4 target. */
+    Vector3& applyBoneTransform(uint64_t index, Vector3& target, double w = 1) const;
     void computeBoundingBox();
     /** Mesh-space box holding every skinned vertex, from each bone's posed position and the farthest
      * bind-pose vertex it weights (UE 5.8.3 fits skinned bounds to bones, not to skinned vertices).

@@ -1382,9 +1382,9 @@
       "3fe028f5bf99999a"
      ],
      "normal": [
-      "3fa999999fffffe6",
-      "3fbeb85200000003",
-      "3fee666668000002"
+      "3fd147ae1f333331",
+      "3fb26e979999999b",
+      "3fec7ae14b333334"
      ],
      "instanceId": null,
      "barycoord": [
@@ -1444,9 +1444,9 @@
       "3fe028f5bf99999a"
      ],
      "normal": [
-      "bfa999999ffffff3",
-      "bfbeb85200000003",
-      "bfee666668000001"
+      "bfd147ae1f333332",
+      "bfb26e979999999b",
+      "bfec7ae14b333334"
      ],
      "instanceId": null,
      "barycoord": [
@@ -1606,9 +1606,9 @@
       "3fe1999993ffffff"
      ],
      "normal": [
-      "3ca3333338000000",
-      "bfc333333ffffff9",
-      "bfefffffffffffff"
+      "bfceb851fffffffd",
+      "bfb70a3d7ffffff7",
+      "bfed70a3d9999999"
      ],
      "instanceId": null,
      "barycoord": [

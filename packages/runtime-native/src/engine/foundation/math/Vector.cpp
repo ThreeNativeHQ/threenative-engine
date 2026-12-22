@@ -815,8 +815,10 @@ Vector4& Vector4::divideScalar(double scalar) { return multiplyScalar(1 / scalar
 
 Vector4& Vector4::setAxisAngleFromQuaternion(const Quaternion& q) {
     // q is assumed to be normalized
-    w = 2 * ieee754::acos(q.w);
-    const double s = std::sqrt(1 - q.w * q.w);
+    // Rounding can push |q.w| past 1, which gave NaN (three 0.188.0: src/math/Vector4.js:498).
+    const double qw = tn::engine::clamp(q.w, -1.0, 1.0);
+    w = 2 * ieee754::acos(qw);
+    const double s = std::sqrt(1 - qw * qw);
     if (s < 0.0001) {
         x = 1;
         y = 0;

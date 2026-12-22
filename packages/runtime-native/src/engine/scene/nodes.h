@@ -91,6 +91,8 @@ class Mesh : public Object3D {
     double count = 1;
     std::vector<double> morphTargetInfluences;
     virtual Vector3& getVertexPosition(uint64_t index, Vector3& target) const;
+    /** three r188's getVertexAttribute('normal'): the stored normal with morphs (and a SkinnedMesh's bones) applied. */
+    virtual Vector3& getVertexNormal(uint64_t index, Vector3& target) const;
     /** Whether getVertexPosition moves stored positions past morphs (a SkinnedMesh's bones); raycast then
      *  tests every triangle, since a triangle tree built from stored positions would cull posed ones. */
     [[nodiscard]] virtual bool posesVertices() const { return false; }

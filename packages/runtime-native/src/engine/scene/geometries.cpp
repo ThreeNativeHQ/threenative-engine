@@ -977,11 +977,10 @@ std::shared_ptr<BufferGeometry> makeExtrudeGeometry(const std::vector<std::share
         }
         std::vector<Vector2> vertices = shape.extractShape(curveSegments);
         std::vector<std::vector<Vector2>> holes = shape.extractHoles(curveSegments);
-        if (!ShapeUtils::isClockWise(vertices)) {
-            std::reverse(vertices.begin(), vertices.end());
-            for (auto& hole : holes)
-                if (ShapeUtils::isClockWise(hole)) std::reverse(hole.begin(), hole.end());
-        }
+        if (!ShapeUtils::isClockWise(vertices)) std::reverse(vertices.begin(), vertices.end());
+        // Holes wind opposite to the shape, however it was drawn (three 0.188.0: src/geometries/ExtrudeGeometry.js:153-165).
+        for (auto& hole : holes)
+            if (ShapeUtils::isClockWise(hole)) std::reverse(hole.begin(), hole.end());
         mergeOverlappingPoints(vertices);
         for (auto& hole : holes) mergeOverlappingPoints(hole);
         // `contour` is the outline itself; `vertices` becomes a copy with the holes appended.
