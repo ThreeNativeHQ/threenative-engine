@@ -78,15 +78,20 @@ it.each([
     ?.dispose?.();
   const reads = new Set<string>();
   const seen = new Set<object>();
-  const visit = (value: unknown): void => {
+  const normalized = new Set<string>();
+  const visit = (value: unknown, inNormalize: boolean): void => {
     if (typeof value !== "object" || value === null || seen.has(value)) return;
     seen.add(value);
     const name = Reflect.get(value, "textureName");
-    if (typeof name === "string") reads.add(name);
-    if (Array.isArray(value)) value.forEach(visit);
-    else if (Reflect.get(value, "isNode") === true) Object.values(value).forEach(visit);
+    if (typeof name === "string") (inNormalize ? normalized : reads).add(name);
+    const inside = inNormalize || Reflect.get(value, "method") === "normalize";
+    if (Array.isArray(value)) for (const entry of value) visit(entry, inNormalize);
+    else if (Reflect.get(value, "isNode") === true)
+      for (const entry of Object.values(value)) visit(entry, inside);
   };
-  visit(composite);
+  visit(composite, false);
+  // A plain background clears the normal to zero: normalize(0) is NaN there, and bloom spreads it over the frame.
+  expect([...normalized]).toEqual([]);
   expect(reads.has("roughness")).toBe(true); // The cut-off reads it on both engines: the walk reaches the composite.
   expect(reads.has("metalness")).toBe(weighted);
 });

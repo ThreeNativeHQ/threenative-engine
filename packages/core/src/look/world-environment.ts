@@ -1851,7 +1851,9 @@ export class WorldEnvironment {
           const incident = view.isPerspectiveCamera
             ? getViewPosition(uv(), float(0.5), uniform(view.projectionMatrixInverse)).normalize()
             : vec3(0, 0, -1);
-          const facing = incident.dot(normal().xyz.normalize());
+          // A background with no mesh clears the normal to zero, and normalize(0) is NaN.
+          const surface = normal().xyz;
+          const facing = incident.dot(surface.div(surface.length().max(1e-4)));
           const weight = metal().r.mul(float(1).sub(facing.mul(facing)));
           return base.add(vec4(reflections.rgb.mul(weight).mul(traced), 0));
         },
