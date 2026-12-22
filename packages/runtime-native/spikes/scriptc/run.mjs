@@ -21,6 +21,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { targetCpu } from "./target-cpu.mjs";
 
 // Node 20 cannot load the runner's .ts imports (tsx/esm/api); Node 23.6 is the floor.
 const [nodeMajor, nodeMinor] = process.versions.node.split(".").map(Number);
@@ -466,6 +467,7 @@ export class GLTFLoader {
     conditions: ["wasmgc"],
     ffiProfilePath: join(gen, "ffi.json"),
     nativeExports: [{ name: "dispatch", symbol: "bind_dispatch", params: ["f64", "f64"], returns: "f64" }],
+    ...targetCpu(),
     ...(devOpt ? { optimization: "dev" } : {}),
   };
   let result;
