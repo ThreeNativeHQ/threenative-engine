@@ -950,8 +950,6 @@ void V8Game::setRendererState(const v8::FunctionCallbackInfo<v8::Value>& info) {
         const double s = samples.As<v8::Number>()->Value();
         game.samples_ = s == 4 ? 4 : 1;
     }
-    v8::Local<v8::Value> coverage;
-    if (settings->Get(ctx, v8str(isolate, "alphaAntialiasing")).ToLocal(&coverage)) setAlphaAntialiasing(coverage->IsTrue());
     // The frame id core counts presented frames with (`info.frame`), so a GPU time says which frame it belongs to.
     v8::Local<v8::Value> frameInfo, frameId;
     if (settings->Get(ctx, v8str(isolate, "info")).ToLocal(&frameInfo) && frameInfo->IsObject() &&

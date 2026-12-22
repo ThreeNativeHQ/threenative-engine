@@ -45,13 +45,6 @@ struct ShadowLodChain;  // one caster's AutoLOD rungs as a shadow level draws th
  * sprite or instanced mesh outside the camera frustum skips the main pass. Not yet: groups and
  * multi-material meshes.
  */
-/**
- * core's `renderer.alphaAntialiasing`: every cutout material draws with alphaToCoverage, whenever it arrives. Core's
- * own pass sees only the materials in the scene at warm-up, and this renderer has no per-draw hook for the later ones.
- * A host sets it before its first frame; off until then.
- */
-void setAlphaAntialiasing(bool on);
-
 class RenderDatabase {
   public:
     /** `features` is the host's (PRD-840); a nested database takes its parent's. */

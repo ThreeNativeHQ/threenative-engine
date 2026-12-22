@@ -587,8 +587,6 @@ type RendererInstance = IStorageBufferSource & {
   resolveTimestampsAsync?: (type?: string) => Promise<number | undefined>;
   /** Three answers an `antialias` request with a sample count; 0 means one sample per pixel. */
   samples?: number;
-  /** The owned engine's own switch for the cutout convention; absent on three's renderers. */
-  alphaAntialiasing?: boolean;
   /** Whether the backend owns resizable render targets for retained sub-rectangle rendering. */
   supportsRetainedTargetSubrect?: boolean;
   domElement: HTMLCanvasElement;
@@ -635,8 +633,6 @@ function resolveSampleCount(raw: RendererInstance): number {
  * object function replaces this one and opts out; the marker still names what was decided.
  */
 function installDrawHook(raw: RendererInstance, alphaAntialiasing: AlphaAntialiasing): void {
-  // The owned engine has no per-draw hook; it converts each cutout itself when told the convention is on.
-  if (typeof raw.alphaAntialiasing === "boolean") raw.alphaAntialiasing = alphaAntialiasing.active;
   if (typeof raw.setRenderObjectFunction !== "function") return;
   const previous = raw.getRenderObjectFunction?.() ?? null;
   const delegate = previous ?? raw.renderObject;
