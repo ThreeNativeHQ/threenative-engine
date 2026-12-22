@@ -41,9 +41,11 @@ describe("Scriptw native API parity audit", () => {
       report.layer4["@threenative/backend"]["@threenative/backend"].totalExports,
     ).toBeGreaterThan(0);
 
-    if (existsSync(join(scriptwSrc, "scripts/bindings/generate.mjs"))) {
-      expect(report.summary.layer1_generatedOk).toBe(true);
-    }
+    const hasScriptw = existsSync(join(scriptwSrc, "scripts/bindings/generate.mjs"));
+    if (hasScriptw) expect(report.summary.layer1_generatedOk).toBe(true);
+    expect(report.summary.layer1C_skippedChecks).toEqual(
+      hasScriptw ? [] : ["catalog_patch_subclass_gap", "adoptMaterial_missing_subclass"],
+    );
     // The audit walks the native TSL surface; a quiet tn-local run measured 28 s, so 30 s was a
     // schedule and one loaded runner timed it out. Keep headroom for the hang detector.
   }, 180_000);

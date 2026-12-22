@@ -1765,6 +1765,8 @@ export async function runAudit(opts = {}) {
     timestamp: new Date().toISOString(),
     summary: {
       layer1_generatedOk: layer1.generatedOk,
+      // Both read the generated bindings: without a scriptw checkout their zero counts prove nothing.
+      layer1C_skippedChecks: layer1.generatedOk ? [] : ["catalog_patch_subclass_gap", "adoptMaterial_missing_subclass"],
       layer1A_crashTraps: layer1.crashTraps_1A.length,
       layer1B_unexposedClasses: layer1.unexposed_1B.classes.length,
       layer1B_unexposedConstants: layer1.unexposed_1B.constants.length,
