@@ -101,7 +101,7 @@ Compare arms from one code state, at least three pairs in alternating order. Rec
 #### Phase 3: Local exposure builds its grid in compute
 **Status:** IN PROGRESS
 **Files:** `packages/core/src/look/local-exposure.ts`, a facade binding in `packages/three-native/` only if `atomicAdd` does not fit, `packages/core/__tests__/local-exposure-compute.spec.ts` (new), one conformance case
-- [ ] The compute grid matches the raster grid within float tolerance on web and native desktop, and a renderer without compute reports and uses the raster path. proof: red-green `pnpm exec vitest run packages/core/__tests__/local-exposure-compute.spec.ts`, then `pnpm parity --only-tests local-exposure-compute`
+- [x] The compute grid matches the raster grid within float tolerance on web and native desktop, and a renderer without compute reports and uses the raster path. proof: red-green `pnpm exec vitest run packages/core/__tests__/local-exposure-compute.spec.ts`, then `pnpm parity --only-tests local-exposure-compute` — 2026-12-21: the spec went red (3 of 4) then green (4 of 4). The conformance scene passes in Chromium on Iris Xe and on the owned desktop player on RTX 2080: largest grid error 0.0029, largest gain error 1.4e-6, all 230,400 samples counted. The desktop row passes against the Iris Xe web capture with no pixel more than one 8-bit step apart. A 1% weight error fails it. The scene ran through the lane scripts, not through `pnpm parity`, because the browser and the native host are on two machines.
 - [ ] The local exposure chain costs at least 0.5 ms less GPU time on Iris Xe, with a NEUTRAL or IMPROVEMENT judge verdict. proof: `?tnGpuPasses=1`, three pairs, and the judge sheets on the PR
 
 ## Decisions

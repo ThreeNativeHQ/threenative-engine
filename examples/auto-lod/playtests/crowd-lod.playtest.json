@@ -1,7 +1,7 @@
 {
   "name": "crowd-lod",
   "schemaVersion": 1,
-  "subject": "256 mannequin-combat rigs receding to 120 m draw at least four baked levels and at most 40% of the LOD0 arm's 3,518,464 triangles; Space swaps in the LOD0 arm",
+  "subject": "256 mannequin-combat rigs receding to 120 m draw at least four baked levels and at most 40% of the LOD0 arm's 3,518,464 triangles; Space swaps in the LOD0 arm and back",
   "target": "web",
   "viewport": {
     "width": 1280,
@@ -48,6 +48,22 @@
         "equals": 3518464
       },
       "screenshot": "full-arm"
+    },
+    {
+      "kind": "input",
+      "label": "swap-to-chain",
+      "press": "Space",
+      "release": true,
+      "holdTicks": 2
+    },
+    {
+      "label": "chain-again",
+      "timeoutMs": 30000,
+      "waitForResource": {
+        "id": "GameState",
+        "path": "levels",
+        "gte": 4
+      }
     }
   ],
   "assert": {
@@ -55,7 +71,8 @@
       {
         "id": "GameState",
         "path": "crowdTriangles",
-        "equals": 3518464
+        "lte": 1407385,
+        "gte": 1
       },
       {
         "id": "GameState",
@@ -66,7 +83,7 @@
       {
         "id": "GameState",
         "path": "levels",
-        "equals": 2
+        "gte": 4
       }
     ],
     "diagnostics": {

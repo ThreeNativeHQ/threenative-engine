@@ -2344,6 +2344,7 @@
       "browserRecipe": "webgpu",
       "requiresHardwareAdapter": true,
       "tolerance": {
+        "channelRounding": 1,
         "pixelMismatchRatio": 0.01,
         "perceptualDeltaE": 3
       },
