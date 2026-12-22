@@ -12,8 +12,9 @@ applies the engine's Three.js patch, compiles assets, wires the MCP servers and 
 
 ## The whole game in one file
 
-Save this as `index.html`. Each URL pins the exact version that `@threenative/core` 0.3.43 was built
-and tested with.
+Save this as `index.html`. It loads the published `@threenative/core` 0.3.43. Every other URL pins the
+version that the current engine source is built with. Right after a Three.js upgrade, the published
+core can be one Three.js version older than these URLs until the next release.
 
 ```html
 <!doctype html>
