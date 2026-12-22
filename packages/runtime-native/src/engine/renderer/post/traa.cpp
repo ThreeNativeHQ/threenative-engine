@@ -272,7 +272,7 @@ fn catmullRomHistory(uv: vec2<f32>, size: vec2<f32>) -> vec4<f32> {
                 let weight = (0.905 * x2 - 1.9) * x2 + 1.0;
                 let sourcePixel = vec2<i32>(samplePosition);
                 let pixel = clamp(sourcePixel, vec2<i32>(0), vec2<i32>(u.size) - 1);
-                let color = textureLoad(beauty, pixel, 0);
+                let color = safeHalfFloat(textureLoad(beauty, pixel, 0));
                 sum += color * weight;
                 weights += weight;
                 let neighborhood = vec4(rgbToNeighborhood * color.rgb, color.a);
@@ -309,7 +309,7 @@ fn catmullRomHistory(uv: vec2<f32>, size: vec2<f32>) -> vec4<f32> {
             low = filtered; high = filtered; rgbLow = current; rgbHigh = current;
             for (var k = 0; k < 4; k++) {
                 let corner = vec2(f32(k & 1) - 0.5, f32(k >> 1) - 0.5) / outputSize;
-                let color = textureSampleLevel(beauty, linearSampler, currentUV + corner, 0.0);
+                let color = safeHalfFloat(textureSampleLevel(beauty, linearSampler, currentUV + corner, 0.0));
                 let neighborhood = vec4(rgbToNeighborhood * color.rgb, color.a);
                 low = min(low, neighborhood); high = max(high, neighborhood);
                 rgbLow = min(rgbLow, color); rgbHigh = max(rgbHigh, color);
@@ -319,7 +319,7 @@ fn catmullRomHistory(uv: vec2<f32>, size: vec2<f32>) -> vec4<f32> {
         current = safeHalfFloat(textureSampleLevel(beauty, linearSampler, input.uv, 0.0));
     }
     var old = safeHalfFloat(textureSampleLevel(history, linearSampler, historyUV, 0.0));
-    if (upsampling) { old = max(catmullRomHistory(historyUV, outputSize), vec4(0)); }
+    if (upsampling) { old = safeHalfFloat(catmullRomHistory(historyUV, outputSize)); }
     let motion = clamp(length((input.uv - historyUV) * u.size) / u.maxVelocityLength, 0.0, 1.0);
     var currentWeight = 0.05;
     if (u.subpixel != 0) {
@@ -335,7 +335,7 @@ fn catmullRomHistory(uv: vec2<f32>, size: vec2<f32>) -> vec4<f32> {
     var offsets = array<vec2<i32>, 8>(vec2(-1,-1), vec2(-1,1), vec2(1,-1), vec2(1,1),
         vec2(1,0), vec2(0,-1), vec2(0,1), vec2(-1,0));
     if (!highClamp) {
-        let centreSample = select(current, textureLoad(beauty, texel, 0), upsampling);
+        let centreSample = select(current, safeHalfFloat(textureLoad(beauty, texel, 0)), upsampling);
         moment1 = centreSample;
         moment2 = centreSample * centreSample;
         for (var i = 0u; i < 8u; i++) {
