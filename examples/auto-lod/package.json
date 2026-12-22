@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "pnpm run build",
     "playtest:web": "node ../../packages/playtest/dist/runner/cli.js --scenario \"playtests/lod-far.playtest.json\" --scenario \"playtests/lod-near.playtest.json\" --browser-recipe webgpu --headed --server-command \"pnpm dev --host 127.0.0.1 --port $PORT --strictPort\"",
+    "playtest:crowd": "node ../../packages/playtest/dist/runner/cli.js playtests/crowd-lod.playtest.json --browser-recipe webgpu --headed --url \"http://127.0.0.1:5186/?crowdLod\" --server-command \"pnpm dev --host 127.0.0.1 --port 5186 --strictPort\"",
     "playtest:desktop": "node ../../packages/playtest/dist/runner/cli.js --scenario \"playtests/lod-far-desktop.playtest.json\" --scenario \"playtests/lod-near-desktop.playtest.json\" --target desktop --executable dist-native/auto-lod"
   },
   "dependencies": {
@@ -21,7 +22,7 @@
     "create-threenative": "workspace:*",
     "@threenative/playtest": "workspace:*",
     "@threenative/runtime-native": "workspace:*",
-    "@types/three": "0.187.0",
+    "@types/three": "0.188.0",
     "typescript": "catalog:",
     "vite": "catalog:",
     "@typescript/native": "catalog:"

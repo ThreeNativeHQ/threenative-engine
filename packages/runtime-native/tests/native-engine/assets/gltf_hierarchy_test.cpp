@@ -652,6 +652,23 @@ int main() {
         a0->geometry->getAttribute("position") != a2->geometry->getAttribute("position")) {
         std::printf("shared mesh: geometry or accessor duplicated per use (%s)\n", shared.error.c_str()); ++differ;
     }
+    // A baked detail chain reaches the host with its mesh, its definition and its index lists; an index the
+    // file does not have is absent, so core's reader refuses that chain by name.
+    const std::string lodJson = R"({"asset":{"version":"2.0"},"extensionsUsed":["TN_discrete_lod"],
+      "buffers":[{"byteLength":42,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgABAAAA"}],
+      "bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":6}],
+      "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[0,0,0]},
+        {"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}],
+      "meshes":[{"primitives":[{"attributes":{"POSITION":0},"extensions":{"TN_discrete_lod":{"schemaVersion":1,"indices":[1,9]}}}]}],
+      "nodes":[{"mesh":0,"name":"chained"}],"scenes":[{"nodes":[0]}],"scene":0})";
+    auto lod = gltf::load(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(lodJson.data()), lodJson.size()));
+    const auto level = lod.lodIndices.find(1);
+    if (!lod.error.empty() || lod.lods.size() != 1 || lod.lods[0].mesh.get() != lod.scene->getObjectByName("chained") ||
+        lod.lods[0].def != R"({"schemaVersion":1,"indices":[1,9]})" || lod.lodIndices.size() != 1 ||
+        level == lod.lodIndices.end() || level->second->count() != 3 || level->second->getX(0) != 2 ||
+        level->second->getX(1) != 1 || level->second->getX(2) != 0) {
+        std::printf("detail chain: not carried to the host (%s)\n", lod.error.c_str()); ++differ;
+    }
     for (const Value& expected : reference.find("files")->items()) {
         const std::string file = expected.find("file")->string();
         const std::string bytes = readFile(std::string(TN_REPO_ROOT) + "/" + file);

@@ -12,7 +12,7 @@ import {
 import type { IGameStartup } from "./game-startup.js";
 import { GeometryCapture, rendererBackendIdentity } from "./geometry-capture.js";
 import { FixedStepLoop, type IRenderPerformanceMetrics } from "./loop.js";
-import { updateModelLods } from "./model-lod.js";
+import { updateModelLods, updateRigLods } from "./model-lod.js";
 import { getPlatform } from "./platform.js";
 import {
   FrameCounters,
@@ -539,6 +539,8 @@ export function startFrameLoop<TState extends object, TPhysics>(
           if (game.projection !== undefined) {
             beginSpan(SPANS.reconcile);
             try {
+              if (game.projection.root !== threeScene)
+                updateRigLods(threeScene, camera, drawingBufferHeight);
               game.projection.reconcile();
             } finally {
               endSpan(SPANS.reconcile);

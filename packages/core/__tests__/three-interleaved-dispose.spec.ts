@@ -285,6 +285,7 @@ function uploadedInterleavedFixture(dynamic = false, storage = false) {
   const store = new WeakMap<object, { buffer?: IByteBuffer }>();
   let writes = 0;
   let allocations = 0;
+  const filled = new WeakSet<IByteBuffer>();
   const backend = {
     renderer: { info: { calls: 0, render: { calls: 0 }, compute: { calls: 0 } } },
     get(object: object) {
@@ -304,15 +305,21 @@ function uploadedInterleavedFixture(dynamic = false, storage = false) {
         return { bytes, getMappedRange: () => bytes, unmap() {}, destroy() {} };
       },
       queue: {
+        // WebGPU counts dataOffset and size in elements of the source array (r188 writes a Uint8Array view).
         writeBuffer(
           buffer: IByteBuffer,
           offset: number,
-          source: Float32Array,
+          source: Float32Array | Uint8Array,
           start = 0,
           count = source.length - start,
         ) {
-          new Float32Array(buffer.bytes, offset).set(source.subarray(start, start + count));
-          writes += 1;
+          const element = source.BYTES_PER_ELEMENT;
+          new Uint8Array(buffer.bytes, offset).set(
+            new Uint8Array(source.buffer, source.byteOffset + start * element, count * element),
+          );
+          // r188 fills a new buffer with writeBuffer where r187 mapped it at creation: that fill is the allocation.
+          if (filled.has(buffer)) writes += 1;
+          filled.add(buffer);
         },
       },
     },

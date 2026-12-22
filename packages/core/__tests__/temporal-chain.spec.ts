@@ -183,10 +183,12 @@ describe("the pinned TRAANode render-chain contract", () => {
       setViewOffset(width: number, height: number): void;
       clearViewOffset(): void;
     };
+    const projection = camera.projectionMatrix.clone();
     try {
       expect(() => jitter.setViewOffset(1280, 720)).not.toThrow();
       expect(wrapped.value.velocity).toBe(velocity);
-      expect(camera.view?.enabled).toBe(true);
+      // r188 jitters the projection matrix itself, not the camera's view offset.
+      expect(camera.projectionMatrix.equals(projection)).toBe(false);
     } finally {
       // A failed assertion must not leave Three's singleton velocity accessor jittered.
       if (wrapped.value.velocity === velocity) jitter.clearViewOffset();
@@ -194,6 +196,6 @@ describe("the pinned TRAANode render-chain contract", () => {
       chain.dispose();
       scenePass.dispose();
     }
-    expect(camera.view?.enabled).toBe(false);
+    expect(camera.projectionMatrix.equals(projection)).toBe(true);
   });
 });

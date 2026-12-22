@@ -418,6 +418,15 @@ ExprId Lowerer::emit(Node node) {
                     if (bt.scalar != scalar) b = program_.construct(Type::vec(bt.rows, scalar), {b});
                 }
             }
+            // three compares a scalar with a vector lane by lane (OperatorNode takes the longer operand's length).
+            if (d.binary == BinOp::Less || d.binary == BinOp::Greater || d.binary == BinOp::Equal ||
+                d.binary == BinOp::LessEqual || d.binary == BinOp::GreaterEqual) {
+                const auto at = program_.expr(a).type, bt = program_.expr(b).type;
+                if (at.numeric() && bt.numeric() && !at.isMatrix() && !bt.isMatrix() && at.scalar == bt.scalar) {
+                    if (at.isScalar() && !bt.isScalar()) a = program_.construct(bt, {a});
+                    if (bt.isScalar() && !at.isScalar()) b = program_.construct(at, {b});
+                }
+            }
             switch (d.binary) {
                 case BinOp::Add: return program_.add(a, b);
                 case BinOp::Sub: return program_.sub(a, b);
@@ -490,8 +499,17 @@ ExprId Lowerer::emit(Node node) {
             return program_.construct(d.type, ids);
         }
         case Kind::Convert: return convert(expression(d.args[0]), d.type);
-        case Kind::Select:
-            return program_.select(expression(d.args[0]), expression(d.args[1]), expression(d.args[2]));
+        case Kind::Select: {
+            const ExprId condition = expression(d.args[0]);
+            ExprId yes = expression(d.args[1]), no = expression(d.args[2]);
+            // A lane-by-lane condition (r188 safeHalfFloat) picks each lane; a float branch fills them all.
+            if (condition != kInvalid && yes != kInvalid && no != kInvalid && !program_.expr(condition).type.isScalar()) {
+                const auto lanes = program_.expr(condition).type.rows;
+                if (program_.expr(yes).type == Type::f32()) yes = program_.construct(Type::vec(lanes), {yes});
+                if (program_.expr(no).type == Type::f32()) no = program_.construct(Type::vec(lanes), {no});
+            }
+            return program_.select(condition, yes, no);
+        }
         case Kind::Reflector:
             return program_.sample(program_.texture2d(d.name), expression(d.args[0]));
         case Kind::ScreenUv: {

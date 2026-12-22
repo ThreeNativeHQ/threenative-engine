@@ -1,5 +1,15 @@
 import { WebGPUCoordinateSystem } from "three";
-import { Fn, convert, expression, int, nodeObject, uv } from "three/tsl";
+import {
+  Fn,
+  convert,
+  expression,
+  int,
+  nodeObject,
+  screenCoordinate,
+  screenSize,
+  screenUV,
+  uv,
+} from "three/tsl";
 import { NodeBuilder } from "three/webgpu";
 import { exportNativePost } from "./tsl-post-export.js";
 import { bloomGraph, sharpenGraph } from "./tsl-post.js";
@@ -49,6 +59,13 @@ export interface ISerializedTslGraph {
   root: number;
   nodes: ISerializedTslNode[];
 }
+
+/** r188 builds these from a fragment builtin and a uniform; the native vocabulary keeps the names r187's ScreenNode gave them. */
+const SCREEN_NODES = new Map<unknown, string>([
+  [screenUV, "uv"],
+  [screenSize, "size"],
+  [screenCoordinate, "coordinate"],
+]);
 
 /** Real upstream TSL DAG, including unknown nodes. Only the native compiler decides support. */
 export function exportTslGraph(root: unknown): ISerializedTslGraph {
@@ -119,9 +136,18 @@ export function exportTslGraph(root: unknown): ISerializedTslGraph {
     if (previous !== undefined) return previous;
     const id = nodes.length;
     ids.set(node, id);
+    const screen = SCREEN_NODES.get(node);
+    if (screen !== undefined) {
+      nodes.push({ kind: "ScreenNode", operation: screen, args: [], dependencies: [] });
+      return id;
+    }
     const declaredType = node.constructor.type;
     const kind =
-      declaredType === "Node" ? node.constructor.name : (declaredType ?? node.constructor.name);
+      declaredType === "Node"
+        ? node.constructor.name
+        : declaredType === "RTTNode" && node.node === null
+          ? "TextureNode" // r188: a sampled clone is an RTTNode with nothing to render, which reads its base's target
+          : (declaredType ?? node.constructor.name);
     const record: ISerializedTslNode = { kind, args: [], dependencies: [] };
     nodes.push(record);
     const child = (key: string): number => {
@@ -368,7 +394,6 @@ export function exportTslGraph(root: unknown): ISerializedTslGraph {
         return id;
       }
       case "ViewportDepthNode":
-      case "ScreenNode":
         record.operation = String(node.scope);
         break;
       case "Texture3DNode":

@@ -118,13 +118,13 @@ function mulberry32(seed) {
 }
 
 /**
- * PRD-531 slice 4: three r185's post addons over one scene pass, composed as the minimal template's
+ * PRD-531 slice 4: three's post addons over one scene pass, composed as the minimal template's
  * WorldEnvironment composes them; the native twin builds the same graph live.
  */
 async function postAddons(program, renderer, scene, camera) {
   const [{ ao }, { denoise }, { bloom }, { smaa }] = await Promise.all([
     import("/addons/tsl/display/GTAONode.js"),
-    import("/addons/tsl/display/DenoiseNode.js"),
+    import("/denoise-r187.js"), // the filter the C++ engine implements
     import("/addons/tsl/display/BloomNode.js"),
     import("/addons/tsl/display/SMAANode.js"),
   ]);
@@ -229,6 +229,8 @@ async function virtualShadow({ target, renderer, scene, camera }, cut = false) {
   const { VirtualShadowNode } = await import("/core/virtual-shadow.js");
   target.shadow.shadowNode = new VirtualShadowNode(target, {
     clipExtents: [8, 24],
+    // The page atlas draws the authored levels; the default ratio of 2 would insert a third one here only.
+    maxLevelRatio: 3,
     mapSize: 256,
     lightDistance: 20,
     depthRange: 40,
@@ -434,13 +436,21 @@ async function temporalFixture({ renderer, scene, camera, traaDump }, firstCutFr
   // sample current depth on the reset frame, matching the native graph's seeded depth.
   let reset = true;
   let resolves = 0;
+  const history = effect._reprojection;
+  const previousDepth = history.previousDepthNode.value;
+  const storeHistory = history.update;
+  history.update = function (gpu) {
+    // The reset frame read the current depth; the next one reads this effect's own copy again.
+    this.previousDepthNode.value = previousDepth;
+    storeHistory.call(this, gpu);
+  };
   const updateBefore = effect.updateBefore;
   effect.updateBefore = function (frame) {
     if (reset) {
       this.setSize(1, 1);
-      this._previousDepthNode.value = this.depthNode.value;
-      this._cameraWorldMatrix.value.copy(camera.matrixWorld);
-      this._cameraProjectionMatrixInverse.value.copy(camera.projectionMatrixInverse);
+      history.previousDepthNode.value = this.depthNode.value;
+      history.previousCameraWorldMatrix.value.copy(camera.matrixWorld);
+      history.previousCameraProjectionMatrixInverse.value.copy(camera.projectionMatrixInverse);
       reset = false;
     }
     updateBefore.call(this, frame);
@@ -456,9 +466,15 @@ async function temporalFixture({ renderer, scene, camera, traaDump }, firstCutFr
     const setViewOffset = effect.setViewOffset;
     effect.setViewOffset = function (width, height) {
       setViewOffset.call(this, width, height);
+      // r188 premultiplies the projection by the jitter's clip-space translation.
+      const jittered = camera.projectionMatrix.elements;
+      const original = this._originalProjectionMatrix.elements;
       jitter = {
         jitterIndex: this._jitterIndex,
-        jitterPixels: [camera.view.offsetX, camera.view.offsetY],
+        jitterPixels: [
+          ((jittered[8] - original[8]) * width) / 2,
+          (-(jittered[9] - original[9]) * height) / 2,
+        ],
         projectionMatrix: [...camera.projectionMatrix.elements],
       };
     };

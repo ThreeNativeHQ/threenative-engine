@@ -1,0 +1,27 @@
+{
+  "name": "skinned-clone",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "three's SkinnedMesh documentation example (skinned-single-t0) and SkeletonUtils.clone (three r185 examples/jsm/utils/SkeletonUtils.js): the original at x -1.2 keeps its pose; the clone at x 1.2 bends bones 2 and 3 by 0.5 rad, which moves only its own skin",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "scene",
+      "kind": "pixels",
+      "value": "s:e730387c1a0abe8495f4dbfbcc95af73c9fdbbceec01ca2d627a869d920b23e4",
+      "decimal": "e730387c1a0abe8495f4dbfbcc95af73c9fdbbceec01ca2d627a869d920b23e4"
+    }
+  ],
+  "render": {
+    "png": "skinned-clone.png",
+    "pngSha256": "e730387c1a0abe8495f4dbfbcc95af73c9fdbbceec01ca2d627a869d920b23e4",
+    "width": 320,
+    "height": 240,
+    "adapter": {
+      "architecture": "turing",
+      "description": "",
+      "device": "",
+      "vendor": "nvidia"
+    }
+  }
+}

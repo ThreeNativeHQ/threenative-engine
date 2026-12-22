@@ -12,7 +12,7 @@ lights, camera framing, and the look in its generated source.
 Install the runtime with the Three.js version it patches:
 
 ```sh
-pnpm add @threenative/core three@0.187.0
+pnpm add @threenative/core three@0.188.0
 ```
 
 The install script of `@threenative/core` patches `three` and writes the MCP configs of the coding-agent

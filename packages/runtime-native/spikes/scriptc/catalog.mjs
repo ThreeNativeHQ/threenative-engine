@@ -626,6 +626,16 @@ function __matSupportsProp(type: string, prop: string): boolean {
       ),
     );
   }
+  // The engine only hands out a Source, it never makes one. @types/three 0.188 made the constructor's
+  // `data` optional, so the generator offers `new Source()`: keep the handle required, as in 0.187.
+  const sourceId = nameIdOf("Source");
+  if (sourceId >= 0) {
+    patchClassSection("Source", (block) =>
+      block
+        .replace("constructor(made?: Handle)", "constructor(made: Handle)")
+        .replace(`super(made ?? construct(${sourceId}, 0))`, "super(made)"),
+    );
+  }
   if (source.includes("function makeAnimationAction(")) {
     section("function makeAnimationAction(", "\n}\n", (block) =>
       block.replace(

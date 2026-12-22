@@ -9,8 +9,8 @@ import { FluidField3D } from "../src/fluid-field-3d.js";
 import type { IRendererLike } from "../src/renderer.js";
 
 /** A sampler is an element node over the field's storage buffer; `.node` is outside three's typings. */
-const storageOf = (sample: unknown) =>
-  (sample as { node: { storageBufferNode: { access: string } } }).node.storageBufferNode;
+// r188's ArrayElementNode (which absorbed StorageArrayElementNode) keeps its buffer in `node`.
+const storageOf = (sample: unknown) => (sample as { node: { node: { access: string } } }).node.node;
 
 describe("FluidField3D", () => {
   it("publishes stable read-only density, temperature and velocity samplers", () => {
@@ -43,7 +43,7 @@ describe("FluidField3D", () => {
     ]);
     expect(field.splatsApplied).toBe(1);
     expect(field.density.sample(point)).toMatchObject({
-      node: { storageBufferNode: storageOf(density) },
+      node: { node: storageOf(density) },
     });
     expect(storageOf(field.temperature.sample(point)).access).toBe("readOnly");
     expect(storageOf(field.velocity.sample(point)).access).toBe("readOnly");

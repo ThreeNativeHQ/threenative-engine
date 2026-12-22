@@ -1249,6 +1249,38 @@
       "source": "template:action-rpg#This kit",
       "expect": ["createBloodSplash"],
       "reject": []
+    },
+    {
+      "id": "request.bare-tree-without-leaves",
+      "query": "bare tree without leaves",
+      "scope": "request",
+      "source": "template:snow#This kit",
+      "expect": ["bakeVegetation"],
+      "reject": []
+    },
+    {
+      "id": "request.mushrooms",
+      "query": "mushrooms",
+      "scope": "request",
+      "source": "template:starter#This kit",
+      "expect": ["bakeVegetation"],
+      "reject": []
+    },
+    {
+      "id": "request.jolt-the-screen",
+      "query": "jolt the screen",
+      "scope": "request",
+      "source": "template:kart#This kit",
+      "expect": ["CameraShake"],
+      "reject": []
+    },
+    {
+      "id": "vfx.turbo-flame",
+      "query": "turbo flame",
+      "scope": "request",
+      "source": "template:kart#This kit",
+      "expect": ["createJetFlame"],
+      "reject": []
     }
   ]
 }

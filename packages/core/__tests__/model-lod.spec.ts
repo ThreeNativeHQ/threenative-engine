@@ -120,6 +120,15 @@ describe("selectLodLevel", () => {
     expect(selectLodLevel(marginal, 0, 1, 0, [view(perspective(10), 10)])).toBe(1);
   });
 
+  it("takes the next finer level when only the coarsest is marginal, not the current one", () => {
+    // 0.0095 * 93.53 = 0.888 px is marginal; 0.005 * 93.53 = 0.468 px is comfortable. A mesh first seen
+    // here, or moving out through several levels, must not keep LOD0 for the whole marginal band.
+    const chain = [0, 0.001, 0.005, 0.0095];
+    expect(selectLodLevel(chain, 0, 1, 0.15, [view(perspective(10), 10)])).toBe(2);
+    expect(selectLodLevel(chain, 2, 1, 0.15, [view(perspective(10), 10)])).toBe(2);
+    expect(selectLodLevel(chain, 3, 1, 0.15, [view(perspective(10), 10)])).toBe(3);
+  });
+
   it("refines immediately when the current level exceeds the budget", () => {
     // 0.02 * 93.53 = 1.87 px at depth 10; the level that fits is index 1, not the current 2.
     expect(selectLodLevel(levels, 2, 1, 0.15, [view(perspective(10), 10)])).toBe(1);

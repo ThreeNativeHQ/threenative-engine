@@ -7,7 +7,7 @@ import { uniform } from "three/tsl";
 import type { Node, PassNode, TextureNode } from "three/webgpu";
 import { type ITemporalAANode, createTemporalAAFrame } from "./temporalAAFrame.js";
 import { type PipelineContext, createTemporalAAHooks } from "./temporalAAHooks.js";
-import { disposeTemporalAAInput } from "./temporalAAInput.js";
+import { disposeTemporalAAInput, pinTemporalHistory } from "./temporalAAInput.js";
 import type { ITemporalAAReport, TemporalResetReason } from "./temporalAAStage.js";
 import { createTemporalCurrentProducer } from "./temporalCurrentProducer.js";
 import { ownsCurrentInput } from "./temporalCurrentSelection.js";
@@ -32,8 +32,8 @@ export function createTemporalAA(
   const currentProducer = raw4 ? createTemporalCurrentProducer(currentPass) : undefined;
   const depth = currentProducer?.depth ?? depthInput;
   const velocity = currentProducer?.motion ?? velocityInput;
-  const node = traa(colour, depth, velocity, camera);
-  // Three 0.185.1 exposes no reset API, so its pinned seams are isolated here instead.
+  const node = pinTemporalHistory(traa(colour, depth, velocity, camera));
+  // Three 0.188 exposes no reset API, so its pinned seams are isolated here instead.
   const historyValid = uniform(1);
   // The reconstruction gathers around the exact jittered sample Three applied this frame.
   const jitterOffset = uniform(new Vector2());

@@ -1,0 +1,27 @@
+{
+  "name": "pbr-grid-envmap",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "original — 5×5 roughness (columns) × metalness (rows) spheres, directional light and procedural equirectangular sky with bright sun; pinned three WebGPU PMREM GGX VNDF",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "scene",
+      "kind": "pixels",
+      "value": "s:8d49ed288fec62596255bc9e06ac07489a0d9c9a0637b089124b506f0a89e45b",
+      "decimal": "8d49ed288fec62596255bc9e06ac07489a0d9c9a0637b089124b506f0a89e45b"
+    }
+  ],
+  "render": {
+    "png": "pbr-grid-envmap.png",
+    "pngSha256": "8d49ed288fec62596255bc9e06ac07489a0d9c9a0637b089124b506f0a89e45b",
+    "width": 320,
+    "height": 320,
+    "adapter": {
+      "architecture": "turing",
+      "description": "",
+      "device": "",
+      "vendor": "nvidia"
+    }
+  }
+}

@@ -50,11 +50,11 @@
     "test": "vitest run --root ../.. metahuman/__tests__ && pnpm run build && publint --strict"
   },
   "peerDependencies": {
-    "three": ">=0.187.0 <0.188.0"
+    "three": ">=0.188.0 <0.189.0"
   },
   "devDependencies": {
     "@types/node": "20.19.43",
-    "@types/three": "0.187.0",
+    "@types/three": "0.188.0",
     "publint": "0.3.22",
     "three": "catalog:",
     "tsup": "8.5.1",

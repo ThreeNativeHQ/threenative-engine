@@ -248,17 +248,21 @@ function subtract(track: ITrack, values: number[], reference: number[]): void {
   const offset = splineOffset(track, size);
   const [x0, y0, z0, w0] = reference as [number, number, number, number];
   for (let j = 0; j < track.times.length; ++j) {
-    const at = j * size + offset;
     if (track.ValueTypeName === "quaternion") {
-      // Quaternion.multiplyQuaternionsFlat(values, at, reference, 0, values, at).
-      const [x1, y1, z1, w1] = values.slice(at, at + 4) as [number, number, number, number];
-      values[at] = x0 * w1 + w0 * x1 + y0 * z1 - z0 * y1;
-      values[at + 1] = y0 * w1 + w0 * y1 + z0 * x1 - x0 * z1;
-      values[at + 2] = z0 * w1 + w0 * z1 + x0 * y1 - y0 * x1;
-      values[at + 3] = w0 * w1 - x0 * x1 - y0 * y1 - z0 * z1;
-    } else
+      // r188 turns a cubic-spline key's two tangents too (three 0.188.0: src/animation/AnimationUtils.js).
+      for (let at = j * size; at < (j + 1) * size; at += 4) {
+        // Quaternion.multiplyQuaternionsFlat(values, at, reference, 0, values, at).
+        const [x1, y1, z1, w1] = values.slice(at, at + 4) as [number, number, number, number];
+        values[at] = x0 * w1 + w0 * x1 + y0 * z1 - z0 * y1;
+        values[at + 1] = y0 * w1 + w0 * y1 + z0 * x1 - x0 * z1;
+        values[at + 2] = z0 * w1 + w0 * z1 + x0 * y1 - y0 * x1;
+        values[at + 3] = w0 * w1 - x0 * x1 - y0 * y1 - z0 * z1;
+      }
+    } else {
+      const at = j * size + offset;
       for (let k = 0; k < size - offset * 2; ++k)
         values[at + k] = (values[at + k] as number) - (reference[k] as number);
+    }
   }
 }
 

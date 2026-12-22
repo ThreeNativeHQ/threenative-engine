@@ -45,6 +45,9 @@ const geometry = (spec: IObjectSpec) => {
     const m = g.getAttribute("position").clone();
     for (let i = 0; i < m.count; i++) m.setZ(i, 0.5);
     g.morphAttributes.position = [m];
+    const n = g.getAttribute("normal").clone();
+    for (let i = 0; i < n.count; i++) n.setXYZ(i, 0.6, 0, 0.8);
+    g.morphAttributes.normal = [n];
   }
   if (spec.box) g.computeBoundingBox();
   if (spec.clippedBox)

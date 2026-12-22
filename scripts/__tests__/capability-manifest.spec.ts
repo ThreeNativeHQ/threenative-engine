@@ -891,6 +891,7 @@ describe("capability manifest generator", () => {
       },
       "close engagement range": { ids: ["brief.fps.12"], owners: ["NavigationAgent3D"] },
       "racing car racing kart drift vehicle go-kart": {
+        baselineAlreadyRecalled: true,
         ids: ["request.drive-a-racing-kart"],
         owners: ["VehicleBody3D"],
       },
@@ -1043,7 +1044,11 @@ describe("capability manifest generator", () => {
       },
       // The nature vocabulary an asset-store brief uses, authored on the bake package's own
       // situations (PRD-892 nature discovery): each row is the request that vocabulary serves.
-      "cars and vehicles": { ids: ["request.cars-and-vehicles"], owners: ["bakeCity"] },
+      "cars and vehicles": {
+        baselineAlreadyRecalled: true,
+        ids: ["request.cars-and-vehicles"],
+        owners: ["bakeCity"],
+      },
       "city kit": {
         baselineAlreadyRecalled: true,
         ids: ["request.city-kit"],
@@ -1068,7 +1073,11 @@ describe("capability manifest generator", () => {
         ids: ["request.dead-trees-fallen-logs-and-stumps"],
         owners: ["bakeVegetation"],
       },
-      "desert cactus": { ids: ["request.desert-cactus"], owners: ["environmentElements"] },
+      "desert cactus": {
+        baselineAlreadyRecalled: true,
+        ids: ["request.desert-cactus"],
+        owners: ["environmentElements"],
+      },
       foliage: { ids: ["request.foliage-and-vegetation-models"], owners: ["bakeVegetation"] },
       "foliage and vegetation models": {
         ids: ["request.foliage-and-vegetation-models"],
@@ -1084,6 +1093,7 @@ describe("capability manifest generator", () => {
         owners: ["bakeVegetation"],
       },
       "jungle and tropical plants": {
+        baselineAlreadyRecalled: true,
         ids: ["request.jungle-and-tropical-plants"],
         owners: ["environmentElements"],
       },
@@ -1127,8 +1137,29 @@ describe("capability manifest generator", () => {
       },
       trees: { baselineAlreadyRecalled: true, ids: ["request.trees"], owners: ["bakeVegetation"] },
       "vegetation for a biome": {
+        baselineAlreadyRecalled: true,
         ids: ["request.vegetation-for-a-biome"],
         owners: ["environmentElements"],
+      },
+      "bare tree without leaves": {
+        baselineAlreadyRecalled: true,
+        ids: ["request.bare-tree-without-leaves"],
+        owners: ["bakeVegetation"],
+      },
+      mushrooms: {
+        baselineAlreadyRecalled: true,
+        ids: ["request.mushrooms"],
+        owners: ["bakeVegetation"],
+      },
+      "jolt the screen": {
+        baselineAlreadyRecalled: true,
+        ids: ["request.jolt-the-screen"],
+        owners: ["CameraShake"],
+      },
+      "turbo flame": {
+        baselineAlreadyRecalled: true,
+        ids: ["vfx.turbo-flame"],
+        owners: ["createJetFlame"],
       },
     } as const;
 
