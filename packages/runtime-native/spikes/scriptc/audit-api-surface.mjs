@@ -779,7 +779,9 @@ async function auditLayer1(cppReg, scriptwSrc) {
     }
   }
 
-  // Always check catalog.mjs Material field additions against C++ Material subclasses unless explicitly guarded in parts/finishCatalog
+  // Check catalog.mjs Material field additions against C++ Material subclasses unless explicitly guarded in parts/finishCatalog.
+  // The per-type guards live in the generated bindings, so without a scriptw checkout a gap here is undecidable, not a trap
+  // (`layer1_generatedOk` is false then). A checkout whose generator fails still reports every gap.
   const matEntry = byName.get("Material");
   const baseMat = baseMap.get("Material");
   const matSubs = concreteSubclassesOf("Material");
@@ -789,6 +791,7 @@ async function auditLayer1(cppReg, scriptwSrc) {
     const inBase = (baseMat?.fields ?? []).some((bf) => bf.name === f.name);
     if (inBase) continue;
     // Check if field has an explicit runtime type guard in parts.ts or finishCatalog (or is JS-backed in Material)
+    if (generated === null) break;
     const guardedInFinish =
       new RegExp(`["']${f.name}["']\\s*,\\s*\\{\\s*get`).test(catalogSrc) ||
       new RegExp(`case\\s+["']${f.name}["']`).test(partsSrc) ||
@@ -869,6 +872,7 @@ async function auditLayer1(cppReg, scriptwSrc) {
   const adoptMatSource = generated?.bindings ?? catalogSrc;
   const adoptMatSection = /function adoptMaterial\([\s\S]*?\n\}/m.exec(adoptMatSource)?.[0] ?? adoptMatSource;
   for (const matCls of Object.keys(cppClasses).filter((c) => isMaterialSubclass(c))) {
+    if (generated === null) break;  // adoptMaterial is generated: nothing to read without a scriptw checkout
     if (!new RegExp(`"${matCls}"`).test(adoptMatSection) && !new RegExp(`new ${matCls}\\b`).test(adoptMatSection)) {
       downcastAndNullTraps.push({ kind: "adoptMaterial_missing_subclass", class: matCls, file: "spikes/scriptc/catalog.mjs" });
     }
@@ -1678,7 +1682,7 @@ function auditLayer5(cppReg, layer2, layer4, patchedEntries = [], threeDts = "")
   }
 
   const coreExportedAll = new Set();
-  for (const pkg of ["@threenative/core", "@threenative/physics", "@threenative/backend"]) {
+  for (const pkg of Object.keys(layer4).filter((key) => key.startsWith("@threenative/"))) {
     for (const [spec, info] of Object.entries(layer4[pkg] ?? {})) {
       for (const m of info.missingExports ?? []) coreExportedAll.add(`${spec}::${m}`);
     }
@@ -1816,7 +1820,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       }
     }
   }
-  if (opts.strict && report.strictFailures.length > 0) {
+  if (opts.strict && !report.summary.layer1_generatedOk)
+    console.error("TN_SCRIPTW_AUDIT_NO_BINDINGS: --strict needs the generated bindings; point SCRIPTW_SRC at a built scriptw checkout.");
+  if (opts.strict && (report.strictFailures.length > 0 || !report.summary.layer1_generatedOk)) {
     process.exit(1);
   }
 }
