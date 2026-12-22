@@ -262,25 +262,33 @@ test("a long advance hands the page back every 10 ticks, so a frame due mid-wait
 });
 
 test("an advance reports the time the game's own fixedStep took, apart from the runner's (PRD-958)", async () => {
+  // A clock only this test moves: a loaded machine cannot stretch it, as it stretched a real 10 ms to 64.
+  let clock = 0;
+  const now = vi.spyOn(performance, "now").mockImplementation(() => clock);
   let tick = 0;
   const installation = installThreePlaytestBridge({
     camera: new PerspectiveCamera(),
     fixedStep: (ticks) => {
-      const until = performance.now() + ticks * 0.2;
-      while (performance.now() < until);
+      clock += ticks * 0.2;
       tick += ticks;
     },
     renderer,
     scene: new Scene(),
-    tick: () => tick,
+    // The runner reads the tick around each batch: its own time, which the game's must not include.
+    tick: () => {
+      clock += 100;
+      return tick;
+    },
   });
 
-  const result = await installation.bridge.advance?.(50);
-
-  // 50 ticks at 0.2 ms of game work each: the game's time, not the yields between batches.
-  expect(result?.simulationMs).toBeGreaterThanOrEqual(10);
-  expect(result?.simulationMs).toBeLessThan(40);
-  installation.dispose();
+  try {
+    const result = await installation.bridge.advance?.(50);
+    // 50 ticks at 0.2 ms of game work each.
+    expect(result?.simulationMs).toBeCloseTo(10, 6);
+  } finally {
+    installation.dispose();
+    now.mockRestore();
+  }
 });
 
 test("reports the bounded runtime diagnostics series through the bridge", async () => {

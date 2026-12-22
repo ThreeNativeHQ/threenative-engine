@@ -31,6 +31,7 @@ import {
 import Textures from "three/src/renderers/common/Textures.js";
 import {
   Fn,
+  Stack,
   float,
   lightingContext,
   lights,
@@ -257,7 +258,14 @@ function levelDebugGraph(
   const outgoingLight = property("vec3", "testOutgoingLight");
   const lightingModel = new LightingModel();
   graphBuilder.context = { lightingModel, outgoingLight };
+  // The diagnostic appends its overlay to the lighting stack it is set up under. Without one nothing reads the tint, and
+  // r188 drops a variable nothing reads.
+  const overlay: Node[] = [];
+  const activeStack = vi
+    .spyOn(graphBuilder as unknown as { getActiveStack(): { nodes: Node[] } }, "getActiveStack")
+    .mockReturnValue({ nodes: overlay });
   const root = node.setup(graphBuilder) as Node;
+  activeStack.mockRestore();
   for (const shadowNode of [...node.levelNodes, ...node.moverNodes]) {
     const stock = shadowNode as Node & {
       setup: (builder: NodeBuilder) => Node;
@@ -278,6 +286,7 @@ function levelDebugGraph(
       const value = vec4(root as never).toVar("testShadowResult");
       outgoingLight.assign(vec3(0.4, 0.5, 0.6).mul(value.rgb));
       lightingModel.finish(graphBuilder);
+      for (const node of overlay) Stack(node);
       return vec4(outgoingLight, value.a);
     })() as unknown as Node,
     "vec4",
