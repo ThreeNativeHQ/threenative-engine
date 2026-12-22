@@ -1,0 +1,120 @@
+---
+prd_contract: v1
+---
+
+# PRD-1027 — The three biggest levers: cheaper far forest, overlapped render plan, faster cold start
+
+**Status:** IN PROGRESS — Gate 3 first; Phase 1 waits for PR #991
+**Priority:** P1 — AC-1 to AC-3 are open: the far forest has no Iris Xe price, the web render plan blocks the game thread, and the forest needs 34.6 s to start at 20 Mbit/s.
+**Complexity:** 6 (MEDIUM) — 6–10 implementation files (+2), a plan that runs beside the game update (+2), web Wasm and native builds (+2); risk override: HIGH for Phase 2, because a race there affects every web game.
+**Owner:** João
+**Depends on:** None to start. Phase 1 reads its baseline after [PR #991](https://github.com/ThreeNativeHQ/threenative-engine/pull/991) (PRD-1026) merges, because that PR changes the same GPU frame.
+
+## Context
+
+Owner, 2026-12-21: create a PRD for the three levers of the performance assessment, and link existing work.
+
+Most of the implementation already has an owner. This PRD owns the **three gates** that decide what to build, and the **three outcomes**. The linked PRDs keep their own scope and boxes.
+
+| Lever | Existing work | What this PRD adds |
+| --- | --- | --- |
+| 1. Draw and shade less | [PRD-1026](PRD-1026-tmp-unreal-performance-chain.md) (in progress), [PRD-456](../open-world/PRD-456-distant-world-cell-proxies.md), [PRD-858](../../../packages/terrain/docs/PRDs/P1/PRD-858-world-impostors-bake-on-the-owned-web-engine.md), [PRD-888](../rendering/PRD-888-a-masked-depth-prepass-pays-for-itself-on-the-forest.md), [PRD-489](../done/PRD-489-gpu-scene-occlusion-culling.md) | The Iris Xe price of the far forest, and one ruling between these routes |
+| 2. Overlap the render plan | [PRD-774](stress-lab-2026-10-30/PRD-774-render-plan-off-the-main-thread.md) Phase 3, [PRD-752](PRD-752-web-games-run-in-a-worker-so-the-page-cannot-stall-them.md) | A new size reading on the heavier scene, then a go or stop |
+| 3. Load faster | [PRD-998](../../../packages/terrain/docs/PRDs/P1/PRD-998-the-strata-forest-loads-in-under-five-seconds.md), [PRD-745](../open-world/PRD-745-a-web-game-is-playable-in-ten-seconds-at-twenty-megabits.md), [PRD-962](../asset-loading-performance/PRD-962-instant-loading-screen-and-parallel-boot-waterfall.md) | One time budget for the forest on a slow link |
+
+### What was measured
+
+**Lever 1.**
+- Shadow culling ([PRD-978](../done/PRD-978-stresslab-extended-60-30-fps.md)) gave +75% FPS on Iris Xe. The frame is still GPU-limited there: 22.4 ms, of which post and other passes are 10.2, the main pass 8.4 and shadows 3.75 (2026-12-16).
+- PRD-888 hid one group at a time in the forest on the RTX 2080 (2026-11-14). The `far` and `horizon` props cost 23.7 ms of a 36.9 ms scene pass at `vista`. Later work cut that frame, so the price is stale.
+- **Triangles were not the cost there.** A cut from 16.8 M to 6.6 M changed GPU time by zero. The cost followed the fragments shaded.
+- **Occlusion culling is not the first choice.** PRD-489 built it and measured a median of 1.3% culled triangles in Machinefall. The forest was not measured. The code is on `feat/prd489-cull`.
+
+**Lever 2.**
+- On the RTX 2080, `?stress&systems&extended` read 4.0–4.9 ms of update, then 4.4 ms of render plan, in series, in a 14.1–17.7 ms frame. That reading is diagnostic: the host load was 15 to 50.
+- The shorter of the two terms sets the ceiling, so it is about 4 ms. PRD-1026 parked this work at "2 to 3 ms", a figure from the lighter `?stress` scene.
+- Overlap hides CPU time and removes none. It cannot raise FPS on a GPU-limited frame, so expect no FPS gain on Iris Xe in this scene.
+- PRD-774 describes `JobPool::submit` and `join` as built in a lane worktree. That worktree is gone, and neither `develop` nor the lane branch holds the code. Plan to write it again.
+
+**Lever 3.**
+- The forest cold start at 20 Mbit/s took 34.6 s on the RTX 2080, with 11.0 s of blocking asset work ([PRD-992](../BLOCKED/requires-measured-geometry-cost/PRD-992-prepared-static-meshes.md), 2026-12-20). Geometry was at most 0.45 s of it.
+- With no network limit, PRD-998 reached 12.0 s. Its main cost is the spawn hold, 8.0 s.
+- **Two readings disagree.** With all model images replaced by 1×1 pixels, the laptop fell from 54.4 to 23.6 s, but the RTX 2080 only from 34.6 to 33.6 s. Phase 3 explains this before anyone builds a fix.
+
+### Validation scene
+
+| Phase | Benefit workload | Control | Pass bar |
+| --- | --- | --- | --- |
+| 1 | Forest at `player`, `overview` and `vista`, 1280×720 | `?play`, few props | AC-1 |
+| 2 | `?stress&systems&extended` | `?play`; and a page without cross-origin isolation, which has no workers and stays serial | AC-2 |
+| 3 | Forest cold start, `--network 20000:40`, 5 runs | `minimal` kit | AC-3 |
+
+- **Host:** the Debian laptop (Iris Xe) through `offload.sh run --sync --gpu --quiet`. Owner, 2026-12-21: no playtests, browsers or benchmarks on the desktop.
+- Compare arms from one code state, at least three pairs in alternating order. Record load, temperature and `adapter.info`.
+- A gain counts only above the A/A spread, with frame p95 at most 5% worse, peak memory within 5%, and a fresh visual judge at NEUTRAL or IMPROVEMENT.
+
+## Solution
+
+```mermaid
+flowchart TD
+  P0["PRD-1026 merges"] --> G1{"Gate 1: do the far props<br/>cost 2 ms or more on Iris Xe?"}
+  G1 -- "fragments" --> R1["PRD-858 / PRD-888:<br/>cheaper cards and prepass"]
+  G1 -- "vertices or draws" --> R2["PRD-456: cell proxies"]
+  G1 -- "hidden behind terrain" --> R3["PRD-489 branch: occlusion"]
+  G1 -- no --> X1["Stop, record the number"]
+  G2{"Gate 2: can 1.5 ms or more<br/>overlap?"} -- yes --> S2["PRD-774 Phase 3"]
+  G2 -- no --> X2["PRD-774 Phase 3 is DEFERRED"]
+  G3["Gate 3: split the cold start"] --> S3["PRD-998 / PRD-745 / PRD-962:<br/>largest term first"]
+```
+
+The phases touch different systems, so separate lanes can build them at the same time. Timed runs stay serial on each host.
+
+## Non-Goals
+
+- A new engine, a change of scripting runtime, or more bridge-crossing cuts. Stress Lab Extended is down to about 331 crossings a frame.
+- A lower default quality tier, a lower resolution or a changed look.
+- A prepared mesh format (PRD-992 deferred it on measurement).
+
+## Acceptance Criteria
+
+- [ ] AC-1 [local]: On Iris Xe, forest GPU frame p50 falls by at least 2 ms at `overview` and `vista`, and `player` is not worse. proof: three `?tnGpuPasses=1` pairs per pose on Debian, plus the judge verdict — Evidence: pending.
+- [ ] AC-2 [local]: On `?stress&systems&extended`, CPU frame p50 falls by more than 3% and more than the A/A spread, in both orders. proof: `pnpm stress:loop fair` ABBA and BAAB on Debian — Evidence: pending.
+- [ ] AC-3 [local]: On Debian at 20 Mbit/s, the forest cold-start median falls by at least 40% from the Phase 3 baseline, and `minimal` stays inside its spread. proof: `pnpm bench:load --dist <dist> --network 20000:40 --runs 5 --json` for both kits — Evidence: pending.
+
+## Blocked on
+
+- The RTX 2080 readings: the FPS gain of Phase 2 (the laptop is GPU-limited, so it shows only the CPU saving) and the forest cold start against 34.6 s. Unblocked by João, who picks a quiet window on the desktop.
+
+## Integration Ledger
+
+| Capability | Reachable consumer/trigger | Replaces / disposition | Evidence |
+| --- | --- | --- | --- |
+| Cheaper far forest | Forest kit → `packages/terrain/src/runtime/prop-world.ts` → `WorldCells` | The ledger of the PRD that Gate 1 selects | AC-1 |
+| Overlapped plan | Web frame → `wasm/web_host.cpp` → `RenderDatabase::render` | The serial path stays as the reported `oneFrameThreadLag: false` override and as the path with no workers | AC-2 |
+| Faster cold start | Forest kit → startup holds in `packages/core/src/startup-readiness.ts` | The ledger of the PRD that owns the largest term | AC-3 |
+
+## Execution Phases
+
+#### Phase 1: The far forest costs less on a small GPU
+**Status:** NOT STARTED
+**Files:** set by the selected PRD
+- [ ] Gate 1: the Iris Xe price of the far props is known, and one route is selected under `## Decisions`. proof: `?tnGpuPasses=1` at the three poses with `strata-props:far` hidden, `strata-props:horizon` hidden, both hidden, and all shown at half resolution. Under 2 ms with both hidden: stop. A cost that falls with resolution selects PRD-858 or PRD-888. A cost that does not selects PRD-456. Select occlusion only if a would-cull reading on the forest predicts 1 ms or more after its own cost
+- [ ] The selected route is on by default in the forest kit, on web and native desktop, with its override reported. proof: the boxes of the selected PRD, plus `KIT=forest pnpm --filter strata-terrain-preview test:kit`
+
+#### Phase 2: The render plan runs beside the game update
+**Status:** NOT STARTED
+**Files:** the files of PRD-774 Phase 3
+- [ ] Gate 2: the time that can overlap is known. It is the smaller of update p50 and the plan time that touches no GPU object. proof: `TN_FRAME_BUDGET` stages on `?stress&systems&extended`, two quiet runs, recorded in PRD-774. At 1.5 ms or more, build PRD-774 Phase 3. Below that, set it to `DEFERRED` with the number
+
+#### Phase 3: The forest starts faster on a slow link
+**Status:** NOT STARTED
+**Files:** set by the PRD that owns the largest term
+- [ ] Gate 3: one table splits the forest cold start into transfer, decode, each startup hold, pipeline compile and unexplained time, at 20 Mbit/s and unlimited. It explains why the image probe disagreed between hosts. proof: `pnpm bench:load --asset-trace --json` joined with `TN_STARTUP_HOLDS`, five cold runs per arm
+- [ ] The largest term is cut in the PRD that owns it: startup holds in PRD-998, bytes before reveal in PRD-745, boot order in PRD-962. proof: the box of that PRD, and the same table measured again
+
+## Decisions
+
+- 2026-12-21 (João): one PRD targets the three levers and links the existing work.
+- 2026-12-21 (agent): occlusion culling is the last route in Gate 1, not the plan. PRD-489 measured it as too small in Machinefall.
+- 2026-12-21 (agent, proposed): the bars are 2 ms (AC-1), 1.5 ms (Gate 2) and 40% (AC-3). The 40% bar sits under the 57% that the laptop image probe reached. João can change them.
+- 2026-12-21 (agent, proposed): do the phases in the order 1, 2, 3 when only one lane is free.
