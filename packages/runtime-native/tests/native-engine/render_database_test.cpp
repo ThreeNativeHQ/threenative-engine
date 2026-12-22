@@ -2793,6 +2793,20 @@ void arrayRenderTarget() {
         CHECK(std::abs(redTip[0] - 1.0f) < 1e-3f && redTip[1] < 1e-3f);
         CHECK(std::abs(greenTip[1] - 1.0f) < 1e-3f && greenTip[0] < 1e-3f);
     }
+    {
+        // three r188's SkyMesh bakes its cloud noise into a plain target with generateMipmaps: one image, a full chain.
+        const auto chained = RenderTarget::make(32, 32, kTextureHalfFloatType);
+        chained->texture->minFilter = uint16_t(TextureFilter::LinearMipmapLinear);
+        chained->texture->generateMipmaps = true;
+        CHECK(renderToTarget(renderer, *chained, empty, camera, {1, 0, 0, 1}, false).empty());
+        const auto image = texel(*chained, 0, 0), tip = texel(*chained, 0, 5);
+        CHECK(image[0] == 1.0f && image[1] == 0.0f);
+        CHECK(std::abs(tip[0] - 1.0f) < 1e-3f && tip[1] < 1e-3f);
+        CHECK(renderTargetView(renderer, *chained) != nullptr);
+        clearRenderTarget(renderer, *chained, {0, 1, 0, 1}, true, false);
+        const auto cleared = texel(*chained, 0, 5);
+        CHECK(cleared[0] < 1e-3f && std::abs(cleared[1] - 1.0f) < 1e-3f);
+    }
     // three's WebGPUBackend clears every attachment after the first to (0, 0, 0, 1), whatever the renderer's clear
     // colour. The impostor bake clears to (0, 0, 0, 0) and keeps its depth numerator in the second attachment's
     // alpha, so an empty texel must read alpha one there, or every mip that blends a crown edge with empty space

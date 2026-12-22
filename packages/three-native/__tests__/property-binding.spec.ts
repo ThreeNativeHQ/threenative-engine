@@ -74,4 +74,13 @@ describe("PropertyBinding facade", () => {
     expect(bound.targetObject).toBe(hip);
     expect(calls.at(-1)).toBe("targetObject");
   });
+
+  it("reports a warnOnce message once, through the console function when one is set", () => {
+    const { setConsoleFunction, warnOnce } = definePropertyBinding(engineClass([]).Native);
+    const seen: string[] = [];
+    setConsoleFunction((type, message) => seen.push(`${type} ${message}`));
+    warnOnce('SkyNode: "turbidity" has been deprecated.');
+    warnOnce('SkyNode: "turbidity" has been deprecated.');
+    expect(seen).toEqual(['warn THREE.SkyNode: "turbidity" has been deprecated.']);
+  });
 });
