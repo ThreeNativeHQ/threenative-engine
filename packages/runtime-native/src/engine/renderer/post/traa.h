@@ -32,6 +32,12 @@ public:
     void resize(uint32_t inputWidth, uint32_t inputHeight, uint32_t outputWidth, uint32_t outputHeight);
     void setOptions(const TraaOptions& options) { options_ = options; }
     void cameraCut() { history_.cameraCut(0); }
+    // The history is RG11B10Ufloat, half the bytes, where the adapter renders to it and the frame is opaque; else
+    // RGBA16Float. RG11B10 holds no alpha, so a transparent canvas keeps it (UE 5.8.3 TemporalAA.cpp:612-618).
+    void setHistoryAlpha(bool keep);
+    WGPUTextureFormat historyFormat() const {
+        return narrowHistory_ ? WGPUTextureFormat_RG11B10Ufloat : WGPUTextureFormat_RGBA16Float;
+    }
     Matrix begin(const Matrix& projection, const Matrix& world, const Matrix& view,
                  const Matrix* viewProjection = nullptr);
     Matrix previousModel(uint64_t object, const Matrix& world);
@@ -110,6 +116,7 @@ public:
             uint32_t pitch;
             uint64_t size;
             uint32_t width, height;
+            WGPUTextureFormat format;
         };
         std::vector<Texture> pending;
         std::string metadata;
@@ -143,6 +150,9 @@ private:
     WGPUTextureView historyView_[2] = {}, dynamicView_[2] = {};
     uint32_t historySlot_ = 0;
     bool copyHistoryForTest_ = false;
+    bool narrowHistory_ = false;
+    bool narrowSupported() const;
+    void buildResolvePipeline();
     WGPUBuffer uniforms_ = nullptr;
     Copies copiesLastFrame_{};
     WGPUBuffer ownStats_ = nullptr, stats_ = nullptr;

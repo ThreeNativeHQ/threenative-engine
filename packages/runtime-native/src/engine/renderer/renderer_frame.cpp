@@ -450,6 +450,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         traa_->setOptions({parameter("depthThreshold"), parameter("edgeDepthDiff"),
                            parameter("maxVelocityLength"), parameter("useSubpixelCorrection") != 0});
     }
+    if (traa_ && !compilation) traa_->setHistoryAlpha(clear[3] < 1);
     if (traa_ && !compilation)
         camera.projectionMatrix = traa_->begin(camera.projectionMatrix, camera.matrixWorld, camera.matrixWorldInverse,
                                                manualView ? &inputCamera.projectionMatrix : nullptr);
