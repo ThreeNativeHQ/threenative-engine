@@ -11,25 +11,37 @@ import {
   If,
   Loop,
   float,
+  instanceIndex,
   int,
+  ivec2,
   mix,
   nodeObject,
   texture,
+  textureLoad,
+  textureStore,
+  uint,
   uniform,
   uv,
+  uvec2,
   vec2,
   vec3,
   vec4,
+  workgroupArray,
+  workgroupBarrier,
 } from "three/tsl";
 import {
+  type ComputeNode,
   Node,
   type NodeBuilder,
   type NodeFrame,
   NodeMaterial,
   NodeUpdateType,
   RendererUtils,
+  type StorageBufferNode,
+  StorageTexture,
   type TextureNode,
 } from "three/webgpu";
+import { isWebGLFallbackRenderer } from "../render/environment/gate.js";
 import { exposureMeter, exposureSettings } from "./exposure-settings.js";
 import { drawQuadPass } from "./quad-pass.js";
 
@@ -117,6 +129,14 @@ function scratch(type: typeof FloatType | typeof HalfFloatType, linear: boolean)
   });
 }
 
+/** How the grid is built: one compute dispatch, or two raster passes where the renderer runs no kernel. */
+export type LocalExposureGridPath = "compute" | "raster";
+
+export function localExposureGridPath(raw: unknown): LocalExposureGridPath {
+  if (raw === null || typeof raw !== "object" || isWebGLFallbackRenderer(raw)) return "raster";
+  return typeof Reflect.get(raw, "compute") === "function" ? "compute" : "raster";
+}
+
 /** The unit-interval coordinate mirrored back inside [0, 1] (the blur's mirror address mode). */
 function mirror(u: Node<"float">): Node<"float"> {
   return u.mod(2).sub(1).abs().oneMinus();
@@ -162,9 +182,17 @@ export class LocalExposureNode extends Node<"float"> {
   #configuredWidth = -1;
   #configuredHeight = -1;
   #disposed = false;
+  readonly gridPath: LocalExposureGridPath;
+  #kernel: ComputeNode | undefined;
+  #storage: StorageTexture | undefined;
 
-  constructor(input: ColourTexture, exposure: Node<"float">) {
+  constructor(
+    input: ColourTexture,
+    exposure: Node<"float">,
+    gridPath: LocalExposureGridPath = "raster",
+  ) {
     super("float");
+    this.gridPath = gridPath;
     this.input = input;
     this.#exposure = exposure;
     this.updateBeforeType = NodeUpdateType.FRAME;
@@ -215,6 +243,7 @@ export class LocalExposureNode extends Node<"float"> {
       const luminance = exposureMeter(vec4(sum.div(BLUR_DOWNSAMPLE * BLUR_DOWNSAMPLE), 1), c).x.max(
         2 ** LOG_MIN,
       );
+      if (gridPath === "compute") return vec4(luminance.log2(), 0, 0, 1);
       // Reuse G/B for conservative row-bin bounds; the blur reads only the unchanged R.
       const group = c.y.mul(blurSize.y).floor().mul(blurSize.x).add(c.x.mul(blurSize.x).floor());
       const minimum = float(DEPTH - 1).toVar();
@@ -364,6 +393,73 @@ export class LocalExposureNode extends Node<"float"> {
     })();
   }
 
+  /**
+   * The bilateral grid in one dispatch: a workgroup per cell, a thread per half resolution row of it. Each thread reads
+   * its row's logs once and shares every log between its two nearest bins in its own 32 slots of workgroup memory. After
+   * the barrier, one thread per bin adds the 64 rows and writes the texel the raster pass writes: the same row-first sums.
+   * Unreal fills one histogram per thread and merges them the same way (UE 5.8.3:
+   * Engine/Shaders/Private/PostProcessHistogram.usf:70-107,218-225).
+   */
+  #gridKernel(cellCount: number, storage: StorageTexture): ComputeNode {
+    return Fn(() => {
+      // 64 rows of 32 vec2 bins: 16 KB, WebGPU's default maxComputeWorkgroupStorageSize.
+      // quality-allow: three's WorkgroupInfoNode types omit `element`, which the runtime node has.
+      const bins = workgroupArray("vec2", CELL * DEPTH) as unknown as StorageBufferNode<"vec2">;
+      const group = instanceIndex.div(uint(CELL)).toVar();
+      const row = instanceIndex.mod(uint(CELL)).toVar();
+      const cellsX = uint(this.#cells.x);
+      const cellX = group.mod(cellsX).toVar();
+      const cellY = group.div(cellsX).toVar();
+      const y = cellY.mul(uint(CELL)).add(row).toVar();
+      const firstBin = row.mul(uint(DEPTH)).toVar();
+      If(float(y).lessThan(this.#half.y), () => {
+        Loop(CELL / PACK, ({ i }) => {
+          const packed = cellX.mul(uint(CELL / PACK)).add(uint(i));
+          If(float(packed).lessThan(this.#logSize.x), () => {
+            const logs = textureLoad(
+              this.#logTarget.texture,
+              ivec2(int(packed), int(y)),
+            ).toVar() as Node<"vec4">;
+            for (const [k, log] of [logs.x, logs.y, logs.z, logs.w].entries()) {
+              If(float(packed).mul(PACK).add(k).lessThan(this.#half.x), () => {
+                const position = log
+                  .sub(LOG_MIN)
+                  .div(LOG_SPAN)
+                  .clamp(0, 1)
+                  .mul(DEPTH - 1)
+                  .toVar();
+                // The last bin has no next one: its samples land in bin DEPTH - 2 with weight 0 and DEPTH - 1 with 1.
+                const low = position
+                  .floor()
+                  .min(DEPTH - 2)
+                  .toVar();
+                const above = position.sub(low).toVar();
+                const slot = firstBin.add(uint(low)).toVar();
+                bins.element(slot).addAssign(vec2(log, 1).mul(above.oneMinus()));
+                bins.element(slot.add(uint(1))).addAssign(vec2(log, 1).mul(above));
+              });
+            }
+          });
+        });
+      });
+      workgroupBarrier();
+      If(row.lessThan(uint(DEPTH)), () => {
+        const own = vec2(0).toVar();
+        const next = vec2(0).toVar();
+        const nextBin = row
+          .lessThan(uint(DEPTH - 1))
+          .select(row.add(uint(1)), row)
+          .toVar();
+        Loop(CELL, ({ i }) => {
+          const start = uint(i).mul(uint(DEPTH)).toVar();
+          own.addAssign(bins.element(start.add(row)));
+          next.addAssign(bins.element(start.add(nextBin)));
+        });
+        textureStore(storage, uvec2(cellX.mul(uint(DEPTH)).add(row), cellY), vec4(own, next));
+      });
+    })().compute(cellCount * CELL, [CELL]);
+  }
+
   override setup(builder: NodeBuilder): Node<"float"> {
     // Force the existing pass dependency, as the exposure node does.
     super.setup(builder);
@@ -426,6 +522,11 @@ export class LocalExposureNode extends Node<"float"> {
     return logGain.exp2();
   }
 
+  /** @internal The grid the lookup reads, for the fixture that compares the two paths. */
+  get gridNode(): ColourTexture {
+    return this.#gridTexture;
+  }
+
   get gainNode(): Node<"float"> {
     return nodeObject(this);
   }
@@ -456,8 +557,21 @@ export class LocalExposureNode extends Node<"float"> {
       this.#lumTarget.setSize(blurWidth, blurHeight);
       this.#blurXTarget.setSize(blurWidth, blurHeight);
       this.#blurTarget.setSize(blurWidth, blurHeight);
-      this.#rowTarget.setSize(rowsWidth, rowsHeight);
-      this.#gridTarget.setSize(gridWidth, gridHeight);
+      if (this.gridPath === "compute") {
+        this.#kernel?.dispose();
+        this.#storage?.dispose();
+        const storage = new StorageTexture(gridWidth, gridHeight);
+        storage.type = FloatType;
+        storage.minFilter = NearestFilter;
+        storage.magFilter = NearestFilter;
+        storage.generateMipmaps = false;
+        this.#storage = storage;
+        this.#gridTexture.value = storage;
+        this.#kernel = this.#gridKernel(cellsX * cellsY, storage);
+      } else {
+        this.#rowTarget.setSize(rowsWidth, rowsHeight);
+        this.#gridTarget.setSize(gridWidth, gridHeight);
+      }
       this.#configuredWidth = this.#size.x;
       this.#configuredHeight = this.#size.y;
     }
@@ -469,10 +583,12 @@ export class LocalExposureNode extends Node<"float"> {
         [this.#lumMaterial, this.#lumTarget],
         [this.#blurXMaterial, this.#blurXTarget],
         [this.#blurYMaterial, this.#blurTarget],
-        [this.#rowMaterial, this.#rowTarget],
-        [this.#gridMaterial, this.#gridTarget],
-      ] as const) {
+      ] as const)
         drawQuadPass(renderer, material, target);
+      if (this.#kernel !== undefined) renderer.compute(this.#kernel);
+      else {
+        drawQuadPass(renderer, this.#rowMaterial, this.#rowTarget);
+        drawQuadPass(renderer, this.#gridMaterial, this.#gridTarget);
       }
     } finally {
       RendererUtils.restoreRendererState(renderer, this.#rendererState);
@@ -482,6 +598,8 @@ export class LocalExposureNode extends Node<"float"> {
   override dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
+    this.#kernel?.dispose();
+    this.#storage?.dispose();
     for (const target of [
       this.#logTarget,
       this.#lumTarget,
