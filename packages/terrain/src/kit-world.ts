@@ -16,7 +16,7 @@ import { placeMassif } from "./ground/massif.js";
 import { type LandformKind, landformBackdrop } from "./ground/presets.js";
 import { skyVisibility } from "./ground/sky-visibility.js";
 import { bakeMesh } from "./package/bake.js";
-import { compilePropBuckets, propPackageFiles } from "./package/prop-package.js";
+import { compilePropBuckets, deferFarProps, propPackageFiles } from "./package/prop-package.js";
 import type { IBakedWorldPackage, IWorldPackageAsset } from "./package/world-package.js";
 import { type IKitArborArt, growKitArborArt } from "./population/arbor-species.js";
 
@@ -390,6 +390,7 @@ async function writeProps(
   placements: readonly IPlacement[],
   size: number,
   props: IKitWorldLook["props"],
+  spawn: readonly [number, number] | undefined,
 ) {
   const indices = new Map<string, number>();
   const entries = placements.map((placement) => {
@@ -404,7 +405,7 @@ async function writeProps(
       reach,
     };
   });
-  const pkg = compilePropBuckets(entries, {
+  const pkg = compilePropBuckets(spawn === undefined ? entries : deferFarProps(entries, spawn), {
     bounds: { minX: -size / 2, minZ: -size / 2, sizeX: size, sizeZ: size },
   });
   const { files, manifest } = propPackageFiles(pkg, name);
@@ -437,10 +438,8 @@ export async function bakeStreamedWorld(options: {
   await writeFile(join(worldDir, `${row.name}.layers.json`), JSON.stringify(surface.table));
   await writeFile(join(worldDir, `${row.name}.splat.rgba8`), surface.splat);
 
-  const spec = validateBiome(
-    JSON.parse(await readFile(join(kitDir, "biome.data.json"), "utf8")),
-    row.name,
-  );
+  const biomeData = JSON.parse(await readFile(join(kitDir, "biome.data.json"), "utf8"));
+  const spec = validateBiome(biomeData, row.name);
   // A seeded biome file states its stand itself, so its rows become the scatter rules the four
   // stages run; the ordered stream already emits the game's own placements and needs no bridge.
   const seeded = spec.stream === "seeded";
@@ -516,7 +515,14 @@ export async function bakeStreamedWorld(options: {
     join(worldDir, `${row.name}.sky.bin`),
     Uint8Array.from(sky, (v) => Math.round(v * 255)),
   );
-  const buckets = await writeProps(worldDir, row.name, placements, baked.size, look.props);
+  const buckets = await writeProps(
+    worldDir,
+    row.name,
+    placements,
+    baked.size,
+    look.props,
+    biomeData.spawn?.at,
+  );
 
   for (const path of row.art) await cp(join(assetsDir, path), join(out, path), { recursive: true });
   const grown = await growKitArborArt(row.arbor ?? {}, kitDir, out, assetsDir);

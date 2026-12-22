@@ -53,6 +53,7 @@ import {
   gateScales,
   impostorDistanceForScale,
   liveEntries,
+  recordReader,
   recordsOf,
   statsOf,
   variantSeeds,
@@ -228,12 +229,14 @@ export function propCounts(
   // which the playtest bridge refuses as an observation that is not JSON-safe.
   const counts: Record<string, number> = {};
   for (const asset of assetNames) counts[asset] = 0;
-  for (const bucket of pkg.buckets)
-    for (const cell of bucket.cells)
-      for (const run of cell.runs) {
-        const asset = propAssetOf(run.asset);
-        counts[asset] = (counts[asset] ?? 0) + run.count;
-      }
+  for (const cell of [
+    ...pkg.buckets.flatMap((bucket) => bucket.cells),
+    ...(pkg.later?.cells ?? []),
+  ])
+    for (const run of cell.runs) {
+      const asset = propAssetOf(run.asset);
+      counts[asset] = (counts[asset] ?? 0) + run.count;
+    }
   return counts;
 }
 
@@ -246,10 +249,12 @@ interface IPropBucketManifest {
   readonly placements: string;
   readonly reach: string;
   readonly ids: string;
+  readonly later?: boolean;
 }
 
 /**
- * The baked prop package of one world, fetched as the bake wrote it.
+ * The baked prop package of one world, fetched as the bake wrote it. The buckets the bake marked
+ * `later` stay on the server until `later.load()` asks for them: no spawn view draws them.
  *
  * The files are the bake's output, not the game's: the manifest names one container, one reach array
  * and one placement-ID list per streamed world, and nothing here derives a placement.
@@ -267,10 +272,9 @@ export async function loadPropPackage(
   ).json()) as { version: 1; cellSize: number; buckets: IPropBucketManifest[] };
   if (listing.version !== 1)
     throw new Error(`Unsupported prop package: ${String(listing.version)}`);
-  return {
-    cellSize: listing.cellSize,
-    buckets: await Promise.all(
-      listing.buckets.map(async (bucket) => {
+  const load = (buckets: readonly IPropBucketManifest[]): Promise<IPropBucketPackage[]> =>
+    Promise.all(
+      buckets.map(async (bucket) => {
         const [records, reach, ids] = await Promise.all([
           fetchBakedFile(assets, `world/${bucket.placements}`, "prop records"),
           fetchBakedFile(assets, `world/${bucket.reach}`, "prop reach"),
@@ -282,11 +286,19 @@ export async function loadPropPackage(
           extent: bucket.extent,
           ids: (await ids.json()) as string[],
           kind: bucket.kind,
+          ...(bucket.later ? { later: true } : {}),
           placements: new Uint8Array(await records.arrayBuffer()),
           reach: new Float32Array(await reach.arrayBuffer()),
         };
       }),
-    ),
+    );
+  const later = listing.buckets.filter((bucket) => bucket.later);
+  return {
+    buckets: await load(listing.buckets.filter((bucket) => !bucket.later)),
+    cellSize: listing.cellSize,
+    ...(later.length === 0
+      ? {}
+      : { later: { cells: later.flatMap((bucket) => bucket.cells), load: () => load(later) } }),
   };
 }
 
@@ -372,15 +384,14 @@ export async function streamProps(options: IPropWorldOptions) {
   // that gains the far field needs no change here. The bake wins on a placement, not on a
   // container: the meadow a view plants off the square streams beside the bake's own `local:false`
   // container, which holds the square's scatter and nothing of that meadow.
-  const plans = [...(options.package?.buckets ?? [])].filter(
-    (bucket: IPropBucketPackage) => options.buckets?.(bucket) ?? true,
-  );
+  const keep = (bucket: IPropBucketPackage): boolean => options.buckets?.(bucket) ?? true;
+  const plans = [...(options.package?.buckets ?? [])].filter(keep);
   const decoded = plans.map(recordsOf);
   let live: Array<{ plan: IPropBucketPackage; records: IRecord[] }> = [];
   const placements = options.placements ?? [];
   if (placements.length > 0) {
     const baked = bakedIds(plans);
-    const seeds = variantSeeds(decoded.flat(), options);
+    const seeds = variantSeeds(decoded.flat(), options, options.package?.later?.cells);
     const entries = liveEntries(
       placements.filter((placement) => !baked.has(placement.id)),
       seeds,
@@ -409,260 +420,297 @@ export async function streamProps(options: IPropWorldOptions) {
       })),
     }));
   }
-  const buckets = [
-    ...plans.map((plan, index) => ({ plan, records: decoded[index] as IRecord[] })),
-    ...live,
-  ];
-  const total = buckets.reduce((sum, bucket) => sum + bucket.records.length, 0);
-
-  // Pack each pose in record order before reusing the decomposition scratch.
-  const grouped = new Map(
-    buckets.map(
-      ({ plan, records }) =>
-        [
-          plan,
-          {
-            list: [] as IGroundedRecord[],
-            placements: new Float32Array(records.length * 8),
-          },
-        ] as const,
-    ),
-  );
-  const position = new Vector3();
-  const quaternion = new Quaternion();
-  const scale = new Vector3();
   const byId = new Map<string, IPropInstance>();
-  const shapes = new Map<string, { parts: readonly IPropPart[]; ratio: Vector3 }>();
-  startPhase("grounding", "", total);
-  const report = await addInSlices(
-    buckets.flatMap((bucket) => bucket.records.map((record) => ({ bucket: bucket.plan, record }))),
-    ({ bucket, record }) => {
-      const variant = `${record.placement.asset}:${options.variantOf(record.placement)}`;
-      const chosen = options.parts.get(variant);
-      const foot =
-        chosen?.find((part) => part.role === "bark" || part.role === "stone") ?? chosen?.[0];
-      if (!chosen || !foot) throw new Error(`Prop asset '${variant}' has no parts`);
-      // A record's own pose is the authored one, which the bake stored; a live placement the editor
-      // edited carries its transform, and the pose steps that burial owns run on the authored one.
-      const pose = preparePose(
-        foot.geometry,
-        options.materials[foot.role] ?? options.surface,
-        record.placement,
-        record.placement.transform,
-        options.groundAt,
-        options.groundRules,
-        { quaternion: record.quaternion },
-      );
-      pose.matrix.decompose(position, quaternion, scale);
-      const scalar = scale.x === 0 ? 1 : scale.x;
-      // The container names one model per shape; the variant's own parts are what draw it.
-      const key = record.key;
-      if (!shapes.has(key))
-        shapes.set(key, { parts: chosen, ratio: new Vector3().fromArray(propRatio(key)) });
-      const group = grouped.get(bucket);
-      if (!group) throw new Error(`Prop bucket '${bucket.bucket}' was not planned`);
-      const offset = group.list.length * 8;
-      position.toArray(group.placements, offset);
-      quaternion.toArray(group.placements, offset + 3);
-      group.placements[offset + 7] = scalar;
-      group.list.push({
-        key,
-        placement: record.placement,
-        reach: record.reach,
-        y: position.y,
-        scale: scalar,
-      });
-      byId.set(record.placement.id, {
-        ...pose,
-        pose: pose.matrix,
-        placement: record.placement,
-        geometry: foot.geometry,
-        material: foot.material ?? options.materials[foot.role] ?? options.surface,
-      });
-    },
-    {
-      while: options.whileCurrent,
-      onProgress: ({ added, total: count }) => progress(added, count),
-    },
-  );
-  if (report.stopped || !options.whileCurrent()) return undefined;
-  const minGateScaleByVariant = gateScales(
-    [...grouped.values()].flatMap(({ list }) => list),
-    options,
-  );
-
   const cellSize = options.package?.cellSize ?? PROP_CELL_SIZE;
   const assets = options.assets ?? createAssetLoader();
-  try {
-    for (const [plan, { list, placements }] of grouped) {
-      if (!options.whileCurrent()) {
-        for (const world of worlds) world.dispose();
-        return undefined;
-      }
-      let minY = Number.POSITIVE_INFINITY;
-      let maxY = Number.NEGATIVE_INFINITY;
-      let maxReach = 0;
-      startPhase("models", plan.bucket, list.length);
-      const definitions: Record<string, IWorldAsset> = {};
-      const models = new Map<string, Group>();
-      if (
-        !(await compile(list, (record) => {
-          minY = Math.min(minY, record.y);
-          maxY = Math.max(maxY, record.y);
-          maxReach = Math.max(maxReach, record.reach);
-          if (definitions[record.key]) return;
-          const shape = shapes.get(record.key);
-          if (!shape) throw new Error(`Missing shape '${record.key}'`);
-          const levels = [...new Set(shape.parts.map((part) => part.level ?? 0))].sort(
-            (a, b) => a - b,
-          );
-          // A far gate tree stands 55 m or more from any eye (`clear` around the vista): it draws
-          // its coarsest cooked level until the impostor. Its full chain put 14 M triangles in the vista.
-          const isFar = plan.kind === "far";
-          const gate = record.key.startsWith(`${options.gateAsset}:`);
-          const far = isFar && gate;
-          const lods = (far ? [] : levels.slice(1)).map((level, i) => ({
-            glb: `${record.key}/${level}.glb`,
-            distance: options.lodOf(record.placement.asset)[i === 0 ? 0 : 1],
-          }));
-          const bounds = new Box3();
-          for (const level of levels) {
-            const group = new Group();
-            for (const part of shape.parts.filter((part) => (part.level ?? 0) === level)) {
-              const own = part.material ?? options.materials[part.role] ?? options.surface;
-              const mesh = new Mesh(
-                part.geometry,
-                options.standShade && gate
-                  ? standMaterial(options, own, isFar ? undefined : options.shadowReach)
-                  : own,
-              );
-              mesh.scale.copy(shape.ratio);
-              group.add(mesh);
+  // Grounds a set of buckets and loads each as its own world. False once the scene is gone.
+  async function stage(
+    buckets: readonly { plan: IPropBucketPackage; records: readonly IRecord[] }[],
+  ): Promise<boolean> {
+    const total = buckets.reduce((sum, bucket) => sum + bucket.records.length, 0);
+
+    // Pack each pose in record order before reusing the decomposition scratch.
+    const grouped = new Map(
+      buckets.map(
+        ({ plan, records }) =>
+          [
+            plan,
+            {
+              list: [] as IGroundedRecord[],
+              placements: new Float32Array(records.length * 8),
+            },
+          ] as const,
+      ),
+    );
+    const position = new Vector3();
+    const quaternion = new Quaternion();
+    const scale = new Vector3();
+    const shapes = new Map<string, { parts: readonly IPropPart[]; ratio: Vector3 }>();
+    startPhase("grounding", "", total);
+    const report = await addInSlices(
+      buckets.flatMap((bucket) =>
+        bucket.records.map((record) => ({ bucket: bucket.plan, record })),
+      ),
+      ({ bucket, record }) => {
+        const variant = `${record.placement.asset}:${options.variantOf(record.placement)}`;
+        const chosen = options.parts.get(variant);
+        const foot =
+          chosen?.find((part) => part.role === "bark" || part.role === "stone") ?? chosen?.[0];
+        if (!chosen || !foot) throw new Error(`Prop asset '${variant}' has no parts`);
+        // A record's own pose is the authored one, which the bake stored; a live placement the editor
+        // edited carries its transform, and the pose steps that burial owns run on the authored one.
+        const pose = preparePose(
+          foot.geometry,
+          options.materials[foot.role] ?? options.surface,
+          record.placement,
+          record.placement.transform,
+          options.groundAt,
+          options.groundRules,
+          { quaternion: record.quaternion },
+        );
+        pose.matrix.decompose(position, quaternion, scale);
+        const scalar = scale.x === 0 ? 1 : scale.x;
+        // The container names one model per shape; the variant's own parts are what draw it.
+        const key = record.key;
+        if (!shapes.has(key))
+          shapes.set(key, { parts: chosen, ratio: new Vector3().fromArray(propRatio(key)) });
+        const group = grouped.get(bucket);
+        if (!group) throw new Error(`Prop bucket '${bucket.bucket}' was not planned`);
+        const offset = group.list.length * 8;
+        position.toArray(group.placements, offset);
+        quaternion.toArray(group.placements, offset + 3);
+        group.placements[offset + 7] = scalar;
+        group.list.push({
+          key,
+          placement: record.placement,
+          reach: record.reach,
+          y: position.y,
+          scale: scalar,
+        });
+        byId.set(record.placement.id, {
+          ...pose,
+          pose: pose.matrix,
+          placement: record.placement,
+          geometry: foot.geometry,
+          material: foot.material ?? options.materials[foot.role] ?? options.surface,
+        });
+      },
+      {
+        while: options.whileCurrent,
+        onProgress: ({ added, total: count }) => progress(added, count),
+      },
+    );
+    if (report.stopped || !options.whileCurrent()) return false;
+    const minGateScaleByVariant = gateScales(
+      [...grouped.values()].flatMap(({ list }) => list),
+      options,
+    );
+
+    try {
+      for (const [plan, { list, placements }] of grouped) {
+        if (!options.whileCurrent()) {
+          for (const world of worlds) world.dispose();
+          return false;
+        }
+        let minY = Number.POSITIVE_INFINITY;
+        let maxY = Number.NEGATIVE_INFINITY;
+        let maxReach = 0;
+        startPhase("models", plan.bucket, list.length);
+        const definitions: Record<string, IWorldAsset> = {};
+        const models = new Map<string, Group>();
+        if (
+          !(await compile(list, (record) => {
+            minY = Math.min(minY, record.y);
+            maxY = Math.max(maxY, record.y);
+            maxReach = Math.max(maxReach, record.reach);
+            if (definitions[record.key]) return;
+            const shape = shapes.get(record.key);
+            if (!shape) throw new Error(`Missing shape '${record.key}'`);
+            const levels = [...new Set(shape.parts.map((part) => part.level ?? 0))].sort(
+              (a, b) => a - b,
+            );
+            // A far gate tree stands 55 m or more from any eye (`clear` around the vista): it draws
+            // its coarsest cooked level until the impostor. Its full chain put 14 M triangles in the vista.
+            const isFar = plan.kind === "far";
+            const gate = record.key.startsWith(`${options.gateAsset}:`);
+            const far = isFar && gate;
+            const lods = (far ? [] : levels.slice(1)).map((level, i) => ({
+              glb: `${record.key}/${level}.glb`,
+              distance: options.lodOf(record.placement.asset)[i === 0 ? 0 : 1],
+            }));
+            const bounds = new Box3();
+            for (const level of levels) {
+              const group = new Group();
+              for (const part of shape.parts.filter((part) => (part.level ?? 0) === level)) {
+                const own = part.material ?? options.materials[part.role] ?? options.surface;
+                const mesh = new Mesh(
+                  part.geometry,
+                  options.standShade && gate
+                    ? standMaterial(options, own, isFar ? undefined : options.shadowReach)
+                    : own,
+                );
+                mesh.scale.copy(shape.ratio);
+                group.add(mesh);
+              }
+              group.updateMatrixWorld(true);
+              bounds.union(new Box3().setFromObject(group)); // engine-override: measure generated LOD bounds for the streamed manifest
+              models.set(`${record.key}/${level}.glb`, group);
             }
-            group.updateMatrixWorld(true);
-            bounds.union(new Box3().setFromObject(group)); // engine-override: measure generated LOD bounds for the streamed manifest
-            models.set(`${record.key}/${level}.glb`, group);
-          }
-          definitions[record.key] = {
-            glb: `${record.key}/${far ? levels.at(-1) : 0}.glb`,
-            ...(gate
-              ? {
-                  // The package rejects a terminal gate at or inside the last authored step.
-                  impostorDistance: isFar
-                    ? Math.max(
-                        options.gateFarDistance,
-                        (lods.at(-1)?.distance ?? 0) * (1 + Number.EPSILON),
-                      )
-                    : impostorDistanceForScale(
-                        minGateScaleByVariant.get(
-                          `${record.placement.asset}:${options.variantOf(record.placement)}`,
-                        ) ?? record.scale,
-                        lods.at(-1)?.distance ?? 0,
-                        options.lodFar,
-                      ),
-                }
-              : {}),
-            bounds: { min: bounds.min.toArray(), max: bounds.max.toArray() },
-            lods,
-          };
-        }))
-      ) {
-        for (const world of worlds) world.dispose();
-        return undefined;
+            definitions[record.key] = {
+              glb: `${record.key}/${far ? levels.at(-1) : 0}.glb`,
+              ...(gate
+                ? {
+                    // The package rejects a terminal gate at or inside the last authored step.
+                    impostorDistance: isFar
+                      ? Math.max(
+                          options.gateFarDistance,
+                          (lods.at(-1)?.distance ?? 0) * (1 + Number.EPSILON),
+                        )
+                      : impostorDistanceForScale(
+                          minGateScaleByVariant.get(
+                            `${record.placement.asset}:${options.variantOf(record.placement)}`,
+                          ) ?? record.scale,
+                          lods.at(-1)?.distance ?? 0,
+                          options.lodFar,
+                        ),
+                  }
+                : {}),
+              bounds: { min: bounds.min.toArray(), max: bounds.max.toArray() },
+              lods,
+            };
+          }))
+        ) {
+          for (const world of worlds) world.dispose();
+          return false;
+        }
+        const manifest: IWorldPackage = {
+          version: 1,
+          extent: plan.extent,
+          cellSize,
+          assets: definitions,
+          cells: [...plan.cells],
+          placements: "placements.bin",
+          terrain: {
+            heightmap: "unused.u16",
+            columns: plan.extent.sizeX / cellSize + 1,
+            rows: plan.extent.sizeZ / cellSize + 1,
+            spacing: cellSize,
+            heightMin: minY,
+            heightMax: maxY,
+          },
+        };
+        const farInstances = list.reduce(
+          (count, record) =>
+            count + (definitions[record.key]?.impostorDistance === undefined ? 0 : 1),
+          0,
+        );
+        // Two CPU-admitted levels need at most 16 bytes of published-range bounds per root.
+        const rangeRoots = options.lodHysteresis > 0 ? list.length : 0;
+        const ring = Number.isFinite(maxReach)
+          ? Math.ceil(maxReach / manifest.cellSize) + 1
+          : Math.ceil(
+              (options.horizonDistance ?? Math.hypot(plan.extent.sizeX, plan.extent.sizeZ)) /
+                manifest.cellSize,
+            ) + 1;
+        startPhase("world-load", plan.bucket, list.length);
+        const world = await WorldCells.load({
+          url: "world.json",
+          assets,
+          surface: options.surface,
+          follow: options.follow,
+          ring,
+          // Models are already decoded; the reach ring includes a cell of admission headroom.
+          // Predictive centring can otherwise evict visible placements after camera jumps.
+          prefetchSeconds: 0,
+          terrain: false,
+          data: { manifest, placements: placements.buffer as ArrayBuffer },
+          placementReach: plan.reach,
+          gpuScene: false,
+          bundles: options.bundles,
+          onPublication: options.onPublication,
+          // A whole-asset impostor is only authored for the gate asset. Other buckets retain their
+          // authored scatter LODs without asking WorldCells to build a terminal atlas.
+          impostors: farInstances > 0,
+          adaptiveLod: false,
+          preserveAuthoredParts: true,
+          lodHysteresis: options.lodHysteresis,
+          // A tree standing in a dithered distance band crawled under 4x MSAA as the player walked;
+          // UE's temporal swap finishes each tree's change in half a second instead.
+          lodTransition: "temporal",
+          transparentScatter: "blend",
+          admissionBudgetMs: 2 / Math.max(1, grouped.size),
+          budgets: {
+            residentCells: Math.max(1, plan.cells.length),
+            instances: Math.max(1, list.length + farInstances),
+            bytes: Math.max(
+              32,
+              placements.byteLength + rangeRoots * 16 + farInstances * (16 * 4 + 4),
+            ),
+          },
+          shadows: {
+            cast: options.shadowsOf(plan) && options.castShadows !== false,
+            castLevels: 3,
+            // Shadows keep the mid tree at every distance under the far band: a cached shadow page
+            // redraws once a second and showed every near/mid swap since in one batch.
+            minLevel: 1,
+            receive: true,
+            smallCasterMetres: 0.0001,
+            invalidate: options.invalidateShadows,
+          },
+          loadModel: async (path) => {
+            const model = models.get(path);
+            if (!model) throw new Error(`Missing streamed model '${path}'`);
+            return model;
+          },
+        });
+        world.name = `strata-props:${plan.bucket}`;
+        worlds.push(world);
+        void world.prewarmed.then(() => warmed.add(world));
       }
-      const manifest: IWorldPackage = {
-        version: 1,
-        extent: plan.extent,
-        cellSize,
-        assets: definitions,
-        cells: [...plan.cells],
-        placements: "placements.bin",
-        terrain: {
-          heightmap: "unused.u16",
-          columns: plan.extent.sizeX / cellSize + 1,
-          rows: plan.extent.sizeZ / cellSize + 1,
-          spacing: cellSize,
-          heightMin: minY,
-          heightMax: maxY,
-        },
-      };
-      const farInstances = list.reduce(
-        (count, record) =>
-          count + (definitions[record.key]?.impostorDistance === undefined ? 0 : 1),
-        0,
-      );
-      // Two CPU-admitted levels need at most 16 bytes of published-range bounds per root.
-      const rangeRoots = options.lodHysteresis > 0 ? list.length : 0;
-      const ring = Number.isFinite(maxReach)
-        ? Math.ceil(maxReach / manifest.cellSize) + 1
-        : Math.ceil(
-            (options.horizonDistance ?? Math.hypot(plan.extent.sizeX, plan.extent.sizeZ)) /
-              manifest.cellSize,
-          ) + 1;
-      startPhase("world-load", plan.bucket, list.length);
-      const world = await WorldCells.load({
-        url: "world.json",
-        assets,
-        surface: options.surface,
-        follow: options.follow,
-        ring,
-        // Models are already decoded; the reach ring includes a cell of admission headroom.
-        // Predictive centring can otherwise evict visible placements after camera jumps.
-        prefetchSeconds: 0,
-        terrain: false,
-        data: { manifest, placements: placements.buffer as ArrayBuffer },
-        placementReach: plan.reach,
-        gpuScene: false,
-        bundles: options.bundles,
-        onPublication: options.onPublication,
-        // A whole-asset impostor is only authored for the gate asset. Other buckets retain their
-        // authored scatter LODs without asking WorldCells to build a terminal atlas.
-        impostors: farInstances > 0,
-        adaptiveLod: false,
-        preserveAuthoredParts: true,
-        lodHysteresis: options.lodHysteresis,
-        // A tree standing in a dithered distance band crawled under 4x MSAA as the player walked;
-        // UE's temporal swap finishes each tree's change in half a second instead.
-        lodTransition: "temporal",
-        transparentScatter: "blend",
-        admissionBudgetMs: 2 / Math.max(1, grouped.size),
-        budgets: {
-          residentCells: Math.max(1, plan.cells.length),
-          instances: Math.max(1, list.length + farInstances),
-          bytes: Math.max(
-            32,
-            placements.byteLength + rangeRoots * 16 + farInstances * (16 * 4 + 4),
-          ),
-        },
-        shadows: {
-          cast: options.shadowsOf(plan) && options.castShadows !== false,
-          castLevels: 3,
-          // Shadows keep the mid tree at every distance under the far band: a cached shadow page
-          // redraws once a second and showed every near/mid swap since in one batch.
-          minLevel: 1,
-          receive: true,
-          smallCasterMetres: 0.0001,
-          invalidate: options.invalidateShadows,
-        },
-        loadModel: async (path) => {
-          const model = models.get(path);
-          if (!model) throw new Error(`Missing streamed model '${path}'`);
-          return model;
-        },
-      });
-      world.name = `strata-props:${plan.bucket}`;
-      worlds.push(world);
-      void world.prewarmed.then(() => warmed.add(world));
+      phase = "complete";
+      currentBucket = "";
+      progress(total, total);
+    } catch (error) {
+      for (const world of worlds) world.dispose();
+      throw error;
     }
-    phase = "complete";
-    currentBucket = "";
-    progress(total, total);
-  } catch (error) {
-    for (const world of worlds) world.dispose();
-    throw error;
+    return true;
   }
-  grouped.clear();
-  shapes.clear();
+  if (
+    !(await stage([
+      ...plans.map((plan, index) => ({ plan, records: decoded[index] as IRecord[] })),
+      ...live,
+    ]))
+  )
+    return undefined;
+  let laterStarted = false;
+  /**
+   * Fetches, grounds and loads the buckets the spawn view cannot draw. Call it once, after the
+   * reveal; the frame loop paces its slices. Resolves with the new worlds and what stands in them.
+   */
+  async function streamLater(): Promise<{
+    readonly worlds: readonly WorldCells[];
+    readonly instances: readonly IPropInstance[];
+  }> {
+    const nothing = { instances: [], worlds: [] };
+    if (laterStarted || options.package?.later === undefined) return nothing;
+    laterStarted = true;
+    const before = worlds.length;
+    const staged: { plan: IPropBucketPackage; records: IRecord[] }[] = [];
+    for (const plan of (await options.package.later.load()).filter(keep)) {
+      const read = recordReader(plan);
+      const records: IRecord[] = [];
+      if (!(await compile(plan.ids.keys(), (index) => records.push(read(index))))) return nothing;
+      staged.push({ plan, records });
+    }
+    if (!(await stage(staged))) return nothing;
+    return {
+      instances: staged.flatMap(({ records }) =>
+        records.map(({ placement }) => byId.get(placement.id) as IPropInstance),
+      ),
+      worlds: worlds.slice(before),
+    };
+  }
   function stats() {
     return statsOf(worlds);
   }
@@ -671,6 +719,7 @@ export async function streamProps(options: IPropWorldOptions) {
     byId,
     stats,
     compileSlices,
+    streamLater,
     readinessAt(camera: Camera) {
       const regions = worlds.map((world) => world.readinessAt(camera));
       const required = regions.reduce((n, r) => n + r.requiredCells, 0);

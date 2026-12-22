@@ -17419,7 +17419,8 @@
         "bucket.cells: readonly { readonly x: number; readonly z: number; readonly runs: readonly IWorldPackageRun[]; }[]",
         "bucket.placements: Uint8Array",
         "bucket.reach: Float32Array",
-        "bucket.ids: readonly string[]"
+        "bucket.ids: readonly string[]",
+        "bucket.later?: boolean"
       ],
       "signature": "export function decodePropBucket(bucket: IPropBucketPackage): IPropBucketRecord[] { … }",
       "situations": [
@@ -17932,6 +17933,7 @@
       "members": [
         "pkg.cellSize: number",
         "pkg.buckets: readonly IPropBucketPackage[]",
+        "pkg.later?: { readonly cells: IPropBucketPackage[\"cells\"]; readonly load: () => Promise<readonly IPropBucketPackage[]>; }",
         "world: string"
       ],
       "signature": "export function propPackageFiles(pkg: IPropPackage, world: string): IPropPackageFiles { … }",
@@ -19541,14 +19543,14 @@
       "members": ["assets: Pick<IAssetLoader, \"resolve\">", "world: string"],
       "signature": "export async function loadPropPackage( assets: Pick<IAssetLoader, \"resolve\">, world: string, ): Promise<IPropPackage> { … }",
       "situations": ["load the prop containers a bake wrote for one world"],
-      "summary": "The baked prop package of one world, fetched as the bake wrote it. The files are the bake's output, not the game's: the manifest names one container, one reach array and one placement-ID list per streamed world, and nothing here derives a placement.",
+      "summary": "The baked prop package of one world, fetched as the bake wrote it. The buckets the bake marked `later` stay on the server until `later.load()` asks for them: no spawn view draws them. The files are the bake's output, not the game's: the manifest names one container, one reach array and one placement-ID list per streamed world, and nothing here derives a placement.",
       "supersedes": [],
       "symbol": "loadPropPackage"
     },
     {
       "aliases": [],
       "constraints": [
-        "Pass the same immutable field object to reliefAtlas. Missing or invalid data uses WebGPU when available and otherwise CPU."
+        "Pass the same immutable field object to reliefAtlas. WebGPU rebuilds the atlas when available. Otherwise the baked file serves it, and missing or invalid data uses the CPU."
       ],
       "example": "await loadRelief(field, path => fetchAsset(assets, path));",
       "importPath": "@threenative/terrain/starter",
@@ -19803,6 +19805,7 @@
       "members": [
         "pkg.cellSize: number",
         "pkg.buckets: readonly IPropBucketPackage[]",
+        "pkg.later?: { readonly cells: IPropBucketPackage[\"cells\"]; readonly load: () => Promise<readonly IPropBucketPackage[]>; }",
         "assetNames: readonly string[]"
       ],
       "signature": "export function propCounts( pkg: IPropPackage, assetNames: readonly string[], ): Record<string, number> { … }",

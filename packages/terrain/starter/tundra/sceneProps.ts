@@ -1,4 +1,4 @@
-import type { IAssetLoader } from "@threenative/core";
+import { type IAssetLoader, addInSlices } from "@threenative/core";
 import {
   type Heightfield,
   type HeightfieldCollar,
@@ -35,6 +35,7 @@ import type { IPropPreparationProgress } from "./render/props/propProgress.js";
 import type { IScatter } from "./render/props/propWorld.js";
 import { streamProps } from "./render/props/propWorld.js";
 import {
+  type IPropInstance,
   type PropGroundQuery,
   buildPropVariants,
   flatPropMaterials,
@@ -144,6 +145,7 @@ export function createMeadow(options: IMeadowOptions): IMeadow {
   let completedPropsWork = 0;
   let props: StreamedProps | undefined;
   let propColliders: ScatterColliders | undefined;
+  let laterColliders: ScatterColliders | undefined;
   let building = false;
   let preparedDispose: (() => void) | undefined;
   let surfacesDispose: (() => void) | undefined;
@@ -177,6 +179,7 @@ export function createMeadow(options: IMeadowOptions): IMeadow {
         preparedDispose?.();
         props?.dispose();
         propColliders?.dispose();
+        laterColliders?.dispose();
         for (const parts of propParts.values()) for (const part of parts) part.geometry.dispose();
       },
     });
@@ -414,21 +417,24 @@ export function createMeadow(options: IMeadowOptions): IMeadow {
       // Rocks and trunks are solid: the stone or bark part each placement is grounded by, with a body
       // near the player. Leaves, needles, grass and flowers have no such part and stay open.
       // Layer 16 holds prop bodies alone, for the overlap measure.
-      propColliders = new ScatterColliders({
-        physics: ctx.physics,
-        follow: {
-          get position() {
-            return followed();
+      const solidOf = ({ placement, pose }: IPropInstance) => {
+        const solid = propParts
+          .get(`${placement.asset}:${variantFor(placement, placement.asset)}`)
+          ?.find((part) => part.role === "bark" || part.role === "stone");
+        return solid ? [{ geometry: solid.geometry, matrix: pose }] : [];
+      };
+      const collide = (instances: ReturnType<typeof solidOf>) =>
+        new ScatterColliders({
+          physics: ctx.physics,
+          follow: {
+            get position() {
+              return followed();
+            },
           },
-        },
-        collisionLayer: 4 | 16,
-        instances: [...streamed.byId.values()].flatMap(({ placement, pose }) => {
-          const solid = propParts
-            .get(`${placement.asset}:${variantFor(placement, placement.asset)}`)
-            ?.find((part) => part.role === "bark" || part.role === "stone");
-          return solid ? [{ geometry: solid.geometry, matrix: pose }] : [];
-        }),
-      });
+          collisionLayer: 4 | 16,
+          instances,
+        });
+      propColliders = collide([...streamed.byId.values()].flatMap(solidOf));
       // Prewarm borrows actual world draws only after registration. Grounding and package preparation
       // have no attached stream to prewarm and keep the opaque curtain's draw gate.
       ctx.canvasLayer.keepWorldRendering = true;
@@ -480,6 +486,21 @@ export function createMeadow(options: IMeadowOptions): IMeadow {
           (reason) => failSpawn(reason),
         );
       }
+
+      // The scatter no spawn view draws arrives during the first seconds of play. The slices keep to
+      // the frame budget, so the player waits for none of it.
+      void ctx.startup
+        .whenReady()
+        .then(async () => {
+          if (released()) return;
+          const later = await streamed.streamLater();
+          const solids: ReturnType<typeof solidOf> = [];
+          await addInSlices(later.instances, (instance) => solids.push(...solidOf(instance)));
+          if (released()) return;
+          for (const stream of later.worlds) ctx.add(stream);
+          laterColliders = collide(solids);
+        })
+        .catch((error) => console.warn(`TN_LATER_PROPS_FAILED: ${String(error)}`));
 
       ctx.entities.add("props", {
         object: streamed.worlds[0],

@@ -34,6 +34,8 @@ export interface IPropBucketEntry {
   readonly key?: string;
   /** Defaults to `local`. A bucket that names two kinds fails the compile. */
   readonly kind?: IPropBucketKind;
+  /** The bucket may load after the reveal: no record of it draws at the spawn. */
+  readonly later?: boolean;
 }
 
 /** One streamed prop world: its container, its per-record reach, and its per-record placement ID. */
@@ -52,11 +54,18 @@ export interface IPropBucketPackage {
   readonly reach: Float32Array;
   /** One placement ID per record, in record order. The game's `variantFor` hashes it. */
   readonly ids: readonly string[];
+  /** No record of this bucket draws at the spawn, so a game may load it after the reveal. */
+  readonly later?: boolean;
 }
 
 export interface IPropPackage {
   readonly cellSize: number;
   readonly buckets: readonly IPropBucketPackage[];
+  /** What a loader left on the server: the buckets no spawn view draws, and how to fetch them. */
+  readonly later?: {
+    readonly cells: IPropBucketPackage["cells"];
+    readonly load: () => Promise<readonly IPropBucketPackage[]>;
+  };
 }
 
 export interface ICompilePropBucketsOptions {
@@ -74,8 +83,37 @@ export const PROP_CELL_SIZE = 128;
 const DEFAULT_KIND: IPropBucketKind = "local";
 const KINDS: readonly IPropBucketKind[] = ["far", "local", "meadow"];
 
+/** How far a player may walk while the later buckets arrive, in metres past a record's own reach. */
+const LATER_MARGIN = 64;
+/** A split below 1 MB of records costs a second streamed world and saves the player no wait. */
+const LATER_MIN_RECORDS = 32_768;
+
+/**
+ * Split off the records no camera at `spawn` can draw, so a game reveals without downloading them.
+ *
+ * A record leaves when it stands farther than its own reach plus a walking margin from the spawn. A
+ * bucket whose split would save less than 1 MB of records stays whole.
+ */
+export function deferFarProps(
+  entries: readonly IPropBucketEntry[],
+  spawn: readonly [number, number],
+): IPropBucketEntry[] {
+  const hidden = ({ placement: { position }, reach }: IPropBucketEntry): boolean =>
+    Math.hypot(position[0] - spawn[0], position[2] - spawn[1]) > reach + LATER_MARGIN;
+  const counts = new Map<string, number>();
+  for (const entry of entries)
+    if (hidden(entry)) counts.set(entry.bucket, (counts.get(entry.bucket) ?? 0) + 1);
+  return entries.map((entry) =>
+    (counts.get(entry.bucket) ?? 0) >= LATER_MIN_RECORDS && hidden(entry)
+      ? // A prefix, because a game reads its shadow policy from the end of the name.
+        { ...entry, bucket: `later:${entry.bucket}`, later: true }
+      : entry,
+  );
+}
+
 interface IBucketAcc {
   readonly bucket: string;
+  readonly later: boolean;
   readonly entries: IPropBucketEntry[];
   kind: IPropBucketKind;
 }
@@ -111,11 +149,18 @@ export function compilePropBuckets(
       throw Error(`Prop package: '${entry.placement.id}' has a non-finite reach.`);
     const seen = buckets.get(entry.bucket);
     if (seen === undefined)
-      buckets.set(entry.bucket, { bucket: entry.bucket, entries: [entry], kind });
+      buckets.set(entry.bucket, {
+        bucket: entry.bucket,
+        entries: [entry],
+        kind,
+        later: entry.later === true,
+      });
     else if (seen.kind !== kind)
       throw Error(
         `Prop package: bucket '${entry.bucket}' mixes kinds '${seen.kind}' and '${kind}'.`,
       );
+    else if (seen.later !== (entry.later === true))
+      throw Error(`Prop package: bucket '${entry.bucket}' mixes spawn and later records.`);
     else seen.entries.push(entry);
   }
   return {
@@ -155,6 +200,7 @@ function bucketPackage(
     extent,
     ids: placements.ids,
     kind: acc.kind,
+    ...(acc.later ? { later: true } : {}),
     placements: placements.bytes,
     reach: Float32Array.from(placements.ids, (id) => reach.get(id) as number),
   };
@@ -226,6 +272,12 @@ export interface IPropBucketRecord {
  * @example for (const record of decodePropBucket(bucket)) pose(record.key, record.position, record.quaternion);
  */
 export function decodePropBucket(bucket: IPropBucketPackage): IPropBucketRecord[] {
+  const read = propRecordReader(bucket);
+  return bucket.ids.map((_, index) => read(index));
+}
+
+/** One record at a time, for a caller that decodes a large bucket in slices. */
+export function propRecordReader(bucket: IPropBucketPackage): (index: number) => IPropBucketRecord {
   const floats = new Float32Array(
     bucket.placements.buffer,
     bucket.placements.byteOffset,
@@ -239,7 +291,8 @@ export function decodePropBucket(bucket: IPropBucketPackage): IPropBucketRecord[
   for (const cell of bucket.cells)
     for (const run of cell.runs)
       for (let index = 0; index < run.count; index++) keys[run.offset + index] = run.asset;
-  return bucket.ids.map((id, index) => {
+  return (index) => {
+    const id = bucket.ids[index] as string;
     const key = keys[index];
     if (key === undefined)
       throw new Error(
@@ -256,7 +309,7 @@ export function decodePropBucket(bucket: IPropBucketPackage): IPropBucketRecord[
       scale: f(7),
       reach: bucket.reach[index] ?? bucket.reach[0] ?? Number.POSITIVE_INFINITY,
     };
-  });
+  };
 }
 
 /** The files one bake writes for a world's prop package: its bucket list and each bucket's three files. */
@@ -305,6 +358,7 @@ export function propPackageFiles(pkg: IPropPackage, world: string): IPropPackage
       cells: bucket.cells,
       extent: bucket.extent,
       kind: bucket.kind,
+      ...(bucket.later ? { later: true } : {}),
       ...names,
     };
   });
