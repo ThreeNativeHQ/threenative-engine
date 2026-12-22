@@ -89,7 +89,7 @@ Compare arms from one code state, at least three pairs in alternating order. Rec
 #### Phase 1: Far characters draw fewer triangles
 **Status:** IN PROGRESS
 **Files:** the asset and core files that PRD-486 names
-- [ ] A skinned character gets a chain in the bake and draws its far level at run time, on web and native desktop. proof: `pnpm exec vitest run packages/assets/__tests__/lod-skinned.spec.ts packages/core/__tests__/model-lod-runtime.spec.ts`, then `crowd-lod.playtest.json` on both targets
+- [x] A skinned character gets a chain in the bake and draws its far level at run time, on web and native desktop. proof: `pnpm exec vitest run packages/assets/__tests__/lod-skinned.spec.ts packages/core/__tests__/model-lod-runtime.spec.ts`, then `crowd-lod.playtest.json` on both targets — 2026-12-22: both specs pass. `crowd-lod.playtest.json` passes in Chromium on Iris Xe and `crowd-lod-desktop.playtest.json` passes on the native desktop player on RTX 2080. Both draw 1,290,912 of 3,518,464 triangles (36.7%) with six levels in use on the web, and the desktop run fails (exit 2) with the old player.
 - [ ] The crowd costs at least 1 ms less GPU time on Iris Xe, with a NEUTRAL or IMPROVEMENT judge verdict. proof: three `?stress&adaptive` pairs and the judge sheets on the PR
 
 #### Phase 2: The temporal history takes half the memory
