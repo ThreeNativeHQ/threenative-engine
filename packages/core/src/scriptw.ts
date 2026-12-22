@@ -316,8 +316,7 @@ class Startup {
     return false;
   }
   progress = 0;
-  private readonly holds = new Map<string, { seconds: number }>();
-  private charged = 0;
+  private readonly holds = new Map<string, number>();
   private frameworkDone = false;
   private finishFramework?: () => void;
   private framework = new Promise<void>((resolve) => {
@@ -338,8 +337,7 @@ class Startup {
     if (this.holds.has(label)) throw new Error(`TN_STARTUP_HOLD_DUPLICATE ${label}`);
     if (this.progress === 1) throw new Error(`TN_STARTUP_HOLD_TOO_LATE ${label}`);
     if (!(budgetMs > 0 && Number.isFinite(budgetMs))) throw new Error("TN_STARTUP_HOLD_BUDGET");
-    if (this.holds.size === 0) this.charged = playerClock();
-    this.holds.set(label, { seconds: budgetMs / 1000 });
+    this.holds.set(label, playerClock() + budgetMs / 1000);
     const release = (): void => {
       this.holds.delete(label);
       this.checkReady();
@@ -361,14 +359,8 @@ class Startup {
       this.frameworkDone = true;
       this.finishFramework?.();
     }
-    // A held task advances one turn per frame. The first world frame can block for a minute on a CPU
-    // driver, so a frame charges at most one second: it cannot spend a budget its work never had.
-    const now = playerClock();
-    const spent = Math.min(now - this.charged, 1);
-    this.charged = now;
-    for (const [label, budget] of this.holds) {
-      budget.seconds -= spent;
-      if (budget.seconds > 0) continue;
+    for (const [label, deadline] of this.holds) {
+      if (playerClock() < deadline) continue;
       console.warn(`TN_STARTUP_HOLD_EXPIRED ${label}`);
       this.holds.delete(label);
     }
