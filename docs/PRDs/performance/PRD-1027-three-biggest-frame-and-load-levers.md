@@ -79,7 +79,7 @@ The phases touch different systems, so separate lanes can build them at the same
 
 - [ ] AC-1 [local]: On Iris Xe, forest GPU frame p50 falls by at least 2 ms at `overview` and `vista`, and `player` is not worse. proof: three `?tnGpuPasses=1` pairs per pose on Debian, plus the judge verdict — Evidence: pending.
 - [ ] AC-2 [local]: On `?stress&systems&extended`, CPU frame p50 falls by more than 3% and more than the A/A spread, in both orders. proof: `pnpm stress:loop fair` ABBA and BAAB on Debian — Evidence: pending.
-- [ ] AC-3 [local]: On Debian at 20 Mbit/s, the forest cold-start median falls by at least 40% from the Phase 3 baseline, and `minimal` stays inside its spread. proof: `pnpm bench:load --dist <dist> --network 20000:40 --runs 5 --json` for both kits — Evidence: pending.
+- [x] AC-3 [local]: On Debian at 20 Mbit/s, the forest cold-start median falls by at least 40% from the Phase 3 baseline, and `minimal` stays inside its spread. proof: `pnpm bench:load --dist <dist> --network 20000:40 --runs 5 --json` for both kits — Evidence: 2026-12-22, Debian, `intel/gen-12lp`, five cold runs per arm in alternating order, host load 1 to 4. Forest median 33.1 → 19.3 s (**-41.8%**; before 32.7 to 33.7, after 18.9 to 19.3). `minimal` median 2.60 → 2.59 s (before 2.59 to 2.67, after 2.56 to 2.70). Before = `34c264aef6`, after = `a9b76c830d`, both without the later `develop` merge. The visual judge passes that build (NEUTRAL). `scripts/load-bench.ts` ran once per arm and cycle instead of `--runs 5`, so the arms alternate.
 
 ## Blocked on
 
@@ -137,7 +137,18 @@ The phases touch different systems, so separate lanes can build them at the same
   Second defect in the same split, fixed in `56187a6a38`: after a jump to `v1` 3 s after the reveal, the grass was complete after 14 and 17 s before the split and up to 40 s after it. It is now complete after 9 s in both loads.
 
   Visual judge, 2026-12-22, build `a9b76c830d`, fresh read-only agent, Iris Xe, five views, two loads per arm, 25 s settle: **NEUTRAL** in all five views, confidence medium. The sky is not visibly softer. Stills do not cover shimmer, pop-in or the first 25 s. Run-to-run difference is larger in the new build (for example 6.4 against 2.8 at `v1`), on moving foliage. The judge suspects the wind phase, unverified.
-- [ ] The largest term is cut in the PRD that owns it: startup holds in PRD-998, bytes before reveal in PRD-745, boot order in PRD-962. proof: the box of that PRD, and the same table measured again
+
+  Debian table, Iris Xe, 2026-12-22, load 1 to 4, first visit, medians of five runs in seconds. Before = `34c264aef6`. After = `a9b76c830d`.
+
+  | Arm | Ready | Transfer | Decode | Compile | Holds | Unexplained | `strata-spawn` | `strata-props` | Body MB |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | Before, 20 Mbit/s | 33.1 | 22.4 | 0.1 | 2.7 | 6.8 | 0.9 | 16.6 | 12.7 | 54.0 |
+  | After, 20 Mbit/s | 19.3 | 12.4 | 0.1 | 2.8 | 3.3 | 0.9 | 11.6 | 8.3 | 28.1 |
+  | Before, unlimited | 11.6 | 0.5 | 0.9 | 3.1 | 6.2 | 1.0 | 7.8 | 4.0 | 54.0 |
+  | After, unlimited | 10.9 | 0.4 | 1.6 | 2.9 | 5.1 | 0.8 | 6.7 | 2.8 | 39.8 |
+
+  The gain comes from the slow link: with no limit it is 6%, inside the spread of the old build (11.0 to 13.3 s). The deferred props load under the cover, so a fast link fetches them before the reveal and counts more bytes.
+- [x] The largest term is cut in the PRD that owns it: startup holds in PRD-998, bytes before reveal in PRD-745, boot order in PRD-962. proof: the box of that PRD, and the same table measured again — 2026-12-22: transfer is the largest term at 20 Mbit/s. It fell from 22.4 to 12.4 s (PRD-745), and the holds fell from 6.8 to 3.3 s (PRD-998). Both PRDs carry the record, and the Debian table above is the second measurement.
 
 ## Decisions
 
@@ -147,4 +158,5 @@ The phases touch different systems, so separate lanes can build them at the same
 - 2026-12-22 (João): "do it here". The Phase 3 and Gate 2 runs may use the desktop RTX 2080. The Debian proofs named in AC-1 to AC-3 stay as written.
 - 2026-12-22 (João): finish the runs on the laptops. The desktop runs stay paused.
 - 2026-12-22 (agent): the engine still draws every cutout that arrives after the warm-up with hard edges, while the same material present at startup is soft. A general fix changes how shipped games look, so it needs its own PRD and visual review. This PRD fixes only the props it split.
+- 2026-12-22 (João): new goal, 120 FPS on the forest: profile with Chrome DevTools and find the levers. Phase 1 carries it. The agent reads it as the RTX 2080, 1280×720, all five fixed views, because the Iris Xe is far slower.
 - 2026-12-21 (agent, proposed): do the phases in the order 1, 2, 3 when only one lane is free.
