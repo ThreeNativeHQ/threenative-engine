@@ -107,9 +107,26 @@ The phases touch different systems, so separate lanes can build them at the same
 - [ ] Gate 2: the time that can overlap is known. It is the smaller of update p50 and the plan time that touches no GPU object. proof: `TN_FRAME_BUDGET` stages on `?stress&systems&extended`, two quiet runs, recorded in PRD-774. At 1.5 ms or more, build PRD-774 Phase 3. Below that, set it to `DEFERRED` with the number
 
 #### Phase 3: The forest starts faster on a slow link
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Files:** set by the PRD that owns the largest term
 - [ ] Gate 3: one table splits the forest cold start into transfer, decode, each startup hold, pipeline compile and unexplained time, at 20 Mbit/s and unlimited. It explains why the image probe disagreed between hosts. proof: `pnpm bench:load --asset-trace --json` joined with `TN_STARTUP_HOLDS`, five cold runs per arm
+
+  First table, RTX 2080 on a LOADED desktop (2026-12-22, host load 17 to 65 on 24 threads), first visit, medians in seconds. Before = develop `34c264aef6`. After = `64a3234d10`. The box stays open: the last unlimited run, the Debian runs and the image-probe comparison on Debian are missing.
+
+  | Arm | Runs | Ready | Transfer | Decode | Compile | Holds | Unexplained | `strata-spawn` | `strata-props` |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | Before, 20 Mbit/s | 5 | 39.6 | 22.9 | 0.1 | 3.5 | 11.7 | 1.4 | 21.8 | 15.1 |
+  | After, 20 Mbit/s | 5 | 23.6 | 11.2 | 0.1 | 3.1 | 6.8 | 1.5 | 13.5 | 9.1 |
+  | Before, unlimited | 5 | 26.0 | 0.9 | 1.8 | 5.9 | 15.2 | 2.2 | 18.2 | 8.6 |
+  | After, unlimited | 4 | 15.7 | 0.5 | 3.9 | 3.9 | 5.7 | 1.7 | 8.7 | 4.4 |
+
+  `Holds` counts only the time that no other column claims. The last two columns are the full length of each hold, so they overlap the others. Each column is its own median, so a row does not add up to `Ready`.
+
+  At 20 Mbit/s all five pairs were faster, by 33% to 50%. Transfer is the largest term there: the body bytes fell from 54.0 MB to 25.9 MB.
+
+  RTX half of the host disagreement: the image probe removed only 3.8 MB, about 1.5 s at 20 Mbit/s, which fits 34.6 → 33.6 s.
+
+  The held warm-up took 3.0 to 3.2 s on the RTX in all four traced loads (two per arm, unlimited link): one main-thread task of 1.4 to 1.8 s first, then a wait of about 1.1 to 1.6 s for the last 50 to 57 asynchronous pipelines. On Iris Xe it reached its cap of about 5 s.
 - [ ] The largest term is cut in the PRD that owns it: startup holds in PRD-998, bytes before reveal in PRD-745, boot order in PRD-962. proof: the box of that PRD, and the same table measured again
 
 ## Decisions
@@ -117,4 +134,5 @@ The phases touch different systems, so separate lanes can build them at the same
 - 2026-12-21 (João): one PRD targets the three levers and links the existing work.
 - 2026-12-21 (agent): occlusion culling is the last route in Gate 1, not the plan. PRD-489 measured it as too small in Machinefall.
 - 2026-12-21 (agent, proposed): the bars are 2 ms (AC-1), 1.5 ms (Gate 2) and 40% (AC-3). The 40% bar sits under the 57% that the laptop image probe reached. João can change them.
+- 2026-12-22 (João): "do it here". The Phase 3 and Gate 2 runs may use the desktop RTX 2080. The Debian proofs named in AC-1 to AC-3 stay as written.
 - 2026-12-21 (agent, proposed): do the phases in the order 1, 2, 3 when only one lane is free.
