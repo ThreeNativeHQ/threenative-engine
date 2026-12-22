@@ -13,7 +13,6 @@ import {
   type NodeMaterial,
   type NodeUniform,
   RenderPipeline,
-  type TextureNode,
   WGSLNodeBuilder,
   WebGPURenderer,
 } from "three/webgpu";
@@ -345,30 +344,23 @@ const stage = (samples = 0) => {
     "_aoRenderTarget",
     "real GTAO node",
   );
-  const denoiser = proof.own<
-    Node & { setup(): unknown; _prepareMaterial: unknown; _textureNode: TextureNode }
-  >(
-    // Three 0.188's DenoiseNode flags itself (DenoiseNode.js:113).
-    "isDenoiseNode",
+  const denoiser = proof.own<Node & { updateBefore(): void; _resolution: { value: Vector2 } }>(
+    // Three 0.187's GTAONode owns a _resolution uniform of its own (GTAONode.js:181), so the
+    // denoiser answers to the 16-sample vector array only it has (DenoiseNode.js:132).
+    "_sampleVectors",
     "real denoiser",
   );
-  // Three 0.188 filters in passes of its own: the prepare pass is what loads the AO texels, and
-  // building it is what sets the GTAO pass up (DenoiseNode.js:567-571).
-  denoiser.setup();
-  const prepare = proof.compileMaterial(denoiser._prepareMaterial);
   const gtao = proof.compileMaterial(Reflect.get(ao, "_material"));
   const depth = proof.depth;
   const normal = proof.normal;
   const occlusion = ao._aoRenderTarget.texture;
   const colour = proof.colour;
   // Every texture the controller retains, and therefore every binding that may carry a view clamp.
-  const filtered = denoiser._textureNode.value;
   const retained = [colour, depth, normal, occlusion];
   for (const texture of retained) proof.view(texture);
   const unretained = (built: IBuilt): string[] => {
-    // The denoised copy holds the AO target's view, so its reads carry that clamp too.
     const kept = new Set(
-      [...retained, filtered].flatMap((texture) =>
+      retained.flatMap((texture) =>
         Object.values(built.bindings.fragment ?? {})
           .flat()
           .filter((binding) => binding.texture === texture)
@@ -380,7 +372,7 @@ const stage = (samples = 0) => {
       (name) => !kept.has(name) && reads(built.fragmentShader, [name]).length > 0,
     );
   };
-  return { ...proof, ao, depth, denoiser, filtered, gtao, normal, occlusion, prepare, unretained };
+  return { ...proof, ao, depth, denoiser, gtao, normal, occlusion, unretained };
 };
 
 describe("canonical ambient occlusion under a retained sub-rectangle", () => {
@@ -390,13 +382,6 @@ describe("canonical ambient occlusion under a retained sub-rectangle", () => {
       const proof = canonical("ambientOcclusion", { samples }, false);
       try {
         const ao = proof.own<Node & { _material: unknown }>("_aoRenderTarget", "real GTAO node");
-        // Three 0.188's denoiser builds the GTAO pass in its own prepare pass.
-        const denoiser = proof.own<Node & { setup(): unknown; _prepareMaterial: unknown }>(
-          "isDenoiseNode",
-          "real denoiser",
-        );
-        denoiser.setup();
-        proof.compileMaterial(denoiser._prepareMaterial);
         const gtao = proof.compileMaterial(ao._material);
         const names = bindingNames(gtao, proof.depth);
         expect(names.length).toBeGreaterThan(0);
@@ -476,30 +461,16 @@ describe("canonical ambient occlusion under a retained sub-rectangle", () => {
       const view = proof.view(proof.occlusion);
       const fraction = namesOf(proof.output, [view.viewFraction]);
       const half = namesOf(proof.output, [view.halfTexel]);
-      // The composite reads the denoised copy, which holds the AO target's view.
-      const occlusion = bindingNames(proof.output, proof.filtered);
+      const occlusion = bindingNames(proof.output, proof.occlusion);
       const occlusionReads = reads(proof.output.fragmentShader, occlusion);
-      expect(occlusionReads.length).toBeGreaterThan(0);
+      expect(occlusionReads.length).toBeGreaterThan(1);
       for (const read of occlusionReads) {
         expect(retainedViewOf(read, fraction, half)).toBeDefined();
       }
-      // Three 0.188's prepare pass loads the AO texels: each load stays inside the view's texels.
-      const texels = proof.prepare.uniforms.fragment
-        .filter(
-          (entry) =>
-            entry.node.value instanceof Vector2 && entry.node.value.equals(new Vector2(928, 520)),
-        )
-        .map((entry) => entry.name);
-      expect(texels).not.toHaveLength(0);
-      const loads = reads(
-        proof.prepare.fragmentShader,
-        bindingNames(proof.prepare, proof.occlusion),
-      );
-      expect(loads.length).toBeGreaterThan(1);
-      for (const read of loads) {
-        const expanded = expandHoisted(proof.prepare.fragmentShader, read);
-        expect(texels.some((name) => expanded.includes(name))).toBe(true);
-      }
+      // The denoiser marches the AO texture in view pixels, so its resolution follows the rectangle.
+      expect(proof.denoiser).toBeDefined();
+      proof.denoiser?.updateBefore();
+      expect(proof.denoiser?._resolution.value.toArray()).toEqual([928, 520]);
       // Every other sampled texture is not a retained target, so the shader reads it whole.
       const unretained = proof.unretained(proof.output);
       expect(unretained.length).toBeGreaterThan(0);
@@ -552,7 +523,7 @@ describe("canonical ambient occlusion under a retained sub-rectangle", () => {
       // The compiled shader is unchanged: the same names still carry the new rectangle.
       for (const read of reads(
         proof.output.fragmentShader,
-        bindingNames(proof.output, proof.filtered),
+        bindingNames(proof.output, proof.occlusion),
       )) {
         expect(retainedViewOf(read, fraction, half)).toBeDefined();
       }

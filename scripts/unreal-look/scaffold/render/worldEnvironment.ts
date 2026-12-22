@@ -532,6 +532,9 @@ function stage(definition: {
   };
 }
 
+/** three r187's filter, from the engine's three patch; three's types do not name it. */
+const SINGLE_PASS = { quality: "single" } as object;
+
 /**
  * `three/addons` declares each TSL stage as its raw node class, and `DenoiseNode` is the only
  * one in this chain whose declaration omits the element API (`.mul`, `.rgb`, `.r`) that the
@@ -1019,11 +1022,12 @@ export class WorldEnvironment {
       if (!options.denoiseEnabled) return node;
       let result = node;
       for (let pass = 0; pass < options.giDenoisePasses; pass += 1) {
-        // three r188 takes the guides as options and its SVGF filter has no per-pass `index`.
+        // `quality: "single"` is the engine patch's name for three r187's filter, which has the per-pass `index`.
         const filter = denoise(result, {
           depth: depth(),
           normal: normal(),
           camera: view,
+          ...SINGLE_PASS,
         }) as unknown as {
           gpuStage?: string;
           index?: { value: number };
@@ -1255,6 +1259,7 @@ export class WorldEnvironment {
                   depth: depth(),
                   normal: normal(),
                   camera: view,
+                  ...SINGLE_PASS,
                 })
               : undefined;
           const filterRadius = (filter as unknown as { radius?: { value: number } } | undefined)
@@ -1399,7 +1404,9 @@ export class WorldEnvironment {
           // subtraction amplifies relative noise on near-floor values.
           let shaft: ChainNode = convertToTexture(shafts);
           if (options.denoiseEnabled)
-            shaft = denoised(denoise(shaft, { depth: depth(), normal: normal(), camera: view }));
+            shaft = denoised(
+              denoise(shaft, { depth: depth(), normal: normal(), camera: view, ...SINGLE_PASS }),
+            );
           // Floor, then scale, then tint. The floor is what turns this from a whole-frame
           // brightener into a shaft renderer; the tint by the light's own colour is what
           // stops a warm sun throwing a white beam.

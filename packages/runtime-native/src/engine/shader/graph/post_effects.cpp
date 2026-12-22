@@ -446,12 +446,13 @@ fn gatherMinDepth(coord: vec2<f32>) -> vec3<f32> {
     let steps = i32(ceil(u.samples/f32(directions)));
     let invSteps = 1.0/f32(steps);
     var ao = 0.0;
-    // The offset of the march's steps in [0, 1), so every step stays inside the radius: IGN at the fragment
-    // coordinate plus rand() of the uv. Temporal filtering is off, so _temporalOffset is 1 and the direction 0.
+    // r187's step phase, as the engine's three patch keeps it: r188 starts the march in the first step, next to the
+    // surface, and darkens every crease. IGN at the fragment coordinate plus rand() of the uv. Temporal filtering is off, so _temporalOffset is 1 and the direction 0.
     let noiseJitterIdx = u._temporalDirection*0.02;
     // WGSLNodeBuilder.getFragCoord is the position builtin and isFlipY() is false, so screenCoordinate is
     // the framebuffer coordinate itself.
-    let stepJitter = fract(interleavedGradientNoise(fragCoord.xy+vec2<f32>(1.0))+randNoise(coord+vec2<f32>(noiseJitterIdx)));
+    let stepJitter = interleavedGradientNoise(fragCoord.xy+vec2<f32>(1.0))
+        +randNoise((coord+vec2<f32>(noiseJitterIdx))*2.0-vec2<f32>(1.0));
     let M = u._cameraProjectionMatrixInverse;
     let c0 = 2.0*M[0]; let c1 = -2.0*M[1]; let c2 = M[2]; let c3 = M[3]-M[0]+M[1];
     let baseScreen = clipScreenPosition(clipPosition);
@@ -477,9 +478,9 @@ fn gatherMinDepth(coord: vec2<f32>) -> vec3<f32> {
         let angleN = select(-1.0,1.0,nSin>=0.0)*acos(nCos);
         let cosHorizon = dot(viewDir,cross(projN,sliceBitangent));
         var cosHorizons = vec2<f32>(cosHorizon,-cosHorizon);
-        // The march is quadratic in clip space: t = (j + stepJitter)/STEPS, sampleDist = t*t.
+        // The march is quadratic in clip space: t = (j + 1 + stepJitter)/STEPS, sampleDist = t*t.
         for (var j=0; j<steps; j++) {
-            let t = (f32(j)+stepJitter)*invSteps;
+            let t = (f32(j)+1.0+stepJitter)*invSteps;
             let tt = t*t;
             var sx = vec2<f32>(0.0); var sy = vec2<f32>(0.0);
             var dx = vec3<f32>(0.0); var dy = vec3<f32>(0.0);

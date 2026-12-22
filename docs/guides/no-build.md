@@ -158,6 +158,7 @@ renderer code that both backends share, and the WebGPU backend:
 - environment-map (PMREM) bakes split into fenced GPU submissions;
 - skinned and instanced meshes keep the previous frame's pose for motion vectors;
 - a shared GPU buffer stays alive until its last user releases it;
+- ambient occlusion and bounce light keep the lighter creases of Three.js r187;
 - fixes in shadow filtering, `SSRNode` and `SMAANode`.
 
 A CDN serves the files as npm published them, so a no-build page runs stock `three@0.188.0`. The

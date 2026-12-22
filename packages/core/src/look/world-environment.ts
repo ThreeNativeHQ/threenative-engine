@@ -53,7 +53,6 @@ import {
   pass,
   roughness,
   smoothstep,
-  textureSize,
   uniform,
   uv,
   vec2,
@@ -731,7 +730,7 @@ type DenoiseFilter = ReturnType<typeof denoise> & {
   radius?: { value: number };
   index?: { value: number };
 };
-/** Sets a denoise radius, or says so when this engine's filter has none (three r188's SVGF filter). */
+/** Sets a denoise radius, or says so when the filter has none: stock three, without the engine's patch. */
 function setDenoiseRadius(filter: DenoiseFilter, option: string, value: number): void {
   if (filter.radius) filter.radius.value = value;
   else
@@ -762,15 +761,11 @@ type SampledTexture = TextureNode & {
 /** Texels a view-less load may address: the clamp then does nothing. */
 const UNCLAMPED_TEXELS = 1 << 16;
 
-/**
- * Cloned neighbourhood samplers retain the same per-texture viewport clamp. `viewed` names the
- * retained texture whose view applies, when the node reads a copy that holds the same view.
- */
+/** Cloned neighbourhood samplers retain the same per-texture viewport clamp. */
 function bindSubrectSampler(
   node: TextureNode,
   view: ResolutionSubrectController,
   bound: WeakSet<object>,
-  viewed: () => Texture = () => node.value,
 ): void {
   if (bound.has(node)) return;
   bound.add(node);
@@ -778,15 +773,15 @@ function bindSubrectSampler(
   const full = new Vector2(1, 1);
   const zero = new Vector2();
   const fraction = uniform(full).onRenderUpdate(() =>
-    view.active ? (view.textureView(viewed())?.viewFraction ?? full) : full,
+    view.active ? (view.textureView(node.value)?.viewFraction ?? full) : full,
   );
   const half = uniform(zero).onRenderUpdate(() =>
-    view.active ? (view.textureView(viewed())?.halfTexel ?? zero) : zero,
+    view.active ? (view.textureView(node.value)?.halfTexel ?? zero) : zero,
   );
   // The view's texel extent: its fraction of the capacity that the half texel measures.
   const extent = new Vector2();
   const texels = uniform(new Vector2()).onRenderUpdate(() => {
-    const retained = view.active ? view.textureView(viewed()) : undefined;
+    const retained = view.active ? view.textureView(node.value) : undefined;
     if (retained === undefined) return extent.set(UNCLAMPED_TEXELS, UNCLAMPED_TEXELS);
     const { viewFraction, halfTexel } = retained;
     return extent.set(
@@ -797,7 +792,7 @@ function bindSubrectSampler(
   const setup = sampled.setupUV;
   sampled.uvNode ??= uv();
   sampled.setupUV = function (builder, coordinates) {
-    // three r188 routes integer `load()` texels here too (its denoiser's taps): keep them inside the
+    // three r188 routes integer `load()` texels here too (`TRAANode`'s taps): keep them inside the
     // view's texels rather than scaling them like UVs.
     if (this.sampler === false) {
       // TSL's types give integer vectors no math; float holds every texel index exactly.
@@ -810,43 +805,9 @@ function bindSubrectSampler(
   const clone = sampled.clone;
   sampled.clone = function () {
     const next = clone.call(this);
-    bindSubrectSampler(next, view, bound, viewed);
+    bindSubrectSampler(next, view, bound);
     return next;
   };
-}
-
-type ScreenGuides = { guideCoord: Node<"ivec2">; guideUV: Node<"vec2"> };
-/** three r188's DenoiseNode members that map a texel of its input to the scene. */
-type ScreenDenoiser = {
-  readonly inputNode: TextureNode;
-  readonly depthNode: TextureNode;
-  readonly _size: Node<"vec2">;
-  _guideUV(coord: Node<"ivec2">): ScreenGuides;
-  _rays(coord: Node<"ivec2">): unknown;
-};
-
-/**
- * three r188's denoiser maps texels to the scene over its whole targets. Under a subrect the view fills
- * only a part of them, so both of its mappings take the view's extent of the texture they measure.
- */
-function bindSubrectDenoiser(filter: object, view: ResolutionSubrectController): void {
-  if (!("_guideUV" in filter)) return; // The owned engine's filter reads its view itself.
-  const denoiser = filter as ScreenDenoiser;
-  const full = new Vector2(1, 1);
-  const fraction = (node: TextureNode) =>
-    uniform(full).onRenderUpdate(() =>
-      view.active ? (view.textureView(node.value)?.viewFraction ?? full) : full,
-    );
-  const size = denoiser._size.mul(fraction(denoiser.inputNode));
-  const depthFraction = fraction(denoiser.depthNode);
-  // three's own `_guideUV`, over the two views; `guideUV` is then the view's uv, as the bound guide samplers expect.
-  denoiser._guideUV = (coord) => {
-    const guideSize = vec2(textureSize(denoiser.depthNode)).mul(depthFraction);
-    const guideCoord = ivec2(vec2(coord).add(0.5).mul(guideSize).div(size));
-    return { guideCoord, guideUV: vec2(guideCoord).add(0.5).div(guideSize) };
-  };
-  const rays = denoiser._rays;
-  denoiser._rays = (coord) => rays.call(Object.create(denoiser, { _size: { value: size } }), coord);
 }
 
 function bindSubrectTexture(
@@ -1355,17 +1316,14 @@ export class WorldEnvironment {
       sample(texture);
       return texture;
     };
-    // three r188's denoise takes its guides as options. The owned engine's filter also reads
-    // `ssgiInput` there and has the `radius` and per-pass `index` uniforms r188's SVGF filter lacks.
+    // `quality: "single"` is the engine patch's name for three r187's filter, which the owned engine also runs:
+    // r188's own filter darkens every crease. The owned engine reads `ssgiInput` there and ignores the quality.
     const screenDenoise = (node: ChainNode | TextureNode, ssgiInput?: 1 | 2): DenoiseFilter => {
-      const filter = denoise(node, {
-        depth: depth(),
-        normal: normal(),
-        camera: view,
+      const guides = { depth: depth(), normal: normal(), camera: view, quality: "single" };
+      return denoise(node, {
+        ...guides,
         ...(ssgiInput === undefined ? {} : { ssgiInput }),
       } as Parameters<typeof denoise>[1]) as DenoiseFilter;
-      if (resolutionSubrect) bindSubrectDenoiser(filter, resolutionSubrect);
-      return filter;
     };
     const giFilter = (node: ChainNode, pass: number, ssgiInput?: 1 | 2): ChainNode => {
       const filter = screenDenoise(node, ssgiInput);
@@ -1659,16 +1617,21 @@ export class WorldEnvironment {
           if (filter)
             (filter as typeof filter & { resolutionScale: number }).resolutionScale =
               options.gtaoResolutionScale;
-          // three r188's denoiser filters in passes of its own at the AO target's capacity, so its
-          // output holds the AO target's view: read it through that view.
-          const filtered = (filter as { _textureNode?: TextureNode } | undefined)?._textureNode;
-          if (filtered && resolutionSubrect)
-            bindSubrectSampler(
-              filtered,
-              resolutionSubrect,
-              boundSamplers,
-              () => contact.getTextureNode().value,
-            );
+          if (filter && resolutionSubrect && "_resolution" in filter) {
+            const denoiser = filter as typeof filter & {
+              textureNode: TextureNode;
+              _resolution: { value: Vector2 };
+              updateBefore(): void;
+            };
+            const update = denoiser.updateBefore;
+            denoiser.updateBefore = function () {
+              update.call(this);
+              const fraction = resolutionSubrect.active
+                ? resolutionSubrect.textureView(this.textureNode.value)?.viewFraction
+                : undefined;
+              if (fraction) this._resolution.value.multiply(fraction);
+            };
+          }
           if (filter && !ownedEngine && options.gtaoResolutionScale < 1) {
             // Upstream Denoise is inline: materialise it at the authored AO extent before the composite.
             filterTexture = convertToTexture(denoised(filter)) as NonNullable<typeof filterTexture>;

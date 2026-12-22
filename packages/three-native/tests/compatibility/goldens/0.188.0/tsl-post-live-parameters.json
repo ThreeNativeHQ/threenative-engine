@@ -16,13 +16,13 @@
       "index": 1,
       "id": "scene",
       "kind": "pixels",
-      "value": "s:49b8c450f02b0c9dab2632932a38942a0f06bce0c06a327b76e2654e4e489487",
-      "decimal": "49b8c450f02b0c9dab2632932a38942a0f06bce0c06a327b76e2654e4e489487"
+      "value": "s:ded1e0df4b143e5a7a8a1be4923cc6552d120cd9428b87afc93e49fbc6bca18f",
+      "decimal": "ded1e0df4b143e5a7a8a1be4923cc6552d120cd9428b87afc93e49fbc6bca18f"
     }
   ],
   "render": {
     "png": "tsl-post-live-parameters.png",
-    "pngSha256": "49b8c450f02b0c9dab2632932a38942a0f06bce0c06a327b76e2654e4e489487",
+    "pngSha256": "ded1e0df4b143e5a7a8a1be4923cc6552d120cd9428b87afc93e49fbc6bca18f",
     "width": 320,
     "height": 240,
     "adapter": {
