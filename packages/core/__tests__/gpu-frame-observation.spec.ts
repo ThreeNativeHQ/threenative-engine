@@ -1,12 +1,7 @@
 import { PerspectiveCamera, Scene } from "three";
 import { afterEach, expect, it, vi } from "vitest";
+import { GpuTimestampPool } from "../src/gpu-timestamps.js";
 import { type IRendererLike, createRenderer } from "../src/renderer.js";
-const { default: Pool } = await import(
-  new URL(
-    "../node_modules/three/src/renderers/webgpu/utils/WebGPUTimestampQueryPool.js",
-    import.meta.url,
-  ).href
-);
 
 function observe(
   renderer: IRendererLike,
@@ -17,7 +12,7 @@ function observe(
   return open.call(renderer, options);
 }
 
-/** Actual pinned Three pool; only the GPU transport is substituted on CPU. */
+/** The actual engine pool; only the GPU transport is substituted on CPU. */
 function transport(maxQueries = 32) {
   vi.stubGlobal("GPUBufferUsage", { QUERY_RESOLVE: 1, COPY_SRC: 2, COPY_DST: 4, MAP_READ: 8 });
   vi.stubGlobal("GPUMapMode", { READ: 1 });
@@ -50,7 +45,7 @@ function transport(maxQueries = 32) {
     }),
     queue: { submit: vi.fn() },
   };
-  const pool = new Pool(device, "render", maxQueries);
+  const pool = new GpuTimestampPool(device, "render", maxQueries);
   return {
     pool,
     result,
@@ -307,7 +302,7 @@ it("rejects a saturated real pool with unknown allocation loss", () => {
   try {
     const t = observed(undefined, 4);
     t.allocate(0, 3);
-    // r187 does not stop at a full pool: the third pass resolves it and restarts at slot 0, leaving two slots.
+    // The pool does not stop when it is full: the third pass resolves it and restarts at slot 0, leaving two slots.
     expect(t.pool.currentQueryIndex).toBe(2);
     expect(t.observation.capture()).toBeUndefined();
     expect(() => t.observation.take()).toThrow("SATURATED_POOL");
