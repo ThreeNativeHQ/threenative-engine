@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
+// @ts-expect-error The spike has no declarations.
 import { logicTable, parseLogicRun, summarizeLogic } from "../spikes/scriptc/logic-bench.mjs";
-import { LOGIC_SYSTEMS, LogicSim } from "../spikes/scriptc/logic-sim.js";
+// @ts-expect-error The spike has no declarations.
 import { targetCpu } from "../spikes/scriptc/target-cpu.mjs";
+
+// Spike sources compile under Scriptw's own rules, so the workspace typecheck does not follow this import.
+const { LOGIC_SYSTEMS, LogicSim } = await import(
+  new URL("../spikes/scriptc/logic-sim.ts", import.meta.url).href
+);
 
 const run = (arm: string, tickP50: number, checksum = "42.5") => ({
   arm,
