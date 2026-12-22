@@ -41,6 +41,34 @@ export interface ILoadRun {
   readonly unexplainedMs?: number;
   /** Required pre-reveal model parse spans (GLB parse + accessor rebuild + meshopt), from the trace. */
   readonly parseMs?: number;
+  /** Where the time before the reveal went, with `--asset-trace` (PRD-1027). */
+  readonly split?: ILoadSplit;
+}
+
+interface IInterval {
+  readonly endMs: number;
+  readonly startMs: number;
+}
+
+/**
+ * The time from navigation to reveal, each instant counted once. An instant with several causes
+ * goes to the first in this order: a transfer in flight, a pipeline compile, a parse or decode,
+ * a startup hold, unexplained. So the five terms add up to `readyMs`.
+ */
+export interface ILoadSplit {
+  readonly transferMs: number;
+  readonly compileMs: number;
+  readonly decodeMs: number;
+  readonly holdMs: number;
+  readonly unexplainedMs: number;
+  /** When the last byte before the reveal arrived: what is left after it is compute. */
+  readonly lastByteMs: number;
+  /** Each startup hold's own span, which overlaps the terms above. */
+  readonly holds: readonly {
+    readonly label: string;
+    readonly startedMs: number;
+    readonly ms: number | null;
+  }[];
 }
 
 /** One opt-in startup trace record; timestamps are on the page `performance` clock. */
@@ -82,6 +110,73 @@ function unionIntervals(
     else merged.push({ ...interval });
   }
   return merged;
+}
+
+/** `intervals` with every instant in `taken` removed; both are sorted unions. */
+function subtractIntervals(
+  intervals: readonly IInterval[],
+  taken: readonly IInterval[],
+): IInterval[] {
+  return intervals.flatMap((interval) => {
+    const left: IInterval[] = [];
+    let { startMs } = interval;
+    for (const cut of taken) {
+      if (cut.endMs <= startMs || cut.startMs >= interval.endMs) continue;
+      if (cut.startMs > startMs) left.push({ endMs: cut.startMs, startMs });
+      startMs = Math.max(startMs, cut.endMs);
+    }
+    if (startMs < interval.endMs) left.push({ endMs: interval.endMs, startMs });
+    return left;
+  });
+}
+
+/** Partition the wait before the reveal; see `ILoadSplit` for the order of precedence. */
+export function loadSplit(
+  revealMs: number,
+  transfers: readonly IInterval[],
+  records: readonly IStartupTraceRecord[],
+  holds: ILoadSplit["holds"],
+): ILoadSplit {
+  if (!Number.isFinite(revealMs) || revealMs < 0)
+    throw new Error(`TN_LOAD_BENCH_TRACE_REVEAL: missing reveal timestamp (${revealMs}).`);
+  const clip = (intervals: readonly IInterval[]) =>
+    unionIntervals(
+      intervals
+        .map(({ endMs, startMs }) => ({
+          endMs: Math.min(endMs, revealMs),
+          startMs: Math.max(0, startMs),
+        }))
+        .filter(({ endMs, startMs }) => endMs > startMs),
+    );
+  const stage = (...names: string[]) =>
+    records.flatMap(({ endMs, stage: name, startMs }) =>
+      endMs !== undefined && names.includes(name ?? "") ? [{ endMs, startMs }] : [],
+    );
+  const wire = clip(transfers);
+  let taken: IInterval[] = [];
+  const claim = (intervals: readonly IInterval[]): number => {
+    const own = subtractIntervals(clip(intervals), taken);
+    taken = unionIntervals([...taken, ...own]);
+    return roundMs(intervalMs(own));
+  };
+  const transferMs = claim(wire);
+  const compileMs = claim(stage("compile"));
+  const decodeMs = claim(stage("parse", "decode"));
+  const holdMs = claim(
+    holds.map(({ ms, startedMs }) => ({
+      endMs: ms === null ? revealMs : startedMs + ms,
+      startMs: startedMs,
+    })),
+  );
+  return {
+    compileMs,
+    decodeMs,
+    holdMs,
+    holds,
+    lastByteMs: roundMs(wire.at(-1)?.endMs ?? 0),
+    transferMs,
+    unexplainedMs: roundMs(revealMs - intervalMs(taken)),
+  };
 }
 
 const intervalMs = (intervals: readonly { endMs: number; startMs: number }[]): number =>
@@ -529,6 +624,7 @@ async function visit(
     let started = 0;
     const marks: string[] = [];
     const traceLines: string[] = [];
+    let holdLine: string | undefined;
     // A fresh profile's isolation service worker reloads once; only the final document's marks and
     // trace records describe the run (the pre-reload document shares the profile but not the run).
     page.on("framenavigated", (frame) => {
@@ -536,6 +632,7 @@ async function visit(
       started = Date.now();
       marks.length = 0;
       traceLines.length = 0;
+      holdLine = undefined;
       for (const key of Object.keys(stages)) delete stages[key];
     });
     page.on("console", (message) => {
@@ -545,6 +642,7 @@ async function visit(
         process.stderr.write(`[page ${message.type()}] ${text.slice(0, 300)}\n`);
       if (assetTrace && text.startsWith("TN_ASSET:"))
         traceLines.push(text.slice("TN_ASSET:".length));
+      if (text.startsWith("TN_STARTUP_HOLDS:")) holdLine = text.slice("TN_STARTUP_HOLDS:".length);
       if (text.startsWith("TN_")) marks.push(`${Date.now() - started} ${text.slice(0, 240)}`);
       for (const marker of STAGE_MARKERS)
         if (text.startsWith(marker) && stages[marker] === undefined)
@@ -606,8 +704,26 @@ async function visit(
     const pendingAtReady = [...open];
     const rawReadyMs = await ready.jsonValue();
     const readyMs = Math.round(rawReadyMs);
-    const criticalPath = assetTrace
-      ? startupCriticalPath(parseTracePayloads(traceLines).map(traceRecordFromPayload), rawReadyMs)
+    const records = parseTracePayloads(traceLines).map(traceRecordFromPayload);
+    const criticalPath = assetTrace ? startupCriticalPath(records, rawReadyMs) : undefined;
+    // Worker fetches are not on the page's timeline: a game that loads in a worker reads them as
+    // unexplained time, never as zero transfer.
+    const split = assetTrace
+      ? loadSplit(
+          rawReadyMs,
+          await page.evaluate(() =>
+            [
+              ...performance.getEntriesByType("navigation"),
+              ...performance.getEntriesByType("resource"),
+            ]
+              .map((entry) => entry as PerformanceResourceTiming)
+              // A body from the disk cache has an encoded size and no transfer.
+              .filter((entry) => entry.transferSize > 0)
+              .map((entry) => ({ endMs: entry.responseEnd, startMs: entry.startTime })),
+          ),
+          records,
+          holdLine === undefined ? [] : (JSON.parse(holdLine) as Pick<ILoadSplit, "holds">).holds,
+        )
       : undefined;
     // TN_LOAD_BENCH_SHOTS=<dir>: the ready frame of every visit, for a visual judge (PRD-860 AC-4).
     if (marksFile !== undefined && process.env.TN_LOAD_BENCH_SHOTS)
@@ -692,6 +808,7 @@ async function visit(
         : {
             blockingMs: criticalPath.blockingMs,
             parseMs: criticalPath.stageMs.parse ?? 0,
+            split,
             unexplainedMs: criticalPath.unexplainedMs,
           }),
       delivery,
