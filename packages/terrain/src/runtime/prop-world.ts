@@ -691,8 +691,8 @@ export async function streamProps(options: IPropWorldOptions) {
     return undefined;
   let laterStarted = false;
   /**
-   * Fetches, grounds and loads the buckets the spawn view cannot draw. Call it once, after the
-   * reveal; the frame loop paces its slices. Resolves with the new worlds and what stands in them.
+   * Fetches, grounds and loads the buckets the spawn view cannot draw. Call it once, when the spawn
+   * cells stand; behind the curtain its slices take idle time, in play the frame loop paces them. Resolves with the new worlds and what stands in them.
    */
   async function streamLater(): Promise<{
     readonly worlds: readonly WorldCells[];

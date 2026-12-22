@@ -503,22 +503,23 @@ export function createMeadow(options: IMeadowOptions): IMeadow {
           },
           (reason) => failSpawn(reason),
         );
+        // The scatter no spawn view draws is prepared behind the curtain, once the spawn's own cells
+        // stand: there it takes a second of idle time, and a slow machine that did it one slice per
+        // visible frame left the ground bare for 40 s. It joins the scene after the reveal, drawn
+        // first and solid second.
+        void Promise.all([
+          Promise.all(joins.map((join) => join.ready)).then(() => streamed.streamLater()),
+          ctx.startup.whenReady(),
+        ])
+          .then(async ([later]) => {
+            if (released()) return;
+            for (const stream of later.worlds) ctx.add(stream);
+            const solids: ReturnType<typeof solidOf> = [];
+            await addInSlices(later.instances, (instance) => solids.push(...solidOf(instance)));
+            if (!released()) laterColliders = collide(solids);
+          })
+          .catch((error) => console.warn(`TN_LATER_PROPS_FAILED: ${String(error)}`));
       }
-
-      // The scatter no spawn view draws arrives during the first seconds of play. The slices keep to
-      // the frame budget, so the player waits for none of it.
-      void ctx.startup
-        .whenReady()
-        .then(async () => {
-          if (released()) return;
-          const later = await streamed.streamLater();
-          const solids: ReturnType<typeof solidOf> = [];
-          await addInSlices(later.instances, (instance) => solids.push(...solidOf(instance)));
-          if (released()) return;
-          for (const stream of later.worlds) ctx.add(stream);
-          laterColliders = collide(solids);
-        })
-        .catch((error) => console.warn(`TN_LATER_PROPS_FAILED: ${String(error)}`));
 
       ctx.entities.add("props", {
         object: streamed.worlds[0],
