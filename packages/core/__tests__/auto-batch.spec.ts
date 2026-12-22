@@ -713,6 +713,26 @@ describe("AutoBatch scans what arrived, not the scene", () => {
     expect(batch.census.meshes).toBe(42);
   });
 
+  it("survives graph events that arrive without their child, and still merges what was added", () => {
+    // Seen on the Wasm engine: a unit spawn threw "reading 'children'" out of `scene.add`.
+    const scene = new Scene();
+    const batch = new AutoBatch(scene, { report: () => {} });
+    const level = new Group();
+    scene.add(level);
+    batch.settleNow();
+    for (const parent of [scene, level]) {
+      const dispatch = parent.dispatchEvent.bind(parent) as (event: { type: string }) => void;
+      parent.dispatchEvent = (event: { type: string }) => dispatch({ type: event.type });
+    }
+    const top = [new Mesh(new BoxGeometry(), grey), new Mesh(new BoxGeometry(), grey)];
+    const nested = [new Mesh(new BoxGeometry(), red), new Mesh(new BoxGeometry(), red)];
+    scene.add(...top);
+    level.add(...nested);
+    batch.settleNow();
+    for (const mesh of [...top, ...nested]) expect(isAutoBatchSource(mesh)).toBe(true);
+    expect(() => scene.remove(top[0] as Mesh)).not.toThrow();
+  });
+
   it("merges a hidden subtree after the game shows it and something else arrives", () => {
     const { batch, scene } = settledTown();
     const wing = new Group();

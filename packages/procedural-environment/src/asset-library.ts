@@ -6,6 +6,7 @@ import { copyFile, mkdir, readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import ForestKit from "../vendor/forest-kit/index.js";
 import Outcrop from "../vendor/outcrop.js";
 import {
   cargoShipAccent,
@@ -46,6 +47,7 @@ import { type WoodFinish, defaultWoodFinish, woodFinishes } from "./static-kit-m
 import { stationAccent, stationRoofModules } from "./station.js";
 import { type IStylizedAsset, stylizedAssets } from "./stylized.js";
 import { tavernAccent, tavernIron, tavernModules, tavernWoodRoughness } from "./tavern.js";
+import { type TreeCondition, conditionedTrees, treeConditions } from "./tree-condition.js";
 import {
   deskLampTilt,
   workshopAccent,
@@ -142,15 +144,59 @@ const TEXTURES: IControl = {
 };
 
 /** The panel each kind shows. A kind missing here gets seed and LOD only. */
-function controls(biomes: string[]): Record<string, IControl[]> {
+function controls(biomes: string[], scannedCover: string[]): Record<string, IControl[]> {
   const roadsWithSockets = cityModules()
     .filter(({ edges }) => edges.length > 0)
     .map(({ id }) => id);
   const road = (control: IControl): IControl => ({ group: "Road geometry", ...control });
   const finish = (control: IControl): IControl => ({ group: "Road finish", ...control });
   return {
-    tree: [TEXTURES],
-    cover: [TEXTURES],
+    tree: [
+      TEXTURES,
+      {
+        key: "condition",
+        label: "Condition",
+        group: "Condition",
+        type: "select",
+        options: ["living", ...Object.keys(treeConditions)],
+        labels: ["Living", "Winter, no leaves", "Dead", "Burnt"],
+        default: "living",
+        only: conditionedTrees(),
+      },
+      {
+        ...unit("breakage", "Snapped limbs (not on a living tree)", "Condition"),
+        step: 0.05,
+        only: conditionedTrees(),
+      },
+    ],
+    cover: [
+      { ...TEXTURES, only: scannedCover },
+      ...Object.entries(ForestKit.PRESETS).flatMap(([id, { stock }]): IControl[] =>
+        stock === undefined
+          ? []
+          : [
+              {
+                key: "count",
+                label: "Mushrooms",
+                group: "Cluster",
+                type: "range",
+                min: 1,
+                max: 12,
+                step: 1,
+                default: stock.count,
+                only: [id],
+              },
+              {
+                key: "capColor",
+                label: "Cap color",
+                group: "Materials",
+                type: "color",
+                default: stock.capColor,
+                only: [id],
+              },
+            ],
+      ),
+    ],
     debris: [TEXTURES],
     [narvaKind]: [
       ...narvaModules.flatMap(({ id, dimensions }) =>
@@ -742,6 +788,21 @@ function rockBake(
   });
 }
 
+/** A living tree has no breakage to set, so the slider waits for a condition. */
+function vegetationState(q: URLSearchParams) {
+  const condition = q.get("condition") ?? "living";
+  const fungi = {
+    ...opt("count", num(q, "count")),
+    ...opt("capColor", q.get("capColor") ?? undefined),
+  };
+  return {
+    ...(condition === "living"
+      ? {}
+      : { condition: condition as TreeCondition, ...opt("breakage", num(q, "breakage")) }),
+    ...opt("fungi", Object.keys(fungi).length ? fungi : undefined),
+  };
+}
+
 function toggle(q: URLSearchParams, key: string): boolean | undefined {
   const value = q.get(key);
   if (value === null) return undefined;
@@ -920,6 +981,7 @@ function bake(pkg: Package, q: URLSearchParams, cache: string) {
         lods,
         out,
         ...opt("textures", q.get("textures") === "generated" ? ("generated" as const) : undefined),
+        ...vegetationState(q),
       });
     default:
       throw new Error(`asset-library: no bake for kind "${kind}"`);
@@ -1117,11 +1179,15 @@ export function proceduralEnvironmentSource(
     async catalog() {
       const pkg = await load();
       const biomes = pkg.environmentBiomes();
+      const elements = pkg.environmentElements();
+      const scannedCover = elements
+        .filter(({ id, kind }) => kind === "cover" && !ForestKit.PRESETS[id]?.slot)
+        .map(({ id }) => id);
       return {
         biomes,
         styles: STYLES,
         settings: SETTINGS,
-        elements: [...pkg.environmentElements(), ...stylizedAssets()].map((entry) => {
+        elements: [...elements, ...stylizedAssets()].map((entry) => {
           const tags = CATALOG_TAGS[entry.kind];
           return {
             ...entry,
@@ -1137,7 +1203,10 @@ export function proceduralEnvironmentSource(
             settingTags: SETTING_OVERRIDES[entry.id] ?? tags.settings,
           };
         }),
-        controls: controls(biomes.map((biome) => biome.id)),
+        controls: controls(
+          biomes.map((biome) => biome.id),
+          scannedCover,
+        ),
         kinds: KINDS,
       };
     },

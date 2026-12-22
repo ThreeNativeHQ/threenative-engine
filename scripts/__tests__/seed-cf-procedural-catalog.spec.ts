@@ -124,7 +124,8 @@ describe("seed-cf-procedural-catalog", () => {
     const core = await seeds();
     const lib = await assetLibraryCatalog();
     expect(lib.filter(({ kind }) => kind === "narva")).toHaveLength(76);
-    expect(lib.filter(({ kind }) => kind !== "narva")).toHaveLength(500);
+    // 500 before PRD-1025 added 6 fungi and 14 trees out of leaf.
+    expect(lib.filter(({ kind }) => kind !== "narva")).toHaveLength(520);
 
     const combined = [
       ...core.map((s) => ({
@@ -150,6 +151,31 @@ describe("seed-cf-procedural-catalog", () => {
       expect(row.prompt.length).toBeLessThanOrEqual(600);
       expect(row.tags.length).toBeLessThanOrEqual(200);
       expect(row.license.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("publishes dead, burnt and winter trees as rows of their own, with the donor's notice", async () => {
+    const lib = await assetLibraryCatalog();
+    const states = lib.filter(({ condition }) => condition !== undefined);
+    expect(states.map(({ slug }) => slug)).toContain("tree-oak-dead");
+    expect(states).toHaveLength(14);
+    const [dead, living] = ["tree-oak-dead", "tree-oak"].map((slug) =>
+      lib.find((item) => item.slug === slug),
+    );
+    if (!dead || !living) throw new Error("The oak rows are missing from the seeder");
+    expect(dead.prompt).toContain("standing dead tree");
+    expect(dead.tags).toContain("dead");
+    const bytes = Buffer.from(await bakeDescriptorBytes(dead));
+    expect(bytes.equals(Buffer.from(await bakeDescriptorBytes(living)))).toBe(false);
+    const fungus = lib.find((item) => item.slug === "cover-flyagaric");
+    if (!fungus) throw new Error("The fly agaric row is missing from the seeder");
+    for (const glb of [bytes, Buffer.from(await bakeDescriptorBytes(fungus))]) {
+      const { asset } = JSON.parse(
+        glb.subarray(20, 20 + glb.readUInt32LE(12)).toString("utf8"),
+      ) as { asset: { copyright: string; extras?: Record<string, string> } };
+      expect(asset.copyright).toContain("SamG-Coder and contributors");
+      expect(asset.extras?.licenseText).toContain("Permission is hereby granted, free of charge");
+      expect(asset.extras?.revision).toBe("2bb8c3a6348533b3d3d4b739ebeff6338530f264");
     }
   });
 

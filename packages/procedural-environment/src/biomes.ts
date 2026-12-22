@@ -15,6 +15,7 @@ export interface IEnvironmentBiome {
   readonly elements: readonly string[];
 }
 
+const FUNGI = ["flyagaric", "porcini", "chanterelle", "morel", "inkcap", "puffball"];
 const FLOOR = ["log", "stump", "twig", "branch", "leaflitter", "rock"];
 
 export const BIOMES: readonly IEnvironmentBiome[] = [
@@ -27,6 +28,7 @@ export const BIOMES: readonly IEnvironmentBiome[] = [
       ...["oak", "beech", "birch", "spruce", "scotspine", "douglasfir", "redcedar", "bigleafmaple"],
       ...["aspen", "hazel", "salal", "bluebell", "forestgrass", "bracken", "swordfern"],
       ...["treefernling", "clover", "dock", "seedgrass", ...FLOOR, "boulder", "slab", "cliff"],
+      ...FUNGI,
     ],
   },
   {
@@ -37,6 +39,7 @@ export const BIOMES: readonly IEnvironmentBiome[] = [
     elements: [
       ...["oak", "birch", "hazel", "meadowgrass", "lushgrass", "daisy", "poppy", "fireweed"],
       ...["clover", "dock", "seedgrass", "plume", "tussock", "rock", "boulder", "slab", "cliff"],
+      ...["inkcap", "puffball"],
     ],
   },
   {
@@ -57,7 +60,7 @@ export const BIOMES: readonly IEnvironmentBiome[] = [
     elements: [
       ...["spruce", "scotspine", "douglasfir", "birch", "tundragrass", "meadowgrass", "fireweed"],
       ...["blueberry", "azalea", "tussock", "log", "stump", "rock", "boulder", "slab", "cliff"],
-      ...["spire", "mountain"],
+      ...["spire", "mountain", "flyagaric", "porcini"],
     ],
   },
   {
@@ -77,7 +80,7 @@ export const BIOMES: readonly IEnvironmentBiome[] = [
     rock: "tundra",
     elements: [
       ...["blackspruce", "birch", "tundragrass", "blueberry", "fireweed", "tussock", "seedgrass"],
-      ...["rock", "boulder", "slab", "cliff", "mountain"],
+      ...["rock", "boulder", "slab", "cliff", "mountain", "flyagaric"],
     ],
   },
   {
