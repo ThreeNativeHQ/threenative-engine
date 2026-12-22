@@ -8,7 +8,7 @@
 #include "mystral/platform/ui_overlay.h"
 #include "mystral/canvas/canvas2d.h"
 #include <cerrno>
-#include <condition_variable>
+#include <condition_variable>  // TN_WORKER_ONLY: CssHudWorker parks its HUD thread and joins one paint
 #include <deque>
 #include <future>
 #include <mutex>
@@ -289,10 +289,8 @@ public:
                 std::deque<std::function<void()>> pendingSync;
                 {
                     std::unique_lock lock(mutex_);
-                    work_.wait(lock, [this] {
-                        return stopping_ || !batches_.empty() || !syncOps_.empty() || pumpRequested_;
-                    });
-                    if (stopping_ && batches_.empty() && syncOps_.empty() && !pumpRequested_) break;
+                    work_.wait(lock, [this] { return stopping_ || hasWork(); });  // TN_WORKER_ONLY: only inside the HUD thread
+                    if (stopping_ && !hasWork()) break;
                     busy_ = true;
                     pendingBatches.swap(batches_);
                     pendingSync.swap(syncOps_);
@@ -342,7 +340,7 @@ public:
                     std::lock_guard lock(mutex_);
                     if (failed) paintFailed_ = true;
                     busy_ = false;
-                    if (batches_.empty() && syncOps_.empty() && !pumpRequested_) idle_.notify_all();
+                    if (!hasWork()) idle_.notify_all();
                 }
             }
             if (attached_) {
@@ -367,7 +365,7 @@ public:
     void requestPumpIfIdle() {
         {
             std::lock_guard lock(mutex_);
-            if (busy_ || !batches_.empty() || !syncOps_.empty() || pumpRequested_ || stopping_) return;
+            if (busy_ || hasWork() || stopping_) return;
             pumpRequested_ = true;
         }
         work_.notify_one();
@@ -375,7 +373,7 @@ public:
 
     void wait() {
         std::unique_lock lock(mutex_);
-        idle_.wait(lock, [this] { return !busy_ && batches_.empty() && syncOps_.empty() && !pumpRequested_; });
+        idle_.wait(lock, [this] { return !busy_ && !hasWork(); });  // TN_WORKER_ONLY: CssHudWorker::wait paint join
     }
 
     template <typename Fn>
@@ -427,9 +425,11 @@ private:
         std::string json;
         std::vector<HudCanvas> canvases;
     };
+    // Call with mutex_ held.
+    bool hasWork() const { return !batches_.empty() || !syncOps_.empty() || pumpRequested_; }
     mutable std::mutex mutex_;
-    std::condition_variable work_;
-    std::condition_variable idle_;
+    std::condition_variable work_;  // TN_WORKER_ONLY: parks the HUD thread between batches
+    std::condition_variable idle_;  // TN_WORKER_ONLY: CssHudWorker::wait, the first-paint and capture join
     std::deque<Batch> batches_;
     std::deque<std::function<void()>> syncOps_;
     bool pumpRequested_ = false;
@@ -1668,6 +1668,20 @@ extern "C" uint32_t playerDrawPost(double targetId, double rootId, double camera
     return 0;
 }
 
+// Drain every queued encode/present and release post siblings before the generated teardown
+// disposes scenes and TSL state. A late worker failure reaches JS here instead of running on freed resources.
+extern "C" uint32_t playerDrain() try {
+    waitGpuThread(true);
+    releasePostRenderers();
+    return 1;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "TN_SCRIPTW_DRAIN: %s\n", error.what());
+    return 0;
+} catch (...) {
+    std::fprintf(stderr, "TN_SCRIPTW_DRAIN\n");
+    return 0;
+}
+
 #ifdef TN_SCRIPTW_HUD
 // Read the resolved game texture before UI composition. The CSS painter
 // requests it at most once per frame and only for a live backdrop blur.
@@ -1686,20 +1700,6 @@ static int playerBackdrop(uint8_t* dst, size_t size) try {
 }
 
 // The CSS document is thread-local. Release it before C++ static destruction.
-// Drain every queued encode/present and release post siblings before the generated teardown
-// disposes scenes and TSL state. A late worker failure reaches JS here instead of running on freed resources.
-extern "C" uint32_t playerDrain() try {
-    waitGpuThread(true);
-    releasePostRenderers();
-    return 1;
-} catch (const std::exception& error) {
-    std::fprintf(stderr, "TN_SCRIPTW_DRAIN: %s\n", error.what());
-    return 0;
-} catch (...) {
-    std::fprintf(stderr, "TN_SCRIPTW_DRAIN\n");
-    return 0;
-}
-
 extern "C" void playerHudClose() {
     if (!playerDrain()) std::fprintf(stderr, "TN_SCRIPTW_SHUTDOWN_DRAIN\n");
 #if defined(TN_SCRIPTW_HUD) && !defined(TN_SCRIPTW_WEB_UI)

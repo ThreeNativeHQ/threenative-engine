@@ -650,7 +650,7 @@ async function auditLayer1(cppReg, scriptwSrc) {
     for (const inv of calls.invokes) checkCall("invoke", inv);
   }
 
-  // Check generated bindings.ts (when available) AND catalog.mjs Material field patches (always)
+  // Check generated bindings.ts and catalog.mjs Material field patches, when the bindings are available
   const extractTypes = (expr) => [...expr.matchAll(/type\s*===\s*["']([^"']+)["']/g)].map((x) => x[1]);
   const parseMatAllowlists = (bindingsText) => {
     const allow = {};
@@ -779,13 +779,15 @@ async function auditLayer1(cppReg, scriptwSrc) {
     }
   }
 
-  // Always check catalog.mjs Material field additions against C++ Material subclasses unless explicitly guarded in parts/finishCatalog
+  // Check catalog.mjs Material field additions against C++ Material subclasses unless explicitly guarded in parts/finishCatalog.
+  // The guards and adoptMaterial live in the generated bindings. Without a ScriptW checkout there is nothing to read,
+  // so both checks report nothing and `generatedOk: false` says they did not run.
   const matEntry = byName.get("Material");
   const baseMat = baseMap.get("Material");
   const matSubs = concreteSubclassesOf("Material");
   const catalogSrc = readFileSync(join(here, "catalog.mjs"), "utf8");
   const partsSrc = readFileSync(join(here, "parts.ts"), "utf8");
-  for (const f of matEntry?.fields ?? []) {
+  for (const f of generated?.bindings ? (matEntry?.fields ?? []) : []) {
     const inBase = (baseMat?.fields ?? []).some((bf) => bf.name === f.name);
     if (inBase) continue;
     // Check if field has an explicit runtime type guard in parts.ts or finishCatalog (or is JS-backed in Material)
@@ -866,9 +868,9 @@ async function auditLayer1(cppReg, scriptwSrc) {
   }
 
   // 1C: Downcast & Nullability Traps
-  const adoptMatSource = generated?.bindings ?? catalogSrc;
+  const adoptMatSource = generated?.bindings ?? "";
   const adoptMatSection = /function adoptMaterial\([\s\S]*?\n\}/m.exec(adoptMatSource)?.[0] ?? adoptMatSource;
-  for (const matCls of Object.keys(cppClasses).filter((c) => isMaterialSubclass(c))) {
+  for (const matCls of generated?.bindings ? Object.keys(cppClasses).filter((c) => isMaterialSubclass(c)) : []) {
     if (!new RegExp(`"${matCls}"`).test(adoptMatSection) && !new RegExp(`new ${matCls}\\b`).test(adoptMatSection)) {
       downcastAndNullTraps.push({ kind: "adoptMaterial_missing_subclass", class: matCls, file: "spikes/scriptc/catalog.mjs" });
     }
