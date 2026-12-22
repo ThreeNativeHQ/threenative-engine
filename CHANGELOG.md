@@ -174,6 +174,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A new copy of a rigged model no longer makes the engine read every vertex again. The bounds of a skinned
+  mesh need each bone's reach, and each mesh measured it alone. Clones that share a geometry, bind matrix
+  and inverse bind matrices now share one scan, so a unit that spawns in a running game costs no hitch for it.
 - Skinned `SoftBody3D` cloth (a cape on a GLB character): it no longer collides with capsules measured
   from a mesh skinned to its own bones, which inflated it; its first step starts at rest where the
   character stands then, not where it stood when the cloth was built; a plain `MeshStandardMaterial` or
