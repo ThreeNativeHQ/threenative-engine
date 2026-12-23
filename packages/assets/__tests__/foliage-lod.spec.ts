@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Accessor, Document, Logger, NodeIO } from "@gltf-transform/core";
+import { type Accessor, Document, Logger, type Material, NodeIO } from "@gltf-transform/core";
 import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 import { MeshoptDecoder } from "meshoptimizer";
 import { describe, expect, it } from "vitest";
@@ -772,7 +772,7 @@ describe("whole-card thinning beside an unspendable component (PRD-618)", () => 
 });
 
 /** A scanned plant's shape: `leaves` curved blades, `rows` quads long and one wide, so every vertex is outline. */
-async function leafMeshPlant(leaves: number, rows: number): Promise<Buffer> {
+async function leafMeshPlant(leaves: number, rows: number, wood = false): Promise<Buffer> {
   const position: number[] = [];
   const normal: number[] = [];
   const index: number[] = [];
@@ -799,19 +799,21 @@ async function leafMeshPlant(leaves: number, rows: number): Promise<Buffer> {
   }
   const document = new Document();
   const buffer = document.createBuffer();
+  // A tree's twigs beside its leaves: the same open strips, opaque.
+  const leaf = document.createMaterial("leaf").setAlphaMode("MASK").setDoubleSided(true);
+  const bark = document.createMaterial("bark").setDoubleSided(true);
   const accessor = (type: "VEC3" | "SCALAR", array: Float32Array | Uint32Array): Accessor =>
     document.createAccessor().setType(type).setArray(array).setBuffer(buffer);
-  const primitive = document
-    .createPrimitive()
-    .setAttribute("POSITION", accessor("VEC3", Float32Array.from(position)))
-    .setAttribute("NORMAL", accessor("VEC3", Float32Array.from(normal)))
-    .setIndices(accessor("SCALAR", Uint32Array.from(index)))
-    .setMaterial(document.createMaterial("leaf").setAlphaMode("MASK").setDoubleSided(true));
-  document
-    .createScene()
-    .addChild(
-      document.createNode("plant").setMesh(document.createMesh("plant").addPrimitive(primitive)),
-    );
+  const strips = (indices: readonly number[], material: Material) =>
+    document
+      .createPrimitive()
+      .setAttribute("POSITION", accessor("VEC3", Float32Array.from(position)))
+      .setAttribute("NORMAL", accessor("VEC3", Float32Array.from(normal)))
+      .setIndices(accessor("SCALAR", Uint32Array.from(indices)))
+      .setMaterial(material);
+  const mesh = document.createMesh("plant").addPrimitive(strips(index, wood ? bark : leaf));
+  if (wood) mesh.addPrimitive(strips(index.slice(0, 6), leaf));
+  document.createScene().addChild(document.createNode("plant").setMesh(mesh));
   return Buffer.from(await new NodeIO().setLogger(SILENT).writeBinary(document));
 }
 
@@ -835,5 +837,24 @@ describe("a scanned plant whose leaves are meshes", () => {
     expect(drawnArea(position, last)).toBeGreaterThanOrEqual(0.8 * drawnArea(position, base));
     // Grown leaves are appended vertices; this ladder draws the plant's own.
     expect(Math.max(...last)).toBeLessThanOrEqual(Math.max(...base));
+  });
+
+  it("steps a tree's bark down too, and leaves the same mesh alone without foliage beside it", async () => {
+    const cook = async (foliage: boolean) => {
+      const io = new NodeIO().setLogger(SILENT);
+      const plant = await io.readBinary(await leafMeshPlant(24, 30, true));
+      if (!foliage) for (const one of plant.getRoot().listMaterials()) one.setAlphaMode("OPAQUE");
+      const result = await modelPass({ compact: false, lod: true, virtual: "none" }).apply(
+        Buffer.from(await io.writeBinary(plant)),
+        "plants/twigs.glb",
+      );
+      const buffer = Buffer.isBuffer(result) ? result : result.buffer;
+      const primitive = (await readWithLod(buffer)).getRoot().listMeshes()[0]?.listPrimitives()[0];
+      const base = primitive?.getIndices()?.getCount() ?? 0;
+      const chain = primitive?.getExtension<DiscreteLod>(TN_DISCRETE_LOD);
+      return (chain?.getIndices().at(-1)?.getCount() ?? base) / base;
+    };
+    expect(await cook(true)).toBeLessThanOrEqual(0.5);
+    expect(await cook(false)).toBeGreaterThan(0.5);
   });
 });

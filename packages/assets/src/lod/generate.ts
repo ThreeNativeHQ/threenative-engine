@@ -995,6 +995,8 @@ function generateCardsChain(
 /** Shares of LOD0 the foliage ladder asks for, and the bounds a level must hold to ship. */
 const FOLIAGE_KEEP_RATIOS = [0.5, 0.25, 0.125, 0.0625] as const;
 const FOLIAGE_MAX_ERROR = 0.06;
+/** Wood is one connected silhouette, so it takes a tighter bound than a leaf: 1% of the tree. */
+const FOLIAGE_WOOD_MAX_ERROR = 0.01;
 const FOLIAGE_MIN_AREA = 0.8;
 
 function surfaceArea(positions: Float32Array, indices: Uint32Array): number {
@@ -1024,13 +1026,18 @@ function surfaceArea(positions: Float32Array, indices: Uint32Array): number {
  * near the eye reads as oversized petals. This ladder lets outlines collapse inside the error bound
  * and refuses a level that lost its leaf area, so a crown of plain cards gets no level here and keeps
  * the card reducer.
+ *
+ * `wood` takes the opaque trunk and branches beside such leaves: a tree's twigs are open tubes, so the
+ * border lock kept 80% of a distant trunk.
  */
 export function generateFoliageChain(
   primitive: Primitive,
   maxLevels: number,
   minSaving: number,
+  wood = false,
 ): IGeneratedChain | null {
-  if (primitive.getMaterial()?.getAlphaMode() !== "MASK") return null;
+  const leaf = primitive.getMaterial()?.getAlphaMode() === "MASK";
+  if (!leaf && !wood) return null;
   const positions = positionsOf(primitive);
   if (positions === null) return null;
   const vertexCount = Math.floor(positions.length / 3);
@@ -1049,7 +1056,7 @@ export function generateFoliageChain(
       attributes.weights,
       null,
       Math.ceil(lod0Triangles * ratio) * 3,
-      FOLIAGE_MAX_ERROR,
+      leaf ? FOLIAGE_MAX_ERROR : FOLIAGE_WOOD_MAX_ERROR,
       [],
     );
     return { error, indices: simplified, triangles: Math.floor(simplified.length / 3) };
@@ -1616,6 +1623,10 @@ export async function generateDiscreteLod(
     .listMeshes()
     .flatMap((mesh) => mesh.listPrimitives())
     .reduce((total, primitive) => total + primitiveTriangleCount(primitive), 0);
+  const foliageAsset = document
+    .getRoot()
+    .listMaterials()
+    .some((material) => material.getAlphaMode() === "MASK");
   let extension: TNDiscreteLod | null = null;
   const primitives: IModelLodPrimitiveSummary[] = [];
   const skipped: IModelLodSkipSummary[] = [];
@@ -1660,7 +1671,12 @@ export async function generateDiscreteLod(
       // A scanned plant's leaves are meshes with outlines, which the ladder above locks.
       const foliage = meshState.skinned
         ? null
-        : generateFoliageChain(primitive, policy.generation.maxLevels, policy.generation.minSaving);
+        : generateFoliageChain(
+            primitive,
+            policy.generation.maxLevels,
+            policy.generation.minSaving,
+            foliageAsset,
+          );
       const cheapest = (levels: IGeneratedChain | null): number => levels?.counts.at(-1) ?? before;
       if (foliage !== null && cheapest(foliage) < cheapest(chain)) chain = foliage;
       const thinned =
