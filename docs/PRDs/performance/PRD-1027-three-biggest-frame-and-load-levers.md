@@ -4,8 +4,8 @@ prd_contract: v1
 
 # PRD-1027 — The three biggest levers: cheaper far forest, overlapped render plan, faster cold start
 
-**Status:** IN PROGRESS — Phase 3 is done, Phase 1 runs on a new route, Phase 2 waits for two quiet runs
-**Priority:** P1 — AC-1 to AC-3 are open: the far forest has no Iris Xe price, the web render plan blocks the game thread, and the forest needs 34.6 s to start at 20 Mbit/s.
+**Status:** IN PROGRESS — AC-1 and AC-3 pass. Open: Phase 2 (two quiet runs), the kit proof on native desktop, and the 120 FPS goal
+**Priority:** P1 — AC-2 is open: the web render plan blocks the game thread.
 **Complexity:** 6 (MEDIUM) — 6–10 implementation files (+2), a plan that runs beside the game update (+2), web Wasm and native builds (+2); risk override: HIGH for Phase 2, because a race there affects every web game.
 **Owner:** João
 **Depends on:** None to start. Phase 1 reads its baseline after [PR #991](https://github.com/ThreeNativeHQ/threenative-engine/pull/991) (PRD-1026) merges, because that PR changes the same GPU frame.
@@ -77,7 +77,7 @@ The phases touch different systems, so separate lanes can build them at the same
 
 ## Acceptance Criteria
 
-- [ ] AC-1 [local]: On Iris Xe, forest GPU frame p50 falls by at least 2 ms at `overview` and `vista`, and `player` is not worse. proof: three `?tnGpuPasses=1` pairs per pose on Debian, plus the judge verdict — Evidence: pending.
+- [x] AC-1 [local]: On Iris Xe, forest GPU frame p50 falls by at least 2 ms at `overview` and `vista`, and `player` is not worse. proof: three `?tnGpuPasses=1` pairs per pose on Debian, plus the judge verdict — Evidence: 2026-12-22, Debian, `intel/gen-12lp`, 1280×720, host load 2 to 4. GPU p50, three loads per arm, best of three samples in each load, ms. `player` 75.2, 75.5, 74.6 → 52.4, 51.6, 53.0. `overview` 124.1, 120.2, 122.9 → 87.4, 101.4, 87.9. `vista` 148.8, 144.2, 147.3 → 100.8, 100.2, 101.2. Medians: **-22.8, -35.0 and -46.5 ms**. Two pairs ran in both orders; the third pair joins loads from the same hour. One disturbed load per arm is left out (before 92.6 and 156.2, after 63.9 and 113.6 at `player` and `overview`). Judge: **IMPROVEMENT** in all five views, 80% confidence.
 - [ ] AC-2 [local]: On `?stress&systems&extended`, CPU frame p50 falls by more than 3% and more than the A/A spread, in both orders. proof: `pnpm stress:loop fair` ABBA and BAAB on Debian — Evidence: pending.
 - [x] AC-3 [local]: On Debian at 20 Mbit/s, the forest cold-start median falls by at least 40% from the Phase 3 baseline, and `minimal` stays inside its spread. proof: `pnpm bench:load --dist <dist> --network 20000:40 --runs 5 --json` for both kits — Evidence: 2026-12-22, Debian, `intel/gen-12lp`, five cold runs per arm in alternating order, host load 1 to 4. Forest median 33.1 → 19.3 s (**-41.8%**; before 32.7 to 33.7, after 18.9 to 19.3). `minimal` median 2.60 → 2.59 s (before 2.59 to 2.67, after 2.56 to 2.70). Before = `34c264aef6`, after = `a9b76c830d`, both without the later `develop` merge. The visual judge passes that build (NEUTRAL). `scripts/load-bench.ts` ran once per arm and cycle instead of `--runs 5`, so the arms alternate.
 
@@ -161,4 +161,9 @@ The phases touch different systems, so separate lanes can build them at the same
 - 2026-12-22 (agent): the engine still draws every cutout that arrives after the warm-up with hard edges, while the same material present at startup is soft. A general fix changes how shipped games look, so it needs its own PRD and visual review. This PRD fixes only the props it split.
 - 2026-12-22 (João): new goal, 120 FPS on the forest: profile with Chrome DevTools and find the levers. Phase 1 carries it. The agent reads it as the RTX 2080, 1280×720, all five fixed views, because the Iris Xe is far slower.
 - 2026-12-22 (agent): Gate 1 rejects PRD-456, PRD-858 and PRD-888 as the route, because the far trees save more ground shading than they cost. The route is the forest ground shader, then the triangles of the small plants. The ground read every layer, wall projection and far rock at every pixel; `branchedMix` reads only the side that shows. The visual judge returns NEUTRAL in all five views (95% confidence).
+- 2026-12-22 (João): "the vegetation dont look too realistic in terms of GI/shadows etc. They have a cardboard look effect". The crowns now take 1.2 of the sky light instead of 0.35, ferns, weeds, flowers and saplings cast shadows, and weeds darken at the base. The first judge found near flower leaves almost black and saplings too bright. Both are fixed, and the second judge returns IMPROVEMENT.
+- 2026-12-22 (agent): dandelions stand up to 19% taller. The old bake appended enlarged leaf cards that inflated the measured height, so the kit drew the plant too small.
+- 2026-12-22 (João): wrap up, squash to `develop`, skip CI when the local tests pass.
+- 2026-12-22 (agent): the 120 FPS goal is **not met**. RTX 2080, 1280×720, one loaded run, before the bark and lighting changes: `player` 8.5 ms, `river` 9.9, `meadow-close` 11.5, `overview` 12.6, `vista` 15.0, against 8.33 ms. The next levers are the near tree bark (5,000 triangles up to 80 m, 1,264 hide the error past 40 m) and the CPU frame.
+- 2026-12-22 (agent): still open in the look: flat blue tree patches on the mountain, near-black soil between meadow grass, and a black ridge at `vista`. The alpine, coastal, desert and tundra kits do not have the ground, plant or lighting changes yet.
 - 2026-12-21 (agent, proposed): do the phases in the order 1, 2, 3 when only one lane is free.

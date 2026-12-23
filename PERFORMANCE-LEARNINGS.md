@@ -87,6 +87,26 @@ PRD's "Tried and rejected" or "Decisions" section, for example
 
 With both far groups hidden, `overview` went from 130 to 186 ms and `vista` from 144 to 173 ms. The trees cover ground that costs more to shade than they do. Hide a group and measure before you plan to make it cheaper.
 
+### 2026-12-22 — Wall projections and the mountain blend also read only what shows — KEEP
+
+`triplanarMix` skips a projection whose weight is 0: player -4%, other views unchanged. The same `branchedMix` on the forest, rock, scree and snow of the far mountain: `overview` -3% in one pair, other views inside the noise.
+
+### 2026-12-22 — Small plants draw 65-95% fewer triangles from a baked ladder — KEEP
+
+In `vista` about 2,000 flowers drew 2,500 triangles each at any distance. The cook locked leaf outlines, so its ladder stopped near half. `generateFoliageChain` (`packages/assets`) lets outlines collapse within 6% error and rejects a level that lost 20% of its leaf area. With the two rows above, one RTX 2080 run against one at 1280×720: player 9.9 → 8.5 ms, meadow-close 15.4 → 11.5, overview 14.2 → 12.6, river 11.9 → 9.9, vista 18.0 → 15.0. The PC was busy.
+
+### 2026-12-22 — Fewer, larger leaf cards on small plants — REJECT
+
+Dropping cards and growing the rest saved the same triangles, but near the eye the petals read as oversized. Visual judge: REGRESSION. Keep that reducer for tree crowns and grass.
+
+### 2026-12-22 — A tree's bark steps down with its leaves — KEEP
+
+Trunks past 105 m drew 957-1,199 triangles, 2.7 of 8.4 M in `vista`, because twigs are open tubes and the border lock kept them. Opaque parts beside cutout leaves now use the foliage ladder at 1% error. No separate price: it is part of the PRD-1027 total.
+
+### 2026-12-22 — A uniform leaf transmission flattens a crown — REJECT
+
+`twoSidedFoliage` with one `subsurfaceColor` drew the crowns as a brown sheet. The black cut-out look came from `envMapIntensity` 0.35 on the crowns; 1.2 gives them depth at no measured cost.
+
 ### 2026-12-22 — Method: a shared laptop GPU gives false wins — METHOD
 
 Another lane on the same GPU raised one arm from 58 to 158 ms, which read as a 54% win. The clean repeat gave 4%. Compare arms only when both repeats of each arm agree, and use the minimum. `rps_act_freq_mhz` under `/sys/class/drm` shows clock changes, not sharing. Do not pass `disable_timestamp_query_conversion` to Dawn on Intel: it returns raw ticks, 52.08 times too small.
