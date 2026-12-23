@@ -9617,7 +9617,7 @@
         "It blends over the scene behind it. Geometry inside the plume does not cut into the gas.",
         "`ctx.add(jet)` drives the clock. Without `ctx`, call `jet.update(seconds)` each frame."
       ],
-      "example": "const jet = createAfterburner({ size: 0.6 }); jet.rotation.x = Math.PI / 2; ship.add(jet);",
+      "example": "const jet = ctx.add(createAfterburner({ size: 0.6 })); jet.rotation.x = Math.PI / 2;",
       "importPath": "@threenative/core/vfx",
       "kind": "function",
       "overrides": [
@@ -9697,6 +9697,7 @@
     {
       "aliases": [],
       "constraints": [
+        "It is a sprite. For a fire that the player sees up close, use the volume `createWoodFire`.",
         "every colour, size, count and timing is a named override on the call",
         "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
       ],
@@ -9923,6 +9924,7 @@
     {
       "aliases": [],
       "constraints": [
+        "It is a sprite. For a fire that the player sees up close, use the volume `createWoodFire`.",
         "every colour, size, count and timing is a named override on the call",
         "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
       ],
@@ -9939,7 +9941,10 @@
         "overrides.lifetime?: number"
       ],
       "signature": "export function createFire(overrides: IVfxOverrides = { … }",
-      "situations": ["a campfire, torch or brazier flame", "a burning object that keeps burning"],
+      "situations": [
+        "many small or distant campfires, torches or brazier flames",
+        "a burning object that keeps burning"
+      ],
       "summary": "A steady flame that licks upward from one point.",
       "supersedes": [],
       "symbol": "createFire"
@@ -10009,6 +10014,7 @@
     {
       "aliases": [],
       "constraints": [
+        "It is a sprite. For a fire that the player sees up close, use the volume `createWoodFire`.",
         "every colour, size, count and timing is a named override on the call",
         "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
       ],
@@ -10169,7 +10175,7 @@
         "an ion drive, an electric thruster or a satellite engine",
         "a quiet blue ring glow for a sci-fi engine"
       ],
-      "summary": "A Hall effect ion thruster: a rotating ring discharge, a thin blue beam and a small cathode jet.",
+      "summary": "A Hall effect ion thruster: a rotating ring discharge, a narrow blue beam and a small cathode jet.",
       "supersedes": [],
       "symbol": "createHallThruster"
     },
@@ -10395,7 +10401,7 @@
       ],
       "signature": "export function createLavaFlow(overrides: ILavaOverrides = { … }",
       "situations": [
-        "a lava river or a lava flow down a volcano slope that the player sees up close",
+        "a lava river or a lava flow down a volcano slope",
         "lava that cools into rock after rain or a quench, and melts again"
       ],
       "summary": "A lava stream in a rocky channel: plates of skin that tear along the banks, two rapids, broken basalt levees, and one heat state that glows, crusts over and freezes. It flows along local Z.",
@@ -10600,7 +10606,7 @@
       "signature": "export function createMagmaPool(overrides: ILavaOverrides = { … }",
       "situations": [
         "a volcano crater, a lava lake or a magma pit in a cave or a boss arena",
-        "bubbling lava that spits glowing drops"
+        "bubbling lava that spits drops"
       ],
       "summary": "A magma pool inside a basalt shore: three upwellings that swell, burst and throw spatter, with a cracked crust that circulates between them.",
       "supersedes": [],
@@ -10747,7 +10753,7 @@
       "signature": "export function createPyroclasticFlow(overrides: IPyroclasticOverrides = { … }",
       "situations": [
         "a volcanic eruption that sends an ash avalanche down the slope",
-        "a giant dust front, a collapse cloud or a sandstorm wall that chases the player"
+        "a giant dust front, a collapse cloud or a sandstorm wall"
       ],
       "summary": "A pyroclastic flow: a dense, ground-hugging ash front that runs down a path, billows over a hot base and leaves a rising wake that the wind takes.",
       "supersedes": [],
@@ -10901,7 +10907,7 @@
       "symbol": "createSparkStreaks"
     },
     {
-      "aliases": [],
+      "aliases": ["wildfire", "burning house", "burning building"],
       "constraints": [
         "Nothing burns until the game calls `fire.front.ignite(x, z, radius)`.",
         "The grid is in metres, centred on the effect. `size` scales the flames, not the grid.",
@@ -11053,7 +11059,7 @@
         "overrides.lifetime?: number"
       ],
       "signature": "export function createWeldingArc(overrides: IFlameOverrides = { … }",
-      "situations": ["a welder, a plasma cutter or an electric short circuit seen up close"],
+      "situations": ["a welder, a plasma cutter or an electric short circuit"],
       "summary": "A welding arc: a white contact pool inside a violet-blue discharge, with a hard flickering light.",
       "supersedes": [],
       "symbol": "createWeldingArc"
@@ -11203,7 +11209,7 @@
       "symbol": "createWitchfire"
     },
     {
-      "aliases": [],
+      "aliases": ["campfire", "torch"],
       "constraints": [
         "`ctx.add(fire)` drives the clock. Without `ctx`, call `fire.update(seconds)` each frame.",
         "It overdraws 32 slices. For a distant or tiny fire, use the sprite `createFire`.",
@@ -11233,7 +11239,7 @@
       ],
       "signature": "export function createWoodFire(overrides: IWoodFireOverrides = { … }",
       "situations": [
-        "a realistic campfire, bonfire, torch or brazier seen up close or from any side",
+        "a realistic campfire, bonfire, torch or brazier with depth from any side",
         "a fireplace, stove, forge or barrel fire that ignites and dies down",
         "a wall of fire that burns along a line of ports"
       ],
@@ -11294,6 +11300,7 @@
     {
       "aliases": [],
       "constraints": [
+        "It draws nothing. Use `createSpreadingFire({ front })` for the flames.",
         "It is a visual effect, not a model of real fire behaviour, risk or spread rate.",
         "The grid is centred on the origin and row 0 is the negative Z edge. It steps at a fixed 60 Hz."
       ],
@@ -11402,7 +11409,7 @@
       ],
       "signature": "export class FlameEffect extends VolumeEffect { … }",
       "situations": [
-        "move, add or remove flames of a running fire, or change its strength, palette or wind"
+        "move, add or remove flames while they burn, or change its strength, palette or wind"
       ],
       "summary": "A bank of volumetric flames with one clock, one palette and one optional light.",
       "supersedes": [],
@@ -11549,7 +11556,7 @@
       "members": ["material: ThermalMaterial", "heat: number", "temper: number", "out: T"],
       "signature": "export function sampleThermalColor<T extends { … }",
       "situations": [
-        "colour glowing steel, copper or an ember from a heat value",
+        "colour red-hot steel, copper or an ember from a heat value",
         "a heat gradient along a blade, a weld or an exhaust pipe"
       ],
       "summary": "Scene-linear RGB of a hot material: reflectance with its temper colour, plus incandescence. Values go above 1, so write them into an emissive colour or an HDR colour buffer.",
@@ -11658,7 +11665,7 @@
       "signature": "export class ThermalStrip { … }",
       "situations": [
         "a blade that is hot at the tip and cool at the handle",
-        "the cooling trail behind a welding torch or a cutting beam"
+        "the cooling seam behind a welding torch or a cutting beam"
       ],
       "summary": "Heat along one axis, with conduction between the cells: a blade with a hot tip, or a weld that cools behind the torch. `heat` is one reused `Float32Array` that a texture or an attribute can read.",
       "supersedes": [],
@@ -11701,7 +11708,7 @@
       ],
       "signature": "export abstract class VolumeEffect extends Group implements IComputeDriven { … }",
       "situations": [
-        "start, put out, pause, scrub or reset a volumetric fire, lava or exhaust effect",
+        "start, put out, pause, scrub or reset a volumetric flame, lava or exhaust effect",
         "keep a list of mixed volumetric effects and control them together"
       ],
       "summary": "One volumetric effect: a `Group` to place in the scene. `ctx.add(effect)` drives it from the game clock. Without `ctx`, call `update(seconds)` each frame. It reads no clock and owns no renderer.",

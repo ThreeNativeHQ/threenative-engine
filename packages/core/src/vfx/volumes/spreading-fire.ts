@@ -345,6 +345,9 @@ export class SpreadingFireEffect extends VolumeEffect {
  * them, and wind, slope, moisture and rain that steer the front.
  * @situation a forest fire, a burning wheat field or a city block that burns down during play
  * @situation a blaze that water puts out or a firebreak stops
+ * @alias wildfire
+ * @alias burning house
+ * @alias burning building
  * @constraint Nothing burns until the game calls `fire.front.ignite(x, z, radius)`.
  * @constraint The grid is in metres, centred on the effect. `size` scales the flames, not the grid.
  * @constraint It draws the flames and lights only. Read `fire.front.smoke` and add `createSmoke` layers for the plume.

@@ -75,8 +75,9 @@ export type { IPortalVortex } from "./portal.js";
 
 /**
  * A steady flame that licks upward from one point.
- * @situation a campfire, torch or brazier flame
+ * @situation many small or distant campfires, torches or brazier flames
  * @situation a burning object that keeps burning
+ * @constraint It is a sprite. For a fire that the player sees up close, use the volume `createWoodFire`.
  * @constraint every colour, size, count and timing is a named override on the call
  * @constraint add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect
  * @override seed, amount, color, size, lifetime
@@ -366,6 +367,7 @@ export function createCurlingFlame(overrides: IVfxOverrides = {}): readonly IPar
  * A flame that throws off embers.
  * @situation a fire with flying embers
  * @situation a burning torch with sparks
+ * @constraint It is a sprite. For a fire that the player sees up close, use the volume `createWoodFire`.
  * @constraint every colour, size, count and timing is a named override on the call
  * @constraint add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect
  * @override seed, amount, color, size, lifetime
@@ -379,6 +381,7 @@ export function createFlameWithEmbers(overrides: IVfxOverrides = {}): readonly I
  * A big fire with flame, smoke and embers.
  * @situation a bonfire or a large campfire
  * @situation a burning pile with smoke
+ * @constraint It is a sprite. For a fire that the player sees up close, use the volume `createWoodFire`.
  * @constraint every colour, size, count and timing is a named override on the call
  * @constraint add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect
  * @override seed, amount, color, size, lifetime

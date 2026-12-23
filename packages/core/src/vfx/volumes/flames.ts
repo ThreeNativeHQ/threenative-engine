@@ -83,9 +83,11 @@ export interface IWoodFireOverrides extends IFlameOverrides {
  * A volumetric wood fire: folded reaction sheets that rise from advected fuel, with real depth from
  * every camera angle and a light that follows the flame. Presets: campfire, torch, sconce, barrel,
  * brazier, stove, forge and wall (nine ports that catch from the centre).
- * @situation a realistic campfire, bonfire, torch or brazier seen up close or from any side
+ * @situation a realistic campfire, bonfire, torch or brazier with depth from any side
  * @situation a fireplace, stove, forge or barrel fire that ignites and dies down
  * @situation a wall of fire that burns along a line of ports
+ * @alias campfire
+ * @alias torch
  * @constraint `ctx.add(fire)` drives the clock. Without `ctx`, call `fire.update(seconds)` each frame.
  * @constraint It overdraws 32 slices. For a distant or tiny fire, use the sprite `createFire`.
  * @constraint It draws the flame and its light only. Add `createSmoke` and `createSparkStreaks` layers for smoke and sparks.
@@ -294,7 +296,7 @@ export function createWitchfire(overrides: IFlameOverrides = {}): FlameEffect {
 
 /**
  * A welding arc: a white contact pool inside a violet-blue discharge, with a hard flickering light.
- * @situation a welder, a plasma cutter or an electric short circuit seen up close
+ * @situation a welder, a plasma cutter or an electric short circuit
  * @constraint It draws the arc and its light only. Add `createImpactSparks` layers at the contact for the shower.
  * @constraint `ctx.add(arc)` drives the clock. Without `ctx`, call `arc.update(seconds)` each frame.
  * @override ports, capacity, palette, color, amount, size, lifetime, seed, quality, light

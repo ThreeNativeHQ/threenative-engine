@@ -476,7 +476,7 @@ export class PyroclasticEffect extends VolumeEffect {
  * A pyroclastic flow: a dense, ground-hugging ash front that runs down a path, billows over a hot base
  * and leaves a rising wake that the wind takes.
  * @situation a volcanic eruption that sends an ash avalanche down the slope
- * @situation a giant dust front, a collapse cloud or a sandstorm wall that chases the player
+ * @situation a giant dust front, a collapse cloud or a sandstorm wall
  * @constraint Give `path` in metres in the frame of the effect. `size` scales the cloud, not the path.
  * @constraint It builds its density field on the CPU each frame. Use one per view, and `quality: "low"` on a phone.
  * @constraint `ctx.add(flow)` drives the clock. Without `ctx`, call `flow.update(seconds)` each frame.

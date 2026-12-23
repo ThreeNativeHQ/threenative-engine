@@ -841,6 +841,20 @@ describe("capability manifest generator", () => {
         ids: ["request.touch-controls"],
         owners: ["clampStickDelta", "TouchControls"],
       },
+      // PRD-1028: a plain word for a fire reaches the volume before the sprite.
+      campfire: { ids: ["vfx.campfire"], owners: ["createWoodFire"] },
+      torch: {
+        baselineAlreadyRecalled: true,
+        ids: ["vfx.torch"],
+        owners: ["createWoodFire"],
+      },
+      wildfire: { ids: ["vfx.wildfire-word"], owners: ["createSpreadingFire"] },
+      "burning house": { ids: ["vfx.burning-house"], owners: ["createSpreadingFire"] },
+      "burning building": {
+        baselineAlreadyRecalled: true,
+        ids: ["vfx.burning-building"],
+        owners: ["createSpreadingFire"],
+      },
       "stream terrain across chunks": {
         ids: ["brief.open-world.2"],
         owners: ["TerrainTiles"],

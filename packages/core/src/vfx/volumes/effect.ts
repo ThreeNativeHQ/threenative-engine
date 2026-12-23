@@ -44,7 +44,7 @@ export function tinted(rgb: Rgb, tint: Color): Rgb {
 /**
  * One volumetric effect: a `Group` to place in the scene. `ctx.add(effect)` drives it from the game
  * clock. Without `ctx`, call `update(seconds)` each frame. It reads no clock and owns no renderer.
- * @situation start, put out, pause, scrub or reset a volumetric fire, lava or exhaust effect
+ * @situation start, put out, pause, scrub or reset a volumetric flame, lava or exhaust effect
  * @situation keep a list of mixed volumetric effects and control them together
  * @constraint Make one with its factory, such as `createWoodFire`. The class itself is abstract.
  * @constraint `ctx.add` makes the scene own it, and leaving the scene releases it. Without `ctx`, call `dispose()`.

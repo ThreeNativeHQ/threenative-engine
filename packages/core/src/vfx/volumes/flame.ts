@@ -116,7 +116,7 @@ const slot = (): IPort => ({
 
 /**
  * A bank of volumetric flames with one clock, one palette and one optional light.
- * @situation move, add or remove flames of a running fire, or change its strength, palette or wind
+ * @situation move, add or remove flames while they burn, or change its strength, palette or wind
  * @constraint Make one with a flame factory, such as `createWoodFire`. `setPorts` accepts up to `capacity` ports.
  * @example const fire = ctx.add(createWoodFire({ capacity: 8 })); fire.setPorts([{ position: [1, 0, 0] }]).set({ wind: [2, 0] });
  */

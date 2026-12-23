@@ -437,7 +437,7 @@ function clipToJet(origin: V3, ray: V3, span: F, stretch: F, pressure: F): void 
  * @constraint It blends over the scene behind it. Geometry inside the plume does not cut into the gas.
  * @constraint `ctx.add(jet)` drives the clock. Without `ctx`, call `jet.update(seconds)` each frame.
  * @override palette, color, amount, size, lifetime, seed, pressure, groundY, quality, light, coldStart
- * @example const jet = createAfterburner({ size: 0.6 }); jet.rotation.x = Math.PI / 2; ship.add(jet);
+ * @example const jet = ctx.add(createAfterburner({ size: 0.6 })); jet.rotation.x = Math.PI / 2;
  */
 export function createAfterburner(overrides: IExhaustOverrides = {}): ExhaustEffect {
   return new ExhaustEffect(
@@ -522,7 +522,7 @@ export function createVacuumPlume(overrides: IExhaustOverrides = {}): ExhaustEff
 }
 
 /**
- * A Hall effect ion thruster: a rotating ring discharge, a thin blue beam and a small cathode jet.
+ * A Hall effect ion thruster: a rotating ring discharge, a narrow blue beam and a small cathode jet.
  * @situation an ion drive, an electric thruster or a satellite engine
  * @situation a quiet blue ring glow for a sci-fi engine
  * @constraint The stock plume is 2.7 m long for a 48 cm thruster. Use `size` for another scale.

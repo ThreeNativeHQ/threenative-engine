@@ -1355,6 +1355,54 @@
       "reject": []
     },
     {
+      "id": "vfx.campfire",
+      "query": "add a campfire to my camp",
+      "scope": "mechanic",
+      "source": "template:starter#This kit",
+      "expect": ["createWoodFire"],
+      "reject": []
+    },
+    {
+      "id": "vfx.campfire-walk-around",
+      "query": "a campfire the player can walk around",
+      "scope": "mechanic",
+      "source": "template:starter#This kit",
+      "expect": ["createWoodFire"],
+      "reject": []
+    },
+    {
+      "id": "vfx.torch",
+      "query": "torch on a dungeon wall",
+      "scope": "mechanic",
+      "source": "template:starter#This kit",
+      "expect": ["createWoodFire"],
+      "reject": []
+    },
+    {
+      "id": "vfx.wildfire-word",
+      "query": "wildfire",
+      "scope": "mechanic",
+      "source": "template:starter#This kit",
+      "expect": ["createSpreadingFire"],
+      "reject": []
+    },
+    {
+      "id": "vfx.burning-house",
+      "query": "burning house",
+      "scope": "mechanic",
+      "source": "template:starter#This kit",
+      "expect": ["createSpreadingFire"],
+      "reject": []
+    },
+    {
+      "id": "vfx.burning-building",
+      "query": "burning building",
+      "scope": "mechanic",
+      "source": "template:starter#This kit",
+      "expect": ["createSpreadingFire"],
+      "reject": []
+    },
+    {
       "id": "vfx.wildfire",
       "query": "a forest fire that spreads with the wind",
       "scope": "mechanic",

@@ -318,7 +318,7 @@ function thermalColor<T extends { [index: number]: number }>(
 /**
  * Scene-linear RGB of a hot material: reflectance with its temper colour, plus incandescence. Values
  * go above 1, so write them into an emissive colour or an HDR colour buffer.
- * @situation colour glowing steel, copper or an ember from a heat value
+ * @situation colour red-hot steel, copper or an ember from a heat value
  * @situation a heat gradient along a blade, a weld or an exhaust pipe
  * @constraint `heat` and `temper` are normalised from 0 to 1. `temper` applies to steel and copper.
  * @example material.emissive.fromArray(sampleThermalColor("steel", heat));
@@ -350,7 +350,7 @@ export interface IThermalStripOptions {
  * Heat along one axis, with conduction between the cells: a blade with a hot tip, or a weld that cools
  * behind the torch. `heat` is one reused `Float32Array` that a texture or an attribute can read.
  * @situation a blade that is hot at the tip and cool at the handle
- * @situation the cooling trail behind a welding torch or a cutting beam
+ * @situation the cooling seam behind a welding torch or a cutting beam
  * @constraint It is an art control, not a physical temperature model, and it draws nothing.
  * @override material, cells, heat, conductivity
  * @example const strip = new ThermalStrip({ cells: 48 }); strip.step(dt, inputPerCell); texture.needsUpdate = true;

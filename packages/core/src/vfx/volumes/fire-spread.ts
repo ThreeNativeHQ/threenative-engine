@@ -62,6 +62,7 @@ export interface IFlyingEmber {
  * it, fuel burns away into char, and embers can jump a firebreak. It draws nothing.
  * @situation a wildfire, a burning field or a burning city block that spreads during play
  * @situation gameplay that asks which cells burn, or that puts out a fire with water
+ * @constraint It draws nothing. Use `createSpreadingFire({ front })` for the flames.
  * @constraint It is a visual effect, not a model of real fire behaviour, risk or spread rate.
  * @constraint The grid is centred on the origin and row 0 is the negative Z edge. It steps at a fixed 60 Hz.
  * @override columns, rows, cellSize, seed, wind, fuel, fuelRate, moisture, elevation, radiation, emberCapacity, emberRate, emberRange, emberLifetime

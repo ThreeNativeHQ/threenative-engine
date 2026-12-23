@@ -377,7 +377,7 @@ function channelSpray(bed: LavaBed, scale: number, count: number, rand: () => nu
 /**
  * A lava stream in a rocky channel: plates of skin that tear along the banks, two rapids, broken basalt
  * levees, and one heat state that glows, crusts over and freezes. It flows along local Z.
- * @situation a lava river or a lava flow down a volcano slope that the player sees up close
+ * @situation a lava river or a lava flow down a volcano slope
  * @situation lava that cools into rock after rain or a quench, and melts again
  * @constraint The stock bed is about 80 m long and 60 m wide, with a stream 3 m wide. Use `size` to scale it.
  * @constraint The surface lights itself. Scene lights do not change it, and it adds no light. Read `radiance` for a light.
@@ -405,7 +405,7 @@ export function createLavaFlow(overrides: ILavaOverrides = {}): LavaEffect {
  * A magma pool inside a basalt shore: three upwellings that swell, burst and throw spatter, with a
  * cracked crust that circulates between them.
  * @situation a volcano crater, a lava lake or a magma pit in a cave or a boss arena
- * @situation bubbling lava that spits glowing drops
+ * @situation bubbling lava that spits drops
  * @constraint The stock pool is about 7 m wide inside a 40 m bed. Use `size` to scale it.
  * @constraint The surface lights itself. Scene lights do not change it, and it adds no light. Read `radiance` for a light.
  * @constraint The bed moves on the CPU. Use one `medium` bed per view, or `quality: "low"` for a distant one.
