@@ -1021,6 +1021,7 @@ export function parseCppTslSurface() {
     "texture3D",
     "textureLoad",
     "textureSize",
+    "viewportDepthTexture",
     "uniform",
     "attribute",
     "varying",

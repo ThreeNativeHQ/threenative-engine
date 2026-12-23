@@ -6,6 +6,8 @@ import {
   DraftPickSchema,
   DraftStateSchema,
   DraftUtilitiesSchema,
+  LobbyChatMessageSchema,
+  LobbyChatSchema,
   MatchReadySchema,
   MatchServerSchema,
   MatchmakingErrorSchema,
@@ -62,6 +64,14 @@ describe("lobby.matchmaking (PRD-015)", () => {
       "emp_burst",
       "scanner_pulse",
     ]);
+
+    matchmaking.say("draft", "glhf");
+    frame = last();
+    expect(frame.type).toBe("mmo.matchmaking.LobbyChat");
+    expect(fromBinary(LobbyChatSchema, frame.payload)).toMatchObject({
+      scope: "draft",
+      text: "glhf",
+    });
   });
 
   it("emits presence, queue, draft, matchReady, matchServer and error pushes", () => {
@@ -81,6 +91,9 @@ describe("lobby.matchmaking (PRD-015)", () => {
     });
     matchmaking.on("matchServer", (e) => {
       seen.matchServer = e;
+    });
+    matchmaking.on("chat", (e) => {
+      seen.chat = e;
     });
     matchmaking.on("error", (e) => {
       seen.error = e;
@@ -156,6 +169,23 @@ describe("lobby.matchmaking (PRD-015)", () => {
       matchId: "m1",
       endpoint: "127.0.0.1:7777",
       token: "match-jwt",
+    });
+
+    push(
+      "LobbyChatMessage",
+      toBinary(
+        LobbyChatMessageSchema,
+        create(LobbyChatMessageSchema, {
+          scope: "party",
+          fromUserId: "u2",
+          text: "ready up",
+        }),
+      ),
+    );
+    expect(seen.chat).toEqual({
+      scope: "party",
+      fromUserId: "u2",
+      text: "ready up",
     });
 
     push(

@@ -1417,6 +1417,7 @@
         "ready(matchId: string, accept: boolean): void",
         "pick(matchId: string, hero: string): void",
         "utilities(matchId: string, utilities: string[]): void",
+        "say(scope: LobbyChatScope, text: string): void",
         "handle(type: string, payload: Uint8Array): boolean"
       ],
       "signature": "export class Matchmaking extends Emitter<MatchmakingEvents> { … }",
