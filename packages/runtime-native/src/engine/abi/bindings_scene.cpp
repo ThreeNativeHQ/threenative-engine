@@ -2017,9 +2017,8 @@ void registerObject3D(ClassBinding& b) {
         return Value::of(true);
     };
     b.methods["updateWorldMatrix"] = [](void* self, const Args& a, Store&) {
-        as<Object3D>(self)->updateWorldMatrix(boolean(a, 0, false), boolean(a, 1, false),
-                                               boolean(a, 2, false));
-        return chain();
+        return Value::of(as<Object3D>(self)->updateWorldMatrix(boolean(a, 0, false), boolean(a, 1, false),
+                                                               boolean(a, 2, false)));
     };
     b.methods["applyMatrix4"] = [](void* self, const Args& a, Store& store) {
         as<Object3D>(self)->applyMatrix4(store.ref<Matrix4>(a.at(0), "Matrix4"));

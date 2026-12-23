@@ -139,6 +139,8 @@ function reportCensusResult(label, target, result) {
   if (!clean) failed = true;
   const secs = (result.durationMs / 1000).toFixed(1);
   console.log(`${label} ${clean ? "ok  " : "FAIL"} ${target.name} (${secs}s)`);
+  // The run's notes stay visible on a clean result.
+  for (const [note] of `${result.stdout ?? ""}`.matchAll(/^TN_SCRIPTW_CENSUS_CONDITIONAL \S+ player .*$/gmu)) console.log(note);
   // A build that dies before the table is itself a hole: print its tail so the gate names it.
   if (!clean) console.log(table ?? `${result.stdout ?? ""}${result.stderr ?? ""}`.slice(-2000));
 }

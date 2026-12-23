@@ -115,6 +115,23 @@ it("counts a player run's uncaught errors, unported faults and parity gaps once 
   ).toEqual(["TN_PLAYER_EXIT"]);
 });
 
+it("notes an expired startup hold on a software adapter and fails it on every other one", () => {
+  const run = (gpu: string, last = "") =>
+    runHoles(`${gpu}\nTN_STARTUP_HOLD_EXPIRED midway-cockpit\n${last}`, {
+      status: 0,
+      expected: 5,
+      reached: 5,
+    }).map((h: { code: string; conditional?: boolean }) => [h.code, h.conditional === true]);
+  const gpu = (name: string) => `TN_GPU_CLASS:{"class":"${name}","fields":{"vendor":""}}`;
+  expect(run(gpu("software"))).toEqual([["TN_STARTUP_HOLD_EXPIRED", true]]);
+  for (const line of [gpu("discrete"), gpu("integrated"), gpu("unknown"), ""])
+    expect(run(line)).toEqual([["TN_STARTUP_HOLD_EXPIRED", false]]);
+  expect(run(gpu("software"), "TN_NATIVE_POST_STAGE_SKIPPED godrays")).toEqual([
+    ["TN_STARTUP_HOLD_EXPIRED", true],
+    ["TN_NATIVE_POST_STAGE_SKIPPED", false],
+  ]);
+});
+
 it("reads only the game files the entry reaches, not a staged file a rewrite left behind", () => {
   const dir = makeTempDirSync("tn-census-reach-");
   try {

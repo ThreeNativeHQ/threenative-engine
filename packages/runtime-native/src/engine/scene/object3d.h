@@ -449,7 +449,8 @@ public:
     virtual void updateMatrixWorld(bool force = false);
     /** Renderer traversal can consume a flat child immediately after updating it. */
     bool updateMatrixWorldSelf(bool force = false, bool identityParent = false, bool plain = false);
-    virtual void updateWorldMatrix(bool updateParents, bool updateChildren, bool force = false);
+    /** three r188: answers whether the world matrix was recomputed, so a caller can force a child. */
+    virtual bool updateWorldMatrix(bool updateParents, bool updateChildren, bool force = false);
     /** Shift this object in world Y by `dy` and propagate the translation to all descendants' `matrixWorld`
      *  without invalidating their local transforms or bumping `Skeleton::poseVersion()`. Returns false and
      *  leaves transforms unchanged if any subtree node uses manual matrices, pivots, or deferred GPU joints. */
