@@ -5,13 +5,17 @@ import { mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import Module from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { runInNewContext } from "node:vm";
 import { build, createServer } from "vite";
 import { beforeAll, describe, expect, it } from "vitest";
+import { linkConfigLoader } from "../../../test-support/config-loader.js";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
+import { bundleNativeEngine } from "../../runtime-native/scripts/bundle-native-engine.mjs";
 import { assertNativeBundleCompatible } from "../src/build.js";
 import { createKernelPlugin } from "../src/kernels.js";
 
 const COMPILER = path.resolve("packages/create-threenative/node_modules/@yowasp");
+const CONVERTER = path.resolve("packages/create-threenative/node_modules/binaryen");
 
 const SUM = `#include <tn_kernel.h>
 #include <vector>
@@ -33,8 +37,11 @@ TN_EXPORT(int, grow)(int megabytes) {
 async function game(kernel: string, compiler = true): Promise<string> {
   const root = await makeTempDir("tn-kernels-");
   await mkdir(path.join(root, "node_modules"), { recursive: true });
-  if (compiler) await symlink(COMPILER, path.join(root, "node_modules/@yowasp"));
-  await writeFile(path.join(root, "package.json"), '{"type":"module"}');
+  if (compiler) {
+    await symlink(COMPILER, path.join(root, "node_modules/@yowasp"));
+    await symlink(CONVERTER, path.join(root, "node_modules/binaryen"));
+  }
+  await writeFile(path.join(root, "package.json"), '{"name":"kernel-game","type":"module"}');
   await writeFile(path.join(root, "scale.h"), "#define SCALE 2.0f\n");
   await writeFile(path.join(root, "sum.cpp"), kernel);
   await writeFile(path.join(root, "main.js"), 'export { default } from "./sum.cpp";\n');
@@ -148,19 +155,62 @@ describe("a game's C++ kernel", { timeout: 120_000 }, () => {
     }
   });
 
-  it("stops a native build on an engine without WebAssembly, and names the kernel", async () => {
-    const file = await bundle(await game(SUM));
-    const engine = (webAssembly: boolean) =>
-      ({ artifact: "host", engine: webAssembly ? "v8" : "jsc", webAssembly }) as never;
-    await expect(assertNativeBundleCompatible(file, "ios", engine(false))).rejects.toThrow(
-      /TN_KERNEL_TARGET_UNSUPPORTED: ios[\s\S]*sum\.cpp/u,
+  it("becomes plain JavaScript for an engine without WebAssembly, with the same results", async () => {
+    const root = await game(SUM);
+    process.env.THREENATIVE_KERNEL_FORM = "js";
+    try {
+      const file = await bundle(root);
+      const engine = { artifact: "host", engine: "jsc", webAssembly: false } as never;
+      await expect(assertNativeBundleCompatible(file, "ios", engine)).resolves.toBeUndefined();
+      const run = spawnSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "--eval",
+          `delete globalThis.WebAssembly;
+const { default: kernel } = await import(${JSON.stringify(pathToFileURL(file).href)});
+kernel.values.set([1, 2, 3]);
+const before = kernel.values;
+console.log(JSON.stringify([kernel.sum(3), kernel.values.length, kernel.grow(4), kernel.sum(3), before !== kernel.values]));`,
+        ],
+        { encoding: "utf8" },
+      );
+      expect(run.stderr).toBe("");
+      expect(JSON.parse(run.stdout)).toEqual([12, 8, 1, 12, true]);
+    } finally {
+      Reflect.deleteProperty(process.env, "THREENATIVE_KERNEL_FORM");
+    }
+  });
+
+  it("refuses a 64-bit integer in an exported function", async () => {
+    const root = await game(
+      "#include <tn_kernel.h>\nTN_EXPORT(int64_t, wide)(int a) { return a; }\n",
     );
-    await expect(
-      assertNativeBundleCompatible(file, "android", engine(true)),
-    ).resolves.toBeUndefined();
-    await expect(
-      assertNativeBundleCompatible(file, "desktop", engine(true)),
-    ).resolves.toBeUndefined();
+    await expect(bundle(root)).rejects.toThrow(/TN_KERNEL_INT64[\s\S]*int32_t or double/u);
+  });
+
+  it("runs from the native engine's bundle, in a realm with no browser globals", async () => {
+    const root = await game(SUM);
+    await linkConfigLoader(root);
+    await writeFile(
+      path.join(root, "threenative.config.ts"),
+      'export default { app: { id: "com.example.sum", name: "sum", version: "1.0.0", build: 1 } };\n',
+    );
+    await writeFile(
+      path.join(root, "main.js"),
+      'import kernel from "./sum.cpp";\nkernel.values.set([1, 2, 3]);\nglobalThis.answer = kernel.sum(3);\n',
+    );
+    const outfile = path.join(root, "native.js");
+    await bundleNativeEngine({
+      entry: path.join(root, "main.js"),
+      outfile,
+      boot: false,
+      project: root,
+    });
+    const realm: { answer?: number; atob?: unknown } = {};
+    runInNewContext(await readFile(outfile, "utf8"), realm);
+    expect(realm.atob).toBeUndefined();
+    expect(realm.answer).toBe(12);
   });
 
   // The example's benchmark compares these two arms, so they have to be the same work.

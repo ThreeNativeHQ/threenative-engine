@@ -91,9 +91,14 @@ function packageRoot(cwd: string, packageName: string): string {
   }
 }
 
-async function run(command: string, args: readonly string[], cwd: string): Promise<void> {
+async function run(
+  command: string,
+  args: readonly string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<void> {
   await new Promise<void>((resolve, reject) => {
-    const child = spawn(command, [...args], { cwd, stdio: "inherit" });
+    const child = spawn(command, [...args], { cwd, env, stdio: "inherit" });
     child.once("error", reject);
     child.once("exit", (code) => {
       if (code === 0) resolve();
@@ -127,14 +132,6 @@ export async function assertNativeBundleCompatible(
     );
   }
   if (target === "desktop" && capabilities.webAssembly) return;
-  const kernels = [...source.matchAll(/TN_KERNEL_NO_SYSTEM: ([\w.-]+\.cpp) called/gu)].map(
-    ([, name]) => name,
-  );
-  if (!capabilities.webAssembly && kernels.length > 0) {
-    throw new Error(
-      `TN_KERNEL_TARGET_UNSUPPORTED: ${target} runs ${capabilities.engine}, which has no WebAssembly for the C++ kernel ${kernels.join(", ")}. Give this target a TypeScript version of the kernel, or build for web, desktop or Android with V8.`,
-    );
-  }
   // Android V8 has WebAssembly for its admitted decoders; Rapier and Recast stay on the native
   // backend there, so only the bare global is allowed.
   const wasm = [
@@ -1527,6 +1524,8 @@ async function bundleNative(
         : []),
     ],
     cwd,
+    // An engine without WebAssembly gets the game's C++ kernels as JavaScript (PRD-1029).
+    { ...process.env, THREENATIVE_KERNEL_FORM: nativeBackend ? "js" : "wasm" },
   );
   return output;
 }

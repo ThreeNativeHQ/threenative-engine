@@ -163,6 +163,7 @@ export const TOOLING_MANIFEST_ENTRIES: readonly ICapabilityManifestEntry[] = [
     constraints: [
       "Search for a built-in first, and measure the TypeScript version: a kernel pays only for a hot loop over hundreds of items or more.",
       "Needs `pnpm add -D @yowasp/clang@22.0.0-git20695-13` in the game; the build stops with TN_KERNEL_TOOLCHAIN_MISSING without it.",
+      "Runs on web, desktop, Android and iOS. iOS has no WebAssembly, so the kernel becomes plain JavaScript there: same results, no speed gain, and the build needs `pnpm add -D binaryen@134.0.0`.",
       "Copy whole arrays and call once per tick; a kernel owns its memory and cannot see scene objects.",
       "Read `kernel.buffer` again after each call; a kept view is empty after the kernel's memory grows.",
       "GPU-only results belong in TSL compute (ComputeDrivenRegistry), and a kernel never decides how something looks.",

@@ -557,6 +557,9 @@ importers:
       '@yowasp/clang':
         specifier: 22.0.0-git20695-13
         version: 22.0.0-git20695-13
+      binaryen:
+        specifier: 134.0.0
+        version: 134.0.0
       create-threenative:
         specifier: workspace:*
         version: link:../../packages/create-threenative
@@ -1568,6 +1571,9 @@ importers:
       '@yowasp/clang':
         specifier: 22.0.0-git20695-13
         version: 22.0.0-git20695-13
+      binaryen:
+        specifier: 134.0.0
+        version: 134.0.0
       esbuild:
         specifier: 'catalog:'
         version: 0.27.0
@@ -3686,6 +3692,10 @@ packages:
   baseline-browser-mapping@2.11.30:
     resolution: {integrity: sha512-YJs6Pz17RMNv8HoyKREtCY38E3BV1nPkWVmIb+XN1uHC1Vqt3KZCH/uJH9ZKRoiKb/icZ6tvehyee6RZNbFfRA==}
     engines: {node: '>=6.0.0'}
+    hasBin: true
+
+  binaryen@134.0.0:
+    resolution: {integrity: sha512-iKmXcktGAG8SaA5fO89u/d+c4CI5cFttwa1jy092kLMaRsleMssPWa5cTDlc39iNVd5gzA+nv+ssqzR1eVUeJQ==}
     hasBin: true
 
   body-parser@2.3.0:
@@ -6528,6 +6538,8 @@ snapshots:
   balanced-match@4.0.4: {}
 
   baseline-browser-mapping@2.11.30: {}
+
+  binaryen@134.0.0: {}
 
   body-parser@2.3.0:
     dependencies:

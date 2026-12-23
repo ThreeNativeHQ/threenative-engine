@@ -42,6 +42,7 @@ export {
   createAssetsWatchPlugin,
   threenative,
 } from "./kit-plugins.js";
+export { compileKernel } from "./kernels.js";
 export { defineAssetStory } from "./asset-story.js";
 export { webRuntimeDecoders } from "./web-engine.js";
 

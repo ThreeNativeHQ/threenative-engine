@@ -98,12 +98,13 @@ gap, so a kernel that two games repeat becomes an engine built-in.
 - [x] AC-4 [local]: `engine_search_capabilities` returns the kernel row for hot-loop situations, and does not return it for ordinary game rules. proof: `pnpm caps:recall` — 173 of 179 rows, the 4 new hot-loop rows all found, no regression, 2026-12-23; score, patrol, chase, wave, door, navmesh crowd and spark searches do not return it
 - [ ] AC-5 [local]: A cold agent with only a scaffolded kit and a brief that needs a large flock finds the capability, writes a kernel and gets a green playtest without a hint. proof: one `pnpm sandbox` run, with the search call and the `.cpp` file named in the PR
 - [x] AC-6 [local]: A wrong function or buffer name on a kernel fails `tsc`. proof: `pnpm exec vitest run packages/create-threenative/__tests__/kernels.spec.ts` — TS2551 on a wrong name and TS2554 on a missing argument, 2026-12-23
-- [ ] AC-7 [local]: The same example runs 300 frames on the Linux desktop V8 host with the kernel active. proof: `pnpm --filter game-kernels playtest:desktop`
-- [ ] AC-8 [local]: The same example runs on the Android V8 emulator with the kernel active. proof: `pnpm --filter game-kernels playtest:android`
+- [x] AC-7 [local]: The same example runs 300 frames on the Linux desktop V8 host with the kernel active. proof: `pnpm --filter game-kernels playtest:desktop` — 300 frames, exit 0, 2026-12-23, published 0.3.44 player, software Vulkan (`--allow-software`)
+- [x] AC-8 [local]: The same example runs on the Android V8 emulator with the kernel active. proof: `pnpm --filter game-kernels playtest:android` — 300 frames, exit 0, 8,000 agents, 2026-12-23, API 35 x86_64, published 0.3.44 runtime, software GPU
 
 ## Blocked on
 
-- iOS: JavaScriptCore has no Wasm there, so the kernel must be compiled to arm64 and linked into the app at package time — unblocked by a Mac with Xcode. Until then an iOS build refuses a kernel with a named error (Phase 3).
+- iOS on a real device or simulator — unblocked by a Mac with Xcode. The JavaScript form that iOS gets ran in JavaScriptCore (WebKitGTK 4.1, JIT off, 2,000 agents) with the same positions as the TypeScript twin, 2026-12-23. It took 16.4 ms a tick there against 12.9 ms for TypeScript, so iOS gets the behavior and not the speed. Native speed there needs the kernel compiled to arm64 and linked at package time.
+- Windows and macOS builds: not run. The compiler is WebAssembly from npm on every host — unblocked by one build on each.
 
 ## Integration Ledger
 
@@ -124,6 +125,8 @@ gap, so a kernel that two games repeat becomes an engine built-in.
 - 2026-12-23 (Claude): the plugin writes `flock.cpp.d.ts` beside the source. TypeScript already reads that name for `./flock.cpp`, so no kit needs a new compiler option.
 - 2026-12-23 (Claude): the row has no `C++` alias. Search reduces it to an empty word that matches every query; the manifest check caught it.
 - 2026-12-23 (Claude): Phase 2 text is written on the branch before the verdict, because the desktop is reserved for a release. It does not merge if AC-3 fails.
+- 2026-12-23 (João): the feature must work "smoothly cross platform". A target whose engine has no WebAssembly gets the same kernel converted to plain JavaScript (`binaryen`, installed by the game only for such a target) instead of a refused build.
+- 2026-12-23 (Claude): no 64-bit integers in exported functions (`TN_KERNEL_INT64`). The JavaScript form cannot pass them.
 - 2026-12-23 (Claude): do not advertise the capability before the spike passes. A row for something that does not pay sends agents to the wrong layer.
 
 ## Execution Phases
@@ -145,8 +148,8 @@ gap, so a kernel that two games repeat becomes an engine built-in.
 - [ ] A cold agent reaches a working kernel without a hint. proof: one `pnpm sandbox` run — covers AC-5
 
 #### Phase 3: The same kernel runs in native builds
-**Status:** NOT STARTED
-**Files:** `packages/runtime-native/scripts/bundle.mjs` and its mobile Wasm guard, `examples/game-kernels/playtests/`
-**Implementation:** admit kernel Wasm on desktop V8 and Android V8. On iOS and Android QuickJS, stop the build with `TN_KERNEL_TARGET_UNSUPPORTED` and the kernel's path, not a start failure on the device.
-- [ ] Linux desktop V8 runs the kernel. proof: `pnpm --filter game-kernels playtest:desktop` — covers AC-7
-- [ ] Android V8 runs the kernel, and an iOS bundle refuses it by name. proof: `pnpm --filter game-kernels playtest:android` and the bundle spec — covers AC-8
+**Status:** DONE
+**Files:** `packages/create-threenative/src/kernels.ts` (both forms), `packages/create-threenative/src/build.ts` (picks the form), `packages/runtime-native/scripts/bundle-native-engine.mjs` and `project-config.mjs` (the native engine's own bundler), `examples/game-kernels/playtests/flock-native.playtest.json`
+**Implementation:** the native engine bundles with esbuild, not with the game's Vite config, so both bundlers call one `compileKernel`. `threenative build` asks for the JavaScript form when the target's engine has no WebAssembly.
+- [x] Linux desktop V8 runs the kernel. proof: `pnpm --filter game-kernels playtest:desktop` (300 frames, exit 0) — covers AC-7
+- [x] Android V8 runs the kernel, and an engine without WebAssembly gets the same results from the JavaScript form. proof: `pnpm --filter game-kernels playtest:android` (300 frames, exit 0) and `pnpm exec vitest run packages/create-threenative/__tests__/kernels.spec.ts` (10 passed) — covers AC-8

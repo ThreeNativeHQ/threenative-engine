@@ -1,6 +1,6 @@
 # C++ kernels — when the game needs a hot loop that the engine does not have
 
-A kernel is one C++ file in the game. Import it, and the engine's build compiles it to WebAssembly.
+A kernel is one C++ file in the game. Import it, and the build compiles it for the target platform.
 It computes numbers in whole arrays. It does not draw, and it does not see scene objects.
 
 ## Pick the layer first
@@ -57,6 +57,17 @@ mesh.instanceMatrix.needsUpdate = true;
 mesh.boundingSphere = arenaSphere; // moving instances: give the batch its real bounds
 ```
 
+## Platforms
+
+One source runs on every target. The build picks the form, and the results are the same.
+
+| Target | Form | Speed |
+| --- | --- | --- |
+| Web, desktop, Android | WebAssembly | About 2 to 3 times the same loop in TypeScript |
+| iOS, Android with QuickJS | Plain JavaScript, because these engines have no WebAssembly | About the same as TypeScript. Keep the counts low there |
+
+An iOS or QuickJS build also needs the converter: `pnpm add -D binaryen@134.0.0`.
+
 ## Rules
 
 - **Copy arrays, not objects.** One call per tick with whole arrays. A call per body gives the time back.
@@ -67,7 +78,8 @@ mesh.boundingSphere = arenaSphere; // moving instances: give the batch its real 
   threads and `printf` do not.
 - **State is shared.** Each import of one file gives the same kernel and the same memory.
 - **Test it as a function.** Compare one tick with a small TypeScript version in a unit test.
-- Buffer types: `float`, `double`, `int`, and `int8_t` to `uint32_t`.
+- Buffer types: `float`, `double`, `int`, and `int8_t` to `uint32_t`. Exported functions take and return the
+  same types. 64-bit integers stay inside the kernel.
 
 ## Errors
 
@@ -76,5 +88,6 @@ mesh.boundingSphere = arenaSphere; // moving instances: give the batch its real 
 | `TN_KERNEL_TOOLCHAIN_MISSING` | Run the install command that the message prints |
 | `TN_KERNEL_COMPILE` | Read the `file:line:column` below it. It is the compiler's own message |
 | `TN_KERNEL_BUFFER_TYPE` | Use one of the types that the message lists |
+| `TN_KERNEL_INT64` | An exported function uses a 64-bit integer. Use `int32_t` or `double` |
 | `TN_KERNEL_NO_SYSTEM` | The kernel aborted, ran out of memory or used the system. Remove that call or check the sizes |
 | `RuntimeError: memory access out of bounds` | A wrong index in the kernel. The stack names the C++ function. The engine is not affected |
