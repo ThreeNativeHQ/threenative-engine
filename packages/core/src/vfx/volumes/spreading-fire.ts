@@ -70,6 +70,7 @@ export class SpreadingFireEffect extends VolumeEffect {
   #rain: number;
   #wind: Vec2;
   #at = 0;
+  #stopped = Number.POSITIVE_INFINITY;
   /** Heat at time zero, for a reset, and at the last cut, for a relight. */
   readonly #first: Float32Array;
   readonly #cut: Float32Array;
@@ -180,41 +181,61 @@ export class SpreadingFireEffect extends VolumeEffect {
     const { front } = this;
     if (seconds < this.#at) this.restart();
     if (front.time === 0 && this.lit) this.#first.set(front.heat);
+    if (this.#rate > 0 && this.#at < this.#stopped && this.#stopped <= seconds) {
+      // A seek back went before the cut, so the cut happens again.
+      this.#spread(this.#stopped);
+      this.#draw(this.#stopped);
+      front.extinguish();
+    }
+    this.#spread(seconds);
+    this.#draw(seconds);
+  }
+
+  #spread(to: number): void {
     const weather = { wind: this.#wind, rain: this.#rain };
     // An hour of spread burns out any grid, so a longer seek costs no more than that.
-    for (let left = Math.min(3600, (seconds - this.#at) * this.#rate); left > 0; left -= 120)
-      front.step(Math.min(left, 120), weather);
-    this.#at = seconds;
+    for (let left = Math.min(3600, (to - this.#at) * this.#rate); left > 0; left -= 120)
+      this.front.step(Math.min(left, 120), weather);
+    this.#at = to;
+  }
+
+  #draw(seconds: number): void {
     const ports = this.#ports(seconds);
     this.active = ports.length;
-    // After a cut the last flames stay in place while their own envelope takes them down.
-    if (this.lit) this.#drawn = ports;
+    if (this.lit || ports.length > 0) {
+      this.#drawn = ports;
+      this.#fire.ignite();
+    } else {
+      // The last flames stay in place while their own envelope takes them down.
+      this.#fire.extinguish();
+    }
     this.#fire.setPorts(this.#drawn);
     this.#fire.update(seconds);
     this.#shine(this.#drawn, seconds);
   }
 
-  protected switched(lit: boolean): void {
+  protected switched(lit: boolean, seconds: number): void {
     const { heat } = this.front;
+    const cut = seconds >= this.#stopped;
+    this.#stopped = lit ? Number.POSITIVE_INFINITY : seconds;
     if (!lit) {
       this.#cut.set(heat);
       this.front.extinguish();
-      this.#fire.extinguish();
-    } else if (!this.lit) {
-      this.#fire.ignite();
+    } else if (cut) {
       // The burning cells take their heat again, beside any fire that the game lit since.
       for (const [i, value] of this.#cut.entries()) heat[i] = Math.max(heat[i] as number, value);
     }
   }
 
   protected restart(): void {
+    if (this.lit) this.#stopped = Number.POSITIVE_INFINITY;
     if (this.#rate > 0) {
       this.front.reset();
-      if (this.lit) this.front.heat.set(this.#first);
+      if (this.#stopped > 0) this.front.heat.set(this.#first);
     }
     this.#at = 0;
     this.#drawn = [];
-    if (this.lit) this.#fire.reset();
+    this.#fire.reset();
   }
 
   protected release(): void {

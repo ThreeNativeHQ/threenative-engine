@@ -233,7 +233,7 @@ export class PyroclasticEffect extends VolumeEffect {
 
   protected restart(): void {
     this.#start = this.#relit = 0;
-    this.#stopped = Number.POSITIVE_INFINITY;
+    if (this.lit) this.#stopped = Number.POSITIVE_INFINITY;
   }
 
   protected release(): void {

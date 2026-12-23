@@ -414,9 +414,10 @@ describe("fire spread", () => {
     expect(fire.active).toBe(early);
     fire.update(6).update(1);
     expect(fire.active).toBe(early);
-    // A seek back does not light a fire that is out.
+    // A seek to before the cut shows the fire of that time. The cut itself holds.
     fire.extinguish().update(0.5);
-    expect(fire.active).toBe(0);
+    expect(fire.active).toBeGreaterThan(0);
+    expect(fire.update(1.5).active).toBe(0);
   });
 
   it("draws the burning cells within its capacity", () => {
@@ -549,8 +550,46 @@ describe("volumetric effects under odd clocks and input", () => {
     expect(glow()).toBe(0);
     fire.ignite().update(6);
     expect(flames.visible).toBe(true);
-    fire.extinguish().update(1);
+  });
+
+  it("draws a fire that the game lights after a cut, and lets it die down too", () => {
+    const fire = keep(vfx.createSpreadingFire({ quality: "low", rate: 0 }));
+    const flames = meshOf(fire.children[0] as Volume);
+    fire.update(1).extinguish();
+    fire.front.ignite(0, 0, 3);
+    fire.update(3);
+    expect(fire.active).toBeGreaterThan(0);
+    expect(flames.visible).toBe(true);
+    expect(Math.max(...fire.lights.map((light) => light.intensity))).toBeGreaterThan(0);
+    fire.front.extinguish();
+    fire.update(3.1);
+    expect(flames.visible).toBe(true);
+    fire.update(4);
     expect(flames.visible).toBe(false);
+  });
+
+  it("replays a cut on a spreading fire after a seek back", () => {
+    const fire = keep(vfx.createSpreadingFire({ quality: "low" }));
+    const flames = meshOf(fire.children[0] as Volume);
+    fire.front.ignite(0, 0, 3);
+    const before = fire.update(2).front.heat.slice();
+    fire.update(4).extinguish().update(6).update(2);
+    expect(fire.front.heat).toEqual(before);
+    expect(flames.visible).toBe(true);
+    fire.update(4.2);
+    expect(flames.visible).toBe(true);
+    expect(fire.active).toBe(0);
+    fire.update(6);
+    expect(flames.visible).toBe(false);
+  });
+
+  it("keeps the second cut of an ash flow after a seek back", () => {
+    const ash = keep(vfx.createPyroclasticFlow({ quality: "low" }));
+    ash.update(3).extinguish().update(8).ignite().update(10).extinguish().update(2);
+    expect(ash.update(9).power).toBeGreaterThan(0);
+    const { progress } = ash.update(10);
+    expect(ash.update(13).power).toBe(0);
+    expect(ash.progress).toBe(progress);
   });
 
   it("names a palette that has no colours", () => {
