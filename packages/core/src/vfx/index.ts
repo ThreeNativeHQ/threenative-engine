@@ -662,3 +662,65 @@ export function createShieldBreak(overrides: IVfxOverrides = {}): readonly IPart
 export function createWaterfallMist(overrides: IVfxOverrides = {}): readonly IParticleOptions[] {
   return createDonorEffect(godotWaterfallMistLayers, 227, overrides);
 }
+
+/*
+ * Volumetric effects: each factory returns one `VolumeEffect` object to place in the scene, not a
+ * list of particle layers. Ported from FireyJS (MIT); provenance in `THIRD_PARTY_NOTICES.md`.
+ */
+export type {
+  IFirePalette,
+  IVolumeOverrides,
+  VolumeQuality,
+} from "./volumes/effect.js";
+export { VolumeEffect } from "./volumes/effect.js";
+export type {
+  IFireJetOverrides,
+  IWickFlameOverrides,
+  IWoodFireOverrides,
+} from "./volumes/flames.js";
+export type { IFirePort, IFlameOverrides, IFlameSettings } from "./volumes/flame.js";
+export type { FlameEffect } from "./volumes/flame.js";
+export {
+  createFireJet,
+  createGasBurner,
+  createWeldingArc,
+  createWickFlame,
+  createWitchfire,
+  createWoodFire,
+} from "./volumes/flames.js";
+export { FIRE_PALETTES } from "./volumes/palettes.js";
+export type { ExhaustEffect, IExhaustOverrides, IExhaustSettings } from "./volumes/exhaust.js";
+export {
+  createAfterburner,
+  createHallThruster,
+  createMethaloxExhaust,
+  createVacuumPlume,
+} from "./volumes/exhaust.js";
+export type { ILavaContact, ILavaOverrides, ILavaSettings, LavaEffect } from "./volumes/lava.js";
+export { createLavaFlow, createMagmaPool } from "./volumes/lava.js";
+export type {
+  FireSpreadField,
+  IFireSpreadOptions,
+  IFireSpreadWeather,
+  IFlyingEmber,
+} from "./volumes/fire-spread.js";
+export { FireSpread } from "./volumes/fire-spread.js";
+export type {
+  IThermalBodyOptions,
+  IThermalControls,
+  IThermalStripOptions,
+  ThermalMaterial,
+} from "./volumes/thermal.js";
+export { ThermalBody, ThermalStrip, sampleThermalColor } from "./volumes/thermal.js";
+export type {
+  IPyroclasticOverrides,
+  IPyroclasticSettings,
+  PyroclasticEffect,
+} from "./volumes/pyroclastic.js";
+export { createPyroclasticFlow } from "./volumes/pyroclastic.js";
+export type {
+  ISpreadingFireOverrides,
+  ISpreadingFireSettings,
+  SpreadingFireEffect,
+} from "./volumes/spreading-fire.js";
+export { createSpreadingFire } from "./volumes/spreading-fire.js";

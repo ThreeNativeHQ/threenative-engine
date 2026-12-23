@@ -3,6 +3,12 @@ import { playtest } from "@threenative/core/playtest";
 import config from "../threenative.config.js";
 import { Gallery, budgetKnob, drainGalleryEvents } from "./scenes/Gallery.js";
 import type { GalleryState } from "./scenes/Gallery.js";
+import { Volumes } from "./scenes/Volumes.js";
+
+// `?scene=volumes` opens one volumetric effect at its reference pose.
+const volumes =
+  typeof location !== "undefined" &&
+  new URLSearchParams(location.search).get("scene") === "volumes";
 
 const game = defineGame<GalleryState>({
   camera: { far: 100, near: 0.1, projection: "perspective", fov: 60 },
@@ -45,9 +51,9 @@ const game = defineGame<GalleryState>({
     },
   },
   renderer: config.renderer,
-  scenes: { gallery: Gallery },
+  scenes: { gallery: Gallery, volumes: Volumes },
   seed: 316,
-  start: "gallery",
+  start: volumes ? "volumes" : "gallery",
 });
 
 export default game;
