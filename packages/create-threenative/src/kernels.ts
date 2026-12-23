@@ -63,7 +63,8 @@ const FORM_FLAGS: Readonly<Record<KernelForm, readonly string[]>> = {
   wasm: ["-msimd128"],
 };
 /** Set by `threenative build` for a target whose engine has no WebAssembly. */
-const kernelForm = (): KernelForm => (process.env.THREENATIVE_KERNEL_FORM === "js" ? "js" : "wasm");
+export const KERNEL_FORM_VARIABLE = "THREENATIVE_KERNEL_FORM";
+const kernelForm = (): KernelForm => (process.env[KERNEL_FORM_VARIABLE] === "js" ? "js" : "wasm");
 
 /** Converts the compiled kernel to JavaScript. A game installs it only to build for such a target. */
 export const KERNEL_CONVERTER = "binaryen";

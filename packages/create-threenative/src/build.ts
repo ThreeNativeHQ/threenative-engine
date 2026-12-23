@@ -47,6 +47,7 @@ import {
 import { BUILD_REPORT_SUFFIX, measureTreeBytes, writeBuildReport } from "./buildReport.js";
 import { writeCompressionSidecars } from "./compress.js";
 import { type IResolvedThreeNativeConfig, loadConfig } from "./config.js";
+import { KERNEL_FORM_VARIABLE } from "./kernels.js";
 import {
   type INativeCssFinding,
   describeNativeCssFindings,
@@ -1525,7 +1526,7 @@ async function bundleNative(
     ],
     cwd,
     // An engine without WebAssembly gets the game's C++ kernels as JavaScript (PRD-1029).
-    { ...process.env, THREENATIVE_KERNEL_FORM: nativeBackend ? "js" : "wasm" },
+    { ...process.env, [KERNEL_FORM_VARIABLE]: nativeBackend ? "js" : "wasm" },
   );
   return output;
 }
