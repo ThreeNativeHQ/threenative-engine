@@ -112,6 +112,8 @@ interface IScatterTile {
   /** Per instance, in buffer order: the shuffled prefix the thinning rule walks. */
   readonly priority: Float32Array;
   readonly count: number;
+  /** What its meshes were last told: the level each part shows (-1 for none), the count (-1 while hidden) and the shadow flags. */
+  readonly plan: { count: number; levels: number[]; shadows: number };
 }
 
 const scratchPosition = new Vector3();
@@ -283,8 +285,9 @@ export class ScatterField3D extends Group {
       },
       dispose: (tile) => this.#disposeTile(tile),
       hide: (tile) => {
-        for (const part of tile.meshes)
-          for (const mesh of part) if (mesh.visible) mesh.visible = false;
+        if (tile.plan.count < 0) return;
+        tile.plan.count = -1;
+        for (const part of tile.meshes) for (const mesh of part) mesh.visible = false;
       },
       inBounds: (ix, iz) => this.#inBounds(ix, iz),
       show: (tile, distance) => this.#show(tile, distance),
@@ -373,6 +376,12 @@ export class ScatterField3D extends Group {
       this.#shown.visibleTiles++;
       this.#shown.instances += n;
     }
+    // A tile whose plan holds asks its meshes nothing: on the owned engine each of these reads is a wrapped property.
+    const plan = tile.plan;
+    const shadows = (this.receiveShadow ? 1 : 0) + (this.castShadow ? 2 : 0);
+    const held = plan.count === n && plan.shadows === shadows;
+    plan.count = n;
+    plan.shadows = shadows;
     for (let part = 0; part < this.parts.length; part++) {
       const meshes = tile.meshes[part] as InstancedMesh[];
       let level = 0;
@@ -381,10 +390,12 @@ export class ScatterField3D extends Group {
         distance >= (this.lodDistances[level] ?? Number.POSITIVE_INFINITY) * k
       )
         level++;
+      if (!inRange) level = -1;
+      if (held && plan.levels[part] === level) continue;
+      plan.levels[part] = level;
       for (let l = 0; l < meshes.length; l++) {
         const mesh = meshes[l] as InstancedMesh;
-        // Every write below is guarded: a standing follow point re-plans nothing on the owned engine.
-        const visible = inRange && l === level;
+        const visible = l === level;
         if (mesh.visible !== visible) mesh.visible = visible;
         if (mesh.count !== n) mesh.count = n;
         if (mesh.receiveShadow !== this.receiveShadow) mesh.receiveShadow = this.receiveShadow;
@@ -481,7 +492,12 @@ export class ScatterField3D extends Group {
       }
       meshes.push(levels);
     }
-    return { count: k, meshes, priority: priority.slice(0, k) };
+    return {
+      count: k,
+      meshes,
+      plan: { count: -1, levels: [], shadows: 0 },
+      priority: priority.slice(0, k),
+    };
   }
 
   #disposeTile(tile: IScatterTile): void {

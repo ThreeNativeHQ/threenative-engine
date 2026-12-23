@@ -198,6 +198,47 @@ describe("ScatterField3D", () => {
     expect(scene.stats.instances).toBeGreaterThan(0);
   });
 
+  it("asks its meshes nothing while the plan holds, and applies a changed setting", () => {
+    const scatter = field({ buildBudgetMs: 1000 });
+    for (let i = 0; i < 40; i++) scatter.update(followAt(24, 24));
+    const meshes = scatter.children as InstancedMesh[];
+    expect(meshes.length).toBeGreaterThan(0);
+    // On the owned engine each of these is a wrapped property: a read per mesh per frame was a millisecond of grass.
+    let asked = 0;
+    for (const mesh of meshes)
+      for (const key of ["visible", "count", "castShadow", "receiveShadow"] as const) {
+        let value = mesh[key];
+        Object.defineProperty(mesh, key, {
+          configurable: true,
+          get: () => {
+            asked++;
+            return value;
+          },
+          set: (next) => {
+            value = next as never;
+          },
+        });
+      }
+    const { instances: shown, visibleTiles } = scatter.stats;
+    scatter.update(followAt(24, 24));
+    expect(asked).toBe(0);
+    expect(scatter.stats).toMatchObject({ instances: shown, visibleTiles });
+    scatter.castShadow = !scatter.castShadow;
+    scatter.update(followAt(24, 24));
+    expect(meshes.every((mesh) => mesh.castShadow === scatter.castShadow)).toBe(true);
+    // Away, where every tile is hidden but kept, and back: the same tiles show again.
+    const seen = () =>
+      meshes
+        .filter((mesh) => mesh.visible)
+        .map((mesh) => mesh.name)
+        .sort();
+    const before = seen();
+    scatter.update(followAt(24, 24 + 48));
+    expect(seen()).toHaveLength(0);
+    scatter.update(followAt(24, 24));
+    expect(seen()).toEqual(before);
+  });
+
   it("hides a tile past the draw distance and frees it past the discard band", () => {
     const scene = field({ bounds: null, drawDistance: 20 });
     scene.prewarm();

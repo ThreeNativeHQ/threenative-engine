@@ -78,9 +78,11 @@ const ENGINE_MATH_MODULES = new Set([
   "three/src/math/Color.js",
   "three/src/math/ColorManagement.js",
   "three/src/math/Euler.js",
+  "three/src/math/Frustum.js",
   "three/src/math/Matrix3.js",
   "three/src/math/Matrix4.js",
   "three/src/math/Quaternion.js",
+  "three/src/math/Ray.js",
   "three/src/math/Sphere.js",
   "three/src/math/Vector2.js",
   "three/src/math/Vector3.js",
@@ -114,6 +116,9 @@ function browserModule(built: string, source: string): string {
 
 /** The binding runtime every upstream three import resolves through. */
 const runtimeModule = () => browserModule("web-engine-runtime.js", "browser-entry.ts");
+
+/** How long the browser may take to answer `requestAdapter` before the page counts as one without WebGPU. */
+const ADAPTER_ANSWER_MS = 10_000;
 
 /** Core's `STARTUP_STALL_MS`: how long the Wasm engine's start may stand still before it fails over. */
 export const WASM_BOOT_STALL_MS = 45_000;
@@ -500,7 +505,11 @@ export function createWebEnginePlugin(options: IWebEngineOptions = {}): IWebEngi
         '  if (!gpu || typeof gpu.requestAdapter !== "function")',
         '    return { ok: false, reason: "WebGPU is not supported in this browser (navigator.gpu is unavailable)" };',
         "  try {",
-        "    const adapter = await gpu.requestAdapter();",
+        // A hung GPU process answers neither way, and the boot deadline starts only after this probe.
+        "    let __tnTimer;",
+        "    const adapter = await Promise.race([gpu.requestAdapter(), new Promise((resolve, reject) => {",
+        `      __tnTimer = setTimeout(() => reject(new Error("WebGPU not available on this browser (requestAdapter did not answer within ${ADAPTER_ANSWER_MS / 1000} s)")), ${ADAPTER_ANSWER_MS});`,
+        "    })]).finally(() => clearTimeout(__tnTimer));",
         "    if (!adapter)",
         '      return { ok: false, reason: "WebGPU not available on this browser (requestAdapter returned null)" };',
         "    // Retain adapter so Chromium Dawn does not tear down the wire instance on GC.",

@@ -1006,6 +1006,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         map.width = mapWidth;
         map.height = mapHeight;
         mapSignatures_.erase(i);  // a new texture holds no depth: its first frame draws
+        mapRequests_.erase(i);
         shadowMapsChanged_ = true;
     }
 
@@ -1545,6 +1546,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             h = (h ^ *p) * 0x100000001b3ull;
         return h;
     };
+    // An ordinary material reads the scene's lights alone; the ones after them reach only a lightsNode that lists them.
+    const std::string listedKinds = lightKinds, listedUnshadowedKinds = unshadowedKinds;
+    lightKinds.resize(std::min(lightKinds.size(), lights.sceneDirect));
+    unshadowedKinds.resize(lightKinds.size());
     const uint64_t lightKindsKey = hashBytes(lightKinds.data(), lightKinds.size());
     const uint64_t unshadowedKindsKey = hashBytes(unshadowedKinds.data(), unshadowedKinds.size());
     const uint64_t basicLightsKey = hashBytes("", 0) ^ 0x5bf03635ull;
@@ -1561,7 +1566,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         std::sort(ids.begin(), ids.end());
         ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
         const auto listed = [&](uint64_t id) { return std::binary_search(ids.begin(), ids.end(), id); };
-        out = item.receiveShadow ? lightKinds : unshadowedKinds;
+        out = item.receiveShadow ? listedKinds : listedUnshadowedKinds;
         for (std::size_t i = 0; i < lights.direct.size(); ++i)
             if (!listed(lights.direct[i].id)) out[i] = shader::LightLayout::kExcluded;
         out += '#';
@@ -1844,9 +1849,12 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         for (const auto& [id, term] : lights.ambients)
             if (listed(id)) for (int c = 0; c < 3; ++c) ambient[c] += term[c];
         put(block, f, fs[kAmbient], ambient);
-        if (lights.hemisphereId != 0 && listed(lights.hemisphereId)) {
-            put(block, f, fs[kHemisphereSky], lights.hemisphereSky);
-            put(block, f, fs[kHemisphereGround], lights.hemisphereGround);
+        for (const auto& hemisphere : lights.hemispheres) {
+            if (!listed(hemisphere.id)) continue;
+            put(block, f, fs[kHemisphereSky], hemisphere.sky);
+            put(block, f, fs[kHemisphereGround], hemisphere.ground);
+            put(block, f, fs[kHemisphereDirection], hemisphere.up);
+            break;
         }
     };
     // PRD-913 Phase 1 (debug only): the bytes each draw's slot copies from its program's frame slab, and what those
@@ -2376,6 +2384,14 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         const DirectLight::Shadow& shadow = *lights.direct[i].shadow;
         const auto virtualIt = virtualShadows_.find(i);
         const bool virtualMap = virtualIt != virtualShadows_.end();
+        if (shadow.request != 0 && !virtualMap && !compilation) {
+            const auto drawn = mapRequests_.find(i);
+            if (drawn != mapRequests_.end() && drawn->second == shadow.request) {
+                ++job.keptShadowMaps;
+                continue;
+            }
+        }
+        bool deferredCaster = false;
         const std::size_t firstPass = shadowPasses.size();
         const std::size_t prevGpuCullDraws = job.gpuCullDraws.size();
         const std::size_t prevCpuCullIds = cpuCullIds.size();
@@ -2491,6 +2507,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         // with the caster once its pipeline lands. A plain map's signature already hashes the draw list.
         const auto skipDeferredCaster = [&](const DrawItem* drawn) {
             incompleteInputs = true;
+            deferredCaster = true;
             if (virtualMap && !compilation) virtualIt->second.atlas.options().control->regions.push_back(casterOf(drawn).bounds);
         };
         // FG1: Unreal culls a virtual shadow page's instances one by one (UE 5.8.3: Engine/Shaders/Private/
@@ -3203,7 +3220,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         const double spotProjY = isSpotLamp ? std::abs(shadow.projection[5]) : 0.0;
         const bool spotLodActive = isSpotLamp && spotEdge > 0.0 && spotProjY > 0.0;
         const Frustum* passCullFrustum = nullptr;
-        std::optional<Frustum> moverPassFrustum;
+        std::optional<Frustum> ownPassFrustum;
         uint32_t passFrustumIdx = UINT32_MAX;
         uint64_t passGpuCullTag = 0;
         if (!compilation && cullInstances) {
@@ -3213,11 +3230,20 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             } else if (page && page->mover && cullMoverPages) {
                 Matrix4 mv;
                 mv.multiplyMatrices(page->projection, page->view);
-                moverPassFrustum.emplace();
-                moverPassFrustum->setFromProjectionMatrix(mv, CoordinateSystem::WebGPU, false);
-                passCullFrustum = &*moverPassFrustum;
+                ownPassFrustum.emplace();
+                ownPassFrustum->setFromProjectionMatrix(mv, CoordinateSystem::WebGPU, false);
+                passCullFrustum = &*ownPassFrustum;
                 passGpuCullTag = uint64_t(page->level) + 1;
             }
+        } else if (!compilation && !lamp && !virtualMap && shadowInstanceCullEnabled()) {
+            // A plain sun map holds only what its own box can reach, as a spotlight's does its cone.
+            Matrix4 sProj, sView, mv;
+            sProj.elements = shadow.projection;
+            sView.elements = shadow.view;
+            mv.multiplyMatrices(sProj, sView);
+            ownPassFrustum.emplace();
+            ownPassFrustum->setFromProjectionMatrix(mv, CoordinateSystem::WebGPU, false);
+            passCullFrustum = &*ownPassFrustum;
         }
         // FM8: the page's casters as this loop resolves them, before they become rows.
         struct PageCaster {
@@ -3861,6 +3887,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         // Engine/Source/Runtime/Renderer/Private/ShadowSetup.cpp:3867-3882), dropped when a caster changes
         // (Engine/Source/Runtime/Renderer/Private/SceneCore.cpp:369-385). A virtual map caches its own pages.
         if (!virtualMap && !compilation) {
+            // A requested map missing a caster whose pipeline still compiles stays asked for.
+            mapRequests_[i] = deferredCaster ? 0 : shadow.request;
             uint64_t h = 0xcbf29ce484222325ull;
             // Each word goes through murmur3's finalizer first: FNV over whole words carries a sign or exponent bit only
             // upward, so two sign flips (a light or caster moved to its mirror image) cancelled and the stale map was kept.
@@ -4839,9 +4867,12 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                         for (const auto& [lightId, term] : lights.ambients)
                             if (listed(lightId)) for (int c = 0; c < 3; ++c) ambient[c] += term[c];
                         vu::writeScalars(slice, vu::kAmbient, ambient);
-                        if (lights.hemisphereId != 0 && listed(lights.hemisphereId)) {
-                            vu::writeScalars(slice, vu::kHemisphereSky, lights.hemisphereSky);
-                            vu::writeScalars(slice, vu::kHemisphereGround, lights.hemisphereGround);
+                        for (const auto& hemisphere : lights.hemispheres) {
+                            if (!listed(hemisphere.id)) continue;
+                            vu::writeScalars(slice, vu::kHemisphereSky, hemisphere.sky);
+                            vu::writeScalars(slice, vu::kHemisphereGround, hemisphere.ground);
+                            vu::writeScalars(slice, vu::kHemisphereDirection, hemisphere.up);
+                            break;
                         }
                     }
                     for (std::size_t i = 0; i < lights.direct.size(); ++i) {

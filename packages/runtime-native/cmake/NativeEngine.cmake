@@ -438,6 +438,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_unsupported_map_slot=unsupported_map_slot
         native_engine_env_map_slot_is_read=env_map_slot_is_read
         native_engine_converted_copies_swept=converted_copies_swept
+        native_engine_converted_copy_survives_update=converted_copy_survives_update
         native_engine_gpu_timer_covers_shadows=gpu_timer_covers_shadows
         native_engine_gpu_timer_covers_offscreen=gpu_timer_covers_offscreen
         native_engine_gpu_timer_splits_the_gather=gpu_timer_splits_the_gather
@@ -470,6 +471,8 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_lamp_cache=lamp_cache
         native_engine_cached_lamp_has_no_uniform_upload=cached_lamp_has_no_uniform_upload
         native_engine_sun_cache=sun_cache
+        native_engine_shadow_manual_update=shadow_manual_update
+        native_engine_sun_gpu_instance_cull=sun_gpu_instance_cull
         native_engine_lamp_atlas=lamp_atlas
         native_engine_spot_light_frustum_cull_and_grouping=spot_light_frustum_cull_and_grouping
         native_engine_gpu_timer_splits_lamp_shadows=gpu_timer_splits_lamp_shadows

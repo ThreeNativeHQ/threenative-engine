@@ -9,7 +9,19 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import { Euler, Quaternion } from "three";
+import {
+  Box3,
+  Euler,
+  Frustum,
+  Matrix4,
+  Object3D,
+  PerspectiveCamera,
+  Quaternion,
+  Ray,
+  Sphere,
+  Vector3,
+  WebGPUCoordinateSystem,
+} from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -163,6 +175,29 @@ describe("an Object3D's rotation follows its quaternion on the browser back end"
     expect(calls.filter((call) => call === "invoke setFromQuaternion")).toHaveLength(0);
   });
 
+  it("turns by rotateX, rotateY and rotateZ without a crossing, bit for bit as three does", () => {
+    const { runtime, calls } = memoryRuntime();
+    const { classes } = defineBrowserClasses(registry, runtime);
+    interface ITurned {
+      quaternion: { set(x: number, y: number, z: number, w: number): unknown; toArray(): number[] };
+      rotation: { x: number; y: number; z: number };
+      rotateX(angle: number): ITurned;
+      rotateY(angle: number): ITurned;
+      rotateZ(angle: number): ITurned;
+    }
+    const node = new (classes.Object3D as unknown as new () => ITurned)();
+    const three = new Object3D();
+    for (const { quaternion } of [node, three]) quaternion.set(0.1, 0.2, 0.3, 0.9);
+    void node.rotation.x;
+    const before = calls.length;
+    expect(node.rotateX(0.4).rotateY(-1.1).rotateZ(2.3)).toBe(node);
+    three.rotateX(0.4).rotateY(-1.1).rotateZ(2.3);
+    expect(calls.length).toBe(before);
+    expect(node.quaternion.toArray()).toEqual(three.quaternion.toArray());
+    const { x, y, z } = three.rotation;
+    expect([node.rotation.x, node.rotation.y, node.rotation.z]).toEqual([x, y, z]);
+  });
+
   it("matches three in every order, the gimbal-locked branch included", () => {
     const orders = ["XYZ", "YXZ", "ZXY", "ZYX", "YZX", "XZY"] as const;
     const quaternions = [
@@ -186,6 +221,39 @@ describe("an Object3D's rotation follows its quaternion on the browser back end"
           expected.z,
         ]);
       }
+  });
+});
+
+describe("an object's parent on the browser back end", () => {
+  it("is asked once and again only when its own parent changes, not when any other subtree does", () => {
+    const { runtime, calls } = memoryRuntime();
+    // Word 0: the process-wide hierarchy counter. Word 2: this node's parent pointer in engine memory.
+    const words = [1, 0, 4096, 0];
+    const parents = { 4096: runtime.construct("Group", []), 8192: runtime.construct("Group", []) };
+    const get = runtime.get.bind(runtime);
+    runtime.readWord = (address) => words[address / 4] ?? 0;
+    runtime.get = (self, property) => {
+      if (property === "__hierarchy") return 0;
+      if (property === "__engineCounters") return "";
+      if (property === "__parentAt") return 8;
+      if (property !== "parent") return get(self, property);
+      calls.push("get parent");
+      return parents[words[2] as keyof typeof parents] ?? null;
+    };
+    const { classes } = defineBrowserClasses(registry, runtime);
+    const node = new (classes.Object3D as unknown as new () => { parent: object | null })();
+    const asked = () => calls.filter((call) => call === "get parent").length;
+    const first = node.parent;
+    for (let shot = 0; shot < 5; shot++) {
+      words[0] = (words[0] as number) + 1; // a sound, a bullet or a tent joins the scene elsewhere
+      expect(node.parent).toBe(first);
+    }
+    expect(asked()).toBe(1);
+    words[2] = 8192; // attached to another group
+    expect(node.parent).not.toBe(first);
+    expect(asked()).toBe(2);
+    words[2] = 0; // removed, or its parent was destroyed
+    expect(node.parent).toBeNull();
   });
 });
 
@@ -949,6 +1017,27 @@ describe("RTS immutable shape mirrors", () => {
     expect(mesh.count).toBe(12);
     expect(mesh.instanceColor).toBeNull();
   });
+
+  it("reads the count of a batch's detail levels live once the engine fills them", () => {
+    const { classes, calls } = setup();
+    const Mesh = classes.InstancedMesh as new () => {
+      count: number;
+      __tnInstancedLodAttach(children: object[]): void;
+    };
+    const batch = new Mesh();
+    const level = new Mesh();
+    level.count = 0;
+    expect(level.count).toBe(0);
+    batch.__tnInstancedLodAttach([level]);
+    calls.length = 0;
+    // The engine's sort writes the level's count each time the camera moves: every read has to ask.
+    void level.count;
+    void level.count;
+    expect(calls).toEqual(["get count", "get count"]);
+    void batch.count;
+    void batch.count;
+    expect(calls.length).toBe(3);
+  });
 });
 
 it("keeps plain numeric arrays as ABI doubles", () => {
@@ -990,5 +1079,102 @@ describe("updateMatrix direct export", () => {
     calls.length = 0;
     object.updateMatrix();
     expect(calls).toContain("invoke updateMatrix");
+  });
+});
+
+describe("questions of plain geometry on the browser back end", () => {
+  // A game asks whether each man is in view and whether a shot meets a wall, hundreds of times a frame.
+  const setup = () => {
+    const memory = memoryRuntime();
+    const { runtime, calls } = memory;
+    const get = runtime.get.bind(runtime);
+    runtime.get = (self, property) => {
+      if (property !== "origin" && property !== "direction") return get(self, property);
+      const ref = runtime.construct("Vector3", []);
+      memory.addresses.set(
+        ref.key,
+        (memory.addresses.get(self.key) as number) + (property === "origin" ? 0 : 24),
+      );
+      return ref;
+    };
+    const { classes } = defineBrowserClasses(registry, runtime);
+    const make = <T>(name: string, ...args: unknown[]): T =>
+      new (classes[name] as unknown as new (...values: unknown[]) => T)(...args);
+    const asked = () => calls.filter((call) => /^(invoke|get|set) /u.test(call));
+    return { asked, calls, make };
+  };
+  const camera = new PerspectiveCamera(60, 1.5, 0.1, 100);
+  const view = new Matrix4().multiplyMatrices(
+    camera.projectionMatrix,
+    new Matrix4().makeTranslation(1, -2, -9),
+  );
+  const points = Array.from({ length: 60 }, (_, i) => [
+    Math.sin(i) * 14,
+    Math.cos(i * 1.7) * 9,
+    (i % 12) * 4 - 20,
+  ]) as [number, number, number][];
+
+  it("tests spheres, boxes and points against a frustum without a crossing, as three does", () => {
+    const { asked, calls, make } = setup();
+    const three = new Frustum().setFromProjectionMatrix(view, WebGPUCoordinateSystem);
+    const frustum = make<Frustum>("Frustum");
+    const matrix = make<Matrix4>("Matrix4").fromArray(view.elements);
+    frustum.setFromProjectionMatrix(matrix, WebGPUCoordinateSystem);
+    const before = asked().length;
+    const answers = points.map(([x, y, z]) => {
+      const at = make<Vector3>("Vector3", x, y, z);
+      const to = make<Vector3>("Vector3", x + 1, y + 2, z + 1);
+      return [
+        frustum.intersectsSphere(make<Sphere>("Sphere", at, 1.5)),
+        frustum.intersectsBox(make<Box3>("Box3", at, to)),
+        frustum.containsPoint(at),
+      ];
+    });
+    expect(asked()).toHaveLength(before);
+    const expected = points.map(([x, y, z]) => {
+      const at = new Vector3(x, y, z);
+      return [
+        three.intersectsSphere(new Sphere(at, 1.5)),
+        three.intersectsBox(new Box3(at, new Vector3(x + 1, y + 2, z + 1))),
+        three.containsPoint(at),
+      ];
+    });
+    expect(answers).toEqual(expected);
+    expect(new Set(answers.map(([sphere]) => sphere)).size).toBe(2);
+    // Planes the engine copied from another frustum are the engine's to answer for.
+    frustum.copy(make<Frustum>("Frustum"));
+    frustum.containsPoint(make<Vector3>("Vector3"));
+    expect(calls.at(-1)).toBe("invoke containsPoint");
+  });
+
+  it("casts a ray at boxes and spheres without a crossing, as three does", () => {
+    const { asked, make } = setup();
+    const three = new Ray(new Vector3(0, 0, -30), new Vector3(0.1, 0.05, 1).normalize());
+    const ray = make<Ray>("Ray");
+    ray.origin.set(0, 0, -30);
+    ray.direction.set(three.direction.x, three.direction.y, three.direction.z);
+    const before = asked().length;
+    const list = (hit: Vector3 | null) => (hit === null ? null : [hit.x, hit.y, hit.z]);
+    const cast = (
+      caster: Ray,
+      vector: (x: number, y: number, z: number) => Vector3,
+      native: boolean,
+    ) =>
+      points.map(([x, y, z]) => {
+        const [min, max] = [vector(x / 4, y / 4, z), vector(x / 4 + 5, y / 4 + 5, z + 5)];
+        const box = native ? make<Box3>("Box3", min, max) : new Box3(min, max);
+        const ball = native ? make<Sphere>("Sphere", min, 4) : new Sphere(min, 4);
+        return [
+          list(caster.intersectBox(box, vector(0, 0, 0))),
+          caster.intersectsBox(box),
+          list(caster.intersectSphere(ball, vector(0, 0, 0))),
+          caster.intersectsSphere(ball),
+          list(caster.at(z, vector(0, 0, 0))),
+        ];
+      });
+    const answers = cast(ray, (x, y, z) => make<Vector3>("Vector3", x, y, z), true);
+    expect(asked()).toHaveLength(before);
+    expect(answers).toEqual(cast(three, (x, y, z) => new Vector3(x, y, z), false));
+    expect(new Set(answers.map(([, meets]) => meets)).size).toBe(2);
   });
 });

@@ -727,8 +727,8 @@ describe("BufferAttribute sync between the JS array and the engine, on the brows
 
   function facade() {
     const { runtime, matrices, instances, counts, writes } = engine();
-    const { classes } = defineBrowserClasses(registry, runtime, loadCatalog(REPO));
-    return { classes, matrices, instances, counts, writes };
+    const { classes, flush } = defineBrowserClasses(registry, runtime, loadCatalog(REPO));
+    return { classes, matrices, instances, counts, writes, flush };
   }
 
   function attributeClass(classes: Record<string, new (...args: never[]) => object>) {
@@ -760,10 +760,11 @@ describe("BufferAttribute sync between the JS array and the engine, on the brows
   });
 
   it("sends only the declared update ranges on needsUpdate, as three's upload does", () => {
-    const { classes, counts, writes } = facade();
+    const { classes, counts, writes, flush } = facade();
     const Attribute = attributeClass(classes);
     const a = new Attribute(new Float32Array(64), 4);
     a.needsUpdate = true; // the adopted array's first send, whole
+    flush(); // drawn once: its GPU copy exists
     const sent = counts.writes;
     const array = a.array;
     array.fill(3, 16, 32);
@@ -780,6 +781,31 @@ describe("BufferAttribute sync between the JS array and the engine, on the brows
     a.needsUpdate = true;
     expect(counts.writes - sent).toBe(16 + 64);
     expect(a.getX(0)).toBe(9);
+  });
+
+  it("sends the whole array until a draw, because a buffer's first upload ignores its ranges", () => {
+    const { classes, writes, flush } = facade();
+    const Attribute = attributeClass(classes);
+    const engineRow = (row: number) => {
+      const data = new Float32Array(16);
+      for (const { values, offset } of writes) data.set(values, offset);
+      return Array.from(data.slice(row * 4, row * 4 + 4));
+    };
+    // A table that grew: the owner declares the part it copied, then writes the new rows.
+    const grown = new Attribute(new Float32Array(16), 4);
+    grown.array.fill(1, 0, 4);
+    grown.addUpdateRange(0, 4);
+    grown.array.fill(2, 4, 8);
+    grown.needsUpdate = true;
+    expect([engineRow(0), engineRow(1)]).toEqual([new Array(4).fill(1), new Array(4).fill(2)]);
+    // Another row before the first draw, with the old range still declared.
+    grown.array.fill(3, 8, 12);
+    grown.needsUpdate = true;
+    expect(engineRow(2)).toEqual([3, 3, 3, 3]);
+    flush(); // the renderer's call before a draw: the GPU copy exists from here on
+    grown.array.fill(4, 12, 16);
+    grown.needsUpdate = true;
+    expect(engineRow(3)).toEqual([0, 0, 0, 0]);
   });
 
   it("still sends a direct array edit to the engine on needsUpdate", () => {
@@ -972,6 +998,22 @@ describe("BufferAttribute sync between the JS array and the engine, on the brows
     expect(uv.array[0]).toBe(before);
   });
 
+  it("moves no vertex data when a geometry gets another index", () => {
+    const { classes, counts } = facade();
+    const Geometry = classes.BufferGeometry as unknown as new () => IGeometry & {
+      setIndex(index: unknown): unknown;
+    };
+    const Attribute = attributeClass(classes);
+    const geometry = new Geometry();
+    const position = new Attribute(new Float32Array(300), 3);
+    geometry.setAttribute("position", position);
+    position.needsUpdate = true;
+    const { reads, writes } = counts;
+    geometry.setIndex(new Attribute(new Uint32Array(6), 1));
+    // Only the new index's own six numbers cross, not the 300 of the positions.
+    expect([counts.reads - reads, counts.writes - writes]).toEqual([0, 6]);
+  });
+
   // PRD-617: syncRange fails closed. A mutator's range comes from its own arguments, so a malformed
   // index is an error (not a silent read of element 0), and a provider that answers a required range
   // read short or not at all is a fault, never a silently stale shadow. A merely out-of-range index
@@ -1125,6 +1167,123 @@ describe("BufferAttribute sync between the JS array and the engine, on the brows
     mesh.computeBoundingSphere();
     expect(writes).toHaveLength(1);
     expect(writes[0]?.values.slice(28, 31)).toEqual([1, 0, 0]);
+  });
+
+  it("sends a read attribute array only to a call that can reach an attribute", () => {
+    const { classes, writes } = facade();
+    const { mesh } = instanced(classes);
+    const Attribute = attributeClass(classes) as unknown as new (
+      array: Float32Array,
+      itemSize: number,
+    ) => IAttribute;
+    const terrain = new Attribute(new Float32Array(9), 3);
+    const make = (name: string) =>
+      new (classes[name] as unknown as new () => Record<string, (...args: unknown[]) => unknown>)();
+    const [node, ray, box, camera, layers] = [
+      "Object3D",
+      "Ray",
+      "Box3",
+      "PerspectiveCamera",
+      "Layers",
+    ].map(make);
+    // A game reads the ground height, then moves an object or casts a bullet, hundreds of times a frame:
+    // each such call copied the whole terrain into the engine.
+    for (let query = 0; query < 3; query++) {
+      terrain.array[0] = query;
+      node?.updateWorldMatrix?.(true, false);
+      node?.rotateZ?.(1);
+      camera?.updateProjectionMatrix?.();
+      ray?.intersectsBox?.(box);
+      layers?.set?.(1);
+    }
+    expect(writes).toEqual([]);
+    // The edit still reaches the engine before a call that can read it, once.
+    mesh.computeBoundingSphere();
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.values[0]).toBe(2);
+  });
+
+  it("keeps an instance count in JS and sends it once, before the next engine call", () => {
+    const { runtime } = engine();
+    const counts: EngineValue[] = [];
+    const set = runtime.set.bind(runtime);
+    runtime.set = (self, name, value) => {
+      if (name === "count") counts.push(value);
+      set(self, name, value);
+    };
+    const { classes, flush } = defineBrowserClasses(registry, runtime, loadCatalog(REPO));
+    const { mesh, translation } = instanced(classes);
+    const batch = mesh as typeof mesh & { count: number };
+    // A particle pool: `mesh.setMatrixAt(mesh.count++, matrix)`, thousands of times a frame.
+    batch.count = 0;
+    batch.setMatrixAt(batch.count++, translation(1, 0, 0));
+    batch.setMatrixAt(batch.count++, translation(2, 0, 0));
+    expect(batch.count).toBe(2);
+    expect(counts).toEqual([]);
+    batch.computeBoundingSphere();
+    expect(counts).toEqual([2]);
+    // The renderer draws through no wrapper method, so it flushes by name.
+    batch.count = 1;
+    flush();
+    flush();
+    expect(counts).toEqual([2, 1]);
+    // A count the engine refuses still reaches the engine.
+    batch.count = -1;
+    expect(counts).toEqual([2, 1, -1]);
+  });
+
+  it("writes whole items into the attribute's array and sends one range, not one call an item", () => {
+    const { runtime, writes } = engine();
+    const calls: string[] = [];
+    const invoke = runtime.invoke.bind(runtime);
+    runtime.invoke = (self, method, args) => {
+      calls.push(method);
+      return invoke(self, method, args);
+    };
+    const { classes, flush } = defineBrowserClasses(registry, runtime, loadCatalog(REPO));
+    const Instanced = classes.InstancedBufferAttribute as unknown as new (
+      array: Float32Array,
+      itemSize: number,
+    ) => IAttribute & { setXYZW(i: number, x: number, y: number, z: number, w: number): unknown };
+    const frames = new Instanced(new Float32Array(16), 4);
+    flush(); // the adopted array's first send
+    writes.length = 0;
+    expect(frames.setXYZW(1, 1, 2, 3, 4)).toBe(frames);
+    frames.setXYZW(2, 5, 6, 7, 8);
+    expect(calls).not.toContain("setXYZW");
+    expect(writes).toEqual([]);
+    expect(frames.getX(2)).toBe(5);
+    flush();
+    expect(writes.map(({ offset, values }) => ({ offset, values }))).toEqual([
+      { offset: 4, values: [1, 2, 3, 4, 5, 6, 7, 8] },
+    ]);
+    // Past the end, and a fraction: the engine's own no-op and refusal.
+    frames.setXYZW(4, 1, 1, 1, 1);
+    expect(calls).toContain("setXYZW");
+  });
+
+  it("reads a geometry's construction parameters from the engine once", () => {
+    const { runtime } = engine();
+    let reads = 0;
+    const get = runtime.get.bind(runtime);
+    runtime.get = (self, name) => {
+      if (name !== "parameters") return get(self, name);
+      reads += 1;
+      return { widthSegments: 4 };
+    };
+    const { classes } = defineBrowserClasses(registry, runtime, loadCatalog(REPO));
+    const plane = new (
+      classes.PlaneGeometry as unknown as new () => {
+        parameters: { widthSegments: number };
+        copy(source: object): object;
+      }
+    )();
+    expect(plane.parameters.widthSegments).toBe(4);
+    expect(plane.parameters).toBe(plane.parameters);
+    expect(reads).toBe(1);
+    plane.copy(plane);
+    void plane.parameters;
+    expect(reads).toBe(2);
   });
 
   it("writes setColorAt into the instance colours once the engine made them (PRD-860)", () => {

@@ -841,11 +841,11 @@ export function filmicToneMappingNode(
  * The curve each renderer's library already holds, by its options.
  *
  * `createRenderer` installs Unreal's curve as the default and a `WorldEnvironment` installs it again
- * for `tonemapMode: "filmic"`, so the same curve reaches the same library twice. r187's
+ * for `tonemapMode: "filmic"`, so the same curve reaches the same library twice. three's
  * `NodeLibrary.addType` keeps the first registration and warns `Redefinition of node 5` for the
  * second (src/renderers/common/nodes/NodeLibrary.js:158). Registering each curve once per library
- * leaves the frame identical and the console clean; a *different* curve still registers (and still
- * warns), because three keeps whichever came first.
+ * leaves the frame identical and the console clean; a *different* curve, a game's own grade, replaces
+ * the one before it, because three would keep whichever came first.
  */
 const installedCurves = new WeakMap<object, string>();
 
@@ -858,11 +858,18 @@ export function installFilmicToneMapping(
   c: IFilmicCurve = FILMIC_CURVE,
   grade: IColorGrade = COLOR_GRADE,
 ): number | undefined {
-  const library = (raw as { library?: { addToneMapping?(node: unknown, mode: number): void } })
-    .library;
+  const library = (
+    raw as {
+      library?: {
+        addToneMapping?(node: unknown, mode: number): void;
+        toneMappingNodes?: Map<number, unknown>;
+      };
+    }
+  ).library;
   if (library?.addToneMapping === undefined) return undefined;
   const curve = JSON.stringify([c, grade]);
   if (installedCurves.get(library) !== curve) {
+    library.toneMappingNodes?.delete(CustomToneMapping);
     library.addToneMapping(filmicToneMappingNode(c, grade), CustomToneMapping);
     installedCurves.set(library, curve);
   }

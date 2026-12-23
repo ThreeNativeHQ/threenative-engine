@@ -1007,8 +1007,16 @@ Renderer::BackgroundCube& Renderer::backgroundCube(const Texture& texture) {
     return cube;
 }
 
+void Renderer::dropMainBlocks() {
+    for (auto& blocks : mainBlocks_) {
+        for (ShadowBundle& block : blocks) wgpuRenderBundleRelease(block.bundle);
+        blocks.clear();
+    }
+}
+
 void Renderer::dropBundles() {
     fastQuad_.valid = false;
+    dropMainBlocks();
     for (WGPURenderBundle* bundle :
          {&mainBundle_, &prepassBundle_, &prepassTailBundle_, &tailBundle_, &viewportBundle_, &auxBundle_, &velocityBundle_, &mainDelta_, &auxDelta_, &velocityDelta_,
           &auxTail_, &velocityTail_}) {

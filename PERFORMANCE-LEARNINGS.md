@@ -1584,3 +1584,16 @@ no COOP/COEP); that lane is open.
   - Compare arms inside one process, alternating every 60 frames and dropping the first 6. It gave a consistent sign at load 30-77, where paired processes swung from `0.78x` to `1.50x`.
   - Cycles and instructions per frame are not a proxy: one binary read `37.9` and `58.0` Mcycles as the host load changed, and spin waits inflate instructions.
   - The `particles` phase is mostly a join, so split it into render wait, GPU wait and dispatch before you optimize it.
+
+### 2026-12-23 — Web engine in a large first-person game: fewer draws, kept bundles, a quiet scene graph — KEEP
+
+- Setup: threaded Wasm on an RTX 2080, 1440x810, uncapped headed Chrome, 62 rigs, about 500 draws and 3,000 visible objects. Three scenes (open ground, walking, fortification). Host shared with other work, load 4-6, GPU clock recorded per scene.
+- Result: `144 / 124 / 132 FPS` against `58 / 54 / 52` for the same game on three.js r188, measured one after the other. GPU `2.8-3.0 ms`, so the main thread is the limit.
+- Instance partitions (`instanced-batch-lod.ts`): `sqrt(count)` leaves made 127 cells and 131 live draws for 38 sets, 2 cells for a set of 4. A floor of 64 instances on the engine, which culls per instance on the GPU, makes 52 cells and 55 live draws. `108 / 97 / 110 -> 119-136 FPS`. Plain three.js keeps the old split: it can only cull whole partitions.
+- Fire-and-forget sounds (`audio.ts`): each world-point cue added and removed a scene node, about 23 changes a second in a gunfight. Each one moves `Object3D::hierarchyVersion()`, and that drops the projected-cull walk, the batching decision, the shadow light list and the mixers' observed poses. Voices now stay parked in the scene. `119-136 -> 123-153 FPS`.
+- Main pass bundles: only the blocks whose draws changed record again, and held blocks compare in place.
+- `prepare` split on that scene (ms): plan `0.85`, storage and rest `0.50`, uniforms `0.31`, instances `0.12`, everything else below `0.07`. The plan is per draw, so a draw removed pays in every stage.
+- Lessons:
+  - Count scene-graph changes during play before you optimize a walk. A cached walk that shows in a profile means that something moves its version.
+  - A rate below the cap does not show which side is the limit. Read GPU time, main-thread time and the GPU clock together.
+  - A new Wasm build with an old cached loader falls back to three.js in silence. Refuse a measurement whose page reports `TN_ENGINE_FALLBACK`.

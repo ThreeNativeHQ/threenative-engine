@@ -471,8 +471,11 @@ BufferStore* RenderDatabase::floatStore(const BufferAttribute& attribute) {
         for (uint64_t i = 0; i < attribute.count(); ++i)
             for (int c = 0; c < attribute.itemSize; ++c)
                 values.push_back(static_cast<float>(attribute.getComponent(i, c)));
-        copy.store = std::make_shared<BufferStore>(Scalar::F32, items);
+        // Written in place: records and draws hold this store's raw pointer until their geometry revision moves.
+        if (!copy.store) copy.store = std::make_shared<BufferStore>(Scalar::F32, items);
+        if (!copy.store->resize(items)) throw std::runtime_error("TN_NATIVE_CONVERTED_ATTRIBUTE_LEASED");
         copy.store->write(0, values.data(), values.size() * sizeof(float));
+        copy.store->needsUpdate();
         copy.version = attribute.version();
         copy.source = attribute.store;
     }
@@ -1066,6 +1069,36 @@ bool RenderDatabase::rigCastsShadow(Object3D& object) {
     return inside();
 }
 
+template <class Build>
+DirectLight::Shadow RenderDatabase::shadowOnPolicy(const Light& light, LightShadow& shadow, uint32_t layersMask, Frustum* frustum,
+                                                   Build&& build) {
+    // A virtual map plans its own pages from the live light.
+    if (shadow.autoUpdate || shadow.virtualShadow) {
+        requestedShadows_.erase(light.id());
+        return build(frustum);
+    }
+    static std::atomic<uint64_t> requests{0};
+    auto [held, first] = requestedShadows_.try_emplace(light.id());
+    RequestedShadow& kept = held->second;
+    if (first || shadow.needsUpdate) {
+        kept.shadow = build(&kept.frustum);
+        kept.shadow.request = ++requests;
+        if (!compiling_) shadow.needsUpdate = false;  // a warm-up draws no map: the request is the frame's
+    }
+    if (frustum) *frustum = kept.frustum;
+    // The map keeps the light it was drawn from; how a receiver reads it stays live.
+    DirectLight::Shadow out = kept.shadow;
+    out.bias = shadow.bias;
+    out.normalBias = shadow.normalBias;
+    out.radius = shadow.radius;
+    out.intensity = shadow.intensity;
+    out.sourceRadiusFilter = shadow.sourceRadiusFilter;
+    out.width = static_cast<uint32_t>(shadow.mapSize.x);
+    out.height = static_cast<uint32_t>(shadow.mapSize.y);
+    out.layersMask = layersMask;
+    return out;
+}
+
 void RenderDatabase::collectShadowFrustums(Object3D& root, const Camera& mainCamera) {
     shadowFrustums_.clear();
     virtualControls_.clear();
@@ -1103,7 +1136,7 @@ void RenderDatabase::collectShadowFrustums(Object3D& root, const Camera& mainCam
                 const auto from = worldPosition(l), to = worldPosition(*l.target);
                 Frustum f;
                 const uint32_t mask = effectiveShadowLayersMask(*l.shadow.camera, mainCamera);
-                shadowByLight_[&l] = shadowOf(l.shadow, from, to, mask, &f);
+                shadowByLight_[&l] = shadowOnPolicy(l, l.shadow, mask, &f, [&](Frustum* out) { return shadowOf(l.shadow, from, to, mask, out); });
                 shadowFrustums_.push_back({f, mask});
                 if (l.shadow.virtualShadow && l.shadow.virtualShadow->control) {
                     const shadows::AtlasControl* control = l.shadow.virtualShadow->control.get();
@@ -1123,7 +1156,7 @@ void RenderDatabase::collectShadowFrustums(Object3D& root, const Camera& mainCam
                 const auto from = worldPosition(l), to = worldPosition(*l.target);
                 Frustum f;
                 const uint32_t mask = effectiveShadowLayersMask(shadowCamera, mainCamera);
-                shadowByLight_[&l] = shadowOf(l.shadow, from, to, mask, &f);
+                shadowByLight_[&l] = shadowOnPolicy(l, l.shadow, mask, &f, [&](Frustum* out) { return shadowOf(l.shadow, from, to, mask, out); });
                 shadowFrustums_.push_back({f, mask});
             }
         } else if (type == "PointLight") {
@@ -1160,6 +1193,87 @@ void RenderDatabase::projectGroups(const Mesh& mesh, const Camera& camera, std::
         part->setRenderOrder(mesh.renderOrder());
         part->setLayerMask(mesh.layers().mask);
         project(*part, camera, items, lights, false, false, nullptr, true, false, excluded);
+    }
+}
+
+/** One light's term this render. `inScene`: every material sums it; otherwise only a material whose lightsNode lists it. */
+void RenderDatabase::collectLight(Object3D& object, const Camera& camera, LightState& lights, bool inScene) {
+    const std::string_view type = object.type();
+    if (type == "AmbientLight") {
+        const auto& l = static_cast<const AmbientLight&>(object);
+        if (inScene)
+            for (int c = 0; c < 3; ++c)
+                lights.ambient[c] += scaled(l.color, l.intensity)[c];
+        lights.ambients.emplace_back(object.id(), scaled(l.color, l.intensity));
+    } else if (type == "DirectionalLight") {
+        auto& l = static_cast<DirectionalLight&>(object); // its shadow camera moves, as three's does
+        // three reads light.target.matrixWorld as it stands: only a scene traversal refreshes it, so a target
+        // outside the scene stays where its matrix last was (the origin) whatever its position says.
+        const auto from = worldPosition(l), to = worldPosition(*l.target);
+        direct_.emplace_back(object.id(), DirectLight::directional(normalized({from[0] - to[0], from[1] - to[1], from[2] - to[2]}),
+                                                                  scaled(l.color, l.intensity)));
+        if (shadowMapEnabled && l.castShadow()) {
+            const auto it = shadowByLight_.find(&l);
+            direct_.back().second.shadow = it != shadowByLight_.end() ? it->second : shadowOnPolicy(l, l.shadow, effectiveShadowLayersMask(*l.shadow.camera, camera), nullptr, [&](Frustum* out) {
+                return shadowOf(l.shadow, from, to, effectiveShadowLayersMask(*l.shadow.camera, camera), out);
+            });
+        }
+    } else if (type == "PointLight") {
+        auto& l = static_cast<PointLight&>(object); // its shadow camera moves, as three's does
+        DirectLight d;
+        d.kind = DirectLight::Kind::Point;
+        d.color = scaled(l.color, l.intensity);
+        d.position = worldPosition(l);
+        d.distance = l.distance;
+        d.decay = l.decay;
+        d.sourceRadius = l.sourceRadius;
+        if (shadowMapEnabled && l.castShadow())
+            d.shadow = shadowOnPolicy(l, l.shadow, effectiveShadowLayersMask(*l.shadow.camera, camera), nullptr, [&](Frustum*) {
+                return pointShadowOf(l.shadow, d.position, l.distance, effectiveShadowLayersMask(*l.shadow.camera, camera));
+            });
+        direct_.emplace_back(object.id(), d);
+    } else if (type == "SpotLight") {
+        // SpotLightNode.update: coneCos = cos(angle), penumbraCos = cos(angle * (1 - penumbra)); the
+        // axis is lightTargetDirection, from the target to the light.
+        auto& l = static_cast<SpotLight&>(object); // its shadow camera moves, as three's does
+        DirectLight d;
+        d.kind = DirectLight::Kind::Spot;
+        d.color = scaled(l.color, l.intensity);
+        d.position = worldPosition(l);
+        const auto to = worldPosition(*l.target);
+        d.direction = normalized({d.position[0] - to[0], d.position[1] - to[1], d.position[2] - to[2]});
+        d.distance = l.distance;
+        d.decay = l.decay;
+        d.sourceRadius = l.sourceRadius;
+        d.coneCos = std::cos(l.angle);
+        d.penumbraCos = std::cos(l.angle * (1 - l.penumbra));
+        if (shadowMapEnabled && l.castShadow()) {
+            const auto it = shadowByLight_.find(&l);
+            if (it != shadowByLight_.end()) {
+                d.shadow = it->second;
+            } else {
+                // SpotLightShadow.updateMatrices: the camera's fov covers the cone (times focus), its
+                // aspect is the map's, and its far is the light's distance when it has one.
+                auto& shadowCamera = static_cast<PerspectiveCamera&>(*l.shadow.camera);
+                shadowCamera.fov = kRadToDeg * 2 * l.angle * l.shadow.focus;
+                shadowCamera.aspect = (l.shadow.mapSize.x / l.shadow.mapSize.y) * l.shadow.aspect;
+                shadowCamera.far = l.distance != 0 ? l.distance : shadowCamera.far;
+                d.shadow = shadowOnPolicy(l, l.shadow, effectiveShadowLayersMask(*l.shadow.camera, camera), nullptr, [&](Frustum* out) {
+                    return shadowOf(l.shadow, d.position, to, effectiveShadowLayersMask(*l.shadow.camera, camera), out);
+                });
+            }
+        }
+        direct_.emplace_back(object.id(), d);
+    } else if (type == "HemisphereLight") {
+        const auto& l = static_cast<const HemisphereLight&>(object);
+        lights.hemispheres.push_back({object.id(), scaled(l.color, l.intensity), scaled(l.groundColor, l.intensity),
+                                      normalized(worldPosition(l))});
+        if (inScene && hemisphere_++ == 0) {
+            const auto& drawn = lights.hemispheres.back();
+            lights.hemisphereSky = drawn.sky;
+            lights.hemisphereGround = drawn.ground;
+            lights.hemisphereUp = drawn.up;
+        }
     }
 }
 
@@ -1486,72 +1600,8 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
             for (const auto& batch : static_cast<BatchedMesh&>(object).drawBatches())
                 project(*batch, camera, items, lights, false, false, nullptr, false);
             cullExempt_ = false;
-        } else if (mainPass && type == "AmbientLight") {
-            const auto& l = static_cast<const AmbientLight&>(object);
-            for (int c = 0; c < 3; ++c)
-                lights.ambient[c] += scaled(l.color, l.intensity)[c];
-            lights.ambients.emplace_back(object.id(), scaled(l.color, l.intensity));
-        } else if (mainPass && type == "DirectionalLight") {
-            auto& l = static_cast<DirectionalLight&>(object); // its shadow camera moves, as three's does
-            // three reads light.target.matrixWorld as it stands: only a scene traversal refreshes it, so a target
-            // outside the scene stays where its matrix last was (the origin) whatever its position says.
-            const auto from = worldPosition(l), to = worldPosition(*l.target);
-            direct_.emplace_back(object.id(), DirectLight::directional(normalized({from[0] - to[0], from[1] - to[1], from[2] - to[2]}),
-                                                                      scaled(l.color, l.intensity)));
-            if (shadowMapEnabled && l.castShadow()) {
-                const auto it = shadowByLight_.find(&l);
-                direct_.back().second.shadow = it != shadowByLight_.end() ? it->second : shadowOf(l.shadow, from, to, effectiveShadowLayersMask(*l.shadow.camera, camera));
-            }
-        } else if (mainPass && type == "PointLight") {
-            auto& l = static_cast<PointLight&>(object); // its shadow camera moves, as three's does
-            DirectLight d;
-            d.kind = DirectLight::Kind::Point;
-            d.color = scaled(l.color, l.intensity);
-            d.position = worldPosition(l);
-            d.distance = l.distance;
-            d.decay = l.decay;
-            d.sourceRadius = l.sourceRadius;
-            if (shadowMapEnabled && l.castShadow())
-                d.shadow = pointShadowOf(l.shadow, d.position, l.distance, effectiveShadowLayersMask(*l.shadow.camera, camera));
-            direct_.emplace_back(object.id(), d);
-        } else if (mainPass && type == "SpotLight") {
-            // SpotLightNode.update: coneCos = cos(angle), penumbraCos = cos(angle * (1 - penumbra)); the
-            // axis is lightTargetDirection, from the target to the light.
-            auto& l = static_cast<SpotLight&>(object); // its shadow camera moves, as three's does
-            DirectLight d;
-            d.kind = DirectLight::Kind::Spot;
-            d.color = scaled(l.color, l.intensity);
-            d.position = worldPosition(l);
-            const auto to = worldPosition(*l.target);
-            d.direction = normalized({d.position[0] - to[0], d.position[1] - to[1], d.position[2] - to[2]});
-            d.distance = l.distance;
-            d.decay = l.decay;
-            d.sourceRadius = l.sourceRadius;
-            d.coneCos = std::cos(l.angle);
-            d.penumbraCos = std::cos(l.angle * (1 - l.penumbra));
-            if (shadowMapEnabled && l.castShadow()) {
-                const auto it = shadowByLight_.find(&l);
-                if (it != shadowByLight_.end()) {
-                    d.shadow = it->second;
-                } else {
-                    // SpotLightShadow.updateMatrices: the camera's fov covers the cone (times focus), its
-                    // aspect is the map's, and its far is the light's distance when it has one.
-                    auto& shadowCamera = static_cast<PerspectiveCamera&>(*l.shadow.camera);
-                    shadowCamera.fov = kRadToDeg * 2 * l.angle * l.shadow.focus;
-                    shadowCamera.aspect = (l.shadow.mapSize.x / l.shadow.mapSize.y) * l.shadow.aspect;
-                    shadowCamera.far = l.distance != 0 ? l.distance : shadowCamera.far;
-                    d.shadow = shadowOf(l.shadow, d.position, to, effectiveShadowLayersMask(*l.shadow.camera, camera));
-                }
-            }
-            direct_.emplace_back(object.id(), d);
-        } else if (mainPass && type == "HemisphereLight") {
-            const auto& l = static_cast<const HemisphereLight&>(object);
-            if (hemisphere_++ == 0) {
-                lights.hemisphereSky = scaled(l.color, l.intensity);
-                lights.hemisphereGround = scaled(l.groundColor, l.intensity);
-                lights.hemisphereUp = normalized(worldPosition(l));
-                lights.hemisphereId = object.id();
-            }
+        } else if (mainPass) {
+            collectLight(object, camera, lights, true);
         }
     } else if (!lightsOnly && cached && cached->meshId == object.id()) {
         markSeen(*cached); // flat records also survive another camera's layer mask
@@ -2507,6 +2557,28 @@ const std::vector<DrawItem>& RenderDatabase::prepare(Object3D& scene, Camera& ca
         project(*targetScene, camera, items, lights, false, false, nullptr, false, true, &scene);
     const auto projected = profiling ? Clock::now() : Clock::time_point{};
     // three's LightsNode sorts its lights by id; the direct terms are summed in that order.
+    std::stable_sort(direct_.begin(), direct_.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (const auto& [id, light] : direct_) { lights.direct.push_back(light); lights.direct.back().id = id; }
+    lights.sceneDirect = lights.direct.size();
+    // NodeMaterial.lightsNode sums the lights it lists wherever they live, a first-person rig's outside the scene too.
+    // They follow the scene's own, so a rig that comes or goes moves no other program's light layout.
+    direct_.clear();
+    std::vector<uint64_t> collected;
+    const auto collectListed = [&](const shader::graph::Node& listed) {
+        if (!listed) return;
+        for (const auto& entry : listed->args) {
+            auto& light = *static_cast<Light*>(const_cast<void*>(entry->object.get()));  // its shadow camera moves
+            const uint64_t id = light.id();
+            const auto has = [id](const auto& list, auto key) { return std::any_of(list.begin(), list.end(), [&](const auto& l) { return key(l) == id; }); };
+            if (has(collected, [](uint64_t seen) { return seen; }) || has(lights.direct, [](const auto& l) { return l.id; }) ||
+                has(lights.ambients, [](const auto& l) { return l.first; }) || has(lights.hemispheres, [](const auto& l) { return l.id; }))
+                continue;
+            collected.push_back(id);
+            collectLight(light, camera, lights, false);
+        }
+    };
+    for (const DrawItem& item : items) if (item.nodes) collectListed(item.nodes->lightsNode);
+    for (const auto& member : batchMeshes_) if (member.mesh->material) collectListed(member.mesh->material->nodes.lightsNode);
     std::stable_sort(direct_.begin(), direct_.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     for (const auto& [id, light] : direct_) { lights.direct.push_back(light); lights.direct.back().id = id; }
     // Callbacks may detach members or edit their transforms. Snapshot their draws before invoking
