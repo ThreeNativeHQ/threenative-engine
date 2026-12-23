@@ -9613,6 +9613,42 @@
     {
       "aliases": [],
       "constraints": [
+        "The stock plume is 6.7 m long and 3.1 m wide. Use `size` to fit the nozzle.",
+        "It blends over the scene behind it. Geometry inside the plume does not cut into the gas.",
+        "`ctx.add(jet)` drives the clock. Without `ctx`, call `jet.update(seconds)` each frame."
+      ],
+      "example": "const jet = ctx.add(createAfterburner({ size: 0.6 })); jet.rotation.x = Math.PI / 2;",
+      "importPath": "@threenative/core/vfx",
+      "kind": "function",
+      "overrides": [
+        "palette, color, amount, size, lifetime, seed, pressure, groundY, quality, light, coldStart"
+      ],
+      "package": "@threenative/core",
+      "members": [
+        "overrides.palette?: IFirePalette",
+        "overrides.pressure?: number",
+        "overrides.groundY?: number",
+        "overrides.quality?: VolumeQuality",
+        "overrides.light?: boolean",
+        "overrides.coldStart?: boolean",
+        "overrides.seed?: number",
+        "overrides.amount?: number",
+        "overrides.color?: ColorRepresentation",
+        "overrides.size?: number",
+        "overrides.lifetime?: number"
+      ],
+      "signature": "export function createAfterburner(overrides: IExhaustOverrides = { … }",
+      "situations": [
+        "a fighter jet afterburner or a turbine exhaust with visible shock diamonds",
+        "a hover engine, a jet pack or a boost flame behind a vehicle"
+      ],
+      "summary": "A jet engine afterburner: a shock diamond train inside a violet-blue shear layer that opens into the wake, along the local +Y axis.",
+      "supersedes": [],
+      "symbol": "createAfterburner"
+    },
+    {
+      "aliases": [],
+      "constraints": [
         "every colour, size, count and timing is a named override on the call",
         "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
       ],
@@ -9661,6 +9697,7 @@
     {
       "aliases": [],
       "constraints": [
+        "It is a sprite. For a fire that the player sees up close, use the volume `createWoodFire`.",
         "every colour, size, count and timing is a named override on the call",
         "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
       ],
@@ -9887,6 +9924,7 @@
     {
       "aliases": [],
       "constraints": [
+        "It is a sprite. For a fire that the player sees up close, use the volume `createWoodFire`.",
         "every colour, size, count and timing is a named override on the call",
         "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
       ],
@@ -9903,7 +9941,10 @@
         "overrides.lifetime?: number"
       ],
       "signature": "export function createFire(overrides: IVfxOverrides = { … }",
-      "situations": ["a campfire, torch or brazier flame", "a burning object that keeps burning"],
+      "situations": [
+        "many small or distant campfires, torches or brazier flames",
+        "a burning object that keeps burning"
+      ],
       "summary": "A steady flame that licks upward from one point.",
       "supersedes": [],
       "symbol": "createFire"
@@ -9935,6 +9976,45 @@
     {
       "aliases": [],
       "constraints": [
+        "The stock dragon jet is 6.7 m long. Use `size` to fit the mouth.",
+        "`ctx.add(jet)` drives the clock. Without `ctx`, call `jet.update(seconds)` each frame."
+      ],
+      "example": "const breath = ctx.add(createFireJet({ preset: \"dragon\", coldStart: true })); breath.rotation.x = -Math.PI / 2;",
+      "importPath": "@threenative/core/vfx",
+      "kind": "function",
+      "overrides": [
+        "preset, pulse, ports, capacity, wind, palette, color, amount, size, lifetime, seed, quality, light, coldStart"
+      ],
+      "package": "@threenative/core",
+      "members": [
+        "overrides.preset?: FireJetPreset",
+        "overrides.pulse?: boolean",
+        "overrides.palette?: IFirePalette",
+        "overrides.ports?: readonly IFirePort[]",
+        "overrides.capacity?: number",
+        "overrides.wind?: Vec2",
+        "overrides.quality?: VolumeQuality",
+        "overrides.light?: boolean",
+        "overrides.coldStart?: boolean",
+        "overrides.seed?: number",
+        "overrides.amount?: number",
+        "overrides.color?: ColorRepresentation",
+        "overrides.size?: number",
+        "overrides.lifetime?: number"
+      ],
+      "signature": "export function createFireJet(overrides: IFireJetOverrides = { … }",
+      "situations": [
+        "a dragon breathing fire, a flamethrower or a fire trap",
+        "a hot air balloon burner blast"
+      ],
+      "summary": "A pressurised volumetric fire jet: torn sheets that entrain air along the core, and a valve whose pulses travel up the column. The jet runs along local +Y. Rotate the object to point it.",
+      "supersedes": [],
+      "symbol": "createFireJet"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "It is a sprite. For a fire that the player sees up close, use the volume `createWoodFire`.",
         "every colour, size, count and timing is a named override on the call",
         "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
       ],
@@ -10007,6 +10087,42 @@
     {
       "aliases": [],
       "constraints": [
+        "The stock ring is 84 mm wide. Pass `ports` for another layout and `size` for another scale.",
+        "`ctx.add(burner)` drives the clock. Without `ctx`, call `burner.update(seconds)` each frame."
+      ],
+      "example": "const burner = ctx.add(createGasBurner({ coldStart: true, amount: 0.8 }));",
+      "importPath": "@threenative/core/vfx",
+      "kind": "function",
+      "overrides": [
+        "ports, capacity, palette, color, amount, size, lifetime, seed, quality, light, coldStart"
+      ],
+      "package": "@threenative/core",
+      "members": [
+        "overrides.palette?: IFirePalette",
+        "overrides.ports?: readonly IFirePort[]",
+        "overrides.capacity?: number",
+        "overrides.wind?: Vec2",
+        "overrides.quality?: VolumeQuality",
+        "overrides.light?: boolean",
+        "overrides.coldStart?: boolean",
+        "overrides.seed?: number",
+        "overrides.amount?: number",
+        "overrides.color?: ColorRepresentation",
+        "overrides.size?: number",
+        "overrides.lifetime?: number"
+      ],
+      "signature": "export function createGasBurner(overrides: IFlameOverrides = { … }",
+      "situations": [
+        "a kitchen gas stove burner or a camping stove ring",
+        "a row of blue pilot or laboratory burner flames"
+      ],
+      "summary": "A blue gas burner: 28 premixed jets that bend outward from a ring, each with a sharp primary cone, and an ignition that runs around the ring from the igniter.",
+      "supersedes": [],
+      "symbol": "createGasBurner"
+    },
+    {
+      "aliases": [],
+      "constraints": [
         "every colour, size, count and timing is a named override on the call",
         "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
       ],
@@ -10027,6 +10143,41 @@
       "summary": "Low mist that drifts along the floor.",
       "supersedes": [],
       "symbol": "createGroundMist"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "The stock plume is 2.7 m long for a 48 cm thruster. Use `size` for another scale.",
+        "`ctx.add(thruster)` drives the clock. Without `ctx`, call `thruster.update(seconds)` each frame."
+      ],
+      "example": "const ion = createHallThruster({ amount: 0.8 }); satellite.add(ion);",
+      "importPath": "@threenative/core/vfx",
+      "kind": "function",
+      "overrides": [
+        "palette, color, amount, size, lifetime, seed, pressure, groundY, quality, light, coldStart"
+      ],
+      "package": "@threenative/core",
+      "members": [
+        "overrides.palette?: IFirePalette",
+        "overrides.pressure?: number",
+        "overrides.groundY?: number",
+        "overrides.quality?: VolumeQuality",
+        "overrides.light?: boolean",
+        "overrides.coldStart?: boolean",
+        "overrides.seed?: number",
+        "overrides.amount?: number",
+        "overrides.color?: ColorRepresentation",
+        "overrides.size?: number",
+        "overrides.lifetime?: number"
+      ],
+      "signature": "export function createHallThruster(overrides: IExhaustOverrides = { … }",
+      "situations": [
+        "an ion drive, an electric thruster or a satellite engine",
+        "a quiet blue ring glow for a sci-fi engine"
+      ],
+      "summary": "A Hall effect ion thruster: a rotating ring discharge, a narrow blue beam and a small cathode jet.",
+      "supersedes": [],
+      "symbol": "createHallThruster"
     },
     {
       "aliases": [],
@@ -10227,6 +10378,39 @@
     {
       "aliases": [],
       "constraints": [
+        "The stock bed is about 80 m long and 60 m wide, with a stream 3 m wide. Use `size` to scale it.",
+        "The surface lights itself. Scene lights do not change it, and it adds no light. Read `radiance` for a light.",
+        "The bed moves on the CPU. Use one `medium` bed per view, or `quality: \"low\"` for a distant one.",
+        "`ctx.add(lava)` drives the clock. Without `ctx`, call `lava.update(seconds)` each frame."
+      ],
+      "example": "const lava = ctx.add(createLavaFlow()); if (lava.sample(x, z).stream > 0) player.burn();",
+      "importPath": "@threenative/core/vfx",
+      "kind": "function",
+      "overrides": ["amount, color, size, lifetime, seed, heat, cooling, spatter, quality"],
+      "package": "@threenative/core",
+      "members": [
+        "overrides.heat?: number",
+        "overrides.cooling?: number",
+        "overrides.spatter?: number",
+        "overrides.quality?: VolumeQuality",
+        "overrides.seed?: number",
+        "overrides.amount?: number",
+        "overrides.color?: ColorRepresentation",
+        "overrides.size?: number",
+        "overrides.lifetime?: number"
+      ],
+      "signature": "export function createLavaFlow(overrides: ILavaOverrides = { … }",
+      "situations": [
+        "a lava river or a lava flow down a volcano slope",
+        "lava that cools into rock after rain or a quench, and melts again"
+      ],
+      "summary": "A lava stream in a rocky channel: plates of skin that tear along the banks, two rapids, broken basalt levees, and one heat state that glows, crusts over and freezes. It flows along local Z.",
+      "supersedes": [],
+      "symbol": "createLavaFlow"
+    },
+    {
+      "aliases": [],
+      "constraints": [
         "every colour, size, count and timing is a named override on the call",
         "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
       ],
@@ -10398,6 +10582,74 @@
     {
       "aliases": [],
       "constraints": [
+        "The stock pool is about 7 m wide inside a 40 m bed. Use `size` to scale it.",
+        "The surface lights itself. Scene lights do not change it, and it adds no light. Read `radiance` for a light.",
+        "The bed moves on the CPU. Use one `medium` bed per view, or `quality: \"low\"` for a distant one.",
+        "`ctx.add(pool)` drives the clock. Without `ctx`, call `pool.update(seconds)` each frame."
+      ],
+      "example": "const pool = ctx.add(createMagmaPool({ size: 2 })); pool.extinguish(0.4);",
+      "importPath": "@threenative/core/vfx",
+      "kind": "function",
+      "overrides": ["amount, color, size, lifetime, seed, heat, cooling, spatter, quality"],
+      "package": "@threenative/core",
+      "members": [
+        "overrides.heat?: number",
+        "overrides.cooling?: number",
+        "overrides.spatter?: number",
+        "overrides.quality?: VolumeQuality",
+        "overrides.seed?: number",
+        "overrides.amount?: number",
+        "overrides.color?: ColorRepresentation",
+        "overrides.size?: number",
+        "overrides.lifetime?: number"
+      ],
+      "signature": "export function createMagmaPool(overrides: ILavaOverrides = { … }",
+      "situations": [
+        "a volcano crater, a lava lake or a magma pit in a cave or a boss arena",
+        "bubbling lava that spits drops"
+      ],
+      "summary": "A magma pool inside a basalt shore: three upwellings that swell, burst and throw spatter, with a cracked crust that circulates between them.",
+      "supersedes": [],
+      "symbol": "createMagmaPool"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "The stock plume is 7.6 m long. Use `size` to fit the nozzle. Rotate the object to aim it.",
+        "`ctx.add(jet)` drives the clock. Without `ctx`, call `jet.update(seconds)` each frame."
+      ],
+      "example": "const engine = ctx.add(createMethaloxExhaust({ groundY: 0 })); engine.rotation.x = Math.PI; engine.set({ pressure: 0.3 });",
+      "importPath": "@threenative/core/vfx",
+      "kind": "function",
+      "overrides": [
+        "palette, color, amount, size, lifetime, seed, pressure, groundY, quality, light, coldStart"
+      ],
+      "package": "@threenative/core",
+      "members": [
+        "overrides.palette?: IFirePalette",
+        "overrides.pressure?: number",
+        "overrides.groundY?: number",
+        "overrides.quality?: VolumeQuality",
+        "overrides.light?: boolean",
+        "overrides.coldStart?: boolean",
+        "overrides.seed?: number",
+        "overrides.amount?: number",
+        "overrides.color?: ColorRepresentation",
+        "overrides.size?: number",
+        "overrides.lifetime?: number"
+      ],
+      "signature": "export function createMethaloxExhaust(overrides: IExhaustOverrides = { … }",
+      "situations": [
+        "a rocket engine exhaust plume at launch, a booster landing burn or a lander engine",
+        "a blue rocket flame that widens while the ship climbs"
+      ],
+      "summary": "A methane and oxygen rocket exhaust: a long cyan core with short hot knots. `pressure` widens the jet from sea level to altitude, and `groundY` stops it at a launch pad.",
+      "supersedes": [],
+      "symbol": "createMethaloxExhaust"
+    },
+    {
+      "aliases": [],
+      "constraints": [
         "every colour, size, count and timing is a named override on the call",
         "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
       ],
@@ -10469,6 +10721,43 @@
       "summary": "The portal vortex: a particle ring plus a GPU ribbon field that spirals into its centre.",
       "supersedes": [],
       "symbol": "createPortalVortex"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "Give `path` in metres in the frame of the effect. `size` scales the cloud, not the path.",
+        "It builds its density field on the CPU each frame. Use one per view, and `quality: \"low\"` on a phone.",
+        "`ctx.add(flow)` drives the clock. Without `ctx`, call `flow.update(seconds)` each frame.",
+        "It draws the dense current only. Add `createDustCloud` layers at `flow.front` for loose dust."
+      ],
+      "example": "const flow = ctx.add(createPyroclasticFlow({ path: slope, width: 14, ground: (x, z) => terrain.heightAt(x, z) }));",
+      "importPath": "@threenative/core/vfx",
+      "kind": "function",
+      "overrides": [
+        "path, width, duration, wind, ground, amount, color, size, lifetime, seed, quality"
+      ],
+      "package": "@threenative/core",
+      "members": [
+        "overrides.path?: readonly Vec3[]",
+        "overrides.width?: number",
+        "overrides.duration?: number",
+        "overrides.wind?: Vec2",
+        "overrides.ground?: (x: number, z: number) => number",
+        "overrides.quality?: VolumeQuality",
+        "overrides.seed?: number",
+        "overrides.amount?: number",
+        "overrides.color?: ColorRepresentation",
+        "overrides.size?: number",
+        "overrides.lifetime?: number"
+      ],
+      "signature": "export function createPyroclasticFlow(overrides: IPyroclasticOverrides = { … }",
+      "situations": [
+        "a volcanic eruption that sends an ash avalanche down the slope",
+        "a giant dust front, a collapse cloud or a sandstorm wall"
+      ],
+      "summary": "A pyroclastic flow: a dense, ground-hugging ash front that runs down a path, billows over a hot base and leaves a rising wake that the wind takes.",
+      "supersedes": [],
+      "symbol": "createPyroclasticFlow"
     },
     {
       "aliases": [],
@@ -10618,6 +10907,48 @@
       "symbol": "createSparkStreaks"
     },
     {
+      "aliases": ["wildfire", "burning house", "burning building"],
+      "constraints": [
+        "Nothing burns until the game calls `fire.front.ignite(x, z, radius)`.",
+        "The grid is in metres, centred on the effect. `size` scales the flames, not the grid.",
+        "It draws the flames and lights only. Read `fire.front.smoke` and add `createSmoke` layers for the plume.",
+        "A smaller time replays the fires lit at time zero. It drops the ones the game lit later.",
+        "`ctx.add(fire)` drives the clock. Without `ctx`, call `fire.update(seconds)` each frame."
+      ],
+      "example": "const fire = ctx.add(createSpreadingFire({ front: new FireSpread({ columns: 40, rows: 40, cellSize: 2 }) })); fire.front.ignite(0, 0, 4);",
+      "importPath": "@threenative/core/vfx",
+      "kind": "function",
+      "overrides": [
+        "preset, front, rate, flameHeight, capacity, wind, rain, palette, color, amount, size, lifetime, seed, quality, light"
+      ],
+      "package": "@threenative/core",
+      "members": [
+        "overrides.preset?: \"forest\" | \"city\"",
+        "overrides.front?: FireSpread",
+        "overrides.rate?: number",
+        "overrides.flameHeight?: number | ((x: number, z: number, index: number) => number)",
+        "overrides.capacity?: number",
+        "overrides.wind?: Vec2",
+        "overrides.rain?: number",
+        "overrides.palette?: IFirePalette",
+        "overrides.quality?: VolumeQuality",
+        "overrides.light?: boolean",
+        "overrides.seed?: number",
+        "overrides.amount?: number",
+        "overrides.color?: ColorRepresentation",
+        "overrides.size?: number",
+        "overrides.lifetime?: number"
+      ],
+      "signature": "export function createSpreadingFire(overrides: ISpreadingFireOverrides = { … }",
+      "situations": [
+        "a forest fire, a burning wheat field or a city block that burns down during play",
+        "a blaze that water puts out or a firebreak stops"
+      ],
+      "summary": "Fire that spreads over a ground grid: volumetric flames on the burning cells, three lights that follow them, and wind, slope, moisture and rain that steer the front.",
+      "supersedes": [],
+      "symbol": "createSpreadingFire"
+    },
+    {
       "aliases": [],
       "constraints": [
         "every colour, size, count and timing is a named override on the call",
@@ -10640,6 +10971,41 @@
       "summary": "A pale plume of steam that rises from a vent.",
       "supersedes": [],
       "symbol": "createSteamPlume"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "The stock plume is 9.7 m long. Use `size` to fit the nozzle.",
+        "`ctx.add(plume)` drives the clock. Without `ctx`, call `plume.update(seconds)` each frame."
+      ],
+      "example": "const burn = createVacuumPlume({ coldStart: true }); ship.add(burn); burn.extinguish();",
+      "importPath": "@threenative/core/vfx",
+      "kind": "function",
+      "overrides": [
+        "palette, color, amount, size, lifetime, seed, pressure, groundY, quality, light, coldStart"
+      ],
+      "package": "@threenative/core",
+      "members": [
+        "overrides.palette?: IFirePalette",
+        "overrides.pressure?: number",
+        "overrides.groundY?: number",
+        "overrides.quality?: VolumeQuality",
+        "overrides.light?: boolean",
+        "overrides.coldStart?: boolean",
+        "overrides.seed?: number",
+        "overrides.amount?: number",
+        "overrides.color?: ColorRepresentation",
+        "overrides.size?: number",
+        "overrides.lifetime?: number"
+      ],
+      "signature": "export function createVacuumPlume(overrides: IExhaustOverrides = { … }",
+      "situations": [
+        "a rocket or a spaceship engine burn in space",
+        "a wide, faint engine plume with no shock diamonds"
+      ],
+      "summary": "An upper stage exhaust in vacuum: thin fans of gas that open at once from the bell and fade.",
+      "supersedes": [],
+      "symbol": "createVacuumPlume"
     },
     {
       "aliases": [],
@@ -10668,6 +11034,39 @@
     {
       "aliases": [],
       "constraints": [
+        "It draws the arc and its light only. Add `createImpactSparks` layers at the contact for the shower.",
+        "`ctx.add(arc)` drives the clock. Without `ctx`, call `arc.update(seconds)` each frame."
+      ],
+      "example": "const arc = ctx.add(createWeldingArc()); arc.position.copy(contact); arc.extinguish();",
+      "importPath": "@threenative/core/vfx",
+      "kind": "function",
+      "overrides": [
+        "ports, capacity, palette, color, amount, size, lifetime, seed, quality, light"
+      ],
+      "package": "@threenative/core",
+      "members": [
+        "overrides.palette?: IFirePalette",
+        "overrides.ports?: readonly IFirePort[]",
+        "overrides.capacity?: number",
+        "overrides.wind?: Vec2",
+        "overrides.quality?: VolumeQuality",
+        "overrides.light?: boolean",
+        "overrides.coldStart?: boolean",
+        "overrides.seed?: number",
+        "overrides.amount?: number",
+        "overrides.color?: ColorRepresentation",
+        "overrides.size?: number",
+        "overrides.lifetime?: number"
+      ],
+      "signature": "export function createWeldingArc(overrides: IFlameOverrides = { … }",
+      "situations": ["a welder, a plasma cutter or an electric short circuit"],
+      "summary": "A welding arc: a white contact pool inside a violet-blue discharge, with a hard flickering light.",
+      "supersedes": [],
+      "symbol": "createWeldingArc"
+    },
+    {
+      "aliases": [],
+      "constraints": [
         "every colour, size, count and timing is a named override on the call",
         "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
       ],
@@ -10688,6 +11087,43 @@
       "summary": "A whirlwind that spins around a point.",
       "supersedes": [],
       "symbol": "createWhirlwind"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "The stock height is 35 mm. Use `size` for a larger prop.",
+        "`ctx.add(flame)` drives the clock. Without `ctx`, call `flame.update(seconds)` each frame."
+      ],
+      "example": "const candle = ctx.add(createWickFlame({ preset: \"candle\" })); candle.position.set(0, 1.12, 0);",
+      "importPath": "@threenative/core/vfx",
+      "kind": "function",
+      "overrides": [
+        "preset, ports, capacity, wind, palette, color, amount, size, lifetime, seed, quality, light, coldStart"
+      ],
+      "package": "@threenative/core",
+      "members": [
+        "overrides.preset?: WickFlamePreset",
+        "overrides.palette?: IFirePalette",
+        "overrides.ports?: readonly IFirePort[]",
+        "overrides.capacity?: number",
+        "overrides.wind?: Vec2",
+        "overrides.quality?: VolumeQuality",
+        "overrides.light?: boolean",
+        "overrides.coldStart?: boolean",
+        "overrides.seed?: number",
+        "overrides.amount?: number",
+        "overrides.color?: ColorRepresentation",
+        "overrides.size?: number",
+        "overrides.lifetime?: number"
+      ],
+      "signature": "export function createWickFlame(overrides: IWickFlameOverrides = { … }",
+      "situations": [
+        "a candle, a match, a lighter or an oil lamp seen in close-up",
+        "a row of candles or a chandelier in one draw, one port per wick"
+      ],
+      "summary": "A candle-size volumetric flame at real scale, with a dark fuel-rich core, a blue foot and a tip that a gust can tear. Presets: candle, match, lighter and lamp (sheltered by a glass chimney).",
+      "supersedes": [],
+      "symbol": "createWickFlame"
     },
     {
       "aliases": [],
@@ -10736,6 +11172,320 @@
       "summary": "Streaks of wind that blow sideways.",
       "supersedes": [],
       "symbol": "createWindStreaks"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "`ctx.add(fire)` drives the clock. Without `ctx`, call `fire.update(seconds)` each frame."
+      ],
+      "example": "const flame = ctx.add(createWitchfire({ palette: FIRE_PALETTES.potassium, size: 1.4 }));",
+      "importPath": "@threenative/core/vfx",
+      "kind": "function",
+      "overrides": [
+        "ports, capacity, palette, color, amount, size, lifetime, seed, quality, light, coldStart"
+      ],
+      "package": "@threenative/core",
+      "members": [
+        "overrides.palette?: IFirePalette",
+        "overrides.ports?: readonly IFirePort[]",
+        "overrides.capacity?: number",
+        "overrides.wind?: Vec2",
+        "overrides.quality?: VolumeQuality",
+        "overrides.light?: boolean",
+        "overrides.coldStart?: boolean",
+        "overrides.seed?: number",
+        "overrides.amount?: number",
+        "overrides.color?: ColorRepresentation",
+        "overrides.size?: number",
+        "overrides.lifetime?: number"
+      ],
+      "signature": "export function createWitchfire(overrides: IFlameOverrides = { … }",
+      "situations": [
+        "a magic flame, a spirit fire or an enchanted brazier with a volumetric look",
+        "blue, green or purple arcane fire on an altar or a staff"
+      ],
+      "summary": "Witchfire: two luminous filaments that braid upward around a dark axis, with crests that travel from the root to the tip.",
+      "supersedes": [],
+      "symbol": "createWitchfire"
+    },
+    {
+      "aliases": ["campfire", "torch"],
+      "constraints": [
+        "`ctx.add(fire)` drives the clock. Without `ctx`, call `fire.update(seconds)` each frame.",
+        "It overdraws 32 slices. For a distant or tiny fire, use the sprite `createFire`.",
+        "It draws the flame and its light only. Add `createSmoke` and `createSparkStreaks` layers for smoke and sparks."
+      ],
+      "example": "const fire = ctx.add(createWoodFire({ preset: \"campfire\", wind: [1.2, 0] })); fire.extinguish();",
+      "importPath": "@threenative/core/vfx",
+      "kind": "function",
+      "overrides": [
+        "preset, ports, capacity, wind, palette, color, amount, size, lifetime, seed, quality, light, coldStart"
+      ],
+      "package": "@threenative/core",
+      "members": [
+        "overrides.preset?: WoodFirePreset",
+        "overrides.palette?: IFirePalette",
+        "overrides.ports?: readonly IFirePort[]",
+        "overrides.capacity?: number",
+        "overrides.wind?: Vec2",
+        "overrides.quality?: VolumeQuality",
+        "overrides.light?: boolean",
+        "overrides.coldStart?: boolean",
+        "overrides.seed?: number",
+        "overrides.amount?: number",
+        "overrides.color?: ColorRepresentation",
+        "overrides.size?: number",
+        "overrides.lifetime?: number"
+      ],
+      "signature": "export function createWoodFire(overrides: IWoodFireOverrides = { … }",
+      "situations": [
+        "a realistic campfire, bonfire, torch or brazier with depth from any side",
+        "a fireplace, stove, forge or barrel fire that ignites and dies down",
+        "a wall of fire that burns along a line of ports"
+      ],
+      "summary": "A volumetric wood fire: folded reaction sheets that rise from advected fuel, with real depth from every camera angle and a light that follows the flame. Presets: campfire, torch, sconce, barrel, brazier, stove, forge and wall (nine ports that catch from the centre).",
+      "supersedes": [],
+      "symbol": "createWoodFire"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "Make one with `createAfterburner`, `createMethaloxExhaust`, `createVacuumPlume` or `createHallThruster`."
+      ],
+      "example": "const jet = ctx.add(createAfterburner()); jet.set({ amount: throttle }); nozzle.emissiveIntensity = jet.residualHeat;",
+      "importPath": "@threenative/core/vfx",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/core",
+      "members": [
+        "name: string",
+        "profile.kernel: ExhaustKernel",
+        "profile.width: number",
+        "profile.height: number",
+        "profile.speed: number",
+        "profile.light: number",
+        "profile.radius: number",
+        "profile.palette: IFirePalette",
+        "profile.pressure: number",
+        "profile.buildup: number",
+        "profile.pulse: number",
+        "profile.surge: number",
+        "profile.steps: Readonly<Record<VolumeQuality, number>>",
+        "overrides.palette?: IFirePalette",
+        "overrides.pressure?: number",
+        "overrides.groundY?: number",
+        "overrides.quality?: VolumeQuality",
+        "overrides.light?: boolean",
+        "overrides.coldStart?: boolean",
+        "overrides.seed?: number",
+        "overrides.amount?: number",
+        "overrides.color?: ColorRepresentation",
+        "overrides.size?: number",
+        "overrides.lifetime?: number",
+        "light: PointLight | undefined",
+        "radiance: number",
+        "power: number",
+        "residualHeat: number",
+        "reach: number",
+        "set(settings: IExhaustSettings): this"
+      ],
+      "signature": "export class ExhaustEffect extends VolumeEffect { … }",
+      "situations": [
+        "throttle a jet or rocket exhaust, change its back pressure, or read its residual heat"
+      ],
+      "summary": "A jet of exhaust gas along the local +Y axis, integrated along each view ray inside one box.",
+      "supersedes": [],
+      "symbol": "ExhaustEffect"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "It draws nothing. Use `createSpreadingFire({ front })` for the flames.",
+        "It is a visual effect, not a model of real fire behaviour, risk or spread rate.",
+        "The grid is centred on the origin and row 0 is the negative Z edge. It steps at a fixed 60 Hz."
+      ],
+      "example": "const front = new FireSpread({ columns: 48, rows: 48 }); front.ignite(0, 0, 2); front.step(dt, { wind: [3, 0] });",
+      "importPath": "@threenative/core/vfx",
+      "kind": "class",
+      "overrides": [
+        "columns, rows, cellSize, seed, wind, fuel, fuelRate, moisture, elevation, radiation, emberCapacity, emberRate, emberRange, emberLifetime"
+      ],
+      "package": "@threenative/core",
+      "members": [
+        "options.columns?: number",
+        "options.rows?: number",
+        "options.cellSize?: number",
+        "options.seed?: number",
+        "options.wind?: Vec2",
+        "options.fuel?: FireSpreadField",
+        "options.fuelRate?: FireSpreadField",
+        "options.moisture?: FireSpreadField",
+        "options.elevation?: FireSpreadField",
+        "options.radiation?: number",
+        "options.emberCapacity?: number",
+        "options.emberRate?: number",
+        "options.emberRange?: number",
+        "options.emberLifetime?: number",
+        "columns: number",
+        "rows: number",
+        "cellSize: number",
+        "heat: Float32Array",
+        "fuel: Float32Array",
+        "moisture: Float32Array",
+        "char: Float32Array",
+        "smoke: Float32Array",
+        "elevation: Float32Array",
+        "embers: IFlyingEmber[]",
+        "time: number",
+        "burning: number",
+        "center(index: number): readonly [x: number, z: number]",
+        "cellAt(x: number, z: number): number",
+        "ignite(x: number, z: number, radius = 0, strength = 1): number",
+        "quench(x: number, z: number, radius = 0, strength = 1): number",
+        "extinguish(): this",
+        "step(seconds: number, weather: IFireSpreadWeather = {}): this",
+        "reset(): this"
+      ],
+      "signature": "export class FireSpread { … }",
+      "situations": [
+        "a wildfire, a burning field or a burning city block that spreads during play",
+        "gameplay that asks which cells burn, or that puts out a fire with water"
+      ],
+      "summary": "A deterministic fire front on a ground grid: heat runs downwind and uphill, moisture and rain slow it, fuel burns away into char, and embers can jump a firebreak. It draws nothing.",
+      "supersedes": [],
+      "symbol": "FireSpread"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "Make one with a flame factory, such as `createWoodFire`. `setPorts` accepts up to `capacity` ports."
+      ],
+      "example": "const fire = ctx.add(createWoodFire({ capacity: 8 })); fire.setPorts([{ position: [1, 0, 0] }]).set({ wind: [2, 0] });",
+      "importPath": "@threenative/core/vfx",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/core",
+      "members": [
+        "name: string",
+        "profile.kernel: FlameKernel",
+        "profile.family: \"wood\" | \"wick\" | \"gas\" | \"jet\" | \"magic\" | \"arc\" | \"front\"",
+        "profile.width: number",
+        "profile.height: number",
+        "profile.speed: number",
+        "profile.light: number",
+        "profile.palette: IFirePalette",
+        "profile.exposure: number",
+        "profile.decay: number",
+        "profile.buildup: number",
+        "profile.preheat?: number",
+        "profile.style?: number",
+        "profile.fuel?: IFuelShape",
+        "profile.near?: number",
+        "profile.lightReach?: number",
+        "profile.lightHeight?: number",
+        "profile.ports?: readonly IFirePort[]",
+        "profile.valveStep?: number",
+        "profile.valve?: (seconds: number) => number",
+        "profile.chase?: (port: IPortSlot, index: number, count: number) => number",
+        "profile.catchTime?: number",
+        "profile.flare?: number",
+        "profile.lightAt?: Vec3",
+        "overrides.palette?: IFirePalette",
+        "overrides.ports?: readonly IFirePort[]",
+        "overrides.capacity?: number",
+        "overrides.wind?: Vec2",
+        "overrides.quality?: VolumeQuality",
+        "overrides.light?: boolean",
+        "overrides.coldStart?: boolean",
+        "overrides.seed?: number",
+        "overrides.amount?: number",
+        "overrides.color?: ColorRepresentation",
+        "overrides.size?: number",
+        "overrides.lifetime?: number",
+        "light: PointLight | undefined",
+        "radiance: number",
+        "power: number",
+        "+4 more in node_modules/@threenative/core/dist/vfx/volumes/flame.d.ts"
+      ],
+      "signature": "export class FlameEffect extends VolumeEffect { … }",
+      "situations": [
+        "move, add or remove flames while they burn, or change its strength, palette or wind"
+      ],
+      "summary": "A bank of volumetric flames with one clock, one palette and one optional light.",
+      "supersedes": [],
+      "symbol": "FlameEffect"
+    },
+    {
+      "aliases": [],
+      "constraints": ["Make one with `createLavaFlow` or `createMagmaPool`."],
+      "example": "const { stream, heat, y } = lava.sample(player.x, player.z); if (stream > 0) player.hurt(heat);",
+      "importPath": "@threenative/core/vfx",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/core",
+      "members": [
+        "name: string",
+        "profile: (seed: number, size: number, quality: VolumeQuality) => ILavaProfile",
+        "overrides.heat?: number",
+        "overrides.cooling?: number",
+        "overrides.spatter?: number",
+        "overrides.quality?: VolumeQuality",
+        "overrides.seed?: number",
+        "overrides.amount?: number",
+        "overrides.color?: ColorRepresentation",
+        "overrides.size?: number",
+        "overrides.lifetime?: number",
+        "state: ThermalBody",
+        "radiance: number",
+        "upwelling: number",
+        "reach: number",
+        "set(settings: ILavaSettings): this",
+        "extinguish(quench = 1): this",
+        "sample(x: number, z: number): ILavaContact"
+      ],
+      "signature": "export class LavaEffect extends VolumeEffect { … }",
+      "situations": [
+        "ask how hot and how high the lava is under the player, or freeze a lava surface"
+      ],
+      "summary": "A lava surface with its rock, its crust and its spatter, driven by one basalt heat state.",
+      "supersedes": [],
+      "symbol": "LavaEffect"
+    },
+    {
+      "aliases": [],
+      "constraints": ["Make one with `createPyroclasticFlow`."],
+      "example": "if (flow.front.distanceTo(player.position) < 6) player.engulf(); sun.intensity = 3 * (1 - flow.shadowAt(x, y, z));",
+      "importPath": "@threenative/core/vfx",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/core",
+      "members": [
+        "name: string",
+        "overrides.path?: readonly Vec3[]",
+        "overrides.width?: number",
+        "overrides.duration?: number",
+        "overrides.wind?: Vec2",
+        "overrides.ground?: (x: number, z: number) => number",
+        "overrides.quality?: VolumeQuality",
+        "overrides.seed?: number",
+        "overrides.amount?: number",
+        "overrides.color?: ColorRepresentation",
+        "overrides.size?: number",
+        "overrides.lifetime?: number",
+        "front: Vector3",
+        "progress: number",
+        "power: number",
+        "reach: number",
+        "set(settings: IPyroclasticSettings): this",
+        "shadowAt(x: number, y: number, z: number): number"
+      ],
+      "signature": "export class PyroclasticEffect extends VolumeEffect { … }",
+      "situations": [
+        "read where the head of an ash avalanche is, or how dark the ground under it is"
+      ],
+      "summary": "Dense lobes that stay on the terrain, and fines that lift off and take the wind.",
+      "supersedes": [],
+      "symbol": "PyroclasticEffect"
     },
     {
       "aliases": [],
@@ -10792,6 +11542,178 @@
       "summary": "The GPU ribbon field that spirals into a portal vortex; `createPortalVortex` builds it.",
       "supersedes": [],
       "symbol": "RibbonField"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "`heat` and `temper` are normalised from 0 to 1. `temper` applies to steel and copper."
+      ],
+      "example": "material.emissive.fromArray(sampleThermalColor(\"steel\", heat));",
+      "importPath": "@threenative/core/vfx",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/core",
+      "members": ["material: ThermalMaterial", "heat: number", "temper: number", "out: T"],
+      "signature": "export function sampleThermalColor<T extends { … }",
+      "situations": [
+        "colour red-hot steel, copper or an ember from a heat value",
+        "a heat gradient along a blade, a weld or an exhaust pipe"
+      ],
+      "summary": "Scene-linear RGB of a hot material: reflectance with its temper colour, plus incandescence. Values go above 1, so write them into an emissive colour or an HDR colour buffer.",
+      "supersedes": [],
+      "symbol": "sampleThermalColor"
+    },
+    {
+      "aliases": [],
+      "constraints": ["Make one with `createSpreadingFire`."],
+      "example": "fire.front.quench(hose.x, hose.z, 2, 0.4); fire.set({ rain: 0.6 });",
+      "importPath": "@threenative/core/vfx",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/core",
+      "members": [
+        "name: string",
+        "overrides.preset?: \"forest\" | \"city\"",
+        "overrides.front?: FireSpread",
+        "overrides.rate?: number",
+        "overrides.flameHeight?: number | ((x: number, z: number, index: number) => number)",
+        "overrides.capacity?: number",
+        "overrides.wind?: Vec2",
+        "overrides.rain?: number",
+        "overrides.palette?: IFirePalette",
+        "overrides.quality?: VolumeQuality",
+        "overrides.light?: boolean",
+        "overrides.seed?: number",
+        "overrides.amount?: number",
+        "overrides.color?: ColorRepresentation",
+        "overrides.size?: number",
+        "overrides.lifetime?: number",
+        "front: FireSpread",
+        "lights: readonly PointLight[]",
+        "active: number",
+        "progress: number",
+        "reach: number",
+        "set(settings: ISpreadingFireSettings): this",
+        "extinguish(): this"
+      ],
+      "signature": "export class SpreadingFireEffect extends VolumeEffect { … }",
+      "situations": ["ignite, quench or rain on a drawn fire that spreads over the ground"],
+      "summary": "Flames on the burning cells of a `FireSpread` grid, in one draw.",
+      "supersedes": [],
+      "symbol": "SpreadingFireEffect"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "It is an art control, not a physical temperature model.",
+        "It draws nothing. Call `sampleThermalColor` for the scene-linear colour of a state."
+      ],
+      "example": "const blade = new ThermalBody({ material: \"steel\" }); blade.step(dt, { power: 1 }); blade.color(out);",
+      "importPath": "@threenative/core/vfx",
+      "kind": "class",
+      "overrides": ["material, seed, heat, fuel, char, temper, crust"],
+      "package": "@threenative/core",
+      "members": [
+        "options.material?: ThermalMaterial",
+        "options.seed?: number",
+        "options.heat?: number",
+        "options.fuel?: number",
+        "options.char?: number",
+        "options.temper?: number",
+        "options.crust?: number",
+        "material: ThermalMaterial",
+        "heat: number",
+        "liquid: number",
+        "crust: number",
+        "char: number",
+        "fuel: number",
+        "glow: number",
+        "temper: number",
+        "flame: number",
+        "reset(): this",
+        "step(seconds: number, controls: IThermalControls = {}): this",
+        "color<T extends { [index: number]: number }>(out: T): T"
+      ],
+      "signature": "export class ThermalBody { … }",
+      "situations": [
+        "a sword blade that glows red hot in the forge, cools down and keeps its temper colour",
+        "a log that chars and burns away, wax that melts, or lava that crusts over"
+      ],
+      "summary": "The heat state of one prop: it warms, chars, melts, burns its fuel, keeps a temper colour and grows a crust. Every value is normalised from 0 to 1, so a game reads it into its own material.",
+      "supersedes": [],
+      "symbol": "ThermalBody"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "It is an art control, not a physical temperature model, and it draws nothing."
+      ],
+      "example": "const strip = new ThermalStrip({ cells: 48 }); strip.step(dt, inputPerCell); texture.needsUpdate = true;",
+      "importPath": "@threenative/core/vfx",
+      "kind": "class",
+      "overrides": ["material, cells, heat, conductivity"],
+      "package": "@threenative/core",
+      "members": [
+        "options.material?: ThermalMaterial",
+        "options.cells?: number",
+        "options.heat?: number",
+        "options.conductivity?: number",
+        "heat: Float32Array",
+        "step( seconds: number, power: number | ArrayLike<number> = 0, cooling: number | ArrayLike<number> = 0, ): Float32Array",
+        "reset(heat = this.#start): this"
+      ],
+      "signature": "export class ThermalStrip { … }",
+      "situations": [
+        "a blade that is hot at the tip and cool at the handle",
+        "the cooling seam behind a welding torch or a cutting beam"
+      ],
+      "summary": "Heat along one axis, with conduction between the cells: a blade with a hot tip, or a weld that cools behind the torch. `heat` is one reused `Float32Array` that a texture or an attribute can read.",
+      "supersedes": [],
+      "symbol": "ThermalStrip"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "Make one with its factory, such as `createWoodFire`. The class itself is abstract.",
+        "`ctx.add` makes the scene own it, and leaving the scene releases it. Without `ctx`, call `dispose()`."
+      ],
+      "example": "const fires: VolumeEffect[] = [createWoodFire(), createLavaFlow()]; for (const fire of fires) fire.extinguish();",
+      "importPath": "@threenative/core/vfx",
+      "kind": "class",
+      "overrides": ["paused, seed"],
+      "package": "@threenative/core",
+      "members": [
+        "name: string",
+        "overrides.seed?: number",
+        "overrides.amount?: number",
+        "overrides.color?: ColorRepresentation",
+        "overrides.size?: number",
+        "overrides.lifetime?: number",
+        "warmupNodes: readonly unknown[]",
+        "processCadence: string",
+        "paused: boolean",
+        "seed: number",
+        "time: number",
+        "lit: boolean",
+        "released: boolean",
+        "reach: number",
+        "attachRenderer(): void",
+        "process( _renderer?: unknown, _camera?: unknown, _covered?: boolean, _view?: undefined, simulatedSeconds: number = performance.now() / 1000, ): void",
+        "update(seconds: number): this",
+        "ignite(): this",
+        "extinguish(): this",
+        "reset(): this",
+        "dispose(): void",
+        "detach(): void"
+      ],
+      "signature": "export abstract class VolumeEffect extends Group implements IComputeDriven { … }",
+      "situations": [
+        "start, put out, pause, scrub or reset a volumetric flame, lava or exhaust effect",
+        "keep a list of mixed volumetric effects and control them together"
+      ],
+      "summary": "One volumetric effect: a `Group` to place in the scene. `ctx.add(effect)` drives it from the game clock. Without `ctx`, call `update(seconds)` each frame. It reads no clock and owns no renderer.",
+      "supersedes": [],
+      "symbol": "VolumeEffect"
     },
     {
       "aliases": [],

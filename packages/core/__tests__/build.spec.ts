@@ -4,6 +4,7 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { build } from "esbuild";
 import { describe, expect, it } from "vitest";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 
@@ -26,6 +27,32 @@ describe("core package build", () => {
     expect(module.AnimationPlayer).toBeDefined();
     expect(module.Scheduler).toBeDefined();
     expect(module.createRandom).toBeDefined();
+  });
+
+  it("should ship every source file, because the native bundler compiles subpaths from src", async () => {
+    const { files } = JSON.parse(await readFile("packages/core/package.json", "utf8"));
+    expect(files).toContain("src/**/*.ts");
+    expect(files.filter((entry: string) => entry.startsWith("!"))).toEqual([]);
+    // The volumes are a port, so their MIT text travels with them.
+    expect(files).toContain("src/vfx/volumes/LICENSE-FireyJS.txt");
+    expect(existsSync("packages/core/src/vfx/volumes/LICENSE-FireyJS.txt")).toBe(true);
+  });
+
+  it("should keep the marks in dist that let a game shed unused code", async () => {
+    const result = await build({
+      stdin: {
+        contents: `export { createFire } from "./vfx/index.js";`,
+        resolveDir: path.resolve("packages/core/dist"),
+      },
+      bundle: true,
+      format: "esm",
+      packages: "external",
+      treeShaking: true,
+      write: false,
+    });
+    const text = result.outputFiles[0]?.text ?? "";
+    expect(text).toContain("createFire");
+    expect(text).not.toContain("strontium");
   });
 
   it("should bundle a usable import-meta declaration for the hot subpath", async () => {

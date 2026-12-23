@@ -44,6 +44,40 @@ for (const layer of effect.objects) {
 Call `effect.replay()` to retrigger a burst and `effect.dispose()` when the game removes the effect.
 An `intensity` of zero holds the effect at its current starting frame.
 
+## Use a volumetric effect
+
+The particle fire is a sprite. Close to the camera, use a volume from the same subpath: it has real
+depth from each side, it ignites and dies down, and it carries its own light.
+
+| Factory | Effect |
+| --- | --- |
+| `createWoodFire` | Campfire, torch, sconce, barrel, brazier, stove, forge, wall of fire |
+| `createWickFlame` | Candle, match, lighter, oil lamp |
+| `createGasBurner`, `createWeldingArc`, `createWitchfire` | Blue gas ring, electric arc, magic flame |
+| `createFireJet` | Dragon breath, balloon burner |
+| `createAfterburner`, `createMethaloxExhaust`, `createVacuumPlume`, `createHallThruster` | Jet and rocket exhaust |
+| `createLavaFlow`, `createMagmaPool` | Lava stream, bubbling magma pool |
+| `createPyroclasticFlow` | Ash avalanche down a path |
+| `createSpreadingFire` | Fire that spreads over a `FireSpread` grid |
+
+Each factory returns one `Group`. `ctx.add` drives its clock, and the scene releases it.
+
+```ts
+import { FIRE_PALETTES, createWoodFire } from "@threenative/core/vfx";
+
+const fire = ctx.add(createWoodFire({ size: 1.2, wind: [1.5, 0], palette: FIRE_PALETTES.copper }));
+fire.extinguish(); // dies down over its own decay time
+fire.ignite(); // catches again from what is left
+fire.paused = true;
+```
+
+A volume draws the flame only. Add `createSmoke`, `createSparkStreaks` or `createEmberFountain` layers
+for smoke and sparks. The effects make no sound: read `radiance`, `power`, `state` or `upwelling` and
+drive a sound of the game on `AudioBus` from it.
+
+`ThermalBody` and `ThermalStrip` hold the heat of a prop, such as a blade in the forge or a log that
+chars. `sampleThermalColor` turns that heat into an emissive color.
+
 ## Compute-driven systems fail closed
 
 The compute-driven systems need a WebGPU renderer. On a backend without compute they throw a named

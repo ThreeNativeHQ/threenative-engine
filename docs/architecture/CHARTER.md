@@ -300,7 +300,10 @@ the geometry, its detail ladder and every material come from the cook and the ga
 around the camera under a per-frame build budget, seeded scatter, slope and altitude limits, the
 priority trim that matches the material's distance thinning, blade LOD by draw range and up to four
 pushers; the blade geometry, the TSL material and every colour come from the game's
-`src/render/grass.ts`).
+`src/render/grass.ts`); **`FireSpread`, `ThermalBody` and `ThermalStrip`** (PRD-1028: a ground grid of
+heat, fuel, moisture and char, and the heat state of one prop. They draw nothing. The game supplies
+the fuel, the weather and the heat input. `sampleThermalColor` returns the donor's colour for a state,
+under the stock VFX exception of root rule 3).
 
 **`SceneryPlacer` / `clearOfCorridor` and `mountVehicleBody` are mechanism** (PRD-173). The first
 measures a scenery footprint's oriented outline against a road corridor's polyline and reports the

@@ -1251,6 +1251,174 @@
       "reject": []
     },
     {
+      "id": "vfx.campfire-close-up",
+      "query": "a realistic campfire the player sits next to",
+      "scope": "mechanic",
+      "source": "template:adventure#This kit",
+      "expect": ["createWoodFire"],
+      "reject": []
+    },
+    {
+      "id": "vfx.candle",
+      "query": "a candle flame on a table that can be blown out",
+      "scope": "mechanic",
+      "source": "template:adventure#This kit",
+      "expect": ["createWickFlame"],
+      "reject": []
+    },
+    {
+      "id": "vfx.gas-burner",
+      "query": "a blue gas ring on a kitchen stove",
+      "scope": "mechanic",
+      "source": "template:starter#This kit",
+      "expect": ["createGasBurner"],
+      "reject": []
+    },
+    {
+      "id": "vfx.dragon-breath",
+      "query": "a dragon breathing fire at the player",
+      "scope": "mechanic",
+      "source": "template:action-rpg#This kit",
+      "expect": ["createFireJet"],
+      "reject": []
+    },
+    {
+      "id": "vfx.witchfire",
+      "query": "a green magic flame in a cauldron",
+      "scope": "mechanic",
+      "source": "template:action-rpg#This kit",
+      "expect": ["createWitchfire"],
+      "reject": []
+    },
+    {
+      "id": "vfx.welding-arc",
+      "query": "a welding arc between an electrode and a steel plate",
+      "scope": "mechanic",
+      "source": "template:starter#This kit",
+      "expect": ["createWeldingArc"],
+      "reject": []
+    },
+    {
+      "id": "vfx.afterburner",
+      "query": "an afterburner with shock diamonds behind a fighter jet",
+      "scope": "mechanic",
+      "source": "template:starter#This kit",
+      "expect": ["createAfterburner"],
+      "reject": []
+    },
+    {
+      "id": "vfx.rocket-exhaust",
+      "query": "a rocket engine exhaust plume at launch",
+      "scope": "mechanic",
+      "source": "template:starter#This kit",
+      "expect": ["createMethaloxExhaust"],
+      "reject": []
+    },
+    {
+      "id": "vfx.vacuum-plume",
+      "query": "a rocket plume that spreads wide in space",
+      "scope": "mechanic",
+      "source": "template:starter#This kit",
+      "expect": ["createVacuumPlume"],
+      "reject": []
+    },
+    {
+      "id": "vfx.ion-thruster",
+      "query": "the blue glow of an ion thruster on a satellite",
+      "scope": "mechanic",
+      "source": "template:starter#This kit",
+      "expect": ["createHallThruster"],
+      "reject": []
+    },
+    {
+      "id": "vfx.lava-river",
+      "query": "a lava river flowing down a volcano",
+      "scope": "mechanic",
+      "source": "template:platformer#This kit",
+      "expect": ["createLavaFlow"],
+      "reject": []
+    },
+    {
+      "id": "vfx.magma-pool",
+      "query": "a bubbling magma pool in a boss arena",
+      "scope": "mechanic",
+      "source": "template:action-rpg#This kit",
+      "expect": ["createMagmaPool"],
+      "reject": []
+    },
+    {
+      "id": "vfx.pyroclastic",
+      "query": "a volcanic ash avalanche that chases the player",
+      "scope": "mechanic",
+      "source": "template:adventure#This kit",
+      "expect": ["createPyroclasticFlow"],
+      "reject": []
+    },
+    {
+      "id": "vfx.campfire",
+      "query": "add a campfire to my camp",
+      "scope": "mechanic",
+      "source": "template:starter#This kit",
+      "expect": ["createWoodFire"],
+      "reject": []
+    },
+    {
+      "id": "vfx.campfire-walk-around",
+      "query": "a campfire the player can walk around",
+      "scope": "mechanic",
+      "source": "template:starter#This kit",
+      "expect": ["createWoodFire"],
+      "reject": []
+    },
+    {
+      "id": "vfx.torch",
+      "query": "torch on a dungeon wall",
+      "scope": "mechanic",
+      "source": "template:starter#This kit",
+      "expect": ["createWoodFire"],
+      "reject": []
+    },
+    {
+      "id": "vfx.wildfire-word",
+      "query": "wildfire",
+      "scope": "mechanic",
+      "source": "template:starter#This kit",
+      "expect": ["createSpreadingFire"],
+      "reject": []
+    },
+    {
+      "id": "vfx.burning-house",
+      "query": "burning house",
+      "scope": "mechanic",
+      "source": "template:starter#This kit",
+      "expect": ["createSpreadingFire"],
+      "reject": []
+    },
+    {
+      "id": "vfx.burning-building",
+      "query": "burning building",
+      "scope": "mechanic",
+      "source": "template:starter#This kit",
+      "expect": ["createSpreadingFire"],
+      "reject": []
+    },
+    {
+      "id": "vfx.wildfire",
+      "query": "a forest fire that spreads with the wind",
+      "scope": "mechanic",
+      "source": "template:starter#This kit",
+      "expect": ["createSpreadingFire"],
+      "reject": []
+    },
+    {
+      "id": "vfx.hot-blade",
+      "query": "a sword blade that glows red hot in the forge and cools down",
+      "scope": "mechanic",
+      "source": "template:action-rpg#This kit",
+      "expect": ["ThermalBody", "ThermalStrip"],
+      "reject": []
+    },
+    {
       "id": "request.bare-tree-without-leaves",
       "query": "bare tree without leaves",
       "scope": "request",

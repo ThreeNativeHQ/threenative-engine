@@ -1,0 +1,25 @@
+{
+  "name": "vfx-gallery-volume-moves",
+  "target": "web",
+  "schemaVersion": 1,
+  "viewport": { "width": 1280, "height": 720 },
+  "warmupFrames": 8,
+  "subject": "lava",
+  "artifacts": { "screenshots": "before-after" },
+  "steps": [{ "kind": "wait", "label": "flows", "waitTicks": 90, "release": true }],
+  "assert": {
+    "diagnostics": { "noConsoleErrors": true, "runtimeReady": true },
+    "components": [{ "entity": "lava", "component": "seconds", "changed": true, "gte": 1 }],
+    "visual": [
+      {
+        "region": {
+          "x": 440,
+          "y": 260,
+          "width": 400,
+          "height": 300,
+          "minNonblankPixelRatio": 0.5
+        }
+      }
+    ]
+  }
+}

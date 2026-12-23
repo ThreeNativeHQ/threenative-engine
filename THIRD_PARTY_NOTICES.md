@@ -47,6 +47,53 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
+## FireyJS
+
+- Upstream: <https://github.com/maxliebscher/FireyJS>
+- Pinned commit: `93a4c301167d8f60d8373032b76059d18e4183ad`
+- Licence: MIT, Copyright (c) 2026 Max Liebscher and FireyJS contributors
+- Used by: `packages/core/src/vfx/volumes/` in `@threenative/core/vfx` (PRD-1028)
+- This entry is a port of the source, not a rebuild of its behaviour: the GLSL kernels are
+  transliterated to TSL and the simulations to TypeScript. Each file names its donor file.
+- The npm package carries this licence as `src/vfx/volumes/LICENSE-FireyJS.txt`.
+- What was ported:
+  - `src/flame-field.js`, `src/volume.js`, `src/fire.js`, `src/combustion.js`, `src/presets.js`,
+    `src/field.js`, `src/math.js`: the flame kernels, slices, ignition, fuel and palettes.
+  - `src/exhaust.js`, `src/propulsion.js`: the four exhaust kernels and their throttle.
+  - `src/lava.js`, `src/lava-field.js`, `src/channel.js`: the lava beds, surfaces and spatter.
+  - `src/ash-flow.js`, `src/ash-field.js`: the pyroclastic flow.
+  - `src/spread.js`, `src/area.js`: the fire grid and its flames.
+  - `src/thermal.js`: the heat states and colours.
+- What was not ported: the props and their textures (`charcoal.webp`, `steel.webp` and the demo
+  images), the sound synthesis, the smoke and spark sprites, the WebGL shaders, the scene-depth
+  mode, the debug views, the demo, and the FeldenEngine host. No binary file was copied.
+
+Full upstream licence text follows.
+
+```text
+MIT License
+
+Copyright (c) 2026 Max Liebscher and FireyJS contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Ultra Elements
 
 - Upstream: <https://github.com/Humpalumps/ultra-elements>
