@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { build, createServer } from "vite";
 import { beforeAll, describe, expect, it } from "vitest";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
+import { assertNativeBundleCompatible } from "../src/build.js";
 import { createKernelPlugin } from "../src/kernels.js";
 
 const COMPILER = path.resolve("packages/create-threenative/node_modules/@yowasp");
@@ -145,6 +146,21 @@ describe("a game's C++ kernel", { timeout: 120_000 }, () => {
     } finally {
       await server.close();
     }
+  });
+
+  it("stops a native build on an engine without WebAssembly, and names the kernel", async () => {
+    const file = await bundle(await game(SUM));
+    const engine = (webAssembly: boolean) =>
+      ({ artifact: "host", engine: webAssembly ? "v8" : "jsc", webAssembly }) as never;
+    await expect(assertNativeBundleCompatible(file, "ios", engine(false))).rejects.toThrow(
+      /TN_KERNEL_TARGET_UNSUPPORTED: ios[\s\S]*sum\.cpp/u,
+    );
+    await expect(
+      assertNativeBundleCompatible(file, "android", engine(true)),
+    ).resolves.toBeUndefined();
+    await expect(
+      assertNativeBundleCompatible(file, "desktop", engine(true)),
+    ).resolves.toBeUndefined();
   });
 
   // The example's benchmark compares these two arms, so they have to be the same work.
