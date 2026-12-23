@@ -46,7 +46,7 @@ public:
     Vector3& getWorldDirection(Vector3& target) override;
     void updateMatrixWorld(bool force = false) override;
     void afterMatrixWorld() override { updateViewMatrix(); }
-    void updateWorldMatrix(bool updateParents, bool updateChildren, bool force = false) override;
+    bool updateWorldMatrix(bool updateParents, bool updateChildren, bool force = false) override;
     Camera& copy(const Camera& source);
 
 private:

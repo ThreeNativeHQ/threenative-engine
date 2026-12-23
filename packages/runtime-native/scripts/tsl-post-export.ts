@@ -1,4 +1,5 @@
 import { convertToTexture, uv, vec4 } from "three/tsl";
+import { denoise as singlePassDenoise } from "../../three-native/tests/compatibility/render/denoise-r187.js";
 import type { ISerializedTslNode } from "./tsl-export.js";
 
 function data(node: Record<string, unknown>, key: string): number[] {
@@ -30,12 +31,25 @@ function image(node: Record<string, unknown>, kind: string, key: string, name: s
  * linear area / nearest search and clamp wrapping are preserved verbatim in the native package.
  */
 export function exportNativePost(
-  node: Record<string, unknown>,
-  kind: string,
+  source: Record<string, unknown>,
+  sourceKind: string,
   id: number,
   visit: (node: unknown) => number,
 ): ISerializedTslNode | undefined {
+  // The engine patch's name for r187's filter, `denoise(node, { singlePass: true })`: the filter the engine draws.
+  const kind = sourceKind === "SinglePassDenoiseNode" ? "DenoiseNode" : sourceKind;
   if (!["GTAONode", "DenoiseNode", "SMAANode"].includes(kind)) return;
+  // The engine draws r187's single-pass filter for every denoise(), r188's five-pass node included: export that filter
+  // over the same input and guides.
+  const node: Record<string, unknown> =
+    kind === "DenoiseNode" && source.inputNode !== undefined
+      ? (singlePassDenoise(
+          source.inputNode,
+          source.depthNode,
+          source.normalNode,
+          source.camera,
+        ) as never)
+      : source;
   const parameters: Record<string, number[]> = {};
   const images = [];
   const args: number[] = [];

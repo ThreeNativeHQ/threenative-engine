@@ -149,6 +149,8 @@ class RenderDatabase {
     /** How many projection decisions batching has made (PRD-613): a settled scene makes none per frame. */
     [[nodiscard]] uint64_t batchDecisions() const { return batchDecisions_; }
     [[nodiscard]] uint64_t paletteBuilds() const { return paletteBuilds_; }
+    /** Shadow LOD chains built so far, the hidden precache's included. */
+    [[nodiscard]] uint64_t autoShadowLodBuilds() const { return autoShadowLods_->builds; }
 
     /** Refreshed texture(object) bindings when `material` has no reflectors, storages, or PMREM source. */
     const std::vector<std::pair<std::string, const Texture*>>* simpleMaterialTextures(const Material& material) {
@@ -297,6 +299,7 @@ class RenderDatabase {
     void project(Object3D& object, const Camera& camera, std::vector<DrawItem>& items, LightState& lights,
                  bool updateChildren = false, bool force = false, Record* cached = nullptr, bool plainMesh = false,
                  bool lightsOnly = false, const Object3D* excluded = nullptr, bool controlProtectedAncestor = false);
+    void collectLight(Object3D& object, const Camera& camera, LightState& lights, bool inScene);
     /** A multi-material mesh (three's material array): each geometry group draws as a mesh of its own, with
      *  the group's slice of the index and `materials[group.materialIndex]`, placed where the mesh is. */
     void projectGroups(const Mesh& mesh, const Camera& camera, std::vector<DrawItem>& items, LightState& lights,
@@ -346,6 +349,15 @@ class RenderDatabase {
     bool anyControlPinOrTrack_ = false;
     bool anyControlLods_ = false;
     std::unordered_map<const Light*, DirectLight::Shadow> shadowByLight_;
+    /** A light whose shadow has `autoUpdate` off keeps the matrices of its last refresh, by light id. */
+    struct RequestedShadow {
+        DirectLight::Shadow shadow;
+        Frustum frustum;
+    };
+    std::unordered_map<uint64_t, RequestedShadow> requestedShadows_;
+    /** three's ShadowNode.updateBefore: `build` runs for `autoUpdate`, `needsUpdate` or a first map only. */
+    template <class Build>
+    DirectLight::Shadow shadowOnPolicy(const Light& light, LightShadow& shadow, uint32_t layersMask, Frustum* frustum, Build&& build);
     bool shadowPointLightActive_ = false;
     bool virtualShadows_ = false;
     // Directional, spot and point lights under `shadowLightsRoot_` in walk order, visible or not;
@@ -491,8 +503,12 @@ class RenderDatabase {
         bool skinned = false;
         shadows::ShadowLodChain chain;
     };
-    std::unordered_map<const BufferGeometry*, AutoShadowLodEntry> autoShadowLods_;
-    std::size_t autoShadowLodSweepAt_ = 64;
+    struct AutoShadowLods {
+        std::unordered_map<const BufferGeometry*, AutoShadowLodEntry> entries;
+        std::size_t sweepAt = 64;
+        uint64_t builds = 0;
+    };
+    std::shared_ptr<AutoShadowLods> autoShadowLods_ = std::make_shared<AutoShadowLods>();
     const shadows::ShadowLodChain* autoShadowLodFor(const std::shared_ptr<const BufferGeometry>& geometry,
                                                     const BufferAttribute* skinIndex,
                                                     const BufferAttribute* skinWeight);

@@ -106,6 +106,7 @@ import { type IAdmissionBudget, TerrainTileBudgetError, TerrainTiles } from "./w
 
 import {
   ADMISSION_SLICE_PLACEMENTS,
+  COVERED_BUDGET_CEILING_MS,
   COVERED_BUDGET_SCALE,
   DEFAULT_ADMISSION_BUDGET_MS,
   DEFAULT_AUTO_LOD_MAX_PIXEL_ERROR,
@@ -271,6 +272,10 @@ export class WorldCells extends Group implements IComputeDriven {
   readonly #invalidateShadows: ((region?: IShadowRegion) => void) | undefined;
   readonly #budgetMs: number;
   readonly #coveredBudgetMs: number;
+  /** False when the game named the covered budget: a named value does not follow the frame time. */
+  readonly #coveredFollowsFrame: boolean;
+  /** When the last covered `update` ended, on the admission clock. */
+  #coveredEndedAt: number | undefined;
   /** Set for the length of one `process` call that runs behind the startup cover. */
   #covered = false;
   readonly #now: () => number;
@@ -381,6 +386,7 @@ export class WorldCells extends Group implements IComputeDriven {
     };
     this.#ring = nonNegativeInteger(init.ring, "ring");
     this.#budgetMs = admissionBudgetMs(init.admissionBudgetMs ?? DEFAULT_ADMISSION_BUDGET_MS);
+    this.#coveredFollowsFrame = init.coveredAdmissionBudgetMs === undefined;
     this.#coveredBudgetMs =
       init.coveredAdmissionBudgetMs === undefined
         ? this.#budgetMs * COVERED_BUDGET_SCALE
@@ -1173,7 +1179,7 @@ export class WorldCells extends Group implements IComputeDriven {
     // teleport, a review camera) the 17 x 17 terrain ring spent the whole allowance every frame for
     // seconds and the prop queue got nothing: the forest never built where the camera landed. While
     // props are queued the terrain is held to half, and the props get whatever it left.
-    const budgetMs = this.#covered ? this.#coveredBudgetMs : this.#budgetMs;
+    const budgetMs = this.#covered ? this.#coveredAllowance() : this.#budgetMs;
     const terrainMs = this.#residency.queuedBuilds > 0 ? budgetMs / 2 : budgetMs;
     const budget = new AdmissionBudget(terrainMs, this.#now);
     this.#render.resetFresh();
@@ -1259,6 +1265,15 @@ export class WorldCells extends Group implements IComputeDriven {
     };
     // After this frame's admissions, so a region admitted by this update answers its waiters in it.
     this.#readiness.settleWaiters();
+    this.#coveredEndedAt = this.#covered ? this.#now() : undefined;
+  }
+
+  /** The covered budget, raised to the idle time since the last covered update on a slow frame. */
+  #coveredAllowance(): number {
+    if (!this.#coveredFollowsFrame || this.#coveredEndedAt === undefined)
+      return this.#coveredBudgetMs;
+    const idleMs = Math.min(this.#now() - this.#coveredEndedAt, COVERED_BUDGET_CEILING_MS);
+    return Math.max(this.#coveredBudgetMs, idleMs);
   }
 
   /** The frame's publications, told once their records are in the engine's buffers. */

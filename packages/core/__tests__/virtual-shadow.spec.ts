@@ -31,6 +31,7 @@ import {
 import Textures from "three/src/renderers/common/Textures.js";
 import {
   Fn,
+  Stack,
   float,
   lightingContext,
   lights,
@@ -257,7 +258,14 @@ function levelDebugGraph(
   const outgoingLight = property("vec3", "testOutgoingLight");
   const lightingModel = new LightingModel();
   graphBuilder.context = { lightingModel, outgoingLight };
+  // The diagnostic appends its overlay to the lighting stack it is set up under. Without one nothing reads the tint, and
+  // r188 drops a variable nothing reads.
+  const overlay: Node[] = [];
+  const activeStack = vi
+    .spyOn(graphBuilder as unknown as { getActiveStack(): { nodes: Node[] } }, "getActiveStack")
+    .mockReturnValue({ nodes: overlay });
   const root = node.setup(graphBuilder) as Node;
+  activeStack.mockRestore();
   for (const shadowNode of [...node.levelNodes, ...node.moverNodes]) {
     const stock = shadowNode as Node & {
       setup: (builder: NodeBuilder) => Node;
@@ -278,6 +286,7 @@ function levelDebugGraph(
       const value = vec4(root as never).toVar("testShadowResult");
       outgoingLight.assign(vec3(0.4, 0.5, 0.6).mul(value.rgb));
       lightingModel.finish(graphBuilder);
+      for (const node of overlay) Stack(node);
       return vec4(outgoingLight, value.a);
     })() as unknown as Node,
     "vec4",
@@ -1034,7 +1043,12 @@ describe("VirtualShadowNode", () => {
     node.setup(builder);
     const targetBuilder = {
       createRenderTarget: (width: number, height: number) => new RenderTarget(width, height),
-      renderer: { _textures: textures, reversedDepthBuffer: false },
+      // r188 gives a shadow map a colour target only when the shadow map transmits.
+      renderer: {
+        _textures: textures,
+        reversedDepthBuffer: false,
+        shadowMap: { transmitted: false },
+      },
     };
     const stockNodes = [...node.levelNodes, ...node.moverNodes] as unknown as IStockShadowTarget[];
     expect(stockNodes).toHaveLength(4);
@@ -2179,20 +2193,21 @@ describe("virtual shadow target lifetime", () => {
   );
 
   it.each([
-    [[24, 96, 320], 512, 12],
-    [[24, 320], 4096, 512],
+    [[24, 96, 320], 512, 6],
+    [[24, 320], 4096, 256],
   ] as const)(
     "accounts for the default PCF target storage of %s at %s",
     (clipExtents, mapSize, mebibytes) => {
       const { light } = world();
       const node = setupNode(light, { clipExtents, mapSize });
       const targets = shadowTargets(node);
-      // RGBA8 colour + a 4-byte allowance for depth24plus (driver packing is implementation-specific).
-      const bytes = targets.reduce((sum, target) => sum + target.width * target.height * 8, 0);
+      // r188 renders an opaque shadow map to depth only: a 4-byte allowance for depth24plus (driver
+      // packing is implementation-specific) and no colour target unless the shadow map transmits.
+      const bytes = targets.reduce((sum, target) => sum + target.width * target.height * 4, 0);
       expect(bytes / 1024 / 1024).toBe(mebibytes);
       expect(targets).toHaveLength(clipExtents.length * 2);
       for (const target of targets) {
-        expect(target.texture.type).toBe(light.shadow.mapType);
+        expect(target.textures).toHaveLength(0);
         expect(target.depthTexture).not.toBeNull();
         expect(target.samples).toBe(0);
       }

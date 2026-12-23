@@ -427,8 +427,9 @@ const forest: IBiome = {
   swardTint: [0.64, 0.72, 0.66],
   // Brings the sunlit turf to about twice its blades' value and to their green.
   turfTint: [0.3, 0.44, 0.32],
-  // Measured at the overview, 20 degree sun: square crowns over far crowns, linear, per channel.
-  standShade: [0.13, 0.25, 0.51],
+  // Shade past the shadow window, close to neutral: the haze already adds the blue, and a blue tint
+  // under it drew the far stands as flat blue cut-outs on the massif.
+  standShade: [0.32, 0.38, 0.42],
   // A fern under a closed crown keeps a third of the sky; the open meadow keeps all of it.
   understoreySkyLight: 0.3,
   // The meadow's own distant stone tone: a lawn fades to a paler rock than its props do.

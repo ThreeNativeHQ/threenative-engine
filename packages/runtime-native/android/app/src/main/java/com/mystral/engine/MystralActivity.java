@@ -394,6 +394,15 @@ public class MystralActivity extends SDLActivity {
         // last two arguments. Empty unless a playtest launch supplied them.
         String fixedStepMs = getIntent().getStringExtra("TN_CSS_UI_FIXED_STEP_MS");
         String stateTrace = getIntent().getStringExtra("TN_CSS_UI_STATE_TRACE");
+        // `TN_ASSET_TRACE` is the opt-in startup trace (PRD-991); an Android app inherits no
+        // environment, so the runner hands the flag over as an intent extra like the two above.
+        String assetTrace = getIntent().getStringExtra("TN_ASSET_TRACE");
+        // `TN_ASSET_MEMO=0` is the derived-asset store's paired bypass (PRD-991's restart arm). An
+        // exported launcher must not let another app force a game to rebuild its derived assets,
+        // so the intent read lives only in the benchmark build type's `AssetMemo` helper
+        // (`src/benchmark/java`). Standard and release variants compile `src/standard/java`, which
+        // never reads the intent and returns an empty argument.
+        String assetMemo = AssetMemo.value(getIntent());
         return new String[] {
             "asset://scripts/main.js",
             endpoint == null ? "" : endpoint,
@@ -405,7 +414,9 @@ public class MystralActivity extends SDLActivity {
             cssUiRoot,
             fixedStepMs == null ? "" : fixedStepMs,
             stateTrace == null ? "" : stateTrace,
-            priority == null ? "game" : priority
+            priority == null ? "game" : priority,
+            assetTrace == null ? "" : assetTrace,
+            assetMemo == null ? "" : assetMemo
         };
     }
 

@@ -1,7 +1,10 @@
 // The actual input raster and its pre-draw jitter; independent of display history storage.
-import { Vector2 } from "three";
+import { type Camera, DepthTexture, Matrix4, Vector2 } from "three";
+import type TRAANode from "three/addons/tsl/display/TRAANode.js";
+import { texture, uniform } from "three/tsl";
 import type { Node, RenderTarget, Renderer } from "three/webgpu";
 import type { ITemporalAANode } from "./temporalAAFrame.js";
+import type { TemporalResolveNode } from "./temporalResolveDepth.js";
 export function createTemporalAAInput(internals: ITemporalAANode, isDisposed: () => boolean) {
   const input = new Vector2();
   /** The scene pass raster, from its real GPU target and never from a canvas label. */
@@ -33,6 +36,34 @@ export function createTemporalAAInput(internals: ITemporalAANode, isDisposed: ()
   }
 
   return { input, measureInput, jitterInput };
+}
+
+/** Three 0.188 moved TRAANode's depth and camera history into a Reprojection that only its own
+ * `updateBefore` drives. The resolve that replaces it owns the history it reads: install it here. */
+export function pinTemporalHistory(node: TRAANode): TemporalResolveNode {
+  const pinned = node as TemporalResolveNode;
+  pinned._previousDepthNode = texture(new DepthTexture(1, 1));
+  pinned._cameraWorldMatrix = uniform(new Matrix4());
+  pinned._cameraWorldMatrixInverse = uniform(new Matrix4());
+  pinned._cameraProjectionMatrixInverse = uniform(new Matrix4());
+  pinned._previousCameraWorldMatrix = uniform(new Matrix4());
+  pinned._previousCameraProjectionMatrixInverse = uniform(new Matrix4());
+  return pinned;
+}
+
+const translation = new Matrix4();
+const jitter = new Vector2();
+/** The input-pixel offset of the applied jitter, as `camera.setViewOffset` would take it: the
+ * translation T in projection = T * original, scaled from clip space to the input raster. */
+export function appliedJitter(internals: ITemporalAANode, camera: Camera, input: Vector2): Vector2 {
+  translation
+    .copy(internals._originalProjectionMatrix)
+    .invert()
+    .premultiply(camera.projectionMatrix);
+  return jitter.set(
+    (-translation.elements[12] * input.x) / 2,
+    (translation.elements[13] * input.y) / 2,
+  );
 }
 
 /** Release the upstream input conversion and restore only the projection this helper owns. */

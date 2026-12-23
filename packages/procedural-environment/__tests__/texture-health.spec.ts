@@ -3,8 +3,11 @@ import { describe, expect, it } from "vitest";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { bakeVegetation, vegetationPresets } from "../src/index.js";
 
-/** Presets with no leaf, blade or frond: wood, stone and the leafless saguaro. */
-const NO_FOLIAGE = new Set(["log", "stump", "twig", "branch", "rock", "saguaro"]);
+/** Presets with no leaf, blade or frond: wood, stone, the leafless saguaro and the fungi. */
+const NO_FOLIAGE = new Set([
+  ...["log", "stump", "twig", "branch", "rock", "saguaro"],
+  ...["flyagaric", "porcini", "chanterelle", "morel", "inkcap", "puffball"],
+]);
 
 /**
  * Presets that keep Arbor's drawn leaf card, each because no CC0 scan fits its card. Keep it short:

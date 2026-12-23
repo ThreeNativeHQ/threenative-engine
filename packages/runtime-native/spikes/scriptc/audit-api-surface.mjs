@@ -5,6 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
+import { tsImport } from "tsx/esm/api";
 import { finishCatalog, scriptwCatalog } from "./catalog.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -16,6 +17,7 @@ const threeDir = join(repo, "packages/core/node_modules/three");
 const defaultScriptwSrc = process.env.SCRIPTW_SRC ?? join(homedir(), ".cache/scriptw-spike/src");
 const defaultDumpBin =
   process.env.TN_NATIVE_REGISTRY_DUMP ?? join(runtimeNative, "build/tn-engine-ui/tn-native-engine-registry-dump");
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 export function parseArgs(argv) {
   const args = new Set(argv);
@@ -137,14 +139,14 @@ export function parseCanvasCpp(canvasCppPath = join(here, "canvas.cpp")) {
       activeClasses = [...loopMatch[2].matchAll(/"([^"]+)"/g)].map((m) => ensure(m[1]));
       continue;
     }
-    const aliasMatch = /(?:auto&\s+)?(\w+)\s*=\s*classes\[([^\]]+)\]/.exec(line);
+    const aliasMatch = /(?:auto&\s+)?(\w+)\s*=\s*classes(?:\[([^\]]+)\]|\.at\(([^)]+)\))/.exec(line);
     if (aliasMatch) {
       const v = aliasMatch[1];
-      const key = aliasMatch[2].trim();
+      const key = (aliasMatch[2] ?? aliasMatch[3] ?? "").trim();
       if (key.startsWith('"') && key.endsWith('"')) {
         const cls = ensure(key.slice(1, -1));
-        activeClasses = [cls];
         varToClasses.set(v, [cls]);
+        activeClasses = [];
       } else if (activeClasses.length > 0) {
         varToClasses.set(v, [...activeClasses]);
       }
@@ -152,18 +154,20 @@ export function parseCanvasCpp(canvasCppPath = join(here, "canvas.cpp")) {
     }
     const ctorMatch = /(\w+)\.ctor\s*=/.exec(line);
     if (ctorMatch) {
-      for (const cls of varToClasses.get(ctorMatch[1]) ?? activeClasses) cls.constructor = true;
+      for (const cls of varToClasses.get(ctorMatch[1]) ?? []) cls.constructor = true;
     }
-    const slotMatch = /(\w+)\.(getters|setters|methods)\["([^"]+)"\]\s*=/.exec(line);
-    if (slotMatch) {
-      const targets = varToClasses.get(slotMatch[1]) ?? activeClasses;
-      const kind = slotMatch[2];
-      const name = slotMatch[3];
+    for (const slotMatch of line.matchAll(
+      /(?:classes(?:\["([^"]+)"\]|\.at\("([^"]+)"\))|(\w+))\.(getters|setters|methods)\["([^"]+)"\]\s*=/g,
+    )) {
+      const className = slotMatch[1] ?? slotMatch[2];
+      const targets = className ? [ensure(className)] : varToClasses.get(slotMatch[3]) ?? [];
+      const kind = slotMatch[4];
+      const name = slotMatch[5];
       for (const cls of targets) cls[kind].add(name);
     }
     const propMatch = /\bproperty\(\s*(\w+)\s*,\s*"([^"]+)"/.exec(line);
     if (propMatch) {
-      const targets = varToClasses.get(propMatch[1]) ?? activeClasses;
+      const targets = varToClasses.get(propMatch[1]) ?? [];
       for (const cls of targets) {
         cls.getters.add(propMatch[2]);
         // property() without readonly binds setter and getter; propertyReadonly is separate if used
@@ -172,7 +176,7 @@ export function parseCanvasCpp(canvasCppPath = join(here, "canvas.cpp")) {
     }
     const readonlyMatch = /\bpropertyReadonly\(\s*(\w+)\s*,\s*"([^"]+)"/.exec(line);
     if (readonlyMatch) {
-      const targets = varToClasses.get(readonlyMatch[1]) ?? activeClasses;
+      const targets = varToClasses.get(readonlyMatch[1]) ?? [];
       for (const cls of targets) cls.getters.add(readonlyMatch[2]);
     }
   }
@@ -243,7 +247,7 @@ function resolveNameTables(source) {
   return tables;
 }
 
-function parseGeneratedBindings(bindingsSource, globalsSource) {
+export function parseGeneratedBindings(bindingsSource, globalsSource) {
   const result = { classes: {}, filesParsed: 1 };
   for (const [label, src] of [
     ["bindings.ts", bindingsSource],
@@ -312,6 +316,42 @@ function parseGeneratedBindings(bindingsSource, globalsSource) {
             const key = resolveKeyExpr(args[1]);
             if (key && !key.startsWith("#")) clsInfo.invokes.push({ key, at: memberCtx });
           }
+        } else if (
+          fn === "memberNumbers" &&
+          args.length >= 3 &&
+          args[0].getText(sf) === "this.handle" &&
+          ts.isNumericLiteral(args[1]) &&
+          ts.isNumericLiteral(args[2])
+        ) {
+          const tbl = tables.size === 1 ? [...tables.values()][0] : tables.get("__default");
+          if (tbl) {
+            const start = Number(args[1].text);
+            const count = Number(args[2].text);
+            for (let i = 0; i < count; i++) {
+              const key = tbl[start + i];
+              if (key === undefined) continue;
+              clsInfo.gets.push({ key, at: memberCtx, numeric: true });
+              clsInfo.sets.push({ key, at: memberCtx, numeric: true });
+            }
+            const startKey = tbl[start];
+            if (typeof startKey === "string") {
+              const dot = startKey.indexOf(".");
+              if (dot >= 0) {
+                const prefix = startKey.slice(0, dot + 1);
+                const orderKey = tbl[start + count];
+                if (orderKey === `${prefix}order`) {
+                  clsInfo.gets.push({ key: orderKey, at: memberCtx, numeric: false });
+                  clsInfo.sets.push({ key: orderKey, at: memberCtx, numeric: false });
+                }
+              }
+            }
+          }
+        } else if (fn === "arrayNumbers" && args.length >= 2 && args[0].getText(sf) === "this.handle") {
+          const key = resolveKeyExpr(args[1]);
+          if (key && !key.startsWith("#")) {
+            clsInfo.gets.push({ key, at: memberCtx, numeric: true });
+            clsInfo.sets.push({ key, at: memberCtx, numeric: true });
+          }
         }
       }
       ts.forEachChild(node, (child) => walkClassMember(clsInfo, child, memberCtx));
@@ -354,21 +394,40 @@ async function generateFullScriptwBindings(scriptwSrc, patchedEntries) {
   try {
     const threeMod = await import(pathToFileURL(join(threeDir, "build/three.module.js")).href);
     const runtimeThreeExports = new Set(Object.keys(threeMod));
-    const safeNames = patchedEntries
-      .filter((e) => {
-        if (e.specifier && e.specifier !== "three") return false;
-        if (e.status && e.status.kind !== "supported") return false;
-        if (!runtimeThreeExports.has(e.name)) return false;
-        if (e.kind === "enum" || e.kind === "type" || e.kind === "interface") return false;
-        return /^[A-Z][A-Za-z0-9_]*$/.test(e.name);
-      })
-      .map((e) => e.name);
-    // Deduplicate and guarantee Material/DataTexture/Object3D present
-    const uniqueNames = [...new Set(safeNames)];
+    const webgpuMod = await import(pathToFileURL(join(threeDir, "build/three.webgpu.js")).href);
+    const runtimeWebgpuExports = new Set(Object.keys(webgpuMod));
+    const pascalEntries = patchedEntries.filter((e) => {
+      if (e.status && e.status.kind !== "supported") return false;
+      if (e.kind === "enum" || e.kind === "type" || e.kind === "interface") return false;
+      return /^[A-Z][A-Za-z0-9_]*$/.test(e.name);
+    });
+    const threeNames = new Set();
+    for (const e of pascalEntries) {
+      if (
+        (!e.specifier || e.specifier === "three") &&
+        (runtimeThreeExports.has(e.name) || e.name === "RoundedBoxGeometry" || e.name === "SkeletonUtils")
+      ) {
+        threeNames.add(e.name);
+      }
+    }
+    const webgpuNames = new Set();
+    for (const e of pascalEntries) {
+      if (
+        (!e.specifier || e.specifier === "three/webgpu") &&
+        runtimeWebgpuExports.has(e.name) &&
+        !threeNames.has(e.name)
+      ) {
+        webgpuNames.add(e.name);
+      }
+    }
+    const threeList = [...threeNames];
+    const webgpuList = [...webgpuNames];
+    const allNames = [...threeList, ...webgpuList];
 
     const entry = join(out, "probe-entry.ts");
     const lines = [
-      `import { ${uniqueNames.join(", ")} } from "three";`,
+      ...(threeList.length ? [`import { ${threeList.join(", ")} } from "three";`] : []),
+      ...(webgpuList.length ? [`import { ${webgpuList.join(", ")} } from "three/webgpu";`] : []),
       `export function _touch(): unknown[] {`,
       `  const c = document.createElement("canvas");`,
       `  const o = new OffscreenCanvas(4, 4);`,
@@ -385,7 +444,7 @@ async function generateFullScriptwBindings(scriptwSrc, patchedEntries) {
       `  const m3 = new MeshPhysicalMaterial();`,
       `  const iba = new InstancedBufferAttribute(new Float32Array(4), 1);`,
       `  const mesh = new Mesh(new BoxGeometry(), m2);`,
-      `  return [c.getContext("2d"), o.getContext("2d"), p, sh, sc, lg, cr, eg, rt, dt, m1, m2, m3, iba, mesh, mesh.geometry.groups, ${uniqueNames.join(", ")}];`,
+      `  return [c.getContext("2d"), o.getContext("2d"), p, sh, sc, lg, cr, eg, rt, dt, m1, m2, m3, iba, mesh, mesh.geometry.groups, new DirectionalLight().shadow, new PointLight().shadow, new SpotLight().shadow, ${allNames.join(", ")}];`,
       `}`,
     ];
     writeFileSync(entry, lines.join("\n"));
@@ -397,18 +456,27 @@ async function generateFullScriptwBindings(scriptwSrc, patchedEntries) {
       writeFileSync(supportPath, readFileSync(join(here, "catalog-support.ts"), "utf8"));
     }
     const catPath = scriptwCatalog(out, threeDir);
+    const { addTsl } = await tsImport("./tsl.mjs", import.meta.url);
+    const ffiObj = { functions: [] };
+    addTsl(out, ffiObj, entry);
+    const tslParts = readFileSync(join(out, "tsl-parts.ts"), "utf8");
+    const mipSetters = Array.from(
+      { length: 16 },
+      (_, i) => `if (level === ${i}) set(this.handle, "mipmaps." + ${i} + ".data");`,
+    ).join("\n        else ");
+    writeFileSync(join(out, "parts.ts"), tslParts.replace("/* mip level setters */", mipSetters));
     const cfg = JSON.parse(readFileSync(join(here, "bindings.json"), "utf8"));
     cfg.catalog = catPath;
     cfg.engine.header = join(runtimeNative, "include/threenative/abi/tn_abi.h");
     cfg.engine.numbered = true;
-    cfg.parts = join(here, "parts.ts");
+    cfg.parts = join(out, "parts.ts");
     cfg.support = supportPath;
     cfg.ffi = join(out, "engine.ffi.json");
     const typesDir = existsSync(join(repo, "packages/core/node_modules/@types/three"))
       ? join(repo, "packages/core/node_modules/@types/three")
       : join(repo, "node_modules/@types/three");
     cfg.declarations = typesDir;
-    writeFileSync(cfg.ffi, JSON.stringify({ functions: [] }));
+    writeFileSync(cfg.ffi, JSON.stringify(ffiObj));
     writeFileSync(join(out, "bindings.json"), JSON.stringify(cfg));
     execFileSync(process.execPath, [generatePath, join(out, "bindings.json"), "--entry", entry, "--out", join(out, "gen")], {
       encoding: "utf8",
@@ -417,10 +485,12 @@ async function generateFullScriptwBindings(scriptwSrc, patchedEntries) {
     const genDir = join(out, "gen");
     finishCatalog(genDir);
     return {
-      probedClasses: uniqueNames.length,
+      probedClasses: threeNames.size + webgpuNames.size,
       bindings: readFileSync(join(genDir, "bindings.ts"), "utf8"),
       globals: existsSync(join(genDir, "globals.ts")) ? readFileSync(join(genDir, "globals.ts"), "utf8") : "",
       threeDts: existsSync(join(genDir, "three.d.ts")) ? readFileSync(join(genDir, "three.d.ts"), "utf8") : "",
+      partsText: readFileSync(cfg.parts, "utf8"),
+      supportText: readFileSync(supportPath, "utf8"),
     };
   } catch (err) {
     return { error: err instanceof Error ? (err.stderr ? `${err.message}\n${err.stderr}` : err.message) : String(err) };
@@ -429,8 +499,8 @@ async function generateFullScriptwBindings(scriptwSrc, patchedEntries) {
   }
 }
 
-function parsePartsTsCalls(partsPath = join(here, "parts.ts")) {
-  const src = readFileSync(partsPath, "utf8");
+function parsePartsTsCalls(input = join(here, "parts.ts")) {
+  const src = typeof input === "string" ? readFileSync(input, "utf8") : input.source;
   const sf = ts.createSourceFile("parts.ts", src, ts.ScriptTarget.Latest, true);
   const perClass = {};
   const ensure = (cls) => {
@@ -478,7 +548,6 @@ async function auditLayer1(cppReg, scriptwSrc) {
     target.methods = [...new Set([...(target.methods ?? []), ...bound.methods])];
   }
   const canvasMjs = await parseCanvasMjs(scriptwSrc);
-  const partsCalls = parsePartsTsCalls();
 
   const byName = new Map(patchedEntries.map((e) => [e.name, e]));
   const baseMap = new Map(baseEntries.map((e) => [e.name, e]));
@@ -550,24 +619,27 @@ async function auditLayer1(cppReg, scriptwSrc) {
 
   const generated = await generateFullScriptwBindings(scriptwSrc, patchedEntries);
   const parsedBindings = generated && !generated.error ? parseGeneratedBindings(generated.bindings, generated.globals) : null;
+  const partsCalls = parsePartsTsCalls(generated?.partsText ? { source: generated.partsText } : undefined);
 
   // Check parts.ts `this.handle` ABI calls against C++ registry
   for (const [cls, calls] of Object.entries(partsCalls)) {
-    const cpp = cppClasses[cls];
+    const cpp = cppClasses[cls] ?? canvasCpp[cls];
     const subs = concreteSubclassesOf(cls);
+    const listFor = (target, kind) =>
+      kind === "get"
+        ? [...(target.getters ?? []), ...(target.members ?? [])]
+        : kind === "set"
+          ? [...(target.setters ?? []), ...(target.members ?? [])]
+          : [...(target.methods ?? [])];
     const checkCall = (kind, call) => {
-      if (call.key.startsWith("__") || call.key === "mipLevel" || /^\d+$/.test(call.key)) return;
+      if (call.key === "mipLevel" || /^\d+$/.test(call.key)) return;
       if (cpp) {
-        const list = kind === "get" ? [...(cpp.getters ?? []), ...(cpp.members ?? [])] : kind === "set" ? [...(cpp.setters ?? []), ...(cpp.members ?? [])] : (cpp.methods ?? []);
+        const list = listFor(cpp, kind);
         if (!list.includes(call.key)) {
           runtimeCrashTraps.push({ kind: `parts_${kind}_missing`, class: cls, member: call.key, at: call.at });
         }
       } else if (subs.length > 0) {
-        const missingSubs = subs.filter((s) => {
-          const sc = cppClasses[s];
-          const list = kind === "get" ? [...(sc.getters ?? []), ...(sc.members ?? [])] : kind === "set" ? [...(sc.setters ?? []), ...(sc.members ?? [])] : (sc.methods ?? []);
-          return !list.includes(call.key);
-        });
+        const missingSubs = subs.filter((s) => !listFor(cppClasses[s], kind).includes(call.key));
         if (missingSubs.length > 0) {
           runtimeCrashTraps.push({ kind: `parts_inherited_${kind}_missing`, class: cls, member: call.key, at: call.at, missingOnSubclasses: missingSubs });
         }
@@ -623,7 +695,7 @@ async function auditLayer1(cppReg, scriptwSrc) {
       const isCanvas = Boolean(canvasCpp[cls]);
       const checkGenerated = (kind, entry) => {
         const k = entry.key;
-        if (!k || k.startsWith("__") || k === "mipLevel") return;
+        if (!k || k === "mipLevel") return;
         if (kind === "construct") {
           const ctorTarget = cppClasses[k] ?? canvasCpp[k];
           if (!ctorTarget || !ctorTarget.constructor) {
@@ -636,13 +708,14 @@ async function auditLayer1(cppReg, scriptwSrc) {
           }
           return;
         }
+        const baseProp = k.includes(".") ? k.slice(0, k.indexOf(".")) : k;
         if (
           cls === "Material" &&
           (kind === "get" || kind === "set") &&
-          matSlotAllowlists?.[k] &&
-          new RegExp(`__matSupports(?:Map|Prop)\\(this\\.type,\\s*["']${k}["']\\)`).test(bindingsMaterialBody)
+          matSlotAllowlists?.[baseProp] &&
+          new RegExp(`__matSupports(?:Map|Prop)\\(this\\.type,\\s*["']${escapeRe(baseProp)}["']\\)`).test(bindingsMaterialBody)
         ) {
-          const allowed = matSlotAllowlists[k].filter((t) => cppClasses[t]);
+          const allowed = matSlotAllowlists[baseProp].filter((t) => cppClasses[t]);
           const missingAllowed = allowed.filter((s) => {
             const sc = cppClasses[s];
             const list =
@@ -706,7 +779,9 @@ async function auditLayer1(cppReg, scriptwSrc) {
     }
   }
 
-  // Always check catalog.mjs Material field additions against C++ Material subclasses unless explicitly guarded in parts/finishCatalog
+  // Check catalog.mjs Material field additions against C++ Material subclasses unless explicitly guarded in parts/finishCatalog.
+  // The per-type guards live in the generated bindings, so without a scriptw checkout a gap here is undecidable, not a trap
+  // (`layer1_generatedOk` is false then). A checkout whose generator fails still reports every gap.
   const matEntry = byName.get("Material");
   const baseMat = baseMap.get("Material");
   const matSubs = concreteSubclassesOf("Material");
@@ -716,6 +791,7 @@ async function auditLayer1(cppReg, scriptwSrc) {
     const inBase = (baseMat?.fields ?? []).some((bf) => bf.name === f.name);
     if (inBase) continue;
     // Check if field has an explicit runtime type guard in parts.ts or finishCatalog (or is JS-backed in Material)
+    if (generated === null) break;
     const guardedInFinish =
       new RegExp(`["']${f.name}["']\\s*,\\s*\\{\\s*get`).test(catalogSrc) ||
       new RegExp(`case\\s+["']${f.name}["']`).test(partsSrc) ||
@@ -749,14 +825,18 @@ async function auditLayer1(cppReg, scriptwSrc) {
   }
 
   // 1B: Unexposed C++ classes, constants, methods, properties
-  const emittedClasses = new Set([
-    ...(parsedBindings ? Object.keys(parsedBindings.classes) : []),
-    ...patchedEntries.map((e) => e.name),
-  ]);
+  const supportText = generated?.supportText ?? readFileSync(join(here, "catalog-support.ts"), "utf8");
+  const supportClasses = [
+    ...[...supportText.matchAll(/export class (\w+)/g)].map((m) => m[1]),
+    "MathUtils",
+  ];
+  const emittedClasses = parsedBindings
+    ? new Set([...Object.keys(parsedBindings.classes), ...supportClasses])
+    : new Set([...byName.keys(), ...supportClasses]);
   const unexposedClasses = [];
   const unexposedMembers = [];
   for (const [cls, cpp] of Object.entries(cppClasses)) {
-    if (!byName.has(cls) && !emittedClasses.has(cls)) {
+    if (!emittedClasses.has(cls)) {
       unexposedClasses.push(cls);
       continue;
     }
@@ -792,16 +872,36 @@ async function auditLayer1(cppReg, scriptwSrc) {
   const adoptMatSource = generated?.bindings ?? catalogSrc;
   const adoptMatSection = /function adoptMaterial\([\s\S]*?\n\}/m.exec(adoptMatSource)?.[0] ?? adoptMatSource;
   for (const matCls of Object.keys(cppClasses).filter((c) => isMaterialSubclass(c))) {
+    if (generated === null) break;  // adoptMaterial is generated: nothing to read without a scriptw checkout
     if (!new RegExp(`"${matCls}"`).test(adoptMatSection) && !new RegExp(`new ${matCls}\\b`).test(adoptMatSection)) {
       downcastAndNullTraps.push({ kind: "adoptMaterial_missing_subclass", class: matCls, file: "spikes/scriptc/catalog.mjs" });
     }
   }
   const readChildrenSource = generated?.bindings ?? partsSrc;
   const readChildrenSection = /readModelChildren\(\):[\s\S]*?\n {2}\}/m.exec(readChildrenSource)?.[0] ?? "";
-  const hasSafeFallback = /else\s+child\s*=\s*new\s+Object3D/.test(readChildrenSection);
-  for (const objCls of Object.keys(cppClasses).filter((c) => isObject3DSubclass(c))) {
-    if (!new RegExp(`"${objCls}"`).test(readChildrenSection) && !hasSafeFallback) {
+  const catalogObjClassesSrc = /const objClasses\s*=\s*\[([\s\S]*?)\]/.exec(catalogSrc)?.[1] ?? "";
+  const catalogObjClasses = new Set([...catalogObjClassesSrc.matchAll(/"([^"]+)"/g)].map((m) => m[1]));
+  const object3DSubclasses = Object.keys(cppClasses).filter((c) => isObject3DSubclass(c));
+  const sectionCoversObjectClass = (section, objCls) =>
+    new RegExp(`"${objCls}"`).test(section) || (objCls === "Object3D" && /new Object3D\(/.test(section));
+  for (const objCls of object3DSubclasses) {
+    const covered = generated?.bindings
+      ? sectionCoversObjectClass(readChildrenSection, objCls)
+      : catalogObjClasses.has(objCls) || (objCls === "Object3D" && /new Object3D\(/.test(catalogSrc));
+    if (!covered) {
       downcastAndNullTraps.push({ kind: "readModelChildren_missing_subclass", class: objCls, file: "spikes/scriptc/parts.ts" });
+    }
+  }
+  const adoptObjSection = generated?.bindings
+    ? /function adoptObject3D\([\s\S]*?\n\}/m.exec(generated.bindings)?.[0] ?? ""
+    : null;
+  for (const objCls of object3DSubclasses) {
+    const covered =
+      adoptObjSection !== null
+        ? sectionCoversObjectClass(adoptObjSection, objCls)
+        : catalogObjClasses.has(objCls) || (objCls === "Object3D" && /new Object3D\(/.test(catalogSrc));
+    if (!covered) {
+      downcastAndNullTraps.push({ kind: "adoptObject3D_missing_subclass", class: objCls, file: "spikes/scriptc/catalog.mjs" });
     }
   }
   const runSrc = readFileSync(join(here, "run.mjs"), "utf8");
@@ -833,7 +933,7 @@ async function auditLayer1(cppReg, scriptwSrc) {
   };
 }
 
-function parseCppTslSurface() {
+export function parseCppTslSurface() {
   const tslCallPath = join(runtimeNative, "src/engine/abi/tsl_call.cpp");
   const irHPath = join(runtimeNative, "src/engine/shader/ir.h");
   const src = readFileSync(tslCallPath, "utf8");
@@ -925,7 +1025,6 @@ function parseCppTslSurface() {
     "attribute",
     "varying",
     "pipelineOutput",
-    "renderOutput",
     "logarithmicDepthToViewZ",
     "luminance",
     "viewZToOrthographicDepth",
@@ -1056,7 +1155,62 @@ function parseScriptwTslSurface() {
   return { constants, functions, methods: methodCalls, swizzles, exported };
 }
 
-function auditLayer2() {
+function scanStubbedScriptwExports() {
+  const tslMjs = readFileSync(join(here, "tsl.mjs"), "utf8");
+  const refused = new Set();
+  const extractBalancedFunction = (startIndex) => {
+    let i = tslMjs.indexOf("(", startIndex);
+    if (i < 0) return null;
+    let parenDepth = 0;
+    for (; i < tslMjs.length; i++) {
+      const ch = tslMjs[i];
+      if (ch === "(") parenDepth++;
+      else if (ch === ")" && --parenDepth === 0) {
+        i++;
+        break;
+      }
+    }
+    const bodyStart = tslMjs.indexOf("{", i);
+    if (bodyStart < 0) return null;
+    let braceDepth = 0;
+    let quote = null;
+    for (let j = bodyStart; j < tslMjs.length; j++) {
+      const ch = tslMjs[j];
+      if (quote) {
+        if (ch === "\\") {
+          j++;
+          continue;
+        }
+        if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        continue;
+      }
+      if (ch === "{") braceDepth++;
+      else if (ch === "}" && --braceDepth === 0) return tslMjs.slice(startIndex, j + 1);
+    }
+    return null;
+  };
+  for (const m of tslMjs.matchAll(/export\s+(?:async\s+)?function\s+(\w+)\s*\(/g)) {
+    const fnName = m[1];
+    if (fnName === "addTsl") continue;
+    const snippet = extractBalancedFunction(m.index);
+    if (!snippet) continue;
+    const sf = ts.createSourceFile("tsl-snippet.ts", snippet, ts.ScriptTarget.Latest, true);
+    const decl = sf.statements.find((st) => ts.isFunctionDeclaration(st) && st.body);
+    if (!decl || !ts.isFunctionDeclaration(decl) || !decl.body) continue;
+    const hasTopLevelUnsupportedThrow = decl.body.statements.some(
+      (st) => ts.isThrowStatement(st) && /\bTN_NATIVE_UNSUPPORTED/.test(st.getText(sf)),
+    );
+    if (hasTopLevelUnsupportedThrow) refused.add(fnName);
+  }
+  const noop = ["godrays", "sharpen", "setPBO"].filter((name) => new RegExp(`\\b${name}\\b`).test(tslMjs)).sort();
+  return { refused: [...refused].sort(), noop };
+}
+
+export function auditLayer2() {
   const cpp = parseCppTslSurface();
   const v8 = parseV8TslSurface();
   const sw = parseScriptwTslSurface();
@@ -1082,6 +1236,7 @@ function auditLayer2() {
       v8SupportedExports: missingV8Supported.sort(),
     },
     v8Refused: [...v8.refused].sort(),
+    stubbedScriptwExports: scanStubbedScriptwExports(),
   };
 }
 
@@ -1193,7 +1348,7 @@ function auditLayer3(cppReg, patchedEntries = [], threeDts = "") {
   if (existsSync(skiaBindingsPath)) {
     const skiaSrc = readFileSync(skiaBindingsPath, "utf8");
     const methodSet = new Set(canvas2dMethods);
-    for (const m of skiaSrc.matchAll(/setProperty\(\w+,\s*"([A-Za-z0-9_]+)"/g)) {
+    for (const m of skiaSrc.matchAll(/setProperty\(\s*jsCtx\s*,\s*"([A-Za-z0-9_]+)"/g)) {
       const k = m[1];
       const ctx = canvasCpp.CanvasRenderingContext2D;
       if (
@@ -1234,10 +1389,76 @@ function getTsModuleExports(filePath) {
   return checker.getExportsOfModule(sym).map((s) => s.name).sort();
 }
 
-function readStagedBridgeText() {
+function stripReplaceFirstArgs(text) {
+  return text.replace(
+    /\.replace(?:All)?\(\s*(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`|\/(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\\n])+\/[a-z]*)/g,
+    (match) => match.slice(0, match.indexOf("(") + 1),
+  );
+}
+
+function stripTsComments(text) {
+  const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.Standard, text);
+  let out = "";
+  let cursor = 0;
+  let braceDepth = 0;
+  const templateDepths = [];
+  while (true) {
+    let kind = scanner.scan();
+    if (
+      kind === ts.SyntaxKind.CloseBraceToken &&
+      templateDepths.length > 0 &&
+      braceDepth === templateDepths[templateDepths.length - 1]
+    ) {
+      kind = scanner.reScanTemplateToken(false);
+      if (kind === ts.SyntaxKind.TemplateTail) templateDepths.pop();
+    } else if (kind === ts.SyntaxKind.TemplateHead) {
+      templateDepths.push(braceDepth);
+    } else if (kind === ts.SyntaxKind.OpenBraceToken) {
+      braceDepth++;
+    } else if (kind === ts.SyntaxKind.CloseBraceToken) {
+      braceDepth--;
+    }
+    const start = scanner.getTokenPos();
+    const end = scanner.getTextPos();
+    if (kind === ts.SyntaxKind.SingleLineCommentTrivia || kind === ts.SyntaxKind.MultiLineCommentTrivia) {
+      out += text.slice(cursor, start);
+      cursor = end;
+    }
+    if (kind === ts.SyntaxKind.EndOfFileToken) break;
+  }
+  out += text.slice(cursor);
+  return out;
+}
+
+export function readStagedBridgeText() {
+  const excluded = new Set([
+    "audit-api-surface.mjs",
+    "census.mjs",
+    "check-compile.mjs",
+    "benchmark.mjs",
+    "comparison.mjs",
+    "desktop.mjs",
+    "stress.mjs",
+    "cold.mjs",
+    "timed-v8.mjs",
+    "timing.mjs",
+    "web-kit.mjs",
+    "web-host.mjs",
+    "lockstep-suite.mjs",
+    "game.ts",
+    "churn.ts",
+  ]);
+  const clean = (text) => stripTsComments(stripReplaceFirstArgs(text));
   const scriptcFiles = readdirSync(here)
-    .filter((f) => /\.(?:mjs|ts)$/.test(f) && f !== "audit-api-surface.mjs")
-    .map((f) => readFileSync(join(here, f), "utf8"));
+    .filter(
+      (f) =>
+        /\.(?:mjs|ts)$/.test(f) &&
+        !excluded.has(f) &&
+        !/^census.*\.mjs$/.test(f) &&
+        !/^replay.*\.mjs$/.test(f) &&
+        !/^api-surface-smoke.*\.ts$/.test(f),
+    )
+    .map((f) => clean(readFileSync(join(here, f), "utf8")));
   const extraFiles = [
     join(repo, "packages/physics/src/native/scriptw.ts"),
     join(repo, "packages/physics/src/static-colliders.ts"),
@@ -1260,7 +1481,7 @@ function readStagedBridgeText() {
     join(repo, "packages/core/src/render/environment/environmentContribution.ts"),
   ]
     .filter((p) => existsSync(p))
-    .map((p) => readFileSync(p, "utf8"));
+    .map((p) => clean(readFileSync(p, "utf8")));
   return [...scriptcFiles, ...extraFiles].join("\n");
 }
 
@@ -1278,12 +1499,31 @@ function auditLayer4() {
       if (sub === "./package.json") continue;
       const spec = sub === "." ? pkgName : `${pkgName}${sub.slice(1)}`;
       const dtsRel = typeof target === "string" ? target : (target.types ?? target.import);
-      const dtsPath = join(distRoot, dtsRel);
+      let dtsPath = dtsRel ? join(distRoot, dtsRel) : null;
+      let declarationFallback = false;
+      let declarationMissing = false;
+      if (dtsPath && !existsSync(dtsPath)) {
+        const srcRel = dtsRel.replace(/^\.?\/?dist\//, "src/").replace(/\.d\.ts$/, ".ts");
+        const tsPath = join(distRoot, srcRel);
+        const tsxPath = tsPath.replace(/\.ts$/, ".tsx");
+        if (existsSync(tsPath)) {
+          dtsPath = tsPath;
+          declarationFallback = true;
+        } else if (existsSync(tsxPath)) {
+          dtsPath = tsxPath;
+          declarationFallback = true;
+        } else {
+          dtsPath = null;
+          declarationMissing = true;
+        }
+      }
       const exportsList = dtsPath ? getTsModuleExports(dtsPath) : [];
       const mapped = new RegExp(`["']${spec.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["']`).test(allBridgeText);
       const missingExports = exportsList.filter((name) => !new RegExp(`\\b${name}\\b`).test(allBridgeText));
       entries[spec] = {
         subpathMappedInScriptw: mapped,
+        ...(declarationFallback ? { declarationFallback: true } : {}),
+        ...(declarationMissing ? { declarationMissing: true } : {}),
         totalExports: exportsList.length,
         missingExportsCount: missingExports.length,
         missingExports: missingExports.slice(0, 60),
@@ -1442,8 +1682,10 @@ function auditLayer5(cppReg, layer2, layer4, patchedEntries = [], threeDts = "")
   }
 
   const coreExportedAll = new Set();
-  for (const [spec, info] of Object.entries(layer4["@threenative/core"] ?? {})) {
-    for (const m of info.missingExports ?? []) coreExportedAll.add(`${spec}::${m}`);
+  for (const pkg of Object.keys(layer4).filter((key) => key.startsWith("@threenative/"))) {
+    for (const [spec, info] of Object.entries(layer4[pkg] ?? {})) {
+      for (const m of info.missingExports ?? []) coreExportedAll.add(`${spec}::${m}`);
+    }
   }
   const stagedAll = readStagedBridgeText();
   const missingSymbolsRanked = [];
@@ -1523,6 +1765,8 @@ export async function runAudit(opts = {}) {
     timestamp: new Date().toISOString(),
     summary: {
       layer1_generatedOk: layer1.generatedOk,
+      // Both read the generated bindings: without a scriptw checkout their zero counts prove nothing.
+      layer1C_skippedChecks: layer1.generatedOk ? [] : ["catalog_patch_subclass_gap", "adoptMaterial_missing_subclass"],
       layer1A_crashTraps: layer1.crashTraps_1A.length,
       layer1B_unexposedClasses: layer1.unexposed_1B.classes.length,
       layer1B_unexposedConstants: layer1.unexposed_1B.constants.length,
@@ -1578,7 +1822,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       }
     }
   }
-  if (opts.strict && report.strictFailures.length > 0) {
+  if (opts.strict && !report.summary.layer1_generatedOk)
+    console.error("TN_SCRIPTW_AUDIT_NO_BINDINGS: --strict needs the generated bindings; point SCRIPTW_SRC at a built scriptw checkout.");
+  if (opts.strict && (report.strictFailures.length > 0 || !report.summary.layer1_generatedOk)) {
     process.exit(1);
   }
 }

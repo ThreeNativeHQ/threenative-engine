@@ -5470,3 +5470,15 @@ WorldCells uses CPU cluster culling, authored LOD gates, temporal transitions, s
 Single walks under competing load gave GPU p95 24.86 ms (develop `a1a349a6a2`) and 38.61 to 40.59 ms (develop `24b3aa2651`, binary matched by SHA-256, eight workers). Forwarding the WASM main-pass timestamp restored adaptive LOD; `?tnAdaptiveLod=0` selects fixed LOD. Seam validation shares tile state within one read-only pass.
 
 Adaptive versus fixed LOD, five pairs at load 8 to 18: adaptive cut main triangles 14.0 to 13.0 M but won 2 of 5 pairs (median 25.19 vs 25.02 ms). Adaptive stays the default with no speed claim.
+
+## Performance loop — PRD-1027
+
+Strata forest, 1280×720, GPU frame. Details are in `PERFORMANCE-LEARNINGS.md`, section 2026-12-22. Every kept row changes pixels only inside the judged limits.
+
+| id | hypothesis | files | target: baseline → candidate | other metrics | verdict | commit |
+| --- | --- | --- | --- | --- | --- | --- |
+| L1-1 | The ground pays for layers that do not show | world-branched-mix.ts, ground/terrain.ts | Iris Xe vista 137.0 → 111.0 ms | player 74.0 → 57.7 ms | keep, judge NEUTRAL | 53359c5911 |
+| L1-2 | Small plants draw their own baked levels | lod/generate.ts, props/pack.ts | RTX 2080 vista 18.0 → 15.0 ms, with L1-1 and L1-3 | player 9.9 → 8.5 ms | keep | 2adda02bfc |
+| L1-3 | The mountain blend reads its visible side | ground/terrain.ts | Iris Xe overview -3%, one pair | others inside the noise | keep | 2adda02bfc |
+| L1-4 | Fewer, larger cards on small plants | props/pack.ts | Iris Xe vista -9% cycles | petals oversized | reject, judge REGRESSION | not committed |
+| L1-5 | Bark steps down with the leaves | lod/generate.ts | not priced alone | in the PRD-1027 total | keep | 8d39e22b06 |

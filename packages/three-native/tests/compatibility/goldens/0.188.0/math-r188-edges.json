@@ -1,0 +1,179 @@
+{
+  "name": "math-r188-edges",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "original — the math edges three r188 changed: a quaternion past unit w, an empty sphere, and lerpHSL from or to a gray",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "axisOver",
+      "kind": "number",
+      "path": "x",
+      "value": "n:3ff0000000000000",
+      "decimal": "1"
+    },
+    {
+      "index": 1,
+      "id": "axisOver",
+      "kind": "number",
+      "path": "y",
+      "value": "n:0000000000000000",
+      "decimal": "0"
+    },
+    {
+      "index": 2,
+      "id": "axisOver",
+      "kind": "number",
+      "path": "z",
+      "value": "n:0000000000000000",
+      "decimal": "0"
+    },
+    {
+      "index": 3,
+      "id": "axisOver",
+      "kind": "number",
+      "path": "w",
+      "value": "n:0000000000000000",
+      "decimal": "0"
+    },
+    {
+      "index": 4,
+      "id": "axisUnder",
+      "kind": "number",
+      "path": "x",
+      "value": "n:3ff0000000000000",
+      "decimal": "1"
+    },
+    {
+      "index": 5,
+      "id": "axisUnder",
+      "kind": "number",
+      "path": "y",
+      "value": "n:0000000000000000",
+      "decimal": "0"
+    },
+    {
+      "index": 6,
+      "id": "axisUnder",
+      "kind": "number",
+      "path": "z",
+      "value": "n:0000000000000000",
+      "decimal": "0"
+    },
+    {
+      "index": 7,
+      "id": "axisUnder",
+      "kind": "number",
+      "path": "w",
+      "value": "n:401921fb54442d18",
+      "decimal": "6.283185307179586"
+    },
+    {
+      "index": 8,
+      "id": "whiteToBlue",
+      "kind": "number",
+      "path": "r",
+      "value": "n:3feb000000000000",
+      "decimal": "0.84375"
+    },
+    {
+      "index": 9,
+      "id": "whiteToBlue",
+      "kind": "number",
+      "path": "g",
+      "value": "n:3feb000000000000",
+      "decimal": "0.84375"
+    },
+    {
+      "index": 10,
+      "id": "whiteToBlue",
+      "kind": "number",
+      "path": "b",
+      "value": "n:3fed000000000000",
+      "decimal": "0.90625"
+    },
+    {
+      "index": 11,
+      "id": "greenToGray",
+      "kind": "number",
+      "path": "r",
+      "value": "n:3fc0000000000012",
+      "decimal": "0.1250000000000005"
+    },
+    {
+      "index": 12,
+      "id": "greenToGray",
+      "kind": "number",
+      "path": "g",
+      "value": "n:3fec000000000000",
+      "decimal": "0.875"
+    },
+    {
+      "index": 13,
+      "id": "greenToGray",
+      "kind": "number",
+      "path": "b",
+      "value": "n:3fc0000000000000",
+      "decimal": "0.125"
+    },
+    {
+      "index": 14,
+      "id": "grayToGray",
+      "kind": "number",
+      "path": "r",
+      "value": "n:3fd6666666666667",
+      "decimal": "0.35000000000000003"
+    },
+    {
+      "index": 15,
+      "id": "grayToGray",
+      "kind": "number",
+      "path": "g",
+      "value": "n:3fd6666666666667",
+      "decimal": "0.35000000000000003"
+    },
+    {
+      "index": 16,
+      "id": "grayToGray",
+      "kind": "number",
+      "path": "b",
+      "value": "n:3fd6666666666667",
+      "decimal": "0.35000000000000003"
+    },
+    {
+      "index": 17,
+      "id": "emptyHolds",
+      "kind": "boolean",
+      "value": "b:0",
+      "decimal": "false"
+    },
+    {
+      "index": 18,
+      "id": "emptyMeets",
+      "kind": "boolean",
+      "value": "b:0",
+      "decimal": "false"
+    },
+    {
+      "index": 19,
+      "id": "meetsEmpty",
+      "kind": "boolean",
+      "value": "b:0",
+      "decimal": "false"
+    },
+    {
+      "index": 20,
+      "id": "boxMeetsEmpty",
+      "kind": "boolean",
+      "value": "b:0",
+      "decimal": "false"
+    },
+    {
+      "index": 21,
+      "id": "emptyMeetsBox",
+      "kind": "boolean",
+      "value": "b:0",
+      "decimal": "false"
+    }
+  ]
+}

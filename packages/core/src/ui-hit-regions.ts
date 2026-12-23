@@ -271,9 +271,17 @@ export function publishHitRegions(options: IRegistryOptions): IHitRegionRegistry
     for (const type of types) method.call(host, type, listener, true);
   };
 
-  listen("addEventListener", document, TRANSITION_START, onTransitionStart);
-  listen("addEventListener", document, TRANSITION_END, onTransitionEnd);
-  listen("addEventListener", scope, LAYOUT_EVENTS, refresh);
+  // On the web the browser hit-tests its own page and no host reads the rects. Following them there
+  // forced a layout after every HUD commit, and on every frame while any CSS animation looped.
+  const hosted = bridge.transport === "host";
+  if (hosted) {
+    listen("addEventListener", document, TRANSITION_START, onTransitionStart);
+    listen("addEventListener", document, TRANSITION_END, onTransitionEnd);
+    listen("addEventListener", scope, LAYOUT_EVENTS, refresh);
+  }
+  const onMutation = hosted
+    ? refresh
+    : (): void => warnAboutUnmarkedControls(document, selector, scope, unmarkedWarning);
 
   const MutationObserverCtor = scope.MutationObserver as
     | (new (
@@ -281,7 +289,7 @@ export function publishHitRegions(options: IRegistryOptions): IHitRegionRegistry
       ) => IObserverLike)
     | undefined;
   const mutations =
-    MutationObserverCtor === undefined ? undefined : new MutationObserverCtor(refresh);
+    MutationObserverCtor === undefined ? undefined : new MutationObserverCtor(onMutation);
   mutations?.observe(document, {
     attributes: true,
     childList: true,
@@ -294,7 +302,8 @@ export function publishHitRegions(options: IRegistryOptions): IHitRegionRegistry
         callback: () => void,
       ) => IObserverLike)
     | undefined;
-  const resizes = ResizeObserverCtor === undefined ? undefined : new ResizeObserverCtor(refresh);
+  const resizes =
+    ResizeObserverCtor === undefined || !hosted ? undefined : new ResizeObserverCtor(refresh);
   if (resizes !== undefined && document.documentElement !== undefined) {
     resizes.observe(document.documentElement);
   }

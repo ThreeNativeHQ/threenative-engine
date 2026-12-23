@@ -3648,7 +3648,18 @@ void tsl_bump_map() {
     const auto fragment = s::WgslEmitter::emit(standard.fragment, 1);
     CHECK(fragment.ok() && fragment.code.find("front_facing") != std::string::npos &&
           fragment.code.find("dpdx") != std::string::npos && fragment.code.find("t_relief") != std::string::npos);
-    // A non-texture height node takes its screen-space derivatives directly, as r187 accepts any height node.
+    // A height computed from a texture samples that texture at the same two shifted uvs, as r187's getUV context does.
+    // Screen derivatives of the finished height come in 2x2 blocks and draw steps along each edge.
+    variant.nodes.normalNode = tn::abi::tslCall("bumpMap", nullptr,
+        {TslArg::of(g::mul(g::sub(g::swizzle(height, "x"), g::float_(0.4)), g::float_(3)))}, serial);
+    const auto computed = s::buildStandard(s::StandardMaterial{}, variant);
+    CHECK(computed.diagnostics.empty());
+    const std::string code = s::WgslEmitter::emit(computed.fragment, 1).code;
+    size_t samples = 0;
+    for (size_t at = 0; (at = code.find("(t_relief,", at)) != std::string::npos; ++at) ++samples;
+    std::fprintf(stderr, "bumpMap: %zu samples of a computed height\n", samples);
+    CHECK(samples == 3);
+    // A height without a texture takes its screen-space derivatives directly.
     const auto nodeHeight = tn::abi::tslCall("bumpMap", nullptr, {TslArg::of(g::swizzle(g::uv(), "x"))}, serial);
     CHECK(nodeHeight != nullptr);
     bool refused = false;
@@ -3965,6 +3976,21 @@ void starter_post_bindings() {
         tn_handle_t none{};
         CHECK(tn_construct(context, "RenderTarget", rejected, 3, &none, &diagnostic) == TN_ERROR_UNSUPPORTED);
         tn_diagnostic_release(&diagnostic);
+        // three r188's SkyMesh noise: a plain target with generateMipmaps keeps a chain for that filter.
+        const tn_value_t chained[]{{TN_VALUE_STRING, 0, 0, {}, 0, "minFilter", 9, {}}, num(1008.0),
+                                   {TN_VALUE_STRING, 0, 0, {}, 0, "generateMipmaps", 15, {}}, boolean(true)};
+        tn_value_t chainOptions{};
+        chainOptions.kind = TN_VALUE_RECORD;
+        chainOptions.count = 2;
+        chainOptions.values = chained;
+        const tn_value_t chainArgs[]{num(256.0), num(256.0), chainOptions};
+        tn_handle_t chain{};
+        CHECK(tn_construct(context, "RenderTarget", chainArgs, 3, &chain, &diagnostic) == TN_OK);
+        if (chain.type) {
+            const auto made = std::static_pointer_cast<tn::engine::RenderTarget>(tn::abi::objectOf(chain)->ptr);
+            CHECK(made->layers == 1 && !made->texture->array && made->texture->generateMipmaps &&
+                  made->texture->minFilter == 1008);
+        }
         // The same filter on an array target (three's `depth`, the impostor bake's atlas, PRD-858) keeps a mip chain.
         const tn_value_t layered[]{
             {TN_VALUE_STRING, 0, 0, {}, 0, "minFilter", 9, {}}, num(1008.0),
@@ -4483,6 +4509,38 @@ void tsl_cube_texture() {
     try { tn::abi::tslCall("cubeTexture", nullptr, {TslArg::objectOf("Texture", flat)}, serial); }
     catch (const std::runtime_error& e) { refused = std::string(e.what()).find("cubeTexture needs") != std::string::npos; }
     CHECK(refused);
+}
+
+// r187's texture(map, uv, level) and viewportSharedTexture(uv, level) read at an explicit level, as `.level(n)` does:
+// a read in a loop or a branch has no derivatives. The frame's depth copy has one level, so any level reads it.
+void tsl_texture_level_argument() {
+    namespace g = tn::engine::shader::graph;
+    using namespace tn::engine::shader;
+    using tn::abi::TslArg;
+    uint64_t serial = 0;
+    const auto map = std::make_shared<tn::engine::Texture>();
+    map->width = map->height = 8; map->dataReady = false;
+    const auto at = TslArg::of(g::vec2({g::float_(0.25f), g::float_(0.5f)}));
+    const auto wgsl = [&](const char* name, const std::vector<TslArg>& args) -> std::string {
+        try {
+            Program p(Stage::Fragment);
+            tsl::Build build(p);
+            p.output("color", g::lower(g::vec4({g::swizzle(g::vec4({tn::abi::tslCall(name, nullptr, args, serial)}), "x")}), p));
+            const auto module = buildStage(p);
+            return p.ok() && module.wgsl.ok() ? module.wgsl.code : "invalid";
+        } catch (const std::exception& e) { return std::string("refused: ") + e.what(); }
+    };
+    const auto mapped = wgsl("texture", {TslArg::objectOf("Texture", map), at, TslArg::of(2.0)});
+    CHECK(mapped.find("textureSampleLevel(") != std::string::npos);
+    const auto shared = wgsl("viewportSharedTexture", {at, TslArg::of(0.0)});
+    CHECK(shared.find("textureSampleLevel(") != std::string::npos);
+    const auto depth = [&](const std::vector<TslArg>& args) { return tn::abi::tslCall("viewportDepthTexture", nullptr, args, serial); };
+    std::string refusal;
+    g::Node leveled;
+    try { leveled = depth({at, TslArg::of(0.0)}); } catch (const std::exception& e) { refusal = e.what(); }
+    CHECK(leveled && leveled->kind == g::Kind::ViewportDepth && leveled->args.size() == 1);
+    try { depth({at, TslArg::of(0.0), at}); } catch (const std::exception& e) { refusal = e.what(); }
+    CHECK(refusal.find("takes at most a uv and a level") != std::string::npos);
 }
 
 // r187 promotes mixed operands to the higher component type (bool < uint < int < float): prd268's probe sampling
@@ -5460,6 +5518,32 @@ void ground_snap_apply() {
     lodMeshPtr->updateWorldMatrix(true, false);
     CHECK(tn_invoke(lodCamera, "__tnModelLodSelect", lodSelect, 2, &out, &d.value) == TN_OK);
     CHECK(out.kind == TN_VALUE_NUMBERS && out.count == 2 && out.numbers[0] == 0.0 && out.numbers[1] == 1.0);
+    // PRD-486: a rig is measured at its central bone, so root motion and a ragdoll carry the bounds along.
+    auto lodBone = std::make_shared<Bone>();
+    auto lodRig = std::make_shared<SkinnedMesh>(lodMeshPtr->geometry, lodMeshPtr->material);
+    lodRig->add(*lodBone);
+    lodRig->position.set(0.0, 0.0, -10000.0);
+    lodRig->updateWorldMatrix(true, true);
+    lodRig->bind(std::make_shared<Skeleton>(std::vector<std::shared_ptr<Bone>>{lodBone}));
+    tn_handle_t lodRigHandle = tn::abi::shareObject(ctx, "SkinnedMesh", lodRig);
+    const tn_value_t lodRigAttach[] = {lodErrors, lodLocal, num(100.0), num(0.1), num(0), num(0), num(1.0)};
+    CHECK(tn_invoke(lodRigHandle, "__tnModelLodAttach", lodRigAttach, 7, &out, &d.value) == TN_OK);
+    const tn_value_t lodRigObjects[] = {ref(lodRigHandle)};
+    tn_value_t lodRigList{};
+    lodRigList.kind = TN_VALUE_ARRAY;
+    lodRigList.count = 1;
+    lodRigList.values = lodRigObjects;
+    CHECK(tn_invoke(lodCamera, "__tnModelLodMeshes", &lodRigList, 1, &out, &d.value) == TN_OK);
+    CHECK(tn_invoke(lodCamera, "__tnModelLodSelect", lodSelect, 2, &out, &d.value) == TN_OK);
+    CHECK(out.kind == TN_VALUE_NUMBERS && out.count == 2 && out.numbers[1] == 2.0);
+    lodBone->position.z = 9990.0;
+    lodBone->updateWorldMatrix(true, false);
+    CHECK(tn_invoke(lodCamera, "__tnModelLodSelect", lodSelect, 2, &out, &d.value) == TN_OK);
+    CHECK(out.kind == TN_VALUE_NUMBERS && out.count == 2 && out.numbers[1] == 0.0);
+    // A bone index on a mesh with no skin is a caller's mistake, not a silent bind sphere.
+    CHECK(tn_invoke(lodMesh, "__tnModelLodAttach", lodRigAttach, 7, &out, &d.value) == TN_ERROR_UNSUPPORTED);
+    CHECK(tn_invoke(lodMesh, "__tnModelLodAttach", lodAttach, 5, &out, &d.value) == TN_OK);
+    CHECK(tn_invoke(lodCamera, "__tnModelLodMeshes", &lodList, 1, &out, &d.value) == TN_OK);
     // A mesh that died since the set was handed over fails closed, so the game hands the set over again.
     CHECK(tn_object_release(lodMesh, &d.value) == TN_OK);
     lodMeshPtr.reset();
@@ -6209,7 +6293,81 @@ void scriptw() {
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 
-TN_TEST_MAIN({"scriptw", scriptw}, {"denoise_over_a_red_field_keeps_one_lane", denoise_over_a_red_field_keeps_one_lane}, {"post_copy_unwrap_and_smaa_direct_input", post_copy_unwrap_and_smaa_direct_input}, {"sphere_bounds_build_keeps_gpu_skin_eligible", sphere_bounds_build_keeps_gpu_skin_eligible}, {"binding_fn", binding_fn}, {"tsl_ssr_parameters", tsl_ssr_parameters}, {"tsl_texture_store", tsl_texture_store}, {"tsl_mat4_element", tsl_mat4_element}, {"body_result_lowers_once", body_result_lowers_once}, {"body_result_in_a_branch", body_result_in_a_branch}, {"join_converts_integer_parts", join_converts_integer_parts}, {"join_truncates_overflow", join_truncates_overflow}, {"struct_function_return", struct_function_return}, {"authored_output", authored_output}, {"fragment_node_vec3_is_opaque", fragment_node_vec3_is_opaque}, {"rtt_quad_depth_has_a_vertex_output", rtt_quad_depth_has_a_vertex_output}, {"post_output_depth_has_a_vertex_output", post_output_depth_has_a_vertex_output}, {"skinned_bounds_before_the_first_frame", skinned_bounds_before_the_first_frame}, {"tsl_mat2_scalar_order", tsl_mat2_scalar_order}, {"tsl_bump_map", tsl_bump_map}, {"tsl_normal_map", tsl_normal_map}, {"tsl_flat_varying", tsl_flat_varying}, {"vertex_position_world", vertex_position_world}, {"starter_post_bindings", starter_post_bindings}, {"gpu_bind_escape", gpu_bind_escape}, {"version", version}, {"handles", handles}, {"generic", generic}, {"argument_position", argument_position}, {"scene", scene}, {"frustum_intersects_object", frustum_intersects_object}, {"frustum_intersects_boxes", frustum_intersects_boxes}, {"material_witness", material_witness}, {"rig_lane_follows_morph_set", rig_lane_follows_morph_set}, {"world_records", world_records}, {"world_stale_entries", world_stale_entries}, {"tsl_storage_texture_read", tsl_storage_texture_read}, {"tsl_storage_texture_3d", tsl_storage_texture_3d}, {"tsl_cube_texture", tsl_cube_texture}, {"tsl_mixed_operands", tsl_mixed_operands}, {"compressed_texture_levels", compressed_texture_levels},
+// Dotted paths: a material's clearcoat normal scale, a light shadow's matrix elements, and a 3D curve's control points.
+void dotted_bindings_roundtrip() {
+    const tn_version_info_t own = tn_engine_version();
+    tn_context_t* ctx = nullptr;
+    Diag d;
+    CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
+
+    tn_handle_t material{};
+    CHECK(tn_construct(ctx, "MeshPhysicalMaterial", nullptr, 0, &material, &d.value) == TN_OK);
+    tn_value_t result{};
+    CHECK(tn_get(material, "clearcoatNormalScale.x", &result, &d.value) == TN_OK && result.number == 1);
+    CHECK(tn_get(material, "clearcoatNormalScale.y", &result, &d.value) == TN_OK && result.number == 1);
+    const tn_value_t x = num(0.25);
+    const tn_value_t y = num(0.75);
+    CHECK(tn_set(material, "clearcoatNormalScale.x", &x, &d.value) == TN_OK);
+    CHECK(tn_set(material, "clearcoatNormalScale.y", &y, &d.value) == TN_OK);
+    CHECK(tn_get(material, "clearcoatNormalScale.x", &result, &d.value) == TN_OK && result.number == 0.25);
+    CHECK(tn_get(material, "clearcoatNormalScale.y", &result, &d.value) == TN_OK && result.number == 0.75);
+
+    tn_handle_t directional{};
+    CHECK(tn_construct(ctx, "DirectionalLight", nullptr, 0, &directional, &d.value) == TN_OK);
+    CHECK(tn_get(directional, "shadow", &result, &d.value) == TN_OK && result.kind == TN_VALUE_HANDLE);
+    const tn_handle_t shadow = result.handle;
+    CHECK(numbersOf(shadow, "matrix.elements", d).size() == 16);
+    double written[16];
+    for (int i = 0; i < 16; ++i) written[i] = i + 1;
+    const tn_value_t sixteen = numberList(written, 16);
+    CHECK(tn_set(shadow, "matrix.elements", &sixteen, &d.value) == TN_OK);
+    CHECK(numbersOf(shadow, "matrix.elements", d) == std::vector<double>(written, written + 16));
+    const double fifteen[15] = {};
+    const tn_value_t shortList = numberList(fifteen, 15);
+    CHECK(tn_set(shadow, "matrix.elements", &shortList, &d.value) == TN_ERROR_UNSUPPORTED);
+
+    tn_handle_t quadratic{};
+    CHECK(tn_construct(ctx, "QuadraticBezierCurve3", nullptr, 0, &quadratic, &d.value) == TN_OK);
+    CHECK(tn_get(quadratic, "v0.x", &result, &d.value) == TN_OK && result.number == 0);
+    CHECK(tn_get(quadratic, "v2.z", &result, &d.value) == TN_OK && result.number == 0);
+    const tn_value_t first = num(1.5);
+    const tn_value_t second = num(-2.5);
+    CHECK(tn_set(quadratic, "v0.x", &first, &d.value) == TN_OK);
+    CHECK(tn_set(quadratic, "v2.z", &second, &d.value) == TN_OK);
+    CHECK(tn_get(quadratic, "v0.x", &result, &d.value) == TN_OK && result.number == 1.5);
+    CHECK(tn_get(quadratic, "v2.z", &result, &d.value) == TN_OK && result.number == -2.5);
+
+    tn_handle_t cubic{};
+    CHECK(tn_construct(ctx, "CubicBezierCurve3", nullptr, 0, &cubic, &d.value) == TN_OK);
+    CHECK(tn_get(cubic, "v0.x", &result, &d.value) == TN_OK && result.number == 0);
+    CHECK(tn_get(cubic, "v3.z", &result, &d.value) == TN_OK && result.number == 0);
+    const tn_value_t third = num(3.5);
+    const tn_value_t fourth = num(-4.5);
+    CHECK(tn_set(cubic, "v0.x", &third, &d.value) == TN_OK);
+    CHECK(tn_set(cubic, "v3.z", &fourth, &d.value) == TN_OK);
+    CHECK(tn_get(cubic, "v0.x", &result, &d.value) == TN_OK && result.number == 3.5);
+    CHECK(tn_get(cubic, "v3.z", &result, &d.value) == TN_OK && result.number == -4.5);
+
+    tn_handle_t line{};
+    CHECK(tn_construct(ctx, "LineCurve3", nullptr, 0, &line, &d.value) == TN_OK);
+    CHECK(tn_get(line, "v1.y", &result, &d.value) == TN_OK && result.number == 0);
+    CHECK(tn_get(line, "v2.z", &result, &d.value) == TN_OK && result.number == 0);
+    const tn_value_t fifth = num(5.5);
+    const tn_value_t sixth = num(-6.5);
+    CHECK(tn_set(line, "v1.y", &fifth, &d.value) == TN_OK);
+    CHECK(tn_set(line, "v2.z", &sixth, &d.value) == TN_OK);
+    CHECK(tn_get(line, "v1.y", &result, &d.value) == TN_OK && result.number == 5.5);
+    CHECK(tn_get(line, "v2.z", &result, &d.value) == TN_OK && result.number == -6.5);
+
+    CHECK(tn_object_release(material, &d.value) == TN_OK);
+    CHECK(tn_object_release(directional, &d.value) == TN_OK);
+    CHECK(tn_object_release(quadratic, &d.value) == TN_OK);
+    CHECK(tn_object_release(cubic, &d.value) == TN_OK);
+    CHECK(tn_object_release(line, &d.value) == TN_OK);
+    CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
+}
+
+TN_TEST_MAIN({"scriptw", scriptw}, {"tsl_texture_level_argument", tsl_texture_level_argument}, {"denoise_over_a_red_field_keeps_one_lane", denoise_over_a_red_field_keeps_one_lane}, {"post_copy_unwrap_and_smaa_direct_input", post_copy_unwrap_and_smaa_direct_input}, {"sphere_bounds_build_keeps_gpu_skin_eligible", sphere_bounds_build_keeps_gpu_skin_eligible}, {"binding_fn", binding_fn}, {"tsl_ssr_parameters", tsl_ssr_parameters}, {"tsl_texture_store", tsl_texture_store}, {"tsl_mat4_element", tsl_mat4_element}, {"body_result_lowers_once", body_result_lowers_once}, {"body_result_in_a_branch", body_result_in_a_branch}, {"join_converts_integer_parts", join_converts_integer_parts}, {"join_truncates_overflow", join_truncates_overflow}, {"struct_function_return", struct_function_return}, {"authored_output", authored_output}, {"fragment_node_vec3_is_opaque", fragment_node_vec3_is_opaque}, {"rtt_quad_depth_has_a_vertex_output", rtt_quad_depth_has_a_vertex_output}, {"post_output_depth_has_a_vertex_output", post_output_depth_has_a_vertex_output}, {"skinned_bounds_before_the_first_frame", skinned_bounds_before_the_first_frame}, {"tsl_mat2_scalar_order", tsl_mat2_scalar_order}, {"tsl_bump_map", tsl_bump_map}, {"tsl_normal_map", tsl_normal_map}, {"tsl_flat_varying", tsl_flat_varying}, {"vertex_position_world", vertex_position_world}, {"starter_post_bindings", starter_post_bindings}, {"gpu_bind_escape", gpu_bind_escape}, {"version", version}, {"handles", handles}, {"generic", generic}, {"argument_position", argument_position}, {"scene", scene}, {"frustum_intersects_object", frustum_intersects_object}, {"frustum_intersects_boxes", frustum_intersects_boxes}, {"material_witness", material_witness}, {"rig_lane_follows_morph_set", rig_lane_follows_morph_set}, {"world_records", world_records}, {"world_stale_entries", world_stale_entries}, {"tsl_storage_texture_read", tsl_storage_texture_read}, {"tsl_storage_texture_3d", tsl_storage_texture_3d}, {"tsl_cube_texture", tsl_cube_texture}, {"tsl_mixed_operands", tsl_mixed_operands}, {"compressed_texture_levels", compressed_texture_levels},
              {"unsupported_member", unsupported_member}, {"material", material}, {"light", light}, {"spot_target_in_scene", spot_target_in_scene}, {"hierarchy_revision", hierarchy_revision}, {"matrix_evaluations", matrix_evaluations}, {"source_guard", source_guard}, {"shadow_camera_in_scene", shadow_camera_in_scene}, {"lifetime", lifetime},
              {"callbacks", callbacks}, {"color_set", color_set}, {"children", children}, {"tsl_call", tsl_call}, {"tsl_uniform_value", tsl_uniform_value}, {"tsl_set_uniforms", tsl_set_uniforms}, {"tsl_reads", tsl_reads}, {"tsl_matrix_columns", tsl_matrix_columns}, {"tsl_statements", tsl_statements}, {"tsl_assign_expression_target", tsl_assign_expression_target}, {"tsl_loop_nested", tsl_loop_nested}, {"tsl_effect_parameter", tsl_effect_parameter}, {"mixer_time_field", mixer_time_field}, {"visible_field", visible_field}, {"layers_field", layers_field}, {"walk_parents", walk_parents}, {"property_bind", property_bind}, {"euler_order_field", euler_order_field}, {"object_addresses", object_addresses}, {"geometry_shapes", geometry_shapes}, {"typed_bytes", typed_bytes}, {"attribute_fields_copy", attribute_fields_copy}, {"array_offset", array_offset}, {"data_texture_bytes", data_texture_bytes}, {"material_events", material_events}, {"attribute_view_writes", attribute_view_writes},
              {"attribute_defer", attribute_defer}, {"material_uuid", material_uuid}, {"material_alpha_hash", material_alpha_hash}, {"matrix_walk_count", matrix_walk_count}, {"sphere_bounds", sphere_bounds}, {"static_watch", static_watch}, {"geometry_index_null", geometry_index_null}, {"world_space_conversions", world_space_conversions},
@@ -6219,4 +6377,4 @@ TN_TEST_MAIN({"scriptw", scriptw}, {"denoise_over_a_red_field_keeps_one_lane", d
              {"bounds_in_view", bounds_in_view}, {"projected_cull_held_restore", projected_cull_held_restore},
              {"instanced_mesh_clone", instanced_mesh_clone}, {"object3d_clone_cameras_points_sprite_lod", object3d_clone_cameras_points_sprite_lod}, {"instanced_lod_partial_partition", instanced_lod_partial_partition},
              {"ground_snap_apply", ground_snap_apply},
-             {"billboard_face", billboard_face}, {"ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes", ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes}, {"ground_snap_animated_bones_single_pass", ground_snap_animated_bones_single_pass}, {"instanced_lod_store_version_and_lease", instanced_lod_store_version_and_lease}, {"raycaster_flat_intersections_match_standard_without_handles", raycaster_flat_intersections_match_standard_without_handles})
+             {"billboard_face", billboard_face}, {"ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes", ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes}, {"ground_snap_animated_bones_single_pass", ground_snap_animated_bones_single_pass}, {"instanced_lod_store_version_and_lease", instanced_lod_store_version_and_lease}, {"raycaster_flat_intersections_match_standard_without_handles", raycaster_flat_intersections_match_standard_without_handles}, {"dotted_bindings_roundtrip", dotted_bindings_roundtrip})

@@ -131,8 +131,9 @@ it("settles a redirecting start scene on the destination's loaded world before i
     /if \(settling && transitions > 1\) \{\s+held\.scene = active;\s+return active;/,
   );
   expect(lifecycle).toMatch(
-    /const entered = active !== held\.scene && !\(settle > 0 && held\.warming\);\s+if \(entered\) \{\s+if \(active\.frame !== undefined\) active\.frame\(ctx, dt\);/,
+    /const entered = active !== held\.scene && !holdWarming;\s+if \(entered\) \{\s+if \(active\.frame !== undefined\) active\.frame\(ctx, dt\);/,
   );
+  expect(lifecycle).toContain("stepSimulation(steps, active, settle > 0 && held.warming);");
   expect(lifecycle).toMatch(
     /if \(active !== null && active === held\.scene\) \{\s+held\.scene = null;\s+active\.frame = active\.enter\(ctx\);/,
   );
@@ -398,6 +399,8 @@ it.runIf(process.platform === "linux" && existsSync(player))(
           file,
           `globalThis.__TN_BUILD_ID__ = "desktop";
 if (globalThis.process.env?.TN_DEBUG_STRESS !== "1" ||
+    globalThis.process.env?.TN_DEBUG_SYSTEMS !== "1" ||
+    globalThis.process.env?.TN_DEBUG_EXTENDED !== "1" ||
     globalThis.process.env?.TN_DEBUG_MAX !== "${max}" ||
     globalThis.process.env?.TN_UNRELATED_TEST !== undefined) throw new Error("TN_FLAGS_MISMATCH");
 tn.scene = new Scene();
@@ -405,7 +408,14 @@ tn.camera = new PerspectiveCamera(50,1,0.1,10);
 tn.onUpdate(() => {});`,
         );
         execFileSync(player, ["--check-game", file], {
-          env: { ...process.env, TN_DEBUG_STRESS: "1", TN_DEBUG_MAX: max, TN_UNRELATED_TEST: "1" },
+          env: {
+            ...process.env,
+            TN_DEBUG_STRESS: "1",
+            TN_DEBUG_SYSTEMS: "1",
+            TN_DEBUG_EXTENDED: "1",
+            TN_DEBUG_MAX: max,
+            TN_UNRELATED_TEST: "1",
+          },
         });
       }
     } finally {
@@ -610,7 +620,8 @@ it("uses core's composed double-precision contact points to measure a rig's stri
   // A continuous JS-only stride sample advanced Portal's jog at 0.707 instead of 0.15.
   expect(rig).toContain("playerAnimationTick(");
   expect(rig).toContain("if (this.#batchQueued) flushAnimationTicks();");
-  expect(rig).toContain("pendingTicks.push(");
+  expect(rig).toContain("pendingPlayers[idx]=this;");
+  expect(rig).toContain("playerAnimationTickBatch(");
   expect(rig).toContain("scene.__bandAnimation(");
   // core render-camera-cull.ts refreshes the camera before it bands; FpsPlayer moves it without one.
   expect(rig).toMatch(
@@ -632,7 +643,10 @@ it("uses core's composed double-precision contact points to measure a rig's stri
   // three's renderer walks a root only when the root asks; the game scene's walk is the frame's own.
   expect(runtime).toContain("if (root.matrixWorldAutoUpdate) root.updateMatrixWorld();");
   expect(runtime).not.toMatch(/^\s+(scene|root)\.updateMatrixWorld\(\);/m);
-  expect(stage).toContain('.replaceAll("ctx.scene.__tnUpdateMatrixWorld(false, true);"');
+  expect(stage).toContain("ctx.autoBatch?.update(ticks);");
+  expect(stage).toMatch(
+    /ctx\.interpolation\.render\(ctx\.alpha,\s*\(\)\s*=>\s*\{\s*ctx\.scene\.__tnUpdateMatrixWorld\(false, true\);/,
+  );
   // As core's frame loop: rigs a beforeRender callback queued advance before this draw, not the next.
   expect(
     readFileSync(resolve("packages/runtime-native/spikes/scriptc/kit-runtime.ts"), "utf8"),
@@ -801,4 +815,185 @@ it("keeps compute births and late-created post draws on the same shader clock", 
   );
   const sibling = renderer.slice(renderer.indexOf("std::unique_ptr<Renderer> sibling("));
   expect(sibling.slice(0, sibling.indexOf("return child;"))).toContain("child->start_ = start_;");
+});
+
+it("blocks web-overlay fallback and keeps HUD census holes when ui.renderer is native", async () => {
+  // @ts-expect-error The spike generator has no declarations.
+  const { packageHud } = await import("../spikes/scriptc/package.mjs");
+  // @ts-expect-error The spike generator has no declarations.
+  const { playerEntry } = await import("../spikes/scriptc/player.mjs");
+  // @ts-expect-error The spike generator has no declarations.
+  const { census } = await import("../spikes/scriptc/census.mjs");
+  const out = mkdtempSync(join(tmpdir(), "tn-native-hud-guard-"));
+  const prevCensus = process.env.TN_SCRIPTW_CENSUS;
+  try {
+    const target = join(out, "game");
+    await createProject({ target, template: "minimal", install: false });
+    const uiDir = join(target, "src/ui");
+    mkdirSync(uiDir, { recursive: true });
+    writeFileSync(
+      join(uiDir, "main.tsx"),
+      `import { GameUi } from "./GameUi.js";
+declare const root: { render(node: unknown): void };
+root.render(<GameUi />);\n`,
+    );
+    writeFileSync(
+      join(uiDir, "GameUi.tsx"),
+      `import { useEffect } from "react";
+export function GameUi() {
+  useEffect(() => {}, []);
+  return <div><span>ok</span></div>;
+}\n`,
+    );
+    writeFileSync(
+      join(uiDir, "Hud.tsx"),
+      "export function Hud() { return <div><span>ok</span></div>; }\n",
+    );
+    const entry = join(target, "src/game.ts");
+    const work = join(out, "work");
+    mkdirSync(work, { recursive: true });
+    writeFileSync(
+      join(work, "support.ts"),
+      "setPosition(x: number | Vector3, y: number, z: number): this {\n  te[ 12 ] = x;\n  return this;\n}\n",
+    );
+
+    const hud = await packageHud(entry);
+    expect(hud?.web).toBe(false);
+
+    const makeFfi = () => ({
+      functions: [] as unknown[],
+      libraries: [] as unknown[],
+      system_libraries: [] as string[],
+    });
+
+    Reflect.deleteProperty(process.env, "TN_SCRIPTW_CENSUS");
+    expect(() => playerEntry(work, entry, makeFfi(), 10, hud, { staticOnly: true })).toThrow(
+      /TN_HUD_UNSUPPORTED/u,
+    );
+    expect(hud.overlay).toBeUndefined();
+
+    process.env.TN_SCRIPTW_CENSUS = "1";
+    census.drop("hud");
+    playerEntry(work, entry, makeFfi(), 10, hud, { staticOnly: true });
+    expect(hud.overlay).toBeUndefined();
+    const table = census.table();
+    expect(table).toContain("## hud");
+    expect(table).toContain("TN_HUD_UNSUPPORTED");
+  } finally {
+    census.drop("hud");
+    if (prevCensus === undefined) Reflect.deleteProperty(process.env, "TN_SCRIPTW_CENSUS");
+    else process.env.TN_SCRIPTW_CENSUS = prevCensus;
+    rmSync(out, { recursive: true, force: true });
+  }
+}, 30000);
+
+it("emits intermediate presented frame markers in windowed mode when frames < 100000", async () => {
+  const src = readFileSync(resolve("packages/runtime-native/spikes/scriptc/lifecycle.ts"), "utf8");
+  const stripped = src
+    .split("\n")
+    .filter((line) => !/^(?:import\b|export\s+(?:type\s+)?\{|declare\s+function\b)/u.test(line))
+    .join("\n");
+  const js = ts.transpileModule(stripped, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const logs: string[] = [];
+  const mod = { exports: {} as Record<string, unknown> };
+  class World {
+    matrixWorldAutoUpdate = false;
+    __tnUpdateMatrixWorld() {}
+  }
+  class ICtx {
+    next = "";
+    scene = new World();
+    camera = {};
+    sceneLoad = { progress: 0 };
+    simulatedTime = 0;
+    frameTime = 0;
+    deltaTime = 0;
+    alpha = 1;
+    input = {
+      waitingForState: false,
+      driverLine: "",
+      raw: { keys: new Set(), pressed: new Set() },
+    };
+    canvasLayer = { opaque: false, scene: { children: [], updateMatrixWorld() {} }, camera: {} };
+    viewport = { size: { width: 1280, height: 720 } };
+    startup = {
+      phase: "ready",
+      presented() {},
+      whenFrameworkReady: async () => {},
+      whenReady: async () => {},
+    };
+    goto(name: string) {
+      this.next = name;
+    }
+    beginDraw() {}
+    tick() {}
+  }
+  const fn = new Function(
+    "exports",
+    "module",
+    "FROZEN_SETTLE_STEPS",
+    "createAfterPhysicsPhase",
+    "World",
+    "tslRelease",
+    "tslUpdateReferences",
+    "ICtx",
+    "sceneLoading",
+    "flushAnimationFrames",
+    "playerBeginFrame",
+    "playerPresent",
+    "playerRenderOverlay",
+    "playerClock",
+    "playerLaunchOption",
+    "playerDriverLine",
+    "playerReplayPointer",
+    "playerDrain",
+    "hostPendingWork",
+    "console",
+    js,
+  );
+  fn(
+    mod.exports,
+    mod,
+    0,
+    () => ({ register() {}, clear() {}, run() {} }),
+    World,
+    () => {},
+    () => {},
+    ICtx,
+    () => {},
+    () => {},
+    () => 1,
+    () => 2,
+    () => 1,
+    () => 0,
+    () => 0,
+    () => -1,
+    () => 0,
+    () => 1,
+    () => false,
+    { log: (line: string) => logs.push(line) },
+  );
+  const runGame = mod.exports.runGame as (
+    game: unknown,
+    defaultFrames: number,
+    render: () => number,
+  ) => Promise<void>;
+  let draws = 0;
+  const game = {
+    startScene: "play",
+    // The player runs one initial step on the first live frame, so the scene needs an update.
+    scenes: [
+      { name: "play", load: async () => {}, enter() {}, exit() {}, update() {}, render() {} },
+    ],
+    physics: { exit() {}, update() {} },
+  };
+  await expect(
+    runGame(game, 5, () => {
+      if (++draws === 4) throw new Error("boom");
+      return 1;
+    }),
+  ).rejects.toThrow("boom");
+  expect(logs).toEqual(["frame 1 presented", "frame 2 presented", "frame 3 presented"]);
 });

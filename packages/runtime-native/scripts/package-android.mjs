@@ -896,7 +896,7 @@ export function stageAndroidUi(ui, renderer, destination) {
   return files;
 }
 
-export const ANDROID_BUILD_MODES = ['debug', 'release'];
+export const ANDROID_BUILD_MODES = ['debug', 'release', 'benchmark'];
 export const ANDROID_BUILD_FORMATS = ['apk', 'aab'];
 
 /**
@@ -904,13 +904,15 @@ export const ANDROID_BUILD_FORMATS = ['apk', 'aab'];
  *
  * PRD-212 phase 2. `debug/apk` stays the default; a release APK and a release AAB are the two
  * explicit routes. An AAB is a Play submission shape, so `debug/aab` is refused before any work.
+ * `benchmark/apk` (PRD-991) builds the `benchmark` build type: a debug-style APK whose launcher
+ * reads the paired `TN_ASSET_MEMO` bypass extra, which no other variant compiles.
  */
 export function androidBuildRequest(mode = 'debug', format = 'apk') {
   const resolvedMode = String(mode).toLowerCase();
   const resolvedFormat = String(format).toLowerCase();
   if (!ANDROID_BUILD_MODES.includes(resolvedMode)) {
     throw new Error(
-      `TN_ANDROID_BUILD_MODE_INVALID: unknown mode '${mode}'; expected debug or release.`,
+      `TN_ANDROID_BUILD_MODE_INVALID: unknown mode '${mode}'; expected debug, release or benchmark.`,
     );
   }
   if (!ANDROID_BUILD_FORMATS.includes(resolvedFormat)) {
@@ -926,7 +928,9 @@ export function androidBuildRequest(mode = 'debug', format = 'apk') {
       ? 'bundleRelease'
       : resolvedMode === 'release'
         ? 'assembleRelease'
-        : 'assembleDebug';
+        : resolvedMode === 'benchmark'
+          ? 'assembleBenchmark'
+          : 'assembleDebug';
   return { format: resolvedFormat, mode: resolvedMode, task };
 }
 
@@ -972,6 +976,7 @@ export function androidArtifactCandidates(packageRoot, request) {
   const outputs = join(packageRoot, 'android', 'app', 'build', 'outputs');
   if (request.format === 'aab') return [join(outputs, 'bundle', 'release', 'app-release.aab')];
   if (request.mode === 'debug') return [join(outputs, 'apk', 'debug', 'app-debug.apk')];
+  if (request.mode === 'benchmark') return [join(outputs, 'apk', 'benchmark', 'app-benchmark.apk')];
   return [join(outputs, 'apk', 'release', 'app-release.apk')];
 }
 
@@ -1272,7 +1277,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     process.argv[bundleIndex + 1].startsWith('--')
   ) {
     console.error(
-      'Usage: package-android.mjs --bundle FILE [--output FILE] [--assets DIR] [--ui DIR] [--orientation landscape|portrait|sensor] [--config FILE] [--mode debug|release] [--format apk|aab] [--project-root DIR] [--allow-source-build]',
+      'Usage: package-android.mjs --bundle FILE [--output FILE] [--assets DIR] [--ui DIR] [--orientation landscape|portrait|sensor] [--config FILE] [--mode debug|release|benchmark] [--format apk|aab] [--project-root DIR] [--allow-source-build]',
     );
     process.exitCode = 1;
   } else if (

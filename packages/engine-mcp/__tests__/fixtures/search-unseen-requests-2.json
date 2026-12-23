@@ -1,0 +1,306 @@
+{
+  "version": 1,
+  "heldoutSha256": "e59b2643a25ae5aa1dcd1675b4ee988d97605704e6f203c4093f200325672c43",
+  "rows": [
+    {
+      "id": "unseen2.platformer.1",
+      "genre": "platformer",
+      "query": "build me a bouncy 3D platform game with floating islands and coins",
+      "kind": "request",
+      "split": "heldout",
+      "expect": ["platformer"],
+      "source": "hand-labeled",
+      "note": "whole-game ask answered by the platformer starter kit"
+    },
+    {
+      "id": "unseen2.platformer.2",
+      "genre": "platformer",
+      "query": "the screen should jolt slightly whenever my character stomps a monster",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["CameraShake"],
+      "source": "hand-labeled",
+      "note": "camera shake offset on impact"
+    },
+    {
+      "id": "unseen2.platformer.3",
+      "genre": "platformer",
+      "query": "trigger a checkpoint glow when the player walks past a flag without blocking them",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["Area3D"],
+      "source": "hand-labeled",
+      "note": "non-blocking overlap trigger volume"
+    },
+    {
+      "id": "unseen2.platformer.4",
+      "genre": "platformer",
+      "query": "make my character's cape flutter behind them as they leap across gaps",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["SoftBody3D"],
+      "source": "hand-labeled",
+      "note": "cloth soft-body simulation"
+    },
+    {
+      "id": "unseen2.platformer.5",
+      "genre": "platformer",
+      "query": "stop everything including the music when I open the pause screen",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["game.pause"],
+      "source": "hand-labeled",
+      "note": "pause game loop and audio buses"
+    },
+    {
+      "id": "unseen2.platformer.6",
+      "genre": "platformer",
+      "query": "my character's feet hover a few inches off the stairs instead of touching them",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["GroundSnap"],
+      "source": "hand-labeled",
+      "note": "keep rendered character feet grounded"
+    },
+    {
+      "id": "unseen2.shooter.1",
+      "genre": "shooter/fps",
+      "query": "I want a first person gun game set in a dark warehouse",
+      "kind": "request",
+      "split": "heldout",
+      "expect": ["shooter", "military-shooter"],
+      "source": "hand-labeled",
+      "note": "whole-game ask answered by the shooter starter kit"
+    },
+    {
+      "id": "unseen2.shooter.2",
+      "genre": "shooter/fps",
+      "query": "make the controller buzz in my hands whenever I fire a heavy shotgun",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["ctx.input.startJoyVibration"],
+      "source": "hand-labeled",
+      "note": "gamepad vibration feedback"
+    },
+    {
+      "id": "unseen2.shooter.3",
+      "genre": "shooter/fps",
+      "query": "let players pick their own keyboard keys for reload and crouch in settings",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["InputMap.setBinding", "InputMap"],
+      "source": "hand-labeled",
+      "note": "runtime input key rebinding"
+    },
+    {
+      "id": "unseen2.shooter.4",
+      "genre": "shooter/fps",
+      "query": "a fiery blast of smoke and flames when a grenade blows up",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["createExplosionCloud"],
+      "source": "hand-labeled",
+      "note": "stock explosion cloud effect"
+    },
+    {
+      "id": "unseen2.shooter.5",
+      "genre": "shooter/fps",
+      "query": "make the rifle stay glued to the soldier's right hand while they sprint",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["attachToBone"],
+      "source": "hand-labeled",
+      "note": "attach held weapon to skeleton bone"
+    },
+    {
+      "id": "unseen2.shooter.6",
+      "genre": "shooter/fps",
+      "query": "slow down time to half speed for a few seconds during a headshot",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["ctx.timeScale"],
+      "source": "hand-labeled",
+      "note": "simulation time scale slow motion"
+    },
+    {
+      "id": "unseen2.kart.1",
+      "genre": "kart/racing",
+      "query": "create an arcade racer with tight hairpins and lap times",
+      "kind": "request",
+      "split": "heldout",
+      "expect": ["racing", "kart"],
+      "source": "hand-labeled",
+      "note": "whole-game ask answered by racing or kart starter kit"
+    },
+    {
+      "id": "unseen2.kart.2",
+      "genre": "kart/racing",
+      "query": "put a virtual thumbstick and gas button on phone screens",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["TouchControls"],
+      "source": "hand-labeled",
+      "note": "on-screen mobile touch controls"
+    },
+    {
+      "id": "unseen2.kart.3",
+      "genre": "kart/racing",
+      "query": "a burst of blue flames shooting out the tailpipe when I hit turbo",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["createJetFlame"],
+      "source": "hand-labeled",
+      "note": "stock narrow jet flame effect"
+    },
+    {
+      "id": "unseen2.kart.4",
+      "genre": "kart/racing",
+      "query": "show a progress screen while the racetrack models are still loading",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["LoadingOverlay", "ctx.startup.progress"],
+      "source": "hand-labeled",
+      "note": "loading screen overlay and startup progress"
+    },
+    {
+      "id": "unseen2.kart.5",
+      "genre": "kart/racing",
+      "query": "turn down the engine roar separately from the announcer voice",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["AudioBus"],
+      "source": "hand-labeled",
+      "note": "named audio bus mixing"
+    },
+    {
+      "id": "unseen2.kart.6",
+      "genre": "kart/racing",
+      "query": "place hundreds of identical traffic cones down the highway without lagging",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["InstancedBatch"],
+      "source": "hand-labeled",
+      "note": "instanced batching for repeated meshes"
+    },
+    {
+      "id": "unseen2.collectathon.1",
+      "genre": "collectathon/adventure",
+      "query": "make a whimsical exploration adventure where you hunt for hidden stars",
+      "kind": "request",
+      "split": "heldout",
+      "expect": ["collectathon", "adventure"],
+      "source": "hand-labeled",
+      "note": "whole-game ask answered by collectathon or adventure starter kit"
+    },
+    {
+      "id": "unseen2.collectathon.2",
+      "genre": "collectathon/adventure",
+      "query": "soft green sparkles rising around my character while a potion restores health",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["createHealingAura"],
+      "source": "hand-labeled",
+      "note": "stock healing aura effect"
+    },
+    {
+      "id": "unseen2.collectathon.3",
+      "genre": "collectathon/adventure",
+      "query": "wooden barrels should bob up and down on the river instead of sinking",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["Buoyancy3D", "FluidForce3D"],
+      "source": "hand-labeled",
+      "note": "buoyancy on water surface"
+    },
+    {
+      "id": "unseen2.collectathon.4",
+      "genre": "collectathon/adventure",
+      "query": "tiny yellow bugs blinking and floating lazily over the meadow at dusk",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["createFireflies"],
+      "source": "hand-labeled",
+      "note": "stock fireflies effect"
+    },
+    {
+      "id": "unseen2.collectathon.5",
+      "genre": "collectathon/adventure",
+      "query": "keep the health bar away from the phone notch and rounded screen edges",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["SafeArea"],
+      "source": "hand-labeled",
+      "note": "safe area HUD inset"
+    },
+    {
+      "id": "unseen2.collectathon.6",
+      "genre": "collectathon/adventure",
+      "query": "a floating sphere of purple energy hovering above the altar",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["createMagicOrb"],
+      "source": "hand-labeled",
+      "note": "stock magic orb effect"
+    },
+    {
+      "id": "unseen2.rain.1",
+      "genre": "rain",
+      "query": "build a moody coastal storm scene with wet streets and heavy showers",
+      "kind": "request",
+      "split": "heldout",
+      "expect": ["rain"],
+      "source": "hand-labeled",
+      "note": "whole-game ask answered by the rain starter kit"
+    },
+    {
+      "id": "unseen2.rain.2",
+      "genre": "rain",
+      "query": "blowing gusts should push leaves and smoke sideways across the alley",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["WindField3D", "createWindGust"],
+      "source": "hand-labeled",
+      "note": "directional wind field or wind gust effect"
+    },
+    {
+      "id": "unseen2.rain.3",
+      "genre": "rain",
+      "query": "dry autumn leaves spinning around in the breeze on the porch",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["createLeafSwirl"],
+      "source": "hand-labeled",
+      "note": "stock swirling leaves effect"
+    },
+    {
+      "id": "unseen2.rain.4",
+      "genre": "rain",
+      "query": "a low layer of fog drifting slowly along the damp stone floor",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["createGroundMist"],
+      "source": "hand-labeled",
+      "note": "stock ground mist effect"
+    },
+    {
+      "id": "unseen2.rain.5",
+      "genre": "rain",
+      "query": "make the ocean waves roll and swell realistically across the harbor",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["SpectralOcean", "WaveField"],
+      "source": "hand-labeled",
+      "note": "ocean wave surface simulation"
+    },
+    {
+      "id": "unseen2.rain.6",
+      "genre": "rain",
+      "query": "show a hazy glow around bright streetlamps in the dark storm",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["bloom"],
+      "source": "hand-labeled",
+      "note": "bloom post-processing glow"
+    }
+  ]
+}

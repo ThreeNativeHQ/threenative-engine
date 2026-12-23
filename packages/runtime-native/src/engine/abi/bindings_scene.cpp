@@ -366,7 +366,23 @@ struct ModelLodState {
     Sphere worldSphere{};
     double maxScale = 1.0;
     bool worldValid = false;
+    // PRD-486: a rig's vertices follow its bones, so its sphere sits on one central bone. `local` is then that
+    // bone's place in the mesh's space at attach time, which answers while the GPU owns the bone's pose.
+    int rigBone = -1;
+    double rigRadius = 0;
 };
+
+// The rig's sphere from its central bone. Reads the bone's published world matrix only: `boneReachBounds` here
+// would run before the frame's world update and leave the renderer a stale box under the new pose version.
+bool rigLodSphere(const SkinnedMesh& rig, const ModelLodState& state, Sphere& out) {
+    const Skeleton* skeleton = rig.skeleton.get();
+    if (skeleton == nullptr || static_cast<std::size_t>(state.rigBone) >= skeleton->bones.size()) return false;
+    const Bone* bone = skeleton->bone(static_cast<std::size_t>(state.rigBone));
+    if (bone == nullptr || bone->hasDeferredTransformPublication()) return false;
+    out.center.setFromMatrixPosition(bone->matrixWorld);
+    out.radius = state.rigRadius * bone->matrixWorld.getMaxScaleOnAxis();
+    return true;
+}
 
 // The batched set core handed over last (`__tnModelLodMeshes`), in its order. The state it selects against is
 // captured here, so a frame's selection takes no map probe per mesh.
@@ -1061,6 +1077,9 @@ void registerObject3D(ClassBinding& b) {
     b.getters["__hierarchy"] = [](void*) {
         return Value::of(double(reinterpret_cast<uintptr_t>(Object3D::hierarchyVersionAddress())));
     };
+    // Where this object's parent pointer lives: the Wasm back end keeps `parent` while the pointer stands, so an add
+    // elsewhere in the scene, which moves the counter above, does not send every bone back to ask.
+    b.getters["__parentAt"] = [](void* self) { return Value::of(double(reinterpret_cast<uintptr_t>(&as<Object3D>(self)->parent))); };
     // The engine's running work counts as "name@address,...": the Wasm back end reads each total's low
     // word in place every frame, so core's TN_FRAME_BUDGET.counters.engine costs no crossing (PRD-748).
     b.setters["__debugTelemetry"] = [](void*, const Value& value) {
@@ -1812,6 +1831,15 @@ void registerObject3D(ClassBinding& b) {
         state.maxPixelError = number(a.at(2));
         state.hysteresis = number(a.at(3));
         state.current = static_cast<int>(number(a.at(4)));
+        if (a.size() > 6) {
+            auto* rig = dynamic_cast<SkinnedMesh*>(as<Object3D>(self));
+            state.rigBone = static_cast<int>(number(a.at(5)));
+            state.rigRadius = number(a.at(6));
+            if (rig == nullptr || state.rigBone < 0)
+                throw Unsupported{"__tnModelLodAttach takes a bone and its reach for a SkinnedMesh only"};
+            Sphere posed;
+            if (rigLodSphere(*rig, state, posed)) state.local = posed.applyMatrix4(Matrix4().copy(rig->matrixWorld).invert());
+        }
         modelLodOf(*as<Object3D>(self)) = std::move(state);
         return Value::undefined();
     };
@@ -1861,11 +1889,14 @@ void registerObject3D(ClassBinding& b) {
                 state.cachedRevision = mesh.revision();
                 state.worldValid = true;
             }
+            Sphere posed;
+            const bool onBone =
+                state.rigBone >= 0 && rigLodSphere(static_cast<const SkinnedMesh&>(mesh), state, posed);
             const int last = static_cast<int>(state.errors.size()) - 1;
             const double budgetPixels = state.maxPixelError / state.maxScale;
             int level = 0;
             if (budgetPixels > 0 && last >= 1) {
-                const Sphere& world = state.worldSphere;
+                const Sphere& world = onBone ? posed : state.worldSphere;
                 const double w = 1.0 / (m3 * world.center.x + m7 * world.center.y + m11 * world.center.z + m15);
                 const double nearestZ =
                     (m2 * world.center.x + m6 * world.center.y + m10 * world.center.z + m14) * w;
@@ -1877,7 +1908,6 @@ void registerObject3D(ClassBinding& b) {
                     double scale = 0;
                     bool haveScale = false;
                     int target = 0;
-                    double targetProjected = 0;
                     const int clampedCurrent =
                         static_cast<int>(std::min(std::max(static_cast<double>(state.current), 0.0),
                                                   static_cast<double>(last)));
@@ -1899,14 +1929,21 @@ void registerObject3D(ClassBinding& b) {
                         }
                         if (projected > budgetPixels) continue;
                         target = index;
-                        targetProjected = projected;
                         break;
                     }
                     if (target <= clampedCurrent) {
                         level = target;
                     } else {
+                        // As lod::selectLodLevel: the coarsest level under the hysteresis-adjusted budget. The
+                        // walk above resolved `scale` for `target`, and errors only shrink below it.
                         const double threshold = (1.0 - state.hysteresis) * budgetPixels;
-                        level = (targetProjected >= threshold) ? clampedCurrent : target;
+                        level = clampedCurrent;
+                        for (int index = target; index > clampedCurrent; index -= 1) {
+                            const double levelError = state.errors[static_cast<std::size_t>(index)];
+                            if ((levelError > 0 ? levelError * scale : 0) >= threshold) continue;
+                            level = index;
+                            break;
+                        }
                     }
                 }
             }
@@ -1983,9 +2020,8 @@ void registerObject3D(ClassBinding& b) {
         return Value::of(true);
     };
     b.methods["updateWorldMatrix"] = [](void* self, const Args& a, Store&) {
-        as<Object3D>(self)->updateWorldMatrix(boolean(a, 0, false), boolean(a, 1, false),
-                                               boolean(a, 2, false));
-        return chain();
+        return Value::of(as<Object3D>(self)->updateWorldMatrix(boolean(a, 0, false), boolean(a, 1, false),
+                                                               boolean(a, 2, false)));
     };
     b.methods["applyMatrix4"] = [](void* self, const Args& a, Store& store) {
         as<Object3D>(self)->applyMatrix4(store.ref<Matrix4>(a.at(0), "Matrix4"));
@@ -2409,10 +2445,18 @@ Value intersections(Store& store, const std::vector<Intersection>& hits) {
             using V = std::decay_t<decltype(v)>;
             return store.adopt(cls, std::make_shared<V>(v));
         };
-        if (h.index) {  // three's Line hit: the segment index, no face
-            values.push_back(Value::record({{"distance", Value::of(h.distance)}, {"point", vector(h.point, "Vector3")},
-                {"index", Value::of(double(*h.index))}, {"face", Value{}}, {"faceIndex", Value{}},
-                {"barycoord", Value{}}, {"object", foundObject(store, h.object)}}));
+        if (h.index) {  // three's Line or Points hit: index, no face; Points also sets distanceToRay
+            std::vector<std::pair<std::string, Value>> fields;
+            fields.reserve(8);
+            fields.emplace_back("distance", Value::of(h.distance));
+            if (h.distanceToRay) fields.emplace_back("distanceToRay", Value::of(*h.distanceToRay));
+            fields.emplace_back("point", vector(h.point, "Vector3"));
+            fields.emplace_back("index", Value::of(double(*h.index)));
+            fields.emplace_back("face", Value{});
+            fields.emplace_back("faceIndex", Value{});
+            fields.emplace_back("barycoord", Value{});
+            fields.emplace_back("object", foundObject(store, h.object));
+            values.push_back(Value::record(std::move(fields)));
             continue;
         }
         std::vector<std::pair<std::string, Value>> fields;
@@ -2440,10 +2484,18 @@ Value flatIntersections(Store& store, const std::vector<Intersection>& hits) {
     const auto v3 = [](const Vector3& v) { return Value::list({v.x, v.y, v.z}); };
     const auto v2 = [](const Vector2& v) { return Value::list({v.x, v.y}); };
     for (const auto& h : hits) {
-        if (h.index) {  // three's Line hit: the segment index, no face
-            values.push_back(Value::record({{"distance", Value::of(h.distance)}, {"point", v3(h.point)},
-                {"index", Value::of(double(*h.index))}, {"face", Value{}}, {"faceIndex", Value{}},
-                {"barycoord", Value{}}, {"object", foundObject(store, h.object)}}));
+        if (h.index) {  // three's Line or Points hit: index, no face; Points also sets distanceToRay
+            std::vector<std::pair<std::string, Value>> fields;
+            fields.reserve(8);
+            fields.emplace_back("distance", Value::of(h.distance));
+            if (h.distanceToRay) fields.emplace_back("distanceToRay", Value::of(*h.distanceToRay));
+            fields.emplace_back("point", v3(h.point));
+            fields.emplace_back("index", Value::of(double(*h.index)));
+            fields.emplace_back("face", Value{});
+            fields.emplace_back("faceIndex", Value{});
+            fields.emplace_back("barycoord", Value{});
+            fields.emplace_back("object", foundObject(store, h.object));
+            values.push_back(Value::record(std::move(fields)));
             continue;
         }
         std::vector<std::pair<std::string, Value>> fields;
@@ -2506,6 +2558,11 @@ void registerRaycaster(ClassBinding& b) {
         b.getters[name] = [field](void* self) { return Value::of(as<Raycaster>(self)->*field); };
         b.setters[name] = [field](void* self, const Value& v) { as<Raycaster>(self)->*field = number(v); };
     }
+    // Engine-internal thresholds backing the shared JS `raycaster.params.{Line,Points}.threshold`.
+    b.getters["__lineThreshold"] = [](void* self) { return Value::of(as<Raycaster>(self)->lineThreshold); };
+    b.setters["__lineThreshold"] = [](void* self, const Value& v) { as<Raycaster>(self)->lineThreshold = number(v); };
+    b.getters["__pointsThreshold"] = [](void* self) { return Value::of(as<Raycaster>(self)->pointsThreshold); };
+    b.setters["__pointsThreshold"] = [](void* self, const Value& v) { as<Raycaster>(self)->pointsThreshold = number(v); };
     b.members["camera"] = [](void* self, const Args&, Store& store) { return foundObject(store, as<Raycaster>(self)->camera); };
     b.setters["camera"] = [](void* self, const Value& v, Store& store) {
         auto& caster = *as<Raycaster>(self);
@@ -2934,6 +2991,7 @@ void registerAnimationMixer(ClassBinding& b) {
                               {"controlInterpolants",
                                count(mixer->controlInterpolantsTotal(), mixer->controlInterpolantsInUse())}});
     };
+    b.setters["time"] = [](void* self, const Value& v) { as<AnimationMixer>(self)->time = number(v); };
     b.setters["timeScale"] = [](void* self, const Value& v) { as<AnimationMixer>(self)->timeScale = number(v); };
     // A game reads `time` every frame (Midway: 71 a frame); the Wasm back end reads it in place.
     static const AnimationMixer probe(std::make_shared<Object3D>());

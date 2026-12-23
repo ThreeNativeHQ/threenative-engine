@@ -1,0 +1,306 @@
+{
+  "version": 1,
+  "heldoutSha256": "c6815558cd366936dc41733b744b327de7a4bf0a899bfe1663021f4f71252ae7",
+  "rows": [
+    {
+      "id": "unseen3.platformer.1",
+      "genre": "platformer",
+      "query": "I want a colourful platformer with double jumping between rooftops and coins to collect",
+      "kind": "request",
+      "split": "heldout",
+      "expect": ["platformer"],
+      "source": "hand-labeled",
+      "note": "whole-game ask answered by the platformer starter kit"
+    },
+    {
+      "id": "unseen3.platformer.2",
+      "genre": "platformer",
+      "query": "make a side view platformer for my kid with simple jumps and enemies to stomp",
+      "kind": "request",
+      "split": "heldout",
+      "expect": ["platformer"],
+      "source": "hand-labeled",
+      "note": "whole-game ask answered by the platformer starter kit"
+    },
+    {
+      "id": "unseen3.platformer.3",
+      "genre": "platformer",
+      "query": "the view should judder for half a second when I land from a high fall",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["CameraShake"],
+      "source": "hand-labeled",
+      "note": "camera shake once after a heavy landing"
+    },
+    {
+      "id": "unseen3.platformer.4",
+      "genre": "platformer",
+      "query": "an invisible zone on the floor that starts a cutscene once the hero steps inside",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["Area3D"],
+      "source": "hand-labeled",
+      "note": "overlap trigger for a step-in zone"
+    },
+    {
+      "id": "unseen3.platformer.5",
+      "genre": "platformer",
+      "query": "a cloth banner hanging from a pole should billow and crease in the breeze",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["SoftBody3D"],
+      "source": "hand-labeled",
+      "note": "cloth soft-body deformation"
+    },
+    {
+      "id": "unseen3.platformer.6",
+      "genre": "platformer",
+      "query": "several wooden crates should tumble down the steps when the hero walks into them",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["RigidBody3D"],
+      "source": "hand-labeled",
+      "note": "dynamic rigid bodies toppling down stairs"
+    },
+    {
+      "id": "unseen3.shooter.1",
+      "genre": "shooter/fps",
+      "query": "make a military shooter about holding a ruined courtyard with a squad",
+      "kind": "request",
+      "split": "heldout",
+      "expect": ["military-shooter"],
+      "source": "hand-labeled",
+      "note": "whole-game ask answered by the military-shooter starter kit"
+    },
+    {
+      "id": "unseen3.shooter.2",
+      "genre": "shooter/fps",
+      "query": "create a first person shooter about clearing an alien ship with a rifle",
+      "kind": "request",
+      "split": "heldout",
+      "expect": ["shooter"],
+      "source": "hand-labeled",
+      "note": "whole-game ask answered by the shooter starter kit"
+    },
+    {
+      "id": "unseen3.shooter.3",
+      "genre": "shooter/fps",
+      "query": "a bright flicker at the end of my gun each time it fires",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["createMuzzleFlash"],
+      "source": "hand-labeled",
+      "note": "muzzle flash at the barrel"
+    },
+    {
+      "id": "unseen3.shooter.4",
+      "genre": "shooter/fps",
+      "query": "the controller in my hands should buzz whenever I get hit",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["ctx.input.startJoyVibration"],
+      "source": "hand-labeled",
+      "note": "gamepad rumble feedback"
+    },
+    {
+      "id": "unseen3.shooter.5",
+      "genre": "shooter/fps",
+      "query": "a thin glowing trail should zip through the air for every bullet I shoot",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["TracerPool3D"],
+      "source": "hand-labeled",
+      "note": "pooled hitscan tracer streaks"
+    },
+    {
+      "id": "unseen3.shooter.6",
+      "genre": "shooter/fps",
+      "query": "tell me which enemy each pellet of my shotgun blast struck",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["PhysicsDirectSpaceState3D"],
+      "source": "hand-labeled",
+      "note": "ray query for each shotgun pellet hit"
+    },
+    {
+      "id": "unseen3.kart.1",
+      "genre": "kart/racing",
+      "query": "make a kart racer where eight cars slide around tight corners for three laps",
+      "kind": "request",
+      "split": "heldout",
+      "expect": ["kart"],
+      "source": "hand-labeled",
+      "note": "whole-game ask answered by the kart starter kit"
+    },
+    {
+      "id": "unseen3.kart.2",
+      "genre": "kart/racing",
+      "query": "build me a street racing game with tuned cars and night sprints",
+      "kind": "request",
+      "split": "heldout",
+      "expect": ["racing"],
+      "source": "hand-labeled",
+      "note": "whole-game ask answered by the racing starter kit"
+    },
+    {
+      "id": "unseen3.kart.3",
+      "genre": "kart/racing",
+      "query": "put my car back on the road facing the right way if it flips onto its roof",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["VehicleBody3D"],
+      "source": "hand-labeled",
+      "note": "vehicle rescue and respawn upright"
+    },
+    {
+      "id": "unseen3.kart.4",
+      "genre": "kart/racing",
+      "query": "send a ghost car along a bending spline at a constant speed",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["PathFollow3D"],
+      "source": "hand-labeled",
+      "note": "move an object along a curve"
+    },
+    {
+      "id": "unseen3.kart.5",
+      "genre": "kart/racing",
+      "query": "sparks should fly off the guard rail where the car scrapes along it",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["createSparkStreaks"],
+      "source": "hand-labeled",
+      "note": "spark streaks from grinding metal"
+    },
+    {
+      "id": "unseen3.kart.6",
+      "genre": "kart/racing",
+      "query": "lower just the sound of the crowd without touching the engine noise",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["AudioBus"],
+      "source": "hand-labeled",
+      "note": "per-category audio volume bus"
+    },
+    {
+      "id": "unseen3.collectathon.1",
+      "genre": "collectathon/adventure",
+      "query": "build me a collectathon where I hunt hidden stars across a big garden",
+      "kind": "request",
+      "split": "heldout",
+      "expect": ["collectathon"],
+      "source": "hand-labeled",
+      "note": "whole-game ask answered by the collectathon starter kit"
+    },
+    {
+      "id": "unseen3.collectathon.2",
+      "genre": "collectathon/adventure",
+      "query": "make a story adventure where I explore ruins and solve temple puzzles",
+      "kind": "request",
+      "split": "heldout",
+      "expect": ["adventure"],
+      "source": "hand-labeled",
+      "note": "whole-game ask answered by the adventure starter kit"
+    },
+    {
+      "id": "unseen3.collectathon.3",
+      "genre": "collectathon/adventure",
+      "query": "colored paper scraps burst into the air and flutter down when I win",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["createConfettiBurst"],
+      "source": "hand-labeled",
+      "note": "confetti burst on a win"
+    },
+    {
+      "id": "unseen3.collectathon.4",
+      "genre": "collectathon/adventure",
+      "query": "a swirling magic ring pulls glowing particles toward its centre",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["createPortalVortex"],
+      "source": "hand-labeled",
+      "note": "portal vortex particle ring"
+    },
+    {
+      "id": "unseen3.collectathon.5",
+      "genre": "collectathon/adventure",
+      "query": "show a tooltip naming a crate when the mouse pointer rests over it",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["PointerEvents3D"],
+      "source": "hand-labeled",
+      "note": "hover pointer event on a 3D object"
+    },
+    {
+      "id": "unseen3.collectathon.6",
+      "genre": "collectathon/adventure",
+      "query": "bubbles rise from the sunken chest on the seabed",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["createBubbleStream"],
+      "source": "hand-labeled",
+      "note": "rising bubble stream"
+    },
+    {
+      "id": "unseen3.rain.1",
+      "genre": "rain",
+      "query": "make me a rainy night street scene with fog and glowing lamps",
+      "kind": "request",
+      "split": "heldout",
+      "expect": ["rain"],
+      "source": "hand-labeled",
+      "note": "whole-game ask answered by the rain starter kit"
+    },
+    {
+      "id": "unseen3.rain.2",
+      "genre": "rain",
+      "query": "build a weather demo where heavy showers sweep across a hill in the wind",
+      "kind": "request",
+      "split": "heldout",
+      "expect": ["rain"],
+      "source": "hand-labeled",
+      "note": "whole-game ask answered by the rain starter kit"
+    },
+    {
+      "id": "unseen3.rain.3",
+      "genre": "rain",
+      "query": "a thick cloud of fog should sit along the boggy ground",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["createGroundMist"],
+      "source": "hand-labeled",
+      "note": "low ground mist"
+    },
+    {
+      "id": "unseen3.rain.4",
+      "genre": "rain",
+      "query": "a swirl of dust should sweep across the yard in the wind",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["createWindGust"],
+      "source": "hand-labeled",
+      "note": "swirling wind gust"
+    },
+    {
+      "id": "unseen3.rain.5",
+      "genre": "rain",
+      "query": "rain that stays centred on the viewer as they walk",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["createStormRain"],
+      "source": "hand-labeled",
+      "note": "camera-anchored rain streaks"
+    },
+    {
+      "id": "unseen3.rain.6",
+      "genre": "rain",
+      "query": "water in the pool should ring outward after a stone falls in",
+      "kind": "mechanic",
+      "split": "heldout",
+      "expect": ["RippleField"],
+      "source": "hand-labeled",
+      "note": "ripple propagation across water"
+    }
+  ]
+}

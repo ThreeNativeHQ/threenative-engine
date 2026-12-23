@@ -21,6 +21,7 @@
 #include "engine/scene/texture.h"
 #include "engine/shader/standard.h"
 
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <memory>
@@ -333,6 +334,19 @@ void registerTypeFields(ClassBinding& b, MaterialType type) {
         as<Material>(self)->clearcoatNormalScale.copy(store.ref<Vector2>(v, "Vector2"));
         as<Material>(self)->needsUpdate();
     };
+    // Scriptw's live Vector2 reads and writes each component through the owner.
+    for (bool x : {true, false}) {
+        const char* path = x ? "clearcoatNormalScale.x" : "clearcoatNormalScale.y";
+        b.getters[path] = [x](void* self) {
+            const auto& scale = as<Material>(self)->clearcoatNormalScale;
+            return Value::of(x ? scale.x : scale.y);
+        };
+        b.setters[path] = [x](void* self, const Value& value) {
+            auto& material = *as<Material>(self);
+            (x ? material.clearcoatNormalScale.x : material.clearcoatNormalScale.y) = number(value);
+            material.needsUpdate();
+        };
+    }
     materialNumber(b, "sheen", &Material::sheen);
     materialNumber(b, "transmission", &Material::transmission);
     materialNumber(b, "iridescence", &Material::iridescence);
@@ -754,6 +768,15 @@ void registerLightShadow(ClassBinding& b, bool spot) {
     fixedMember(b, "matrix", [](void* self, const Args&, Store& store) {
         return memberAlias(store, self, as<LightShadow>(self)->matrix, "Matrix4");
     });
+    b.getters["matrix.elements"] = [](void* self) {
+        const auto& m = as<LightShadow>(self)->matrix.elements;
+        return Value::list(std::vector<double>(m.begin(), m.end()));
+    };
+    b.setters["matrix.elements"] = [](void* self, const Value& v) {
+        const std::vector<double> values = numbersOf(v);
+        if (values.size() != 16) throw Unsupported{"matrix.elements needs sixteen numbers"};
+        std::copy(values.begin(), values.end(), as<LightShadow>(self)->matrix.elements.begin());
+    };
 }
 
 void registerDirectionalLight(ClassBinding& b) {
@@ -1359,7 +1382,7 @@ void registerTextureBindings(Registry& classes) {
         if (options.kind == Value::Kind::Record)
             for (const auto& [key, value] : options.fields) {
                 if (key == "minFilter" || key == "magFilter") {
-                    // Only an array target keeps a mip chain, so the mip filters wait for `depth` below.
+                    // Mip filters need a mip chain, so they wait for `depth` and `generateMipmaps` below.
                     const auto filter = static_cast<uint16_t>(number(value));
                     if (filter < uint16_t(TextureFilter::Nearest) || filter > uint16_t(TextureFilter::LinearMipmapLinear) ||
                         (key == "magFilter" && filter != uint16_t(TextureFilter::Nearest) && filter != uint16_t(TextureFilter::Linear)))
@@ -1396,10 +1419,10 @@ void registerTextureBindings(Registry& classes) {
                     throw Unsupported{"RenderTarget option " + key + " is not supported natively"};
                 }
             }
-        // A plain target holds one level: a mip chain after each draw is built for an array target only.
+        // A plain target keeps a mip chain only when each draw rebuilds it (generateMipmaps).
         const bool mipFilter = minFilter && *minFilter != uint16_t(TextureFilter::Nearest) && *minFilter != uint16_t(TextureFilter::Linear);
-        if (layers == 1 && (generateMipmaps || mipFilter))
-            throw Unsupported{"RenderTarget mipmaps need an array target (depth > 1) natively"};
+        if (layers == 1 && mipFilter && !generateMipmaps)
+            throw Unsupported{"RenderTarget mip filters need generateMipmaps or an array target (depth > 1) natively"};
         auto target = RenderTarget::make(static_cast<uint32_t>(width), static_cast<uint32_t>(height), type, count);
         target->layers = layers;
         for (const auto& attachment : target->more) attachment->layers = layers;

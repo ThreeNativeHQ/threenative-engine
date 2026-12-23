@@ -23,6 +23,8 @@ const SHORT = {
   "three-vanilla": "Vanilla three.js",
   unreal: "Unreal",
   godot: "Godot",
+  "threenative-native-scriptw": "Native (ScriptW)",
+  "threenative-native-v8": "Native (V8)",
 };
 const SHADOW = { virtual: "VSM", plain: "plain sun" };
 
@@ -692,18 +694,25 @@ function scorePanel(rows, ctx, comparison) {
     }).join("");
     return `<tr>${head}<td class="score-cell">${bar(mine.score / 100, rank)}</td><td class="n"><b class="score-num">${mine.score}</b></td>${parts}</tr>`;
   };
-  const body = groups
-    .map(([title, arms]) => {
-      const measured = arms.map(([, row]) => shown(row)).filter((arm) => arm !== null);
-      return `<tr class="sec"><td colspan="${3 + SCORE_PARTS.length}">${esc(title)}</td></tr>${arms.map((arm) => rowHtml(arm, measured)).join("")}`;
-    })
-    .join("");
+  const nativeExtArms = nativeExtendedArms(rows, ctx);
+  const nativeMeasured = nativeExtArms.map(([, row]) => shown(row)).filter((arm) => arm !== null);
+  const nativeBody = nativeExtArms.some(([, row]) => row !== undefined)
+    ? `<tr class="sec"><td colspan="${3 + SCORE_PARTS.length}">StressLab Extended (Native desktop · Virtual shadows)</td></tr>${nativeExtArms.map((arm) => rowHtml(arm, nativeMeasured)).join("")}`
+    : "";
+  const body =
+    groups
+      .map(([title, arms]) => {
+        const measured = arms.map(([, row]) => shown(row)).filter((arm) => arm !== null);
+        return `<tr class="sec"><td colspan="${3 + SCORE_PARTS.length}">${esc(title)}</td></tr>${arms.map((arm) => rowHtml(arm, measured)).join("")}`;
+      })
+      .join("") + nativeBody;
   const { stale, ageHours } = verdictOf(rows, ctx);
   const historyAge = stale
     ? ` <b>⚠️ STALE: these rows are ${ageHours} h old${comparison === undefined ? ", the current engine has no score yet" : ""}</b>`
     : "";
   return `<figure class="card mb-3" id="engine-score"><figcaption>Engine score <span class="dim">(uncapped, load 1, same scene, ${esc(gpuOf(scoreboardRows(rows).at(-1) ?? {}) || "one")} GPU only: 100 = the 120 fps goal)</span>${comparison === undefined ? historyAge : ""}</figcaption>
 ${matchedRuntimeTable(comparison, rows)}
+${nativeExtendedComparison(rows, ctx)}
 ${comparison === undefined ? "" : `<h3>Historical scores${historyAge}</h3>`}
 <div class="scroll"${stale ? ' style="opacity:.5"' : ""}><table class="t score"><thead><tr><th>Engine</th><th>Score</th><th class="n">/100</th>${SCORE_PARTS.map(({ short, weight }) => `<th class="n">${esc(short)} <span class="dim">${weight}%</span></th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div>
 <p class="mt-1 text-[11px] text-dim">Green wins its group, yellow ties at the top, red loses, grey has nothing to compare with yet. Each timing earns goal / value, so half the speed earns half its points, capped at the goal. The small bar under a value is its share of the goal. Compare only inside one group: the groups have different shadow work. Unreal stock also pays for Lumen, a richer picture.</p></figure>`;
@@ -875,6 +884,72 @@ function ledgerTab(rows, ctx) {
     uniq((r) => r.decision),
   )}<input data-q type="search" placeholder="filter arm, label or commit" aria-label="filter arm, label or commit"><span class="text-[11px] text-dim" data-count></span></div>
 <div class="scroll tall"><table class="t ledger"><thead><tr>${head}</tr></thead><tbody>${body || `<tr><td colspan="24" class="dim">pending</td></tr>`}</tbody></table></div></div>`;
+}
+
+function nativeExtendedArms(rows, ctx) {
+  const valid = scoreboardRows(rows).filter(
+    (row) =>
+      isValid(row, ctx.loadVoid) &&
+      passOf(row) === "uncapped" &&
+      loadOf(row.variant) === 1 &&
+      sceneKindOf(row) === "systems+extended" &&
+      ctx.shadowOf(row) === "virtual",
+  );
+  const pick = (engine) => {
+    const matching = valid.filter((row) => row.engine === engine);
+    return matching.findLast((row) => row.decision === "keep") ?? matching.at(-1);
+  };
+  return [
+    ["Native (ScriptW)", pick("threenative-native-scriptw")],
+    ["Native (V8)", pick("threenative-native-v8")],
+  ];
+}
+
+function nativeExtendedComparison(rows, ctx) {
+  const arms = nativeExtendedArms(rows, ctx);
+  const scriptw = arms[0]?.[1];
+  const v8 = arms[1]?.[1];
+  if (scriptw === undefined && v8 === undefined) return "";
+  const fmtPct = (mine, theirs, lowerBetter = false) => {
+    if (!Number.isFinite(mine) || !Number.isFinite(theirs) || theirs <= 0) return "";
+    const diff = ((mine / theirs - 1) * 100).toFixed(1);
+    const better = lowerBetter ? mine < theirs : mine > theirs;
+    return `${better ? "▲" : "▼"} ${Number(diff) > 0 ? "+" : ""}${diff}%`;
+  };
+  const gpuSplit = (m) =>
+    [m.gpuMainMs, m.gpuShadowMs, m.gpuOtherMs].some((v) => typeof v === "number")
+      ? `${num(m.gpuMainMs, 2)}/${num(m.gpuShadowMs, 2)}/${num(m.gpuOtherMs, 2)}`
+      : "—";
+  const renderRow = (label, row, compare) => {
+    if (row === undefined)
+      return `<tr><th scope="row">${esc(label)}</th><td colspan="9" class="dim">pending</td></tr>`;
+    const m = row.metrics ?? {};
+    const deltaFps = compare ? fmtPct(m.fps, compare.metrics?.fps, false) : "";
+    const deltaP95 = compare ? fmtPct(m.presentedP95Ms, compare.metrics?.presentedP95Ms, true) : "";
+    const idNote = `#${row.id} · ${esc(row.commit)}${row.load?.peak > NOISY_LOAD ? ` · ⚠️ load ${num(row.load.peak, 1)}` : ""}`;
+    return `<tr><th scope="row">${esc(label)}<small class="d">${idNote}</small></th><td class="n"><b>${num(m.fps, 2)}</b>${deltaFps ? `<small class="d">${esc(deltaFps)}</small>` : ""}</td><td class="n">${num(m.presentedP50Ms, 2)} / ${num(m.presentedP95Ms, 2)}${deltaP95 ? `<small class="d">${esc(deltaP95)} p95</small>` : ""}</td><td class="n">${num(m.frameP50Ms, 2)} / ${num(m.frameP95Ms, 2)}</td><td class="n">${num(m.updateP50Ms, 2)} / ${num(m.renderP50Ms, 2)}</td><td class="n">${num(m.gpuP50Ms, 2)}</td><td class="n">${gpuSplit(m)}</td><td class="n">${m.mainDraws ?? "—"} / ${m.shadowDraws ?? "—"}</td><td class="n">${num(m.hitchesPerMin, 2)}</td></tr>`;
+  };
+  const wasmRef = rows.findLast(
+    (row) =>
+      row.engine === "threenative-wasm" &&
+      passOf(row) === "uncapped" &&
+      loadOf(row.variant) === 1 &&
+      sceneKindOf(row) === "systems+extended" &&
+      row.decision !== "reject",
+  );
+  const wasmNote =
+    wasmRef === undefined
+      ? ""
+      : `<p class="dim">Browser Wasm reference #${wasmRef.id} · ${num(wasmRef.metrics?.fps, 2)} fps / ${num(wasmRef.metrics?.presentedP95Ms, 2)} ms p95</p>`;
+  const adapter = esc(gpuOf(scriptw ?? v8) || "desktop GPU");
+  const count = (scriptw ?? v8)?.layers?.length ?? 21;
+  return `<section data-native-extended><h3>StressLab Extended · Native ScriptW vs V8</h3>
+<p class="dim">${adapter} · 1280×720 DPR 1 · virtual shadows · ${count} layers · uncapped</p>
+<div class="scroll"><table class="t"><thead><tr><th scope="col">Runtime</th><th scope="col" class="n">FPS</th><th scope="col" class="n">Pres p50/p95</th><th scope="col" class="n">Frame p50/p95</th><th scope="col" class="n">Upd / Rnd</th><th scope="col" class="n">GPU p50</th><th scope="col" class="n">Main/Shad/Oth</th><th scope="col" class="n">Draws M/S</th><th scope="col" class="n">Hitches/m</th></tr></thead><tbody>
+${renderRow("Native (ScriptW)", scriptw, v8)}
+${renderRow("Native (V8)", v8, undefined)}
+</tbody></table></div>
+${wasmNote}</section>`;
 }
 
 /** Each runtime pair uses its own frame clock. Historical rows stay outside the ranking. */

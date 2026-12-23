@@ -379,7 +379,7 @@ it("returns the same owned replacement for a repeated call and keeps the old ver
     await renderer.prepareTextures?.([prepared], undefined, undefined, repeated);
     expect(repeated.get(prepared)).toBe(prepared);
     // A version refresh publishes a new replacement and leaves the previous one valid.
-    texture.version += 1;
+    (texture as { version: number }).version += 1;
     const refreshed = new Map<Texture, Texture>();
     await renderer.prepareTextures?.([texture], undefined, undefined, refreshed);
     expect(refreshed.get(texture)).not.toBe(prepared);
@@ -411,9 +411,9 @@ it("destroys an allocated replacement exactly once when invalidated before commi
     expect(destroys[0]).not.toHaveBeenCalled();
 
     // Invalidate during the write, after allocation and before publication.
-    texture.version += 1;
+    (texture as { version: number }).version += 1;
     device.queue.writeTexture.mockImplementationOnce(() => {
-      texture.version += 1;
+      (texture as { version: number }).version += 1;
     });
     const invalidated = new Map<Texture, Texture>();
     await expect(
@@ -454,7 +454,7 @@ it("releases the fresh allocation exactly once when a refreshed copy throws", as
 
     // A circular `userData` makes `Texture.copy`'s JSON round-trip throw on the refreshed version.
     texture.userData.self = texture.userData;
-    texture.version += 1;
+    (texture as { version: number }).version += 1;
     const refreshed = new Map<Texture, Texture>();
     await expect(
       renderer.prepareTextures?.([texture], undefined, undefined, refreshed),
@@ -516,7 +516,7 @@ const SOURCE_CHANGES: ReadonlyArray<readonly [string, (texture: CompressedTextur
   [
     "source.version",
     (texture) => {
-      texture.source.version += 1;
+      (texture.source as { version: number }).version += 1;
     },
   ],
   [
@@ -626,7 +626,7 @@ it.each([...SOURCE_CHANGES, ...UV_CHANGES, ...READY_CHANGES])(
       await renderer.prepareTextures?.([texture], undefined, undefined, committed);
       const cached = committed.get(texture);
       held.hold();
-      texture.version += 1;
+      (texture as { version: number }).version += 1;
       const refreshed = new Map<Texture, Texture>();
       pending = renderer.prepareTextures?.([texture], undefined, undefined, refreshed);
       const rejected = expect(pending).rejects.toThrow(/invalidated/i);
@@ -743,7 +743,7 @@ it("drains every popped validation before a synchronous write failure rejects th
     const cached = committed.get(texture);
     holding = true;
     failAt = writes + 2;
-    texture.version += 1;
+    (texture as { version: number }).version += 1;
     const outcome = vi.fn();
     pending = renderer.prepareTextures?.([texture], undefined, undefined, refreshed);
     pending?.then(
@@ -843,7 +843,7 @@ it("captures the snapshot at job start so a source change made while queued reje
     pending = renderer.prepareTextures?.([queued], undefined, undefined, queuedMap);
     const rejected = expect(pending).rejects.toThrow(/invalidated/i);
     // The job already holds its snapshot; this edit lands before the queued write starts.
-    queued.source.version += 1;
+    (queued.source as { version: number }).version += 1;
     held.release();
     await rejected;
     expect(held.destroys).toHaveLength(1);
@@ -870,7 +870,7 @@ it("rejects a new-device request behind an old-device job and prepares on the ne
     await renderer.prepareTextures?.([texture], undefined, undefined, committed);
     const cached = committed.get(texture);
     oldDevice.hold();
-    texture.version += 1;
+    (texture as { version: number }).version += 1;
     const refreshed = new Map<Texture, Texture>();
     refresh = renderer.prepareTextures?.([texture], undefined, undefined, refreshed);
     const refreshRejected = expect(refresh).rejects.toThrow(/invalidated/i);
@@ -931,7 +931,7 @@ it("rejects a pending reuse whose source changed without a version bump", async 
     await flush();
     expect(held.destroys).toHaveLength(1);
     // The source changes without a version bump while the first write waits on validation.
-    texture.source.version += 1;
+    (texture.source as { version: number }).version += 1;
     const second = new Map<Texture, Texture>();
     reused = renderer
       .prepareTextures?.([texture], undefined, undefined, second)
@@ -1291,7 +1291,7 @@ it("invalidates a fresh array job when its depth changes after allocation", asyn
     const prepared = committed.get(texture);
     // Hold the next job's validation so the depth change lands after its allocation.
     holding = true;
-    texture.version += 1;
+    (texture as { version: number }).version += 1;
     pending = renderer.prepareTextures?.([texture], undefined, undefined, refreshed);
     await vi.waitFor(() => expect(scopes.length).toBeGreaterThan(0));
     texture.image.depth = 2;

@@ -221,17 +221,27 @@ const STOP_WORDS = new Set([
   "game",
   "get",
   "give",
+  "goes",
+  "going",
+  "gone",
   "got",
   "had",
   "has",
   "have",
+  "her",
+  "herself",
+  "him",
+  "himself",
+  "his",
   "how",
   "if",
   "in",
+  "instead",
   "into",
   "is",
   "it",
   "its",
+  "itself",
   "just",
   "keep",
   "know",
@@ -244,6 +254,8 @@ const STOP_WORDS = new Set([
   "me",
   "might",
   "must",
+  "my",
+  "myself",
   "need",
   "no",
   "nor",
@@ -256,6 +268,7 @@ const STOP_WORDS = new Set([
   "or",
   "other",
   "our",
+  "ourselves",
   "own",
   "please",
   "put",
@@ -263,6 +276,7 @@ const STOP_WORDS = new Set([
   "really",
   "same",
   "shall",
+  "she",
   "should",
   "since",
   "so",
@@ -271,12 +285,16 @@ const STOP_WORDS = new Set([
   "take",
   "than",
   "that",
+  "the",
   "their",
   "them",
+  "themselves",
   "then",
   "there",
   "these",
   "they",
+  "thing",
+  "things",
   "this",
   "those",
   "though",
@@ -291,6 +309,7 @@ const STOP_WORDS = new Set([
   "way",
   "we",
   "well",
+  "went",
   "were",
   "what",
   "when",
@@ -310,6 +329,7 @@ const STOP_WORDS = new Set([
   "yet",
   "you",
   "your",
+  "yourself",
 ]);
 const MAX_COMPLETE_REQUEST_RESULTS = 15;
 const MAX_SITUATION_RESULTS = 5;
@@ -494,20 +514,58 @@ function undouble(stem: string): string {
  * zero against every pointer capability, and the agent hand-wrote a `Raycaster` the framework
  * already ships. Identifiers use unstemmed words so ordinary inflections cannot spell a symbol.
  */
+const IRREGULAR_PLURALS: ReadonlyMap<string, string> = new Map([
+  ["axes", "axis"],
+  ["calves", "calf"],
+  ["children", "child"],
+  ["elves", "elf"],
+  ["feet", "foot"],
+  ["halves", "half"],
+  ["knives", "knife"],
+  ["leaves", "leaf"],
+  ["loaves", "loaf"],
+  ["men", "man"],
+  ["mice", "mouse"],
+  ["shelves", "shelf"],
+  ["teeth", "tooth"],
+  ["thieves", "thief"],
+  ["wolves", "wolf"],
+  ["women", "woman"],
+]);
+
 function stem(token: string): string {
-  if (token === "leaves") return "leaf";
-  const stripped = suffixStripped(token);
+  const irregular = IRREGULAR_PLURALS.get(token);
+  const stripped = irregular ?? suffixStripped(token);
   // Drop a trailing silent `e` last, on every word rather than only on the stripped ones, so that
   // `hinge` and `hinged` land on one token instead of two. Stripping `-ed` alone leaves `hing`
   // beside an unstripped `hinge`, which is the same miss the suffixes were added to close.
   return stripped.length > 3 && stripped.endsWith("e") ? stripped.slice(0, -1) : stripped;
 }
 
+function stripAdverb(token: string): string | undefined {
+  if (token.length <= 5 || !token.endsWith("ly")) return undefined;
+  if (token.endsWith("ically")) return token.slice(0, -4);
+  if (token.endsWith("ily") && token !== "family") return `${token.slice(0, -3)}y`;
+  if (token.endsWith("ply")) return undefined;
+  const base = token.slice(0, -2);
+  return /[aeiouy]/u.test(base) ? base : undefined;
+}
+
 function suffixStripped(token: string): string {
+  const adverb = stripAdverb(token);
+  if (adverb !== undefined) return adverb;
   if (token.length > 4 && token.endsWith("ies")) return `${token.slice(0, -3)}y`;
-  if (token.length > 4 && token.endsWith("ing")) return undouble(token.slice(0, -3));
-  if (token.length > 4 && token.endsWith("ed")) return undouble(token.slice(0, -2));
-  if (token.length > 3 && token.endsWith("s") && !token.endsWith("ss")) return token.slice(0, -1);
+  if (token.length > 4 && token.endsWith("ing")) {
+    const base = undouble(token.slice(0, -3));
+    if (/[aeiouy]/u.test(base)) return base;
+  }
+  if (token.length > 4 && token.endsWith("ed") && !token.endsWith("eed")) {
+    const base = undouble(token.slice(0, -2));
+    if (/[aeiouy]/u.test(base)) return base;
+  }
+  if (token.length > 3 && token.endsWith("s") && !/(?:ss|us|is)$/u.test(token)) {
+    return token.slice(0, -1);
+  }
   return token;
 }
 
@@ -529,7 +587,7 @@ function splitSymbolCase(value: string): string {
 }
 
 export function capabilitySituationTokens(value: string): string[] {
-  return splitSymbolCase(value)
+  return splitSymbolCase(value.replace(/\b([2-4])D\b/giu, (_, digit: string) => `${digit}d`))
     .toLocaleLowerCase()
     .split(/[^a-z0-9]+/u)
     .filter((token) => token.length > 1 && !STOP_WORDS.has(token))
@@ -660,6 +718,10 @@ function lexicalIndex<T>(
 const BM25_B = 0.45;
 const BM25_K1 = 1.2;
 const DISTINCTIVE_FLOOR = Math.log1p(1 / 0.02);
+/** An authored term present in under 0.6% of entries is specific enough to carry a longer phrase. */
+const RARE_TERM_FLOOR = Math.log1p(1 / 0.006);
+/** Terms below this IDF weight are too common across the manifest to link separate phrases or fields. */
+const CORROBORATION_IDF_FLOOR = 3;
 const CAPABILITY_IDF_LIMIT = 4;
 
 function hasTokenSubsequence(haystack: readonly string[], needle: readonly string[]): boolean {
@@ -679,9 +741,11 @@ function lexicalQuery(
   maxWeight = Number.POSITIVE_INFINITY,
   synonyms: readonly string[] = [],
 ) {
+  const uniqueAuthored = [...new Set(words)];
   const weights = new Map(
-    [...new Set(words)].map((word) => [word, Math.min(idf.get(word) ?? 2, maxWeight)]),
+    uniqueAuthored.map((word) => [word, Math.min(idf.get(word) ?? 2, maxWeight)]),
   );
+  const rare = new Set(uniqueAuthored.filter((word) => (idf.get(word) ?? 0) >= RARE_TERM_FLOOR));
   // Authored words set the denominator; synonym matches only add evidence up to full coverage.
   const total = [...weights.values()].reduce((sum, weight) => sum + weight, 0);
   for (const synonym of synonyms) {
@@ -689,7 +753,7 @@ function lexicalQuery(
       weights.set(synonym, Math.min(idf.get(synonym) ?? 2, maxWeight) * SYNONYM_WEIGHT);
     }
   }
-  return { total, weights, words };
+  return { rare, total, weights, words };
 }
 
 type ILexicalQuery = ReturnType<typeof lexicalQuery>;
@@ -701,43 +765,118 @@ interface IFieldMatch {
   readonly count: number;
   readonly exact: boolean;
   readonly distinctive: boolean;
+  /** True when `distinctive` relied on combining terms from more than one phrase. */
+  readonly combined?: boolean;
+  /** Maximum boosted TF per matched query word across phrases in this field. */
+  readonly terms: ReadonlyMap<string, number>;
 }
 
 function scoreField(phrase: IIndexedPhrase, query: ILexicalQuery): IFieldMatch | undefined {
   let matched = 0;
   let count = 0;
   let score = 0;
+  let hasRare = false;
+  const matchedTerms: [string, number][] = [];
   for (const [word, tf] of phrase.terms) {
     const weight = query.weights.get(word);
     if (weight === undefined) continue;
     matched += weight;
     count += 1;
+    if (query.rare.has(word)) hasRare = true;
     score += weight * saturate(tf * phrase.boost);
+    matchedTerms.push([word, tf]);
   }
   if (count === 0) return undefined;
   const exact =
     hasTokenSubsequence(query.words, phrase.words) ||
     hasTokenSubsequence(phrase.words, query.words);
   const bonus = exact ? 1.6 : 1;
+  const boost = phrase.boost * bonus;
   const distinctive =
     (exact && (count > 1 || query.weights.size === 1 || matched >= DISTINCTIVE_FLOOR)) ||
-    (matched >= DISTINCTIVE_FLOOR && (count > 1 || phrase.words.length <= 3));
-  return { boost: phrase.boost * bonus, count, distinctive, exact, phrase, score: score * bonus };
+    (matched >= DISTINCTIVE_FLOOR &&
+      (count > 1 || phrase.words.length <= 3 || (hasRare && phrase.words.length <= 6)));
+  const terms = new Map(matchedTerms.map(([word, tf]) => [word, boost * tf]));
+  return { boost, count, distinctive, exact, phrase, score: score * bonus, terms };
 }
 
-/** There can be many ways to ask for the same mechanic. Only the best phrase in a field votes. */
+/**
+ * Scores one field. The best single phrase votes at full weight (and supplies `matchedSituation`);
+ * when `combinePhrases` is true (for `situations`), additional phrases still contribute *new*
+ * matched query words at a coherence discount so a multi-facet capability (e.g. click + drag on
+ * `PointerEvents3D`) keeps both words without letting verbose entries outrank a single coherent
+ * phrase.
+ */
+function mergeSecondaryPhrases(
+  best: IFieldMatch,
+  matches: readonly IFieldMatch[],
+  query: ILexicalQuery,
+): IFieldMatch {
+  const terms = new Map(best.terms);
+  let anyDistinctive = false;
+  for (const match of matches) {
+    if (match === best) continue;
+    if (match.distinctive) anyDistinctive = true;
+    for (const [word, boostedTf] of match.terms) {
+      if (best.terms.has(word) || (query.weights.get(word) ?? 0) < CORROBORATION_IDF_FLOOR)
+        continue;
+      const discounted = boostedTf * 0.5;
+      if (discounted > (terms.get(word) ?? 0)) terms.set(word, discounted);
+    }
+  }
+  let combinedMatched = 0;
+  for (const word of terms.keys()) combinedMatched += query.weights.get(word) ?? 0;
+  const distinctive = anyDistinctive || (terms.size > 1 && combinedMatched >= DISTINCTIVE_FLOOR);
+  return {
+    ...best,
+    combined: !anyDistinctive && distinctive,
+    count: terms.size,
+    distinctive,
+    terms,
+  };
+}
+
 function bestField(
   phrases: readonly IIndexedPhrase[] | undefined,
   query: ILexicalQuery,
   isAlias = false,
+  combinePhrases = false,
 ) {
   let best: IFieldMatch | undefined;
+  const matches: IFieldMatch[] = [];
   for (const phrase of phrases ?? []) {
     const match = scoreField(phrase, query);
     if (match === undefined || (isAlias && match.count === 1 && phrase.words.length > 1)) continue;
+    matches.push(match);
     if (best === undefined || match.score > best.score) best = match;
   }
-  return best;
+  if (best === undefined || !combinePhrases || best.distinctive || matches.length === 1) {
+    return best;
+  }
+  return mergeSecondaryPhrases(best, matches, query);
+}
+
+/**
+ * Single-word hits inside multi-word aliases cannot lead alone, so they are kept separate and only
+ * corroborate an entry that already matched another field with a different query word.
+ */
+function partialAliasField(
+  phrases: readonly IIndexedPhrase[] | undefined,
+  query: ILexicalQuery,
+): IFieldMatch | undefined {
+  let best: IFieldMatch | undefined;
+  const terms = new Map<string, number>();
+  for (const phrase of phrases ?? []) {
+    const match = scoreField(phrase, query);
+    if (match === undefined || match.count !== 1 || phrase.words.length <= 1) continue;
+    for (const [word, boostedTf] of match.terms) {
+      if ((query.weights.get(word) ?? 0) < CORROBORATION_IDF_FLOOR) continue;
+      if (best === undefined || match.score > best.score) best = match;
+      const discounted = boostedTf * 0.5;
+      if (discounted > (terms.get(word) ?? 0)) terms.set(word, discounted);
+    }
+  }
+  return best === undefined ? undefined : { ...best, count: terms.size, distinctive: false, terms };
 }
 
 function saturate(tf: number): number {
@@ -756,7 +895,7 @@ function bm25f(
   for (const [word, weight] of query.weights) {
     let tf = 0;
     for (const field of fields) {
-      if (field !== undefined) tf += field.boost * (field.phrase.terms.get(word) ?? 0);
+      if (field !== undefined) tf += field.terms.get(word) ?? 0;
     }
     if (tf === 0) continue;
     matched += weight;
@@ -768,7 +907,7 @@ function bm25f(
     let clauseMatched = 0;
     let count = 0;
     for (const [word, weight] of clause.weights) {
-      if (!fields.some((field) => field?.phrase.terms.has(word))) continue;
+      if (!fields.some((field) => field?.terms.has(word))) continue;
       clauseMatched += weight;
       count += 1;
     }
@@ -903,6 +1042,24 @@ interface ICapabilityScore {
   readonly specificity: number;
 }
 
+function isCrossFieldDistinctive(
+  activeFields: readonly (IFieldMatch | undefined)[],
+  query: ILexicalQuery,
+): boolean {
+  const combinedTerms = new Set<string>();
+  for (const field of activeFields) {
+    for (const word of field?.terms.keys() ?? []) combinedTerms.add(word);
+  }
+  let combinedMatched = 0;
+  let substantiveCount = 0;
+  for (const word of combinedTerms) {
+    const weight = query.weights.get(word) ?? 0;
+    combinedMatched += weight;
+    if (weight >= CORROBORATION_IDF_FLOOR) substantiveCount += 1;
+  }
+  return combinedTerms.size > 1 && substantiveCount >= 1 && combinedMatched >= DISTINCTIVE_FLOOR;
+}
+
 function capabilityScore(
   query: ICapabilityQuery,
   entry: ICapabilityEntry,
@@ -923,21 +1080,42 @@ function capabilityScore(
   }
   const name = bestField(fields[0], query);
   const alias = bestField(fields[1], query, true);
-  const situation = bestField(fields[2], query);
+  const situation = bestField(fields[2], query, false, true);
   const summary = bestField(fields[3], query);
+  const singlePhraseDistinctive =
+    (alias?.distinctive && entry.situations.length > 0) ||
+    Boolean(situation?.distinctive && !situation.combined) ||
+    Boolean(summary?.distinctive);
+  const alreadyDistinctive = singlePhraseDistinctive || Boolean(situation?.distinctive);
+  const nonAliasTerms = new Set<string>([
+    ...(situation?.terms.keys() ?? []),
+    ...(summary?.terms.keys() ?? []),
+  ]);
+  const partialAlias =
+    !alreadyDistinctive && nonAliasTerms.size > 0 && entry.situations.length > 0
+      ? partialAliasField(fields[1], query)
+      : undefined;
+  const corroboratingAlias =
+    partialAlias !== undefined &&
+    [...partialAlias.terms.keys()].some((word) => !nonAliasTerms.has(word))
+      ? partialAlias
+      : undefined;
   const anchoredName =
     name !== undefined &&
     (name.count > 1 || (name.phrase.words[0] === query.words[0] && (situation?.count ?? 0) > 1));
-  const lexical = bm25f(
-    query,
-    [anchoredName ? name : undefined, alias, situation, summary],
-    query.clauseQueries,
-  );
-  const distinctive =
-    (alias?.distinctive && entry.situations.length > 0) ||
-    situation?.distinctive ||
-    summary?.distinctive;
-  const score = distinctive && explicit ? lexical : weakMatch(lexical);
+  const activeFields = [
+    anchoredName ? name : undefined,
+    alias,
+    corroboratingAlias,
+    situation,
+    summary,
+  ];
+  const lexical = bm25f(query, activeFields, query.clauseQueries);
+  const crossFieldDistinctive =
+    !alreadyDistinctive && nonAliasTerms.size > 0 && isCrossFieldDistinctive(activeFields, query);
+  const distinctive = alreadyDistinctive || crossFieldDistinctive;
+  const rescued = distinctive && !singlePhraseDistinctive;
+  const score = distinctive && explicit ? (rescued ? lexical * 0.65 : lexical) : weakMatch(lexical);
   if (symbol !== undefined && explicit && symbol.score > score) {
     return { ...symbol, matchedSituation: entry.symbol };
   }
@@ -1002,20 +1180,6 @@ function isSpecificNotOwnedMatch(query: readonly string[], matchedSituation: str
   return new Set(phrase.filter((token) => query.includes(token))).size >= 2;
 }
 
-function capabilitySearchKey(entry: ICapabilityEntry): string {
-  // One export declaration can expose a primary helper plus inspection aliases. The manifest
-  // correctly keeps every public symbol for detail lookup, but returning the same declaration
-  // twice wastes a broad authoring search slot.
-  //
-  // The signature was part of this key and defeated it: `androidMailboxPaths`,
-  // `DeviceBridgeTransport`, `deviceMailboxPaths`, `DeviceMailboxTransport`,
-  // `deviceTimeoutDiagnostic` and `validateDeviceEndpoint` carry one summary and one pair of
-  // situations between them and differ only in how they are declared. Six of a request's fifteen
-  // slots went to that one answer, and the capabilities the request had named by word were pushed
-  // out below them. Same import path, same summary, same situations is one answer.
-  return `${entry.importPath}\n${entry.summary}\n${entry.situations.join("\n")}`;
-}
-
 /** Kits whose genre or kit.json alias is a whole word or phrase of the request, earliest first. */
 function matchedStarterKits(
   situation: string,
@@ -1059,6 +1223,140 @@ function matchedStarterKits(
     }));
 }
 
+interface IIndexedStarterKit {
+  readonly kit: IStarterKit;
+  /** Genre plus each alias as its own token phrase, so a match can cover the phrase. */
+  readonly wordPhrases: readonly (readonly string[])[];
+  readonly titleWords: readonly string[];
+  readonly blurbWords: readonly string[];
+}
+
+const starterKitIndexes = new WeakMap<
+  readonly IStarterKit[],
+  { readonly kits: readonly IIndexedStarterKit[]; readonly idf: ReadonlyMap<string, number> }
+>();
+
+function starterKitIndex(kits: readonly IStarterKit[]) {
+  let cached = starterKitIndexes.get(kits);
+  if (cached !== undefined) return cached;
+  const frequency = new Map<string, number>();
+  const indexed = kits.map((kit): IIndexedStarterKit => {
+    const wordPhrases = kit.words.map((word) => [...new Set(tokens(word))]);
+    const titleWords = [...new Set(tokens(`${kit.name} ${kit.title}`))];
+    const blurbWords = [...new Set(tokens(kit.blurb))];
+    for (const word of new Set([...wordPhrases.flat(), ...titleWords, ...blurbWords]))
+      frequency.set(word, (frequency.get(word) ?? 0) + 1);
+    return { blurbWords, kit, titleWords, wordPhrases };
+  });
+  const idf = new Map<string, number>();
+  for (const [word, df] of frequency) {
+    idf.set(word, Math.log1p((kits.length - df + 0.5) / (df + 0.5)));
+  }
+  cached = { idf, kits: indexed };
+  starterKitIndexes.set(kits, cached);
+  return cached;
+}
+
+const KIT_FALLBACK_TERM_IDF = 2.2;
+const KIT_FALLBACK_SCORE_FLOOR = 6.5;
+const KIT_ALIAS_BOOST = 1.8;
+const KIT_TITLE_BOOST = 1.3;
+const KIT_CORROBORATION_BOOST = 1.2;
+
+/** Whole-word or shared-stem-prefix match for a kit's genre, alias, title or blurb terms. */
+function kitTermMatch(queryWord: string, kitWord: string): number {
+  if (queryWord === kitWord) return 1;
+  if (queryWord.length < 4 || kitWord.length < 4) return 0;
+  return kitWord.startsWith(queryWord) || queryWord.startsWith(kitWord) ? 0.85 : 0;
+}
+
+/** One phrase's contribution per matched query word, discounted by how much of the phrase matched. */
+function kitPhraseMatches(
+  queryWords: readonly string[],
+  phrase: readonly string[],
+  idfOf: (word: string) => number,
+): readonly { readonly query: string; readonly weight: number }[] {
+  const hits: { query: string; weight: number }[] = [];
+  for (const query of queryWords) {
+    let best = 0;
+    for (const term of phrase) best = Math.max(best, kitTermMatch(query, term));
+    if (best > 0) hits.push({ query, weight: idfOf(query) * best });
+  }
+  if (hits.length === 0) return hits;
+  const coverage = 0.6 + (0.4 * hits.length) / Math.max(1, phrase.length);
+  return hits.map(({ query, weight }) => ({ query, weight: weight * coverage }));
+}
+
+/**
+ * Fallback for whole-game requests (`scope === "request"`) whose wording does not spell a kit's
+ * literal alias. Genre and aliases lead, title words corroborate the same request words, and the
+ * blurb is weak evidence. Phrase coverage and shared word stems keep a near-name kit from
+ * outranking the kit whose own genre or alias covers the ask, and two distinctive terms are
+ * required so a generic or not-owned request never triggers a kit.
+ */
+function lexicalStarterKits(
+  situation: string,
+  kits: readonly IStarterKit[],
+): readonly IStarterKitResult[] {
+  if (kits.length === 0) return [];
+  const { idf, kits: indexed } = starterKitIndex(kits);
+  const queryWords = [...new Set(tokens(situation))];
+  if (queryWords.length < 2) return [];
+  const unknownIdf = Math.log1p((kits.length + 0.5) / 0.5);
+  const idfOf = (word: string) => idf.get(word) ?? unknownIdf;
+  const scored = indexed
+    .map(({ blurbWords, kit, titleWords, wordPhrases }) => {
+      const hits = new Map<string, { max: number; title: boolean; word: boolean }>(
+        queryWords.map((query) => [query, { max: 0, title: false, word: false }]),
+      );
+      for (const phrase of wordPhrases) {
+        for (const { query, weight } of kitPhraseMatches(queryWords, phrase, idfOf)) {
+          const hit = hits.get(query);
+          if (hit === undefined) continue;
+          hit.word = true;
+          hit.max = Math.max(hit.max, weight * KIT_ALIAS_BOOST);
+        }
+      }
+      for (const { query, weight } of kitPhraseMatches(queryWords, titleWords, idfOf)) {
+        const hit = hits.get(query);
+        if (hit === undefined) continue;
+        hit.title = true;
+        hit.max = Math.max(hit.max, weight * KIT_TITLE_BOOST);
+      }
+      for (const query of queryWords) {
+        let best = 0;
+        for (const term of blurbWords) best = Math.max(best, kitTermMatch(query, term));
+        if (best === 0) continue;
+        const hit = hits.get(query);
+        if (hit !== undefined) hit.max = Math.max(hit.max, idfOf(query) * best);
+      }
+      let score = 0;
+      let strong = 0;
+      for (const query of queryWords) {
+        const hit = hits.get(query);
+        if (hit === undefined || hit.max <= 0) continue;
+        score += hit.max;
+        const weight = idfOf(query);
+        if (weight >= KIT_FALLBACK_TERM_IDF) strong += 1;
+        if (hit.word && hit.title) score += weight * KIT_CORROBORATION_BOOST;
+      }
+      return { kit, score, strong };
+    })
+    .filter(({ score, strong }) => strong >= 2 && score >= KIT_FALLBACK_SCORE_FLOOR)
+    .sort((left, right) => right.score - left.score || left.kit.name.localeCompare(right.kit.name));
+  const lead = scored[0];
+  if (lead === undefined) return [];
+  return scored
+    .filter(({ score }) => score >= lead.score * 0.85)
+    .slice(0, 2)
+    .map(({ kit: { blurb, name, title } }) => ({
+      blurb,
+      command: `npx create-threenative <dir> --template ${name}`,
+      name,
+      title,
+    }));
+}
+
 export function searchCapabilities(
   situation: string,
   manifestFile = defaultManifestPath(),
@@ -1067,7 +1365,14 @@ export function searchCapabilities(
   if (typeof situation !== "string" || situation.trim().length === 0)
     throw new Error("engine_search_capabilities requires a non-empty situation string.");
   const manifest = loadCapabilityManifest(manifestFile);
-  const starterKits = matchedStarterKits(situation, manifest.starterKits ?? []);
+  const kits = manifest.starterKits ?? [];
+  const exactKits = matchedStarterKits(situation, kits);
+  const starterKits =
+    exactKits.length > 0
+      ? exactKits
+      : scope === "request" && notOwnedMatch(manifest, tokens(situation)) === undefined
+        ? lexicalStarterKits(situation, kits)
+        : [];
   // A kit that answers ends the search, so the suggestion column is not built for it either: the
   // response would otherwise carry nearMatches beside a verdict that is not a miss at all.
   const response = withReferenceTools(
@@ -1146,6 +1451,21 @@ function capabilityIndex(entries: readonly ICapabilityEntry[]) {
   return index;
 }
 
+function byScore(
+  left: { readonly score: number; readonly specificity: number; readonly entry: ICapabilityEntry },
+  right: { readonly score: number; readonly specificity: number; readonly entry: ICapabilityEntry },
+): number {
+  return (
+    right.score - left.score ||
+    right.specificity - left.specificity ||
+    `${left.entry.importPath}:${left.entry.symbol}`.localeCompare(
+      `${right.entry.importPath}:${right.entry.symbol}`,
+    )
+  );
+}
+
+const DUPLICATE_ANSWER_DISCOUNT = 0.7;
+
 function searchMechanics(
   situation: string,
   manifest: ICapabilityManifest,
@@ -1172,7 +1492,6 @@ function searchMechanics(
   }
   // A specific not-owned match already ties the request to the optional package.
   const floor = optionalPackage === undefined ? RELEVANCE_FLOOR : Number.MIN_VALUE;
-  const seen = new Set<string>();
   const scored = entries
     .flatMap(({ entry, fields, symbol }) =>
       includesEntry(entry)
@@ -1180,21 +1499,20 @@ function searchMechanics(
         : [],
     )
     .filter(({ matchedSituation }) => matchedSituation.length > 0)
-    .sort(
-      (left, right) =>
-        right.score - left.score ||
-        right.specificity - left.specificity ||
-        `${left.entry.importPath}:${left.entry.symbol}`.localeCompare(
-          `${right.entry.importPath}:${right.entry.symbol}`,
-        ),
-    )
-    .filter(({ entry }) => {
-      const key = capabilitySearchKey(entry);
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-  const results = scored
+    .sort(byScore);
+  // Sibling exports keep their own row, but a second export with the same answer (same import
+  // path, summary and situations) votes at a discount so it cannot crowd a distinct capability
+  // out of the fixed top-five slots.
+  const answerCounts = new Map<string, number>();
+  const diversified = scored
+    .map((row) => {
+      const key = `${row.entry.importPath}\n${row.entry.summary}\n${row.entry.situations.join("\n")}`;
+      const seen = answerCounts.get(key) ?? 0;
+      answerCounts.set(key, seen + 1);
+      return seen === 0 ? row : { ...row, score: row.score * DUPLICATE_ANSWER_DISCOUNT };
+    })
+    .sort(byScore);
+  const results = diversified
     .filter(({ score }) => score >= floor)
     .slice(0, limit)
     .map(({ entry, matchedSituation, score }) => ({

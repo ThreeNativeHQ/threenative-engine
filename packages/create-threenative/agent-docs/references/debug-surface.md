@@ -125,6 +125,8 @@ Missing global means no bridge is installed — semantic assertions against that
 Present only under the native runtime. The host injects its side; core's viewport and
 `@threenative/playtest/three`'s device reporting read it (adapter identity, host snapshot).
 On web this global does not exist — do not probe for it in portable code.
+`__THREENATIVE_NATIVE__.hostFrameId()` returns the host's current rAF frame id, the same
+identity `TN_HOST_GAP` samples carry, so a JS measurement can join native per-frame work.
 
 ## Scene-entry markers
 

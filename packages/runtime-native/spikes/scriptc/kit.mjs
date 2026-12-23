@@ -1411,17 +1411,32 @@ export function createCast(`)
         code = edit(code, originAccess);
       }
     }
-    if(file.statements.some(item=>item.moduleSpecifier?.text==="@threenative/core" && item.importClause?.namedBindings?.elements?.some(i=>(i.propertyName??i.name).text==="AudioBus"))) {
-      audio=true;
-      const imports=[];
-      for(const item of ts.createSourceFile(target, code, ts.ScriptTarget.Latest,true).statements){
-        if(item.moduleSpecifier?.text!=="three" || !item.importClause?.isTypeOnly)continue;
-        const names=item.importClause.namedBindings?.elements;
-        if(!names?.some(i=>i.name.text==="Audio"))continue;
-        const rest=names.filter(i=>i.name.text!=="Audio").map(i=>i.getText());
-        imports.push([item.getStart(),item.end,rest.length?'import type {'+rest.join(",")+'} from "three";':""]);
+    if (
+      file.statements.some(
+        (item) =>
+          (item.moduleSpecifier?.text === "@threenative/core" &&
+            item.importClause?.namedBindings?.elements?.some(
+              (i) => (i.propertyName ?? i.name).text === "AudioBus",
+            )) ||
+          (target.endsWith("/scenes/Stress.ts") &&
+            item.moduleSpecifier?.text === "three" &&
+            item.importClause?.namedBindings?.elements?.some(
+              (i) => (i.propertyName ?? i.name).text === "PositionalAudio",
+            )),
+      )
+    ) {
+      audio = true;
+      const imports = [];
+      for (const item of ts.createSourceFile(target, code, ts.ScriptTarget.Latest, true).statements) {
+        if (item.moduleSpecifier?.text !== "three" || !item.importClause?.isTypeOnly) continue;
+        const names = item.importClause.namedBindings?.elements;
+        if (!names?.some((i) => i.name.text === "Audio")) continue;
+        const rest = names.filter((i) => i.name.text !== "Audio").map((i) => i.getText());
+        imports.push([item.getStart(), item.end, rest.length ? 'import type {' + rest.join(",") + '} from "three";' : ""]);
       }
-      code='import { AudioBuffer } from "player-audio";\nimport type { Audio } from "player-audio";\n'+edit(code,imports);
+      if (!target.endsWith("/scenes/Stress.ts")) {
+        code = 'import { AudioBuffer } from "player-audio";\nimport type { Audio } from "player-audio";\n' + edit(code, imports);
+      }
     }
     // Web Audio's ambient AudioBuffer and AudioParam types name the player's audio classes.
     const ambient=["AudioBuffer","AudioParam"].filter(name=>new RegExp(`\\b${name}\\b`).test(code) &&
@@ -1473,7 +1488,7 @@ async function readAsset(path: string): Promise<Uint8Array> {
       if (!playerCopy(asset, out)) throw new Error("TN_PLAYER_COPY " + path);
       return out;
     }
-    await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
+    await hostTurnYield();
   }
 }
 export class TextureLoader {
@@ -1528,7 +1543,7 @@ ${audio ? `export class AudioLoader {
         } finally { this.pendingAudio--; }
       }
       async waitAudio():Promise<void>{
-        while(this.pendingAudio) await new Promise<void>((resolve)=>{setTimeout(resolve,0);});
+        while(this.pendingAudio) await hostTurnYield();
       }
   ` : "";
   const imports='import {decodeModel} from "./gen/bindings.js";\n'+
@@ -1539,30 +1554,77 @@ ${audio ? `export class AudioLoader {
     (assets.builders.has("memo") ? "" : "\nreadonly memo: undefined = undefined;\n")));
   const scene = scriptw.statements.find((s) => s.name?.text === "Scene");
   const loop = parse(lifecycle);
-  // Reuse core's portable transform history. The linked player has no JS
-  // engine-hook discovery or debug profiler.
-  const interpolation = parse(join(packages, "core/src/interpolation.ts"));
-  const members = interpolation.statements.find(s => s.name?.text === "PhysicsInterpolation").members;
-  const method = name => members.find(m => m.name?.getText() === name);
-  const tick = name => method(name).body.statements.at(-1).expression.arguments.at(-1).body.getText();
-  const draw = method("render").body.statements.at(-1);
-  const loopBody = block => block.statements[0].expression.arguments.at(-1).body.getText();
+  // Native C++ pose history (bindings_scene.cpp:891-920): keeps previous/current/saved poses and
+  // transform dirtiness in C++ without JS per-body math clones or per-frame loops.
   writeFileSync(join(out, "interpolation.ts"), [
-    'import {Object3D,Quaternion,Vector3} from "three";',
-    interpolation.statements.find(s=>s.name?.text==="ITransformHistory").getText(),
+    'import {Object3D} from "three";',
     "export class PhysicsInterpolation {",
     "constructor(readonly enabled:boolean){}",
-    "readonly #objects = new Map<Object3D,ITransformHistory>();",
-    ...["track","reset","clear"].map(name=>method(name).getText()
-      .replace(/^.*(?:#membership|#owner|first engine-backed object).*$/gm, "")),
-    "beginTick()"+tick("beginTick"),"endTick()"+tick("endTick"),
-    "render(alpha:number, draw:()=>number):number {",
-    method("render").body.statements[0].getText(),
-    "if (!this.enabled || alpha === 1) return draw();",
-    "const histories = [...this.#objects.values()];",
-    "try {", loopBody(draw.tryBlock), "return draw(); } finally {",
-    loopBody(draw.finallyBlock).replace("recompose(history.object);","history.object.updateMatrix();"),
-    "} } }",
+    "readonly #objects = new Map<Object3D, { refs: number }>();",
+    "#poseOwner: Object3D | null = null;",
+    "#membership = 0;",
+    "#watchedMembership = -1;",
+    "#watchIfDirty(): Object3D {",
+    "  const owner = (this.#poseOwner ??= new Object3D());",
+    "  if (this.#watchedMembership !== this.#membership) {",
+    "    owner.__tnPoseWatch([...this.#objects.keys()]);",
+    "    this.#watchedMembership = this.#membership;",
+    "  }",
+    "  return owner;",
+    "}",
+    "track(object: Object3D): () => void {",
+    '  if (object?.isObject3D !== true) throw new Error("interpolate requires a THREE.Object3D.");',
+    "  let entry = this.#objects.get(object);",
+    "  if (entry === undefined) {",
+    "    entry = { refs: 0 };",
+    "    this.#objects.set(object, entry);",
+    "    this.#membership += 1;",
+    "  }",
+    "  entry.refs += 1;",
+    "  let active = true;",
+    "  return () => {",
+    "    if (!active) return;",
+    "    active = false;",
+    "    entry.refs -= 1;",
+    "    if (entry.refs === 0 && this.#objects.get(object) === entry) {",
+    "      this.#objects.delete(object);",
+    "      this.#membership += 1;",
+    "    }",
+    "  };",
+    "}",
+    "reset(object: Object3D): void {",
+    "  if (!this.#objects.has(object)) return;",
+    "  this.#watchIfDirty().__tnPoseReset([object]);",
+    "}",
+    "clear(): void {",
+    "  if (this.#objects.size === 0) return;",
+    "  this.#objects.clear();",
+    "  this.#membership += 1;",
+    "  if (this.#poseOwner !== null && this.#watchedMembership !== this.#membership) {",
+    "    this.#poseOwner.__tnPoseWatch([]);",
+    "    this.#watchedMembership = this.#membership;",
+    "  }",
+    "}",
+    "beginTick(): void {",
+    "  if (this.#objects.size === 0) return;",
+    "  this.#watchIfDirty().__tnPoseTick(0);",
+    "}",
+    "endTick(): void {",
+    "  if (this.#objects.size === 0) return;",
+    "  this.#watchIfDirty().__tnPoseTick(1);",
+    "}",
+    "render<T>(alpha: number, draw: () => T): T {",
+    '  if (!Number.isFinite(alpha) || alpha < 0 || alpha > 1) throw new Error("Interpolation alpha must be in [0, 1].");',
+    "  if (!this.enabled || alpha === 1 || this.#objects.size === 0) return draw();",
+    "  const owner = this.#watchIfDirty();",
+    "  owner.__tnPoseBlend(alpha);",
+    "  try {",
+    "    return draw();",
+    "  } finally {",
+    "    owner.__tnPoseRestore();",
+    "  }",
+    "}",
+    "}",
   ].join("\n"));
   const stateTypeName = typeArgs[0];
   const stateImport = game.statements.flatMap((node) => {
@@ -1690,7 +1752,7 @@ export class NativePicker {
           "class Scene { static readonly initialState: GameState | undefined = undefined;",
         ),
       ...loop.statements
-        .filter((s) => ["enterScene", "runGame", "playerBeginFrame", "playerPresent", "playerRenderOverlay", "playerLaunchOption", "playerDriverLine", "playerReplayPointer", "launchText", "launchTicks", "launchWait", "playerClock"].includes(s.name?.text))
+        .filter((s) => ["enterScene", "runGame", "playerBeginFrame", "playerPresent", "playerDrain", "playerRenderOverlay", "playerLaunchOption", "playerDriverLine", "playerReplayPointer", "launchText", "launchTicks", "launchWait", "playerClock"].includes(s.name?.text))
         .map((s) => s.getText()
           .replace("const ctx = createContext(game, phase);", "$& game.checkpointEvents = checkpoints.length > 0;")
           // V8 runs the frozen settle synchronously, before readback promises can land.
@@ -1707,14 +1769,23 @@ export class NativePicker {
           .replace("  if (active !== null) {\n    active.frame = undefined;\n    phase.clear();\n    active.exit(ctx);\n    game.clearEntities?.();\n    game.physics?.exit();\n  }\n  game.physics?.dispose();", audio?"  await ctx.assets.waitAudio();\n$&":"$&")
           .replaceAll("active.frame = active.enter(ctx);", "$& if(!ctx.next) ctx.settleBatches(game.config.autoBatch);")
           .replaceAll("active.exit(ctx);","ctx.autoBatch?.reset(); active.exit(ctx);")
-          .replaceAll("ctx.scene.__tnUpdateMatrixWorld(false, true);","ctx.autoBatch?.update(ticks); $&")
-          .replaceAll("ctx.scene.__tnUpdateMatrixWorld(false, true);", audio?"$& updateAudio();":"$&")
           .replace("game.physics?.dispose();", audio?"game.physics?.dispose(); playerAudioClose();":"game.physics?.dispose();")
-          .replace("tslUpdateReferences(ctx.camera, ctx.scene, frame + waited);","tslUpdateReferences(ctx.camera,ctx.scene,frame+waited,ctx.renderer.quadRenderer);")
           .replace("phase.run(dt);", "phase.run(dt); ctx.interpolation.endTick();")
-          // Headless frames land on the solved tick, with no fractional remainder.
-          .replace("let pixels = render(ctx.scene, ctx.camera);",
-          "let pixels = ctx.interpolation.render(ctx.alpha, () => ctx.renderer.draw(ctx.scene, ctx.camera, render));")),
+          // Match core's frame-loop order: AutoBatch and audio evaluate on the solved tick pose,
+          // while __tnUpdateMatrixWorld and tslUpdateReferences run inside interpolation.render() so
+          // C++ blended poses recompose matrixWorld cleanly before the world draw.
+          .replace(
+            "    ctx.scene.__tnUpdateMatrixWorld(false, true);\n    tslUpdateReferences(ctx.camera, ctx.scene, frame + waited);\n    let pixels = render(ctx.scene, ctx.camera);",
+            `    ctx.autoBatch?.update(ticks);${audio ? " updateAudio();" : ""}
+    let pixels = ctx.interpolation.render(ctx.alpha, () => {
+      ctx.scene.__tnUpdateMatrixWorld(false, true);
+      tslUpdateReferences(ctx.camera, ctx.scene, frame + waited, ctx.renderer.quadRenderer);
+      return ctx.renderer.draw(ctx.scene, ctx.camera, render, true);
+    });`,
+          )
+          // Uncovered startup warmup draws also go through the renderer so post-processing and sky clouds match frame 1+.
+          .replace("render(ctx.scene, ctx.camera);",
+          "if (cover.opaque) render(ctx.scene, ctx.camera); else { tslUpdateReferences(ctx.camera, ctx.scene, 0, ctx.renderer.quadRenderer); ctx.renderer.draw(ctx.scene, ctx.camera, render); }")),
     ].join("\n"),
   );
   stageControls(out,packages,core,context,timers);

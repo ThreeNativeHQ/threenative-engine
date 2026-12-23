@@ -34,8 +34,10 @@ import {
   authoredLodName,
   classifyJoinCandidate,
   classifyPrimitive,
+  fanVertices,
   primitiveTriangleCount,
 } from "./eligibility.js";
+import { posedLevelErrors } from "./posed-error.js";
 import type { Simplify } from "./simplify-pool.js";
 
 export type { DiscreteLodSkipReason, LodMinTrianglesScope } from "./eligibility.js";
@@ -130,7 +132,7 @@ export const LOD_GENERATOR = "threenative-discrete-lod";
  * Bumped when the *generated levels* change, so a stale cook cache cannot serve the old chain. The
  * artifact schema stays put: a chain with or without the terminal level reads the same.
  */
-export const LOD_GENERATOR_VERSION = 4;
+export const LOD_GENERATOR_VERSION = 6;
 /** Bumped with the output layout so a stale cache entry cannot hide a schema change. */
 export const LOD_ARTIFACT_SCHEMA_VERSION = 1;
 /** The pinned simplifier this artifact's error metric was produced with. */
@@ -588,12 +590,16 @@ interface IAttributePack {
  * Packs the non-position attributes the simplifier may weight: normals, tangents, UV0/UV1 and
  * vertex colours. A normalized change of `1/weight` over distance `d` is about a change of `d` in
  * position, so normalized attributes get weight 1. Application data (`_` semantics) is left out:
- * its range is the application's own, and every level shares it unchanged.
+ * its range is the application's own, and every level shares it unchanged. Joint indices are left out
+ * too: they are names, not distances. Joint weights stay in, so a collapse across an influence
+ * boundary costs error (PRD-486).
  */
 function packAttributes(primitive: Primitive, vertexCount: number): IAttributePack {
   const semantics = primitive
     .listSemantics()
-    .filter((semantic) => semantic !== "POSITION" && !semantic.startsWith("_"));
+    .filter(
+      (semantic) => semantic !== "POSITION" && semantic !== "JOINTS_0" && !semantic.startsWith("_"),
+    );
   const accessors = semantics
     .map((semantic) => ({ accessor: primitive.getAttribute(semantic), semantic }))
     .filter(
@@ -672,6 +678,8 @@ async function generateChain(
   if (lod0Triangles <= 0) return null;
   const scale = MeshoptSimplifier.getScale(positions, 3);
   const attributes = packAttributes(primitive, vertexCount);
+  // Only a rig reaches here with a fan edge; eligibility declines a rigid one.
+  const locks = fanVertices(primitive);
 
   const inputIndices = simplify ? new Uint32Array(sharedBuffer(indices)) : indices;
   const inputPositions = simplify ? new Float32Array(sharedBuffer(positions)) : positions;
@@ -688,7 +696,7 @@ async function generateChain(
         inputAttributes,
         attributes.stride,
         attributes.weights,
-        null,
+        locks,
         3,
         targetError,
         ["LockBorder"],
@@ -709,6 +717,7 @@ async function generateChain(
     terminalLevelTriangles(lod0Triangles),
     previous.triangles,
     previous.error,
+    locks,
   );
   if (terminal !== null) chain.push(terminal);
   return {
@@ -719,6 +728,38 @@ async function generateChain(
     errors: chain.map((level) => level.error),
     indices: chain.map((level) => level.indices),
     lod0Triangles,
+  };
+}
+
+/**
+ * A skinned chain with its bind-pose errors replaced by the posed ones, which are the errors a player
+ * sees (PRD-486). Kept non-decreasing, as the artifact's reader requires.
+ */
+function withPosedErrors(
+  document: Document,
+  mesh: Mesh,
+  primitive: Primitive,
+  chain: IGeneratedChain,
+): IGeneratedChain {
+  const positions = positionsOf(primitive);
+  if (positions === null) return chain;
+  const measured = posedLevelErrors(
+    document,
+    mesh,
+    primitive,
+    positions,
+    sourceIndices(primitive, positions.length / 3),
+    chain.indices,
+  );
+  let largest = 0;
+  const absoluteErrors = measured.map((error) => {
+    largest = Math.max(largest, error);
+    return largest;
+  });
+  return {
+    ...chain,
+    absoluteErrors,
+    errors: absoluteErrors.map((error) => error / chain.errorScale),
   };
 }
 
@@ -799,6 +840,7 @@ function terminalLevel(
   terminalTriangles: number,
   previousTriangles: number,
   previousError: number,
+  locks: Uint8Array | null = null,
 ): { error: number; indices: Uint32Array; triangles: number } | null {
   if (terminalTriangles >= previousTriangles) return null;
   const target = terminalTriangles * 3;
@@ -812,7 +854,7 @@ function terminalLevel(
       attributes.data,
       attributes.stride,
       attributes.weights,
-      null,
+      locks,
       target,
       TERMINAL_TARGET_ERROR,
       ["Prune"],
@@ -947,6 +989,90 @@ function generateCardsChain(
     indices: [...chain.indices],
     lod0Triangles: chain.lod0Triangles,
     vertexCopies: chain.copies,
+  };
+}
+
+/** Shares of LOD0 the foliage ladder asks for, and the bounds a level must hold to ship. */
+const FOLIAGE_KEEP_RATIOS = [0.5, 0.25, 0.125, 0.0625] as const;
+const FOLIAGE_MAX_ERROR = 0.06;
+/** Wood is one connected silhouette, so it takes a tighter bound than a leaf: 1% of the tree. */
+const FOLIAGE_WOOD_MAX_ERROR = 0.01;
+const FOLIAGE_MIN_AREA = 0.8;
+
+function surfaceArea(positions: Float32Array, indices: Uint32Array): number {
+  let area = 0;
+  for (let index = 0; index + 2 < indices.length; index += 3) {
+    const a = (indices[index] as number) * 3;
+    const b = (indices[index + 1] as number) * 3;
+    const c = (indices[index + 2] as number) * 3;
+    const at = (vertex: number, axis: number): number =>
+      (positions[vertex + axis] as number) - (positions[a + axis] as number);
+    area +=
+      Math.hypot(
+        at(b, 1) * at(c, 2) - at(b, 2) * at(c, 1),
+        at(b, 2) * at(c, 0) - at(b, 0) * at(c, 2),
+        at(b, 0) * at(c, 1) - at(b, 1) * at(c, 0),
+      ) / 2;
+  }
+  return area;
+}
+
+/**
+ * The ladder for modelled foliage: an alpha-tested plant whose leaves are small meshes, as a scan's
+ * are, rather than two-triangle cards.
+ *
+ * `LockBorder` keeps every leaf outline, and an outline is most of a leaf, so the error ladder stops
+ * near half of LOD0. The card reducer goes lower by dropping whole leaves and growing the rest, which
+ * near the eye reads as oversized petals. This ladder lets outlines collapse inside the error bound
+ * and refuses a level that lost its leaf area, so a crown of plain cards gets no level here and keeps
+ * the card reducer.
+ *
+ * `wood` takes the opaque trunk and branches beside such leaves: a tree's twigs are open tubes, so the
+ * border lock kept 80% of a distant trunk.
+ */
+export function generateFoliageChain(
+  primitive: Primitive,
+  maxLevels: number,
+  minSaving: number,
+  wood = false,
+): IGeneratedChain | null {
+  const leaf = primitive.getMaterial()?.getAlphaMode() === "MASK";
+  if (!leaf && !wood) return null;
+  const positions = positionsOf(primitive);
+  if (positions === null) return null;
+  const vertexCount = Math.floor(positions.length / 3);
+  const indices = sourceIndices(primitive, vertexCount);
+  const lod0Triangles = Math.floor(indices.length / 3);
+  const attributes = packAttributes(primitive, vertexCount);
+  const area = surfaceArea(positions, indices);
+  if (lod0Triangles <= 0 || attributes.stride === 0 || !(area > 0)) return null;
+  const candidates = FOLIAGE_KEEP_RATIOS.map((ratio) => {
+    const [simplified, error] = MeshoptSimplifier.simplifyWithAttributes(
+      indices,
+      positions,
+      3,
+      attributes.data,
+      attributes.stride,
+      attributes.weights,
+      null,
+      Math.ceil(lod0Triangles * ratio) * 3,
+      leaf ? FOLIAGE_MAX_ERROR : FOLIAGE_WOOD_MAX_ERROR,
+      [],
+    );
+    return { error, indices: simplified, triangles: Math.floor(simplified.length / 3) };
+  }).filter((level) => surfaceArea(positions, level.indices) >= FOLIAGE_MIN_AREA * area);
+  const kept = new Set(selectDiscreteLevels(candidates, maxLevels, lod0Triangles, minSaving));
+  const chain = candidates.filter((candidate) => kept.has(candidate));
+  if (chain.length === 0) return null;
+  const scale = MeshoptSimplifier.getScale(positions, 3);
+  return {
+    absoluteErrors: chain.map((level) => level.error * scale),
+    baselineTriangles: lod0Triangles,
+    counts: chain.map((level) => level.triangles),
+    errorScale: scale,
+    errors: chain.map((level) => level.error),
+    indices: chain.map((level) => level.indices),
+    lod0Triangles,
   };
 }
 
@@ -1497,6 +1623,10 @@ export async function generateDiscreteLod(
     .listMeshes()
     .flatMap((mesh) => mesh.listPrimitives())
     .reduce((total, primitive) => total + primitiveTriangleCount(primitive), 0);
+  const foliageAsset = document
+    .getRoot()
+    .listMaterials()
+    .some((material) => material.getAlphaMode() === "MASK");
   let extension: TNDiscreteLod | null = null;
   const primitives: IModelLodPrimitiveSummary[] = [];
   const skipped: IModelLodSkipSummary[] = [];
@@ -1538,8 +1668,19 @@ export async function generateDiscreteLod(
         policy.generation.minSaving,
         constraints.simplify,
       );
+      // A scanned plant's leaves are meshes with outlines, which the ladder above locks.
+      const foliage = meshState.skinned
+        ? null
+        : generateFoliageChain(
+            primitive,
+            policy.generation.maxLevels,
+            policy.generation.minSaving,
+            foliageAsset,
+          );
+      const cheapest = (levels: IGeneratedChain | null): number => levels?.counts.at(-1) ?? before;
+      if (foliage !== null && cheapest(foliage) < cheapest(chain)) chain = foliage;
       const thinned =
-        chain === null && !constraints.preserveVertices
+        chain === null && !constraints.preserveVertices && !meshState.skinned
           ? generateCardsChain(primitive, policy.generation.maxLevels, policy.generation.minSaving)
           : null;
       chain ??= thinned;
@@ -1563,6 +1704,7 @@ export async function generateDiscreteLod(
         trianglesAfter += before;
         continue;
       }
+      if (meshState.skinned) chain = withPosedErrors(document, mesh, primitive, chain);
       if (chain.vertexCopies !== undefined) appendCardCopies(primitive, chain.vertexCopies);
       extension ??= document.createExtension(TNDiscreteLod).setRequired(false);
       const property = attachDiscreteLod(document, extension, primitive, {

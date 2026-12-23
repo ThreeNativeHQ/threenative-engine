@@ -1526,6 +1526,32 @@ describe("createRenderer", () => {
     }
   });
 
+  it("goes straight to WebGL2 when the web engine got no adapter answer", async () => {
+    const requestAdapter = vi.fn(() => new Promise(() => undefined));
+    vi.stubGlobal("navigator", { gpu: { requestAdapter } });
+    vi.stubGlobal(
+      "__tnWebEngineFallback",
+      "WebGPU not available on this browser (requestAdapter did not answer within 10 s)",
+    );
+    const canvas = testCanvas();
+    try {
+      const renderer = await createRenderer({
+        canvas,
+        webgl2Factory: () => ({
+          domElement: canvas,
+          render: () => undefined,
+          setSize: () => undefined,
+        }),
+        webgpuFactory: () => ({ init: () => new Promise(() => undefined) }),
+      });
+      expect(renderer.kind).toBe("webgl2");
+      expect(requestAdapter).not.toHaveBeenCalled();
+      renderer.dispose();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }, 2000);
+
   it("runs the Three.js engine on WebGPU after a web-engine fallback when WebGPU is present (PRD-984)", async () => {
     const canvas = testCanvas();
     const lines: string[] = [];

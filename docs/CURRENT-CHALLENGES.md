@@ -125,7 +125,7 @@ plumbing". No document in the repository measures that claim. Three records exis
   (`benchmark/rounds/round-9/judge.json` and `reveal.json`).
 
 The paired builds predate the starter kits of the last three months. The weak-model loop of
-[PRD-881](PRDs/PRD-881-weak-model-benchmark-loop.md) (status PARTIAL) counts friction rows for a
+[PRD-881](PRDs/done/PRD-881-weak-model-benchmark-loop.md) (status PARTIAL) counts friction rows for a
 cheap model, not tokens. A search of the agent-test report and `strategy/METRICS.md` finds no token
 count.
 

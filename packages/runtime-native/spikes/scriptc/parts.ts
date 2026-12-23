@@ -56,6 +56,75 @@ class Object3D {
     invoke(this.handle, "__tnGuardCheckAncestors", 0);
     return resultNumbers();
   }
+  __tnSphereBoundsAttach(objects: readonly Object3D[], radii: readonly number[]): void {
+    pushObjects(objects);
+    pushNumbers(radii);
+    invoke(this.handle, "__tnSphereBoundsAttach", 2);
+  }
+  __tnSphereBounds(): number[] {
+    invoke(this.handle, "__tnSphereBounds", 0);
+    return resultNumbers();
+  }
+  __tnSphereBoundsBuild(meshes: readonly Object3D[] | null): number {
+    if (meshes === null) pushNull();
+    else pushObjects(meshes);
+    invoke(this.handle, "__tnSphereBoundsBuild", 1);
+    return resultNumber();
+  }
+  __tnGroundSnapApply(
+    group: Object3D,
+    surfaceY: number,
+    dt: number,
+    maxRate: number,
+    enabled: boolean,
+    biasY: number,
+  ): number {
+    pushObject(group);
+    pushNumber(surfaceY);
+    pushNumber(dt);
+    pushNumber(maxRate);
+    pushBool(enabled);
+    pushNumber(biasY);
+    invoke(this.handle, "__tnGroundSnapApply", 6);
+    return resultNumber();
+  }
+  __tnBillboardFace(camera: Object3D, lockAxis: number): this {
+    pushObject(camera);
+    pushNumber(lockAxis);
+    invoke(this.handle, "__tnBillboardFace", 2);
+    return this;
+  }
+  __tnStaticWatch(): void {
+    invoke(this.handle, "__tnStaticWatch", 0);
+  }
+  __tnStaticRoots(roots: readonly Object3D[]): void {
+    pushObjects(roots);
+    invoke(this.handle, "__tnStaticRoots", 1);
+  }
+  __tnStaticChanged(): number[] {
+    invoke(this.handle, "__tnStaticChanged", 0);
+    return resultNumbers();
+  }
+  __tnPoseWatch(objects: readonly Object3D[]): number {
+    pushObjects(objects);
+    invoke(this.handle, "__tnPoseWatch", 1);
+    return resultNumber();
+  }
+  __tnPoseReset(objects: readonly Object3D[]): void {
+    pushObjects(objects);
+    invoke(this.handle, "__tnPoseReset", 1);
+  }
+  __tnPoseTick(phase: number): void {
+    pushNumber(phase);
+    invoke(this.handle, "__tnPoseTick", 1);
+  }
+  __tnPoseBlend(alpha: number): void {
+    pushNumber(alpha);
+    invoke(this.handle, "__tnPoseBlend", 1);
+  }
+  __tnPoseRestore(): void {
+    invoke(this.handle, "__tnPoseRestore", 0);
+  }
   set __tnBatchHidden(enabled: boolean) {
     pushBool(enabled);
     set(this.handle, "__tnBatchHidden");
@@ -741,7 +810,7 @@ class CompressedTexture extends Texture {
   private readonly sent: Uint8Array[] = [];
 
   private sendLevels(): void {
-    if (this.mipmaps.length > 16) throw new RangeError("TN_NATIVE_TEXTURE_INVALID mip count");
+    if (this.mipmaps.length > 16) throw new RangeError("TN_NATIVE_TEXTURE_UNSUPPORTED mip count");
     for (let level = this.mipmaps.length - 1; level >= 0; level--) {
       const data = this.mipmaps[level]?.data;
       if (!data) throw new Error("TN_NATIVE_TEXTURE_INVALID missing mip data");
@@ -1228,8 +1297,8 @@ class HTMLCanvasElement {
   querySelectorAll(_selector: string): HTMLCanvasElement[] {
     return [];
   }
-  addEventListener(_type: string, _listener: EventListener): void {}
-  removeEventListener(_type: string, _listener: EventListener): void {}
+  addEventListener(_type: string, _listener: (event: Event) => void): void {}
+  removeEventListener(_type: string, _listener: (event: Event) => void): void {}
   dispatchEvent(_event: Event): boolean {
     return true;
   }

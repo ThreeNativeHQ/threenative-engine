@@ -1,0 +1,27 @@
+{
+  "name": "traa-history",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "PRD-526/523: real TRAANode, 20 moving frames, complementary dense pattern on a camera cut, capture fourth cut frame (history accumulation and reset)",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "scene",
+      "kind": "pixels",
+      "value": "s:472854df05098a81cfbb4e361f39d9ab2fa1044902d62629ca4f7271a56000fe",
+      "decimal": "472854df05098a81cfbb4e361f39d9ab2fa1044902d62629ca4f7271a56000fe"
+    }
+  ],
+  "render": {
+    "png": "traa-history.png",
+    "pngSha256": "472854df05098a81cfbb4e361f39d9ab2fa1044902d62629ca4f7271a56000fe",
+    "width": 320,
+    "height": 240,
+    "adapter": {
+      "architecture": "turing",
+      "description": "",
+      "device": "",
+      "vendor": "nvidia"
+    }
+  }
+}

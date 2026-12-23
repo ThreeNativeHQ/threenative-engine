@@ -7,6 +7,46 @@ Algorithms are re-implemented, never copied: the renderer, the shader language a
 ours, so a source file from another engine is a description of behaviour to rebuild, not code to
 vendor. That is why every entry names the behaviour that was ported and the file it came from.
 
+## Max Liebscher — shared 3D library
+
+ThreeNative uses these MIT projects by [Max Liebscher](https://github.com/maxliebscher)
+to generate standalone models for the shared library. The [bake script](scripts/bake-liebscher.mjs)
+pins the revisions. The GLBs carry the notices in `asset.copyright`.
+
+| Project | Contribution |
+| --- | --- |
+| [AlltagJS](https://github.com/maxliebscher/AlltagJS/tree/9866b1f56572d27fef1ef18699b199734b22a22c) | Tools, furniture, containers and street fixtures |
+| [KonstruktJS](https://github.com/maxliebscher/KonstruktJS/tree/775647dcb532eee16b64e0167267565c5227a1fd) | Bridges, gates, walls, paths and garden structures, including [Split Rail Fence](https://github.com/maxliebscher/KonstruktJS/blob/775647dcb532eee16b64e0167267565c5227a1fd/docs/SPLIT-RAIL-LICENSE.txt) joinery |
+| [Fachwerk3D](https://github.com/maxliebscher/Fachwerk3D/tree/b6f151151affeccdda1370ce0d9a53eb6bd270c6) | Half-timbered houses and gallery configurations from `index.html`. See the [component notices](https://github.com/maxliebscher/Fachwerk3D/blob/b6f151151affeccdda1370ce0d9a53eb6bd270c6/LICENSES.md). |
+| [animaJS](https://github.com/maxliebscher/animaJS/tree/4cb310b469c8c917e209c82b7dc1855bd3d57631) | Original farm animal geometry and [motion](https://github.com/maxliebscher/animaJS/blob/4cb310b469c8c917e209c82b7dc1855bd3d57631/docs/MOTION.md) sampled into standalone animation clips |
+| [WeedsJS](https://github.com/maxliebscher/WeedsJS/tree/57807cb2974ddbe8e5281c88e56713352e596be2) | Seven reef animals identified as Animalia in the upstream taxonomy |
+
+```text
+MIT License
+
+Copyright (c) 2026 maxliebscher
+Copyright (c) 2026 Maximilian Liebscher (FassadenSchmied)
+Copyright (c) 2026 Split Rail Fence contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
 ## Ultra Elements
 
 - Upstream: <https://github.com/Humpalumps/ultra-elements>

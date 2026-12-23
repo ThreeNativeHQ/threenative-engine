@@ -167,6 +167,33 @@ describe("skinned lane of the render projection", () => {
     for (const mesh of rigs) expect(mesh.parent).toBe(scene);
   });
 
+  it("draws 64 rigs over three detail levels as three instanced draws, as the levels move", () => {
+    const { scene, rigs } = crowd(64);
+    addProps(scene, 32);
+    const levels = [rigs[0]?.geometry as BufferGeometry, rigGeometry(), rigGeometry()];
+    const assign = (offset: number) => {
+      for (const [at, rig] of rigs.entries())
+        rig.geometry = levels[(at + offset) % 3] as BufferGeometry;
+    };
+    const projection = new SceneRenderProjection(scene);
+    for (let offset = 0; offset < 3; offset += 1) {
+      assign(offset);
+      scene.updateMatrixWorld(true);
+      projection.reconcile();
+      const batches = drawn(projection.root).filter(
+        (object) =>
+          object.visible &&
+          levels.some(
+            (level) =>
+              level.getAttribute("skinIndex") ===
+              (object as Mesh).geometry.getAttribute("skinIndex"),
+          ),
+      );
+      expect(batches).toHaveLength(3);
+      expect(projection.report.exactObjects).toBe(0);
+    }
+  });
+
   it("engages on the frame after a level fills an empty scene", () => {
     const scene = new Scene();
     const projection = new SceneRenderProjection(scene);

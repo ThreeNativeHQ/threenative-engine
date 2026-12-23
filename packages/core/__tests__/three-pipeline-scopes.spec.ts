@@ -234,6 +234,8 @@ describe.each(["source", "distribution"])("%s morph pipeline cache layout", (mod
       getSampleCountRenderContext: () => 1,
       getCurrentColorSpace: () => "srgb",
       getCurrentColorFormat: () => "bgra8unorm",
+      // r188 keys the pipeline on every color attachment's format.
+      getCurrentColorFormats: () => ["bgra8unorm"],
       getCurrentDepthStencilFormat: () => "depth24plus",
       getPrimitiveTopology: () => "triangle-list",
       getStripIndexFormat: () => undefined,

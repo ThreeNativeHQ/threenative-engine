@@ -1,0 +1,27 @@
+{
+  "name": "sky-equirect",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "original — starter setupSky: sRGB equirect background/environment, intensity 2.5, sharp cubemap, PMREM fill, rotated asymmetric sky. Red control: clear backgroundTexture (sky black); clear environment (both spheres black).",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "scene",
+      "kind": "pixels",
+      "value": "s:08d52295cb3c46f385a25c19fc173b8da318958b2290d6ae6b0fc11f51e143d0",
+      "decimal": "08d52295cb3c46f385a25c19fc173b8da318958b2290d6ae6b0fc11f51e143d0"
+    }
+  ],
+  "render": {
+    "png": "sky-equirect.png",
+    "pngSha256": "08d52295cb3c46f385a25c19fc173b8da318958b2290d6ae6b0fc11f51e143d0",
+    "width": 320,
+    "height": 240,
+    "adapter": {
+      "architecture": "turing",
+      "description": "",
+      "device": "",
+      "vendor": "nvidia"
+    }
+  }
+}

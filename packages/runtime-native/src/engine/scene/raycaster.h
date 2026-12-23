@@ -22,8 +22,10 @@ struct Intersection {
     Vector3 barycoord;
     Object3D* object = nullptr;
     std::optional<uint32_t> instanceId;
-    /** A Line hit: the segment's first vertex index; its face, faceIndex and barycoord are null. */
+    /** A Line or Points hit: the segment or point index; its face, faceIndex and barycoord are null. */
     std::optional<uint64_t> index;
+    /** A Points hit: local distance from the ray to the hit point (three's Points.raycast). */
+    std::optional<double> distanceToRay;
 };
 // CPU-test diagnostics; the counter is local to the calling thread.
 uint64_t raycastTrianglesTested();
@@ -36,7 +38,8 @@ public:
     Ray ray;
     bool meshBruteForceForTesting = false; // Oracle uses the same triangle hit code.
     double near = 0, far = std::numeric_limits<double>::infinity();
-    double lineThreshold = 1;  // three's params.Line.threshold
+    double lineThreshold = 1;    // three's params.Line.threshold
+    double pointsThreshold = 1;  // three's params.Points.threshold
     Camera* camera = nullptr;
     std::shared_ptr<Object3D> cameraOwner; // Bound cameras stay alive while the caster uses them.
     Layers layers;

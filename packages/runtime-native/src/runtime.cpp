@@ -323,6 +323,10 @@ struct HostGapMeter {
         current_.frameId = ++nextFrameId_;
     }
 
+    // The id of the rAF frame currently dispatching, or the last one that ran. Exposed to JS through
+    // `__THREENATIVE_NATIVE__.hostFrameId()` so JS samples can join TN_HOST_GAP samples by frame.
+    uint64_t frameId() const { return nextFrameId_; }
+
     // Wall duration of dispatching the callbacks this frame, from the caller's dispatch start.
     // Deliberately not a segment: it wraps recorder JS and renderer work the game itself owns.
     void noteRafCallbacks(Clock::time_point dispatchStart) {
@@ -913,8 +917,25 @@ public:
 
         // Startup built and configured this surface itself, so whatever WINDOW_SHOWN the watch
         // saw while the host was still waiting for its first valid window is not a resume. Drop
-        // the request rather than rebuilding a surface that is seconds old.
+        // that request rather than rebuilding a surface that is seconds old, unless Android has
+        // already swapped the window under it (a landscape activity rotates right after launch),
+        // in which case the surface points at the old window and resume's rebuild owns it. A
+        // same-window rotation is still caught later when the acquire reports Lost.
+#if defined(__ANDROID__)
+        bool startupWindowChanged = false;
+        if (SDL_Window* sdlWindow = platform::getSDLWindow()) {
+            void* currentWindow = SDL_GetPointerProperty(SDL_GetWindowProperties(sdlWindow),
+                SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
+            startupWindowChanged = currentWindow != nullptr &&
+                                   currentWindow != webgpu_->getSurfaceNativeHandle();
+        }
+        if (startupWindowChanged)
+            platform::requestSurfaceRevalidation();
+        else
+            platform::clearSurfaceRevalidationRequest();
+#else
         platform::clearSurfaceRevalidationRequest();
+#endif
 
         // Set up the public ray tracing surface; hardware backends remain optional.
         setupRayTracing();
@@ -1972,6 +1993,12 @@ private:
         for (auto& raf : callbacks) {
             std::vector<js::JSValueHandle> args = {jsEngine_->newNumber(timestamp)};
             jsEngine_->call(raf.callback, jsEngine_->newUndefined(), args);
+            // The engine already reported a frame exception. Consume its sticky host-side latch
+            // so the next frame's WebGPU wrapper installs do not fail as if that exception were
+            // still pending: a refused swapchain wrapper strands the acquired image and the
+            // retries end in Lost with no visible frame.
+            if (jsEngine_->hasException())
+                (void)jsEngine_->getException();
             jsEngine_->freeHandle(raf.callback);
         }
 #if TN_ANDROID_JS_PROFILE
@@ -2319,11 +2346,18 @@ private:
         // carry is a leak, and one line per flag is the price of not having one.
         // `TN_AUDIO_STREAM` configures the PRD-979 stream proof (examples/native-smoke), which reads
         // its check, source and origin from it the way the page reads its query string.
-        for (const char* flag : {"TN_FRAME_SPANS", "TN_RENDERLIST_VALIDATE", "TN_DEBUG", "TN_AUDIO_STREAM"}) {
+        for (const char* flag : {"TN_FRAME_SPANS", "TN_RENDERLIST_VALIDATE", "TN_DEBUG", "TN_AUDIO_STREAM",
+                                 "TN_ASSET_TRACE"}) {
             const char* value = std::getenv(flag);
             if (value != nullptr && value[0] != '\0') {
                 jsEngine_->setProperty(env, flag, jsEngine_->newString(value));
             }
+        }
+        // TN_ASSET_TRACE=1: core's opt-in per-asset startup trace (PRD-991), the browser's
+        // __TN_ASSET_TRACE__ global, set before the game bundle runs as `v8_main.cpp` does.
+        if (const char* assetTrace = std::getenv("TN_ASSET_TRACE");
+            assetTrace != nullptr && std::strcmp(assetTrace, "1") == 0) {
+            jsEngine_->setGlobalProperty("__TN_ASSET_TRACE__", jsEngine_->newBoolean(true));
         }
         // The engine's debug switches, every `TN_DEBUG_*` variable, for `debugFlag()`. A prefix
         // rather than the two named flags above because the set is open — a game reads
@@ -3984,6 +4018,11 @@ private:
             jsEngine_->newFunction("captureScreenshot", [this](void*, const std::vector<js::JSValueHandle>& args) {
                 if (args.empty()) return jsEngine_->newBoolean(false);
                 return jsEngine_->newBoolean(saveScreenshot(jsEngine_->toString(args[0])));
+            })
+        );
+        jsEngine_->setProperty(nativeHost, "hostFrameId",
+            jsEngine_->newFunction("hostFrameId", [this](void*, const std::vector<js::JSValueHandle>&) {
+                return jsEngine_->newNumber(static_cast<double>(hostGapMeter_.frameId()));
             })
         );
         auto playtestHost = jsEngine_->newObject();

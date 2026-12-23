@@ -785,6 +785,47 @@ describe("threenative-engine-mcp", () => {
     expect(misrouted).toEqual([]);
   });
 
+  it("routes whole-game asks by kit genre and aliases ahead of near-name kits", () => {
+    const platformer = searchCapabilities(
+      "build me a bouncy 3D platform game with floating islands and coins",
+      workspaceManifest,
+      "request",
+    );
+    expect(platformer.starterKits?.[0]?.name).toBe("platformer");
+
+    const shooter = searchCapabilities(
+      "I want a first person gun game set in a dark warehouse",
+      workspaceManifest,
+      "request",
+    );
+    expect(shooter.starterKits?.[0]?.name).toBe("shooter");
+
+    const rain = searchCapabilities(
+      "build a moody coastal storm scene with wet streets and heavy showers",
+      workspaceManifest,
+      "request",
+    );
+    expect(rain.starterKits?.[0]?.name).toBe("rain");
+  });
+
+  it("keeps sibling exports as their own search rows", () => {
+    const symbols = searchResults(
+      "put a virtual thumbstick and gas button on phone screens",
+      workspaceManifest,
+    ).map((result) => result.symbol);
+    expect(symbols.slice(0, 5)).toEqual(
+      expect.arrayContaining(["TouchControls", "clampStickDelta"]),
+    );
+  });
+
+  it("does not let repeated sibling answers crowd a distinct capability out of the top five", () => {
+    const symbols = searchResults(
+      "The direct proof supplies no gameplay entity identifiers; the replay proof reads resource `state` paths `state.replayPhase` and `state.replayMatch`.",
+      workspaceManifest,
+    ).map((result) => result.symbol);
+    expect(symbols.slice(0, 5)).toContain("subscribeUiState");
+  });
+
   it("finds a cross-system set from a mechanically explicit complete request", () => {
     const results = searchResults(
       "sailing ship on ocean waves with buoyancy, cloth sails in wind, cannonball physics and smoke particles, crew navigating a deck with swords, islands and coastlines, and positional sound",

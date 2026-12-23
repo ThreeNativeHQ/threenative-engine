@@ -750,17 +750,36 @@ std::shared_ptr<BufferGeometry> makeLatheGeometry(const std::vector<Vector2>& po
 
 // ---------------------------------------------------------------------------- TubeGeometry
 
-std::shared_ptr<BufferGeometry> makeTubeGeometry(const Curve& path, double tubularSegments, double radius,
+std::shared_ptr<BufferGeometry> makeTubeGeometry(std::shared_ptr<Curve> path, double tubularSegments, double radius,
                                                  double radialSegments, bool closed) {
     auto geometry = std::make_shared<BufferGeometry>();
     geometry->type = "TubeGeometry";
-    // three's parameters hold the path object itself; with no JSON for it, `parameters` is refused
-    // rather than answered without the path.
-    const FrenetFrames frames = computeFrenetFrames(path, tubularSegments, closed);
+    const Curve& curve = *path;
+    const FrenetFrames frames = computeFrenetFrames(curve, tubularSegments, closed);
+    auto data = std::make_shared<TubeGeometryData>();
+    data->path = std::move(path);
+    data->tubularSegments = tubularSegments;
+    data->radius = radius;
+    data->radialSegments = radialSegments;
+    data->closed = closed;
+    const auto shareVecs = [](const std::vector<Vector3>& src) {
+        std::vector<std::shared_ptr<Vector3>> out;
+        out.reserve(src.size());
+        for (const auto& v : src) out.push_back(std::make_shared<Vector3>(v));
+        return out;
+    };
+    data->tangents = shareVecs(frames.tangents);
+    data->normals = shareVecs(frames.normals);
+    data->binormals = shareVecs(frames.binormals);
+    geometry->tubeData = std::move(data);
+    geometry->parameters["tubularSegments"] = num(tubularSegments);
+    geometry->parameters["radius"] = num(radius);
+    geometry->parameters["radialSegments"] = num(radialSegments);
+    geometry->parameters["closed"] = boolean(closed);
     Builder builder;
     Vector3 normal;
     const auto segment = [&](double i) {
-        const Vector3 P = path.getPointAt(i / tubularSegments);
+        const Vector3 P = curve.getPointAt(i / tubularSegments);
         const Vector3& N = frames.normals[static_cast<size_t>(i)];
         const Vector3& B = frames.binormals[static_cast<size_t>(i)];
         for (double j = 0; j <= radialSegments; j += 1) {
@@ -804,7 +823,8 @@ std::shared_ptr<BufferGeometry> makeShapeGeometry(const std::vector<std::shared_
                                                   double curveSegments) {
     auto geometry = std::make_shared<BufferGeometry>();
     geometry->type = "ShapeGeometry";
-    // three's parameters hold the shape objects themselves, so `parameters` is refused.
+    geometry->shapeParameters = std::make_shared<ShapeGeometryParams>(ShapeGeometryParams{shapes, asArray, curveSegments});
+    geometry->parameters["curveSegments"] = num(curveSegments);
     Builder builder;
     double groupStart = 0;
     double groupCount = 0;
@@ -931,11 +951,12 @@ std::vector<Vector2> bevelMovements(const std::vector<Vector2>& contour) {
 
 }  // namespace
 
-std::shared_ptr<BufferGeometry> makeExtrudeGeometry(const std::vector<std::shared_ptr<Shape>>& shapes,
+std::shared_ptr<BufferGeometry> makeExtrudeGeometry(const std::vector<std::shared_ptr<Shape>>& shapes, bool asArray,
                                                     const ExtrudeOptions& options) {
     auto geometry = std::make_shared<BufferGeometry>();
     geometry->type = "ExtrudeGeometry";
-    // three's parameters hold the shape objects and the options object, so `parameters` is refused.
+    geometry->extrudeParameters =
+        std::make_shared<ExtrudeGeometryParams>(ExtrudeGeometryParams{shapes, asArray, options});
     std::vector<double> verticesArray;
     std::vector<double> uvArray;
     const auto addShape = [&](const Shape& shape) {
@@ -956,11 +977,10 @@ std::shared_ptr<BufferGeometry> makeExtrudeGeometry(const std::vector<std::share
         }
         std::vector<Vector2> vertices = shape.extractShape(curveSegments);
         std::vector<std::vector<Vector2>> holes = shape.extractHoles(curveSegments);
-        if (!ShapeUtils::isClockWise(vertices)) {
-            std::reverse(vertices.begin(), vertices.end());
-            for (auto& hole : holes)
-                if (ShapeUtils::isClockWise(hole)) std::reverse(hole.begin(), hole.end());
-        }
+        if (!ShapeUtils::isClockWise(vertices)) std::reverse(vertices.begin(), vertices.end());
+        // Holes wind opposite to the shape, however it was drawn (three 0.188.0: src/geometries/ExtrudeGeometry.js:153-165).
+        for (auto& hole : holes)
+            if (ShapeUtils::isClockWise(hole)) std::reverse(hole.begin(), hole.end());
         mergeOverlappingPoints(vertices);
         for (auto& hole : holes) mergeOverlappingPoints(hole);
         // `contour` is the outline itself; `vertices` becomes a copy with the holes appended.
@@ -1483,11 +1503,12 @@ std::shared_ptr<BufferGeometry> makeCapsuleGeometry(double radius, double height
 
         const double v = std::max(0.0, std::min(1.0, currentArcLength / totalArcLength));
 
+        // r188 swapped the pole offsets (three 0.188.0: src/geometries/CapsuleGeometry.js:126-130).
         double uOffset = 0;
         if (iy == 0) {
-            uOffset = 0.5 / radialSeg;
-        } else if (iy == numVerticalSegments) {
             uOffset = -0.5 / radialSeg;
+        } else if (iy == numVerticalSegments) {
+            uOffset = 0.5 / radialSeg;
         }
 
         for (int ix = 0; ix <= radialSeg; ++ix) {

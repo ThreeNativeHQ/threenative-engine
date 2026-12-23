@@ -1,8 +1,8 @@
 import type { IComputeDriven, SoftBody3D } from "@threenative/core";
 import {
+  ArrayElementNode,
   MeshBasicNodeMaterial,
   ReadbackBuffer,
-  StorageArrayElementNode,
   StorageBufferAttribute,
   StorageBufferNode,
   StorageInstancedBufferAttribute,
@@ -26,7 +26,7 @@ export async function observeCloth(
   const material = cloth.material;
   if (
     !(material instanceof MeshBasicNodeMaterial) ||
-    !(material.positionNode instanceof StorageArrayElementNode)
+    !(material.positionNode instanceof ArrayElementNode)
   )
     throw new Error("TN_RIGGING_OBSERVATION_UNSUPPORTED: public cloth position storage is absent.");
   const node = material.positionNode.node;

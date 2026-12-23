@@ -260,6 +260,11 @@ Vector3& SkinnedMesh::getVertexPosition(uint64_t index, Vector3& target) const {
     return applyBoneTransform(index, target);
 }
 
+Vector3& SkinnedMesh::getVertexNormal(uint64_t index, Vector3& target) const {
+    Mesh::getVertexNormal(index, target);
+    return applyBoneTransform(index, target, 0);  // three 0.188.0: src/objects/SkinnedMesh.js:222-231
+}
+
 // The largest stretch of a matrix's linear part: the longest axis when the axes are orthogonal,
 // else the Frobenius norm (a sheared bone chain can stretch past its longest axis).
 static double linearStretch(const Matrix4& m) {
@@ -331,6 +336,16 @@ const std::vector<Skeleton::PlanPose>& Skeleton::planPoses(uint64_t stamp) {
     return planPoses_;
 }
 
+/** One vertex scan of `bindBoneReach`, with all it was measured from. */
+struct SkinReach {
+    uint64_t revision;
+    std::array<uint64_t, 9> attributes;
+    std::array<double, 16> bind;
+    std::vector<Matrix4> inverses;
+    std::vector<double> reach;
+    bool holds;
+};
+
 const std::vector<double>* SkinnedMesh::bindBoneReach() const {
     if (!skeleton || !geometry || !geometry->attributes.count("position") || !geometry->attributes.count("skinIndex") ||
         !geometry->attributes.count("skinWeight") || skeleton->boneInverses.size() < skeleton->bones.size())
@@ -357,6 +372,21 @@ const std::vector<double>* SkinnedMesh::bindBoneReach() const {
         boneReachGeometry_ = geometry.get();
         boneReachRevision_ = geometry->revision();
         boneReachSkeleton_ = skeleton.get();
+        // Morph influences are the mesh's own, so a morphed geometry has no one answer to share.
+        const bool shareable = geometry->morphPositions.empty();
+        const auto inversesMatch = [&](const std::vector<Matrix4>& inverses) {
+            for (std::size_t j = 0; j < bones; ++j)
+                if (inverses[j].elements != skeleton->boneInverses[j].elements) return false;
+            return true;
+        };
+        if (const auto& shared = geometry->skinReach;
+            shareable && shared && shared->revision == boneReachRevision_ && shared->attributes == attributes &&
+            shared->bind == boneReachBind_ && shared->reach.size() == bones && inversesMatch(shared->inverses)) {
+            boneReach_ = shared->reach;
+            boneReachHolds_ = shared->holds;
+            return boneReachHolds_ ? &boneReach_ : nullptr;
+        }
+        ++geometry->skinReachScans;
         boneReach_.assign(bones, -1);
         boneReachHolds_ = true;
         // Each bone's bind-pose position: the translation of its inverse bind matrix's inverse.
@@ -393,6 +423,11 @@ const std::vector<double>* SkinnedMesh::bindBoneReach() const {
         // a 4x4 multiply per bone per frame (PRD-871: 0.87 ms a frame for the stress lab's 120-rig crowd).
         for (std::size_t j = 0; j < bones; ++j)
             if (boneReach_[j] >= 0) boneReach_[j] *= linearStretch(skeleton->boneInverses[j]);
+        if (shareable)
+            geometry->skinReach = std::make_shared<const SkinReach>(SkinReach{
+                boneReachRevision_, attributes, boneReachBind_,
+                {skeleton->boneInverses.begin(), skeleton->boneInverses.begin() + std::ptrdiff_t(bones)},
+                boneReach_, boneReachHolds_});
     }
     return boneReachHolds_ ? &boneReach_ : nullptr;
 }
@@ -447,13 +482,12 @@ bool SkinnedMesh::boneReachBounds(Box3& target, uint64_t planStamp) const {
     return !target.isEmpty();
 }
 
-Vector3& SkinnedMesh::applyBoneTransform(uint64_t index, Vector3& target) const {
+Vector3& SkinnedMesh::applyBoneTransform(uint64_t index, Vector3& target, double w) const {
     const auto indices = geometry->attributes.at("skinIndex");
     const auto weights = geometry->attributes.at("skinWeight");
-    Vector4 base(target.x, target.y, target.z, 1), vertex;
+    Vector4 base(target.x, target.y, target.z, w), vertex;
     base.applyMatrix4(bindMatrix);
     target.set(0, 0, 0);
-    Matrix4 matrix;
     Vector3 xyz;
     for (int i = 0; i < 4; ++i) {
         const double weight = weights->getComponent(index, i);
@@ -465,11 +499,14 @@ Vector3& SkinnedMesh::applyBoneTransform(uint64_t index, Vector3& target) const 
             throw std::out_of_range("SkinnedMesh.applyBoneTransform needs a valid bone index");
         const auto j = size_t(boneIndex);
         skeleton->bone(j)->materializeWorldTransformIfPending();
-        matrix.multiplyMatrices(skeleton->bone(j)->matrixWorld, skeleton->boneInverses[j]);
-        vertex.copy(base).applyMatrix4(matrix);
+        // The inverse first, then the bone, with no combined matrix (three 0.188.0: src/objects/SkinnedMesh.js:363).
+        vertex.copy(base).applyMatrix4(skeleton->boneInverses[j]).applyMatrix4(skeleton->bone(j)->matrixWorld);
         target.addScaledVector(xyz.set(vertex.x, vertex.y, vertex.z), weight);
     }
-    return target.applyMatrix4(bindMatrixInverse);
+    if (w == 1) return target.applyMatrix4(bindMatrixInverse);
+    vertex = Vector4(target.x, target.y, target.z, base.w);
+    vertex.applyMatrix4(bindMatrixInverse);
+    return target.set(vertex.x, vertex.y, vertex.z);
 }
 
 void SkinnedMesh::computeBoundingBox() {

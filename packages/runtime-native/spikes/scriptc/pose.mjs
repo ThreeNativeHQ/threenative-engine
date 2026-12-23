@@ -57,13 +57,43 @@ export function stagePose(out, source) {
     .join("\n")
     .replace(
       /const nativeClearance =[\s\S]*?const lowest = posedBounds\(this.model, this.meshes\).min\[1\];/u,
-      "const lowest = this.minimum();",
+      "const nativeClearance = this.applyNative(group, surfaceY, dt);\n    if (nativeClearance !== undefined) {\n      this.clearance = nativeClearance;\n      return;\n    }\n    const lowest = this.minimum();",
     )
     .replace("posedBounds(this.model, this.meshes).min[1]", "this.minimum()")
     .replace(
       /audit\(\): number \| null \{[\s\S]*?\n {2}\}/u,
       `
  private envelope: IPosedBoundsEnvelope | undefined;
+ private nativeBiasY: number | undefined;
+ private applyNative(group: Object3D, surfaceY: number, dt: number): number | null | undefined {
+   if (this.meshes !== undefined && this.meshes.length === 0) return undefined;
+   flushAnimationTicks();
+   if (this.nativeBiasY === undefined) {
+     const built = this.model.__tnSphereBoundsBuild(this.meshes ?? null);
+     if (Number.isFinite(built)) {
+       this.nativeBiasY = built;
+     } else {
+       const envelope = this.envelope ?? createEnvelope(this.model, this.meshes ?? collectMeshes(this.model), this.meshes === undefined ? "default" : "explicit");
+       this.envelope = envelope;
+       const objects: Object3D[] = [];
+       const radii: number[] = [];
+       for (const s of envelope.bones) { objects.push(s.bone); radii.push(s.radius); }
+       for (const s of envelope.statics) { objects.push(s.object); radii.push(s.radius); }
+       if (objects.length === 0) return undefined;
+       this.model.__tnSphereBoundsAttach(objects, radii);
+       this.nativeBiasY = envelope.biasY;
+     }
+   }
+   const clearance = this.model.__tnGroundSnapApply(
+     group,
+     surfaceY,
+     dt,
+     this.maxRate === undefined ? -1 : this.maxRate,
+     this.enabled,
+     this.nativeBiasY,
+   );
+   return Number.isFinite(clearance) ? clearance : null;
+ }
  private minimum():number {
    flushAnimationTicks();
    this.model.updateWorldMatrix(true,true);

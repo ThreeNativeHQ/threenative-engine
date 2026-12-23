@@ -10,7 +10,7 @@
 //
 // It bundles the built main entry (`dist/index.js`, the code npm ships) with Three.js, three-mesh-bvh
 // and zustand, and re-exports the bundled `three/webgpu` namespace as `THREE`, so a game and the
-// engine share one Three.js. Three.js is the copy this workspace installs: `three@0.187.0` with the
+// engine share one Three.js. Three.js is the copy this workspace installs: `three@0.188.0` with the
 // engine's patch, the same bytes a generated project's `pnpm build:web` ships on `engine: "threejs"`.
 // Loaders the engine imports on demand (GLTF, KTX2, Draco, meshopt) are inlined, so the artifact is
 // one file. It ships without a source map: the map is 12 MB, four times the file, and npm ships this

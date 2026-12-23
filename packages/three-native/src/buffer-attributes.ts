@@ -1,9 +1,6 @@
-// three's typed BufferAttribute subclasses, ported from three r187 src/core/BufferAttribute.js (MIT).
+// three's typed BufferAttribute subclasses, ported from three r188 src/core/BufferAttribute.js (MIT).
 // Each one only converts its array: the engine BufferAttribute keeps the array's own storage type
-// (Int8, Uint8, Int16, Uint16, Int32, Uint32; a Uint8ClampedArray stores as bytes). Float16 keeps
-// its half bits in a Uint16Array and converts on every read and write, as three does.
-
-import { fromHalfFloat, toHalfFloat } from "./addons/data-utils.js";
+// (Int8, Uint8, Int16, Uint16, Int32, Uint32; a Uint8ClampedArray stores as bytes).
 
 type Attribute = new (array: ArrayLike<number>, itemSize: number, normalized?: boolean) => object;
 type Storage = new (array: ArrayLike<number>) => ArrayLike<number>;
@@ -18,80 +15,14 @@ export function defineTypedBufferAttribute(base: Attribute, storage: Storage) {
   };
 }
 
-interface IHalfArray {
-  readonly array: Uint16Array;
-  readonly itemSize: number;
-  readonly normalized: boolean;
-}
-
-/** The lane at `index`, as three's Float16BufferAttribute getX..getW read it. */
-function readLane(self: object, index: number, lane: number): number {
-  const { array, itemSize, normalized } = self as IHalfArray;
-  const x = fromHalfFloat(array[index * itemSize + lane] as number);
-  // three's denormalize over the Uint16Array it holds.
-  return normalized ? x / 65535 : x;
-}
-
-/** Writes `values` into the lanes from 0 at `index`, as setX..setXYZW do (setY..setW pass `first`). */
-function writeLanes(self: object, index: number, first: number, values: readonly number[]): void {
-  const { array, itemSize, normalized } = self as IHalfArray;
-  values.forEach((value, at) => {
-    // three's normalize over the Uint16Array it holds.
-    array[index * itemSize + first + at] = toHalfFloat(
-      normalized ? Math.round(value * 65535) : value,
-    );
-  });
-}
-
-/** three's `Float16BufferAttribute(array, itemSize, normalized)`: a Uint16Array of half-float bits. */
+/**
+ * three r188's `Float16BufferAttribute(array, itemSize, normalized)`: plain float values, no half bits.
+ * three holds a Float16Array where the host has one and falls back to a Float32Array. The engine has no
+ * float16 vertex storage, so it always takes three's fallback.
+ */
 export function defineFloat16BufferAttribute(base: Attribute) {
-  return class Float16BufferAttribute extends base {
+  return class Float16BufferAttribute extends defineTypedBufferAttribute(base, Float32Array) {
     readonly isFloat16BufferAttribute = true;
-
-    constructor(array: ArrayLike<number>, itemSize: number, normalized = false) {
-      super(new Uint16Array(array), itemSize, normalized);
-    }
-
-    getX(index: number): number {
-      return readLane(this, index, 0);
-    }
-    getY(index: number): number {
-      return readLane(this, index, 1);
-    }
-    getZ(index: number): number {
-      return readLane(this, index, 2);
-    }
-    getW(index: number): number {
-      return readLane(this, index, 3);
-    }
-    setX(index: number, x: number): this {
-      writeLanes(this, index, 0, [x]);
-      return this;
-    }
-    setY(index: number, y: number): this {
-      writeLanes(this, index, 1, [y]);
-      return this;
-    }
-    setZ(index: number, z: number): this {
-      writeLanes(this, index, 2, [z]);
-      return this;
-    }
-    setW(index: number, w: number): this {
-      writeLanes(this, index, 3, [w]);
-      return this;
-    }
-    setXY(index: number, x: number, y: number): this {
-      writeLanes(this, index, 0, [x, y]);
-      return this;
-    }
-    setXYZ(index: number, x: number, y: number, z: number): this {
-      writeLanes(this, index, 0, [x, y, z]);
-      return this;
-    }
-    setXYZW(index: number, x: number, y: number, z: number, w: number): this {
-      writeLanes(this, index, 0, [x, y, z, w]);
-      return this;
-    }
   };
 }
 

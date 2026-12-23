@@ -107,14 +107,13 @@ function readStorage<T extends "vec3" | "uvec3">(
   type: T,
   itemSize: number,
 ): StorageBufferNode<T> {
-  return storage(storageAttribute(array, itemSize), type, array.length / itemSize).toReadOnly();
+  return storage(storageAttribute(array, itemSize), type).toReadOnly();
 }
 
 function readNodeStorage(array: Uint32Array): StorageBufferNode<"struct"> {
   return storage(
     storageAttribute(array, NODE_WORDS),
     upstream.bvhNodeStruct as never,
-    array.length / NODE_WORDS,
   ).toReadOnly() as StorageBufferNode<"struct">;
 }
 

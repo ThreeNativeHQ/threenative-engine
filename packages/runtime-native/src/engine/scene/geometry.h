@@ -28,6 +28,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -145,6 +146,42 @@ struct DrawRange {
 
 struct GeometryContentClass;  // engine/renderer/projection/plan.h
 struct TriangleBVH;  // engine/scene/raycaster.cpp
+class Shape;  // engine/scene/curves.h
+template <class V>
+class CurveT;
+using Curve = CurveT<Vector3>;
+
+/** three's ExtrudeGeometry options; an empty one takes three's default. extrudePath and UVGenerator are not carried. */
+struct ExtrudeOptions {
+    std::optional<double> curveSegments, steps, depth, bevelThickness, bevelSize, bevelOffset, bevelSegments;
+    std::optional<bool> bevelEnabled;
+};
+
+/** Constructor inputs kept by ShapeGeometry, ExtrudeGeometry and TubeGeometry (objects that have no JSON form). */
+struct ShapeGeometryParams {
+    std::vector<std::shared_ptr<Shape>> shapes;
+    bool asArray = false;
+    double curveSegments = 12;
+};
+
+struct ExtrudeGeometryParams {
+    std::vector<std::shared_ptr<Shape>> shapes;
+    bool asArray = false;
+    ExtrudeOptions options;
+};
+
+struct TubeGeometryData {
+    std::shared_ptr<Curve> path;
+    double tubularSegments = 64;
+    double radius = 1;
+    double radialSegments = 8;
+    bool closed = false;
+    std::vector<std::shared_ptr<Vector3>> tangents;
+    std::vector<std::shared_ptr<Vector3>> normals;
+    std::vector<std::shared_ptr<Vector3>> binormals;
+};
+
+struct SkinReach;
 
 /** three's BufferGeometry: attributes, index, groups, bounds and the mutation methods on them. */
 class BufferGeometry : public EventDispatcher {
@@ -173,7 +210,14 @@ public:
     std::shared_ptr<Box3> boundingBox;
     std::shared_ptr<Sphere> boundingSphere;
     std::shared_ptr<TriangleBVH> raycastBVH;
+    /** The last bone reach a skinned mesh measured over these vertices: the clones of a rig share one scan. */
+    mutable std::shared_ptr<const SkinReach> skinReach;
+    /** Times a skinned mesh measured it. */
+    mutable uint64_t skinReachScans = 0;
     std::map<std::string, std::string> parameters;  // already-JSON values, keyed by parameter name
+    std::shared_ptr<const ShapeGeometryParams> shapeParameters;
+    std::shared_ptr<const ExtrudeGeometryParams> extrudeParameters;
+    std::shared_ptr<const TubeGeometryData> tubeData;
     std::string name;
     std::string uuid = generateUuid();  // three's: unique per geometry
     std::string type = "BufferGeometry";

@@ -7,6 +7,7 @@ import { buildFixtureDocument } from "../../../test-support/generate-fixture-mod
 import { rgbaPng } from "../../../test-support/png.js";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { basisTranscoderPaths } from "../../../test-support/three-basis.js";
+import { nativePackageEntries } from "../src/compile-receipt.js";
 import { compileAssets } from "../src/index.js";
 import {
   type INativePackageEntry,
@@ -388,6 +389,24 @@ describe("assets.nativePackage", () => {
     expect(byName["sky.jpg"]?.kind).toBe(NativeEntryKind.Texture);
     // 12-byte header plus 2x1 RGBA pixels.
     expect(byName["sky.jpg"]?.size).toBe(12 + 2 * 1 * 4);
+  });
+
+  it("carries a detail chain's pixel budget beside its model, for a player with no manifest", async () => {
+    const root = await makeTempDir("threenative-native-package-lod-");
+    await writeFile(path.join(root, "hero.glb"), "glTF");
+    await writeFile(path.join(root, "rock.glb"), "glTF");
+    const runtime = { hysteresis: 0.15, maxPixelError: 2 };
+    const { entries } = await nativePackageEntries(
+      root,
+      {
+        "hero.glb": { kind: "model", lod: { runtime }, output: "hero.glb" },
+        "rock.glb": { kind: "model", output: "rock.glb" },
+      } as never,
+      new Set(["hero.glb", "rock.glb"]),
+    );
+    expect(entries.map(({ name }) => name)).toEqual(["hero.glb", "hero.glb#lod", "rock.glb"]);
+    expect(entries[1]).toMatchObject({ kind: NativeEntryKind.Buffer, uploadSize: 0 });
+    expect(JSON.parse(Buffer.from(entries[1]?.data as Uint8Array).toString())).toEqual(runtime);
   });
 
   it("ships audio as a Buffer entry of its encoded bytes, at any length", async () => {

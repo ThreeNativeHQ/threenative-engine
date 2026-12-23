@@ -112,7 +112,11 @@ import { SpectralOcean } from "./ocean.js";
 export type { ISpectralOceanHeight, ISpectralOceanOptions } from "./ocean.js";
 import { SoftBody3D } from "./softbody.js";
 export { WaterSurface3D } from "./water.js";
-import { GPUParticles3D } from "./particles.js";
+import {
+  GPUParticles3D,
+  beginParticleComputeBatch,
+  flushParticleComputeBatch,
+} from "./particles.js";
 import { REFLECTION_CUTOFF, REFLECTION_FADE, chainSettings, gather } from "./screen.js";
 export { GPUParticles3D, SoftBody3D, SpectralOcean };
 import { LocalExposureNode } from "./local.js";
@@ -363,7 +367,14 @@ class Game {
     }
   }
   beforeRender(): void {
+    const timed = phaseTimingOn();
+    let t = timed ? playerClock() : 0;
     this.processOcean("render");
+    if (timed) {
+      const n = playerClock();
+      phaseRecord(1, n - t);
+      t = n;
+    }
     if (this.ctx) {
       const camera = this.ctx.camera;
       const scale =
@@ -372,13 +383,31 @@ class Game {
           : 0;
       prepareAnimation(this.ctx.scene, camera, scale);
     }
+    if (timed) {
+      const n = playerClock();
+      phaseRecord(2, n - t);
+      t = n;
+    }
     if (this.ctx) {
+      beginParticleComputeBatch();
       for (const emitter of [...this.ctx.particles]) {
         if (emitter.released || emitter.parent === null) {
           this.ctx.particles.delete(emitter);
           emitter.detach();
         } else emitter.process(this.ctx.camera, this.ctx.simulatedTime);
       }
+      flushParticleComputeBatch();
+    }
+    if (timed) {
+      const n = playerClock();
+      phaseRecord(3, n - t);
+      if (this.ctx?.renderCallbacks.size)
+        for (const render of [...this.ctx.renderCallbacks]) render();
+      const cbEnd = playerClock();
+      phaseRecord(4, cbEnd - n);
+      flushAnimationTicks();
+      phaseRecord(5, playerClock() - cbEnd);
+      return;
     }
     if (this.ctx?.renderCallbacks.size)
       for (const render of [...this.ctx.renderCallbacks]) render();
@@ -499,6 +528,67 @@ declare function playerReadTarget(
 ): number;
 declare function playerOutput(mapping: number, exposure: number, custom: number): number;
 declare function playerSetPostGraph(graph: number): number;
+declare function playerDebugFlag(key: Uint8Array): number;
+const PHASE_FLAG_KEY = new TextEncoder().encode("TN_DEBUG_PHASE_BREAKDOWN");
+let phaseFlagCached = -1;
+function phaseTimingOn(): boolean {
+  if (phaseFlagCached < 0) phaseFlagCached = playerDebugFlag(PHASE_FLAG_KEY) === 1 ? 1 : 0;
+  return phaseFlagCached === 1;
+}
+const PHASE_NAMES = [
+  "finishFrame",
+  "ocean",
+  "prepAnim",
+  "particles",
+  "callbacks",
+  "flushAnim",
+  "autoBatch",
+  "audio",
+  "interp",
+  "matrixWorld",
+  "tslRefs",
+  "drawPrep",
+  "reuseWorld",
+  "meterPasses",
+  "local",
+  "contact",
+  "bloom",
+  "authored",
+  "aa",
+  "finalRender",
+  "afterWorld",
+  "present",
+  "yieldTurn",
+  "stepUpdate",
+] as const;
+const phaseAccum = new Float64Array(PHASE_NAMES.length);
+const phaseWindows: number[][] = [];
+for (let i = 0; i < PHASE_NAMES.length; i++) phaseWindows.push([]);
+function phaseRecord(index: number, deltaSec: number): void {
+  phaseAccum[index] = (phaseAccum[index] ?? 0) + deltaSec * 1000;
+}
+function phaseCommitFrame(): void {
+  for (let i = 0; i < PHASE_NAMES.length; i++) {
+    phaseWindows[i]?.push(phaseAccum[i] ?? 0);
+    phaseAccum[i] = 0;
+  }
+}
+function phaseFlushWindow(windowId: number): void {
+  const phases: Record<string, { mean: number; p50: number }> = {};
+  for (let i = 0; i < PHASE_NAMES.length; i++) {
+    const xs = phaseWindows[i];
+    const name = PHASE_NAMES[i];
+    if (!xs?.length || !name) continue;
+    xs.sort((a, b) => a - b);
+    let sum = 0;
+    for (const v of xs) sum += v;
+    const mean = Math.round((sum * 100) / xs.length) / 100;
+    const p50 = Math.round(100 * (xs[Math.ceil(0.5 * xs.length) - 1] ?? 0)) / 100;
+    xs.length = 0;
+    phases[name] = { mean, p50 };
+  }
+  console.log(`TN_PHASE_BREAKDOWN ${JSON.stringify({ window: windowId, phases })}`);
+}
 export type OutputRenderer = KitRenderer;
 
 export function alwaysRender(object: Object3D, enabled = true): void {
@@ -771,7 +861,9 @@ export class RawRenderer {
     height: number,
   ): Promise<Uint8Array> {
     const count = width * height * 4;
-    if (target.texture.type !== UnsignedByteType || !Number.isInteger(count) || count < 4)
+    if (target.texture.type !== UnsignedByteType)
+      return Promise.reject(new Error("TN_NATIVE_READ_TARGET_UNSUPPORTED"));
+    if (!Number.isInteger(count) || count < 4)
       return Promise.reject(new Error("TN_NATIVE_READ_TARGET"));
     const halves = new Uint16Array(count);
     if (!playerReadTarget(target.handle.id, x, y, width, height, new Uint8Array(halves.buffer)))
@@ -1029,10 +1121,11 @@ class ExposurePass {
     this.bias.value = stops;
   }
   readonly input = new RenderTarget(playerSurfaceSize(), playerSurfaceHeight(), {
-    type: FloatType,
+    type: HalfFloatType,
   });
   readonly scene = new World();
   private readonly quad = new QuadMesh(new NodeMaterial());
+  private readonly offscreenQuad = new QuadMesh(new NodeMaterial());
   private readonly passes: { material: NodeMaterial; target: RenderTarget }[] = [];
   private readonly adapt: NodeMaterial[] = [];
   private readonly resolve: NodeMaterial;
@@ -1043,7 +1136,11 @@ class ExposurePass {
   private readonly history: RenderTarget[] = [];
   private readonly bloom: BloomPass | undefined;
   private readonly composite: NodeMaterial | undefined;
-  private readonly aa?: { graph: TslNode; target: RenderTarget; material: NodeMaterial };
+  readonly aaGraph: TslNode | undefined;
+  private aaBound = false;
+  markAaBound(bound: boolean): void {
+    this.aaBound = bound;
+  }
   // The chain's last stage. SMAA expects display-range colour, so the Karis weighting squeezes the HDR frame and expands it back.
   private smooth(input: TslNode): TslNode {
     const peak = max(input.r, max(input.g, input.b));
@@ -1089,17 +1186,7 @@ class ExposurePass {
     private readonly contact: ContactPass | undefined,
     antialias: boolean,
   ) {
-    if (antialias) {
-      const target = new RenderTarget(side, playerSurfaceHeight(), {
-        type: HalfFloatType,
-        depthBuffer: false,
-      });
-      this.aa = {
-        graph: pipelineOutput(this.smooth(postTexture("scene")), 0),
-        target,
-        material: this.material(texture(target.texture)),
-      };
-    }
+    this.aaGraph = antialias ? this.smooth(postTexture("scene")) : undefined;
     if (auto) validateExposureSettings(policy);
     this.maxDelta = policy.maxDelta;
     if (!(Math.fround(fixed) > 0 && Number.isFinite(Math.fround(fixed))))
@@ -1107,7 +1194,9 @@ class ExposurePass {
     if (contact && (local || auto)) this.previousWorld = this.material(postTexture("scene"));
     const colour = texture(this.input.texture);
     this.local = local ? new LocalExposureNode(colour, side, playerSurfaceHeight()) : undefined;
-    this.bloom = bloom ? new BloomPass(side, playerSurfaceHeight()) : undefined;
+    this.bloom = bloom
+      ? new BloomPass(side, playerSurfaceHeight(), this.contact?.output)
+      : undefined;
     const finish = (input: TslNode): TslNode =>
       vignette > 0 ? vec4(input.rgb.mul(vignetteMask(vignette)), input.a) : input;
     this.composite = this.bloom ? this.material(finish(this.bloom.colour)) : undefined;
@@ -1118,6 +1207,11 @@ class ExposurePass {
       : applyExposure(colour, frameGain);
     this.resolve = this.material(this.bloom ? exposed : finish(exposed));
     this.quad.material.dispose();
+    this.offscreenQuad.material.dispose();
+    this.offscreenQuad.mesh.updateMatrixWorld();
+    this.offscreenQuad.camera.updateMatrixWorld();
+    this.offscreenQuad.mesh.matrixWorldAutoUpdate = false;
+    this.offscreenQuad.camera.matrixWorldAutoUpdate = false;
     this.scene.add(this.quad.mesh);
   }
   private exposure(
@@ -1169,13 +1263,11 @@ class ExposurePass {
     if (!this.contact) return false;
     if (!this.history.length && !this.local) return true;
     if (!this.previousWorld) return false;
-    this.quad.material = this.previousWorld;
-    this.quad.mesh.updateMatrixWorld();
-    this.quad.camera.updateMatrixWorld();
+    this.offscreenQuad.material = this.previousWorld;
     const result = playerDrawMeter(
       this.input.handle.id,
-      this.quad.mesh.handle.id,
-      this.quad.camera.handle.id,
+      this.offscreenQuad.mesh.handle.id,
+      this.offscreenQuad.camera.handle.id,
     );
     if (!result) throw new Error("TN_NATIVE_METER_INPUT");
     return result === 1;
@@ -1185,65 +1277,100 @@ class ExposurePass {
     return this.history[1 - this.index] as RenderTarget;
   }
   update(renderer: KitRenderer): void {
+    const timed = phaseTimingOn();
+    let t = timed ? playerClock() : 0;
     this.delta.value = Math.min(renderer.frameSeconds, this.maxDelta);
     for (const pass of this.passes) {
-      this.quad.material = pass.material;
-      renderer.renderTarget(pass.target, this.quad.mesh, this.quad.camera);
+      this.offscreenQuad.material = pass.material;
+      renderer.renderQuadTarget(pass.target, this.offscreenQuad.mesh, this.offscreenQuad.camera);
     }
     if (this.history.length) {
-      this.quad.material = this.adapt[this.index] as NodeMaterial;
-      renderer.renderTarget(
+      this.offscreenQuad.material = this.adapt[this.index] as NodeMaterial;
+      renderer.renderQuadTarget(
         this.history[this.index] as RenderTarget,
-        this.quad.mesh,
-        this.quad.camera,
+        this.offscreenQuad.mesh,
+        this.offscreenQuad.camera,
       );
     }
+    if (timed) {
+      const n = playerClock();
+      phaseRecord(13, n - t);
+      t = n;
+    }
     this.local?.update((material, target) => {
-      this.quad.material = material;
-      renderer.renderTarget(target, this.quad.mesh, this.quad.camera);
+      this.offscreenQuad.material = material;
+      renderer.renderQuadTarget(target, this.offscreenQuad.mesh, this.offscreenQuad.camera);
     });
+    if (timed) {
+      const n = playerClock();
+      phaseRecord(14, n - t);
+      t = n;
+    }
     this.historyIndex.value = this.index;
     this.contact?.draw();
-    this.quad.material = this.resolve;
+    if (timed) {
+      const n = playerClock();
+      phaseRecord(15, n - t);
+      t = n;
+    }
+    let finalMaterial = this.resolve;
     if (this.bloom && this.composite) {
-      renderer.renderTarget(this.bloom.input, this.quad.mesh, this.quad.camera);
+      if (!this.contact) {
+        this.offscreenQuad.material = finalMaterial;
+        renderer.renderQuadTarget(
+          this.bloom.input,
+          this.offscreenQuad.mesh,
+          this.offscreenQuad.camera,
+        );
+      }
       this.bloom.update((material, target) => {
-        this.quad.material = material;
-        renderer.renderTarget(target, this.quad.mesh, this.quad.camera);
+        this.offscreenQuad.material = material;
+        renderer.renderQuadTarget(target, this.offscreenQuad.mesh, this.offscreenQuad.camera);
       });
-      this.quad.material = this.composite;
+      finalMaterial = this.composite;
+    }
+    if (timed) {
+      const n = playerClock();
+      phaseRecord(16, n - t);
+      t = n;
     }
     if (this.authored) {
-      renderer.renderTarget(this.authored.input, this.quad.mesh, this.quad.camera);
+      this.offscreenQuad.material = finalMaterial;
+      renderer.renderQuadTarget(
+        this.authored.input,
+        this.offscreenQuad.mesh,
+        this.offscreenQuad.camera,
+      );
       for (const pass of this.authored.passes) renderer.drawPass(pass);
-      this.quad.material = this.authored.material;
+      finalMaterial = this.authored.material;
     }
+    if (timed) {
+      const n = playerClock();
+      phaseRecord(17, n - t);
+      t = n;
+    }
+    this.quad.material = finalMaterial;
     this.scene.updateMatrixWorld();
-    if (this.aa) {
-      // Run the native effect on the final fullscreen quad, including bloom, vignette and game stages.
-      if (
-        !playerDrawPost(
-          this.aa.target.handle.id,
-          this.scene.handle.id,
-          this.quad.camera.handle.id,
-          this.aa.graph.nodeId,
-          1,
-        )
-      )
-        throw new Error("TN_NATIVE_ANTIALIAS_PASS");
-      this.quad.material = this.aa.material;
+    if (this.aaGraph && !this.aaBound && !renderer.hasCustomOutput()) {
+      // Attach SMAA directly as the main renderer's post graph so it resolves + tone-maps in one pass.
+      if (!playerSetPostGraph(this.aaGraph.nodeId)) throw new Error("TN_NATIVE_ANTIALIAS_PASS");
+      this.aaBound = true;
     }
+    if (timed) phaseRecord(18, playerClock() - t);
     if (this.history.length) this.index = 1 - this.index;
   }
   draw(renderer: KitRenderer, render: (world: World, camera: Camera) => number): number {
     this.update(renderer);
-    return render(this.scene, this.quad.camera);
+    if (!phaseTimingOn()) return render(this.scene, this.quad.camera);
+    const t = playerClock();
+    const pixels = render(this.scene, this.quad.camera);
+    phaseRecord(19, playerClock() - t);
+    return pixels;
   }
   dispose(): void {
-    if (this.aa) {
-      playerDrawPost(0, 0, 0, 0, 0);
-      this.aa.material.dispose();
-      this.aa.target.dispose();
+    if (this.aaBound) {
+      playerSetPostGraph(0);
+      this.aaBound = false;
     }
     this.previousWorld?.dispose();
     this.contact?.dispose();
@@ -1262,6 +1389,7 @@ class ExposurePass {
     this.resolve.dispose();
     for (const m of this.adapt) m.dispose();
     this.quad.mesh.geometry.dispose();
+    this.offscreenQuad.mesh.geometry.dispose();
   }
 }
 
@@ -1299,31 +1427,39 @@ export class KitRenderer {
     this.syncedToneMapping = mapping;
     this.syncedExposure = exposure;
   }
+  hasCustomOutput(): boolean {
+    return this.customOutput !== null;
+  }
   setOutputNode(
     node: TslNode | null,
     _worldPass?: unknown,
     options?: { outputColorTransform?: boolean },
   ): { isCurrent(): boolean; dispose(): void } {
+    this.meter?.markAaBound(false);
+    const fallback = node === null ? (this.meter?.aaGraph ?? null) : null;
     const graph =
       node === null
-        ? null
+        ? fallback
         : options?.outputColorTransform === false
           ? pipelineOutput(node, 0)
           : node;
     if (!playerSetPostGraph(graph ? graph.nodeId : 0)) throw new Error("TN_NATIVE_POST_GRAPH");
-    this.customOutput = graph;
+    this.customOutput = node === null ? null : graph;
+    if (node === null && fallback) this.meter?.markAaBound(true);
     this.syncOutput();
     return {
-      isCurrent: () => this.customOutput === graph,
+      isCurrent: () => (node === null ? this.customOutput === null : this.customOutput === graph),
       dispose: () => {
-        if (this.customOutput === graph) this.clearOutputNode();
+        if (node !== null && this.customOutput === graph) this.clearOutputNode();
       },
     };
   }
   clearOutputNode(_expectedNode?: unknown): void {
     if (this.customOutput === null) return;
     this.customOutput = null;
-    if (!playerSetPostGraph(0)) throw new Error("TN_NATIVE_POST_GRAPH");
+    const restore = this.meter?.aaGraph;
+    if (!playerSetPostGraph(restore ? restore.nodeId : 0)) throw new Error("TN_NATIVE_POST_GRAPH");
+    if (restore) this.meter?.markAaBound(true);
   }
   drawClock(seconds: number): void {
     this.frameSeconds =
@@ -1334,10 +1470,22 @@ export class KitRenderer {
     pass.setSize(playerSurfaceSize(), playerSurfaceHeight());
     this.renderTarget(pass.renderTarget, pass.scene, pass.camera);
   }
-  draw(scene: World, camera: Camera, render: (world: World, camera: Camera) => number): number {
+  draw(
+    scene: World,
+    camera: Camera,
+    render: (world: World, camera: Camera) => number,
+    matricesFresh = false,
+  ): number {
+    const timed = phaseTimingOn();
+    let t = timed ? playerClock() : 0;
     this.syncOutput();
     refreshStaticTransforms();
     for (const pass of [...scenePasses]) this.drawPass(pass);
+    if (timed) {
+      const n = playerClock();
+      phaseRecord(11, n - t);
+      t = n;
+    }
     const meter = this.meter;
     if (!meter) {
       const pixels = render(scene, camera);
@@ -1349,9 +1497,10 @@ export class KitRenderer {
       if (!playerRecordWorld(meter.input.handle.id)) throw new Error("TN_NATIVE_WORLD_STATS");
     } else {
       this.syncShadows();
-      if (scene.matrixWorldAutoUpdate) scene.updateMatrixWorld();
+      if (!matricesFresh && scene.matrixWorldAutoUpdate) scene.updateMatrixWorld();
       camera.updateMatrixWorld();
     }
+    if (timed) phaseRecord(12, playerClock() - t);
     return meter.draw(this, render);
   }
   // One fixed-size offscreen surface. There is no upscaling pass.
@@ -1373,6 +1522,10 @@ export class KitRenderer {
     this.raw.toneMapping = mapping;
     this.raw.toneMappingExposure = exposure;
   }
+  renderQuadTarget(target: RenderTarget, mesh: Mesh, camera: Camera): void {
+    if (!playerDrawTarget(target.handle.id, mesh.handle.id, camera.handle.id))
+      throw new Error("TN_NATIVE_RENDER_TARGET");
+  }
   renderTarget(target: RenderTarget, root: Object3D, camera: Camera): void {
     this.syncShadows();
     if (root.matrixWorldAutoUpdate) root.updateMatrixWorld();
@@ -1387,8 +1540,8 @@ export class KitRenderer {
     width: number,
     height: number,
   ): Promise<Float32Array> {
+    if (target.texture.type !== FloatType) throw new Error("TN_NATIVE_READ_TARGET_UNSUPPORTED");
     if (
-      target.texture.type !== FloatType ||
       !Number.isInteger(x) ||
       !Number.isInteger(y) ||
       !Number.isInteger(width) ||

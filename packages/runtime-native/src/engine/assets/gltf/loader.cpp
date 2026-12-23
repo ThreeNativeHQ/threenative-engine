@@ -165,6 +165,8 @@ class Builder {
         if (!error_.empty()) return fail(result);
         resolveMeshes();
         if (!error_.empty()) return fail(result);
+        if (used_.count("TN_discrete_lod")) collectDiscreteLods(result);
+        if (!error_.empty()) return fail(result);
         bindSkins();
         if (!error_.empty()) return fail(result);
         const Value* animations = member(&json_, "animations");
@@ -489,6 +491,31 @@ class Builder {
             // The node object that is this mesh keeps the node's name.
             if (const auto found = nodeNames_.find(use.object.get()); found != nodeNames_.end())
                 use.object->name = found->second;
+        }
+    }
+
+    // The cook's baked detail chains: each names index accessors over the primitive's own vertices. An
+    // index the file does not have is left out, and core's reader refuses that chain by name.
+    void collectDiscreteLods(LoadResult& result) {
+        for (const MeshUse& use : uses_) {
+            const Value* primitives = member(item(member(&json_, "meshes"), use.mesh), "primitives");
+            for (std::size_t p = 0; p < use.meshes.size(); ++p) {
+                const Value* def = member(member(item(primitives, p), "extensions"), "TN_discrete_lod");
+                if (!def) continue;
+                result.lods.push_back({use.meshes[p], json::stringify(*def)});
+                const Value* indices = member(def, "indices");
+                if (!indices || !indices->isArray()) continue;
+                for (const Value& index : indices->items()) {
+                    const double at = number(&index, -1);
+                    if (!(at >= 0) || at >= double(data_.accessors_count)) continue;
+                    const auto key = static_cast<std::size_t>(at);
+                    const cgltf_accessor& levels = data_.accessors[key];
+                    if (levels.type != cgltf_type_scalar || result.lodIndices.count(key)) continue;
+                    auto loaded = accessor(levels);
+                    if (!loaded) return;
+                    result.lodIndices.emplace(key, std::move(loaded));
+                }
+            }
         }
     }
 

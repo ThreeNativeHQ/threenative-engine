@@ -8,9 +8,15 @@
 #include "mystral/platform/ui_overlay.h"
 #include "mystral/canvas/canvas2d.h"
 #include <cerrno>
+#include <condition_variable>  // TN_WORKER_ONLY: CssHudWorker parks its HUD thread and joins one paint
 #include <deque>
+#include <future>
+#include <mutex>
+#include <thread>
 extern "C" int tn_css_ui_backdrop(int (*source)(uint8_t*, size_t));
+extern "C" int tn_css_ui_canvas(uint32_t id, uint32_t width, uint32_t height, const uint8_t* pixels, size_t size);
 static int playerBackdrop(uint8_t* dst, size_t size);
+using HudCanvas = std::pair<uint32_t, mystral::canvas::ImageData>;
 #endif
 // The in-process player resolves handles just as the V8 and Wasm hosts do.
 // The generated scriptw module sees only its numeric object IDs.
@@ -19,13 +25,21 @@ static int playerBackdrop(uint8_t* dst, size_t size);
 #include "engine/assets/gltf/image_decode.h"
 #include "engine/assets/gltf/loader.h"
 #include "engine/renderer/compute.h"
+#include "engine/renderer/lod/instanced_lod.h"
+#include "engine/renderer/lod/model_lod.h"
 #include "engine/player/replay_storage.h"
 #include "engine/renderer/render_database.h"
+#include "engine/renderer/gpu_resources.h"
 #include "engine/renderer/render_target_pass.h"
 #include "mystral/webgpu/context.h"
 
+#if defined(__linux__)
+#include <pthread.h>
+#endif
+
 #include <algorithm>
 #include <numeric>
+#include <unordered_set>
 #include <vector>
 #include <chrono>
 #include <cstdlib>
@@ -186,9 +200,11 @@ struct FrameMeter {
         if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts)) throw std::runtime_error("TN_THREAD_CLOCK");
         return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
     }
-    void finish(Clock::time_point swap, double cpuEnd, Renderer& renderer) {
+    void finish(Clock::time_point swap, double cpuEnd, Renderer& renderer,
+                int64_t overrideSamples = -1, double overrideGpuMs = 0) {
         const auto now = Clock::now();
-        const auto samples = renderer.gpuSamples();
+        const auto samples = overrideSamples >= 0 ? static_cast<uint64_t>(overrideSamples) : renderer.gpuSamples();
+        const double lastMs = overrideSamples >= 0 ? overrideGpuMs : (samples ? renderer.lastGpuMs() : 0);
         const auto ms = [](auto d){ return std::chrono::duration<double,std::milli>(d).count(); };
         std::printf(TN_MARKER_PLAYER_FRAME ":{\"frame\":%u,\"frameMs\":%.6f,\"cpuFrameMs\":%.6f,"
                     "\"cpuFrameCpuMs\":%.6f,\"presentedMs\":%.6f,\"gpuTiming\":{"
@@ -196,10 +212,10 @@ struct FrameMeter {
                     frame, ms(now-start), ms(swap-start), cpuEnd-cpuStart,
                     previous == Clock::time_point{} ? 0 : ms(now-previous),
                     gpu ? "true" : "false", samples>gpuSamples ? "true" : "false",
-                    samples ? renderer.lastGpuMs() : 0);
+                    lastMs);
         durations.push_back(ms(now-start));
         if (previous != Clock::time_point{}) intervals.push_back(ms(now-previous));
-        if (gpu && samples>gpuSamples) gpuMs.push_back(renderer.lastGpuMs());
+        if (gpu && samples>gpuSamples) gpuMs.push_back(lastMs);
         budget();
         previous = now;
         gpuSamples = samples;
@@ -222,6 +238,211 @@ extern "C" uint32_t playerBeginFrame(uint32_t frame) try {
     return 0;
 }
 
+#if defined(TN_SCRIPTW_HUD) && !defined(TN_SCRIPTW_WEB_UI)
+struct PublishedHud {
+    std::vector<uint8_t> pixels;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint32_t stride = 0;
+    uint64_t counter = 0;
+};
+
+static bool uiDirUsesBackdropFilter(const char* dir) {
+    if (!dir || !*dir) return false;
+    std::error_code ec;
+    for (std::filesystem::recursive_directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        if (!it->is_regular_file(ec)) continue;
+        const auto ext = it->path().extension();
+        if (ext != ".css" && ext != ".html") continue;
+        std::FILE* file = std::fopen(it->path().c_str(), "rb");
+        if (!file) continue;
+        std::string content;
+        char buf[4096];
+        size_t n = 0;
+        while ((n = std::fread(buf, 1, sizeof(buf), file)) > 0) content.append(buf, n);
+        std::fclose(file);
+        if (content.find("backdrop-filter") != std::string::npos) return true;
+    }
+    return false;
+}
+
+class CssHudWorker {
+public:
+    ~CssHudWorker() { stop(); }
+
+    bool start(const std::string& dir) {
+        std::promise<bool> readyPromise;
+        auto readyFuture = readyPromise.get_future();
+        thread_ = std::thread([this, dir, ready = std::move(readyPromise)]() mutable {
+#if defined(__linux__)
+            pthread_setname_np(pthread_self(), "tn-hud");
+#endif
+            const bool ok = mystral::platform::attachDesktopCssUi(dir);
+            {
+                std::lock_guard lock(mutex_);
+                attached_ = ok;
+            }
+            ready.set_value(ok);
+            if (!ok) return;
+            for (;;) {
+                std::deque<Batch> pendingBatches;
+                std::deque<std::function<void()>> pendingSync;
+                {
+                    std::unique_lock lock(mutex_);
+                    work_.wait(lock, [this] { return stopping_ || hasWork(); });  // TN_WORKER_ONLY: only inside the HUD thread
+                    if (stopping_ && !hasWork()) break;
+                    busy_ = true;
+                    pendingBatches.swap(batches_);
+                    pendingSync.swap(syncOps_);
+                    pumpRequested_ = false;
+                }
+                bool failed = false;
+                for (const auto& batch : pendingBatches) {
+                    if (!mystral::platform::postUiMessage(batch.json)) {
+                        failed = true;
+                        break;
+                    }
+                    for (const auto& [id, image] : batch.canvases) {
+                        if (tn_css_ui_canvas(id, image.width, image.height, image.data.data(), image.data.size()) != 1) {
+                            failed = true;
+                            break;
+                        }
+                    }
+                    if (failed) break;
+                }
+                for (auto& op : pendingSync) op();
+                bool doRender = false;
+                {
+                    std::lock_guard lock(mutex_);
+                    doRender = !stopping_ && !failed && attached_;
+                }
+                if (doRender) {
+                    mystral::platform::pumpUiOverlay();
+                    mystral::platform::UiOverlayFrame ui{};
+                    if (mystral::platform::uiOverlayFrame(ui)) {
+                        if (ui.counter != lastCounter_ || !latest_) {
+                            auto next = std::make_shared<PublishedHud>();
+                            next->width = ui.width;
+                            next->height = ui.height;
+                            next->stride = ui.stride;
+                            next->counter = ui.counter;
+                            const size_t bytes = size_t(ui.stride ? ui.stride : ui.width * 4) * ui.height;
+                            next->pixels.assign(ui.pixels, ui.pixels + bytes);
+                            lastCounter_ = ui.counter;
+                            std::lock_guard lock(mutex_);
+                            latest_ = std::move(next);
+                        }
+                    } else {
+                        failed = true;
+                    }
+                }
+                {
+                    std::lock_guard lock(mutex_);
+                    if (failed) paintFailed_ = true;
+                    busy_ = false;
+                    if (!hasWork()) idle_.notify_all();
+                }
+            }
+            if (attached_) {
+                mystral::platform::detachDesktopUiOverlay();
+                std::lock_guard lock(mutex_);
+                attached_ = false;
+            }
+        });
+        const bool ok = readyFuture.get();
+        if (!ok && thread_.joinable()) thread_.join();
+        return ok;
+    }
+
+    void pushBatch(std::string json, std::vector<HudCanvas> canvases) {
+        {
+            std::lock_guard lock(mutex_);
+            batches_.push_back({std::move(json), std::move(canvases)});
+        }
+        work_.notify_one();
+    }
+
+    void requestPumpIfIdle() {
+        {
+            std::lock_guard lock(mutex_);
+            if (busy_ || hasWork() || stopping_) return;
+            pumpRequested_ = true;
+        }
+        work_.notify_one();
+    }
+
+    void wait() {
+        std::unique_lock lock(mutex_);
+        idle_.wait(lock, [this] { return !busy_ && !hasWork(); });  // TN_WORKER_ONLY: CssHudWorker::wait paint join
+    }
+
+    template <typename Fn>
+    auto runSync(Fn&& fn) -> decltype(fn()) {
+        using Ret = decltype(fn());
+        auto promise = std::make_shared<std::promise<Ret>>();
+        auto future = promise->get_future();
+        {
+            std::lock_guard lock(mutex_);
+            syncOps_.push_back([fn = std::forward<Fn>(fn), promise]() mutable {
+                try {
+                    if constexpr (std::is_void_v<Ret>) {
+                        fn();
+                        promise->set_value();
+                    } else {
+                        promise->set_value(fn());
+                    }
+                } catch (...) {
+                    promise->set_exception(std::current_exception());
+                }
+            });
+        }
+        work_.notify_one();
+        return future.get();
+    }
+
+    std::shared_ptr<const PublishedHud> latest() const {
+        std::lock_guard lock(mutex_);
+        return latest_;
+    }
+
+    bool failed() const {
+        std::lock_guard lock(mutex_);
+        return paintFailed_;
+    }
+
+    void stop() {
+        if (!thread_.joinable()) return;
+        {
+            std::lock_guard lock(mutex_);
+            stopping_ = true;
+        }
+        work_.notify_one();
+        thread_.join();
+    }
+
+private:
+    struct Batch {
+        std::string json;
+        std::vector<HudCanvas> canvases;
+    };
+    // Call with mutex_ held.
+    bool hasWork() const { return !batches_.empty() || !syncOps_.empty() || pumpRequested_; }
+    mutable std::mutex mutex_;
+    std::condition_variable work_;  // TN_WORKER_ONLY: parks the HUD thread between batches
+    std::condition_variable idle_;  // TN_WORKER_ONLY: CssHudWorker::wait, the first-paint and capture join
+    std::deque<Batch> batches_;
+    std::deque<std::function<void()>> syncOps_;
+    bool pumpRequested_ = false;
+    bool busy_ = false;
+    bool stopping_ = false;
+    bool attached_ = false;
+    bool paintFailed_ = false;
+    uint64_t lastCounter_ = 0;
+    std::shared_ptr<const PublishedHud> latest_;
+    std::thread thread_;
+};
+#endif
+
 struct Desktop {
     SDL_Window* window = nullptr;
     bool hudActive = false;
@@ -230,7 +451,49 @@ struct Desktop {
     bool quit = false;
     std::unique_ptr<mystral::webgpu::Context> device = std::make_unique<mystral::webgpu::Context>();
     std::unique_ptr<Presenter> presenter;
+    std::shared_ptr<GpuThread> gpuThread;
+    std::shared_ptr<GpuThread> renderThread;
+    std::vector<std::function<void()>> encodeJobs;
+    std::vector<std::shared_ptr<void>> encodeKeepAlive;
+    Renderer* pendingWorldRenderer = nullptr;
+    bool firstPresented = false;
+    bool renderJobPosted = false;
+    bool gpuPresentInFlight = false;
+    std::mutex stateMutex;
+    std::exception_ptr renderError;  // guarded by stateMutex: first worker failure
+    uint64_t presentPosted = 0;
+    uint64_t presentCompleted = 0;
+    uint64_t presentFailed = 0;
+    double lastPresentCompletedMs = 0;
+    double lastPresentIntervalMs = 0;
+    bool havePresentCompletion = false;
+#if defined(TN_SCRIPTW_HUD) && !defined(TN_SCRIPTW_WEB_UI)
+    std::unique_ptr<CssHudWorker> hudWorker;
+    std::shared_ptr<const PublishedHud> activeHud;
+    uint64_t appliedHudCounter = 0;
+#endif
     ~Desktop() {
+        if (renderThread) renderThread->wait();
+        renderJobPosted = false;
+        encodeJobs.clear();
+        encodeKeepAlive.clear();
+        pendingWorldRenderer = nullptr;
+        renderThread.reset();
+        if (gpuThread) gpuThread->wait();
+        gpuPresentInFlight = false;
+        gpuThread.reset();
+        if (renderError) {
+            try { std::rethrow_exception(std::exchange(renderError, nullptr)); }
+            catch (const std::exception& error) { std::fprintf(stderr, "TN_SCRIPTW_RENDER_ERROR: %s\n", error.what()); }
+            catch (...) { std::fprintf(stderr, "TN_SCRIPTW_RENDER_ERROR\n"); }
+        }
+#if defined(TN_SCRIPTW_HUD) && !defined(TN_SCRIPTW_WEB_UI)
+        if (hudWorker) {
+            hudWorker->stop();
+            hudWorker.reset();
+        }
+        activeHud.reset();
+#endif
         presenter.reset();
         device.reset();
         if (window) {
@@ -286,13 +549,23 @@ struct Desktop {
         // PRD-1003: the game's own web UI in the WebKit overlay the V8 player uses, fed tn:state frames.
         if (!dir || !mystral::platform::attachDesktopUiOverlay(dir))
             throw std::runtime_error("TN_SCRIPTW_HUD_ATTACH");
-        hudActive = true;
-#else
-        if (!dir || !mystral::platform::attachDesktopCssUi(dir))
-            throw std::runtime_error("TN_SCRIPTW_HUD_ATTACH");
-#endif
         if (tn_css_ui_backdrop(playerBackdrop) != 1)
             throw std::runtime_error("TN_SCRIPTW_HUD_BACKDROP");
+        hudActive = true;
+#else
+        const char* hudThreadFlag = flags::read<flags::HudThread>();
+        const bool useHudWorker = dir && !(hudThreadFlag && std::strcmp(hudThreadFlag, "0") == 0) &&
+                                  !uiDirUsesBackdropFilter(dir);
+        if (useHudWorker) {
+            hudWorker = std::make_unique<CssHudWorker>();
+            if (!hudWorker->start(dir)) throw std::runtime_error("TN_SCRIPTW_HUD_ATTACH");
+        } else {
+            if (!dir || !mystral::platform::attachDesktopCssUi(dir))
+                throw std::runtime_error("TN_SCRIPTW_HUD_ATTACH");
+            if (tn_css_ui_backdrop(playerBackdrop) != 1)
+                throw std::runtime_error("TN_SCRIPTW_HUD_BACKDROP");
+        }
+#endif
 #endif
     }
 };
@@ -305,6 +578,8 @@ static Desktop& desktop() {
     }();
     return *state;
 }
+static void waitGpuThread(bool drain = true);
+static void releasePostRenderers();
 static mystral::webgpu::Context& playerDevice() { return *desktop().device; }
 static std::string adapterFields[2];
 extern "C" int32_t playerAdapterField(uint32_t field, uint8_t* out, size_t capacity) {
@@ -337,13 +612,59 @@ extern "C" uint32_t playerAdapter() try {
 struct PlayerRenderer {
     // Destroy graph textures while the renderer and its event queue are still live.
     tn_context_t* owner = tn_context();
-    ~PlayerRenderer() { tn_context_destroy(owner, nullptr); }
+    ~PlayerRenderer() {
+        auto& app = desktop();
+        if (app.renderThread && app.renderJobPosted) {
+            app.renderThread->wait();
+            app.renderJobPosted = false;
+        }
+        if (app.gpuThread && app.gpuPresentInFlight) {
+            app.gpuThread->wait();
+            app.gpuPresentInFlight = false;
+        }
+        app.encodeJobs.clear();
+        app.encodeKeepAlive.clear();
+        app.pendingWorldRenderer = nullptr;
+        if (renderer.framePending()) renderer.cancelPendingFrame();
+        releasePostRenderers();
+        std::exception_ptr error;
+        {
+            std::lock_guard lock(app.stateMutex);
+            error = std::exchange(app.renderError, nullptr);
+        }
+        if (error) {
+            try { std::rethrow_exception(error); }
+            catch (const std::exception& e) { std::fprintf(stderr, "TN_SCRIPTW_RENDER_ERROR: %s\n", e.what()); }
+            catch (...) { std::fprintf(stderr, "TN_SCRIPTW_RENDER_ERROR\n"); }
+        }
+        tn_context_destroy(owner, nullptr);
+    }
     EventQueue events;
     Renderer renderer;
     RenderDatabase database;
     explicit PlayerRenderer(mystral::webgpu::Context& context)
         : renderer(context.getInstance(), context.getDevice(), context.getQueue(), events) {
         renderer.setGpuTimer(playerFlag(flags::PlayerMetrics.name, flags::read<flags::PlayerMetrics>()) && playerFlag(flags::PlayerGpuTiming.name, flags::read<flags::PlayerGpuTiming>()));
+        auto& app = desktop();
+        if (const char* flag = flags::read<flags::GpuThread>(); app.presenter && !(flag && std::strcmp(flag, "0") == 0)) {
+            app.gpuThread = std::make_shared<GpuThread>();
+            app.gpuThread->post([] {
+#if defined(__linux__)
+                pthread_setname_np(pthread_self(), "tn-gpu");
+#endif
+            });
+            app.gpuThread->wait();
+            renderer.gpu().setThread(app.gpuThread);
+            if (const char* rtFlag = flags::read<flags::RenderThread>(); !(rtFlag && std::strcmp(rtFlag, "0") == 0)) {
+                app.renderThread = std::make_shared<GpuThread>();
+                app.renderThread->post([] {
+#if defined(__linux__)
+                    pthread_setname_np(pthread_self(), "tn-render");
+#endif
+                });
+                app.renderThread->wait();
+            }
+        }
     }
 };
 
@@ -356,6 +677,7 @@ extern "C" uint32_t playerCompute(double id) try {
     if (!(id >= 1 && id <= 9007199254740991. && id == std::floor(id))) return 0;
     auto node = tn::abi::tslNode(tn_context(), static_cast<uint64_t>(id));
     if (!node) return 0;
+    waitGpuThread();
     playerRenderer().renderer.dispatchCompute(ComputeDispatch::of(node));
     return 1;
 } catch (const std::exception& error) {
@@ -372,6 +694,108 @@ struct PlayerStorageRead {
 using StorageTicket = std::shared_ptr<PlayerStorageRead>;
 static unsigned pendingStorage = 0;
 
+static void recordWorld(const Renderer::FrameStats& stats);
+static bool isCaptureFrame() {
+    const char* hold = flags::read<flags::ScriptwCaptureFrame>();
+    return hold && *hold &&
+        (std::string(",") + hold + ",").find("," + std::to_string(meter.frame) + ",") != std::string::npos;
+}
+static bool canOffloadRender(const Desktop& app) {
+    return app.renderThread && app.gpuThread && app.presenter && app.firstPresented;
+}
+
+static double steadyNowMs() {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+static void recordRenderError(Desktop& app, std::exception_ptr error) {
+    std::lock_guard lock(app.stateMutex);
+    if (!app.renderError) app.renderError = std::move(error);
+}
+static void notePresentPosted(Desktop& app) {
+    std::lock_guard lock(app.stateMutex);
+    ++app.presentPosted;
+}
+static void notePresentCompleted(Desktop& app) {
+    std::lock_guard lock(app.stateMutex);
+    const double now = steadyNowMs();
+    if (app.havePresentCompletion) app.lastPresentIntervalMs = now - app.lastPresentCompletedMs;
+    app.lastPresentCompletedMs = now;
+    app.havePresentCompletion = true;
+    ++app.presentCompleted;
+}
+static void notePresentFailed(Desktop& app, std::exception_ptr error = std::current_exception()) {
+    std::lock_guard lock(app.stateMutex);
+    ++app.presentFailed;
+    if (!app.renderError) app.renderError = std::move(error);
+}
+static std::exception_ptr takeRenderError(Desktop& app) {
+    std::lock_guard lock(app.stateMutex);
+    return std::exchange(app.renderError, nullptr);
+}
+
+static void waitGpuThread(bool drain) {
+    auto& app = desktop();
+    const bool waitedRender = app.renderThread && app.renderJobPosted;
+    if (waitedRender) {
+        app.renderThread->wait();
+        app.renderJobPosted = false;
+    }
+    const bool waitedGpu = app.gpuPresentInFlight && app.gpuThread;
+    if (waitedGpu) {
+        app.gpuThread->wait();
+        app.gpuPresentInFlight = false;
+    }
+    if (!app.encodeJobs.empty()) {
+        auto jobs = std::move(app.encodeJobs);
+        auto keep = std::move(app.encodeKeepAlive);
+        app.encodeJobs.clear();
+        app.encodeKeepAlive.clear();
+        try {
+            for (auto& job : jobs) job();
+        } catch (...) {
+            jobs.clear();
+            keep.clear();
+            auto& state = playerRenderer();
+            if (state.renderer.framePending()) state.renderer.cancelPendingFrame();
+            notePresentFailed(app);
+            if (!drain) {
+                try { std::rethrow_exception(takeRenderError(app)); }
+                catch (const std::exception& error) { std::fprintf(stderr, "TN_SCRIPTW_RENDER_ERROR: %s\n", error.what()); }
+                catch (...) { std::fprintf(stderr, "TN_SCRIPTW_RENDER_ERROR\n"); }
+                return;
+            }
+            throw;
+        }
+        keep.clear();
+    }
+    if (app.pendingWorldRenderer) {
+        auto* world = app.pendingWorldRenderer;
+        app.pendingWorldRenderer = nullptr;
+        if (drain) {
+            world->collectFrame();
+            recordWorld(world->lastFrame());
+        }
+    }
+    auto error = takeRenderError(app);
+    if (error) {
+        if (drain) {
+            auto& state = playerRenderer();
+            if (state.renderer.framePending()) state.renderer.cancelPendingFrame();
+            std::rethrow_exception(error);
+        }
+        try { std::rethrow_exception(error); }
+        catch (const std::exception& e) { std::fprintf(stderr, "TN_SCRIPTW_RENDER_ERROR: %s\n", e.what()); }
+        catch (...) { std::fprintf(stderr, "TN_SCRIPTW_RENDER_ERROR\n"); }
+        return;
+    }
+    if (!drain || (!waitedRender && !waitedGpu)) return;
+    auto& state = playerRenderer();
+    if (app.renderThread) state.renderer.collectFrame();
+    state.renderer.poll();
+    state.events.drain();
+    player::drainReplayStorage(state.renderer, pendingStorage);
+}
+
 static BufferAttribute* playerGpuStorage(double id) {
     auto* object = tn::abi::objectOf(bind_handle(id));
     return object && object->cls == "InstancedBufferAttribute"
@@ -381,6 +805,7 @@ static BufferAttribute* playerGpuStorage(double id) {
 extern "C" StorageTicket* playerGpuStorageRead(double id) try {
     auto* attribute = playerGpuStorage(id);
     if (!attribute) return nullptr;
+    waitGpuThread();
     auto copy = std::make_shared<PlayerStorageRead>();
     auto status = playerRenderer().renderer.readStorage(*attribute, [copy](GpuStatus result, std::vector<uint8_t> bytes) {
         if (result == GpuStatus::Ok) copy->bytes = std::move(bytes);
@@ -396,6 +821,7 @@ extern "C" StorageTicket* playerGpuStorageRead(double id) try {
 
 extern "C" int32_t playerGpuStoragePoll(StorageTicket* ticket, uint8_t* out, size_t size) try {
     if (!ticket) return -1;
+    waitGpuThread();
     auto& state = playerRenderer();
     state.renderer.poll();
     state.events.drain();
@@ -411,11 +837,15 @@ extern "C" int32_t playerGpuStoragePoll(StorageTicket* ticket, uint8_t* out, siz
 extern "C" void playerGpuStorageDrop(StorageTicket* ticket) { delete ticket; }
 
 extern "C" void playerGpuStorageRelease(double id) {
-    if (auto* attribute = playerGpuStorage(id)) playerRenderer().renderer.releaseStorage(*attribute);
+    if (auto* attribute = playerGpuStorage(id)) {
+        waitGpuThread();
+        playerRenderer().renderer.releaseStorage(*attribute);
+    }
 }
 
 extern "C" uint32_t playerComputeBatch(const uint8_t* input, size_t size) try {
     if (size % sizeof(double)) return 0;
+    waitGpuThread();
     std::vector<ComputeDispatch> passes;
     passes.reserve(size / sizeof(double));
     for (size_t offset = 0; offset < size; offset += sizeof(double)) {
@@ -454,6 +884,7 @@ static RenderTarget* targetOf(double id) {
 }
 
 static std::vector<uint8_t> readPixels(RenderTarget* target, uint32_t x, uint32_t y, uint32_t width, uint32_t height, bool presented = false) {
+    waitGpuThread();
     auto& [owner, events, renderer, database] = playerRenderer();
     struct Capture {
         bool done = false;
@@ -498,7 +929,177 @@ extern "C" uint32_t playerReadTarget(double id, uint32_t x, uint32_t y, uint32_t
     return 0;
 }
 
-static double lastWorldPass[8]{};
+static double lastWorldPass[14]{};
+
+static uint32_t geometryElements(const BufferGeometry& geometry) {
+    if (geometry.index) return geometry.index->count();
+    const auto it = geometry.attributes.find("position");
+    return it == geometry.attributes.end() ? 0 : it->second->count();
+}
+
+static uint32_t instancedPoolCapacity(uint32_t capacity) {
+    uint32_t wanted = 64;
+    while (wanted < capacity) wanted *= 2;
+    return wanted;
+}
+
+static void splitInstancedPartitions(const InstancedMesh& mesh, std::vector<uint32_t>& indices,
+                                     uint32_t limit, std::vector<std::vector<uint32_t>>& groups) {
+    if (indices.size() <= limit) {
+        groups.push_back(std::move(indices));
+        return;
+    }
+    Matrix4 read;
+    const auto axisValue = [&](uint32_t index, int component) {
+        mesh.getMatrixAt(index, read);
+        return read.elements[static_cast<size_t>(12 + component)];
+    };
+    int axis = 0;
+    double extent = -1;
+    for (int component = 0; component < 3; ++component) {
+        double min = std::numeric_limits<double>::infinity();
+        double max = -std::numeric_limits<double>::infinity();
+        for (uint32_t index : indices) {
+            const double value = axisValue(index, component);
+            min = std::min(min, value);
+            max = std::max(max, value);
+        }
+        if (max - min > extent) {
+            extent = max - min;
+            axis = component;
+        }
+    }
+    std::stable_sort(indices.begin(), indices.end(), [&](uint32_t a, uint32_t b) {
+        return axisValue(a, axis) < axisValue(b, axis);
+    });
+    const auto mid = static_cast<std::ptrdiff_t>(indices.size() / 2);
+    std::vector<uint32_t> lower(indices.begin(), indices.begin() + mid);
+    std::vector<uint32_t> upper(indices.begin() + mid, indices.end());
+    splitInstancedPartitions(mesh, lower, limit, groups);
+    splitInstancedPartitions(mesh, upper, limit, groups);
+}
+
+static std::vector<std::pair<std::weak_ptr<InstancedMesh>, lod::InstancedLodState>>& instancedLodEntries() {
+    static std::vector<std::pair<std::weak_ptr<InstancedMesh>, lod::InstancedLodState>> entries;
+    return entries;
+}
+
+static void selectInstancedLodsForScene(Object3D* scenePtr, Camera* camPtr) {
+    if (!scenePtr || !camPtr || instancedLodEntries().empty()) return;
+    camPtr->updateMatrixWorld();
+    auto& entries = instancedLodEntries();
+    std::erase_if(entries, [](const auto& item) { return item.first.expired(); });
+    for (auto& [weakMesh, lodState] : entries) {
+        auto mesh = weakMesh.lock();
+        if (!mesh || mesh->parent == nullptr) continue;
+        const Object3D* root = mesh.get();
+        while (root->parent) root = root->parent;
+        if (root != scenePtr) continue;
+        double triangles = 0;
+        lod::selectInstancedLods(*mesh, lodState, *camPtr, double(playerSurfaceHeight()), lod::lodBias(), triangles);
+    }
+}
+
+extern "C" uint32_t playerInstancedLodAttach(double meshId, const uint8_t* geomBytes, size_t geomSize,
+                                             const uint8_t* distBytes, size_t distSize) try {
+    auto* entry = tn::abi::objectOf(bind_handle(meshId));
+    auto mesh = (entry && entry->cls == "InstancedMesh") ? std::static_pointer_cast<InstancedMesh>(entry->ptr) : nullptr;
+    if (!mesh || !geomBytes || !distBytes || geomSize != distSize || geomSize % sizeof(double)) return 0;
+    const size_t n = geomSize / sizeof(double);
+    if (n == 0) return 1;
+    std::vector<double> geomIds(n);
+    std::vector<double> rawDists(n);
+    std::memcpy(geomIds.data(), geomBytes, geomSize);
+    std::memcpy(rawDists.data(), distBytes, distSize);
+
+    auto base = mesh->geometry;
+    if (!base) return 0;
+    std::vector<std::shared_ptr<BufferGeometry>> levels{base};
+    std::vector<double> distances{0.0};
+    double prev = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+        if (!std::isfinite(rawDists[i]) || rawDists[i] <= prev) return 0;
+        prev = rawDists[i];
+        auto* geomEntry = tn::abi::objectOf(bind_handle(geomIds[i]));
+        auto geom = (geomEntry && geomEntry->cls == "BufferGeometry")
+                        ? std::static_pointer_cast<BufferGeometry>(geomEntry->ptr)
+                        : nullptr;
+        if (!geom || geometryElements(*geom) < 3) continue;
+        levels.push_back(geom);
+        distances.push_back(rawDists[i]);
+    }
+    if (levels.size() < 2) return 1;
+
+    base->computeBoundingSphere();
+    const Sphere local = base->boundingSphere ? *base->boundingSphere : Sphere();
+    auto carrier = std::make_shared<BufferGeometry>();
+    for (const auto& attr : base->attributes) carrier->setAttribute(attr.first, attr.second);
+    carrier->boundingBox = base->boundingBox;
+    carrier->boundingSphere = base->boundingSphere;
+    carrier->setIndexFromArray({});
+    carrier->setDrawRange(0, 0);
+    mesh->geometry = carrier;
+
+    const uint32_t count = mesh->count;
+    const uint32_t limit = count > 0 ? static_cast<uint32_t>(std::ceil(std::sqrt(double(count)))) : 1u;
+    std::vector<uint32_t> all(count);
+    for (uint32_t i = 0; i < count; ++i) all[i] = i;
+    std::vector<std::vector<uint32_t>> groups;
+    if (count > 0) splitInstancedPartitions(*mesh, all, limit, groups);
+
+    const uint32_t slotsCap = mesh->instanceMatrix ? mesh->instanceMatrix->count() : instancedPoolCapacity(count);
+    std::vector<uint32_t> partitionOf(slotsCap, 0);
+    for (size_t p = 0; p < groups.size(); ++p)
+        for (uint32_t index : groups[p]) partitionOf[index] = static_cast<uint32_t>(p);
+
+    const std::string label = mesh->name.empty() ? "unnamed" : mesh->name;
+    const uint32_t spare = slotsCap > count ? slotsCap - count : 0;
+    std::vector<std::shared_ptr<InstancedMesh>> children;
+    children.reserve(groups.size() * levels.size());
+    for (size_t p = 0; p < groups.size(); ++p) {
+        for (size_t l = 0; l < levels.size(); ++l) {
+            const uint32_t childSlots = static_cast<uint32_t>(groups[p].size()) + (p == 0 ? spare : 0);
+            auto child = std::make_shared<InstancedMesh>(levels[l], mesh->material, std::max(1u, childSlots));
+            child->name = label + ":cell" + std::to_string(p) + ":lod" + std::to_string(l);
+            child->count = 0;
+            child->setCastShadow(mesh->castShadow());
+            child->setReceiveShadow(mesh->receiveShadow());
+            child->setLayerMask(mesh->layers().mask);
+            child->setVisible(true);
+            child->frustumCulled = true;
+            child->lodShadowSuppressed = true;
+            mesh->add(*child);
+            children.push_back(std::move(child));
+        }
+    }
+
+    mesh->lodShadowGeometry = base;
+    mesh->lodShadowRungs.clear();
+    mesh->lodShadowErrors.clear();
+    mesh->lodShadowMaxScale = 0.0;
+
+    lod::InstancedLodState state;
+    state.children = std::move(children);
+    state.levelCount = levels.size();
+    state.distances = std::move(distances);
+    state.budget = 4.0;
+    state.hysteresis = 0.15;
+    state.partitionOf = std::move(partitionOf);
+    state.states.assign(slotsCap, 0);
+    state.local = local;
+
+    auto& list = instancedLodEntries();
+    std::erase_if(list, [&](const auto& item) {
+        auto locked = item.first.lock();
+        return !locked || locked.get() == mesh.get();
+    });
+    list.emplace_back(mesh, std::move(state));
+    return 1;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "TN_SCRIPTW_INSTANCED_LOD: %s\n", error.what());
+    return 0;
+}
+
 static uint32_t draw(double sceneId, double cameraId, bool warmup, RenderTarget* target = nullptr,
                      double targetSceneId = 0) try {
     auto* scene = tn::abi::objectOf(bind_handle(sceneId));
@@ -507,6 +1108,9 @@ static uint32_t draw(double sceneId, double cameraId, bool warmup, RenderTarget*
         (camera->cls != "PerspectiveCamera" && camera->cls != "OrthographicCamera"))
         return 0;
 
+    auto& app = desktop();
+    const bool deferThisDraw = !warmup && !target && !app.encodeJobs.empty();
+    if (!deferThisDraw) waitGpuThread();
     const uint32_t size = playerSurfaceSize();
     auto& [owner, events, renderer, database] = playerRenderer();
     renderer.setSize(size, playerSurfaceHeight());
@@ -546,31 +1150,63 @@ static uint32_t draw(double sceneId, double cameraId, bool warmup, RenderTarget*
         }
         return 1;
     }
+    if (!warmup && !target && !deferThisDraw)
+        selectInstancedLodsForScene(static_cast<Object3D*>(scene->ptr.get()), static_cast<Camera*>(camera->ptr.get()));
+    if (deferThisDraw) {
+        // Snapshot the previous frame's resolved timestamps before pushing encode work for this frame.
+        const bool timed = meter.gpu && renderer.gpuSamples() && meter.frame >= renderer.gpuSourceFrame();
+        lastWorldPass[4] = timed ? double(renderer.gpuSourceFrame()) : -1;
+        lastWorldPass[5] = timed ? renderer.lastGpuMs() : -1;
+        lastWorldPass[6] = timed ? double(meter.frame - renderer.gpuSourceFrame()) : -1;
+        lastWorldPass[7] = double(renderer.pipelines().compiles());
+        const auto gpuSegments = timed ? renderer.lastGpuSegments() : std::array<double, kGpuSegments>{};
+        for (size_t i = 0; i < kGpuSegments; ++i) lastWorldPass[8 + i] = timed ? gpuSegments[i] : -1;
+    }
     renderer.setGpuTimerSourceFrame(meter.frame);
+    struct ResetEncodeJobs {
+        RenderDatabase& db;
+        bool active;
+        ~ResetEncodeJobs() { if (active) db.encodeJobs = nullptr; }
+    } resetEncode{database, deferThisDraw};
+    if (deferThisDraw) database.encodeJobs = &app.encodeJobs;
     uint64_t result = 0;
     const auto renderDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     do {
         result = database.render(renderer, *static_cast<Object3D*>(scene->ptr.get()), *static_cast<Camera*>(camera->ptr.get()), {0, 0, 0, 1});
         if (result || !renderer.environmentPending()) break;
+        if (deferThisDraw) {
+            auto jobs = std::move(app.encodeJobs);
+            auto keep = std::move(app.encodeKeepAlive);
+            app.encodeJobs.clear();
+            app.encodeKeepAlive.clear();
+            for (auto& job : jobs) job();
+            keep.clear();
+            database.encodeJobs = nullptr;
+            resetEncode.active = false;
+        }
         renderer.poll();
         events.drain();
         if (std::chrono::steady_clock::now() >= renderDeadline)
             throw std::runtime_error("environment bake timed out");
     } while (true);
-    if (!result || !renderer.lastFrame().draws) {
+    if (!result || (!deferThisDraw && !renderer.lastFrame().draws)) {
         std::fprintf(stderr, "TN_SCRIPTW_RENDER: empty result=%llu draws=%u\n",
                      static_cast<unsigned long long>(result), renderer.lastFrame().draws);
         for (const auto& d : renderer.diagnostics()) std::fprintf(stderr, "  %s\n", d.c_str());
         return 0;
     }
 
-    // Match V8Game::frameDrawn. An asynchronous resolve during swap belongs to the next draw.
-    const bool timed = meter.gpu && renderer.gpuSamples() && meter.frame >= renderer.gpuSourceFrame();
-    lastWorldPass[4] = timed ? double(renderer.gpuSourceFrame()) : -1;
-    lastWorldPass[5] = timed ? renderer.lastGpuMs() : -1;
-    lastWorldPass[6] = timed ? double(meter.frame - renderer.gpuSourceFrame()) : -1;
-    lastWorldPass[7] = double(renderer.pipelines().compiles());
-    if (desktop().presenter) return 1;
+    if (!deferThisDraw) {
+        // Match V8Game::frameDrawn. An asynchronous resolve during swap belongs to the next draw.
+        const bool timed = meter.gpu && renderer.gpuSamples() && meter.frame >= renderer.gpuSourceFrame();
+        lastWorldPass[4] = timed ? double(renderer.gpuSourceFrame()) : -1;
+        lastWorldPass[5] = timed ? renderer.lastGpuMs() : -1;
+        lastWorldPass[6] = timed ? double(meter.frame - renderer.gpuSourceFrame()) : -1;
+        lastWorldPass[7] = double(renderer.pipelines().compiles());
+        const auto gpuSegments = timed ? renderer.lastGpuSegments() : std::array<double, kGpuSegments>{};
+        for (size_t i = 0; i < kGpuSegments; ++i) lastWorldPass[8 + i] = timed ? gpuSegments[i] : -1;
+    }
+    if (app.presenter) return 1;
     const auto pixels = readPixels(nullptr, 0, 0, size, playerSurfaceHeight());
     if (pixels.size() != size * playerSurfaceHeight() * 4) {
         std::fprintf(stderr, "TN_SCRIPTW_READBACK: got=%zu want=%zu size=%u height=%u draws=%u\n",
@@ -601,6 +1237,7 @@ extern "C" uint32_t playerRenderOverlay(double sceneId, double cameraId) try {
     auto* scene = tn::abi::objectOf(bind_handle(sceneId));
     auto* camera = tn::abi::objectOf(bind_handle(cameraId));
     if (!scene || !tn::binding::isObject3DClass(scene->cls) || !camera || camera->cls != "OrthographicCamera") return 0;
+    waitGpuThread();
     auto& renderer = playerRenderer().renderer;
     if (!renderer.outputColorView()) return 0;
     static RenderDatabase overlayDatabase;
@@ -614,7 +1251,86 @@ extern "C" uint32_t playerRenderOverlay(double sceneId, double cameraId) try {
     return 0;
 }
 
+// The deferred target worker never reads game-owned mutable objects. The fullscreen quad and
+// camera are frozen into job-owned copies at queue time; later JS material swaps, transform writes
+// or disposal cannot race the render thread with a shared mesh.
+static std::shared_ptr<Mesh> snapshotQuadRoot(const Mesh& source, const std::shared_ptr<Material>& material) {
+    auto copy = std::make_shared<Mesh>(source.geometry, material);
+    copy->copy(source);
+    copy->geometry = source.geometry;
+    copy->material = material;
+    copy->materials = source.materials;
+    copy->morphTargetInfluences = source.morphTargetInfluences;
+    copy->count = source.count;
+    copy->matrixAutoUpdate = false;
+    copy->matrixWorldAutoUpdate = false;
+    copy->matrixWorldNeedsUpdate = false;
+    return copy;
+}
+
+static std::shared_ptr<Camera> snapshotCamera(const Camera& source) {
+    std::shared_ptr<Camera> copy;
+    if (const auto* perspective = dynamic_cast<const PerspectiveCamera*>(&source)) {
+        auto c = std::make_shared<PerspectiveCamera>();
+        c->copy(*perspective);
+        copy = std::move(c);
+    } else {
+        auto c = std::make_shared<OrthographicCamera>();
+        c->copy(*static_cast<const OrthographicCamera*>(&source));
+        copy = std::move(c);
+    }
+    copy->matrixAutoUpdate = false;
+    copy->matrixWorldAutoUpdate = false;
+    copy->matrixWorldNeedsUpdate = false;
+    return copy;
+}
+
 extern "C" uint32_t playerDrawTarget(double targetId, double rootId, double cameraId) try {
+    auto& app = desktop();
+    if (!app.encodeJobs.empty()) {
+        auto* targetObj = tn::abi::objectOf(bind_handle(targetId));
+        auto* rootObj = tn::abi::objectOf(bind_handle(rootId));
+        auto* cameraObj = tn::abi::objectOf(bind_handle(cameraId));
+        if (!targetObj || targetObj->cls != "RenderTarget" || !rootObj ||
+            !tn::binding::isObject3DClass(rootObj->cls) || !cameraObj ||
+            (cameraObj->cls != "PerspectiveCamera" && cameraObj->cls != "OrthographicCamera"))
+            return 0;
+        auto* rt = static_cast<RenderTarget*>(targetObj->ptr.get());
+        auto targetGpu = rt->gpu;
+        auto targetShared = targetObj->ptr;
+        auto rootShared = rootObj->ptr;
+        auto cameraShared = cameraObj->ptr;
+        auto* sourceRoot = static_cast<Object3D*>(rootShared.get());
+        auto* sourceCamera = static_cast<Camera*>(cameraShared.get());
+        auto* sourceMesh = dynamic_cast<Mesh*>(sourceRoot);
+        if (sourceRoot->matrixWorldAutoUpdate) sourceRoot->updateMatrixWorld();
+        if (sourceCamera->matrixWorldAutoUpdate) sourceCamera->updateMatrixWorld();
+        const bool shadowMapEnabled = playerRenderer().database.shadowMapEnabled;
+        if (!sourceMesh || !sourceMesh->children.empty() || sourceMesh->onBeforeRender) {
+            // Rare non-quad roots keep the existing synchronous ownership path instead of sharing live state.
+            waitGpuThread();
+            const auto refused = renderToTarget(playerRenderer().renderer, *rt, *sourceRoot, *sourceCamera,
+                                                {0, 0, 0, 1}, shadowMapEnabled);
+            if (!refused.empty()) throw std::runtime_error(refused.front());
+            return 1;
+        }
+        auto materialShared = sourceMesh->material;
+        auto rootSnapshot = snapshotQuadRoot(*sourceMesh, materialShared);
+        auto cameraSnapshot = snapshotCamera(*sourceCamera);
+        if (targetGpu) app.encodeKeepAlive.push_back(targetGpu);
+        app.encodeKeepAlive.push_back(targetShared);
+        app.encodeKeepAlive.push_back(rootSnapshot);
+        app.encodeKeepAlive.push_back(cameraSnapshot);
+        if (materialShared) app.encodeKeepAlive.push_back(materialShared);
+        app.encodeJobs.push_back([targetShared, rootSnapshot, cameraSnapshot, shadowMapEnabled]() {
+            auto& main = playerRenderer();
+            auto* target = static_cast<RenderTarget*>(targetShared.get());
+            const auto refused = renderToTarget(main.renderer, *target, *rootSnapshot, *cameraSnapshot,
+                                                {0, 0, 0, 1}, shadowMapEnabled);
+            if (!refused.empty()) throw std::runtime_error(refused.front());
+        });
+        return 1;
+    }
     auto* target = targetOf(targetId);
     return target ? draw(rootId, cameraId, false, target) : 0;
 } catch (const std::exception& error) {
@@ -630,6 +1346,7 @@ extern "C" uint32_t playerOutput(double mapping, double exposure, double customI
     const auto state = outputStateOf(mapping, exposure, "srgb", refusal, custom);
     if (!state)
         throw std::runtime_error(refusal);
+    waitGpuThread();
     playerRenderer().renderer.setOutput(*state);
     return 1;
 } catch (const std::exception& error) {
@@ -642,6 +1359,7 @@ extern "C" uint32_t playerSetPostGraph(double graphId) try {
     if (!(graphId >= 0 && graphId <= 9007199254740991. && graphId == std::floor(graphId))) return 0;
     auto graph = graphId ? tn::abi::tslNode(tn_context(), static_cast<uint64_t>(graphId)) : shader::graph::Node{};
     if (graphId && !graph) return 0;
+    waitGpuThread();
     playerRenderer().renderer.setPostGraph(graph);
     return 1;
 } catch (const std::exception& error) {
@@ -666,6 +1384,47 @@ extern "C" uint32_t playerAnimationTick(double mixer, double action, double body
         return 0;
     }
     std::memcpy(output, result, size);
+    return 1;
+}
+
+extern "C" uint32_t playerAnimationTickBatch(uint32_t count, const uint8_t* input, size_t inputSize,
+                                             uint8_t* output, size_t outputSize) {
+    if (count == 0) return 1;
+    constexpr size_t kInputDoubles = 7;
+    if (!input || !output || inputSize != size_t(count) * kInputDoubles * sizeof(double) ||
+        outputSize != size_t(count) * 3 * sizeof(double))
+        return 0;
+    std::vector<tn_handle_t> handles(size_t(count) * 3);
+    std::vector<double> values(size_t(count) * TN_ANIM_RIG_VALUES);
+    std::vector<double> result(size_t(count) * 3);
+    for (uint32_t i = 0; i < count; ++i) {
+        double row[kInputDoubles]{};
+        std::memcpy(row, input + size_t(i) * kInputDoubles * sizeof(double), sizeof(row));
+        const double mixer = row[0];
+        const double action = row[1];
+        const double body = row[2];
+        const uint32_t bits = static_cast<uint32_t>(row[6]);
+        handles[size_t(i) * 3 + 0] = bind_handle(mixer);
+        handles[size_t(i) * 3 + 1] = bind_handle(action);
+        handles[size_t(i) * 3 + 2] = bind_handle(body ? body : mixer);
+        const auto flags = TN_ANIM_RIG_ACTION | (body ? TN_ANIM_RIG_BODY : 0u) |
+                           ((bits & 1u) ? TN_ANIM_RIG_STEP : 0u) |
+                           ((bits & 2u) ? TN_ANIM_RIG_STRIDE_SYNC : 0u) |
+                           ((bits & 4u) ? TN_ANIM_RIG_RESET : 0u);
+        double* dst = values.data() + size_t(i) * TN_ANIM_RIG_VALUES;
+        dst[0] = row[3];
+        dst[1] = row[3];
+        dst[2] = row[4];
+        dst[3] = row[5];
+        dst[4] = double(flags);
+    }
+    tn_diagnostic_t diagnostic{};
+    if (tn_anim_tick(tn_context(), handles.data(), values.data(), count, result.data(), &diagnostic) != TN_OK) {
+        std::fprintf(stderr, "TN_NATIVE_ANIMATION: %s\n", diagnostic.message);
+        tn_diagnostic_release(&diagnostic);
+        return 0;
+    }
+    std::memcpy(output, result.data(), outputSize);
     return 1;
 }
 
@@ -731,13 +1490,25 @@ extern "C" uint32_t playerRecordWorld(double targetId) {
 }
 
 extern "C" double playerWorldCounter(uint32_t counter) {
-    return counter < 8 ? lastWorldPass[counter] : -1;
+    if (counter < 14) return lastWorldPass[counter];
+    auto& app = desktop();
+    std::lock_guard lock(app.stateMutex);
+    switch (counter) {
+        case 14: return double(app.presentPosted);
+        case 15: return double(app.presentCompleted);
+        case 16: return double(app.presentFailed);
+        case 17: return app.havePresentCompletion ? app.lastPresentCompletedMs : -1;
+        case 18: return app.havePresentCompletion ? app.lastPresentIntervalMs : -1;
+        case 19: return double(app.presentPosted - app.presentCompleted - app.presentFailed);
+        default: return -1;
+    }
 }
 
 // The scene attachment is HDR, before exposure or AA. The post sibling owns it until reset.
 static Renderer* meterSource = nullptr;
 extern "C" uint32_t playerDrawMeter(double targetId, double rootId, double cameraId) try {
     if (!meterSource) return 2;  // seed on first draw
+    waitGpuThread();
     auto* target = targetOf(targetId);
     auto* root = tn::abi::objectOf(bind_handle(rootId));
     auto* camera = tn::abi::objectOf(bind_handle(cameraId));
@@ -752,27 +1523,33 @@ extern "C" uint32_t playerDrawMeter(double targetId, double rootId, double camer
     return 0;
 }
 
+struct PostRenderer {
+    std::unique_ptr<Renderer> renderer;
+    RenderDatabase database;
+    shader::graph::Node graph;
+    PostRenderer(Renderer& owner, shader::graph::Node node, bool world)
+        : renderer(owner.sibling()), database(owner.features()), graph(std::move(node)) {
+        renderer->setPostGraph(graph);
+        if (world) renderer->setWorldTimerSegments(true);
+    }
+};
+// Adaptation swaps between two graphs bound to different history targets.
+static std::unique_ptr<PostRenderer> currentPost, previousPost, antialiasPost;
+static void releasePostRenderers() {
+    meterSource = nullptr;
+    currentPost.reset();
+    previousPost.reset();
+    antialiasPost.reset();
+}
+
 // A render target's ordinary sibling skips output. Run the scene post graph on
 // an output-capable sibling instead, borrowing the HDR target for this draw.
 extern "C" uint32_t playerDrawPost(double targetId, double rootId, double cameraId,
                                    double graphId, uint32_t samples) try {
+    waitGpuThread();
     auto& main = playerRenderer();
-    struct Post {
-        std::unique_ptr<Renderer> renderer;
-        RenderDatabase database;
-        shader::graph::Node graph;
-        Post(Renderer& owner, shader::graph::Node node)
-            : renderer(owner.sibling()), database(owner.features()), graph(std::move(node)) {
-            renderer->setPostGraph(graph);
-        }
-    };
-    // Adaptation swaps between two graphs bound to different history targets.
-    static std::unique_ptr<Post> current, previous, antialias;
     if (!graphId && !targetId && !rootId && !cameraId && !samples) {
-        meterSource = nullptr;
-        current.reset();
-        previous.reset();
-        antialias.reset();
+        releasePostRenderers();
         return 1;
     }
     if (!(graphId >= 1 && graphId <= 9007199254740991. && graphId == std::floor(graphId)) ||
@@ -786,16 +1563,16 @@ extern "C" uint32_t playerDrawPost(double targetId, double rootId, double camera
         !root || !tn::binding::isObject3DClass(root->cls) || !camera ||
         (camera->cls != "PerspectiveCamera" && camera->cls != "OrthographicCamera")) return 0;
     // The final fullscreen AA pass is independent of the two alternating exposure histories.
-    auto& selected = samples == 1 ? antialias : current;
+    auto& selected = samples == 1 ? antialiasPost : currentPost;
     if (samples == 1) {
-        if (!antialias || antialias->graph != graph) antialias = std::make_unique<Post>(main.renderer, graph);
-    } else if (!current || current->graph != graph) {
+        if (!antialiasPost || antialiasPost->graph != graph) antialiasPost = std::make_unique<PostRenderer>(main.renderer, graph, false);
+    } else if (!currentPost || currentPost->graph != graph) {
         meterSource = nullptr;
-        if (previous && previous->graph == graph) current.swap(previous);
+        if (previousPost && previousPost->graph == graph) currentPost.swap(previousPost);
         else {
-            auto next = std::make_unique<Post>(main.renderer, graph);
-            previous = std::move(current);
-            current = std::move(next);
+            auto next = std::make_unique<PostRenderer>(main.renderer, graph, true);
+            previousPost = std::move(currentPost);
+            currentPost = std::move(next);
         }
     }
     auto& renderer = *selected->renderer;
@@ -804,6 +1581,16 @@ extern "C" uint32_t playerDrawPost(double targetId, double rootId, double camera
     database.shadowMapType = main.database.shadowMapType;
     renderer.setSampleCount(samples ? samples : 1);
     renderer.setSize(target->width, target->height);
+    static const bool phaseSplit = [] {
+        const char* v = flags::once<flags::DebugPhaseBreakdown>();
+        return v && *v && std::strcmp(v, "0") != 0 && std::strcmp(v, "false") != 0;
+    }();
+    const auto lodStart = phaseSplit ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    if (samples != 1)
+        selectInstancedLodsForScene(static_cast<Object3D*>(root->ptr.get()), static_cast<Camera*>(camera->ptr.get()));
+    const double lodMs = phaseSplit
+        ? std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - lodStart).count()
+        : 0.0;
     auto view = renderTargetView(main.renderer, *target);
     if (!view) return 0;
     Renderer::PresentScope output(renderer, view, WGPUTextureFormat_RGBA16Float);
@@ -811,24 +1598,65 @@ extern "C" uint32_t playerDrawPost(double targetId, double rootId, double camera
     // frame that waits on a bake draws again: a baked scene costs one prepare, as on V8. A compile prepare before
     // every frame doubled the projection work and consumed the batch rows' moves (the windmill sails held a pose).
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    auto& app = desktop();
+    const bool offThread = samples != 1 && canOffloadRender(app);
     bool drawn = false;
+    bool deferred = offThread;
+    std::array<double, 2> splitMs{};
+    struct ResetPostEncode {
+        RenderDatabase& db;
+        bool active;
+        ~ResetPostEncode() { if (active) db.encodeJobs = nullptr; }
+    } resetPost{database, deferred};
+    if (deferred) database.encodeJobs = &app.encodeJobs;
     while (!(drawn = database.render(renderer, *static_cast<Object3D*>(root->ptr.get()),
-                                     *static_cast<Camera*>(camera->ptr.get()), {0, 0, 0, 1})) &&
+                                     *static_cast<Camera*>(camera->ptr.get()), {0, 0, 0, 1},
+                                     phaseSplit ? &splitMs : nullptr)) &&
            renderer.environmentPending()) {
+        if (deferred) {
+            auto jobs = std::move(app.encodeJobs);
+            auto keep = std::move(app.encodeKeepAlive);
+            app.encodeJobs.clear();
+            app.encodeKeepAlive.clear();
+            for (auto& job : jobs) job();
+            keep.clear();
+            database.encodeJobs = nullptr;
+            resetPost.active = false;
+            deferred = false;
+        }
         renderer.poll();
         main.events.drain();
         if (std::chrono::steady_clock::now() >= deadline)
             throw std::runtime_error("post environment bake timed out");
     }
+    if (deferred && drawn) {
+        if (target->gpu) app.encodeKeepAlive.push_back(target->gpu);
+        app.pendingWorldRenderer = &renderer;
+    }
+    if (phaseSplit && drawn && samples != 1) {
+        static uint32_t splitCount = 0;
+        static double sumLod = 0, sumPrep = 0, sumEnc = 0;
+        sumLod += lodMs;
+        sumPrep += splitMs[0];
+        sumEnc += splitMs[1];
+        if (++splitCount == 120) {
+            std::printf("TN_CONTACT_SPLIT {\"frames\":120,\"lodMs\":%.2f,\"prepareMs\":%.2f,\"encodeSubmitMs\":%.2f}\n",
+                         sumLod / 120.0, sumPrep / 120.0, sumEnc / 120.0);
+            splitCount = 0;
+            sumLod = sumPrep = sumEnc = 0;
+        }
+    }
     if (!database.diagnostics().empty()) throw std::runtime_error(database.diagnostics().front());
+    static std::unordered_set<std::string> seenDiagnostics;
     for (const auto& diagnostic : renderer.diagnostics()) {
-        // Transparent draws use depth-derived normals. Keep the renderer's note visible.
+        // Transparent draws use depth-derived normals. Keep the renderer's note visible without per-frame spam.
         if (!diagnostic.starts_with("TN_POST_NORMAL_SKIPPED: ")) throw std::runtime_error(diagnostic);
-        std::fprintf(stdout, "%s\n", diagnostic.c_str());
+        if (seenDiagnostics.insert(diagnostic).second)
+            std::fprintf(stdout, "%s\n", diagnostic.c_str());
     }
     if (drawn && samples != 1) {
         meterSource = &renderer;
-        recordWorld(renderer.lastFrame());
+        if (!deferred) recordWorld(renderer.lastFrame());
     } else if (drawn) {
         // V8 runs AA in the world graph. Its input here is a separate copy of that world.
         lastWorldPass[0] += renderer.lastFrame().postDraws;
@@ -837,6 +1665,20 @@ extern "C" uint32_t playerDrawPost(double targetId, double rootId, double camera
     return drawn;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "TN_SCRIPTW_POST: %s\n", error.what());
+    return 0;
+}
+
+// Drain every queued encode/present and release post siblings before the generated teardown
+// disposes scenes and TSL state. A late worker failure reaches JS here instead of running on freed resources.
+extern "C" uint32_t playerDrain() try {
+    waitGpuThread(true);
+    releasePostRenderers();
+    return 1;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "TN_SCRIPTW_DRAIN: %s\n", error.what());
+    return 0;
+} catch (...) {
+    std::fprintf(stderr, "TN_SCRIPTW_DRAIN\n");
     return 0;
 }
 
@@ -859,7 +1701,18 @@ static int playerBackdrop(uint8_t* dst, size_t size) try {
 
 // The CSS document is thread-local. Release it before C++ static destruction.
 extern "C" void playerHudClose() {
+    if (!playerDrain()) std::fprintf(stderr, "TN_SCRIPTW_SHUTDOWN_DRAIN\n");
+#if defined(TN_SCRIPTW_HUD) && !defined(TN_SCRIPTW_WEB_UI)
+    auto& app = desktop();
+    if (app.hudWorker) {
+        app.hudWorker->stop();
+        app.hudWorker.reset();
+    } else {
+        mystral::platform::detachDesktopUiOverlay();
+    }
+#else
     mystral::platform::detachDesktopUiOverlay();
+#endif
     mystral::platform::setUiOverlayWindow(nullptr);
 }
 
@@ -937,6 +1790,7 @@ extern "C" uint32_t playerHudFullscreen() {
     return (SDL_GetWindowFlags(desktop().window) & SDL_WINDOW_FULLSCREEN) != 0;
 }
 extern "C" int32_t playerHudSetFullscreen(bool enabled) {
+    waitGpuThread();
     auto& app = desktop();
     if (!SDL_SetWindowFullscreen(app.window, enabled) || !SDL_SyncWindow(app.window)) return -1;
     int w, h;
@@ -975,7 +1829,6 @@ extern "C" int32_t playerWebUiTake(uint8_t* out, size_t capacity) {
 
 // A first paint and its CSS element can arrive together. Hold each raster
 // until the batch has mounted the element in the CSS document.
-using HudCanvas = std::pair<uint32_t, mystral::canvas::ImageData>;
 static std::vector<HudCanvas> pendingHudCanvases;
 extern "C" uint32_t playerHudCanvas(uint32_t id, double handle) try {
     auto* object = tn::abi::objectOf(bind_handle(handle));
@@ -1019,13 +1872,22 @@ extern "C" uint32_t playerHudAction() {
 
 extern "C" uint32_t playerHud(const uint8_t* bytes, size_t length) try {
     if (!bytes || !length || std::memchr(bytes, 0, length)) return 0;
-    if (!mystral::platform::postUiMessage(std::string(reinterpret_cast<const char*>(bytes), length))) return 0;
     std::vector<HudCanvas> uploads;
     uploads.swap(pendingHudCanvases);
+    auto& app = desktop();
+#if defined(TN_SCRIPTW_HUD) && !defined(TN_SCRIPTW_WEB_UI)
+    if (app.hudWorker) {
+        if (app.hudWorker->failed()) return 0;
+        app.hudWorker->pushBatch(std::string(reinterpret_cast<const char*>(bytes), length), std::move(uploads));
+        app.hudActive = true;
+        return 1;
+    }
+#endif
+    if (!mystral::platform::postUiMessage(std::string(reinterpret_cast<const char*>(bytes), length))) return 0;
     for (const auto& [id, image] : uploads) {
         if (tn_css_ui_canvas(id, image.width, image.height, image.data.data(), image.data.size()) != 1) return 0;
     }
-    desktop().hudActive = true;
+    app.hudActive = true;
     return 1;
 } catch (const std::exception& error) {
     std::fprintf(stderr, "TN_SCRIPTW_HUD: %s\n", error.what());
@@ -1035,18 +1897,24 @@ extern "C" uint32_t playerHud(const uint8_t* bytes, size_t length) try {
 // Lockstep replay delivers a click where the harness says, by the route a real mouse takes in
 // pumpPlayerEvents: kind 0 presses, 1 moves, 2 releases, at a point in 0..1 of the window.
 extern "C" uint32_t playerReplayPointer(uint32_t kind, double x, double y) {
-    using mystral::platform::uiOverlayRoutePointer;
+    auto route = [&](Desktop& app) -> uint32_t {
+        using mystral::platform::uiOverlayRoutePointer;
+        const float nx = static_cast<float>(x), ny = static_cast<float>(y);
+        if (kind == 1) {
+            if (tn_css_ui_canvas_pointer(1, nx, ny, 0) == 1) return 1;
+            return uiOverlayRoutePointer("pointermove", nx, ny, app.hudPress, 1) ? 1 : 0;
+        }
+        const bool down = kind == 0;
+        const bool canvas = tn_css_ui_canvas_pointer(down ? 0 : 2, nx, ny, 0) == 1;
+        const bool owned = canvas || uiOverlayRoutePointer(down ? "pointerdown" : "pointerup", nx, ny, down, 1);
+        app.hudPress = down && owned;
+        return owned ? 1 : 0;
+    };
     auto& app = desktop();
-    const float nx = static_cast<float>(x), ny = static_cast<float>(y);
-    if (kind == 1) {
-        if (tn_css_ui_canvas_pointer(1, nx, ny, 0) == 1) return 1;
-        return uiOverlayRoutePointer("pointermove", nx, ny, app.hudPress, 1) ? 1 : 0;
-    }
-    const bool down = kind == 0;
-    const bool canvas = tn_css_ui_canvas_pointer(down ? 0 : 2, nx, ny, 0) == 1;
-    const bool owned = canvas || uiOverlayRoutePointer(down ? "pointerdown" : "pointerup", nx, ny, down, 1);
-    app.hudPress = down && owned;
-    return owned ? 1 : 0;
+#if defined(TN_SCRIPTW_HUD) && !defined(TN_SCRIPTW_WEB_UI)
+    if (app.hudWorker) return app.hudWorker->runSync([&] { return route(app); });
+#endif
+    return route(app);
 }
 #else
 extern "C" uint32_t playerReplayPointer(uint32_t, double, double) { return 0; }
@@ -1064,33 +1932,43 @@ static void pumpPlayerEvents(Desktop& app) {
     while (SDL_PollEvent(&event)) {
         if (event.type == SDL_EVENT_QUIT) app.quit = true;
 #ifdef TN_SCRIPTW_HUD
-        if (app.hudActive && !SDL_GetWindowRelativeMouseMode(app.window)) {
-            using mystral::platform::uiOverlayRoutePointer;
+        if (app.hudActive && !SDL_GetWindowRelativeMouseMode(app.window) &&
+            (event.type == SDL_EVENT_MOUSE_MOTION || event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+             event.type == SDL_EVENT_MOUSE_BUTTON_UP || event.type == SDL_EVENT_WINDOW_FOCUS_LOST)) {
             int width, height;
             if (!SDL_GetWindowSize(app.window, &width, &height) || width <= 0 || height <= 0) continue;
             const float w = static_cast<float>(width), h = static_cast<float>(height);
-            if (event.type == SDL_EVENT_MOUSE_MOTION) {
-                if (tn_css_ui_canvas_pointer(1, event.motion.x / w, event.motion.y / h, 0) == 1) continue;
-                uiOverlayRoutePointer("pointermove", event.motion.x / w, event.motion.y / h,
-                                      event.motion.state & SDL_BUTTON_LMASK, 1);
-            } else if ((event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP)
-                       && (event.button.button == SDL_BUTTON_LEFT || event.button.button == SDL_BUTTON_RIGHT)) {
-                const bool down = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
-                const bool right = event.button.button == SDL_BUTTON_RIGHT;
-                const bool canvas = tn_css_ui_canvas_pointer(down ? 0 : 2, event.button.x / w, event.button.y / h,
-                                                             right ? 2 : 0) == 1;
-                if (right) {
-                    app.hudRightPress = down && canvas;
-                    continue;
+            auto routeEvent = [&] {
+                using mystral::platform::uiOverlayRoutePointer;
+                if (event.type == SDL_EVENT_MOUSE_MOTION) {
+                    if (tn_css_ui_canvas_pointer(1, event.motion.x / w, event.motion.y / h, 0) == 1) return;
+                    uiOverlayRoutePointer("pointermove", event.motion.x / w, event.motion.y / h,
+                                          event.motion.state & SDL_BUTTON_LMASK, 1);
+                } else if ((event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP)
+                           && (event.button.button == SDL_BUTTON_LEFT || event.button.button == SDL_BUTTON_RIGHT)) {
+                    const bool down = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+                    const bool right = event.button.button == SDL_BUTTON_RIGHT;
+                    const bool canvas = tn_css_ui_canvas_pointer(down ? 0 : 2, event.button.x / w, event.button.y / h,
+                                                                 right ? 2 : 0) == 1;
+                    if (right) {
+                        app.hudRightPress = down && canvas;
+                        return;
+                    }
+                    const bool owned = canvas || uiOverlayRoutePointer(down ? "pointerdown" : "pointerup",
+                        event.button.x / w, event.button.y / h, down, 1);
+                    app.hudPress = down && owned;
+                } else if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+                    uiOverlayRoutePointer("pointercancel", 0, 0, 0, 1);
+                    tn_css_ui_canvas_pointer(3, 0, 0, 0);
+                    app.hudPress = app.hudRightPress = false;
                 }
-                const bool owned = canvas || uiOverlayRoutePointer(down ? "pointerdown" : "pointerup",
-                    event.button.x / w, event.button.y / h, down, 1);
-                app.hudPress = down && owned;
-            } else if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
-                uiOverlayRoutePointer("pointercancel", 0, 0, 0, 1);
-                tn_css_ui_canvas_pointer(3, 0, 0, 0);
-                app.hudPress = app.hudRightPress = false;
-            }
+            };
+#if !defined(TN_SCRIPTW_WEB_UI)
+            if (app.hudWorker) app.hudWorker->runSync(routeEvent);
+            else routeEvent();
+#else
+            routeEvent();
+#endif
         }
 #endif
         // Same units as the host DOM wheel mapping and core InputMap.
@@ -1153,12 +2031,17 @@ extern "C" uint32_t playerPresent() try {
     if (!app.presenter) return 1;
     pumpPlayerEvents(app);
     if (app.quit) return 3;
+    if (app.encodeJobs.empty()) waitGpuThread();
     Presenter::Frame frame;
+    frame.width = playerSurfaceSize();
+    frame.height = playerSurfaceHeight();
+    static bool first = true;
+    const bool capturing = isCaptureFrame();
 #ifdef TN_SCRIPTW_HUD
     if (app.hudActive) {
+#ifdef TN_SCRIPTW_WEB_UI
         mystral::platform::pumpUiOverlay();
         mystral::platform::UiOverlayFrame ui;
-#ifdef TN_SCRIPTW_WEB_UI
         // WebKit paints on its own thread: compose its newest frame when there is one, as V8 does.
         static uint64_t uiCounter = 0, readyCounter = 0;
         static bool armed = false, revealed = false;
@@ -1184,40 +2067,170 @@ extern "C" uint32_t playerPresent() try {
             }
         }
 #else
-        if (!mystral::platform::uiOverlayFrame(ui)) return 0;
-        playerRenderer().renderer.setOverlay(ui.pixels, ui.width, ui.height, ui.counter, ui.stride, !ui.isRgba);
+        if (app.hudWorker) {
+            if (first || capturing) app.hudWorker->wait();
+            else app.hudWorker->requestPumpIfIdle();
+            auto hud = app.hudWorker->latest();
+            if (app.hudWorker->failed()) return 0;
+            if (!hud) {
+                app.hudWorker->wait();
+                hud = app.hudWorker->latest();
+                if (app.hudWorker->failed() || !hud) return 0;
+            }
+            app.activeHud = std::move(hud);
+            if (app.activeHud->counter != app.appliedHudCounter) {
+                app.appliedHudCounter = app.activeHud->counter;
+                playerRenderer().renderer.setOverlay(app.activeHud->pixels.data(), app.activeHud->width,
+                    app.activeHud->height, app.activeHud->counter, app.activeHud->stride, false);
+            }
+        } else {
+            mystral::platform::pumpUiOverlay();
+            mystral::platform::UiOverlayFrame ui;
+            if (!mystral::platform::uiOverlayFrame(ui)) return 0;
+            playerRenderer().renderer.setOverlay(ui.pixels, ui.width, ui.height, ui.counter, ui.stride, !ui.isRgba);
+        }
 #endif
     }
 #endif
-    if (!app.presenter->begin(frame)) return 0;
-    playerRenderer().renderer.blitTo(app.device->getQueue(), frame.color,
-        static_cast<WGPUTextureFormat>(app.device->getPreferredFormat()));
-    const auto swap = meter.enabled ? FrameMeter::Clock::now() : FrameMeter::Clock::time_point{};
-    const double cpuEnd = meter.enabled ? FrameMeter::cpu() : 0;
-    if (!app.presenter->present()) return 0;
-    // As in the V8 player, service asynchronous readbacks and retirements
-    // even on frames without a screenshot or an explicit storage read.
     auto& state = playerRenderer();
-    for (int i = 0; i < 100000 && state.events.pending(); ++i) {
+    const auto format = static_cast<WGPUTextureFormat>(app.device->getPreferredFormat());
+    const uint64_t preSamples = state.renderer.gpuSamples();
+    const double preGpuMs = preSamples ? state.renderer.lastGpuMs() : 0;
+    bool offThreadPresented = false;
+    bool usedRenderThread = false;
+    if (!app.encodeJobs.empty()) {
+        auto jobs = std::move(app.encodeJobs);
+        auto keep = std::move(app.encodeKeepAlive);
+        app.encodeJobs.clear();
+        app.encodeKeepAlive.clear();
+        if (app.renderThread && app.gpuThread && !first) {
+            notePresentPosted(app);
+            app.renderJobPosted = true;
+            app.gpuPresentInFlight = true;
+            usedRenderThread = true;
+            offThreadPresented = true;
+            app.renderThread->post([jobs = std::move(jobs), keep = std::move(keep),
+                                    renderer = &state.renderer, presenter = app.presenter.get(),
+                                    queue = app.device->getQueue(), gpuThread = app.gpuThread,
+                                    owner = &app, format]() mutable {
+                try {
+                    for (auto& job : jobs) job();
+                    jobs.clear();
+                    keep.clear();
+                    auto plan = renderer->prepareBlit(format);
+                    if (!plan) throw std::runtime_error("TN_SCRIPTW_PRESENT_PLAN");
+                    gpuThread->post([plan = *plan, presenter, queue, owner]() mutable {
+                        try {
+                            Presenter::Frame asyncFrame;
+                            if (!presenter->begin(asyncFrame)) {
+                                wgpuBindGroupRelease(plan.group);
+                                if (plan.overGroup) wgpuBindGroupRelease(plan.overGroup);
+                                throw std::runtime_error("TN_SCRIPTW_PRESENT_BEGIN");
+                            }
+                            WGPUCommandBuffer commands = Renderer::encodeBlit(plan, asyncFrame.color);
+                            if (!commands) throw std::runtime_error("TN_SCRIPTW_PRESENT_ENCODE");
+                            wgpuQueueSubmit(queue, 1, &commands);
+                            wgpuCommandBufferRelease(commands);
+                            if (!presenter->present()) throw std::runtime_error("TN_SCRIPTW_PRESENT_FAILED");
+                            notePresentCompleted(*owner);
+                        } catch (...) {
+                            notePresentFailed(*owner);
+                        }
+                    });
+                } catch (...) {
+                    jobs.clear();
+                    keep.clear();
+                    if (renderer->framePending()) renderer->cancelPendingFrame();
+                    notePresentFailed(*owner);
+                }
+            });
+        } else {
+            try {
+                for (auto& job : jobs) job();
+            } catch (...) {
+                jobs.clear();
+                keep.clear();
+                if (state.renderer.framePending()) state.renderer.cancelPendingFrame();
+                notePresentFailed(app);
+                throw;
+            }
+            keep.clear();
+        }
+    }
+    if (!offThreadPresented && app.gpuThread && !first) {
+        if (auto plan = state.renderer.prepareBlit(format)) {
+            notePresentPosted(app);
+            app.gpuThread->post([plan = *plan, presenter = app.presenter.get(), queue = app.device->getQueue(),
+                                 owner = &app]() mutable {
+                try {
+                    Presenter::Frame asyncFrame;
+                    if (!presenter->begin(asyncFrame)) {
+                        wgpuBindGroupRelease(plan.group);
+                        if (plan.overGroup) wgpuBindGroupRelease(plan.overGroup);
+                        throw std::runtime_error("TN_SCRIPTW_PRESENT_BEGIN");
+                    }
+                    WGPUCommandBuffer commands = Renderer::encodeBlit(plan, asyncFrame.color);
+                    if (!commands) throw std::runtime_error("TN_SCRIPTW_PRESENT_ENCODE");
+                    wgpuQueueSubmit(queue, 1, &commands);
+                    wgpuCommandBufferRelease(commands);
+                    if (!presenter->present()) throw std::runtime_error("TN_SCRIPTW_PRESENT_FAILED");
+                    notePresentCompleted(*owner);
+                } catch (...) {
+                    notePresentFailed(*owner);
+                }
+            });
+            app.gpuPresentInFlight = true;
+            offThreadPresented = true;
+        }
+    }
+    double cpuEnd = 0;
+    FrameMeter::Clock::time_point swap{};
+    if (!offThreadPresented) {
+        notePresentPosted(app);
+        if (!app.presenter->begin(frame)) {
+            notePresentFailed(app, std::make_exception_ptr(std::runtime_error("TN_SCRIPTW_PRESENT_BEGIN")));
+            return 0;
+        }
+        state.renderer.blitTo(app.device->getQueue(), frame.color, format);
+        if (app.gpuThread) app.gpuThread->wait();
+        swap = meter.enabled ? FrameMeter::Clock::now() : FrameMeter::Clock::time_point{};
+        cpuEnd = meter.enabled ? FrameMeter::cpu() : 0;
+        if (!app.presenter->present()) {
+            notePresentFailed(app, std::make_exception_ptr(std::runtime_error("TN_SCRIPTW_PRESENT_FAILED")));
+            return 0;
+        }
+        notePresentCompleted(app);
+        app.firstPresented = true;
+    } else {
+        swap = meter.enabled ? FrameMeter::Clock::now() : FrameMeter::Clock::time_point{};
+        cpuEnd = meter.enabled ? FrameMeter::cpu() : 0;
+    }
+    if (!offThreadPresented) {
+        // As in the V8 player, service asynchronous readbacks and retirements
+        // even on frames without a screenshot or an explicit storage read.
+        for (int i = 0; !app.gpuThread && i < 100000 && state.events.pending(); ++i) {
+            state.renderer.poll();
+            state.events.drain();
+        }
         state.renderer.poll();
         state.events.drain();
+        player::drainReplayStorage(state.renderer, pendingStorage);
     }
-    state.renderer.poll();
-    state.events.drain();
-    player::drainReplayStorage(state.renderer, pendingStorage);
-    if (meter.enabled) meter.finish(swap,cpuEnd,state.renderer);
-    static bool first = true;
+    if (meter.enabled) {
+        if (usedRenderThread) meter.finish(swap, cpuEnd, state.renderer, static_cast<int64_t>(preSamples), preGpuMs);
+        else meter.finish(swap, cpuEnd, state.renderer);
+    }
     if (first) {
         std::printf("TN_SCRIPTW_PRESENT %ux%u\n", frame.width, frame.height);
         std::fflush(stdout);
     }
     first = false;
-    // Use the same final blit (including the native HUD) as V8. A window manager can
-    // expose an earlier buffer even while this thread waits for a screenshot.
-    if (const char* hold = flags::read<flags::ScriptwCaptureFrame>(); hold && *hold &&
-        (std::string(",") + hold + ",").find("," + std::to_string(meter.frame) + ",") != std::string::npos) {
+    // Capture reads the same final output the async blit presented, after waiting for that real
+    // worker present to complete. RenderThread stays enabled for initial and steady captures.
+    if (capturing) {
         const auto* dir = flags::read<flags::ScriptwCaptureDir>();
         if (!dir || !*dir) return 0;
+        waitGpuThread();
         const auto path = std::filesystem::path(dir) / std::to_string(meter.frame);
         const auto pixels = readPixels(nullptr, 0, 0, frame.width, frame.height, true);
         if (pixels.size() != size_t(frame.width) * frame.height * 4) return 0;
@@ -1225,6 +2238,18 @@ extern "C" uint32_t playerPresent() try {
         if (!file) return 0;
         const auto count = std::fwrite(pixels.data(), 1, pixels.size(), file);
         if (std::fclose(file) || count != pixels.size()) return 0;
+        uint64_t posted = 0, completed = 0, failed = 0;
+        {
+            std::lock_guard lock(app.stateMutex);
+            posted = app.presentPosted;
+            completed = app.presentCompleted;
+            failed = app.presentFailed;
+        }
+        std::printf("TN_SCRIPTW_CAPTURE_SOURCE {\"frame\":%u,\"renderThreadConfigured\":%s,"
+                    "\"renderThreadUsed\":%s,\"posted\":%llu,\"completed\":%llu,\"failed\":%llu}\n",
+                    meter.frame, app.renderThread ? "true" : "false", usedRenderThread ? "true" : "false",
+                    static_cast<unsigned long long>(posted), static_cast<unsigned long long>(completed),
+                    static_cast<unsigned long long>(failed));
         std::printf("TN_SCRIPTW_WINDOW_READY %u %ux%u\n", meter.frame, frame.width, frame.height);
         std::fflush(stdout);
         if (std::getchar() != '\n') throw std::runtime_error("TN_SCRIPTW_CAPTURE_ACK");

@@ -68,7 +68,7 @@ std::shared_ptr<BufferGeometry> makeLatheGeometry(const std::vector<Vector2>& po
                                                   double phiStart = 0,
                                                   double phiLength = 6.283185307179586);
 
-std::shared_ptr<BufferGeometry> makeTubeGeometry(const Curve& path, double tubularSegments = 64,
+std::shared_ptr<BufferGeometry> makeTubeGeometry(std::shared_ptr<Curve> path, double tubularSegments = 64,
                                                  double radius = 1, double radialSegments = 8,
                                                  bool closed = false);
 
@@ -76,13 +76,7 @@ std::shared_ptr<BufferGeometry> makeTubeGeometry(const Curve& path, double tubul
 std::shared_ptr<BufferGeometry> makeShapeGeometry(const std::vector<std::shared_ptr<Shape>>& shapes, bool asArray,
                                                   double curveSegments = 12);
 
-/** three's ExtrudeGeometry options; an empty one takes three's default. extrudePath and UVGenerator are not carried. */
-struct ExtrudeOptions {
-    std::optional<double> curveSegments, steps, depth, bevelThickness, bevelSize, bevelOffset, bevelSegments;
-    std::optional<bool> bevelEnabled;
-};
-
-std::shared_ptr<BufferGeometry> makeExtrudeGeometry(const std::vector<std::shared_ptr<Shape>>& shapes,
+std::shared_ptr<BufferGeometry> makeExtrudeGeometry(const std::vector<std::shared_ptr<Shape>>& shapes, bool asArray,
                                                     const ExtrudeOptions& options);
 
 }  // namespace tn::engine

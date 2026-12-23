@@ -95,9 +95,15 @@ interface IFailure {
 }
 
 /** Runs the plugin's transform on one file as Vite would, returning the error or warning it raised. */
-async function transform(root: string, file: string, code: string, mode?: "error" | "warn") {
+async function transform(
+  root: string,
+  file: string,
+  code: string,
+  mode?: "error" | "warn",
+  cacheDir?: string,
+) {
   const plugin = createEngineCatalogPlugin(mode === undefined ? {} : { mode });
-  await plugin.configResolved({ root });
+  await plugin.configResolved({ root, cacheDir });
   const raised: { error?: IFailure; warning?: string } = {};
   await plugin.transform
     .call(
@@ -180,6 +186,10 @@ describe("createEngineCatalogPlugin", () => {
     const linked = await transform(root, "../engine/packages/core/dist/index.js", source);
     const installed = await transform(root, "node_modules/@threenative/core/dist/index.js", source);
     expect({ linked, installed }).toEqual({ linked: {}, installed: {} });
+    // Vite's prebundled dependencies follow `cacheDir`, which a game may move out of node_modules.
+    const cache = path.join(root, ".vite");
+    expect(await transform(root, ".vite/deps/core.js", source, "error", cache)).toEqual({});
+    expect((await transform(root, "src/a.ts", source, "error", cache)).error).toBeDefined();
   });
 
   it("names a mismatched engine pair when the installed Wasm engine does not boot", async () => {

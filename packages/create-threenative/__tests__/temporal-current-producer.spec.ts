@@ -115,7 +115,8 @@ describe("raw4 producer on the existing pass paths", () => {
       beauty.updateBefore(frame);
       expect(producer.active()).toBe(true);
       expect(draws.map((d) => d.samples)).toEqual([4, 4, 0]);
-      beauty.setup({ renderer: r } as never);
+      // r188's pass setup builds its context's inputs in a stack of their own; here they are none.
+      beauty.setup({ renderer: r, addStack: () => {}, removeStack: () => {} } as never);
       expect(beauty.renderTarget.samples).toBe(4);
       expect(draws[1]?.ids).toEqual(draws[0]?.ids);
       expect(draws[2]?.ids).toEqual(draws[0]?.ids);

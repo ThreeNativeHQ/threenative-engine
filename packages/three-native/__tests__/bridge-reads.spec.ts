@@ -38,6 +38,13 @@ const registry = JSON.parse(
 
 /** The engine's hierarchy counter sits at this byte address, as Object3D::hierarchyVersionAddress. */
 const HIERARCHY = 64;
+/** Where the mock engine's parent pointers live: one word an object, its parent's number plus one. */
+const PARENTS = 0x10000;
+const pointers: string[] = [];
+const pointer = (key: string): number => {
+  if (!pointers.includes(key)) pointers.push(key);
+  return pointers.indexOf(key);
+};
 /** The fake engine's one work total (`__engineCounters`), a matrix compose count. */
 const COMPOSES = 72;
 
@@ -122,6 +129,7 @@ function sceneRuntime(clock: { ms: number }) {
       calls.push(`get ${names.get(self.type)}.${property}`);
       if (property === "children") return [...(children.get(self.key) ?? [])];
       if (property === "parent") return parents.get(self.key) ?? null;
+      if (property === "__parentAt") return PARENTS + pointer(self.key) * 4;
       // Object3D::subtreeVersion: the process counter at the last add, remove or attach at or under it.
       if (property === "__hierarchyRevision") return words[HIERARCHY / 4] ?? 0;
       if (property === "boundingSphere") return values.get(self.key)?.get(property) ?? null;
@@ -139,7 +147,11 @@ function sceneRuntime(clock: { ms: number }) {
     setCallback() {},
     readDoubles: (address) => heap[address / 8] as number,
     readByte: () => 1,
-    readWord: (address) => words[address / 4] as number,
+    readWord: (address) => {
+      if (address < PARENTS) return words[address / 4] as number;
+      const parent = parents.get(pointers[(address - PARENTS) / 4] as string);
+      return parent == null ? 0 : pointer(parent.key) + 1;
+    },
   };
   const count = (call: string) => calls.filter((c) => c === call).length;
   return { runtime, calls, count, words };
@@ -449,6 +461,69 @@ describe("the bridge census", () => {
       if (seen === 1) expect(bridgeWarnings()).toEqual([]);
     }
     expect(bridgeWarnings()).toHaveLength(1);
+  });
+
+  /** Frames that read a vertex array `reads` times, with an engine call after each read or only after the last. */
+  function arrayFrames(reads: number, callBetween: boolean) {
+    const clock = { ms: 0 };
+    vi.spyOn(performance, "now").mockImplementation(() => clock.ms);
+    const warnings: string[] = [];
+    vi.spyOn(console, "warn").mockImplementation((line: unknown) => {
+      warnings.push(String(line));
+    });
+    const engine = sceneRuntime(clock);
+    let sends = 0;
+    engine.runtime.attributeArray = () => new Float32Array(9);
+    engine.runtime.attributeWrite = () => {
+      sends += 1;
+    };
+    const { classes, collect } = defineBrowserClasses(registry, engine.runtime, catalog);
+    const Attribute = classes.BufferAttribute as unknown as new (
+      array: Float32Array,
+      itemSize: number,
+    ) => { array: Float32Array };
+    const Geometry = classes.BufferGeometry as unknown as new () => {
+      computeBoundingSphere(): void;
+    };
+    const ground = new Attribute(new Float32Array(9), 3);
+    const geometry = new Geometry();
+    const groundHeight = () => {
+      for (let read = 0; read < reads; read++) {
+        if (ground.array.length !== 9) throw new Error("bad");
+        if (callBetween) geometry.computeBoundingSphere();
+      }
+      geometry.computeBoundingSphere();
+    };
+    const total = WARMUP_FRAMES + WINDOW_FRAMES * 2;
+    for (let frame = 0; frame < total; frame++) {
+      collect();
+      groundHeight();
+      clock.ms += 16;
+    }
+    return {
+      sendsPerFrame: sends / total,
+      warnings: warnings.filter((line) => line.startsWith(BRIDGE_WARNING_MARKER)),
+    };
+  }
+
+  it("names an array read that sends the whole array again, and its caller", () => {
+    // A ground lookup read `position.array` for every foot and particle: a plain load in three.js, and here one
+    // whole-array send at the next engine call, as the reader may have edited it.
+    const { warnings, sendsPerFrame } = arrayFrames(500, true);
+    expect(sendsPerFrame).toBeGreaterThan(499);
+    expect(warnings.length).toBeGreaterThan(0);
+    const verdict = JSON.parse((warnings[0] as string).slice(BRIDGE_WARNING_MARKER.length + 1)) as {
+      top: { name: string; redundant: number; caller: string }[];
+    };
+    expect(verdict.top[0]?.name).toBe("get BufferAttribute.array");
+    expect(verdict.top[0]?.redundant).toBe(499);
+    expect(verdict.top[0]?.caller).toContain("groundHeight");
+  });
+
+  it("stays silent on array reads that share one send", () => {
+    const { warnings, sendsPerFrame } = arrayFrames(500, false);
+    expect(sendsPerFrame).toBeLessThan(2);
+    expect(warnings).toEqual([]);
   });
 
   it("leaves the playtest observer's reads out, which no player run makes", () => {
