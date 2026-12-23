@@ -14,10 +14,10 @@ import { Fn, attribute, positionGeometry, select, uniform, varying, vec4 } from 
 import { MeshBasicNodeMaterial, type Node } from "three/webgpu";
 import { type IVolumeOverrides, QUALITY, VolumeEffect, type VolumeQuality } from "./effect.js";
 import {
-  acquireFlow,
   choice,
   clamp,
   finite,
+  flowMap,
   localEye,
   random,
   smooth,
@@ -86,7 +86,6 @@ export class LavaEffect extends VolumeEffect {
   readonly #profile: ILavaProfile;
   readonly #mesh: Mesh;
   readonly #material: MeshBasicNodeMaterial;
-  readonly #flowMap: ReturnType<typeof acquireFlow>;
   readonly #spray: ISpray;
   readonly #clock = uniform(0);
   readonly #warmth = uniform(1);
@@ -114,8 +113,6 @@ export class LavaEffect extends VolumeEffect {
       heat: overrides.heat ?? 0.95,
     });
     const quality = choice(overrides.quality ?? "medium", QUALITY, "quality");
-    // After the checks above, so a rejected option holds no shared map.
-    this.#flowMap = acquireFlow();
     this.#profile = profile(this.seed, this.size, quality);
     const { bed, kernel, spray, drops } = this.#profile;
     const rand = random(this.seed);
@@ -199,7 +196,6 @@ export class LavaEffect extends VolumeEffect {
   }
 
   protected release(): void {
-    this.#flowMap.release();
     this.#material.dispose();
     this.#profile.bed.geometry.dispose();
     const { mesh } = this.#spray;
@@ -215,7 +211,7 @@ export class LavaEffect extends VolumeEffect {
     const point = typed<V4>(varying(vec4(positionGeometry, attribute("lavaSkin", "float"))));
     const band = typed<V4>(varying(attribute("lavaBand", "vec4")));
     const eye = localEye();
-    const flowAt = volumeSampler(this.#flowMap.map);
+    const flowAt = volumeSampler(flowMap());
     this.#material.fragmentNode = Fn(() =>
       vec4(
         kernel({

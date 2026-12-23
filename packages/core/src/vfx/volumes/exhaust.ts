@@ -35,10 +35,10 @@ import {
   vacuumFan,
 } from "./exhaust-kernels.js";
 import {
-  acquireFlow,
   choice,
   column,
   finite,
+  flowMap,
   localEye,
   random,
   smooth,
@@ -109,7 +109,6 @@ export class ExhaustEffect extends VolumeEffect {
   readonly #profile: IExhaustProfile;
   readonly #mesh: Mesh;
   readonly #material: MeshBasicNodeMaterial;
-  readonly #flow: ReturnType<typeof acquireFlow>;
   readonly #ignition: Ignition;
   readonly #clock = uniform(0);
   readonly #throttle = uniform(0);
@@ -133,8 +132,6 @@ export class ExhaustEffect extends VolumeEffect {
     const steps = profile.steps[choice(overrides.quality ?? "medium", profile.steps, "quality")];
     const ground =
       overrides.groundY === undefined ? undefined : finite(overrides.groundY, "groundY");
-    // After the checks above, so a rejected option holds no shared map.
-    this.#flow = acquireFlow();
     const material = new MeshBasicNodeMaterial({
       transparent: true,
       depthWrite: false,
@@ -222,7 +219,6 @@ export class ExhaustEffect extends VolumeEffect {
   }
 
   protected release(): void {
-    this.#flow.release();
     this.#mesh.geometry.dispose();
     this.#material.dispose();
     this.light?.dispose();
@@ -259,7 +255,7 @@ export class ExhaustEffect extends VolumeEffect {
   }
 
   #march(kernel: ExhaustKernel, steps: number, point: V3, detail: V4, ground?: V4): V4 {
-    const flowAt = volumeSampler(this.#flow.map);
+    const flowAt = volumeSampler(flowMap());
     const phase = float(random(this.seed)() * 37 * 0.034);
     return typed<V4>(
       Fn(() => {

@@ -28,6 +28,12 @@ describe("core package build", () => {
     expect(module.createRandom).toBeDefined();
   });
 
+  it("should ship every source file, because the native bundler compiles subpaths from src", async () => {
+    const { files } = JSON.parse(await readFile("packages/core/package.json", "utf8"));
+    expect(files).toContain("src/**/*.ts");
+    expect(files.filter((entry: string) => entry.startsWith("!"))).toEqual([]);
+  });
+
   it("should bundle a usable import-meta declaration for the hot subpath", async () => {
     const dist = path.resolve("packages/core/dist");
     const hotDeclaration = await readFile(path.join(dist, "hot.d.ts"), "utf8");

@@ -32,7 +32,7 @@ import {
 import { MeshBasicNodeMaterial, type Node } from "three/webgpu";
 import type { Rgb } from "./effect.js";
 import { type FlameKernel, type IFlameScope, flameTransfer } from "./flame-kernels.js";
-import { acquireFlow, localEye, typed, volumeSampler } from "./flow.js";
+import { flowMap, localEye, typed, volumeSampler } from "./flow.js";
 import type { FuelField } from "./fuel-field.js";
 
 type F = Node<"float">;
@@ -91,7 +91,6 @@ export class FlameVolume {
   readonly #lean: InstancedBufferAttribute;
   readonly #geometry: InstancedBufferGeometry;
   readonly #material: MeshBasicNodeMaterial;
-  readonly #flow = acquireFlow();
   readonly #fuel: FuelField | undefined;
   #count = 0;
 
@@ -171,7 +170,6 @@ export class FlameVolume {
 
   dispose(): void {
     this.#fuel?.dispose();
-    this.#flow.release();
     this.#geometry.dispose();
     this.#material.dispose();
   }
@@ -199,7 +197,7 @@ export class FlameVolume {
 
   #march(options: IFlameVolumeOptions, point: V4, detail: V4, tilt: Node<"vec2">): V4 {
     const { integrate, samples, slices, kernel } = options;
-    const flowAt = volumeSampler(this.#flow.map);
+    const flowAt = volumeSampler(flowMap());
     const fuelAt = this.#fuel ? volumeSampler(this.#fuel.texture) : flowAt;
     const layers = float(this.#fuel?.layers ?? 1);
     const margin = float(this.#fuel?.margin ?? 0);

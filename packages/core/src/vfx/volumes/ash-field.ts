@@ -4,7 +4,7 @@ import type { VolumeQuality } from "./effect.js";
 import { clamp, lerp, random, volumeTexture } from "./flow.js";
 
 /** A tile of overlapping lobes with its gradient, so the small lit crowns stay on their own edges. */
-export function ashRelief(): Data3DTexture {
+function buildRelief(): Data3DTexture {
   const n = 64;
   const mask = n - 1;
   const height = new Float32Array(n ** 3);
@@ -49,6 +49,14 @@ export function ashRelief(): Data3DTexture {
         bytes[i + 3] = 128 + gain * dz;
       }
   return volumeTexture(bytes, n, n, n, true, "vfx ash relief");
+}
+
+let shared: Data3DTexture | undefined;
+
+/** The relief of every ash flow. It stays for the next one, like `flowMap`. */
+export function ashRelief(): Data3DTexture {
+  shared ??= buildRelief();
+  return shared;
 }
 
 export interface ILobe {

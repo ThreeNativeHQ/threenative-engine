@@ -3,7 +3,8 @@ import { BufferAttribute, Scene } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { isComputeDriven } from "../src/compute-driven.js";
 import * as vfx from "../src/vfx/index.js";
-import { WindHistory, acquireFlow, flowOwners, gust, random } from "../src/vfx/volumes/flow.js";
+import { ashRelief } from "../src/vfx/volumes/ash-field.js";
+import { WindHistory, flowMap, gust, random } from "../src/vfx/volumes/flow.js";
 
 type Volume = InstanceType<typeof vfx.VolumeEffect>;
 const alive: Volume[] = [];
@@ -99,7 +100,6 @@ describe("volumetric flames", () => {
     a.dispose();
     b.update(3);
     expect(b.power).toBe(1);
-    expect(flowOwners()).toBe(1);
   });
 
   it("applies the named overrides", () => {
@@ -150,19 +150,15 @@ describe("volumetric flames", () => {
     expect(() => vfx.createWoodFire(overrides)).toThrow(message);
   });
 
-  it("shares the turbulence map and frees it with its last owner", () => {
-    expect(flowOwners()).toBe(0);
-    const first = acquireFlow();
-    const second = acquireFlow();
-    expect(second.map).toBe(first.map);
+  it("keeps the shared maps for the next effect", () => {
     let freed = 0;
-    first.map.addEventListener("dispose", () => freed++);
-    first.release();
-    first.release();
+    for (const map of [flowMap(), ashRelief()]) map.addEventListener("dispose", () => freed++);
+    const [flow, relief] = [flowMap(), ashRelief()];
+    vfx.createWoodFire({ quality: "low" }).dispose();
+    vfx.createPyroclasticFlow({ quality: "low" }).dispose();
     expect(freed).toBe(0);
-    second.release();
-    expect(freed).toBe(1);
-    expect(flowOwners()).toBe(0);
+    expect(flowMap()).toBe(flow);
+    expect(ashRelief()).toBe(relief);
   });
 });
 
@@ -177,9 +173,7 @@ describe("volumetric exhausts", () => {
     jet.update(4);
     expect(jet.residualHeat).toBe(0);
     expect(() => jet.set({ pressure: 1.2 })).toThrow(/pressure/u);
-    const owners = flowOwners();
     expect(() => vfx.createAfterburner({ groundY: Number.NaN })).toThrow(/groundY/u);
-    expect(flowOwners()).toBe(owners);
   });
 });
 
@@ -238,7 +232,6 @@ describe("lava", () => {
       lava.dispose();
       expect(freed).toBe(2);
       expect(scene.children).toEqual([]);
-      expect(flowOwners()).toBe(0);
     });
 
     it(`${name}: samples the surface that it draws`, () => {
@@ -275,7 +268,6 @@ describe("lava", () => {
   it("rejects bad options by name and keeps the running state", () => {
     expect(() => beds.flow({ heat: 2 })).toThrow(/heat/u);
     expect(() => beds.flow({ quality: "ultra" })).toThrow(/quality/u);
-    expect(flowOwners()).toBe(0);
     const lava = keep(beds.pool());
     expect(() => lava.set({ cooling: -1 })).toThrow(/cooling/u);
     expect(() => lava.extinguish(2)).toThrow(/quench/u);
@@ -408,6 +400,25 @@ describe("fire spread", () => {
     expect(new vfx.FireSpread().cellAt(999, 0)).toBe(-1);
   });
 
+  it("burns again after a relight, a reset and a seek back", () => {
+    const fire = keep(vfx.createSpreadingFire({ capacity: 40, quality: "low" }));
+    fire.front.ignite(0, 0, 1);
+    const early = fire.update(1).active;
+    fire.update(6);
+    const before = fire.active;
+    fire.extinguish().update(7);
+    expect(fire.active).toBe(0);
+    fire.ignite().update(7.1);
+    expect(fire.active).toBeGreaterThan(before / 2);
+    fire.reset().update(1);
+    expect(fire.active).toBe(early);
+    fire.update(6).update(1);
+    expect(fire.active).toBe(early);
+    // A seek back does not light a fire that is out.
+    fire.extinguish().update(0.5);
+    expect(fire.active).toBe(0);
+  });
+
   it("draws the burning cells within its capacity", () => {
     const fire = keep(vfx.createSpreadingFire({ capacity: 40, quality: "low" }));
     fire.update(1);
@@ -424,7 +435,6 @@ describe("fire spread", () => {
     fire.reset();
     expect(fire.progress).toBe(0);
     fire.dispose();
-    expect(flowOwners()).toBe(0);
     expect(() => vfx.createSpreadingFire({ rate: 20 })).toThrow(/rate/u);
   });
 

@@ -243,26 +243,15 @@ export function volumeTexture(
   return map;
 }
 
-let cached: Data3DTexture | undefined;
-let owners = 0;
+let shared: Data3DTexture | undefined;
 
-/** Shared turbulence map. The last `release` disposes it; the next acquire builds it again. */
-export function acquireFlow(): { readonly map: Data3DTexture; release(): void } {
-  cached ??= buildFlow();
-  const map = cached;
-  owners++;
-  let alive = true;
-  return {
-    map,
-    release() {
-      if (!alive) return;
-      alive = false;
-      owners--;
-      if (owners > 0) return;
-      map.dispose();
-      cached = undefined;
-    },
-  };
+/**
+ * The turbulence map that every volume samples: 1 MB, the same for every seed. It stays for the next
+ * effect, because a rebuild takes tens of milliseconds and effects come and go during play.
+ */
+export function flowMap(): Data3DTexture {
+  shared ??= buildFlow();
+  return shared;
 }
 
 /** One binding for the map; each call samples it at level 0, which a loop needs. */
@@ -270,9 +259,6 @@ export function volumeSampler(map: Data3DTexture): (p: Node<"vec3">) => Node<"ve
   const bound = texture3D(map);
   return (p) => typed<Node<"vec4">>(bound.sample(p).level(float(0)));
 }
-
-/** Live owners of the shared map, for a leak test. */
-export const flowOwners = (): number => owners;
 
 /** Column `i` of a matrix node. */
 export const column = (matrix: unknown, i: number): Node<"vec4"> =>

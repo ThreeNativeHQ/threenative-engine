@@ -71,6 +71,9 @@ export class SpreadingFireEffect extends VolumeEffect {
   #rain: number;
   #wind: Vec2;
   #at = 0;
+  /** Heat at time zero, for a reset, and at the last cut, for a relight. */
+  readonly #first: Float32Array;
+  readonly #cut: Float32Array;
 
   constructor(name: string, overrides: ISpreadingFireOverrides) {
     super(name, overrides);
@@ -79,6 +82,8 @@ export class SpreadingFireEffect extends VolumeEffect {
     this.front = overrides.front ?? new FireSpread({ seed: this.seed });
     const { columns, rows, cellSize } = this.front;
     const cells = columns * rows;
+    this.#first = new Float32Array(cells);
+    this.#cut = new Float32Array(cells);
     const limit = overrides.capacity ?? 196;
     if (!Number.isInteger(limit) || limit < 1 || limit > 4096)
       throw new RangeError(
@@ -176,6 +181,7 @@ export class SpreadingFireEffect extends VolumeEffect {
   protected advance(seconds: number): void {
     const { front } = this;
     if (seconds < this.#at) this.restart();
+    if (front.time === 0 && this.lit) this.#first.set(front.heat);
     const weather = { wind: this.#wind, rain: this.#rain };
     for (let left = (seconds - this.#at) * this.#rate; left > 0; left -= 120)
       front.step(Math.min(left, 120), weather);
@@ -188,11 +194,21 @@ export class SpreadingFireEffect extends VolumeEffect {
   }
 
   protected switched(lit: boolean): void {
-    if (!lit) this.front.extinguish();
+    const { heat } = this.front;
+    if (!lit) {
+      this.#cut.set(heat);
+      this.front.extinguish();
+    } else if (!this.lit) {
+      // The burning cells take their heat again, beside any fire that the game lit since.
+      for (const [i, value] of this.#cut.entries()) heat[i] = Math.max(heat[i] as number, value);
+    }
   }
 
   protected restart(): void {
-    if (this.#rate > 0) this.front.reset();
+    if (this.#rate > 0) {
+      this.front.reset();
+      if (this.lit) this.front.heat.set(this.#first);
+    }
     this.#at = 0;
   }
 

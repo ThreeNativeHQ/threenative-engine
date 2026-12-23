@@ -35,4 +35,9 @@ export default defineConfig({
   // subpath built its own copy, so the engine never attached its emitters and no particle drew.
   splitting: true,
   treeshake: true,
+  // The package also ships `src/`, which the native bundler compiles, so comments and indentation in
+  // `dist` are a second copy. Names stay, for readable stacks.
+  esbuildOptions(options) {
+    options.minifyWhitespace = true;
+  },
 });

@@ -100,7 +100,6 @@ export class PyroclasticEffect extends VolumeEffect {
   power = 0;
   readonly #route: Route;
   readonly #field: AshField;
-  readonly #relief = ashRelief();
   readonly #mesh: Mesh;
   readonly #material: MeshBasicNodeMaterial;
   readonly #width: number;
@@ -229,7 +228,6 @@ export class PyroclasticEffect extends VolumeEffect {
 
   protected release(): void {
     this.#field.texture.dispose();
-    this.#relief.dispose();
     this.#mesh.geometry.dispose();
     this.#material.dispose();
   }
@@ -410,7 +408,7 @@ export class PyroclasticEffect extends VolumeEffect {
     this.#material.positionNode = p as never;
     const point = typed<V3>(varying(p));
     const view = typed<V3>(varying(step));
-    const flowAt = volumeSampler(this.#relief);
+    const flowAt = volumeSampler(ashRelief());
     const fuelAt = volumeSampler(this.#field.texture);
     const rgb = (value: readonly [number, number, number]) =>
       typed<V3>(vec3(...tinted(value, this.tint)));
