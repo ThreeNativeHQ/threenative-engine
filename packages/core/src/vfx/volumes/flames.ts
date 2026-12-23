@@ -237,7 +237,7 @@ export interface IFireJetOverrides extends IFlameOverrides {
 
 /**
  * A pressurised volumetric fire jet: torn sheets that entrain air along the core, and a valve whose
- * pulses travel up the column. It fires along its local +Y axis, so rotate the object to aim it.
+ * pulses travel up the column. The jet runs along local +Y. Rotate the object to point it.
  * @situation a dragon breathing fire, a flamethrower or a fire trap
  * @situation a hot air balloon burner blast
  * @constraint The stock dragon jet is 6.7 m long. Use `size` to fit the mouth.

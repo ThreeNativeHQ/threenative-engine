@@ -107,6 +107,7 @@ describe("volumetric flames", () => {
     const big = keep(vfx.createWoodFire({ size: 2 }));
     const height = (effect: Volume) => portsOf(effect).getAttribute("extent").getY(0);
     expect(height(big)).toBeCloseTo(height(plain) * 2);
+    expect(big.reach).toBeCloseTo(plain.reach * 2);
 
     const slow = keep(vfx.createWoodFire({ lifetime: 2, coldStart: true }));
     const fast = keep(vfx.createWoodFire({ coldStart: true }));

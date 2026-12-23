@@ -168,6 +168,10 @@ export class PyroclasticEffect extends VolumeEffect {
     this.update(0);
   }
 
+  get reach(): number {
+    return this.#route.length + this.#width;
+  }
+
   /** Change the density or the wind while the flow runs. */
   set(settings: IPyroclasticSettings): this {
     const amount = finite(settings.amount ?? this.#amount, "amount", 0, 2);

@@ -132,6 +132,10 @@ export class LavaEffect extends VolumeEffect {
     this.update(0);
   }
 
+  get reach(): number {
+    return 8 * this.size;
+  }
+
   /** Change the heat input, the cooling or the spatter while the lava moves. */
   set(settings: ILavaSettings): this {
     const amount = finite(settings.amount ?? this.#amount, "amount", 0, 2);

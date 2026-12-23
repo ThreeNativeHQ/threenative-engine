@@ -10002,7 +10002,7 @@
         "a dragon breathing fire, a flamethrower or a fire trap",
         "a hot air balloon burner blast"
       ],
-      "summary": "A pressurised volumetric fire jet: torn sheets that entrain air along the core, and a valve whose pulses travel up the column. It fires along its local +Y axis, so rotate the object to aim it.",
+      "summary": "A pressurised volumetric fire jet: torn sheets that entrain air along the core, and a valve whose pulses travel up the column. The jet runs along local +Y. Rotate the object to point it.",
       "supersedes": [],
       "symbol": "createFireJet"
     },
@@ -10634,7 +10634,7 @@
       ],
       "signature": "export function createMethaloxExhaust(overrides: IExhaustOverrides = { … }",
       "situations": [
-        "a modern rocket launch, a booster landing burn or a lander engine",
+        "a rocket engine exhaust plume at launch, a booster landing burn or a lander engine",
         "a blue rocket flame that widens while the ship climbs"
       ],
       "summary": "A methane and oxygen rocket exhaust: a long cyan core with short hot knots. `pressure` widens the jet from sea level to altitude, and `groundY` stops it at a launch pad.",
@@ -10935,7 +10935,7 @@
       "signature": "export function createSpreadingFire(overrides: ISpreadingFireOverrides = { … }",
       "situations": [
         "a forest fire, a burning wheat field or a city block that burns down during play",
-        "a fire that the player fights with water or stops with a firebreak"
+        "a blaze that water puts out or a firebreak stops"
       ],
       "summary": "Fire that spreads over a ground grid: volumetric flames on the burning cells, three lights that follow them, and wind, slope, moisture and rain that steer the front.",
       "supersedes": [],
@@ -11279,6 +11279,7 @@
         "radiance: number",
         "power: number",
         "residualHeat: number",
+        "reach: number",
         "set(settings: IExhaustSettings): this"
       ],
       "signature": "export class ExhaustEffect extends VolumeEffect { … }",
@@ -11396,7 +11397,7 @@
         "light: PointLight | undefined",
         "radiance: number",
         "power: number",
-        "+3 more in node_modules/@threenative/core/dist/vfx/volumes/flame.d.ts"
+        "+4 more in node_modules/@threenative/core/dist/vfx/volumes/flame.d.ts"
       ],
       "signature": "export class FlameEffect extends VolumeEffect { … }",
       "situations": [
@@ -11429,6 +11430,7 @@
         "state: ThermalBody",
         "radiance: number",
         "upwelling: number",
+        "reach: number",
         "set(settings: ILavaSettings): this",
         "extinguish(quench = 1): this",
         "sample(x: number, z: number): ILavaContact"
@@ -11465,6 +11467,7 @@
         "front: Vector3",
         "progress: number",
         "power: number",
+        "reach: number",
         "set(settings: IPyroclasticSettings): this",
         "shadowAt(x: number, y: number, z: number): number"
       ],
@@ -11581,6 +11584,7 @@
         "lights: readonly PointLight[]",
         "active: number",
         "progress: number",
+        "reach: number",
         "set(settings: ISpreadingFireSettings): this"
       ],
       "signature": "export class SpreadingFireEffect extends VolumeEffect { … }",
@@ -11623,7 +11627,7 @@
       ],
       "signature": "export class ThermalBody { … }",
       "situations": [
-        "a sword that glows in the forge and keeps its temper colour after the quench",
+        "a sword blade that glows red hot in the forge, cools down and keeps its temper colour",
         "a log that chars and burns away, wax that melts, or lava that crusts over"
       ],
       "summary": "The heat state of one prop: it warms, chars, melts, burns its fuel, keeps a temper colour and grows a crust. Every value is normalised from 0 to 1, so a game reads it into its own material.",
@@ -11683,6 +11687,7 @@
         "time: number",
         "lit: boolean",
         "released: boolean",
+        "reach: number",
         "attachRenderer(): void",
         "process( _renderer?: unknown, _camera?: unknown, _covered?: boolean, _view?: undefined, simulatedSeconds: number = performance.now() / 1000, ): void",
         "update(seconds: number): this",

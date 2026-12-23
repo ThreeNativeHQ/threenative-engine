@@ -81,6 +81,9 @@ export abstract class VolumeEffect extends Group implements IComputeDriven {
     return this.#released;
   }
 
+  /** Rough size in metres, to frame the effect with a camera or to choose a distance limit. */
+  abstract get reach(): number;
+
   attachRenderer(): void {}
 
   process(

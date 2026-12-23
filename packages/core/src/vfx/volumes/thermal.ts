@@ -98,7 +98,7 @@ export interface IThermalControls {
 /**
  * The heat state of one prop: it warms, chars, melts, burns its fuel, keeps a temper colour and grows
  * a crust. Every value is normalised from 0 to 1, so a game reads it into its own material.
- * @situation a sword that glows in the forge and keeps its temper colour after the quench
+ * @situation a sword blade that glows red hot in the forge, cools down and keeps its temper colour
  * @situation a log that chars and burns away, wax that melts, or lava that crusts over
  * @constraint It is an art control, not a physical temperature model.
  * @constraint It draws nothing. Call `sampleThermalColor` for the scene-linear colour of a state.

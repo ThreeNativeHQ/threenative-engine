@@ -271,9 +271,11 @@ describe("asset library server", () => {
       "api/catalog",
     );
     const vfx = body.elements.filter((e) => e.id.startsWith("vfx:"));
-    expect(vfx).toHaveLength(46);
+    // 46 particle recipes (PRD-917) and 14 volumes (PRD-1028).
+    expect(vfx).toHaveLength(60);
     expect(vfx.every((e) => e.kind === "story")).toBe(true);
     expect(vfx.find((e) => e.id === "vfx:createHealingAura")?.name).toBe("Healing Aura");
+    expect(vfx.find((e) => e.id === "vfx:createLavaFlow")?.name).toBe("Lava Flow");
     const story = await get(
       `../@id/virtual:tn-asset-library/story/${encodeURIComponent("vfx:createFire")}.js`,
     );

@@ -161,6 +161,10 @@ export class ExhaustEffect extends VolumeEffect {
     this.update(0);
   }
 
+  get reach(): number {
+    return this.#mesh.scale.y;
+  }
+
   /** Change the throttle, the palette or the ambient pressure while the effect runs. */
   set(settings: IExhaustSettings): this {
     const amount = finite(settings.amount ?? this.#amount, "amount", 0, 2);
@@ -456,7 +460,7 @@ export function createAfterburner(overrides: IExhaustOverrides = {}): ExhaustEff
 /**
  * A methane and oxygen rocket exhaust: a long cyan core with short hot knots. `pressure` widens the
  * jet from sea level to altitude, and `groundY` stops it at a launch pad.
- * @situation a modern rocket launch, a booster landing burn or a lander engine
+ * @situation a rocket engine exhaust plume at launch, a booster landing burn or a lander engine
  * @situation a blue rocket flame that widens while the ship climbs
  * @constraint The stock plume is 7.6 m long. Use `size` to fit the nozzle. Rotate the object to aim it.
  * @constraint `ctx.add(jet)` drives the clock. Without `ctx`, call `jet.update(seconds)` each frame.

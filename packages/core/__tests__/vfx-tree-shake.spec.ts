@@ -11,22 +11,46 @@ function layerIds(recipe: (position: presets.ArchiveVec3) => presets.ArchiveLaye
   return recipe([0, 0, 0]).map((layer) => layer.id.replace(/-\d+$/u, ""));
 }
 
+function bundle(symbol: string): string {
+  const result = buildSync({
+    stdin: {
+      contents: `export { ${symbol} } from ${JSON.stringify(VFX_ENTRY)};`,
+      resolveDir: path.dirname(VFX_ENTRY),
+      loader: "ts",
+    },
+    bundle: true,
+    external: ["three", "three/*"],
+    format: "esm",
+    platform: "neutral",
+    treeShaking: true,
+    write: false,
+  });
+  return result.outputFiles[0]?.text ?? "";
+}
+
+/** One class or kernel that only that volume family needs. */
+const VOLUME_MARKS = {
+  createWoodFire: "FuelField",
+  createAfterburner: "ExhaustEffect",
+  createLavaFlow: "ChannelBed",
+  createPyroclasticFlow: "AshField",
+  createSpreadingFire: "FireSpread",
+};
+
 describe("@threenative/core/vfx tree shaking", () => {
+  it("keeps the volumes out of a particle effect, and each volume family out of the others", () => {
+    const particles = bundle("createHealingAura");
+    for (const mark of Object.values(VOLUME_MARKS)) expect(particles).not.toContain(mark);
+    const lava = bundle("createLavaFlow");
+    expect(lava).toContain("ChannelBed");
+    for (const mark of ["FuelField", "ExhaustEffect", "AshField", "FireSpread"])
+      expect(lava).not.toContain(mark);
+    for (const [symbol, mark] of Object.entries(VOLUME_MARKS))
+      expect(bundle(symbol)).toContain(mark);
+  });
+
   it("ships only the imported effect's recipe", () => {
-    const result = buildSync({
-      stdin: {
-        contents: `export { createHealingAura } from ${JSON.stringify(VFX_ENTRY)};`,
-        resolveDir: path.dirname(VFX_ENTRY),
-        loader: "ts",
-      },
-      bundle: true,
-      external: ["three", "three/*"],
-      format: "esm",
-      platform: "neutral",
-      treeShaking: true,
-      write: false,
-    });
-    const output = result.outputFiles[0]?.text ?? "";
+    const output = bundle("createHealingAura");
     for (const id of layerIds(presets.healingAuraLayers)) expect(output).toContain(id);
 
     const others = Object.entries(presets).filter(

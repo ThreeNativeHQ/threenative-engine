@@ -193,6 +193,13 @@ export class FlameEffect extends VolumeEffect {
     this.update(0);
   }
 
+  get reach(): number {
+    let reach = 0;
+    for (const { x, y, z, height } of this.#banks.slice(0, this.#count))
+      reach = Math.max(reach, height + Math.hypot(x, y, z));
+    return reach;
+  }
+
   get portCount(): number {
     return this.#count;
   }

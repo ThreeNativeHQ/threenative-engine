@@ -155,6 +155,10 @@ export class SpreadingFireEffect extends VolumeEffect {
     this.update(0);
   }
 
+  get reach(): number {
+    return Math.max(this.front.columns, this.front.rows) * this.front.cellSize;
+  }
+
   /** Change the strength, the palette, the weather or the speed of the spread. */
   set(settings: ISpreadingFireSettings): this {
     const rate = finite(settings.rate ?? this.#rate, "rate", 0, 12);
@@ -285,7 +289,7 @@ export class SpreadingFireEffect extends VolumeEffect {
  * Fire that spreads over a ground grid: volumetric flames on the burning cells, three lights that follow
  * them, and wind, slope, moisture and rain that steer the front.
  * @situation a forest fire, a burning wheat field or a city block that burns down during play
- * @situation a fire that the player fights with water or stops with a firebreak
+ * @situation a blaze that water puts out or a firebreak stops
  * @constraint Nothing burns until the game calls `fire.front.ignite(x, z, radius)`.
  * @constraint The grid is in metres, centred on the effect. `size` scales the flames, not the grid.
  * @constraint It draws the flames and lights only. Read `fire.front.smoke` and add `createSmoke` layers for the plume.
