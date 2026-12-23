@@ -3595,7 +3595,7 @@ void mainPassRecordsChangedBlocks() {
     std::array<shader::StandardMaterial, 80> materials;  // one each, so no batch holds two in one draw
     std::vector<DrawItem> items(materials.size());
     for (std::size_t i = 0; i < items.size(); ++i) {
-        materials[i].color = {double(i % 3 == 0), double(i % 3 == 1), double(i % 3 == 2)};
+        materials[i].color = {float(i % 3 == 0), float(i % 3 == 1), float(i % 3 == 2)};
         items[i].key = items[i].id = i + 1;
         items[i].kind = MaterialKind::Basic;
         items[i].positions = &small->positions; items[i].indices = &small->indices;
