@@ -4,6 +4,7 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { build } from "esbuild";
 import { describe, expect, it } from "vitest";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 
@@ -35,6 +36,23 @@ describe("core package build", () => {
     // The volumes are a port, so their MIT text travels with them.
     expect(files).toContain("src/vfx/volumes/LICENSE-FireyJS.txt");
     expect(existsSync("packages/core/src/vfx/volumes/LICENSE-FireyJS.txt")).toBe(true);
+  });
+
+  it("should keep the marks in dist that let a game shed unused code", async () => {
+    const result = await build({
+      stdin: {
+        contents: `export { createFire } from "./vfx/index.js";`,
+        resolveDir: path.resolve("packages/core/dist"),
+      },
+      bundle: true,
+      format: "esm",
+      packages: "external",
+      treeShaking: true,
+      write: false,
+    });
+    const text = result.outputFiles[0]?.text ?? "";
+    expect(text).toContain("createFire");
+    expect(text).not.toContain("strontium");
   });
 
   it("should bundle a usable import-meta declaration for the hot subpath", async () => {

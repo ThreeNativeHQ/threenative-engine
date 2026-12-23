@@ -66,7 +66,6 @@ export class SpreadingFireEffect extends VolumeEffect {
   }[];
   readonly #block: Int32Array;
   readonly #best: { cell: Int32Array; score: Float32Array };
-  #amount: number;
   #rate: number;
   #rain: number;
   #wind: Vec2;
@@ -74,6 +73,7 @@ export class SpreadingFireEffect extends VolumeEffect {
   /** Heat at time zero, for a reset, and at the last cut, for a relight. */
   readonly #first: Float32Array;
   readonly #cut: Float32Array;
+  #drawn: readonly IFirePort[] = [];
 
   constructor(name: string, overrides: ISpreadingFireOverrides) {
     super(name, overrides);
@@ -90,7 +90,6 @@ export class SpreadingFireEffect extends VolumeEffect {
         `TN_VFX_VOLUME: capacity must be an integer from 1 to 4096, got ${limit}.`,
       );
     const capacity = Math.min(limit, cells);
-    this.#amount = finite(overrides.amount ?? 1, "amount", 0, 2);
     this.#rate = finite(overrides.rate ?? 1, "rate", 0, 12);
     this.#rain = finite(overrides.rain ?? 0, "rain", 0, 1);
     this.#wind = vector(overrides.wind ?? [1.6, 0.18], 2, "wind");
@@ -141,7 +140,7 @@ export class SpreadingFireEffect extends VolumeEffect {
       },
       {
         seed: this.seed,
-        amount: this.#amount,
+        amount: overrides.amount ?? 1,
         color: this.tint,
         palette,
         ports: [],
@@ -169,7 +168,6 @@ export class SpreadingFireEffect extends VolumeEffect {
     const rate = finite(settings.rate ?? this.#rate, "rate", 0, 12);
     const rain = finite(settings.rain ?? this.#rain, "rain", 0, 1);
     this.#fire.set(settings);
-    this.#amount = settings.amount ?? this.#amount;
     this.#wind = settings.wind ?? this.#wind;
     this.#rate = rate;
     this.#rain = rain;
@@ -188,10 +186,12 @@ export class SpreadingFireEffect extends VolumeEffect {
       front.step(Math.min(left, 120), weather);
     this.#at = seconds;
     const ports = this.#ports(seconds);
-    this.#fire.setPorts(ports);
-    this.#fire.update(seconds);
     this.active = ports.length;
-    this.#shine(ports, seconds);
+    // After a cut the last flames stay in place while their own envelope takes them down.
+    if (this.lit) this.#drawn = ports;
+    this.#fire.setPorts(this.#drawn);
+    this.#fire.update(seconds);
+    this.#shine(this.#drawn, seconds);
   }
 
   protected switched(lit: boolean): void {
@@ -199,7 +199,9 @@ export class SpreadingFireEffect extends VolumeEffect {
     if (!lit) {
       this.#cut.set(heat);
       this.front.extinguish();
+      this.#fire.extinguish();
     } else if (!this.lit) {
+      this.#fire.ignite();
       // The burning cells take their heat again, beside any fire that the game lit since.
       for (const [i, value] of this.#cut.entries()) heat[i] = Math.max(heat[i] as number, value);
     }
@@ -211,6 +213,8 @@ export class SpreadingFireEffect extends VolumeEffect {
       if (this.lit) this.front.heat.set(this.#first);
     }
     this.#at = 0;
+    this.#drawn = [];
+    if (this.lit) this.#fire.reset();
   }
 
   protected release(): void {
@@ -295,7 +299,7 @@ export class SpreadingFireEffect extends VolumeEffect {
         h *
         h *
         Math.min(1.59, mass) *
-        this.#amount *
+        this.#fire.power *
         (7 + 0.52 * Math.sin(5.2 * seconds + k * 4.7));
       if (mass > 0.00001) lamp.position.set(sum[0] / mass, sum[1] / mass, sum[2] / mass);
     }

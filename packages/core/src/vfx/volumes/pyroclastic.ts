@@ -126,6 +126,7 @@ export class PyroclasticEffect extends VolumeEffect {
   /** Seconds when the flow left the vent, moved on by each pause in the supply, and of the last cut. */
   #start = 0;
   #stopped = Number.POSITIVE_INFINITY;
+  #relit = 0;
   #clock = 0;
 
   constructor(name: string, overrides: IPyroclasticOverrides) {
@@ -187,6 +188,8 @@ export class PyroclasticEffect extends VolumeEffect {
   }
 
   protected advance(seconds: number): void {
+    // A relight moved the start. Before it, the flow shows its first run again.
+    if (seconds < this.#relit) this.restart();
     this.#air.begin(seconds, ...this.#wind);
     this.#clock = this.#ran(seconds);
     const t = this.#clock / this.#duration;
@@ -217,7 +220,10 @@ export class PyroclasticEffect extends VolumeEffect {
   protected switched(lit: boolean, seconds: number): void {
     // A finished flow starts again from the vent.
     const ran = this.#ran(seconds);
-    if (lit) this.#start = seconds - (ran < this.#duration ? ran : 0);
+    if (lit) {
+      this.#start = seconds - (ran < this.#duration ? ran : 0);
+      this.#relit = seconds;
+    }
     this.#stopped = lit ? Number.POSITIVE_INFINITY : seconds;
   }
 
@@ -226,7 +232,7 @@ export class PyroclasticEffect extends VolumeEffect {
   }
 
   protected restart(): void {
-    this.#start = 0;
+    this.#start = this.#relit = 0;
     this.#stopped = Number.POSITIVE_INFINITY;
   }
 

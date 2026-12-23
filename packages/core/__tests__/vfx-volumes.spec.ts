@@ -524,6 +524,35 @@ describe("volumetric effects under odd clocks and input", () => {
     expect(ash.update(9).power).toBe(0);
   });
 
+  it("shows the ash flow as it was after a relight and a seek back", () => {
+    const ash = keep(vfx.createPyroclasticFlow({ quality: "low" }));
+    const at = ash.update(2).progress;
+    ash.update(3).extinguish().update(8).ignite().update(9).update(2);
+    expect(ash.progress).toBeCloseTo(at, 9);
+    ash.reset().update(20).ignite().update(21).update(2);
+    expect(ash.progress).toBeCloseTo(at, 9);
+  });
+
+  it("lets a spreading fire die down after a cut", () => {
+    const fire = keep(vfx.createSpreadingFire({ quality: "low" }));
+    const flames = meshOf(fire.children[0] as Volume);
+    const glow = () => Math.max(...fire.lights.map((light) => light.intensity));
+    fire.front.ignite(0, 0, 3);
+    fire.update(4);
+    const full = glow();
+    fire.extinguish().update(4.2);
+    expect(flames.visible).toBe(true);
+    expect(glow()).toBeGreaterThan(0);
+    expect(glow()).toBeLessThan(full);
+    fire.update(5);
+    expect(flames.visible).toBe(false);
+    expect(glow()).toBe(0);
+    fire.ignite().update(6);
+    expect(flames.visible).toBe(true);
+    fire.extinguish().update(1);
+    expect(flames.visible).toBe(false);
+  });
+
   it("names a palette that has no colours", () => {
     const bad = { edge: [1, 0, 0], body: [Number.NaN, 0, 0], core: [1, 1, 1], light: 0xffffff };
     for (const make of [vfx.createWoodFire, vfx.createAfterburner, vfx.createSpreadingFire]) {
