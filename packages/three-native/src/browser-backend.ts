@@ -1967,8 +1967,17 @@ export function defineBrowserClasses(
             isStorageBufferAttribute?: boolean;
             isStorageInstancedBufferAttribute?: boolean;
           };
-          if (!flags.isStorageBufferAttribute && !flags.isStorageInstancedBufferAttribute)
+          if (
+            !flags.isStorageBufferAttribute &&
+            !flags.isStorageInstancedBufferAttribute &&
+            !pending.has(this)
+          ) {
+            // This read makes the next engine call send the whole array, so the census counts it as a crossing.
+            // ponytail: one crossing whatever the array's size; weigh it by bytes if a large array read a few
+            // times a frame ever goes unnamed.
+            if (meter.counting) meter.record("get", refOf(this), "array");
             pending.add(this);
+          }
           return entry.array;
         },
       });

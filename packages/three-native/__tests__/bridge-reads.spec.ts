@@ -451,6 +451,69 @@ describe("the bridge census", () => {
     expect(bridgeWarnings()).toHaveLength(1);
   });
 
+  /** Frames that read a vertex array `reads` times, with an engine call after each read or only after the last. */
+  function arrayFrames(reads: number, callBetween: boolean) {
+    const clock = { ms: 0 };
+    vi.spyOn(performance, "now").mockImplementation(() => clock.ms);
+    const warnings: string[] = [];
+    vi.spyOn(console, "warn").mockImplementation((line: unknown) => {
+      warnings.push(String(line));
+    });
+    const engine = sceneRuntime(clock);
+    let sends = 0;
+    engine.runtime.attributeArray = () => new Float32Array(9);
+    engine.runtime.attributeWrite = () => {
+      sends += 1;
+    };
+    const { classes, collect } = defineBrowserClasses(registry, engine.runtime, catalog);
+    const Attribute = classes.BufferAttribute as unknown as new (
+      array: Float32Array,
+      itemSize: number,
+    ) => { array: Float32Array };
+    const Geometry = classes.BufferGeometry as unknown as new () => {
+      computeBoundingSphere(): void;
+    };
+    const ground = new Attribute(new Float32Array(9), 3);
+    const geometry = new Geometry();
+    const groundHeight = () => {
+      for (let read = 0; read < reads; read++) {
+        if (ground.array.length !== 9) throw new Error("bad");
+        if (callBetween) geometry.computeBoundingSphere();
+      }
+      geometry.computeBoundingSphere();
+    };
+    const total = WARMUP_FRAMES + WINDOW_FRAMES * 2;
+    for (let frame = 0; frame < total; frame++) {
+      collect();
+      groundHeight();
+      clock.ms += 16;
+    }
+    return {
+      sendsPerFrame: sends / total,
+      warnings: warnings.filter((line) => line.startsWith(BRIDGE_WARNING_MARKER)),
+    };
+  }
+
+  it("names an array read that sends the whole array again, and its caller", () => {
+    // A ground lookup read `position.array` for every foot and particle: a plain load in three.js, and here one
+    // whole-array send at the next engine call, as the reader may have edited it.
+    const { warnings, sendsPerFrame } = arrayFrames(500, true);
+    expect(sendsPerFrame).toBeGreaterThan(499);
+    expect(warnings.length).toBeGreaterThan(0);
+    const verdict = JSON.parse((warnings[0] as string).slice(BRIDGE_WARNING_MARKER.length + 1)) as {
+      top: { name: string; redundant: number; caller: string }[];
+    };
+    expect(verdict.top[0]?.name).toBe("get BufferAttribute.array");
+    expect(verdict.top[0]?.redundant).toBe(499);
+    expect(verdict.top[0]?.caller).toContain("groundHeight");
+  });
+
+  it("stays silent on array reads that share one send", () => {
+    const { warnings, sendsPerFrame } = arrayFrames(500, false);
+    expect(sendsPerFrame).toBeLessThan(2);
+    expect(warnings).toEqual([]);
+  });
+
   it("leaves the playtest observer's reads out, which no player run makes", () => {
     // Hosted CI's adventure `puzzle` run failed on 45,920 redundant reads, led by the playtest
     // sample's own scene walk (countMaterials, Box3.setFromObject) inside the census frame.

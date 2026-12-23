@@ -6,8 +6,7 @@ description: Measure ThreeNative frame budgets and report platform evidence with
 # ThreeNative performance evidence
 
 Pool objects; load static GLBs via `ctx.assets.model()`; Unexecuted platforms stay unverified. `TN_FRAME_BUDGET` reports `fps`, `hostGap`, `update`, `render`, `overlay`,
-`residual` and per-pass draws and triangles. `defineGame({ frameBudget: false })` silences
-output, never measurement.
+`residual` and per-pass draws and triangles. Slow web `update`: `TN_BRIDGE_WARNING` names the caller.
 
 ## When the scene is the problem
 
