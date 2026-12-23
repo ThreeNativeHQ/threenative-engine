@@ -21,6 +21,7 @@ import {
   localEye,
   random,
   smooth,
+  typed,
   volumeSampler,
 } from "./flow.js";
 import { ChannelBed, type IBedPoint, type IVent, type LavaBed, PoolBed } from "./lava-beds.js";
@@ -211,31 +212,33 @@ export class LavaEffect extends VolumeEffect {
     type F = Node<"float">;
     type V3 = Node<"vec3">;
     type V4 = Node<"vec4">;
-    const point = varying(vec4(positionGeometry, attribute("lavaSkin", "float"))) as unknown as V4;
-    const band = varying(attribute("lavaBand", "vec4")) as unknown as V4;
+    const point = typed<V4>(varying(vec4(positionGeometry, attribute("lavaSkin", "float"))));
+    const band = typed<V4>(varying(attribute("lavaBand", "vec4")));
     const eye = localEye();
     const flowAt = volumeSampler(this.#flowMap.map);
     this.#material.fragmentNode = Fn(() =>
       vec4(
         kernel({
-          point: point.xyz as unknown as V3,
+          point: typed<V3>(point.xyz),
           skin: point.w,
           stream: band.x,
           across: band.y,
-          slope: band.zw as unknown as Node<"vec2">,
-          clock: this.#clock as unknown as F,
-          warmth: this.#warmth as unknown as F,
-          liquid: this.#liquid as unknown as F,
-          crust: this.#crust as unknown as F,
-          salt: uniform(salt) as unknown as F,
-          scale: uniform(this.size) as unknown as F,
-          eye: select(
-            eye.w.greaterThan(0.5),
-            eye.xyz,
-            point.xyz.add(eye.xyz.normalize().mul(20 * this.size)),
-          ) as unknown as V3,
-          tint: uniform(this.tint) as unknown as V3,
-          jets: uniform(bed.jets) as unknown as V4,
+          slope: typed<Node<"vec2">>(band.zw),
+          clock: typed<F>(this.#clock),
+          warmth: typed<F>(this.#warmth),
+          liquid: typed<F>(this.#liquid),
+          crust: typed<F>(this.#crust),
+          salt: typed<F>(uniform(salt)),
+          scale: typed<F>(uniform(this.size)),
+          eye: typed<V3>(
+            select(
+              eye.w.greaterThan(0.5),
+              eye.xyz,
+              point.xyz.add(eye.xyz.normalize().mul(20 * this.size)),
+            ),
+          ),
+          tint: typed<V3>(uniform(this.tint)),
+          jets: typed<V4>(uniform(bed.jets)),
           flowAt,
         }),
         1,

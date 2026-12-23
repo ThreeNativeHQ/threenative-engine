@@ -33,7 +33,9 @@
     "patches",
     "capabilities.json",
     "README.md",
-    "src/**/*.ts"
+    "src/**/*.ts",
+    "!src/vfx/**",
+    "!src/spells/ultra/**"
   ],
   "main": "./dist/index.js",
   "module": "./dist/index.js",

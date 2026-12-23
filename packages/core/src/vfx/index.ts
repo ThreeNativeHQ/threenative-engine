@@ -679,7 +679,7 @@ export type {
   IWoodFireOverrides,
 } from "./volumes/flames.js";
 export type { IFirePort, IFlameOverrides, IFlameSettings } from "./volumes/flame.js";
-export type { FlameEffect } from "./volumes/flame.js";
+export { FlameEffect } from "./volumes/flame.js";
 export {
   createFireJet,
   createGasBurner,
@@ -689,15 +689,16 @@ export {
   createWoodFire,
 } from "./volumes/flames.js";
 export { FIRE_PALETTES } from "./volumes/palettes.js";
-export type { ExhaustEffect, IExhaustOverrides, IExhaustSettings } from "./volumes/exhaust.js";
+export type { IExhaustOverrides, IExhaustSettings } from "./volumes/exhaust.js";
 export {
+  ExhaustEffect,
   createAfterburner,
   createHallThruster,
   createMethaloxExhaust,
   createVacuumPlume,
 } from "./volumes/exhaust.js";
-export type { ILavaContact, ILavaOverrides, ILavaSettings, LavaEffect } from "./volumes/lava.js";
-export { createLavaFlow, createMagmaPool } from "./volumes/lava.js";
+export type { ILavaContact, ILavaOverrides, ILavaSettings } from "./volumes/lava.js";
+export { LavaEffect, createLavaFlow, createMagmaPool } from "./volumes/lava.js";
 export type {
   FireSpreadField,
   IFireSpreadOptions,
@@ -715,12 +716,10 @@ export { ThermalBody, ThermalStrip, sampleThermalColor } from "./volumes/thermal
 export type {
   IPyroclasticOverrides,
   IPyroclasticSettings,
-  PyroclasticEffect,
 } from "./volumes/pyroclastic.js";
-export { createPyroclasticFlow } from "./volumes/pyroclastic.js";
+export { PyroclasticEffect, createPyroclasticFlow } from "./volumes/pyroclastic.js";
 export type {
   ISpreadingFireOverrides,
   ISpreadingFireSettings,
-  SpreadingFireEffect,
 } from "./volumes/spreading-fire.js";
-export { createSpreadingFire } from "./volumes/spreading-fire.js";
+export { SpreadingFireEffect, createSpreadingFire } from "./volumes/spreading-fire.js";

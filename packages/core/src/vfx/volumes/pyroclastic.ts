@@ -16,6 +16,7 @@ import {
   localEye,
   random,
   smooth,
+  typed,
   vector,
   volumeSampler,
 } from "./flow.js";
@@ -405,60 +406,61 @@ export class PyroclasticEffect extends VolumeEffect {
   #shade(slices: number): void {
     const eye = localEye();
     const middle = vec3(0, 0.5, 0).mul(eye.w);
-    const { p, ray: step } = facingSlices(
-      eye.xyz.sub(middle) as unknown as V3,
-      eye.w as unknown as F,
-    );
+    const { p, ray: step } = facingSlices(typed<V3>(eye.xyz.sub(middle)), typed<F>(eye.w));
     this.#material.positionNode = p as never;
-    const point = varying(p) as unknown as V3;
-    const view = varying(step) as unknown as V3;
+    const point = typed<V3>(varying(p));
+    const view = typed<V3>(varying(step));
     const flowAt = volumeSampler(this.#relief);
     const fuelAt = volumeSampler(this.#field.texture);
     const rgb = (value: readonly [number, number, number]) =>
-      vec3(...tinted(value, this.tint)) as unknown as V3;
+      typed<V3>(vec3(...tinted(value, this.tint)));
     const { clock, power, span, head, offset, heading } = this.#uniforms;
-    this.#material.fragmentNode = Fn(() => {
-      const ray = view.toVar();
-      const opticalStep = ray
-        .length()
-        .min(1.73)
-        .mul(7 / (slices * SAMPLES))
-        .toVar();
-      const integrated = vec3(0).toVar();
-      const opacity = float(0).toVar();
-      Loop(SAMPLES, ({ i }) => {
-        const along = float(i as unknown as Node<"int">)
-          .add(0.5)
-          .div(SAMPLES)
-          .sub(0.5);
-        const cell = point.add(ray.div(slices).mul(along)).toVar();
-        If(
-          cell.y.lessThan(0).or(cell.y.greaterThan(1)).or(cell.xz.dot(cell.xz).greaterThan(0.512)),
-          () => {
-            Continue();
-          },
-        );
-        const { pigment, alpha } = ashCloud({
-          cell,
-          span,
-          head,
-          offset,
-          heading,
-          ray,
-          opticalStep,
-          clock,
-          power,
-          edge: rgb(GRAY.edge),
-          body: rgb(GRAY.body),
-          core: rgb(GRAY.core),
-          flowAt,
-          fuelAt,
-        } as unknown as Parameters<typeof ashCloud>[0]);
-        integrated.assign(mix(integrated, pigment, alpha));
-        opacity.addAssign(opacity.oneMinus().mul(alpha));
-      });
-      return vec4(integrated.div(opacity.max(0.00001)), opacity);
-    })() as unknown as V4 as never;
+    this.#material.fragmentNode = typed<V4>(
+      Fn(() => {
+        const ray = view.toVar();
+        const opticalStep = ray
+          .length()
+          .min(1.73)
+          .mul(7 / (slices * SAMPLES))
+          .toVar();
+        const integrated = vec3(0).toVar();
+        const opacity = float(0).toVar();
+        Loop(SAMPLES, ({ i }) => {
+          const along = float(typed<Node<"int">>(i)).add(0.5).div(SAMPLES).sub(0.5);
+          const cell = point.add(ray.div(slices).mul(along)).toVar();
+          If(
+            cell.y
+              .lessThan(0)
+              .or(cell.y.greaterThan(1))
+              .or(cell.xz.dot(cell.xz).greaterThan(0.512)),
+            () => {
+              Continue();
+            },
+          );
+          const { pigment, alpha } = ashCloud(
+            typed<Parameters<typeof ashCloud>[0]>({
+              cell,
+              span,
+              head,
+              offset,
+              heading,
+              ray,
+              opticalStep,
+              clock,
+              power,
+              edge: rgb(GRAY.edge),
+              body: rgb(GRAY.body),
+              core: rgb(GRAY.core),
+              flowAt,
+              fuelAt,
+            }),
+          );
+          integrated.assign(mix(integrated, pigment, alpha));
+          opacity.addAssign(opacity.oneMinus().mul(alpha));
+        });
+        return vec4(integrated.div(opacity.max(0.00001)), opacity);
+      })(),
+    ) as never;
   }
 }
 

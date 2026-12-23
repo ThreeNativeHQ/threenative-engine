@@ -32,7 +32,7 @@ import {
 import { MeshBasicNodeMaterial, type Node } from "three/webgpu";
 import type { Rgb } from "./effect.js";
 import { type FlameKernel, type IFlameScope, flameTransfer } from "./flame-kernels.js";
-import { acquireFlow, localEye, volumeSampler } from "./flow.js";
+import { acquireFlow, localEye, typed, volumeSampler } from "./flow.js";
 import type { FuelField } from "./fuel-field.js";
 
 type F = Node<"float">;
@@ -177,9 +177,9 @@ export class FlameVolume {
   }
 
   #shade(options: IFlameVolumeOptions): void {
-    const port = attribute("port", "vec4") as unknown as V4;
-    const extent = attribute("extent", "vec4") as unknown as V4;
-    const lean = attribute("lean", "vec4") as unknown as V4;
+    const port = typed<V4>(attribute("port", "vec4"));
+    const extent = typed<V4>(attribute("extent", "vec4"));
+    const lean = typed<V4>(attribute("lean", "vec4"));
     // The eye in the unit cube of each port, with the wind shear undone. Ports of one draw can be
     // seen from different sides, as in a street or a gas ring.
     const eye = localEye();
@@ -191,9 +191,9 @@ export class FlameVolume {
     this.#material.positionNode = port.xyz
       .add(p.mul(extent.xyz))
       .add(shift.mul(p.y.mul(extent.y))) as never;
-    const point = varying(vec4(p, step1.x)) as unknown as V4;
-    const detail = varying(vec4(port.w, extent.w, step1.y, step1.z)) as unknown as V4;
-    const tilt = varying(lean.xy) as unknown as Node<"vec2">;
+    const point = typed<V4>(varying(vec4(p, step1.x)));
+    const detail = typed<V4>(varying(vec4(port.w, extent.w, step1.y, step1.z)));
+    const tilt = typed<Node<"vec2">>(varying(lean.xy));
     this.#material.fragmentNode = this.#march(options, point, detail, tilt) as never;
   }
 
@@ -206,84 +206,88 @@ export class FlameVolume {
     const optical = options.extinction / (slices * samples);
     const blueTint = options.wick
       ? (tint: V3, heat: F, blue: F) =>
-          mix(
-            tint.mul(mix(vec3(1), vec3(0.978, 1.067, 1.23), this.stock.mul(heat))),
-            vec3(0.027, 0.37, 2.79),
-            blue,
-          ) as unknown as V3
-      : (tint: V3, _heat: F, blue: F) => mix(tint, vec3(0.051, 0.22, 1.76), blue) as unknown as V3;
-    return Fn(() => {
-      const ray = vec3(point.w, detail.zw).toVar();
-      const opticalStep = ray.length().min(1.73).mul(optical).toVar();
-      const direction = ray.div(slices).toVar();
-      const integrated = vec3(0).toVar();
-      const opacity = float(0).toVar();
-      const previous = vec4(0).toVar();
-      Loop(integrate ? samples + 1 : samples, ({ i }) => {
-        const index = i as unknown as Node<"int">;
-        const along = float(index)
-          .add(integrate ? 0 : 0.5)
-          .div(samples)
-          .sub(0.5);
-        const cell = point.xyz.add(direction.mul(along)).toVar();
-        if (!integrate)
-          If(
-            cell.y
-              .lessThan(0)
-              .or(cell.y.greaterThan(1))
-              .or(cell.xz.dot(cell.xz).greaterThan(0.272)),
-            () => {
-              Continue();
-            },
-          );
-        const h = cell.y.toVar();
-        const xz = cell.xz.mul(2).toVar();
-        if (options.bends) xz.subAssign(this.bend.mul(h.mul(h.oneMinus())));
-        const history = floor(detail.x.div(128)).mul(step(1.5, layers)).toVar();
-        const phase = detail.x.sub(history.mul(128)).toVar();
-        const power = detail.y.mul(this.power).clamp(0, 2).toVar();
-        const lift = h.div(power.sqrt().mul(0.68).add(0.32)).clamp(0, 1.3).toVar();
-        const scope = {
-          h,
-          xz,
-          phase,
-          power,
-          t: this.clock.add(phase).toVar(),
-          v: lift,
-          offset: phase.mul(0.061).toVar(),
-          history,
-          heat: float(0).toVar(),
-          density: float(0).toVar(),
-          flow: float(0).toVar(),
-          blue: float(0).toVar(),
-          veil: float(0).toVar(),
-          shell: float(0).toVar(),
-          clock: this.clock,
-          style: this.style,
-          wind: this.wind,
-          feed: this.feed,
-          layers,
-          margin,
-          base: this.base,
-          tip: this.tip,
-          edge: this.#edge,
-          body: this.#body,
-          core: this.#core,
-          tilt: vec2(tilt),
-          ray,
-          opticalStep,
-          previous,
-          index,
-          flowAt,
-          fuelAt,
-        } as unknown as IFlameScope;
-        kernel(scope);
-        const { alpha, radiance } = flameTransfer(scope, blueTint);
-        integrated.assign(mix(integrated, radiance, alpha));
-        opacity.addAssign(opacity.oneMinus().mul(alpha));
-      });
-      return vec4(integrated.div(opacity.max(0.00001)), opacity);
-    })() as unknown as V4;
+          typed<V3>(
+            mix(
+              tint.mul(mix(vec3(1), vec3(0.978, 1.067, 1.23), this.stock.mul(heat))),
+              vec3(0.027, 0.37, 2.79),
+              blue,
+            ),
+          )
+      : (tint: V3, _heat: F, blue: F) => typed<V3>(mix(tint, vec3(0.051, 0.22, 1.76), blue));
+    return typed<V4>(
+      Fn(() => {
+        const ray = vec3(point.w, detail.zw).toVar();
+        const opticalStep = ray.length().min(1.73).mul(optical).toVar();
+        const direction = ray.div(slices).toVar();
+        const integrated = vec3(0).toVar();
+        const opacity = float(0).toVar();
+        const previous = vec4(0).toVar();
+        Loop(integrate ? samples + 1 : samples, ({ i }) => {
+          const index = typed<Node<"int">>(i);
+          const along = float(index)
+            .add(integrate ? 0 : 0.5)
+            .div(samples)
+            .sub(0.5);
+          const cell = point.xyz.add(direction.mul(along)).toVar();
+          if (!integrate)
+            If(
+              cell.y
+                .lessThan(0)
+                .or(cell.y.greaterThan(1))
+                .or(cell.xz.dot(cell.xz).greaterThan(0.272)),
+              () => {
+                Continue();
+              },
+            );
+          const h = cell.y.toVar();
+          const xz = cell.xz.mul(2).toVar();
+          if (options.bends) xz.subAssign(this.bend.mul(h.mul(h.oneMinus())));
+          const history = floor(detail.x.div(128)).mul(step(1.5, layers)).toVar();
+          const phase = detail.x.sub(history.mul(128)).toVar();
+          const power = detail.y.mul(this.power).clamp(0, 2).toVar();
+          const lift = h.div(power.sqrt().mul(0.68).add(0.32)).clamp(0, 1.3).toVar();
+          const scope = typed<IFlameScope>({
+            h,
+            xz,
+            phase,
+            power,
+            t: this.clock.add(phase).toVar(),
+            v: lift,
+            offset: phase.mul(0.061).toVar(),
+            history,
+            heat: float(0).toVar(),
+            density: float(0).toVar(),
+            flow: float(0).toVar(),
+            blue: float(0).toVar(),
+            veil: float(0).toVar(),
+            shell: float(0).toVar(),
+            clock: this.clock,
+            style: this.style,
+            wind: this.wind,
+            feed: this.feed,
+            layers,
+            margin,
+            base: this.base,
+            tip: this.tip,
+            edge: this.#edge,
+            body: this.#body,
+            core: this.#core,
+            tilt: vec2(tilt),
+            ray,
+            opticalStep,
+            previous,
+            index,
+            flowAt,
+            fuelAt,
+          });
+          kernel(scope);
+          const { alpha, radiance } = flameTransfer(scope, blueTint);
+          integrated.assign(mix(integrated, radiance, alpha));
+          opacity.addAssign(opacity.oneMinus().mul(alpha));
+        });
+        return vec4(integrated.div(opacity.max(0.00001)), opacity);
+      })(),
+    );
   }
 }
 
@@ -293,7 +297,7 @@ export class FlameVolume {
  * step between two slices.
  */
 export function facingSlices(eye: V3, w: F): { readonly p: V3; readonly ray: V3 } {
-  const v = positionGeometry as unknown as V3;
+  const v = typed<V3>(positionGeometry);
   const a = eye.abs();
   const major = a.x.max(a.y).max(a.z);
   const q = select(
@@ -309,7 +313,7 @@ export function facingSlices(eye: V3, w: F): { readonly p: V3; readonly ray: V3 
     .sub(q.mul(w))
     .div(major.sub(v.z.mul(w)).abs().max(0.0001))
     .clamp(-2, 2);
-  return { p: q.add(vec3(0, 0.5, 0)) as unknown as V3, ray: ray as unknown as V3 };
+  return { p: typed<V3>(q.add(vec3(0, 0.5, 0))), ray: typed<V3>(ray) };
 }
 
 export function sliceGeometry(count: number): InstancedBufferGeometry {

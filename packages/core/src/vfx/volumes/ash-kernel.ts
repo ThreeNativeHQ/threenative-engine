@@ -1,6 +1,7 @@
 // Ported from FireyJS src/flame-field.js @93a4c30 (MIT, Copyright (c) 2026 Max Liebscher and FireyJS contributors). GLSL transliterated to TSL.
 import { If, float, mix, smoothstep, vec3, vec4 } from "three/tsl";
 import type { Node } from "three/webgpu";
+import { typed } from "./flow.js";
 
 type F = Node<"float">;
 type V3 = Node<"vec3">;
@@ -151,5 +152,5 @@ export function ashCloud(k: IAshScope): { readonly pigment: V3; readonly alpha: 
     );
   });
   const alpha = dust.negate().mul(thickness).mul(1.74).mul(k.power).exp().oneMinus();
-  return { pigment, alpha: alpha as unknown as F };
+  return { pigment, alpha: typed<F>(alpha) };
 }

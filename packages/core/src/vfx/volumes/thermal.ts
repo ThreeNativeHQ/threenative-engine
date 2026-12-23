@@ -1,5 +1,5 @@
 // Ported from FireyJS src/thermal.js @93a4c30 (MIT, Copyright (c) 2026 Max Liebscher and FireyJS contributors).
-import { choice, clamp, finite, lerp, smooth } from "./flow.js";
+import { choice, clamp, finite, lerp, smooth, typed } from "./flow.js";
 
 /**
  * Materials that `ThermalBody` and `ThermalStrip` know. Wood chars and burns, wax melts and burns,
@@ -327,7 +327,7 @@ export function sampleThermalColor<T extends { [index: number]: number } = numbe
   material: ThermalMaterial,
   heat: number,
   temper = 0,
-  out: T = [0, 0, 0] as unknown as T,
+  out: T = typed<T>([0, 0, 0]),
 ): T {
   choice(material, MODELS, "thermal material");
   return thermalColor(

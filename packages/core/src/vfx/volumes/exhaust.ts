@@ -42,6 +42,7 @@ import {
   localEye,
   random,
   smooth,
+  typed,
   volumeSampler,
 } from "./flow.js";
 import { FIRE_PALETTES } from "./palettes.js";
@@ -237,7 +238,7 @@ export class ExhaustEffect extends VolumeEffect {
   }
 
   #shade(kernel: ExhaustKernel, steps: number, groundY: number | undefined): void {
-    const v = positionGeometry as unknown as V3;
+    const v = typed<V3>(positionGeometry);
     const eye = localEye();
     const toPoint = v.mul(eye.w).sub(eye.xyz);
     const from = v.sub(toPoint).abs();
@@ -245,146 +246,149 @@ export class ExhaustEffect extends VolumeEffect {
     // With the eye inside, only the far faces draw. Move them forward on the same rays, so an opaque
     // faceplate does not hide all the gas in front of it.
     this.#material.positionNode = select(inside, v.mul(0.19).add(eye.xyz.mul(0.81)), v) as never;
-    const point = varying(v.add(vec3(0, 0.5, 0))) as unknown as V3;
-    const ray = varying(vec4(toPoint, eye.w)) as unknown as V4;
+    const point = typed<V3>(varying(v.add(vec3(0, 0.5, 0))));
+    const ray = typed<V4>(varying(vec4(toPoint, eye.w)));
     // Signed world height of a sample above the floor: dot(ground.xyz, sample) + ground.w.
     const rows = [0, 1, 2, 3].map((i) => column(modelWorldMatrix, i).y);
     const [gx, gy, gz, gw] = rows as [F, F, F, F];
     const ground =
       groundY === undefined
         ? undefined
-        : (varying(vec4(gx, gy, gz, gw.sub(gy.mul(0.5)).sub(groundY))) as unknown as V4);
+        : typed<V4>(varying(vec4(gx, gy, gz, gw.sub(gy.mul(0.5)).sub(groundY))));
     this.#material.fragmentNode = this.#march(kernel, steps, point, ray, ground) as never;
   }
 
   #march(kernel: ExhaustKernel, steps: number, point: V3, detail: V4, ground?: V4): V4 {
     const flowAt = volumeSampler(this.#flow.map);
     const phase = float(random(this.seed)() * 37 * 0.034);
-    return Fn(() => {
-      const ray = detail.xyz.normalize().toVar();
-      const origin = point.toVar();
-      const eye = origin.sub(detail.xyz).toVar();
-      const reach = eye
-        .sub(vec3(0, 0.5, 0))
-        .abs()
-        .toVar();
-      If(detail.w.greaterThan(0.5).and(reach.x.max(reach.y).max(reach.z).lessThan(0.5)), () => {
-        origin.assign(eye);
-      });
-      const b = vec3(0.5, 1, 0.5).sub(origin).toVar();
-      const d = step(vec3(0), ray).toVar();
-      const hit = d
-        .mul(b)
-        .add(d.oneMinus().mul(b.oneMinus()))
-        .div(ray.abs().max(0.0000001))
-        .toVar();
-      const span = hit.x.min(hit.y).min(hit.z).max(0).toVar();
-      if (ground) clipToGround(origin, ray, span, ground);
-      const throttle = this.#throttle.clamp(0, 1.35).toVar();
-      const pressure = this.#pressure;
-      const stretch = throttle.sqrt().mul(0.865).add(0.135).toVar();
-      clipToJet(origin, ray, span, stretch, pressure as unknown as F);
-      const integral = vec3(0).toVar();
-      const transmit = float(1).toVar();
-      If(span.greaterThan(0.00003), () => {
-        const alive = smoothstep(0, 0.11, throttle);
-        const flicker = this.#chamber.x.mul(0.056).add(0.964).add(this.#chamber.y.mul(0.172));
-        // Samples move towards the hot exit, where the mean free path is shortest. The Jacobian keeps
-        // the total optical path intact from every side.
-        const nearExit = origin.y.min(origin.y.add(span.mul(ray.y)));
-        const skew = ray.y
-          .mul(1.34)
-          .mul(span)
-          .div(stretch)
-          .clamp(-0.78, 0.78)
-          .mul(smoothstep(0, 0.32, nearExit.div(stretch)).oneMinus())
+    return typed<V4>(
+      Fn(() => {
+        const ray = detail.xyz.normalize().toVar();
+        const origin = point.toVar();
+        const eye = origin.sub(detail.xyz).toVar();
+        const reach = eye
+          .sub(vec3(0, 0.5, 0))
+          .abs()
           .toVar();
-        const absorption = alive.mul(5.6).mul(throttle.mul(0.8).add(0.31)).toVar();
-        Loop(steps, ({ i }) => {
-          const node = float(i as unknown as Node<"int">)
-            .add(0.5)
-            .div(steps)
+        If(detail.w.greaterThan(0.5).and(reach.x.max(reach.y).max(reach.z).lessThan(0.5)), () => {
+          origin.assign(eye);
+        });
+        const b = vec3(0.5, 1, 0.5).sub(origin).toVar();
+        const d = step(vec3(0), ray).toVar();
+        const hit = d
+          .mul(b)
+          .add(d.oneMinus().mul(b.oneMinus()))
+          .div(ray.abs().max(0.0000001))
+          .toVar();
+        const span = hit.x.min(hit.y).min(hit.z).max(0).toVar();
+        if (ground) clipToGround(origin, ray, span, ground);
+        const throttle = this.#throttle.clamp(0, 1.35).toVar();
+        const pressure = this.#pressure;
+        const stretch = throttle.sqrt().mul(0.865).add(0.135).toVar();
+        clipToJet(origin, ray, span, stretch, typed<F>(pressure));
+        const integral = vec3(0).toVar();
+        const transmit = float(1).toVar();
+        If(span.greaterThan(0.00003), () => {
+          const alive = smoothstep(0, 0.11, throttle);
+          const flicker = this.#chamber.x.mul(0.056).add(0.964).add(this.#chamber.y.mul(0.172));
+          // Samples move towards the hot exit, where the mean free path is shortest. The Jacobian keeps
+          // the total optical path intact from every side.
+          const nearExit = origin.y.min(origin.y.add(span.mul(ray.y)));
+          const skew = ray.y
+            .mul(1.34)
+            .mul(span)
+            .div(stretch)
+            .clamp(-0.78, 0.78)
+            .mul(smoothstep(0, 0.32, nearExit.div(stretch)).oneMinus())
             .toVar();
-          const segment = span
-            .div(steps)
-            .mul(skew.mul(node.mul(2).sub(1)).add(1))
-            .toVar();
-          const at = origin
-            .add(ray.mul(node.mul(skew.mul(node.oneMinus()).oneMinus()).mul(span)))
-            .toVar();
-          const y = at.y.div(stretch).toVar();
-          const p = at.xz.mul(2).toVar();
-          const radius = p.length().toVar();
-          If(y.greaterThanEqual(1).or(radius.greaterThanEqual(1)), () => {
-            Continue();
-          });
-          const gate = smoothstep(0.61, 1, y)
-            .oneMinus()
-            .mul(smoothstep(0.78, 0.999, radius).oneMinus())
-            .toVar();
-          if (ground)
-            gate.mulAssign(smoothstep(0, 0.164 * this.size, ground.xyz.dot(at).add(ground.w)));
-          const coord = vec3(
-            p.x.mul(0.62).add(phase),
-            y.mul(1.24).sub(this.#clock.mul(0.814)),
-            p.y.mul(0.62),
-          ).toVar();
-          const shear = flowAt(coord.mul(0.71)).sub(0.5).toVar();
-          const vortices = flowAt(coord.mul(1.94).add(shear.zxy.mul(0.26)))
-            .sub(0.5)
-            .toVar();
-          const detailEddy = flowAt(coord.mul(4.43).add(vortices.xyz.mul(0.128)))
-            .sub(0.5)
-            .toVar();
-          const scope = {
-            p,
-            radius,
-            y,
-            ray,
-            segment,
-            stretch,
-            throttle,
-            phase,
-            t: this.#clock,
-            shear,
-            vortices,
-            detailEddy,
-            noise: shear.y.mul(0.62).add(vortices.z.mul(0.32)).add(detailEddy.y.mul(0.19)).toVar(),
-            gate,
-            pressure,
-            natural: this.#natural,
-            swell: this.#chamber.x,
-            surge: this.#chamber.y,
-            edge: this.#edge,
-            body: this.#body,
-            core: this.#core,
-            density: float(0).toVar(),
-            energy: float(0).toVar(),
-            shock: float(0).toVar(),
-            skirt: float(0).toVar(),
-            aperture: float(0).toVar(),
-            tint: vec3(0).toVar(),
-            flowAt,
-          } as unknown as IExhaustScope;
-          kernel(scope);
-          const alpha = absorption
-            .mul(segment)
-            .negate()
-            .mul(scope.density)
-            .exp()
-            .oneMinus()
-            .toVar();
-          const color = scope.tint.mul(throttle.mul(0.71).add(0.33)).mul(flicker);
-          integral.addAssign(color.mul(transmit.mul(alpha)));
-          transmit.mulAssign(alpha.oneMinus());
-          If(transmit.lessThan(0.004), () => {
-            Break();
+          const absorption = alive.mul(5.6).mul(throttle.mul(0.8).add(0.31)).toVar();
+          Loop(steps, ({ i }) => {
+            const node = float(typed<Node<"int">>(i)).add(0.5).div(steps).toVar();
+            const segment = span
+              .div(steps)
+              .mul(skew.mul(node.mul(2).sub(1)).add(1))
+              .toVar();
+            const at = origin
+              .add(ray.mul(node.mul(skew.mul(node.oneMinus()).oneMinus()).mul(span)))
+              .toVar();
+            const y = at.y.div(stretch).toVar();
+            const p = at.xz.mul(2).toVar();
+            const radius = p.length().toVar();
+            If(y.greaterThanEqual(1).or(radius.greaterThanEqual(1)), () => {
+              Continue();
+            });
+            const gate = smoothstep(0.61, 1, y)
+              .oneMinus()
+              .mul(smoothstep(0.78, 0.999, radius).oneMinus())
+              .toVar();
+            if (ground)
+              gate.mulAssign(smoothstep(0, 0.164 * this.size, ground.xyz.dot(at).add(ground.w)));
+            const coord = vec3(
+              p.x.mul(0.62).add(phase),
+              y.mul(1.24).sub(this.#clock.mul(0.814)),
+              p.y.mul(0.62),
+            ).toVar();
+            const shear = flowAt(coord.mul(0.71)).sub(0.5).toVar();
+            const vortices = flowAt(coord.mul(1.94).add(shear.zxy.mul(0.26)))
+              .sub(0.5)
+              .toVar();
+            const detailEddy = flowAt(coord.mul(4.43).add(vortices.xyz.mul(0.128)))
+              .sub(0.5)
+              .toVar();
+            const scope = typed<IExhaustScope>({
+              p,
+              radius,
+              y,
+              ray,
+              segment,
+              stretch,
+              throttle,
+              phase,
+              t: this.#clock,
+              shear,
+              vortices,
+              detailEddy,
+              noise: shear.y
+                .mul(0.62)
+                .add(vortices.z.mul(0.32))
+                .add(detailEddy.y.mul(0.19))
+                .toVar(),
+              gate,
+              pressure,
+              natural: this.#natural,
+              swell: this.#chamber.x,
+              surge: this.#chamber.y,
+              edge: this.#edge,
+              body: this.#body,
+              core: this.#core,
+              density: float(0).toVar(),
+              energy: float(0).toVar(),
+              shock: float(0).toVar(),
+              skirt: float(0).toVar(),
+              aperture: float(0).toVar(),
+              tint: vec3(0).toVar(),
+              flowAt,
+            });
+            kernel(scope);
+            const alpha = absorption
+              .mul(segment)
+              .negate()
+              .mul(scope.density)
+              .exp()
+              .oneMinus()
+              .toVar();
+            const color = scope.tint.mul(throttle.mul(0.71).add(0.33)).mul(flicker);
+            integral.addAssign(color.mul(transmit.mul(alpha)));
+            transmit.mulAssign(alpha.oneMinus());
+            If(transmit.lessThan(0.004), () => {
+              Break();
+            });
           });
         });
-      });
-      const opacity = transmit.oneMinus();
-      return vec4(integral.div(opacity.max(0.0001)), opacity);
-    })() as unknown as V4;
+        const opacity = transmit.oneMinus();
+        return vec4(integral.div(opacity.max(0.0001)), opacity);
+      })(),
+    );
   }
 }
 

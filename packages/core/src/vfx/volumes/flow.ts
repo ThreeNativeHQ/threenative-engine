@@ -14,6 +14,9 @@ import {
 import type { Node } from "three/webgpu";
 
 export const { clamp, lerp } = MathUtils;
+/** Name the type of a TSL expression: three's typings widen swizzles, `varying` and `uniform`. */
+export const typed = <T>(node: unknown): T => node as T;
+
 export const TAU = Math.PI * 2;
 
 export function smooth(a: number, b: number, x: number): number {
@@ -265,7 +268,7 @@ export function acquireFlow(): { readonly map: Data3DTexture; release(): void } 
 /** One binding for the map; each call samples it at level 0, which a loop needs. */
 export function volumeSampler(map: Data3DTexture): (p: Node<"vec3">) => Node<"vec4"> {
   const bound = texture3D(map);
-  return (p) => bound.sample(p).level(float(0)) as unknown as Node<"vec4">;
+  return (p) => typed<Node<"vec4">>(bound.sample(p).level(float(0)));
 }
 
 /** Live owners of the shared map, for a leak test. */
@@ -283,5 +286,5 @@ export function localEye(): Node<"vec4"> {
   const orthographic = column(cameraProjectionMatrix, 3).w;
   const axis = column(cameraWorldMatrix, 2).xyz;
   const world = vec4(mix(cameraPosition, axis, orthographic), orthographic.oneMinus());
-  return inverse(modelWorldMatrix).mul(world) as unknown as Node<"vec4">;
+  return typed<Node<"vec4">>(inverse(modelWorldMatrix).mul(world));
 }

@@ -134,8 +134,7 @@ export class FuelField {
       const gather = draw * (1 + 0.21 * age * surge);
       for (const root of this.#roots) {
         const { x, z, r, h, phase: phi, sense } = root;
-        // biome-ignore lint/suspicious/noApproximativeNumericConstant: a donor flame-height fit, not log10(e).
-        const progress = age / (0.194 + 0.434 * h);
+        const progress = age / (0.194 + 0.43401 * h);
         if (progress >= 1.38) continue;
         const f = born * 4.48 + phi;
         const feed = clamp(

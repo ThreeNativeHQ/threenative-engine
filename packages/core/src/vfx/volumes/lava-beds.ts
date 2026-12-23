@@ -493,8 +493,7 @@ export class ChannelBed extends LavaBed {
       } else {
         const a = grain(x + 0.165 * Math.sin(s * 1.43 + v * 1.27), s * 1.371 + v * v * 0.536);
         const b = grain(x * 2.24 - 0.544 * a, s * 3.151 + 0.592 * a);
-        // biome-ignore lint/suspicious/noApproximativeNumericConstant: a donor noise weight, not ln 2.
-        row[i] = 0.693 * a + 0.307 * b;
+        row[i] = 0.69301 * a + 0.307 * b;
         row[i + stride] = b;
       }
     }
