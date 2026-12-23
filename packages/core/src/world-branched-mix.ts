@@ -28,7 +28,7 @@ export function branchedMix(a: Node<"vec4">, b: Node<"vec4">, weight: Node<"floa
       out.assign(mix(out, b, share));
     });
     return out;
-  })() as unknown as Node<"vec4">;
+  })();
 }
 
 /** A projection that adds less than this share is not read: half a step of an 8-bit screen at most. */
@@ -66,5 +66,5 @@ export function triplanarMix(
       out.addAssign(z.mul(share.z));
     });
     return out;
-  })() as unknown as Node<"vec4">;
+  })();
 }
