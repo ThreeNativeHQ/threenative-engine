@@ -1,6 +1,6 @@
 {
   "schemaVersion": "0.1.0",
-  "threeVersion": "0.187.0",
+  "threeVersion": "0.188.0",
   "policy": {
     "renderer": "three/webgpu WebGPURenderer",
     "noCustomCppRenderer": true,
@@ -2272,8 +2272,8 @@
       "category": "rendering",
       "status": "implemented",
       "scene": "conformance/scenes/shared/virtual-shadow-first-frame.js",
-      "tolerance": { "pixelMismatchRatio": 0.03, "perceptualDeltaE": 3.0 },
-      "reason": "Tolerance 0.03, measured on the CI replica (SwiftShader Chrome vs lavapipe desktop): 2.17% of pixels differ, a 101/100 one-level band on the floor (desktop darker) and 11 sphere-silhouette pixels in mirrored pairs (rasterization tie).",
+      "tolerance": { "pixelMismatchRatio": 0.04, "perceptualDeltaE": 3.0 },
+      "reason": "Tolerance 0.04, measured in CI on three r188 (SwiftShader Chrome vs lavapipe desktop, equal in two runs): 3.48% of pixels differ by one level, the 101/100 band on the floor plus a new 102/101 band from r188's ambient reflection, and delta E is 0.015. It was 2.17% on r187.",
       "browserRecipe": "webgpu",
       "captureFrames": 2,
       "nativeFrames": 300,
@@ -2313,7 +2313,8 @@
       "category": "webgpu-tsl",
       "status": "implemented",
       "scene": "conformance/scenes/shared/realistic-ocean.js",
-      "tolerance": { "pixelMismatchRatio": 0.1, "perceptualDeltaE": 9.0 },
+      "tolerance": { "pixelMismatchRatio": 0.12, "perceptualDeltaE": 9.0 },
+      "reason": "Tolerance 0.12, measured in CI on three r188 (SwiftShader Chrome vs lavapipe desktop, equal in two runs): 10.75% of pixels differ, 0.62% by more than two levels, and delta E is 0.082. On r187 9.16% differed and 1.53% by more than two levels: r188's ambient reflection adds one-level rounding and hides the larger differences.",
       "androidReadyTimeoutMs": 120000,
       "desktopGate": true,
       "required": true

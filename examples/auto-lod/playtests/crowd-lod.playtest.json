@@ -1,0 +1,95 @@
+{
+  "name": "crowd-lod",
+  "schemaVersion": 1,
+  "subject": "256 mannequin-combat rigs receding to 120 m draw at least four baked levels and at most 40% of the LOD0 arm's 3,518,464 triangles; Space swaps in the LOD0 arm and back",
+  "target": "web",
+  "viewport": {
+    "width": 1280,
+    "height": 720
+  },
+  "warmupFrames": 90,
+  "artifacts": {
+    "screenshots": true,
+    "console": true
+  },
+  "steps": [
+    {
+      "label": "chain-levels",
+      "timeoutMs": 30000,
+      "waitForResource": {
+        "id": "GameState",
+        "path": "levels",
+        "gte": 4
+      }
+    },
+    {
+      "label": "chain-at-most-40-percent",
+      "timeoutMs": 30000,
+      "waitForResource": {
+        "id": "GameState",
+        "path": "crowdTriangles",
+        "lte": 1407385
+      },
+      "screenshot": "chain-arm"
+    },
+    {
+      "kind": "input",
+      "label": "swap-to-full",
+      "press": "Space",
+      "release": true,
+      "holdTicks": 2
+    },
+    {
+      "label": "full-arm",
+      "timeoutMs": 30000,
+      "waitForResource": {
+        "id": "GameState",
+        "path": "crowdTriangles",
+        "equals": 3518464
+      },
+      "screenshot": "full-arm"
+    },
+    {
+      "kind": "input",
+      "label": "swap-to-chain",
+      "press": "Space",
+      "release": true,
+      "holdTicks": 2
+    },
+    {
+      "label": "chain-again",
+      "timeoutMs": 30000,
+      "waitForResource": {
+        "id": "GameState",
+        "path": "levels",
+        "gte": 4
+      }
+    }
+  ],
+  "assert": {
+    "resources": [
+      {
+        "id": "GameState",
+        "path": "crowdTriangles",
+        "lte": 1407385,
+        "gte": 1
+      },
+      {
+        "id": "GameState",
+        "path": "fullTriangles",
+        "equals": 3518464,
+        "allowTrivial": "The LOD0 arm's size is fixed by the asset; it is the denominator of the 40% bound."
+      },
+      {
+        "id": "GameState",
+        "path": "levels",
+        "gte": 4
+      }
+    ],
+    "diagnostics": {
+      "noConsoleErrors": true,
+      "noNetworkErrors": true,
+      "runtimeReady": true
+    }
+  }
+}

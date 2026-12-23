@@ -365,8 +365,9 @@ struct DirtyPrimitive {
 struct CameraState {
     Matrix matrixWorldInverse{};
     // The camera's own world matrix: three transforms a view-space reflection direction by it
-    // (cameraWorldMatrix) for environment radiance.
-    Matrix matrixWorld{};
+    // (cameraWorldMatrix) for environment, ambient and hemisphere radiance. Identity until set: zeros would make
+    // every lit pixel normalize(0).
+    Matrix matrixWorld{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     // In three's WebGPUCoordinateSystem (clip z 0..1): WebGPURenderer.render switches a camera to it
     // and recomputes projectionMatrix, so the render database does the same before it fills this.
     Matrix projectionMatrix{};

@@ -262,7 +262,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         set_tests_properties(native_engine_traa_projection_reference PROPERTIES LABELS "native-engine")
     endif()
     target_compile_definitions(tn-native-engine-renderer-test PRIVATE
-        TN_GOLDENS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../three-native/tests/compatibility/goldens/0.187.0")
+        TN_GOLDENS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../three-native/tests/compatibility/goldens/0.188.0")
 
     # The fixture driver with a GPU: it answers render fixtures' `render` lines (PRD-514).
     add_executable(tn-native-engine-render-driver EXCLUDE_FROM_ALL tests/native-engine/fixture/render_main.cpp)
@@ -341,6 +341,8 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     set_tests_properties(native_engine_update_scaling PROPERTIES LABELS "tn-perf" TIMEOUT 300)
 
     tn_native_engine_test(tn-native-engine-render-database-test tests/native-engine/render_database_test.cpp
+        native_engine_cloned_rigs_share_one_reach_scan=cloned_rigs_share_one_reach_scan
+        native_engine_hidden_precache_shares_shadow_lod_chains=hidden_precache_shares_shadow_lod_chains
         native_engine_virtual_shadow_page_jobs=virtual_shadow_page_jobs
         native_engine_virtual_shadow_pages_instance_skinned_casters=virtual_shadow_pages_instance_skinned_casters
         native_engine_mover_pages_keep_entering_skinned_casters=mover_pages_keep_entering_skinned_casters
@@ -491,7 +493,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     # The skinned cases drive the player's SkinnedCrowd scene.
     target_link_libraries(tn-native-engine-render-database-test PRIVATE tn_engine_renderer tn_host_services tn_engine_player tn_engine_batch)
     target_compile_definitions(tn-native-engine-render-database-test PRIVATE
-        TN_GOLDENS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../three-native/tests/compatibility/goldens/0.187.0"
+        TN_GOLDENS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../three-native/tests/compatibility/goldens/0.188.0"
         TN_NATIVE_LIT_OUT="${CMAKE_CURRENT_BINARY_DIR}/native-lit-render.rgba")
     # PRD-634: the sun filter's edge widens with the caster gap as the browser's penumbraUv model says.
     tn_native_engine_test(tn-native-engine-vsm-source-angle-test tests/native-engine/vsm/vsm_source_angle_gpu_test.cpp

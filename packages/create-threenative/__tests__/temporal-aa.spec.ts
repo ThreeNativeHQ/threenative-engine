@@ -1,4 +1,5 @@
 import { type Color, PerspectiveCamera, Scene, Vector2 } from "three";
+import TRAANode from "three/addons/tsl/display/TRAANode.js";
 import { context, mrt, output, pass, rtt, velocity } from "three/tsl";
 import type { Node, NodeFrame, RenderTarget, Texture, TextureNode } from "three/webgpu";
 import { WGSLNodeBuilder } from "three/webgpu";
@@ -18,6 +19,37 @@ import {
 import { createTemporalDepthRejection } from "../templates/starter/src/render/temporalResolveDepth.js";
 
 afterEach(() => vi.restoreAllMocks());
+
+// Three 0.188 jitters by premultiplying the projection, not through `camera.view`: the lattice is
+// the raster TRAANode's own `setViewOffset` last received, live until its `clearViewOffset`.
+const latticeRasters = new WeakMap<object, { width: number; height: number }>();
+// TRAANode's types omit its view-offset pair.
+const traaPrototype = TRAANode.prototype as unknown as {
+  setViewOffset(this: object, width: number, height: number): void;
+};
+const upstreamSetViewOffset = traaPrototype.setViewOffset;
+traaPrototype.setViewOffset = function (width, height) {
+  latticeRasters.set(this, { width, height });
+  upstreamSetViewOffset.call(this, width, height);
+};
+function lattice(node: object) {
+  const raster = latticeRasters.get(node);
+  return raster !== undefined && Reflect.get(node, "_viewOffsetEnabled") === true
+    ? { enabled: true, fullWidth: raster.width, fullHeight: raster.height }
+    : null;
+}
+/** The input-pixel offset the jitter applied, from the perspective projection's third column:
+ * `T * P` adds `-tx` and `-ty` there, and `camera.setViewOffset` shifts by `-2x/w` and `2y/h`. */
+function drawnJitter(
+  camera: PerspectiveCamera,
+  unjittered: PerspectiveCamera,
+  w: number,
+  h: number,
+) {
+  const jittered = camera.projectionMatrix.elements;
+  const original = unjittered.projectionMatrix.elements;
+  return new Vector2(((jittered[8] - original[8]) * w) / 2, (-(jittered[9] - original[9]) * h) / 2);
+}
 
 describe("current producer input ownership", () => {
   it("resets the next successful temporal frame after its wrapped input draw failed before temporal update", () => {
@@ -585,11 +617,13 @@ describe("opt-in temporal AA", () => {
     // it sets before the scene pass draws is the one that pass renders on.
     expect(pipeline.context.onBeforePipelineCallbacks?.at(-1)).toBeTypeOf("function");
     runBefore();
-    expect(camera.view?.enabled).toBe(true);
-    expect(camera.view?.fullWidth).toBe(INPUT.width);
-    expect(camera.view?.fullHeight).toBe(INPUT.height);
+    expect(lattice(temporal.node)).toEqual({
+      enabled: true,
+      fullWidth: INPUT.width,
+      fullHeight: INPUT.height,
+    });
     temporal.node.updateBefore(frame);
-    expect(camera.view?.fullWidth).toBe(INPUT.width);
+    expect(lattice(temporal.node)?.fullWidth).toBe(INPUT.width);
     expect(node._resolveRenderTarget.width).toBe(DISPLAY.width);
     expect(node._historyRenderTarget.height).toBe(DISPLAY.height);
     temporal.dispose();
@@ -605,11 +639,9 @@ describe("opt-in temporal AA", () => {
     // runs after this callback, so the target still carries the raster it last rendered into.
     stub.setDisplay(1280, 480);
     runBefore();
-    expect(camera.view?.enabled).toBe(true);
-    expect(camera.view?.fullWidth).toBe(853);
-    expect(camera.view?.fullHeight).toBe(320);
+    expect(lattice(temporal.node)).toEqual({ enabled: true, fullWidth: 853, fullHeight: 320 });
     // The target still holds the raster the pass last rendered into, which is not this frame's.
-    expect(scenePass.renderTarget.height).not.toBe(camera.view?.fullHeight);
+    expect(scenePass.renderTarget.height).not.toBe(lattice(temporal.node)?.fullHeight);
     temporal.dispose();
     scenePass.dispose();
   });
@@ -630,9 +662,11 @@ describe("opt-in temporal AA", () => {
     };
     runBefore();
     // The lattice is the raster the scene pass is about to render, one input texel wide.
-    expect(camera.view?.enabled).toBe(true);
-    expect(camera.view?.fullWidth).toBe(scenePass.renderTarget.width);
-    expect(camera.view?.fullHeight).toBe(scenePass.renderTarget.height);
+    expect(lattice(temporal.node)).toEqual({
+      enabled: true,
+      fullWidth: scenePass.renderTarget.width,
+      fullHeight: scenePass.renderTarget.height,
+    });
     expect(camera.aspect).toBe(authored);
     temporal.node.updateBefore(frame);
     runAfter();
@@ -911,13 +945,20 @@ describe("opt-in temporal AA", () => {
       });
       try {
         f.runBefore();
-        expect(f.camera.view).toMatchObject({ enabled: true, fullWidth: 853, fullHeight: 480 });
+        expect(lattice(f.temporal.node)).toEqual({
+          enabled: true,
+          fullWidth: 853,
+          fullHeight: 480,
+        });
         f.temporal.node.updateBefore(f.frame);
         expect(f.temporal.report()).toMatchObject({ inputWidth: 853, inputHeight: 480 });
         f.runAfter();
         f.stub.setDisplay(1280, 480);
         f.runBefore();
-        expect(f.camera.view).toMatchObject({ fullWidth: 853, fullHeight: automatic ? 320 : 480 });
+        expect(lattice(f.temporal.node)).toMatchObject({
+          fullWidth: 853,
+          fullHeight: automatic ? 320 : 480,
+        });
         // The automatic target still has last frame's size before its update; a stale-size fix fails.
         expect(colour?.renderTarget?.height).toBe(480);
         f.runAfter();
@@ -1194,7 +1235,7 @@ describe("opt-in temporal AA", () => {
       renderPipeline: true,
     });
     runBefore();
-    expect(camera.view?.enabled).toBe(true);
+    expect(lattice(temporal.node)?.enabled).toBe(true);
     temporal.dispose();
     expect(pipeline.context.onBeforePipelineCallbacks).toEqual([]);
     expect(pipeline.context.onAfterPipelineCallbacks).toEqual([]);
@@ -1220,6 +1261,7 @@ describe("input jitter belongs to the same frame as saved depth", () => {
       _cameraProjectionMatrixInverse: { value: { equals(other: unknown): boolean } };
     };
     try {
+      const unjittered = camera.clone();
       const firstInputProjection = camera.projectionMatrixInverse.clone();
       // First lazy setup installs the hook after that frame's onBefore boundary. Its input has
       // already drawn without jitter; temporal.draw's late sync only prepares a later draw.
@@ -1231,12 +1273,9 @@ describe("input jitter belongs to the same frame as saved depth", () => {
       );
       runAfter();
       runBefore();
-      const view = camera.view;
-      expect(view?.enabled).toBe(true);
-      const actualInputJitter = new Vector2(
-        (view?.offsetX ?? 0) / INPUT.width,
-        (view?.offsetY ?? 0) / INPUT.height,
-      );
+      expect(lattice(temporal.node)?.enabled).toBe(true);
+      const drawn = drawnJitter(camera, unjittered, INPUT.width, INPUT.height);
+      const actualInputJitter = new Vector2(drawn.x / INPUT.width, drawn.y / INPUT.height);
       const nextInputProjection = camera.projectionMatrixInverse.clone();
       temporal.node.updateBefore(frame);
       expect(internals._previousJitterUV.value.toArray()).toEqual([0, 0]);
@@ -1259,14 +1298,17 @@ describe("reconstruction uses the input camera that actually drew", () => {
       renderPipeline: true,
     });
     try {
-      expect(camera.view?.enabled ?? false).toBe(false);
+      expect(lattice(temporal.node)).toBeNull();
+      const unjittered = camera.clone();
       temporal.node.updateBefore(frame);
       expect(temporal.jitterOffset.value.toArray()).toEqual([0, 0]);
       runAfter();
       runBefore();
-      const drawn = new Vector2(camera.view?.offsetX ?? 0, camera.view?.offsetY ?? 0);
+      const drawn = drawnJitter(camera, unjittered, INPUT.width, INPUT.height);
+      expect(drawn.length()).toBeGreaterThan(0);
       temporal.node.updateBefore(frame);
-      expect(temporal.jitterOffset.value.toArray()).toEqual(drawn.toArray());
+      expect(temporal.jitterOffset.value.x).toBeCloseTo(drawn.x, 9);
+      expect(temporal.jitterOffset.value.y).toBeCloseTo(drawn.y, 9);
     } finally {
       temporal.dispose();
       scenePass.dispose();
@@ -1350,8 +1392,10 @@ describe("generated temporal detail controls", () => {
     const composite = temporal.add(0.1);
     const result = sharpen.build(composite, chain) as Node;
     const textures = new Set<Node>();
+    // r188 samples an RTT through clones of it; each clone names its base, the texture it reads.
     result.traverse((node) => {
-      if ("isRTTNode" in node && node.isRTTNode === true) textures.add(node);
+      if ("isRTTNode" in node && node.isRTTNode === true)
+        textures.add((node as unknown as { getBase(): Node }).getBase());
     });
     expect(textures).toEqual(new Set([temporal]));
     source.dispose?.();

@@ -18,7 +18,7 @@ npx @threenative/playtest doctor --text
 
 `playwright` is the optional peer the runner launches, and `doctor` names the fix for each missing
 piece, including that Chromium download. The bridge subpath is typed against the `three` range this
-package declares as a peer (0.187.x), so a game on another version still runs but shows a peer
+package declares as a peer (0.188.x), so a game on another version still runs but shows a peer
 warning.
 
 ## Create the starter files

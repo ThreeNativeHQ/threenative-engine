@@ -236,8 +236,8 @@ function generate(out,entry,fast,{churn,paths,link}) {
   click(): void { if (!this.disabled) this.onclick?.(); }
   querySelector(_selector: string): HTMLCanvasElement | null { return new HTMLCanvasElement(); }
   querySelectorAll(_selector: string): HTMLCanvasElement[] { return []; }
-  addEventListener(_type: string, _listener: EventListener): void {}
-  removeEventListener(_type: string, _listener: EventListener): void {}
+  addEventListener(_type: string, _listener: (event: Event) => void): void {}
+  removeEventListener(_type: string, _listener: (event: Event) => void): void {}
   requestPointerLock(): Promise<void> | void {}`);
       }
       if (bindings.includes(anchor) && !bindings.includes("ellipse(aX: number")) {
@@ -686,7 +686,8 @@ if (censusRun) {
       writeFileSync(join(need("SPIKE_OUT"), "census-run.log"), `${r.stdout}\n${r.stderr}`);
       console.log(`TN_SCRIPTW_CENSUS_RUN frames ${reached}/${censusFrames} exit ${r.status ?? r.signal} log ${join(need("SPIKE_OUT"), "census-run.log")}`);
       for (const h of runHoles(`${r.stdout}\n${r.stderr}`, { status: r.status, signal: r.signal, error: r.error, expected: censusFrames, reached }))
-        census.hole(h.stage, h.code, h.where, h.detail);
+        if (h.conditional) conditionalHoles.push(h);
+        else census.hole(h.stage, h.code, h.where, h.detail);
     }
   } else if (hud) {
     const { validateHudBuild } = await import("./package.mjs");

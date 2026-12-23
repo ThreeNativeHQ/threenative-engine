@@ -211,6 +211,18 @@ void raycastPosedSkin() {
         std::printf("posed skin raycast (%s): %zu hits\n", brute ? "brute" : "tree", hits.size());
         CHECK(hits.size() == 1);
     }
+    // r188 turns the hit's normal with the bones: a quarter turn about y shows the stored +z normal as +x.
+    std::vector<double> normals;
+    for (int v = 0; v < 48; ++v) normals.insert(normals.end(), {0, 0, 1});
+    geometry->setAttribute("normal", BufferAttribute::fromFloats(normals, 3));
+    mesh.material->side = Side::Double;
+    bone->position.set(0, 0, 0);
+    bone->rotation.set(0, 1.5707963267948966, 0);
+    mesh.updateMatrixWorld(true);
+    mesh.skeleton->update();
+    const auto turned = Raycaster({5, 0, 0.5}, {-1, 0, 0}).intersectObject(mesh, false);
+    CHECK(turned.size() == 1 && turned[0].normal);
+    if (turned.size() == 1 && turned[0].normal) CHECK(turned[0].normal->x == 1 && std::abs(turned[0].normal->z) < 1e-12);
 }
 
 // PRD-878: a skeleton's pose version moves when a bone's local transform is written, by any writer, and

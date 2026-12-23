@@ -557,9 +557,20 @@ export class ProjectionMirror {
    * transform, so a rig scaled unevenly or mirrored keeps its own draw with that reason named.
    */
   #applySkinnedGroups(plan: IProjectionProjectPlan): void {
+    // Every departure before any arrival: rigs that trade detail levels in one frame would otherwise
+    // find the batch they join still full of the rigs leaving it, and overflow to their own draws.
     for (let index = 0; index < plan.skinnedGroupCount; index += 1) {
       const group = plan.skinnedGroups[index] as IProjectionBatchGroup;
       const batch = this.#ensureSkinned(group);
+      for (let member = 0; member < group.memberCount; member += 1) {
+        const rig = group.members[member] as SkinnedMesh;
+        const previous = this.#state.get(rig);
+        if (previous !== undefined && previous.batch !== batch) this.#release(rig);
+      }
+    }
+    for (let index = 0; index < plan.skinnedGroupCount; index += 1) {
+      const group = plan.skinnedGroups[index] as IProjectionBatchGroup;
+      const batch = this.#skinnedBatches.get(group);
       batch?.begin();
       for (let member = 0; member < group.memberCount; member += 1) {
         const rig = group.members[member] as SkinnedMesh;
@@ -596,8 +607,6 @@ export class ProjectionMirror {
   }
 
   #claimSkinned(batch: SkinnedBatch, rig: SkinnedMesh): number | undefined {
-    const previous = this.#state.get(rig);
-    if (previous !== undefined && previous.batch !== batch) this.#release(rig);
     this.#releaseProxy(rig);
     const known = batch.instances.has(rig);
     const slot = batch.claim(rig);

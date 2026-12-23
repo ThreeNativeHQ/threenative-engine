@@ -36,6 +36,10 @@ What already ships (inspected 2026-10-26):
 - The PRD-744 doctor line estimates the reveal at 20 Mbit/s and gates nothing (`packages/playtest/src/runner/sceneOverview.ts:386-410`).
 - PRD-456 (distant world cell proxies) owns far-cell HLOD. This PRD owns the **first-visit** coarse tier and the boot byte budget, and reuses PRD-456's cooked proxy when it lands.
 
+### Forest kit bytes, cut by PRD-1027 (2026-12-22)
+
+The Strata forest downloads 28.1 MB instead of 54.0 MB before the reveal at 20 Mbit/s: props out of every spawn view's reach load later, the relief data is smaller and the sky image is 1k. Transfer fell from 22.4 to 12.4 s on the Debian laptop ([PRD-1027](../performance/PRD-1027-three-biggest-frame-and-load-levers.md)). This PRD's Wildwood boxes stay open.
+
 ### Unreal reference (UE 5.8.3 source at `~/projects/UnrealEngine`)
 
 - A cell's HLOD is visible while the cell is not: registration sets `SetVisibility(enabled && !cellVisible)`. `UE 5.8.3: Engine/Source/Runtime/Engine/Private/WorldPartition/HLOD/HLODRuntimeSubsystem.cpp:462-466`.

@@ -1382,7 +1382,7 @@ void registerTextureBindings(Registry& classes) {
         if (options.kind == Value::Kind::Record)
             for (const auto& [key, value] : options.fields) {
                 if (key == "minFilter" || key == "magFilter") {
-                    // Only an array target keeps a mip chain, so the mip filters wait for `depth` below.
+                    // Mip filters need a mip chain, so they wait for `depth` and `generateMipmaps` below.
                     const auto filter = static_cast<uint16_t>(number(value));
                     if (filter < uint16_t(TextureFilter::Nearest) || filter > uint16_t(TextureFilter::LinearMipmapLinear) ||
                         (key == "magFilter" && filter != uint16_t(TextureFilter::Nearest) && filter != uint16_t(TextureFilter::Linear)))
@@ -1419,10 +1419,10 @@ void registerTextureBindings(Registry& classes) {
                     throw Unsupported{"RenderTarget option " + key + " is not supported natively"};
                 }
             }
-        // A plain target holds one level: a mip chain after each draw is built for an array target only.
+        // A plain target keeps a mip chain only when each draw rebuilds it (generateMipmaps).
         const bool mipFilter = minFilter && *minFilter != uint16_t(TextureFilter::Nearest) && *minFilter != uint16_t(TextureFilter::Linear);
-        if (layers == 1 && (generateMipmaps || mipFilter))
-            throw Unsupported{"RenderTarget mipmaps need an array target (depth > 1) natively"};
+        if (layers == 1 && mipFilter && !generateMipmaps)
+            throw Unsupported{"RenderTarget mip filters need generateMipmaps or an array target (depth > 1) natively"};
         auto target = RenderTarget::make(static_cast<uint32_t>(width), static_cast<uint32_t>(height), type, count);
         target->layers = layers;
         for (const auto& attachment : target->more) attachment->layers = layers;

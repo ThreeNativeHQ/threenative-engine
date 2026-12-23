@@ -340,6 +340,8 @@ const normalizeRunLine = (line) =>
 export function runHoles(output, { status, signal, error, expected, reached }) {
   const holes = [];
   const seen = new Set();
+  // A startup hold is a wall-clock budget: on a CPU adapter its expiry times the driver, not the port.
+  const software = /^TN_GPU_CLASS:\{"class":"software"/mu.test(`${output ?? ""}`);
   for (const raw of `${output ?? ""}`.split("\n")) {
     const line = raw.trim();
     if (!line || /^TN_SCRIPTW_CENSUS\b/u.test(line)) continue;
@@ -381,7 +383,8 @@ export function runHoles(output, { status, signal, error, expected, reached }) {
       const key = `${code}\u0000${normalized}`;
       if (!seen.has(key)) {
         seen.add(key);
-        holes.push({ stage: "run", code, where: "player", detail: line.slice(0, 160) });
+        const hole = { stage: "run", code, where: "player", detail: line.slice(0, 160) };
+        holes.push(software && code === "TN_STARTUP_HOLD_EXPIRED" ? { ...hole, conditional: true } : hole);
       }
     }
   }

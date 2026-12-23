@@ -679,6 +679,7 @@ export function defineTsl(
           QuadMesh: defineQuadMesh(classes as never),
         } as IRttClasses)
       : undefined,
+    exports.texture as (value: unknown) => object,
   );
   exports.wgslFn = defineWgslFn(exports.wgslFunction as Parameters<typeof defineWgslFn>[0]);
   exports.struct = defineStruct(exports.struct as Parameters<typeof defineStruct>[0]);

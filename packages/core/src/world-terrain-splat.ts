@@ -35,6 +35,7 @@ import type { Node } from "three/webgpu";
 import { MeshStandardNodeMaterial } from "three/webgpu";
 import { type IAssetLoader, fetchAsset } from "./assets.js";
 import type { IRendererLike } from "./renderer.js";
+import { branchedMix } from "./world-branched-mix.js";
 import type { IWorldExtent } from "./world-package.js";
 
 type Channel = "r" | "g" | "b" | "a";
@@ -667,9 +668,11 @@ export async function loadTerrainSplat(options: ILoadTerrainSplatOptions): Promi
           ? masked
           : options.layerWeight(masked, { height: heightOf(layer), index: offset, layer });
       const sample = samples[offset + 1] as ITerrainSplatSample;
-      color = mix(color, sample.color, weight);
+      // A layer covers part of a ground: where its weight is 0 or 1 a pixel reads one side only.
+      color = branchedMix(vec4(color, 0), vec4(sample.color, 0), weight).rgb;
       const nrm = sample.normal;
-      if (nrm !== undefined) normalSample = mix(normalSample, nrm, weight);
+      if (nrm !== undefined)
+        normalSample = branchedMix(vec4(normalSample, 0), vec4(nrm, 0), weight).xyz;
       ormSample = mix(ormSample, sample.orm ?? ormOf(layer), weight);
     });
     const macro = mx_noise_float(vec3(ground.mul(table.macro.scale), 0))

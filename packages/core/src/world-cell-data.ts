@@ -268,8 +268,10 @@ export interface IWorldCellsLoadOptions {
   readonly admissionBudgetMs?: number;
   /**
    * The admission budget while the startup cover hides the world and readiness is pending. Defaults
-   * to 8x `admissionBudgetMs` (16 ms for the 2 ms default), so the spawn a loading screen waits on
-   * is admitted in fewer frames. Set it equal to `admissionBudgetMs` to keep one budget throughout.
+   * to 8x `admissionBudgetMs` (16 ms for the 2 ms default), or to the time since the last update
+   * when frames are slower than that, up to 100 ms, so the spawn a loading screen waits on is
+   * admitted in fewer frames. A named value is exact. Set it equal to `admissionBudgetMs` to keep
+   * one budget throughout.
    */
   readonly coveredAdmissionBudgetMs?: number;
   /**

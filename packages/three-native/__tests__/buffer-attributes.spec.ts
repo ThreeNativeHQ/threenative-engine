@@ -44,13 +44,12 @@ describe("Float16BufferAttribute and the upload callback (PRD-960)", () => {
     }
   }
 
-  it("keeps half-float bits and converts on every read and write, as three does", () => {
+  it("holds plain float values, not half bits, as three r188 does", () => {
     const Half = defineFloat16BufferAttribute(Plain);
-    const half = new Half([0, 0, 0, 0], 2) as InstanceType<typeof Half> & { array: Uint16Array };
-    expect(half.array).toBeInstanceOf(Uint16Array);
-    half.setXY(1, 1.5, -2).setX(0, 3.25);
-    expect(Array.from(half.array)).toEqual([17024, 0, 15872, 49152]);
-    expect([half.getX(0), half.getX(1), half.getY(1)]).toEqual([3.25, 1.5, -2]);
+    const half = new Half([1.5, -2, 15872], 1) as InstanceType<typeof Half> & Plain;
+    expect(half.array).toBeInstanceOf(Float32Array);
+    expect(Array.from(half.array)).toEqual([1.5, -2, 15872]);
+    expect([half.itemSize, half.normalized]).toEqual([1, false]);
     expect(half.isFloat16BufferAttribute).toBe(true);
   });
 

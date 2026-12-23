@@ -61,9 +61,10 @@ void Camera::updateMatrixWorld(bool force) {
     updateViewMatrix();
 }
 
-void Camera::updateWorldMatrix(bool updateParents, bool updateChildren, bool force) {
-    Object3D::updateWorldMatrix(updateParents, updateChildren, force);
+bool Camera::updateWorldMatrix(bool updateParents, bool updateChildren, bool force) {
+    const bool updated = Object3D::updateWorldMatrix(updateParents, updateChildren, force);
     updateViewMatrix();
+    return updated;
 }
 
 Camera& Camera::copy(const Camera& source) {

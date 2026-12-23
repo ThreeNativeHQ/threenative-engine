@@ -629,6 +629,26 @@ v8::MaybeLocal<v8::Object> V8Game::shareGltf(const gltf::LoadResult& loaded) {
     model->Set(ctx, v8str(isolate_, "scene"), scene).Check();
     model->Set(ctx, v8str(isolate_, "scenes"), scenes).Check();
     model->Set(ctx, v8str(isolate_, "animations"), clips).Check();
+    if (loaded.lods.empty()) return model;
+    // The baked detail chains, for core-assets.mjs to hand to core's DiscreteLodPlugin.
+    auto lods = v8::Array::New(isolate_, static_cast<int>(loaded.lods.size()));
+    for (uint32_t i = 0; i < loaded.lods.size(); ++i) {
+        const auto& lod = loaded.lods[i];
+        auto entry = v8::Object::New(isolate_);
+        entry->Set(ctx, v8str(isolate_, "mesh"), wrap(std::string(lod.mesh->type()).c_str(), lod.mesh)).Check();
+        entry->Set(ctx, v8str(isolate_, "def"), v8str(isolate_, lod.def)).Check();
+        lods->Set(ctx, i, entry).Check();
+    }
+    auto indices = v8::Map::New(isolate_);
+    for (const auto& [index, attribute] : loaded.lodIndices) {
+        const uint64_t count = attribute->count();
+        auto buffer = v8::ArrayBuffer::New(isolate_, count * sizeof(uint32_t));
+        auto* values = static_cast<uint32_t*>(buffer->Data());
+        for (uint64_t i = 0; i < count; ++i) values[i] = static_cast<uint32_t>(attribute->getX(i));
+        indices->Set(ctx, v8::Number::New(isolate_, double(index)), v8::Uint32Array::New(buffer, 0, count)).ToLocalChecked();
+    }
+    model->Set(ctx, v8str(isolate_, "lods"), lods).Check();
+    model->Set(ctx, v8str(isolate_, "lodIndices"), indices).Check();
     return model;
 }
 

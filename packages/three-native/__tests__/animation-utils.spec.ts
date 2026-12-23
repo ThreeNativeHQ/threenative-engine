@@ -86,6 +86,23 @@ describe("AnimationUtils port", () => {
     });
   }
 
+  it("makeClipAdditive turns a cubic-spline key's tangents with its value, as three r188 does", () => {
+    const spline = () => {
+      const track = new T.QuaternionKeyframeTrack(
+        "hip.quaternion",
+        [0, 1],
+        Array.from({ length: 24 }, (_, i) => Math.sin(i + 1)),
+      );
+      // GLTFLoader's marker: each key holds an in-tangent, the value and an out-tangent.
+      track.createInterpolant = () => ({ evaluate: () => [0, 0, 0, 1] });
+      track.createInterpolant.isInterpolantFactoryMethodGLTFCubicSpline = true;
+      return new T.AnimationClip("spline", 1, [track]);
+    };
+    const expected = upstream.makeClipAdditive(spline(), 0, spline(), 30);
+    const input = spline();
+    close(tracks(AnimationUtils.makeClipAdditive(input, 0, input, 30)), tracks(expected));
+  });
+
   it("subclip keeps the frames in range and starts them at 0, as three does", () => {
     const expected = upstream.subclip(clip(), "mid", 10, 31, 30);
     for (const input of [clip(), engineLike(clip())]) {

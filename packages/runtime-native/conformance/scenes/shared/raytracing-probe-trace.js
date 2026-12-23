@@ -9,6 +9,7 @@
 import * as THREE from "three/webgpu";
 import { Fn, instanceIndex, instancedArray, wgslFn } from "three/tsl";
 import { GPUSceneBVH, bvhIntersectFirstHit, rayStruct } from "../../../../core/src/gpu-scene-bvh.ts";
+import { installGpuTimestamps } from "../../../../core/src/gpu-timestamps.ts";
 import { assertCondition, startVisualScene } from "./scene-support.js";
 
 const RAYS_PER_PROBE = 64;
@@ -202,6 +203,7 @@ async function pair(arms) {
 async function softwareKernelMs(renderer, node) {
   const backend = renderer.backend;
   if (!backend.hasFeature("timestamp-query")) return null;
+  installGpuTimestamps(renderer);
   backend.trackTimestamp = true;
   for (let index = 0; index < WARMUP * 4; index += 1) renderer.compute(node);
   await renderer.resolveTimestampsAsync("compute");

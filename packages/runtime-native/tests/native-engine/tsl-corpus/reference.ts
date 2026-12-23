@@ -171,6 +171,7 @@ function storageName(element: TslNode): string {
  * camera, a front-sided smooth-shaded material, and the NORMAL sub-build, where normalView is the
  * interpolated geometry normal (no normalNode or normal map).
  */
+const FRAG_COORD = "tn_fragCoord";
 const accessorBuilder = {
   camera: new PerspectiveCamera(),
   renderer: { coordinateSystem: WebGPUCoordinateSystem },
@@ -182,6 +183,9 @@ const accessorBuilder = {
   },
   // r185's normalLocal reads normalGeometry when the geometry has a normal (Normal.js).
   geometry: { hasAttribute: () => true },
+  // r188's screenCoordinate is an expression of the builder's fragment coordinate; WebGPU does not flip y.
+  getFragCoord: () => FRAG_COORD,
+  isFlipY: () => false,
 };
 
 /** Upstream names the native renderer binds under its own: the view matrix and the normal varying. */
@@ -197,6 +201,8 @@ const renamed = (name: string) => RENAMES[name] ?? name;
 const BUILTIN_UNIFORMS = new Map<unknown, string>([
   [frameTime, "time"],
   [modelNormalMatrix, "modelNormalMatrix"],
+  // r188's screenSize is a plain render-group uniform, where r187 had ScreenNode("size").
+  [screenSize, "screenSize"],
 ]);
 
 const OPERATORS: Record<string, string> = {
@@ -211,13 +217,22 @@ const OPERATORS: Record<string, string> = {
   ">>": "shiftRight",
 };
 
+/** three r188 folded StorageArrayElementNode into ArrayElementNode; a storage element keeps its rule. */
+function kindOf(node: TslNode): string {
+  const kind = node.constructor.type ?? node.constructor.name;
+  return kind === "ArrayElementNode" &&
+    (node.node as TslNode | undefined)?.isStorageBufferNode === true
+    ? "StorageArrayElementNode"
+    : kind;
+}
+
 function canon(node: TslNode, fragment: boolean): string {
   if (node.isShaderCallNodeInternal === true) {
     const fn = (node.shaderNode as { jsFunc: (...args: unknown[]) => TslNode }).jsFunc;
     const inputs = node.rawInputs as unknown[] | undefined;
     return canon(inputs?.length ? fn(inputs, accessorBuilder) : fn(accessorBuilder), fragment);
   }
-  const kind = node.constructor.type ?? node.constructor.name;
+  const kind = kindOf(node);
   const child = (key: string) => canon(node[key] as TslNode, fragment);
   switch (kind) {
     case "VaryingNode":
@@ -243,6 +258,10 @@ function canon(node: TslNode, fragment: boolean): string {
         ? "0f:f32"
         : `construct<${type}>(${Array(lanes).fill("0f:f32").join(", ")}):${type}`;
     }
+    // r188's screenCoordinate: the same builtin r187's ScreenNode("coordinate") read.
+    case "ExpressionNode":
+      if (node.snippet === FRAG_COORD) return "builtin:position:vec4<f32>.xy:vec2<f32>";
+      return `UNMAPPED_EXPRESSION:${String(node.snippet)}`;
     case "ScreenNode":
       if (node.scope === "coordinate") return "builtin:position:vec4<f32>.xy:vec2<f32>";
       if (node.scope === "size") return "uniform:screenSize:vec2<f32>";
@@ -436,7 +455,7 @@ function statements(stack: TslNode, depth: number): string[] {
     } else if (kind === "AssignNode") {
       const target = node.targetNode as TslNode;
       const value = canon(node.sourceNode as TslNode, false);
-      const targetKind = target.constructor.type ?? target.constructor.name;
+      const targetKind = kindOf(target);
       if (targetKind === "StorageArrayElementNode")
         lines.push(
           `${pad}store ${storageName(target)}[${canon(target.indexNode as TslNode, false)}] = ${value}`,

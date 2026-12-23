@@ -1,0 +1,27 @@
+{
+  "name": "history-cut",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "PRD-526/523: real TRAANode, 20 moving frames, complementary dense pattern on a camera cut, capture first cut frame (stale ghost must exceed 2% pixels in red control)",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "scene",
+      "kind": "pixels",
+      "value": "s:1318ee313c9fe8072f62d6e8c7a8554f276d28926e4e7f6ff84463bdf03ba8e3",
+      "decimal": "1318ee313c9fe8072f62d6e8c7a8554f276d28926e4e7f6ff84463bdf03ba8e3"
+    }
+  ],
+  "render": {
+    "png": "history-cut.png",
+    "pngSha256": "1318ee313c9fe8072f62d6e8c7a8554f276d28926e4e7f6ff84463bdf03ba8e3",
+    "width": 320,
+    "height": 240,
+    "adapter": {
+      "architecture": "turing",
+      "description": "",
+      "device": "",
+      "vendor": "nvidia"
+    }
+  }
+}

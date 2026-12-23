@@ -505,7 +505,7 @@ export function createProbeTraceKernels(
   };
   const read = (array: Float32Array | Int32Array, type: "vec4" | "ivec4" | "int"): AnyNode => {
     const itemSize = type === "int" ? 1 : 4;
-    return storage(buffer(array, itemSize), type, array.length / itemSize).toReadOnly();
+    return storage(buffer(array, itemSize), type).toReadOnly();
   };
   const materialNode = read(scene.materials, "vec4");
   const buffers: IStorageSet = {
@@ -519,12 +519,12 @@ export function createProbeTraceKernels(
   // Float storage read as ints: the owned engine's integer storage reads back zero, which sends every ray to probe 0.
   // One probe index per vec4 (x), like every other table here.
   const probeList = buffer(new Float32Array(maxBatch * 4), 4);
-  const floatProbes = storage(probeList, "vec4", maxBatch).toReadOnly() as AnyNode;
+  const floatProbes = storage(probeList, "vec4").toReadOnly() as AnyNode;
   const probes = { element: (slot: AnyNode) => int(floatProbes.element(slot).x) };
   const radiance = buffer(new Float32Array(maxBatch * raysPerProbe * 4), 4);
-  const radianceNode = storage(radiance, "vec4", maxBatch * raysPerProbe) as AnyNode;
+  const radianceNode = storage(radiance, "vec4") as AnyNode;
   const coefficients = buffer(new Float32Array(grid.probeCount * 9 * 4), 4);
-  const coefficientNode = storage(coefficients, "vec4", grid.probeCount * 9) as AnyNode;
+  const coefficientNode = storage(coefficients, "vec4") as AnyNode;
 
   const nodeCount = uniform(scene.nodeCount, "int") as AnyNode;
   const batchSize = uniform(0, "int");
@@ -695,7 +695,7 @@ export function createProbeTraceKernels(
     const cellRays = read(table.rays, "vec4");
     const cellRanges = read(table.ranges, "vec4");
     radianceMap = buffer(new Float32Array(grid.probeCount * cells * 4), 4);
-    const mapNode = storage(radianceMap, "vec4", grid.probeCount * cells) as AnyNode;
+    const mapNode = storage(radianceMap, "vec4") as AnyNode;
     octahedral = Fn(() => {
       const slot = int(instanceIndex).div(int(cells));
       const cell = int(instanceIndex).sub(slot.mul(int(cells)));

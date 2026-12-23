@@ -8,6 +8,7 @@
 import { branch, leafLitter, log, rock, stump, twig } from "./debris.js";
 import { reedClump, seedGrass, tussock } from "./grass.js";
 import { cloverPatch, dockSpike, plumeStalk } from "./plants.js";
+import { FUNGI } from "../procthreetree/fungi.js";
 
 /**
  * Every preset this kit bakes. `part` is the GLB primitive it belongs in: debris is opaque wood or
@@ -40,6 +41,8 @@ export const PRESETS = {
   stump: { name: "Tree stump", kind: "debris", part: "bark", generate: stump },
   tussock: { name: "Sedge tussock", kind: "cover", part: "leaves", generate: tussock },
   twig: { name: "Fallen twig", kind: "debris", part: "bark", generate: twig },
+  // Not forest-kit's: adapted from ProcThreeTree, in the same row shape.
+  ...FUNGI,
 };
 
 export default { PRESETS };

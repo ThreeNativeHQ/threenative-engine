@@ -3,6 +3,7 @@ import {
   type IDeliverySample,
   type IStartupTraceRecord,
   deliverySpread,
+  loadSplit,
   logCriticalPath,
   parseHeadersFile,
   parseTracePayloads,
@@ -43,6 +44,43 @@ describe("load-bench TN_ASSET payload parser", () => {
     expect(() => parseTracePayloads(['{"id":1}', "{not json"])).toThrow(
       "TN_LOAD_BENCH_TRACE_INVALID",
     );
+  });
+});
+
+describe("load-bench cold-start split", () => {
+  it("counts each instant once, transfer first, and adds up to the reveal", () => {
+    const span = (id: string, stage: string, startMs: number, endMs: number) => ({
+      ...required(id, startMs, endMs),
+      stage,
+    });
+    const split = loadSplit(
+      1000,
+      [
+        { endMs: 300, startMs: 0 },
+        { endMs: 400, startMs: 200 },
+        { endMs: 1500, startMs: 1200 },
+      ],
+      [
+        span("model", "asset", 0, 900),
+        span("p", "parse", 350, 500),
+        span("c", "compile", 450, 600),
+      ],
+      [{ label: "spawn", ms: 500, startedMs: 300 }],
+    );
+    expect(split).toMatchObject({
+      compileMs: 150,
+      decodeMs: 50,
+      holdMs: 200,
+      lastByteMs: 400,
+      transferMs: 400,
+      unexplainedMs: 200,
+    });
+  });
+
+  it("runs an unsettled hold to the reveal and fails without a reveal time", () => {
+    const holds = [{ label: "spawn", ms: null, startedMs: 600 }];
+    expect(loadSplit(1000, [], [], holds)).toMatchObject({ holdMs: 400, unexplainedMs: 600 });
+    expect(() => loadSplit(Number.NaN, [], [], [])).toThrow("TN_LOAD_BENCH_TRACE_REVEAL");
   });
 });
 

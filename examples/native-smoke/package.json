@@ -18,7 +18,7 @@
     "create-threenative": "workspace:*",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
-    "@types/three": "0.187.0",
+    "@types/three": "0.188.0",
     "react": "catalog:",
     "react-dom": "catalog:",
     "typescript": "catalog:",

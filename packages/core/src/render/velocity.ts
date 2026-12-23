@@ -62,6 +62,7 @@ interface IVelocityObject {
 
 interface ITrackedSkeleton {
   boneMatrices: ArrayLike<number>;
+  readonly bones: readonly unknown[];
   update(): unknown;
 }
 
@@ -268,7 +269,10 @@ export class VelocityTracker {
   private captureBones(object: Object3D, skeleton: ITrackedSkeleton): void {
     const current = skeleton.boneMatrices;
     const previous = this.#boneSnapshots.get(skeleton);
-    const scheduledPrevious = previous?.length === current.length ? previous : copyArray(current);
+    // three r188 pads `boneMatrices` to its bone texture when a skinning shader is first built, so a
+    // snapshot taken before that is shorter; it still holds every bone, sixteen floats each.
+    const covers = previous !== undefined && previous.length >= skeleton.bones.length * 16;
+    const scheduledPrevious = covers ? previous : copyArray(current);
     (object as IVelocityObject)[VELOCITY_PREVIOUS_BONE_MATRICES] = scheduledPrevious;
   }
 

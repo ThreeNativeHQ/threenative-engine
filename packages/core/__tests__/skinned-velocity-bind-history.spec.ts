@@ -60,8 +60,14 @@ function shaderPreviousPosition(
 ): Vector3 {
   const builder = new WGSLNodeBuilder(mesh, {
     debug: { diagnostics: { keywords: false } },
-    backend: { capabilities: { getUniformBufferLimit: () => 65_536 } },
+    backend: {
+      capabilities: { getUniformBufferLimit: () => 65_536 },
+      // r188 reads skin matrices through a sized texture and asks whether it is multisampled.
+      utils: { getTextureSampleData: () => ({ primarySamples: 1 }) },
+    },
     getMRT: () => new Set(["velocity"]),
+    // r188 asks the renderer whether a float texture is filterable.
+    hasFeature: () => false,
   } as never) as ISkinBuilder;
   builder.setShaderStage("vertex");
   const shader = builder.flowStagesNode(
@@ -80,8 +86,11 @@ function shaderPreviousPosition(
   const inverseName = /positionPrevious = \( object\.(\w+) \*/u.exec(previousLine)?.[1];
   const inverse = builder.uniforms.vertex.find(({ name }) => name === inverseName)?.node.value;
   if (!(inverse instanceof Matrix4)) throw new Error("Compiled previous skin inverse is missing.");
-  const boneName = /\.x \* (\w+)\.value/u.exec(previousLine)?.[1];
-  const bones = builder.uniforms.vertex.find(({ name }) => name === boneName)?.node.value;
+  // r188 loads each bone matrix from a DataTexture, four texels a matrix, in the matrix's element order.
+  const column = /\.x \* mat4x4<f32>\( (\w+),/u.exec(previousLine)?.[1];
+  const boneName = new RegExp(`${column} = textureLoad\\( (\\w+),`, "u").exec(shader.code)?.[1];
+  const boneTexture = builder.uniforms.vertex.find(({ name }) => name === boneName)?.node.value;
+  const bones = (boneTexture as { image?: { data?: unknown } } | undefined)?.image?.data;
   if (!(bones instanceof Float32Array))
     throw new Error("Compiled previous bone buffer is missing.");
   const world = readVelocityPreviousWorldMatrix(drawn);
@@ -110,6 +119,19 @@ describe("scheduled skin bind-inverse history", () => {
       expect(shaderPreviousPosition(mesh, point).distanceTo(previous)).toBeLessThan(1e-6);
     },
   );
+
+  // The first skinning build pads `boneMatrices` to three r188's bone texture between a commit and
+  // the next update; the committed bones still hold the previous pose.
+  it("keeps the committed bone history when the first skinning build pads the bone matrices", () => {
+    const { bone, mesh, scene, tracker } = fixture();
+    const point = new Vector3(0.3, 0.1, -0.2);
+    const previous = mesh.applyBoneTransform(0, point.clone()).applyMatrix4(mesh.matrixWorld);
+    tracker.commit(scene);
+    mesh.skeleton.computeBoneTexture();
+    bone.position.y = 0.1;
+    tracker.update(scene);
+    expect(shaderPreviousPosition(mesh, point).distanceTo(previous)).toBeLessThan(1e-6);
+  });
 
   it("turns the current-world-as-previous mutation into zero root-motion velocity", () => {
     const { mesh, scene, tracker } = fixture();

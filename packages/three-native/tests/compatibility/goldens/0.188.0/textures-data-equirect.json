@@ -1,0 +1,35 @@
+{
+  "name": "textures-data-equirect",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "original — a 64x32 RGBA8 sRGB DataTexture (a gradient with a bright patch) with mapping EquirectangularReflectionMapping as scene.background and scene.environment, reflected by a smooth and a rough metal sphere",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "env",
+      "kind": "number",
+      "path": "mapping",
+      "value": "n:4072f00000000000",
+      "decimal": "303"
+    },
+    {
+      "index": 1,
+      "id": "scene",
+      "kind": "pixels",
+      "value": "s:da1265131bb0e353f9e7433e6975b286355ef8ae8a344f92ed0e6769149d0a8c",
+      "decimal": "da1265131bb0e353f9e7433e6975b286355ef8ae8a344f92ed0e6769149d0a8c"
+    }
+  ],
+  "render": {
+    "png": "textures-data-equirect.png",
+    "pngSha256": "da1265131bb0e353f9e7433e6975b286355ef8ae8a344f92ed0e6769149d0a8c",
+    "width": 256,
+    "height": 128,
+    "adapter": {
+      "architecture": "turing",
+      "description": "",
+      "device": "",
+      "vendor": "nvidia"
+    }
+  }
+}

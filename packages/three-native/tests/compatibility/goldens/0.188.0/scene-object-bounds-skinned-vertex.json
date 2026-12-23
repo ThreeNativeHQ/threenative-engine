@@ -1,0 +1,32 @@
+{
+  "name": "scene-object-bounds-skinned-vertex",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "three@0.185.1 SkinnedMesh.getVertexPosition: the morphed vertex through applyBoneTransform, on the posed rig of scene-object-bounds-skinned",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "v0",
+      "kind": "numbers",
+      "method": "toArray",
+      "value": "n:bfd3710cd8b524dd,n:bfefdedae4f43b76,n:bfce5e097b5315d6",
+      "decimal": "-0.30377503550387336, -0.995953986335606, -0.23724478265482557"
+    },
+    {
+      "index": 1,
+      "id": "v1",
+      "kind": "numbers",
+      "method": "toArray",
+      "value": "n:3ff42c2c75c6de79,n:bff1989bd30c04ce,n:0000000000000000",
+      "decimal": "1.2607845879228121, -1.099757980730192, 0"
+    },
+    {
+      "index": 2,
+      "id": "v2",
+      "kind": "numbers",
+      "method": "toArray",
+      "value": "n:bfd057dd434e8c8d,n:3fb202dc2437cf84,n:3ff15c6810f69ccf",
+      "decimal": "-0.25536281178410364, 0.07035613903263821, 1.0850601828222357"
+    }
+  ]
+}

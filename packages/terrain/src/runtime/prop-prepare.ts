@@ -6,7 +6,7 @@ import type { IPlacement } from "../core/types.js";
 import {
   type IPropBucketEntry,
   type IPropBucketPackage,
-  decodePropBucket,
+  propRecordReader,
 } from "../package/prop-package.js";
 import { propKey } from "./prop-pose.js";
 import type { IPropWorldOptions } from "./prop-world.js";
@@ -32,31 +32,48 @@ export interface IGroundedRecord {
 
 /** The bucket's records as placements: the bake's own decode, with the record's model and pose. */
 export function recordsOf(bucket: IPropBucketPackage): IRecord[] {
-  return decodePropBucket(bucket).map((record) => ({
-    key: record.key,
-    // A run names the model it draws: the asset, the variant, and the shape when one scale cannot
-    // carry the placement. The asset alone is what `preparePose` grounds.
-    placement: {
-      alignToNormal: false,
-      asset: record.asset,
-      id: record.id,
-      layer: record.asset,
-      normal: [0, 1, 0],
-      position: [...record.position],
-      rotation: 0,
-      scale: record.scale,
-    },
-    quaternion: record.quaternion,
-    reach: record.reach,
-  }));
+  const read = recordReader(bucket);
+  return bucket.ids.map((_, index) => read(index));
+}
+
+/** `recordsOf`, one record at a time, for a bucket that decodes in slices during play. */
+export function recordReader(bucket: IPropBucketPackage): (index: number) => IRecord {
+  const read = propRecordReader(bucket);
+  return (index) => {
+    const record = read(index);
+    return {
+      key: record.key,
+      // A run names the model it draws: the asset, the variant, and the shape when one scale cannot
+      // carry the placement. The asset alone is what `preparePose` grounds.
+      placement: {
+        alignToNormal: false,
+        asset: record.asset,
+        id: record.id,
+        layer: record.asset,
+        normal: [0, 1, 0],
+        position: [...record.position],
+        rotation: 0,
+        scale: record.scale,
+      },
+      quaternion: record.quaternion,
+      reach: record.reach,
+    };
+  };
 }
 
 /** The variant counters the bake left: a live placement's fade continues the stream it joined. */
 export function variantSeeds(
   records: readonly IRecord[],
   options: IPropWorldOptions,
+  /** The cells a loader left for later: their run names carry the variant, so no record is needed. */
+  later: IPropBucketPackage["cells"] = [],
 ): Map<string, number> {
   const seeds = new Map<string, number>();
+  for (const cell of later)
+    for (const run of cell.runs) {
+      const variant = run.asset.split("@")[0] as string;
+      seeds.set(variant, (seeds.get(variant) ?? 0) + run.count);
+    }
   for (const record of records) {
     const variant = `${record.placement.asset}:${options.variantOf(record.placement)}`;
     seeds.set(variant, (seeds.get(variant) ?? 0) + 1);

@@ -429,6 +429,14 @@ export function defineLayeredTargets(
     height: number,
     options: ITargetOptions,
   ) => { setSize(width: number, height: number): void; dispose(): void };
+  // three's RenderTarget.viewport, which r188's SkyMesh reads for its pixel size. A draw fills the target, so it is
+  // the full extent and frozen: an edit throws instead of being ignored.
+  Object.defineProperty(RenderTarget.prototype, "viewport", {
+    configurable: true,
+    get(this: { width: number; height: number }): IViewportLike {
+      return Object.freeze({ x: 0, y: 0, z: this.width, w: this.height });
+    },
+  });
   const CubeTexture = classes.CubeTexture as new (images: readonly object[]) => ITargetTexture;
   const Data3DTexture = classes.Data3DTexture as new (
     data: null,

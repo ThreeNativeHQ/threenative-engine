@@ -7,7 +7,7 @@ import {
   Texture,
 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { float, vec3 } from "three/tsl";
+import { float, mix, vec3 } from "three/tsl";
 import { MeshStandardNodeMaterial, type Node } from "three/webgpu";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type IAssetLoader, createAssetLoader } from "../src/assets.js";
@@ -18,6 +18,10 @@ import {
   loadTerrainSplat,
   stackLayers,
 } from "../src/world-terrain-splat.js";
+
+// These specs walk the node graph, and a branch builds its nodes only when a shader is compiled.
+// `world-branched-mix.spec.ts` proves the branch; here it is the blend it equals.
+vi.mock("../src/world-branched-mix.js", () => ({ branchedMix: mix }));
 
 /** Every layer states how it responds to light: an `orm` map, or the two numbers themselves. */
 const table = {
@@ -712,15 +716,20 @@ describe("loadTerrainSplat", () => {
       while (Reflect.get(current, "isVarNode") === true) current = Reflect.get(current, "node");
       return Reflect.get(current, key);
     };
-    const outerColor = field(blended?.color as object, "aNode");
+    // Each step is `branchedMix(vec4(below, 0), vec4(layer, 0), weight).xyz`.
+    const step = (node: object) => field(node, "node") as object;
+    const side = (node: object, key: string) => field(field(node, key), "nodes")[0];
+    const outerColor = step(field(blended?.color as object, "aNode"));
     expect(field(outerColor, "method")).toBe("mix");
-    expect(field(outerColor, "bNode")).toBe(samples[3]?.color);
+    expect(side(outerColor, "bNode")).toBe(samples[3]?.color);
     expect(field(outerColor, "cNode")).toBe(weights[2]);
-    expect(field(field(outerColor, "aNode"), "bNode")).toBe(samples[2]?.color);
-    expect(field(field(field(outerColor, "aNode"), "aNode"), "aNode")).toBe(samples[0]?.color);
-    expect(field(blended?.normal as object, "aNode")).toBe(samples[0]?.normal);
-    expect(field(blended?.normal as object, "bNode")).toBe(samples[2]?.normal);
-    expect(field(blended?.normal as object, "cNode")).toBe(weights[1]);
+    const middle = step(side(outerColor, "aNode"));
+    expect(side(middle, "bNode")).toBe(samples[2]?.color);
+    expect(side(step(side(middle, "aNode")), "aNode")).toBe(samples[0]?.color);
+    const normal = step(blended?.normal as object);
+    expect(side(normal, "aNode")).toBe(samples[0]?.normal);
+    expect(side(normal, "bNode")).toBe(samples[2]?.normal);
+    expect(field(normal, "cNode")).toBe(weights[1]);
     expect(field(field(blended?.orm as object, "aNode"), "bNode")).toBe(samples[2]?.orm);
     const rockOrm = field(blended?.orm as object, "bNode");
     expect(field(rockOrm, "value").toArray()).toEqual([1, 0.6, 0.2]);

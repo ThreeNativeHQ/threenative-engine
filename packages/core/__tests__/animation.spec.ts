@@ -1276,7 +1276,7 @@ describe("SkeletalMesh3D shared preparation reuse", () => {
     const preparation = new RigPreparation();
     vi.spyOn(preparation, "stride").mockReturnValue({ groundSpeed: 1, inPlace: true });
     const player = new AnimationPlayer({ root, clips: [inPlaceClip()], preparation });
-    vi.spyOn(body, "updateWorldMatrix").mockImplementation(() => {});
+    vi.spyOn(body, "updateWorldMatrix").mockImplementation(() => false);
     vi.spyOn(body, "getWorldScale").mockImplementation((target) => target.set(2, 2, 2));
     Object.defineProperty(body, "matrixWorld", {
       get() {

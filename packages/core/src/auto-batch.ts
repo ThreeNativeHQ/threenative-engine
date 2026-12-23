@@ -510,13 +510,21 @@ export class AutoBatch {
   #pending = new Set<Object3D>();
   /** What the scan in progress met and left for the next one: hidden subtrees. */
   #later = new Set<Object3D>();
-  readonly #onTopChild = (event: { type: string; child: Object3D }): void => {
+  readonly #onTopChild = (event: { type: string; child?: Object3D }): void => {
+    if (event.child === undefined) {
+      this.#rescan();
+      return;
+    }
     if (isNeverBatchableLeaf(event.child)) return;
     this.#shapeChanges += 1;
     this.#arrived.push(event.child);
     if (event.type === "childadded") this.#pending.add(event.child);
   };
-  readonly #onChild = (event: { type: string; child: Object3D }): void => {
+  readonly #onChild = (event: { type: string; child?: Object3D }): void => {
+    if (event.child === undefined) {
+      this.#rescan();
+      return;
+    }
     if (event.child.userData.batch === "off" || isNeverBatchableLeaf(event.child)) return;
     this.#shapeChanges += 1;
     if (event.type === "childadded") this.#pending.add(event.child);
@@ -634,6 +642,16 @@ export class AutoBatch {
     this.#known = Number.NaN;
     // The next scene's content arrives through the events; what stays under the scene is scanned once more.
     this.#pending = new Set(this.#scene.children);
+  }
+
+  /**
+   * The Wasm engine can deliver a graph event without its child; a throw here would fail the game's own `add`.
+   * What changed is unknown, so the next scan walks the whole scene once.
+   */
+  #rescan(): void {
+    this.#shapeChanges += 1;
+    this.#arrived.push(...this.#levelOne, ...this.#scene.children);
+    for (const child of this.#scene.children) this.#pending.add(child);
   }
 
   /**

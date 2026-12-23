@@ -48,6 +48,54 @@ it("hands the reflection march a normal sampled at level 0, so FXC compiles the 
   for (const normal of normals) expect(normal.levelNode ?? null).not.toBeNull();
 });
 
+// three r188's SSRNode returns the reflected light without a BRDF; r187 had weighted it by metalness and by
+// 1 - cos² of the view angle. Added as it comes, every smooth non-metal edge in the frame glinted like a mirror.
+it.each([
+  { engine: "three", raw: {}, weighted: true },
+  { engine: "owned", raw: { info: { engine: {} } }, weighted: false },
+])("weights the $engine march's reflections by metalness: $weighted", ({ raw, weighted }) => {
+  vi.spyOn(console, "info").mockImplementation(() => {});
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  let composite: object | undefined;
+  const target: OutputRenderer = {
+    kind: "webgpu",
+    raw,
+    createRenderChain({ stages }) {
+      const stage = stages?.find((entry) => entry.name === "ssr");
+      if (!stage) throw new Error("missing ssr stage");
+      composite = stage.build(vec4(1), { tier: "high" }) as object;
+      return { applied: { stages: ["ssr"], dropped: [] }, dispose() {} };
+    },
+  };
+  new WorldEnvironment({
+    autoExposureEnabled: false,
+    tonemapMode: "aces",
+    ssrEnabled: true,
+    bloomEnabled: false,
+    screenSpaceAA: "disabled",
+  })
+    .apply(target, new Scene(), new PerspectiveCamera())
+    ?.dispose?.();
+  const reads = new Set<string>();
+  const seen = new Set<object>();
+  const normalized = new Set<string>();
+  const visit = (value: unknown, inNormalize: boolean): void => {
+    if (typeof value !== "object" || value === null || seen.has(value)) return;
+    seen.add(value);
+    const name = Reflect.get(value, "textureName");
+    if (typeof name === "string") (inNormalize ? normalized : reads).add(name);
+    const inside = inNormalize || Reflect.get(value, "method") === "normalize";
+    if (Array.isArray(value)) for (const entry of value) visit(entry, inNormalize);
+    else if (Reflect.get(value, "isNode") === true)
+      for (const entry of Object.values(value)) visit(entry, inside);
+  };
+  visit(composite, false);
+  // A plain background clears the normal to zero: normalize(0) is NaN there, and bloom spreads it over the frame.
+  expect([...normalized]).toEqual([]);
+  expect(reads.has("roughness")).toBe(true); // The cut-off reads it on both engines: the walk reaches the composite.
+  expect(reads.has("metalness")).toBe(weighted);
+});
+
 // A game hands the chain its scene's triangles (`reflectionTrace` on the target), and the stage traces them
 // instead of marching the screen, so a chrome ball reflects what stands around it (Unreal's Lumen reflections).
 it("traces the target's reflectionTrace instead of marching the screen", () => {

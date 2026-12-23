@@ -52,6 +52,10 @@ describe("nature discovery", () => {
     "realistic trees",
     "low poly trees",
     "dead trees and logs",
+    "burnt trees after a forest fire",
+    "bare winter trees without leaves",
+    "mushrooms on the forest floor",
+    "toadstools",
     "nature props for a level",
     "tropical island vegetation",
   ])("reaches the nature package for '%s' in the top 3", (query) => {

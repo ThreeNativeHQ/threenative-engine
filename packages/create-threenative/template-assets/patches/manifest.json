@@ -3,8 +3,8 @@
   "version": 1,
   "patches": [
     {
-      "name": "three@0.187.0.patch",
-      "source": "packages/core/patches/three@0.187.0.patch"
+      "name": "three@0.188.0.patch",
+      "source": "packages/core/patches/three@0.188.0.patch"
     },
     {
       "name": "vite@8.2.0.patch",

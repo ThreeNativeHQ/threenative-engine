@@ -111,7 +111,7 @@
     "@threenative/core": "workspace:*",
     "@threenative/physics": "workspace:*",
     "@types/node": "20.19.43",
-    "@types/three": "0.187.0",
+    "@types/three": "0.188.0",
     "esbuild": "catalog:",
     "playwright": "1.62.1",
     "publint": "0.3.22",

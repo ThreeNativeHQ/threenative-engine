@@ -308,7 +308,9 @@ export async function bindWebEngine(
         updating = true;
         try {
           collect();
-          tsl?.sync(frame);
+          // A dispatch before the first render has no frame yet: it too runs only the hooks its kernels read, since a
+          // sky's hook reads the renderer and camera of a render (r188's SkyMesh).
+          tsl?.sync(frame ?? { kernels });
           audio.updateAudio();
         } finally {
           updating = false;

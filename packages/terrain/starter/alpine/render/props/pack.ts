@@ -795,7 +795,7 @@ let skyLight: Promise<Texture | undefined> | undefined;
 /** The CC0 sky photograph, loaded once; absent locally, vegetation keeps the fill alone. */
 export function loadSkyLight(assets: IAssetLoader): Promise<Texture | undefined> {
   skyLight ??= assets
-    .resolve("hdri/kloofendal_48d_partly_cloudy_2k.hdr")
+    .resolve("hdri/kloofendal_48d_partly_cloudy_1k.hdr")
     .then(async ([url]) => {
       if (!url) return undefined;
       const sky = await new HDRLoader().loadAsync(url);

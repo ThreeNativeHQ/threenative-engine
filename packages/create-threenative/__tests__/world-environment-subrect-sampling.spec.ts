@@ -78,6 +78,8 @@ const render = (
   Reflect.set(frame, "renderer", renderer);
   Reflect.set(frame, "camera", camera);
   Reflect.set(frame, "object", object);
+  // r188's object updates read the drawn material from the frame.
+  Reflect.set(frame, "material", object.material);
   Reflect.set(frame, "scene", scene);
   // The first pass needs the render id the renderer has already advanced by the time a material draws.
   frame.renderId = 1;

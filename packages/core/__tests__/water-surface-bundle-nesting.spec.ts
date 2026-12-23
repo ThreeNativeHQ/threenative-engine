@@ -2,6 +2,21 @@ import { type Camera, PerspectiveCamera, Scene, type Vector2, WebGPUCoordinateSy
 import { describe, expect, it } from "vitest";
 import { WaterSurface3D } from "../src/water-surface.js";
 
+// r188's ReflectorNode saves, resets and restores the renderer state around its pass (RendererUtils).
+const RENDERER_STATE = {
+  getActiveCubeFace: (): number => 0,
+  getActiveMipmapLevel: (): number => 0,
+  getRenderObjectFunction: (): null => null,
+  setRenderObjectFunction: (): void => {},
+  getPixelRatio: (): number => 1,
+  setPixelRatio: (): void => {},
+  getClearColor: <T>(target: T): T => target,
+  getClearAlpha: (): number => 1,
+  setClearColor: (): void => {},
+  getScissorTest: (): boolean => false,
+  setScissorTest: (): void => {},
+};
+
 /**
  * Three runs the reflector's `updateBefore` from the draw of the first object that samples it, and
  * with `bounces` off (the default) its update type is per frame, so a world chunk drawing an opaque
@@ -21,6 +36,7 @@ describe("a water reflection rendered while the main pass records a bundle", () 
     const outer = { bundleGroup: { name: "world-chunk-bundles:8:7" } };
     const seen: unknown[] = [];
     const renderer = {
+      ...RENDERER_STATE,
       _currentRenderBundle: outer as unknown,
       autoClear: true,
       coordinateSystem: WebGPUCoordinateSystem,

@@ -337,7 +337,7 @@ function instanceMatrixNode(
     (attribute as { isStorageInstancedBufferAttribute?: boolean })
       .isStorageInstancedBufferAttribute === true
   )
-    return storage(attribute as never, "mat4", count).element(instanceIndex) as Node<"mat4">;
+    return storage(attribute as never, "mat4").element(instanceIndex) as Node<"mat4">;
   let interleaved = INSTANCE_COLUMNS.get(attribute);
   if (interleaved === undefined) {
     interleaved = new InstancedInterleavedBuffer(attribute.array, 16, 1);

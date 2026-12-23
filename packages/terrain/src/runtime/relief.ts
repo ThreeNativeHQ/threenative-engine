@@ -41,7 +41,7 @@ async function digest(bytes: ArrayBuffer) {
 /** Resolve an optional baked atlas through the game's asset roots. Old or edited worlds still work.
  * @requires npm i @threenative/terrain
  * @situation load a baked terrain relief texture before building a survey collar
- * @constraint Pass the same immutable field object to reliefAtlas. Missing or invalid data uses WebGPU when available and otherwise CPU.
+ * @constraint Pass the same immutable field object to reliefAtlas. WebGPU rebuilds the atlas when available. Otherwise the baked file serves it, and missing or invalid data uses the CPU.
  * @example await loadRelief(field, path => fetchAsset(assets, path));
  */
 export async function loadRelief(
@@ -49,34 +49,39 @@ export async function loadRelief(
   fetchFile: (path: string) => Promise<Response>,
 ) {
   prepared.delete(source);
+  // The GPU first: it rebuilds the atlas from heights the page already holds, and the baked file is
+  // 9.5 MB, 3.8 s of a 20 Mbit/s link (PRD-1027). The file serves a host without WebGPU.
+  if (await gpuPrepared(source)) return;
   const { relief, massif: m, resolution: n } = source;
-  if (relief && /^[a-f0-9]{64}$/.test(relief.sha256)) {
-    try {
-      const [key, bytes] = await Promise.all([
-        digest(new TextEncoder().encode(reliefSource(source)).buffer),
-        fetchFile(`world/${relief.sha256}.relief.bin`).then((r) => r.arrayBuffer()),
-      ]);
-      if (
-        key === relief.source &&
-        bytes.byteLength === 8 * (n * n + (m ? m.columns * m.rows : 0)) &&
-        (await digest(bytes)) === relief.sha256
-      ) {
-        prepared.set(source, assemble(source, new Uint16Array(bytes)));
-        return;
-      }
-    } catch {
-      // Missing sidecar or unavailable Web Crypto. Regenerate from the local heights.
-    }
+  if (!relief || !/^[a-f0-9]{64}$/.test(relief.sha256)) return;
+  try {
+    const [key, bytes] = await Promise.all([
+      digest(new TextEncoder().encode(reliefSource(source)).buffer),
+      fetchFile(`world/${relief.sha256}.relief.bin`).then((r) => r.arrayBuffer()),
+    ]);
+    if (
+      key === relief.source &&
+      bytes.byteLength === 8 * (n * n + (m ? m.columns * m.rows : 0)) &&
+      (await digest(bytes)) === relief.sha256
+    )
+      prepared.set(source, assemble(source, new Uint16Array(bytes)));
+  } catch {
+    // Missing sidecar or unavailable Web Crypto. `reliefAtlas` regenerates from the local heights.
   }
-  if (!globalThis.navigator?.gpu) return;
+}
+
+async function gpuPrepared(source: IReliefField): Promise<boolean> {
+  if (!globalThis.navigator?.gpu) return false;
   try {
     const grids = reliefGrids(source);
     const packed = await gpuRelief(grids);
     // WGSL operates in f32. Limit sampled deviations to two binary16 steps near one.
     checkRelief(grids, packed, 0.001);
     prepared.set(source, assemble(source, packed));
+    return true;
   } catch (error) {
-    console.warn("WebGPU relief unavailable, using CPU", error);
+    console.warn("WebGPU relief unavailable, using the baked file or the CPU", error);
+    return false;
   }
 }
 

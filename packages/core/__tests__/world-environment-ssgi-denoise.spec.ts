@@ -2,19 +2,15 @@ import { PerspectiveCamera, Scene } from "three";
 import { float, vec4 } from "three/tsl";
 import { expect, it, vi } from "vitest";
 import { type OutputRenderer, WorldEnvironment } from "../src/look/world-environment.js";
+import { ResolutionSubrect } from "../src/render/resolution-subrect.js";
 
 const filters = vi.hoisted(() => [] as { resolutionScale?: number; ssgiInput?: number }[]);
 vi.mock("three/addons/tsl/display/DenoiseNode.js", async (actual) => {
   const real = await actual<typeof import("three/addons/tsl/display/DenoiseNode.js")>();
   return {
     ...real,
-    denoise: (
-      _input: unknown,
-      _depth: unknown,
-      _normal: unknown,
-      _camera: unknown,
-      ssgiInput?: number,
-    ) => {
+    // r188's denoise(node, options): the owned engine reads `ssgiInput` from the options.
+    denoise: (_input: unknown, { ssgiInput }: { ssgiInput?: number } = {}) => {
       const node = Object.assign(vec4(0), { index: { value: 0 }, radius: { value: 0 }, ssgiInput });
       filters.push(node);
       return node;
@@ -91,3 +87,37 @@ it.each([
     for (const filter of filters) expect(filter.resolutionScale).toBe(0.5);
   },
 );
+
+// The mocked filter has no `_resolution`, like stock three r188's: its texels cover the target, not the view.
+it.each([
+  { name: "stock three", ownedEngine: false, supported: false },
+  { name: "the owned engine", ownedEngine: true, supported: true },
+])("on $name filters the contact occlusion, resolution subrect $supported", (row) => {
+  filters.length = 0;
+  vi.spyOn(console, "info").mockImplementation(() => {});
+  let supported: boolean | undefined;
+  const target: OutputRenderer = {
+    kind: "webgpu",
+    raw: { info: row.ownedEngine ? { engine: {} } : {} },
+    createResolutionSubrect: () => new ResolutionSubrect(),
+    createRenderChain({ stages }) {
+      const stage = stages?.find((entry) => entry.name === "ambientOcclusion");
+      stage?.build(vec4(1), { tier: "medium" });
+      // The chain reads it here, after the build.
+      supported = stage?.supportsResolutionSubrect;
+      return { applied: { stages: ["ambientOcclusion"], dropped: [] }, dispose() {} };
+    },
+  };
+  new WorldEnvironment({
+    autoExposureEnabled: false,
+    tonemapMode: "aces",
+    gtaoEnabled: true,
+    gtaoRadius: 0.35,
+    bloomEnabled: false,
+    screenSpaceAA: "disabled",
+  })
+    .apply(target, new Scene(), new PerspectiveCamera())
+    ?.dispose?.();
+  expect(filters).toHaveLength(1);
+  expect(supported).toBe(row.supported);
+});

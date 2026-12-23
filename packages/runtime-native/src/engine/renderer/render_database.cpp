@@ -487,10 +487,11 @@ const shadows::ShadowLodChain* RenderDatabase::autoShadowLodFor(
         !geometry->morphPositions.empty() || geometry->index->count() < 6144) {
         return nullptr;
     }
-    if (autoShadowLods_.size() >= autoShadowLodSweepAt_) {
-        for (auto it = autoShadowLods_.begin(); it != autoShadowLods_.end();)
-            it = it->second.owner.expired() ? autoShadowLods_.erase(it) : std::next(it);
-        autoShadowLodSweepAt_ = std::max<std::size_t>(64, autoShadowLods_.size() * 2);
+    auto& [entries, sweepAt, builds] = *autoShadowLods_;
+    if (entries.size() >= sweepAt) {
+        for (auto it = entries.begin(); it != entries.end();)
+            it = it->second.owner.expired() ? entries.erase(it) : std::next(it);
+        sweepAt = std::max<std::size_t>(64, entries.size() * 2);
     }
     const auto posAttr = geometry->getAttribute("position");
     const uint64_t rev = geometry->revision();
@@ -500,7 +501,7 @@ const shadows::ShadowLodChain* RenderDatabase::autoShadowLodFor(
     const uint32_t skinIdxVer = skinIndex ? skinIndex->version() : 0;
     const uint32_t skinWtVer = skinWeight ? skinWeight->version() : 0;
 
-    AutoShadowLodEntry& entry = autoShadowLods_[geometry.get()];
+    AutoShadowLodEntry& entry = entries[geometry.get()];
     if (entry.owner.lock() != geometry || entry.revision != rev || entry.indexVersion != idxVer ||
         entry.posVersion != posVer || entry.skinned != skinned ||
         (skinned && (entry.skinIndexVersion != skinIdxVer || entry.skinWeightVersion != skinWtVer))) {
@@ -511,6 +512,7 @@ const shadows::ShadowLodChain* RenderDatabase::autoShadowLodFor(
         entry.skinned = skinned;
         entry.skinIndexVersion = skinIdxVer;
         entry.skinWeightVersion = skinWtVer;
+        ++builds;
         entry.chain = shadows::buildAutoShadowLodChain(*geometry, skinIndex, skinWeight);
     }
     return entry.chain.rungs.empty() ? nullptr : &entry.chain;
@@ -2839,7 +2841,11 @@ void RenderDatabase::precacheHidden(Renderer& renderer, Object3D& scene, Camera&
     hiddenRoots(scene, false, !renderer.precachesAfterReveal(), hiddenPrecached_, roots);
     hiddenPending_ = false;
     if (roots.empty()) return;
-    if (!hiddenPrecache_) hiddenPrecache_ = std::make_unique<RenderDatabase>(features_);
+    if (!hiddenPrecache_) {
+        hiddenPrecache_ = std::make_unique<RenderDatabase>(features_);
+        // A chain simplifies a whole mesh: built once, then the frame that first shows the object finds it.
+        hiddenPrecache_->autoShadowLods_ = autoShadowLods_;
+    }
     hiddenPrecache_->batching = batching;
     hiddenPrecache_->shadowMapEnabled = shadowMapEnabled;
     using Clock = std::chrono::steady_clock;

@@ -370,21 +370,22 @@ describe("stored raw pass attachments", () => {
     expect(backend.updateBindings).toHaveBeenCalledTimes(1);
     expect(group.bindings[0]?.texture).toBe(alternateTexture);
     expect(backendData(group).forceUpdate).toBe(false);
-    expect(textureData.bindGroups.has(group)).toBe(true);
     expect(alternateTextureData.bindGroups.has(group)).toBe(true);
-    expect(backendData(group).trackedTextures).toEqual(
-      new Set([textureData, alternateTextureData]),
+    // r188 tracks a group's textures in the Bindings data and untracks a destroyed one with its data.
+    const groupData = (bindings as unknown as { get(key: object): { textures: Set<unknown> } }).get(
+      group,
     );
+    expect(groupData.textures).toEqual(new Set([alternateTexture]));
+    expect(textures.has(texture)).toBe(false);
 
     // Two render objects acquired this group through updateForRender. Releasing one keeps both
     // historical texture registrations until the final owner releases the group.
+    // The destroyed texture's data left with it (above), so only the live texture is checked here.
     Reflect.get(bindings, "_destroyBindings").call(bindings, [group]);
-    expect(textureData.bindGroups.has(group)).toBe(true);
     expect(alternateTextureData.bindGroups.has(group)).toBe(true);
 
     backendData(group).forceUpdate = false;
     Reflect.get(bindings, "_destroyBindings").call(bindings, [group]);
-    expect(textureData.bindGroups.has(group)).toBe(false);
     expect(alternateTextureData.bindGroups.has(group)).toBe(false);
 
     Reflect.get(textures, "_destroyTexture").call(textures, texture);

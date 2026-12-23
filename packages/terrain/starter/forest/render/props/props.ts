@@ -59,13 +59,6 @@ export const VARIANTS = {
  * pixels tall and the swap is not a distance LOD at all, it is a visible substitution.
  */
 
-/**
- * The assets whose draws skip the shadow pass.
- *
- * Seedlings and shrubs, and the reason is the cost rather than the look: a pine's shadow is a shape
- * on the meadow, and the shadow of a knee-high plant under a pine is already inside it. Wildwood's
- * `LAYERS` marks the same three layers `castShadows: false`, and its numbers agree.
- */
 export const DRAW_REACH: Record<string, number> = {
   grass: 112,
   /** The vista meadow's base layer: `meadowCover` thins it with distance itself, so it is not faded. */
@@ -97,17 +90,11 @@ export const DRAW_REACH: Record<string, number> = {
  * less far.
  */
 export const VARIANT_REACH: Record<string, number> = {};
-export const NO_SHADOW_ASSETS = new Set([
-  "sapling",
-  "scrub",
-  "grass",
-  "meadow",
-  "fern",
-  "poppy",
-  "bloom",
-  "litter",
-  "pebble",
-]);
+/**
+ * The assets whose draws skip the shadow pass: the grass is too many blades, and litter and pebbles lie
+ * flat. A weed, a fern or a seedling casts: without its shadow it reads as a card stuck in the ground.
+ */
+export const NO_SHADOW_ASSETS = new Set(["grass", "meadow", "litter", "pebble"]);
 /** The species whose cover thins out with distance instead of switching off at a fixed reach. */
 export const FADED_ASSETS = new Set(["grass", "scrub", "fern"]);
 
@@ -151,8 +138,13 @@ export const LOD_BANDS = { far: 150, hysteresis: 0.2, mid: 80, near: 22 } as con
  * GPU frame by a median 8% at the overview (the frame is bound by pixels, not triangles).
  */
 export const LOD_STEPS: Record<string, readonly [number, number]> = {
+  bloom: [8, 20],
+  bush: [12, 30],
   fern: [30, 60],
   grass: [30, 60],
+  poppy: [8, 20],
+  sapling: [20, 50],
+  scrub: [4, 12],
   spruce: [LOD_BANDS.mid, 105],
 };
 

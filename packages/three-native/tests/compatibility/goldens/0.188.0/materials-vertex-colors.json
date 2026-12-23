@@ -1,0 +1,35 @@
+{
+  "name": "materials-vertex-colors",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "original — vertexColors: an rgb color attribute on a MeshBasicMaterial plane and on a lit MeshStandardMaterial box, an rgba one on a transparent plane (alpha multiplies opacity), and a control plane whose material leaves vertexColors off",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "basicMat",
+      "kind": "boolean",
+      "path": "vertexColors",
+      "value": "b:1",
+      "decimal": "true"
+    },
+    {
+      "index": 1,
+      "id": "scene",
+      "kind": "pixels",
+      "value": "s:b42eb6dcc3d9205d4ad69245e907325656927541bc814c11d682dfc290ae3f76",
+      "decimal": "b42eb6dcc3d9205d4ad69245e907325656927541bc814c11d682dfc290ae3f76"
+    }
+  ],
+  "render": {
+    "png": "materials-vertex-colors.png",
+    "pngSha256": "b42eb6dcc3d9205d4ad69245e907325656927541bc814c11d682dfc290ae3f76",
+    "width": 320,
+    "height": 128,
+    "adapter": {
+      "architecture": "turing",
+      "description": "",
+      "device": "",
+      "vendor": "nvidia"
+    }
+  }
+}

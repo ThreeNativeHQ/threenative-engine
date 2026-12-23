@@ -1,4 +1,4 @@
-import type { IAssetLoader } from "@threenative/core";
+import { type IAssetLoader, addInSlices } from "@threenative/core";
 import {
   type Heightfield,
   type HeightfieldCollar,
@@ -35,6 +35,7 @@ import type { IPropPreparationProgress } from "./render/props/propProgress.js";
 import type { IScatter } from "./render/props/propWorld.js";
 import { streamProps } from "./render/props/propWorld.js";
 import {
+  type IPropInstance,
   type PropGroundQuery,
   buildPropVariants,
   flatPropMaterials,
@@ -68,6 +69,8 @@ export interface IMeadowOptions {
   readonly mesh: Mesh | undefined;
   readonly collar: HeightfieldCollar | undefined;
   readonly scatter: Scatter | undefined;
+  /** What {@link loadMeadowArt} started in the scene's `load`. */
+  readonly art: IMeadowArt;
   readonly fallbackParts: Variants | undefined;
   /** Where the player starts in this world: the point every stream measures its spawn cells around. */
   readonly spawn: Vector3;
@@ -81,6 +84,31 @@ export interface IMeadowOptions {
   /** Marks the scene released: nothing in this meadow may revive it after that. */
   readonly release: () => void;
   readonly invalidateShadows: (region?: IShadowRegion) => void;
+}
+
+/** The meadow's models, materials and textures, on their way since the scene's `load`. */
+export type IMeadowArt = ReturnType<typeof loadMeadowArt>;
+
+/**
+ * Asks for every prop file at once, as soon as the world files are in. Asked for from the first
+ * physics step instead, the link stood idle for 3 s of a 20 Mbit/s visit while the ground was built.
+ */
+export function loadMeadowArt(
+  assets: IAssetLoader,
+  world: WorldName,
+  data: IBakedWorld,
+  biome: IWorldBiome,
+  scatter: Scatter,
+  comparison: Parameters<typeof loadPack>[3],
+) {
+  const art = {
+    pack: loadPack(assets, world, data, comparison, biome, scatter.canopy),
+    prepared: loadPreparedProps(assets),
+    surfaces: loadSkyLight(assets).then((sky) => createPropSurfaces(assets, data, biome, sky)),
+  };
+  // The build awaits these and reports a failure; until then a rejection is not unhandled.
+  for (const part of Object.values(art)) part.catch(() => undefined);
+  return art;
 }
 
 export interface IMeadow {
@@ -113,6 +141,7 @@ export interface IMeadow {
  */
 export function createMeadow(options: IMeadowOptions): IMeadow {
   const {
+    art,
     assets,
     biome,
     collar,
@@ -144,9 +173,8 @@ export function createMeadow(options: IMeadowOptions): IMeadow {
   let completedPropsWork = 0;
   let props: StreamedProps | undefined;
   let propColliders: ScatterColliders | undefined;
+  let laterColliders: ScatterColliders | undefined;
   let building = false;
-  let preparedDispose: (() => void) | undefined;
-  let surfacesDispose: (() => void) | undefined;
   let surfaces: { advance: (elapsed: number) => void } | undefined;
   let buildProps: (() => Promise<void>) | undefined;
   // What the prepared files measured on load. Published rather than thrown on, because a number in
@@ -172,11 +200,16 @@ export function createMeadow(options: IMeadowOptions): IMeadow {
         textureUploads.abort(new Error("Strata scene released during texture preparation."));
         settle(new Error("Strata spawn cancelled"));
         loading.finish();
-        surfacesDispose?.();
         flat.dispose();
-        preparedDispose?.();
+        // Whatever is still on its way is disposed when it lands.
+        for (const part of Object.values(art))
+          part.then(
+            (loaded) => loaded.dispose(),
+            () => undefined,
+          );
         props?.dispose();
         propColliders?.dispose();
+        laterColliders?.dispose();
         for (const parts of propParts.values()) for (const part of parts) part.geometry.dispose();
       },
     });
@@ -256,8 +289,8 @@ export function createMeadow(options: IMeadowOptions): IMeadow {
         offset: resident ? originY - field.heightAt(originX, originZ) : originY,
       };
     };
-    // The prepared art is asked for here rather than in `enter`, and the variants it fills are not
-    // built again: a game with the licensed Landscape Pro models has the pack's own pines, shrubs and
+    // The prepared art is on its way since `load` ({@link loadMeadowArt}), and the variants it fills are
+    // not built again: a game with the licensed Landscape Pro models has the pack's own pines, shrubs and
     // photoscanned stone, a game without them has the procedural spruce, the procedural boulder and
     // the starter's own clumps, and neither waits on the other. Both loaders run together and fail
     // soft per file, so one missing species costs that species and nothing else. One load, because
@@ -271,19 +304,8 @@ export function createMeadow(options: IMeadowOptions): IMeadow {
       };
       buildStartedAt = performance.now();
       propsStage = "assets";
-      const [prepared, pack, skyLight] = await Promise.all([
-        loadPreparedProps(assets),
-        loadPack(assets, world, data, ctx.state.getState().canopyComparison, biome, scatter.canopy),
-        loadSkyLight(assets),
-      ]);
-      preparedDispose = () => {
-        prepared.dispose();
-        pack.dispose();
-      };
-      if (released()) {
-        preparedDispose();
-        return;
-      }
+      const [prepared, pack] = await Promise.all([art.prepared, art.pack]);
+      if (released()) return;
       preparedLodBaseSpread = prepared.lodBaseSpread;
       preparedLevelsWithoutSolid = prepared.levelsWithoutSolid;
       const parts = new Map([...prepared.parts, ...pack.parts]);
@@ -293,13 +315,9 @@ export function createMeadow(options: IMeadowOptions): IMeadow {
         parts.set("boulder:0", dryStone);
       propParts = buildPropVariants(parts, fallbackSaplingHeight);
       propsStage = "surfaces";
-      const built = await createPropSurfaces(assets, data, biome, skyLight);
+      const built = await art.surfaces;
       surfaces = built;
-      surfacesDispose = built.dispose;
-      if (released()) {
-        built.dispose();
-        return;
-      }
+      if (released()) return;
       propsStage = "textures";
       let preparedTextures = 0;
       await preparePropTextures(
@@ -414,21 +432,24 @@ export function createMeadow(options: IMeadowOptions): IMeadow {
       // Rocks and trunks are solid: the stone or bark part each placement is grounded by, with a body
       // near the player. Leaves, needles, grass and flowers have no such part and stay open.
       // Layer 16 holds prop bodies alone, for the overlap measure.
-      propColliders = new ScatterColliders({
-        physics: ctx.physics,
-        follow: {
-          get position() {
-            return followed();
+      const solidOf = ({ placement, pose }: IPropInstance) => {
+        const solid = propParts
+          .get(`${placement.asset}:${variantFor(placement, placement.asset)}`)
+          ?.find((part) => part.role === "bark" || part.role === "stone");
+        return solid ? [{ geometry: solid.geometry, matrix: pose }] : [];
+      };
+      const collide = (instances: ReturnType<typeof solidOf>) =>
+        new ScatterColliders({
+          physics: ctx.physics,
+          follow: {
+            get position() {
+              return followed();
+            },
           },
-        },
-        collisionLayer: 4 | 16,
-        instances: [...streamed.byId.values()].flatMap(({ placement, pose }) => {
-          const solid = propParts
-            .get(`${placement.asset}:${variantFor(placement, placement.asset)}`)
-            ?.find((part) => part.role === "bark" || part.role === "stone");
-          return solid ? [{ geometry: solid.geometry, matrix: pose }] : [];
-        }),
-      });
+          collisionLayer: 4 | 16,
+          instances,
+        });
+      propColliders = collide([...streamed.byId.values()].flatMap(solidOf));
       // Prewarm borrows actual world draws only after registration. Grounding and package preparation
       // have no attached stream to prewarm and keep the opaque curtain's draw gate.
       ctx.canvasLayer.keepWorldRendering = true;
@@ -479,6 +500,25 @@ export function createMeadow(options: IMeadowOptions): IMeadow {
           },
           (reason) => failSpawn(reason),
         );
+        // The scatter no spawn view draws is prepared behind the curtain, once the spawn's own cells
+        // stand: there it takes a second of idle time, and a slow machine that did it one slice per
+        // visible frame left the ground bare for 40 s. It joins the scene after the reveal, drawn
+        // first and solid second.
+        void Promise.all([
+          Promise.all(joins.map((join) => join.ready)).then(() => streamed.streamLater()),
+          ctx.startup.whenReady(),
+        ])
+          .then(async ([later]) => {
+            if (released()) return;
+            // The renderer softened the cutout edges it warmed up; the late half of a meadow matches.
+            if (ctx.renderer.alphaAntialiasing?.().applied)
+              for (const cutout of later.cutouts) cutout.alphaToCoverage = true;
+            for (const stream of later.worlds) ctx.add(stream);
+            const solids: ReturnType<typeof solidOf> = [];
+            await addInSlices(later.instances, (instance) => solids.push(...solidOf(instance)));
+            if (!released()) laterColliders = collide(solids);
+          })
+          .catch((error) => console.warn(`TN_LATER_PROPS_FAILED: ${String(error)}`));
       }
 
       ctx.entities.add("props", {

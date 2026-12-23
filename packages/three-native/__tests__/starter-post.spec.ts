@@ -10,7 +10,7 @@ import { definePostEffects } from "../src/addons/post-effects.js";
 import { type IBrowserRuntime, defineBrowserClasses } from "../src/browser-backend.js";
 import { type ITslRuntime, type TslArgValue, defineTsl } from "../src/browser-tsl.js";
 import { loadCatalog } from "../src/catalog.js";
-import { defineRtt } from "../src/rtt.js";
+import { defineRtt, drawBakedTargets } from "../src/rtt.js";
 import { defineStruct } from "../src/tsl-struct.js";
 import { defineWgslFn } from "../src/wgsl-fn.js";
 
@@ -109,7 +109,14 @@ describe("starter post bindings", () => {
     expect(tsl.film).toHaveBeenCalledWith(input, intensity, uv);
     effects.lut3D(input, lut, 9, intensity);
     expect(tsl.lut3D).toHaveBeenCalledWith(input, lut, 9, intensity);
+    // three r188's options form reaches the same native filter as r187's positional form.
+    const normal = {};
+    effects.denoise(input, { depth, normal, camera, ssgiInput: 2 });
+    expect(tsl.denoise).toHaveBeenLastCalledWith(input, depth, normal, camera, 2);
+    effects.denoise(input, { depth, camera });
+    expect(tsl.denoise).toHaveBeenLastCalledWith(input, depth, null, camera);
     const filter = effects.denoise(input, depth, null, camera) as unknown as { gpuStage?: string };
+    expect(tsl.denoise).toHaveBeenLastCalledWith(input, depth, null, camera);
     expect(filter.gpuStage).toBeUndefined();
     filter.gpuStage = "SSGI";
     expect(values.get("stage")).toBe(1);
@@ -189,7 +196,8 @@ describe("starter post bindings", () => {
         context.onAfterRenderPipeline?.();
         reference.clearViewOffset();
         expect(camera.projectionMatrix.elements).toEqual(referenceCamera.projectionMatrix.elements);
-        expect((camera as unknown as { view?: { enabled: boolean } }).view?.enabled).toBe(false);
+        // r188 jitters the projection itself and leaves the camera's view offset alone.
+        expect((camera as unknown as { view?: unknown }).view ?? null).toBeNull();
         expect(state.get("viewOffset")).toBe(0);
       }
       reference.dispose();
@@ -260,6 +268,54 @@ describe("starter post bindings", () => {
     expect(() =>
       defineRtt(make, { NodeMaterial, QuadMesh, RenderTarget })({}, 1, 1, { samples: 4 }),
     ).toThrow("TN_TSL_RTT_OPTION");
+  });
+
+  // three r188's SkyMesh asks for this texture in its constructor; refusing it stopped every game with that sky.
+  it("bakes an autoUpdate: false RTT once, as the mipmapped wrapping texture r188's SkyMesh samples", () => {
+    const make = vi.fn();
+    const sampled: unknown[] = [];
+    const texture = (value: unknown) => {
+      sampled.push(value);
+      return {};
+    };
+    const bake = defineRtt(make, { NodeMaterial, QuadMesh, RenderTarget }, texture);
+    const sky = {
+      format: 1028,
+      depthBuffer: false,
+      generateMipmaps: true,
+      minFilter: 1008,
+      magFilter: 1006,
+      wrapS: 1000,
+      wrapT: 1000,
+      autoUpdate: false,
+    };
+    const source = {};
+    const node = bake(source, 256, 256, sky) as unknown as {
+      renderTarget: RenderTarget;
+      dispose(): void;
+    };
+    expect(make).not.toHaveBeenCalled();
+    expect(sampled).toEqual([node.renderTarget.texture]);
+    expect(node.renderTarget.texture).toMatchObject({
+      generateMipmaps: true,
+      magFilter: 1006,
+      minFilter: 1008,
+      wrapS: 1000,
+      wrapT: 1000,
+    });
+    const draw = vi.fn();
+    drawBakedTargets(draw);
+    drawBakedTargets(draw);
+    expect(draw).toHaveBeenCalledTimes(1);
+    const [target, quad] = draw.mock.calls[0] as [unknown, { material: { fragmentNode: unknown } }];
+    expect(target).toBe(node.renderTarget);
+    expect(quad.material.fragmentNode).toBe(source);
+    // A sky disposed before its first frame draws nothing.
+    (bake(source, 256, 256, sky) as unknown as { dispose(): void }).dispose();
+    drawBakedTargets(draw);
+    expect(draw).toHaveBeenCalledTimes(1);
+    expect(() => bake(source, 256, 256, { ...sky, samples: 4 })).toThrow("TN_TSL_RTT_OPTION");
+    expect(() => bake(source, 256, 256, { ...sky, minFilter: 7 })).toThrow("TN_TSL_RTT_OPTION");
   });
 
   it("labels an RTT pass with a GPU stage, keeps the label off the render target, and refuses an unknown one", () => {

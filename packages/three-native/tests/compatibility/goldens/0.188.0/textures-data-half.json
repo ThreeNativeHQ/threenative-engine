@@ -1,0 +1,59 @@
+{
+  "name": "textures-data-half",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "original — the textures-data-float gradient as a HalfFloatType (RGBA16Float) DataTexture over binary16 bits, Linear filter and ClampToEdge, on a lit MeshStandardMaterial plane and a MeshBasicMaterial box",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "tex",
+      "kind": "string",
+      "path": "colorSpace",
+      "value": "s:",
+      "decimal": ""
+    },
+    {
+      "index": 1,
+      "id": "tex",
+      "kind": "number",
+      "path": "wrapS",
+      "value": "n:408f480000000000",
+      "decimal": "1001"
+    },
+    {
+      "index": 2,
+      "id": "tex",
+      "kind": "number",
+      "path": "magFilter",
+      "value": "n:408f700000000000",
+      "decimal": "1006"
+    },
+    {
+      "index": 3,
+      "id": "boxMaterial",
+      "kind": "string",
+      "path": "type",
+      "value": "s:MeshBasicMaterial",
+      "decimal": "MeshBasicMaterial"
+    },
+    {
+      "index": 4,
+      "id": "scene",
+      "kind": "pixels",
+      "value": "s:8a57066304ae862cba49cb1707774d9d01ec8e723c70dd67f8ccbf7583bc6b3c",
+      "decimal": "8a57066304ae862cba49cb1707774d9d01ec8e723c70dd67f8ccbf7583bc6b3c"
+    }
+  ],
+  "render": {
+    "png": "textures-data-half.png",
+    "pngSha256": "8a57066304ae862cba49cb1707774d9d01ec8e723c70dd67f8ccbf7583bc6b3c",
+    "width": 256,
+    "height": 128,
+    "adapter": {
+      "architecture": "turing",
+      "description": "",
+      "device": "",
+      "vendor": "nvidia"
+    }
+  }
+}

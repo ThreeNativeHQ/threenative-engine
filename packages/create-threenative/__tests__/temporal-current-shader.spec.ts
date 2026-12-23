@@ -11,6 +11,7 @@ import {
   WebGPURenderer,
 } from "three/webgpu";
 import { describe, expect, it, vi } from "vitest";
+import { pinTemporalHistory } from "../templates/starter/src/render/temporalAAInput.js";
 import { createTemporalAAResolve } from "../templates/starter/src/render/temporalAAResolve.js";
 import { createTemporalCurrentFootprint } from "../templates/starter/src/render/temporalCurrentFootprint.js";
 import { createTemporalRejectionCounter } from "../templates/starter/src/render/temporalRejectionCounter.js";
@@ -32,11 +33,8 @@ describe("actual finite current WGSL", () => {
     raw.setSize(426, 240);
     centre.setSize(426, 240);
     const packet = new RenderTarget(426, 240, { type: FloatType, depthBuffer: false });
-    const node = traa(
-      raw.getTextureNode(),
-      centre.getTextureNode("depth"),
-      centre.getTextureNode(),
-      camera,
+    const node = pinTemporalHistory(
+      traa(raw.getTextureNode(), centre.getTextureNode("depth"), centre.getTextureNode(), camera),
     ) as TemporalResolveNode;
     node._historyRenderTarget.setSize(640, 360);
     node._currentJitterUV = uniform(new Vector2());
@@ -117,11 +115,13 @@ describe("actual finite current WGSL", () => {
     };
     beauty.setSize(426, 240);
     const packet = new RenderTarget(426, 240, { type: FloatType, depthBuffer: false });
-    const node = traa(
-      beauty.getTextureNode(),
-      beauty.getTextureNode("depth"),
-      beauty.getTextureNode("velocity"),
-      camera,
+    const node = pinTemporalHistory(
+      traa(
+        beauty.getTextureNode(),
+        beauty.getTextureNode("depth"),
+        beauty.getTextureNode("velocity"),
+        camera,
+      ),
     ) as TemporalResolveNode;
     const current = createTemporalCurrentFootprint(
       {

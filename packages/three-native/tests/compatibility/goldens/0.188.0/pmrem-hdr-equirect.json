@@ -1,0 +1,35 @@
+{
+  "name": "pmrem-hdr-equirect",
+  "threeVersion": "0.188.0",
+  "adaptedFrom": "original — what HDRLoader hands three for Midway's sky: a 64x32 HalfFloatType RGBA DataTexture (linear, a sun patch at 24, far above 1) with HDRLoader's settings (flipY, linear filters, no mipmaps) and EquirectangularReflectionMapping as scene.background and scene.environment, PMREM-filtered onto a smooth and a rough metal sphere. parseHDR's decode is proved texel for texel against three's HDRLoader in addons.spec.ts",
+  "blocked": null,
+  "observations": [
+    {
+      "index": 0,
+      "id": "env",
+      "kind": "number",
+      "path": "mapping",
+      "value": "n:4072f00000000000",
+      "decimal": "303"
+    },
+    {
+      "index": 1,
+      "id": "scene",
+      "kind": "pixels",
+      "value": "s:4fcc92d1d76277cfce411a847e1e58ba16e09e46a692f036233645781ca265d3",
+      "decimal": "4fcc92d1d76277cfce411a847e1e58ba16e09e46a692f036233645781ca265d3"
+    }
+  ],
+  "render": {
+    "png": "pmrem-hdr-equirect.png",
+    "pngSha256": "4fcc92d1d76277cfce411a847e1e58ba16e09e46a692f036233645781ca265d3",
+    "width": 256,
+    "height": 128,
+    "adapter": {
+      "architecture": "turing",
+      "description": "",
+      "device": "",
+      "vendor": "nvidia"
+    }
+  }
+}
