@@ -3648,7 +3648,18 @@ void tsl_bump_map() {
     const auto fragment = s::WgslEmitter::emit(standard.fragment, 1);
     CHECK(fragment.ok() && fragment.code.find("front_facing") != std::string::npos &&
           fragment.code.find("dpdx") != std::string::npos && fragment.code.find("t_relief") != std::string::npos);
-    // A non-texture height node takes its screen-space derivatives directly, as r187 accepts any height node.
+    // A height computed from a texture samples that texture at the same two shifted uvs, as r187's getUV context does.
+    // Screen derivatives of the finished height come in 2x2 blocks and draw steps along each edge.
+    variant.nodes.normalNode = tn::abi::tslCall("bumpMap", nullptr,
+        {TslArg::of(g::mul(g::sub(g::swizzle(height, "x"), g::float_(0.4)), g::float_(3)))}, serial);
+    const auto computed = s::buildStandard(s::StandardMaterial{}, variant);
+    CHECK(computed.diagnostics.empty());
+    const std::string code = s::WgslEmitter::emit(computed.fragment, 1).code;
+    size_t samples = 0;
+    for (size_t at = 0; (at = code.find("(t_relief,", at)) != std::string::npos; ++at) ++samples;
+    std::fprintf(stderr, "bumpMap: %zu samples of a computed height\n", samples);
+    CHECK(samples == 3);
+    // A height without a texture takes its screen-space derivatives directly.
     const auto nodeHeight = tn::abi::tslCall("bumpMap", nullptr, {TslArg::of(g::swizzle(g::uv(), "x"))}, serial);
     CHECK(nodeHeight != nullptr);
     bool refused = false;

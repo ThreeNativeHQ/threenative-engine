@@ -15,6 +15,7 @@
 #include <bit>
 #include <cmath>
 #include <functional>
+#include <unordered_map>
 #include <limits>
 #include <stdexcept>
 #include <unordered_set>
@@ -1273,30 +1274,32 @@ g::Node tslCall(const std::string& name, const TslArg* receiver, const std::vect
         return g::add(g::add(cx, cy), cz);
     }
     // r187's bumpMap(heightNode, scale = 1, normal = normalView) (display/BumpMapNode.js, Mikkelsen's
-    // unparametrized bump): a texture height takes forward differences at its own uv; an arbitrary height node
-    // takes its screen-space derivatives directly. Then perturbNormalArb over positionView.
+    // unparametrized bump): a height takes forward differences at the uv of each texture in it; a height without
+    // a texture takes its screen-space derivatives directly. Then perturbNormalArb over positionView.
     if (!method && name == "bumpMap") {
         if (args.empty() || args.size() > 3) throw std::runtime_error("expected 1 to 3 arguments");
         const g::Node map = arg(0);
         if (!map) throw std::runtime_error("bumpMap requires a height node");
         const g::Node scale = args.size() > 1 ? arg(1) : g::float_(1);
         const g::Node normal = args.size() > 2 ? arg(2) : g::normalize(g::varying("normalView", Type::vec(3)));
-        g::Node dHdx;
-        g::Node dHdy;
-        if (map->kind == g::Kind::Texture && !map->args.empty()) {
-            const g::Node uv = map->args[0];
-            const auto height = [&](const g::Node& at) {
-                auto sampled = std::make_shared<g::NodeData>(*map);
-                sampled->args[0] = at;
-                return g::swizzle(sampled, "x");
+        const auto height = [](const g::Node& value) { return value->kind == g::Kind::Texture || value->type.isVector() ? g::swizzle(value, "x") : value; };
+        // The same height with every texture in it read one pixel further along.
+        const auto beside = [&](g::Node (*derivative)(g::Node)) {
+            std::unordered_map<const g::NodeData*, g::Node> seen;
+            const std::function<g::Node(const g::Node&)> shift = [&](const g::Node& node) -> g::Node {
+                if (!node || node->args.empty() || !node->body.empty()) return node;
+                const auto [found, fresh] = seen.try_emplace(node.get(), node);
+                if (!fresh) return found->second;
+                auto copy = std::make_shared<g::NodeData>(*node);
+                if (node->kind == g::Kind::Texture) copy->args[0] = g::add(node->args[0], derivative(node->args[0]));
+                else for (auto& input : copy->args) input = shift(input);
+                return copy->args == node->args ? node : (seen[node.get()] = copy);
             };
-            const g::Node Hll = height(uv);
-            dHdx = g::mul(g::sub(height(g::add(uv, g::dFdx(uv))), Hll), scale);
-            dHdy = g::mul(g::sub(height(g::add(uv, g::dFdy(uv))), Hll), scale);
-        } else {
-            dHdx = g::mul(g::dFdx(map), scale);
-            dHdy = g::mul(g::dFdy(map), scale);
-        }
+            const g::Node moved = shift(map);
+            return g::mul(moved == map ? derivative(height(map)) : g::sub(height(moved), height(map)), scale);
+        };
+        const g::Node dHdx = beside(g::dFdx);
+        const g::Node dHdy = beside(g::dFdy);
         const g::Node eye = g::varying("positionView", Type::vec(3));
         const g::Node sigmaX = g::normalize(g::dFdx(eye));
         const g::Node sigmaY = g::normalize(g::dFdy(eye));
