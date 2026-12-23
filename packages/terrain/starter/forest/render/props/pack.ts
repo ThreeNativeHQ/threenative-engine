@@ -18,7 +18,6 @@ import {
   Box3,
   BufferAttribute,
   type BufferGeometry,
-  Color,
   DataTexture,
   DataUtils,
   DoubleSide,
@@ -519,9 +518,6 @@ function applyWind(material: MeshPhysicalNodeMaterial, context: ISurfaceContext)
   material.castShadowPositionNode = positionLocal;
 }
 
-/** The sunlight a ground plant's leaf lets through, linear: the yellow-green of a leaf held to the sun. */
-const LEAF_LIGHT = [0.1, 0.17, 0.03] as const;
-
 function windStiffness(asset: string): number {
   return asset === "spruce" ? 0.008 : 0.025;
 }
@@ -664,12 +660,8 @@ function surface(
       // Roots and the gaps between blades stay dark; the upper blade carries the glow.
       lightNeedles(material, smoothstep(0.02, 0.4, positionGeometry.y), 0.4);
       material.emissiveNode = null;
-      // The owned engine has no setupLightingModel hook, so the line above also drops its transmission.
-      // Its own leaf model lets the sun through from behind, under the sun's shadow.
-      if (typeof material.setupLightingModel !== "function") {
-        material.twoSidedFoliage = true;
-        material.subsurfaceColor = new Color(...LEAF_LIGHT);
-      }
+      // The owned engine draws no transmission here: its leaf model adds one uniform colour, and that
+      // flattened a crown or a weed into a brown sheet (2026-12-22).
     }
   } else if (source.map) tintedFoliage(material, context, snowMap);
   // River rock lies on the waterline, and wet stone is darker and glossier: water fills the pores
@@ -684,8 +676,9 @@ function surface(
   // Without it a shaded needle card gets only the hemisphere fill and falls to one flat dark value.
   // Per material, not `scene.environment`: the ground is tuned to the fill alone and cannot opt out.
   if (skyLight && !stone) skyEnvironment(material, skyLight);
-  // At full sky light a forest crown is ~85% lit by sky and emissive, so it shows no sun side.
-  if (skyLight && look.woodCanopy && canopy) material.envMapIntensity = 0.35;
+  // The sky lights a crown's shaded side: at 0.35 it drew as a black cut-out against the haze, and past
+  // 2 the sun side stops standing out.
+  if (skyLight && look.woodCanopy && canopy) material.envMapIntensity = 1.2;
   // A plant under the crowns sees the sky through a few gaps: its ambient and sky-image light fall
   // to the row's share where the baked canopy closes over it, and the sun's own light is untouched,
   // so a sunlit meadow keeps its full sky and a fern in deep shade stops glowing.
