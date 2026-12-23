@@ -77,6 +77,20 @@ PRD's "Tried and rejected" or "Decisions" section, for example
   published state re-renders at the publish rate, not the rate of what it shows. `useUiState(selector)` compares
   the result by identity, so a selector that builds a new object or array renders as often as no selector.
 
+## 2026-12-22 Strata forest GPU frame (PRD-1027, Iris Xe, Debian)
+
+### 2026-12-22 — The ground shader reads only the side of a blend that shows — KEEP
+
+`mix(near, far, weight)` pays for both sides at every pixel, even where the weight is 0 or 1. The forest ground did that for four texture layers and for the far mountain rock. `branchedMix` (`@threenative/core/world`) puts each side in an `If` on its own weight. Best of two runs per arm at 1280×720: player 74.0 → 57.7 ms, meadow-close 107.4 → 98.6, overview 118.8 → 91.2, river 88.1 → 75.5, vista 137.0 → 111.0. Visual judge: NEUTRAL in all five views. A TSL `If` must sit inside `Fn`.
+
+### 2026-12-22 — Hiding the far trees makes the frame slower — REJECT (far impostors, cell proxies)
+
+With both far groups hidden, `overview` went from 130 to 186 ms and `vista` from 144 to 173 ms. The trees cover ground that costs more to shade than they do. Hide a group and measure before you plan to make it cheaper.
+
+### 2026-12-22 — Method: a shared laptop GPU gives false wins — METHOD
+
+Another lane on the same GPU raised one arm from 58 to 158 ms, which read as a 54% win. The clean repeat gave 4%. Compare arms only when both repeats of each arm agree, and use the minimum. `rps_act_freq_mhz` under `/sys/class/drm` shows clock changes, not sharing. Do not pass `disable_timestamp_query_conversion` to Dawn on Intel: it returns raw ticks, 52.08 times too small.
+
 ## 2026-11-11 Physics interpolation in the engine (PRD-877, PRD-875, PRD-876)
 
 - **Keep — blend and restore poses in one engine call (PRD-877).** `PhysicsInterpolation` on the owned engine makes one

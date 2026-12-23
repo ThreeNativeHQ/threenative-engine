@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1027 — The three biggest levers: cheaper far forest, overlapped render plan, faster cold start
 
-**Status:** IN PROGRESS — Gate 3 first; Phase 1 waits for PR #991
+**Status:** IN PROGRESS — Phase 3 is done, Phase 1 runs on a new route, Phase 2 waits for two quiet runs
 **Priority:** P1 — AC-1 to AC-3 are open: the far forest has no Iris Xe price, the web render plan blocks the game thread, and the forest needs 34.6 s to start at 20 Mbit/s.
 **Complexity:** 6 (MEDIUM) — 6–10 implementation files (+2), a plan that runs beside the game update (+2), web Wasm and native builds (+2); risk override: HIGH for Phase 2, because a race there affects every web game.
 **Owner:** João
@@ -96,9 +96,9 @@ The phases touch different systems, so separate lanes can build them at the same
 ## Execution Phases
 
 #### Phase 1: The far forest costs less on a small GPU
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Files:** set by the selected PRD
-- [ ] Gate 1: the Iris Xe price of the far props is known, and one route is selected under `## Decisions`. proof: `?tnGpuPasses=1` at the three poses with `strata-props:far` hidden, `strata-props:horizon` hidden, both hidden, and all shown at half resolution. Under 2 ms with both hidden: stop. A cost that falls with resolution selects PRD-858 or PRD-888. A cost that does not selects PRD-456. Select occlusion only if a would-cull reading on the forest predicts 1 ms or more after its own cost
+- [x] Gate 1: the Iris Xe price of the far props is known, and one route is selected under `## Decisions`. proof: `?tnGpuPasses=1` at the three poses with `strata-props:far` hidden, `strata-props:horizon` hidden, both hidden, and all shown at half resolution. Under 2 ms with both hidden: stop. A cost that falls with resolution selects PRD-858 or PRD-888. A cost that does not selects PRD-456. Select occlusion only if a would-cull reading on the forest predicts 1 ms or more after its own cost — Evidence: 2026-12-22, Debian, `intel/gen-12lp`, 1280×720, GPU p50. With both far groups hidden the frame costs more, not less: player 74 → 101 ms, overview 130 → 186, vista 144 → 173, because the trees hide a ground that costs more to shade. Half resolution: 37.5, 73.7 and 79.4 ms. No far-prop route is selected. The selected route is the ground shader (see `## Decisions`)
 - [ ] The selected route is on by default in the forest kit, on web and native desktop, with its override reported. proof: the boxes of the selected PRD, plus `KIT=forest pnpm --filter strata-terrain-preview test:kit`
 
 #### Phase 2: The render plan runs beside the game update
@@ -160,4 +160,5 @@ The phases touch different systems, so separate lanes can build them at the same
 - 2026-12-22 (João): finish the runs on the laptops. The desktop runs stay paused.
 - 2026-12-22 (agent): the engine still draws every cutout that arrives after the warm-up with hard edges, while the same material present at startup is soft. A general fix changes how shipped games look, so it needs its own PRD and visual review. This PRD fixes only the props it split.
 - 2026-12-22 (João): new goal, 120 FPS on the forest: profile with Chrome DevTools and find the levers. Phase 1 carries it. The agent reads it as the RTX 2080, 1280×720, all five fixed views, because the Iris Xe is far slower.
+- 2026-12-22 (agent): Gate 1 rejects PRD-456, PRD-858 and PRD-888 as the route, because the far trees save more ground shading than they cost. The route is the forest ground shader, then the triangles of the small plants. The ground read every layer, wall projection and far rock at every pixel; `branchedMix` reads only the side that shows. The visual judge returns NEUTRAL in all five views (95% confidence).
 - 2026-12-21 (agent, proposed): do the phases in the order 1, 2, 3 when only one lane is free.
