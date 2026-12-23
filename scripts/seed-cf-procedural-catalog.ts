@@ -258,6 +258,7 @@ export async function seeds(): Promise<ISeed[]> {
 }
 
 export interface ISeedUpload extends ISeed {
+  readonly author?: string;
   /** The row's picture, base64 PNG (PRD-150). */
   readonly previewBase64: string;
 }
@@ -270,7 +271,7 @@ export async function upload(
 ): Promise<{ id: string; updated: boolean }> {
   const reply = await fetcher(new URL(OPS_PATH, target), {
     body: JSON.stringify({
-      author: AUTHOR,
+      author: seed.author ?? AUTHOR,
       glbBase64: Buffer.from(seed.bytes).toString("base64"),
       license: seed.license ?? LICENSE,
       origin: "procedural",

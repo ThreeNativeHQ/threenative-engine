@@ -99,6 +99,13 @@ describe("seed-cf-procedural-catalog", () => {
     }) as unknown as typeof fetch;
     const fern = all.find((seed) => seed.slug === "floor-fern-0");
     if (fern === undefined) throw new Error("no fern seed");
+    await upload(
+      { ...fern, author: "maxliebscher", license: "MIT", previewBase64: "cG5n" },
+      "http://127.0.0.1:8787",
+      "ops",
+      fake,
+    );
+    expect(sent.pop()?.body).toMatchObject({ author: "maxliebscher", license: "MIT" });
     // PRD-150: the row keeps the picture the seeder drew, base64, beside the model.
     expect(
       await upload({ ...fern, previewBase64: "cG5n" }, "http://127.0.0.1:8787", "ops", fake),
