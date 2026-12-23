@@ -20,6 +20,7 @@ type EngineClass = (new (...args: unknown[]) => object) & Record<string, unknown
 
 export function definePropertyBinding(Native: EngineClass) {
   let consoleFunction: ConsoleFunction | null = null;
+  const warned = new Set<string>();
   const prototype = Native.prototype as IEngineBinding;
   const bind = prototype.bind;
   const bindWithTarget = prototype.__bind;
@@ -88,6 +89,14 @@ export function definePropertyBinding(Native: EngineClass) {
     getConsoleFunction: (): ConsoleFunction | null => consoleFunction,
     setConsoleFunction: (fn: ConsoleFunction | null | undefined): void => {
       consoleFunction = fn ?? null;
+    },
+    /** three's utils `warnOnce`: one report per distinct message (r188's SkyMesh deprecations). */
+    warnOnce: (...params: unknown[]): void => {
+      const message = params.join(" ");
+      if (warned.has(message)) return;
+      warned.add(message);
+      if (consoleFunction !== null) consoleFunction("warn", `THREE.${message}`);
+      else console.warn(`THREE.${message}`);
     },
   };
 }

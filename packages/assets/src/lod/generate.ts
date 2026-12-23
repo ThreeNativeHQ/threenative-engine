@@ -132,7 +132,7 @@ export const LOD_GENERATOR = "threenative-discrete-lod";
  * Bumped when the *generated levels* change, so a stale cook cache cannot serve the old chain. The
  * artifact schema stays put: a chain with or without the terminal level reads the same.
  */
-export const LOD_GENERATOR_VERSION = 5;
+export const LOD_GENERATOR_VERSION = 6;
 /** Bumped with the output layout so a stale cache entry cannot hide a schema change. */
 export const LOD_ARTIFACT_SCHEMA_VERSION = 1;
 /** The pinned simplifier this artifact's error metric was produced with. */
@@ -992,6 +992,90 @@ function generateCardsChain(
   };
 }
 
+/** Shares of LOD0 the foliage ladder asks for, and the bounds a level must hold to ship. */
+const FOLIAGE_KEEP_RATIOS = [0.5, 0.25, 0.125, 0.0625] as const;
+const FOLIAGE_MAX_ERROR = 0.06;
+/** Wood is one connected silhouette, so it takes a tighter bound than a leaf: 1% of the tree. */
+const FOLIAGE_WOOD_MAX_ERROR = 0.01;
+const FOLIAGE_MIN_AREA = 0.8;
+
+function surfaceArea(positions: Float32Array, indices: Uint32Array): number {
+  let area = 0;
+  for (let index = 0; index + 2 < indices.length; index += 3) {
+    const a = (indices[index] as number) * 3;
+    const b = (indices[index + 1] as number) * 3;
+    const c = (indices[index + 2] as number) * 3;
+    const at = (vertex: number, axis: number): number =>
+      (positions[vertex + axis] as number) - (positions[a + axis] as number);
+    area +=
+      Math.hypot(
+        at(b, 1) * at(c, 2) - at(b, 2) * at(c, 1),
+        at(b, 2) * at(c, 0) - at(b, 0) * at(c, 2),
+        at(b, 0) * at(c, 1) - at(b, 1) * at(c, 0),
+      ) / 2;
+  }
+  return area;
+}
+
+/**
+ * The ladder for modelled foliage: an alpha-tested plant whose leaves are small meshes, as a scan's
+ * are, rather than two-triangle cards.
+ *
+ * `LockBorder` keeps every leaf outline, and an outline is most of a leaf, so the error ladder stops
+ * near half of LOD0. The card reducer goes lower by dropping whole leaves and growing the rest, which
+ * near the eye reads as oversized petals. This ladder lets outlines collapse inside the error bound
+ * and refuses a level that lost its leaf area, so a crown of plain cards gets no level here and keeps
+ * the card reducer.
+ *
+ * `wood` takes the opaque trunk and branches beside such leaves: a tree's twigs are open tubes, so the
+ * border lock kept 80% of a distant trunk.
+ */
+export function generateFoliageChain(
+  primitive: Primitive,
+  maxLevels: number,
+  minSaving: number,
+  wood = false,
+): IGeneratedChain | null {
+  const leaf = primitive.getMaterial()?.getAlphaMode() === "MASK";
+  if (!leaf && !wood) return null;
+  const positions = positionsOf(primitive);
+  if (positions === null) return null;
+  const vertexCount = Math.floor(positions.length / 3);
+  const indices = sourceIndices(primitive, vertexCount);
+  const lod0Triangles = Math.floor(indices.length / 3);
+  const attributes = packAttributes(primitive, vertexCount);
+  const area = surfaceArea(positions, indices);
+  if (lod0Triangles <= 0 || attributes.stride === 0 || !(area > 0)) return null;
+  const candidates = FOLIAGE_KEEP_RATIOS.map((ratio) => {
+    const [simplified, error] = MeshoptSimplifier.simplifyWithAttributes(
+      indices,
+      positions,
+      3,
+      attributes.data,
+      attributes.stride,
+      attributes.weights,
+      null,
+      Math.ceil(lod0Triangles * ratio) * 3,
+      leaf ? FOLIAGE_MAX_ERROR : FOLIAGE_WOOD_MAX_ERROR,
+      [],
+    );
+    return { error, indices: simplified, triangles: Math.floor(simplified.length / 3) };
+  }).filter((level) => surfaceArea(positions, level.indices) >= FOLIAGE_MIN_AREA * area);
+  const kept = new Set(selectDiscreteLevels(candidates, maxLevels, lod0Triangles, minSaving));
+  const chain = candidates.filter((candidate) => kept.has(candidate));
+  if (chain.length === 0) return null;
+  const scale = MeshoptSimplifier.getScale(positions, 3);
+  return {
+    absoluteErrors: chain.map((level) => level.error * scale),
+    baselineTriangles: lod0Triangles,
+    counts: chain.map((level) => level.triangles),
+    errorScale: scale,
+    errors: chain.map((level) => level.error),
+    indices: chain.map((level) => level.indices),
+    lod0Triangles,
+  };
+}
+
 /** A normalized integer attribute's array decoded to its float values, one per component. */
 function decodedComponents(accessor: Accessor, array: TypedArray): Float32Array {
   const floats = new Float32Array(array.length);
@@ -1539,6 +1623,10 @@ export async function generateDiscreteLod(
     .listMeshes()
     .flatMap((mesh) => mesh.listPrimitives())
     .reduce((total, primitive) => total + primitiveTriangleCount(primitive), 0);
+  const foliageAsset = document
+    .getRoot()
+    .listMaterials()
+    .some((material) => material.getAlphaMode() === "MASK");
   let extension: TNDiscreteLod | null = null;
   const primitives: IModelLodPrimitiveSummary[] = [];
   const skipped: IModelLodSkipSummary[] = [];
@@ -1580,6 +1668,17 @@ export async function generateDiscreteLod(
         policy.generation.minSaving,
         constraints.simplify,
       );
+      // A scanned plant's leaves are meshes with outlines, which the ladder above locks.
+      const foliage = meshState.skinned
+        ? null
+        : generateFoliageChain(
+            primitive,
+            policy.generation.maxLevels,
+            policy.generation.minSaving,
+            foliageAsset,
+          );
+      const cheapest = (levels: IGeneratedChain | null): number => levels?.counts.at(-1) ?? before;
+      if (foliage !== null && cheapest(foliage) < cheapest(chain)) chain = foliage;
       const thinned =
         chain === null && !constraints.preserveVertices && !meshState.skinned
           ? generateCardsChain(primitive, policy.generation.maxLevels, policy.generation.minSaving)

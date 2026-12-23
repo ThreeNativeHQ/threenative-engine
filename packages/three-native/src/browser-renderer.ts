@@ -645,6 +645,11 @@ export function defineWebRenderer(
       return this.#pixelRatio;
     }
 
+    /** three's getViewport, in CSS pixels. The engine draws the whole canvas, so it is always the full size. */
+    getViewport<T extends { set(x: number, y: number, z: number, w: number): T }>(target: T): T {
+      return target.set(0, 0, this.#width, this.#height);
+    }
+
     getDrawingBufferSize<T extends { set(x: number, y: number): T }>(target: T): T {
       return target.set(this.#drawWidth(), this.#drawHeight());
     }

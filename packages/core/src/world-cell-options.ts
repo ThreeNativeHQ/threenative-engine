@@ -37,6 +37,13 @@ export const DEFAULT_ADMISSION_BUDGET_MS = 2;
  */
 export const COVERED_BUDGET_SCALE = 8;
 /**
+ * The most one covered `update` admits when frames are slower than that. The covered budget follows
+ * the time since the last update, because a 110 ms GPU frame leaves the main thread idle and a fixed
+ * 16 ms used 15% of it: an Iris Xe took 20 s to admit about 1,065 builds of the forest's spawn
+ * (PRD-1027). The ceiling keeps the loading screen's own progress moving about ten times a second.
+ */
+export const COVERED_BUDGET_CEILING_MS = 100;
+/**
  * How far the follow point has to move before a residency pass is worth repeating. Below it the
  * ring, the refilter brackets and every tile's LOD level are the same numbers, so the pass would
  * re-derive the set it already holds. Half a metre is under one 2 m heightmap cell and far under a

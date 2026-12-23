@@ -90,6 +90,7 @@ export type {
 
 export { heightSamplerFromHeightmap, loadWorldHeightmap } from "./world-heightmap.js";
 export { applyTerrainSurface, loadTerrainSplat } from "./world-terrain-splat.js";
+export { branchedMix, triplanarMix } from "./world-branched-mix.js";
 export {
   bakedFractalNoise,
   bakedNoise,

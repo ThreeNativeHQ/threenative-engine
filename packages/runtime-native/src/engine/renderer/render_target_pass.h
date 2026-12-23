@@ -41,7 +41,8 @@ class Object3D;
  *
  * An array target (`target.layers` > 1) draws now, never deferred, and its colour is copied into `layer` of the array a
  * material samples. When the texture's `generateMipmaps` is on, every layer's mip chain is built after that copy, as
- * three's finishRender does once the last layer is drawn.
+ * three's finishRender does once the last layer is drawn. A plain target with `generateMipmaps` is sampled from such a
+ * copy too: one image and its mip chain.
  */
 std::vector<std::string> renderToTarget(Renderer& main, RenderTarget& target, Object3D& root, Camera& camera,
                                         std::array<double, 4> clear, bool shadowMap, bool deferred = false,

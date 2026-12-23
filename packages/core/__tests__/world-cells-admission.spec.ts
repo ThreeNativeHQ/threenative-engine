@@ -195,6 +195,8 @@ async function step(cells: WorldCells): Promise<void> {
 }
 
 interface IWorldUnderTest {
+  /** Advance the priced clock with no admission work: the frame time the renderer took. */
+  readonly idle: (ms: number) => void;
   readonly world: WorldCells;
   readonly follow: { position: { x: number; z: number } };
 }
@@ -245,7 +247,13 @@ async function makeWorld(options: {
         }
       : {}),
   });
-  return { follow, world };
+  return {
+    follow,
+    idle: (ms) => {
+      elapsed += ms;
+    },
+    world,
+  };
 }
 
 /** Update until nothing is queued, returning every frame's admission spend. */
@@ -609,6 +617,33 @@ describe("WorldCells admission budget", () => {
     expect(covered.stats().failures).toBe(0);
     open.dispose();
     covered.dispose();
+  });
+
+  it("spends the time a slow covered frame leaves idle, and keeps a named covered budget", async () => {
+    // 200 ms between updates: a GPU-limited loading screen, which hid 16 ms of admission in each.
+    const spentBehindCover = async (covered?: number): Promise<number[]> => {
+      const { world, idle } = await makeWorld({
+        priced: true,
+        ...(covered === undefined ? {} : { coveredAdmissionBudgetMs: covered }),
+      });
+      world.update();
+      await step(world);
+      const spent: number[] = [];
+      for (let frame = 0; frame < 4000 && world.stats().admission.backlog > 0; frame += 1) {
+        idle(200);
+        world.process(undefined, undefined, true);
+        spent.push(world.stats().admission.spentMs);
+      }
+      expect(world.stats().admission.backlog).toBe(0);
+      world.dispose();
+      return spent;
+    };
+    const auto = await spentBehindCover();
+    expect(Math.max(...auto)).toBeGreaterThan(16 + UNIT_MS);
+    for (const frame of auto) expect(frame).toBeLessThanOrEqual(100 + UNIT_MS);
+    const named = await spentBehindCover(16);
+    for (const frame of named) expect(frame).toBeLessThanOrEqual(16 + UNIT_MS);
+    expect(auto.length).toBeLessThan(named.length);
   });
 
   it("scales a game's own budget behind the startup cover", async () => {

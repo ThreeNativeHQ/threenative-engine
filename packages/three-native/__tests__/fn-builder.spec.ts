@@ -18,6 +18,16 @@ describe("Fn's builder argument", () => {
     expect(double.setLayout()).toBe(double);
   });
 
+  // three r188's SkyMesh: `Fn((builder) => ... builder.renderer.reversedDepthBuffer ...)()`.
+  it("hands a one-argument body the builder when the call has no inputs, as three does", () => {
+    const Fn = withFnBuilder(backEnd);
+    const reversed = Fn(
+      (builder: { renderer: { reversedDepthBuffer: boolean } }) =>
+        builder.renderer.reversedDepthBuffer,
+    ) as () => unknown;
+    expect(reversed()).toBe(false);
+  });
+
   it("refuses builder.object, geometry and material by name", () => {
     const Fn = withFnBuilder(backEnd);
     for (const name of ["object", "geometry", "material"]) {

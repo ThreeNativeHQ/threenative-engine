@@ -154,8 +154,7 @@
       "tree_stump_01",
       "weed_plant_02",
       "needle-atlas.png",
-      "needle-surface.png",
-      "hdri/kloofendal_48d_partly_cloudy_2k.hdr"
+      "needle-surface.png"
     ],
     "farRing": {
       "survey": "alpine-horizon",
