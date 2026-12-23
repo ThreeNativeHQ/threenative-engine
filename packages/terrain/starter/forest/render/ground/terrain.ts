@@ -4,7 +4,9 @@ import {
   type HeightfieldCollar,
   bakedFractalNoise,
   bakedNoise,
+  branchedMix,
   loadTerrainSplat,
+  triplanarMix,
 } from "@threenative/core/world";
 import { waterlineRadius } from "@threenative/core/world";
 import { createSegmentIndex, paintCanopyCover } from "@threenative/terrain";
@@ -231,12 +233,12 @@ export function groundLayer(
     texture(source, tiledUV(key, 2.35, plane)),
     mix(patch.mul(0.65), patch.mul(0.5).add(0.25), far),
   );
-  const near = mix(
+  const near = branchedMix(
     mid,
     texture(source, tiledUV(key, 0.23, plane)),
     oneMinus(smoothstep(5, 24, positionView.length())).mul(0.2),
   );
-  return mix(
+  return branchedMix(
     near,
     texture(source, tiledUV(key, 18, plane)),
     smoothstep(100, 380, positionView.length()).mul(0.72),
@@ -324,15 +326,11 @@ export function stoneAlbedo(
   biome?: IBiome,
   normal = normalWorldGeometry,
 ): Node<"vec3"> {
-  const axis = abs(normal).pow(4);
-  const share = axis.div(axis.x.add(axis.y).add(axis.z));
   const other = biome !== undefined && !biome.lawnGround;
   const tap = (plane: Node<"vec2">) =>
-    other ? rockLayer(source, plane, biome).rgb : texture(source, tiledUV("rock", 1, plane)).rgb;
-  return share.x
-    .mul(tap(positionWorld.zy))
-    .add(share.y.mul(tap(positionWorld.xz)))
-    .add(share.z.mul(tap(positionWorld.xy)));
+    other ? rockLayer(source, plane, biome) : texture(source, tiledUV("rock", 1, plane));
+  return triplanarMix(tap(positionWorld.zy), tap(positionWorld.xz), tap(positionWorld.xy), normal)
+    .rgb;
 }
 
 export function stoneColor(sampled: Node<"vec3">, biome?: IBiome): Node<"vec3"> {
@@ -413,14 +411,14 @@ function triplanarRelief(
   const x = tap(positionWorld.zy);
   const y = tap(positionWorld.xz);
   const z = tap(positionWorld.xy);
-  const axis = abs(normal).pow(4);
-  const weight = axis.div(axis.x.add(axis.y).add(axis.z));
   return {
     crevice: float(1),
-    tilt: weight.x
-      .mul(vec3(0, x.y, x.x.mul(sign(normal.x))))
-      .add(weight.y.mul(vec3(y.x, 0, y.y)))
-      .add(weight.z.mul(vec3(z.x.mul(sign(normal.z)), z.y, 0))),
+    tilt: triplanarMix(
+      vec4(0, x.y, x.x.mul(sign(normal.x)), 0),
+      vec4(y.x, 0, y.y, 0),
+      vec4(z.x.mul(sign(normal.z)), z.y, 0, 0),
+      normal,
+    ).xyz,
   };
 }
 
@@ -478,12 +476,12 @@ function sandRipples(direction?: Node<"vec2">): Node<"vec3"> {
  * its own length.
  */
 function triplanarAlbedo(source: Texture, key: LayerKey, scale = 1): Node<"vec4"> {
-  const axis = abs(normalWorldGeometry).pow(4);
-  const weight = axis.div(axis.x.add(axis.y).add(axis.z));
-  const x = texture(source, tiledUV(key, scale, positionWorld.zy));
-  const y = texture(source, tiledUV(key, scale));
-  const z = texture(source, tiledUV(key, scale, positionWorld.xy));
-  return weight.x.mul(x).add(weight.y.mul(y)).add(weight.z.mul(z)) as Node<"vec4">;
+  return triplanarMix(
+    texture(source, tiledUV(key, scale, positionWorld.zy)),
+    texture(source, tiledUV(key, scale)),
+    texture(source, tiledUV(key, scale, positionWorld.xy)),
+    normalWorldGeometry,
+  );
 }
 
 /**
@@ -752,13 +750,12 @@ export async function createGroundMaterial(
     const flat = groundLayer(diffuse, key);
     if (look.mossGround && (key === "grass" || key === "dirt" || key === "moss")) {
       // The same rotated two-scale floor and walls continue across the resident edge.
-      const axis = abs(normalWorldGeometry).pow(4);
-      const share = axis.div(axis.x.add(axis.y).add(axis.z));
-      const tap = (plane: Node<"vec2">) => groundLayer(diffuse, key, plane);
-      const sampled = share.x
-        .mul(tap(positionWorld.zy))
-        .add(share.y.mul(flat))
-        .add(share.z.mul(tap(positionWorld.xy))) as Node<"vec4">;
+      const sampled = triplanarMix(
+        groundLayer(diffuse, key, positionWorld.zy),
+        flat,
+        groundLayer(diffuse, key, positionWorld.xy),
+        normalWorldGeometry,
+      );
       return key === "dirt"
         ? vec4(sampled.rgb.mul(vec3(0.7, 0.58, 0.42)), sampled.a)
         : key === "moss"
@@ -788,9 +785,10 @@ export async function createGroundMaterial(
         massif,
         0.65,
       ).mul(weathering);
-      return vec4(
-        mix(stone, distant, smoothstep(35, 220, positionView.length()).mul(look.distantStoneShare)),
-        blended.a,
+      return branchedMix(
+        vec4(stone, blended.a),
+        vec4(distant, blended.a),
+        smoothstep(35, 220, positionView.length()).mul(look.distantStoneShare),
       );
     }
     if (key !== "sand" || data.waterLevel === null) return blended;
@@ -836,11 +834,11 @@ export async function createGroundMaterial(
       const walls = { crevice: float(1), tilt: stoneRelief(source, biome) };
       return {
         crevice: walls.crevice,
-        tilt: mix(
-          walls.tilt.mul(strength),
-          triplanarRelief(source, key, 12).tilt.mul(strength * 0.45),
+        tilt: branchedMix(
+          vec4(walls.tilt.mul(strength), 0),
+          vec4(triplanarRelief(source, key, 12).tilt.mul(strength * 0.45), 0),
           smoothstep(80, 320, positionView.length()),
-        ),
+        ).xyz,
       };
     }
     const near = planarRelief(source, tiledUV(key), strength);
@@ -849,9 +847,11 @@ export async function createGroundMaterial(
       crevice: mix(near.crevice, coarse.crevice, tileBlend),
       tilt: mix(near.tilt, coarse.tilt, tileBlend)
         .add(
-          planarRelief(source, tiledUV(key, 0.18), strength * 0.42, -0.73).tilt.mul(
+          branchedMix(
+            vec4(0),
+            vec4(planarRelief(source, tiledUV(key, 0.18), strength * 0.42, -0.73).tilt, 0),
             oneMinus(smoothstep(6, 28, positionView.length())),
-          ),
+          ).xyz,
         )
         .mul(mix(1, 0.35, smoothstep(60, 240, positionView.length()))),
     };
@@ -860,7 +860,7 @@ export async function createGroundMaterial(
     const walls = triplanarRelief(source, key);
     const blended: IRelief = {
       crevice: mix(walls.crevice, flat.crevice, planarShare),
-      tilt: mix(walls.tilt.mul(strength), flat.tilt, planarShare),
+      tilt: branchedMix(vec4(walls.tilt.mul(strength), 0), vec4(flat.tilt, 0), planarShare).xyz,
     };
     // Sand has no normal map at all, so its relief is entirely the ripple field below — and the
     // ripples flatten in the wet band, because wet sand is packed and the sea has ironed them out.
@@ -1092,13 +1092,13 @@ export async function createGroundMaterial(
         // noise, so no face repeats or smears at that range. Unwarped: the ground's 40 m UV warp
         // swirled a tile this large into marble. The scan is a red-brown boulder; under blue air it
         // read magenta, so the massif takes its luminance only.
-        const rockAxis = abs(normalWorldGeometry).pow(4);
-        const rockShare = rockAxis.div(rockAxis.x.add(rockAxis.y).add(rockAxis.z));
         const massifTap = (source: Texture, size: number, offset: number): Node<"vec3"> =>
-          rockShare.x
-            .mul(texture(source, positionWorld.zy.div(size).add(offset)).rgb)
-            .add(rockShare.y.mul(texture(source, positionWorld.xz.div(size).add(offset)).rgb))
-            .add(rockShare.z.mul(texture(source, positionWorld.xy.div(size).add(offset)).rgb));
+          triplanarMix(
+            texture(source, positionWorld.zy.div(size).add(offset)),
+            texture(source, positionWorld.xz.div(size).add(offset)),
+            texture(source, positionWorld.xy.div(size).add(offset)),
+            normalWorldGeometry,
+          ).rgb;
         const massifRock = mix(
           massifTap(layer("rock").diffuse, 60, 0),
           massifTap(layer("rock").diffuse, 220, 0.37),
@@ -1201,11 +1201,15 @@ export async function createGroundMaterial(
           snow,
           cap,
         );
-        material.colorNode = mix(
-          albedo.rgb.mul(mix(vec3(1), tone, vegetation)),
-          otherBiome ? albedo.rgb : mountain,
-          continuation,
-        )
+        // Playable ground or mountain: a pixel pays for the one it shows.
+        const surface = otherBiome
+          ? mix(albedo.rgb.mul(mix(vec3(1), tone, vegetation)), albedo.rgb, continuation)
+          : branchedMix(
+              vec4(albedo.rgb.mul(mix(vec3(1), tone, vegetation)), 0),
+              vec4(mountain, 0),
+              continuation,
+            ).rgb;
+        material.colorNode = surface
           .mul(mix(vec3(1), vec3(0.42, 0.46, 0.42), curvature.wetBank))
           .mul(mix(vec3(1), FOREST_FLOOR, forestFloor))
           .mul(mix(vec3(1), BARE_SOIL, bareSoil));
@@ -1248,7 +1252,6 @@ export async function createGroundMaterial(
         );
         // Distant alpine rock previously discarded all normal relief; snow weights stay unchanged.
         const distantTilt = look.crestRock ? mountainTilt.mul(weights.rock) : mountainTilt;
-        const tilt = look.continuationTilt ? mix(normal, distantTilt, continuation) : normal;
         // Detail is tangential; it must not rotate the whole hillside towards a fixed diagonal.
         const outward = normalize(
           vec3(surveyedNormal.x, 0, surveyedNormal.z).add(vec3(0.0001, 0, 0)),
@@ -1258,9 +1261,11 @@ export async function createGroundMaterial(
           .mul(ledge.mul(0.7))
           .add(outward.sub(surveyedNormal).mul(wall.mul(0.35)))
           .mul(bands);
-        const detail = tilt
-          .add(bandTilt)
-          .sub(surveyedNormal.mul(dot(surveyedNormal, tilt.add(bandTilt))));
+        // Beds start 300 m past the square, where `continuation` is already 1: they are mountain only.
+        const tilt = look.continuationTilt
+          ? branchedMix(vec4(normal, 0), vec4(distantTilt.add(bandTilt), 0), continuation).xyz
+          : normal.add(bandTilt);
+        const detail = tilt.sub(surveyedNormal.mul(dot(surveyedNormal, tilt)));
         // A bump cannot light a face its own slope turns from the sun: the face's relief would
         // self-shadow it. Without this the low sun lit the massif's shaded walls in soft, cloud-like
         // wisps wherever the relief tilted toward it (owner, 2026-11-09). In shade the relief still
