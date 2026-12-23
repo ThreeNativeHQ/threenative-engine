@@ -1,5 +1,6 @@
 // PRD-1029: a game imports its own C++ file and gets its functions and buffers. These run the real
 // compiler and a real Vite build, because the claim is that both agree with the generated module.
+import { spawnSync } from "node:child_process";
 import { mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import Module from "node:module";
 import path from "node:path";
@@ -88,6 +89,29 @@ describe("a game's C++ kernel", { timeout: 120_000 }, () => {
     await expect(bundle(root)).rejects.toThrow(
       /TN_KERNEL_COMPILE[\s\S]*sum\.cpp:7:\d+: error: use of undeclared identifier 'missing'/u,
     );
+  });
+
+  it("types the import, so a wrong name fails tsc", async () => {
+    const root = await game(SUM);
+    await bundle(root);
+    const check = async (line: string) => {
+      await writeFile(path.join(root, "use.ts"), `import kernel from "./sum.cpp";\n${line}\n`);
+      const run = spawnSync(
+        path.resolve("node_modules/.bin/tsc"),
+        ["--noEmit", "--strict", "--module", "esnext", "--moduleResolution", "bundler", "use.ts"],
+        { cwd: root, encoding: "utf8" },
+      );
+      return `${run.status}\n${run.stdout}`;
+    };
+    expect(await check("kernel.values.set([kernel.sum(3)]);")).toBe("0\n");
+    expect(await check("kernel.summ(3);")).toMatch(/TS2551[\s\S]*'summ'/u);
+    expect(await check("kernel.sum();")).toMatch(/TS2554/u);
+  });
+
+  it("refuses a buffer of a type JavaScript has no view for", async () => {
+    await expect(
+      bundle(await game(SUM.replace("TN_BUFFER(uint32_t", "TN_BUFFER(bool"))),
+    ).rejects.toThrow(/TN_KERNEL_BUFFER_TYPE[\s\S]*TN_BUFFER\(bool, ids[\s\S]*uint32_t/u);
   });
 
   it("names the install command when the game has no compiler", async () => {

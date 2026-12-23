@@ -7,6 +7,8 @@ import {
   InstancedMesh,
   MeshStandardMaterial,
   type PerspectiveCamera,
+  Sphere,
+  Vector3,
 } from "three";
 import config from "../threenative.config.js";
 import { type IFlock, flockJs, seed } from "./flock.js";
@@ -20,7 +22,7 @@ export interface IFlockState extends Record<string, unknown> {
 const query = new URLSearchParams(globalThis.location?.search ?? "");
 const arm = query.get("arm") === "js" ? "js" : "cpp";
 const count = Number(query.get("agents") ?? 8000);
-const flock = arm === "js" ? flockJs : (kernel as IFlock);
+const flock: IFlock = arm === "js" ? flockJs : kernel;
 
 class Flock extends Scene<IFlockState> {
   static override readonly initialState: IFlockState = { firstX: {} };
@@ -35,7 +37,8 @@ class Flock extends Scene<IFlockState> {
       new MeshStandardMaterial({ color: 0xffb060 }),
       count,
     );
-    mesh.frustumCulled = false;
+    // The agents stay in the arena, so its bounds are the batch bounds for every tick.
+    mesh.boundingSphere = new Sphere(new Vector3(), side);
     const sun = new DirectionalLight(0xffffff, 3);
     sun.position.set(3, 5, 4);
     ctx.scene.add(mesh, sun, new AmbientLight(0xffffff, 0.6));
@@ -49,7 +52,8 @@ class Flock extends Scene<IFlockState> {
 }
 
 const game = defineGame<IFlockState>({
-  plugins: [playtest()],
+  // A benchmark page has no runner: with the plugin it would hold its clock for one.
+  plugins: query.has("bench") ? [] : [playtest()],
   display: config.display,
   frameBudget: { reportEvery: 120 },
   renderer: config.renderer,

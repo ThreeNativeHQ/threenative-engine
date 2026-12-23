@@ -119,12 +119,80 @@ async function compile(root: string, file: string, files: Files): Promise<Uint8A
   return wasm;
 }
 
+interface IKernelShape {
+  readonly buffers: readonly {
+    readonly name: string;
+    readonly symbol: string;
+    readonly view: string;
+  }[];
+  readonly functions: readonly string[];
+}
+
+/** What the compiled kernel exports, read from the module so it cannot disagree with it. */
+function shapeOf(file: string, wasm: Uint8Array): IKernelShape {
+  const symbols = WebAssembly.Module.exports(new WebAssembly.Module(new Uint8Array(wasm)))
+    .filter((entry) => entry.kind === "function" && entry.name !== "_initialize")
+    .map((entry) => entry.name);
+  const buffers = symbols
+    .filter((symbol) => symbol.startsWith("tn_buffer:"))
+    .map((symbol) => {
+      const [, type = "", name = ""] = symbol.split(":");
+      const view = VIEWS.get(type);
+      if (view === undefined)
+        throw new Error(
+          `TN_KERNEL_BUFFER_TYPE: ${file} declares TN_BUFFER(${type}, ${name}, ...); use one of ${[...VIEWS.keys()].join(", ")}.`,
+        );
+      return { name, symbol, view };
+    });
+  return { buffers, functions: symbols.filter((symbol) => !symbol.startsWith("tn_buffer:")) };
+}
+
+const jsType = (cpp: string) =>
+  cpp === "void" ? "void" : /\bu?int64_t\b|\blong long\b/u.test(cpp) ? "bigint" : "number";
+
+/** `flock.cpp.d.ts`, the file TypeScript reads for `import "./flock.cpp"`. */
+function declarations(shape: IKernelShape, source: string): string {
+  const signatures = new Map(
+    [...source.matchAll(/TN_EXPORT\(\s*([^,()]+?)\s*,\s*(\w+)\s*\)\s*\(([^)]*)\)/gu)].map(
+      ([, result = "", name = "", list = ""]) => {
+        const parameters = list
+          .split(",")
+          .map((parameter) => parameter.trim())
+          .filter((parameter) => parameter !== "" && parameter !== "void")
+          .map(
+            (parameter, i) => `${/(\w+)$/u.exec(parameter)?.[1] ?? `a${i}`}: ${jsType(parameter)}`,
+          );
+        return [name, `(${parameters.join(", ")}): ${jsType(result)}`];
+      },
+    ),
+  );
+  return [
+    "// Written by the threenative Vite plugin each time the kernel compiles. Commit it; do not edit it.",
+    "declare const kernel: {",
+    ...shape.buffers.map(({ name, view }) => `  readonly ${name}: ${view};`),
+    ...shape.functions.map(
+      (name) => `  ${name}${signatures.get(name) ?? "(...values: number[]): number"};`,
+    ),
+    "};",
+    "export default kernel;",
+    "",
+  ].join("\n");
+}
+
 /**
  * The module a `.cpp` import becomes. It starts synchronously: the native bundle is a plain function,
  * where top-level await cannot parse. A buffer is a getter, because a kernel that allocates can grow
  * its memory and detach every earlier view.
  */
-function kernelModule(name: string, wasm: Uint8Array): string {
+function kernelModule(name: string, wasm: Uint8Array, shape: IKernelShape): string {
+  const members = [
+    ...shape.functions.map((symbol) => `  ${symbol}: exports.${symbol},`),
+    ...shape.buffers.map((buffer) => `  get ${buffer.name}() { return views.${buffer.name}(); },`),
+  ];
+  const views = shape.buffers.map(
+    (buffer) =>
+      `  ${buffer.name}: buffer(${buffer.view}, exports[${JSON.stringify(buffer.symbol)}]),`,
+  );
   return `const bytes = Uint8Array.from(atob(${JSON.stringify(Buffer.from(wasm).toString("base64"))}), (c) => c.charCodeAt(0));
 const module = new WebAssembly.Module(bytes);
 const system = {};
@@ -134,31 +202,22 @@ for (const { module: from, name } of WebAssembly.Module.imports(module))
   };
 const { exports } = new WebAssembly.Instance(module, system);
 exports._initialize?.();
-const views = ${JSON.stringify(Object.fromEntries(VIEWS))};
-const kernel = {};
-for (const [key, value] of Object.entries(exports)) {
-  if (typeof value !== "function" || key === "_initialize") continue;
-  if (!key.startsWith("tn_buffer:")) {
-    kernel[key] = value;
-    continue;
-  }
-  const [, type, name] = key.split(":");
-  const View = globalThis[views[type]];
-  if (View === undefined)
-    throw new Error(${JSON.stringify(`TN_KERNEL_BUFFER_TYPE: ${name} declares TN_BUFFER(`)} + type + ", " + name + ${JSON.stringify(`, ...); use one of ${[...VIEWS.keys()].join(", ")}.`)});
-  const packed = BigInt.asUintN(64, value());
+const buffer = (View, describe) => {
+  const packed = BigInt.asUintN(64, describe());
   const address = Number(packed & 0xffffffffn), count = Number(packed >> 32n);
   let view = new View(exports.memory.buffer, address, count);
-  Object.defineProperty(kernel, name, {
-    enumerable: true,
-    get: () => (view.buffer === exports.memory.buffer ? view : (view = new View(exports.memory.buffer, address, count))),
-  });
-}
-export default Object.freeze(kernel);
+  return () => (view.buffer === exports.memory.buffer ? view : (view = new View(exports.memory.buffer, address, count)));
+};
+const views = {
+${views.join("\n")}
+};
+export default Object.freeze({
+${members.join("\n")}
+});
 `;
 }
 
-/** Compiles each `.cpp` file that game code imports. Mounted by `threenative()`. */
+/** Compiles each `.cpp` file that game code imports, and writes its types beside it. Mounted by `threenative()`. */
 export function createKernelPlugin() {
   let root = process.cwd();
   return {
@@ -172,7 +231,13 @@ export function createKernelPlugin() {
       if (!file.endsWith(".cpp")) return null;
       const { files, headers } = await sources(file);
       for (const header of headers) this.addWatchFile(header);
-      return kernelModule(path.basename(file), await compile(root, file, files));
+      const wasm = await compile(root, file, files);
+      const shape = shapeOf(file, wasm);
+      const types = declarations(shape, files[path.basename(file)] ?? "");
+      const beside = `${file}.d.ts`;
+      if (!existsSync(beside) || (await readFile(beside, "utf8")) !== types)
+        await writeFile(beside, types);
+      return kernelModule(path.basename(file), wasm, shape);
     },
   };
 }
