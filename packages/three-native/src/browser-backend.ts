@@ -2316,15 +2316,18 @@ export function defineBrowserClasses(
     (globalThis as { __tnAnimationPose?: unknown }).__tnAnimationPose = (
       mixers: readonly object[],
       delta: number,
-    ): void => {
+    ): boolean => {
+      // Another three in this realm has its own mixers: core poses those with their own methods.
+      if (mixers.some((mixer) => (mixer as Partial<IWrapped>)[REF] === undefined)) return false;
       const refs = mixers.map((mixer) => refOf(mixer));
       const first = refs[0];
-      if (first === undefined) return;
+      if (first === undefined) return true;
       crossings += 1;
       if (meter.counting) meter.record("call", first, "tn_anim_pose");
       source.animPose?.(refs, delta);
       // A clip can write any property of its rig: what JS kept of animated ones is stale, as after `mixer.update`.
       animated = new WeakMap();
+      return true;
     };
   }
 

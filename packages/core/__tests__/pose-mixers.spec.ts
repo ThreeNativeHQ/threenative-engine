@@ -54,11 +54,19 @@ describe("poseMixers", () => {
   it("hands the whole crowd to the backend in one call", () => {
     const crowd = [0, 1, 2, 3].map(man).map(({ mixer }) => mixer);
     const update = vi.spyOn(crowd[0] as AnimationMixer, "update");
-    const backend = vi.fn();
+    const backend = vi.fn(() => true);
     (globalThis as { __tnAnimationPose?: unknown }).__tnAnimationPose = backend;
     poseMixers(crowd, 0.02);
     poseMixers([]);
     expect(backend).toHaveBeenCalledExactlyOnceWith(crowd, 0.02);
     expect(update).not.toHaveBeenCalled();
+  });
+
+  it("poses mixers that the backend does not own itself", () => {
+    const { hip, mixer, action } = man(0);
+    (globalThis as { __tnAnimationPose?: unknown }).__tnAnimationPose = () => false;
+    action.time = 0.5;
+    poseMixers([mixer]);
+    expect(hip.matrixWorld.elements[12]).toBeCloseTo(5);
   });
 });

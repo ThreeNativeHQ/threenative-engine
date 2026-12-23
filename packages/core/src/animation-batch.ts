@@ -160,10 +160,12 @@ export interface IPosableMixer {
 export function poseMixers(mixers: readonly IPosableMixer[], delta = 0): void {
   if (mixers.length === 0) return;
   const pose = (globalThis as { __tnAnimationPose?: unknown }).__tnAnimationPose;
-  if (typeof pose === "function") {
-    (pose as (mixers: readonly IPosableMixer[], delta: number) => void)(mixers, delta);
+  // It answers false for mixers of another three in the same realm, which only their own methods can pose.
+  if (
+    typeof pose === "function" &&
+    (pose as (mixers: readonly IPosableMixer[], delta: number) => boolean)(mixers, delta)
+  )
     return;
-  }
   for (const mixer of mixers) {
     mixer.update(delta);
     (mixer.getRoot() as { updateMatrixWorld?(force: boolean): void }).updateMatrixWorld?.(true);
