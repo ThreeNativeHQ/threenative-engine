@@ -2311,6 +2311,22 @@ export function defineBrowserClasses(
       // answer. `bridge-mirror.spec.ts` pins exactly that.
     };
   }
+  // A crowd whose clip times the game owns: core's `poseMixers` finds this by name, as above.
+  if (source.animPose !== undefined) {
+    (globalThis as { __tnAnimationPose?: unknown }).__tnAnimationPose = (
+      mixers: readonly object[],
+      delta: number,
+    ): void => {
+      const refs = mixers.map((mixer) => refOf(mixer));
+      const first = refs[0];
+      if (first === undefined) return;
+      crossings += 1;
+      if (meter.counting) meter.record("call", first, "tn_anim_pose");
+      source.animPose?.(refs, delta);
+      // A clip can write any property of its rig: what JS kept of animated ones is stale, as after `mixer.update`.
+      animated = new WeakMap();
+    };
+  }
 
   return {
     classes,

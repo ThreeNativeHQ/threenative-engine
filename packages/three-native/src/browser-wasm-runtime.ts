@@ -489,6 +489,19 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
           batch.status[i] = after.getFloat64(status + i * 8, true);
       });
     },
+    animPose: (mixers, delta) => {
+      if (mixers.length === 0) return;
+      scoped(() => {
+        const handles = alloc(mixers.length * HANDLE);
+        mixers.forEach((mixer, i) => writeHandle(handles + i * HANDLE, mixer));
+        const diag = diagnostic();
+        check(
+          abi._tn_anim_pose(context, handles, mixers.length, delta, diag),
+          diag,
+          "tn_anim_pose",
+        );
+      });
+    },
     readByte: (address) => {
       reach(address + 1);
       return abi.HEAPU8[address] as number;

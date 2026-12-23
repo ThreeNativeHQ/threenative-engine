@@ -150,6 +150,26 @@ export function clearAnimationTicks(): void {
   pending.length = 0;
 }
 
+/** What `poseMixers` needs of a mixer: three's `AnimationMixer` as it is. */
+export interface IPosableMixer {
+  update(delta: number): unknown;
+  getRoot(): unknown;
+}
+
+/** One call that steps a crowd's mixers and composes their bones; the public contract is in `index.ts`. */
+export function poseMixers(mixers: readonly IPosableMixer[], delta = 0): void {
+  if (mixers.length === 0) return;
+  const pose = (globalThis as { __tnAnimationPose?: unknown }).__tnAnimationPose;
+  if (typeof pose === "function") {
+    (pose as (mixers: readonly IPosableMixer[], delta: number) => void)(mixers, delta);
+    return;
+  }
+  for (const mixer of mixers) {
+    mixer.update(delta);
+    (mixer.getRoot() as { updateMatrixWorld?(force: boolean): void }).updateMatrixWorld?.(true);
+  }
+}
+
 /**
  * The queue is what turns N per-rig loops into one call: the smallest check that fails if the
  * read-back stops lining up with the rigs that were queued.
