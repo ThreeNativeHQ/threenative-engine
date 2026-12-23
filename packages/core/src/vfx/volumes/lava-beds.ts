@@ -32,6 +32,8 @@ export abstract class LavaBed {
   protected readonly position: BufferAttribute;
   protected readonly data: BufferAttribute;
   protected readonly skin: BufferAttribute;
+  // Written directly: a `setX` per vertex is a call into the engine, 130 000 of them per frame.
+  protected readonly cap: Float32Array;
   #moved = Number.NaN;
 
   constructor(
@@ -45,7 +47,8 @@ export abstract class LavaBed {
     this.band = new Float32Array(count * 4);
     this.position = new BufferAttribute(new Float32Array(count * 3), 3);
     this.data = new BufferAttribute(this.band, 4);
-    this.skin = new BufferAttribute(new Float32Array(count), 1);
+    this.cap = new Float32Array(count);
+    this.skin = new BufferAttribute(this.cap, 1);
   }
 
   /** Centre line of the flow, in bed units. */
@@ -88,7 +91,7 @@ export abstract class LavaBed {
     const blend = (at: (i: number) => number) =>
       at(corner) * h + at(base + stride) * u + at(base + 1) * v;
     out.y = blend((i) => p[i * 3 + 1] as number);
-    out.stream = blend((i) => this.data.getX(i));
+    out.stream = blend((i) => this.band[i * 4] as number);
     return out;
   }
 
@@ -112,8 +115,8 @@ export abstract class LavaBed {
     const normal = geometry.getAttribute("normal");
     for (let k = 0; k < normal.count; k++) {
       const up = Math.max(0.083, normal.getY(k));
-      this.data.setZ(k, normal.getX(k) / up);
-      this.data.setW(k, normal.getZ(k) / up);
+      this.band[k * 4 + 2] = normal.getX(k) / up;
+      this.band[k * 4 + 3] = normal.getZ(k) / up;
     }
     geometry.deleteAttribute("normal");
     geometry.setAttribute("lavaBand", this.data);
@@ -177,7 +180,7 @@ export class PoolBed extends LavaBed {
       this.put(k, x, point.y, z);
       this.band[k * 4] = point.stream;
       this.band[k * 4 + 1] = this.#sky(x, point.y, z, point.stream);
-      this.skin.setX(k, 1);
+      this.cap[k] = 1;
       if (point.stream > 0) this.#active.push(k);
     });
     this.move(0);
@@ -464,7 +467,7 @@ export class ChannelBed extends LavaBed {
           const rise =
             (rest[k * 3 + 1] as number) - (rest[center * 3 + 1] as number) - 0.116 * scale;
           const slope = rise / Math.abs((rest[k * 3] as number) - (rest[center * 3] as number));
-          this.skin.setX(k, -smooth(-0.412, 0.041, slope - horizon));
+          this.cap[k] = -smooth(-0.412, 0.041, slope - horizon);
           horizon = Math.max(horizon, slope);
         }
       }
@@ -532,7 +535,7 @@ export class ChannelBed extends LavaBed {
         const toe = lip ? 0.036 * lip * (0.581 + 0.419 * Math.cos(main * 5.2 + v * 3.351)) : 0;
         p[k * 3 + 1] =
           (rest[k * 3 + 1] as number) + (this.#edge[k] as number) * (fold + crest + toe);
-        this.skin.setX(k, cap);
+        this.cap[k] = cap;
       }
     }
     // Centred differences follow the curving grid.
@@ -545,8 +548,8 @@ export class ChannelBed extends LavaBed {
         const at = (n: number) => p[n] as number;
         const dx = (at(m + 4) - at(m - 2)) / (at(m + 3) - at(m - 3));
         const dz = (at(r + 1) - at(l + 1) - dx * (at(r) - at(l))) / (at(r + 2) - at(l + 2));
-        this.data.setZ(k, -dx);
-        this.data.setW(k, -dz);
+        this.band[k * 4 + 2] = -dx;
+        this.band[k * 4 + 3] = -dz;
       }
     this.skin.needsUpdate = true;
   }

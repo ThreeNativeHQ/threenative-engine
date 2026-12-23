@@ -1,6 +1,6 @@
 import type { InstancedBufferGeometry, Mesh, PointLight } from "three";
-import { Scene } from "three";
-import { afterEach, describe, expect, it } from "vitest";
+import { BufferAttribute, Scene } from "three";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { isComputeDriven } from "../src/compute-driven.js";
 import * as vfx from "../src/vfx/index.js";
 import { WindHistory, acquireFlow, flowOwners, gust, random } from "../src/vfx/volumes/flow.js";
@@ -257,6 +257,20 @@ describe("lava", () => {
       expect(() => lava.sample(Number.NaN, 0)).toThrow(/x/u);
     });
   }
+
+  it("moves its vertices without one attribute call per vertex", () => {
+    // On the owned engine each `setX` crosses into C++: 130 000 of them cost 77 ms per frame.
+    for (const make of Object.values(beds)) {
+      const lava = keep(make());
+      const spies = (["setX", "setY", "setZ", "setW", "setXYZ", "getX", "getY"] as const).map(
+        (name) => vi.spyOn(BufferAttribute.prototype, name),
+      );
+      lava.update(1);
+      const calls = spies.reduce((sum, spy) => sum + spy.mock.calls.length, 0);
+      for (const spy of spies) spy.mockRestore();
+      expect(calls).toBeLessThan(100);
+    }
+  });
 
   it("rejects bad options by name and keeps the running state", () => {
     expect(() => beds.flow({ heat: 2 })).toThrow(/heat/u);
