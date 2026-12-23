@@ -4854,6 +4854,19 @@ void gpuMipmaps() {
     CHECK(copied == std::vector<uint32_t>{3});
     for (size_t i = 0; i < fromHost.size(); i += 4) CHECK(std::abs(int(fromHost[i]) - 71) <= 2);
     CHECK(renderer.textureUploadBytes() == 16 * 16 * 4);  // nothing more crossed from the CPU
+    // Alpha is one more channel of data to a map: a clear texel keeps its colour in the smaller levels, as in three.
+    auto clear = std::make_shared<Texture>();
+    clear->width = clear->height = 16;
+    clear->colorSpace = TextureColorSpace::SRGB;
+    clear->data = map->data;
+    for (size_t i = 3; i < clear->data.size(); i += 4) clear->data[i] = 0;
+    clear->needsUpdate();
+    material->maps["map"] = clear;
+    database.render(renderer, scene, camera, {0, 0, 0, 1});
+    const auto fromClear = read(renderer, events);
+    std::fprintf(stderr, "gpu mipmaps: clear texels read %d\n", fromClear[(1 * 4 + 1) * 4]);
+    for (size_t i = 0; i < fromClear.size(); i += 4) CHECK(std::abs(int(fromClear[i]) - 71) <= 2);
+    material->maps["map"] = hosted;
     Renderer bare(context.getInstance(), context.getDevice(), context.getQueue(), events);
     bare.setSize(4, 4);
     RenderDatabase bareDatabase;
