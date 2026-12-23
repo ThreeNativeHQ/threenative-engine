@@ -23,8 +23,22 @@ const templates = path.join(packageRoot, "templates");
 const staged = path.join(packageRoot, "template-assets", "terrain");
 const starter = fileURLToPath(new URL("../../terrain/starter", import.meta.url));
 const KITS = ["alpine", "coastal", "desert", "tundra"];
-const INPUTS = ["assets.json", "bake.mjs", "heightmap.r16", "recipe.json", "surface.json"];
+const INPUTS = [
+  "assets.json",
+  "bake.mjs",
+  "biome.data.json",
+  "heightmap.r16",
+  "recipe.json",
+  "surface.json",
+];
 const COPIED = [...INPUTS, "credits.json"].sort();
+const LOOK = [
+  "render/ground/palette.js",
+  "render/ground/terrain.ts",
+  "render/props/props.ts",
+  "world/terrainAssets.ts",
+];
+const EXCLUDED = ["README.md", "playerRig.ts", "scene.ts", "sky.ts", "world.ts"];
 const SKY_HDRI = "hdri/kloofendal_48d_partly_cloudy_1k.hdr";
 const starterCredits = fileURLToPath(
   new URL("../../terrain/starter-assets/credits.json", import.meta.url),
@@ -32,6 +46,17 @@ const starterCredits = fileURLToPath(
 
 async function scratch(): Promise<string> {
   return makeTempDir("terrain-kit-");
+}
+
+// Every file below one folder, relative and slash-separated.
+async function listFiles(root: string, prefix = ""): Promise<string[]> {
+  const files: string[] = [];
+  for (const entry of await readdir(path.join(root, prefix), { withFileTypes: true })) {
+    const relative = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
+    if (entry.isDirectory()) files.push(...(await listFiles(root, relative)));
+    else files.push(relative);
+  }
+  return files.sort();
 }
 
 // Declared credits for a test. It names no provider and is not a provenance record.
@@ -58,20 +83,47 @@ async function expectStarterBytes(target: string, kit: string): Promise<void> {
     );
   }
 }
-
 describe("terrain kit staged integration", () => {
   beforeAll(async () => {
     await run(process.execPath, [path.join(packageRoot, "scripts", "stage-terrain-kits.mjs")]);
   }, 120_000);
 
-  it("stages the five inputs and one credits record per starter kit, byte-identical", async () => {
+  it("stages each kit's bake source and credits, and no sibling game files", async () => {
     expect((await readdir(staged)).sort()).toEqual(KITS);
     for (const kit of KITS) {
-      expect((await readdir(path.join(staged, kit))).sort()).toEqual(COPIED);
+      const files = await listFiles(path.join(staged, kit));
+      for (const file of [...INPUTS, "credits.json", ...LOOK])
+        expect(files, `${kit}/${file}`).toContain(file);
+      for (const file of EXCLUDED) expect(files, `${kit}/${file}`).not.toContain(file);
       for (const file of INPUTS) {
         expect(await readFile(path.join(staged, kit, file))).toEqual(
           await readFile(path.join(starter, kit, file)),
         );
+      }
+    }
+  });
+
+  it("stages a kit whose bake imports all resolve inside the kit", async () => {
+    for (const kit of KITS) {
+      const dir = path.join(staged, kit);
+      const files = new Set(await listFiles(dir));
+      for (const file of files) {
+        if (!/\.(?:mjs|js|ts)$/u.test(file)) continue;
+        const source = await readFile(path.join(dir, file), "utf8");
+        for (const match of source.matchAll(
+          /(?:from\s+|import\s*\(\s*|import\s+)["']([^"']+)["']/gu,
+        )) {
+          const specifier = match[1];
+          if (specifier === undefined || !specifier.startsWith(".")) continue;
+          const base = path.posix.normalize(path.posix.join(path.posix.dirname(file), specifier));
+          const candidates = [base];
+          if (base.endsWith(".js"))
+            candidates.push(`${base.slice(0, -3)}.ts`, `${base.slice(0, -3)}.d.ts`);
+          expect(
+            candidates.some((candidate) => files.has(candidate)),
+            `${kit}/${file} ${specifier}`,
+          ).toBe(true);
+        }
       }
     }
   });
@@ -108,8 +160,9 @@ describe("terrain kit staged integration", () => {
   it("copies only the requested kit, byte-identical to its staged files", async () => {
     const target = path.join(await scratch(), "terrain", "alpine");
     await copyTerrainKit("alpine", target, templates);
-    expect((await readdir(target)).sort()).toEqual(COPIED);
-    for (const file of COPIED) {
+    const files = await listFiles(target);
+    expect(files).toEqual(await listFiles(path.join(staged, "alpine")));
+    for (const file of files) {
       expect(await readFile(path.join(target, file))).toEqual(
         await readFile(path.join(staged, "alpine", file)),
       );
@@ -132,10 +185,11 @@ describe("terrain kit staged integration", () => {
     const packed = path.join(archives, "package", "template-assets", "terrain");
     expect((await readdir(packed)).sort()).toEqual(KITS);
     for (const kit of KITS) {
-      expect((await readdir(path.join(packed, kit))).sort()).toEqual(COPIED);
-      for (const file of INPUTS) {
+      const expected = await listFiles(path.join(staged, kit));
+      expect(await listFiles(path.join(packed, kit))).toEqual(expected);
+      for (const file of expected) {
         expect(await readFile(path.join(packed, kit, file))).toEqual(
-          await readFile(path.join(starter, kit, file)),
+          await readFile(path.join(staged, kit, file)),
         );
       }
     }
@@ -158,8 +212,9 @@ describe("terrain kit staged integration", () => {
     );
     const target = path.join(consumer, "kit");
     await run(process.execPath, [script, target], { cwd: consumer });
-    expect((await readdir(target)).sort()).toEqual(COPIED);
-    for (const file of COPIED) {
+    const copied = await listFiles(target);
+    expect(copied).toEqual(await listFiles(path.join(packed, "alpine")));
+    for (const file of copied) {
       expect(await readFile(path.join(target, file))).toEqual(
         await readFile(path.join(packed, "alpine", file)),
       );
@@ -189,18 +244,18 @@ describe("terrain kit copying", () => {
     await expectStarterBytes(target, "desert");
   });
 
-  it("copies no world files, asset binaries or sibling files", async () => {
+  it("copies nested kit source directories", async () => {
     const root = await scratch();
     const templatesRoot = await packagedKits(root, ["alpine"]);
     const kitDir = path.join(root, "template-assets", "terrain", "alpine");
-    for (const sibling of ["world.ts", "sky.ts", "README.md"]) {
-      await copyFile(path.join(starter, "alpine", sibling), path.join(kitDir, sibling));
-    }
-    await mkdir(path.join(kitDir, "assets"));
-    await writeFile(path.join(kitDir, "assets", "rock.bin"), Buffer.from([0, 1, 2, 3]));
+    await mkdir(path.join(kitDir, "render", "ground"), { recursive: true });
+    await writeFile(path.join(kitDir, "render", "ground", "palette.js"), "export const p = 1;\n");
     const target = path.join(root, "kit");
     await copyTerrainKit("alpine", target, templatesRoot);
-    expect((await readdir(target)).sort()).toEqual(COPIED);
+    expect(await listFiles(target)).toEqual([...COPIED, "render/ground/palette.js"].sort());
+    expect(await readFile(path.join(target, "render", "ground", "palette.js"), "utf8")).toBe(
+      "export const p = 1;\n",
+    );
   });
 
   it.each(["", "../alpine", "alpine/../coastal", "/alpine", "Alpine", "alpine.bak", "missing"])(

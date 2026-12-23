@@ -1,13 +1,23 @@
-// Stages the five authored inputs of each data terrain kit, with credits for what the kit cites.
+import { existsSync } from "node:fs";
+// Stages the bake of each data terrain kit, with credits for what the kit cites:
+// its authored inputs plus the look source its bake.mjs imports (render/**, biome.data.json).
 // The forest is a source kit (its README copies the whole folder), so it is not staged here.
 // It reads packages/terrain/starter and starter-assets. It writes template-assets/terrain.
-// It plans every kit before it writes. A missing credit stops the run before any file changes.
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+// It plans every kit before it writes. A missing credit or import stops the run before any file changes.
+import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const KITS = ["alpine", "coastal", "desert", "tundra"];
-const INPUTS = ["assets.json", "bake.mjs", "heightmap.r16", "recipe.json", "surface.json"];
+const INPUTS = [
+  "assets.json",
+  "bake.mjs",
+  "biome.data.json",
+  "heightmap.r16",
+  "recipe.json",
+  "surface.json",
+];
+const IMPORT = /(?:from\s+|import\s*\(\s*|import\s+)["']([^"']+)["']/gu;
 // The sky record names no set. These fields hold its own provenance.
 const SKY_FIELDS = ["asset", "author", "bytes", "license", "sha256", "url"];
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -41,7 +51,50 @@ function skyRecord(kit, credits, file) {
   return record;
 }
 
-// Selects the credit records one kit cites. It writes nothing.
+// Every file a kit's bake imports, relative to the kit folder. bake.mjs runs under tsx, so a `.js`
+// specifier resolves to the kit's TypeScript source. A missing target fails before anything is written.
+async function bakeSources(kitDir, kit) {
+  const files = new Set();
+  const read = new Set();
+  const pending = [path.join(kitDir, "bake.mjs")];
+  while (pending.length > 0) {
+    const file = pending.pop();
+    const relative = path.relative(kitDir, file).split(path.sep).join("/");
+    if (relative.startsWith(".."))
+      throw new Error(
+        `TN_TERRAIN_STAGE_IMPORT: ${kit}/${relative} resolves outside starter/${kit}.`,
+      );
+    if (read.has(relative)) continue;
+    read.add(relative);
+    files.add(relative);
+    const source = await readFile(file, "utf8");
+    for (const match of source.matchAll(IMPORT)) {
+      const specifier = match[1];
+      if (!specifier.startsWith(".")) continue;
+      const base = path.resolve(path.dirname(file), specifier);
+      const candidates = [base];
+      if (base.endsWith(".js"))
+        candidates.push(`${base.slice(0, -3)}.ts`, `${base.slice(0, -3)}.d.ts`);
+      const target = candidates.find((candidate) => existsSync(candidate));
+      if (target === undefined)
+        throw new Error(
+          `TN_TERRAIN_STAGE_IMPORT: ${kit}/${relative} imports '${specifier}', which no file in starter/${kit} provides.`,
+        );
+      // A JS module's declaration file is part of the source the copied game type-checks.
+      if (target.endsWith(".js") && existsSync(`${target.slice(0, -3)}.d.ts`)) {
+        const declaration = path
+          .relative(kitDir, `${target.slice(0, -3)}.d.ts`)
+          .split(path.sep)
+          .join("/");
+        files.add(declaration);
+      }
+      if (!read.has(path.relative(kitDir, target).split(path.sep).join("/"))) pending.push(target);
+    }
+  }
+  return [...files].sort();
+}
+
+// Selects the credit records one kit cites and the files its bake ships. It writes nothing.
 async function planKit(kit, credits) {
   const dir = path.join(terrainRoot, "starter", kit);
   const surface = JSON.parse(await readFile(path.join(dir, "surface.json"), "utf8"));
@@ -75,6 +128,9 @@ async function planKit(kit, credits) {
 
   return {
     kit,
+    files: [
+      ...new Set([...INPUTS, ...(await bakeSources(path.join(terrainRoot, "starter", kit), kit))]),
+    ].sort(),
     credit: {
       version: credits.version,
       kit,
@@ -91,11 +147,13 @@ async function planKit(kit, credits) {
   };
 }
 
-async function writeKit(kit, credit) {
+async function writeKit(kit, files, credit) {
   const out = path.join(packageRoot, "template-assets", "terrain", kit);
-  await mkdir(out, { recursive: true });
-  for (const file of INPUTS) {
-    await copyFile(path.join(terrainRoot, "starter", kit, file), path.join(out, file));
+  await rm(out, { force: true, recursive: true });
+  for (const file of files) {
+    const target = path.join(out, file);
+    await mkdir(path.dirname(target), { recursive: true });
+    await copyFile(path.join(terrainRoot, "starter", kit, file), target);
   }
   await writeFile(path.join(out, "credits.json"), `${JSON.stringify(credit, null, 2)}\n`);
 }
@@ -122,4 +180,4 @@ const credits = JSON.parse(
 );
 const plans = [];
 for (const kit of KITS) plans.push(await planKit(kit, credits));
-for (const { kit, credit } of plans) await writeKit(kit, credit);
+for (const { kit, files, credit } of plans) await writeKit(kit, files, credit);

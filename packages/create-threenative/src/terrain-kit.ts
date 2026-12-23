@@ -1,19 +1,10 @@
-import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 // The four data kits. The allowlist also blocks path escape: a name reaches the disk only when it matches.
 // The forest is a source kit: a game copies its whole folder from @threenative/terrain/starter/forest.
 const KITS = ["alpine", "coastal", "desert", "tundra"];
-// These six files are game source. bake.mjs uses @threenative/terrain/kit to resolve pinned assets on demand.
-const COPIED = [
-  "assets.json",
-  "bake.mjs",
-  "credits.json",
-  "heightmap.r16",
-  "recipe.json",
-  "surface.json",
-];
 const DEFAULT_TEMPLATES_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "../templates",
@@ -68,17 +59,30 @@ export async function copyTerrainKit(
     );
   }
 
-  // Read every input before the target exists. A symlink is not a regular file, so it fails here.
+  // Read every file before the target exists. A symlink is not a regular file, so it fails here.
   const bytes = new Map<string, Buffer>();
-  for (const file of COPIED) {
-    const source = path.join(sourceDir, file);
-    if (!(await lstat(source).catch(() => null))?.isFile()) {
-      throw new Error(
-        `TN_TERRAIN_KIT_SOURCE: The packaged input is missing or not a regular file: ${source}.`,
-      );
+  const walk = async (directory: string, prefix: string): Promise<void> => {
+    for (const entry of await readdir(directory)) {
+      const source = path.join(directory, entry);
+      const relative = prefix === "" ? entry : `${prefix}/${entry}`;
+      const info = await lstat(source);
+      if (info.isDirectory()) {
+        await walk(source, relative);
+        continue;
+      }
+      if (!info.isFile()) {
+        throw new Error(
+          `TN_TERRAIN_KIT_SOURCE: The packaged input is missing or not a regular file: ${source}.`,
+        );
+      }
+      bytes.set(relative, await readFile(source));
     }
-    bytes.set(file, await readFile(source));
-  }
+  };
+  await walk(sourceDir, "");
+  if (bytes.size === 0)
+    throw new Error(
+      `TN_TERRAIN_KIT_SOURCE: The packaged folder for "${kit}" is empty: ${sourceDir}.`,
+    );
 
   const targetStat = await lstat(target).catch(() => null);
   if (targetStat?.isSymbolicLink()) {
@@ -97,5 +101,9 @@ export async function copyTerrainKit(
   await assertNoSymlinkAncestor(target);
   await mkdir(path.dirname(target), { recursive: true });
   await mkdir(target);
-  for (const [file, data] of bytes) await writeFile(path.join(target, file), data, { flag: "wx" });
+  for (const [file, data] of bytes) {
+    const destination = path.join(target, file);
+    await mkdir(path.dirname(destination), { recursive: true });
+    await writeFile(destination, data, { flag: "wx" });
+  }
 }
