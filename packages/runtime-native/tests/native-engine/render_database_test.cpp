@@ -6893,6 +6893,19 @@ void shadowManualUpdate() {
     sun.shadow.autoUpdate = true;
     box.position.x = -0.5;
     CHECK(frame() > 0);
+    // A warm-up compiles against the scene's lights and draws no map, so it leaves the request for the frame. Hidden
+    // objects compiled over many frames kept the sun's old map for all of them.
+    sun.shadow.autoUpdate = false;
+    frame();
+    CHECK(frame() == 0);
+    box.position.x = 0.25;
+    sun.shadow.needsUpdate = true;
+    RenderDatabase warmUp;
+    warmUp.shadowMapEnabled = true;
+    warmUp.compileAsync(renderer, box, camera, &scene);
+    CHECK(sun.shadow.needsUpdate);
+    CHECK(frame() > 0);
+    CHECK(!sun.shadow.needsUpdate);
 }
 
 void lampAtlas() {

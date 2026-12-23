@@ -1083,7 +1083,7 @@ DirectLight::Shadow RenderDatabase::shadowOnPolicy(const Light& light, LightShad
     if (first || shadow.needsUpdate) {
         kept.shadow = build(&kept.frustum);
         kept.shadow.request = ++requests;
-        shadow.needsUpdate = false;
+        if (!compiling_) shadow.needsUpdate = false;  // a warm-up draws no map: the request is the frame's
     }
     if (frustum) *frustum = kept.frustum;
     // The map keeps the light it was drawn from; how a receiver reads it stays live.
