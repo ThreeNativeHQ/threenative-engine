@@ -770,3 +770,70 @@ describe("whole-card thinning beside an unspendable component (PRD-618)", () => 
     expect(() => thinFoliageCards(document, 0.14)).toThrow(/static triangle card sets/);
   });
 });
+
+/** A scanned plant's shape: `leaves` curved blades, `rows` quads long and one wide, so every vertex is outline. */
+async function leafMeshPlant(leaves: number, rows: number): Promise<Buffer> {
+  const position: number[] = [];
+  const normal: number[] = [];
+  const index: number[] = [];
+  for (let leaf = 0; leaf < leaves; leaf += 1) {
+    const turn = (leaf / leaves) * Math.PI * 2;
+    const first = position.length / 3;
+    for (let row = 0; row <= rows; row += 1)
+      for (let column = 0; column <= 1; column += 1) {
+        const along = row / rows;
+        const across = (column - 0.5) * 0.4 * Math.sin(Math.PI * Math.max(along, 0.02));
+        const reach = 0.1 + along;
+        position.push(
+          Math.cos(turn) * reach - Math.sin(turn) * across,
+          0.4 * along - 0.3 * along * along + leaf * 0.01,
+          Math.sin(turn) * reach + Math.cos(turn) * across,
+        );
+        normal.push(0, 1, 0);
+      }
+    for (let row = 0; row < rows; row += 1)
+      for (let column = 0; column < 1; column += 1) {
+        const at = first + row * 2 + column;
+        index.push(at, at + 1, at + 2, at + 1, at + 3, at + 2);
+      }
+  }
+  const document = new Document();
+  const buffer = document.createBuffer();
+  const accessor = (type: "VEC3" | "SCALAR", array: Float32Array | Uint32Array): Accessor =>
+    document.createAccessor().setType(type).setArray(array).setBuffer(buffer);
+  const primitive = document
+    .createPrimitive()
+    .setAttribute("POSITION", accessor("VEC3", Float32Array.from(position)))
+    .setAttribute("NORMAL", accessor("VEC3", Float32Array.from(normal)))
+    .setIndices(accessor("SCALAR", Uint32Array.from(index)))
+    .setMaterial(document.createMaterial("leaf").setAlphaMode("MASK").setDoubleSided(true));
+  document
+    .createScene()
+    .addChild(
+      document.createNode("plant").setMesh(document.createMesh("plant").addPrimitive(primitive)),
+    );
+  return Buffer.from(await new NodeIO().setLogger(SILENT).writeBinary(document));
+}
+
+describe("a scanned plant whose leaves are meshes", () => {
+  it("steps far below its outlines' lock with its leaf area kept and no leaf grown", async () => {
+    const result = await modelPass({ compact: false, lod: true, virtual: "none" }).apply(
+      await leafMeshPlant(24, 30),
+      "plants/weed.glb",
+    );
+    if (Buffer.isBuffer(result)) throw new Error("the model pass returned an unchanged buffer");
+    const primitive = (await readWithLod(result.buffer))
+      .getRoot()
+      .listMeshes()[0]
+      ?.listPrimitives()[0];
+    const chain = primitive?.getExtension<DiscreteLod>(TN_DISCRETE_LOD);
+    const position = primitive?.getAttribute("POSITION");
+    if (!chain || !position) throw new Error("the plant shipped no chain");
+    const base = Uint32Array.from(primitive?.getIndices()?.getArray() ?? []);
+    const last = Uint32Array.from(chain.getIndices().at(-1)?.getArray() ?? []);
+    expect(last.length).toBeLessThanOrEqual(base.length / 4);
+    expect(drawnArea(position, last)).toBeGreaterThanOrEqual(0.8 * drawnArea(position, base));
+    // Grown leaves are appended vertices; this ladder draws the plant's own.
+    expect(Math.max(...last)).toBeLessThanOrEqual(Math.max(...base));
+  });
+});

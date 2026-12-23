@@ -86,7 +86,7 @@ import {
   lightNeedles,
   skyEnvironment,
 } from "./propMaterials.js";
-import type { IPropPart, PropRole } from "./props.js";
+import { type IPropPart, type PropRole, lodSteps } from "./props.js";
 
 export interface IPackSpecies {
   readonly asset: string;
@@ -906,6 +906,32 @@ function canopyCoverNode(ground: IPropGround, canopy: Float32Array): Node<"float
   return texture(map, at).r;
 }
 
+/** The share of its cards a grass or fern keeps at its second and third level (`LOD_STEPS` metres). */
+const THINNED_LEVELS: Readonly<Record<string, readonly [number, number]>> = {
+  fern: [0.5, 0.25],
+  grass: [0.5, 0.25],
+  meadow: [0.35, 0.12],
+};
+
+/**
+ * Scanned plants whose second and third level are the ones their asset cook baked
+ * (`TN_discrete_lod`): fewer triangles in each leaf, at the leaf's own size.
+ */
+const BAKED_LEVELS = new Set(["bloom", "bush", "poppy", "sapling", "scrub"]);
+/** Metres of shape error a metre of distance hides: one pixel of a 720-line, 55 degree frame. */
+const HIDDEN_ERROR = 0.00145;
+
+/** The cheapest baked level whose error, on a plant `metres` tall, hides at `distance`. */
+function bakedLevel(
+  chain: ReturnType<typeof lodChainOf>,
+  metres: number,
+  distance: number,
+): BufferAttribute | undefined {
+  // A chain's errors rise from level to level, so the hidden ones come first.
+  const hidden = chain?.errors.filter((error) => error * metres <= HIDDEN_ERROR * distance).length;
+  return hidden ? (chain?.levels[hidden - 1]?.index ?? undefined) : undefined;
+}
+
 export interface IPackProps {
   readonly parts: Map<string, IPropPart[]>;
   readonly dispose: () => void;
@@ -1018,6 +1044,16 @@ export async function loadPack(
           built.push({ geometry: reduced, material });
           horizon.set(part, reduced);
         }
+        if (BAKED_LEVELS.has(one.asset) && !section.group) {
+          const chain = lodChainOf(baseGeometryOf(mesh));
+          for (const [step, distance] of lodSteps(one.asset).entries()) {
+            const index = bakedLevel(chain, one.metres, distance);
+            if (!index) continue;
+            const reduced = geometry.clone().setIndex(index.clone());
+            built.push({ geometry: reduced, material });
+            entry.push({ ...part, geometry: reduced, level: step + 1 });
+          }
+        }
       }
     });
     // Past LOD_BANDS.far the far spruce draws its cook's terminal rung (TN_discrete_lod) of the opaque
@@ -1043,21 +1079,11 @@ export async function loadPack(
     // Engine/Source/Runtime/Landscape/Classes/LandscapeGrassType.h:59-79, cull distances and MinLOD).
     // The field grass and the ferns step down the same way at their own nearer `LOD_STEPS`, where a
     // tuft is still a dozen pixels tall: they keep half their blades, then a quarter.
-    const thinned =
-      one.asset === "meadow"
-        ? ([
-            [1, 0.35],
-            [2, 0.12],
-          ] as const)
-        : one.asset === "grass" || one.asset === "fern"
-          ? ([
-              [1, 0.5],
-              [2, 0.25],
-            ] as const)
-          : undefined;
+    const thinned = THINNED_LEVELS[one.asset];
     if (thinned)
       for (const part of entry.filter((candidate) => (candidate.level ?? 0) === 0))
-        for (const [level, keep] of thinned) {
+        for (const [step, keep] of thinned.entries()) {
+          const level = step + 1;
           if (!part.geometry.index || part.geometry.groups.length > 0 || !part.material) continue;
           const geometry = thinCards(part.geometry, keep);
           built.push({ geometry, material: part.material });

@@ -764,7 +764,7 @@ export async function createGroundMaterial(
     }
     const walls =
       key === "rock" ? vec4(stoneAlbedo(diffuse, biome), 1) : triplanarAlbedo(diffuse, key);
-    const blended = key === "rock" ? walls : mix(walls, flat, planarShare);
+    const blended = key === "rock" ? walls : branchedMix(walls, flat, planarShare);
     if (key === "snow" && biome) return vec4(blended.rgb.mul(vec3(...biome.snowTint)), blended.a);
     // The wet band, applied to the sand only. It belongs here rather than in the layer blend below
     // because it is a *height* fact about the water's last reach, not a weight another surface has.
@@ -1196,17 +1196,15 @@ export async function createGroundMaterial(
         const banded = crag
           .mul(mix(float(1), mix(float(1.08), float(0.8), wall), bands))
           .mul(mix(float(1), mix(float(0.78), float(1.04), streaks), face));
-        const mountain = mix(
-          mix(forest, mix(banded, rubble, scree), max(max(treeline, face), scree)),
-          snow,
-          cap,
-        );
+        const rock = branchedMix(vec4(banded, 0), vec4(rubble, 0), scree);
+        const flank = branchedMix(vec4(forest, 0), rock, max(max(treeline, face), scree));
+        const mountain = branchedMix(flank, vec4(snow, 0), cap);
         // Playable ground or mountain: a pixel pays for the one it shows.
         const surface = otherBiome
           ? mix(albedo.rgb.mul(mix(vec3(1), tone, vegetation)), albedo.rgb, continuation)
           : branchedMix(
               vec4(albedo.rgb.mul(mix(vec3(1), tone, vegetation)), 0),
-              vec4(mountain, 0),
+              mountain,
               continuation,
             ).rgb;
         material.colorNode = surface
