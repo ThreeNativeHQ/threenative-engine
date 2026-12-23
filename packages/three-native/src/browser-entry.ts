@@ -171,7 +171,7 @@ export async function bindWebEngine(
     globalThis.crossOriginIsolated === true,
   );
   const runtime = createWasmRuntime(module);
-  const { classes, wrap, collect, crossings, counters } = defineBrowserClasses(
+  const { classes, wrap, collect, flush, crossings, counters } = defineBrowserClasses(
     registry as IRegistryDump,
     runtime,
     engineCatalog,
@@ -319,6 +319,7 @@ export async function bindWebEngine(
       runtime.tsl,
       (surface, draw) => drawSecondaryPasses(surface, draw),
       bound.DataTexture as never,
+      flush,
     );
   // A GLB through the engine's own glTF loader, for the web GLTFLoader (addons/gltf-loader-web.ts).
   // Off the main thread when the engine has a loader thread (PRD-860), else in the call.

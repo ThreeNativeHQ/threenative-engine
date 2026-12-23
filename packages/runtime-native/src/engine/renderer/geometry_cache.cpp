@@ -69,6 +69,14 @@ Handle GeometryCache::sync(BufferStore& store, uint32_t usage) {
         const WGPUBufferUsage created = e.usage | usage | WGPUBufferUsage_CopyDst;
         e.buffer = gpu_.createBuffer(byteLength == 0 ? 4 : byteLength, created,
                                      static_cast<const BufferStore&>(store).data(), store.byteLength());
+        // A null buffer would only fail later, in a render bundle, as a device error that names no geometry.
+        if (!gpu_.buffer(e.buffer)) {
+            entries_.erase(&store);
+            quick = {};
+            throw std::runtime_error("TN_NATIVE_GEOMETRY_BUFFER_REFUSED: the device refused a buffer of " +
+                                     std::to_string(byteLength) + " bytes for a geometry attribute of " +
+                                     std::to_string(store.count()) + " items");
+        }
         e.usage = created;
         e.byteLength = byteLength;
         e.epoch = store.epoch();

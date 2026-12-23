@@ -684,7 +684,8 @@ WGPURenderPipeline Renderer::copyPipeline(WGPUTextureFormat format, uint8_t blen
     std::vector<std::shared_ptr<PipelineCompilation>>* compilation,
     WGPUTextureFormat depthFormat, uint32_t sampleCount) {
     if (blitVertex_.wgsl.code.empty()) {
-        const shader::OutputPrograms copy = shader::buildOutput(std::nullopt, false);
+        // A plain copy: the output transform would paint every clear texel black.
+        const shader::OutputPrograms copy = shader::buildOutput(std::nullopt, false, nullptr, false);
         blitVertex_ = shader::buildStage(copy.vertex, 0);
         blitFragment_ = shader::buildStage(copy.fragment, 0);
     }

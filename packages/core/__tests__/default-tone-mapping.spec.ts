@@ -75,9 +75,19 @@ describe("default tone mapping", () => {
     expect(applyRendererToneMapping(raw, "filmic", () => undefined)).toBe(CustomToneMapping);
     expect(installFilmicToneMapping(raw)).toBe(CustomToneMapping);
     expect(addToneMapping).toHaveBeenCalledTimes(1);
-    // A curve that differs still reaches the library: three keeps whichever came first, and says so.
+  });
+
+  it("draws the curve a game asks for after the renderer installed the default one", () => {
+    // three's NodeLibrary.addType and the Wasm engine's library: the first registration of a mode stays.
+    const toneMappingNodes = new Map<number, unknown>();
+    const addToneMapping = (node: unknown, mode: number) => {
+      if (!toneMappingNodes.has(mode)) toneMappingNodes.set(mode, node);
+    };
+    const raw = { library: { addToneMapping, toneMappingNodes } };
+    applyRendererToneMapping(raw, "filmic", () => undefined);
+    const first = toneMappingNodes.get(CustomToneMapping);
     expect(installFilmicToneMapping(raw, { ...FILMIC_CURVE, slope: 0.5 })).toBe(CustomToneMapping);
-    expect(addToneMapping).toHaveBeenCalledTimes(2);
+    expect(toneMappingNodes.get(CustomToneMapping)).not.toBe(first);
   });
 
   // CI run 42263498963: the old `fract(sin(dot(p, k)) * 43758.5453)` grain multiplied float rounding

@@ -299,6 +299,7 @@ class RenderDatabase {
     void project(Object3D& object, const Camera& camera, std::vector<DrawItem>& items, LightState& lights,
                  bool updateChildren = false, bool force = false, Record* cached = nullptr, bool plainMesh = false,
                  bool lightsOnly = false, const Object3D* excluded = nullptr, bool controlProtectedAncestor = false);
+    void collectLight(Object3D& object, const Camera& camera, LightState& lights, bool inScene);
     /** A multi-material mesh (three's material array): each geometry group draws as a mesh of its own, with
      *  the group's slice of the index and `materials[group.materialIndex]`, placed where the mesh is. */
     void projectGroups(const Mesh& mesh, const Camera& camera, std::vector<DrawItem>& items, LightState& lights,
@@ -348,6 +349,15 @@ class RenderDatabase {
     bool anyControlPinOrTrack_ = false;
     bool anyControlLods_ = false;
     std::unordered_map<const Light*, DirectLight::Shadow> shadowByLight_;
+    /** A light whose shadow has `autoUpdate` off keeps the matrices of its last refresh, by light id. */
+    struct RequestedShadow {
+        DirectLight::Shadow shadow;
+        Frustum frustum;
+    };
+    std::unordered_map<uint64_t, RequestedShadow> requestedShadows_;
+    /** three's ShadowNode.updateBefore: `build` runs for `autoUpdate`, `needsUpdate` or a first map only. */
+    template <class Build>
+    DirectLight::Shadow shadowOnPolicy(const Light& light, LightShadow& shadow, uint32_t layersMask, Frustum* frustum, Build&& build);
     bool shadowPointLightActive_ = false;
     bool virtualShadows_ = false;
     // Directional, spot and point lights under `shadowLightsRoot_` in walk order, visible or not;

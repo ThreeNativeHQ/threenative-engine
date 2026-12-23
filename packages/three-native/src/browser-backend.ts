@@ -21,7 +21,13 @@ import {
 } from "./browser-abi-types.js";
 import { ATTRIBUTE_CLASSES, defineAttributeSync, denormalize } from "./browser-attribute-sync.js";
 import { REF, type TypedArray, isPlainObject, setValues } from "./browser-marshal.js";
-import { UpstreamVector3, defineMath } from "./browser-math.js";
+import {
+  UpstreamFrustum,
+  UpstreamQuaternion,
+  UpstreamRay,
+  UpstreamVector3,
+  defineMath,
+} from "./browser-math.js";
 import {
   type IValueClass,
   defaultPlan,
@@ -77,6 +83,8 @@ export interface IBrowserEngine {
    * so a detached subtree, its closures and its wrappers are collected.
    */
   collect(): void;
+  /** Sends the edits JS still keeps (attribute ranges, instance counts). The renderer calls it before each draw. */
+  flush(): void;
   /** Engine crossings so far (construct, get, set, invoke, engineReferences): a bench rung's bridgeCalls. */
   crossings(): number;
   /** Running work totals by name (this back end's and the engine's), for TN_FRAME_BUDGET.counters.engine. */
@@ -522,6 +530,66 @@ export function defineBrowserClasses(
   // Object3D methods that move only the transform: the mirrored labels and numbers stay.
   const transformOnly =
     /^(updateMatrix|updateMatrixWorld|updateWorldMatrix|lookAt|rotate(X|Y|Z|OnAxis|OnWorldAxis)|translate(X|Y|Z|OnAxis)|apply(Matrix4|Quaternion)|setRotationFrom\w+|localToWorld|worldToLocal|updateProjectionMatrix|__tnGroundSnapApply|__tnBillboardFace)$/u;
+  // A frustum the game sets from a matrix is computed in JS too, and answers for spheres, boxes and points there: a
+  // game asks once per object per frame. Whatever else can move its planes hands the question back to the engine.
+  const keepPlanes = (prototype: Record<string, unknown>) => {
+    const kept = new WeakMap<object, UpstreamFrustum>();
+    const define = (method: string, value: (this: object, ...args: never[]) => unknown) =>
+      Object.defineProperty(prototype, method, { configurable: true, writable: true, value });
+    const setFromMatrix = prototype.setFromProjectionMatrix as EngineMethod;
+    define("setFromProjectionMatrix", function (...args: unknown[]) {
+      const planes = kept.get(this) ?? new UpstreamFrustum();
+      planes.setFromProjectionMatrix(
+        ...(args as Parameters<typeof planes.setFromProjectionMatrix>),
+      );
+      if (!planesRead.has(this)) kept.set(this, planes);
+      return setFromMatrix.call(this, ...args);
+    });
+    for (const query of ["intersectsSphere", "intersectsBox", "containsPoint"] as const) {
+      const ask = prototype[query] as EngineMethod;
+      define(query, function (value: never) {
+        const planes = caching ? kept.get(this) : undefined;
+        return planes === undefined ? ask.call(this, value) : planes[query](value);
+      });
+    }
+    for (const change of ["copy", "set"]) {
+      const generic = prototype[change] as EngineMethod;
+      define(change, function (...args: unknown[]) {
+        kept.delete(this);
+        return generic.call(this, ...args);
+      });
+    }
+    // The planes themselves are the engine's memory: once a game holds them, it can write them at any time.
+    const planesRead = new WeakSet<object>();
+    const member = Object.getOwnPropertyDescriptor(prototype, "planes");
+    if (member?.get === undefined) throw new Error("TN_BROWSER_FRUSTUM_PLANES: no planes accessor");
+    const read = member.get;
+    Object.defineProperty(prototype, "planes", {
+      ...member,
+      get(this: object) {
+        planesRead.add(this);
+        kept.delete(this);
+        return read.call(this);
+      },
+    });
+  };
+  // Value classes and Layers: their calls read numbers, apart from the few that take an object or an attribute.
+  const plainMath = new Set([
+    "Box3",
+    "Color",
+    "Euler",
+    "Frustum",
+    "Layers",
+    "Matrix3",
+    "Matrix4",
+    "Plane",
+    "Quaternion",
+    "Ray",
+    "Sphere",
+    "Vector2",
+    "Vector3",
+    "Vector4",
+  ]);
   // `__THREENATIVE_BRIDGE_CACHE__ = false` (a page global the worker host forwards) turns the mirror, the
   // hierarchy cache and the JS Layers test off at the next safe point: the paired A/B knob.
   const knob = "__THREENATIVE_BRIDGE_CACHE__";
@@ -568,7 +636,29 @@ export function defineBrowserClasses(
     }
     return entry;
   };
+  // An object's parent is kept while its own parent pointer, read in place, stands: a sound or a bullet that
+  // joins the scene moves the process-wide counter, and every bone's parent was asked again for it. A living
+  // wrapper keeps its engine object, so the address of a parent that is still referenced names no other object.
+  // Detail levels the engine fills: its LOD sort writes their count, so JS keeps no copy of it.
+  const engineCounted = new WeakSet<object>();
+  const parents = new WeakMap<object, { at: number; word: number; known?: WeakRef<object> }>();
+  const parentKept = (self: object): object | null => {
+    let entry = parents.get(self);
+    if (entry === undefined) {
+      entry = { at: runtime.get(refOf(self), "__parentAt") as number, word: 0 };
+      parents.set(self, entry);
+    }
+    const word = (readWord as (address: number) => number)(entry.at);
+    if (word === 0) return null;
+    const known = word === entry.word ? entry.known?.deref() : undefined;
+    if (known !== undefined) return known;
+    const parent = fromEngine(runtime.get(refOf(self), "parent")) as object;
+    entry.word = word;
+    entry.known = new WeakRef(parent);
+    return parent;
+  };
   const mixerStats = new WeakMap<object, object>();
+  const turn = new UpstreamQuaternion();
   const fastGetter = (binding: IRegistryClass, property: string) => {
     const field = binding.fields?.[property];
     const read = runtime.readDoubles;
@@ -751,7 +841,9 @@ export function defineBrowserClasses(
     shapes,
     pending,
     dirty,
-    writeBack,
+    counts,
+    flush,
+    writeLanesAt,
     itemSizeOf,
     rangeOf,
     syncRange,
@@ -829,7 +921,7 @@ export function defineBrowserClasses(
       if (!caching || target === undefined || !scalarArgs(args, target))
         return generic.apply(this, args);
       if (glueCounting) methodCalls += 1;
-      if (pending.size > 0 || dirty.size > 0) writeBack();
+      flush();
       hold(owner as object);
       const self = refOf(this);
       const result = runtime.invoke(self, method, args);
@@ -842,7 +934,7 @@ export function defineBrowserClasses(
     function (this: object, ...args: unknown[]) {
       if (args.length > 0 || runtime.updateMatrix === undefined) return generic.apply(this, args);
       if (glueCounting) methodCalls += 1;
-      // No writeBack: the compose reads the object's own transform lanes and no attribute, so the
+      // No flush: the compose reads the object's own transform lanes and no attribute, so the
       // instance items `setMatrixAt` left pending go out as one range at the next engine call that
       // can read them. Flushing here sent one 16-float write per instance.
       // As the generic wrapper: a transform keeps the mirrored labels only on a cached hierarchy class.
@@ -916,7 +1008,6 @@ export function defineBrowserClasses(
     "computeVertexNormals",
     "normalizeNormals",
     "setFromPoints",
-    "setIndex",
   ]);
 
   const entries = new Map((catalog?.entries ?? []).map((entry) => [entry.name, entry]));
@@ -1047,7 +1138,18 @@ export function defineBrowserClasses(
       // A mixer or action call may write the tracks' targets (update, stop restoring originals).
       const drives =
         /^Animation(Mixer|Action|ObjectGroup)$/u.test(name) && !keeps && !/^is[A-Z]/u.test(method);
+      const itemLanes = attributeClass ? { setXY: 2, setXYZ: 3, setXYZW: 4 }[method] : undefined;
       const transforms = hierarchyClass && transformOnly.test(method);
+      // A call that can reach no attribute's bytes leaves the arrays a game read pending. Reading `array` is
+      // enough to make one pending, so a game that asks its terrain for a height and then moves an object or
+      // casts a ray at a box sent the whole terrain to the engine each time, hundreds of times a frame.
+      const attributeFree =
+        rangeMethod ||
+        bookkeeping ||
+        query ||
+        (graphNode && transformOnly.test(method)) ||
+        name.startsWith("Animation") ||
+        (plainMath.has(name) && !/Object|Sprite|Attribute/u.test(method));
       const schedule =
         name === "AnimationAction" && method === "isScheduled"
           ? "read"
@@ -1077,6 +1179,7 @@ export function defineBrowserClasses(
             animated.delete(this);
             return this;
           }
+          if (itemLanes !== undefined && writeLanesAt(this, itemLanes, args)) return this;
           // three's toArray(array, offset) writes the lanes into the array it is given and answers that array; the
           // engine answers a new one, since a plain array crosses by value.
           if (method === "toArray" && args[0] !== undefined) {
@@ -1098,7 +1201,7 @@ export function defineBrowserClasses(
           } else if (schedule === "all") scheduling = new WeakMap();
           // A per-vertex setter writes its own range and reads no kept array, so a whole-shadow flush
           // would cost O(N) a call; it syncs just its range back below. Anything else flushes edits.
-          if ((pending.size > 0 || dirty.size > 0) && !rangeMethod && !bookkeeping) writeBack();
+          if (!attributeFree) flush();
           // A full-array attribute transform reads its own array: send the game's shadow first.
           if (transformMethod) {
             const entry = arrays.get(this);
@@ -1200,6 +1303,8 @@ export function defineBrowserClasses(
               }
             }
           }
+          if (method === "__tnInstancedLodAttach")
+            for (const level of args[0] as object[]) engineCounted.add(level);
           if (method === "copy") {
             shapes.delete(this);
             itemSizes.delete(this);
@@ -1248,6 +1353,22 @@ export function defineBrowserClasses(
           value: directUpdateMatrix(prototype[method] as EngineMethod, transforms),
         });
       }
+      // three's own body (Object3D.rotateOnAxis): the quaternion's lanes are written in place, and its
+      // change callback turns the rotation with it, so a turn crosses nothing.
+      const axis = { rotateX: [1, 0, 0], rotateY: [0, 1, 0], rotateZ: [0, 0, 1] }[method];
+      if (graphNode && axis !== undefined && runtime.writeDouble !== undefined) {
+        const unit = new UpstreamVector3(...axis);
+        const generic = prototype[method] as EngineMethod;
+        Object.defineProperty(prototype, method, {
+          configurable: true,
+          writable: true,
+          value(this: { quaternion: UpstreamQuaternion }, angle: number) {
+            if (!caching) return generic.call(this, angle);
+            this.quaternion.multiply(turn.setFromAxisAngle(unit, angle));
+            return this;
+          },
+        });
+      }
       // Transform-only hooks with scalar arguments: see `scalarHook`.
       if (transforms && (method === "__tnGroundSnapApply" || method === "__tnBillboardFace")) {
         Object.defineProperty(prototype, method, {
@@ -1278,7 +1399,7 @@ export function defineBrowserClasses(
           value(this: object & BoxLike, object: unknown, precise = false) {
             const objectRef = (object as Partial<IWrapped> | null)?.[REF];
             if (objectRef === undefined) return fallback.call(this, object, precise);
-            if (pending.size > 0 || dirty.size > 0) writeBack();
+            flush();
             const ownRef = (this as Partial<IWrapped>)[REF];
             if (ownRef !== undefined) {
               runtime.invoke(ownRef, queryMethod, [objectRef, Boolean(precise)]);
@@ -1531,14 +1652,21 @@ export function defineBrowserClasses(
       const bounds = geometryClass && (property === "boundingSphere" || property === "boundingBox");
       const shape =
         (attributeClass && ["itemSize", "count", "normalized", "gpuType"].includes(property)) ||
+        // three's plain `parameters` object, set once by the constructor (and by copy).
+        (geometryClass && property === "parameters") ||
         (name === "InstancedMesh" &&
           ["count", "instanceMatrix", "instanceColor"].includes(property));
+      const instanceCount = name === "InstancedMesh" && property === "count";
+      const keepsParent =
+        property === "parent" && readWord !== undefined && binding.getters.includes("__parentAt");
       const accessor: PropertyDescriptor = {
         configurable: true,
         get:
           (shape
             ? function (this: object) {
                 if (property === "itemSize") return itemSizeOf(this);
+                if (instanceCount && engineCounted.has(this))
+                  return runtime.get(refOf(this), property);
                 let known = shapes.get(this);
                 if (known === undefined) {
                   known = new Map();
@@ -1593,6 +1721,7 @@ export function defineBrowserClasses(
           binding.getters.includes("__hierarchy")
             ? function (this: object) {
                 if (glueCounting) propertyReads += 1;
+                if (keepsParent && caching) return parentKept(this);
                 if (property === "children") {
                   childrenReads += 1;
                   // The census names who reads it, though the cache answers without a crossing.
@@ -1638,6 +1767,25 @@ export function defineBrowserClasses(
           : setters.has(property)
             ? {
                 set(this: object, value: unknown) {
+                  // A pool counts its live instances one at a time: JS keeps the count (see `shape`) and the
+                  // engine gets the last one before anything can read it. A bad one takes the engine's refusal.
+                  if (
+                    instanceCount &&
+                    caching &&
+                    !engineCounted.has(this) &&
+                    Number.isInteger(value) &&
+                    (value as number) >= 0 &&
+                    (value as number) <= 0xffffffff
+                  ) {
+                    let known = shapes.get(this);
+                    if (known === undefined) {
+                      known = new Map();
+                      shapes.set(this, known);
+                    }
+                    known.set(property, value);
+                    counts.set(this, value as number);
+                    return;
+                  }
                   // A flag write of the value the flag holds changes nothing in the engine: a game
                   // writes `visible` on hundreds of nodes a frame, so those stay out of the bridge.
                   if (flag !== undefined && typeof value === "boolean" && flag(this) === value)
@@ -1941,6 +2089,24 @@ export function defineBrowserClasses(
           value: disposeObject,
         });
     }
+    if (name === "Ray") {
+      // three's own bodies: they read the origin and direction in place in the engine's memory.
+      for (const query of [
+        "at",
+        "distanceSqToPoint",
+        "distanceToPoint",
+        "intersectBox",
+        "intersectsBox",
+        "intersectSphere",
+        "intersectsSphere",
+      ])
+        Object.defineProperty(prototype, query, {
+          configurable: true,
+          writable: true,
+          value: UpstreamRay.prototype[query as "at"],
+        });
+    }
+    if (name === "Frustum") keepPlanes(prototype);
     classes[name] = cls;
     byType.set(runtime.typeId(name), { prototype: accessors, ...(materialClass ? { own } : {}) });
     typeNames.set(runtime.typeId(name), name);
@@ -1949,6 +2115,9 @@ export function defineBrowserClasses(
     const cls = classes[name];
     if (cls !== undefined) withUpdateRanges(cls.prototype);
   }
+  /** Draws so far, and the draw count at each attribute's first `needsUpdate`. */
+  let draws = 0;
+  const firstSends = new WeakMap<object, number>();
   if (attributeArray !== undefined && attributeWrite !== undefined) {
     for (const name of ATTRIBUTE_CLASSES) {
       const cls = classes[name];
@@ -1967,8 +2136,17 @@ export function defineBrowserClasses(
             isStorageBufferAttribute?: boolean;
             isStorageInstancedBufferAttribute?: boolean;
           };
-          if (!flags.isStorageBufferAttribute && !flags.isStorageInstancedBufferAttribute)
+          if (
+            !flags.isStorageBufferAttribute &&
+            !flags.isStorageInstancedBufferAttribute &&
+            !pending.has(this)
+          ) {
+            // This read makes the next engine call send the whole array, so the census counts it as a crossing.
+            // ponytail: one crossing whatever the array's size; weigh it by bytes if a large array read a few
+            // times a frame ever goes unnamed.
+            if (meter.counting) meter.record("get", refOf(this), "array");
             pending.add(this);
+          }
           return entry.array;
         },
       });
@@ -2027,6 +2205,10 @@ export function defineBrowserClasses(
       // Declared update ranges send only themselves, as three's own upload does
       // (WebGPUAttributeUtils.updateAttribute): a 10,000-instance batch that rewrote 40 records sent
       // all 10,000 each time. An edit outside the declared ranges stays unsent, as on three's GPU.
+      // three makes the GPU buffer from the whole array and reads no range then, so until a draw has
+      // followed the first send the whole array goes: a grown table declares only the rows it copied.
+      // ponytail: any draw counts as this attribute's first; ask the engine per store if one hidden
+      // through that draw ever needs undeclared edits.
       const needsUpdate = Object.getOwnPropertyDescriptor(cls.prototype, "needsUpdate");
       if (needsUpdate?.set !== undefined)
         Object.defineProperty(cls.prototype, "needsUpdate", {
@@ -2034,7 +2216,10 @@ export function defineBrowserClasses(
           set(this: object, value: unknown) {
             const entry = arrays.get(this);
             if (value === true && entry !== undefined) {
-              const ranges = uploadRanges(this);
+              const firstSent = firstSends.get(this);
+              if (firstSent === undefined) firstSends.set(this, draws);
+              const ranges =
+                firstSent === undefined || firstSent === draws ? [] : uploadRanges(this);
               if (ranges.length === 0) attributeWrite.call(runtime, refOf(this), entry.array);
               for (const { start, count } of ranges) {
                 const end = Math.min(start + count, entry.array.length);
@@ -2130,6 +2315,10 @@ export function defineBrowserClasses(
   return {
     classes,
     wrap,
+    flush: () => {
+      draws += 1;
+      flush();
+    },
     crossings: () => crossings,
     // The back end's running totals, for TN_FRAME_BUDGET.counters.engine. `hierarchyMoves` is the
     // engine's hierarchy counter itself: each move drops every cache keyed on it, here and in C++.

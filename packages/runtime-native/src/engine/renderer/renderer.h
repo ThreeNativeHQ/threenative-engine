@@ -406,6 +406,8 @@ struct DirectLight {
         std::array<Matrix, 6> faceViews{};
         double near = 0, far = 0;
         uint32_t layersMask = 1;
+        /** The refresh this map answers when `autoUpdate` is off, unique per request; 0 follows the casters. */
+        uint64_t request = 0;
     };
     std::optional<Shadow> shadow;
     static DirectLight directional(std::array<double, 3> towards, std::array<double, 3> color) {
@@ -425,14 +427,17 @@ struct LightState {
         }
         throw std::runtime_error("TN_NATIVE_LIGHT_NOT_RENDERED: " + std::to_string(id));
     }
-    std::vector<DirectLight> direct; // three's LightsNode order: by Object3D id
+    std::vector<DirectLight> direct; // three's LightsNode order: by Object3D id, the scene's first
+    std::size_t sceneDirect = SIZE_MAX;  // direct lights past these are outside the scene: only a lightsNode sums them
     std::array<double, 3> hemisphereSky{0, 0, 0};
     std::array<double, 3> hemisphereGround{0, 0, 0};
     std::array<double, 3> hemisphereUp{0, 1, 0};
     std::array<double, 3> ambient{0, 0, 0};
-    /** Each AmbientLight's own term and the drawn HemisphereLight's id: a material's lightsNode sums only the ones it lists. */
+    /** Each ambient and hemisphere light's own term, in the scene or not: a material's lightsNode sums only the ones it
+     *  lists. ponytail: the first listed hemisphere light draws, as in the scene. */
     std::vector<std::pair<uint64_t, std::array<double, 3>>> ambients;
-    uint64_t hemisphereId = 0;
+    struct Hemisphere { uint64_t id = 0; std::array<double, 3> sky{}, ground{}, up{0, 1, 0}; };
+    std::vector<Hemisphere> hemispheres;
 };
 
 /** three's renderer output settings: `toneMapping`, `toneMappingExposure`, `outputColorSpace`. */
@@ -1563,6 +1568,8 @@ private:
     std::map<std::size_t, shadows::CasterPlan> casterPlan_;
     /** Each lamp's last drawn map signature (PRD-650): an equal one skips its depth passes. */
     std::map<std::size_t, uint64_t> mapSignatures_;
+    /** The `DirectLight::Shadow::request` each map holds: an equal one keeps the map, whatever its casters did. */
+    std::map<std::size_t, uint64_t> mapRequests_;
     /** Each lamp's last pose and the frame it last moved: a moving lamp takes a coarser map (PRD-650). */
     struct LampMotion { uint64_t pose = 0; int64_t movedAt = 0; };
     std::map<std::size_t, LampMotion> lampMotion_;
@@ -1802,6 +1809,11 @@ private:
         FrameStats::SkinnedPass skinned;
     };
     std::vector<ShadowBundle> shadowBundles_;
+    /** The main pass without retained rows, up to its viewport copy: its depth-only rows and its draws, each in blocks
+     *  that replay while their own rows hold. `mainBundle_` is null then. */
+    std::array<std::vector<ShadowBundle>, 2> mainBlocks_;
+    std::vector<WGPURenderBundle> mainExecute_;
+    void dropMainBlocks();
     RenderFeatures features_ = kBuildRenderFeatures;  // the host's (PRD-840); read through features()
     /** Releases every cached bundle: the bind groups or targets they reference are about to change. */
     void dropBundles();
