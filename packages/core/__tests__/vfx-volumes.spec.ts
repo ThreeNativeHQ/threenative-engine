@@ -484,3 +484,53 @@ describe("thermal state", () => {
     expect(() => vfx.sampleThermalColor("steel", 2)).toThrow(/heat/u);
   });
 });
+
+describe("volumetric effects under odd clocks and input", () => {
+  it("keeps burning when a lit effect is lit again", () => {
+    for (const make of [
+      vfx.createWoodFire,
+      vfx.createWickFlame,
+      vfx.createAfterburner,
+      vfx.createWeldingArc,
+    ]) {
+      const effect = keep(make({ quality: "low" })).update(5);
+      const { power } = effect;
+      expect(effect.ignite().update(5.001).power).toBeCloseTo(power, 1);
+    }
+  });
+
+  it("seeks a spreading fire far ahead in bounded steps", () => {
+    const fire = keep(vfx.createSpreadingFire({ quality: "low" }));
+    fire.front.ignite(0, 0, 1);
+    const steps = vi.spyOn(fire.front, "step");
+    fire.update(1e9);
+    expect(steps.mock.calls.length).toBeLessThanOrEqual(30);
+    expect(fire.progress).toBeGreaterThan(0.9);
+    // A burned-out grid rests: a further step changes no cell.
+    const { heat, smoke } = fire.front;
+    expect(Math.max(...heat, ...smoke)).toBe(0);
+  });
+
+  it("shows the state before a cut after a seek back", () => {
+    const ash = keep(vfx.createPyroclasticFlow({ quality: "low" }));
+    const flow = keep(vfx.createLavaFlow({ quality: "low" }));
+    const at = ash.update(3).progress;
+    const { heat, liquid } = flow.update(3).state;
+    for (const effect of [ash, flow]) effect.update(5).extinguish().update(8).update(3);
+    expect(ash.power).toBe(1);
+    expect(ash.progress).toBeCloseTo(at, 9);
+    expect(flow.state.heat).toBeCloseTo(heat, 6);
+    expect(flow.state.liquid).toBeCloseTo(liquid, 6);
+    expect(ash.update(9).power).toBe(0);
+  });
+
+  it("names a palette that has no colours", () => {
+    const bad = { edge: [1, 0, 0], body: [Number.NaN, 0, 0], core: [1, 1, 1], light: 0xffffff };
+    for (const make of [vfx.createWoodFire, vfx.createAfterburner, vfx.createSpreadingFire]) {
+      expect(() => make({ palette: {} as never })).toThrow(/palette\.edge/u);
+      const effect = keep(make({ quality: "low" }));
+      expect(() => effect.set({ palette: bad as never })).toThrow(/palette\.body/u);
+      expect(() => effect.update(1)).not.toThrow();
+    }
+  });
+});

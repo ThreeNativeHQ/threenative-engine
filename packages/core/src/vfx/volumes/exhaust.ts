@@ -25,6 +25,7 @@ import {
   Ignition,
   VolumeEffect,
   type VolumeQuality,
+  paletteOf,
   tinted,
 } from "./effect.js";
 import {
@@ -127,7 +128,7 @@ export class ExhaustEffect extends VolumeEffect {
     this.#profile = profile;
     this.#amount = finite(overrides.amount ?? 1, "amount", 0, 2);
     this.#pressure.value = finite(overrides.pressure ?? profile.pressure, "pressure", 0, 1);
-    this.#palette = overrides.palette ?? profile.palette;
+    this.#palette = paletteOf(overrides.palette ?? profile.palette);
     this.#ignition = new Ignition(0.35, profile.buildup, 0, overrides.coldStart === true);
     const steps = profile.steps[choice(overrides.quality ?? "medium", profile.steps, "quality")];
     const ground =
@@ -166,6 +167,7 @@ export class ExhaustEffect extends VolumeEffect {
   /** Change the throttle, the palette or the ambient pressure while the effect runs. */
   set(settings: IExhaustSettings): this {
     const amount = finite(settings.amount ?? this.#amount, "amount", 0, 2);
+    if (settings.palette !== undefined) paletteOf(settings.palette);
     this.#pressure.value = finite(settings.pressure ?? this.#pressure.value, "pressure", 0, 1);
     this.#amount = amount;
     if (settings.palette !== undefined) {
@@ -209,6 +211,7 @@ export class ExhaustEffect extends VolumeEffect {
   }
 
   protected switched(lit: boolean, t: number): void {
+    if (lit === this.lit) return;
     const residual = this.#ignition.switch(lit, t);
     this.#cut = lit ? 0 : residual * this.#amount;
   }

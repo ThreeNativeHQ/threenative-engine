@@ -183,7 +183,8 @@ export class SpreadingFireEffect extends VolumeEffect {
     if (seconds < this.#at) this.restart();
     if (front.time === 0 && this.lit) this.#first.set(front.heat);
     const weather = { wind: this.#wind, rain: this.#rain };
-    for (let left = (seconds - this.#at) * this.#rate; left > 0; left -= 120)
+    // An hour of spread burns out any grid, so a longer seek costs no more than that.
+    for (let left = Math.min(3600, (seconds - this.#at) * this.#rate); left > 0; left -= 120)
       front.step(Math.min(left, 120), weather);
     this.#at = seconds;
     const ports = this.#ports(seconds);
@@ -309,6 +310,7 @@ export class SpreadingFireEffect extends VolumeEffect {
  * @constraint Nothing burns until the game calls `fire.front.ignite(x, z, radius)`.
  * @constraint The grid is in metres, centred on the effect. `size` scales the flames, not the grid.
  * @constraint It draws the flames and lights only. Read `fire.front.smoke` and add `createSmoke` layers for the plume.
+ * @constraint A smaller time replays the fires lit at time zero. It drops the ones the game lit later.
  * @constraint `ctx.add(fire)` drives the clock. Without `ctx`, call `fire.update(seconds)` each frame.
  * @override preset, front, rate, flameHeight, capacity, wind, rain, palette, color, amount, size, lifetime, seed, quality, light
  * @example const fire = ctx.add(createSpreadingFire({ front: new FireSpread({ columns: 40, rows: 40, cellSize: 2 }) })); fire.front.ignite(0, 0, 4);

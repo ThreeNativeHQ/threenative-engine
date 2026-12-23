@@ -2,6 +2,8 @@
 import { type Vec2, clamp, finite, vector } from "./flow.js";
 
 const STEP = 1 / 60;
+/** What a 32-bit cell keeps. The last traces of heat and smoke go to zero, so a cold grid can rest. */
+const rest = (value: number): number => (value < 1e-6 ? 0 : Math.fround(value));
 
 function hash(value: number): number {
   let x = Math.imul(value ^ (value >>> 16), 0x7feb352d);
@@ -301,12 +303,17 @@ export class FireSpread {
         const wetter = clamp(wet + (rain * 0.2 - before * 0.24) * STEP - consumed * 0.45, 0, 1);
         const carried = this.#smokeAt(column - this.#wind[0] * drift, row - this.#wind[1] * drift);
         const haze = clamp(carried * Math.exp(-0.62 * STEP) + consumed * 1.05, 0, 1);
-        changed ||= next !== before || wetter !== wet || haze !== smoke[i] || consumed > 0;
+        // The cells hold 32-bit floats. Without the same rounding here, a burned-out grid never rests.
+        changed ||=
+          rest(next) !== before ||
+          Math.fround(wetter) !== wet ||
+          rest(haze) !== smoke[i] ||
+          consumed > 0;
         fuel[i] = Math.max(0, (fuel[i] as number) - consumed);
         moisture[i] = wetter;
         char[i] = clamp((char[i] as number) + consumed, 0, 1);
-        this.#nextHeat[i] = next;
-        this.#nextSmoke[i] = haze;
+        this.#nextHeat[i] = rest(next);
+        this.#nextSmoke[i] = rest(haze);
         if (consumed > 0) {
           burning++;
           this.#throw(i, consumed);

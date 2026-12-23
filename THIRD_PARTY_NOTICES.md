@@ -55,10 +55,11 @@ THE SOFTWARE.
 - Used by: `packages/core/src/vfx/volumes/` in `@threenative/core/vfx` (PRD-1028)
 - This entry is a port of the source, not a rebuild of its behaviour: the GLSL kernels are
   transliterated to TSL and the simulations to TypeScript. Each file names its donor file.
+- The npm package carries this licence as `src/vfx/volumes/LICENSE-FireyJS.txt`.
 - What was ported:
   - `src/flame-field.js`, `src/volume.js`, `src/fire.js`, `src/combustion.js`, `src/presets.js`,
     `src/field.js`, `src/math.js`: the flame kernels, slices, ignition, fuel and palettes.
-  - `src/exhaust.js`: the four exhaust kernels.
+  - `src/exhaust.js`, `src/propulsion.js`: the four exhaust kernels and their throttle.
   - `src/lava.js`, `src/lava-field.js`, `src/channel.js`: the lava beds, surfaces and spatter.
   - `src/ash-flow.js`, `src/ash-field.js`: the pyroclastic flow.
   - `src/spread.js`, `src/area.js`: the fire grid and its flames.

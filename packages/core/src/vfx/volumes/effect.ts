@@ -1,6 +1,7 @@
+// `Ignition` is ported from FireyJS src/fire.js @93a4c30 (MIT, Copyright (c) 2026 Max Liebscher and FireyJS contributors).
 import { Color, type ColorRepresentation, Group } from "three";
 import type { IComputeDriven } from "../../compute-driven.js";
-import { finite, smooth } from "./flow.js";
+import { finite, smooth, vector } from "./flow.js";
 
 /** The named overrides that every volumetric effect takes. */
 export interface IVolumeOverrides {
@@ -28,6 +29,12 @@ export interface IFirePalette {
   readonly core: Rgb;
   /** Colour of the light that the flame casts. */
   readonly light: ColorRepresentation;
+}
+
+/** Reject a palette without its three colours, and name the one that is wrong. */
+export function paletteOf(palette: IFirePalette): IFirePalette {
+  for (const part of ["edge", "body", "core"] as const) vector(palette[part], 3, `palette.${part}`);
+  return palette;
 }
 
 export function tinted(rgb: Rgb, tint: Color): Rgb {

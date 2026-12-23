@@ -96,6 +96,8 @@ export class LavaEffect extends VolumeEffect {
   #spatter: number;
   #quench = 1;
   #at = 0;
+  /** Seconds of the last cut, so a seek back replays the heat before it. */
+  #stopped = Number.POSITIVE_INFINITY;
   #flow = 0;
 
   constructor(
@@ -164,17 +166,16 @@ export class LavaEffect extends VolumeEffect {
   protected advance(t: number): void {
     const { bed, pace, radiance } = this.#profile;
     if (t < this.#at) this.restart();
-    const elapsed = t - this.#at;
+    const from = this.#at;
+    const elapsed = t - from;
     this.#at = t;
-    const controls = {
-      power: this.lit ? clamp(this.#amount, 0, 1) : 0,
-      cooling: this.lit ? this.#cooling : this.#quench,
-    };
+    const hot = { power: clamp(this.#amount, 0, 1), cooling: this.#cooling };
+    const cut = { power: 0, cooling: this.#quench };
     const state = this.state;
     // A long seek uses longer steps, so its cost stays bounded.
     const steps = Math.min(1200, Math.ceil(elapsed * 15));
     for (let i = 0; i < steps; i++) {
-      state.step(elapsed / steps, controls);
+      state.step(elapsed / steps, from + (i * elapsed) / steps < this.#stopped ? hot : cut);
       this.#flow += (elapsed / steps) * state.liquid ** 1.5 * pace * smooth(0.28, 0.79, state.heat);
     }
     const energy = smooth(0.26, 0.9, state.heat) * state.liquid;
@@ -188,11 +189,14 @@ export class LavaEffect extends VolumeEffect {
     this.#spray.update(this.#flow, energy, this.#spatter, t);
   }
 
-  protected switched(): void {}
+  protected switched(lit: boolean, t: number): void {
+    this.#stopped = lit ? Number.POSITIVE_INFINITY : t;
+  }
 
   protected restart(): void {
     this.state.reset();
     this.#at = this.#flow = 0;
+    if (this.lit) this.#stopped = Number.POSITIVE_INFINITY;
   }
 
   protected release(): void {

@@ -123,9 +123,10 @@ export class PyroclasticEffect extends VolumeEffect {
   #tz = 1;
   #amount: number;
   #wind: Vec2 = [0, 0];
-  #at = 0;
+  /** Seconds when the flow left the vent, moved on by each pause in the supply, and of the last cut. */
+  #start = 0;
+  #stopped = Number.POSITIVE_INFINITY;
   #clock = 0;
-  #stopped = Number.NEGATIVE_INFINITY;
 
   constructor(name: string, overrides: IPyroclasticOverrides) {
     super(name, overrides);
@@ -186,15 +187,13 @@ export class PyroclasticEffect extends VolumeEffect {
   }
 
   protected advance(seconds: number): void {
-    if (seconds < this.#at) this.restart();
-    if (this.lit) this.#clock += seconds - this.#at;
-    this.#at = seconds;
     this.#air.begin(seconds, ...this.#wind);
+    this.#clock = this.#ran(seconds);
     const t = this.#clock / this.#duration;
     const travel = this.#route.length * clamp(0.426 * t + 0.631 * smooth(-0.02, 1.145, t), 0, 1);
     this.#route.at(travel, this.front);
     this.progress = travel / this.#route.length;
-    const fade = this.lit ? 1 : 1 - smooth(0, 2.4, seconds - this.#stopped);
+    const fade = 1 - smooth(0, 2.4, Math.max(0, seconds - this.#stopped));
     this.power = this.#amount * fade * (1 - smooth(0.91, 1.66, t));
     this.#mesh.visible = this.power > 0;
     if (!this.#mesh.visible) return;
@@ -217,13 +216,18 @@ export class PyroclasticEffect extends VolumeEffect {
 
   protected switched(lit: boolean, seconds: number): void {
     // A finished flow starts again from the vent.
-    if (lit && this.#clock >= this.#duration) this.#clock = 0;
-    this.#stopped = lit ? Number.NEGATIVE_INFINITY : seconds;
+    const ran = this.#ran(seconds);
+    if (lit) this.#start = seconds - (ran < this.#duration ? ran : 0);
+    this.#stopped = lit ? Number.POSITIVE_INFINITY : seconds;
+  }
+
+  #ran(seconds: number): number {
+    return Math.max(0, Math.min(seconds, this.#stopped) - this.#start);
   }
 
   protected restart(): void {
-    this.#at = this.#clock = 0;
-    this.#stopped = Number.NEGATIVE_INFINITY;
+    this.#start = 0;
+    this.#stopped = Number.POSITIVE_INFINITY;
   }
 
   protected release(): void {

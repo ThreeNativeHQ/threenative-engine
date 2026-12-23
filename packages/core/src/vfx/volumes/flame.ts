@@ -7,6 +7,7 @@ import {
   QUALITY,
   VolumeEffect,
   type VolumeQuality,
+  paletteOf,
   tinted,
 } from "./effect.js";
 import type { FlameKernel } from "./flame-kernels.js";
@@ -151,7 +152,7 @@ export class FlameEffect extends VolumeEffect {
     const tier = QUALITY[choice(overrides.quality ?? "medium", QUALITY, "quality")];
     const family = profile.family;
     this.#amount = finite(overrides.amount ?? 1, "amount", 0, 2);
-    this.#palette = overrides.palette ?? profile.palette;
+    this.#palette = paletteOf(overrides.palette ?? profile.palette);
     this.#setWind(overrides.wind ?? [0, 0]);
     this.#ignition = new Ignition(
       profile.decay,
@@ -207,6 +208,7 @@ export class FlameEffect extends VolumeEffect {
   /** Change the strength, the palette or the wind while the effect runs. */
   set(settings: IFlameSettings): this {
     const amount = finite(settings.amount ?? this.#amount, "amount", 0, 2);
+    if (settings.palette !== undefined) paletteOf(settings.palette);
     if (settings.wind !== undefined) this.#setWind(settings.wind);
     this.#amount = amount;
     if (settings.palette !== undefined) {
@@ -309,6 +311,7 @@ export class FlameEffect extends VolumeEffect {
   }
 
   protected switched(lit: boolean, t: number): void {
+    if (lit === this.lit) return;
     const age = this.#chaseAge(t);
     const residual = this.#ignition.switch(lit, t);
     if (lit && this.#profile.chase)

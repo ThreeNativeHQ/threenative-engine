@@ -32,6 +32,9 @@ describe("core package build", () => {
     const { files } = JSON.parse(await readFile("packages/core/package.json", "utf8"));
     expect(files).toContain("src/**/*.ts");
     expect(files.filter((entry: string) => entry.startsWith("!"))).toEqual([]);
+    // The volumes are a port, so their MIT text travels with them.
+    expect(files).toContain("src/vfx/volumes/LICENSE-FireyJS.txt");
+    expect(existsSync("packages/core/src/vfx/volumes/LICENSE-FireyJS.txt")).toBe(true);
   });
 
   it("should bundle a usable import-meta declaration for the hot subpath", async () => {

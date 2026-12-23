@@ -10906,6 +10906,7 @@
         "Nothing burns until the game calls `fire.front.ignite(x, z, radius)`.",
         "The grid is in metres, centred on the effect. `size` scales the flames, not the grid.",
         "It draws the flames and lights only. Read `fire.front.smoke` and add `createSmoke` layers for the plume.",
+        "A smaller time replays the fires lit at time zero. It drops the ones the game lit later.",
         "`ctx.add(fire)` drives the clock. Without `ctx`, call `fire.update(seconds)` each frame."
       ],
       "example": "const fire = ctx.add(createSpreadingFire({ front: new FireSpread({ columns: 40, rows: 40, cellSize: 2 }) })); fire.front.ignite(0, 0, 4);",
