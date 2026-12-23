@@ -214,6 +214,19 @@ export class SpreadingFireEffect extends VolumeEffect {
     this.#shine(this.#drawn, seconds);
   }
 
+  /** Put out every burning cell, also the ones that the game lit after an earlier cut. */
+  override extinguish(): this {
+    if (this.lit || this.released) return super.extinguish();
+    const { heat } = this.front;
+    // An idle repeat keeps the heat of the last real cut for a relight.
+    if (heat.some((value) => value > 0)) {
+      this.#cut.set(heat);
+      this.#stopped = Math.min(this.#stopped, this.#at);
+    }
+    this.front.extinguish();
+    return this;
+  }
+
   protected switched(lit: boolean, seconds: number): void {
     const { heat } = this.front;
     const cut = seconds >= this.#stopped;

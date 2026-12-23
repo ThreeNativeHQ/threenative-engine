@@ -11586,7 +11586,8 @@
         "active: number",
         "progress: number",
         "reach: number",
-        "set(settings: ISpreadingFireSettings): this"
+        "set(settings: ISpreadingFireSettings): this",
+        "extinguish(): this"
       ],
       "signature": "export class SpreadingFireEffect extends VolumeEffect { … }",
       "situations": ["ignite, quench or rain on a drawn fire that spreads over the ground"],

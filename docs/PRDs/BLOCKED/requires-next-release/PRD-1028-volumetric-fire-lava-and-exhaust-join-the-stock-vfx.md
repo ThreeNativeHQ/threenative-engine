@@ -89,4 +89,3 @@ flowchart LR
 - Coverage of the 32 donor scenes: 2 ported whole, 27 in part (the fire, not the props or the sound), 2 served by effects that exist, 1 excluded.
 - The owned engine keeps the GPU copy of a texture after `dispose()`. A plain box with a plain `DataTexture` does the same on the unchanged base, so the fix belongs in the C++ engine. Per respawn: 0 for lava, magma and exhaust, about 75 KB for wood fire and witchfire, 0.42 MB for the ash flow.
 - A backward seek of a spreading fire drops the fires lit after time zero.
-- `extinguish()` acts once. It does not put out a fire that the game lights on the grid after a cut. Use `fire.front.extinguish()`, or `ignite()` and then `extinguish()`.

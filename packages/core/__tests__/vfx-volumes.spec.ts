@@ -568,6 +568,52 @@ describe("volumetric effects under odd clocks and input", () => {
     expect(flames.visible).toBe(false);
   });
 
+  it.each([0, 1])("cuts a fire that the game lit after an earlier cut, at rate %d", (rate) => {
+    const front = new vfx.FireSpread({ columns: 8, rows: 8, cellSize: 1, seed: 6138 });
+    front.ignite(0, 0, 2);
+    const fire = keep(vfx.createSpreadingFire({ front, rate, capacity: 16, quality: "low" }));
+    const flames = meshOf(fire.children[0] as Volume);
+    const hot = () => front.heat.filter((value) => value > 0).length;
+    fire.update(0).extinguish();
+    front.ignite(2, 2, 1.5);
+    fire.update(1);
+    const lit = hot();
+    expect(fire.active).toBeGreaterThan(0);
+    fire.extinguish();
+    expect(hot()).toBe(0);
+    // The flames still take their own decay time, and a repeated cut does not start it again.
+    fire.update(1.2);
+    expect(flames.visible).toBe(true);
+    fire.extinguish().update(1.6);
+    expect(fire.active).toBe(0);
+    expect(flames.visible).toBe(false);
+    // A relight brings back what burned at the last cut.
+    fire.extinguish().ignite();
+    expect(hot()).toBe(lit);
+    expect(fire.update(2.5).active).toBeGreaterThan(0);
+    expect(flames.visible).toBe(true);
+  });
+
+  it("cuts a fire at an earlier time than its first cut", () => {
+    const fire = keep(vfx.createSpreadingFire({ quality: "low" }));
+    fire.front.ignite(0, 0, 3);
+    fire.update(4).extinguish().update(6).update(2);
+    expect(fire.active).toBeGreaterThan(0);
+    expect(fire.extinguish().update(3).active).toBe(0);
+    expect(fire.update(1).active).toBeGreaterThan(0);
+    expect(fire.update(2.5).active).toBe(0);
+  });
+
+  it("leaves the grid of the game alone after it is released", () => {
+    const front = new vfx.FireSpread({ columns: 8, rows: 8 });
+    const fire = vfx.createSpreadingFire({ front, quality: "low" }).extinguish();
+    fire.dispose();
+    front.ignite(0, 0, 3);
+    const heat = front.heat.slice();
+    fire.extinguish();
+    expect(front.heat).toEqual(heat);
+  });
+
   it("replays a cut on a spreading fire after a seek back", () => {
     const fire = keep(vfx.createSpreadingFire({ quality: "low" }));
     const flames = meshOf(fire.children[0] as Volume);
