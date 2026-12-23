@@ -649,7 +649,7 @@ function surface(
       const heart = mix(0.45, 1, smoothstep(0.0, 0.3, positionGeometry.y));
       material.colorNode = mix(sampled, sampled.mul(vec3(0.5, 0.66, 0.4)).mul(heart), leaf);
     }
-    if (look.woodCanopy && (asset === "scrub" || FLOWERS.has(asset)))
+    if (look.woodCanopy && asset === "scrub")
       // The lower leaves stand in the shade of the upper ones: without it a weed is lit as one sheet.
       material.aoNode = mix(0.35, 1, smoothstep(0, 0.35, positionGeometry.y));
     if (look.swardTint && !FLOWERS.has(asset))
@@ -678,7 +678,9 @@ function surface(
   if (skyLight && !stone) skyEnvironment(material, skyLight);
   // The sky lights a crown's shaded side: at 0.35 it drew as a black cut-out against the haze, and past
   // 2 the sun side stops standing out.
-  if (skyLight && look.woodCanopy && canopy) material.envMapIntensity = 1.2;
+  // A sapling stands under the crowns and sees little of that sky.
+  if (skyLight && look.woodCanopy && canopy)
+    material.envMapIntensity = asset === "sapling" ? 0.35 : 1.2;
   // A plant under the crowns sees the sky through a few gaps: its ambient and sky-image light fall
   // to the row's share where the baked canopy closes over it, and the sun's own light is untouched,
   // so a sunlit meadow keeps its full sky and a fern in deep shade stops glowing.
