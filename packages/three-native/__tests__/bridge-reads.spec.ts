@@ -38,6 +38,13 @@ const registry = JSON.parse(
 
 /** The engine's hierarchy counter sits at this byte address, as Object3D::hierarchyVersionAddress. */
 const HIERARCHY = 64;
+/** Where the mock engine's parent pointers live: one word an object, its parent's number plus one. */
+const PARENTS = 0x10000;
+const pointers: string[] = [];
+const pointer = (key: string): number => {
+  if (!pointers.includes(key)) pointers.push(key);
+  return pointers.indexOf(key);
+};
 /** The fake engine's one work total (`__engineCounters`), a matrix compose count. */
 const COMPOSES = 72;
 
@@ -122,6 +129,7 @@ function sceneRuntime(clock: { ms: number }) {
       calls.push(`get ${names.get(self.type)}.${property}`);
       if (property === "children") return [...(children.get(self.key) ?? [])];
       if (property === "parent") return parents.get(self.key) ?? null;
+      if (property === "__parentAt") return PARENTS + pointer(self.key) * 4;
       // Object3D::subtreeVersion: the process counter at the last add, remove or attach at or under it.
       if (property === "__hierarchyRevision") return words[HIERARCHY / 4] ?? 0;
       if (property === "boundingSphere") return values.get(self.key)?.get(property) ?? null;
@@ -139,7 +147,11 @@ function sceneRuntime(clock: { ms: number }) {
     setCallback() {},
     readDoubles: (address) => heap[address / 8] as number,
     readByte: () => 1,
-    readWord: (address) => words[address / 4] as number,
+    readWord: (address) => {
+      if (address < PARENTS) return words[address / 4] as number;
+      const parent = parents.get(pointers[(address - PARENTS) / 4] as string);
+      return parent == null ? 0 : pointer(parent.key) + 1;
+    },
   };
   const count = (call: string) => calls.filter((c) => c === call).length;
   return { runtime, calls, count, words };

@@ -13,15 +13,23 @@ import { Box3 as UpstreamBox3 } from "three/src/math/Box3.js";
 import { Color } from "three/src/math/Color.js";
 import { ColorManagement } from "three/src/math/ColorManagement.js";
 import { Euler } from "three/src/math/Euler.js";
+import { Frustum as UpstreamFrustum } from "three/src/math/Frustum.js";
 import { Matrix3 } from "three/src/math/Matrix3.js";
 import { Matrix4 } from "three/src/math/Matrix4.js";
 import { Quaternion } from "three/src/math/Quaternion.js";
+import { Ray as UpstreamRay } from "three/src/math/Ray.js";
 import { Sphere } from "three/src/math/Sphere.js";
 import { Vector2 } from "three/src/math/Vector2.js";
 import { Vector3 as UpstreamVector3 } from "three/src/math/Vector3.js";
 import { Vector4 } from "three/src/math/Vector4.js";
 
-export { ColorManagement, UpstreamVector3 };
+export {
+  ColorManagement,
+  UpstreamFrustum,
+  Quaternion as UpstreamQuaternion,
+  UpstreamRay,
+  UpstreamVector3,
+};
 
 interface IVec3 {
   x: number;

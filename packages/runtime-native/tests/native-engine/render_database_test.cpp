@@ -4952,6 +4952,42 @@ void convertedCopiesAreSwept() {
     CHECK(database.convertedCount() <= 130);
 }
 
+// A record keeps the raw pointer of a quantized attribute's float copy while its geometry revision holds, and
+// `needsUpdate` moves only the version. A second mesh of that geometry then converted it again and freed the
+// copy the first mesh still drew from.
+void convertedCopySurvivesUpdate() {
+    RenderDatabase database;
+    PerspectiveCamera camera;
+    camera.updateProjectionMatrix();
+    Scene scene;
+    auto geometry = makeBoxGeometry(1, 1, 1);
+    const auto normals = geometry->attributes.at("normal");
+    std::vector<double> quantized;
+    for (uint64_t i = 0; i < normals->count(); ++i)
+        for (int c = 0; c < 3; ++c) quantized.push_back(std::round(normals->getComponent(i, c) * 127));
+    auto attribute = BufferAttribute::fromDoubles(Scalar::I8, quantized, 3, true);
+    geometry->setAttribute("normal", attribute);
+    Mesh first(geometry, std::make_shared<Material>(MaterialType::Standard));
+    Mesh second(geometry, std::make_shared<Material>(MaterialType::Basic));
+    scene.add(first);
+    scene.updateMatrixWorld(true);
+    LightState lights;
+    const auto before = database.prepare(scene, camera, lights);
+    CHECK(before.size() == 1 && before[0].normals != nullptr);
+    const BufferStore* held = before[0].normals;
+    const uint32_t version = held->version();
+    attribute->setComponent(0, 0, -1);
+    attribute->setNeedsUpdate();
+    scene.add(second);
+    scene.updateMatrixWorld(true);
+    const auto after = database.prepare(scene, camera, lights);
+    CHECK(after.size() == 2);
+    for (const auto& item : after) CHECK(item.normals == held);  // one live copy, never a freed one
+    CHECK(held->version() != version);                            // and the GPU copy is written again
+    float x = 0;
+    CHECK(held->read(0, &x, sizeof x) == BufferError::None && x < -0.99f);
+}
+
 // The frame's GPU time starts at its first shadow pass, which runs before the scene pass; before the
 // fix it started at the scene pass and a shadowed scene's shadow work was never timed.
 void gpuTimerCoversShadows() {
@@ -6791,6 +6827,59 @@ void sunCache() {
     std::printf("sun cache: light moved to its mirror image %llu\n", (unsigned long long)lit);
     CHECK(lit > 0);
     CHECK(frame() == 0);
+}
+
+void shadowManualUpdate() {
+    // three's ShadowNode.updateBefore draws a map only for `autoUpdate` or `needsUpdate`, and clears the second. A game
+    // that asks for its sun map at 30 Hz got it every frame, moving casters or not. The kept map is sampled through the
+    // matrix it was drawn with, so a light that moves in between does not slide its shadow.
+    mystral::webgpu::Context context;
+    CHECK(context.initializeHeadless());
+    EventQueue events;
+    Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
+    renderer.setSize(96, 96);
+    OrthographicCamera camera(-4, 4, 4, -4, 0.1, 20);
+    camera.position.set(0, 10, 0.001);
+    camera.lookAt(0, 0, 0);
+    camera.updateProjectionMatrix();
+    Scene scene;
+    DirectionalLight sun{Color(1, 1, 1), 2};
+    sun.position.set(2, 8, 1);
+    sun.setCastShadow(true);
+    sun.shadow.autoUpdate = false;
+    scene.add(sun);
+    auto white = std::make_shared<Material>(MaterialType::Standard);
+    Mesh box{makeBoxGeometry(0.6, 0.6, 0.6), white};
+    box.position.set(0, 1, 0);
+    box.setCastShadow(true);
+    scene.add(box);
+    RenderDatabase database;
+    database.shadowMapEnabled = true;
+    const auto frame = [&] {
+        scene.updateMatrixWorld(true);
+        database.render(renderer, scene, camera);
+        return renderer.lastFrame().shadowDraws;
+    };
+    CHECK(frame() > 0);  // a map that was never drawn holds nothing to keep
+    const auto matrix = [&] { return sun.shadow.camera->matrixWorldInverse.elements; };
+    const auto drawnWith = matrix();
+    box.position.x = 0.5;
+    sun.position.set(-2, 8, 1);
+    for (int i = 0; i < 5; ++i) CHECK(frame() == 0);
+    CHECK(renderer.lastFrame().keptShadowMaps == 1);
+    CHECK(matrix() == drawnWith);
+    sun.shadow.needsUpdate = true;
+    CHECK(frame() > 0);
+    CHECK(!sun.shadow.needsUpdate);
+    CHECK(matrix() != drawnWith);
+    CHECK(frame() == 0);
+    // A new map size makes a new, empty texture: it is drawn without being asked for.
+    sun.shadow.mapSize.set(1024, 1024);
+    CHECK(frame() > 0);
+    CHECK(frame() == 0);
+    sun.shadow.autoUpdate = true;
+    box.position.x = -0.5;
+    CHECK(frame() > 0);
 }
 
 void lampAtlas() {
@@ -12669,7 +12758,8 @@ void virtualShadowCasterChangesArePushed() {
     CHECK(verdict.clean());
 }
 
-void spotLightGpuInstanceCullKeepsStorageCompact() {
+// A spot light or a plain sun: a batch draws only the instances its map can hold, chosen on the GPU, and every pixel stays.
+void gpuInstanceCullKeepsShadow(bool plainSun) {
     mystral::webgpu::Context context;
     CHECK(context.initializeHeadless());
     if (tn_check_failures != 0) return;
@@ -12678,13 +12768,16 @@ void spotLightGpuInstanceCullKeepsStorageCompact() {
         Scene scene;
         PerspectiveCamera camera{55, 1, 0.5, 100};
         SpotLight spot{Color(1, 1, 1), 80, 40, 0.35};
+        DirectionalLight sun{Color(1, 1, 1), 2};
+        bool plainSun = false;
         EventQueue events;
         std::unique_ptr<Renderer> renderer;
         RenderDatabase database;
         std::shared_ptr<Mesh> floor;
         std::shared_ptr<InstancedMesh> boxes;
 
-        void build(mystral::webgpu::Context& ctx, const char* gpuCullEnv) {
+        void build(mystral::webgpu::Context& ctx, const char* gpuCullEnv, bool asSun) {
+            plainSun = asSun;
             std::unique_ptr<RestoreEnv> guard;
             if (gpuCullEnv) guard = std::make_unique<RestoreEnv>("TN_GPU_INSTANCE_CULL", gpuCullEnv);
             renderer = std::make_unique<Renderer>(ctx.getInstance(), ctx.getDevice(), ctx.getQueue(), events);
@@ -12694,11 +12787,15 @@ void spotLightGpuInstanceCullKeepsStorageCompact() {
             camera.updateProjectionMatrix();
             database.shadowMapEnabled = true;
 
-            spot.position.set(0, 10, 8);
-            spot.setCastShadow(true);
-            spot.shadow.mapSize = Vector2(128, 128);
-            scene.add(spot);
-            scene.add(*spot.target);
+            const auto addLight = [&](auto& light) {
+                light.position.set(0, 10, 8);
+                light.setCastShadow(true);
+                light.shadow.mapSize = Vector2(128, 128);
+                scene.add(light);
+                scene.add(*light.target);
+            };
+            if (plainSun) addLight(sun);
+            else addLight(spot);
 
             auto mat = std::make_shared<Material>(MaterialType::Standard);
             floor = std::make_shared<Mesh>(makeBoxGeometry(40, 0.2, 16), mat);
@@ -12718,15 +12815,16 @@ void spotLightGpuInstanceCullKeepsStorageCompact() {
         }
 
         void renderAtTargetX(double x) {
-            spot.target->position.set(x, 0, 0);
-            spot.target->updateMatrix();
+            Object3D& target = plainSun ? *sun.target : *spot.target;
+            target.position.set(x, 0, 0);
+            target.updateMatrix();
             database.render(*renderer, scene, camera, {0, 0, 0, 1});
         }
     };
 
     Arm gpu, cpu;
-    gpu.build(context, nullptr);
-    cpu.build(context, "0");
+    gpu.build(context, nullptr, plainSun);
+    cpu.build(context, "0", plainSun);
 
     const auto compare = [](const std::vector<uint8_t>& a, const std::vector<uint8_t>& b,
                             std::size_t& differing, std::size_t& maxChannel, std::size_t& covered, int& high) {
@@ -12760,7 +12858,7 @@ void spotLightGpuInstanceCullKeepsStorageCompact() {
         int high = 0;
         compare(gpuPixels, cpuPixels, differing, maxChannel, covered, high);
         const auto& stats = gpu.renderer->lastFrame();
-        std::printf("spot gpu cull step %zu (x=%.1f): gpuCulledDraws=%u instanceCopies=%u shadowRecorded=%u "
+        std::printf("shadow gpu cull step %zu (x=%.1f): gpuCulledDraws=%u instanceCopies=%u shadowRecorded=%u "
                     "covered=%zu high=%d differing=%zu maxChannel=%zu\n",
                     step, targets[step], stats.gpuCulledDraws, stats.instanceCopies, stats.shadowRecorded,
                     covered, high, differing, maxChannel);
@@ -12777,9 +12875,12 @@ void spotLightGpuInstanceCullKeepsStorageCompact() {
     ScopeVerdict verdict;
     popScope(context.getDevice(), *gpu.renderer, gpu.events, verdict);
     if (!verdict.clean())
-        std::fprintf(stderr, "spot gpu cull WebGPU validation error: %s\n", verdict.message.c_str());
+        std::fprintf(stderr, "shadow gpu cull WebGPU validation error: %s\n", verdict.message.c_str());
     CHECK(verdict.clean());
 }
+
+void spotLightGpuInstanceCullKeepsStorageCompact() { gpuInstanceCullKeepsShadow(false); }
+void sunGpuInstanceCull() { gpuInstanceCullKeepsShadow(true); }
 
 void virtualShadowMoverPagesCullRigidAndInstancedMovers() {
     mystral::webgpu::Context context;
@@ -14504,8 +14605,8 @@ TN_TEST_MAIN({"batch_order", batchOrderOmitsOnlyIneligibleOpaqueDraws}, {"virtua
              {"virtual_sun_lod_rung", virtualSunLodRung},
              {"virtual_sun_level_sizes", virtualSunLevelSizes},
              {"virtual_sun_auto_map_size", virtualSunAutoMapSize},
-             {"batched_vs_unbatched", batchedVsUnbatched}, {"stable_passes_match_direct", stablePassesMatchDirect}, {"camera_cull_keeps_bundle", cameraCull}, {"skinned_crowd", skinnedCrowdPixels}, {"skinned_decline_cadence", skinnedDeclineCadence}, {"skinned_projecting_cadence", skinnedProjectingCadence}, {"skinned_normalized_weights", skinnedNormalizedWeights}, {"normal_map_tilt", normalMapTilt}, {"unsupported_map_slot", unsupportedMapSlot}, {"env_map_slot_is_read", envMapSlotIsRead}, {"converted_copies_swept", convertedCopiesAreSwept}, {"gpu_timer_covers_offscreen", gpuTimerCoversOffscreen}, {"gpu_timer_splits_the_gather", gpuTimerSplitsTheLabelledGather}, {"gpu_timer_covers_shadows", gpuTimerCoversShadows}, {"overlay_over_frame", overlayOverFrame}, {"gpu_timer_is_opt_in", gpuTimerIsOptIn}, {"msaa_edges", msaaEdges}, {"shadow_camera_layers", shadowCameraLayers}, {"flat_shading_needs_no_normals", flatShadingNeedsNoNormals}, {"map_sampleability_changes", mapSampleabilityChanges}, {"batch_caches_stay_put", batchCachesStayPut}, {"batch_keeps_member_id", batchKeepsMemberId}, {"frustum_culling", frustumCulling},
-             {"shadow_caster_frustum_culling", shadowCasterFrustumCulling}, {"skinned_shadow_caster_frustum_culling", skinnedShadowCasterFrustumCulling}, {"masked_shadow", maskedShadow}, {"alpha_test_node", alphaTestNode}, {"leaf_receiver", leafReceiver}, {"shadow_noise_frame", shadowNoiseFrame},{"foliage_transmission", foliageTransmission}, {"rough_diffuse", roughDiffuse}, {"point_shadow_cube_faces", pointShadowCubeFaces}, {"lamp_source_radius", lampSourceRadius}, {"lamp_source_radius_wall", lampSourceRadiusWall}, {"lamp_source_radius_crate", lampSourceRadiusCrate}, {"contact_shadow_foot", contactShadowFoot}, {"virtual_sun_contact_foot", virtualSunContactFoot}, {"lamp_cache", lampCache}, {"cached_lamp_has_no_uniform_upload", cachedLampHasNoUniformUpload}, {"sun_cache", sunCache}, {"lamp_atlas", lampAtlas}, {"gpu_timer_splits_lamp_shadows", gpuTimerSplitsLampShadows}, {"shadow_lights_follow_hierarchy", shadowLightsFollowHierarchy}, {"records_survive_siblings", recordsSurviveSiblings}, {"steady_frame_hashes_no_record", steadyFrameHashesNoRecord}, {"nested_record_cache", nestedRecordCache}, {"frustum_record_retention", frustumRecordRetention}, {"world_sphere_measured_once", worldSphereMeasuredOnce}, {"reflection_reuse", reflectionReuse}, {"program_probes_are_resolved_once", programProbesAreResolvedOnce}, {"late_program_builds_only_after_reveal", lateProgramBuildsOnlyAfterReveal}, {"precache_covers_hidden_objects_and_every_lod_level", precacheCoversHiddenObjectsAndEveryLodLevel}, {"idle_precache_covers_hidden_objects", idlePrecacheCoversHiddenObjects}, {"single_instance_batch_keeps_its_culled_pipeline", singleInstanceBatchKeepsItsCulledPipeline}, {"shadow_depth_pipeline_defers_after_reveal", shadowDepthPipelineDefersAfterReveal}, {"virtual_shadow_caster_returns_after_its_pipeline_lands", virtualShadowCasterReturnsAfterItsPipelineLands}, {"maps_share_one_pipeline", mapsShareOnePipeline}, {"serial_uniforms_share_one_pipeline", serialUniformsShareOnePipeline}, {"mirror_programs_precompiled", mirrorProgramsPrecompiled}, {"bone_chains_are_not_projected", boneChainsAreNotProjected}, {"batch_compacts_in_place", batchCompactsInPlace}, {"gpu_scene_dirty_uploads", gpuSceneDirtyUploads}, {"static_shadow_casters_batch_under_virtual_shadows", staticShadowCastersBatchUnderVirtualShadows}, {"static_shadow_casters_batch_with_their_lod_chain", staticShadowCastersBatchWithTheirLodChain}, {"different_lod_chains_never_share_a_shadow_batch", differentLodChainsNeverShareAShadowBatch}, {"record_cached_scale_and_det_follow_transform_edits", recordCachedScaleAndDetFollowTransformEdits}, {"batch_instance_rows_read_the_scene", batchInstanceRowsReadTheScene}, {"batch_rows_follow_moves_seen_by_another_prepare", batchRowsFollowMovesSeenByAnotherPrepare}, {"transparent_contiguous_runs_batch", transparentContiguousRunsBatchInBackToFrontOrder}, {"spot_light_shadow_selects_coarser_lod_rung", spotLightShadowSelectsCoarserLodRung}, {"spot_light_gpu_instance_cull_keeps_storage_compact", spotLightGpuInstanceCullKeepsStorageCompact}, {"gpu_cull_obb_frustum", gpuCullObbFrustum}, {"fast_quad_rtt_shared_encoder", fastQuadRttSharedEncoder}, {"virtual_shadow_mover_pages_cull_rigid_and_instanced_movers", virtualShadowMoverPagesCullRigidAndInstancedMovers}, {"auto_shadow_lod_chain_reduces_skinned_mesh_with_exact_error", autoShadowLodChainReducesSkinnedMeshWithExactError}, {"vsm_mover_and_spot_use_auto_shadow_lod", vsmMoverAndSpotUseAutoShadowLod})
+             {"batched_vs_unbatched", batchedVsUnbatched}, {"stable_passes_match_direct", stablePassesMatchDirect}, {"camera_cull_keeps_bundle", cameraCull}, {"skinned_crowd", skinnedCrowdPixels}, {"skinned_decline_cadence", skinnedDeclineCadence}, {"skinned_projecting_cadence", skinnedProjectingCadence}, {"skinned_normalized_weights", skinnedNormalizedWeights}, {"normal_map_tilt", normalMapTilt}, {"unsupported_map_slot", unsupportedMapSlot}, {"env_map_slot_is_read", envMapSlotIsRead}, {"converted_copies_swept", convertedCopiesAreSwept}, {"converted_copy_survives_update", convertedCopySurvivesUpdate}, {"gpu_timer_covers_offscreen", gpuTimerCoversOffscreen}, {"gpu_timer_splits_the_gather", gpuTimerSplitsTheLabelledGather}, {"gpu_timer_covers_shadows", gpuTimerCoversShadows}, {"overlay_over_frame", overlayOverFrame}, {"gpu_timer_is_opt_in", gpuTimerIsOptIn}, {"msaa_edges", msaaEdges}, {"shadow_camera_layers", shadowCameraLayers}, {"flat_shading_needs_no_normals", flatShadingNeedsNoNormals}, {"map_sampleability_changes", mapSampleabilityChanges}, {"batch_caches_stay_put", batchCachesStayPut}, {"batch_keeps_member_id", batchKeepsMemberId}, {"frustum_culling", frustumCulling},
+             {"shadow_caster_frustum_culling", shadowCasterFrustumCulling}, {"skinned_shadow_caster_frustum_culling", skinnedShadowCasterFrustumCulling}, {"masked_shadow", maskedShadow}, {"alpha_test_node", alphaTestNode}, {"leaf_receiver", leafReceiver}, {"shadow_noise_frame", shadowNoiseFrame},{"foliage_transmission", foliageTransmission}, {"rough_diffuse", roughDiffuse}, {"point_shadow_cube_faces", pointShadowCubeFaces}, {"lamp_source_radius", lampSourceRadius}, {"lamp_source_radius_wall", lampSourceRadiusWall}, {"lamp_source_radius_crate", lampSourceRadiusCrate}, {"contact_shadow_foot", contactShadowFoot}, {"virtual_sun_contact_foot", virtualSunContactFoot}, {"lamp_cache", lampCache}, {"cached_lamp_has_no_uniform_upload", cachedLampHasNoUniformUpload}, {"sun_cache", sunCache}, {"shadow_manual_update", shadowManualUpdate}, {"sun_gpu_instance_cull", sunGpuInstanceCull}, {"lamp_atlas", lampAtlas}, {"gpu_timer_splits_lamp_shadows", gpuTimerSplitsLampShadows}, {"shadow_lights_follow_hierarchy", shadowLightsFollowHierarchy}, {"records_survive_siblings", recordsSurviveSiblings}, {"steady_frame_hashes_no_record", steadyFrameHashesNoRecord}, {"nested_record_cache", nestedRecordCache}, {"frustum_record_retention", frustumRecordRetention}, {"world_sphere_measured_once", worldSphereMeasuredOnce}, {"reflection_reuse", reflectionReuse}, {"program_probes_are_resolved_once", programProbesAreResolvedOnce}, {"late_program_builds_only_after_reveal", lateProgramBuildsOnlyAfterReveal}, {"precache_covers_hidden_objects_and_every_lod_level", precacheCoversHiddenObjectsAndEveryLodLevel}, {"idle_precache_covers_hidden_objects", idlePrecacheCoversHiddenObjects}, {"single_instance_batch_keeps_its_culled_pipeline", singleInstanceBatchKeepsItsCulledPipeline}, {"shadow_depth_pipeline_defers_after_reveal", shadowDepthPipelineDefersAfterReveal}, {"virtual_shadow_caster_returns_after_its_pipeline_lands", virtualShadowCasterReturnsAfterItsPipelineLands}, {"maps_share_one_pipeline", mapsShareOnePipeline}, {"serial_uniforms_share_one_pipeline", serialUniformsShareOnePipeline}, {"mirror_programs_precompiled", mirrorProgramsPrecompiled}, {"bone_chains_are_not_projected", boneChainsAreNotProjected}, {"batch_compacts_in_place", batchCompactsInPlace}, {"gpu_scene_dirty_uploads", gpuSceneDirtyUploads}, {"static_shadow_casters_batch_under_virtual_shadows", staticShadowCastersBatchUnderVirtualShadows}, {"static_shadow_casters_batch_with_their_lod_chain", staticShadowCastersBatchWithTheirLodChain}, {"different_lod_chains_never_share_a_shadow_batch", differentLodChainsNeverShareAShadowBatch}, {"record_cached_scale_and_det_follow_transform_edits", recordCachedScaleAndDetFollowTransformEdits}, {"batch_instance_rows_read_the_scene", batchInstanceRowsReadTheScene}, {"batch_rows_follow_moves_seen_by_another_prepare", batchRowsFollowMovesSeenByAnotherPrepare}, {"transparent_contiguous_runs_batch", transparentContiguousRunsBatchInBackToFrontOrder}, {"spot_light_shadow_selects_coarser_lod_rung", spotLightShadowSelectsCoarserLodRung}, {"spot_light_gpu_instance_cull_keeps_storage_compact", spotLightGpuInstanceCullKeepsStorageCompact}, {"gpu_cull_obb_frustum", gpuCullObbFrustum}, {"fast_quad_rtt_shared_encoder", fastQuadRttSharedEncoder}, {"virtual_shadow_mover_pages_cull_rigid_and_instanced_movers", virtualShadowMoverPagesCullRigidAndInstancedMovers}, {"auto_shadow_lod_chain_reduces_skinned_mesh_with_exact_error", autoShadowLodChainReducesSkinnedMeshWithExactError}, {"vsm_mover_and_spot_use_auto_shadow_lod", vsmMoverAndSpotUseAutoShadowLod})
 
 
 

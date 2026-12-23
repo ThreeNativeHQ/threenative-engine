@@ -518,6 +518,35 @@ describe("the Wasm engine's temporal pass readout", () => {
 });
 
 describe("the Wasm engine's WebGPURenderer sample count", () => {
+  it("sends the edits JS keeps before the engine draws", async () => {
+    const { canvas, scene, camera, classes, module } = host();
+    const order: string[] = [];
+    const draw = module._tnw_web_render;
+    module._tnw_web_render = (...args) => {
+      order.push("draw");
+      return draw(...args);
+    };
+    const Renderer = defineWebRenderer(
+      module,
+      classes.Color as never,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      () => order.push("flush"),
+    );
+    const renderer = new Renderer({ canvas }) as {
+      init(): Promise<unknown>;
+      render(scene: unknown, camera: unknown): void;
+    };
+    await renderer.init();
+    order.length = 0;
+    renderer.render(scene, camera);
+    expect(order[0]).toBe("flush");
+    expect(order).toContain("draw");
+    expect(order.lastIndexOf("flush")).toBeLessThan(order.indexOf("draw"));
+  });
+
   it("declares that its surface-owned frame pass cannot retain a target sub-rectangle", () => {
     const { Renderer, canvas } = host();
     const renderer = new Renderer({ canvas }) as {

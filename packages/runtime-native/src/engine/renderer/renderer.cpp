@@ -1610,10 +1610,12 @@ void Renderer::encodeFrame(FrameJob& job) {
             if (*bundle) wgpuRenderBundleRelease(*bundle);
             *bundle = nullptr;
         }
+        dropMainBlocks();
         splitRecorded_ = splitPrepass;
         mainAuxKey_ = job.mainAuxKey;
     }
     if (features().stableRows && job.mainRows.on) {
+        dropMainBlocks();
         WGPURenderBundleEncoderDescriptor descriptor{};
         descriptor.colorFormatCount = mainColorCount; descriptor.colorFormats = mainFormats.data();
         descriptor.depthStencilFormat = WGPUTextureFormat_Depth32Float; descriptor.sampleCount = sampleCount_;
@@ -1676,7 +1678,7 @@ void Renderer::encodeFrame(FrameJob& job) {
         lastFrame_.draws = job.mainRows.draws;
         lastFrame_.triangles = job.mainRows.triangles;
         lastFrame_.mainSkinned = job.mainRows.skinned;
-    } else if (!mainBundle_ || bundleKey != mainBundleKey_) {
+    } else if ((!mainBundle_ && mainBlocks_[1].empty()) || bundleKey != mainBundleKey_) {
         if (mainBundle_) wgpuRenderBundleRelease(mainBundle_);
         if (prepassBundle_) wgpuRenderBundleRelease(prepassBundle_);
         if (prepassTailBundle_) wgpuRenderBundleRelease(prepassTailBundle_);
@@ -1722,8 +1724,78 @@ void Renderer::encodeFrame(FrameJob& job) {
             wgpuRenderBundleEncoderRelease(bundle);
             return recorded;
         };
-        if (splitPrepass) prepassBundle_ = record(0, viewportSplit, 1);
-        mainBundle_ = record(0, viewportSplit, splitPrepass ? 2 : 0);
+        // The same rows as `record(0, viewportSplit, 0)` in one bundle per block of kMainBlock commands. A frame that
+        // changes a few draws records their blocks and replays the others. Answers how many draws it recorded.
+        constexpr std::size_t kMainBlock = 32;
+        const auto recordBlocks = [&] {
+            std::array<std::vector<uint32_t>, 2> commands;  // the depth-only rows, then every row
+            for (const bool wantSolid : {true, false})
+                for (uint32_t k = 0; k < viewportSplit; ++k)
+                    if (plan[k].prepass && plan[k].prepassSolid == wantSolid) commands[0].push_back(k);
+            for (uint32_t k = 0; k < viewportSplit; ++k) commands[1].push_back(k);
+            uint32_t recordedDraws = 0;
+            FrameStats total;
+            total.prepassDraws = uint32_t(commands[0].size());
+            std::vector<uint64_t> key;
+            for (std::size_t pass = 0; pass < commands.size(); ++pass) {
+                const std::vector<uint32_t>& rows = commands[pass];
+                std::vector<ShadowBundle>& blocks = mainBlocks_[pass];
+                const std::size_t count = (rows.size() + kMainBlock - 1) / kMainBlock;
+                for (std::size_t b = count; b < blocks.size(); ++b) wgpuRenderBundleRelease(blocks[b].bundle);
+                blocks.resize(count);
+                for (std::size_t b = 0; b < count; ++b) {
+                    const std::size_t from = b * kMainBlock, to = std::min(from + kMainBlock, rows.size());
+                    ShadowBundle& block = blocks[b];
+                    const auto rowEnd = [&](std::size_t k) {
+                        return bundleKey.begin() + (k + 1 < plan.size() ? job.bundleRows[k + 1] : bundleKey.size() - 1);
+                    };
+                    // The second pass holds every row in order, so its block's words lie together: compared in place.
+                    const auto words = bundleKey.begin() + job.bundleRows[rows[from]], wordsEnd = rowEnd(rows[to - 1]);
+                    bool held = pass == 1 && block.bundle && std::equal(words, wordsEnd, block.key.begin(), block.key.end());
+                    if (!held) {
+                        key.clear();
+                        for (std::size_t i = from; i < to; ++i) {
+                            if (pass == 0) key.push_back(reinterpret_cast<uintptr_t>(plan[rows[i]].prepass));
+                            key.insert(key.end(), bundleKey.begin() + job.bundleRows[rows[i]], rowEnd(rows[i]));
+                        }
+                        held = pass == 0 && block.bundle && block.key == key;
+                    }
+                    if (!held) {
+                        lastFrame_ = FrameStats{};
+                        const auto bundle = wgpuDeviceCreateRenderBundleEncoder(device_, &descriptor);
+                        bound = nullptr;
+                        boundIndex = nullptr;
+                        std::fill(std::begin(boundVertex), std::end(boundVertex), nullptr);
+                        for (std::size_t i = from; i < to; ++i) {
+                            Planned p = plan[rows[i]];
+                            if (pass == 0) p.pipeline = p.prepass;
+                            encode(bundle, p, pass == 0 ? Tally::Extra : Tally::Main);
+                        }
+                        WGPURenderBundleDescriptor finish{};
+                        const WGPURenderBundle recorded = wgpuRenderBundleEncoderFinish(bundle, &finish);
+                        wgpuRenderBundleEncoderRelease(bundle);
+                        if (block.bundle) wgpuRenderBundleRelease(block.bundle);  // after the record, as above
+                        block = {recorded, key, lastFrame_.draws, lastFrame_.triangles, lastFrame_.mainSkinned};
+                        if (pass == 1) recordedDraws += uint32_t(to - from);
+                    }
+                    total.draws += block.draws;
+                    total.triangles += block.triangles;
+                    total.mainSkinned.batches += block.skinned.batches;
+                    total.mainSkinned.draws += block.skinned.draws;
+                    total.mainSkinned.exactDraws += block.skinned.exactDraws;
+                    total.mainSkinned.instances += block.skinned.instances;
+                }
+            }
+            lastFrame_ = total;
+            return recordedDraws;
+        };
+        uint32_t mainRecorded = uint32_t(plan.size());
+        if (splitPrepass) {
+            prepassBundle_ = record(0, viewportSplit, 1);
+            mainBundle_ = record(0, viewportSplit, 2);
+        } else {
+            mainRecorded = recordBlocks() + uint32_t(plan.size() - viewportSplit);
+        }
         if (viewportSplit < plan.size()) {
             // The rows after the copy keep their own depth pass, so a viewport-texture draw sees the shipped depth.
             if (splitPrepass) prepassTailBundle_ = record(viewportSplit, plan.size(), 1);
@@ -1737,7 +1809,7 @@ void Renderer::encodeFrame(FrameJob& job) {
         lastFrame_.lampRedraws = lampRedraws; lastFrame_.lampShadowDraws = lampShadowDraws;
         lastFrame_.shadowEncodeMs = shadowEncodeMs;
         lastFrame_.shadowRecorded = shadowRecorded;
-        lastFrame_.mainRecorded = uint32_t(plan.size());
+        lastFrame_.mainRecorded = mainRecorded;
         lastFrame_.recordCause = cause;
         lastFrame_.recordMs = shadowRecordMs + (meterMs() - recordStarted);
         mainBundleKey_ = std::move(job.bundleKey);
@@ -1774,11 +1846,12 @@ void Renderer::encodeFrame(FrameJob& job) {
         depth.depthLoadOp = WGPULoadOp_Load;
     }
     WGPURenderPassEncoder pass = beginTimedRenderPass(encoder, &passDesc, worldTimerSegments_ ? 1 : 2, {"scene", inputWidth_, inputHeight_});
-    WGPURenderBundle mainBundles[3] = {mainBundle_};
-    std::size_t mainCount = 1;
-    for (const WGPURenderBundle more : {mainDelta_, tailBundle_})
-        if (more) mainBundles[mainCount++] = more;
-    wgpuRenderPassEncoderExecuteBundles(pass, mainCount, mainBundles);
+    mainExecute_.clear();
+    for (const auto& blocks : mainBlocks_)
+        for (const ShadowBundle& block : blocks) mainExecute_.push_back(block.bundle);
+    for (const WGPURenderBundle more : {mainBundle_, mainDelta_, tailBundle_})
+        if (more) mainExecute_.push_back(more);
+    if (!mainExecute_.empty()) wgpuRenderPassEncoderExecuteBundles(pass, mainExecute_.size(), mainExecute_.data());
     wgpuRenderPassEncoderEnd(pass);
     wgpuRenderPassEncoderRelease(pass);
     // At 4x, the main pass draws depth into msaaDepth_. Resolve it into depth_ for the copy below.

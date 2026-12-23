@@ -209,6 +209,8 @@ export function defineWebRenderer(
     draw: PassDraw,
   ) => void = () => {},
   DataTexture?: Parameters<typeof defineSphereReflectionCapture>[1],
+  /** Sends the edits JS still keeps: a draw reads the scene without a wrapper call that would. */
+  flushEdits: () => void = () => {},
 ): new (
   parameters?: Record<string, unknown>,
 ) => object {
@@ -236,6 +238,7 @@ export function defineWebRenderer(
     const ref = typeof object === "object" && object !== null ? engineRef(object) : undefined;
     if (ref === undefined)
       throw new TypeError(`TN_WASM_RENDER: the ${what} is not an engine object.`);
+    flushEdits();
     const { w0, w1, w2 } = packedRef(ref);
     const view = new DataView(heapFor(module, handles + offset + 12).buffer);
     view.setUint32(handles + offset, w0, true);

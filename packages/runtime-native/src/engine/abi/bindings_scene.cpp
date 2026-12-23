@@ -1077,6 +1077,9 @@ void registerObject3D(ClassBinding& b) {
     b.getters["__hierarchy"] = [](void*) {
         return Value::of(double(reinterpret_cast<uintptr_t>(Object3D::hierarchyVersionAddress())));
     };
+    // Where this object's parent pointer lives: the Wasm back end keeps `parent` while the pointer stands, so an add
+    // elsewhere in the scene, which moves the counter above, does not send every bone back to ask.
+    b.getters["__parentAt"] = [](void* self) { return Value::of(double(reinterpret_cast<uintptr_t>(&as<Object3D>(self)->parent))); };
     // The engine's running work counts as "name@address,...": the Wasm back end reads each total's low
     // word in place every frame, so core's TN_FRAME_BUDGET.counters.engine costs no crossing (PRD-748).
     b.setters["__debugTelemetry"] = [](void*, const Value& value) {

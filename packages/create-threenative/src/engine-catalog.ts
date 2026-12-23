@@ -44,7 +44,10 @@ export interface IEngineCatalogVitePlugin {
   readonly name: string;
   readonly enforce: "pre";
   config(): { worker: { plugins: () => object[] } };
-  configResolved(config: { readonly root: string }): Promise<void>;
+  configResolved(config: {
+    readonly root: string;
+    readonly cacheDir?: string | undefined;
+  }): Promise<void>;
   transform(this: ITransformContext, code: string, id: string): Promise<null>;
 }
 
@@ -110,16 +113,19 @@ export function createEngineCatalogPlugin(
 ): IEngineCatalogVitePlugin {
   const mode = options.mode ?? "error";
   let root = process.cwd();
+  let cacheDir: string | undefined;
   let active = false;
   let bootWarned = false;
   let refusals: Promise<ReadonlyMap<string, string> | Error> | undefined;
   async function transform(this: ITransformContext, code: string, id: string): Promise<null> {
     const file = id.split("?")[0] ?? id;
-    // Game source only: a linked engine package resolves outside the root, an installed one under node_modules.
+    // Game source only: a linked engine package resolves outside the root, an installed one under node_modules,
+    // a prebundled one in Vite's cacheDir.
     const where = path.relative(root, file);
     if (!active || id.startsWith("\0") || where.startsWith("..") || path.isAbsolute(where))
       return null;
     if (where.split(path.sep).includes("node_modules")) return null;
+    if (cacheDir !== undefined && !path.relative(cacheDir, file).startsWith("..")) return null;
     if (!SOURCE_FILE.test(file) || !IMPORTS_THREE.test(code)) return null;
     // A boot failure is one engine pair the page cannot bind either: named once, never a refusal.
     refusals ??= upstreamRefusals(root).catch(
@@ -166,6 +172,7 @@ export function createEngineCatalogPlugin(
     }),
     async configResolved(config) {
       root = config.root;
+      cacheDir = config.cacheDir;
       const { engine } = await loadConfig(root);
       // The native host's bundle binds through its own engine, not the Wasm page runtime.
       const off =

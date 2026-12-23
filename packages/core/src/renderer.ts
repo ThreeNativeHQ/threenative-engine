@@ -2266,8 +2266,9 @@ export function createRenderer(options: IRendererOptions = {}): Promise<IRendere
   return opened;
 }
 
-/** A browser without WebGPU: Three's and the Wasm engine's words for "requestAdapter returned null". */
-const NO_WEBGPU_ADAPTER = /Unable to create WebGPU adapter|requestAdapter returned null/u;
+/** A browser without WebGPU: Three's and the web engine's words for a null adapter, or for no answer. */
+const NO_WEBGPU_ADAPTER =
+  /Unable to create WebGPU adapter|requestAdapter returned null|requestAdapter did not answer/u;
 
 // Browser GPU requests have no abort signal. A late result must stay on its old surface.
 class RendererTimeout extends Error {}
@@ -2366,9 +2367,11 @@ async function openRenderer(
   // dev server's reload) still holds its memory for a moment. Any other failure is not retried.
   // A page that defines `navigator.gpu` as undefined (how the Zero Build gate models a browser
   // without WebGPU) has the property but no API; ask for the value, not for the key.
+  // The web engine's probe already asked for an adapter: do not wait for the same answer again.
   const hasWebGpuApi =
-    source?.hasWebGPU() ??
-    (globalThis.navigator as { gpu?: unknown } | undefined)?.gpu !== undefined;
+    !(typeof webEngineFallback === "string" && NO_WEBGPU_ADAPTER.test(webEngineFallback)) &&
+    (source?.hasWebGPU() ??
+      (globalThis.navigator as { gpu?: unknown } | undefined)?.gpu !== undefined);
   // WebGL2 is for a browser without WebGPU, never a cure for one whose WebGPU failed (PRD-984).
   // `webgpuAbsent` turns true when Three finds no adapter behind a present `navigator.gpu`.
   const webglFallback = options.webglFallback ?? true;
