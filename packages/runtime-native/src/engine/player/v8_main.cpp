@@ -272,10 +272,12 @@ class V8Game {
     uint64_t liveHandles() const { return services_ ? services_->outstandingHandleCount() : 0; }
     /** Tells the game's page whether its window is hidden, as a browser sets `document.hidden` (PRD-906). */
     void setVisibility(bool hidden);
+    void losePointer() { tell("__tnPointerLost", false); }
     /** The code a game passed to `process.exit`, or -1 while it asked for none. */
     int quitCode() const { return quitCode_; }
 
   private:
+    void tell(const char* name, bool value);
 #if TN_PLAYER_CANVAS2D
     // Declared before services_ so the contexts outlive the JS objects that point at them.
     std::vector<std::unique_ptr<mystral::canvas::Canvas2DContext>> canvases_;
@@ -2401,20 +2403,23 @@ json::Value V8Game::resource(const std::string& id, uint64_t tick) const {
     return json::Value::makeNull();
 }
 
-void V8Game::setVisibility(bool hidden) {
+void V8Game::setVisibility(bool hidden) { tell("__tnSetVisibility", hidden); }
+
+/** Call a global that the host's script installed for a window event; one that is absent is skipped. */
+void V8Game::tell(const char* name, bool value) {
     if (isolate_ == nullptr || js_.IsEmpty()) return;
     v8::Isolate::Scope isolateScope(isolate_);
     v8::HandleScope scope(isolate_);
     v8::Local<v8::Context> ctx = js_.Get(isolate_);
     v8::Context::Scope contextScope(ctx);
     v8::Local<v8::Value> set;
-    if (!ctx->Global()->Get(ctx, v8str(isolate_, "__tnSetVisibility")).ToLocal(&set) || !set->IsFunction()) return;
+    if (!ctx->Global()->Get(ctx, v8str(isolate_, name)).ToLocal(&set) || !set->IsFunction()) return;
     // The shim reports a listener that throws itself; this catches a shim that is missing or broken,
     // which would otherwise drop the window's event without a word.
     v8::TryCatch tryCatch(isolate_);
-    v8::Local<v8::Value> hiddenValue = v8::Boolean::New(isolate_, hidden);
-    (void)set.As<v8::Function>()->Call(ctx, ctx->Global(), 1, &hiddenValue);
-    if (tryCatch.HasCaught()) std::cerr << "TN_PLAYER_VISIBILITY: __tnSetVisibility threw\n";
+    v8::Local<v8::Value> argument = v8::Boolean::New(isolate_, value);
+    (void)set.As<v8::Function>()->Call(ctx, ctx->Global(), 1, &argument);
+    if (tryCatch.HasCaught()) std::cerr << "TN_PLAYER_WINDOW_EVENT: " << name << " threw\n";
 }
 
 }  // namespace
@@ -2622,6 +2627,7 @@ int main(int argc, char** argv) {
     configured.frameWithoutView = [&game] { game.frameWithoutView(); };
     // PRD-906: the window the person hid is the page's visibility, and a game's process.exit ends the run.
     configured.visibility = [&game](bool hidden) { game.setVisibility(hidden); };
+    configured.pointerLost = [&game] { game.losePointer(); };
     configured.exitCode = [&game] { return game.quitCode(); };
     configured.overlay = [&game] { return game.overlay(); };
     configured.drawOverlay = [&game](Renderer& renderer) { game.drawOverlay(renderer); };

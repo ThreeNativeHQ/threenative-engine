@@ -51,6 +51,8 @@ struct Game {
     std::function<void()> frameWithoutView;
     /** The window was minimized or hidden (true), or shown again (false): the game's page visibility. */
     std::function<void(bool hidden)> visibility;
+    /** The window lost the focus while the game held the pointer: the game releases it and is told. */
+    std::function<void()> pointerLost;
     /** The exit code a game asked for with `process.exit`, or a negative value while it asked for none. */
     std::function<int()> exitCode;
     /**

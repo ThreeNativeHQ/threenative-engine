@@ -32,7 +32,7 @@ export const canvas = {
 // mode, __tnPointerCapture): core's captureMouse/releaseMouse, with the pointerlockchange they await.
 const pointerLock = (on) => {
   globalThis.__tnPointerCapture(on);
-  for (const callback of [...(listeners.get("pointerlockchange") ?? [])]) callback({ type: "pointerlockchange" });
+  for (const callback of [...(listeners.get("pointerlockchange") ?? [])]) callback({ type: "pointerlockchange", captured: on });
 };
 // The legacy host installs the drawing surface as a global too; a script entry (the load test) reads it there.
 globalThis.canvas = canvas;
@@ -40,6 +40,8 @@ globalThis.canvas = canvas;
 // the player's input reaches the window's listeners as it reaches the canvas's.
 globalThis.addEventListener = canvas.addEventListener;
 globalThis.removeEventListener = canvas.removeEventListener;
+// The window lost the focus: the lock ends, and core's input map hears it, as from a browser.
+globalThis.__tnPointerLost = () => pointerLock(false);
 canvas.requestPointerLock = () => pointerLock(true);
 canvas.exitPointerLock = () => pointerLock(false);
 // A real monotonic clock, as a page has: ticks and timers keep their fixed-step time, but
