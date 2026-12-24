@@ -636,6 +636,23 @@ describe("threenative doctor", () => {
     expect(check(report, "native entry").status).toBe("ok");
   });
 
+  it("names a menu and HUD that only the web page can show, before a native build refuses it", () => {
+    const web = { nativeEntry: "src/game.ts", ui: { renderer: "web" } };
+    const plain = diagnoseProject(snapshot({ config: web }));
+    expect(check(plain, "ui entry")).toMatchObject({ status: "warn" });
+    expect(check(plain, "ui entry").detail).toContain("TN_UI_ENTRY_MISSING");
+    expect(check(plain, "ui entry").fix).toContain("src/ui/main.tsx");
+
+    const desktop = diagnoseProject(snapshot({ config: web }), { target: "desktop" });
+    expect(check(desktop, "ui entry").status).toBe("fail");
+    expect(check(desktop, "requested build").detail).toContain("TN_UI_ENTRY_MISSING");
+
+    const files = new Set([...snapshot({}).files, "src/ui/main.tsx"]);
+    expect(check(diagnoseProject(snapshot({ config: web, files })), "ui entry").status).toBe("ok");
+    // The scene draws this one, so no page is missing.
+    expect(check(diagnoseProject(snapshot({})), "ui entry").status).toBe("ok");
+  });
+
   it("fails when the authoring agent has no capability search", () => {
     const report = diagnoseProject(
       snapshot({ files: new Set(["package.json", "src/game.ts", "src/main.ts"]) }),
