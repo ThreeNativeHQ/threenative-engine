@@ -42,6 +42,10 @@ const encoded = spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=
   "-c:v", "libx264", "-profile:v", "high", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
   "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", resolve(work, "ui/film.m4s")], { encoding: "utf8" });
 assert.equal(encoded.status, 0, `ffmpeg could not make the clip: ${encoded.error ?? encoded.stderr}`);
+// An `<audio src>` file, which WebKit fetches by byte ranges from the player's own scheme.
+const toned = spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=330:duration=20",
+  "-c:a", "libmp3lame", resolve(work, "ui/tone.mp3")], { encoding: "utf8" });
+assert.equal(toned.status, 0, `ffmpeg could not make the tone: ${toned.error ?? toned.stderr}`);
 await writeFile(resolve(work, "ui/index.html"), `<!doctype html><html><body style="margin:0;background:#000">
 <video playsinline style="position:fixed;left:0;top:0;width:100%;height:90%;object-fit:fill"></video>
 <div style="position:fixed;left:0;top:92%;width:100%;height:8%;background:linear-gradient(90deg,#ff0000,#ffff00,#0000ff)"></div>
@@ -52,10 +56,14 @@ await writeFile(resolve(work, "ui/index.html"), `<!doctype html><html><body styl
   mixer.createMediaElementSource(film).connect(heard).connect(mute).connect(mixer.destination);
   const samples = new Float32Array(heard.fftSize);
   let peak = 0;
+  const tone = new Audio("/tone.mp3");
+  tone.volume = 0;
+  tone.play().catch((error) => send("tone " + error.name + " " + error.message));
+  for (const type of ["error", "stalled", "playing", "waiting"]) tone.addEventListener(type, () => send("tone " + type + " ready=" + tone.readyState + " code=" + (tone.error?.code ?? "-")));
   setInterval(() => {
     heard.getFloatTimeDomainData(samples);
     for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
-    send("state time=" + film.currentTime.toFixed(1) + " ready=" + film.readyState + " peak=" + peak.toFixed(2) + " mixer=" + mixer.state);
+    send("state time=" + film.currentTime.toFixed(1) + " ready=" + film.readyState + " peak=" + peak.toFixed(2) + " mixer=" + mixer.state + " tone=" + tone.currentTime.toFixed(0));
   }, 500);
   const once = (target, type) => new Promise((done) => target.addEventListener(type, done, { once: true }));
   // A player with no media backend refuses the film at once, so a page goes on without it.
@@ -90,7 +98,7 @@ kill $PLAYER_PID
 wait $PLAYER_PID
 `;
   const env = { ...process.env, PLAYER: resolve(executable), GAME: outfile, LOG: logFile, PICTURE: picture,
-    SDL_AUDIODRIVER: "dummy", TN_PLAYER_WIDTH: "1280", TN_PLAYER_HEIGHT: "720", TN_XVFB_SCREEN: "1280x720x24", ...extra };
+    SDL_AUDIODRIVER: "dummy", PULSE_SINK: process.env.PULSE_SINK ?? "tn_tests", TN_PLAYER_WIDTH: "1280", TN_PLAYER_HEIGHT: "720", TN_XVFB_SCREEN: "1280x720x24", ...extra };
   delete env.DISPLAY;
   delete env.SDL_VIDEODRIVER;
   spawnSync("sh", [resolve(native, "scripts/xvfb.sh"), "sh", "-c", script], { env, encoding: "utf8", timeout: 100_000 });
@@ -100,9 +108,10 @@ wait $PLAYER_PID
   return { logged, why, picture };
 };
 
-const { logged, why, picture } = play("film", 'state time=([2-9]|1[0-9])|"name":"(failed|refused)', {});
+const { logged, why, picture } = play("film", 'state time=([2-9]|1[0-9]).*tone=[1-9]|"name":"(failed|refused)', {});
 assert.match(logged, /state time=([2-9]|1[0-9])/u, `the film never played: ${why}`);
 assert.match(logged, /state time=[1-9][^"]* peak=0\.(?!00)/u, `the film's sound never reached the page's audio graph: ${why}`);
+assert.match(logged, /tone=[1-9]/u, `the page's MP3 file never played: ${why}`);
 const shot = PNG.sync.read(readFileSync(picture));
 const at = (Math.floor(shot.height * 0.45) * shot.width + Math.floor(shot.width / 2)) * 4;
 const [red, green, blue] = shot.data.subarray(at, at + 3);

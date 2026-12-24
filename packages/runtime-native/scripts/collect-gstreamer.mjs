@@ -9,15 +9,15 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeF
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-/** MP4, WebM and Ogg in; VP8/VP9, Vorbis and Opus decoded; the audio graph WebKit builds; a sink. */
+/** MP4, WebM, Ogg and MP3 in; VP8/VP9, Vorbis, Opus and MP3 decoded; the graphs WebKit builds; a sink. */
 export const GSTREAMER_PLUGINS = Object.freeze([
-  "audiofx", "audioparsers", "autodetect", "interleave", "isomp4", "matroska",
-  "ogg", "opus", "pulseaudio", "vorbis", "vpx",
+  "audiofx", "audioparsers", "autodetect", "deinterlace", "id3demux", "interleave", "isomp4",
+  "matroska", "mpg123", "ogg", "opus", "pulseaudio", "videofilter", "vorbis", "vpx",
 ]);
 // The libraries whose name changes between distributions, so the system's cannot be counted on.
-const LIBRARIES = /libvpx\.so\.\d+/u;
+const LIBRARIES = /lib(?:vpx|mpg123)\.so\.\d+/u;
 // The Debian packages those files come from, for the notices.
-const PACKAGES = ["gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good", "libvpx"];
+const PACKAGES = ["gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good", "libvpx", "libmpg123"];
 
 export function collectGstreamer(output, source) {
   const from = source
@@ -35,7 +35,7 @@ export function collectGstreamer(output, source) {
   }
   const notices = [
     "The GStreamer plugins here are LGPL-2.1-or-later, unmodified, and load as separate files: replace any of them.",
-    "libvpx is BSD-3-Clause. Source: the source packages of the versions below, from the distribution that built them.",
+    "libvpx is BSD-3-Clause and libmpg123 is LGPL-2.1. Source: the source packages of the versions below, from the distribution that built them.",
   ];
   const documents = "/usr/share/doc";
   for (const name of PACKAGES) {
