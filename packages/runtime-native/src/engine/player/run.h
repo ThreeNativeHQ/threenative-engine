@@ -80,6 +80,8 @@ struct Game {
      * while one turn of the game's script runs long, as a load behind a menu does. Unset: such a turn freezes the UI.
      */
     std::function<void(std::function<void()>* serve)> interruptScript;
+    /** The script functions that run now, innermost first: names the call that held the UI (TN_UI_STALL). */
+    std::function<std::string()> scriptPlace;
     std::function<void()> uiDetach;
     /**
      * PRD-613: with the render thread on, the loop hands the game a function that waits for the frame in

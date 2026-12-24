@@ -393,6 +393,17 @@ class V8Game {
     void interrupt(std::function<void()>* serve) {
         isolate_->RequestInterrupt([](v8::Isolate*, void* call) { (*static_cast<std::function<void()>*>(call))(); }, serve);
     }
+    std::string scriptPlace() {
+        v8::HandleScope scope(isolate_);
+        std::string place;
+        const auto stack = v8::StackTrace::CurrentStackTrace(isolate_, 6);
+        for (int i = 0; i < stack->GetFrameCount(); ++i) {
+            const auto frame = stack->GetFrame(isolate_, i);
+            v8::String::Utf8Value name(isolate_, frame->GetFunctionName());
+            place += (i ? " < " : "") + std::string(*name ? *name : "") + "@" + std::to_string(frame->GetLineNumber()) + ":" + std::to_string(frame->GetColumn());
+        }
+        return place;
+    }
     /** A frame with nothing to draw yet: the game's frame callbacks still run (run.h frameWithoutView). */
     void frameWithoutView() { presentFrame(); flushCompute(); profileFrame(false); }
     /** PRD-613: the loop's wait for the frame its render thread has in flight; absent without that thread. */
@@ -2648,6 +2659,7 @@ int main(int argc, char** argv) {
         };
         configured.uiResize = [](int width, int height) { mystral::platform::uiOverlaySetSize(width, height); };
         configured.interruptScript = [&game](std::function<void()>* serve) { game.interrupt(serve); };
+        configured.scriptPlace = [&game] { return game.scriptPlace(); };
         configured.uiDetach = [] {
             mystral::platform::detachDesktopUiOverlay();
             mystral::platform::setUiOverlayWindow(nullptr);
