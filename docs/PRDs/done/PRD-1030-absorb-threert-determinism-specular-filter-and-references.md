@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1030 — Absorb ThreeRT: identical physics on web and native, calmer highlights, and safe references
 
-**Status:** IN PROGRESS
+**Status:** DONE — 2026-12-23. Phases 1 and 2 shipped. The Phase 3 measurement found no defect, so the filter was not built.
 **Priority:** P1 — AC-1 is open: on the default engine, 26 of 300 compound-body worlds end in a different place on web and native, by up to 0.65 m.
 **Complexity:** 5 (MEDIUM) — 6–10 implementation files (+2), Rust, C++ and TypeScript build boundaries (+2), one new uniform with a per-frame scale (+1). Risk override: none.
 **Owner:** João
@@ -78,7 +78,7 @@ ThreeRT replaced code written from Unreal source on 2026-11-24, and [says not to
 
 - [x] AC-1 [local]: The same seeded worlds of boxes, hulls, compound bodies, joints and characters end in the same bits on native x86_64 and in the shipped web module. proof: `pnpm --filter @threenative/runtime-native native:physics:web-parity` — Evidence 2026-12-23: 0 of 1,800 worlds differ (300 each of boxes, hulls, compounds, joints, characters and vehicles, 120 ticks). Before the change 395 differed.
 - [x] AC-2 [local]: No PRD links to ThreeRT commit `8964dc4`. proof: `rg --no-ignore -l 8964dc4 docs/PRDs -g '!PRD-1030*'` prints nothing — Evidence 2026-12-23: it prints nothing.
-- [ ] AC-3 [local]: A kit scene with a detailed normal map shimmers less in motion with the filter on, and a fresh visual judge returns IMPROVEMENT. If the Phase 3 measurement finds no defect, a `## Decisions` entry replaces this box. proof: paired headed captures, `--browser-recipe webgpu`, two runs per arm, sheets on the PR — Evidence: pending.
+- AC-3: replaced by the Phase 3 entry in Decisions. The measurement found no defect.
 
 ## Integration Ledger
 
@@ -86,7 +86,7 @@ ThreeRT replaced code written from Unreal source on 2026-11-24, and [says not to
 |---|---|---|---|
 | Deterministic Rapier build | Every `RigidBody3D` step on native, and on web through `packages/physics/src/web.ts:31` | Replaces the current crate build and the shipped `packages/physics/wasm/threenative_native_physics.wasm` | AC-1 |
 | Seeded world comparison | `native:physics:web-parity` in `packages/runtime-native/package.json:93` | Extends the incumbent test, which keeps its tolerance table | AC-1 |
-| Specular filter strength | A kit's `src/render/` (fill `file:line`) → view uniform → `standard.cpp` roughness | Adds to `geometryRoughness`. Strength 0 is the current path | AC-3 |
+| Specular filter strength | None | Not built. See Decisions | Phase 3 table |
 
 ## Decisions
 
@@ -95,6 +95,7 @@ ThreeRT replaced code written from Unreal source on 2026-11-24, and [says not to
 - 2026-12-23 (Claude): Destructible voxels are out of this PRD. [`voxel-core`](https://github.com/meshy-dev/ThreeRT/tree/05266768a57a6e2f4016d973b5c5a2ae23f755b3/renderer/voxel-core) (2,420 lines of Rust, no dependencies) is a new product feature, so it needs its own PRD when João asks for it.
 - 2026-12-23 (Claude): The C ABI attaches one collider to a body, so a game cannot build a multi-collider body on the default engine. The compound worlds use a closed L-shaped mesh instead. It has the same cause: an inertia tensor that is not diagonal.
 - 2026-12-23 (Claude): On Wasm, stable `libm` computes `sqrt`, `floor` and `abs` in software. The build turns on the Wasm instructions in `libm` alone (`unstable-intrinsics`, with `RUSTC_BOOTSTRAP=libm` in `build-native-physics.mjs`). Those instructions are exact, so the bits hold.
+- 2026-12-23 (Claude): Do not build the specular filter. The count without a normal map (0.11) is far below the count with one (21.1), but that gap is real motion of the glints. A supersampled reference of the same scene reverses about twice as often as our frame. A prototype of ThreeRT's formula in a `roughnessNode` raised the count in every glossy scene and did not change it at kit strength. AC-3 asks for a lower count, so the filter fails its own test. When light is averaged before tone mapping, the filter does bring a still frame 2% to 11% closer to the reference. That is a different goal, and a game can get it today with a `roughnessNode`. Not measured: clearcoat normal maps, environment light and a full kit scene.
 
 ## Execution Phases
 
@@ -128,8 +129,20 @@ ThreeRT replaced code written from Unreal source on 2026-11-24, and [says not to
 
 #### Phase 3: Highlights on detailed normal maps hold still
 
-**Status:** NOT STARTED
-**Files:** `packages/runtime-native/src/engine/shader/standard.cpp`, `src/engine/shader/view_uniforms.h`, `src/engine/renderer/renderer_output.cpp`, the option on the environment API in `packages/core/src/`, one kit's `src/render/`.
+**Status:** DONE — stopped at the gate, no code shipped
+**Files:** none. The gate ran on a temporary page.
 **Implementation:** Gate first. Move the camera slowly over a glossy, normal-mapped surface at render scales 1 and 0.67, and count the pixels whose brightness reverses between frames. If the count is close to the same scene without the normal map, stop and record the decision. If not, add the variance of the mapped normal to the roughness, minus the mesh-normal variance that `geometryRoughness` already covers. Handle clearcoat the same way. On `engine: "threejs"`, report that the option has no effect.
 
-- [ ] With the strength at 0, the conformance frames do not change. With it on, the reversal count falls on the measured scene, and the GPU cost is recorded. proof: `pnpm parity` on the standard-material rows, then the paired motion capture — covers AC-3
+- [x] The gate is measured and its decision is recorded. proof: the temporary page on the owned Wasm engine, headless Brave, adapter `nvidia / turing`, 960 x 540, 48 frames of a slow camera move — Result 2026-12-23. "Reversals" counts pixel-frames per 1,000 whose brightness turns back by more than 6 of 255. "Error" is the RMS difference from a supersampled reference of the same frame.
+
+  | Scene (roughness 0.2 unless named) | Reversals, reference | Reversals, today | Reversals, filter | Error, today | Error, filter |
+  |---|---|---|---|---|---|
+  | No normal map | not run | 0.11 | not run | not run | not run |
+  | Metal plates, scale 1 | 40.8 | 21.1 | 22.7 | 6.7 | 7.4 |
+  | Metal plates, scale 0.67 | 27.8 | 10.3 | 11.0 | 6.4 | 6.8 |
+  | Metal plates, temporal upscale from 0.67 | not run | 9.5 | 11.5 | 8.0 | 9.0 |
+  | Flagstone, scale 1 | 113.3 | 73.1 | 82.6 | 14.7 | 17.9 |
+  | Flagstone, temporal upscale from 0.67 | not run | 47.6 | 56.5 | 19.8 | 23.6 |
+  | Metal plates, linear average | not run | 21.2 | 22.9 | 8.3 | 8.0 |
+  | Flagstone, linear average | not run | 74.9 | 84.3 | 17.6 | 15.6 |
+  | Kit strength (normal 0.18, roughness 0.62), linear average | not run | 0.51 | 0.51 | 3.3 | 3.3 |
