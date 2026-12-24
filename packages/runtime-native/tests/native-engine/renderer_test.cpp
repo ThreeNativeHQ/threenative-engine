@@ -2352,6 +2352,8 @@ void traaGhosting() { traaGhostingAt(1); traaGhostingAt(0.72f); }
 // resolve keeps an edge's history through the disocclusion test, so only the previous frame's motion mask shows that a
 // mover stood there (UE 5.8.3 TemporalAA.usf:2175-2190). Full resolution did not read the mask: a red windmill blade
 // left red dashes on the wires behind it. Nothing but the bar is red here, so red away from the bar is its stale colour.
+// The wire it uncovers has no history, and one raw sample of it is far darker than the accumulated wire beside it: black
+// dashes replaced the red ones. The same wires resolved with no bar in front are the settled wire it must not exceed.
 void traaMoverOverThinLine() {
     mystral::webgpu::Context context;
     CHECK(context.initializeHeadless());
@@ -2373,29 +2375,38 @@ void traaMoverOverThinLine() {
         items[i].matrixWorld = {1, 0.06, 0, 0, -0.06, 1, 0, 0, 0, 0, 1, 0, 0, double(i) * 0.5 - 1.5, -2, 1};
     }
     for (const float scale : {1.f, 0.72f, 0.5f}) {
-        EventQueue events, plainEvents;
+        EventQueue events, settledEvents, plainEvents;
         const auto make = [&](EventQueue& queue) {
             auto renderer = std::make_unique<Renderer>(context.getInstance(), context.getDevice(), context.getQueue(), queue);
             renderer->setSize(width, height);
             renderer->setOutput(OutputState{std::nullopt, 1, false});
             return renderer;
         };
-        auto temporal = make(events), plain = make(plainEvents);
-        temporal->setPostGraph(temporalColour());
-        temporal->setRenderScale(scale);
+        auto temporal = make(events), still = make(settledEvents), plain = make(plainEvents);
+        for (auto* renderer : {temporal.get(), still.get()}) {
+            renderer->setPostGraph(temporalColour());
+            renderer->setRenderScale(scale);
+        }
         for (int frame = 0; frame < settle + moved; ++frame) {
             items[0].matrixWorld = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -1 + 0.16 * std::max(0, frame - settle + 1), 0, 0, 1};
             temporal->render({items.data(), items.size()}, view, LightState{}, sky);
+            still->render({items.data() + 1, items.size() - 1}, view, LightState{}, sky);
         }
         plain->render({items.data(), items.size()}, view, LightState{}, sky);
-        const auto resolved = read(*temporal, events), hard = read(*plain, plainEvents);
-        CHECK(resolved.size() == size_t{width} * height * 4 && hard.size() == resolved.size());
-        if (resolved.size() != size_t{width} * height * 4 || hard.size() != resolved.size()) return;
+        const auto resolved = read(*temporal, events), settled = read(*still, settledEvents), hard = read(*plain, plainEvents);
+        CHECK(resolved.size() == size_t{width} * height * 4 && settled.size() == resolved.size() && hard.size() == resolved.size());
+        if (resolved.size() != size_t{width} * height * 4 || settled.size() != resolved.size() || hard.size() != resolved.size()) return;
         const auto redness = [&](const std::vector<uint8_t>& image, int x, int y) {
             const size_t at = (size_t(y) * width + x) * 4;
             return int(image[at]) - std::max(int(image[at + 1]), int(image[at + 2]));
         };
+        const auto brightest = [&](const std::vector<uint8_t>& image, int x, int y) {
+            const size_t at = (size_t(y) * width + x) * 4;
+            return std::max({int(image[at]), int(image[at + 1]), int(image[at + 2])});
+        };
         int body = 0, wires = 0, stale = 0, worst = 0;
+        std::vector<int> uncovered, untouched;  // the same pixels of the wires the bar left, with and without the bar
+        double ink = 0, settledInk = 0;  // how much darker than the sky the uncovered wires are, summed
         for (int y = 0; y < int(height); ++y)
             for (int x = 0; x < int(width); ++x) {
                 bool near = false;
@@ -2405,11 +2416,27 @@ void traaMoverOverThinLine() {
                 if (near) continue;
                 stale += redness(resolved, x, y) > 4;
                 worst = std::max(worst, redness(resolved, x, y));
+                if (resolved[(size_t(y) * width + x) * 4] == settled[(size_t(y) * width + x) * 4]) continue;  // never covered
+                uncovered.push_back(brightest(resolved, x, y));
+                untouched.push_back(brightest(settled, x, y));
+                ink += brightest(settled, 0, 0) - brightest(resolved, x, y);
+                settledInk += brightest(settled, 0, 0) - brightest(settled, x, y);
             }
-        std::fprintf(stderr, "TN_TRAA_THIN_LINE scale %.2f: %d stale red pixels, worst %d (bar %d, wires %d pixels)\n", scale,
-                     stale, worst, body, wires);
+        CHECK(scale != 1 || uncovered.size() > 50);
+        if (uncovered.empty()) continue;
+        // The dark end, not the darkest: one pixel a frame at the bar's own rim keeps a dark clipped history.
+        const auto darkEnd = [](std::vector<int>& values) {
+            std::sort(values.begin(), values.end());
+            return values[values.size() / 20];
+        };
+        const int dark = darkEnd(uncovered), settledDark = darkEnd(untouched);
+        std::fprintf(stderr, "TN_TRAA_THIN_LINE scale %.2f: %d stale red pixels, worst %d (bar %d, wires %d pixels); uncovered wire dark end %d, "
+                     "settled %d, ink %.2f of settled\n", scale, stale, worst, body, wires, dark, settledDark, ink / settledInk);
         CHECK(body > 100 && wires > 100);  // the bar and the wires are in the frame
         CHECK(stale == 0);
+        CHECK(settledInk > 0);
+        // Upsampled, the settled wire itself beads between input samples, so only full resolution holds this bound.
+        if (scale == 1) CHECK(dark >= settledDark && ink > settledInk / 2);
     }
 }
 
