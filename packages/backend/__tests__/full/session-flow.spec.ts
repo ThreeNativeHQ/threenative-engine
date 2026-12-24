@@ -327,6 +327,18 @@ describe("session login (PRD-132 AC-2)", () => {
     expect(server.calls).toEqual([]);
   });
 
+  it("keeps the stored guest when the game asks for a guest again", async () => {
+    const before = await guest();
+    const { userId } = before.getState();
+    await before.guest();
+    before.close();
+    const session = tab();
+    void session.guest();
+    await settle();
+    expect(session.getState()).toMatchObject({ phase: "lobby", userId });
+    expect(server.count("/guest")).toBe(1);
+  });
+
   it("gives the server's code of a refused login", async () => {
     const session = tab();
     await session.loginWithEmail("ann", "wrong");
@@ -412,6 +424,23 @@ describe("session lobby (PRD-132 AC-2)", () => {
     expect(server.lobbies).toHaveLength(2);
     expect(session.getState()).toMatchObject({ phase: "lobby", error: null });
     expect(session.getState().lobby).not.toBeNull();
+  });
+
+  it("shows a lobby that is lost again before the rejoin question has its reply", async () => {
+    const session = await guest();
+    server.held.add("/matches/mine");
+    server.lobby.dropped = true;
+    await settle(1_100);
+    expect(server.lobbies).toHaveLength(2);
+    server.lobbyDown = true;
+    server.lobby.dropped = true;
+    await settle();
+    server.release();
+    await settle();
+    expect(session.getState()).toMatchObject({
+      lobby: null,
+      error: { request: "lobby", code: "offline" },
+    });
   });
 
   it("keeps the room through a reconnect, and drops one that the host forgot", async () => {

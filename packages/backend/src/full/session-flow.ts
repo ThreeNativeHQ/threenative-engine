@@ -182,8 +182,12 @@ export class PlayerSession {
     if (this.client.auth.loginToken !== null) await this.enter();
   }
 
-  /** Plays without an account form; `auth.upgrade` adds an email later. */
+  /**
+   * Plays without an account form; `auth.upgrade` adds an email later. A stored login
+   * continues instead: a new guest would replace it, and an old guest cannot come back.
+   */
   guest(clientRuntime?: ClientRuntime): Promise<void> {
+    if (this.client.auth.loginToken !== null) return this.resume();
     return this.signIn(() => this.client.auth.guest(clientRuntime));
   }
 
@@ -191,7 +195,10 @@ export class PlayerSession {
     return this.signIn(() => this.client.auth.login(email, password, clientRuntime));
   }
 
-  /** Runs any login of `client.auth`, for example register and login, or a provider login. */
+  /**
+   * Runs any login of `client.auth`, for example register and login, or a provider login.
+   * Each call of `client.auth` has a time limit; `logout()` cancels your own steps between them.
+   */
   async signIn(action: () => Promise<unknown>): Promise<void> {
     if (this.state.pending !== null) return;
     const login = this.login;
@@ -324,7 +331,8 @@ export class PlayerSession {
       // A reconnect leaves the player's own request and its refusal alone.
       if (login !== this.login) return;
       if (this.state.pending === "lobby") this.set({ pending: null });
-      if (this.state.error?.request === "lobby") this.set({ error: null });
+      const { error, lobby } = this.state;
+      if (error?.request === "lobby" && lobby !== null) this.set({ error: null });
     } catch (error) {
       if (login !== this.login) return;
       const code = codeOf(error);

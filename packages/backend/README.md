@@ -125,8 +125,8 @@ session.subscribe(() => {
   });
 });
 
-await session.resume(); // the stored login, and the running match after a page reload
-if (session.getState().phase === "signedOut") await session.guest("tn_web");
+// A new guest, or the stored login with its running match after a page reload.
+await session.guest("tn_web");
 if (session.getState().phase === "lobby") session.quickPlay("arena", "na");
 ```
 
@@ -144,9 +144,12 @@ start again.
 `"tab"` (one login per tab, for example two test players), `"memory"`, or the game's own `TokenStorage`,
 which keeps the login JWT only. The client refreshes the 24-hour login before a call needs it. The
 server takes each refresh token once, so one tab at a time refreshes and the others use its result.
-Use `await client.auth.freshToken()` for your own calls: `loginToken` can be expired. A guest has no
-other credential than the stored login: `client.auth.upgrade(email, password)` keeps the account, and
-`logout()` ends it. With `"shared"`, the tab that opened its lobby last gets the pushes.
+Use `await client.auth.freshToken()` for your own calls: `loginToken` can be expired. With `"shared"`,
+the tab that opened its lobby last gets the pushes.
+
+A guest has no other credential than the stored login. `session.guest()` continues a stored login before
+it makes a new guest, `client.auth.upgrade(email, password)` makes the account permanent, and `logout()`
+ends a guest for good. A refresh whose reply is lost on the way also ends the login.
 
 ### Single calls
 
