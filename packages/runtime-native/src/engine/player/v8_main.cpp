@@ -1953,6 +1953,10 @@ bool V8Game::start(const std::string& path, std::string& error) {
     host->Set(ctx, v8str(isolate_, "log"), v8::Function::New(ctx, &logCallback).ToLocalChecked()).Check();
     auto self = v8::External::New(isolate_, this);
     host->Set(ctx, v8str(isolate_, "loadAsset"), v8::Function::New(ctx, &loadAsset, self).ToLocalChecked()).Check();
+    // BufferGeometry::changes in place: core-three.mjs keeps `geometry.attributes.x` until any geometry changes.
+    static_assert(sizeof(BufferGeometry::changes) == sizeof(uint32_t));
+    host->Set(ctx, v8str(isolate_, "geometryChanges"), v8::Uint32Array::New(v8::ArrayBuffer::New(isolate_,
+        v8::ArrayBuffer::NewBackingStore(&BufferGeometry::changes, sizeof(uint32_t), [](void*, size_t, void*) {}, nullptr)), 0, 1)).Check();
 #if TN_PLAYER_NATIVE_GLTF
     // Only a player with the decoder answers createImageBitmap; without it the facade installs none.
     host->Set(ctx, v8str(isolate_, "decodeImage"), v8::Function::New(ctx, &decodeImage, self).ToLocalChecked()).Check();

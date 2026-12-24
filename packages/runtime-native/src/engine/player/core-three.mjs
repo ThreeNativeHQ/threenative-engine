@@ -496,6 +496,26 @@ for (const value of [
 ])
   value.prototype[`is${value.name}`] = true;
 CatmullRomCurve3.prototype.isCatmullRomCurve3 = true;
+// `geometry.attributes.position` inside a vertex loop is a plain property in three. Here each was an engine call, so
+// an answer is kept until any geometry changes, as the browser back end keeps it.
+const geometryChanges = globalThis.tn.geometryChanges;
+for (const { prototype } of new Set([BufferGeometry, ...geometries])) {
+  if (!Object.hasOwn(prototype, "getAttribute")) continue;
+  const lookup = prototype.getAttribute;
+  const kept = new WeakMap();
+  Object.defineProperty(prototype, "getAttribute", {
+    configurable: true,
+    writable: true,
+    value(name) {
+      let entry = kept.get(this);
+      if (entry === undefined || entry.at !== geometryChanges[0])
+        kept.set(this, (entry = { at: geometryChanges[0], attributes: new Map() }));
+      let attribute = entry.attributes.get(name);
+      if (attribute === undefined) entry.attributes.set(name, (attribute = lookup.call(this, name)));
+      return attribute;
+    },
+  });
+}
 // attributes/groups, shape.holes and the abstract Material: shared with the Wasm back end.
 defineObjectSurface({
   bufferGeometry: BufferGeometry,

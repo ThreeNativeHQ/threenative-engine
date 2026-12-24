@@ -23,6 +23,7 @@
 #include "engine/foundation/math/Primitives.h"
 #include "engine/foundation/math/Vector.h"
 
+#include <atomic>
 #include <array>
 #include <cstdint>
 #include <limits>
@@ -227,7 +228,12 @@ public:
     BufferGeometry() : id(nextId()) {}
 
     [[nodiscard]] uint64_t revision() const { return revision_; }
-    void bumpRevision() { ++revision_; }
+    void bumpRevision() {
+        ++revision_;
+        changes.fetch_add(1, std::memory_order_relaxed);
+    }
+    /** Every geometry's revisions together. A language reads it in place, so a kept attribute lookup needs no call. */
+    static inline std::atomic<uint32_t> changes{0};
 
     [[nodiscard]] std::shared_ptr<BufferAttribute> getIndex() const { return index; }
     void setIndex(const std::shared_ptr<BufferAttribute>& attribute);
