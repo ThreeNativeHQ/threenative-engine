@@ -918,6 +918,10 @@ void linkNodeVaryings(StandardPrograms& out, const VertexVariant& variant, ExprI
             (name == "uv" && (variant.map || variant.normalMap || variant.pbrMaps || variant.anisotropy))) continue;
         ExprId value;
         if (const auto found = carried.find(name); found != carried.end()) {
+            if (found->second->bits == graph::kVaryingInPlace) {
+                if (v.hasOutput(name)) continue;  // its Fn wrote it
+                throw std::runtime_error("TN_TSL_VARYING_UNWRITTEN: " + name + " is assigned in a Fn the vertex stage does not run");
+            }
             tsl::Build build(v);
             std::unordered_map<std::string, ExprId> inputs{{"positionLocal", v.swizzle(position, "xyz")}};
             vertexInputs(v, variant, found->second->args[0], inputs);

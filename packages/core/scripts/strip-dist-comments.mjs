@@ -4,11 +4,30 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { transformSync } from "esbuild";
 
-// The package ships `src/`, which the native bundler compiles, so the JSDoc in `dist/*.js` is a second
-// copy: 170 KB packed. A minifier would also drop the `@__PURE__` marks that let a game shed unused
-// code, so this removes whole-line JSDoc blocks only, and fails if the program changes with them.
+// The package ships `src/`, which the native bundler compiles, so the comments in `dist/*.js` are a
+// second copy: 193 KB packed. A minifier would also drop the `@__PURE__` marks that let a game shed
+// unused code, so this removes whole-line comments only, and fails if the program changes with them.
 const dist = path.resolve(fileURLToPath(import.meta.url), "..", "..", "dist");
 const code = (text) => transformSync(text, { minifyWhitespace: true }).code;
+
+/** Drops whole-line `//` comments. A `//` line of a shader string is code, so halving finds and keeps it. */
+function stripLineComments(text) {
+  const want = code(text);
+  const lines = text.split("\n");
+  const dropped = new Set();
+  const without = (more) => lines.filter((_, at) => !dropped.has(at) && !more.has(at)).join("\n");
+  const drop = (found) => {
+    if (found.length === 0) return;
+    if (code(without(new Set(found))) === want) for (const at of found) dropped.add(at);
+    else if (found.length > 1) {
+      const half = found.length >> 1;
+      drop(found.slice(0, half));
+      drop(found.slice(half));
+    }
+  };
+  drop(lines.flatMap((line, at) => (/^[ \t]*\/\/(?![#@])/u.test(line) ? [at] : [])));
+  return without(new Set());
+}
 
 for (const name of readdirSync(dist, { recursive: true })) {
   if (!name.endsWith(".js")) continue;
@@ -17,5 +36,5 @@ for (const name of readdirSync(dist, { recursive: true })) {
   const after = before.replace(/^[ \t]*\/\*\*(?:(?!\*\/)[\s\S])*\*\/[ \t]*\n/gmu, "");
   if (code(after) !== code(before))
     throw new Error(`TN_CORE_DIST_COMMENTS: removing the comments changed the code of ${name}`);
-  writeFileSync(file, after);
+  writeFileSync(file, stripLineComments(after));
 }
