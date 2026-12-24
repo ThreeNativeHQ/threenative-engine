@@ -1348,6 +1348,7 @@ int Session::initialize() {
         if (presenter && game.uiDraw) game.uiDraw(*renderer);
         const auto renderBegin = metrics ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         const double renderCpuBegin = metrics ? threadCpuMs() : -1;
+        const double renderInstructionsBegin = metrics ? threadInstructions() : -1;
         std::array<double, 2> renderSplitMs{-1, -1};  // wall ms: {prepare, encode+submit}
         // The first frame, a resize and a surface-less run encode inline: they read the frame back at once.
         // A frame with an overlay too: the overlay composites over the world frame, so the world encodes first.
@@ -1370,6 +1371,7 @@ int Session::initialize() {
         if (renderThread && !offThread) renderer->collectFrame();
         const double renderMs = metrics ? elapsed(renderBegin) : 0;
         const double renderCpuMs = renderCpuBegin >= 0 ? threadCpuMs() - renderCpuBegin : -1;
+        const double renderInstructions = renderInstructionsBegin >= 0 ? threadInstructions() - renderInstructionsBegin : -1;
         for (const std::string& diagnostic : database.diagnostics())
             std::printf("[Playtest] %s\n", diagnostic.c_str());
         for (const std::string& diagnostic : renderer->diagnostics())
@@ -1579,6 +1581,11 @@ int Session::initialize() {
                 auto members = sample.members();
                 members.emplace_back("cpuFrameKInstructions", json::Value::makeNumber(std::round(
                     (updateInstructions + threadInstructions() - instructionsFrameBegin - presentInstructions) / 1e3)));
+                sample = json::Value::makeObject(std::move(members));
+            }
+            if (renderInstructions >= 0) {  // the span renderCpuMs covers
+                auto members = sample.members();
+                members.emplace_back("renderKInstructions", json::Value::makeNumber(std::round(renderInstructions / 1e3)));
                 sample = json::Value::makeObject(std::move(members));
             }
             if (cyclesFrameBegin >= 0) {

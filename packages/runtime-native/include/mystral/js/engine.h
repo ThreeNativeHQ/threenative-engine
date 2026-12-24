@@ -353,6 +353,18 @@ public:
 
     virtual bool setProperty(JSValueHandle obj, const char* name, JSValueHandle value) = 0;
     virtual JSValueHandle getProperty(JSValueHandle obj, const char* name) = 0;
+    enum class NumberRead { Number, Undefined, Other };
+    /**
+     * getProperty, isNumber and toNumber in one entry: `out` is written only for a number. V8 makes no handle
+     * for it, so a binding that reads a record of numbers per call (a physics query) leaves the collector none.
+     */
+    virtual NumberRead readNumber(JSValueHandle obj, const char* name, double& out) {
+        const JSValueHandle value = getProperty(obj, name);
+        const NumberRead kind = isNumber(value) ? NumberRead::Number : isUndefined(value) ? NumberRead::Undefined : NumberRead::Other;
+        if (kind == NumberRead::Number) out = toNumber(value);
+        freeHandle(value);
+        return kind;
+    }
     /**
      * Inspect the first descriptor in the object/prototype chain without invoking accessors.
      * Proxy descriptor and getPrototypeOf traps are observable and exceptions are latched.

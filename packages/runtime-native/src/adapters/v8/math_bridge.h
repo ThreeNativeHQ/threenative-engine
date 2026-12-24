@@ -75,6 +75,12 @@ public:
      */
     v8::MaybeLocal<v8::Value> view(tn_handle_t handle);
 
+    /**
+     * A new three vector of `count` numbers (2 or 3): JS's own object, for a value the engine computed and
+     * keeps nothing of. Empty before install, for another count, or when the constructor throws.
+     */
+    v8::MaybeLocal<v8::Value> vector(const double* numbers, uint64_t count);
+
     /** Gives back the claims of views JS has collected. The collector may free a view on any thread, so this is the one place. */
     void drain();
     uint64_t liveViews() const { return cache_.size(); }
@@ -113,6 +119,7 @@ private:
     v8::Global<v8::Context> jsContext_;
     std::array<v8::Global<v8::Function>, kMathKinds> makers_;
     v8::Global<v8::Function> link_;
+    std::array<v8::Global<v8::Function>, 2> vectors_;  // three's own Vector2 and Vector3
     std::vector<v8::Global<v8::String>> keys_;
     std::array<int, 16> tags_{};  // JS tag -> MathKind, as the script numbers its kinds
     std::array<std::vector<Slot>, kMathKinds> pools_;
