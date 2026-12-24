@@ -21,7 +21,7 @@ variations, etc" for "a wide range of games".
 
 `GrassField3D` stays: it is the WebGL2 path and the path for a game's own blade shader.
 
-## Phase 1: grass, bushes and parity with the HTML
+### Phase 1: grass, bushes and parity with the HTML
 
 - [x] `MeadowGrass3D` and `meadowGrass()` draw the HTML's meadow on the owned engine.
   Result: no Three.js fallback. The engine now accepts a varying that reads a `Fn` variable
@@ -31,7 +31,7 @@ variations, etc" for "a wide range of games".
 - [x] The web glTF loader copies `extras` to `userData`, as three's loader does.
   Result: `gltf-loader-web.spec.ts`. The native loader does the same (`gltf_hierarchy_test`, 0 differ).
 
-## Phase 2: flexible for many kinds of game
+### Phase 2: flexible for many kinds of game
 
 - [x] Every color, plant kind, proportion, mix and bloom is a live option, with named style presets.
   Result: `meadow.spec.ts` and the playtest change style and season while the scene runs.
@@ -40,7 +40,7 @@ variations, etc" for "a wide range of games".
 - [x] Characters push the grass aside. Density and detail change while the game runs.
   Result: `gpu-meadow.spec.ts` covers the pushers, density and detail uniforms.
 
-## Phase 3: assets
+### Phase 3: assets
 
 - [x] Five plants bake with validated options, material slots and Asset Library controls.
   Result: fullness, leaf tint and bark tint change the kit in the viewer and in the exported GLB.
@@ -49,7 +49,7 @@ variations, etc" for "a wide range of games".
   model first, because the library refuses a model with no cooked entry. A cooked plant keeps its
   leaf and stem lists.
 
-## Phase 4: proof
+### Phase 4: proof
 
 - [x] A fresh visual judge compares the five poses with the HTML.
   Result: SAME at all five poses, verdict NEUTRAL, PASS, confidence HIGH.
@@ -61,7 +61,7 @@ variations, etc" for "a wide range of games".
   Result: 7285 tests pass in 524 files. The browser playtest, typecheck, lint, quality, budgets and
   docs checks exit 0. All ran locally on 2026-12-24. GitHub CI did not run.
 
-## Acceptance
+## Acceptance criteria
 
 - [x] AC-1: the engine scene looks the same as the HTML at five poses (visual judge verdict).
   Result: judge PASS. The later draw-order and asset changes moved the frames by RMSE 0.0035 or less.
