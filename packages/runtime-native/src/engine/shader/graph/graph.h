@@ -124,6 +124,8 @@ std::vector<std::string> materialInputs(const Node& graph);
 void setUniformValues(const Node& uniform, std::vector<double> values);
 Node attribute(std::string_view name, Type type);
 Node varying(std::string_view name, Type type);
+/** `bits` on a Varying statement the vertex stage writes where its Fn assigns it, from the Fn's variables. */
+inline constexpr uint64_t kVaryingInPlace = 2;
 /** TSL's `varying(node, name)`: `value` computed in the vertex stage, read by name in the fragment. */
 Node varying(Node value, std::string_view name);
 Node builtin(std::string_view name);

@@ -152,7 +152,7 @@ std::vector<std::string> renderToTarget(Renderer& main, RenderTarget& target, Ob
     }
     gpu.database->shadowMapEnabled = shadowMap;
     gpu.database->autoClear = autoClear;
-    gpu.renderer->setSourceAttachments(main.sceneColorView(), main.sceneDepthView());
+    gpu.renderer->setSourceAttachments(main);
     gpu.renderer->setPostSource(&main);
 
     Mesh* quadMesh = (!deferred && !sampledCopy(target) && !target.depthTexture && target.more.empty() &&

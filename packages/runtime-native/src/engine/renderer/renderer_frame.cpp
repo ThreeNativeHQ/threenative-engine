@@ -1684,7 +1684,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         target.colorWrite = item.colorWrite;
         target.sampleCount = sampleCount_;
         // WebGPU coverage needs a blendable colour target with alpha. RG targets have none.
-        target.alphaToCoverage = sampleCount_ > 1 && target.color == WGPUTextureFormat_RGBA16Float &&
+        target.alphaToCoverage = sampleCount_ > 1 &&
+                                 (target.color == WGPUTextureFormat_RGBA16Float || target.color == WGPUTextureFormat_RGBA8Unorm) &&
                                  item.material && item.material->alphaToCoverage;
         target.layout = program.pipelineLayout;
         if (item.background || !item.depthTest) target.depthCompare = WGPUCompareFunction_Always;
@@ -5422,7 +5423,14 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     for (const auto& texture : postTextures_) materialTexture(*texture.second);
     for (const ShadowPass& pass : shadowPasses)
         for (const Planned& draw : pass.draws)
-            if (draw.item->material->alphaHash && draw.item->map) materialTexture(*draw.item->map, !compilation);
+            // A masked caster outside the view is in no main draw, so its textures load here or not before the choice.
+            if (draw.item->material->alphaHash || probesOf(*draw.program).fragmentPerDraw) {
+                if (draw.item->map) materialTexture(*draw.item->map, !compilation);
+                if (draw.item->nodeTextures)
+                    for (const auto& [label, texture] : *draw.item->nodeTextures) if (texture) materialTexture(*texture);
+            }
+    // Read before the first choice: a drop from here on leaves a chosen group released, and encodeFrame refuses it.
+    const uint64_t groupsChosenAt = groupEpoch_;
     for (Planned& draw : velocityPlan) draw.vertexGroup = vertexGroupOf(draw);
     for (ShadowPass& pass : shadowPasses)
         for (Planned& draw : pass.draws) {
@@ -5530,7 +5538,6 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                                                     nullptr, nullptr, nullptr, nullptr, nullptr, draw.item->nodeTextures))
                       .first->second;
         }
-    const uint64_t groupsChosenAt = groupEpoch_;
     for (const auto& [index, pipeline] : responsiveDraws) {
         Planned responsive = plan[index];
         responsive.pipeline = pipeline;
@@ -6022,6 +6029,10 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     job.groupEpoch = groupsChosenAt;
     job.auxMask = unifiedAux ? 0 : auxMask;
     job.translucentActive = translucentPass;
+    // Every frame but a canvas's plain one resolves its depth: its later passes test it or a post graph samples it.
+    job.readsColor = colorRead_;
+    job.readsDepth = !canvas_ || depthRead_ || post_ || postEffects_ || traa_ || translucentPass || job.auxMask ||
+                     !job.auxMrt.empty();
     // At 4x the velocity pass draws into a multisampled attachment and resolves it; allocated on first
     // use, so a frame without it pays nothing.
     if (sampleCount_ == 4 && traa_ && !msaaAuxColor_) {

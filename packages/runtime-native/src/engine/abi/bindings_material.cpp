@@ -174,6 +174,7 @@ void registerMaterialBase(ClassBinding& b) {
     };
     materialBool(b, "alphaHash", &Material::alphaHash);
     materialBool(b, "alphaToCoverage", &Material::alphaToCoverage);
+    materialBool(b, "depthPrepass", &Material::depthPrepass);
     b.getters["side"] = [](void* self) { return Value::of(double(as<Material>(self)->side)); };
     b.setters["side"] = [](void* self, const Value& v) {
         const double side = number(v);  // FrontSide 0, BackSide 1, DoubleSide 2; anything else is refused

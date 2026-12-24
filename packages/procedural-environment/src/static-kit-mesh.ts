@@ -6,6 +6,11 @@ export type XYZ = [number, number, number];
 
 const kitMaterialSlots = new WeakMap<MeshStandardMaterial, string>();
 
+/** Names the override slot of a material a kit made without `StaticKitMesh`. */
+export function setKitMaterialSlot(material: MeshStandardMaterial, slot: string): void {
+  kitMaterialSlots.set(material, slot);
+}
+
 /** Cloned kit parts retain their material identity and therefore their slot. */
 export function staticKitMaterials(group: Group): Map<string, Set<MeshStandardMaterial>> {
   const slots = new Map<string, Set<MeshStandardMaterial>>();

@@ -7,7 +7,7 @@ import { readFile, mkdir, rm, writeFile, rename, unlink } from "node:fs/promises
 import { createRequire } from "node:module";
 import nodePath, { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { loadProjectConfig } from "./project-config.mjs";
+import { loadProject } from "./project-config.mjs";
 
 const native = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repo = resolve(native, "../..");
@@ -164,8 +164,13 @@ export async function bundleNativeEngine({ entry, outfile, boot = true, define =
   // entry that starts no game is unaffected.
   // The record names the config's game only after create-threenative's loader validated it.
   let initGame;
+  // The game's C++ kernels (PRD-1029), compiled as its Vite build compiles them.
+  const kernels = { name: "game-kernels", setup() {} };
   if (project !== undefined) {
-    initGame = (await loadProjectConfig(project)).app.name;
+    const { loader, config } = await loadProject(project);
+    initGame = config.app.name;
+    kernels.setup = (builder) => builder.onLoad({ filter: /\.cpp$/ }, async (args) =>
+      ({ contents: (await loader.compileKernel(resolve(project), args.path)).code, loader: "js" }));
     gameName ??= initGame;
   }
   // React and its reconciler branch on `process.env.NODE_ENV`; the player has no `process` (Vite defines it
@@ -196,7 +201,7 @@ export async function bundleNativeEngine({ entry, outfile, boot = true, define =
     loader: { ".css": "empty" },
     // Relative imports from fixtures inline core's source in this first pass. Route the browser-only
     // modules here too, before their imports reach native binding validation.
-    plugins: [packageImports, { name: "native-assets", setup(builder) {
+    plugins: [packageImports, kernels, { name: "native-assets", setup(builder) {
       builder.onResolve({ filter: /(?:^|\/)(?:assets|compressed-texture-preparation)\.js$/ }, (args) => {
         const source = resolve(args.resolveDir, args.path);
         if (source === resolve(core, "src/assets.js"))

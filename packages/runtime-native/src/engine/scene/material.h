@@ -99,6 +99,9 @@ public:
     bool alphaHash = false;
     /** three r187: the cutoff fades over one pixel of alpha (`smoothstep`) instead of a hard test; see VertexVariant. */
     bool alphaToCoverage = false;
+    /** Asks for the depth prepass (prepass.h) on an opaque draw it skips by default, an unlit or custom-fragment one:
+     *  worth it where a dense draw covers itself many times over, such as near grass. */
+    bool depthPrepass = false;
     bool depthTest = true;
     bool depthWrite = true;
     bool colorWrite = true;  // three's: false draws depth only, with every colour channel masked

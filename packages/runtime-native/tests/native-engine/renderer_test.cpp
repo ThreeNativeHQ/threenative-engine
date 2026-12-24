@@ -2190,7 +2190,7 @@ void siblingReadsTheLiveScene() {
     const auto sceneRead = [&](float scene) {
         paint.color = {scene, scene, scene};
         main.render({&wall, 1}, flat, LightState{}, {0, 0, 0, 1});
-        target->setSourceAttachments(main.sceneColorView(), main.sceneDepthView());
+        target->setSourceAttachments(main);
         target->render({&mirror, 1}, flat, LightState{}, {0, 0, 0, 1});
         const auto pixels = read(*target, events);
         CHECK(pixels.size() == 8 * 8 * 4);
@@ -2202,6 +2202,99 @@ void siblingReadsTheLiveScene() {
     std::fprintf(stderr, "TN_DEBUG scene read by the target: %d (0.2), %d (0.6)\n", before, after);
     CHECK(std::abs(before - 51) <= 2);
     CHECK(std::abs(after - 153) <= 2);
+}
+
+// PRD-1031: the renderer that draws the game's canvas skips what a frame does not use. An output step that changes nothing
+// costs no 16-bit target and no pass, an unread depth is not resolved, and every picture equals the plain renderer's.
+void canvasFrame() {
+    namespace g = shader::graph;
+    mystral::webgpu::Context context;
+    CHECK(context.initializeHeadless());
+    CHECK(rendersPixels(context));
+    if (!rendersPixels(context)) return;
+    EventQueue events;
+    const auto board = plane(1.2f, 1.2f);
+    shader::StandardMaterial paint, copy;
+    paint.color = {0.2f, 0.5f, 0.9f};
+    shader::MaterialNodes wallNodes, mirrorNodes;
+    DrawItem wall;
+    wall.key = wall.id = 1; wall.kind = MaterialKind::Basic; wall.nodes = &wallNodes;
+    wall.positions = &board->positions; wall.indices = &board->indices; wall.material = &paint;
+    const double c = std::cos(0.3), s = std::sin(0.3);  // turned, so its edges need the resolve
+    wall.matrixWorld = {c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0.25, 1};
+    CameraState flat;
+    flat.projectionMatrix = flat.matrixWorld = flat.matrixWorldInverse = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    const auto make = [&](bool canvas) {
+        auto r = std::make_unique<Renderer>(context.getInstance(), context.getDevice(), context.getQueue(), events);
+        r->setSize(32, 32);
+        r->setSampleCount(4);
+        if (canvas) r->drawsCanvas();
+        return r;
+    };
+    const auto present = [&](Renderer& r, WGPUTextureFormat format) {
+        const Handle target = r.gpu().createTexture(32, 32, format, WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc);
+        WGPUTextureView view = wgpuTextureCreateView(r.gpu().texture(target), nullptr);
+        r.presentNext(view, format);
+        r.render({&wall, 1}, flat, LightState{}, {0.1, 0.1, 0.1, 1});
+        std::vector<uint8_t> out;
+        bool done = false;
+        r.gpu().readTexture(target, [&](GpuStatus, std::vector<uint8_t> px) { out = std::move(px); done = true; });
+        for (int i = 0; i < 4000 && !done; ++i) {
+            r.poll();
+            events.drain();
+            if (!done) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        wgpuTextureViewRelease(view);
+        r.gpu().destroy(target);
+        return out;
+    };
+    const auto near = [](const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+        if (a.size() != 32 * 32 * 4 || a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i)
+            if (std::abs(int(a[i]) - int(b[i])) > 1) return false;
+        return true;
+    };
+    struct Look { OutputState output; WGPUTextureFormat surface; bool eightBit; uint64_t outputPasses; };
+    const OutputState plain{std::nullopt, 1, false}, filmic{shader::ToneMapping::ACESFilmic, 1, true};
+    const auto canvas = make(true), whole = make(false);
+    // The last row returns to the first: a game may switch tone mapping on and off while it runs.
+    for (const Look& look : {Look{plain, WGPUTextureFormat_RGBA8Unorm, true, 0}, Look{plain, WGPUTextureFormat_BGRA8Unorm, true, 1},
+                             Look{filmic, WGPUTextureFormat_RGBA8Unorm, false, 1}, Look{plain, WGPUTextureFormat_RGBA8Unorm, true, 0}}) {
+        canvas->setOutput(look.output);
+        whole->setOutput(look.output);
+        const auto expected = present(*whole, look.surface);
+        const uint64_t passes = outputPassesRecorded();
+        const auto actual = present(*canvas, look.surface);
+        CHECK(outputPassesRecorded() - passes == look.outputPasses);
+        CHECK((canvas->sceneFormat() == WGPUTextureFormat_RGBA8Unorm) == look.eightBit);
+        CHECK(whole->sceneFormat() == WGPUTextureFormat_RGBA16Float);
+        CHECK(near(actual, expected));
+        // Unpresented, the readable frame is whole too.
+        canvas->render({&wall, 1}, flat, LightState{}, {0.1, 0.1, 0.1, 1});
+        whole->render({&wall, 1}, flat, LightState{}, {0.1, 0.1, 0.1, 1});
+        CHECK(near(read(*canvas, events), read(*whole, events)));
+    }
+    // A target that samples the canvas depth gets this frame's, on the first ask and after the scene moves.
+    DrawItem mirror = wall;
+    mirror.key = mirror.id = 2; mirror.material = &copy; mirror.nodes = &mirrorNodes;
+    const auto depth = g::texture("depth", g::screenUV());
+    mirrorNodes.fragmentNode = g::vec4({g::swizzle(depth, "x"), g::swizzle(depth, "x"), g::swizzle(depth, "x"), g::float_(1)});
+    const auto target = canvas->sibling();
+    target->setSize(8, 8);
+    target->setOutput(plain);
+    target->setPostSource(canvas.get());
+    const auto depthRead = [&](double z) {
+        wall.matrixWorld[14] = z;
+        present(*canvas, WGPUTextureFormat_RGBA8Unorm);
+        target->setSourceAttachments(*canvas);
+        target->render({&mirror, 1}, flat, LightState{}, {0, 0, 0, 1});
+        const auto pixels = read(*target, events);
+        return pixels.size() == 8 * 8 * 4 ? int(pixels[(4 * 8 + 4) * 4]) : -1;
+    };
+    const int first = depthRead(0.25), second = depthRead(0.75);
+    std::fprintf(stderr, "TN_DEBUG canvas depth read: %d (0.25), %d (0.75)\n", first, second);
+    CHECK(std::abs(first - 64) <= 2);
+    CHECK(std::abs(second - 191) <= 2);
 }
 
 // Bars across the view at z = -1, 2 px of white in each 4 px. A busy neighbourhood is where a stale colour hides from the
@@ -3191,6 +3284,74 @@ void alphaHashCoverage() {
         else if (expected == 1) CHECK(cyan > pixels / 10 && cyan < pixels * 9 / 10 && red > 0);
         else CHECK(cyan == pixels && red == 0);
     }
+}
+
+// A masked caster behind the camera casts into the view but has no main draw, so only the shadow pass loads its texture.
+// That upload drops every bind group. It came after the visible draws chose theirs, so they drew with released handles:
+// a web page lost its device when streamed trees arrived (TN_WASM_RENDERER_LOST).
+void lateShadowTextureKeepsGroups() {
+    mystral::webgpu::Context context;
+    const bool initialized = context.initializeHeadless();
+    CHECK(initialized);
+    if (!initialized) return;
+    EventQueue events;
+    Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
+    renderer.setSize(64, 64);
+    renderer.setPresentationRevealed(true);  // a revealed scene spreads its uploads, and publishes each one late
+    const auto texel = [](std::vector<uint8_t> rgba) {
+        auto map = std::make_shared<DataTexture>();
+        map->width = map->height = 1;
+        map->generateMipmaps = false;
+        map->minFilter = map->magFilter = static_cast<uint16_t>(TextureFilter::Nearest);
+        map->data = std::move(rgba);
+        map->needsUpdate();
+        return map;
+    };
+    Scene scene;
+    PerspectiveCamera camera(50, 1, 0.1, 100);
+    camera.position.set(0, 1, 6);
+    camera.updateProjectionMatrix();
+    auto groundMaterial = std::make_shared<Material>(MaterialType::Standard);
+    groundMaterial->maps["map"] = texel({200, 60, 30, 255});
+    auto ground = std::make_shared<Mesh>(makePlaneGeometry(20, 20), groundMaterial);
+    ground->rotation.x = -kPi / 2;
+    ground->setReceiveShadow(true);
+    auto leaves = std::make_shared<Material>(MaterialType::Standard);
+    leaves->alphaTest = 0.5;
+    leaves->maps["map"] = texel({40, 90, 30, 255});
+    auto tree = std::make_shared<Mesh>(makeBoxGeometry(1, 1, 1), leaves);
+    tree->position.set(0, 2, 8);
+    tree->setCastShadow(true);
+    tree->setVisible(false);
+    DirectionalLight light(Color(1, 1, 1), 3);
+    light.position.set(0, 10, 12);
+    light.setCastShadow(true);
+    light.shadow.mapSize.set(256, 256);
+    scene.add(*ground);
+    scene.add(*tree);
+    scene.add(light);
+    scene.add(*light.target);
+    RenderDatabase database;
+    database.shadowMapEnabled = true;
+    for (int frame = 0; frame < 3; ++frame) database.render(renderer, scene, camera, {0, 0, 0, 1});
+    const uint64_t before = renderer.currentGroupEpoch();
+    uint32_t shadowDraws = 0;  // a still caster is drawn once, then its map is kept
+    tree->setVisible(true);
+    bool refused = false;
+    try {
+        for (int frame = 0; frame < 3; ++frame) {
+            database.render(renderer, scene, camera, {0, 0, 0, 1});
+            shadowDraws += renderer.lastFrame().shadowDraws;
+            std::fprintf(stderr, "late shadow texture frame %d: %u shadow draws\n", frame, renderer.lastFrame().shadowDraws);
+        }
+    } catch (const std::logic_error& error) {
+        std::fprintf(stderr, "%s\n", error.what());
+        refused = true;
+    }
+    CHECK(!refused);
+    CHECK(renderer.currentGroupEpoch() != before);              // the caster's texture did drop the groups
+    CHECK(refused || shadowDraws > 0);                          // and the caster is in the shadow pass
+    CHECK(read(renderer, events).size() == 64 * 64 * 4);
 }
 
 void alphaHashShadowCoverage() {
@@ -5569,6 +5730,7 @@ TN_TEST_MAIN({"history_depth_rows", historyDepthRows}, {"raw_target_scene_only",
              {"traa_history_swap", traaHistorySwap},
              {"traa_history_swap_is_bit_identical", traaHistorySwapIsBitIdentical},
              {"sibling_reads_the_live_scene", siblingReadsTheLiveScene},
+             {"canvas_frame", canvasFrame},
              {"traa_ghosting", traaGhosting},
              {"traa_camera_pan", traaCameraPan},
              {"traa_rejection", traaRejection},
@@ -5594,6 +5756,7 @@ TN_TEST_MAIN({"history_depth_rows", historyDepthRows}, {"raw_target_scene_only",
              {"alpha_to_coverage_prepass", alphaToCoveragePrepass},
              {"alpha_hash_coverage", alphaHashCoverage},
              {"alpha_hash_shadow_coverage", alphaHashShadowCoverage},
+             {"late_shadow_texture_keeps_groups", lateShadowTextureKeepsGroups},
              {"mipmaps_share_one_submit", mipmapsShareOneSubmit},
              {"indirect_record", indirectRecord},
              {"draw_range_updates_pixels", drawRangeUpdatesPixels},

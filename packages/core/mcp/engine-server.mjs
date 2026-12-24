@@ -866,7 +866,7 @@ var MAX_SITUATION_RESULTS = 5;
 var MAX_NEAR_MATCHES = 3;
 var RELEVANCE_FLOOR = 0.27;
 var AUTHORING_INSTRUCTIONS = "Follow the Authoring flow in the game's AGENTS.md (the threenative-capabilities skill holds the detail): search capabilities and references before the first new src/ file, for a new game and for every change to an existing game. Follow binding capability constraints. Execute with subagents focused on specific areas: bounded tasks, file ownership, then coordinator integration before mechanics playtests. Use reference cards to build similar mechanics tuned to this game. Read relevant pinned source only for open questions and when authorized. Cite file:line. Keep upstream code, close translations, level layouts, character names, and distinctive audiovisual elements out of the game.";
-var GENERIC_GUIDANCE = "No installed engine capability matches this situation. Decompose it into concrete mechanics and write the game-owned behavior in your project's src/; inspect the relevant template AGENTS.md before adding a package.";
+var GENERIC_GUIDANCE = "No installed engine capability matches this situation. Decompose it into concrete mechanics and write the game-owned behavior in your project's src/ in TypeScript; inspect the relevant template AGENTS.md before adding a package. Only a measured hot loop over hundreds of items becomes a C++ kernel: node_modules/create-threenative/agent-docs/references/cpp-kernels.md.";
 function defaultManifestPath(cwd = process.cwd()) {
   const override = process.env.THREENATIVE_CAPABILITIES_MANIFEST;
   if (override !== void 0 && override.trim().length > 0) return path.resolve(cwd, override);

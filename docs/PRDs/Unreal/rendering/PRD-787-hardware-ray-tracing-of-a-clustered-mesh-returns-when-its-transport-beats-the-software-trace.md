@@ -53,11 +53,13 @@ PRD-645 adds one idea for a later box: run the trace inside the C++ frame on GPU
 
 **Left out on purpose:** ReSTIR GI and hit lighting (PRD-645 left them out), skeletal and dynamic geometry in the TLAS, and DXR and Metal backends. The `rayBatch` path exists on Vulkan only.
 
-**Secondary reference: ThreeRT.** ThreeRT (MIT, `meshy-dev/ThreeRT@8964dc4`, checked 2026-11-13) is a Rust + wgpu path tracer with a three.js-style API. One kernel serves both traversals: WESL `@if(hwrt)` puts the wgpu ray query ([`renderer/shaders/trace_hw.wgsl`](https://github.com/meshy-dev/ThreeRT/blob/8964dc407c4412a6f717c3ac7805ed791becdd9d/renderer/shaders/trace_hw.wgsl)) in the place of the software BVH walk, and the software walk stays the reference that the hardware result is checked against. Its measured traps apply to Phase 2:
+**Secondary reference: ThreeRT.** ThreeRT (MIT, `meshy-dev/ThreeRT@0526676`, checked 2026-12-23) is a Rust + wgpu path tracer with a three.js-style API. One kernel serves both traversals: WESL `@if(hwrt)` puts the wgpu ray query ([`renderer/shaders/trace_hw.wgsl`](https://github.com/meshy-dev/ThreeRT/blob/05266768a57a6e2f4016d973b5c5a2ae23f755b3/renderer/shaders/trace_hw.wgsl)) in the place of the software BVH walk, and the software walk stays the reference that the hardware result is checked against. Its measured traps apply to Phase 2:
 
-- On Metal, the ray-query candidate loop lost about 0.1 % of hits near alpha-cutout foliage. Two runs of one offline render differed in 75–98 % of pixels. ThreeRT steps through cutout hits in order instead.
+- On Metal, the ray-query candidate loop lost about 0.1 % of hits near alpha-cutout foliage. Two runs of one offline render differed in 75 % of pixels. ThreeRT steps through cutout hits in order instead. One exception exists: shadow rays to emitters use the candidate loop on cutouts that have a precomputed opacity map, and two renders then agree in all but 2 of 921,600 pixels.
 - Culling cutout geometry with `RAY_FLAG_CULL_NO_OPAQUE` added 1.7 ms to Bistro's trace on Metal.
 - Shadow rays need up to 64 cutout steps. With 16, light leaked through dense foliage (up to 2.3 % bright in a region).
+
+Three more parts help the in-frame trace: the [ray scene](https://github.com/meshy-dev/ThreeRT/blob/05266768a57a6e2f4016d973b5c5a2ae23f755b3/gpu/crates/rt-scene/src/lib.rs), its [frame integration](https://github.com/meshy-dev/ThreeRT/blob/05266768a57a6e2f4016d973b5c5a2ae23f755b3/webgpu/src/ray.rs) and the cutout stepping in `trace_hw.wgsl`. Our trace has none of the last one: `vulkan_rt.cpp` marks all geometry opaque, so a leaf card blocks a ray as a solid card.
 
 ## Acceptance Criteria
 

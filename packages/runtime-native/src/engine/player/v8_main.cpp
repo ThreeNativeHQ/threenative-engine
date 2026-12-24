@@ -629,6 +629,18 @@ v8::MaybeLocal<v8::Object> V8Game::shareGltf(const gltf::LoadResult& loaded) {
     model->Set(ctx, v8str(isolate_, "scene"), scene).Check();
     model->Set(ctx, v8str(isolate_, "scenes"), scenes).Check();
     model->Set(ctx, v8str(isolate_, "animations"), clips).Check();
+    for (const auto& [object, json] : loaded.extras) {
+        const auto target = wrap(std::string(object->type()).c_str(), object).template As<v8::Object>();
+        v8::Local<v8::Value> held, extras;
+        if (!target->Get(ctx, v8str(isolate_, "userData")).ToLocal(&held) || !held->IsObject() ||
+            !v8::JSON::Parse(ctx, v8str(isolate_, json)).ToLocal(&extras) || !extras->IsObject()) return {};
+        const auto from = extras.As<v8::Object>();
+        const auto keys = from->GetOwnPropertyNames(ctx).ToLocalChecked();
+        for (uint32_t i = 0; i < keys->Length(); ++i) {
+            const auto key = keys->Get(ctx, i).ToLocalChecked();
+            held.As<v8::Object>()->Set(ctx, key, from->Get(ctx, key).ToLocalChecked()).Check();
+        }
+    }
     if (loaded.lods.empty()) return model;
     // The baked detail chains, for core-assets.mjs to hand to core's DiscreteLodPlugin.
     auto lods = v8::Array::New(isolate_, static_cast<int>(loaded.lods.size()));
@@ -1614,6 +1626,7 @@ void V8Game::initialize(Renderer& renderer) {
     renderer_ = &renderer;
     renderer.setPresentationRevealed(!presentationHeld_);
     if (gpuTimerWanted_) renderer.setGpuTimer(true);
+    renderer.drawsCanvas();
     renderer.setOutput(output_);
     outputChanged_ = false;
     if (post_) renderer.setPostGraph(post_);

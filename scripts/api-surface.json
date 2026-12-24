@@ -367,11 +367,13 @@
         "@threenative/core#isWeb": "export function isWeb(): boolean { … }",
         "@threenative/core#lampPenumbraTangent": "export function lampPenumbraTangent( sourceRadius: number, blockerDistance: number, receiverDistance: number, ): number { … }",
         "@threenative/core#lampShadowMarker": "export function lampShadowMarker( renderer: { … }",
+        "@threenative/core#LeafFoliage3D": "export class LeafFoliage3D extends GpuScatter { … }",
         "@threenative/core#loadAll": "export async function loadAll<TIn, TOut>( items: readonly TIn[], load: (item: TIn, index: number) => Promise<TOut>, options: ILoadAllOptions = { … }",
         "@threenative/core#lodChainOf": "export function lodChainOf(geometry: BufferGeometry): ILodChain | undefined { … }",
         "@threenative/core#lodPixelScale": "export function lodPixelScale(camera: Camera, viewportHeight: number, depth: number): number { … }",
         "@threenative/core#markStatic": "export function markStatic(root: Object3D): number { … }",
         "@threenative/core#MatrixWorldPass": "export class MatrixWorldPass { … }",
+        "@threenative/core#MeadowGrass3D": "export class MeadowGrass3D extends GpuScatter { … }",
         "@threenative/core#measureBodyCapsules": "export function measureBodyCapsules( source: SkinnedMesh, maxCapsules = MAX_BODY_CAPSULES, clearOf: ArrayLike<number> = [], clearance = 0, clothBones: ReadonlySet<Object3D> = new Set(), ): ISoftBodyCapsule[] { … }",
         "@threenative/core#measureThreePose": "export function measureThreePose( object: Object3D, options: IMeasureThreePoseOptions = { … }",
         "@threenative/core#mergeByMaterial": "export function mergeByMaterial(root: Object3D, options: IMergeByMaterialOptions): Mesh[] { … }",
@@ -648,9 +650,12 @@
       }
     },
     "@threenative/procedural-environment": {
-      "exports": [".", "./asset-library", "./package.json", "./stylized"],
+      "exports": [".", "./asset-library", "./meadow", "./package.json", "./stylized"],
       "symbols": {
         "@threenative/procedural-environment/asset-library#proceduralEnvironmentSource": "export function proceduralEnvironmentSource( options: IProceduralEnvironmentSourceOptions, ): IProceduralSource { … }",
+        "@threenative/procedural-environment/meadow#meadowFoliage": "export function meadowFoliage(options: IMeadowFoliageOptions) { … }",
+        "@threenative/procedural-environment/meadow#meadowGrass": "export function meadowGrass(options: IMeadowGrassOptions = { … }",
+        "@threenative/procedural-environment/meadow#MeadowSurroundings": "export class MeadowSurroundings { … }",
         "@threenative/procedural-environment/stylized#createStylizedAsset": "export function createStylizedAsset( id: string, options: IStylizedAssetOptions = { … }",
         "@threenative/procedural-environment/stylized#scatter": "export function scatter( source: Object3D, placements: { … }",
         "@threenative/procedural-environment/stylized#sky": "export function sky(options?: { … }",
@@ -662,6 +667,7 @@
         "@threenative/procedural-environment#bakeDesertCourtyard": "export async function bakeDesertCourtyard( options: IBakeDesertCourtyardOptions, ): Promise<IEnvironmentBake[]> { … }",
         "@threenative/procedural-environment#bakeFrontier": "export async function bakeFrontier(options: IBakeFrontierOptions): Promise<IEnvironmentBake[]> { … }",
         "@threenative/procedural-environment#bakeLogistics": "export async function bakeLogistics(options: IBakeLogisticsOptions): Promise<IEnvironmentBake[]> { … }",
+        "@threenative/procedural-environment#bakeMeadowPlant": "export async function bakeMeadowPlant( options: IBakeMeadowPlantOptions, ): Promise<IEnvironmentBake[]> { … }",
         "@threenative/procedural-environment#bakeMechanism": "export async function bakeMechanism(options: IBakeMechanismOptions): Promise<IEnvironmentBake[]> { … }",
         "@threenative/procedural-environment#bakeNarva": "export async function bakeNarva(options: IBakeNarvaOptions): Promise<IEnvironmentBake[]> { … }",
         "@threenative/procedural-environment#bakePickup": "export async function bakePickup(options: IBakePickupOptions): Promise<IEnvironmentBake[]> { … }",
@@ -877,7 +883,8 @@
         "./web-brand"
       ],
       "symbols": {
-        "src/inspect.ts#threenative inspect": "threenative inspect <file.glb> | --manifest [--project <dir>] | --frame <image.png> [--sample role:u,v ...] [--json]"
+        "src/inspect.ts#threenative inspect": "threenative inspect <file.glb> | --manifest [--project <dir>] | --frame <image.png> [--sample role:u,v ...] [--json]",
+        "src/kernels.ts#C++ kernel": "import kernel from \"./kernels/<name>.cpp\""
       }
     },
     "threenative": {

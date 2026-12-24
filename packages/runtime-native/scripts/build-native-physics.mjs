@@ -110,7 +110,12 @@ for (const [target, linker] of targets) {
     {
       cwd: runtimeRoot,
       encoding: 'utf8',
-      env: linker === undefined ? process.env : { ...process.env, [envName]: linker },
+      env: {
+        ...process.env,
+        ...(linker === undefined ? {} : { [envName]: linker }),
+        // Only `libm` may use its Wasm instructions on stable Rust; see the crate's Cargo.toml.
+        ...(web ? { RUSTC_BOOTSTRAP: 'libm' } : {}),
+      },
     },
   );
   if (result.status !== 0) {

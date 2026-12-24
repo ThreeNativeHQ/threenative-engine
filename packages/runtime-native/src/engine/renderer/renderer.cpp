@@ -1567,6 +1567,12 @@ void Renderer::encodeFrame(FrameJob& job) {
     size_t mainColorCount = 1;
     const bool hasViewportPass = viewportSplit < plan.size();
     mainColors[0] = color;
+    // A canvas frame whose output pass would only copy (drawsCanvas) resolves into the canvas and skips that pass.
+    // ponytail: a BGRA8 surface keeps the copy; give drawsCanvas the surface format when one of those needs it.
+    const bool direct = canvas_ && sampleCount_ == 4 && presentTarget && presentFormat == sceneFormat_ && !job.readsColor &&
+                        !keepColor_ && !outputOver_ && !job.holdOutput && !sceneOnly_ && !hasViewportPass &&
+                        inputWidth_ == width_ && inputHeight_ == height_;
+    if (direct) mainColors[0].resolveTarget = presentTarget;
     if (sampleCount_ == 4 && !hasViewportPass && !keepColor_ && !preserveMsaa_)
         mainColors[0].storeOp = WGPUStoreOp_Discard;
     mainFormats[0] = sceneFormat_;
@@ -1855,7 +1861,7 @@ void Renderer::encodeFrame(FrameJob& job) {
     wgpuRenderPassEncoderEnd(pass);
     wgpuRenderPassEncoderRelease(pass);
     // At 4x, the main pass draws depth into msaaDepth_. Resolve it into depth_ for the copy below.
-    if (sampleCount_ == 4) resolveDepth(encoder);
+    if (sampleCount_ == 4 && (job.readsDepth || viewportBundle_)) resolveDepth(encoder);
     if (viewportBundle_) {
         WGPUImageCopyTexture_Compat from = {}, to = {};
         const WGPUExtent3D extent{inputWidth_, inputHeight_, 1};
@@ -1882,7 +1888,7 @@ void Renderer::encodeFrame(FrameJob& job) {
         wgpuRenderPassEncoderEnd(rest);
         wgpuRenderPassEncoderRelease(rest);
         // The rest pass draws more depth. Resolve it again for the normal, motion and post stages.
-        if (sampleCount_ == 4) resolveDepth(encoder);
+        if (sampleCount_ == 4 && job.readsDepth) resolveDepth(encoder);
     }
     // The aux and velocity passes replay a bundle recorded once from their draws, recorded again only when the draws,
     // pipelines, groups, offsets or stores change (their keys, built with the plan), as the main pass does.
@@ -2109,7 +2115,7 @@ void Renderer::encodeFrame(FrameJob& job) {
         lastFrame_.triangles += effectPasses;
     }
     encoder = recordSampledTargets(encoder);
-    if (!job.holdOutput && !sceneOnly_ && (writesOutput_ || presentTarget)) outputPass(encoder, presentTarget, presentFormat);
+    if (!job.holdOutput && !sceneOnly_ && (writesOutput_ || presentTarget) && !direct) outputPass(encoder, presentTarget, presentFormat);
     addCpuStage(CpuPost, postStarted);
     const auto segments = passTimer_->segments;
     const auto passInfo = passTimer_->passes;

@@ -1622,25 +1622,30 @@ export function createAssetLoader(
       camera.coordinateSystem,
       camera.reversedDepth,
     );
+    const slotsRead = new Map<object, readonly Texture[]>();
     root.traverseVisible((object) => {
       if (!(object instanceof Mesh)) return;
-      forEachMaterialTexture(object, (texture) => {
-        const entry = streamedTextures.get(texture);
-        if (entry === undefined || !activeMips.has(entry)) return;
-        if (object.geometry.boundingSphere == null) object.geometry.computeBoundingSphere?.();
-        const bounds = object.geometry.boundingSphere;
-        if (bounds == null) return;
-        mipBounds.copy(bounds).applyMatrix4(object.matrixWorld);
-        if (!mipFrustum.intersectsSphere(mipBounds)) return;
-        const depth = -mipBounds.center.applyMatrix4(camera.matrixWorldInverse).z;
-        if (depth + mipBounds.radius <= 0) return;
-        const pixels =
-          2 *
-          mipBounds.radius *
-          lodPixelScale(camera, height, Math.max(0, depth - mipBounds.radius));
-        const mips = Math.min(entry.levelCount, Math.ceil(1 + Math.log2(Math.max(1, pixels))));
-        wanted.set(entry, Math.max(wanted.get(entry) ?? 0, mips));
-      });
+      forEachMaterialTexture(
+        object,
+        (texture) => {
+          const entry = streamedTextures.get(texture);
+          if (entry === undefined || !activeMips.has(entry)) return;
+          if (object.geometry.boundingSphere == null) object.geometry.computeBoundingSphere?.();
+          const bounds = object.geometry.boundingSphere;
+          if (bounds == null) return;
+          mipBounds.copy(bounds).applyMatrix4(object.matrixWorld);
+          if (!mipFrustum.intersectsSphere(mipBounds)) return;
+          const depth = -mipBounds.center.applyMatrix4(camera.matrixWorldInverse).z;
+          if (depth + mipBounds.radius <= 0) return;
+          const pixels =
+            2 *
+            mipBounds.radius *
+            lodPixelScale(camera, height, Math.max(0, depth - mipBounds.radius));
+          const mips = Math.min(entry.levelCount, Math.ceil(1 + Math.log2(Math.max(1, pixels))));
+          wanted.set(entry, Math.max(wanted.get(entry) ?? 0, mips));
+        },
+        slotsRead,
+      );
     });
     const nextLevelBytes = (entry: ITrackedTexture): number =>
       entry.index.levels[entry.levelCount - entry.resident - 1]?.byteLength ??
