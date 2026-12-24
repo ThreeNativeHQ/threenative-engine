@@ -1,5 +1,7 @@
 #include "package.h"
 
+#include "engine/foundation/job_pool.h"
+
 #include <cstring>
 
 namespace tn::engine::assets {
@@ -116,7 +118,13 @@ uint32_t targetDecoders() {
 }
 
 bool verifyPackage(const Package& package, uint32_t availableDecoders, PackageError& error) {
-    for (const PackageEntry& e : package.entries) {
+    std::vector<Sha256Digest> hashes(package.entries.size());
+    JobPool::shared().forEach(static_cast<uint32_t>(hashes.size()), [&](uint32_t i) {
+        const std::span<const uint8_t> data = package.data(package.entries[i]);
+        hashes[i] = sha256(data.data(), data.size());
+    });
+    for (size_t i = 0; i < hashes.size(); ++i) {
+        const PackageEntry& e = package.entries[i];
         const uint32_t missing = e.decoders & ~availableDecoders;
         if (missing) {
             const char* code = (missing & kDecoderKtx2)                       ? "TN_NATIVE_KTX2_UNSUPPORTED"
@@ -125,8 +133,7 @@ bool verifyPackage(const Package& package, uint32_t availableDecoders, PackageEr
             return fail(error, code,
                         "entry '" + e.name + "' needs decoder bits " + std::to_string(missing) + " this target lacks");
         }
-        const std::span<const uint8_t> data = package.data(e);
-        const Sha256Digest actual = sha256(data.data(), data.size());
+        const Sha256Digest& actual = hashes[i];
         if (actual != e.hash) {
             return fail(error, "TN_PACKAGE_HASH", "entry '" + e.name + "' is " + hex(actual) + ", the manifest says " + hex(e.hash));
         }

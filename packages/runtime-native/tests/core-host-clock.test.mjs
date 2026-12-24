@@ -45,3 +45,19 @@ it("falls back to the fixed-step clock when the host has no wall clock", async (
   globalThis.__tick(0.016);
   expect(globalThis.performance.now()).toBeCloseTo(16);
 });
+
+it("sounds follow the drawn frame: once after its callbacks, however many ticks it caught up", async () => {
+  const order = [];
+  globalThis.__tnWallMs = () => 5_000;
+  globalThis.__tnAudio = { updateAudio: () => order.push("audio") };
+  globalThis.tn.surfaceSize = () => ({ width: 1280, height: 720 });
+  globalThis.tn.onFrame = (callback) => { globalThis.__frame = callback; };
+  await import("../src/engine/player/core-host.mjs");
+  globalThis.requestAnimationFrame(() => order.push("frame"));
+  for (let tick = 0; tick < 4; tick += 1) globalThis.__tick(1 / 60);
+  globalThis.__frame(16);
+  expect(order).toEqual(["frame", "audio"]);
+  // A display faster than the ticks has nothing new to hear on the frames between them.
+  globalThis.__frame(20);
+  expect(order).toEqual(["frame", "audio"]);
+});

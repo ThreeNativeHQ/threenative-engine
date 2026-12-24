@@ -67,7 +67,7 @@ runs:
         allowed_bytes=4544512
         # The single-thread engine and the threaded one (PRD-752 phase 4), each under the budget.
         for name in tn-native-engine-web tn-native-engine-web-threads; do
-          for file in "build/web/$name.mjs" "build/web/$name.wasm"; do
+          for file in "build/web/$name.mjs" "build/web/$name.mjs.symbols" "build/web/$name.wasm"; do
             test -s "$file" || { echo "TN_WEB_ENGINE_MISSING: $file was not built" >&2; exit 1; }
           done
           wasm_bytes=$(stat -c %s "build/web/$name.wasm")

@@ -194,6 +194,7 @@ endif()
 add_library(tn_engine_assets STATIC src/engine/assets/sha256.cpp src/engine/assets/package.cpp)
 tn_native_engine_target(tn_engine_assets)
 target_include_directories(tn_engine_assets PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(tn_engine_assets PUBLIC tn_engine_foundation)
 # The package's targetDecoders() reports the meshopt decoder only where it is compiled in.
 if(TARGET tn_engine_meshopt)
     target_link_libraries(tn_engine_assets PUBLIC tn_engine_meshopt)
@@ -1326,7 +1327,9 @@ if(EMSCRIPTEN)
             COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/web-host-abi.mjs
             VERBATIM)
     endif()
-    target_link_options(tn-native-engine-web PRIVATE -Oz --no-entry -sMODULARIZE=1 -sEXPORT_ES6=1
+    # `--emit-symbol-map` writes `<module>.symbols`, the C++ name of each function index. The module itself
+    # carries no names, so without the map a browser profile reads `wasm-function[1234]`.
+    target_link_options(tn-native-engine-web PRIVATE -Oz --no-entry --emit-symbol-map -sMODULARIZE=1 -sEXPORT_ES6=1
         # The whole 32-bit address space: a game the size of Midway (161 MB of GLBs, decoded on the
         # engine side) ran past emscripten's 2 GB default maximum and failed with std::bad_alloc.
         # `worker`: a game can run in a worker on an OffscreenCanvas (PRD-752); without it the glue

@@ -522,8 +522,8 @@ js::JSValueHandle createPannerNodeJS(js::Engine* engine, PannerNode* nodePtr,
 /**
  * Create the bounded BiquadFilterNode surface, which is what `AudioBus`'s `lowpassHz` builds.
  *
- * The low-pass is the only implemented type, and `audio-param.js` makes the setter refuse the other
- * five rather than accept a name and pass the signal through unfiltered.
+ * The low-pass and the two shelves are the implemented types, and `audio-param.js` makes the setter
+ * refuse the others rather than accept a name and pass the signal through unfiltered.
  */
 js::JSValueHandle createBiquadFilterJS(js::Engine* engine, BiquadFilterNode* nodePtr,
                                        js::JSValueHandle contextJS) {
@@ -538,9 +538,11 @@ js::JSValueHandle createBiquadFilterJS(js::Engine* engine, BiquadFilterNode* nod
     );
     auto frequency = audioParamJS(engine, &nodePtr->frequency());
     auto q = audioParamJS(engine, &nodePtr->q());
-    wrapAudioParams(*engine, {frequency, q}, jsNode);
+    auto gain = audioParamJS(engine, &nodePtr->gain());
+    wrapAudioParams(*engine, {frequency, q, gain}, jsNode);
     engine->setProperty(jsNode, "frequency", frequency);
     engine->setProperty(jsNode, "Q", q);
+    engine->setProperty(jsNode, "gain", gain);
     return jsNode;
 }
 

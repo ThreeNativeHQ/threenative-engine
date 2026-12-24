@@ -727,8 +727,12 @@ void V8Game::loadAsset(const v8::FunctionCallbackInfo<v8::Value>& info) {
     if (game.assetBytes_.empty()) {
         std::ifstream file(game.assetPath_, std::ios::binary | std::ios::ate);
         const auto size = file.tellg();
-        if (!file || size <= 0 || size > 512 * 1024 * 1024)
-            return refuse("TN_NATIVE_ASSET_PACKAGE_MISSING: " + game.assetPath_);
+        if (!file || size <= 0) return refuse("TN_NATIVE_ASSET_PACKAGE_MISSING: " + game.assetPath_);
+        // The whole package is held in memory. A game past this needs a mapped file, not a larger number.
+        constexpr std::streamoff kMaxPackageBytes = std::streamoff{2} * 1024 * 1024 * 1024;
+        if (size > kMaxPackageBytes)
+            return refuse("TN_NATIVE_ASSET_PACKAGE_TOO_LARGE: " + game.assetPath_ + " is " + std::to_string(static_cast<long long>(size)) +
+                          " bytes, over the player's " + std::to_string(static_cast<long long>(kMaxPackageBytes)));
         std::vector<uint8_t> bytes(static_cast<size_t>(size));
         file.seekg(0);
         if (!file.read(reinterpret_cast<char*>(bytes.data()), size))
@@ -792,9 +796,11 @@ void V8Game::loadAsset(const v8::FunctionCallbackInfo<v8::Value>& info) {
         std::copy(data.begin(), data.end(), static_cast<uint8_t*>(bytes->Data()));
         value = bytes;
     } else if (kind == "buffer") {
-        // Raw bytes a JS decoder parses (an HDRLoader's .hdr), copied out of the package.
-        if (entry->kind != static_cast<uint16_t>(assets::EntryKind::Buffer))
-            return refuse("TN_NATIVE_ASSET_KIND_MISMATCH: buffer requires a Buffer entry: " + path);
+        // Raw bytes a JS decoder parses (an HDRLoader's .hdr), copied out of the package. A Scene entry
+        // is the model file itself, so a game's own GLTFLoader reads it here as it does over HTTP.
+        if (entry->kind != static_cast<uint16_t>(assets::EntryKind::Buffer) &&
+            entry->kind != static_cast<uint16_t>(assets::EntryKind::Scene))
+            return refuse("TN_NATIVE_ASSET_KIND_MISMATCH: buffer requires a Buffer or Scene entry: " + path);
         auto buffer = v8::ArrayBuffer::New(isolate, data.size());
         if (!data.empty()) std::memcpy(buffer->Data(), data.data(), data.size());
         value = buffer;
@@ -1818,13 +1824,16 @@ bool V8Game::start(const std::string& path, std::string& error) {
             info.GetReturnValue().Set(result);
         }, v8::External::New(isolate_, this)).ToLocalChecked()).Check();
     // TN_PLAYER_CROSSINGS=1: the live per-name crossing counts as JSON, so the bench can diff them per rung.
-    if (flags::read<flags::PlayerCrossings>() != nullptr)
+    // On from here, so a game that never runs a frame (--check-game) and the bundle's own evaluation are counted.
+    if (flags::read<flags::PlayerCrossings>() != nullptr) {
+        tn::abi::crossingHistogramEnable(true);
         ctx->Global()->Set(ctx, v8str(isolate_, "__tnCrossingHistogram"), v8::Function::New(ctx,
             [](const v8::FunctionCallbackInfo<v8::Value>& info) {
                 std::vector<std::pair<std::string, json::Value>> names;
                 for (const auto& [name, count] : tn::abi::crossingHistogram()) names.emplace_back(name, json::Value::makeNumber(double(count)));
                 info.GetReturnValue().Set(v8str(info.GetIsolate(), json::stringify(json::Value::makeObject(std::move(names)))));
             }).ToLocalChecked()).Check();
+    }
     // Core reads TN_FRAME_SPANS from process.env (Perry has one); this host has none, so it sets the
     // flag core's spansRequested() also accepts and both arms emit the same render-window spans.
     if (const char* frameSpans = flags::read<flags::FrameSpans>();
@@ -1957,6 +1966,10 @@ bool V8Game::start(const std::string& path, std::string& error) {
     host->Set(ctx, v8str(isolate_, "log"), v8::Function::New(ctx, &logCallback).ToLocalChecked()).Check();
     auto self = v8::External::New(isolate_, this);
     host->Set(ctx, v8str(isolate_, "loadAsset"), v8::Function::New(ctx, &loadAsset, self).ToLocalChecked()).Check();
+    // BufferGeometry::changes in place: core-three.mjs keeps `geometry.attributes.x` until any geometry changes.
+    static_assert(sizeof(BufferGeometry::changes) == sizeof(uint32_t));
+    host->Set(ctx, v8str(isolate_, "geometryChanges"), v8::Uint32Array::New(v8::ArrayBuffer::New(isolate_,
+        v8::ArrayBuffer::NewBackingStore(&BufferGeometry::changes, sizeof(uint32_t), [](void*, size_t, void*) {}, nullptr)), 0, 1)).Check();
 #if TN_PLAYER_NATIVE_GLTF
     // Only a player with the decoder answers createImageBitmap; without it the facade installs none.
     host->Set(ctx, v8str(isolate_, "decodeImage"), v8::Function::New(ctx, &decodeImage, self).ToLocalChecked()).Check();
@@ -2645,7 +2658,6 @@ int main(int argc, char** argv) {
     // TN_PLAYER_CROSSINGS=1: after the run, the bridge crossings by name, most crossed first (the names sum to
     // the total), for finding which names a frame spends them on.
     const bool histogram = flags::read<flags::PlayerCrossings>() != nullptr;
-    if (histogram) tn::abi::crossingHistogramEnable(true);
     const int status = player::run(configured);
     if (histogram) {
         std::vector<std::pair<std::string, json::Value>> names;

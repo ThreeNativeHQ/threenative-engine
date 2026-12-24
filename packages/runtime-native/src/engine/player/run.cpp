@@ -1311,8 +1311,10 @@ int Session::initialize() {
         const bool withoutView = scene == nullptr || camera == nullptr;
         if (withoutView) {
             if (game.frameWithoutView) game.frameWithoutView();
-            // A loading screen drawn before the world is published is still presented.
-            if (!game.overlay || game.overlay() == 0) {
+            // A loading screen drawn before the world is published is still presented, and so is the web UI:
+            // its start screen stands while the game loads behind it, as on the web.
+            const bool webUi = presenter && game.uiDraw && game.drawOverlay;
+            if (!webUi && (!game.overlay || game.overlay() == 0)) {
                 if (spans) { gameSpan(kHostFrameSpan, 1); gameSpanTiming(0); }
                 renderer->poll();
                 events.drain();

@@ -251,6 +251,8 @@ interface ICommandSlot {
  * @situation cast shadows from streamed instanced trees onto nearby terrain as the player moves
  * @situation shadows shimmer when the camera moves
  * @situation shadow edges, tree lighting or level sharpness change while a third-person camera turns around its hero
+ * @situation shadows are too expensive because every level redraws each frame
+ * @situation TN_VIRTUAL_SHADOW_LADDER
  * @constraint the light must be a DirectionalLight with `castShadow` and a target in the scene
  * @constraint clipExtents are half-widths in world units, finest first, strictly increasing
  * @constraint movers sort themselves: a layer-0 caster whose world matrix, instance matrix or deformation changed draws through the mover maps and leaves the cached levels, and returns to them after `staticAfterFrames` quiet frames; the cache redraws only the region it left

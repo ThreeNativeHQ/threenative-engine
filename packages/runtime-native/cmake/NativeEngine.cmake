@@ -197,6 +197,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_traa_history_swap=traa_history_swap
         native_engine_traa_history_swap_is_bit_identical=traa_history_swap_is_bit_identical
         native_engine_traa_ghosting=traa_ghosting
+        native_engine_traa_mover_over_thin_line=traa_mover_over_thin_line
         native_engine_traa_camera_pan=traa_camera_pan
         native_engine_traa_rejection=traa_rejection
         native_engine_traa_receding_mover=traa_receding_mover
