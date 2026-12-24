@@ -2517,6 +2517,16 @@ int main(int argc, char** argv) {
 #endif
         }
     }
+#if defined(__linux__) && !defined(__ANDROID__)
+    // A package can carry the GStreamer plugins its page's film and sound need, for a system that has
+    // none, in `gstreamer-1.0/` beside `game.js`. The web view's process inherits the path.
+    if (const auto plugins = std::filesystem::absolute(std::filesystem::path(gamePath)).parent_path() / "gstreamer-1.0";
+        std::filesystem::is_directory(plugins)) {
+        const char* set = std::getenv("GST_PLUGIN_PATH_1_0");
+        setenv("GST_PLUGIN_PATH_1_0",
+               (set && set[0] ? plugins.string() + ":" + set : plugins.string()).c_str(), 1);
+    }
+#endif
     if (!checkRequest.empty() && !checkGame)
         return std::fprintf(stderr, "TN_PLAYER_V8_ARGS: --check-request requires --check-game\n"), 2;
 
