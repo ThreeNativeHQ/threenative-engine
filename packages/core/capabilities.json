@@ -9979,7 +9979,8 @@
       "signature": "export function createDistantSmoke(overrides: IDistantSmokeOverrides = { … }",
       "situations": [
         "a smoke column rising on the horizon, far behind trees or hills",
-        "distant smoke from a battlefield, a burning village, a crash site or a wildfire",
+        "smoke from a burning village, a crash site or a wildfire far away",
+        "smoke over a battlefield in the background",
         "smoke from a far chimney, factory or campfire that marks a place on the skyline"
       ],
       "summary": "A tall column of dark smoke on the horizon that billows, leans with the wind and thins out at the top.",

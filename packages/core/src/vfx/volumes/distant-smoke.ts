@@ -233,7 +233,8 @@ export class DistantSmokeEffect extends VolumeEffect {
 /**
  * A tall column of dark smoke on the horizon that billows, leans with the wind and thins out at the top.
  * @situation a smoke column rising on the horizon, far behind trees or hills
- * @situation distant smoke from a battlefield, a burning village, a crash site or a wildfire
+ * @situation smoke from a burning village, a crash site or a wildfire far away
+ * @situation smoke over a battlefield in the background
  * @situation smoke from a far chimney, factory or campfire that marks a place on the skyline
  * @constraint It is one flat card, made to be seen from the ground at half its height away or more. For smoke that the player walks through, use `createSmoke`.
  * @constraint Set its position on the ground: the foot reaches 4% of the height below it, so the ground must hide it.
