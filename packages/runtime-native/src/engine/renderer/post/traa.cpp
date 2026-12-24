@@ -221,6 +221,9 @@ fn catmullRomHistory(uv: vec2<f32>, size: vec2<f32>) -> vec4<f32> {
     var overlay = 0.0;
     var previousFlags = vec2<f32>(0);
     if (upsampling) { previousFlags = textureSampleLevel(previousDynamic, linearSampler, historyUV, 0).rg; }
+    // The edge exemption in `valid` keeps a thin line's history through the depth test, so at full resolution too the mask is
+    // what shows that a mover stood there. One texel, not a filtered fetch: a filtered flag spreads a pixel a frame in a pan.
+    else { previousFlags.r = textureLoad(previousDynamic, vec2<i32>(historyUV * outputSize), 0).r; }
     if (upsampling) {
         // The 3x3 footprint, as the complete-motion test reads it: a transparent rim spans the closest texel's neighbours.
         responsive = transparentRim;
@@ -317,6 +320,23 @@ fn catmullRomHistory(uv: vec2<f32>, size: vec2<f32>) -> vec4<f32> {
         }
     } else {
         current = safeHalfFloat(textureSampleLevel(beauty, linearSampler, input.uv, 0.0));
+        // One raw sample of a line a mover just uncovered is far darker than the accumulated line beside it, and seeds the
+        // history with a dash. UE 5.8.3 widens the current frame's kernel where history is ignored (TemporalAA.usf:2203-2224);
+        // one pixel still lands wholly on a line two pixels wide, so this one reaches two.
+        if (departed) {
+            var sum = vec4<f32>(0);
+            var weights = 0.0;
+            for (var y = -1; y <= 1; y++) {
+                for (var x = -1; x <= 1; x++) {
+                    let delta = (vec2<f32>(f32(x), f32(y)) + u.jitter) * 0.5;
+                    let x2 = clamp(dot(delta, delta), 0.0, 1.0);
+                    let weight = (0.905 * x2 - 1.9) * x2 + 1.0;
+                    sum += safeHalfFloat(textureLoad(beauty, clamp(texel + vec2<i32>(x, y), vec2<i32>(0), vec2<i32>(u.size) - 1), 0)) * weight;
+                    weights += weight;
+                }
+            }
+            current = sum / weights;
+        }
     }
     var old = safeHalfFloat(textureSampleLevel(history, linearSampler, historyUV, 0.0));
     if (upsampling) { old = safeHalfFloat(catmullRomHistory(historyUV, outputSize)); }
