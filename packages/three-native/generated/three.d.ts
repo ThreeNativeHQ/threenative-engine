@@ -1170,6 +1170,7 @@ vertexColors: boolean;
 visible: boolean;
 alphaToCoverage: boolean;
 version: number;
+depthPrepass: boolean;
 
   clone(): this;
 
@@ -1545,6 +1546,7 @@ wireframeLinecap: "round" | "bevel" | "miter";
 wireframeLinejoin: "round" | "bevel" | "miter";
 wireframeLinewidth: number;
 version: number;
+depthPrepass: boolean;
 
   setValues(values?: MeshBasicMaterialParameters): void;
 
@@ -1613,6 +1615,7 @@ maskShadowNode: Node | null;
 alphaToCoverage: boolean;
 version: number;
 aoMapIntensity: number;
+depthPrepass: boolean;
 
   clone(): this;
 
@@ -1706,6 +1709,7 @@ wireframeLinecap: "round" | "bevel" | "miter";
 wireframeLinejoin: "round" | "bevel" | "miter";
 wireframeLinewidth: number;
 version: number;
+depthPrepass: boolean;
 
   setValues(values?: MeshStandardMaterialParameters): void;
 
@@ -1792,6 +1796,7 @@ visible: boolean;
 maskShadowNode: Node | null;
 alphaToCoverage: boolean;
 version: number;
+depthPrepass: boolean;
 
   clone(): this;
 
@@ -1925,6 +1930,7 @@ visible: boolean;
 maskShadowNode: Node | null;
 alphaToCoverage: boolean;
 version: number;
+depthPrepass: boolean;
 
   clone(): this;
 
@@ -2344,6 +2350,7 @@ color: Color;
 map: Texture | null;
 alphaToCoverage: boolean;
 version: number;
+depthPrepass: boolean;
 
   clone(): this;
 
@@ -2856,6 +2863,7 @@ vertexColors: boolean;
 visible: boolean;
 alphaToCoverage: boolean;
 version: number;
+depthPrepass: boolean;
 
   clone(): this;
 
@@ -3641,6 +3649,7 @@ vertexColors: boolean;
 visible: boolean;
 alphaToCoverage: boolean;
 version: number;
+depthPrepass: boolean;
 
   clone(): this;
 
@@ -3695,6 +3704,7 @@ vertexColors: boolean;
 visible: boolean;
 alphaToCoverage: boolean;
 version: number;
+depthPrepass: boolean;
 
   clone(): this;
 

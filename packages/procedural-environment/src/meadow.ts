@@ -266,6 +266,14 @@ class StyleRows {
   }
 }
 
+/**
+ * Near blades and leaves cover each other many times over, so the engine draws their depth first and
+ * shades only the ones in front. Upstream three has no such pass and ignores the flag.
+ */
+function nearFirst<T extends object>(material: T, level: number): T {
+  return level === 0 ? Object.assign(material, { depthPrepass: true }) : material;
+}
+
 /** A blade as (side, row, 0): a strip of `rows` quads closed by one tip triangle. */
 function bladeGeometry(rows: number): BufferGeometry {
   const at: number[] = [];
@@ -394,7 +402,7 @@ export function meadowGrass(options: IMeadowGrassOptions = {}) {
       );
       return [at.xyz, nodes(vec4(finish(lit, at.xyz) as never, 1))];
     });
-    const result = new MeshBasicNodeMaterial({ side: DoubleSide });
+    const result = nearFirst(new MeshBasicNodeMaterial({ side: DoubleSide }), level);
     result.positionNode = position as never;
     const [first, normal, color, detail] = out as [Kernel, Kernel, Kernel, Kernel];
     result.colorNode = (
@@ -748,7 +756,7 @@ export function meadowFoliage(options: IMeadowFoliageOptions) {
       const lit = fn.leafVertex(color, vertex, light, gloss.mul(level === 1 ? 0.8 : 0.18));
       return [at.xyz, nodes(vec4(finish(lit, at.xyz) as never, 1))];
     });
-    const result = new MeshBasicNodeMaterial({ side: DoubleSide });
+    const result = nearFirst(new MeshBasicNodeMaterial({ side: DoubleSide }), level);
     result.positionNode = position as never;
     const [first, normal, along, trait, tone] = out as [Kernel, Kernel, Kernel, Kernel, Kernel];
     if (level === 0) {

@@ -242,6 +242,7 @@ void onDevice(WGPURequestDeviceStatus status, WGPUDevice result, WGPUStringView 
     if (presentationHeld) renderer->deferUncompiledDraws(true);
     renderer->setPresentationRevealed(!presentationHeld);
     configureWebSurface();
+    renderer->drawsCanvas();
     renderer->setOutput(output);
     outputChanged = false;
     if (pendingPost) renderer->setPostGraph(pendingPost);

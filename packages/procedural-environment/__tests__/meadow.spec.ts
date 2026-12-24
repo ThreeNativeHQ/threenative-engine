@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { Color, Group } from "three";
+import { float, mat4, uint, vec4 } from "three/tsl";
 import { describe, expect, it } from "vitest";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { proceduralEnvironmentSource } from "../src/asset-library.js";
@@ -27,6 +28,16 @@ const pack = (style: Parameters<typeof packMeadowStyle>[0]): Float32Array => {
   return out;
 };
 const row = (rows: Float32Array, at: number): number[] => [...rows.subarray(at * 4, at * 4 + 4)];
+
+describe("meadow draws", () => {
+  it("asks for the depth prepass on near blades only: farther rungs cost more than they save", () => {
+    const view = { clip: mat4(), eye: vec4(0), height: float(1), pixels: float(1) };
+    const asked = meadowGrass().groups.map(
+      (group) => "depthPrepass" in group.material(() => uint(0) as never, view as never),
+    );
+    expect(asked).toEqual([true, false, false, false]);
+  });
+});
 
 describe("meadow styles", () => {
   it("packs the reference meadow when nothing is asked", () => {

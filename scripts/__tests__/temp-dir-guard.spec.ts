@@ -134,6 +134,11 @@ const allowedProductionCreators = new Map<string, string>([
   ["scripts/bake-floor-assets.ts", "The forest-floor bake removes its scratch in finally."],
   ["scripts/verify-forest-playtest.ts", "The forest proof gate removes its root in finally."],
   ["scripts/verify-golden-path.ts", "The production golden-path gate removes roots in finally."],
+  ["scripts/lib/cook-model.ts", "The library seeder removes its cook folder in finally."],
+  [
+    "packages/runtime-native/tests/physics-web-parity.node.mjs",
+    "The standalone node:test parity run removes its scratch folder in finally.",
+  ],
   ["scripts/verify-one-template.ts", "The production template gate owns its cleanup."],
   [
     "scripts/engine-page-gate.ts",

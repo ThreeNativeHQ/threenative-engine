@@ -1626,6 +1626,7 @@ void V8Game::initialize(Renderer& renderer) {
     renderer_ = &renderer;
     renderer.setPresentationRevealed(!presentationHeld_);
     if (gpuTimerWanted_) renderer.setGpuTimer(true);
+    renderer.drawsCanvas();
     renderer.setOutput(output_);
     outputChanged_ = false;
     if (post_) renderer.setPostGraph(post_);

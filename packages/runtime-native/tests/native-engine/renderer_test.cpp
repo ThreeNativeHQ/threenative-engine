@@ -2190,7 +2190,7 @@ void siblingReadsTheLiveScene() {
     const auto sceneRead = [&](float scene) {
         paint.color = {scene, scene, scene};
         main.render({&wall, 1}, flat, LightState{}, {0, 0, 0, 1});
-        target->setSourceAttachments(main.sceneColorView(), main.sceneDepthView());
+        target->setSourceAttachments(main);
         target->render({&mirror, 1}, flat, LightState{}, {0, 0, 0, 1});
         const auto pixels = read(*target, events);
         CHECK(pixels.size() == 8 * 8 * 4);
@@ -2202,6 +2202,99 @@ void siblingReadsTheLiveScene() {
     std::fprintf(stderr, "TN_DEBUG scene read by the target: %d (0.2), %d (0.6)\n", before, after);
     CHECK(std::abs(before - 51) <= 2);
     CHECK(std::abs(after - 153) <= 2);
+}
+
+// PRD-1031: the renderer that draws the game's canvas skips what a frame does not use. An output step that changes nothing
+// costs no 16-bit target and no pass, an unread depth is not resolved, and every picture equals the plain renderer's.
+void canvasFrame() {
+    namespace g = shader::graph;
+    mystral::webgpu::Context context;
+    CHECK(context.initializeHeadless());
+    CHECK(rendersPixels(context));
+    if (!rendersPixels(context)) return;
+    EventQueue events;
+    const auto board = plane(1.2f, 1.2f);
+    shader::StandardMaterial paint, copy;
+    paint.color = {0.2f, 0.5f, 0.9f};
+    shader::MaterialNodes wallNodes, mirrorNodes;
+    DrawItem wall;
+    wall.key = wall.id = 1; wall.kind = MaterialKind::Basic; wall.nodes = &wallNodes;
+    wall.positions = &board->positions; wall.indices = &board->indices; wall.material = &paint;
+    const double c = std::cos(0.3), s = std::sin(0.3);  // turned, so its edges need the resolve
+    wall.matrixWorld = {c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0.25, 1};
+    CameraState flat;
+    flat.projectionMatrix = flat.matrixWorld = flat.matrixWorldInverse = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    const auto make = [&](bool canvas) {
+        auto r = std::make_unique<Renderer>(context.getInstance(), context.getDevice(), context.getQueue(), events);
+        r->setSize(32, 32);
+        r->setSampleCount(4);
+        if (canvas) r->drawsCanvas();
+        return r;
+    };
+    const auto present = [&](Renderer& r, WGPUTextureFormat format) {
+        const Handle target = r.gpu().createTexture(32, 32, format, WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc);
+        WGPUTextureView view = wgpuTextureCreateView(r.gpu().texture(target), nullptr);
+        r.presentNext(view, format);
+        r.render({&wall, 1}, flat, LightState{}, {0.1, 0.1, 0.1, 1});
+        std::vector<uint8_t> out;
+        bool done = false;
+        r.gpu().readTexture(target, [&](GpuStatus, std::vector<uint8_t> px) { out = std::move(px); done = true; });
+        for (int i = 0; i < 4000 && !done; ++i) {
+            r.poll();
+            events.drain();
+            if (!done) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        wgpuTextureViewRelease(view);
+        r.gpu().destroy(target);
+        return out;
+    };
+    const auto near = [](const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+        if (a.size() != 32 * 32 * 4 || a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i)
+            if (std::abs(int(a[i]) - int(b[i])) > 1) return false;
+        return true;
+    };
+    struct Look { OutputState output; WGPUTextureFormat surface; bool eightBit; uint64_t outputPasses; };
+    const OutputState plain{std::nullopt, 1, false}, filmic{shader::ToneMapping::ACESFilmic, 1, true};
+    const auto canvas = make(true), whole = make(false);
+    // The last row returns to the first: a game may switch tone mapping on and off while it runs.
+    for (const Look& look : {Look{plain, WGPUTextureFormat_RGBA8Unorm, true, 0}, Look{plain, WGPUTextureFormat_BGRA8Unorm, true, 1},
+                             Look{filmic, WGPUTextureFormat_RGBA8Unorm, false, 1}, Look{plain, WGPUTextureFormat_RGBA8Unorm, true, 0}}) {
+        canvas->setOutput(look.output);
+        whole->setOutput(look.output);
+        const auto expected = present(*whole, look.surface);
+        const uint64_t passes = outputPassesRecorded();
+        const auto actual = present(*canvas, look.surface);
+        CHECK(outputPassesRecorded() - passes == look.outputPasses);
+        CHECK((canvas->sceneFormat() == WGPUTextureFormat_RGBA8Unorm) == look.eightBit);
+        CHECK(whole->sceneFormat() == WGPUTextureFormat_RGBA16Float);
+        CHECK(near(actual, expected));
+        // Unpresented, the readable frame is whole too.
+        canvas->render({&wall, 1}, flat, LightState{}, {0.1, 0.1, 0.1, 1});
+        whole->render({&wall, 1}, flat, LightState{}, {0.1, 0.1, 0.1, 1});
+        CHECK(near(read(*canvas, events), read(*whole, events)));
+    }
+    // A target that samples the canvas depth gets this frame's, on the first ask and after the scene moves.
+    DrawItem mirror = wall;
+    mirror.key = mirror.id = 2; mirror.material = &copy; mirror.nodes = &mirrorNodes;
+    const auto depth = g::texture("depth", g::screenUV());
+    mirrorNodes.fragmentNode = g::vec4({g::swizzle(depth, "x"), g::swizzle(depth, "x"), g::swizzle(depth, "x"), g::float_(1)});
+    const auto target = canvas->sibling();
+    target->setSize(8, 8);
+    target->setOutput(plain);
+    target->setPostSource(canvas.get());
+    const auto depthRead = [&](double z) {
+        wall.matrixWorld[14] = z;
+        present(*canvas, WGPUTextureFormat_RGBA8Unorm);
+        target->setSourceAttachments(*canvas);
+        target->render({&mirror, 1}, flat, LightState{}, {0, 0, 0, 1});
+        const auto pixels = read(*target, events);
+        return pixels.size() == 8 * 8 * 4 ? int(pixels[(4 * 8 + 4) * 4]) : -1;
+    };
+    const int first = depthRead(0.25), second = depthRead(0.75);
+    std::fprintf(stderr, "TN_DEBUG canvas depth read: %d (0.25), %d (0.75)\n", first, second);
+    CHECK(std::abs(first - 64) <= 2);
+    CHECK(std::abs(second - 191) <= 2);
 }
 
 // Bars across the view at z = -1, 2 px of white in each 4 px. A busy neighbourhood is where a stale colour hides from the
@@ -5661,6 +5754,7 @@ TN_TEST_MAIN({"history_depth_rows", historyDepthRows}, {"raw_target_scene_only",
              {"traa_history_swap", traaHistorySwap},
              {"traa_history_swap_is_bit_identical", traaHistorySwapIsBitIdentical},
              {"sibling_reads_the_live_scene", siblingReadsTheLiveScene},
+             {"canvas_frame", canvasFrame},
              {"traa_ghosting", traaGhosting}, {"traa_mover_over_thin_line", traaMoverOverThinLine},
              {"traa_camera_pan", traaCameraPan},
              {"traa_rejection", traaRejection},

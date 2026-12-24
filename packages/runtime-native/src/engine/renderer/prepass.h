@@ -49,10 +49,9 @@ inline bool prepassMaskedEligible(const DrawItem& item) {
  *  rocks and instanced trunks reject occluded masked foliage and avoid scene overdraw, while trivial untextured
  *  single meshes and unlit Basic draws skip prepass to avoid double pipeline compiles and draws. */
 inline bool prepassSolidEligible(const DrawItem& item) {
-    if (!prepassBaseEligible(item) || prepassMaskedEligible(item) || item.kind == MaterialKind::Basic ||
-        item.nodes->fragmentNode) {
-        return false;
-    }
+    if (!prepassBaseEligible(item) || prepassMaskedEligible(item)) return false;
+    if (item.material->depthPrepass) return true;
+    if (item.kind == MaterialKind::Basic || item.nodes->fragmentNode) return false;
     for (const Texture* pbr : item.pbrMaps) {
         if (pbr != nullptr) return true;
     }
