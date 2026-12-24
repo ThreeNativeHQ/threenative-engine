@@ -571,6 +571,13 @@ function announceProfile(config: IResolvedThreeNativeConfig): void {
 
 /** The one UI entry every target mounts. Convention, not configuration. */
 const UI_ENTRY = path.join("src", "ui", "main.tsx");
+
+/** What a project with no UI entry loses. One text for the web build, the native build and doctor. */
+export const UI_ENTRY_MISSING =
+  "TN_UI_ENTRY_MISSING: src/ui/main.tsx does not exist, so this game shows its menu and HUD on web only. A native build has no page to load for them.";
+export const UI_ENTRY_FIX =
+  'Move the UI to src/ui/ and mount it from src/ui/main.tsx, as every kit does (agent-docs/references/webview-ui.md), or set ui.renderer to "native" for a UI drawn in the scene.';
+
 /**
  * The generated entry page, written into the Vite root rather than under `.threenative/build/`.
  *
@@ -603,9 +610,7 @@ export async function buildUi(cwd: string, config: IResolvedThreeNativeConfig): 
   try {
     if (!(await stat(entry)).isFile()) throw new Error("not a file");
   } catch {
-    throw new Error(
-      `TN_UI_ENTRY_MISSING: ui.renderer is "${config.ui.renderer}" but ${UI_ENTRY} does not exist. It is the entry every platform's web view loads, and the file the native-css renderer imports its stylesheet from; create it, or set ui.renderer to "native".`,
-    );
+    throw new Error(`${UI_ENTRY_MISSING} ui.renderer is "${config.ui.renderer}". ${UI_ENTRY_FIX}`);
   }
   const buildRoot = path.join(cwd, ".threenative", "build");
   await mkdir(buildRoot, { recursive: true });
@@ -1129,6 +1134,9 @@ export async function buildWeb(
 ): Promise<void> {
   const config = await loadConfig(cwd, { target: "web", profile });
   announceProfile(config);
+  // The web build works without the entry, so it only warns. The native build refuses.
+  if (config.ui.renderer !== "native" && !existsSync(path.join(cwd, UI_ENTRY)))
+    process.stderr.write(`${UI_ENTRY_MISSING} ${UI_ENTRY_FIX}\n`);
   // The Wasm engine decodes Meshopt and KTX2 (web-engine.ts, PRD-861, PRD-867).
   await compileAssets({
     config: config.assets,

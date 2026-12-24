@@ -22,7 +22,12 @@ import { installCommandFor, resolveBlender } from "@threenative/blender-bridge/b
 
 import { MCP_HOSTS } from "../../core/mcp/install.mjs";
 import { CORE_VERSION } from "../../core/src/version.js";
-import { enginePlayerSupportsWebUi, resolveRuntimeAssetCapabilities } from "./build.js";
+import {
+  UI_ENTRY_FIX,
+  UI_ENTRY_MISSING,
+  enginePlayerSupportsWebUi,
+  resolveRuntimeAssetCapabilities,
+} from "./build.js";
 import { loadConfig } from "./config.js";
 import { type IAuthoringLayerStatus, authoringLayerStatus } from "./index.js";
 import {
@@ -1389,6 +1394,25 @@ function nativeEntryCheck(snapshot: IProjectSnapshot): IDoctorCheck {
   return { detail: `${entry} default-exports a game`, name: "native entry", status: "ok" };
 }
 
+/** A web-only project is healthy without the entry, so this only warns until a native target is named. */
+function uiEntryCheck(snapshot: IProjectSnapshot, target?: DoctorTarget): IDoctorCheck {
+  const renderer = record(record(snapshot.config)?.ui)?.renderer ?? "web";
+  if (renderer === "native")
+    return {
+      detail: "the scene draws the UI (ui.renderer: native)",
+      name: "ui entry",
+      status: "ok",
+    };
+  if (snapshot.files.has("src/ui/main.tsx"))
+    return { detail: "src/ui/main.tsx is the UI on every target", name: "ui entry", status: "ok" };
+  return {
+    detail: UI_ENTRY_MISSING,
+    fix: UI_ENTRY_FIX,
+    name: "ui entry",
+    status: target === undefined || target === "web" ? "warn" : "fail",
+  };
+}
+
 interface IInstallStatus {
   readonly key?: unknown;
   readonly ok?: unknown;
@@ -2254,6 +2278,8 @@ function requestedBuildBlockers(
   // `buildable — android` on a supported JDK while the build it predicted cannot start at all.
   const nativeEntry = nativeEntryCheck(snapshot);
   if (nativeEntry.status === "fail") blockers.push(nativeEntry.detail);
+  const uiEntry = uiEntryCheck(snapshot, request.target);
+  if (uiEntry.status === "fail") blockers.push(uiEntry.detail);
   if (request.target === "desktop") {
     // The phase names overlay capability among the prerequisites that must prevent a buildable
     // result. A desktop game whose overlay cannot start is not a desktop build that works.
@@ -2611,6 +2637,7 @@ export function diagnoseProject(
     ...dependencyChecks(snapshot),
     projectConfigCheck(snapshot),
     nativeEntryCheck(snapshot),
+    uiEntryCheck(snapshot, options.target),
     ...(pinnedManifest === undefined ? [] : [pinnedManifest]),
     nativeRuntime,
     assetPipelineCheck(snapshot),
