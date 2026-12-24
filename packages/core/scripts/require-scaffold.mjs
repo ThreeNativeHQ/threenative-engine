@@ -41,7 +41,9 @@ function isWithin(directory, root) {
 /** A production install leaves the dev dependency out, and it ships a game that is already made. */
 function omitsDev(environment) {
   return (
-    environment.NODE_ENV === "production" || /\bdev\b/u.test(environment.npm_config_omit ?? "")
+    environment.NODE_ENV === "production" ||
+    environment.npm_config_production === "true" || // pnpm install --prod
+    /\bdev\b/u.test(environment.npm_config_omit ?? "")
   );
 }
 
@@ -52,9 +54,14 @@ function omitsDev(environment) {
 function isScaffolded(root) {
   const store = path.join(root, "node_modules", ".pnpm");
   return (
-    existsSync(path.join(root, "node_modules", "create-threenative")) ||
+    // The folders too: npm writes package.json after the install scripts of a first install.
+    ["create-threenative", "@threenative/backend"].some((name) =>
+      existsSync(path.join(root, "node_modules", name)),
+    ) ||
     (existsSync(store) &&
-      readdirSync(store).some((entry) => entry.startsWith("create-threenative@"))) ||
+      readdirSync(store).some((entry) =>
+        /^(?:create-threenative|@threenative\+backend)@/u.test(entry),
+      )) ||
     MANIFESTS.some((name) => {
       const file = path.join(root, name);
       return (

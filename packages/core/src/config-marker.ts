@@ -1,3 +1,5 @@
+import { hostDocument } from "./platform.js";
+
 /**
  * The init record a game needs before it starts (owner, 2026-12-15: "game shouldnt even start if it
  * doesnt have this threenative.config.ts").
@@ -63,7 +65,7 @@ export function assertThreeNativeInit(): IThreeNativeInit {
   // (see `game-dev-tools.ts`).
   if (
     route === "standalone" &&
-    typeof document !== "undefined" &&
+    hostDocument() !== undefined &&
     (import.meta as ImportMeta & { env?: Record<"MODE", string | undefined> }).env?.MODE !==
       undefined
   )

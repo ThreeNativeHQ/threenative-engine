@@ -1200,7 +1200,7 @@ export async function assertScaffoldedGame(
 }
 
 const NO_KIT =
-  'no stamp, kit.json or kit router title names a kit; write {"kit": "<kit>"} to .threenative/agent-files.json';
+  "no stamp, kit.json or kit router title names a kit; restore .threenative/agent-files.json from Git, or run `npx -y create-threenative@latest my-game` and move this game's src/, public/ and assets/ into it";
 
 /** The one command that moves create-threenative and the engine packages to one release. */
 const ENGINE_PAIR_UPGRADE = "pnpm up --latest create-threenative @threenative/*";
@@ -1265,6 +1265,10 @@ export async function fixAuthoringLayer(
   options: { readonly force: boolean },
   root = templateRoot(),
 ): Promise<IAuthoringLayerFix> {
+  // The layer it writes is what marks a scaffolded game, so a hand-wired one would pass after this.
+  await assertScaffoldedGame(game, {
+    installed: root.split(path.sep).includes("node_modules"),
+  });
   // Before any write: a layer rendered for another release is a layer that does not run.
   await assertEnginePair(game);
   assertMcpShims(game);

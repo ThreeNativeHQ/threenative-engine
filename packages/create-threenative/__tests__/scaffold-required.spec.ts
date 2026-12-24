@@ -1,9 +1,16 @@
+import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { resolveConfig } from "vite";
 import { describe, expect, it, vi } from "vitest";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
-import { assertScaffoldedGame, createProject, templateRoot } from "../src/index.js";
+import {
+  assertScaffoldedGame,
+  authoringLayerStatus,
+  createProject,
+  fixAuthoringLayer,
+  templateRoot,
+} from "../src/index.js";
 import { threenative } from "../src/kit-plugins.js";
 
 const game = async (files: Record<string, string> = {}): Promise<string> => {
@@ -95,5 +102,17 @@ describe("a game that create-threenative did not make", () => {
     await start();
     expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
+  });
+
+  it("is not turned into a kit by doctor --fix, and doctor does not say how to pose as one", async () => {
+    const root = await game({ ...handWired, "AGENTS.md": "# Crystal platformer\n" });
+    const templates = path.join(root, "node_modules/create-threenative/templates");
+    await expect(fixAuthoringLayer(root, { force: true }, templates)).rejects.toThrow(
+      /^TN_SCAFFOLD_REQUIRED/u,
+    );
+    expect(existsSync(path.join(root, ".agents"))).toBe(false);
+    const { problem } = await authoringLayerStatus(await game(handWired));
+    expect(problem).toContain("npx -y create-threenative@latest");
+    expect(problem).not.toContain('{"kit"');
   });
 });

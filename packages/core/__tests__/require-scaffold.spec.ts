@@ -72,18 +72,27 @@ describe("requireScaffold", () => {
       "a server or test client",
       { "package.json": JSON.stringify({ dependencies: { "@threenative/backend": "0.2.0" } }) },
     ],
+    [
+      "a first `npm i` of a server, before npm writes package.json",
+      { "node_modules/@threenative/backend/package.json": "{}" },
+    ],
+    [
+      "a server in the pnpm store",
+      { "node_modules/.pnpm/@threenative+backend@0.2.0/x": "", "package.json": "{}" },
+    ],
   ])("accepts %s", (_name, files) => {
     const { core, root } = installed(files);
     expect(() => requireScaffold({ INIT_CWD: root }, core)).not.toThrow();
   });
 
-  it.each([{ npm_config_omit: "dev" }, { NODE_ENV: "production" }])(
-    "accepts a production install with no lockfile, %j",
-    (environment) => {
-      const { core, root } = installed({ "package.json": '{"workspaces":["apps/*"]}' });
-      expect(() => requireScaffold({ INIT_CWD: root, ...environment }, core)).not.toThrow();
-    },
-  );
+  it.each([
+    { npm_config_omit: "dev" },
+    { NODE_ENV: "production" },
+    { npm_config_production: "true" },
+  ])("accepts a production install with no lockfile, %j", (environment) => {
+    const { core, root } = installed({ "package.json": '{"workspaces":["apps/*"]}' });
+    expect(() => requireScaffold({ INIT_CWD: root, ...environment }, core)).not.toThrow();
+  });
 
   it("accepts npx and global installs, which do not install into the caller's folder", () => {
     const { core } = installed();
