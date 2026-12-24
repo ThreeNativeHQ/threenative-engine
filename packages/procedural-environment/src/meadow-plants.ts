@@ -584,7 +584,11 @@ function packLists(leaves: readonly ILeaf[], stems: readonly Piece[], scale: num
     ...leaves.map(({ at, size }) => [...at, size]),
     ...stems.flatMap((piece) => [piece.slice(0, 4), piece.slice(4, 8)]),
   ].map((place) => place.map((value) => value * scale));
-  const low = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY];
+  const low: [number, number, number] = [
+    Number.POSITIVE_INFINITY,
+    Number.POSITIVE_INFINITY,
+    Number.POSITIVE_INFINITY,
+  ];
   let [span, reach] = [0, 0];
   for (const place of places)
     for (let k = 0; k < 3; k += 1) low[k] = Math.min(low[k] as number, place[k] as number);
@@ -611,7 +615,7 @@ function packLists(leaves: readonly ILeaf[], stems: readonly Piece[], scale: num
   let binary = "";
   for (const byte of new Uint8Array(words.buffer)) binary += String.fromCharCode(byte);
   return {
-    grid: [...(low as unknown as XYZ), span, reach],
+    grid: [...low, span, reach],
     leafCount: leaves.length,
     lists: btoa(binary),
   };

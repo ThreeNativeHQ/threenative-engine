@@ -642,7 +642,7 @@ const stemShape = (): BufferGeometry =>
  * Realistic bushes and trees for `LeafFoliage3D`, read from `bakeMeadowPlant` GLBs: every leaf is
  * real geometry with midrib and veins, light through it, shade inside the crown and wind.
  *
- * @situation realistic bushes, hedges or a tree line whose every leaf is geometry, with no leaf cards
+ * @situation realistic bushes, hedges or a treeline whose every leaf is geometry, with no leaf cards
  * @situation autumn, blossom, bare winter or alien trees and bushes from one model, changed while the game runs
  * @situation shrubs and trees that stand in the same wind, light and shade as `meadowGrass`
  * @requires npm i -D @threenative/procedural-environment

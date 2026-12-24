@@ -1667,7 +1667,7 @@ export type {
 /**
  * Draw bushes and trees leaf by leaf on the GPU: thousands of plants in four draw calls
  * @situation many bushes, shrubs or trees with real leaves, close up and out to the horizon
- * @situation a tree line, hedge or undergrowth that costs too many draw calls or triangles
+ * @situation a treeline, hedge or undergrowth that costs too many draw calls or triangles
  * @situation tree and bush shade on grass and ground without a shadow map
  * @constraint add it with `ctx.add`: it dispatches and culls itself every rendered frame, with no `update` call
  * @constraint WebGPU only, on the browser and the native host

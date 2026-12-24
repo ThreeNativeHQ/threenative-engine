@@ -5218,7 +5218,7 @@
       "signature": "export class LeafFoliage3D extends GpuScatter { … }",
       "situations": [
         "many bushes, shrubs or trees with real leaves, close up and out to the horizon",
-        "a tree line, hedge or undergrowth that costs too many draw calls or triangles",
+        "a treeline, hedge or undergrowth that costs too many draw calls or triangles",
         "tree and bush shade on grass and ground without a shadow map"
       ],
       "summary": "Draw bushes and trees leaf by leaf on the GPU: thousands of plants in four draw calls",
@@ -17544,7 +17544,7 @@
       ],
       "signature": "export function meadowFoliage(options: IMeadowFoliageOptions) { … }",
       "situations": [
-        "realistic bushes, hedges or a tree line whose every leaf is geometry, with no leaf cards",
+        "realistic bushes, hedges or a treeline whose every leaf is geometry, with no leaf cards",
         "autumn, blossom, bare winter or alien trees and bushes from one model, changed while the game runs",
         "shrubs and trees that stand in the same wind, light and shade as `meadowGrass`"
       ],
