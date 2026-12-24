@@ -78,4 +78,69 @@ describe("GroundSnap", () => {
 
     expect(snap.audit()).toBeCloseTo(0, 6);
   });
+
+  it("grounds a crowd as one apply per character does, on plain three.js", () => {
+    const crowd = [0.75, -1, 2].map((y) => {
+      const { root, mesh } = model();
+      root.position.y = y;
+      return {
+        snap: new GroundSnap(root, { meshes: [mesh] }),
+        group: root,
+        surfaceY: 0.25,
+        dt: 0.1,
+      };
+    });
+
+    GroundSnap.applyAll(crowd);
+
+    for (const { snap, group } of crowd) {
+      expect(snap.clearance).toBeCloseTo(0, 6);
+      expect(group.position.y).toBeCloseTo(-0.25, 6);
+    }
+  });
+
+  it("grounds a crowd in one engine call, and moves nobody when one request is wrong", () => {
+    const calls: { groups: readonly unknown[]; values: readonly number[] }[] = [];
+    const hooks = {
+      __tnSphereBoundsAttach: () => {},
+      __tnSphereBounds: () => [],
+      __tnSphereBoundsBuild: () => 0.125,
+      __tnGroundSnapApply: () => {
+        throw new Error("one call per character");
+      },
+      __tnGroundSnapApplyAll: (
+        models: readonly unknown[],
+        groups: readonly unknown[],
+        values: readonly number[],
+      ) => {
+        calls.push({ groups, values });
+        return models.map((_, index) => (index === 1 ? Number.NaN : index));
+      },
+    };
+    const crowd = [1, 2, 3].map((surfaceY) => {
+      const root = Object.assign(model().root, hooks);
+      return {
+        snap: new GroundSnap(root, { enabled: surfaceY !== 3 }),
+        group: root,
+        surfaceY,
+        dt: 0.5,
+      };
+    });
+
+    GroundSnap.applyAll(crowd);
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.groups).toEqual(crowd.map(({ group }) => group));
+    expect(calls[0]?.values).toEqual([
+      1, 0.5, -1, 1, 0.125, 2, 0.5, -1, 1, 0.125, 3, 0.5, -1, 0, 0.125,
+    ]);
+    expect(crowd.map(({ snap }) => snap.clearance)).toEqual([0, null, 2]);
+
+    const [first] = crowd;
+    if (first === undefined) throw new Error("no crowd");
+    expect(() => GroundSnap.applyAll([first, { ...first, dt: -1 }])).toThrow(/dt must be finite/u);
+    expect(calls).toHaveLength(1);
+    GroundSnap.applyAll([]);
+    expect(calls).toHaveLength(1);
+  });
 });

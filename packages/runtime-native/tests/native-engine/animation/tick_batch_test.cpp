@@ -299,6 +299,67 @@ void pose_mixers() {
     JobPool::resetShared(JobPool::defaultWorkers());
 }
 
+// The batch steps its mixers on the job pool, with the result of one batch per rig: same poses, rates, statuses and
+// banks to the last bit, over rigs that hold, loop, finish and change rate.
+void tick_batch_parallel() {
+    JobPool::resetShared(3);
+    constexpr int kRigs = 40;
+    const auto crowd = [] {
+        std::vector<std::unique_ptr<Rig>> rigs;
+        for (int i = 0; i < kRigs; i++) {
+            rigs.push_back(std::make_unique<Rig>(4 + 0.3 * i));
+            if (i % 7 == 0) rigs.back()->action->loop = Loop::Once;
+        }
+        return rigs;
+    };
+    const auto single = crowd(), batched = crowd();
+    std::vector<const AnimationAction*> finished;
+    for (const auto& rig : batched)
+        rig->mixer->addEventListener("finished", [](const MixerEvent& event, void* context) {
+            CHECK(!JobPool::inJob());
+            static_cast<std::vector<const AnimationAction*>*>(context)->push_back(event.action);
+        }, &finished);
+    TickBatch batch;
+    std::vector<TickStatus> one, all;
+    for (int frame = 0; frame < 200; frame++) {
+        std::vector<TickRig> ticks;
+        std::vector<TickStatus> expected;
+        for (int i = 0; i < kRigs; i++) {
+            place(*single[i], 0.11 * frame + 0.01 * i);
+            place(*batched[i], 0.11 * frame + 0.01 * i);
+            TickRig alone = single[i]->tick(1.0 / 60), tick = batched[i]->tick(1.0 / 60);
+            alone.stepMixer = tick.stepMixer = i % 4 != 1 || frame % 4 == i % 3;  // some rigs hold
+            CHECK(!batch.run({alone}, one));
+            expected.push_back(one[0]);
+            ticks.push_back(tick);
+        }
+        CHECK(batch.run(ticks, all));
+        for (int i = 0; i < kRigs; i++) {
+            const AnimationMixer &a = *single[i]->mixer, &b = *batched[i]->mixer;
+            CHECK(all[i].finished == expected[i].finished && all[i].changed == expected[i].changed &&
+                  all[i].strideRate == expected[i].strideRate && all[i].groundSpeed == expected[i].groundSpeed);
+            CHECK(single[i]->body->position.x == batched[i]->body->position.x && a.time == b.time &&
+                  a.stridePending == b.stridePending && a.strideElapsed == b.strideElapsed &&
+                  single[i]->action->time == batched[i]->action->time &&
+                  single[i]->action->timeScale == batched[i]->action->timeScale);
+            single[i]->rateOwned = batched[i]->rateOwned = true;
+        }
+    }
+    // Every once-clip ended, each heard on the calling thread.
+    CHECK(finished.size() == std::size_t((kRigs + 6) / 7));
+
+    // A mixer given twice, and a body measured under a rig that another step poses, keep one rig after the other.
+    std::vector<TickRig> ticks;
+    for (const auto& rig : batched) ticks.push_back(rig->tick(1.0 / 60));
+    ticks.push_back(ticks.front());
+    CHECK(!batch.run(ticks, all));
+    ticks.pop_back();
+    CHECK(batch.run(ticks, all));
+    batched[0]->body->add(*batched[1]->root);
+    CHECK(!batch.run(ticks, all));
+    JobPool::resetShared(JobPool::defaultWorkers());
+}
+
 // PRD-875 Phase 1: `animationTickMicros` is published, and only under debug. This drives the real
 // `tn_anim_tick`, so the measured region is the one `abi/abi.cpp` wraps around `animBatch.run`.
 void animationTickMicrosCounted() {
@@ -353,7 +414,8 @@ void animationTickMicrosCounted() {
 
 }  // namespace
 
-TN_TEST_MAIN({"tick_batch", tick_batch}, {"pose_mixers", pose_mixers}, {"stride_rate", stride_rate}, {"clip_change_keeps_body", clip_change_keeps_body},
+TN_TEST_MAIN({"tick_batch", tick_batch}, {"tick_batch_parallel", tick_batch_parallel}, {"pose_mixers", pose_mixers},
+             {"stride_rate", stride_rate}, {"clip_change_keeps_body", clip_change_keeps_body},
              {"held_tick_measures_only", held_tick_measures_only},
              {"grouped_step_integrates", grouped_step_integrates}, {"game_rate_kept", game_rate_kept},
              {"animation_tick_micros_counted", animationTickMicrosCounted})

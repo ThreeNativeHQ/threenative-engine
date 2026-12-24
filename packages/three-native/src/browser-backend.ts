@@ -529,7 +529,7 @@ export function defineBrowserClasses(
   let scheduling = new WeakMap<object, unknown>();
   // Object3D methods that move only the transform: the mirrored labels and numbers stay.
   const transformOnly =
-    /^(updateMatrix|updateMatrixWorld|updateWorldMatrix|lookAt|rotate(X|Y|Z|OnAxis|OnWorldAxis)|translate(X|Y|Z|OnAxis)|apply(Matrix4|Quaternion)|setRotationFrom\w+|localToWorld|worldToLocal|updateProjectionMatrix|__tnGroundSnapApply|__tnBillboardFace)$/u;
+    /^(updateMatrix|updateMatrixWorld|updateWorldMatrix|lookAt|rotate(X|Y|Z|OnAxis|OnWorldAxis)|translate(X|Y|Z|OnAxis)|apply(Matrix4|Quaternion)|setRotationFrom\w+|localToWorld|worldToLocal|updateProjectionMatrix|__tnGroundSnapApply(All)?|__tnBillboardFace)$/u;
   // A frustum the game sets from a matrix is computed in JS too, and answers for spheres, boxes and points there: a
   // game asks once per object per frame. Whatever else can move its planes hands the question back to the engine.
   const keepPlanes = (prototype: Record<string, unknown>) => {

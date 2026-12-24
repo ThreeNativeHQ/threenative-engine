@@ -1,7 +1,7 @@
 import { AttachedBindMode, Box3, type Object3D, Quaternion, Vector3 } from "three";
 import type { Mesh, SkinnedMesh } from "three";
 import { flushAnimationTicks } from "./animation-batch.js";
-import { sphereBoundsHook } from "./engine-hooks.js";
+import { type ISphereBoundsHooks, sphereBoundsHook } from "./engine-hooks.js";
 
 /**
  * Brings every attached-mode skinned mesh under `root` to the bind state the renderer would give it.
@@ -446,24 +446,12 @@ function findNativeEnvelope(
   return undefined;
 }
 
-/**
- * Single-call GroundSnap execution on the owned engine (`__tnGroundSnapApply`), building/attaching
- * the envelope natively (`__tnSphereBoundsBuild`) when supported so GPU skinning is never exposed.
- * Returns `undefined` when the hook is absent (plain three.js or JS-only mocks), so `GroundSnap`
- * falls back to `posedBounds` + JS world correction.
- */
-export function groundSnapApplyNative(
+/** Hands `root`'s envelope to the engine when it is not the one held, and answers the envelope's Y bias. */
+function attachEnvelope(
   root: Object3D,
   meshes: readonly Object3D[] | undefined,
-  group: Object3D,
-  surfaceY: number,
-  dt: number,
-  maxRate: number | undefined,
-  enabled: boolean,
-): number | null | undefined {
-  const hook = sphereBoundsHook(root);
-  if (hook?.groundSnapApply === undefined) return undefined;
-  flushAnimationTicks();
+  hook: ISphereBoundsHooks,
+): number {
   if (hook.buildEnvelope !== undefined && (meshes === undefined || meshes.length > 0)) {
     const selection = meshes === undefined ? "default" : "explicit";
     let entry = findNativeEnvelope(root, selection, meshes);
@@ -488,18 +476,7 @@ export function groundSnapApplyNative(
         entry = undefined;
       }
     }
-    if (entry !== undefined) {
-      const clearance = hook.groundSnapApply.call(
-        root,
-        group,
-        surfaceY,
-        dt,
-        maxRate ?? -1,
-        enabled,
-        entry.biasY,
-      );
-      return Number.isFinite(clearance) ? clearance : null;
-    }
+    if (entry !== undefined) return entry.biasY;
   }
   const envelope = getEnvelope(root, meshes);
   if (engineEnvelope.get(root) !== envelope) {
@@ -510,6 +487,28 @@ export function groundSnapApplyNative(
     );
     engineEnvelope.set(root, envelope);
   }
+  return envelope.biasY;
+}
+
+/**
+ * Single-call GroundSnap execution on the owned engine (`__tnGroundSnapApply`), building/attaching
+ * the envelope natively (`__tnSphereBoundsBuild`) when supported so GPU skinning is never exposed.
+ * Returns `undefined` when the hook is absent (plain three.js or JS-only mocks), so `GroundSnap`
+ * falls back to `posedBounds` + JS world correction.
+ */
+export function groundSnapApplyNative(
+  root: Object3D,
+  meshes: readonly Object3D[] | undefined,
+  group: Object3D,
+  surfaceY: number,
+  dt: number,
+  maxRate: number | undefined,
+  enabled: boolean,
+): number | null | undefined {
+  const hook = sphereBoundsHook(root);
+  if (hook?.groundSnapApply === undefined) return undefined;
+  flushAnimationTicks();
+  const biasY = attachEnvelope(root, meshes, hook);
   const clearance = hook.groundSnapApply.call(
     root,
     group,
@@ -517,9 +516,53 @@ export function groundSnapApplyNative(
     dt,
     maxRate ?? -1,
     enabled,
-    envelope.biasY,
+    biasY,
   );
   return Number.isFinite(clearance) ? clearance : null;
+}
+
+/** One character of a `GroundSnap.applyAll` call, as the engine takes it. */
+export interface IGroundSnapInput {
+  readonly model: Object3D;
+  readonly meshes: readonly Object3D[] | undefined;
+  readonly group: Object3D;
+  readonly surfaceY: number;
+  readonly dt: number;
+  readonly maxRate: number | undefined;
+  readonly enabled: boolean;
+}
+
+/**
+ * The same for many characters in one engine call (`__tnGroundSnapApplyAll`): one clearance per input, in order.
+ * `undefined` when the engine has no batch, or a model is listed twice: the engine keeps one envelope per model.
+ */
+export function groundSnapApplyAllNative(
+  inputs: readonly IGroundSnapInput[],
+): readonly (number | null)[] | undefined {
+  const first = inputs[0]?.model;
+  if (first === undefined) return [];
+  const applyAll = sphereBoundsHook(first)?.groundSnapApplyAll;
+  if (applyAll === undefined) return undefined;
+  const models = inputs.map((input) => input.model);
+  if (new Set(models).size !== models.length) return undefined;
+  flushAnimationTicks();
+  const values: number[] = [];
+  for (const { model, meshes, surfaceY, dt, maxRate, enabled } of inputs) {
+    const hook = sphereBoundsHook(model);
+    if (hook === undefined) return undefined;
+    values.push(surfaceY, dt, maxRate ?? -1, enabled ? 1 : 0, attachEnvelope(model, meshes, hook));
+  }
+  const clearances = applyAll.call(
+    first,
+    models,
+    inputs.map((input) => input.group),
+    values,
+  );
+  if (clearances.length !== inputs.length)
+    throw new Error(
+      `TN_GROUND_SNAP_BATCH: ${inputs.length} characters in, ${clearances.length} answers out.`,
+    );
+  return clearances.map((clearance) => (Number.isFinite(clearance) ? clearance : null));
 }
 
 export function posedBounds(root: Object3D, meshes?: readonly Object3D[]): IThreePoseBounds {
