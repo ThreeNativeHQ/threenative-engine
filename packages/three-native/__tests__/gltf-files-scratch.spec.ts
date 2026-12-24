@@ -283,4 +283,60 @@ describe("gltfOf loader thread", () => {
       if (waitAsync !== undefined) Object.defineProperty(Atomics, "waitAsync", waitAsync);
     }
   });
+
+  it("reaches a ticket and scratch in memory that a worker grew after the last view refresh", async () => {
+    const memory = new WebAssembly.Memory({ initial: 1, maximum: 4, shared: true });
+    const stale = new Uint8Array(memory.buffer);
+    memory.grow(1);
+    // Everything the engine hands out now lies past the end of the view that this thread holds.
+    const words = new Int32Array(memory.buffer);
+    const completion = stale.byteLength + 16;
+    let next = stale.byteLength + 64;
+    const side = new Uint8Array([1, 2, 3, 4]);
+    const abi = {
+      HEAPU8: stale,
+      HEAPF64: new Float64Array(stale.buffer),
+      wasmMemory: memory,
+      lengthBytesUTF8: (text: string) => text.length,
+      stringToUTF8: () => {},
+      UTF8ToString: () => "",
+      _tnw_web_load_error: () => 0,
+      _tnw_web_gltf_files_clear: () => 0,
+      _tnw_web_gltf_file: () => 0,
+      _tnw_web_load_gltf: () => 1,
+      _tnw_web_load_gltf_begin: () => 7,
+      _tnw_web_load_gltf_completion: () => completion,
+      _tnw_web_load_gltf_done: () => Atomics.load(words, completion / 4),
+      _tnw_web_load_gltf_finish: (
+        _c: number,
+        _ticket: number,
+        _out: number,
+        _cap: number,
+        count: number,
+        scenes: number,
+      ) => {
+        new DataView(memory.buffer).setUint32(count, 1, true);
+        new DataView(memory.buffer).setUint32(scenes, 1, true);
+        return 0;
+      },
+    };
+    const gltf = gltfOf(abi as never, 1, {
+      alloc: (size: number) => {
+        const pointer = next;
+        next += Math.ceil(Math.max(8, size) / 8) * 8;
+        return pointer;
+      },
+      keyOf: (pointer) => ({ pointer }) as never,
+      scoped: (work) => work(),
+    });
+    const loading = gltf.loadGltfAsync?.(
+      new Uint8Array(16),
+      new Map([["side.bin", side]]) as never,
+    );
+    setTimeout(() => {
+      Atomics.store(words, completion / 4, 1);
+      Atomics.notify(words, completion / 4);
+    }, 5);
+    expect((await loading)?.scenes).toHaveLength(1);
+  });
 });

@@ -354,7 +354,7 @@ export function gltfOf(
         let copy = 0;
         if (content.byteLength !== 0) {
           copy = h.alloc(content.byteLength);
-          abi.HEAPU8.set(content, copy);
+          heapFor(abi, copy + content.byteLength).set(content, copy);
         }
         const status = file(name, copy, content.byteLength, immutableFiles?.has(uri) ? 1 : 0);
         if (status === 2) throw new Error("TN_WASM_GLTF_IMAGE_EVICTED");
@@ -375,11 +375,11 @@ export function gltfOf(
       for (let capacity = 64; ; ) {
         const out = h.alloc(HANDLE * capacity);
         const status = share(out, capacity, count, sceneCount);
-        const needed = new DataView(abi.HEAPU8.buffer).getUint32(count, true);
+        const needed = new DataView(heapFor(abi, count + 4).buffer).getUint32(count, true);
         if (status === 0)
           return splitModel(
             Array.from({ length: needed }, (_, i) => h.keyOf(out + i * HANDLE)),
-            new DataView(abi.HEAPU8.buffer).getUint32(sceneCount, true),
+            new DataView(heapFor(abi, sceneCount + 4).buffer).getUint32(sceneCount, true),
           );
         const reason = abi.UTF8ToString(error());
         if (reason !== "TN_WASM_GLTF_CAPACITY" || needed <= capacity) throw new Error(reason);
@@ -391,7 +391,7 @@ export function gltfOf(
       try {
         stageFiles(files, immutableFiles);
         const data = h.alloc(Math.max(1, bytes.byteLength));
-        abi.HEAPU8.set(bytes, data);
+        heapFor(abi, data + bytes.byteLength).set(bytes, data);
         return handles((out, capacity, count, scenes) =>
           load(context, data, bytes.byteLength, out, capacity, count, scenes),
         );
@@ -417,7 +417,7 @@ export function gltfOf(
         try {
           stageFiles(files, immutableFiles);
           const data = h.alloc(Math.max(1, bytes.byteLength));
-          abi.HEAPU8.set(bytes, data);
+          heapFor(abi, data + bytes.byteLength).set(bytes, data);
           // begin copies the bytes and takes the staged files with it.
           return begin(data, bytes.byteLength);
         } finally {
@@ -431,7 +431,8 @@ export function gltfOf(
           while (done(ticket) === 0) await new Promise((resolve) => setTimeout(resolve, 4));
         } else {
           const address = completion(ticket);
-          const words = new Int32Array(abi.HEAPU8.buffer);
+          // The parse grows the memory from its own thread, so the word can lie past this thread's view.
+          const words = new Int32Array(heapFor(abi, address + 4).buffer);
           await waitAsync(words, address / Int32Array.BYTES_PER_ELEMENT, 0).value;
           if (done(ticket) === 0)
             throw new Error("TN_WASM_GLTF: premature completion notification");
