@@ -25,16 +25,20 @@ namespace tn::engine {
 // fallback, cheap to be wrong for the first frames of a page. A GPU that falls behind slowly enough for the
 // average to follow its backlog is stopped by `queueLimit`, the hard bound on the queue whatever the ages say.
 //
-// That bound counts the GPU's work, not only frames. At 150 Hz the constant delay alone holds seven frames while the
-// GPU is idle (2026-12-24, a first-person game: 3.5 to 4 ms GPU frames, signal p50 33 to 44 ms, p99 51 to 65 ms), and Chrome leaves a
-// page that skips a frame waiting for a whole 60 Hz tick. So a GPU with short frames may have `kQueueMs` of them
-// queued. A GPU whose frames take 7.2 ms or more, or whose time is not known, keeps `kMinFrames`.
+// That bound counts the GPU's work, not only frames. At 150 to 200 Hz the constant delay alone holds up to fourteen
+// frames while the GPU is idle (2026-12-24, a first-person game: 3.5 to 4 ms GPU frames, signal p50 44 ms, p99 67 ms),
+// and Chrome leaves a page that skips one frame waiting for a whole 60 Hz tick. So a GPU with short frames may have
+// `kQueueMs` of them queued, and one that needs clearly less time for a frame than the page takes to send the next
+// (`drains`) cannot build a queue at all: there only `kMaxFrames` counts, and the signal may wander by `kWanderMs`.
+// A GPU whose frames take 7.2 ms or more, or whose time is not known, keeps `kMinFrames` unless it drains.
 class FrameGate {
 public:
     static constexpr double kBehindIntervals = 4;
     static constexpr std::size_t kMinFrames = 6;
-    static constexpr std::size_t kMaxFrames = 16;
+    static constexpr std::size_t kMaxFrames = 24;
     static constexpr double kQueueMs = 50;
+    static constexpr double kWanderMs = 40;
+    static constexpr double kDrains = 1.2;  // the page's time between two drawn frames, over the GPU's for one
 
     static std::size_t queueLimit(double gpuMs) {
         return gpuMs > 0 ? std::size_t(std::clamp(kQueueMs / gpuMs, double(kMinFrames), double(kMaxFrames))) : kMinFrames;
@@ -48,18 +52,23 @@ public:
             intervalMs_ += 0.1 * (std::clamp(nowMs - lastAttemptMs_, 1.0, 100.0) - intervalMs_);
         lastAttemptMs_ = nowMs;
         learnSignalDelay(completedSerial, nowMs);
-        if (frames_.size() >= queueLimit(gpuMs)) {
+        const bool drains = gpuMs > 0 && drawnIntervalMs_ > kDrains * gpuMs;
+        if (frames_.size() >= (drains ? kMaxFrames : queueLimit(gpuMs))) {
             waste::debugAdd(waste::counters().gateDeclinedCapacity);
             return true;
         }
-        const bool behind = frames_.size() >= 2 &&
-                            nowMs - frames_.front().submittedMs > signalDelayMs_ + kBehindIntervals * intervalMs_;
+        const double margin = std::max(kBehindIntervals * intervalMs_, drains ? kWanderMs : 0.0);
+        const bool behind = frames_.size() >= 2 && nowMs - frames_.front().submittedMs > signalDelayMs_ + margin;
         if (behind) waste::debugAdd(waste::counters().gateDeclinedAge);
         return behind;
     }
 
     // Called after a drawn frame's submit, with the serial the frame ended at.
-    void submitted(uint64_t serial, double nowMs) { frames_.push_back({serial, nowMs}); }
+    void submitted(uint64_t serial, double nowMs) {
+        if (lastDrawnMs_ >= 0) drawnIntervalMs_ += 0.1 * (std::clamp(nowMs - lastDrawnMs_, 0.0, 100.0) - drawnIntervalMs_);
+        lastDrawnMs_ = nowMs;
+        frames_.push_back({serial, nowMs});
+    }
 
     std::size_t unfinished() const { return frames_.size(); }
 
@@ -86,6 +95,8 @@ private:
     double intervalMs_ = 1000.0 / 60.0;  // the loop's attempt interval, followed as it runs
     double signalDelayMs_ = 0;  // how late the work-done signal reaches the page, learned; zero until it has
     double lastAttemptMs_ = -1;
+    double drawnIntervalMs_ = 0;  // the time between drawn frames, followed as it runs; zero until two were drawn
+    double lastDrawnMs_ = -1;
 };
 
 }  // namespace tn::engine

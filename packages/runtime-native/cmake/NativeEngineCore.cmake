@@ -437,6 +437,8 @@ tn_native_engine_test(tn-native-engine-frame-gate-test tests/native-engine/frame
     native_engine_frame_gate_late_signal=late_signal_draws_every_frame
     native_engine_frame_gate_steady_late_signal=steady_late_signal_draws_every_frame
     native_engine_frame_gate_fast_loop=fast_loop_with_late_signal_draws_every_frame
+    native_engine_frame_gate_wandering=fast_loop_with_wandering_signal_draws_every_frame
+    native_engine_frame_gate_busy=fast_loop_on_a_busy_gpu_stays_bounded
     native_engine_frame_gate_growing_backlog=growing_backlog_is_declined
     native_engine_frame_gate_gpu_behind=gpu_behind_is_declined
     native_engine_frame_gate_unthrottled=unthrottled_loop_stays_bounded)

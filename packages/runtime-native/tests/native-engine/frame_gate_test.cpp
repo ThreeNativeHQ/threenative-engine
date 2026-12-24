@@ -101,6 +101,64 @@ void fastLoopWithLateSignalDrawsEveryFrame() {
     CHECK(FrameGate::queueLimit(0.1) == FrameGate::kMaxFrames);
 }
 
+// The same page at 200 Hz: a 3.5 ms GPU frame, and a signal that wanders between 33 and 67 ms (measured p10 and p99).
+// Up to fourteen frames are on their way and the GPU is idle a third of the time, so nothing is declined.
+void fastLoopWithWanderingSignalDrawsEveryFrame() {
+    FrameGate gate;
+    const double interval = 5.0;
+    const int warmUp = 200;
+    int declinedAfterWarmUp = 0;
+    uint64_t submitted = 0;
+    uint64_t done = 0;
+    std::deque<std::pair<uint64_t, double>> drawn;  // serial and the time its signal arrives
+    for (int frame = 0; frame < 4000; ++frame) {
+        const double now = frame * interval;
+        while (!drawn.empty() && drawn.front().second <= now) {
+            done = drawn.front().first;
+            drawn.pop_front();
+        }
+        if (gate.decline(done, now, 3.5)) {
+            if (frame >= warmUp) ++declinedAfterWarmUp;
+            continue;
+        }
+        // Mostly 38 to 48 ms; for eight frames in every hundred the signal is held back to 67 ms.
+        const double delay = frame % 100 < 8 ? 67.0 : 38.0 + frame * 7 % 11;
+        gate.submitted(++submitted, now);
+        drawn.emplace_back(submitted, now + delay);
+    }
+    std::fprintf(stderr, "fast loop, wandering signal: declined %d of %d frames\n", declinedAfterWarmUp, 4000 - warmUp);
+    CHECK(declinedAfterWarmUp == 0);
+}
+
+// A 500 Hz loop on a GPU that needs 5 ms for a frame: the timer is known, and it says that the queue does grow, so
+// the bound in milliseconds of work holds.
+void fastLoopOnABusyGpuStaysBounded() {
+    FrameGate gate;
+    const double gpuFrame = 5.0;
+    uint64_t submitted = 0;
+    std::size_t worst = 0;
+    double freeAt = 0;
+    std::deque<std::pair<uint64_t, double>> drawn;
+    uint64_t done = 0;
+    for (int frame = 0; frame < 5000; ++frame) {
+        const double now = frame * 2.0;
+        while (!drawn.empty() && drawn.front().second <= now) {
+            done = drawn.front().first;
+            drawn.pop_front();
+        }
+        if (!gate.decline(done, now, gpuFrame)) {
+            gate.submitted(++submitted, now);
+            freeAt = (freeAt > now ? freeAt : now) + gpuFrame;
+            drawn.emplace_back(submitted, freeAt);
+        }
+        if (frame > 500) worst = gate.unfinished() > worst ? gate.unfinished() : worst;
+    }
+    std::fprintf(stderr, "fast loop, busy GPU: %zu unfinished at worst, %llu drawn\n", worst,
+                 static_cast<unsigned long long>(submitted));
+    CHECK(worst <= FrameGate::queueLimit(gpuFrame));
+    CHECK(submitted >= 1900);  // 2000 fit
+}
+
 // A GPU that falls further behind every frame (one completion per 25 ms against a 16.7 ms loop): the queue must stay
 // bounded rather than growing until Chromium's queue loses the device, and the drawn frames must not be starved.
 //
@@ -205,6 +263,8 @@ TN_TEST_MAIN({"debug_reasons_follow_gate", debugReasonsFollowGate},
              {"late_signal_draws_every_frame", lateSignalDrawsEveryFrame},
              {"steady_late_signal_draws_every_frame", steadyLateSignalDrawsEveryFrame},
              {"fast_loop_with_late_signal_draws_every_frame", fastLoopWithLateSignalDrawsEveryFrame},
+             {"fast_loop_with_wandering_signal_draws_every_frame", fastLoopWithWanderingSignalDrawsEveryFrame},
+             {"fast_loop_on_a_busy_gpu_stays_bounded", fastLoopOnABusyGpuStaysBounded},
              {"growing_backlog_is_declined", growingBacklogIsDeclined},
              {"gpu_behind_is_declined", gpuBehindIsDeclined},
              {"unthrottled_loop_stays_bounded", unthrottledLoopStaysBounded})
