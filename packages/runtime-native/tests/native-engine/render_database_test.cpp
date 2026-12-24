@@ -4605,9 +4605,9 @@ void skinnedCrowdBesideExactDraws() {
     CHECK(database.lastBatches() == alone.lastBatches());
 }
 
-// PRD-613: a projecting decision holds while the scene's structure does, re-judged on the same 60-frame
-// cadence as a decline (hostProjectionReport's rule). Moving bones and rigs re-decide nothing; adding or
-// removing an object does. Every frame batches as a fresh decision would.
+// PRD-613: a projecting decision holds while the rigs it judged do, re-judged on the same 60-frame cadence as a
+// decline (hostProjectionReport's rule). Moving bones and rigs re-decide nothing, nor does an object that is no rig,
+// and neither walks the scene; a new or changed rig re-decides. Every frame batches as a fresh decision would.
 void skinnedProjectingCadence() {
     player::SkinnedCrowd crowd(false);
     RenderDatabase database;
@@ -4628,16 +4628,35 @@ void skinnedProjectingCadence() {
     }
     CHECK(database.batchDecisions() == 1);
     Mesh box(makeBoxGeometry(), std::make_shared<Material>(MaterialType::Standard));
+    database.prepare(crowd.scene(), crowd.camera(), lights);  // the 60th frame since the last decision
+    database.prepare(crowd.scene(), crowd.camera(), lights);
+    CHECK(database.batchDecisions() == 2);
+    const uint64_t walked = projection::walkedNodes();
     crowd.scene().add(box);
+    database.prepare(crowd.scene(), crowd.camera(), lights);
+    crowd.scene().remove(box);
+    database.prepare(crowd.scene(), crowd.camera(), lights);
+    CHECK(database.batchDecisions() == 2 && projection::walkedNodes() == walked);
+    CHECK(database.lastBatches() == fresh());
+    std::vector<SkinnedMesh*> rigs;
+    std::vector<Object3D*> open{&crowd.scene()};
+    while (!open.empty()) {
+        Object3D* node = open.back();
+        open.pop_back();
+        if (auto* rig = dynamic_cast<SkinnedMesh*>(node)) rigs.push_back(rig);
+        open.insert(open.end(), node->children.begin(), node->children.end());
+    }
+    CHECK(rigs.size() > 2);
+    rigs[0]->setVisible(false);  // the others still batch by the decision that judged them
     database.prepare(crowd.scene(), crowd.camera(), lights);
     CHECK(database.batchDecisions() == 2);
     CHECK(database.lastBatches() == fresh());
-    crowd.scene().remove(box);
+    rigs[1]->material = std::make_shared<Material>(MaterialType::Standard);
     database.prepare(crowd.scene(), crowd.camera(), lights);
     CHECK(database.batchDecisions() == 3);
-    for (int frame = 1; frame < 60; ++frame) database.prepare(crowd.scene(), crowd.camera(), lights);
-    CHECK(database.batchDecisions() == 3);
-    database.prepare(crowd.scene(), crowd.camera(), lights);  // the 60th frame since the last decision
+    CHECK(database.lastBatches() == fresh());
+    rigs[0]->setVisible(true);  // the last decision did not see it
+    database.prepare(crowd.scene(), crowd.camera(), lights);
     CHECK(database.batchDecisions() == 4);
     CHECK(database.lastBatches() == fresh());
 }

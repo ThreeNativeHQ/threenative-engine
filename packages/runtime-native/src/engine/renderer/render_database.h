@@ -390,11 +390,12 @@ class RenderDatabase {
     std::size_t framesSinceDeclineScan_ = kDeclineRescanFrames;
     uint64_t batchDecisions_ = 0;
     uint64_t paletteBuilds_ = 0;
-    projection::Decision batchDecision_;  // the last one, held while its scene's structure holds
+    projection::Decision batchDecision_;  // the last one, held while the rigs it judged hold
     const Object3D* batchScene_ = nullptr;
-    uint64_t batchHierarchy_ = ~uint64_t(0);
-    double batchStamp_ = -1;
-    std::vector<std::pair<const SkinnedMesh*, uintptr_t>> batchRigs_;  // its rigs and their lane keys
+    // What the decision read off each rig: geometry, material, flags and lane. The keys are compared, not followed:
+    // a rig may be gone.
+    using JudgedRig = std::tuple<const void*, const void*, double, uintptr_t>;
+    std::unordered_map<const SkinnedMesh*, JudgedRig> batchRigs_;
     std::size_t batchGroups_ = 0, batchMembers_ = 0;
 
     std::vector<DrawItem> items_;

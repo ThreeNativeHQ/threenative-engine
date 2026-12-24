@@ -1694,7 +1694,7 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
 void RenderDatabase::batch(std::vector<DrawItem>& items, Object3D& scene,
                            const std::vector<std::pair<double, const DrawItem*>>& ordered) {
     // A decline writes no verdict, so a settled one holds no verdict until its rescan; an empty scene (still
-    // loading) is judged again next frame. A projecting one holds while the scene's structure does, re-judged on
+    // loading) is judged again next frame. A projecting one holds while the rigs it judged do, re-judged on
     // the same cadence (PRD-613: hostProjectionReport's rule; deciding every frame cost Midway ~1.5 ms).
     static const projection::Decision none;
     const projection::Decision* decision = &none;
@@ -1703,43 +1703,38 @@ void RenderDatabase::batch(std::vector<DrawItem>& items, Object3D& scene,
         Walks& walks = projection::walkCounters(projection::WalkCaller::RenderDatabase);
         uint64_t& nodes = projection::walkedNodes();
         const bool cadence = ++framesSinceDeclineScan_ >= kDeclineRescanFrames;
-        bool due = cadence || &scene != batchScene_;
+        // A drawn hook declines the scene, so a projecting decision has not seen it.
+        bool due = cadence || &scene != batchScene_ || (batchDecision_.projecting && ranCallbacks_);
         Walks::Trigger trigger = cadence ? Walks::Cadence : Walks::Scene;
-        if (!due && batchDecision_.projecting && Object3D::hierarchyVersion() != batchHierarchy_) {
-            batchHierarchy_ = Object3D::hierarchyVersion();
-            const uint64_t before = nodes;
-            due = projection::structureStamp(scene) != batchStamp_;
-            ++walks.stampWalks;
-            walks.stampNodes += nodes - before;
-            ++walks.stampBy[Walks::Hierarchy];
-            trigger = Walks::Structure;
-        }
-        // The structure held, so every rig is alive: a rig that scaled, mirrored or changed material leaves now.
-        for (std::size_t i = 0; !due && i < batchRigs_.size(); ++i) {
-            due = projection::detail::rigLaneKey(*batchRigs_[i].first) != batchRigs_[i].second;
-            trigger = Walks::Rig;
-        }
+        const auto judge = [](const SkinnedMesh& rig) {
+            return JudgedRig{rig.geometry.get(), rig.material.get(), projection::detail::batchFlags(rig), projection::detail::rigLaneKey(rig)};
+        };
+        // Only rigs read the decision, and the draws name them: one it did not judge, or judged otherwise, sends for a
+        // new one. Nothing else in the scene does, so a sound or a flash that comes and goes walks no scene.
+        if (!due && batchDecision_.projecting)
+            for (const DrawItem& item : items) {
+                if (!item.skinnedRig || item.gpuJoints) continue;
+                const auto judged = batchRigs_.find(item.skinnedRig);
+                if (judged != batchRigs_.end() && judged->second == judge(*item.skinnedRig)) continue;
+                due = true;
+                trigger = Walks::Rig;
+                break;
+            }
         if (due) {
-            uint64_t before = nodes;
+            const uint64_t before = nodes;
             batchDecision_ = projection::decide(scene, 200, true, true);
             ++walks.decideWalks;
             walks.decideNodes += nodes - before;
             ++walks.decideBy[trigger];
             ++batchDecisions_;
             batchScene_ = &scene;
-            batchHierarchy_ = Object3D::hierarchyVersion();
-            before = nodes;
-            batchStamp_ = batchDecision_.projecting ? projection::structureStamp(scene) : -1;
-            if (batchDecision_.projecting) {
-                ++walks.stampWalks;
-                walks.stampNodes += nodes - before;
-                ++walks.stampBy[trigger];
-            }
             batchRigs_.clear();
-            if (batchDecision_.projecting)
+            if (batchDecision_.projecting) {
                 for (const auto& [object, lane] : batchDecision_.verdict)
-                    if (const auto* rig = dynamic_cast<const SkinnedMesh*>(object))
-                        batchRigs_.emplace_back(rig, projection::detail::rigLaneKey(*rig));
+                    if (const auto* rig = dynamic_cast<const SkinnedMesh*>(object)) batchRigs_.emplace(rig, judge(*rig));
+                for (const DrawItem& item : items)  // a drawn rig that decide passed over is judged too: not again next frame
+                    if (item.skinnedRig && !item.gpuJoints) batchRigs_.emplace(item.skinnedRig, judge(*item.skinnedRig));
+            }
             // TN_BATCH_DECISION_CACHE=0 (diagnostic): a projecting decision is judged again next frame, as before PRD-613.
             static const bool held = [] { const char* flag = flags::once<flags::BatchDecisionCache>(); return !flag || std::strcmp(flag, "0") != 0; }();
             framesSinceDeclineScan_ = batchDecision_.sourceRenderables == 0 || (!held && batchDecision_.projecting) ? kDeclineRescanFrames : 0;
