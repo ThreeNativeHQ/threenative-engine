@@ -29,6 +29,7 @@ import { isMarketProp } from "./desert-market-props.js";
 import { frontierAccent, frontierModules } from "./frontier.js";
 import type { EnvironmentKind } from "./index.js";
 import { logisticsAccent, logisticsModules, logisticsShelfCount } from "./logistics.js";
+import { meadowBarkTint, meadowFullness, meadowLeafTint } from "./meadow-plants.js";
 import { litMechanismModules, mechanismAccent } from "./mechanisms.js";
 import type { NarvaSeason, NarvaState } from "./narva-kit.js";
 import {
@@ -377,6 +378,32 @@ function controls(biomes: string[], scannedCover: string[]): Record<string, ICon
         }),
       ),
       { key: "open", label: "Remove lid", type: "toggle", default: false, only: ["tavern-barrel"] },
+    ],
+    meadow: [
+      {
+        key: "fullness",
+        label: "Fullness",
+        group: "Crown",
+        type: "range",
+        step: 0.05,
+        ...meadowFullness,
+      },
+      { key: "bare", label: "Bare in winter", group: "Crown", type: "toggle", default: false },
+      { key: "scale", label: "Scale", type: "range", min: 0.5, max: 2, step: 0.05, default: 1 },
+      {
+        key: "accent",
+        label: "Leaf tint",
+        group: "Materials",
+        type: "color",
+        default: meadowLeafTint,
+      },
+      {
+        key: "barkTint",
+        label: "Bark tint",
+        group: "Materials",
+        type: "color",
+        default: meadowBarkTint,
+      },
     ],
     workshop: [
       { key: "accent", label: "Accent color", type: "color", default: workshopAccent },
@@ -896,6 +923,19 @@ function bake(pkg: Package, q: URLSearchParams, cache: string) {
         ...opt("open", toggle(q, "open")),
         ...furnitureFinish(q),
       });
+    case "meadow": {
+      const bark = q.get("barkTint");
+      return pkg.bakeMeadowPlant({
+        module: q.get("id") ?? "",
+        seed,
+        out,
+        ...opt("accent", q.get("accent") ?? undefined),
+        ...opt("scale", num(q, "scale")),
+        ...opt("fullness", num(q, "fullness")),
+        ...opt("bare", toggle(q, "bare")),
+        ...opt("materials", bark === null ? undefined : { bark: { color: bark } }),
+      });
+    }
     case "workshop":
       return pkg.bakeWorkshop({
         module: q.get("id") ?? "",
@@ -1005,6 +1045,7 @@ const KINDS = {
   [narvaKind]: { name: "Narva City Kit" },
   [courtyardId]: { name: "Desert Courtyard", pack: "Desert Courtyard Editor" },
   tavern: { name: "Tavern Kit" },
+  meadow: { name: "Meadow Kit" },
   workshop: { name: "Workshop Kit" },
   logistics: { name: "Logistics Kit" },
   [cargoShipKind]: { name: "Cargo Ship Kit" },
@@ -1045,6 +1086,7 @@ const CATALOG_TAGS: Record<
   [narvaKind]: { style: "realistic", settings: ["modern"] },
   [courtyardId]: { style: "realistic", settings: ["desert", "medieval"] },
   tavern: { style: "realistic", settings: ["medieval", "fantasy"] },
+  meadow: { style: "realistic", settings: ["natural"] },
   station: { style: "stylized", settings: ["sci-fi"] },
   frontier: { style: "stylized", settings: ["sci-fi", "industrial"] },
   pickup: { style: "stylized", settings: ["modern"] },

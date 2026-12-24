@@ -5,7 +5,7 @@ import { defineConfig } from "tsup";
 const clean = !process.argv.includes("--watch");
 export default defineConfig([
   {
-    entry: ["src/index.ts", "src/stylized.ts", "src/asset-library.ts"],
+    entry: ["src/index.ts", "src/stylized.ts", "src/meadow.ts", "src/asset-library.ts"],
     format: ["esm"],
     target: "es2022",
     dts: true,

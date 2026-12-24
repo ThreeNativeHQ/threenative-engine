@@ -1749,18 +1749,14 @@ void tsl_assign_expression_target() {
     CHECK(tn_tsl_call(ctx, "assign", &lane, &source, 1, &done, &d.value) == TN_OK);
     CHECK(close(&clipArg, &fn) == TN_OK);
 
-    // A value that reads a Fn variable would see the variable's initial value where the vertex stage recomputes
-    // it: refused by name, so the game writes the expression.
+    // A value that reads a Fn variable is written where the Fn assigns it, not recomputed by the link.
     CHECK(open() == TN_OK);
     uint64_t variable = 0;
     const tn_tsl_arg_t zero = number(0);
     CHECK(tn_tsl_call(ctx, "float", nullptr, &zero, 1, &value, &d.value) == TN_OK);
     CHECK(tn_tsl_call(ctx, "toVar", &value, nullptr, 0, &variable, &d.value) == TN_OK);
     const tn_tsl_arg_t variableArg = nodeArg(variable);
-    CHECK(tn_tsl_call(ctx, "assign", &varying, &variableArg, 1, &done, &d.value) == TN_ERROR_INVALID_ARGUMENT);
-    CHECK(d.message() == "TN_ABI_ARGUMENT TN_TSL_VARYING_PROPERTY_VARIABLE: vSunDirection is assigned a value that "
-                         "reads a Fn variable; assign an expression");
-    tn_diagnostic_release(&d.value);
+    CHECK(tn_tsl_call(ctx, "assign", &varying, &variableArg, 1, &done, &d.value) == TN_OK);
     CHECK(close(nullptr, &done) == TN_OK);
 
     // The graph a material keeps: the Fn body is the varying statement, then the lane assignment, and both end
@@ -1805,6 +1801,58 @@ void tsl_assign_expression_target() {
     for (size_t at = lowered.find("(l"); at != std::string::npos; at = lowered.find("(l", at + 3))
         lowered.erase(at + 2, lowered.find(')', at) - at - 2);
     CHECK(lowered.find(" = vec4<f32>((l).x, (l).y, (l).w, (l).w);") != std::string::npos);
+    CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
+}
+
+// One toVar() of a costly vertex value feeds the position and two varyings: the stage evaluates it once, and a varying
+// keeps the value the variable had where the Fn assigned it.
+void tsl_varying_from_variable() {
+    const tn_version_info_t own = tn_engine_version();
+    tn_context_t* ctx = nullptr;
+    Diag d;
+    CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
+    const auto stringArg = [](const char* s) { tn_tsl_arg_t a{}; a.kind = TN_TSL_ARG_STRING; a.text = s; return a; };
+    const auto nodeArg = [](uint64_t id) { tn_tsl_arg_t a{}; a.kind = TN_TSL_ARG_NODE; a.node = id; return a; };
+    const auto call = [&](const char* name, const uint64_t* receiver, std::vector<tn_tsl_arg_t> args) {
+        uint64_t out = 0;
+        CHECK(tn_tsl_call(ctx, name, receiver, args.data(), args.size(), &out, &d.value) == TN_OK);
+        return out;
+    };
+    namespace s = tn::engine::shader;
+    const uint64_t first = call("varyingProperty", nullptr, {stringArg("vec3"), stringArg("vFirst")});
+    const uint64_t second = call("varyingProperty", nullptr, {stringArg("vec3"), stringArg("vSecond")});
+    call("scope:open", nullptr, {});
+    const uint64_t local = call("constant:positionLocal", nullptr, {});
+    const uint64_t costly = call("normalize", nullptr, {nodeArg(local)});
+    const uint64_t held = call("toVar", &costly, {});
+    call("assign", &first, {nodeArg(held)});
+    const uint64_t doubled = call("add", &held, {nodeArg(held)});
+    call("assign", &held, {nodeArg(doubled)});
+    call("assign", &second, {nodeArg(held)});
+    const uint64_t position = call("scope:close", nullptr, {nodeArg(held)});
+    const uint64_t color = call("add", &first, {nodeArg(second)});
+    tn_handle_t material{};
+    CHECK(tn_construct(ctx, "MeshBasicNodeMaterial", nullptr, 0, &material, &d.value) == TN_OK);
+    CHECK(tn_tsl_set(ctx, material, "positionNode", position, &d.value) == TN_OK);
+    CHECK(tn_tsl_set(ctx, material, "colorNode", color, &d.value) == TN_OK);
+    s::VertexVariant variant;
+    variant.nodes.positionNode = tn::abi::shaderNode(material, "positionNode");
+    variant.nodes.colorNode = tn::abi::shaderNode(material, "colorNode");
+    const auto programs = s::buildBasic(variant);
+    CHECK(programs.diagnostics.empty());
+    const auto vertex = s::WgslEmitter::emit(programs.vertex, 0), fragment = s::WgslEmitter::emit(programs.fragment, 1);
+    CHECK(vertex.ok() && fragment.ok());
+    const auto count = [&](const std::string& text) {
+        size_t n = 0;
+        for (size_t at = vertex.code.find(text); at != std::string::npos; at = vertex.code.find(text, at + 1)) ++n;
+        return n;
+    };
+    CHECK(count("normalize(") == 1);
+    CHECK(count("out.o_vFirst = ") == 1 && count("out.o_vSecond = ") == 1);
+    // The first varying is written before the variable doubles, the second after.
+    const size_t before = vertex.code.find("out.o_vFirst = "), after = vertex.code.find("out.o_vSecond = ");
+    const size_t change = vertex.code.find(" + ", before);
+    CHECK(before < change && change < after);
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 
@@ -6369,7 +6417,7 @@ void dotted_bindings_roundtrip() {
 
 TN_TEST_MAIN({"scriptw", scriptw}, {"tsl_texture_level_argument", tsl_texture_level_argument}, {"denoise_over_a_red_field_keeps_one_lane", denoise_over_a_red_field_keeps_one_lane}, {"post_copy_unwrap_and_smaa_direct_input", post_copy_unwrap_and_smaa_direct_input}, {"sphere_bounds_build_keeps_gpu_skin_eligible", sphere_bounds_build_keeps_gpu_skin_eligible}, {"binding_fn", binding_fn}, {"tsl_ssr_parameters", tsl_ssr_parameters}, {"tsl_texture_store", tsl_texture_store}, {"tsl_mat4_element", tsl_mat4_element}, {"body_result_lowers_once", body_result_lowers_once}, {"body_result_in_a_branch", body_result_in_a_branch}, {"join_converts_integer_parts", join_converts_integer_parts}, {"join_truncates_overflow", join_truncates_overflow}, {"struct_function_return", struct_function_return}, {"authored_output", authored_output}, {"fragment_node_vec3_is_opaque", fragment_node_vec3_is_opaque}, {"rtt_quad_depth_has_a_vertex_output", rtt_quad_depth_has_a_vertex_output}, {"post_output_depth_has_a_vertex_output", post_output_depth_has_a_vertex_output}, {"skinned_bounds_before_the_first_frame", skinned_bounds_before_the_first_frame}, {"tsl_mat2_scalar_order", tsl_mat2_scalar_order}, {"tsl_bump_map", tsl_bump_map}, {"tsl_normal_map", tsl_normal_map}, {"tsl_flat_varying", tsl_flat_varying}, {"vertex_position_world", vertex_position_world}, {"starter_post_bindings", starter_post_bindings}, {"gpu_bind_escape", gpu_bind_escape}, {"version", version}, {"handles", handles}, {"generic", generic}, {"argument_position", argument_position}, {"scene", scene}, {"frustum_intersects_object", frustum_intersects_object}, {"frustum_intersects_boxes", frustum_intersects_boxes}, {"material_witness", material_witness}, {"rig_lane_follows_morph_set", rig_lane_follows_morph_set}, {"world_records", world_records}, {"world_stale_entries", world_stale_entries}, {"tsl_storage_texture_read", tsl_storage_texture_read}, {"tsl_storage_texture_3d", tsl_storage_texture_3d}, {"tsl_cube_texture", tsl_cube_texture}, {"tsl_mixed_operands", tsl_mixed_operands}, {"compressed_texture_levels", compressed_texture_levels},
              {"unsupported_member", unsupported_member}, {"material", material}, {"light", light}, {"spot_target_in_scene", spot_target_in_scene}, {"hierarchy_revision", hierarchy_revision}, {"matrix_evaluations", matrix_evaluations}, {"source_guard", source_guard}, {"shadow_camera_in_scene", shadow_camera_in_scene}, {"lifetime", lifetime},
-             {"callbacks", callbacks}, {"color_set", color_set}, {"children", children}, {"tsl_call", tsl_call}, {"tsl_uniform_value", tsl_uniform_value}, {"tsl_set_uniforms", tsl_set_uniforms}, {"tsl_reads", tsl_reads}, {"tsl_matrix_columns", tsl_matrix_columns}, {"tsl_statements", tsl_statements}, {"tsl_assign_expression_target", tsl_assign_expression_target}, {"tsl_loop_nested", tsl_loop_nested}, {"tsl_effect_parameter", tsl_effect_parameter}, {"mixer_time_field", mixer_time_field}, {"visible_field", visible_field}, {"layers_field", layers_field}, {"walk_parents", walk_parents}, {"property_bind", property_bind}, {"euler_order_field", euler_order_field}, {"object_addresses", object_addresses}, {"geometry_shapes", geometry_shapes}, {"typed_bytes", typed_bytes}, {"attribute_fields_copy", attribute_fields_copy}, {"array_offset", array_offset}, {"data_texture_bytes", data_texture_bytes}, {"material_events", material_events}, {"attribute_view_writes", attribute_view_writes},
+             {"callbacks", callbacks}, {"color_set", color_set}, {"children", children}, {"tsl_call", tsl_call}, {"tsl_uniform_value", tsl_uniform_value}, {"tsl_set_uniforms", tsl_set_uniforms}, {"tsl_reads", tsl_reads}, {"tsl_matrix_columns", tsl_matrix_columns}, {"tsl_statements", tsl_statements}, {"tsl_assign_expression_target", tsl_assign_expression_target}, {"tsl_varying_from_variable", tsl_varying_from_variable}, {"tsl_loop_nested", tsl_loop_nested}, {"tsl_effect_parameter", tsl_effect_parameter}, {"mixer_time_field", mixer_time_field}, {"visible_field", visible_field}, {"layers_field", layers_field}, {"walk_parents", walk_parents}, {"property_bind", property_bind}, {"euler_order_field", euler_order_field}, {"object_addresses", object_addresses}, {"geometry_shapes", geometry_shapes}, {"typed_bytes", typed_bytes}, {"attribute_fields_copy", attribute_fields_copy}, {"array_offset", array_offset}, {"data_texture_bytes", data_texture_bytes}, {"material_events", material_events}, {"attribute_view_writes", attribute_view_writes},
              {"attribute_defer", attribute_defer}, {"material_uuid", material_uuid}, {"material_alpha_hash", material_alpha_hash}, {"matrix_walk_count", matrix_walk_count}, {"sphere_bounds", sphere_bounds}, {"static_watch", static_watch}, {"geometry_index_null", geometry_index_null}, {"world_space_conversions", world_space_conversions},
              {"projected_cull_list", projected_cull_list}, {"projected_cull_bands", projected_cull_bands},
              {"projected_cull_band_animation", projected_cull_band_animation},

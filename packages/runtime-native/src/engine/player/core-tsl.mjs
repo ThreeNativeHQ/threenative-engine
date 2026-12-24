@@ -51,7 +51,7 @@ export const {
   oneMinus, screenCoordinate, normalGeometry, tangentGeometry, positionViewDirection, dFdx, dFdy, lengthSq,
   normalLocal, tangentLocal, positionPrevious,
   atan, mod, fwidth, saturation, mat2, hash, time, deltaTime, transformDirection, normalWorldGeometry,
-  getViewPosition, frameGroup, renderGroup, objectGroup, transformNormalToView, property,
+  getViewPosition, frameGroup, renderGroup, objectGroup, transformNormalToView, property, varyingProperty,
 } = globalThis.tsl;
 // three's viewportCoordinate is screenCoordinate.sub(viewport.xy) (ScreenNode.js). Every native pass
 // draws the full target, so viewport.xy is (0, 0) and the two are equal.
@@ -142,7 +142,6 @@ export const instancedBufferAttribute = unsupportedExport("instancedBufferAttrib
 export const instancedDynamicBufferAttribute = unsupportedExport("instancedDynamicBufferAttribute");
 export const positionView = unsupportedExport("positionView");
 export const transformNormal = unsupportedExport("transformNormal");
-export const varyingProperty = unsupportedExport("varyingProperty");
 // Core's rough diffuse lighting model reads these on three's renderer only; the engine shades roughDiffuse in C++.
 // biome-ignore lint/style/useNamingConvention: the name is three/tsl's export, which core imports.
 export const F_Schlick = unsupportedExport("F_Schlick");
