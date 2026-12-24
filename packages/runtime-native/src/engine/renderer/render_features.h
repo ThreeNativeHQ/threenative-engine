@@ -25,9 +25,9 @@ struct RenderFeatures {
 
     /** The desktop, Android and iOS hosts' choices. */
     static constexpr RenderFeatures native() { return {}; }
-    /** The web host's choices (Decision 2026-11-08): depth-first opaque order, no stable passes, no cause hashes.
+    /** The web host's choices (Decision 2026-11-08): depth-first opaque order, no retained rows, no cause hashes.
      *  A batch keeps its slot, so frustum culling and a moving camera rewrite no batch's buffers (PRD-754). */
-    static constexpr RenderFeatures web() { return {false, false, true, false, false}; }
+    static constexpr RenderFeatures web() { return {true, false, true, false, false}; }
 };
 
 /**

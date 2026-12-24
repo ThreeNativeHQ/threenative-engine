@@ -75,6 +75,10 @@ class RenderDatabase {
     [[nodiscard]] uint64_t matrixWalks() const { return matrixWalks_; }
     /** Nodes projection visited since construction; a chain of bones costs one visit (PRD-878). */
     [[nodiscard]] uint64_t projectVisits() const { return projectVisits_; }
+    /** Scans for hidden subtrees, the ones still to compile, and the nodes that their compiles visited. */
+    [[nodiscard]] uint64_t hiddenScans() const { return hiddenScans_; }
+    [[nodiscard]] std::size_t hiddenPending() const { return hiddenQueue_.size(); }
+    [[nodiscard]] uint64_t hiddenVisits() const { return hiddenPrecache_ ? hiddenPrecache_->projectVisits_ : 0; }
     /** What the last prepare drew, before sorting. */
     [[nodiscard]] const std::vector<DrawItem>& drawn() const { return items_; }
     /** The database behind a reflector's pass, null before its first frame. */
@@ -207,7 +211,9 @@ class RenderDatabase {
     std::unique_ptr<RenderDatabase> hiddenPrecache_;
     std::unordered_set<uint64_t> hiddenPrecached_;  // object ids already compiled
     uint64_t hiddenScanVersion_ = ~uint64_t{0};
-    bool hiddenPending_ = false;                    // a budgeted scan left roots for the next frame
+    std::vector<Object3D*> hiddenQueue_;            // what that scan found, last first; valid while the version holds
+    uint64_t hiddenScans_ = 0;
+    bool skipEmptySets_ = false;                    // render(): past the reveal, a set that stays empty is not projected
     struct ReflectionFilterEntry {
         bool valid = false;
         const void* geometry = nullptr;
@@ -267,6 +273,7 @@ class RenderDatabase {
         bool maxScaleValid = false;
         bool drawable = false, materialized = false;
         bool materialResolved = false;
+        bool drewEmpty = false;  // an InstancedMesh whose last projected draw held no instance (skipEmptySets_)
         bool convertedInputs = false;  // a colour or custom attribute is a converted (non-float) copy
         bool dirtyTracked = false;
         bool dirtyGeomChanged = false;
@@ -365,6 +372,7 @@ class RenderDatabase {
     std::vector<Object3D*> shadowLights_;
     const Object3D* shadowLightsRoot_ = nullptr;
     uint64_t shadowLightsVersion_ = ~uint64_t(0);
+    const std::vector<Object3D*>& lightsUnder(Object3D& root);
     void collectShadowFrustums(Object3D& root, const Camera& mainCamera);
     bool boundingSphereOf(Object3D& object, std::string_view type, Sphere& sphere);
     bool inShadowFrustum(const Object3D& object, const Sphere* sphere);
@@ -382,11 +390,12 @@ class RenderDatabase {
     std::size_t framesSinceDeclineScan_ = kDeclineRescanFrames;
     uint64_t batchDecisions_ = 0;
     uint64_t paletteBuilds_ = 0;
-    projection::Decision batchDecision_;  // the last one, held while its scene's structure holds
+    projection::Decision batchDecision_;  // the last one, held while the rigs it judged hold
     const Object3D* batchScene_ = nullptr;
-    uint64_t batchHierarchy_ = ~uint64_t(0);
-    double batchStamp_ = -1;
-    std::vector<std::pair<const SkinnedMesh*, uintptr_t>> batchRigs_;  // its rigs and their lane keys
+    // What the decision read off each rig: geometry, material, flags and lane. The keys are compared, not followed:
+    // a rig may be gone.
+    using JudgedRig = std::tuple<const void*, const void*, double, uintptr_t>;
+    std::unordered_map<const SkinnedMesh*, JudgedRig> batchRigs_;
     std::size_t batchGroups_ = 0, batchMembers_ = 0;
 
     std::vector<DrawItem> items_;
