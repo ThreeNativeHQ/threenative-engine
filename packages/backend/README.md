@@ -153,6 +153,9 @@ A guest has no other credential than the stored login. `session.guest()` continu
 it makes a new guest, `client.auth.upgrade(email, password)` makes the account permanent, and `logout()`
 ends a guest for good. A refresh whose reply is lost on the way also ends the login.
 
+Two tabs that open a game at once get the same guest. A call that waits while another tab logs out or
+changes the account rejects with `superseded`, so it is not sent for another player.
+
 ### Single calls
 
 ```ts
