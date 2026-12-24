@@ -16,6 +16,7 @@ import { definePropertyBinding } from "../../../../three-native/src/property-bin
 import { defineGridHelper } from "../../../../three-native/src/grid-helper.ts";
 import { AnimationUtils, defineCreateInterpolant } from "../../../../three-native/src/animation-utils.ts";
 import { defineBox2 } from "../../../../three-native/src/box2.ts";
+import { ATTRIBUTE_CLASSES, denormalize } from "../../../../three-native/src/browser-attribute-sync.ts";
 import { defineFloat16BufferAttribute, defineTypedBufferAttribute, defineUploadCallbacks } from "../../../../three-native/src/buffer-attributes.ts";
 import { defineEdgesGeometry } from "../../../../three-native/src/edges-geometry.ts";
 import { defineLayeredTargets } from "../../../../three-native/src/render-target.ts";
@@ -245,6 +246,61 @@ function attributeKeepingSource(Native) {
   Object.defineProperty(Attribute, "name", { value: Native.name });
   return Attribute;
 }
+// three's per-element getters, `count` and `itemSize` read the attribute's own array. One engine call each made
+// a large game's load cross 48 million times, one frame of it 23 s; the browser back end answers them in JS too
+// (browser-backend.ts). The view is live engine memory, so an engine write shows with no copy to keep in step.
+const attributeShapes = new WeakMap();
+function readAttributesInJs(prototype) {
+  const find = (name) => {
+    for (let proto = prototype; proto; proto = Object.getPrototypeOf(proto)) {
+      const found = Object.getOwnPropertyDescriptor(proto, name);
+      if (found) return found;
+    }
+    throw new Error(`TN_NATIVE_ATTRIBUTE_READ: no ${name}`);
+  };
+  const fields = ["count", "itemSize", "normalized"].map((name) => [name, find(name)]);
+  const shapeOf = (attribute) => {
+    let shape = attributeShapes.get(attribute);
+    if (shape === undefined) {
+      shape = { array: attribute.array };
+      for (const [name, field] of fields) shape[name] = field.get.call(attribute);
+      attributeShapes.set(attribute, shape);
+    }
+    return shape;
+  };
+  for (const [name, field] of fields)
+    Object.defineProperty(prototype, name, {
+      configurable: true,
+      enumerable: field.enumerable,
+      get() { return shapeOf(this)[name]; },
+      set(value) {
+        attributeShapes.delete(this);
+        field.set.call(this, value);
+      },
+    });
+  const copy = find("copy").value;
+  const read = (attribute, index, lane) => {
+    const { array, itemSize, normalized } = shapeOf(attribute);
+    const value = array[index * itemSize + lane];
+    return normalized && value !== undefined ? denormalize(value, array) : value;
+  };
+  const methods = {
+    getX(index) { return read(this, index, 0); },
+    getY(index) { return read(this, index, 1); },
+    getZ(index) { return read(this, index, 2); },
+    getW(index) { return read(this, index, 3); },
+    getComponent(index, lane) { return read(this, index, lane); },
+    // The engine gives a copied attribute new storage.
+    copy(source) {
+      attributeShapes.delete(this);
+      copy.call(this, source);
+      return this;
+    },
+  };
+  for (const [name, value] of Object.entries(methods))
+    Object.defineProperty(prototype, name, { configurable: true, writable: true, value });
+}
+for (const name of ATTRIBUTE_CLASSES) if (globalThis[name]) readAttributesInJs(globalThis[name].prototype);
 export const BufferAttribute = attributeKeepingSource(globalThis.BufferAttribute);
 export const InstancedBufferAttribute = attributeKeepingSource(globalThis.InstancedBufferAttribute);
 

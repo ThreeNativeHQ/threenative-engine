@@ -801,6 +801,8 @@ public:
      * RenderDatabase::render, so one mechanism serves both.
      */
     bool prepareEnvironments(std::span<const DrawItem> items);
+    /** Advances a running bake, which needs no items. True while it runs: a caller that waits for it walks no scene. */
+    bool bakingEnvironment();
     /** True while the last render() skipped its frame for an environment that is not baked yet. */
     bool environmentPending() const { return environmentPending_; }
     /**

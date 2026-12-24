@@ -1811,13 +1811,16 @@ bool V8Game::start(const std::string& path, std::string& error) {
             info.GetReturnValue().Set(result);
         }, v8::External::New(isolate_, this)).ToLocalChecked()).Check();
     // TN_PLAYER_CROSSINGS=1: the live per-name crossing counts as JSON, so the bench can diff them per rung.
-    if (flags::read<flags::PlayerCrossings>() != nullptr)
+    // On from here, so a game that never runs a frame (--check-game) and the bundle's own evaluation are counted.
+    if (flags::read<flags::PlayerCrossings>() != nullptr) {
+        tn::abi::crossingHistogramEnable(true);
         ctx->Global()->Set(ctx, v8str(isolate_, "__tnCrossingHistogram"), v8::Function::New(ctx,
             [](const v8::FunctionCallbackInfo<v8::Value>& info) {
                 std::vector<std::pair<std::string, json::Value>> names;
                 for (const auto& [name, count] : tn::abi::crossingHistogram()) names.emplace_back(name, json::Value::makeNumber(double(count)));
                 info.GetReturnValue().Set(v8str(info.GetIsolate(), json::stringify(json::Value::makeObject(std::move(names)))));
             }).ToLocalChecked()).Check();
+    }
     // Core reads TN_FRAME_SPANS from process.env (Perry has one); this host has none, so it sets the
     // flag core's spansRequested() also accepts and both arms emit the same render-window spans.
     if (const char* frameSpans = flags::read<flags::FrameSpans>();
@@ -2638,7 +2641,6 @@ int main(int argc, char** argv) {
     // TN_PLAYER_CROSSINGS=1: after the run, the bridge crossings by name, most crossed first (the names sum to
     // the total), for finding which names a frame spends them on.
     const bool histogram = flags::read<flags::PlayerCrossings>() != nullptr;
-    if (histogram) tn::abi::crossingHistogramEnable(true);
     const int status = player::run(configured);
     if (histogram) {
         std::vector<std::pair<std::string, json::Value>> names;
