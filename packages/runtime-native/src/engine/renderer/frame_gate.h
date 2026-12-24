@@ -23,20 +23,32 @@ namespace tn::engine {
 // reaches the learned age; a GPU that falls behind climbs past it, faster than the average follows. Until a
 // frame has completed there is nothing to learn, and the delay is zero, which is the plain age rule: the safe
 // fallback, cheap to be wrong for the first frames of a page. A GPU that falls behind slowly enough for the
-// average to follow its backlog is stopped by `kMaxFrames`, the hard bound on the queue whatever the ages say.
+// average to follow its backlog is stopped by `queueLimit`, the hard bound on the queue whatever the ages say.
+//
+// That bound counts the GPU's work, not only frames. At 150 Hz the constant delay alone holds seven frames while the
+// GPU is idle (2026-12-24, a first-person game: 4 ms GPU frames, signal p50 33 ms, p99 51 ms), and Chrome leaves a
+// page that skips a frame waiting for a whole 60 Hz tick. So a GPU with short frames may have `kQueueMs` of them
+// queued. A GPU whose frames take 7 ms or more, or whose time is not known, keeps `kMinFrames`.
 class FrameGate {
 public:
     static constexpr double kBehindIntervals = 4;
-    static constexpr std::size_t kMaxFrames = 6;
+    static constexpr std::size_t kMinFrames = 6;
+    static constexpr std::size_t kMaxFrames = 16;
+    static constexpr double kQueueMs = 40;
 
-    // Called once per frame attempt, before the draw: true declines the frame.
-    bool decline(uint64_t completedSerial, double nowMs) {
+    static std::size_t queueLimit(double gpuMs) {
+        return gpuMs > 0 ? std::size_t(std::clamp(kQueueMs / gpuMs, double(kMinFrames), double(kMaxFrames))) : kMinFrames;
+    }
+
+    // Called once per frame attempt, before the draw: true declines the frame. `gpuMs` is what the GPU spent on a
+    // recent frame, 0 when no timer has said.
+    bool decline(uint64_t completedSerial, double nowMs, double gpuMs = 0) {
         waste::debugAdd(waste::counters().gateAttempts);
         if (lastAttemptMs_ >= 0 && nowMs > lastAttemptMs_)
             intervalMs_ += 0.1 * (std::clamp(nowMs - lastAttemptMs_, 1.0, 100.0) - intervalMs_);
         lastAttemptMs_ = nowMs;
         learnSignalDelay(completedSerial, nowMs);
-        if (frames_.size() >= kMaxFrames) {
+        if (frames_.size() >= queueLimit(gpuMs)) {
             waste::debugAdd(waste::counters().gateDeclinedCapacity);
             return true;
         }

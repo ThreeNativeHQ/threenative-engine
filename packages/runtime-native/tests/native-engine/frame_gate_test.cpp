@@ -67,15 +67,49 @@ void steadyLateSignalDrawsEveryFrame() {
     CHECK(declinedAfterWarmUp * 100 <= 600 - warmUp);  // under 1 % of the frames after the warm-up
 }
 
+// A 150 Hz loop whose GPU keeps up and whose done signal is a steady 44 ms late: a first-person game on an RTX 2080,
+// where the GPU frame cost 4 ms and Chrome's promise resolved after 33 ms (p50) and 42 to 51 ms (p90, p99). Seven frames are on
+// their way there and the GPU is idle. Each declined frame left the page waiting a whole 60 Hz tick.
+void fastLoopWithLateSignalDrawsEveryFrame() {
+    FrameGate gate;
+    const double interval = 1000.0 / 150.0;
+    const double signalDelay = 44.0;
+    const int warmUp = 150;
+    int declinedAfterWarmUp = 0;
+    uint64_t submitted = 0;
+    uint64_t done = 0;
+    std::deque<std::pair<uint64_t, double>> drawn;
+    for (int frame = 0; frame < 1500; ++frame) {
+        const double now = frame * interval;
+        while (!drawn.empty() && drawn.front().second <= now - signalDelay) {
+            done = drawn.front().first;
+            drawn.pop_front();
+        }
+        if (gate.decline(done, now, 4.0)) {
+            if (frame >= warmUp) ++declinedAfterWarmUp;
+            continue;
+        }
+        gate.submitted(++submitted, now);
+        drawn.emplace_back(submitted, now);
+    }
+    std::fprintf(stderr, "fast loop, late signal: declined %d of %d frames\n", declinedAfterWarmUp, 1500 - warmUp);
+    CHECK(declinedAfterWarmUp == 0);
+    // A slow GPU, or one without a timer, keeps the short queue: each frame in it is input delay the player feels.
+    CHECK(FrameGate::queueLimit(4) == 10);
+    CHECK(FrameGate::queueLimit(10) == 6);
+    CHECK(FrameGate::queueLimit(0) == 6);
+    CHECK(FrameGate::queueLimit(0.1) == FrameGate::kMaxFrames);
+}
+
 // A GPU that falls further behind every frame (one completion per 25 ms against a 16.7 ms loop): the queue must stay
 // bounded rather than growing until Chromium's queue loses the device, and the drawn frames must not be starved.
 //
-// Here `kMaxFrames` is the only rule that trips, by design. The gate holds the queue at 6 frames, 100 ms old, and
+// Here the queue bound is the only rule that trips, by design. The gate holds the queue at 6 frames, 100 ms old, and
 // this steadily slow GPU teaches the learned signal delay the age of its own completions (~100 ms), so the oldest
 // unfinished frame is never `kBehindIntervals` (67 ms) older than that: measured 0 of 195 declines on age, 6 frames
 // at worst. The age rule keeps its teeth where it is needed — an unladen signal that then stops, `gpu_behindIsDeclined`
 // below declines over 100 of 120 frames on ages before capacity — and a GPU that is simply too slow is bounded by
-// `kMaxFrames`, which is the hard safety bound and does not depend on the ages at all.
+// the queue bound, which is the hard safety bound and does not depend on the ages at all.
 void growingBacklogIsDeclined() {
     namespace waste = tn::engine::waste;
     auto& counts = waste::counters();
@@ -100,7 +134,7 @@ void growingBacklogIsDeclined() {
     std::fprintf(stderr, "growing backlog: %d declined, %llu of them on age, %zu unfinished at worst, %llu drawn\n",
                  declined, static_cast<unsigned long long>(ageDeclines), worst,
                  static_cast<unsigned long long>(submitted));
-    CHECK(worst <= FrameGate::kMaxFrames);
+    CHECK(worst <= FrameGate::kMinFrames);
     CHECK(declined > 0);
     CHECK(submitted >= 200);  // about one frame per GPU frame still gets drawn (measured 405 of 600)
 }
@@ -158,7 +192,7 @@ void debugReasonsFollowGate() {
     CHECK(age.decline(0, 100));
     CHECK(counts.gateDeclinedAge.load() == 1);
     FrameGate capacity;
-    for (uint64_t i = 1; i <= FrameGate::kMaxFrames; ++i) capacity.submitted(i, 0);
+    for (uint64_t i = 1; i <= FrameGate::kMinFrames; ++i) capacity.submitted(i, 0);
     CHECK(capacity.decline(0, 1));
     CHECK(counts.gateDeclinedCapacity.load() == 1);
     CHECK(counts.gateAttempts.load() == before + 2);
@@ -170,6 +204,7 @@ void debugReasonsFollowGate() {
 TN_TEST_MAIN({"debug_reasons_follow_gate", debugReasonsFollowGate},
              {"late_signal_draws_every_frame", lateSignalDrawsEveryFrame},
              {"steady_late_signal_draws_every_frame", steadyLateSignalDrawsEveryFrame},
+             {"fast_loop_with_late_signal_draws_every_frame", fastLoopWithLateSignalDrawsEveryFrame},
              {"growing_backlog_is_declined", growingBacklogIsDeclined},
              {"gpu_behind_is_declined", gpuBehindIsDeclined},
              {"unthrottled_loop_stays_bounded", unthrottledLoopStaysBounded})
