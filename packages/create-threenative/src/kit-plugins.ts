@@ -7,6 +7,7 @@ import { type IAssetLibraryOptions, createAssetLibraryPlugin } from "./asset-lib
 import { loadConfig } from "./config.js";
 import { createEngineCatalogPlugin } from "./engine-catalog.js";
 import { createEngineFreshnessPlugin } from "./engine-freshness.js";
+import { createKernelPlugin } from "./kernels.js";
 import { createWebBrandPlugin } from "./web-brand.js";
 import { webRuntimeDecoders } from "./web-engine.js";
 
@@ -109,7 +110,7 @@ function kitDefaults() {
 
 /**
  * Every plugin a ThreeNative kit needs, in order: engine freshness, brand and web engine, the
- * engine catalog, the Asset Library, the assets watch, and the dev-server defaults.
+ * engine catalog, the C++ kernels, the Asset Library, the assets watch, and the dev-server defaults.
  *
  * @example
  * export default defineConfig({ plugins: [threenative(), react(), tailwindcss()] });
@@ -119,6 +120,7 @@ export function threenative(options: IThreeNativeKitOptions = {}) {
     createEngineFreshnessPlugin(),
     createWebBrandPlugin(),
     createEngineCatalogPlugin(),
+    createKernelPlugin(),
     ...(options.assetLibrary === false ? [] : [createAssetLibraryPlugin(options.assetLibrary)]),
     ...(options.assetsWatch === false ? [] : [createAssetsWatchPlugin()]),
     kitDefaults(),
