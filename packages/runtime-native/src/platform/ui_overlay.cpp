@@ -3,6 +3,7 @@
 #include "mystral/cold_start.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <chrono>
@@ -21,6 +22,11 @@
 
 #include <cstdio>
 
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <X11/Xlib.h>
+#include <SDL3/SDL_system.h>
+#endif
+#include <SDL3/SDL_events.h>
 #include <SDL3/SDL_video.h>  // applyUiFullscreenFrame switches the game window on every desktop
 
 #if defined(__APPLE__)
@@ -420,8 +426,84 @@ void cssPump() {
 
 }  // namespace
 
-void setUiOverlayWindow(SDL_Window* window) { g_uiWindow = window; }
-void setUiOverlayKeyboardReset(void (*reset)()) { g_resetKeyboard = reset; }
+#if defined(__linux__) && !defined(__ANDROID__)
+struct UiKeyOwnership {
+    bool held = false;
+    bool ui = false;
+    bool cancelled = false;
+    uint32_t keycode = 0, modifiers = 0, group = 0;
+
+    bool route(bool down, bool captured) {
+        if (down && !held) {
+            ui = captured;
+            cancelled = false;
+        }
+        held = down;
+        return ui;
+    }
+};
+static std::array<UiKeyOwnership, SDL_SCANCODE_COUNT> g_uiKeys{};
+static SDL_ThreadID g_uiEventThread = 0;
+static thread_local XKeyEvent g_xKey{};
+static thread_local bool g_xKeyValid = false;
+
+// Capture metadata only. SDL must update its keyboard state before filtering UI-owned input.
+static bool forwardUiX11Key(void*, XEvent* event) {
+    g_xKeyValid = event->type == KeyPress || event->type == KeyRelease;
+    if (g_xKeyValid) g_xKey = event->xkey;
+    return true;
+}
+
+static bool filterUiKey(void*, SDL_Event* event) {
+    if (SDL_GetCurrentThreadID() != g_uiEventThread || g_uiWindow == nullptr ||
+        (event->type != SDL_EVENT_KEY_DOWN && event->type != SDL_EVENT_KEY_UP) ||
+        event->key.windowID != SDL_GetWindowID(g_uiWindow)) return true;
+    const auto& key = event->key;
+    if (key.scancode <= SDL_SCANCODE_UNKNOWN || key.scancode >= SDL_SCANCODE_COUNT) return true;
+    const bool down = event->type == SDL_EVENT_KEY_DOWN;
+    auto& owner = g_uiKeys[key.scancode];
+    const bool native = g_xKeyValid && key.raw == g_xKey.keycode &&
+        down == (g_xKey.type == KeyPress) && g_xKey.window == SDL_GetNumberProperty(
+            SDL_GetWindowProperties(g_uiWindow), SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
+    // ResetKeyboard supplies raw=0 releases. Other injected SDL events carry no X11 metadata.
+    if (!native && !(key.raw == 0 && !down && owner.held)) return true;
+    uint32_t time = 0;
+    if (native) {
+        owner.keycode = g_xKey.keycode;
+        owner.modifiers = g_xKey.state;
+        owner.group = (g_xKey.state >> 13) & 3;
+        time = static_cast<uint32_t>(g_xKey.time);
+        g_xKeyValid = false;
+    }
+    if (!owner.route(down, uiOverlayKeyboardCaptured())) return true;
+    if (!owner.cancelled) uiOverlayInjectKey(owner.keycode, owner.modifiers, owner.group, time, down);
+    return false; // SDL state is current; only delivery to gameplay is filtered.
+}
+#endif
+
+void resetUiOverlayKeyboard() {
+#if defined(__linux__) && !defined(__ANDROID__)
+    for (auto& key : g_uiKeys) {
+        if (key.held && key.ui && !key.cancelled) {
+            uiOverlayInjectKey(key.keycode, key.modifiers, key.group, 0, false);
+            // Keep ownership through physical release; repeats must not reach the game or a
+            // newly attached UI after the original control was cancelled.
+            key.cancelled = true;
+        }
+    }
+#endif
+}
+
+void setUiOverlayWindow(SDL_Window* window) {
+    g_uiWindow = window;
+    g_resetKeyboard = window ? &resetUiOverlayKeyboard : nullptr;
+#if defined(__linux__) && !defined(__ANDROID__)
+    // Every host with an overlay window routes its keys here: the page while it holds the keyboard, else the game.
+    g_uiEventThread = SDL_GetCurrentThreadID();
+    SDL_SetX11EventHook(window ? forwardUiX11Key : nullptr, nullptr);
+    SDL_SetEventFilter(window ? filterUiKey : nullptr, nullptr);
+#endif
+}
 
 /**
  * Applies a `tn:hit-regions` frame the page published, or reports that it was not one (moved from the
