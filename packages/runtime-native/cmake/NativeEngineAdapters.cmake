@@ -193,6 +193,14 @@ if(TN_NODE_EXECUTABLE AND NOT TN_PS4)
         COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-attribute-source.mjs
             $<TARGET_FILE:tn-native-engine-player-v8>)
     set_tests_properties(native_engine_player_attribute_source PROPERTIES LABELS "native-engine")
+    add_test(NAME native_engine_player_start_screen
+        COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-start-screen.mjs
+            $<TARGET_FILE:tn-native-engine-player-v8>)
+    set_tests_properties(native_engine_player_start_screen PROPERTIES LABELS "native-engine")
+    add_test(NAME native_engine_player_attribute_reads
+        COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-attribute-reads.mjs
+            $<TARGET_FILE:tn-native-engine-player-v8>)
+    set_tests_properties(native_engine_player_attribute_reads PROPERTIES LABELS "native-engine")
     add_test(NAME native_engine_player_surface_size
         COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-surface-size.mjs
             $<TARGET_FILE:tn-native-engine-player-v8>)
