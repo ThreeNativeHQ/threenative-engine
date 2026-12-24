@@ -4,7 +4,7 @@ prd_contract: v1
 
 # PRD-1030 — Absorb ThreeRT: identical physics on web and native, calmer highlights, and safe references
 
-**Status:** NOT STARTED
+**Status:** IN PROGRESS
 **Priority:** P1 — AC-1 is open: on the default engine, 26 of 300 compound-body worlds end in a different place on web and native, by up to 0.65 m.
 **Complexity:** 5 (MEDIUM) — 6–10 implementation files (+2), Rust, C++ and TypeScript build boundaries (+2), one new uniform with a per-frame scale (+1). Risk override: none.
 **Owner:** João
@@ -76,8 +76,8 @@ ThreeRT replaced code written from Unreal source on 2026-11-24, and [says not to
 
 ## Acceptance Criteria
 
-- [ ] AC-1 [local]: The same seeded worlds of boxes, hulls, compound bodies, joints and characters end in the same bits on native x86_64 and in the shipped web module. proof: `pnpm --filter @threenative/runtime-native native:physics:web-parity` — Evidence: pending.
-- [ ] AC-2 [local]: No PRD links to ThreeRT commit `8964dc4`. proof: `rg --no-ignore -l 8964dc4 docs/PRDs -g '!PRD-1030*'` prints nothing — Evidence: pending.
+- [x] AC-1 [local]: The same seeded worlds of boxes, hulls, compound bodies, joints and characters end in the same bits on native x86_64 and in the shipped web module. proof: `pnpm --filter @threenative/runtime-native native:physics:web-parity` — Evidence 2026-12-23: 0 of 1,800 worlds differ (300 each of boxes, hulls, compounds, joints, characters and vehicles, 120 ticks). Before the change 395 differed.
+- [x] AC-2 [local]: No PRD links to ThreeRT commit `8964dc4`. proof: `rg --no-ignore -l 8964dc4 docs/PRDs -g '!PRD-1030*'` prints nothing — Evidence 2026-12-23: it prints nothing.
 - [ ] AC-3 [local]: A kit scene with a detailed normal map shimmers less in motion with the filter on, and a fresh visual judge returns IMPROVEMENT. If the Phase 3 measurement finds no defect, a `## Decisions` entry replaces this box. proof: paired headed captures, `--browser-recipe webgpu`, two runs per arm, sheets on the PR — Evidence: pending.
 
 ## Integration Ledger
@@ -93,27 +93,38 @@ ThreeRT replaced code written from Unreal source on 2026-11-24, and [says not to
 - 2026-12-23 (Claude): Fix the default web and native pair, not `rapier3d-compat`. The default engine does not load that package. This drops the scan's `nalgebra` pin and its `rapier3d-deterministic-compat` swap.
 - 2026-12-23 (Claude): Work with an owning PRD stays in that PRD. A second plan here would split its evidence, and all of it would exceed the three-phase cap.
 - 2026-12-23 (Claude): Destructible voxels are out of this PRD. [`voxel-core`](https://github.com/meshy-dev/ThreeRT/tree/05266768a57a6e2f4016d973b5c5a2ae23f755b3/renderer/voxel-core) (2,420 lines of Rust, no dependencies) is a new product feature, so it needs its own PRD when João asks for it.
+- 2026-12-23 (Claude): The C ABI attaches one collider to a body, so a game cannot build a multi-collider body on the default engine. The compound worlds use a closed L-shaped mesh instead. It has the same cause: an inertia tensor that is not diagonal.
+- 2026-12-23 (Claude): On Wasm, stable `libm` computes `sqrt`, `floor` and `abs` in software. The build turns on the Wasm instructions in `libm` alone (`unstable-intrinsics`, with `RUSTC_BOOTSTRAP=libm` in `build-native-physics.mjs`). Those instructions are exact, so the bits hold.
 
 ## Execution Phases
 
 #### Phase 1: A physics world ends in the same place on web and native
 
-**Status:** NOT STARTED
+**Status:** DONE
 **Files:** `packages/runtime-native/native/physics/Cargo.toml` and `Cargo.lock` (feature), `native/physics/src/lib.rs` (yaw math, seeded worlds), `packages/runtime-native/tests/physics-web-parity.node.mjs` (bit comparison), `packages/physics/wasm/` (rebuilt module and checksum).
 **Implementation:** Add the seeded worlds and the comparison first, and record the red on compound bodies. Then turn on the feature and rebuild with `build-native-physics.mjs --web`. Compare the module that `packages/physics` ships, not a separate test build. Rerun the native transform table and re-record it only if a value leaves its tolerance. If joints or characters still differ, find the platform call. ThreeRT's [`glamx` patch notes](https://github.com/meshy-dev/ThreeRT/blob/05266768a57a6e2f4016d973b5c5a2ae23f755b3/renderer/third_party/glamx/PATCH.md) list known cases for a later Rapier.
 
-- [ ] The comparison fails on compound bodies before the change and passes on every world kind after it. proof: `pnpm --filter @threenative/runtime-native native:physics:web-parity` — covers AC-1
-- [ ] The existing physics suites pass with the new build. proof: `pnpm --filter @threenative/runtime-native native:physics:parity && pnpm exec vitest run packages/physics`
-- [ ] The step cost stays inside run noise on a contact-heavy world, native and Wasm, with paired runs. proof: release-build timing of the seeded worlds, both arms, median of five runs, numbers recorded here
+- [x] The comparison fails on compound bodies before the change and passes on every world kind after it. proof: `pnpm --filter @threenative/runtime-native native:physics:web-parity` — covers AC-1 — Result 2026-12-23, x86_64 Linux against the shipped Wasm module in Node, worlds that differ of 300 and the largest distance:
+
+  | Kind | Before | Feature only | Feature and yaw |
+  |---|---|---|---|
+  | Boxes | 5 (0.17 m) | 0 | 0 |
+  | Convex hulls | 1 (0.7 mm) | 0 | 0 |
+  | Compounds | 99 (12.9 m) | 0 | 0 |
+  | Joints | 271 (21.4 m) | 0 | 0 |
+  | Characters | 0 | 0 | 0 |
+  | Vehicles | 19 (6 µm) | 8 (4 µm) | 0 |
+- [x] The existing physics suites pass with the new build. proof: `pnpm --filter @threenative/runtime-native native:physics:parity && pnpm exec vitest run packages/physics` — Result 2026-12-23: 29 parity tests and 29 crate tests pass, `packages/physics` 307 pass and 1 skipped. The transform table did not change (largest delta 5.2e-8).
+- [x] The step cost stays inside run noise on a contact-heavy world, native and Wasm, with paired runs. proof: release-build timing of the seeded worlds, both arms, median of five runs, numbers recorded here — Result 2026-12-23, 12 piles of 200 boxes, 180 ticks, on a loaded host (load 14 to 27), so instruction counts are the steadier number. Native: 0.7% more instructions, median paired time ratio 1.01 over 11 pairs. Wasm: 0.6% fewer instructions, median paired cycle ratio 1.03 and minimum against minimum 0.97 over 10 pairs (pairs spread from 0.90 to 1.17). The feature alone made Wasm 12% slower. See Decisions.
 
 #### Phase 2: Each ThreeRT reference is clean and sits with its owner
 
-**Status:** NOT STARTED
+**Status:** DONE
 **Files:** the two PRDs in `docs/PRDs/path-tracing/`, PRD-660, PRD-661, PRD-787 (stale links); PRD-VQ-06, PRD-641, PRD-057, PRD-123, PRD-663 (new source lines).
 **Implementation:** Reread each linked file at `0526676` before you move the link. Correct the text where the file changed. Skip a PRD that another lane edits at that time, and leave the box open.
 
-- [ ] The five stale PRDs link to `0526676`, and their text matches the file at that commit. proof: `rg --no-ignore -l 8964dc4 docs/PRDs -g '!PRD-1030*'` prints nothing, and `pnpm check:docs` — covers AC-2
-- [ ] Each owning PRD in the table names its ThreeRT source. proof: `rg -l 05266768 docs/PRDs` lists all six
+- [x] The five stale PRDs link to `0526676`, and their text matches the file at that commit. proof: `rg --no-ignore -l 8964dc4 docs/PRDs -g '!PRD-1030*'` prints nothing, and `pnpm check:docs` — covers AC-2 — Result 2026-12-23: prints nothing, `check:docs` passes. Two texts were wrong at the new commit: ThreeRT now reuses reservoirs over time and space, so PRD-661 names it as a second reference, and its path tracer also runs on Linux.
+- [x] Each owning PRD in the table names its ThreeRT source. proof: `rg -l 05266768 docs/PRDs` lists all six — Result 2026-12-23: it lists all six.
 
 #### Phase 3: Highlights on detailed normal maps hold still
 
