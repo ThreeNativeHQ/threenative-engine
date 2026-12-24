@@ -123,6 +123,15 @@ InstancedMesh& InstancedMesh::setMatrixAt(uint32_t index, const Matrix4& matrix)
 
 Matrix4& InstancedMesh::getMatrixAt(uint32_t index, Matrix4& target) const {
     std::array<double, 16> e{};
+    // One read for the matrix, as setMatrixAt writes it: a bounding sphere asks for every instance.
+    if (instanceMatrix && instanceMatrix->store && instanceMatrix->store->scalar() == Scalar::F32 &&
+        instanceMatrix->itemSize == 16 &&
+        uint64_t(index) * 16 + 16 <= instanceMatrix->store->count()) {
+        float packed[16];
+        instanceMatrix->store->read(uint64_t(index) * 16 * sizeof(float), packed, sizeof(packed));
+        for (int c = 0; c < 16; ++c) e[c] = packed[c];
+        return target.fromArray(e.data());
+    }
     for (int c = 0; c < 16; ++c)
         e[c] = instanceMatrix->getComponent(index, c);
     return target.fromArray(e.data());

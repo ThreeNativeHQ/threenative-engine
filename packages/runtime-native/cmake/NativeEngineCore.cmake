@@ -436,6 +436,9 @@ tn_native_engine_test(tn-native-engine-frame-gate-test tests/native-engine/frame
     native_engine_frame_gate_debug_reasons=debug_reasons_follow_gate
     native_engine_frame_gate_late_signal=late_signal_draws_every_frame
     native_engine_frame_gate_steady_late_signal=steady_late_signal_draws_every_frame
+    native_engine_frame_gate_fast_loop=fast_loop_with_late_signal_draws_every_frame
+    native_engine_frame_gate_wandering=fast_loop_with_wandering_signal_draws_every_frame
+    native_engine_frame_gate_busy=fast_loop_on_a_busy_gpu_stays_bounded
     native_engine_frame_gate_growing_backlog=growing_backlog_is_declined
     native_engine_frame_gate_gpu_behind=gpu_behind_is_declined
     native_engine_frame_gate_unthrottled=unthrottled_loop_stays_bounded)
@@ -630,6 +633,8 @@ tn_native_engine_test(tn-native-engine-abi-test tests/native-engine/abi_test.cpp
     native_engine_abi_material_alpha_hash=material_alpha_hash
     native_engine_abi_material_uuid=material_uuid
     native_engine_abi_matrix_walk_count=matrix_walk_count
+    native_engine_abi_instanced_matrix_read=instanced_matrix_read
+    native_engine_abi_hidden_rig_waits=hidden_rig_waits
     native_engine_abi_sphere_bounds=sphere_bounds
     native_engine_abi_static_watch=static_watch
     native_engine_abi_geometry_index_null=geometry_index_null

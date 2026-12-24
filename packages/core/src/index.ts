@@ -1722,9 +1722,11 @@ export type { IScatterGroup, IScatterView, ScatterEmit } from "./gpu-scatter.js"
  * @situation scatter fallen logs, twigs and leaf litter on the forest floor
  * @situation stream instanced props around the player without one draw per prop
  * @situation place rocks, debris or plants on a heightfield with distance thinning and level of detail
+ * @situation small scattered objects or props cost too many draw calls
  * @constraint call `update(follow)` once per rendered frame
  * @constraint `place` runs once per candidate per tile build: return false for paths and clearings
  * @constraint rotating or scaling the field is not supported; translating it is
+ * @override mergeBelow: opaque tiles with fewer instances share one draw per part and level (default 128, 0 turns it off)
  * @requires npm i -D @threenative/procedural-environment for the bake these instances come from
  * @example
  * const floor = new ScatterField3D({ parts: [{ lods, material }], getHeight, density: 0.05, place });
