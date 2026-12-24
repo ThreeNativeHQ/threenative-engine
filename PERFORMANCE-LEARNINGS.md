@@ -1610,3 +1610,47 @@ no COOP/COEP); that lane is open.
 - Lessons:
   - Run both builds at the same moment on a busy host. Runs one after the other moved more than the effect.
   - Measure the overlap window before you design a thread hand-off. The size of the work says nothing about how much of it can overlap.
+||||||| 5b1d9b4030
+
+### 2026-12-23 — ScriptW WasmGC on heavy game logic: about equal to V8, and slowed by its own array checks (CLOSED: V8 parity)
+
+- Question: PR 990 compared `logic-sim.ts` (8 systems, 1,500 agents) only as a native program. Here the same source runs as WasmGC, `release: true` (wasm-opt -O2), Node 24.22, one pinned core, host load 26 to 43, same checksum in every arm. Best of 6: V8 `3.12 ms`, WasmGC `3.22 ms` per tick. WasmGC wins grid (2.1x), inventory (1.4x), steering (1.15x) and loses paths (0.53x), terrain (0.66x), combat (0.72x), projectiles (0.78x). A build without `release` read slower: do not measure one.
+- Is Wasm the limit? No. The terrain and A* parts in C++ (`em++ -O3`), same core, best of 12, three interleaved rounds, medians: terrain V8 `0.500`, WasmGC `0.799`, C++ `0.456 ms`; A* V8 `0.056`, WasmGC `0.122`, C++ `0.031 ms`. The terrain sums match exactly. The C++ A* drew other start and goal cells (344k against 421k route cells), so read that row as a direction, not a ratio.
+- Cause in the generated code (`wasm-dis`): one `a[i] = a[j]` on a `number[]` clamps a negative index twice, compares the length twice, tests the hole bitmap twice, compares the value with the "undefined" NaN twice and keeps a call for a delete path. V8 checks the array kind once and then reads a dense array.
+- Built, on `scriptw@0.7.1` (`packages/runtime-native/spikes/scriptc/scriptw@0.7.1.patch`, not installed by any package): a numeric `number[]` read tests presence at the site (A* alone 5 to 8% faster, 20 of 31 pairs), and `ToInt32` is an i64 truncation with one integer compare (terrain `0.72` to `0.67 ms`, 9 of 9 pairs). Compiler checks: 183 wasmgc unit tests, and the array, hole and sort gate (1,470 verdicts) before the second fix. The wider compiler suite did not run.
+- Result, one pinned core, host load 12, 9 pairs, same checksum: tick V8 `3.47`, patched WasmGC `3.55 ms`. It wins grid, inventory and steering, and loses paths (`0.35` against `0.19`), terrain (`0.67` against `0.47`), combat and projectiles.
+- What is left is compiler work of real size: index inference for heap loops, array callbacks as loops (92% of the combat gap), closures that V8 can inline (`call_ref`, not a table call), a faster `Map` with number keys and scalar replacement of small vectors. With those idioms and the array checks removed by hand, steering goes from `1.14` to `0.55 ms`, but V8 takes `0.53 ms` from the same source. So the gain is in the source, not in the compiler.
+- Tried and lost: an in-place `pop()` (11 of 24 pairs), V8's check-skipping flags, tier-up, `--traps-never-happen`, `--fast-math`. Steering in C++ with a flat grid takes `0.14 ms`: a hot loop belongs in a C++ kernel.
+- 0.7.1 also refuses code that 0.5.1 compiles: a typed-array index that can be `undefined` fails with `SC3002 ... dynamic value from bytes`. Write `index | 0`.
+
+### 2026-12-24 — Web engine, first-person game with 106 rigs: shared draws, ranged writes, and a step that shares its frame — KEEP
+
+- Setup: threaded Wasm on an RTX 2080, 1440x810, uncapped headed Chrome, five fixed views, old and new in turns. The computer was shared, so the numbers below are instructions of the page's main thread per frame, best turn: `73 / 70 / 60 / 63 / 60 M` before, `44 / 39 / 32 / 37 / 29 M` after, engine and game changes together. The engine changes are not measured one by one.
+- Engine changes: small scatter tiles share one draw, shadow passes replay from bundles on the web too, rig batches are judged by their rigs, the hidden precache visits only what it compiles, an empty instanced set is not projected, SIMD compares for uniform uploads, and a write with update ranges grows the culling sphere by those points only.
+- That sphere: one crater in a 100,000 vertex ground mesh cost `4.2 to 5.3 ms` in the frame after it, because the bound read all points twice. Timing after the change: not measured yet.
+- Lessons:
+  - Fixed 60 Hz steps make two kinds of frame. With a step: `13 ms` at the median, without: `5.5 ms` (loaded computer). The slowest 1 % were all frames with a step, so split the profile by step before you hunt spikes.
+  - `info.frame` grows also when the frame gate refuses the tick. Subtract `info.engine.frameGateSkips`, or the fps is too high.
+  - A dev launch walks the scene once per report window for the pool hint, `10 to 18 ms`. Measure tail frames in a production bundle.
+  - A CPU profile can hold one sample of 300 ms where the profiler lost data. Cap samples before you add them up.
+  - A write to each vertex through `setXYZ` is one engine crossing each: a torn uniform took `45 ms`. Fill an array and hand it over once.
+
+### 2026-12-24 — The web frame gate bounds the GPU's queued work, not six frames — KEEP
+
+- Where: `packages/runtime-native/src/engine/renderer/frame_gate.h`, `web_host.cpp` (`TN_WEB_FRAME_GPU_BUSY`).
+- Result: first-person game with 106 rigs, RTX 2080, 1440x810, uncapped, one tab after the other, passes with at least 62 % of the CPU idle. Limit six frames: `112 / 124 / 135 / 133 / 117` fps. Limit 40 ms of GPU work: `131 / 148 / 177 / 162 / 175`. Limit 50 ms against 40 ms, a later pair: `120 / 147 / 195 / 182 / 194` against `139 / 157 / 186 / 171 / 180`; the first view varies with the load.
+- Cause: Chrome's work-done promise comes 33 ms (p50) after the submit while the GPU frame costs 4 ms. At 150 Hz that alone is five to six frames, so the gate refused up to 45 % of the attempts with an idle GPU. Uncapped Chrome then sees no damage and waits a whole 60 Hz tick: frames of 18 to 24 ms that looked like spikes in the game.
+- At 200 Hz that still refused one frame at a time, each worth 25 ms: fourteen frames are 70 ms there, and the signal wanders from 33 to 67 ms. A GPU that needs clearly less time per frame than the page takes to send the next one (1.2 times, both averaged over about 50 frames) cannot build a queue, so for it only a cap of 24 frames and 40 ms of wander count. One view, 20 s after a jump of the camera: 41 frames over 16.7 ms before, 15 after, and 31 against 1 of them behind a refused frame.
+- For a GPU that does not drain, the bound is `50 ms / GPU frame time`, from 6 to 24 frames. A GPU that takes 7.2 ms or more, or has no timer, keeps six, so the input delay of a slow GPU does not grow. Core's port for three.js (`core/src/frame-gate.ts`) has no GPU time and still counts six.
+- Lessons:
+  - The faster a page gets, the more often a limit in frames bites. Express a queue bound in time.
+  - Slow frames in which the page is idle are not a cost in the game. Compare thread time with wall time before you profile functions.
+  - A counter around each WebGPU call took 3 to 5 % of the traced frame. Look for your own tool in the profile first.
+
+### 2026-12-24 — A scatter tile's matrices go over in one copy — KEEP
+
+- Where: `packages/core/src/scatter-field.ts`, `InstancedMesh::getMatrixAt` in `scene/nodes.cpp`.
+- A tile wrote each instance with `setMatrixAt`, once per part and level: one engine call each, `42 %` of the build. It now packs them once and sets the array. The bounding sphere read each matrix as 16 single components: 20,000 instances took `5.7 ms`, one block read takes `1.3 ms`.
+- Result: in the 8 s after a jump into dense plants, frames over 16.7 ms went from 62 to 19, and the 99th percentile from `23.4` to `18.3` and `19.6 ms` (two passes).
+- Lesson for games: a field builds at least one tile per update whatever its budget says. Twelve fields updated in one frame are twelve builds. Update them in turns.
+- The same game had a loop over all pairs of 106 agents that read each agent's properties: `94 µs`. With the positions in two flat arrays it is `9.7 µs`, and as a C++ kernel `8.9 µs`, all three with the same result. Change the data layout before the language.

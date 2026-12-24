@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <fstream>
 #include <cstdlib>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <cstring>
@@ -3048,6 +3049,55 @@ void matrix_walk_count() {
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 
+// A hidden rig composes nothing while only its own meshes wear its skeleton: a crowd's culled members kept the walk
+// busy with bones that no mesh could draw. A mesh outside it that wears the skeleton brings the whole walk back.
+void hidden_rig_waits() {
+    using namespace tn::engine;
+    auto scene = std::make_shared<Scene>();
+    auto rig = std::make_shared<Group>();
+    auto hip = std::make_shared<Bone>(), foot = std::make_shared<Bone>();
+    const auto geometry = std::make_shared<BufferGeometry>();
+    auto body = std::make_shared<SkinnedMesh>(geometry, nullptr), light = std::make_shared<SkinnedMesh>(geometry, nullptr);
+    auto stand = std::make_shared<SkinnedMesh>(geometry, nullptr);
+    scene->add(*rig); rig->add(*hip); hip->add(*foot); rig->add(*body); rig->add(*light); scene->add(*stand);
+    foot->position.y = -1;
+    const auto skeleton = std::make_shared<Skeleton>(std::vector<std::shared_ptr<Bone>>{hip, foot});
+    body->bind(skeleton);
+    light->bind(skeleton);
+    const auto walk = [&] { return scene->updateMatrixWorldVisible(false, true); };
+    CHECK(walk() == 7);
+    rig->setVisible(false);
+    CHECK(walk() == 3);  // the scene, the hidden root and the stand
+    rig->position.x = 5;
+    foot->position.y = -2;
+    CHECK(walk() == 3);
+    CHECK(foot->matrixWorld.elements[12] == 0 && foot->matrixWorld.elements[13] == -1);
+    // Shown: every bone catches up in that walk.
+    rig->setVisible(true);
+    CHECK(walk() == 7);
+    CHECK(foot->matrixWorld.elements[12] == 5 && foot->matrixWorld.elements[13] == -2);
+    CHECK(body->bindMatrixInverse.elements[12] == -5);
+    // Worn outside, by assignment as core's stand-in does: the bones stay fresh behind the hidden root.
+    rig->setVisible(false);
+    stand->skeleton = skeleton;
+    rig->position.x = 7;
+    CHECK(walk() == 7);
+    CHECK(foot->matrixWorld.elements[12] == 7);
+    stand->skeleton = nullptr;
+    CHECK(walk() == 3);
+    // A mesh of the rig that moves out of it still draws with the bones it left behind.
+    scene->add(*light);
+    rig->position.x = 9;
+    CHECK(walk() == 7);
+    CHECK(foot->matrixWorld.elements[12] == 9);
+    scene->remove(*light);
+    light.reset();
+    CHECK(walk() == 3);
+    // A second skeleton over one of the bones, worn outside.
+    stand->bind(std::make_shared<Skeleton>(std::vector<std::shared_ptr<Bone>>{foot}));
+    CHECK(walk() == 6);
+}
+
 // PRD-610: the player draws in C++ after core's beforeRender restored its cull, so it holds the restore until it
 // has drawn; held or not, the cull's hides are undone exactly once.
 void projected_cull_held_restore() {
@@ -3395,6 +3445,45 @@ void projected_cull_list() {
     cull.apply(*scene, camera, true, scale, 2, true);
     CHECK(!ProjectedCull::cpuTiming.available && ProjectedCull::cpuTiming.calls == 1);
     ProjectedCull::cpuTiming = {};
+}
+
+/** A write with update ranges grows the bound by those points alone: a crater must not scan the whole beach again. */
+void projected_cull_ranged_bound() {
+    using namespace tn::engine;
+    auto scene = std::make_shared<Scene>();
+    auto geometry = std::make_shared<BufferGeometry>();
+    auto position = std::make_shared<BufferAttribute>(Scalar::F32, 300, 3);
+    for (uint64_t i = 0; i < 100; ++i) position->setXYZ(i, i % 2 ? 1 : -1, 0, 0);
+    geometry->setAttribute("position", position);
+    auto mesh = std::make_shared<Mesh>(geometry, nullptr);
+    mesh->position.z = -5;
+    scene->add(*mesh);
+    PerspectiveCamera camera(50, 1, 0.1, 5000);
+    camera.updateMatrixWorld();
+    scene->updateMatrixWorld();
+    ProjectedCull cull;
+    const auto consult = [&] { cull.apply(*scene, camera, true, 700, 0.5, true); cull.restore(); };
+    consult();
+    CHECK(std::abs(geometry->boundingSphere->radius - 1) < 1e-6);
+    // Point 90 also moves, but no range names it. Only a scan of all points would find it.
+    position->setXYZ(90, 0, 50, 0);
+    // Two frames in a row, as two craters are: the bound stays exact enough to cull with.
+    for (const double y : {3.0, 4.0}) {
+        position->setXYZ(7, 0, y, 0);
+        position->store->addUpdateRange(7 * 3, 3);
+        position->setNeedsUpdate();
+        consult();
+        const Sphere& bound = *geometry->boundingSphere;
+        CHECK(bound.center.distanceTo(Vector3(0, y, 0)) <= bound.radius + 1e-6);
+        CHECK(bound.radius < 5);
+        position->store->clearUpdateRanges();  // the upload
+    }
+    consult();
+    CHECK(geometry->boundingSphere->radius < 5);
+    // Without ranges the write can be anywhere: all points count again.
+    position->setNeedsUpdate();
+    consult();
+    CHECK(geometry->boundingSphere->radius > 20);
 }
 
 }  // namespace
@@ -4682,6 +4771,29 @@ void binding_fn() {
     CHECK(watch.use_count() == 1 && moved(&base).number == 3.5);
     copy = Getter();
     CHECK(watch.expired() && !copy);
+}
+
+// The block read answers what the component reads answer, and an index past the end still reads as NaN.
+void instanced_matrix_read() {
+    using namespace tn::engine;
+    InstancedMesh mesh(makeBoxGeometry(), std::make_shared<Material>(MaterialType::Basic), 3);
+    for (uint32_t i = 0; i < 3; ++i)
+        for (int c = 0; c < 16; ++c) mesh.instanceMatrix->setComponent(i, c, 0.1 * (i * 16 + c) - 1.3);
+    Matrix4 read;
+    for (uint32_t i = 0; i < 3; ++i) {
+        mesh.getMatrixAt(i, read);
+        for (int c = 0; c < 16; ++c) CHECK(read.elements[c] == mesh.instanceMatrix->getComponent(i, c));
+    }
+    CHECK(std::isnan(mesh.getMatrixAt(3, read).elements[0]));
+
+    constexpr uint32_t many = 20000;
+    InstancedMesh field(makeBoxGeometry(), std::make_shared<Material>(MaterialType::Basic), many);
+    for (uint32_t i = 0; i < many; ++i) field.setMatrixAt(i, Matrix4().makeTranslation(i, 0, 0));
+    const auto from = std::chrono::steady_clock::now();
+    for (int n = 0; n < 20; ++n) field.computeBoundingSphere();
+    std::printf("bounding sphere of %u instances: %.3f ms\n", many,
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count() / 20);
+    CHECK(std::abs(field.boundingSphere->center.x - (many - 1) / 2.0) < 1);
 }
 
 void instanced_mesh_clone() {
@@ -6513,9 +6625,9 @@ void dotted_bindings_roundtrip() {
 
 TN_TEST_MAIN({"scriptw", scriptw}, {"tsl_texture_level_argument", tsl_texture_level_argument}, {"denoise_over_a_red_field_keeps_one_lane", denoise_over_a_red_field_keeps_one_lane}, {"post_copy_unwrap_and_smaa_direct_input", post_copy_unwrap_and_smaa_direct_input}, {"sphere_bounds_build_keeps_gpu_skin_eligible", sphere_bounds_build_keeps_gpu_skin_eligible}, {"binding_fn", binding_fn}, {"tsl_ssr_parameters", tsl_ssr_parameters}, {"tsl_texture_store", tsl_texture_store}, {"tsl_mat4_element", tsl_mat4_element}, {"body_result_lowers_once", body_result_lowers_once}, {"body_result_in_a_branch", body_result_in_a_branch}, {"join_converts_integer_parts", join_converts_integer_parts}, {"join_truncates_overflow", join_truncates_overflow}, {"struct_function_return", struct_function_return}, {"authored_output", authored_output}, {"fragment_node_vec3_is_opaque", fragment_node_vec3_is_opaque}, {"rtt_quad_depth_has_a_vertex_output", rtt_quad_depth_has_a_vertex_output}, {"post_output_depth_has_a_vertex_output", post_output_depth_has_a_vertex_output}, {"skinned_bounds_before_the_first_frame", skinned_bounds_before_the_first_frame}, {"tsl_mat2_scalar_order", tsl_mat2_scalar_order}, {"tsl_bump_map", tsl_bump_map}, {"tsl_normal_map", tsl_normal_map}, {"tsl_flat_varying", tsl_flat_varying}, {"vertex_position_world", vertex_position_world}, {"starter_post_bindings", starter_post_bindings}, {"gpu_bind_escape", gpu_bind_escape}, {"version", version}, {"handles", handles}, {"generic", generic}, {"argument_position", argument_position}, {"scene", scene}, {"frustum_intersects_object", frustum_intersects_object}, {"frustum_intersects_boxes", frustum_intersects_boxes}, {"material_witness", material_witness}, {"rig_lane_follows_morph_set", rig_lane_follows_morph_set}, {"world_records", world_records}, {"world_stale_entries", world_stale_entries}, {"tsl_storage_texture_read", tsl_storage_texture_read}, {"tsl_storage_texture_3d", tsl_storage_texture_3d}, {"tsl_cube_texture", tsl_cube_texture}, {"tsl_mixed_operands", tsl_mixed_operands}, {"compressed_texture_levels", compressed_texture_levels},
              {"unsupported_member", unsupported_member}, {"material", material}, {"light", light}, {"spot_target_in_scene", spot_target_in_scene}, {"hierarchy_revision", hierarchy_revision}, {"matrix_evaluations", matrix_evaluations}, {"source_guard", source_guard}, {"shadow_camera_in_scene", shadow_camera_in_scene}, {"lifetime", lifetime},
-             {"callbacks", callbacks}, {"color_set", color_set}, {"children", children}, {"tsl_call", tsl_call}, {"tsl_uniform_value", tsl_uniform_value}, {"tsl_set_uniforms", tsl_set_uniforms}, {"tsl_reads", tsl_reads}, {"tsl_matrix_columns", tsl_matrix_columns}, {"tsl_statements", tsl_statements}, {"tsl_assign_expression_target", tsl_assign_expression_target}, {"tsl_varying_from_variable", tsl_varying_from_variable}, {"tsl_loop_nested", tsl_loop_nested}, {"tsl_effect_parameter", tsl_effect_parameter}, {"mixer_time_field", mixer_time_field}, {"visible_field", visible_field}, {"layers_field", layers_field}, {"walk_parents", walk_parents}, {"property_bind", property_bind}, {"euler_order_field", euler_order_field}, {"object_addresses", object_addresses}, {"geometry_shapes", geometry_shapes}, {"typed_bytes", typed_bytes}, {"attribute_fields_copy", attribute_fields_copy}, {"array_offset", array_offset}, {"data_texture_bytes", data_texture_bytes}, {"material_events", material_events}, {"attribute_view_writes", attribute_view_writes},
-             {"attribute_defer", attribute_defer}, {"material_uuid", material_uuid}, {"material_alpha_hash", material_alpha_hash}, {"matrix_walk_count", matrix_walk_count}, {"sphere_bounds", sphere_bounds}, {"static_watch", static_watch}, {"geometry_index_null", geometry_index_null}, {"world_space_conversions", world_space_conversions},
-             {"projected_cull_list", projected_cull_list}, {"projected_cull_bands", projected_cull_bands},
+             {"callbacks", callbacks}, {"color_set", color_set}, {"children", children}, {"tsl_call", tsl_call}, {"tsl_uniform_value", tsl_uniform_value}, {"tsl_set_uniforms", tsl_set_uniforms}, {"tsl_reads", tsl_reads}, {"tsl_matrix_columns", tsl_matrix_columns}, {"tsl_statements", tsl_statements}, {"tsl_assign_expression_target", tsl_assign_expression_target}, {"tsl_loop_nested", tsl_loop_nested}, {"tsl_effect_parameter", tsl_effect_parameter}, {"mixer_time_field", mixer_time_field}, {"visible_field", visible_field}, {"layers_field", layers_field}, {"walk_parents", walk_parents}, {"property_bind", property_bind}, {"euler_order_field", euler_order_field}, {"object_addresses", object_addresses}, {"geometry_shapes", geometry_shapes}, {"typed_bytes", typed_bytes}, {"attribute_fields_copy", attribute_fields_copy}, {"array_offset", array_offset}, {"data_texture_bytes", data_texture_bytes}, {"material_events", material_events}, {"attribute_view_writes", attribute_view_writes},
+             {"attribute_defer", attribute_defer}, {"material_uuid", material_uuid}, {"material_alpha_hash", material_alpha_hash}, {"matrix_walk_count", matrix_walk_count}, {"hidden_rig_waits", hidden_rig_waits}, {"sphere_bounds", sphere_bounds}, {"instanced_matrix_read", instanced_matrix_read}, {"static_watch", static_watch}, {"geometry_index_null", geometry_index_null}, {"world_space_conversions", world_space_conversions},
+             {"projected_cull_list", projected_cull_list}, {"projected_cull_ranged_bound", projected_cull_ranged_bound}, {"projected_cull_bands", projected_cull_bands}, {"tsl_varying_from_variable", tsl_varying_from_variable},
              {"projected_cull_band_animation", projected_cull_band_animation},
              {"projected_cull_multiple_views", projected_cull_multiple_views},
              {"bounds_in_view", bounds_in_view}, {"projected_cull_held_restore", projected_cull_held_restore},
