@@ -1,20 +1,15 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
+import { makeTempDirSync } from "../../../test-support/temp-dir.js";
 import { createTraceAccumulator, type ITraceRunContext } from "../src/runner/trace.js";
 import { installedWasmNames, parseSymbolMap, wasmFrameName, wasmHash } from "../src/runner/wasmSymbols.js";
 
-const roots: string[] = [];
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { force: true, recursive: true });
-});
-
 /** A game project with an engine installed: its Wasm bytes and the names of its functions. */
 function project(wasm: string, symbols: string): string {
-  const root = mkdtempSync(join(tmpdir(), "tn-symbols-"));
-  roots.push(root);
+  const root = makeTempDirSync("tn-symbols-");
   const engine = join(root, "node_modules", "@threenative", "runtime-native");
   mkdirSync(join(engine, "build", "web"), { recursive: true });
   writeFileSync(join(root, "package.json"), "{}");
