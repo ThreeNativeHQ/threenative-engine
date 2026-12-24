@@ -63,11 +63,13 @@ const mwWEED = 4u; const mwOAT = 5u; const mwFOX = 6u; const mwFLOWER = 7u;`;
 /**
  * Species, size, posture and wind of one blade.
  * t: TUFT's result. n: noise at 5-20 m, 1.5-6 m and ~10 m patches, then (lodging, density, fade, height).
- * f: (wind xz, strength, variety), (height scale, flowers, distance, clock), (gust, flutter, extra tall 0..1, -), (eye xz).
- * Columns: (x, z, y, height), (wind xz, angle, lean), (dry, kind, width scale, tall), (hue, kink, tip, -).
+ * f: (wind xz, strength, variety), (height scale, flowers, distance, clock), (gust, flutter, extra tall 0..1, -),
+ * (pusher xz, radius, strength). m: weights (fine, broad, rush, straw), (weed, oat, foxtail, flower), then
+ * (umbel share, umbel and cup share, dry shift, browning), (metres to the last seed head).
+ * A height of 0 is a blade the mix leaves out. Columns: (x, z, y, height), (wind xz, angle, lean), (dry, kind, width scale, tall), (hue, kink, tip, -).
  */
 export const GROW = `
-fn mwGrow(t: mat4x4f, n: mat4x4f, f: mat4x4f) -> mat4x4f {
+fn mwGrow(t: mat4x4f, n: mat4x4f, f: mat4x4f, m: mat4x4f) -> mat4x4f {
   let p = t[0].xy; let away = t[0].zw;
   let r1 = t[2].x; let r3 = t[2].y; let r4 = t[2].z; let r5 = t[2].w; let r6 = t[3].x; let r7 = t[3].y;
   let nz = n[0]; let nm = n[1]; let nf = n[2];
@@ -75,22 +77,29 @@ fn mwGrow(t: mat4x4f, n: mat4x4f, f: mat4x4f) -> mat4x4f {
   let tall = mwSatG(f[2].z + 0.85 * smoothstep(0.53, 0.68, nz.r));
 
   // the tuft picks a species, then single blades may be something else
-  let tr = t[1].x / max(vary, 0.001); let tuftSize = t[1].y; let hue = t[1].z;
+  let tr = t[1].x / max(vary, 0.001); let tuftSize = t[1].y; var hue = t[1].z;
   var kind = mwFINE;
-  let pBroad = 0.16 + 0.62 * smoothstep(0.47, 0.62, nm.g);
-  let pRush = pBroad + 0.75 * smoothstep(0.60, 0.70, nz.b) * (1.0 - pBroad);
-  let pWeed = pRush + 0.05 + 0.45 * smoothstep(0.58, 0.70, nm.b);
+  let pBroad = min(1.0, (0.16 + 0.62 * smoothstep(0.47, 0.62, nm.g)) * m[0].y);
+  let pRush = pBroad + 0.75 * smoothstep(0.60, 0.70, nz.b) * (1.0 - pBroad) * m[0].z;
+  let pWeed = pRush + (0.05 + 0.45 * smoothstep(0.58, 0.70, nm.b)) * m[1].x;
   if (tr < pBroad) { kind = mwBROAD; } else if (tr < pRush) { kind = mwRUSH; } else if (tr < pWeed) { kind = mwWEED; }
   // big leaves need fewer blades
   let filler = r6 > select(select(1.0, 0.22, kind == mwWEED), 0.55, kind == mwBROAD);
   if (filler) { kind = mwFINE; }
   let loose = r4 / max(vary, 0.001);
-  let c1 = 0.06 + 0.26 * smoothstep(0.54, 0.74, nm.r);
-  let c2 = c1 + (0.008 + 0.060 * smoothstep(0.45, 0.62, nz.g)) * (0.35 + 0.65 * tall);
-  let c3 = c2 + (0.005 + 0.055 * (1.0 - smoothstep(0.42, 0.55, nz.g)) * smoothstep(0.40, 0.55, nm.g)) * (0.35 + 0.65 * tall);
-  let c4 = c3 + (0.002 + 0.045 * smoothstep(0.56, 0.70, nf.g)) * f[1].y;
+  let c1 = (0.06 + 0.26 * smoothstep(0.54, 0.74, nm.r)) * m[0].w;
+  let c2 = c1 + (0.008 + 0.060 * smoothstep(0.45, 0.62, nz.g)) * (0.35 + 0.65 * tall) * m[1].y;
+  let c3 = c2 + (0.005 + 0.055 * (1.0 - smoothstep(0.42, 0.55, nz.g)) * smoothstep(0.40, 0.55, nm.g)) * (0.35 + 0.65 * tall) * m[1].z;
+  let c4 = c3 + (0.002 + 0.045 * smoothstep(0.56, 0.70, nf.g)) * f[1].y * m[1].w;
   if (loose < c1) { kind = mwSTRAW; } else if (loose < c2) { kind = mwOAT; }
   else if (loose < c3) { kind = mwFOX; } else if (loose < c4) { kind = mwFLOWER; }
+  if (kind == mwFLOWER) {
+    // the bloom is read from the hue: 0 to 0.5 an umbel, to 0.8 a cup, to 1 a thistle
+    let a = m[2].x; let b = m[2].y;
+    if (hue < a) { hue = min(hue / max(a, 0.0001) * 0.5, 0.497); }
+    else if (hue < b) { hue = clamp(0.5 + (hue - a) / max(b - a, 0.0001) * 0.3, 0.503, 0.797); }
+    else { hue = clamp(0.8 + (hue - b) / max(1.0 - b, 0.0001) * 0.2, 0.803, 1.0); }
+  }
 
   // size and posture
   let base = mix(0.17, 0.50, tall) * scale;
@@ -120,9 +129,10 @@ fn mwGrow(t: mat4x4f, n: mat4x4f, f: mat4x4f) -> mat4x4f {
     lean = mix(lean, 1.05 + 0.45 * r5, lodge);
   }
   h *= fade;
-  // step aside for the viewer
+  if (kind == mwFINE && fract(r1 * 13.7) > m[0].x) { h = 0.0; }
+  // step aside for whoever walks here
   let q = p - f[3].xy;
-  let push = 1.0 - smoothstep(0.25, 1.0, length(q));
+  let push = (1.0 - smoothstep(0.25, 1.0, length(q) / f[3].z)) * f[3].w;
   if (push > 0.0) { ang = mix(ang, atan2(q.y, q.x), push); lean = mix(lean, 1.1, push); h *= 1.0 - 0.45 * push; }
 
   let g = f[2].x;
@@ -131,10 +141,10 @@ fn mwGrow(t: mat4x4f, n: mat4x4f, f: mat4x4f) -> mat4x4f {
   w += (vec2f(sin(f[1].w * 2.7 + ph), cos(f[1].w * 2.1 + ph * 1.3)) * 0.05) * (0.25 + length(w));
   w *= stiff / (1.0 + 0.7 * length(w));
 
-  let dry = mwSatG(smoothstep(0.45, 0.8, nf.g) * 0.5 + (r1 * 0.5 + r3 * 0.5 - 0.68) * 1.2);
-  let tip = mwSatG(r7 * 1.3 - 0.45) * (0.4 + 0.9 * nm.r);
+  let dry = mwSatG(smoothstep(0.45, 0.8, nf.g) * 0.5 + (r1 * 0.5 + r3 * 0.5 - 0.68) * 1.2 + m[2].z);
+  let tip = mwSatG(mwSatG(r7 * 1.3 - 0.45) * (0.4 + 0.9 * nm.r) * m[2].w);
   let ws = min(50.0, pow(1.0 / max(n[3].y, 0.0005), 0.74));
-  let head = kind >= mwOAT && d < 12.0;
+  let head = kind >= mwOAT && d < m[3].x;
   return mat4x4f(vec4f(p, n[3].w, h), vec4f(w, fract(ang / 6.28318530), mwSatG(lean / 1.5)),
     vec4f(dry, f32(kind) + select(0.0, 8.0, head), sqrt(ws / 50.0), tall), vec4f(hue, kink, tip, 0.0));
 }
@@ -179,27 +189,12 @@ fn mwBend${id}(b: mwBlade${id}, t0: f32) -> mwCurve${id} {   // curved centre li
     c += d * (t0 - t) * b.h; tan = normalize(tan * 0.25 + d);
   }
   return mwCurve${id}(c, tan, front);
-}
-fn mwHead${id}(b: mwBlade${id}) -> vec3f {
-  if (b.kind == 5u) { return mix(vec3f(0.175, 0.140, 0.080), vec3f(0.125, 0.102, 0.062), b.hue) * (0.8 + 0.4 * b.seed); }
-  if (b.kind == 6u) { return mix(vec3f(0.125, 0.118, 0.062), vec3f(0.080, 0.092, 0.046), b.hue) * (0.8 + 0.4 * b.seed); }
-  if (b.hue < 0.5) { return vec3f(0.55, 0.54, 0.46); }     // yarrow
-  if (b.hue < 0.8) { return vec3f(0.62, 0.43, 0.03); }     // buttercup
-  return vec3f(0.26, 0.09, 0.27);                          // knapweed
 }`;
-
-/** How tall and how dry the meadow is, as one ground colour; the ground under the grass reads it too. */
-const meadow = (id: string): string => `
-fn mwMeadow${id}(tall: f32, dry: f32) -> vec3f {
-  return mix(mix(vec3f(0.128, 0.150, 0.054), vec3f(0.048, 0.063, 0.019), tall), vec3f(0.158, 0.142, 0.074), dry);
-}`;
-export const MEADOW_COLOR = `
-fn mwMeadowColor(tall: f32, dry: f32) -> vec3f { return mwMeadowC(tall, dry); }${meadow("C")}`;
 
 /**
  * One vertex of a blade. a, b: OPEN_ROOT and OPEN_TRAITS. f: (eye, -), (-, -, -, variety).
  * v: (side, row, level, pixels per radian).
- * Columns: (world, kind), (normal, shadow), (albedo, tall), (side, t, -, -).
+ * Columns: (world, kind + 8 with a head), (normal, shadow), (tall, dry, hue, seed), (side, t, roll, tip).
  */
 export const BLADE = `
 fn mwBladeVertex(a: mat4x4f, bb: mat4x4f, f: mat4x4f, v: vec4f) -> mat4x4f {
@@ -240,40 +235,44 @@ fn mwBladeVertex(a: mat4x4f, bb: mat4x4f, f: mat4x4f, v: vec4f) -> mat4x4f {
   let wp = c + sd * side * wd * prof;
   let nrm = normalize(cross(sd, tan));
 
-  let base = mwMeadowV(b.tall, b.dry * 0.8);
-  let straw = mix(vec3f(0.225, 0.185, 0.108), vec3f(0.150, 0.112, 0.066), b.seed);
-  var tint = vec3f(1.04, 1.0, 0.92);
-  switch (b.kind) {
-    case mwBROADV: { tint = vec3f(0.80, 1.06, 1.10); }
-    case mwRUSHV: { tint = vec3f(0.50, 0.70, 0.74); }
-    case mwWEEDV: { tint = vec3f(0.74, 1.10, 0.74); }
-    case mwOATV: { tint = vec3f(1.45, 1.28, 1.15); }
-    case mwFOXV: { tint = vec3f(1.2, 1.2, 0.95); }
-    default: {}
-  }
-  // tufts drift between yellow and blue-green
-  let warm = mix(vec3f(1.42, 1.16, 0.74), vec3f(0.66, 0.86, 1.12), b.hue);
-  var tipc = base * mix(vec3f(1.0), tint * warm, vary) * (0.72 + 0.56 * b.r);
-  if (b.kind == mwSTRAWV) { tipc = straw * (0.75 + 0.5 * b.r); }
-  if (seeded && !b.head) {
-    tipc = mix(tipc, mwHeadV(b), select(smoothstep(0.6, 0.84, t), smoothstep(0.92, 0.95, t), b.kind == mwFLOWERV));
-  } else {
-    let aged = smoothstep(1.0 - b.tip * 0.75, 1.02 - b.tip * 0.3, t) * step(0.02, b.tip) * vary * 0.85;
-    tipc = mix(tipc, vec3f(0.205, 0.160, 0.088), aged);
-  }
-  // pale sheaths at the foot of some tufts, dark ones at others
-  let sheath = mix(tipc * vec3f(0.40, 0.48, 0.42), vec3f(0.095, 0.078, 0.045), smoothstep(0.45, 0.9, b.seed));
-  let foot = mix(tipc * vec3f(0.42, 0.5, 0.4), sheath, vary);
-  var alb = mix(foot, tipc * 1.12, clamp(t * 1.15, 0.0, 1.0));
-  if (lod == 2u) { alb = tipc; }
   let fold = array(0.45, 0.85, 0.95, 0.5, 0.4, 0.9, 0.9, 0.9)[b.kind];
   var n = normalize(nrm + sd * side * fold);
   if (lod != 0u) { n = normalize(nrm + vec3f(0.0, 0.5 + 0.4 * v.z, 0.0)); }   // far blades are lit per vertex
-  return mat4x4f(vec4f(wp, f32(b.kind)), vec4f(n, b.sh), vec4f(alb, b.tall), vec4f(side, t, 0.0, 0.0));
+  return mat4x4f(vec4f(wp, f32(b.kind) + select(0.0, 8.0, b.head)), vec4f(n, b.sh), vec4f(b.tall, b.dry, b.hue, b.seed), vec4f(side, t, b.r, b.tip));
 }
-${KINDS.replaceAll(/mw([A-Z]+)/gu, "mw$1V")}${blade("V")}${meadow("V")}`;
+${KINDS.replaceAll(/mw([A-Z]+)/gu, "mw$1V")}${blade("V")}`;
 
-/** Seed heads and flowers: 14 small kites round the top of the stem. v.x is the vertex, v.w as BLADE. */
+/**
+ * Colour of a blade at a vertex; x is BLADE's result.
+ * a: (short, level), (tall, variety), (dry, -), (straw, -). b: (old straw), (aged tip), (foot), (warm drift).
+ * c: (cool drift), (kind tint), (head), (other head).
+ */
+export const BLADE_COLOR = `
+fn mwBladeColor(x: mat4x4f, a: mat4x4f, b: mat4x4f, c: mat4x4f) -> vec3f {
+  let code = u32(x[0].w + 0.5); let kind = code & 7u; let seeded = kind >= 5u && code < 8u;
+  let hue = x[2].z; let seed = x[2].w; let t = x[3].y; let r = x[3].z; let tip = x[3].w; let vary = a[1].w;
+  let base = mix(mix(a[0].rgb, a[1].rgb, x[2].x), a[2].rgb, x[2].y * 0.8);
+  // tufts drift between yellow and blue-green
+  let drift = mix(b[3].rgb, c[0].rgb, hue);
+  var tipc = base * mix(vec3f(1.0), c[1].rgb * drift, vary) * (0.72 + 0.56 * r);
+  if (kind == 3u) { tipc = mix(a[3].rgb, b[0].rgb, seed) * c[1].rgb * (0.75 + 0.5 * r); }
+  if (seeded) {
+    let top = mix(c[2].rgb, c[3].rgb, select(hue, seed, kind == 7u)) * select(0.8 + 0.4 * seed, 1.0, kind == 7u);
+    tipc = mix(tipc, top, select(smoothstep(0.6, 0.84, t), smoothstep(0.92, 0.95, t), kind == 7u));
+  } else {
+    let aged = smoothstep(1.0 - tip * 0.75, 1.02 - tip * 0.3, t) * step(0.02, tip) * vary * 0.85;
+    tipc = mix(tipc, b[1].rgb, aged);
+  }
+  // pale sheaths at the foot of some tufts, dark ones at others
+  let sheath = mix(tipc * vec3f(0.40, 0.48, 0.42), b[2].rgb, smoothstep(0.45, 0.9, seed));
+  let foot = mix(tipc * vec3f(0.42, 0.5, 0.4), sheath, vary);
+  return select(mix(foot, tipc * 1.12, clamp(t * 1.15, 0.0, 1.0)), tipc, a[0].w > 1.5);
+}`;
+
+/**
+ * Seed heads and flowers: 14 small kites round the top of the stem. f: (eye, -), then the head's two
+ * colours and a cup flower's centre. v.x is the vertex, v.w as BLADE. Column 2 is the colour.
+ */
 export const HEAD = `
 fn mwHeadVertex(a: mat4x4f, bb: mat4x4f, f: mat4x4f, v: vec4f) -> mat4x4f {
   let b = mwOpenH(a, bb); let vi = u32(v.x);
@@ -291,7 +290,8 @@ fn mwHeadVertex(a: mat4x4f, bb: mat4x4f, f: mat4x4f, v: vec4f) -> mat4x4f {
   var out = normalize(flat - k.tan * dot(flat, k.tan));
   var dir = normalize(out + k.tan * up);
   if (b.kind == 5u) { dir = normalize(out * 0.8 + vec3f(0.0, up, 0.0) + vec3f(b.w.x, 0.0, b.w.y) * 0.8); }
-  var col = mwHeadH(b);
+  var col = mix(f[1].rgb, f[2].rgb, select(b.hue, b.seed, b.kind == 7u));
+  if (b.kind != 7u) { col *= 0.8 + 0.4 * b.seed; }
   if (b.kind == 7u) {
     let x = normalize(cross(k.tan, vec3f(0.3, 0.1, 0.9))); let y = cross(k.tan, x);
     out = x * cos(az) + y * sin(az); dir = out;
@@ -301,7 +301,7 @@ fn mwHeadVertex(a: mat4x4f, bb: mat4x4f, f: mat4x4f, v: vec4f) -> mat4x4f {
     } else if (b.hue < 0.8) {                               // five cupped petals, then the centre
       let a5 = f32(part) * 1.2566; out = x * cos(a5) + y * sin(a5); dir = normalize(out + k.tan * 0.55);
       len = 0.0135 * grow; wid = 0.0078 * grow;
-      if (part >= 5u) { len = select(0.0, 0.006, part < 10u); wid = 0.003; off = k.tan * 0.003; col = vec3f(0.34, 0.22, 0.02); }
+      if (part >= 5u) { len = select(0.0, 0.006, part < 10u); wid = 0.003; off = k.tan * 0.003; col = f[3].rgb; }
     } else { dir = normalize(out + k.tan * (0.25 + 1.1 * q1)); len = 0.017 * grow; wid = 0.0028; col *= 0.7 + 0.6 * q2; }
   }
   let sd = normalize(cross(dir, select(k.tan, normalize(f[0].xyz - k.c), b.kind <= 6u) + vec3f(0.001, 0.0, 0.002)));
@@ -339,7 +339,7 @@ fn mwLitVertex(x: mat4x4f, s: mat4x4f, lod: f32) -> vec3f {
 /** Light and surface detail of a near blade at a pixel; x is BLADE's result, interpolated. */
 export const LIT_FRAGMENT = `
 fn mwLitFragment(x: mat4x4f, s: mat4x4f) -> vec3f {
-  let k = x[3]; let a = abs(k.x); let kind = u32(x[0].w + 0.5);
+  let k = x[3]; let a = abs(k.x); let kind = u32(x[0].w + 0.5) & 7u;
   let det = 1.0 - smoothstep(0.12, 0.5, fwidth(k.x));     // surface detail only where it can be seen
   var m = 1.0 - 0.18 * (1.0 - smoothstep(0.0, 0.25, a));
   if (kind == 1u) { m = 1.0 + det * (0.38 * (1.0 - smoothstep(0.03, 0.12, a)) + 0.10 * sin(a * 26.0)); }
@@ -351,7 +351,10 @@ fn mwLitFragment(x: mat4x4f, s: mat4x4f) -> vec3f {
   return mwShadeF(x[2].rgb * m, normalize(x[1].xyz), x[0].xyz, vec2f(k.y, x[1].w), s);
 }${grassShade("F")}`;
 
-/** A point of a plant with no wind. plant: (place, scale), (cos, sin, leaf size, tint), (height). */
+/**
+ * A point of a plant with no wind. plant: (place, scale), (cos, sin, leaf size, tint),
+ * (height, -, sway, cover), then the leaf's (width, point, curl, size) factors.
+ */
 export const PLANT_POINT = `
 fn mwPlantPoint(plant: mat4x4f, p: vec4f) -> vec3f {
   let r = plant[1].xy;
@@ -369,7 +372,7 @@ fn mwSway${id}(plant: mat4x4f, lp: vec3f, w: vec2f, t: f32) -> vec3f {
   let tallest = plant[2].x; let f = clamp(lp.y / tallest, 0.0, 1.0); let l = length(w);
   let ph = lp.x * 2.3 + lp.z * 1.9 + plant[0].x;
   let s = vec2f(sin(t * 1.7 + ph), cos(t * 1.4 + ph * 1.2)) * 0.12 * (l + 0.08);
-  let o = (w * 0.16 + s * 0.35) * f * f * min(tallest, 4.0) * 0.5;
+  let o = (w * 0.16 + s * 0.35) * f * f * min(tallest, 4.0) * 0.5 * plant[2].z;
   return vec3f(o.x, -0.15 * length(o), o.y);
 }`;
 
@@ -382,7 +385,10 @@ export const LEAF = `
 fn mwLeafVertex(plant: mat4x4f, leaf: mat4x4f, f: mat4x4f) -> mat4x4f {
   let r = plant[1].xy; let u = f[3].x; let v = f[3].y; let level = f[3].w; let seed = leaf[2].w; let sh = leaf[3];
   var dir = normalize(mwYawF(leaf[1].xyz, r)); var n = normalize(mwYawF(leaf[2].xyz, r));
-  var size = leaf[0].w * plant[0].w * f[1].w;
+  let form = plant[3];
+  // a bare share of the leaves has fallen
+  let fallen = fract((leaf[1].w + seed) * 61.7) >= plant[2].w;
+  var size = select(leaf[0].w * plant[0].w * f[1].w * form.w, 0.0, fallen);
   let lp = mwYawF(leaf[0].xyz, r) * plant[0].w;
   var wp = plant[0].xyz + lp;
   if (level >= 0.0) {
@@ -395,8 +401,8 @@ fn mwLeafVertex(plant: mat4x4f, leaf: mat4x4f, f: mat4x4f) -> mat4x4f {
     dir = normalize(dir + n * a * 0.4 + vec3f(f[2].z, 0.0, f[2].w) * length(w) * 0.25);
   }
   let sd = normalize(cross(dir, n)); n = cross(sd, dir);
-  let hw = select(1.9 * pow(u, 0.62) * pow(max(1.0 - u, 0.0), 0.8) * 0.36, 0.36, f[3].z > 0.5);
-  let curl = 0.18 + 0.22 * seed;
+  let hw = select(1.9 * pow(u, 0.62) * pow(max(1.0 - u, 0.0), 0.8 * form.y) * 0.36, 0.36, f[3].z > 0.5) * form.x;
+  let curl = (0.18 + 0.22 * seed) * form.z;
   let at = wp + size * (dir * u + sd * v * hw + n * (abs(v) * hw * 0.42 - curl * u * u));
   // the two halves of the blade tilt toward each other, and the tip bends down
   var nn = normalize(n - sd * v * 0.38 + dir * curl * 1.6 * u);
@@ -412,12 +418,12 @@ fn mwLeafVertex(plant: mat4x4f, leaf: mat4x4f, f: mat4x4f) -> mat4x4f {
 }
 ${sway("F")}`;
 
-/** Leaf colour from its hue and its plant's tint. */
+/** Leaf colour. k: (hue, plant tint). c: (dark, turned share), (bright, -), (turned, -), (tint factor). */
 export const LEAF_COLOR = `
-fn mwLeafColor(hue: f32, tint: f32) -> vec3f {
-  var c = mix(vec3f(0.027, 0.046, 0.012), vec3f(0.070, 0.092, 0.022), hue * hue);
-  c = mix(c, vec3f(0.17, 0.14, 0.035), smoothstep(0.965, 1.0, hue) * 0.8);
-  return mix(c, c * vec3f(1.5, 1.35, 0.9), tint);
+fn mwLeafColor(k: vec2f, c: mat4x4f) -> vec3f {
+  var o = mix(c[0].rgb, c[1].rgb, k.x * k.x);
+  o = mix(o, c[2].rgb, smoothstep(1.0 - c[0].w, 1.035 - c[0].w, k.x) * 0.8);
+  return mix(o, o * c[3].rgb, k.y);
 }`;
 
 const leafLight = (id: string): string => `
@@ -437,9 +443,10 @@ export const LEAF_LIT_VERTEX = `
 fn mwLeafLitVertex(alb: vec3f, x: mat4x4f, s: mat4x4f, gloss: f32) -> vec3f {
   return mwLeafLightV(alb, x[1].xyz, x, s, gloss);
 }${leafLight("V")}`;
-/** Midrib, side veins and quilting of a near leaf at a pixel. mottle: noise along the leaf. */
+/** Midrib, side veins and quilting of a near leaf at a pixel. k: (noise along the leaf, gloss). */
 export const LEAF_LIT_FRAGMENT = `
-fn mwLeafLitFragment(color: vec3f, x: mat4x4f, s: mat4x4f, mottle: f32) -> vec3f {
+fn mwLeafLitFragment(color: vec3f, x: mat4x4f, s: mat4x4f, k: vec2f) -> vec3f {
+  let mottle = k.x;
   let n = normalize(x[1].xyz); let u = x[3].x; let a = abs(x[3].y);
   let e = fwidth(x[3].xy);
   let rib = 1.0 - smoothstep(0.03, 0.05 + e.y * 1.5, a);
@@ -451,7 +458,7 @@ fn mwLeafLitFragment(color: vec3f, x: mat4x4f, s: mat4x4f, mottle: f32) -> vec3f
   var alb = color * (0.72 + 0.56 * mottle);
   alb = mix(alb, alb * 1.7 + vec3f(0.012, 0.016, 0.004), max(rib * 0.8, vein * 0.45));
   alb *= 1.0 - 0.25 * smoothstep(0.85, 1.0, a);
-  return mwLeafLightP(alb, normalize(n + x[2].xyz * quilt * 0.2), x, s, 1.15 - 0.5 * mottle);
+  return mwLeafLightP(alb, normalize(n + x[2].xyz * quilt * 0.2), x, s, (1.15 - 0.5 * mottle) * k.y);
 }${leafLight("P")}`;
 
 /**
@@ -474,8 +481,8 @@ fn mwStemVertex(plant: mat4x4f, ends: mat4x4f, f: mat4x4f) -> mat4x4f {
 }
 ${sway("S")}`;
 export const STEM_LIT = `
-fn mwStemLit(x: mat4x4f, s: mat4x4f, grain: f32) -> vec3f {
+fn mwStemLit(x: mat4x4f, s: mat4x4f, bark: vec3f, grain: f32) -> vec3f {
   let n = normalize(x[1].xyz);
-  let alb = vec3f(0.075, 0.058, 0.04) * (0.5 + grain);
+  let alb = bark * (0.5 + grain);
   return alb * (s[2].rgb * clamp(dot(n, s[1].xyz), 0.0, 1.0) * (0.18 + 0.4 * x[2].y) + s[3].rgb * (0.3 + 0.25 * n.y));
 }`;

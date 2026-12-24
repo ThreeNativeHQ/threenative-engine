@@ -1,5 +1,7 @@
 import { type ICtx, LeafFoliage3D, MeadowGrass3D, Scene } from "@threenative/core";
 import {
+  FOLIAGE_STYLES,
+  MEADOW_STYLES,
   MeadowSurroundings,
   meadowFoliage,
   meadowGrass,
@@ -22,7 +24,17 @@ const asked = (key: string, fallback: number): number => {
   return Number.isFinite(value) ? value : fallback;
 };
 
-/** A walk through a meadow; `?x&z&yaw&pitch&eye&time` pins the reference page's view. */
+const named = <Style>(styles: Record<string, Style>, key: string): Style | undefined =>
+  styles[query.get(key) ?? ""];
+/** Every number of a style the page's address names, such as `?height=0.6&flowers=3`. */
+const tuned = (...keys: string[]): Record<string, number> =>
+  Object.fromEntries(keys.filter((key) => query.has(key)).map((key) => [key, asked(key, 1)]));
+
+/**
+ * A walk through a meadow. `?x&z&yaw&pitch&eye&time` pins the reference page's view, `?style=savanna`
+ * and `?season=autumn` pick a ready look, and `?height&flowers&variety&dryness&tall` tune the grass.
+ * `?density&leaves&wind&sun&turn` set the grass density, leaf pixels, wind and sun angles in degrees.
+ */
 export class Meadow extends Scene<MeadowState> {
   static override readonly initialState: MeadowState = {};
   readonly #clock = uniform(new Vector4());
@@ -42,29 +54,46 @@ export class Meadow extends Scene<MeadowState> {
 
   override enter(ctx: ICtx<MeadowState>): void {
     const world = new MeadowSurroundings();
+    world.wind.z *= asked("wind", 1);
+    if (query.has("sun") || query.has("turn")) {
+      const [up, turn] = [asked("sun", 40), asked("turn", 0)].map(
+        (degrees) => degrees * (Math.PI / 180),
+      ) as [number, number];
+      world.sunDirection.set(
+        Math.sin(turn) * Math.cos(up),
+        Math.sin(up),
+        -Math.cos(turn) * Math.cos(up),
+      );
+    }
     const air = createAir(world);
     const eye = cameraPosition as unknown as Kernel;
     const clock = (this.#clock as unknown as Kernel).x;
     const finish = (color: Kernel, at: Kernel): Kernel => air.finish(color, at, eye);
     const foliage = new LeafFoliage3D({
-      look: meadowFoliage({ finish, plants: this.#plants, surroundings: world }),
+      look: meadowFoliage({
+        finish,
+        plants: this.#plants,
+        style: named(FOLIAGE_STYLES, "season"),
+        surroundings: world,
+      }),
       placements: layout(),
+      leafPixels: asked("leaves", 3.4),
       shade: { size: 256, x: 0, z: 0 },
     });
-    const grass = new MeadowGrass3D({
-      look: meadowGrass({
-        surroundings: world,
-        tall: startStand,
-        finish,
-        shade: (xz) => foliage.groundShade(xz, 1),
-      }),
-      getHeight: terrain,
-      bounds: FIELD,
+    const look = meadowGrass({
+      surroundings: world,
+      style: named(MEADOW_STYLES, "style"),
+      tall: startStand,
+      finish,
+      shade: (xz) => foliage.groundShade(xz, 1),
     });
+    look.set(tuned("height", "flowers", "variety", "dryness", "tall"));
+    const grass = new MeadowGrass3D({ look, getHeight: terrain, bounds: FIELD });
+    if (query.has("density")) grass.density = asked("density", 1) * grass.density;
     if (this.#still !== undefined) grass.clock = foliage.clock = this.#still;
     ctx.add(foliage);
     ctx.add(grass);
-    ctx.add(createGround(world, air, (xz) => foliage.groundShade(xz)));
+    ctx.add(createGround(world, air, look.groundColor, (xz) => foliage.groundShade(xz)));
     ctx.add(createSky(world, air, clock));
     const camera = ctx.camera as PerspectiveCamera;
     camera.rotation.order = "YXZ";

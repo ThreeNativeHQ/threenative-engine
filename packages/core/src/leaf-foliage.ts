@@ -83,7 +83,7 @@ export interface IFoliagePlacement {
 
 /** What a leaf vertex knows. */
 export interface ILeafNodes {
-  /** mat4 columns: (x, y, z, scale), (cos yaw, sin yaw, leaf size, tint), (height, -, -, -). */
+  /** mat4 columns: (x, y, z, scale), (cos yaw, sin yaw, leaf size, tint), (height, prototype, -, -). */
   readonly plant: Kernel;
   /** mat4 columns: (position, length), (direction, hue), (normal, seed), (openness, gradient). */
   readonly leaf: Kernel;
@@ -102,6 +102,8 @@ export interface IStemNodes {
 export interface IFoliageLook {
   readonly name: string;
   readonly prototypes: readonly IFoliagePrototype[];
+  /** Counts changes of leaf shape or cover; the ground shade is drawn again when it moves. */
+  readonly version?: number;
   /** Toward the sun, for the ground shade. */
   readonly sunDirection: Vector3;
   /** Three levels, near to far. */
@@ -188,6 +190,8 @@ export class LeafFoliage3D extends GpuScatter {
   readonly look: IFoliageLook;
   readonly #sun = uniform(new Vector3());
   readonly #baked = new Vector3();
+  #bakedVersion = 0;
+  readonly #leafPixels = uniform(3.4);
   readonly #shade: RenderTarget;
   readonly #region: { readonly x: number; readonly z: number; readonly size: number };
   readonly #casters: Scene;
@@ -203,7 +207,7 @@ export class LeafFoliage3D extends GpuScatter {
         `LeafFoliage3D takes 1 to ${MAX_PLANTS} placements, got ${placements.length}.`,
       );
     const wantedPixels = options.leafPixels ?? 3.4;
-    if (!(wantedPixels > 0)) throw new Error("LeafFoliage3D.leafPixels must be above 0.");
+    this.leafPixels = wantedPixels;
 
     const parts = joinPrototypes(look.prototypes);
     const plants = new StorageBufferAttribute(plantRecords(look.prototypes, parts, placements), 4);
@@ -213,18 +217,19 @@ export class LeafFoliage3D extends GpuScatter {
     const total = placements.length;
     const { clip, eye, height, pixels } = this.view;
 
+    const plantRows = nodes(storage(plants, "vec4"));
+    const placeRows = nodes(storage(leafPlaces, "vec4"));
+    const traitRows = nodes(storage(leafTraits, "uint"));
+    const ends = nodes(storage(stems, "vec4"));
     const column = (plant: Kernel, at: number): Kernel =>
-      nodes(storage(plants, "vec4")).element(plant.mul(uint(PLANT_COLUMNS)).add(uint(at)));
+      plantRows.element(plant.mul(uint(PLANT_COLUMNS)).add(uint(at)));
     const leafAt = (first: Kernel, part: Kernel) => {
       const at = nodes(uint(first as never)).add(part);
       const trait = (word: number): Kernel =>
-        call(
-          snorm,
-          nodes(storage(leafTraits, "uint")).element(at.mul(uint(TRAIT_WORDS)).add(uint(word))),
-        );
-      return { place: nodes(storage(leafPlaces, "vec4")).element(at), trait };
+        call(snorm, traitRows.element(at.mul(uint(TRAIT_WORDS)).add(uint(word))));
+      return { place: placeRows.element(at), trait };
     };
-    const wanted = nodes(height.div(720).pow(0.75).mul(wantedPixels));
+    const wanted = nodes(height.div(720).pow(0.75).mul(nodes(this.#leafPixels)));
     const keepOf = (place: Kernel, turn: Kernel): Kernel =>
       call(leafKeep, turn.z.mul(place.w), pixels, wanted, place.xyz.sub(eye.xyz).length());
     const plantNodes = (plant: Kernel): Kernel =>
@@ -289,7 +294,6 @@ export class LeafFoliage3D extends GpuScatter {
             const at = nodes(uint(column(plant, 3).z as never))
               .add(id.bitAnd(partMask))
               .mul(uint(2));
-            const ends = nodes(storage(stems, "vec4"));
             return look.stems.material(
               {
                 from: ends.element(at),
@@ -367,6 +371,15 @@ export class LeafFoliage3D extends GpuScatter {
     this.#casters = this.#buildCasters(placements, plantNodes, leafNodes, column);
   }
 
+  /** Pixels a leaf covers before its plant is thinned, on a 720-line frame; live. Larger is faster. */
+  get leafPixels(): number {
+    return this.#leafPixels.value;
+  }
+  set leafPixels(value: number) {
+    if (!(value > 0)) throw new Error(`LeafFoliage3D.leafPixels must be above 0, got ${value}.`);
+    this.#leafPixels.value = value;
+  }
+
   /**
    * Shade 0..1 the plants cast on the ground at `xz` (vec2, the node's own space), 0 past the
    * covered square. Give it to `meadowGrass({ shade })` and to the ground's own material. `level`
@@ -398,8 +411,10 @@ export class LeafFoliage3D extends GpuScatter {
   protected override beforeDispatch(renderer: IRendererLike): void {
     this.look.update?.(this);
     const sun = this.look.sunDirection;
-    if (this.#baked.dot(sun) >= SUN_STEP) return;
+    const version = this.look.version ?? 0;
+    if (this.#baked.dot(sun) >= SUN_STEP && version === this.#bakedVersion) return;
     this.#baked.copy(sun);
+    this.#bakedVersion = version;
     // A sun on the horizon throws endless shade; past 3 degrees the slide stops growing.
     this.#sun.value.set(sun.x, Math.max(sun.y, 0.05), sun.z);
     const raw = renderer.raw as unknown as Renderer;
@@ -510,6 +525,12 @@ function joinPrototypes(prototypes: readonly IFoliagePrototype[]) {
   let leaf = 0;
   let stem = 0;
   prototypes.forEach(({ leaves, stems, traits }, at) => {
+    // One model in two styles is stored once.
+    const twin = prototypes.findIndex((other) => other.leaves === leaves);
+    if (twin < at) {
+      firsts.push(firsts[twin] as (typeof firsts)[0]);
+      return;
+    }
     const count = leaves.length / 4;
     const pieces = stems.length / 8;
     if (!Number.isInteger(count) || count < 1 || count > MAX_PARTS || pieces > MAX_PARTS)
@@ -557,7 +578,7 @@ function plantRecords(
       [
         ...[x, y, z, scale],
         ...[Math.cos(yaw), Math.sin(yaw), kind.leafSize, tint],
-        ...[kind.height, 0, 0, 0],
+        ...[kind.height, placement.plant, 0, 0],
         ...[first.leaf, kind.leaves.length / 4, first.stem, kind.stems.length / 8],
         ...[kind.centre * scale, kind.radius * scale, ...kind.stemReach],
       ],

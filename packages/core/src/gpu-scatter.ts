@@ -196,15 +196,17 @@ export abstract class GpuScatter extends Group implements IComputeDriven {
     const list = new StorageBufferAttribute(new Uint32Array(chunkCapacity), 1);
     const counter = new StorageBufferAttribute(new Uint32Array(1), 1);
     this.#args = args;
+    // One node a buffer: each `storage()` call is a binding of its own, and WebGPU promises only 8.
+    const [counterRows, listRows, argsRows, instanceRows] = [counter, list, args, instances].map(
+      (buffer) => nodes(storage(buffer, "uint")),
+    ) as [Kernel, Kernel, Kernel, Kernel];
 
     const reset = Fn(() => {
       If(instanceIndex.equal(uint(0)), () => {
-        nodes(storage(counter, "uint")).element(uint(0)).assign(uint(0));
+        counterRows.element(uint(0)).assign(uint(0));
       });
       If(instanceIndex.greaterThanEqual(uint(groups.length)), () => Return());
-      nodes(storage(args, "uint"))
-        .element(instanceIndex.mul(uint(DRAW_ARGS_WORDS)).add(uint(1)))
-        .assign(uint(0));
+      argsRows.element(instanceIndex.mul(uint(DRAW_ARGS_WORDS)).add(uint(1))).assign(uint(0));
     })().compute(groups.length);
 
     const cull = Fn(() => {
@@ -212,14 +214,13 @@ export abstract class GpuScatter extends Group implements IComputeDriven {
       const wanted = nodes(uint(program.chunks(nodes(instanceIndex)) as never)).toVar();
       If(wanted.equal(uint(0)), () => Return());
       const listed = nodes(storage(counter, "uint").toAtomic());
-      const entries = nodes(storage(list, "uint"));
       const at = nodes(atomicAdd(listed.element(uint(0)), wanted as never)).toVar();
       Loop(
         { start: uint(0), end: wanted as never, type: "uint", condition: "<" },
         ({ i }: { i: unknown }) => {
           const chunk = nodes(i);
           If(at.add(chunk).lessThan(uint(chunkCapacity)), () => {
-            entries
+            listRows
               .element(at.add(chunk))
               .assign(instanceIndex.bitOr(chunk.shiftLeft(uint(16)) as never));
           });
@@ -229,17 +230,14 @@ export abstract class GpuScatter extends Group implements IComputeDriven {
 
     const grow = Fn(() => {
       const workgroup = nodes(instanceIndex.shiftRight(uint(6)));
-      If(workgroup.greaterThanEqual(nodes(storage(counter, "uint")).element(uint(0))), () =>
-        Return(),
-      );
-      const entry = nodes(storage(list, "uint")).element(workgroup).toVar();
+      If(workgroup.greaterThanEqual(counterRows.element(uint(0))), () => Return());
+      const entry = listRows.element(workgroup).toVar();
       const source = entry.bitAnd(uint(HALF_WORD - 1));
       const lane = entry
         .shiftRight(uint(16))
         .mul(uint(SCATTER_CHUNK))
         .add(instanceIndex.bitAnd(uint(SCATTER_CHUNK - 1)));
       const counts = nodes(storage(args, "uint").toAtomic());
-      const out = nodes(storage(instances, "uint"));
       // A group chosen per thread reads its base and capacity from these, one select a group.
       const pick = (group: Kernel, values: readonly number[]): Kernel =>
         values.reduceRight<Kernel>(
@@ -267,7 +265,7 @@ export abstract class GpuScatter extends Group implements IComputeDriven {
         If(full.not(), () => {
           const at = pick(chosen, bases).add(taken).mul(uint(words)).toVar();
           values.forEach((value, word) => {
-            out.element(at.add(uint(word))).assign(value);
+            instanceRows.element(at.add(uint(word))).assign(value);
           });
         });
       });
@@ -287,9 +285,7 @@ export abstract class GpuScatter extends Group implements IComputeDriven {
       geometry.setIndirect(args, at * DRAW_ARGS_WORDS * 4);
       const base = uint(bases[at] as number);
       const read = (word: number): Kernel =>
-        nodes(storage(instances, "uint")).element(
-          instanceIndex.add(base).mul(uint(words)).add(uint(word)),
-        );
+        instanceRows.element(instanceIndex.add(base).mul(uint(words)).add(uint(word)));
       const mesh = new Mesh(geometry, group.material(read, this.view));
       mesh.name = `${this.name} ${group.name}`;
       // The kernel culls each instance; the geometry's own bounds say nothing about where they are.

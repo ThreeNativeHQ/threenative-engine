@@ -1,4 +1,4 @@
-import { MEADOW_COLOR, type MeadowSurroundings } from "@threenative/procedural-environment/meadow";
+import type { MeadowSurroundings } from "@threenative/procedural-environment/meadow";
 import { BufferAttribute, BufferGeometry, Mesh } from "three";
 import {
   attribute,
@@ -9,7 +9,6 @@ import {
   texture,
   varying,
   vec3,
-  wgslFn,
 } from "three/tsl";
 import { MeshBasicNodeMaterial } from "three/webgpu";
 import { type Kernel, terrainNode } from "../terrain.js";
@@ -17,7 +16,6 @@ import type { IAir } from "./air.js";
 
 const RINGS = 64;
 const SPOKES = 96;
-const meadowColor = wgslFn(MEADOW_COLOR) as unknown as (...values: unknown[]) => Kernel;
 const step = (low: number, high: number, value: Kernel): Kernel =>
   smoothstep(low, high, value as never) as Kernel;
 
@@ -31,6 +29,7 @@ export function startStand(xz: Kernel, noise: Kernel): Kernel {
 export function createGround(
   world: MeadowSurroundings,
   air: IAir,
+  grassColor: (xz: Kernel) => Kernel,
   shade: ((xz: Kernel) => Kernel) | undefined,
 ): Mesh {
   const at: number[] = [];
@@ -59,15 +58,8 @@ export function createGround(
   const spot = varying(point as never) as Kernel;
   const p = spot.xz;
   const noise = (scale: number): Kernel => texture(world.noise, p.mul(scale)) as unknown as Kernel;
-  const wide = noise(0.0131);
-  const small = noise(0.09);
   const fine = noise(0.9);
-  const tall = startStand(p, wide)
-    .add(step(0.53, 0.68, wide.r).mul(0.85))
-    .clamp(0, 1);
-  const grass = meadowColor(tall, step(0.45, 0.8, small.g).mul(0.5)).mul(
-    small.r.mul(0.5).add(0.75),
-  );
+  const grass = grassColor(p);
   const far = step(3, 36, spot.sub(eye).length());
   const soil = (mix(vec3(0.035, 0.03, 0.016), grass as never, 0.45) as Kernel).mul(fine.b.add(0.5));
   const albedo = mix(

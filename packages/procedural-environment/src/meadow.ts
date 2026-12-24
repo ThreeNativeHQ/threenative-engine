@@ -22,6 +22,9 @@ import {
   attribute,
   float,
   mat4,
+  mix,
+  smoothstep,
+  storage,
   texture,
   uint,
   uniform,
@@ -30,11 +33,21 @@ import {
   vec4,
   wgslFn,
 } from "three/tsl";
-import { MeshBasicNodeMaterial } from "three/webgpu";
+import { MeshBasicNodeMaterial, StorageBufferAttribute } from "three/webgpu";
 import { type IMeadowPrototype, meadowRandom, readMeadowPlant } from "./meadow-plants.js";
+import {
+  type IFoliageStyle,
+  type IMeadowStyle,
+  LEAF_STYLE,
+  STYLE,
+  mergeMeadowStyle,
+  packFoliageStyle,
+  packMeadowStyle,
+} from "./meadow-style.js";
 import {
   BITS,
   BLADE,
+  BLADE_COLOR,
   COLUMN,
   GROW,
   GUST,
@@ -157,16 +170,14 @@ export class MeadowSurroundings {
 export interface IMeadowGrassOptions extends IMeadowLight {
   /** Shared with `meadowFoliage` so grass and bushes stand in one wind and one light. */
   readonly surroundings?: MeadowSurroundings;
-  /** Scales every plant's height. Default 1. */
-  readonly height?: number;
-  /** 0 is one plain grass, 1 the full mix of kinds and colours. Default 1. */
-  readonly variety?: number;
-  /** Wildflowers: 0 none, 1 the stock amount, 4 a flower meadow. Default 1. */
-  readonly flowers?: number;
-  /** Multiplies every blade colour. Default white. */
-  readonly tint?: Color;
+  /** The look's own values, or one of `MEADOW_STYLES`. Default the stock meadow. Live through `set`. */
+  readonly style?: IMeadowStyle;
+  /** Multiplies the blade and ground colour at a point (vec2 metres): a painted map, a scorch mark. */
+  readonly tint?: (xz: Kernel) => Kernel;
   /** Adds tallness 0..1 at a point (noise is 5-20 m patches), where the game wants a high stand. */
   readonly tall?: (xz: Kernel, noise: Kernel) => Kernel;
+  /** Adds dryness at a point the same way: a worn path, a hot slope, a burn. */
+  readonly dry?: (xz: Kernel, noise: Kernel) => Kernel;
   /** Shade 0..1 at a ground point, such as `LeafFoliage3D.groundShade`. */
   readonly shade?: (xz: Kernel) => Kernel;
   /** The last step on a lit colour: fog or a grade. Default none, so scene fog and tone apply. */
@@ -178,6 +189,7 @@ export interface IMeadowGrassOptions extends IMeadowLight {
 const fn = {
   bits: call(BITS),
   blade: call(BLADE),
+  bladeColor: call(BLADE_COLOR),
   column: call(COLUMN),
   grow: call(GROW),
   gust: call(GUST),
@@ -201,8 +213,32 @@ const fn = {
 };
 /** Metres to the end of the first and second level. */
 const LOD_ENDS = [8.5, 26] as const;
+/** Metres to the last seed head. */
+const HEAD_END = 12;
 /** Rows of quads of each blade level; the last row is the tip. */
 const ROWS = [7, 3, 1] as const;
+
+const columns = (...of: readonly [Kernel, Kernel, Kernel, Kernel]): Kernel =>
+  nodes(mat4(...(of as unknown as [never, never, never, never])));
+
+/** Packed style rows on the GPU: written when a style changes, never per frame. */
+class StyleRows {
+  readonly #rows: StorageBufferAttribute;
+  // One node: each `storage()` call would be a binding of its own.
+  readonly #node: Kernel;
+  constructor(count: number) {
+    this.#rows = new StorageBufferAttribute(new Float32Array(count * 4), 4);
+    this.#node = nodes(storage(this.#rows, "vec4"));
+  }
+  write(pack: (rows: Float32Array) => void): void {
+    pack(this.#rows.array as Float32Array);
+    this.#rows.needsUpdate = true;
+  }
+  /** vec4: one row, by number or by a node a thread computes. */
+  read(row: number | Kernel): Kernel {
+    return this.#node.element(typeof row === "number" ? uint(row) : row);
+  }
+}
 
 /** A blade as (side, row, 0): a strip of `rows` quads closed by one tip triangle. */
 function bladeGeometry(rows: number): BufferGeometry {
@@ -233,60 +269,158 @@ function headGeometry(): BufferGeometry {
  *
  * @situation realistic grass, a meadow or a field of tall grass that covers the whole ground
  * @situation wild grass with seed heads and wildflowers that bends in the wind
+ * @situation change grass height, color, dryness, plant mix or flowers while the game runs, by season or biome
  * @requires npm i -D @threenative/procedural-environment
  * @constraint the browser and the native host need WebGPU; there is no WebGL fallback
  * @constraint blades take tree and bush shade from `shade`, not from the engine's shadow maps
- * @override height, variety, flowers, tint, wind (`surroundings.wind`), sun, sunColor, skyColor, tall, shade, finish, capacity
+ * @override style (every value of `IMeadowStyle`, live through `look.set`), tint, tall, dry, shade, finish, wind (`surroundings.wind`), sun, sunColor, skyColor, capacity
  * @example
  * import { MeadowGrass3D } from "@threenative/core";
  * import { meadowGrass } from "@threenative/procedural-environment/meadow";
- * ctx.add(new MeadowGrass3D({ look: meadowGrass({ sun }), getHeight: height, bounds }));
+ * const look = meadowGrass({ sun, style: MEADOW_STYLES.alpine });
+ * ctx.add(new MeadowGrass3D({ look, getHeight: height, bounds }));
+ * look.set({ height: 0.8, blooms: { cup: { color: "#ff5a3c" } } });
  */
 export function meadowGrass(options: IMeadowGrassOptions = {}) {
   const world = options.surroundings ?? new MeadowSurroundings(options);
   const capacity = options.capacity ?? [90_000, 200_000, 420_000, 24_000];
-  const height = range("height", options.height ?? 1, 0.05, 10);
-  const variety = range("variety", options.variety ?? 1, 0, 1);
-  const flowers = range("flowers", options.flowers ?? 1, 0, 20);
-  const tint = options.tint ?? new Color(1, 1, 1);
   const finish = options.finish ?? ((color: Kernel) => color);
+  const rows = new StyleRows(STYLE.size);
+  let style: IMeadowStyle = options.style ?? {};
+  rows.write((out) => packMeadowStyle(style, out));
+  const rgb = (row: number | Kernel, w: unknown = 0): Kernel =>
+    nodes(vec4(rows.read(row).xyz as never, w as never));
+
+  /** The two colours a head varies between: its kind, then for a flower its bloom. */
+  const headRow = (kind: Kernel, hue: Kernel): Kernel =>
+    kind
+      .equal(uint(7))
+      .select(
+        hue.lessThan(0.5).select(uint(4), hue.lessThan(0.8).select(uint(6), uint(8))),
+        kind.equal(uint(6)).select(uint(2), uint(0)),
+      )
+      .add(uint(STYLE.heads));
 
   const material = (level: number, read: (word: number) => Kernel, view: Kernel): Material => {
     const root = fn.openRoot(read(0), read(1), read(2), read(3));
     const traits = fn.openTraits(read(4), read(5), read(6));
-    const shared = mat4(vec4(view.eye.xyz, 0), vec4(0, 0, 0, variety), vec4(0), vec4(0));
+    const kind = nodes(uint(fn.column(traits, uint(1)).y.mul(255).add(0.5))).bitAnd(uint(7));
+    const heads = headRow(kind, fn.column(traits, uint(2)).x).toVar();
+    const variety = rows.read(STYLE.tall).w;
     const place = nodes(attribute("position", "vec3"));
     const vertex =
       level === 3
-        ? fn.head(root, traits, shared, vec4(place.x, 0, 0, view.pixels))
-        : fn.blade(root, traits, shared, vec4(place.x, place.y, level, view.pixels));
+        ? fn.head(
+            root,
+            traits,
+            columns(view.eye, rgb(heads), rgb(heads.add(uint(1))), rgb(STYLE.cupCentre)),
+            vec4(place.x, 0, 0, view.pixels),
+          )
+        : fn.blade(
+            root,
+            traits,
+            columns(
+              view.eye,
+              nodes(vec4(0, 0, 0, variety as never)),
+              nodes(vec4(0)),
+              nodes(vec4(0)),
+            ),
+            vec4(place.x, place.y, level, view.pixels),
+          );
     const column = (at: number): Kernel => fn.column(vertex, uint(at));
+    const plain =
+      level === 3
+        ? column(2).xyz
+        : fn.bladeColor(
+            vertex,
+            columns(
+              rgb(STYLE.short, level),
+              rgb(STYLE.tall, variety),
+              rgb(STYLE.dry),
+              rgb(STYLE.straw),
+            ),
+            columns(rgb(STYLE.strawOther), rgb(STYLE.aged), rgb(STYLE.foot), rgb(STYLE.driftWarm)),
+            columns(
+              rgb(STYLE.driftCool),
+              rgb(kind.add(uint(STYLE.tints))),
+              rgb(heads),
+              rgb(heads.add(uint(1))),
+            ),
+          );
+    const foot = fn.column(root, uint(0));
+    const albedo = options.tint === undefined ? plain : plain.mul(options.tint(foot.xz));
     const light = world.lightColumns(view.eye);
-    const tinted = nodes(vec4(tint.r, tint.g, tint.b, 1)).xyz;
     const result = new MeshBasicNodeMaterial({ side: DoubleSide });
     result.positionNode = column(0).xyz;
-    const lit = (color: Kernel, at: Kernel): Kernel => finish(color.mul(tinted), at);
+    const lookOf = (at: Kernel, normal: Kernel, color: Kernel, detail: Kernel): Kernel =>
+      nodes(mat4(at as never, normal as never, vec4(color as never, 0), detail as never));
     if (level === 0) {
-      const [at, normal, albedo, detail] = [0, 1, 2, 3].map((k) =>
-        nodes(varying(column(k) as never)),
-      );
-      const pixel = fn.litFragment(
-        mat4(at as never, normal as never, albedo as never, detail as never),
-        light,
-      );
-      result.colorNode = lit(pixel, (at as Kernel).xyz) as never;
+      const [at, normal, color, detail] = [column(0), column(1), albedo, column(3)].map((value) =>
+        nodes(varying(value as never)),
+      ) as [Kernel, Kernel, Kernel, Kernel];
+      result.colorNode = finish(
+        fn.litFragment(lookOf(at, normal, color, detail), light),
+        at.xyz,
+      ) as never;
     } else {
       // A seed head is lit as the top of its stem: level 0 and height 1.
-      const color = fn.litVertex(vertex, light, float(level === 3 ? 0 : level));
-      result.colorNode = varying(lit(color, column(0).xyz) as never) as never;
+      const lit = fn.litVertex(
+        lookOf(column(0), column(1), albedo, column(3)),
+        light,
+        float(level === 3 ? 0 : level),
+      );
+      result.colorNode = varying(finish(lit, column(0).xyz) as never) as never;
     }
     return result;
+  };
+
+  const tallAt = (xz: Kernel, wide: Kernel): Kernel => {
+    const everywhere = rows.read(STYLE.scale).z;
+    return options.tall === undefined ? everywhere : everywhere.add(options.tall(xz, wide));
+  };
+  const dryAt = (xz: Kernel, wide: Kernel): Kernel => {
+    const everywhere = rows.read(STYLE.blooms).z;
+    return options.dry === undefined ? everywhere : everywhere.add(options.dry(xz, wide));
   };
 
   return {
     name: "meadowGrass",
     surroundings: world,
     words: 7,
+    /** The style in force. */
+    get style(): IMeadowStyle {
+      return style;
+    },
+    /** Lays `change` over the style, live: one small buffer write, no rebuild. */
+    set(change: IMeadowStyle): void {
+      const next = mergeMeadowStyle(style, change);
+      rows.write((out) => packMeadowStyle(next, out));
+      style = next;
+    },
+    /** Drops the style in force for another one, live. */
+    restyle(next: IMeadowStyle): void {
+      rows.write((out) => packMeadowStyle(next, out));
+      style = next;
+    },
+    /** vec3: the meadow's colour at a ground point, for the ground's own material. */
+    groundColor(xz: Kernel): Kernel {
+      const read = (scale: number): Kernel => nodes(texture(world.noise, xz.mul(scale) as never));
+      const wide = read(0.0131);
+      const small = read(0.09);
+      const ramp = (low: number, high: number, value: Kernel): Kernel =>
+        nodes(smoothstep(low, high, value as never));
+      const tall = tallAt(xz, wide)
+        .add(ramp(0.53, 0.68, wide.r).mul(0.85))
+        .clamp(0, 1);
+      const dry = ramp(0.45, 0.8, small.g).mul(0.5).add(dryAt(xz, wide)).clamp(0, 1);
+      const [low, high, straw] = [STYLE.short, STYLE.tall, STYLE.dry].map((row) =>
+        nodes(varying(rgb(row).xyz as never)),
+      ) as [Kernel, Kernel, Kernel];
+      const color = nodes(
+        mix(nodes(mix(low as never, high as never, tall)) as never, straw as never, dry as never),
+      ).mul(small.r.mul(0.5).add(0.75));
+      return options.tint === undefined ? color : color.mul(options.tint(xz));
+    },
     groups: [
       ...ROWS.map((rows, level) => ({
         name: `blades ${level}`,
@@ -315,6 +449,9 @@ export function meadowGrass(options: IMeadowGrassOptions = {}) {
       const small = world.sample(xz, 0.09).toVar();
       const lodge = world.sample(xz, 0.021, 0.6).r;
       const gust = world.gust(xz, eye.w);
+      const pushed = blade.push(xz, ground);
+      const scale = rows.read(STYLE.scale).toVar();
+      const blooms = rows.read(STYLE.blooms).toVar();
       const grown = fn
         .grow(
           tuft,
@@ -325,39 +462,52 @@ export function meadowGrass(options: IMeadowGrassOptions = {}) {
             vec4(lodge, density, fade, ground) as never,
           ),
           mat4(
-            vec4(world.nodes.wind.xyz, variety) as never,
-            vec4(height, flowers, distance, eye.w) as never,
-            vec4(gust.x, gust.y, (options.tall?.(xz, wide) ?? float(0)) as never, 0) as never,
-            vec4(eye.x, eye.z, 0, 0) as never,
+            vec4(world.nodes.wind.xyz, rows.read(STYLE.tall).w) as never,
+            vec4(scale.x, scale.y, distance, eye.w) as never,
+            vec4(gust.x, gust.y, tallAt(xz, wide) as never, 0) as never,
+            pushed as never,
+          ),
+          mat4(
+            rows.read(STYLE.weights) as never,
+            rows.read(STYLE.weightsOther) as never,
+            vec4(blooms.x, blooms.y, dryAt(xz, wide) as never, blooms.w) as never,
+            vec4(scale.w.mul(HEAD_END), 0, 0, 0) as never,
           ),
         )
         .toVar();
       const [place, posture, body, trim] = [0, 1, 2, 3].map((k) =>
         fn.column(grown, uint(k)).toVar(),
       ) as [Kernel, Kernel, Kernel, Kernel];
+      const kind = body.y.toVar();
+      // (height, width, lean, sway) of this kind
+      const shape = rows.read(nodes(uint(kind)).bitAnd(uint(7)).add(uint(STYLE.shapes))).toVar();
+      const tall = place.w.mul(shape.x).toVar();
+      const wind = posture.xy.mul(shape.w).toVar();
       const rolls = fn.column(tuft, uint(2));
       const seed = fn.column(tuft, uint(3)).x;
       const sun = world.nodes.sunDirection;
       // The shade half way up the blade: the ground's shade slid along the sun ray.
       const shade =
         options.shade?.(
-          xz.sub(sun.xz.div(sun.y.max(0.05)).mul(place.w).mul(0.5)).add(posture.xy.mul(0.1)),
+          xz.sub(sun.xz.div(sun.y.max(0.05)).mul(tall).mul(0.5)).add(wind.mul(0.1)),
         ) ?? float(0);
-      const kind = body.y.toVar();
       const words = [
         fn.bits(place.x),
         fn.bits(place.y),
-        fn.halves(place.zw),
-        fn.snorm(posture.xy),
-        fn.unorm(vec4(posture.z, posture.w, rolls.x, body.x)),
-        fn.unorm(vec4(shade as never, kind.div(255), body.z, body.w)),
+        fn.halves(vec2(place.z, tall)),
+        fn.snorm(wind),
+        fn.unorm(vec4(posture.z, posture.w.mul(shape.z), rolls.x, body.x)),
+        fn.unorm(vec4(shade as never, kind.div(255), body.z.mul(shape.y.sqrt()), body.w)),
         fn.unorm(vec4(trim.x, trim.y, trim.z, seed)),
       ].map((word) => word.toVar());
-      const level = distance
+      const reach = distance.div(scale.w).toVar();
+      const level = reach
         .lessThan(LOD_ENDS[0])
-        .select(uint(0), distance.lessThan(LOD_ENDS[1]).select(uint(1), uint(2)));
-      blade.emit(level, words);
-      blade.when(kind.greaterThanEqual(8), () => blade.emit(uint(3), words));
+        .select(uint(0), reach.lessThan(LOD_ENDS[1]).select(uint(1), uint(2)));
+      blade.when(tall.greaterThan(0.002), () => {
+        blade.emit(level, words);
+        blade.when(kind.greaterThanEqual(8), () => blade.emit(uint(3), words));
+      });
     },
   };
 }
@@ -370,12 +520,18 @@ interface ILeafInput {
 }
 
 export interface IMeadowFoliageOptions extends IMeadowLight {
-  /** Loaded `bakeMeadowPlant` GLB scenes; a placement's `plant` is an index into this list. */
-  readonly plants: readonly Object3D[];
+  /**
+   * Loaded `bakeMeadowPlant` GLB scenes, each alone or with its own style; a placement's `plant` is
+   * an index into this list. List one model twice to stand it in two styles.
+   */
+  readonly plants: readonly (
+    | Object3D
+    | { readonly model: Object3D; readonly style?: IFoliageStyle }
+  )[];
+  /** Under every plant's own style. Default summer. Live through `set`. */
+  readonly style?: IFoliageStyle;
   /** Shared with `meadowGrass` so grass and bushes stand in one wind and one light. */
   readonly surroundings?: MeadowSurroundings;
-  /** Multiplies every leaf colour. Default white. */
-  readonly tint?: Color;
   /** The last step on a lit colour: fog or a grade. Default none, so scene fog and tone apply. */
   readonly finish?: (color: Kernel, world: Kernel) => Kernel;
   /** Most leaves drawn per level near to far. Default [80000, 500000, 1300000]. */
@@ -456,22 +612,55 @@ const stemShape = (): BufferGeometry =>
  * real geometry with midrib and veins, light through it, shade inside the crown and wind.
  *
  * @situation realistic bushes, hedges or a tree line whose every leaf is geometry, with no leaf cards
+ * @situation autumn, blossom, bare winter or alien trees and bushes from one model, changed while the game runs
  * @situation shrubs and trees that stand in the same wind, light and shade as `meadowGrass`
  * @requires npm i -D @threenative/procedural-environment
  * @constraint `plants` are GLBs from `bakeMeadowPlant` or the shared library's `meadow-` models; a welded or simplified copy throws
  * @constraint load a GLB with its vertex order kept: `reorder` and `simplify` break the leaf list
- * @override tint, wind (`surroundings.wind`), sun, sunColor, skyColor, finish, capacity
+ * @override style and each plant's style (every value of `IFoliageStyle`, live through `look.set`), wind (`surroundings.wind`), sun, sunColor, skyColor, finish, capacity
  * @example
  * import { LeafFoliage3D } from "@threenative/core";
  * import { meadowFoliage } from "@threenative/procedural-environment/meadow";
- * const look = meadowFoliage({ plants: [shrub.scene, oak.scene], sun });
+ * const autumn = { model: oak.scene, style: FOLIAGE_STYLES.autumn };
+ * const look = meadowFoliage({ plants: [shrub.scene, autumn], sun });
  * ctx.add(new LeafFoliage3D({ look, placements: [{ plant: 0, x: 3, y: 0, z: -4 }] }));
  */
 export function meadowFoliage(options: IMeadowFoliageOptions) {
   const world = options.surroundings ?? new MeadowSurroundings(options);
   const capacity = options.capacity ?? [80_000, 500_000, 1_300_000];
-  const tint = options.tint ?? new Color(1, 1, 1);
   const finish = options.finish ?? ((color: Kernel) => color);
+  const plants = options.plants.map((plant) => ("model" in plant ? plant : { model: plant }));
+  const styles: IFoliageStyle[] = plants.map(({ style }) => ({ ...options.style, ...style }));
+  const rows = new StyleRows(plants.length * LEAF_STYLE.size);
+  const repack = (out: Float32Array): void =>
+    styles.forEach((style, at) => packFoliageStyle(style, out, at));
+  rows.write(repack);
+  let version = 0;
+  const models = new Map<Object3D, IMeadowPrototype>();
+  const prototypeOf = (model: Object3D): IMeadowPrototype => {
+    const known = models.get(model) ?? readMeadowPlant(model);
+    models.set(model, known);
+    return known;
+  };
+  /** vec4: a style row of the plant kind this vertex belongs to. */
+  const styleOf = (plant: Kernel, row: number): Kernel =>
+    rows.read(
+      nodes(uint(fn.column(plant, uint(2)).y as never))
+        .mul(uint(LEAF_STYLE.size))
+        .add(uint(row)),
+    );
+  /** The plant with its sway, leaf cover and leaf shape in the free columns. */
+  const styled = (plant: Kernel): Kernel => {
+    const height = fn.column(plant, uint(2)).x;
+    return nodes(
+      mat4(
+        fn.column(plant, uint(0)) as never,
+        fn.column(plant, uint(1)) as never,
+        vec4(height, 0, styleOf(plant, LEAF_STYLE.tint).w, styleOf(plant, LEAF_STYLE.bark).w),
+        styleOf(plant, LEAF_STYLE.form) as never,
+      ),
+    );
+  };
   const windAt = (at: Kernel, clock: Kernel): Kernel =>
     fn.gust(world.nodes.wind, world.gust(at.xz, clock));
   const shape = nodes(attribute("position", "vec3"));
@@ -481,7 +670,7 @@ export function meadowFoliage(options: IMeadowFoliageOptions) {
         ? vec2(0, 0)
         : windAt(fn.plantPoint(plant, fn.column(leaf, uint(0))), eye.w);
     return fn.leaf(
-      plant,
+      styled(plant),
       leaf,
       mat4(
         (eye ?? vec4(0)) as never,
@@ -496,9 +685,16 @@ export function meadowFoliage(options: IMeadowFoliageOptions) {
     const vertex = vertexOf(input, level, view.eye);
     const column = (at: number): Kernel => fn.column(vertex, uint(at));
     const light = world.lightColumns(view.eye);
-    const color = fn
-      .leafColor(column(2).w, fn.column(input.plant, uint(1)).w)
-      .mul(nodes(vec4(tint.r, tint.g, tint.b, 1)).xyz);
+    const color = fn.leafColor(
+      vec2(column(2).w, fn.column(input.plant, uint(1)).w),
+      mat4(
+        styleOf(input.plant, LEAF_STYLE.dark) as never,
+        styleOf(input.plant, LEAF_STYLE.bright) as never,
+        styleOf(input.plant, LEAF_STYLE.turned) as never,
+        styleOf(input.plant, LEAF_STYLE.tint) as never,
+      ),
+    );
+    const gloss = styleOf(input.plant, LEAF_STYLE.bright).w;
     const result = new MeshBasicNodeMaterial({ side: DoubleSide });
     result.positionNode = column(0).xyz;
     if (level === 0) {
@@ -511,11 +707,11 @@ export function meadowFoliage(options: IMeadowFoliageOptions) {
         varying(color as never),
         mat4(at as never, normal as never, along as never, trait as never),
         light,
-        mottle,
+        vec2(mottle, nodes(varying(gloss as never)) as never),
       );
       result.colorNode = finish(pixel, at.xyz) as never;
     } else {
-      const lit = fn.leafVertex(color, vertex, light, float(level === 1 ? 0.8 : 0.18));
+      const lit = fn.leafVertex(color, vertex, light, gloss.mul(level === 1 ? 0.8 : 0.18));
       result.colorNode = varying(finish(lit, column(0).xyz) as never) as never;
     }
     return result;
@@ -528,7 +724,7 @@ export function meadowFoliage(options: IMeadowFoliageOptions) {
     const end = shape.x.greaterThan(0.5).select(to, from);
     const wind = windAt(fn.plantPoint(plant, end), view.eye.w);
     const vertex = fn.stem(
-      plant,
+      styled(plant),
       mat4(from as never, to as never, vec4(wind as never, 0, 0), vec4(0)),
       mat4(view.eye, vec4(view.pixels, shape.x, shape.y, 0), vec4(0), vec4(0)),
     );
@@ -542,6 +738,7 @@ export function meadowFoliage(options: IMeadowFoliageOptions) {
       fn.stemLit(
         mat4(at as never, normal as never, side as never, vec4(0)),
         world.lightColumns(view.eye),
+        varying(styleOf(plant, LEAF_STYLE.bark).xyz as never),
         grain,
       ),
       at.xyz,
@@ -553,7 +750,34 @@ export function meadowFoliage(options: IMeadowFoliageOptions) {
     name: "meadowFoliage",
     surroundings: world,
     sunDirection: world.sunDirection,
-    prototypes: options.plants.map((plant): IMeadowPrototype => readMeadowPlant(plant)),
+    /** Counts style changes, so the ground shade follows them. */
+    get version(): number {
+      return version;
+    },
+    /** Each plant's style in force. */
+    get styles(): readonly IFoliageStyle[] {
+      return styles;
+    },
+    /** Lays `change` over every plant's style, or over one, live: one small buffer write. */
+    set(change: IFoliageStyle, plant?: number): void {
+      if (plant !== undefined && styles[plant] === undefined)
+        throw new Error(
+          `meadowFoliage.set: there is no plant ${plant}; ${styles.length} are listed.`,
+        );
+      const before = [...styles];
+      styles.forEach((style, at) => {
+        if (plant === undefined || plant === at) styles[at] = { ...style, ...change };
+      });
+      try {
+        rows.write(repack);
+      } catch (error) {
+        styles.splice(0, styles.length, ...before);
+        rows.write(repack);
+        throw error;
+      }
+      version += 1;
+    },
+    prototypes: plants.map(({ model }) => prototypeOf(model)),
     leaves: capacity.map((most, level) => ({
       name: `leaves ${level}`,
       capacity: most,
@@ -567,12 +791,6 @@ export function meadowFoliage(options: IMeadowFoliageOptions) {
     },
     update: (_foliage: Object3D) => world.update(),
   };
-}
-
-function range(name: string, value: number, low: number, high: number): number {
-  if (!(value >= low && value <= high))
-    throw new Error(`meadowGrass.${name} must be ${low} to ${high}, got ${value}.`);
-  return value;
 }
 
 const NOISE_SIZE = 256;
@@ -640,4 +858,14 @@ function meadowNoise(): DataTexture {
   result.needsUpdate = true;
   return result;
 }
-export { MEADOW_COLOR } from "./meadow-wgsl.js";
+export {
+  type Bloom,
+  FOLIAGE_STYLES,
+  type GrassKind,
+  type IBloomStyle,
+  type IFoliageStyle,
+  type IGrassKindStyle,
+  type IMeadowStyle,
+  MEADOW_STYLES,
+  type MeadowColor,
+} from "./meadow-style.js";
