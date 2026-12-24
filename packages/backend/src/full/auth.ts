@@ -9,6 +9,7 @@ import {
   REFRESH_TIMEOUT_MS,
   openLoginStore,
   storedLogin,
+  userIdOf,
 } from "./login-store.js";
 
 export type { LoginStorage, TokenStorage } from "./login-store.js";
@@ -31,6 +32,9 @@ interface LoggedIn {
 
 /** A login JWT with less life than this is refreshed before its next use. */
 const REFRESH_MARGIN_MS = 5 * 60_000;
+
+const superseded = (): BackendFullError =>
+  new BackendFullError("superseded", "a newer login or a logout replaced this login");
 
 /**
  * Player account on the full host: register, log in, verify email and manage the password.
@@ -56,7 +60,11 @@ export class Auth {
     return this.store.read()?.token ?? null;
   }
 
-  /** The login JWT for a call now, refreshed when its end is near; null before login. */
+  /**
+   * The login JWT for a call now, refreshed when its end is near; null before login. Rejects
+   * with `superseded` when another tab changed the account meanwhile: the call belongs to the
+   * player who made it.
+   */
   async freshToken(): Promise<string | null> {
     const login = this.store.read();
     if (login === null) return null;
@@ -69,7 +77,9 @@ export class Auth {
       // The API can be down for a moment: the token still works until its end.
       if (refused || left <= 0) throw error;
     }
-    return this.loginToken;
+    const token = this.loginToken;
+    if (token !== null && userIdOf(token) !== userIdOf(login.token)) throw superseded();
+    return token;
   }
 
   /**
@@ -92,18 +102,29 @@ export class Auth {
     return this.store.watch(listener);
   }
 
-  /** Creates an account without an email and logs in. Its login is lost with the stored token. */
+  /**
+   * Creates an account without an email and logs in. Its login is lost with the stored token,
+   * so a stored login continues instead, also one that another tab stores meanwhile.
+   */
   async guest(clientRuntime?: ClientRuntime): Promise<void> {
-    await this.signIn("/guest", { client_runtime: clientRuntime });
+    const current = this.begin();
+    await this.store.lock(async () => {
+      if (!current()) throw superseded();
+      if (this.store.read() !== null) return;
+      const reply = (await this.post("/guest", { client_runtime: clientRuntime })) as LoggedIn;
+      if (!current()) throw superseded();
+      if (this.store.read() === null) this.keep(reply);
+    });
   }
 
   /** Gives the logged-in guest an email and a password. The account and its progress stay. */
   async upgrade(email: string, password: string): Promise<void> {
-    await this.freshToken();
+    const token = await this.freshToken();
     // The server ends the guest's refresh token here, so no tab may refresh meanwhile.
     await this.store.lock(async () => {
       const login = this.store.read();
       if (login === null) throw new BackendFullError("unauthorized", "log in as a guest first");
+      if (token !== null && userIdOf(token) !== userIdOf(login.token)) throw superseded();
       const body = (await this.post("/account/upgrade", { email, password }, login.token)) as {
         refresh_token: string;
       };
@@ -148,7 +169,7 @@ export class Auth {
   logout(): void {
     this.turn += 1;
     const refreshToken = this.store.read()?.refreshToken;
-    this.store.write(null);
+    this.store.logout();
     if (refreshToken)
       void this.post("/logout", { refresh_token: refreshToken }).catch(() => undefined);
   }
@@ -186,11 +207,21 @@ export class Auth {
   }
 
   private async signIn(path: string, body: unknown): Promise<void> {
-    this.turn += 1;
-    const turn = this.turn;
+    const current = this.begin();
     const reply = (await this.post(path, body)) as LoggedIn;
-    if (turn !== this.turn)
-      throw new BackendFullError("superseded", "a newer login or a logout replaced this login");
+    if (!current()) throw superseded();
+    this.keep(reply);
+  }
+
+  /** Starts a login; the returned function tells whether it is still the newest one. */
+  private begin(): () => boolean {
+    this.turn += 1;
+    const { turn } = this;
+    const logout = this.store.lastLogout();
+    return () => turn === this.turn && logout === this.store.lastLogout();
+  }
+
+  private keep(reply: LoggedIn): void {
     this.store.write(storedLogin(reply.token, reply.refresh_token ?? null));
   }
 
@@ -209,7 +240,7 @@ export class Auth {
         body: { refresh_token: login.refreshToken },
         timeoutMs: REFRESH_TIMEOUT_MS,
       })) as LoggedIn;
-      if (current()) this.store.write(storedLogin(reply.token, reply.refresh_token ?? null));
+      if (current()) this.keep(reply);
     } catch (error) {
       if (error instanceof BackendFullError && error.code === "unauthorized") {
         if (!current()) return;

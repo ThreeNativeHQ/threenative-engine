@@ -51,8 +51,10 @@ export type SessionErrorCode =
   | "servers_full"
   | "start_failed"
   | "server_lost"
-  // The client's own: no reply in time, no lobby connection, no network.
+  // The client's own: no reply in time, a logout or another account in a second tab, no
+  // lobby connection, no network.
   | "timeout"
+  | "superseded"
   | "offline"
   | "network"
   | "unavailable"

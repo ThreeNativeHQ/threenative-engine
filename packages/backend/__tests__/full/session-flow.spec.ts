@@ -221,7 +221,8 @@ function storageEvent(): void {
 async function guest(): Promise<PlayerSession> {
   const session = tab();
   void session.guest("tn_web");
-  await settle();
+  // The storage lock needs 50 ms.
+  await settle(100);
   expect(session.getState()).toMatchObject({ phase: "lobby", pending: null, error: null });
   return session;
 }
@@ -283,7 +284,7 @@ describe("session login (PRD-132 AC-2)", () => {
     await login;
     await settle();
     expect(session.getState()).toMatchObject({ phase: "signedOut", pending: null, error: null });
-    expect(shared.items.size).toBe(0);
+    expect(newClient().auth.loginToken).toBeNull();
     expect(server.lobbies).toHaveLength(0);
   });
 
@@ -315,7 +316,7 @@ describe("session login (PRD-132 AC-2)", () => {
     server.release();
     await settle();
     expect(session.getState().phase).toBe("signedOut");
-    expect(shared.items.size).toBe(0);
+    expect(newClient().auth.loginToken).toBeNull();
     void session.guest();
     await settle();
     expect(session.getState()).toMatchObject({ phase: "lobby", error: null });
@@ -347,7 +348,7 @@ describe("session login (PRD-132 AC-2)", () => {
         error: late ? { request: "login", code: "timeout" } : null,
       });
       expect(server.count("/login")).toBe(0);
-      expect(shared.items.size).toBe(0);
+      expect(newClient().auth.loginToken).toBeNull();
     }
   });
 
@@ -1022,7 +1023,7 @@ describe("session refresh (PRD-132 AC-3)", () => {
       phase: "signedOut",
       error: { request: "login", code: "unauthorized" },
     });
-    expect(shared.items.size).toBe(0);
+    expect(newClient().auth.loginToken).toBeNull();
   });
 
   it("drops a refresh that ends after the logout, and the logout reaches all tabs", async () => {
@@ -1038,7 +1039,7 @@ describe("session refresh (PRD-132 AC-3)", () => {
     storageEvent();
     server.release();
     await expect(token).resolves.toBeNull();
-    expect(shared.items.size).toBe(0);
+    expect(newClient().auth.loginToken).toBeNull();
     for (const session of [first, second]) expect(session.getState().phase).toBe("signedOut");
   });
 
@@ -1049,6 +1050,102 @@ describe("session refresh (PRD-132 AC-3)", () => {
     vi.setSystemTime(Date.now() + 25 * HOUR);
     await client.profile.get();
     expect(server.count("/refresh")).toBe(1);
+  });
+
+  it.each([
+    ["Web Locks", true],
+    ["the storage lock", false],
+  ])("gives two tabs that open at once one guest, with %s", async (_name, webLocks) => {
+    if (!webLocks) vi.stubGlobal("navigator", {});
+    const [first, second] = [tab(), tab()];
+    server.held.add("/guest");
+    void first.guest();
+    void second.guest();
+    await settle(500);
+    server.release();
+    await settle(500);
+    expect(server.count("/guest")).toBe(1);
+    for (const session of [first, second])
+      expect(session.getState()).toMatchObject({ phase: "lobby", userId: "guest-1", error: null });
+  });
+
+  it("keeps a login that another tab stored while the guest was on its way", async () => {
+    const session = tab();
+    server.held.add("/guest");
+    void session.guest();
+    await settle();
+    await newClient().auth.login("ann", "pw");
+    server.release();
+    await settle();
+    expect(session.getState()).toMatchObject({ phase: "lobby", userId: "ann" });
+  });
+
+  it.each([
+    ["with a stored login", true],
+    ["without one", false],
+  ])("drops a login when another tab logs out meanwhile, %s", async (_name, stored) => {
+    if (stored) await newClient().auth.login("bob", "pw");
+    const session = tab();
+    server.held.add("/login");
+    void session.loginWithEmail("ann", "pw");
+    await settle();
+    newClient().auth.logout();
+    server.release();
+    await settle();
+    expect(newClient().auth.loginToken).toBeNull();
+    expect(session.getState()).toMatchObject({
+      phase: "signedOut",
+      pending: null,
+      error: { request: "login", code: "superseded" },
+    });
+  });
+
+  it("makes no guest when the logout comes while the guest waits for another tab", async () => {
+    server.held.add("/guest");
+    const first = newClient().auth.guest();
+    const session = tab();
+    void session.guest();
+    await settle();
+    session.logout();
+    server.release();
+    await expect(first).rejects.toMatchObject({ code: "superseded" });
+    await settle();
+    expect(server.count("/guest")).toBe(1);
+    expect(newClient().auth.loginToken).toBeNull();
+  });
+
+  it("sends no call under the account that another tab changed to", async () => {
+    const { auth, profile } = newClient();
+    await auth.login("ann", "pw");
+    vi.setSystemTime(Date.now() + 25 * HOUR);
+    server.held.add("/refresh");
+    const rename = profile.rename("Ann");
+    const renamed = expect(rename).rejects.toMatchObject({ code: "superseded" });
+    await settle();
+    const other = newClient().auth;
+    other.logout();
+    await other.login("bob", "pw");
+    server.release();
+    await renamed;
+    expect(server.count("/profile")).toBe(0);
+  });
+
+  it("upgrades no other account than the one that asked", async () => {
+    const { auth } = newClient();
+    await auth.guest();
+    server.held.add("/refresh");
+    // The other tab holds the lock while the upgrade waits for it.
+    const refreshing = newClient().auth.refresh();
+    const upgrade = auth.upgrade("ann@example.test", "long password");
+    const refused = expect(upgrade).rejects.toMatchObject({ code: "superseded" });
+    await settle();
+    const other = newClient().auth;
+    other.logout();
+    await other.login("bob", "pw");
+    server.release();
+    await refreshing;
+    await refused;
+    expect(server.count("/account/upgrade")).toBe(0);
   });
 
   it("keeps two players apart with one login per tab, and the login JWT alone in a game's store", async () => {

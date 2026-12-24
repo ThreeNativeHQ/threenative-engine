@@ -24,6 +24,10 @@ export interface StoredLogin {
 export interface LoginStore {
   read(): StoredLogin | null;
   write(login: StoredLogin | null): void;
+  /** Forgets the login and changes `lastLogout`, also when no login is stored. */
+  logout(): void;
+  /** Mark of the last logout in any tab: a login that began before it is dropped. */
+  lastLogout(): string;
   /** Runs `task` while no other tab with the same login runs one. */
   lock<T>(task: () => Promise<T>): Promise<T>;
   /** Another tab changed the login; the returned function unsubscribes. */
@@ -105,6 +109,15 @@ class MemoryStore implements LoginStore {
     this.storage?.set(login?.token ?? null);
   }
 
+  logout(): void {
+    this.write(null);
+  }
+
+  /** `Auth` knows its own logouts, and there is no other tab. */
+  lastLogout(): string {
+    return "";
+  }
+
   lock<T>(task: () => Promise<T>): Promise<T> {
     const run = this.last.then(task);
     this.last = run.catch(() => undefined);
@@ -132,6 +145,15 @@ class WebStore implements LoginStore {
   write(login: StoredLogin | null): void {
     if (login === null) this.area.removeItem(this.key);
     else this.area.setItem(this.key, JSON.stringify(login));
+  }
+
+  logout(): void {
+    this.area.setItem(`${this.key}.logout`, String(Math.random()));
+    this.write(null);
+  }
+
+  lastLogout(): string {
+    return this.area.getItem(`${this.key}.logout`) ?? "";
   }
 
   lock<T>(task: () => Promise<T>): Promise<T> {
