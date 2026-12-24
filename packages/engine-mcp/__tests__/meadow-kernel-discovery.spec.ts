@@ -26,6 +26,13 @@ describe("0.3.44 capability discovery", () => {
     expect(top(situation).some((s) => s === "meadowGrass" || s === "MeadowGrass3D")).toBe(true);
   });
 
+  it("puts the realistic meadow ahead of the field class its words happen to spell", () => {
+    const ranked = top("realistic grass field with flowers and wind", 5);
+    expect(["meadowGrass", "MeadowGrass3D"]).toContain(ranked[0]);
+    expect(top("GrassField3D", 1)).toEqual(["GrassField3D"]);
+    expect(top("grass field", 1)).toEqual(["GrassField3D"]);
+  });
+
   it.each(["hedge", "autumn trees", "draw many trees with real leaves cheaply"])(
     "reaches the leaf foliage from %j",
     (situation) => {

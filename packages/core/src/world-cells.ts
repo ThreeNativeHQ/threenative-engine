@@ -182,6 +182,7 @@ async function fetchOk(url: string): Promise<Response> {
  * section ranges, custom attributes, alpha foliage and vertex deformation retain source geometry.
  *
  * @situation stream a large Blender-authored world by cell instead of one huge GLB
+ * @situation draw far objects as impostor cards in a streamed world
  * @situation keep scattered props and hand-placed chunks resident around a moving player
  * @situation honour per-asset draw distances and hard streaming budgets without a mid-frame throw
  * @constraint surface is the game's; this class creates no material, colour or geometry

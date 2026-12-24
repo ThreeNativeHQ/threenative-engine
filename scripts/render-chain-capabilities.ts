@@ -238,6 +238,7 @@ export const RENDER_CHAIN_MANIFEST_ENTRIES: readonly ICapabilityManifestEntry[] 
       "The engine's scene-render projection — an internal mirror that collapses repeated draws, including animated skinned rigs that share a geometry and material into one palette draw per pass — on by default. Set `renderer.projection: false` to decline it, or `projection: { materialChecks: 'everyFrame' }` to keep it and pay for a per-material check on every frame.",
     situations: [
       "a crowd of animated characters draws slowly",
+      "many enemies on screen drop the frame rate",
       "many SkinnedMesh copies of one rig, each its own draw call",
       "the game got slower after the projection engaged",
       "turn off the render projection, batching, or the instanced mirror",
