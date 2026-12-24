@@ -224,6 +224,13 @@ async function guest(): Promise<PlayerSession> {
   return session;
 }
 
+/** The game reports the end of the match it plays. */
+function endMatch(session: PlayerSession, code?: string): void {
+  const current = session.getState().match?.seat;
+  if (!current) throw new Error("no seat");
+  session.matchEnded(current, code);
+}
+
 const room = (inMatch: boolean, code = "ABC234") => ({ code, host: "a", mode: "duel", inMatch });
 const seat = (matchId: string, token = `${matchId}-token`) => ({
   matchId,
@@ -533,6 +540,45 @@ describe("session lobby (PRD-132 AC-2)", () => {
     void session.leaveQueue();
     expect(session.getState()).toMatchObject({ phase: "lobby", queue: null });
   });
+
+  it("settles each request on its own reply when a subscriber sends the next one", async () => {
+    const session = await guest();
+    const done: string[] = [];
+    let next = true;
+    session.subscribe(() => {
+      const { phase, pending } = session.getState();
+      if (!next || phase !== "room" || pending !== null) return;
+      next = false;
+      void session.startRoom().then(() => done.push("start"));
+    });
+    void session.createRoom("duel", "na").then(() => done.push("create"));
+    server.lobby.push(RoomStateSchema, room(false));
+    await settle();
+    expect(done).toEqual(["create"]);
+    expect(session.getState().pending).toBe("RoomStart");
+    server.lobby.push(RoomStateSchema, room(true));
+    await settle();
+    expect(done).toEqual(["create", "start"]);
+
+    // The same after a refusal and after the time limit.
+    for (const refused of [true, false]) {
+      const other = await guest();
+      const replies: string[] = [];
+      let again = true;
+      other.subscribe(() => {
+        if (!again || other.getState().pending !== null) return;
+        again = false;
+        void other.createRoom("duel", "na").then(() => replies.push("create"));
+      });
+      void other.joinRoom("NOROOM").then(() => replies.push("join"));
+      if (refused)
+        server.lobby.push(MatchmakingErrorSchema, { request: "RoomJoin", code: "not_found" });
+      await settle(refused ? 30 : 10_000);
+      expect(replies).toEqual(["join"]);
+      expect(other.getState().pending).toBe("RoomCreate");
+      other.logout();
+    }
+  });
 });
 
 describe("session matches (PRD-132 AC-2)", () => {
@@ -550,7 +596,7 @@ describe("session matches (PRD-132 AC-2)", () => {
       await settle();
       server.lobby.push(MatchServerSchema, seat(matchId));
       await settle();
-      session.matchEnded();
+      endMatch(session);
       return phases.splice(0);
     };
     void session.queue("arena", "na");
@@ -586,7 +632,7 @@ describe("session matches (PRD-132 AC-2)", () => {
     server.lobby.push(MatchServerSchema, seat("m1"));
     await settle();
     expect(session.getState().match).toMatchObject({ matchId: "m1", seat: { endpoint: "m1:1" } });
-    session.matchEnded();
+    endMatch(session);
 
     // The first match is still known to the host for a moment.
     server.lobby.push(MatchServerSchema, seat("m1"));
@@ -612,6 +658,47 @@ describe("session matches (PRD-132 AC-2)", () => {
       phase: "starting",
       match: { matchId: "m3", seat: null, picks: null },
     });
+  });
+
+  it("takes a new seat in the match it left, but not the old one", async () => {
+    const reserved = (id: string, serial: number) =>
+      seat("m1", `h.${base64({ match_id: "m1", reservation_id: id, serial })}.s`);
+    const session = await guest();
+    server.lobby.push(MatchServerSchema, reserved("r1", 1));
+    await settle();
+    const first = session.getState().match?.seat;
+    if (!first) throw new Error("no seat");
+    session.matchEnded(first, "server_lost");
+    server.lobby.push(MatchServerSchema, reserved("r1", 2));
+    await settle();
+    expect(session.getState()).toMatchObject({ phase: "lobby", match: null });
+
+    session.joinMatch("m1");
+    server.lobby.push(MatchServerSchema, reserved("r2", 3));
+    await settle();
+    expect(session.getState()).toMatchObject({ phase: "match", match: { matchId: "m1" } });
+    // The connection of the first seat closes late.
+    session.matchEnded(first, "server_lost");
+    expect(session.getState()).toMatchObject({ phase: "match", error: null });
+    server.lobby.push(MatchCancelledSchema, { matchId: "m1", reason: "server_lost" });
+    await settle();
+    expect(session.getState()).toMatchObject({
+      phase: "lobby",
+      error: { request: "match", code: "server_lost" },
+    });
+  });
+
+  it("ignores the end of an older match (NET-501)", async () => {
+    const session = await guest();
+    server.lobby.push(MatchServerSchema, seat("m1"));
+    await settle();
+    const old = session.getState().match?.seat;
+    if (!old) throw new Error("no seat");
+    server.lobby.push(MatchServerSchema, seat("m2"));
+    await settle();
+    session.matchEnded(old);
+    session.matchEnded(old, "server_lost");
+    expect(session.getState()).toMatchObject({ match: { matchId: "m2" }, error: null });
   });
 
   it("goes back to the queue or lobby when a match does not start", async () => {
@@ -640,7 +727,7 @@ describe("session matches (PRD-132 AC-2)", () => {
       server.lobby.push(MatchServerSchema, seat(matchId));
       await settle();
       expect(session.getState().phase).toBe("match");
-      if (matchId === "m1") session.matchEnded("server_lost");
+      if (matchId === "m1") endMatch(session, "server_lost");
       else server.lobby.push(MatchCancelledSchema, { matchId, reason: "server_lost" });
       server.lobby.push(RoomStateSchema, room(false));
       await settle();
@@ -687,7 +774,7 @@ describe("session matches (PRD-132 AC-2)", () => {
     expect(server.count("/guest")).toBe(1);
 
     // The host still names the match after its end: the player does not go back.
-    session.matchEnded();
+    endMatch(session);
     server.lobby.dropped = true;
     await settle(2_000);
     expect(session.getState()).toMatchObject({ phase: "lobby", match: null });

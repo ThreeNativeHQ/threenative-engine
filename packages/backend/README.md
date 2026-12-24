@@ -106,22 +106,23 @@ downloads none of it. It needs `@threenative/core` (optional peer) for the gatew
 ### From guest login to a match
 
 ```ts
-import { createBackendClient } from "@threenative/backend/full";
+import { type MatchSeat, createBackendClient } from "@threenative/backend/full";
 
 const client = createBackendClient({ apiUrl, gatewayUrl });
 const session = client.session();
-let playing = "";
+let playing: MatchSeat | null = null;
 
 session.subscribe(() => {
   const { phase, match, error, profile } = session.getState();
   showScreen(phase, profile?.balances); // signedOut, lobby, room, queued, starting or match
   if (error !== null) showError(error.request, error.code);
-  if (!match?.seat || match.matchId === playing) return;
-  playing = match.matchId;
+  const seat = match?.seat ?? null;
+  if (seat === null || seat === playing) return;
+  playing = seat;
   // The match connection is the game's own.
-  connectToMatch(match.seat.endpoint, match.seat.token, {
-    onEnd: () => session.matchEnded(),
-    onLost: () => session.matchEnded("server_lost"),
+  connectToMatch(seat.endpoint, seat.token, {
+    onEnd: () => session.matchEnded(seat),
+    onLost: () => session.matchEnded(seat, "server_lost"),
   });
 });
 

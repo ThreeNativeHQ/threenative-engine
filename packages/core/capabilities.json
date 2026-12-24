@@ -1611,7 +1611,7 @@
         "startRoom(): Promise<void>",
         "ready(accept: boolean): void",
         "pick(phase: string, values: string[]): void",
-        "matchEnded(code?: SessionErrorCode): void"
+        "matchEnded(seat: MatchSeat, code?: SessionErrorCode): void"
       ],
       "signature": "export class PlayerSession { … }",
       "situations": [

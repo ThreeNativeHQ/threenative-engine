@@ -51,6 +51,12 @@ export function userIdOf(token: string): string {
   return typeof sub === "string" ? sub : "";
 }
 
+/** The seat of a match token: a player who lost an open seat gets another one in the same match. */
+export function seatKeyOf(matchId: string, token: string): string {
+  const { reservation_id: reservation } = claims(token);
+  return `${matchId}/${typeof reservation === "string" ? reservation : ""}`;
+}
+
 /** The life of the JWT from now, so a wrong device clock does not end it early. */
 export function storedLogin(token: string, refreshToken: string | null): StoredLogin {
   const { iat, exp } = claims(token);

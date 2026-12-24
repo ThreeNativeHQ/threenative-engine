@@ -16,7 +16,7 @@ import type { BackendClient } from "./client.js";
 import { BackendFullError } from "./errors.js";
 import { HTTP_TIMEOUT_MS, withTimeout } from "./http.js";
 import type { Lobby } from "./lobby.js";
-import { userIdOf } from "./login-store.js";
+import { seatKeyOf, userIdOf } from "./login-store.js";
 import { reconnectDelay } from "./reconnect.js";
 
 /** Longest wait for the reply to one lobby request. */
@@ -117,6 +117,8 @@ const NEW_MATCH: SessionMatch = {
   seat: null,
 };
 
+const keyOf = (seat: MatchSeat): string => seatKeyOf(seat.matchId, seat.token);
+
 type Timer = ReturnType<typeof setTimeout> | undefined;
 
 function phaseOf(state: SessionState): SessionPhase {
@@ -147,6 +149,8 @@ export class PlayerSession {
   private login = 0;
   /** The match this player left. Its server can still be running. */
   private endedMatch = "";
+  /** The seat in it. A new seat in the same match is a new start. */
+  private endedSeat = "";
   /** `matches.mine` runs; a pushed seat waits, because its token can be old. */
   private rejoining = false;
   private pushedSeat: MatchSeat | null = null;
@@ -242,10 +246,9 @@ export class PlayerSession {
   leaveQueue(): Promise<void> {
     if (!this.direct) return this.ask("QueueLeave", (lobby) => lobby.leaveQueue());
     // The server confirms no cancelled quick play.
-    this.set({ queue: null, error: null });
-    this.direct = false;
-    clearTimeout(this.seatTimer);
-    this.send("QueueLeave", (lobby) => lobby.leaveQueue());
+    this.stopSeatWait();
+    const code = this.deliver((lobby) => lobby.leaveQueue());
+    this.set({ queue: null, error: code === null ? null : { request: "QueueLeave", code } });
     return Promise.resolve();
   }
 
@@ -292,13 +295,14 @@ export class PlayerSession {
   }
 
   /**
-   * The game calls this when the match connection gives the end event, or with a
-   * code when the match server is lost. The player goes back to the room or lobby.
+   * The game calls this when the match connection gives the end event, or with a code when
+   * the match server is lost. `seat` is the `match.seat` of that connection: the end of an
+   * older one changes nothing. The player goes back to the room or lobby.
    */
-  matchEnded(code?: SessionErrorCode): void {
-    if (this.state.match === null) return;
-    this.endMatch();
-    if (code !== undefined) this.fail("match", code);
+  matchEnded(seat: MatchSeat, code?: SessionErrorCode): void {
+    const current = this.state.match?.seat;
+    if (!current || keyOf(current) !== keyOf(seat)) return;
+    this.endMatch(seat.matchId, code === undefined ? {} : { error: { request: "match", code } });
   }
 
   // --- Entering and staying in the lobby ---
@@ -341,8 +345,8 @@ export class PlayerSession {
         this.fail("login", code);
         return;
       }
-      this.fail("lobby", code, { pending: null });
       this.retry(login, attempt);
+      this.fail("lobby", code, { pending: null });
     }
   }
 
@@ -416,14 +420,10 @@ export class PlayerSession {
     on("party", (party) => this.set({ party: party.members.length === 0 ? null : party }));
     on("invited", (invite) => this.set({ invite }));
     on("queue", ({ queued, mode, region }) => {
-      if (queued) {
-        // A party leader can queue again while this player still looks at the last result.
-        this.endMatch();
-        this.set({ queue: { mode, region } });
-      } else if (!this.direct) {
-        this.set({ queue: null });
-      }
-      this.replied("QueueJoin", "QueueLeave");
+      this.settle("QueueJoin", "QueueLeave");
+      // A party leader can queue again while this player still looks at the last result.
+      if (queued) this.endMatch(undefined, { queue: { mode, region } });
+      else this.set(this.direct ? {} : { queue: null });
     });
     on("room", (room) => this.roomChanged(room));
     on("readyCheck", ({ matchId, deadlineUnixMs }) =>
@@ -443,11 +443,12 @@ export class PlayerSession {
     });
     on("cancelled", ({ matchId, reason, requeued }) => {
       const { match, queue } = this.state;
-      if (matchId === this.endedMatch) return;
+      if (matchId === this.endedMatch && match?.matchId !== matchId) return;
       if (match !== null && match.matchId !== "" && match.matchId !== matchId) return;
-      this.endMatch(matchId);
-      if (requeued) this.set({ queue });
-      if (reason !== "") this.fail("match", reason);
+      this.endMatch(matchId, {
+        queue: requeued ? queue : null,
+        ...(reason !== "" && { error: { request: "match", code: reason } }),
+      });
     });
     on("balances", ({ balances }) => {
       Object.assign(this.pushedBalances, balances);
@@ -456,9 +457,10 @@ export class PlayerSession {
         this.set({ profile: { ...profile, balances: { ...profile.balances, ...balances } } });
     });
     on("error", ({ request, code }) => {
-      if (request === "QuickPlay" || request === "JoinMatch") this.stopSeatWait();
-      this.replied(request);
-      this.fail(request, code);
+      const direct = this.direct && (request === "QuickPlay" || request === "JoinMatch");
+      if (direct) this.stopSeatWait();
+      this.settle(request);
+      this.fail(request, code, direct ? { queue: null } : {});
     });
     lobby.onDisconnected(() => {
       if (this.state.lobby !== lobby) return;
@@ -473,10 +475,11 @@ export class PlayerSession {
   private lobbyLost(): void {
     const { match } = this.state;
     const kept = match !== null && (match.ready || match.seat !== null) ? match : null;
-    this.direct = false;
-    clearTimeout(this.seatTimer);
+    this.stopSeatWait();
     clearTimeout(this.roomTimer);
     if (kept === null) clearTimeout(this.startTimer);
+    this.settle(this.state.pending ?? "");
+    this.retry(this.login, 1);
     this.fail("lobby", "offline", {
       lobby: null,
       party: null,
@@ -484,21 +487,19 @@ export class PlayerSession {
       queue: null,
       match: kept,
     });
-    this.replied(this.state.pending ?? "");
-    this.retry(this.login, 1);
   }
 
   // --- Matches ---
 
   private roomChanged(view: RoomView): void {
     clearTimeout(this.roomTimer);
+    this.settle("RoomCreate", "RoomJoin", "RoomLeave", "RoomStart");
     const before = this.state.room;
     const room = view.code === "" ? null : view;
     this.set({ room });
     const { match } = this.state;
     if (room?.inMatch && !before?.inMatch && match === null) this.starting("", {});
     else if (before?.inMatch && !room?.inMatch) this.endMatch();
-    this.replied("RoomCreate", "RoomJoin", "RoomLeave", "RoomStart");
   }
 
   /** News about a match that has no server yet. */
@@ -510,7 +511,7 @@ export class PlayerSession {
     clearTimeout(this.startTimer);
     const login = this.login;
     this.startTimer = setTimeout(() => void this.startTimedOut(login), START_MS);
-    this.stopSeatWait(this.state.queue);
+    this.stopSeatWait();
     this.set({ match: { ...(same ? match : NEW_MATCH), ...patch, matchId }, error: null });
   }
 
@@ -525,18 +526,29 @@ export class PlayerSession {
 
   private seated(seat: MatchSeat): void {
     const { match } = this.state;
-    if (seat.matchId === this.endedMatch) return;
+    const key = keyOf(seat);
     // The host sends the seat again after each lobby reconnect.
-    if (match?.matchId === seat.matchId && match.seat !== null) return;
+    if (key === this.endedSeat || (match?.seat && keyOf(match.seat) === key)) return;
     clearTimeout(this.startTimer);
     this.stopSeatWait();
-    this.set({ match: { ...NEW_MATCH, matchId: seat.matchId, ready: true, seat }, error: null });
+    this.set({
+      match: { ...NEW_MATCH, matchId: seat.matchId, ready: true, seat },
+      queue: null,
+      error: null,
+    });
   }
 
-  private endMatch(matchId = this.state.match?.matchId ?? ""): void {
-    if (matchId !== "") this.endedMatch = matchId;
+  private endMatch(
+    matchId = this.state.match?.matchId ?? "",
+    patch: Partial<SessionState> = {},
+  ): void {
+    if (matchId !== "") {
+      const seat = this.state.match?.seat;
+      this.endedMatch = matchId;
+      this.endedSeat = seat ? keyOf(seat) : seatKeyOf(matchId, "");
+    }
     clearTimeout(this.startTimer);
-    this.set({ match: null, queue: null });
+    this.set({ match: null, queue: null, ...patch });
   }
 
   // --- Requests ---
@@ -546,54 +558,56 @@ export class PlayerSession {
     queue: { mode: string; region: string },
     call: (lobby: Matchmaking) => void,
   ): void {
-    if (this.state.queue !== null || this.state.match !== null) {
-      this.fail(request, "busy");
+    const { pending, queue: waiting, match } = this.state;
+    const code =
+      pending !== null || waiting !== null || match !== null ? "busy" : this.deliver(call);
+    if (code !== null) {
+      this.fail(request, code);
       return;
     }
-    if (!this.send(request, call)) return;
     this.direct = true;
-    this.set({ queue });
     this.seatTimer = setTimeout(() => {
       this.stopSeatWait();
-      this.send("QueueLeave", (lobby) => lobby.leaveQueue());
-      this.fail(request, "timeout");
+      this.deliver((lobby) => lobby.leaveQueue());
+      this.fail(request, "timeout", { queue: null });
     }, SEAT_MS);
+    this.set({ queue, error: null });
   }
 
-  private stopSeatWait(queue: SessionState["queue"] = null): void {
+  private stopSeatWait(): void {
     clearTimeout(this.seatTimer);
     this.direct = false;
-    this.set({ queue });
   }
 
-  /** Sends one lobby message; false when it could not leave. */
-  private send(request: string, call: (lobby: Matchmaking) => void): boolean {
+  /** Sends one lobby message; the code tells why it could not leave. */
+  private deliver(call: (lobby: Matchmaking) => void): SessionErrorCode | null {
     const { lobby } = this.state;
-    if (lobby === null) {
-      this.fail(request, "offline");
-      return false;
-    }
+    if (lobby === null) return "offline";
     try {
       call(lobby.matchmaking);
     } catch (error) {
-      this.fail(request, codeOf(error));
-      return false;
+      return codeOf(error);
     }
-    this.set({ error: null });
-    return true;
+    return null;
+  }
+
+  /** `deliver` for a message without a reply; false when it could not leave. */
+  private send(request: string, call: (lobby: Matchmaking) => void): boolean {
+    const code = this.deliver(call);
+    this.set({ error: code === null ? null : { request, code } });
+    return code === null;
   }
 
   /** Sends one request and resolves with its reply, its refusal or its time limit. */
   private ask(request: string, call: (lobby: Matchmaking) => void): Promise<void> {
-    if (this.state.pending !== null) {
-      this.fail(request, "busy");
+    const code = this.state.pending === null ? this.deliver(call) : "busy";
+    if (code !== null) {
+      this.fail(request, code);
       return Promise.resolve();
     }
-    if (!this.send(request, call)) return Promise.resolve();
-    this.set({ pending: request });
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
-        this.replied(request);
+        this.settle(request);
         this.fail(request, "timeout");
       }, REPLY_MS);
       this.finishRequest = () => {
@@ -601,13 +615,18 @@ export class PlayerSession {
         this.finishRequest = undefined;
         resolve();
       };
+      this.set({ pending: request, error: null });
     });
   }
 
-  private replied(...requests: string[]): void {
+  /**
+   * Ends the waiting request when it is one of `requests`. The caller publishes the state
+   * after this, so a subscriber can send the next request at once.
+   */
+  private settle(...requests: string[]): void {
     const { pending } = this.state;
     if (this.finishRequest === undefined || pending === null || !requests.includes(pending)) return;
-    this.set({ pending: null });
+    this.state = { ...this.state, pending: null };
     this.finishRequest();
   }
 
@@ -622,6 +641,7 @@ export class PlayerSession {
     this.unwatch?.();
     this.unwatch = undefined;
     this.endedMatch = "";
+    this.endedSeat = "";
     this.rejoining = false;
     this.direct = false;
     this.state = { ...this.state, lobby: null };
