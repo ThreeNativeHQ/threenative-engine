@@ -644,7 +644,53 @@ export async function buildUi(cwd: string, config: IResolvedThreeNativeConfig): 
   const generatedPage = path.join(output, path.basename(page));
   const index = path.join(output, "index.html");
   await rename(generatedPage, index);
+  // The native-css renderer takes the stylesheets alone and resolves their files itself.
+  if (config.ui.renderer === "web") await shipNamedPublicFiles(output, assetRoot(cwd, config));
   return output;
+}
+
+/**
+ * Copy the `public/` files the built UI names, and point the UI at the copies.
+ *
+ * The UI build leaves `publicDir` out, because a HUD page must not carry the game's models a second
+ * time. A start screen still shows its picture, plays its music and opens its film from there, and
+ * the web view serves this directory alone. So a quoted address (`"/title/logo.webp"`) ships that
+ * file, and the fixed part of a computed one (`"/title/film-" + i`) ships every file it can begin.
+ * The address becomes relative, because Android serves this page from `/ui/`.
+ */
+async function shipNamedPublicFiles(output: string, publicRoot: string): Promise<void> {
+  if (!existsSync(publicRoot)) return;
+  const files = (await readdir(publicRoot, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile())
+    .map((entry) =>
+      path.relative(publicRoot, path.join(entry.parentPath, entry.name)).split(path.sep).join("/"),
+    );
+  const shipped = new Set<string>();
+  for (const entry of await readdir(output, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || !/\.(?:css|html|js)$/u.test(entry.name)) continue;
+    const file = path.join(entry.parentPath, entry.name);
+    // A stylesheet resolves an address from its own place, and a script from the page's.
+    const base = entry.name.endsWith(".css")
+      ? `${path.relative(entry.parentPath, output).split(path.sep).join("/") || "."}/`
+      : "./";
+    const text = await readFile(file, "utf8");
+    // At least one folder or a full file name: "/" alone begins every file.
+    const named = text.replace(/(?<=["'`(])\/([\w@.-][\w@./-]*)/gu, (address, name: string) => {
+      const matches = files.includes(name)
+        ? [name]
+        : name.includes("/")
+          ? files.filter((candidate) => candidate.startsWith(name))
+          : [];
+      for (const match of matches) shipped.add(match);
+      return matches.length === 0 ? address : `${base}${name}`;
+    });
+    if (named !== text) await writeFile(file, named);
+  }
+  for (const name of shipped) {
+    const target = path.join(output, name);
+    await mkdir(path.dirname(target), { recursive: true });
+    await copyFile(path.join(publicRoot, name), target);
+  }
 }
 
 /**
@@ -1097,8 +1143,7 @@ function uiBuildDriver(cwd: string, page: string, output: string, cssSourcemaps 
     // `publicDir` into every build it runs, and this output is packaged *beside* the game's own
     // assets — so every model, texture and sound shipped twice. One game's APK came to 361 MB, of
     // which 97.6 MB was a second copy of its own 97.3 MB asset directory, six copies of one 11 MB
-    // weapon among them. Nothing in `src/ui/` reads those files; it reaches the game through
-    // published state and intents.
+    // weapon among them. `shipNamedPublicFiles` adds the few that the UI itself names.
     "    publicDir: false,",
     // One React, one ReactDOM, whatever the import graph looks like. The UI entry resolves its
     // peers beside the game while a linked package — `@threenative/ui`, or anything else pnpm
