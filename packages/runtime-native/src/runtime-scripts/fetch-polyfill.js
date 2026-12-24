@@ -685,7 +685,7 @@ globalThis.Request = Request;
 
 // Standard `data:` URL body decoding (RFC 2397 / WHATWG fetch). Native games use data URIs for
 // embedded assets — Three.js' SMAANode carries its two lookup tables as base64 PNGs — and the host
-// has no `atob`. Decoding is byte-exact: a malformed escape or base64 digit rejects instead of
+// brings no `atob` of its own. Decoding is byte-exact: a malformed escape or base64 digit rejects instead of
 // yielding truncated bytes.
 const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const BASE64_VALUES = (() => {
@@ -721,6 +721,24 @@ function decodeBase64Bytes(text) {
   }
   return bytes;
 }
+
+globalThis.atob ??= (text) => {
+  let result = "";
+  for (const byte of decodeBase64Bytes(String(text))) result += String.fromCharCode(byte);
+  return result;
+};
+globalThis.btoa ??= (text) => {
+  const source = String(text);
+  let result = "";
+  for (let i = 0; i < source.length; i += 3) {
+    const codes = [0, 1, 2].map((offset) => source.charCodeAt(i + offset) || 0);
+    if (codes.some((code) => code > 255)) throw new RangeError("btoa: a character is outside Latin-1");
+    const bits = codes[0] * 65536 + codes[1] * 256 + codes[2];
+    for (let j = 0; j < 4; j += 1)
+      result += j > source.length - i ? "=" : BASE64_ALPHABET[(bits >> (18 - 6 * j)) & 63];
+  }
+  return result;
+};
 
 function decodePercentBytes(text) {
   const bytes = [];
@@ -840,7 +858,7 @@ async function fetchRequest(input, options = {}) {
     });
   }
 
-  // data: URLs - an embedded resource, decoded here because the host has no `atob`. Image loaders
+  // data: URLs - an embedded resource, decoded here because no network stack does. Image loaders
   // and asset code pass Three.js' base64 PNG lookup tables through this path.
   if (/^data:/i.test(url)) {
     return decodeDataUrl(url);
