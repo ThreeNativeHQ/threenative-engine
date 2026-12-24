@@ -29,6 +29,11 @@ export declare function requestAllowed(
   fileUrl?: string,
 ): boolean;
 export declare function hardwareAdapter(adapter: unknown): boolean;
+/** True when the box stood more than 10 pixels higher after a tap than before it. */
+export declare function jumped(
+  moved: { readonly pixels: number; readonly y?: number },
+  jump: { readonly pixels: number; readonly y?: number },
+): boolean;
 export declare function threeRevision(version: string): string;
 export declare function armProblems(
   arm: unknown,

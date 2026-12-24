@@ -473,6 +473,9 @@ async function watch(context, urls) {
   return { record, modules };
 }
 
+/** True when the box stood more than 10 pixels higher after a tap than before it. */
+export const jumped = (moved, jump) => jump.y !== undefined && moved.y - jump.y > 10;
+
 /** Plays the example in `frame` and reads the box from screenshots of `target`. */
 async function play(page, frame, target) {
   const shot = async () => orange(await target.screenshot());
@@ -489,15 +492,28 @@ async function play(page, frame, target) {
   await wait(300);
   const moved = await shot();
   const box = await target.boundingBox();
-  await page.touchscreen.tap(box.x + box.width * 0.2, box.y + box.height * 0.2);
-  // The jump lasts one second. Keep the highest box seen in that second.
-  const tapped = Date.now();
+  // The jump lasts one second, and on a busy machine one screenshot takes longer than that (1.2 to
+  // 5.6 s, 2026-12-24). So the taps go on while the screenshots run, and one of them meets the box
+  // in the air. A game that ignores taps fails every screenshot.
   let jump = { pixels: 0 };
   const jumpSamples = [];
-  while (Date.now() - tapped < 1200) {
-    const sample = await shot();
-    jumpSamples.push({ ms: Date.now() - tapped, y: sample.y });
-    if (sample.y !== undefined && (jump.y === undefined || sample.y < jump.y)) jump = sample;
+  const tapped = Date.now();
+  let sampling = true;
+  const tapping = (async () => {
+    while (sampling) {
+      await page.touchscreen.tap(box.x + box.width * 0.2, box.y + box.height * 0.2);
+      await wait(100);
+    }
+  })();
+  try {
+    while (jumpSamples.length < 12 && !jumped(moved, jump)) {
+      const sample = await shot();
+      jumpSamples.push({ ms: Date.now() - tapped, y: sample.y });
+      if (sample.y !== undefined && (jump.y === undefined || sample.y < jump.y)) jump = sample;
+    }
+  } finally {
+    sampling = false;
+    await tapping;
   }
   return {
     rendered: true,
@@ -506,7 +522,7 @@ async function play(page, frame, target) {
     jump,
     jumpSamples,
     keyboard: moved.x !== undefined && moved.x - rest.x > 20,
-    touch: jump.y !== undefined && moved.y - jump.y > 10,
+    touch: jumped(moved, jump),
   };
 }
 

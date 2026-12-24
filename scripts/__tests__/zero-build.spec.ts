@@ -9,6 +9,7 @@ import {
   failureProblems,
   guideExample,
   hardwareAdapter,
+  jumped,
   parseGateArgs,
   parseModes,
   qualificationOf,
@@ -584,5 +585,13 @@ describe("write-once publication", () => {
     release();
     await first;
     await expect(withLocalLock(dir, () => "again")).resolves.toBe("again");
+  });
+});
+
+describe("the tap evidence", () => {
+  it("counts a jump only when the box stands more than 10 pixels higher", () => {
+    expect(jumped({ pixels: 900, y: 144 }, { pixels: 900, y: 120 })).toBe(true);
+    expect(jumped({ pixels: 900, y: 144 }, { pixels: 900, y: 137 })).toBe(false);
+    expect(jumped({ pixels: 900, y: 144 }, { pixels: 0 })).toBe(false);
   });
 });
