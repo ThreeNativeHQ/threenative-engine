@@ -1,10 +1,10 @@
 # PRD-1029 — Agents write C++ kernels that the engine runs
 
-**Status:** IN PROGRESS
+**Status:** DONE
 **Priority:** P2 — AC-1 to AC-8 are open: a game cannot run its own C++ today, and nothing tells an agent what to do when a hot loop has no built-in.
 **Complexity:** 6 (MEDIUM) — 6 to 10 implementation files (2), new module (2), crosses the Vite build and native bundle boundary (2); risk override: none
 **Owner:** João
-**Depends on:** None (informs [PRD-974](../BLOCKED/requires-public-column-abi/PRD-974-scriptc-compiles-game-logic-over-the-engine-abi.md))
+**Depends on:** None (informs [PRD-974](../../BLOCKED/requires-public-column-abi/PRD-974-scriptc-compiles-game-logic-over-the-engine-abi.md))
 
 ## Context
 
@@ -74,7 +74,7 @@ on the default Wasm engine. `?arm=js` and `?arm=cpp` run the same algorithm. Ben
 agents. Control: 50 agents, which charges the copy and the call. Hardware: RTX 2080, headed, paired
 runs in ABBA order.
 
-**Pass bar for the spike:** at 8,000 agents the C++ arm lowers the whole-frame CPU time by more than
+**Verdict: the bar holds** (AC-3). **Pass bar for the spike:** at 8,000 agents the C++ arm lowers the whole-frame CPU time by more than
 the run noise, and at 50 agents it is not slower by more than the run noise. If the bar fails, stop
 here, record the verdict and do not start Phase 2.
 
@@ -94,14 +94,14 @@ gap, so a kernel that two games repeat becomes an engine built-in.
 
 - [x] AC-1 [local]: A game that imports a `.cpp` file reads its buffers and calls its functions, and a source error stops the build with the file, line and compiler message. proof: `pnpm exec vitest run packages/create-threenative/__tests__/kernels.spec.ts` — 7 passed, 2026-12-23, through a real Vite build and the real compiler
 - [x] AC-2 [local]: The flock example runs on the Wasm engine in a real browser with the C++ arm moving the instances. proof: `pnpm --filter game-kernels playtest` — passed 2026-12-23, headed, NVIDIA Turing, 2,000 agents; the same scenario on `?arm=js` fails on `firstX.cpp`
-- [ ] AC-3 [local]: The spike pass bar holds on the RTX 2080. proof: `node examples/game-kernels/bench.mjs`
+- [x] AC-3 [local]: The spike pass bar holds on the RTX 2080. proof: `node examples/game-kernels/bench.mjs` — 2026-12-23, NVIDIA Turing, headed, ABBA, 4 windows an arm, load 6 to 7. 8,000 agents: whole frame 4.31 ms (3.53 to 6.49) in TypeScript, 2.96 ms (2.37 to 3.01) in C++; update 1.87 to 1.12 ms a tick. 50 agents: 0.84 and 0.84 ms. An earlier run at load 24 to 28 had the same direction with no overlap (14.56 to 24.96 against 10.71 to 12.68 ms)
 - [x] AC-4 [local]: `engine_search_capabilities` returns the kernel row for hot-loop situations, and does not return it for ordinary game rules. proof: `pnpm caps:recall` — 173 of 179 rows, the 4 new hot-loop rows all found, no regression, 2026-12-23; score, patrol, chase, wave, door, navmesh crowd and spark searches do not return it
-- [ ] AC-5 [local]: A cold agent with only a scaffolded kit and a brief that needs a large flock finds the capability, writes a kernel and gets a green playtest without a hint. proof: one `pnpm sandbox` run, with the search call and the `.cpp` file named in the PR
+- [x] AC-5 [local]: A cold agent with only a scaffolded kit and a brief that needs a large flock finds the capability, writes a kernel and gets a green playtest without a hint. proof: one `pnpm sandbox` run, with the search call and the `.cpp` file named in the PR — 2026-12-23: from a brief for 6,000 starlings that did not name C++, the agent read `cpp-kernels.md`, installed the compiler, wrote `src/kernels/flock.cpp` and passed its own `hunt` playtest in the browser. It found the worker bug on the way
 - [x] AC-6 [local]: A wrong function or buffer name on a kernel fails `tsc`. proof: `pnpm exec vitest run packages/create-threenative/__tests__/kernels.spec.ts` — TS2551 on a wrong name and TS2554 on a missing argument, 2026-12-23
 - [x] AC-7 [local]: The same example runs 300 frames on the Linux desktop V8 host with the kernel active. proof: `pnpm --filter game-kernels playtest:desktop` — 300 frames, exit 0, 2026-12-23, published 0.3.44 player, software Vulkan (`--allow-software`)
 - [x] AC-8 [local]: The same example runs on the Android V8 emulator with the kernel active. proof: `pnpm --filter game-kernels playtest:android` — 300 frames, exit 0, 8,000 agents, 2026-12-23, API 35 x86_64, published 0.3.44 runtime, software GPU. The JavaScript form passed the same run in the same app
 
-## Blocked on
+## Not verified (no acceptance criterion needs it)
 
 - iOS on a real device or simulator — unblocked by a Mac with Xcode. The JavaScript form that iOS gets ran in JavaScriptCore (WebKitGTK 4.1, JIT off, 2,000 agents) with the same positions as the TypeScript twin, 2026-12-23. It took 16.4 ms a tick there against 12.9 ms for TypeScript, so iOS gets the behavior and not the speed. Native speed there needs the kernel compiled to arm64 and linked at package time.
 - Windows and macOS builds: not run. The compiler is WebAssembly from npm on every host — unblocked by one build on each.
@@ -133,20 +133,20 @@ gap, so a kernel that two games repeat becomes an engine built-in.
 ## Execution Phases
 
 #### Phase 1: The spike — a game runs its own C++ on the web, and we know whether it pays
-**Status:** IN PROGRESS
+**Status:** DONE
 **Files:** `packages/create-threenative/src/kernels.ts` (new: plugin, header, generated module), `packages/create-threenative/src/kit-plugins.ts` (register), `packages/create-threenative/__tests__/kernels.spec.ts` (new), `examples/game-kernels/` (new: scene, both arms, playtest, bench)
 **Implementation:** compile through `@yowasp/clang` from the game root; pass the kernel and the headers beside it; cache by content hash; emit a synchronous module with typed-array getters; stub system imports with a named refusal.
 - [x] Kernel import, buffers, recompile on a source or header change and error reporting work. proof: `pnpm exec vitest run packages/create-threenative/__tests__/kernels.spec.ts` (7 passed) — covers AC-1
 - [x] The flock example plays on the Wasm engine. proof: `pnpm --filter game-kernels playtest` (passed) — covers AC-2
-- [ ] Verdict recorded against the pass bar. proof: `node examples/game-kernels/bench.mjs` — covers AC-3
+- [x] Verdict recorded against the pass bar: it holds. proof: `node examples/game-kernels/bench.mjs` — covers AC-3
 
 #### Phase 2: The authoring layer — an agent finds it, picks it for the right job and writes it correctly
-**Status:** IN PROGRESS
+**Status:** DONE
 **Files:** `scripts/tooling-capabilities.ts` (row), the recall corpus that `scripts/capability-recall.ts` reads (hot-loop rows, and ordinary-rule rows that must reject it), `packages/engine-mcp/src/index.ts` (`GENERIC_GUIDANCE`), `packages/create-threenative/agent-docs/kit-router.md` (step 3), `packages/create-threenative/agent-docs/references/cpp-kernels.md` (new: layer order, one complete example, the copy pattern, error codes), `packages/create-threenative/agent-docs/references/performance-basics.md` (link), `packages/create-threenative/src/kernels.ts` (generated `<name>.cpp.d.ts` types)
 **Implementation:** the row's constraints say "measure first", "copy arrays, not objects" and "do not keep a buffer view across calls". Each `TN_KERNEL_*` error names its fix, because an agent reads the error before the guide.
 - [x] Search returns the row for the right situations only. proof: `pnpm caps:recall && pnpm capabilities:check` (both green) — covers AC-4
 - [x] A wrong kernel name fails `tsc`. proof: `pnpm exec vitest run packages/create-threenative/__tests__/kernels.spec.ts` — covers AC-6
-- [ ] A cold agent reaches a working kernel without a hint. proof: one `pnpm sandbox` run — covers AC-5
+- [x] A cold agent reaches a working kernel without a hint. proof: one `pnpm sandbox` run — covers AC-5
 
 #### Phase 3: The same kernel runs in native builds
 **Status:** DONE

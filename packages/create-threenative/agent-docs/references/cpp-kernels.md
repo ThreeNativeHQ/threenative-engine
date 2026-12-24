@@ -63,7 +63,7 @@ One source runs on every target. The build picks the form, and the results are t
 
 | Target | Form | Speed |
 | --- | --- | --- |
-| Web, desktop, Android | WebAssembly | About 2 to 3 times the same loop in TypeScript |
+| Web, desktop, Android | WebAssembly | Flock of 8,000 in Chrome: update 1.87 to 1.12 ms, frame 4.3 to 3.0 ms. At 50 agents: no gain |
 | iOS, Android with QuickJS | Plain JavaScript, because these engines have no WebAssembly | About the same as TypeScript. Keep the counts low there |
 
 An iOS or QuickJS build also needs the converter: `pnpm add -D binaryen@134.0.0`.
