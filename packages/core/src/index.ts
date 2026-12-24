@@ -1955,10 +1955,13 @@ export { PathFollow3D } from "./path-follow.js";
  * Keep a rendered model's feet on a surface while preserving an auditable override.
  * @situation keep a character's feet on the floor
  * @situation correct visual grounding after an animation update
+ * @situation ground a crowd, horde or army of animated characters without a slow frame
  * @constraint import from `@threenative/core`; this moves the rendered model, not its physics collider
  * @override enabled controls whether correction is applied while clearance is still measured
  * @example import { GroundSnap } from "@threenative/core";
  * const snap = new GroundSnap(character, { enabled: true });
+ * // A crowd: update every character first, then ground them all in one engine call.
+ * GroundSnap.applyAll(crowd.map((npc) => ({ snap: npc.snap, group: npc.root, surfaceY: npc.floorY, dt })));
  */
 export { GroundSnap } from "./grounding.js";
 /**
@@ -2063,7 +2066,7 @@ export type {
   IFlightState,
   IFlightVector3,
 } from "./flight.js";
-export type { IGroundSnapOptions } from "./grounding.js";
+export type { IGroundSnapOptions, IGroundSnapRequest } from "./grounding.js";
 /**
  * Measure a Three.js pose for grounded or attachment-aware checks.
  * @situation inspect a skinned model's posed bounds

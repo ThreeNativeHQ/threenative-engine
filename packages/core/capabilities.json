@@ -4639,7 +4639,7 @@
       "constraints": [
         "import from `@threenative/core`; this moves the rendered model, not its physics collider"
       ],
-      "example": "import { GroundSnap } from \"@threenative/core\";\nconst snap = new GroundSnap(character, { enabled: true });",
+      "example": "import { GroundSnap } from \"@threenative/core\";\nconst snap = new GroundSnap(character, { enabled: true });\n// A crowd: update every character first, then ground them all in one engine call.\nGroundSnap.applyAll(crowd.map((npc) => ({ snap: npc.snap, group: npc.root, surfaceY: npc.floorY, dt })));",
       "importPath": "@threenative/core",
       "kind": "class",
       "overrides": [
@@ -4662,7 +4662,8 @@
       "signature": "export class GroundSnap { … }",
       "situations": [
         "keep a character's feet on the floor",
-        "correct visual grounding after an animation update"
+        "correct visual grounding after an animation update",
+        "ground a crowd, horde or army of animated characters without a slow frame"
       ],
       "summary": "Keep a rendered model's feet on a surface while preserving an auditable override.",
       "supersedes": [],

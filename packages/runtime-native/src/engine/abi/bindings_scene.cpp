@@ -353,6 +353,378 @@ SphereSet& sphereSetOf(Object3D& root) {
     return entry.second;
 }
 
+// One GroundSnap: `model`'s lowest posed point meets `surfaceY` by moving `group`.
+struct GroundSnapJob {
+    Object3D& model;
+    Object3D& group;
+    double surfaceY, dt, maxRate;
+    bool enabled;
+    double biasY;
+    SphereSet& set;
+};
+
+// The lowest point from the set's compiled chain, or false when the rig needs the full matrix walk. `model`'s own
+// world matrix must be current. Writes nothing but the job's own set, so jobs over distinct models run in parallel.
+bool groundSnapFastLowest(GroundSnapJob& snap, double& lowest) {
+    SphereSet& set = snap.set;
+    const Object3D& model = snap.model;
+    const double biasY = snap.biasY;
+    // Only descendants enter a compiled chain. Spawning a sibling leaves it intact, while
+    // removing or destroying a link stamps the model. The group above still needs the global version.
+    const uint64_t subtree = model.subtreeVersion();
+    const auto compiled = [&] { return set.compiledValid && set.compiledSubtree == subtree && set.compiledModel == &model; };
+    if (!(compiled() && set.compiledCanFast && !set.nodes.empty())) {
+        for (const auto& weakObj : set.objects) {
+            if (weakObj.expired())
+                throw Unsupported{"__tnGroundSnapApply: an attached object is gone; attach again"};
+        }
+    }
+    if (!compiled()) {
+        set.nodes.clear();
+        set.sphereNodeIndices.clear();
+        set.compiledModel = &model;
+        set.compiledSubtree = subtree;
+        // Only a finished build is valid: a set that throws on a dead object above is rebuilt next call.
+        set.compiledValid = false;
+        set.compiledCanFast = true;
+        set.cachedPoseValid = false;
+        set.cachedNodeTrs.clear();
+        set.cachedHeightRows.clear();
+        set.nonBoneIndices.clear();
+        set.cachedSkeletonVersions.resize(0);
+        set.cachedBoneVersions.clear();
+        set.allBonesDeferred = false;
+        set.skeletonVersionsBuilt = false;
+        static thread_local std::vector<const Object3D*> buildChain;
+        for (size_t i = 0; i < set.objects.size(); ++i) {
+            const std::shared_ptr<Object3D> held = set.objects[i].lock();
+            if (!held) throw Unsupported{"__tnGroundSnapApply: an attached object is gone; attach again"};
+            buildChain.clear();
+            const Object3D* cur = held.get();
+            bool reached = false;
+            while (cur != nullptr) {
+                if (cur == &model) {
+                    reached = true;
+                    break;
+                }
+                buildChain.push_back(cur);
+                cur = cur->parent;
+            }
+            if (!reached) {
+                set.compiledCanFast = false;
+                break;
+            }
+            int32_t parentIdx = -1;
+            for (std::size_t idx = buildChain.size(); idx-- > 0;) {
+                const Object3D* n = buildChain[idx];
+                int32_t foundIdx = -1;
+                for (std::size_t ni = 0; ni < set.nodes.size(); ++ni) {
+                    if (set.nodes[ni].raw == n) {
+                        foundIdx = static_cast<int32_t>(ni);
+                        break;
+                    }
+                }
+                if (foundIdx < 0) {
+                    foundIdx = static_cast<int32_t>(set.nodes.size());
+                    set.nodes.push_back({const_cast<Object3D*>(n)->weak_from_this(), n, parentIdx,
+                                         n->type() == "Bone"});
+                }
+                // A parent is pushed before its children, so linking a child marks its parent.
+                if (parentIdx >= 0) set.nodes[static_cast<std::size_t>(parentIdx)].hasChild = true;
+                parentIdx = foundIdx;
+            }
+            set.sphereNodeIndices.emplace_back(parentIdx, set.radii[i]);
+        }
+        for (std::size_t ni = 0; ni < set.nodes.size(); ++ni)
+            if (!set.nodes[ni].isBone) set.nonBoneIndices.push_back(static_cast<uint32_t>(ni));
+        set.compiledValid = true;
+    }
+
+    if (set.compiledCanFast && !set.nodes.empty()) {
+        const std::size_t nCount = set.nodes.size();
+        if (set.cachedNodeTrs.size() != nCount || set.cachedHeightRows.size() != nCount) {
+            set.cachedPoseValid = false;
+            set.cachedNodeTrs.resize(nCount);
+            set.cachedHeightRows.resize(nCount);
+        }
+        // Only world Y reaches the minimum. Factor out the model translation so walking
+        // a held pose can reuse the same rows and minimum, even under a tilted parent.
+        const auto& mw = model.matrixWorld.elements;
+        const std::array<double, 4> heightRow{mw[1], mw[5], mw[9], 0.0};
+        if (set.modelHeightRow != heightRow) {
+            set.modelHeightRow = heightRow;
+            set.cachedPoseValid = false;
+        }
+        if (set.nodeChangedScratch.size() != nCount) set.nodeChangedScratch.resize(nCount);
+        if (set.cachedBoneVersions.size() != nCount) set.cachedBoneVersions.assign(nCount, 0);
+        bool fastOk = true;
+        bool anyNodeChanged = !set.cachedPoseValid;
+        // The set compiled at this hierarchy version, so every node still hangs under `model` and is
+        // alive: a linked node's death moves the version. No per-node weak check is needed here.
+        bool rigHeld = set.cachedPoseValid && set.allBonesDeferred && !set.cachedSkeletonVersions.empty();
+        for (std::size_t k = 0; rigHeld && k < set.cachedSkeletonVersions.size(); ++k) {
+            const auto& [version, seen] = set.cachedSkeletonVersions[k];
+            rigHeld = version->load(std::memory_order_relaxed) == seen;
+        }
+        for (std::size_t k = 0; rigHeld && k < set.nonBoneIndices.size(); ++k) {
+            const uint32_t ni = set.nonBoneIndices[k];
+            const Object3D& n = *set.nodes[ni].raw;
+            const auto& t = set.cachedNodeTrs[ni];
+            rigHeld = n.matrixAutoUpdate && n.matrixWorldAutoUpdate && !n.pivot.has_value() &&
+                t[0] == n.position.x && t[1] == n.position.y && t[2] == n.position.z &&
+                t[3] == n.quaternion.x && t[4] == n.quaternion.y && t[5] == n.quaternion.z &&
+                t[6] == n.quaternion.w && t[7] == n.scale.x && t[8] == n.scale.y && t[9] == n.scale.z;
+        }
+        bool allDeferred = true, sawBone = false;
+        for (std::size_t ni = 0; !rigHeld && ni < nCount; ++ni) {
+            const auto& node = set.nodes[ni];
+            const Object3D& n = *node.raw;
+            if (!n.matrixAutoUpdate || !n.matrixWorldAutoUpdate || n.pivot.has_value()) {
+                fastOk = false;
+                break;
+            }
+            const Bone* const bone = node.isBone ? static_cast<const Bone*>(&n) : nullptr;
+            const bool deferredBone = bone != nullptr && bone->hasDeferredTransform();
+            if (bone != nullptr) {
+                sawBone = true;
+                if (!deferredBone || bone->poseVersions().empty()) allDeferred = false;
+            }
+            const uint64_t bv = deferredBone ? bone->deferredVersion() : 0;
+            auto& prevTrs = set.cachedNodeTrs[ni];
+            // An unchanged deferred version means the deferred TRS is the one cached: no compare.
+            const bool versionHeld = set.cachedPoseValid && bv != 0 && set.cachedBoneVersions[ni] == bv;
+            double px, py, pz, x, y, z, w, sx, sy, sz;
+            bool trsChanged = false;
+            if (!versionHeld) {
+                if (deferredBone) {
+                    const auto& trs = bone->deferredTRSInternal();
+                    px = trs[0]; py = trs[1]; pz = trs[2];
+                    x = trs[3]; y = trs[4]; z = trs[5]; w = trs[6];
+                    sx = trs[7]; sy = trs[8]; sz = trs[9];
+                } else {
+                    px = n.position.x; py = n.position.y; pz = n.position.z;
+                    x = n.quaternion.x; y = n.quaternion.y; z = n.quaternion.z; w = n.quaternion.w;
+                    sx = n.scale.x; sy = n.scale.y; sz = n.scale.z;
+                }
+                trsChanged = !set.cachedPoseValid ||
+                    prevTrs[0] != px || prevTrs[1] != py || prevTrs[2] != pz ||
+                    prevTrs[3] != x  || prevTrs[4] != y  || prevTrs[5] != z  || prevTrs[6] != w ||
+                    prevTrs[7] != sx || prevTrs[8] != sy || prevTrs[9] != sz;
+                set.cachedBoneVersions[ni] = bv;
+            }
+            const bool parentChanged = node.parentIdx >= 0 &&
+                set.nodeChangedScratch[static_cast<std::size_t>(node.parentIdx)] != 0;
+            const bool changed = trsChanged || parentChanged;
+            set.nodeChangedScratch[ni] = changed ? 1 : 0;
+            if (!changed) continue;
+            anyNodeChanged = true;
+            if (trsChanged) prevTrs = {px, py, pz, x, y, z, w, sx, sy, sz};
+            // A held version still composes against a moved parent, from the TRS it cached.
+            if (versionHeld) {
+                px = prevTrs[0]; py = prevTrs[1]; pz = prevTrs[2];
+                x = prevTrs[3]; y = prevTrs[4]; z = prevTrs[5]; w = prevTrs[6];
+                sx = prevTrs[7]; sy = prevTrs[8]; sz = prevTrs[9];
+            }
+
+            auto& out = set.cachedHeightRows[ni];
+            const auto& p = node.parentIdx >= 0
+                ? set.cachedHeightRows[static_cast<std::size_t>(node.parentIdx)]
+                : set.modelHeightRow;
+            out[3] = p[0] * px + p[1] * py + p[2] * pz + p[3];
+            if (!node.hasChild) continue;
+            if (x == 0.0 && y == 0.0 && z == 0.0 && w == 1.0 && sx == 1.0 && sy == 1.0 && sz == 1.0) {
+                out[0] = p[0]; out[1] = p[1]; out[2] = p[2];
+                continue;
+            }
+            const double x2 = x + x, y2 = y + y, z2 = z + z;
+            const double xx = x * x2, xy = x * y2, xz = x * z2;
+            const double yy = y * y2, yz = y * z2, zz = z * z2;
+            const double wx = w * x2, wy = w * y2, wz = w * z2;
+            if (sx == 1.0 && sy == 1.0 && sz == 1.0) {
+                const double l0 = 1.0 - (yy + zz), l1 = xy + wz, l2 = xz - wy;
+                const double l3 = xy - wz, l4 = 1.0 - (xx + zz), l5 = yz + wx;
+                const double l6 = xz + wy, l7 = yz - wx, l8 = 1.0 - (xx + yy);
+                out[0] = p[0] * l0 + p[1] * l1 + p[2] * l2;
+                out[1] = p[0] * l3 + p[1] * l4 + p[2] * l5;
+                out[2] = p[0] * l6 + p[1] * l7 + p[2] * l8;
+            } else {
+                const double l0 = (1.0 - (yy + zz)) * sx, l1 = (xy + wz) * sx, l2 = (xz - wy) * sx;
+                const double l3 = (xy - wz) * sy, l4 = (1.0 - (xx + zz)) * sy, l5 = (yz + wx) * sy;
+                const double l6 = (xz + wy) * sz, l7 = (yz - wx) * sz, l8 = (1.0 - (xx + yy)) * sz;
+                out[0] = p[0] * l0 + p[1] * l1 + p[2] * l2;
+                out[1] = p[0] * l3 + p[1] * l4 + p[2] * l5;
+                out[2] = p[0] * l6 + p[1] * l7 + p[2] * l8;
+            }
+        }
+        if (!fastOk) {
+            set.cachedPoseValid = false;
+            set.allBonesDeferred = false;
+        } else {
+            if (!rigHeld) {
+                set.allBonesDeferred = sawBone && allDeferred;
+                if (set.allBonesDeferred) {
+                    if (!set.skeletonVersionsBuilt) {
+                        set.cachedSkeletonVersions.clear();
+                        for (const auto& node : set.nodes) {
+                            if (!node.isBone) continue;
+                            for (const auto& version : static_cast<const Bone*>(node.raw)->poseVersions()) {
+                                bool known = false;
+                                for (const auto& held : set.cachedSkeletonVersions) known = known || held.first == version;
+                                if (!known)
+                                    set.cachedSkeletonVersions.emplace_back(version,
+                                                                            version->load(std::memory_order_relaxed));
+                            }
+                        }
+                        set.skeletonVersionsBuilt = true;
+                    } else {
+                        for (auto& [version, seen] : set.cachedSkeletonVersions)
+                            seen = version->load(std::memory_order_relaxed);
+                    }
+                } else {
+                    set.cachedSkeletonVersions.clear();
+                    set.skeletonVersionsBuilt = false;
+                }
+            }
+            if (anyNodeChanged) {
+                double best = std::numeric_limits<double>::infinity();
+                for (const auto& [index, radius] : set.sphereNodeIndices) {
+                    // A sphere attached to the model itself has no local chain.
+                    const double y = index < 0 ? 0.0 : set.cachedHeightRows[static_cast<std::size_t>(index)][3];
+                    best = std::min(best, y - radius);
+                }
+                set.cachedMinY = best;
+                set.cachedPoseValid = true;
+            }
+            lowest = mw[13] + set.cachedMinY + biasY;
+                return true;
+        }
+    }
+    return false;
+}
+
+double groundSnapLowest(GroundSnapJob& snap) {
+    snap.model.updateWorldMatrix(true, false, false);
+    double lowest = 0;
+    if (groundSnapFastLowest(snap, lowest)) return lowest;
+    SphereSet& set = snap.set;
+    Object3D& model = snap.model;
+    const double biasY = snap.biasY;
+    model.updateWorldMatrix(true, true, false);
+    double minY = std::numeric_limits<double>::infinity();
+    for (size_t i = 0; i < set.objects.size(); ++i) {
+        const std::shared_ptr<Object3D> held = set.objects[i].lock();
+        if (!held) throw Unsupported{"__tnGroundSnapApply: an attached object is gone; attach again"};
+        const double cy = held->matrixWorld.elements[13];
+        const double r = set.radii[i];
+        if (cy - r < minY) minY = cy - r;
+    }
+    return minY + biasY;
+}
+
+// Moves the group by what `lowest` asks for and answers the clearance left.
+double groundSnapCorrect(GroundSnapJob& snap, double lowest) {
+    auto& [model, group, surfaceY, dt, maxRate, enabled, biasY, set] = snap;
+    const uint64_t hv = Object3D::hierarchyVersion();
+    if (!std::isfinite(lowest)) return (std::numeric_limits<double>::quiet_NaN());
+
+    // `model`'s chain to the group it hangs under holds still unless the hierarchy or the group changes.
+    if (!set.cachedCarriesValid || set.cachedCarriesHierarchy != hv || set.cachedCarriesGroup != &group) {
+        bool carries = false;
+        for (const Object3D* node = &model; node != nullptr; node = node->parent) {
+            if (node == &group) {
+                carries = true;
+                break;
+            }
+        }
+        set.cachedCarriesGroup = &group;
+        set.cachedCarriesHierarchy = hv;
+        set.cachedCarriesValue = carries;
+        set.cachedCarriesValid = true;
+    }
+    const bool carries = set.cachedCarriesValue;
+
+    const double desired = surfaceY - lowest;
+    const bool hasRate = std::isfinite(maxRate) && maxRate >= 0.0;
+    const double correction = (!hasRate || desired > 0.0) ? desired : std::max(desired, -maxRate * dt);
+    const bool moved = enabled && correction != 0.0;
+    if (!moved) return (lowest - surfaceY);
+
+    auto applyPositionCorrection = [&]() {
+        group.prepareLocalTransformWrite();
+        if (group.parent == nullptr) {
+            group.position.y += correction;
+        } else {
+            group.parent->updateWorldMatrix(true, false, false);
+            const auto& pm = group.parent->matrixWorld.elements;
+            // Upright parent: one divide, as shiftWorldYInPlace takes it. A rotated one needs the inverse.
+            if (std::abs(pm[1]) < 1e-12 && std::abs(pm[9]) < 1e-12 && std::abs(pm[5]) > 1e-12) {
+                group.position.y += correction / pm[5];
+            } else {
+                Matrix4 parentInverse;
+                parentInverse.copy(group.parent->matrixWorld).invert();
+                Vector3 origin(0.0, 0.0, 0.0);
+                Vector3 target(0.0, correction, 0.0);
+                origin.applyMatrix4(parentInverse);
+                target.applyMatrix4(parentInverse);
+                group.position.add(target.sub(origin));
+            }
+        }
+        group.markLocalTransformDirty();
+    };
+
+    if (carries) {
+        if (!group.shiftWorldYInPlace(correction, &model)) applyPositionCorrection();
+        return (lowest + correction - surfaceY);
+    }
+
+    applyPositionCorrection();
+    const double lowestAfter = groundSnapLowest(snap);
+    return (std::isfinite(lowestAfter) ? (lowestAfter - surfaceY)
+                                                : std::numeric_limits<double>::quiet_NaN());
+}
+
+GroundSnapJob groundSnapJob(Object3D& model, Object3D& group, double surfaceY, double dt, double maxRate, bool enabled, double biasY) {
+    SphereSet& set = sphereSetOf(model);
+    if (set.radii.empty()) throw Unsupported{"__tnGroundSnapApply before __tnSphereBoundsAttach"};
+    return {model, group, surfaceY, dt, maxRate, enabled, biasY, set};
+}
+
+// Whether one job's correction can reach what another measures: a model used twice, or a group and another job's
+// model on one spine (a rider on a mount). Those keep the order the caller gave.
+bool groundSnapsDepend(const std::vector<GroundSnapJob>& jobs) {
+    std::unordered_map<const Object3D*, const GroundSnapJob*> models, groups;
+    for (const GroundSnapJob& job : jobs)
+        if (!models.emplace(&job.model, &job).second || !groups.emplace(&job.group, &job).second) return true;
+    for (const GroundSnapJob& job : jobs) {
+        for (const Object3D* node = &job.model; node != nullptr; node = node->parent)
+            if (const auto it = groups.find(node); it != groups.end() && it->second != &job) return true;
+        for (const Object3D* node = &job.group; node != nullptr; node = node->parent)
+            if (const auto it = models.find(node); it != models.end() && it->second != &job) return true;
+    }
+    return false;
+}
+
+// Every job, with the answers one call per job in the same order gives. The matrix updates and the corrections touch
+// shared parents, so they stay on this thread; the pose measurement between them is each rig's own.
+std::vector<double> groundSnapApplyAll(std::vector<GroundSnapJob>& jobs) {
+    std::vector<double> out(jobs.size());
+    constexpr uint32_t kGrain = 8;
+    if (jobs.size() < 2 * kGrain || JobPool::inJob() || groundSnapsDepend(jobs)) {
+        for (size_t i = 0; i < jobs.size(); ++i) out[i] = groundSnapCorrect(jobs[i], groundSnapLowest(jobs[i]));
+        return out;
+    }
+    for (GroundSnapJob& job : jobs) job.model.updateWorldMatrix(true, false, false);
+    std::vector<uint8_t> measured(jobs.size());
+    const uint32_t count = uint32_t(jobs.size());
+    JobPool::shared().forEach((count + kGrain - 1) / kGrain, [&](uint32_t block) {
+        for (uint32_t i = block * kGrain; i < std::min(count, (block + 1) * kGrain); ++i)
+            measured[i] = groundSnapFastLowest(jobs[i], out[i]) ? 1 : 0;
+    });
+    for (size_t i = 0; i < jobs.size(); ++i)
+        out[i] = groundSnapCorrect(jobs[i], measured[i] ? out[i] : groundSnapLowest(jobs[i]));
+    return out;
+}
+
 // PRD-898 J2: one ModelLod's selection inputs and kept level, as model-lod.ts `ModelLod` holds them.
 struct ModelLodState {
     std::vector<double> errors;
@@ -1495,324 +1867,29 @@ void registerObject3D(ClassBinding& b) {
         sphereSetOf(model) = std::move(set);
         return Value::of(biasY);
     };
-    // PRD- stress-perf Lever 2: single-call GroundSnap (`__tnGroundSnapApply(group, surfaceY, dt, maxRate, enabled, biasY)`).
+    // Single-call GroundSnap (`__tnGroundSnapApply(group, surfaceY, dt, maxRate, enabled, biasY)`).
     // Measures the attached sphere set once, computes clamped vertical correction, and shifts `group` + descendants
     // in place when `group` carries the model so the renderer's MatrixWorldPass skips recomposing the rig.
     b.methods["__tnGroundSnapApply"] = [](void* self, const Args& a, Store& store) {
-        Object3D& model = *as<Object3D>(self);
-        Object3D& group = objectArg(store, a.at(0));
-        const double surfaceY = number(a.at(1));
-        const double dt = number(a.at(2));
-        const double maxRate = number(a.at(3));
-        const bool enabled = flag(a.at(4));
-        const double biasY = number(a.at(5));
-
-        SphereSet& set = sphereSetOf(model);
-        if (set.radii.empty()) throw Unsupported{"__tnGroundSnapApply before __tnSphereBoundsAttach"};
-        const uint64_t hv = Object3D::hierarchyVersion();
-        // Only descendants enter a compiled chain. Spawning a sibling leaves it intact, while
-        // removing or destroying a link stamps the model. The group above still needs the global version.
-        const uint64_t subtree = model.subtreeVersion();
-        const auto compiled = [&] { return set.compiledValid && set.compiledSubtree == subtree && set.compiledModel == &model; };
-        const bool compiledFast = compiled() && set.compiledCanFast && !set.nodes.empty();
-        if (!compiledFast) {
-            for (const auto& weakObj : set.objects) {
-                if (weakObj.expired())
-                    throw Unsupported{"__tnGroundSnapApply: an attached object is gone; attach again"};
-            }
+        GroundSnapJob snap = groundSnapJob(*as<Object3D>(self), objectArg(store, a.at(0)), number(a.at(1)), number(a.at(2)),
+                                           number(a.at(3)), flag(a.at(4)), number(a.at(5)));
+        return Value::of(groundSnapCorrect(snap, groundSnapLowest(snap)));
+    };
+    // The same for every grounded character of a frame in one call, whichever object it is called on:
+    // `__tnGroundSnapApplyAll(models, groups, values)` with [surfaceY, dt, maxRate, enabled, biasY] per model.
+    // Answers one clearance per model.
+    b.methods["__tnGroundSnapApplyAll"] = [](void*, const Args& a, Store& store) {
+        const std::vector<Value> models = refsOf(a.at(0)), groups = refsOf(a.at(1));
+        const std::vector<double> values = numbersOf(a.at(2));
+        if (groups.size() != models.size() || values.size() != models.size() * 5)
+            throw Unsupported{"__tnGroundSnapApplyAll needs one group and five numbers per model"};
+        std::vector<GroundSnapJob> jobs;
+        jobs.reserve(models.size());
+        for (size_t i = 0; i < models.size(); ++i) {
+            const double* v = values.data() + i * 5;
+            jobs.push_back(groundSnapJob(objectArg(store, models[i]), objectArg(store, groups[i]), v[0], v[1], v[2], v[3] != 0, v[4]));
         }
-
-        auto measureLowest = [&]() -> double {
-            model.updateWorldMatrix(true, false, false);
-            if (!compiled()) {
-                set.nodes.clear();
-                set.sphereNodeIndices.clear();
-                set.compiledModel = &model;
-                set.compiledSubtree = subtree;
-                // Only a finished build is valid: a set that throws on a dead object above is rebuilt next call.
-                set.compiledValid = false;
-                set.compiledCanFast = true;
-                set.cachedPoseValid = false;
-                set.cachedNodeTrs.clear();
-                set.cachedHeightRows.clear();
-                set.nonBoneIndices.clear();
-                set.cachedSkeletonVersions.resize(0);
-                set.cachedBoneVersions.clear();
-                set.allBonesDeferred = false;
-                set.skeletonVersionsBuilt = false;
-                static thread_local std::vector<const Object3D*> buildChain;
-                for (size_t i = 0; i < set.objects.size(); ++i) {
-                    const std::shared_ptr<Object3D> held = set.objects[i].lock();
-                    if (!held) throw Unsupported{"__tnGroundSnapApply: an attached object is gone; attach again"};
-                    buildChain.clear();
-                    const Object3D* cur = held.get();
-                    bool reached = false;
-                    while (cur != nullptr) {
-                        if (cur == &model) {
-                            reached = true;
-                            break;
-                        }
-                        buildChain.push_back(cur);
-                        cur = cur->parent;
-                    }
-                    if (!reached) {
-                        set.compiledCanFast = false;
-                        break;
-                    }
-                    int32_t parentIdx = -1;
-                    for (std::size_t idx = buildChain.size(); idx-- > 0;) {
-                        const Object3D* n = buildChain[idx];
-                        int32_t foundIdx = -1;
-                        for (std::size_t ni = 0; ni < set.nodes.size(); ++ni) {
-                            if (set.nodes[ni].raw == n) {
-                                foundIdx = static_cast<int32_t>(ni);
-                                break;
-                            }
-                        }
-                        if (foundIdx < 0) {
-                            foundIdx = static_cast<int32_t>(set.nodes.size());
-                            set.nodes.push_back({const_cast<Object3D*>(n)->weak_from_this(), n, parentIdx,
-                                                 n->type() == "Bone"});
-                        }
-                        // A parent is pushed before its children, so linking a child marks its parent.
-                        if (parentIdx >= 0) set.nodes[static_cast<std::size_t>(parentIdx)].hasChild = true;
-                        parentIdx = foundIdx;
-                    }
-                    set.sphereNodeIndices.emplace_back(parentIdx, set.radii[i]);
-                }
-                for (std::size_t ni = 0; ni < set.nodes.size(); ++ni)
-                    if (!set.nodes[ni].isBone) set.nonBoneIndices.push_back(static_cast<uint32_t>(ni));
-                set.compiledValid = true;
-            }
-
-            if (set.compiledCanFast && !set.nodes.empty()) {
-                const std::size_t nCount = set.nodes.size();
-                if (set.cachedNodeTrs.size() != nCount || set.cachedHeightRows.size() != nCount) {
-                    set.cachedPoseValid = false;
-                    set.cachedNodeTrs.resize(nCount);
-                    set.cachedHeightRows.resize(nCount);
-                }
-                // Only world Y reaches the minimum. Factor out the model translation so walking
-                // a held pose can reuse the same rows and minimum, even under a tilted parent.
-                const auto& mw = model.matrixWorld.elements;
-                const std::array<double, 4> heightRow{mw[1], mw[5], mw[9], 0.0};
-                if (set.modelHeightRow != heightRow) {
-                    set.modelHeightRow = heightRow;
-                    set.cachedPoseValid = false;
-                }
-                if (set.nodeChangedScratch.size() != nCount) set.nodeChangedScratch.resize(nCount);
-                if (set.cachedBoneVersions.size() != nCount) set.cachedBoneVersions.assign(nCount, 0);
-                bool fastOk = true;
-                bool anyNodeChanged = !set.cachedPoseValid;
-                // The set compiled at this hierarchy version, so every node still hangs under `model` and is
-                // alive: a linked node's death moves the version. No per-node weak check is needed here.
-                bool rigHeld = set.cachedPoseValid && set.allBonesDeferred && !set.cachedSkeletonVersions.empty();
-                for (std::size_t k = 0; rigHeld && k < set.cachedSkeletonVersions.size(); ++k) {
-                    const auto& [version, seen] = set.cachedSkeletonVersions[k];
-                    rigHeld = version->load(std::memory_order_relaxed) == seen;
-                }
-                for (std::size_t k = 0; rigHeld && k < set.nonBoneIndices.size(); ++k) {
-                    const uint32_t ni = set.nonBoneIndices[k];
-                    const Object3D& n = *set.nodes[ni].raw;
-                    const auto& t = set.cachedNodeTrs[ni];
-                    rigHeld = n.matrixAutoUpdate && n.matrixWorldAutoUpdate && !n.pivot.has_value() &&
-                        t[0] == n.position.x && t[1] == n.position.y && t[2] == n.position.z &&
-                        t[3] == n.quaternion.x && t[4] == n.quaternion.y && t[5] == n.quaternion.z &&
-                        t[6] == n.quaternion.w && t[7] == n.scale.x && t[8] == n.scale.y && t[9] == n.scale.z;
-                }
-                bool allDeferred = true, sawBone = false;
-                for (std::size_t ni = 0; !rigHeld && ni < nCount; ++ni) {
-                    const auto& node = set.nodes[ni];
-                    const Object3D& n = *node.raw;
-                    if (!n.matrixAutoUpdate || !n.matrixWorldAutoUpdate || n.pivot.has_value()) {
-                        fastOk = false;
-                        break;
-                    }
-                    const Bone* const bone = node.isBone ? static_cast<const Bone*>(&n) : nullptr;
-                    const bool deferredBone = bone != nullptr && bone->hasDeferredTransform();
-                    if (bone != nullptr) {
-                        sawBone = true;
-                        if (!deferredBone || bone->poseVersions().empty()) allDeferred = false;
-                    }
-                    const uint64_t bv = deferredBone ? bone->deferredVersion() : 0;
-                    auto& prevTrs = set.cachedNodeTrs[ni];
-                    // An unchanged deferred version means the deferred TRS is the one cached: no compare.
-                    const bool versionHeld = set.cachedPoseValid && bv != 0 && set.cachedBoneVersions[ni] == bv;
-                    double px, py, pz, x, y, z, w, sx, sy, sz;
-                    bool trsChanged = false;
-                    if (!versionHeld) {
-                        if (deferredBone) {
-                            const auto& trs = bone->deferredTRSInternal();
-                            px = trs[0]; py = trs[1]; pz = trs[2];
-                            x = trs[3]; y = trs[4]; z = trs[5]; w = trs[6];
-                            sx = trs[7]; sy = trs[8]; sz = trs[9];
-                        } else {
-                            px = n.position.x; py = n.position.y; pz = n.position.z;
-                            x = n.quaternion.x; y = n.quaternion.y; z = n.quaternion.z; w = n.quaternion.w;
-                            sx = n.scale.x; sy = n.scale.y; sz = n.scale.z;
-                        }
-                        trsChanged = !set.cachedPoseValid ||
-                            prevTrs[0] != px || prevTrs[1] != py || prevTrs[2] != pz ||
-                            prevTrs[3] != x  || prevTrs[4] != y  || prevTrs[5] != z  || prevTrs[6] != w ||
-                            prevTrs[7] != sx || prevTrs[8] != sy || prevTrs[9] != sz;
-                        set.cachedBoneVersions[ni] = bv;
-                    }
-                    const bool parentChanged = node.parentIdx >= 0 &&
-                        set.nodeChangedScratch[static_cast<std::size_t>(node.parentIdx)] != 0;
-                    const bool changed = trsChanged || parentChanged;
-                    set.nodeChangedScratch[ni] = changed ? 1 : 0;
-                    if (!changed) continue;
-                    anyNodeChanged = true;
-                    if (trsChanged) prevTrs = {px, py, pz, x, y, z, w, sx, sy, sz};
-                    // A held version still composes against a moved parent, from the TRS it cached.
-                    if (versionHeld) {
-                        px = prevTrs[0]; py = prevTrs[1]; pz = prevTrs[2];
-                        x = prevTrs[3]; y = prevTrs[4]; z = prevTrs[5]; w = prevTrs[6];
-                        sx = prevTrs[7]; sy = prevTrs[8]; sz = prevTrs[9];
-                    }
-
-                    auto& out = set.cachedHeightRows[ni];
-                    const auto& p = node.parentIdx >= 0
-                        ? set.cachedHeightRows[static_cast<std::size_t>(node.parentIdx)]
-                        : set.modelHeightRow;
-                    out[3] = p[0] * px + p[1] * py + p[2] * pz + p[3];
-                    if (!node.hasChild) continue;
-                    if (x == 0.0 && y == 0.0 && z == 0.0 && w == 1.0 && sx == 1.0 && sy == 1.0 && sz == 1.0) {
-                        out[0] = p[0]; out[1] = p[1]; out[2] = p[2];
-                        continue;
-                    }
-                    const double x2 = x + x, y2 = y + y, z2 = z + z;
-                    const double xx = x * x2, xy = x * y2, xz = x * z2;
-                    const double yy = y * y2, yz = y * z2, zz = z * z2;
-                    const double wx = w * x2, wy = w * y2, wz = w * z2;
-                    if (sx == 1.0 && sy == 1.0 && sz == 1.0) {
-                        const double l0 = 1.0 - (yy + zz), l1 = xy + wz, l2 = xz - wy;
-                        const double l3 = xy - wz, l4 = 1.0 - (xx + zz), l5 = yz + wx;
-                        const double l6 = xz + wy, l7 = yz - wx, l8 = 1.0 - (xx + yy);
-                        out[0] = p[0] * l0 + p[1] * l1 + p[2] * l2;
-                        out[1] = p[0] * l3 + p[1] * l4 + p[2] * l5;
-                        out[2] = p[0] * l6 + p[1] * l7 + p[2] * l8;
-                    } else {
-                        const double l0 = (1.0 - (yy + zz)) * sx, l1 = (xy + wz) * sx, l2 = (xz - wy) * sx;
-                        const double l3 = (xy - wz) * sy, l4 = (1.0 - (xx + zz)) * sy, l5 = (yz + wx) * sy;
-                        const double l6 = (xz + wy) * sz, l7 = (yz - wx) * sz, l8 = (1.0 - (xx + yy)) * sz;
-                        out[0] = p[0] * l0 + p[1] * l1 + p[2] * l2;
-                        out[1] = p[0] * l3 + p[1] * l4 + p[2] * l5;
-                        out[2] = p[0] * l6 + p[1] * l7 + p[2] * l8;
-                    }
-                }
-                if (!fastOk) {
-                    set.cachedPoseValid = false;
-                    set.allBonesDeferred = false;
-                } else {
-                    if (!rigHeld) {
-                        set.allBonesDeferred = sawBone && allDeferred;
-                        if (set.allBonesDeferred) {
-                            if (!set.skeletonVersionsBuilt) {
-                                set.cachedSkeletonVersions.clear();
-                                for (const auto& node : set.nodes) {
-                                    if (!node.isBone) continue;
-                                    for (const auto& version : static_cast<const Bone*>(node.raw)->poseVersions()) {
-                                        bool known = false;
-                                        for (const auto& held : set.cachedSkeletonVersions) known = known || held.first == version;
-                                        if (!known)
-                                            set.cachedSkeletonVersions.emplace_back(version,
-                                                                                    version->load(std::memory_order_relaxed));
-                                    }
-                                }
-                                set.skeletonVersionsBuilt = true;
-                            } else {
-                                for (auto& [version, seen] : set.cachedSkeletonVersions)
-                                    seen = version->load(std::memory_order_relaxed);
-                            }
-                        } else {
-                            set.cachedSkeletonVersions.clear();
-                            set.skeletonVersionsBuilt = false;
-                        }
-                    }
-                    if (anyNodeChanged) {
-                        double best = std::numeric_limits<double>::infinity();
-                        for (const auto& [index, radius] : set.sphereNodeIndices) {
-                            // A sphere attached to the model itself has no local chain.
-                            const double y = index < 0 ? 0.0 : set.cachedHeightRows[static_cast<std::size_t>(index)][3];
-                            best = std::min(best, y - radius);
-                        }
-                        set.cachedMinY = best;
-                        set.cachedPoseValid = true;
-                    }
-                    return mw[13] + set.cachedMinY + biasY;
-                }
-            }
-
-            model.updateWorldMatrix(true, true, false);
-            double minY = std::numeric_limits<double>::infinity();
-            for (size_t i = 0; i < set.objects.size(); ++i) {
-                const std::shared_ptr<Object3D> held = set.objects[i].lock();
-                if (!held) throw Unsupported{"__tnGroundSnapApply: an attached object is gone; attach again"};
-                const double cy = held->matrixWorld.elements[13];
-                const double r = set.radii[i];
-                if (cy - r < minY) minY = cy - r;
-            }
-            return minY + biasY;
-        };
-
-        const double lowest = measureLowest();
-        if (!std::isfinite(lowest)) return Value::of(std::numeric_limits<double>::quiet_NaN());
-
-        // `model`'s chain to the group it hangs under holds still unless the hierarchy or the group changes.
-        if (!set.cachedCarriesValid || set.cachedCarriesHierarchy != hv || set.cachedCarriesGroup != &group) {
-            bool carries = false;
-            for (const Object3D* node = &model; node != nullptr; node = node->parent) {
-                if (node == &group) {
-                    carries = true;
-                    break;
-                }
-            }
-            set.cachedCarriesGroup = &group;
-            set.cachedCarriesHierarchy = hv;
-            set.cachedCarriesValue = carries;
-            set.cachedCarriesValid = true;
-        }
-        const bool carries = set.cachedCarriesValue;
-
-        const double desired = surfaceY - lowest;
-        const bool hasRate = std::isfinite(maxRate) && maxRate >= 0.0;
-        const double correction = (!hasRate || desired > 0.0) ? desired : std::max(desired, -maxRate * dt);
-        const bool moved = enabled && correction != 0.0;
-        if (!moved) return Value::of(lowest - surfaceY);
-
-        auto applyPositionCorrection = [&]() {
-            group.prepareLocalTransformWrite();
-            if (group.parent == nullptr) {
-                group.position.y += correction;
-            } else {
-                group.parent->updateWorldMatrix(true, false, false);
-                const auto& pm = group.parent->matrixWorld.elements;
-                // Upright parent: one divide, as shiftWorldYInPlace takes it. A rotated one needs the inverse.
-                if (std::abs(pm[1]) < 1e-12 && std::abs(pm[9]) < 1e-12 && std::abs(pm[5]) > 1e-12) {
-                    group.position.y += correction / pm[5];
-                } else {
-                    Matrix4 parentInverse;
-                    parentInverse.copy(group.parent->matrixWorld).invert();
-                    Vector3 origin(0.0, 0.0, 0.0);
-                    Vector3 target(0.0, correction, 0.0);
-                    origin.applyMatrix4(parentInverse);
-                    target.applyMatrix4(parentInverse);
-                    group.position.add(target.sub(origin));
-                }
-            }
-            group.markLocalTransformDirty();
-        };
-
-        if (carries) {
-            if (!group.shiftWorldYInPlace(correction, &model)) applyPositionCorrection();
-            return Value::of(lowest + correction - surfaceY);
-        }
-
-        applyPositionCorrection();
-        const double lowestAfter = measureLowest();
-        return Value::of(std::isfinite(lowestAfter) ? (lowestAfter - surfaceY)
-                                                    : std::numeric_limits<double>::quiet_NaN());
+        return Value::list(groundSnapApplyAll(jobs));
     };
 
     // PRD-898 J2: core's ModelLod selection in one call a frame. `mesh.__tnModelLodAttach(errors, local,
