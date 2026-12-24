@@ -1610,7 +1610,6 @@ no COOP/COEP); that lane is open.
 - Lessons:
   - Run both builds at the same moment on a busy host. Runs one after the other moved more than the effect.
   - Measure the overlap window before you design a thread hand-off. The size of the work says nothing about how much of it can overlap.
-||||||| 5b1d9b4030
 
 ### 2026-12-23 — ScriptW WasmGC on heavy game logic: about equal to V8, and slowed by its own array checks (CLOSED: V8 parity)
 
