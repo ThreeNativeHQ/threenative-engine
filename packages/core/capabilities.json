@@ -9952,6 +9952,7 @@
       "aliases": [],
       "constraints": [
         "It is one flat card, made to be seen from the ground at half its height away or more. For smoke that the player walks through, use `createSmoke`.",
+        "Set its position on the ground: the foot reaches 4% of the height below it, so the ground must hide it.",
         "It is unlit: at night, darken it with `color` or `palette`. Scene fog applies.",
         "`ctx.add(smoke)` drives the clock. Without `ctx`, call `smoke.update(seconds)` each frame."
       ],

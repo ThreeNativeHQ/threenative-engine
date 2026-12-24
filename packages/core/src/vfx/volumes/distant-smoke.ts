@@ -46,6 +46,8 @@ export interface IDistantSmokeOverrides extends IVolumeOverrides, IDistantSmokeS
 const PALETTE: ISmokePalette = { lit: [0.216, 0.224, 0.232], shade: [0.048, 0.053, 0.059] };
 /** The card ends where the last puff has faded, above the nominal top. */
 const TOP = 1.167;
+/** The column starts this far below its origin, so the ground hides the end of the foot. */
+const ROOT = 0.04;
 /** Largest sideways push of the turbulence at the top, as a share of the height. */
 const SWAY = 0.26;
 
@@ -161,7 +163,7 @@ export class DistantSmokeEffect extends VolumeEffect {
         .normalize(),
     );
     // Across and up, as shares of the height.
-    const place = typed<V2>(vec2(corner.x.mul(this.#half), corner.y.mul(TOP)));
+    const place = typed<V2>(vec2(corner.x.mul(this.#half), corner.y.mul(TOP + ROOT).sub(ROOT)));
     this.#material.positionNode = side
       .mul(place.x)
       .add(vec3(0, place.y, 0))
@@ -195,7 +197,7 @@ export class DistantSmokeEffect extends VolumeEffect {
     const puff = near.mul(0.6).add(fine.mul(0.32)).add(wisp.mul(0.08)).toVar();
     const across = q.x
       .sub(k.mul(k).mul(bend.x))
-      .sub(warp.x.mul(0.444).mul(k.add(0.2)))
+      .sub(warp.x.mul(0.444).mul(k.max(0).add(0.03)))
       .div(
         float(this.#foot)
           .add(
@@ -207,13 +209,21 @@ export class DistantSmokeEffect extends VolumeEffect {
           .max(1e-4),
       )
       .toVar();
-    const body = smoothstep(0, 0.42, across.abs().oneMinus().add(puff.mul(1.5)).sub(0.15));
+    // Next to the fire the smoke is thick: no puff opens a gap there.
+    const fed = smoothstep(0, 0.22, k).oneMinus().mul(0.45);
+    const body = smoothstep(0, 0.42, across.abs().oneMinus().add(puff.mul(1.5)).add(fed).sub(0.15));
     const thinned = smoothstep(0.55, 1.05, k.add(puff.mul(0.5))).oneMinus();
-    const light = across.mul(bend.y).mul(0.5).add(0.43).add(puff.mul(1.6)).clamp(0, 1);
+    const light = across
+      .mul(bend.y)
+      .mul(0.5)
+      .add(0.43)
+      .sub(fed.mul(0.6))
+      .add(puff.mul(1.6))
+      .clamp(0, 1);
     this.#material.colorNode = mix(this.#shade, this.#lit, light) as never;
     this.#material.opacityNode = body
       .mul(thinned)
-      .mul(smoothstep(0, 0.055, k))
+      .mul(smoothstep(-ROOT, -ROOT / 2, k))
       .mul(this.#opacity)
       .mul(0.9)
       .clamp(0, 1) as never;
@@ -226,6 +236,7 @@ export class DistantSmokeEffect extends VolumeEffect {
  * @situation distant smoke from a battlefield, a burning village, a crash site or a wildfire
  * @situation smoke from a far chimney, factory or campfire that marks a place on the skyline
  * @constraint It is one flat card, made to be seen from the ground at half its height away or more. For smoke that the player walks through, use `createSmoke`.
+ * @constraint Set its position on the ground: the foot reaches 4% of the height below it, so the ground must hide it.
  * @constraint It is unlit: at night, darken it with `color` or `palette`. Scene fog applies.
  * @constraint `ctx.add(smoke)` drives the clock. Without `ctx`, call `smoke.update(seconds)` each frame.
  * @override height, width, topWidth, wind, sun, palette, amount, color, size, lifetime, seed
