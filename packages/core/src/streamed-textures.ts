@@ -53,13 +53,26 @@ function carry(from: Record<string, unknown>, next: Record<string, unknown>): vo
 const materialsOf = (mesh: Mesh | undefined): SlottedMaterial[] =>
   ([] as unknown[]).concat(mesh?.material).filter(Boolean) as SlottedMaterial[];
 
-/** Visits each sampled texture of a mesh without rebuilding its material slots. */
-export function forEachMaterialTexture(mesh: Mesh, visit: (texture: Texture) => void): void {
-  for (const material of materialsOf(mesh))
-    for (const slot of TEXTURE_SLOTS) {
-      const texture = material[slot];
-      if (texture instanceof Texture) visit(texture);
+/**
+ * Visits each sampled texture of a mesh without rebuilding its material slots. A walk over many meshes
+ * passes one `read` map: a slot read crosses the bridge on the owned engine, so a material that meshes
+ * share is read once in the walk (`TN_BRIDGE_WARNING` named `clearcoatNormalMap`, 2 to 4 ms a scan).
+ */
+export function forEachMaterialTexture(
+  mesh: Mesh,
+  visit: (texture: Texture) => void,
+  read?: Map<object, readonly Texture[]>,
+): void {
+  for (const material of materialsOf(mesh)) {
+    let textures = read?.get(material);
+    if (textures === undefined) {
+      textures = TEXTURE_SLOTS.map((slot) => material[slot]).filter(
+        (texture): texture is Texture => texture instanceof Texture,
+      );
+      read?.set(material, textures);
     }
+    for (const texture of textures) visit(texture);
+  }
 }
 
 /**

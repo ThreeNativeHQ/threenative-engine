@@ -1,3 +1,4 @@
+import { visibleTimeout } from "./app-lifecycle.js";
 import { hostDocument } from "./platform.js";
 
 /** Let the inline cover paint early, but keep it up until the game's CSS is ready. */
@@ -208,7 +209,8 @@ export class StartupReadiness {
   #imageDocument: Document | undefined;
   #imageTimedOut = false;
   #compileTimer: ReturnType<typeof setTimeout> | undefined;
-  #windowTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Cancels the pending `stableWindowMs` wait. */
+  #windowTimer: (() => void) | undefined;
   #resolveReady: () => void = () => undefined;
   #rejectReady: (error: Error) => void = () => undefined;
   #resolveFrameworkReady: () => void = () => undefined;
@@ -257,7 +259,7 @@ export class StartupReadiness {
     this.#cancelled = true;
     this.#clearImageDeadline();
     if (this.#compileTimer !== undefined) clearTimeout(this.#compileTimer);
-    if (this.#windowTimer !== undefined) clearTimeout(this.#windowTimer);
+    this.#windowTimer?.();
     if (this.#imageTimer !== undefined) clearTimeout(this.#imageTimer);
     this.#compileTimer = undefined;
     this.#windowTimer = undefined;
@@ -572,7 +574,7 @@ export class StartupReadiness {
         [...this.#holds.values()].every((hold) => hold.settled && this.#holdReady(hold));
       this.#quietFrames = quiet ? this.#quietFrames + 1 : 0;
       if (this.#quietFrames >= 2) {
-        if (this.#windowTimer !== undefined) clearTimeout(this.#windowTimer);
+        this.#windowTimer?.();
         this.#windowTimer = undefined;
         this.#ready = true;
         this.#resolveReady();
@@ -600,7 +602,7 @@ export class StartupReadiness {
     this.#compileTimer = undefined;
     // The frame window is the last launch-path wait left, so it is bounded too: a host that never
     // produces an in-budget frame still gets its world within `stableWindowMs`.
-    this.#windowTimer = setTimeout(() => {
+    this.#windowTimer = visibleTimeout(() => {
       this.#windowTimer = undefined;
       this.#finishFrameWindow();
     }, this.#stableWindowMs);
@@ -610,7 +612,7 @@ export class StartupReadiness {
   #finishFrameWindow(): void {
     if (this.#cancelled || this.#frameWindowDone) return;
     this.#frameWindowDone = true;
-    if (this.#windowTimer !== undefined) clearTimeout(this.#windowTimer);
+    this.#windowTimer?.();
     this.#windowTimer = undefined;
     this.#resolveFrameworkReady();
     this.#resolveIfComplete();
@@ -637,7 +639,7 @@ export class StartupReadiness {
       } else {
         // Bounded by the frame-window budget. A slow machine gets the world with a late shadow,
         // and `timedOut` says so, instead of a loading screen that never lifts.
-        this.#windowTimer = setTimeout(() => {
+        this.#windowTimer = visibleTimeout(() => {
           this.#windowTimer = undefined;
           if (this.#cancelled || this.#failed || this.#ready) return;
           this.#timedOut ??= "settlement";
@@ -651,7 +653,7 @@ export class StartupReadiness {
       finish();
       return;
     }
-    this.#windowTimer = setTimeout(() => {
+    this.#windowTimer = visibleTimeout(() => {
       this.#windowTimer = undefined;
       if (this.#cancelled || this.#failed || this.#ready) return;
       // A slow warm-up costs first-use hitches, never a game that does not start.
@@ -662,7 +664,7 @@ export class StartupReadiness {
     try {
       afterHoldsWork = afterHolds();
       if (afterHoldsWork === undefined) {
-        clearTimeout(this.#windowTimer);
+        this.#windowTimer?.();
         this.#windowTimer = undefined;
         finish();
         return;
@@ -673,14 +675,14 @@ export class StartupReadiness {
     void Promise.resolve(afterHoldsWork).then(
       () => {
         if (this.#afterHoldsDone) return;
-        if (this.#windowTimer !== undefined) clearTimeout(this.#windowTimer);
+        this.#windowTimer?.();
         this.#windowTimer = undefined;
         finish();
       },
       (error: unknown) => {
         // A failure after the warm-up already timed out arrives too late to hold the reveal.
         if (this.#afterHoldsDone) return;
-        if (this.#windowTimer !== undefined) clearTimeout(this.#windowTimer);
+        this.#windowTimer?.();
         this.#windowTimer = undefined;
         this.fail(error instanceof Error ? error : new Error(String(error)));
       },
