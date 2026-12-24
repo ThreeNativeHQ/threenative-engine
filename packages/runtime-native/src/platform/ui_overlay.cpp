@@ -739,8 +739,9 @@ struct UiPointerGesture {
             // The UI observes every move, inside an island or not: an offscreen view has no
             // cursor, so hover is only ever what the host forwards. This is a side effect, not a
             // claim — the ownership rules below still decide whether the game also sees the move,
-            // so motion is never stolen from it.
-            uiOverlayInjectPointer(type, nx, ny, buttons, pointerId);
+            // so motion is never stolen from it. A drag the game owns holds no button in the UI: the page
+            // never got its press, and a button it believed held swallowed the next click on it.
+            uiOverlayInjectPointer(type, nx, ny, gameOwned ? 0 : buttons, pointerId);
             if (uiOwned) {
                 lastX = nx;
                 lastY = ny;

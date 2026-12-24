@@ -353,6 +353,11 @@ if(TN_NODE_EXECUTABLE)
                 COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-ui-keyboard.mjs
                     $<TARGET_FILE:tn-native-engine-player-v8>)
             set_tests_properties(native_engine_player_ui_keyboard PROPERTIES LABELS "native-engine" TIMEOUT 300)
+            add_test(NAME native_engine_player_ui_latency
+                COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-ui-latency.mjs
+                    $<TARGET_FILE:tn-native-engine-player-v8>)
+            # It measures CPU and answer times, so nothing else runs beside it.
+            set_tests_properties(native_engine_player_ui_latency PROPERTIES LABELS "native-engine" TIMEOUT 300 RUN_SERIAL TRUE)
             add_test(NAME native_engine_player_real_input_ui
                 COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-real-input.mjs
                     $<TARGET_FILE:tn-native-engine-player-v8> --ui)

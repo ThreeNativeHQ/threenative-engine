@@ -2,12 +2,12 @@
 // L3) and every other player thread runs on the remaining CPUs (Linux desktop). On Midway a busy-waiting present worker sharing
 // the game thread's core cost it 15 to 30% of its IPC. Placement is always on; the environment cannot opt out.
 // PRD-859: the game thread wins the CPU. The frame-critical threads (game, `tn-render`, `tn-gpu`, `tn-jobs`) ask for
-// nice -10 (setpriority, else rtkit). PRD-986: only known background work yields at nice +10 — the player's own
-// `tn-bg` workers and child processes; every other thread (V8's worker pool, Dawn's swapchain queues) keeps its own
+// nice -10 (setpriority, else rtkit). Its child processes (the web page) are raised too (player-ui-keyboard.mjs
+// reads them); the player's own `tn-bg` workers run at nice 0, under the frame and not under other programs; every other thread (V8's worker pool, Dawn's swapchain queues) keeps its own
 // priority, since lowering those stretched the loaded frame tail. A refused raise is reported, never fatal, and
 // TN_PLAYER_PRIORITY=normal keeps the OS default. Values are read back from /proc (stat field 19).
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
@@ -83,19 +83,20 @@ async function placement(setting, { env: extra = {}, wrap = [] } = {}) {
   const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
   assert(await ready, `player exited before PLACEMENT_READY: ${output.slice(-2000)}`);
   await new Promise((done) => setTimeout(done, 1_200));  // one more sweep for threads started late
+  const cgroup = readFileSync(`/proc/${child.pid}/cgroup`, "utf8");
   const threads = tasksOf(child.pid);  // `prlimit` execs the player, so the child pid is the player's
   child.kill("SIGTERM");
   await closed; clearTimeout(timer);
   const game = threads.find((t) => t.tid === child.pid);
   const critical = (t) => t === game || (t.pid === child.pid && (t.comm === "tn-render" || t.comm === "tn-gpu" || t.comm === "tn-jobs"));
-  // PRD-986: known background work is a `tn-bg` worker the player named and a descendant process (the WebKit HUD).
-  const background = (t) => !critical(t) && (t.pid !== child.pid || t.comm.startsWith("tn-bg"));
+  // PRD-986: known background work is a `tn-bg` worker the player named.
+  const background = (t) => !critical(t) && t.comm.startsWith("tn-bg");
   // SDL raises its own audio device threads; the player leaves them as SDL set them.
   const sdlAudio = (t) => t.pid === child.pid && t.comm.startsWith("SDLAudio");
   const reports = [...output.matchAll(/^TN_PROCESS_PRIORITY (.*)$/gm)].map((m) => m[1]);
   return { output, main: game.cpus, helpers: threads.filter((t) => t !== game), game, critical: threads.filter(critical),
     background: threads.filter(background), others: threads.filter((t) => !critical(t) && !background(t) && !sdlAudio(t)),
-    report: reports.at(-1) ?? "", startNice };
+    report: reports.at(-1) ?? "", startNice, cgroup, pid: child.pid };
 }
 
 for (const setting of [undefined, "off"]) {
@@ -123,19 +124,19 @@ const assertReport = (run, name) => {
     assert.equal(Number(field(run, t.comm === "tn-gpu" ? "present" : "render")), t.nice, `${name}: the report's ${t.comm} value is what /proc reads`);
 };
 
-// AC-1: known background work (the player's `tn-bg` workers and child processes) reads nice +10 or more (a renice
+// AC-1: known background work (the player's `tn-bg` workers) reads nice 0 or more, never the game thread's raise (a renice
 // daemon such as ananicy-cpp can start the player higher: it files `node` as BG_CPUIO, nice 16); the frame-critical
 // threads stay at or below 0; every other thread keeps the priority it started with (PRD-986).
 const raised = await placement(undefined);
 assertReport(raised, "default");
 assert(raised.others.length > 0, "the player has threads that are neither frame-critical nor known background");
-// The sweep lowers to nice +10: no thread the player did not name reads +10 (a library thread that lowers
+// No thread of the player is lowered to nice +10 (a library thread that lowers
 // itself, e.g. the engine's disk and trace queues at 19, keeps its own priority, not the sweep's).
 for (const t of raised.others)
   assert(raised.startNice >= 10 || t.nice !== 10, `thread ${t.tid} (${t.comm}) is not known background work and keeps its own priority: reads nice ${t.nice}, started at ${raised.startNice}`);
 assert(raised.background.length > 0, `the player has known background threads: ${raised.others.map((t) => t.comm).join(",")}`);
 assert(raised.background.some((t) => t.comm === "tn-bg-audio"), `the audio decode worker names itself tn-bg-audio: ${raised.background.map((t) => t.comm)}`);
-for (const t of raised.background) assert(t.nice >= 10, `background ${t.pid}/${t.tid} (${t.comm}) reads nice ${t.nice}`);
+for (const t of raised.background) assert.equal(t.nice, 0, `background ${t.pid}/${t.tid} (${t.comm}) reads nice ${t.nice}`);
 for (const t of raised.critical) assert(t.nice <= 0, `frame-critical ${t.tid} (${t.comm}) reads nice ${t.nice}`);
 assert(raised.critical.some((t) => t.comm === "tn-jobs"), `the scene walk started the job pool: ${raised.critical.map((t) => t.comm)}`);
 // The pool's workers follow the game thread's raise: when the raise route worked and no thread was refused
@@ -144,8 +145,13 @@ if (field(raised, "source") !== "none" && !raised.output.includes("TN_PROCESS_PR
   for (const t of raised.critical.filter((c) => c.comm === "tn-jobs")) assert.equal(t.nice, -10, `job pool ${t.tid} reads nice ${t.nice}`);
 if (x11) assert.deepEqual(raised.critical.filter((t) => t !== raised.game && t.comm !== "tn-jobs").map((t) => t.comm).sort(), ["tn-gpu", "tn-render"], "the GPU and render threads name themselves");
 assert.equal(Number(field(raised, "background")), Math.min(...raised.background.map((t) => t.nice)), "the report states the lowest known background value");
-assert(Number(field(raised, "background")) >= 10, "the report states the lowest background value, at least 10");
+assert(Number(field(raised, "background")) >= 0, "the report states the lowest background value, at least 0");
 assert.equal(field(raised, "override"), "none");
+// The player leaves the group it was started in for its own scope, where no other program shares its CPU weight.
+if (spawnSync("systemctl", ["--user", "is-system-running"], { encoding: "utf8" }).stdout?.match(/running|degraded/u)) {
+  assert.equal(field(raised, "scope"), "own", raised.report);
+  assert.match(raised.cgroup, new RegExp(`app-threenative-${raised.pid}\\.scope`, "u"), "the player runs in its own systemd scope");
+}
 pass("default", raised);
 
 // AC-2: with no RLIMIT_NICE allowance, rtkit raises the game thread (when this machine runs rtkit) ...
@@ -164,13 +170,14 @@ assertReport(refused, "no route");
 assert.equal(refused.game.nice, refused.startNice, "a refused raise leaves the game thread at its starting nice value");
 assert.equal(field(refused, "source"), "none");
 assert.match(refused.report, /reason=EACCES/);
-for (const t of refused.background) assert(t.nice >= 10, `background ${t.tid} (${t.comm}) still yields without a raise`);
+for (const t of refused.background) assert(t.nice >= 0, `background ${t.tid} (${t.comm}) stays under the frame without a raise`);
 pass("no raise route", refused);
 
 // AC-7: TN_PLAYER_PRIORITY=normal (display.priority: "normal") keeps the OS default and says so.
 const normal = await placement(undefined, { env: { TN_PLAYER_PRIORITY: "normal" } });
 assertReport(normal, "override");
 assert.equal(field(normal, "override"), "normal");
+assert.equal(field(normal, "scope"), "none", "the override stays in the group it was started in");
 for (const t of [...normal.background, ...normal.critical]) assert.equal(t.nice, normal.startNice, `${t.tid} (${t.comm}) keeps the OS default`);
 // Threads the player never manages keep what the OS or their own library gave them (the engine's disk and trace
 // queues read 19); the sweep would leave any of them at +10.

@@ -69,4 +69,8 @@ const keys = seen.filter((line) => !/ready|sound/u.test(line));
 // Only the refusal: a machine without the system's sound plugins leaves the promise open.
 assert(!seen.includes("page sound NotAllowedError"), "the page may not play sound before a gesture");
 assert.deepEqual(keys, ["page Enter", "page KeyB", "game KeyC", "page KeyE", "game KeyF"], log.slice(-1500));
+// The page is on the screen, so its processes get the game thread's priority and never yield to the PC's other programs.
+const priority = [...log.matchAll(/^TN_PROCESS_PRIORITY (.*)$/gmu)].map((match) => match[1]).at(-1) ?? "";
+const value = (name) => new RegExp(`(?:^| )${name}=(\\S+)`, "u").exec(priority)?.[1];
+assert(value("page") !== undefined && value("page") === value("game"), `the page runs at the game's priority: ${priority}`);
 console.log("PASS a menu page gets the keys while it asks for them, and may play sound without a gesture");

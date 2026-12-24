@@ -51,6 +51,8 @@ class RenderDatabase {
     explicit RenderDatabase(RenderFeatures features = kBuildRenderFeatures) : features_(checkedRenderFeatures(features)) {}
     /** The render choices this database makes; a pinned build returns a constant (render_features.h). */
     const RenderFeatures& features() const { return effectiveRenderFeatures(features_); }
+    /** A database is planning or encoding on this thread, a script callback inside it included: the renderer is mid-frame. */
+    static bool rendering() { return rendering_ != 0; }
     uint64_t render(Renderer& renderer, Object3D& scene, Camera& camera, std::array<double, 4> clear = {0, 0, 0, 0},
                     std::array<double, 2>* cpuMs = nullptr);
 
@@ -164,6 +166,7 @@ class RenderDatabase {
     }
 
   private:
+    static inline thread_local int rendering_ = 0;
     // A material's pmremTexture source and reflectors, walked once per material version: the graph
     // roots are kept so a new material at a freed one's address never reads the old answer.
     // ponytail: entries for released materials stay until the database goes; prune if materials churn.

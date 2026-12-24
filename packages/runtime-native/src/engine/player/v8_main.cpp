@@ -389,6 +389,10 @@ class V8Game {
     /** The page's queued frames, on the thread that owns JavaScript (legacy runtime.cpp drainUiMessages):
      *  hit regions stay with the host, everything else goes to core's `__tnUiGameReceive`. */
     void uiFrame();
+    /** Any thread: `serve` runs on the game thread at the script's next safe point. */
+    void interrupt(std::function<void()>* serve) {
+        isolate_->RequestInterrupt([](v8::Isolate*, void* call) { (*static_cast<std::function<void()>*>(call))(); }, serve);
+    }
     /** A frame with nothing to draw yet: the game's frame callbacks still run (run.h frameWithoutView). */
     void frameWithoutView() { presentFrame(); flushCompute(); profileFrame(false); }
     /** PRD-613: the loop's wait for the frame its render thread has in flight; absent without that thread. */
@@ -2643,6 +2647,7 @@ int main(int argc, char** argv) {
                    mystral::platform::uiOverlayRoutePointer(type, x, y, buttons, 1);
         };
         configured.uiResize = [](int width, int height) { mystral::platform::uiOverlaySetSize(width, height); };
+        configured.interruptScript = [&game](std::function<void()>* serve) { game.interrupt(serve); };
         configured.uiDetach = [] {
             mystral::platform::detachDesktopUiOverlay();
             mystral::platform::setUiOverlayWindow(nullptr);

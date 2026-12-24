@@ -74,6 +74,12 @@ struct Game {
     std::function<void(Renderer& renderer)> uiDraw;
     std::function<bool(const char* type, float x, float y, int buttons)> uiPointer;
     std::function<void(int width, int height)> uiResize;
+    /**
+     * Asks the script engine to call `serve` on the game thread at the script's next safe point, from any thread
+     * (V8's RequestInterrupt). `serve` runs no script and outlives the request. The loop keeps the UI alive with it
+     * while one turn of the game's script runs long, as a load behind a menu does. Unset: such a turn freezes the UI.
+     */
+    std::function<void(std::function<void()>* serve)> interruptScript;
     std::function<void()> uiDetach;
     /**
      * PRD-613: with the render thread on, the loop hands the game a function that waits for the frame in

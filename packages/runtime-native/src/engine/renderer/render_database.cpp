@@ -2968,6 +2968,10 @@ void RenderDatabase::precacheHidden(Renderer& renderer, Object3D& scene, Camera&
 }
 
 uint64_t RenderDatabase::render(Renderer& renderer, Object3D& scene, Camera& camera, std::array<double, 4> clear, std::array<double, 2>* cpuMs) {
+    struct Rendering {
+        Rendering() { ++rendering_; }
+        ~Rendering() { --rendering_; }
+    } rendering;
     // Planning rewrites the draws a pending encode reads, so a second frame in flight is refused first.
     if (renderer.framePending())
         throw std::logic_error("TN_RENDER_THREAD_BATON: a frame was planned before the previous one was encoded");
