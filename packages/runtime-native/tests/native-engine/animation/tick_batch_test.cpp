@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "engine/animation/tick_batch.h"
+#include "engine/foundation/job_pool.h"
 #include "engine/foundation/waste_counters.h"
 #include "engine/scene/object3d.h"
 #include "threenative/abi/tn_abi.h"
@@ -230,6 +231,72 @@ void game_rate_kept() {
     CHECK(std::abs(walk.action->getEffectiveTimeScale() - 1) < 1e-9);
 }
 
+// A crowd whose clip times the game owns: one call must leave what one update and one walk per rig leave.
+void pose_mixers() {
+    JobPool::resetShared(3);
+    struct Man {
+        std::shared_ptr<Object3D> root = std::make_shared<Object3D>(), hip = std::make_shared<Object3D>(),
+                                  foot = std::make_shared<Object3D>();
+        std::shared_ptr<AnimationMixer> mixer;
+        AnimationAction* action = nullptr;
+        explicit Man(double x) {
+            hip->name = "hip";
+            foot->position.set(0, -1, 0);
+            root->position.set(x, 0, 0);
+            root->add(*hip);
+            hip->add(*foot);
+            mixer = std::make_shared<AnimationMixer>(root);
+            action = mixer->clipAction(std::make_shared<AnimationClip>("walk", 1,
+                std::vector<KeyframeTrack>{KeyframeTrack("hip.position", TrackType::Vector, {0, 1}, {0, 0, 0, 10, 2, 0})}));
+            action->play();
+        }
+        [[nodiscard]] const auto& feet() const { return foot->matrixWorld.elements; }
+    };
+    const auto crowd = [] { std::vector<std::unique_ptr<Man>> men; for (int i = 0; i < 64; i++) men.push_back(std::make_unique<Man>(i)); return men; };
+    const auto single = crowd(), batched = crowd();
+    std::vector<AnimationMixer*> mixers;
+    for (const auto& man : batched) mixers.push_back(man->mixer.get());
+    for (int frame = 0; frame < 20; frame++) {
+        for (std::size_t i = 0; i < single.size(); i++)
+            single[i]->action->time = batched[i]->action->time = std::fmod(0.013 * double(i) + 0.037 * frame, 1.0);
+        for (const auto& man : single) { man->mixer->update(0); man->root->updateMatrixWorld(true); }
+        const uint64_t before = Object3D::matrixEvaluations();
+        CHECK(poseMixers(mixers, 0));
+        CHECK(Object3D::matrixEvaluations() - before == 64 * 3);
+        for (std::size_t i = 0; i < single.size(); i++) CHECK(single[i]->feet() == batched[i]->feet());
+    }
+    CHECK(batched[9]->feet()[12] != 9);
+
+    // Events run on the calling thread, in the order of the batch.
+    std::vector<const AnimationAction*> finished;
+    for (const auto& man : batched) {
+        man->action->loop = Loop::Once;
+        man->mixer->addEventListener("finished", [](const MixerEvent& event, void* context) {
+            CHECK(!JobPool::inJob());
+            static_cast<std::vector<const AnimationAction*>*>(context)->push_back(event.action);
+        }, &finished);
+    }
+    CHECK(poseMixers(mixers, 5));
+    CHECK(finished.size() == batched.size());
+    for (std::size_t i = 0; i < finished.size(); i++) CHECK(finished[i] == batched[i]->action);
+
+    // Rigs that share objects run in order on the caller: a mixer given twice, and a rider under his horse.
+    const auto shared = crowd();
+    std::vector<AnimationMixer*> twice;
+    for (const auto& man : shared) twice.push_back(man->mixer.get());
+    twice.push_back(twice.front());
+    CHECK(!poseMixers(twice, 0.1));
+    CHECK(std::abs(shared[0]->mixer->time - 0.2) < 1e-12 && std::abs(shared[1]->mixer->time - 0.1) < 1e-12);
+    twice.pop_back();
+    CHECK(poseMixers(twice, 0));
+    shared[0]->foot->add(*shared[1]->root);
+    CHECK(!poseMixers(twice, 0));
+    CHECK(std::abs(shared[1]->root->matrixWorld.elements[12] - (shared[0]->feet()[12] + 1)) < 1e-9);
+    // Too few to wake the pool for.
+    CHECK(!poseMixers({twice[2]}, 0));
+    JobPool::resetShared(JobPool::defaultWorkers());
+}
+
 // PRD-875 Phase 1: `animationTickMicros` is published, and only under debug. This drives the real
 // `tn_anim_tick`, so the measured region is the one `abi/abi.cpp` wraps around `animBatch.run`.
 void animationTickMicrosCounted() {
@@ -284,7 +351,7 @@ void animationTickMicrosCounted() {
 
 }  // namespace
 
-TN_TEST_MAIN({"tick_batch", tick_batch}, {"stride_rate", stride_rate}, {"clip_change_keeps_body", clip_change_keeps_body},
+TN_TEST_MAIN({"tick_batch", tick_batch}, {"pose_mixers", pose_mixers}, {"stride_rate", stride_rate}, {"clip_change_keeps_body", clip_change_keeps_body},
              {"held_tick_measures_only", held_tick_measures_only},
              {"grouped_step_integrates", grouped_step_integrates}, {"game_rate_kept", game_rate_kept},
              {"animation_tick_micros_counted", animationTickMicrosCounted})

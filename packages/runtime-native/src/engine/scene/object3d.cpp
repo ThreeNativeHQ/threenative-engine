@@ -972,6 +972,19 @@ uint32_t Object3D::updateMatrixWorldVisible(bool force, bool prune) {
     return visited;
 }
 
+void Object3D::composeJobs(uint32_t count, void (*body)(void* context, uint32_t i), void* context) {
+    const uint64_t stamp = matrixEvaluations_ + 1;
+    std::atomic<uint64_t> composes{0};
+    JobPool::shared().forEach(count, [&](uint32_t i) {
+        walkStamp_ = stamp;
+        threadComposes_ = 0;
+        body(context, i);
+        composes.fetch_add(threadComposes_, std::memory_order_relaxed);
+        walkStamp_ = 0;
+    });
+    matrixEvaluations_ += composes.load(std::memory_order_relaxed);
+}
+
 uint32_t Object3D::updateMatrixWorldVisibleJobs(bool force, bool prune) {
     const uint64_t composedBefore = matrixEvaluations_;
     // The compose gate comes first: the pool starts on the first walk that needs it, so a realm that walks no
