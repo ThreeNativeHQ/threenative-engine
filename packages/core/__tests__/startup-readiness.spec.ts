@@ -71,6 +71,48 @@ describe("StartupReadiness", () => {
     },
   );
 
+  it.each(["settlement", "warmup", "frame window"])(
+    "does not spend the %s bound while the tab is hidden, and spends it again once shown",
+    async (wait) => {
+      // A hidden tab runs no frame, so nothing these bounds wait for can arrive (TN_STARTUP_LATE).
+      vi.useFakeTimers();
+      const page = Object.assign(new EventTarget(), { visibilityState: "visible" });
+      const show = (state: string): void => {
+        page.visibilityState = state;
+        page.dispatchEvent(new Event("visibilitychange"));
+      };
+      vi.stubGlobal("document", page);
+      const readiness = new StartupReadiness({
+        stableFrames: 1,
+        stableWindowMs: 100,
+        ...(wait === "settlement" ? { settled: () => false } : {}),
+        ...(wait === "warmup" ? { afterHolds: () => new Promise<void>(() => undefined) } : {}),
+      });
+      try {
+        readiness.hold("view", () => true);
+        readiness.start();
+        if (wait !== "frame window") readiness.observe(1);
+        await vi.advanceTimersByTimeAsync(50);
+        show("hidden");
+        await vi.advanceTimersByTimeAsync(60_000);
+        readiness.observe(1_000);
+        expect(readiness.ready).toBe(false);
+        expect(readiness.timedOut).toBeUndefined();
+        show("visible");
+        await vi.advanceTimersByTimeAsync(99);
+        expect(readiness.ready).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(readiness.ready).toBe(true);
+        expect(readiness.timedOut).toBe(wait === "frame window" ? undefined : wait);
+      } finally {
+        readiness.cancel();
+        expect(vi.getTimerCount()).toBe(0);
+        vi.unstubAllGlobals();
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("requires two quiet rendered polls after warm-up and resets for late work", async () => {
     let shadowSettled = false;
     let resident = true;

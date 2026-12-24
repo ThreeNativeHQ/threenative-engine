@@ -384,8 +384,8 @@ describe("bridge reads the back end keeps", () => {
 });
 
 describe("the bridge census", () => {
-  /** Runs frames that each read the key light's intensity `reads` times; the clock moves 16 ms a frame. */
-  function frames(reads: number, observer = false) {
+  /** Runs frames that each read the key light's intensity `reads` times; the clock moves `ms` a frame. */
+  function frames(reads: number, observer = false, ms = 16) {
     const clock = { ms: 0 };
     vi.spyOn(performance, "now").mockImplementation(() => clock.ms);
     const warnings: string[] = [];
@@ -402,27 +402,34 @@ describe("the bridge census", () => {
     for (let frame = 0; frame < WARMUP_FRAMES + WINDOW_FRAMES * 2; frame++) {
       collect();
       validateControls();
-      clock.ms += 16;
+      clock.ms += ms;
     }
     return warnings.filter((line) => line.startsWith(BRIDGE_WARNING_MARKER));
   }
 
   it("names the redundant read and its caller when the cache cannot keep it", () => {
     host.__THREENATIVE_BRIDGE_CACHE__ = false;
-    const warnings = frames(500);
+    const warnings = frames(600);
     expect(warnings.length).toBeGreaterThan(0);
     const verdict = JSON.parse((warnings[0] as string).slice(BRIDGE_WARNING_MARKER.length + 1)) as {
       top: { name: string; redundant: number; caller: string }[];
       share: number;
     };
     expect(verdict.top[0]?.name).toBe("get DirectionalLight.intensity");
-    expect(verdict.top[0]?.redundant).toBe(499);
+    expect(verdict.top[0]?.redundant).toBe(599);
     expect(verdict.top[0]?.caller).toContain("validateControls");
     expect(verdict.share).toBeGreaterThan(1 / 50);
   });
 
+  it("stays silent on a repeated read too cheap to matter, however short the frame", () => {
+    // 98 lines in 30 days of telemetry: 72 cost under 0.34 ms and fired only because the frame was short.
+    host.__THREENATIVE_BRIDGE_CACHE__ = false;
+    expect(frames(351, false, 5)).toEqual([]);
+    expect(frames(600, false, 5).length).toBeGreaterThan(0);
+  });
+
   it("stays silent on the same frames with the cache on", () => {
-    expect(frames(500)).toEqual([]);
+    expect(frames(600)).toEqual([]);
   });
 
   it("judges a census frame by its own length, so a scene rebuild is not steady waste", () => {
@@ -439,7 +446,7 @@ describe("the bridge census", () => {
     const { Light, collect } = scene(clock);
     const key = new Light(0xffffff, 3);
     const read = () => {
-      for (let at = 0; at < 500; at++) if (!(key.intensity >= 0)) throw new Error("bad");
+      for (let at = 0; at < 600; at++) if (!(key.intensity >= 0)) throw new Error("bad");
     };
     const census = (safePoint: number) =>
       safePoint > WARMUP_FRAMES && safePoint % WINDOW_FRAMES === 0;

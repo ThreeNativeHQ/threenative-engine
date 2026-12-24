@@ -225,6 +225,65 @@ describe("gltfOf loader thread", () => {
     expect(model?.scenes).toHaveLength(2);
   });
 
+  it("waits on the right word when the engine's memory is past 2 GB", async () => {
+    // A pointer comes back from Wasm as a signed i32, so an address past 2 GB is negative: every model
+    // of a large game failed with `Invalid atomic access index` from 0.3.37 to 0.3.43.
+    const heap = new Uint8Array(new SharedArrayBuffer(1024));
+    let done = 0;
+    let next = 8;
+    const waited: number[] = [];
+    const waitAsync = Object.getOwnPropertyDescriptor(Atomics, "waitAsync");
+    Object.defineProperty(Atomics, "waitAsync", {
+      configurable: true,
+      value: (_words: Int32Array, index: number) => {
+        waited.push(index);
+        done = 1;
+        return { async: false, value: "ok" };
+      },
+    });
+    try {
+      const gltf = gltfOf(
+        {
+          HEAPU8: heap,
+          _tnw_web_load_error: () => 0,
+          _tnw_web_gltf_files_clear: () => 0,
+          _tnw_web_gltf_file: () => 0,
+          _tnw_web_load_gltf: () => 1,
+          _tnw_web_load_gltf_begin: () => 7,
+          _tnw_web_load_gltf_completion: () => (2 ** 31 + 64) | 0,
+          _tnw_web_load_gltf_done: () => done,
+          _tnw_web_load_gltf_finish: (
+            _c: number,
+            _ticket: number,
+            _out: number,
+            _cap: number,
+            count: number,
+            scenes: number,
+          ) => {
+            new DataView(heap.buffer).setUint32(count, 1, true);
+            new DataView(heap.buffer).setUint32(scenes, 1, true);
+            return 0;
+          },
+        } as never,
+        1,
+        {
+          alloc: (size: number) => {
+            const pointer = next;
+            next += Math.max(8, size);
+            return pointer;
+          },
+          keyOf: (pointer) => ({ pointer }) as never,
+          scoped: (work) => work(),
+        },
+      );
+      await gltf.loadGltfAsync?.(new Uint8Array(16));
+      expect(waited).toEqual([(2 ** 31 + 64) / 4]);
+    } finally {
+      if (waitAsync === undefined) Reflect.deleteProperty(Atomics, "waitAsync");
+      else Object.defineProperty(Atomics, "waitAsync", waitAsync);
+    }
+  });
+
   it("polls the ticket where Atomics.waitAsync is missing instead of parsing on the main thread", async () => {
     const heap = new Uint8Array(new SharedArrayBuffer(1024));
     const words = new Int32Array(heap.buffer);
