@@ -447,7 +447,13 @@ describe("a UI page with video or audio on a Linux desktop package", () => {
     await writeFile(path.join(root, "player"), "player");
     const output = path.join(root, "out");
     await packageEngineDesktop(
-      { project: root, entry: "game.ts", player: path.join(root, "player"), ui: path.join(root, "ui"), output },
+      {
+        project: root,
+        entry: "game.ts",
+        player: path.join(root, "player"),
+        ui: path.join(root, "ui"),
+        output,
+      },
       {
         bundle: async ({ outfile }: { outfile: string }) => writeFile(outfile, ""),
         cook: async () => {},
