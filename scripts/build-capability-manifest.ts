@@ -1432,33 +1432,26 @@ export async function checkCapabilityScaffoldImports(
 
 const JSON_LINE_WIDTH = 100;
 
-function jsonIndent(level: number): string {
-  return " ".repeat(level * 2);
-}
-
-function serialiseJson(value: unknown, level: number, propertyPrefix = ""): string {
+/**
+ * One field per line and no indentation. The manifest ships in the core tarball, which has a hard
+ * size limit, and the indentation alone was 6.9 KB of it packed.
+ */
+function serialiseJson(value: unknown, propertyPrefix = ""): string {
   if (Array.isArray(value)) {
     const compact = `[${value.map((item) => JSON.stringify(item) ?? "null").join(", ")}]`;
-    if ((jsonIndent(level) + propertyPrefix + compact).length < JSON_LINE_WIDTH) return compact;
-    return `[
-${value.map((item) => `${jsonIndent(level + 1)}${serialiseJson(item, level + 1)}`).join(",\n")}
-${jsonIndent(level)}]`;
+    if ((propertyPrefix + compact).length < JSON_LINE_WIDTH) return compact;
+    return `[\n${value.map((item) => serialiseJson(item)).join(",\n")}\n]`;
   }
   if (typeof value !== "object" || value === null) return JSON.stringify(value) ?? "null";
-  const entries = Object.entries(value);
-  return `{
-${entries
-  .map(([key, item], index) => {
+  const fields = Object.entries(value).map(([key, item]) => {
     const prefix = `${JSON.stringify(key)}: `;
-    const comma = index === entries.length - 1 ? "" : ",";
-    return `${jsonIndent(level + 1)}${prefix}${serialiseJson(item, level + 1, prefix)}${comma}`;
-  })
-  .join("\n")}
-${jsonIndent(level)}}`;
+    return `${prefix}${serialiseJson(item, prefix)}`;
+  });
+  return `{\n${fields.join(",\n")}\n}`;
 }
 
 function serialiseManifest(manifest: ICapabilityManifest): string {
-  return `${serialiseJson(manifest, 0)}\n`;
+  return `${serialiseJson(manifest)}\n`;
 }
 
 export async function writeCapabilityManifest(root: string): Promise<ICapabilityManifest> {
