@@ -1626,8 +1626,17 @@ no COOP/COEP); that lane is open.
 - Where: `packages/runtime-native/src/engine/renderer/frame_gate.h`, `web_host.cpp` (`TN_WEB_FRAME_GPU_BUSY`).
 - Result: first-person game with 106 rigs, RTX 2080, 1440x810, uncapped, one tab after the other, passes with at least 62 % of the CPU idle. Limit six frames: `112 / 124 / 135 / 133 / 117` fps. Limit 40 ms of GPU work: `131 / 148 / 177 / 162 / 175`. Limit 50 ms against 40 ms, a later pair: `120 / 147 / 195 / 182 / 194` against `139 / 157 / 186 / 171 / 180`; the first view varies with the load.
 - Cause: Chrome's work-done promise comes 33 ms (p50) after the submit while the GPU frame costs 4 ms. At 150 Hz that alone is five to six frames, so the gate refused up to 45 % of the attempts with an idle GPU. Uncapped Chrome then sees no damage and waits a whole 60 Hz tick: frames of 18 to 24 ms that looked like spikes in the game.
-- The bound is now `50 ms / GPU frame time`, from 6 to 16 frames. A GPU that takes 7.2 ms or more, or has no timer, keeps six, so the input delay of a slow GPU does not grow. Core's port for three.js (`core/src/frame-gate.ts`) has no GPU time and still counts six.
+- At 200 Hz that still refused one frame at a time, each worth 25 ms: fourteen frames are 70 ms there, and the signal wanders from 33 to 67 ms. A GPU that needs clearly less time per frame than the page takes to send the next one (1.2 times, both averaged over about 50 frames) cannot build a queue, so for it only a cap of 24 frames and 40 ms of wander count. One view, 20 s after a jump of the camera: 41 frames over 16.7 ms before, 15 after, and 31 against 1 of them behind a refused frame.
+- For a GPU that does not drain, the bound is `50 ms / GPU frame time`, from 6 to 24 frames. A GPU that takes 7.2 ms or more, or has no timer, keeps six, so the input delay of a slow GPU does not grow. Core's port for three.js (`core/src/frame-gate.ts`) has no GPU time and still counts six.
 - Lessons:
   - The faster a page gets, the more often a limit in frames bites. Express a queue bound in time.
   - Slow frames in which the page is idle are not a cost in the game. Compare thread time with wall time before you profile functions.
   - A counter around each WebGPU call took 3 to 5 % of the traced frame. Look for your own tool in the profile first.
+
+### 2026-12-24 — A scatter tile's matrices go over in one copy — KEEP
+
+- Where: `packages/core/src/scatter-field.ts`, `InstancedMesh::getMatrixAt` in `scene/nodes.cpp`.
+- A tile wrote each instance with `setMatrixAt`, once per part and level: one engine call each, `42 %` of the build. It now packs them once and sets the array. The bounding sphere read each matrix as 16 single components: 20,000 instances took `5.7 ms`, one block read takes `1.3 ms`.
+- Result: in the 8 s after a jump into dense plants, frames over 16.7 ms went from 62 to 19, and the 99th percentile from `23.4` to `18.3` and `19.6 ms` (two passes).
+- Lesson for games: a field builds at least one tile per update whatever its budget says. Twelve fields updated in one frame are twelve builds. Update them in turns.
+- The same game had a loop over all pairs of 106 agents that read each agent's properties: `94 µs`. With the positions in two flat arrays it is `9.7 µs`, and as a C++ kernel `8.9 µs`, all three with the same result. Change the data layout before the language.
