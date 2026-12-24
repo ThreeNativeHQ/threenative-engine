@@ -6467,7 +6467,9 @@
       "example": "const floor = new ScatterField3D({ parts: [{ lods, material }], getHeight, density: 0.05, place });\nctx.add(floor);\nctx.beforeRender(() => floor.update(hero.position));",
       "importPath": "@threenative/core",
       "kind": "class",
-      "overrides": [],
+      "overrides": [
+        "mergeBelow: opaque tiles with fewer instances share one draw per part and level (default 128, 0 turns it off)"
+      ],
       "package": "@threenative/core",
       "requires": [
         "npm i -D @threenative/procedural-environment for the bake these instances come from"
@@ -6520,6 +6522,7 @@
         "scatter fallen logs, twigs and leaf litter on the forest floor",
         "stream instanced props around the player without one draw per prop",
         "place rocks, debris or plants on a heightfield with distance thinning and level of detail",
+        "small scattered objects or props cost too many draw calls",
         "stream instanced props of any baked mesh round the player without one draw per prop"
       ],
       "summary": "Stream instanced copies of any baked mesh around a follow point, with distance thinning and levels of detail, from the game's own placement rule.",
