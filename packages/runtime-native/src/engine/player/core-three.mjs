@@ -508,11 +508,12 @@ for (const { prototype } of new Set([BufferGeometry, ...geometries])) {
     writable: true,
     value(name) {
       let entry = kept.get(this);
-      if (entry === undefined || entry.at !== geometryChanges[0])
-        kept.set(this, (entry = { at: geometryChanges[0], attributes: new Map() }));
-      let attribute = entry.attributes.get(name);
-      if (attribute === undefined) entry.attributes.set(name, (attribute = lookup.call(this, name)));
-      return attribute;
+      if (entry === undefined || entry.at !== geometryChanges[0]) {
+        entry = { at: geometryChanges[0], attributes: new Map() };
+        kept.set(this, entry);
+      }
+      if (!entry.attributes.has(name)) entry.attributes.set(name, lookup.call(this, name));
+      return entry.attributes.get(name);
     },
   });
 }

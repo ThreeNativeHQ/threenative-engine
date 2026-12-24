@@ -45,6 +45,7 @@ for (const [name, create] of [
   ['BiquadFilterNode', 'createBiquadFilter'],
   ['DynamicsCompressorNode', 'createDynamicsCompressor'],
 ]) {
+  // biome-ignore lint/complexity/useArrowFunction: `new` calls it, and an arrow function cannot be constructed.
   globalThis[name] ??= function (context, options = {}) {
     const node = context[create]();
     for (const [key, value] of Object.entries(options)) {
