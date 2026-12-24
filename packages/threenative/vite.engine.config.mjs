@@ -113,6 +113,8 @@ export default defineConfig({
     },
   ],
   base: "./",
+  // This folder is the HTML route, not a project: core refuses that route where Vite set a mode.
+  define: { "import.meta.env.MODE": "undefined" },
   logLevel: "warn",
   build: {
     outDir: "dist/engine",

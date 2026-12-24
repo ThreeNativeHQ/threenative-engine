@@ -19,6 +19,8 @@ Worker ──▶ handleBackend(request, { db, gameId, playerId }) ──▶ D1
 
 ## Install
 
+In a project from `npx create-threenative`:
+
 ```sh
 pnpm add @threenative/backend
 ```

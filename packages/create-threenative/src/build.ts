@@ -571,6 +571,23 @@ function announceProfile(config: IResolvedThreeNativeConfig): void {
 
 /** The one UI entry every target mounts. Convention, not configuration. */
 const UI_ENTRY = path.join("src", "ui", "main.tsx");
+
+/** What a project with no UI entry loses. One text for `threenative()`, the native build and doctor. */
+export const UI_ENTRY_MISSING =
+  "TN_UI_ENTRY_MISSING: src/ui/main.tsx does not exist, so its menu and HUD would show on web only: a native build has no page to load for them.";
+export const UI_ENTRY_FIX =
+  'Move the UI to src/ui/ and mount it from src/ui/main.tsx, as every kit does (agent-docs/references/webview-ui.md), or set ui.renderer to "native" for a UI drawn in the scene.';
+
+/**
+ * Names on every `vite` run the mistake a native build finds last: a menu and HUD that live in
+ * `index.html` or DOM calls. It warns, because a scaffolded game that ships on web only works; the
+ * native build refuses it (`buildUi`).
+ */
+export function warnUiEntry(cwd: string, renderer: string): void {
+  if (renderer !== "native" && !existsSync(path.join(cwd, UI_ENTRY)))
+    console.warn(`${UI_ENTRY_MISSING} ui.renderer is "${renderer}". ${UI_ENTRY_FIX}`);
+}
+
 /**
  * The generated entry page, written into the Vite root rather than under `.threenative/build/`.
  *
@@ -603,9 +620,7 @@ export async function buildUi(cwd: string, config: IResolvedThreeNativeConfig): 
   try {
     if (!(await stat(entry)).isFile()) throw new Error("not a file");
   } catch {
-    throw new Error(
-      `TN_UI_ENTRY_MISSING: ui.renderer is "${config.ui.renderer}" but ${UI_ENTRY} does not exist. It is the entry every platform's web view loads, and the file the native-css renderer imports its stylesheet from; create it, or set ui.renderer to "native".`,
-    );
+    throw new Error(`${UI_ENTRY_MISSING} ui.renderer is "${config.ui.renderer}". ${UI_ENTRY_FIX}`);
   }
   const buildRoot = path.join(cwd, ".threenative", "build");
   await mkdir(buildRoot, { recursive: true });
