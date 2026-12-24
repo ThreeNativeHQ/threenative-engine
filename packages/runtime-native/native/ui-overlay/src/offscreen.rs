@@ -473,6 +473,25 @@ fn web_thread(
     // so nothing the page forgets to style arrives as an opaque plate over the world.
     view.set_background_color(&gtk::gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
 
+    // Without an audio sink the web process aborts on the first media element it loads, so such a
+    // system keeps WebKit's media switched off by leaving the view out of any on-screen window, and
+    // the page is told: `play()` rejects, as a browser's does for a film it cannot decode.
+    let media = gstreamer_has(c"autoaudiosink");
+    if !media {
+        eprintln!(
+            "TN_UI_MEDIA_UNAVAILABLE: the page's video and audio do not play: GStreamer has no autoaudiosink. \
+             Install gst-plugins-good and gst-plugins-base (Debian: gstreamer1.0-plugins-good, -base)."
+        );
+        content_manager.add_script(&webkit2gtk::UserScript::new(
+            "HTMLMediaElement.prototype.play = () => Promise.reject(new DOMException('no media backend', 'NotSupportedError'));",
+            webkit2gtk::UserContentInjectedFrames::AllFrames,
+            webkit2gtk::UserScriptInjectionTime::Start,
+            &[],
+            &[],
+        ));
+    }
+    let unseen = media.then(|| enter_window_unseen(&view));
+
     let window = gtk::OffscreenWindow::new();
     window.set_size_request(width as i32, height as i32);
     window.add(&view);
@@ -544,6 +563,62 @@ fn web_thread(
     // No service or load callback can query this window after destruction. Detaching the view
     // first leaves any outstanding snapshot callback with a live view of its own.
     unsafe { window.destroy() };
+    if let Some(unseen) = unseen {
+        unsafe { unseen.destroy() };
+    }
+}
+
+/// Whether GStreamer, which WebKitGTK plays media with and has already linked, has `element`.
+fn gstreamer_has(element: &std::ffi::CStr) -> bool {
+    use std::ffi::{c_char, c_int, c_void};
+    extern "C" {
+        fn dlopen(file: *const c_char, mode: c_int) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    }
+    type Init = unsafe extern "C" fn(*mut c_int, *mut c_void, *mut c_void) -> c_int;
+    type Find = unsafe extern "C" fn(*const c_char) -> *mut c_void;
+    const RTLD_NOW: c_int = 2;
+    // SAFETY: the two symbols have these signatures in GStreamer 1.x; the factory reference that a
+    // hit returns is kept for the life of the process.
+    unsafe {
+        let library = dlopen(c"libgstreamer-1.0.so.0".as_ptr(), RTLD_NOW);
+        if library.is_null() {
+            return false;
+        }
+        let init = dlsym(library, c"gst_init_check".as_ptr());
+        let find = dlsym(library, c"gst_element_factory_find".as_ptr());
+        if init.is_null() || find.is_null() {
+            return false;
+        }
+        let init: Init = std::mem::transmute(init);
+        let find: Find = std::mem::transmute(find);
+        init(std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) != 0
+            && !find(element.as_ptr()).is_null()
+    }
+}
+
+/// WebKitGTK loads no media element of a view that is in no on-screen window, and it takes a
+/// `GtkOffscreenWindow` for none: a `<video>` or `<audio>` waits for ever and a `MediaSource` never
+/// opens. So the view first enters a window that is never shown, which WebKit counts, and leaves it
+/// without being told: the class's `hierarchy_changed` is taken away for that one removal. The
+/// returned window must outlive the view.
+fn enter_window_unseen(view: &WebView) -> gtk::Window {
+    use gtk::glib::translate::ToGlibPtr;
+    let unseen = gtk::Window::new(gtk::WindowType::Toplevel);
+    // Realized and never mapped: WebKit asks its GdkWindow where it is.
+    unseen.realize();
+    unseen.add(view);
+    let widget: *mut gtk::ffi::GtkWidget = view.upcast_ref::<gtk::Widget>().to_glib_none().0;
+    // SAFETY: a live widget's first field is its class, a `GtkWidgetClass`; only this thread runs GTK.
+    unsafe {
+        let class = (*widget.cast::<gtk::glib::gobject_ffi::GTypeInstance>())
+            .g_class
+            .cast::<gtk::ffi::GtkWidgetClass>();
+        let notice = (*class).hierarchy_changed.take();
+        unseen.remove(view);
+        (*class).hierarchy_changed = notice;
+    }
+    unseen
 }
 
 /// Answer one `threenative://` request out of the staged UI directory.
