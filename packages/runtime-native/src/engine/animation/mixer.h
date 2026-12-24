@@ -234,6 +234,8 @@ class AnimationMixer {
     AnimationMixer& update(double deltaTime);
     AnimationMixer& setTime(double time);
     [[nodiscard]] Object3D& getRoot() const { return *root_; }
+    /** True when every active action poses this mixer's own root, none a root passed to `clipAction`. */
+    [[nodiscard]] bool posesOnlyRoot() const;
     /** Every `update` so far, explicit or scheduled (`setTime` is one): what the schedule reads. */
     [[nodiscard]] std::uint64_t updateCount() const { return updateCount_; }
     void uncacheClip(const AnimationClip& clip);
