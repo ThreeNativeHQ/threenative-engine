@@ -430,7 +430,8 @@ export function gltfOf(
           // No Atomics.waitAsync (Firefox): poll the ticket; the parse still stays off this thread.
           while (done(ticket) === 0) await new Promise((resolve) => setTimeout(resolve, 4));
         } else {
-          const address = completion(ticket);
+          // Wasm returns a pointer as a signed i32: past 2 GB of memory it reads negative.
+          const address = completion(ticket) >>> 0;
           // The parse grows the memory from its own thread, so the word can lie past this thread's view.
           const words = new Int32Array(heapFor(abi, address + 4).buffer);
           await waitAsync(words, address / Int32Array.BYTES_PER_ELEMENT, 0).value;
