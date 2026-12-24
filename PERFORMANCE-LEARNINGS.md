@@ -1608,3 +1608,15 @@ no COOP/COEP); that lane is open.
 - What is left is compiler work of real size: index inference for heap loops, array callbacks as loops (92% of the combat gap), closures that V8 can inline (`call_ref`, not a table call), a faster `Map` with number keys and scalar replacement of small vectors. With those idioms and the array checks removed by hand, steering goes from `1.14` to `0.55 ms`, but V8 takes `0.53 ms` from the same source. So the gain is in the source, not in the compiler.
 - Tried and lost: an in-place `pop()` (11 of 24 pairs), V8's check-skipping flags, tier-up, `--traps-never-happen`, `--fast-math`. Steering in C++ with a flat grid takes `0.14 ms`: a hot loop belongs in a C++ kernel.
 - 0.7.1 also refuses code that 0.5.1 compiles: a typed-array index that can be `undefined` fails with `SC3002 ... dynamic value from bytes`. Write `index | 0`.
+
+### 2026-12-24 — Web engine, first-person game with 106 rigs: shared draws, ranged writes, and a step that shares its frame — KEEP
+
+- Setup: threaded Wasm on an RTX 2080, 1440x810, uncapped headed Chrome, five fixed views, old and new in turns. The computer was shared, so the numbers below are instructions of the page's main thread per frame, best turn: `73 / 70 / 60 / 63 / 60 M` before, `44 / 39 / 32 / 37 / 29 M` after, engine and game changes together. The engine changes are not measured one by one.
+- Engine changes: small scatter tiles share one draw, shadow passes replay from bundles on the web too, rig batches are judged by their rigs, the hidden precache visits only what it compiles, an empty instanced set is not projected, SIMD compares for uniform uploads, and a write with update ranges grows the culling sphere by those points only.
+- That sphere: one crater in a 100,000 vertex ground mesh cost `4.2 to 5.3 ms` in the frame after it, because the bound read all points twice. Timing after the change: not measured yet.
+- Lessons:
+  - Fixed 60 Hz steps make two kinds of frame. With a step: `13 ms` at the median, without: `5.5 ms` (loaded computer). The slowest 1 % were all frames with a step, so split the profile by step before you hunt spikes.
+  - `info.frame` grows also when the frame gate refuses the tick. Subtract `info.engine.frameGateSkips`, or the fps is too high.
+  - A dev launch walks the scene once per report window for the pool hint, `10 to 18 ms`. Measure tail frames in a production bundle.
+  - A CPU profile can hold one sample of 300 ms where the profiler lost data. Cap samples before you add them up.
+  - A write to each vertex through `setXYZ` is one engine crossing each: a torn uniform took `45 ms`. Fill an array and hand it over once.
