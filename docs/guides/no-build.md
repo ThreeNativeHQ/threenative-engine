@@ -187,7 +187,8 @@ slow network, ship a bundled build: `pnpm build:web` in a generated project.
   the Zero Build file write the record for you. This page has no project, so the one-line script in
   `<head>` declares the standalone route. Keep it. Each standalone start warns
   `TN_CONFIG_STANDALONE`: no `threenative.config.ts` applies, so assets are not cooked. A project
-  installed from npm does not use this line; it uses `pnpm create threenative`.
+  installed from npm does not use this line; it uses `pnpm create threenative`. When Vite serves
+  such a project, the game stops with `TN_SCAFFOLD_REQUIRED`.
 - The start scene declares `static initialState`. Without it, `defineGame` throws
   `Scene 'play' must declare static initialState or provide config.initialState.`
 - `container` puts the canvas inside your element. Without it, the canvas goes to the end of
