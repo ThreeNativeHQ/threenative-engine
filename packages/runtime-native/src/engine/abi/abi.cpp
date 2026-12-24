@@ -1637,3 +1637,22 @@ extern "C" tn_status_t tn_anim_tick(tn_context_t* context, const tn_handle_t* ha
         return ok(diagnostic);
     });
 }
+
+// One call poses a crowd whose clip times the game owns (include/threenative/abi/tn_anim.h).
+extern "C" tn_status_t tn_anim_pose(tn_context_t* context, const tn_handle_t* mixers, uint32_t count, double delta,
+                                    tn_diagnostic_t* diagnostic) {
+    if (!context || (count && !mixers)) return report(diagnostic, TN_ERROR_INVALID_ARGUMENT, 0, "TN_ANIM_ARGUMENT");
+    return guarded(diagnostic, [&]() -> tn_status_t {
+        namespace animation = tn::engine::animation;
+        std::vector<animation::AnimationMixer*> rigs;
+        rigs.reserve(count);
+        for (uint32_t i = 0; i < count; i++) {
+            tn::binding::Object* object = tn::abi::objectOf(mixers[i]);
+            if (object == nullptr || object->cls != "AnimationMixer")
+                return report(diagnostic, TN_ERROR_INVALID_HANDLE, 0, "TN_ANIM_MIXER_INVALID");
+            rigs.push_back(static_cast<animation::AnimationMixer*>(object->ptr.get()));
+        }
+        animation::poseMixers(rigs, delta);
+        return ok(diagnostic);
+    });
+}

@@ -472,6 +472,12 @@ public:
      */
     uint32_t updateMatrixWorldVisibleJobs(bool force, bool prune);
     static constexpr uint32_t kParallelWalkComposes = 1024;
+    /**
+     * Runs `body(i)` for every `i` in [0, count) on the job pool, where each item composes only its own objects:
+     * no object of one item is an ancestor of an object of another. Keeps the evaluation stamps and the compose
+     * count what one thread would leave.
+     */
+    static void composeJobs(uint32_t count, void (*body)(void* context, uint32_t i), void* context);
     /** What a subclass derives from its world matrix (a camera's view, a skinned mesh's bind inverse), after a walk. */
     virtual void afterMatrixWorld() {}
 
