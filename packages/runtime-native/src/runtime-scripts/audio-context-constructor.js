@@ -1,5 +1,11 @@
+// `new AudioBuffer({ length, sampleRate })` names no context: the newest one makes it, since samples belong to none.
+let bufferSource;
+globalThis.AudioBuffer ??= function AudioBuffer({ length, sampleRate, numberOfChannels = 1 }) {
+  return (bufferSource ?? new globalThis.AudioContext()).createBuffer(numberOfChannels, length, sampleRate);
+};
 globalThis.AudioContext = function AudioContext() {
   const native = globalThis.__tnCreateAudioContext();
+  bufferSource = native;
   Object.defineProperties(this, Object.getOwnPropertyDescriptors(native));
   Object.defineProperty(this, 'currentTime', {
     get: function() {
