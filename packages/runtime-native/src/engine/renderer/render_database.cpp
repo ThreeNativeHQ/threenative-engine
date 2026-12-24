@@ -1333,7 +1333,17 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
                     mainPass = false;
                 }
             }
+            // A set that the last render drew empty (a LOD level or a world cell with no instance now) has nothing to
+            // cull, sort, track or plan until an instance returns. Its first empty render still reports the change.
             bool reflectorSkip = false;
+            if (skipEmptySets_ && type == "InstancedMesh" && !mesh.onBeforeRender &&
+                static_cast<const InstancedMesh&>(mesh).count == 0) {
+                Record* r = cached ? (cached->meshId == mesh.id() ? cached : nullptr) : findRecord(mesh, false);
+                if (r && r->drewEmpty) {
+                    markSeen(*r);
+                    reflectorSkip = true;
+                }
+            }
             if (reflecting_ && activeReflector_) {
                 if (activeReflector_->excludeInstancedAndSkinned &&
                     (type == "InstancedMesh" || type == "SkinnedMesh")) {
@@ -1546,6 +1556,7 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
                             d.instanceColors = instanced.instanceColor ? instanced.instanceColor->store.get() : nullptr;
                             d.instanceCount = static_cast<uint32_t>(
                                 std::min<uint64_t>(instanced.count, instanced.instanceMatrix->count()));
+                            r.drewEmpty = d.instanceCount == 0;
                         }
                         if (type == "Line" || type == "LineSegments" || type == "LineLoop") {
                             DrawItem& d = items.back();
@@ -2955,6 +2966,9 @@ uint64_t RenderDatabase::render(Renderer& renderer, Object3D& scene, Camera& cam
     static const bool drawUse = [] { const auto* flag = flags::once<flags::GpuJointDrawUse>(); return flag && std::strcmp(flag, "1") == 0; }();
     if (drawUse && !reflecting_ && gpuJoints_) gpuJoints_->drawUse.assign(gpuJoints_->rigs.size(), 0);
     if (previousJoints && previousJoints != gpuJoints_) scene.updateMatrixWorld(true);
+    // Until the reveal an empty set is planned, so that its program is warm. ponytail: a virtual shadow atlas keys its
+    // caster cache on the draw list, so a scene with one keeps its empty draws; drop them there if that list gets long.
+    skipEmptySets_ = renderer.precachesAfterReveal() && !renderer.hasVirtualShadows();
     gpuPreparing_ = true;
     try { prepare(scene, camera, lights_, nullptr, renderer.hasVirtualShadows()); } catch (...) { gpuPreparing_ = false; throw; }
     gpuPreparing_ = false;

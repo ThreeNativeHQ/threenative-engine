@@ -208,6 +208,7 @@ class RenderDatabase {
     std::unordered_set<uint64_t> hiddenPrecached_;  // object ids already compiled
     uint64_t hiddenScanVersion_ = ~uint64_t{0};
     bool hiddenPending_ = false;                    // a budgeted scan left roots for the next frame
+    bool skipEmptySets_ = false;                    // render(): past the reveal, a set that stays empty is not projected
     struct ReflectionFilterEntry {
         bool valid = false;
         const void* geometry = nullptr;
@@ -267,6 +268,7 @@ class RenderDatabase {
         bool maxScaleValid = false;
         bool drawable = false, materialized = false;
         bool materialResolved = false;
+        bool drewEmpty = false;  // an InstancedMesh whose last projected draw held no instance (skipEmptySets_)
         bool convertedInputs = false;  // a colour or custom attribute is a converted (non-float) copy
         bool dirtyTracked = false;
         bool dirtyGeomChanged = false;
