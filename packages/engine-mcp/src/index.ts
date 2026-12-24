@@ -1002,6 +1002,13 @@ interface IIndexedSymbol {
   readonly words: readonly string[];
 }
 
+/**
+ * How much of a request a spelled-out name must cover to count as naming the symbol. Plain words
+ * spell names by accident: "realistic grass field with flowers and wind" asks for a look, and
+ * `GrassField3D` outranked every phrase that described it. An identifier written as code is exempt.
+ */
+const NAMED_SHARE_FLOOR = 0.4;
+
 function scoreSymbolName(
   entry: ICapabilityEntry,
   { name, specificity, words }: IIndexedSymbol,
@@ -1014,10 +1021,16 @@ function scoreSymbolName(
 
   const share = Math.min(1, specificity / query.total);
   if (query.names.has(name)) {
-    if (words.length > 1) return { score: 2 + share, specificity };
+    if (words.length > 1 && share >= NAMED_SHARE_FLOOR) {
+      return { score: 2 + share, specificity };
+    }
     if (specificity >= 2.5 && share >= 0.3) return { score: 3.4 * share, specificity };
   }
-  if (words.length > 1 && hasTokenSubsequence(query.nameWords, words)) {
+  if (
+    words.length > 1 &&
+    share >= NAMED_SHARE_FLOOR &&
+    hasTokenSubsequence(query.nameWords, words)
+  ) {
     return { score: 1.8 + share, specificity };
   }
   if (

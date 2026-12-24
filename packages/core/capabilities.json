@@ -5491,6 +5491,7 @@
       "signature": "export class MeadowGrass3D extends GpuScatter { … }",
       "situations": [
         "realistic dense grass across a whole field or landscape",
+        "a realistic grass field with flowers and wind",
         "a first-person walk through tall wild grass, wildflowers and seed heads",
         "grass costs too many draw calls or too much CPU time",
         "GPU-driven grass with compute culling and indirect draws",

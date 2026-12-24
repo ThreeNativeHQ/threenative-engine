@@ -1284,6 +1284,7 @@ function capabilityQuery(situation, idf, scope) {
     verbatim
   };
 }
+var NAMED_SHARE_FLOOR = 0.4;
 function scoreSymbolName(entry, { name, specificity, words }, query) {
   if (query.normalised === name) return { score: 5, specificity };
   if (query.verbatim.has(entry.symbol) && /[A-Z0-9.]/u.test(entry.symbol)) {
@@ -1291,10 +1292,12 @@ function scoreSymbolName(entry, { name, specificity, words }, query) {
   }
   const share = Math.min(1, specificity / query.total);
   if (query.names.has(name)) {
-    if (words.length > 1) return { score: 2 + share, specificity };
+    if (words.length > 1 && share >= NAMED_SHARE_FLOOR) {
+      return { score: 2 + share, specificity };
+    }
     if (specificity >= 2.5 && share >= 0.3) return { score: 3.4 * share, specificity };
   }
-  if (words.length > 1 && hasTokenSubsequence(query.nameWords, words)) {
+  if (words.length > 1 && share >= NAMED_SHARE_FLOOR && hasTokenSubsequence(query.nameWords, words)) {
     return { score: 1.8 + share, specificity };
   }
   if (words.length > 1 && specificity >= DISTINCTIVE_FLOOR && words.every((word) => query.nameWords.includes(word))) {

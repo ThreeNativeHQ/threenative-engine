@@ -1650,6 +1650,7 @@ export type {
 /**
  * Draw a dense, realistic meadow on the GPU: hundreds of thousands of blades in four draw calls
  * @situation realistic dense grass across a whole field or landscape
+ * @situation a realistic grass field with flowers and wind
  * @situation a first-person walk through tall wild grass, wildflowers and seed heads
  * @situation grass costs too many draw calls or too much CPU time
  * @situation GPU-driven grass with compute culling and indirect draws
