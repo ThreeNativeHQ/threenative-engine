@@ -75,31 +75,32 @@ const IDLE_INTERVAL: Duration = Duration::from_millis(250);
 /// How often the web thread looks for work from the game. This is the ceiling on pointer latency.
 const SERVICE_INTERVAL: Duration = Duration::from_millis(8);
 
-/// The compositor capture's coverage layer: a full-viewport, near-invisible plate (alpha 1/255).
+/// The compositor capture's coverage plate: a full-viewport, near-invisible layer (alpha 1/255).
 ///
-/// WebKitGTK's compositor hands the host a buffer holding only the region it repainted when the
-/// view background is not opaque, so a frame is complete only if the whole surface was damaged. This
-/// layer is that damage: `will-change: transform` makes it a layer of its own and the `data-tn-fx`
-/// attribute moves it by 0.01 px, which repaints the surface each time `COMPOSITOR_NUDGE` runs. It
-/// overhangs the surface by 1 px: at `inset:0` the moved layer left pixel (0,0) uncovered, every
-/// second capture read as partial, and three in a row dropped the overlay to `get_snapshot` for
-/// good (about 200 ms a frame, measured on a HUD). An
-/// attribute rather than a class or a custom property, because a page that rewrites `className`
-/// drops a class and a custom property on the root does not repaint the layer. Every pixel the
-/// layer covers is non-zero, so a zero word in a buffer means the buffer is partial. It sits over
-/// everything and takes no input.
+/// WebKitGTK's compositor hands the host a buffer that holds only the region it repainted, and zero
+/// everywhere else, while GTK reports the whole surface as damaged. The plate makes the difference
+/// readable: every pixel WebKit repaints is non-zero, a cleared one too, so a zero word means "not
+/// repainted, keep the pixel from before". It overhangs the surface by 1 px so that its moved copy
+/// still covers pixel (0,0), sits over everything and takes no input.
+///
+/// It stands still. Moving it repaints the whole page on the CPU, 130 to 280 ms for a full-screen
+/// menu at 1920x1080, and it was moved for every capture: a hover showed seconds late.
+/// `COMPOSITOR_NUDGE` moves it once, when there is no picture to keep pixels from. An attribute
+/// rather than a class or a custom property, because a page that rewrites `className` drops a class
+/// and a custom property on the root repaints nothing.
 const COMPOSITOR_STYLE: &str = "html::before{content:'';position:fixed;inset:-1px;pointer-events:none;\
-background:rgba(0,0,0,.004);will-change:transform;z-index:2147483647}\
+background:rgba(0,0,0,.004);z-index:2147483647}\
 html[data-tn-fx]::before{transform:translateX(.01px)}";
 
-/// Moves the coverage layer, so the next compositor frame covers the whole surface.
+/// Moves the coverage plate, so the next compositor frame covers the whole surface.
 const COMPOSITOR_NUDGE: &str = "document.documentElement.toggleAttribute('data-tn-fx')";
 
 /// What the coverage layer leaves on a pixel nothing else touched: premultiplied BGRA, alpha 1.
 const COVERAGE_PIXEL: u32 = 0x0100_0000;
 
-/// How long a compositor capture may wait for a complete frame before it counts as missed.
-const COMPOSITOR_TIMEOUT: Duration = Duration::from_millis(250);
+/// How long a request for a complete frame may wait before it counts as missed. A full-screen page
+/// takes up to 300 ms to paint on a free core, and the first one paints while the game loads.
+const COMPOSITOR_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Consecutive missed captures after which the overlay goes back to `get_snapshot` for good.
 const COMPOSITOR_MISS_LIMIT: u32 = 3;
@@ -486,12 +487,27 @@ fn web_thread(
         compositor,
     )));
 
-    // The compositor capture reads the view when WebKit commits a frame. `try_borrow_mut`: a frame
-    // committed while the driver is mid-service is read at the next one, the request still waits.
+    // The compositor capture reads the view when WebKit commits a frame. A frame committed while the
+    // driver is mid-service cannot be read, and its pixels do not come again: ask for a whole one.
     let damaged = Rc::clone(&driver);
+    let lost = Rc::new(std::cell::Cell::new(false));
     window.connect_damage_event(move |_, _| {
-        if let Ok(mut driver) = damaged.try_borrow_mut() {
-            driver.damaged();
+        match damaged.try_borrow_mut() {
+            Ok(mut driver) => {
+                if lost.take() {
+                    driver.previous = None;
+                }
+                driver.damaged();
+            }
+            Err(_) => {
+                lost.set(true);
+                let (damaged, lost) = (Rc::clone(&damaged), Rc::clone(&lost));
+                gtk::glib::idle_add_local_once(move || {
+                    if lost.take() {
+                        damaged.borrow_mut().previous = None;
+                    }
+                });
+            }
         }
         false
     });
@@ -916,11 +932,16 @@ struct Driver {
     force_draw: bool,
     /// Whether captures read the page's compositor frames rather than asking for a snapshot.
     /// Starts true unless `TN_UI_OVERLAY_CAPTURE=snapshot`, and goes false for good after
-    /// `COMPOSITOR_MISS_LIMIT` captures in a row that never produced a complete frame.
+    /// `COMPOSITOR_MISS_LIMIT` requests in a row that never produced a complete frame.
+    ///
+    /// The page drives this one: each frame it commits is merged into `previous`, a page that does
+    /// not change costs nothing, and only a driver without a `previous` asks for a whole frame.
     compositor: bool,
-    /// Compositor captures in a row that timed out, and frames dropped for being partial.
+    /// Requests in a row that timed out, and partial frames dropped for want of a `previous`.
     misses: u32,
     partial_frames: u64,
+    /// The last input or post the page has not answered with a frame yet.
+    woken_at: Option<Instant>,
     /// The surface the view is drawn into, kept between frames and replaced when the size changes.
     surface: Option<gtk::cairo::ImageSurface>,
     /// Moving average of a capture's round trip, which the pacing aims by.
@@ -959,6 +980,7 @@ impl Driver {
             compositor,
             misses: 0,
             partial_frames: 0,
+            woken_at: None,
             surface: None,
             capture_time: Duration::ZERO,
             paced: std::env::var("TN_UI_OVERLAY_PACE").map_or(true, |value| value != "off"),
@@ -991,7 +1013,9 @@ impl Driver {
     fn loaded(&mut self) {
         self.loaded = true;
         // The first paint is worth asking for immediately: this is the frame that carries the
-        // loading screen, and the game is still compiling modules behind it.
+        // loading screen, and the game is still compiling modules behind it. A frame of the document
+        // before this one is nothing to keep pixels from.
+        self.previous = None;
         self.cadence.wake(Instant::now());
     }
 
@@ -1040,7 +1064,9 @@ impl Driver {
         }
         let waiting = this.in_flight.then_some(this.in_flight_since);
         this.report(waiting);
-        if this.loaded && !this.in_flight && this.cadence.due(Instant::now()) && this.pace_open() {
+        // The page commits its own frames to `damaged`: polling it would only repaint what it shows.
+        let wanted = !this.compositor || this.previous.is_none();
+        if this.loaded && wanted && !this.in_flight && this.cadence.due(Instant::now()) && this.pace_open() {
             this.request(driver);
         }
     }
@@ -1138,7 +1164,9 @@ impl Driver {
 
     /// A request arrived from the game: the page is about to change, so stop backing off.
     fn wake(&mut self) {
-        self.cadence.wake(Instant::now());
+        let now = Instant::now();
+        self.woken_at = Some(now);
+        self.cadence.wake(now);
     }
 
     fn resize(&mut self, width: u32, height: u32) {
@@ -1149,8 +1177,10 @@ impl Driver {
         self.window.set_size_request(width as i32, height as i32);
         self.view.set_size_request(width as i32, height as i32);
         // The page has not painted at the new size, so the next snapshot needs one forced
-        // invalidation or it reads the old-size backing store.
+        // invalidation or it reads the old-size backing store. A frame of the old size, or of a
+        // turned one with as many bytes, is nothing to keep pixels from.
         self.force_draw = true;
+        self.previous = None;
         self.wake();
     }
 
@@ -1217,22 +1247,29 @@ impl Driver {
         self.settle(read, now);
     }
 
-    /// A compositor frame was committed. Take it if a capture is waiting and the frame is whole.
+    /// The page committed a frame: merge what it repainted into the picture, and publish a change.
     fn damaged(&mut self) {
         trace_snapshot("damage", self.requests, &format!(",\"waiting\":{}", self.in_flight));
-        if !self.compositor || !self.in_flight {
+        if !self.compositor || !self.loaded {
             return;
         }
         let read_started = Instant::now();
         let Some(read) = self.read_view() else {
+            // With a picture to keep from, only a read that failed gets here, and what that frame
+            // repainted does not come again: `service` asks for a whole one.
             self.partial_frames += 1;
+            self.previous = None;
             return;
         };
+        let now = Instant::now();
+        // From the request, or from the input or post that the page answers with this frame.
+        let asked = self.in_flight.then_some(self.in_flight_since);
+        if let Some(asked) = asked.or(self.woken_at) {
+            self.last_round_trip = now.duration_since(asked);
+        }
+        self.woken_at = None;
         self.in_flight = false;
         self.misses = 0;
-        let now = Instant::now();
-        self.last_round_trip = self.in_flight_since.elapsed();
-        self.capture_time = (self.capture_time * 3 + self.last_round_trip) / 4;
         self.last_read = read_started.elapsed();
         self.settle(Some(read), now);
     }
@@ -1352,7 +1389,8 @@ impl Driver {
     fn read_view(&mut self) -> Option<(u32, u32, u32, Vec<u8>, bool)> {
         use gtk::cairo::{Context, Format, ImageSurface, Operator};
         let (width, height) = (self.view.allocated_width(), self.view.allocated_height());
-        if width <= 0 || height <= 0 {
+        // A frame of the size before a resize completes nothing.
+        if width <= 0 || height <= 0 || (width as u32, height as u32) != self.size {
             return None;
         }
         if self.surface.as_ref().map(|s| (s.width(), s.height())) != Some((width, height)) {
@@ -1423,12 +1461,13 @@ fn copy_and_compare(
     unchanged
 }
 
-/// Copy a compositor frame into `buffer`, or `None` when the frame is partial.
+/// Merge a compositor frame over `previous` into `buffer`, or `None` when the frame is partial and
+/// there is no `previous` of its size to complete it.
 ///
-/// `width` is in pixels and `row` is the stride in bytes. A frame is complete only if no pixel is
-/// zero, because the coverage layer (`COMPOSITOR_STYLE`) leaves a non-zero word on every pixel it
-/// covers. The coverage word itself is written back as transparent, so what the game blends is the
-/// page. Equality against `previous` is decided in the same pass, as `copy_and_compare` does.
+/// `width` is in pixels and `row` is the stride in bytes. A zero pixel was not repainted, because the
+/// coverage plate (`COMPOSITOR_STYLE`) leaves a non-zero word on every pixel that was: it keeps the
+/// pixel of `previous`. The coverage word itself is written back as transparent, so what the game
+/// blends is the page. Equality against `previous` is decided in the same pass, as `copy_and_compare` does.
 fn copy_composited(
     data: &[u8],
     row: usize,
@@ -1444,14 +1483,15 @@ fn copy_composited(
     while start < data.len() {
         let end = (start + row).min(data.len());
         let used = (start + width * 4).min(end);
+        let kept = previous.map(|previous| &previous[start..end]);
         let out = &mut buffer[start..end];
-        for (source, target) in data[start..used].chunks_exact(4).zip(out.chunks_exact_mut(4)) {
+        for (at, source) in (0..used - start).step_by(4).zip(data[start..used].chunks_exact(4)) {
             let word = u32::from_ne_bytes([source[0], source[1], source[2], source[3]]);
-            if word == 0 {
-                return None;
-            }
-            let word = if word == COVERAGE_PIXEL { 0 } else { word };
-            target.copy_from_slice(&word.to_ne_bytes());
+            out[at..at + 4].copy_from_slice(match word {
+                0 => &kept?[at..at + 4],
+                COVERAGE_PIXEL => &[0; 4],
+                _ => source,
+            });
         }
         if unchanged && previous.is_some_and(|previous| out != &previous[start..end]) {
             unchanged = false;
@@ -1653,9 +1693,17 @@ send('loaded');
     }
 
     #[test]
-    fn a_compositor_frame_with_an_undamaged_pixel_is_partial() {
-        let data = words(&[COVERAGE_PIXEL, 0, COVERAGE_PIXEL, COVERAGE_PIXEL]);
-        assert_eq!(copy_composited(&data, 8, 2, None, &mut Vec::new()), None);
+    fn a_partial_compositor_frame_keeps_what_it_did_not_repaint() {
+        let (old, new) = (0x80_40_20_10u32, 0xff_01_02_03u32);
+        // Repainted: pixel 1 has a new color, pixel 2 is now clear. Pixels 0 and 3 were not touched.
+        let data = words(&[0, new, COVERAGE_PIXEL, 0]);
+        assert_eq!(copy_composited(&data, 8, 2, None, &mut Vec::new()), None, "nothing to keep from");
+        assert_eq!(copy_composited(&data, 8, 2, Some(&[0; 4]), &mut Vec::new()), None, "another size");
+        let mut buffer = Vec::new();
+        assert_eq!(copy_composited(&data, 8, 2, Some(&words(&[old; 4])), &mut buffer), Some(false));
+        assert_eq!(buffer, words(&[old, new, 0, old]));
+        let still = words(&[0; 4]);
+        assert_eq!(copy_composited(&still, 8, 2, Some(&words(&[old; 4])), &mut buffer), Some(true));
     }
 
     #[test]

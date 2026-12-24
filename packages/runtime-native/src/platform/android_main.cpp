@@ -86,10 +86,10 @@ static std::string readAsset(const std::string& assetPath) {
 }
 
 /**
- * PRD-859: the game thread wins the CPU on Android. The game thread (this SDL thread) takes nice -4 (NORMAL - 4,
- * Unreal's TPri_Highest) and an ADPF hint session (API 33+, resolved at run time so older devices still load) that
- * hears each frame's work time against the frame target. Every other thread the process owns takes SCHED_BATCH and
- * nice +10 (Unreal's TPri_Lowest), except the Java main thread, the HWUI and binder threads and SDL's audio threads.
+ * PRD-859: the game thread wins the CPU on Android. The game thread (this SDL thread) takes nice -10 (above the
+ * -8 of Android's own urgent display threads) and an ADPF hint session (API 33+, resolved at run time so older devices still load) that
+ * hears each frame's work time against the frame target. Every other thread the process owns runs at nice 0,
+ * under the frame and not under other apps, except the Java main thread, the HWUI and binder threads and SDL's audio threads.
  * `display.priority: "normal"` turns both off. One logcat line reports what the OS applied after each change.
  */
 namespace mystral::platform {
@@ -161,11 +161,7 @@ void sweep() {
             if (keeps(tid, comm)) continue;
             ++background;
             if (g_priority.enabled) {
-                if (sched_getscheduler(tid) != SCHED_BATCH) {
-                    const sched_param param{0};
-                    sched_setscheduler(tid, SCHED_BATCH, &param);
-                }
-                if (const int value = niceOf(tid); value != INT_MIN && value < 10) setpriority(PRIO_PROCESS, static_cast<id_t>(tid), 10);
+                if (const int value = niceOf(tid); value != INT_MIN && value != 0) setpriority(PRIO_PROCESS, static_cast<id_t>(tid), 0);
             }
             if (sched_getscheduler(tid) == SCHED_BATCH) ++batch;
             lowest = std::min(lowest, niceOf(tid));
@@ -187,7 +183,7 @@ void startGameThreadPriority(bool enabled) {
     g_priority.enabled = enabled;
     g_priority.game = gettid();
     if (enabled) {
-        if (setpriority(PRIO_PROCESS, static_cast<id_t>(g_priority.game), -4) == 0) g_priority.source = "setpriority";
+        if (setpriority(PRIO_PROCESS, static_cast<id_t>(g_priority.game), -10) == 0) g_priority.source = "setpriority";
         else g_priority.source = std::string("none reason=") + (errno == EACCES ? "EACCES" : errno == EPERM ? "EPERM" : std::to_string(errno));
     }
     sweep();
