@@ -1597,3 +1597,10 @@ no COOP/COEP); that lane is open.
   - Count scene-graph changes during play before you optimize a walk. A cached walk that shows in a profile means that something moves its version.
   - A rate below the cap does not show which side is the limit. Read GPU time, main-thread time and the GPU clock together.
   - A new Wasm build with an old cached loader falls back to three.js in silence. Refuse a measurement whose page reports `TN_ENGINE_FALLBACK`.
+
+### 2026-12-23 — ScriptW WasmGC on heavy game logic: about equal to V8, and slowed by its own array checks (OPEN)
+
+- Question: PR 990 compared `logic-sim.ts` (8 systems, 1,500 agents) only as a native program. Here the same source runs as WasmGC, `release: true` (wasm-opt -O2), Node 24.22, one pinned core, host load 26 to 43, same checksum in every arm. Best of 6: V8 `3.12 ms`, WasmGC `3.22 ms` per tick. WasmGC wins grid (2.1x), inventory (1.4x), steering (1.15x) and loses paths (0.53x), terrain (0.66x), combat (0.72x), projectiles (0.78x). A build without `release` read slower: do not measure one.
+- Is Wasm the limit? No. The terrain and A* parts in C++ (`em++ -O3`), same core, best of 12, three interleaved rounds, medians: terrain V8 `0.500`, WasmGC `0.799`, C++ `0.456 ms`; A* V8 `0.056`, WasmGC `0.122`, C++ `0.031 ms`. The terrain sums match exactly. The C++ A* drew other start and goal cells (344k against 421k route cells), so read that row as a direction, not a ratio.
+- Cause in the generated code (`wasm-dis`): one `a[i] = a[j]` on a `number[]` clamps a negative index twice, compares the length twice, tests the hole bitmap twice, compares the value with the "undefined" NaN twice and keeps a call for a delete path. V8 checks the array kind once and then reads a dense array.
+- Lever, not built: read and write a `number[]` without holes on one path, `index <u length && holes == null`. Until then, a hot array loop belongs in a C++ kernel.
