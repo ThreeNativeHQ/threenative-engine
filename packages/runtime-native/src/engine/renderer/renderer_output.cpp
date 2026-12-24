@@ -7,6 +7,7 @@ void Renderer::setOutput(const OutputState& output) {
     const bool programChanged = outputVertex_.wgsl.code.empty() || output.toneMapping != output_.toneMapping || output.srgb != output_.srgb || output.customToneMapping != output_.customToneMapping;
     output_ = output;
     if (!programChanged) return;
+    chooseSceneFormat();
     if (postGraph_) {
         post_ = std::make_shared<shader::PostNode>(shader::graph::serializedPost(postGraph_, output.toneMapping, output.srgb, output.customToneMapping));
         postEffects_ = post_->passes.empty() ? nullptr : std::make_unique<PostEffects>(device_, queue_, post_->passes);
@@ -78,7 +79,7 @@ void Renderer::setPostGraph(shader::graph::Node root) {
     if (precachesAfterReveal() && root != postGraph_) switchingPost_ = true;
     postGraph_ = root;
     if (temporal && temporal != liveTraa_) setTraa(TraaOptions{});
-    if (!temporal && liveTraa_) { traa_.reset(); releaseOutputGroup(); applySampleCount(); }
+    if (!temporal && liveTraa_) { traa_.reset(); releaseOutputGroup(); chooseSceneFormat(); applySampleCount(); }
     liveTraa_ = temporal;
     lateTraa_ = temporal && shader::graph::traaResolvesLate(*temporal);
     setSize(width_, height_);
@@ -126,6 +127,7 @@ void Renderer::setTraa(const TraaOptions& options) {
         traaStats_ = gpu_.createBuffer(8, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc);
     traa_->setStatsBuffer(gpu_.buffer(traaStats_));
     releaseOutputGroup();
+    chooseSceneFormat();
     applySampleCount();
     setSize(width_, height_);
     traa_->resize(inputWidth_, inputHeight_, width_, height_);
@@ -150,6 +152,30 @@ void Renderer::readTraaCounts() {
         counts->pixels = measure.pixels;
         counts->frame = measure.frame;
     });
+}
+
+void Renderer::drawsCanvas() {
+    canvas_ = true;
+    chooseSceneFormat();
+}
+
+void Renderer::chooseSceneFormat() {
+    if (!canvas_) return;
+    const bool copied = !output_.toneMapping && !output_.srgb && !output_.customToneMapping && !post_ && !traa_;
+    setSceneFormat(copied ? WGPUTextureFormat_RGBA8Unorm : WGPUTextureFormat_RGBA16Float);
+}
+
+WGPUTextureView Renderer::sceneDepthView() {
+    if (!depthRead_ && canvas_ && sampleCount_ == 4 && msaaDepth_) {  // the last frame left it unresolved
+        flushTargetEncoder();
+        FrameGpuTimer::Scope timerScope(nullptr);  // as initTexture: this is not the frame's GPU time
+        const auto encoder = wgpuDeviceCreateCommandEncoder(device_, nullptr);
+        resolveDepth(encoder);
+        submit(wgpuCommandEncoderFinish(encoder, nullptr));
+        wgpuCommandEncoderRelease(encoder);
+    }
+    depthRead_ = true;
+    return depthView_;
 }
 
 void Renderer::setSceneFormat(WGPUTextureFormat format) {
@@ -417,8 +443,10 @@ WGPUBindGroup Renderer::bindGroup(WGPUBindGroupLayout layout, const shader::Stag
             // The output and blit passes keep this renderer's own scene colour, also named t_scene.
             const bool sourceDepth =
                 b.name.find("depth") != std::string::npos || b.name.find("Depth") != std::string::npos;
-            if (b.kind == shader::BindingKind::Texture)
-                e.textureView = sourceDepth ? sourceDepth_ : sourceScene_;
+            if (b.kind == shader::BindingKind::Texture) {
+                e.textureView = sourceDepth ? source_->sceneDepthView() : sourceScene_;
+                if (!sourceDepth) source_->colorRead_ = true;
+            }
             else
                 e.sampler = outputSampler_;
         } else if (viewportBinding(b.name)) {
@@ -457,6 +485,7 @@ WGPUBindGroup Renderer::bindGroup(WGPUBindGroupLayout layout, const shader::Stag
             else e.sampler = atlas.sampler;
         } else if (b.kind == shader::BindingKind::Texture && b.name == "t_depth") {
             e.textureView = depthView_;
+            depthRead_ = true;
         } else if (b.depth) {
             // `t_shadow{i}` / `t_shadowCube{i}` and their samplers: direct light i's shadow map (2D, or a
             // point light's cube) and the comparison sampler.

@@ -1,6 +1,6 @@
 # PRD-1031: a realistic GPU meadow, with grass, bushes and trees
 
-Status: shipped, with AC-3 open. Reference: João's `webgpu-grass-and-bushes.html` (2026-12-23).
+Status: done. Reference: João's `webgpu-grass-and-bushes.html` (2026-12-23).
 
 ## Problem
 
@@ -61,29 +61,54 @@ variations, etc" for "a wide range of games".
   Result: 7285 tests pass in 524 files. The browser playtest, typecheck, lint, quality, budgets and
   docs checks exit 0. All ran locally on 2026-12-24. GitHub CI did not run.
 
+### Phase 5: the GPU frame costs no more than the HTML's
+
+- [x] A canvas frame whose output step changes nothing draws in 8-bit color and resolves into the canvas.
+  Result: `Renderer::drawsCanvas`, test `canvas_frame` (red without it). It matches three's own rule.
+- [x] A 4x frame resolves its depth only when something reads it.
+  Result: same test. A render target that samples the canvas depth gets this frame's depth.
+- [x] Near blades and near leaves take the engine's depth prepass, through `material.depthPrepass`.
+  Result: tests `prepass eligible` and `meadow.spec.ts`. Farther levels lose time with it, so they do not ask.
+- [x] Leaves draw before grass at each level of detail, so a bush hides the blades behind it.
+  Result: `gpu-meadow.spec.ts`.
+- [x] A fresh visual judge compares the frames before and after.
+  Result: judge PASS, NEUTRAL at all five poses, no sky banding. Still frames only, so motion was not judged.
+
 ## Acceptance criteria
 
 - [x] AC-1: the engine scene looks the same as the HTML at five poses (visual judge verdict).
   Result: judge PASS. The later draw-order and asset changes moved the frames by RMSE 0.0035 or less.
 - [x] AC-2: vegetation costs 8 indirect draws, whatever the size of the meadow.
-  Result: 8 vegetation draws, plus ground and sky.
-- [ ] AC-3: the GPU frame costs no more than the HTML's, and JS writes only uniforms each frame.
+  Result: 8 vegetation draws, plus ground and sky. Phase 5 adds 2 depth-only draws for the near level.
+- [x] AC-3: the GPU frame costs no more than the HTML's, and JS writes only uniforms each frame.
+  Result: 2 to 16% less than the HTML at one GPU clock, in the table below. Unscaled: -3% to +3%. JS frame p50 is 0.65 ms.
 - [x] AC-4: at least six clearly different biomes come from options alone, with no shader edit.
   Result: lawn, alpine, blossom, autumn, winter and alien.
-  Open: JS writes only uniforms (frame p50 0.65 ms, p95 1.14 ms), but the GPU frame costs 13 to 35%
-  more than the HTML's. Against the HTML drawn to the same 16-bit float target it costs 2 to 14% more.
 
 ## GPU time
 
-RTX 2080, 1600x900, clock held near 1965 MHz, two rounds, compute plus render, in ms.
+RTX 2080, 1600x900, compute plus render, in ms, median of the rounds with no other GPU process.
+A fixed compute load is timed in every frame and scales both pages to one core clock (1965 MHz),
+because the driver gave the two pages clocks up to 11% apart.
 
-| Pose | HTML | HTML, 16-bit float target | Engine |
-| --- | --- | --- | --- |
-| Default | 1.60 | 1.78 | 1.81 to 1.91 |
-| Down | 1.06 | 1.27 | 1.43 |
-| Treeline | 1.52 | 1.65 | 1.73 |
-| Low | 1.68 | 1.85 | 2.03 |
-| Bush | 1.60 | 1.80 | 2.05 |
+| Pose | HTML | Engine | Engine against HTML | Engine in #1008 |
+| --- | --- | --- | --- | --- |
+| Default | 1.61 | 1.49 | -7% | 1.81 to 1.91 |
+| Down | 1.06 | 0.90 | -16% | 1.43 |
+| Treeline | 1.44 | 1.37 | -5% | 1.73 |
+| Low | 1.62 | 1.53 | -6% | 2.03 |
+| Bush | 1.59 | 1.56 | -2% | 2.05 |
 
-About 0.1 ms of the difference is two fixed engine passes, the depth resolve and the output pass.
-The float target is what lets tonemapping and post effects work.
+The #1008 column is not scaled. Unscaled medians, HTML then engine: Default 1.62 and 1.59, Down 1.07
+and 1.05, Treeline 1.44 and 1.49, Low 1.63 and 1.62, Bush 1.59 and 1.64. The engine page got the lower
+clock in most rounds. The cause is not known.
+
+The Bush pose is close to a tie: other GPU work left 4 quiet HTML rounds and 3 engine rounds of 10.
+Both pages now record two passes: one compute, one scene.
+The GPU cull costs about 0.04 ms that the HTML spends in JS on the CPU instead.
+
+Probed and closed, each inside the noise: indirect dispatch of the grow kernel, interleaved kernels,
+style rows as shader constants, a prepass for the second leaf level, a discarded 4x depth.
+
+A scene with tone mapping, color conversion or post effects still draws in 16-bit float color.
+An RGBA8 canvas skips the output pass. A BGRA8 one draws in 8-bit color and keeps the copy.

@@ -63,6 +63,8 @@ export type ScatterEmit = (group: Kernel, words: readonly Kernel[]) => void;
 
 interface IScatterProgram {
   readonly groups: readonly IScatterGroup[];
+  /** Draws each group before the same group of a scatter without it: tall cover hides what stands behind. */
+  readonly covers?: boolean;
   /** u32 words per instance. */
   readonly words: number;
   /** Things the cull kernel tests, one thread each. */
@@ -294,7 +296,7 @@ export abstract class GpuScatter extends Group implements IComputeDriven {
       mesh.raycast = () => {};
       // Groups come near to far, and plants hide what stands behind them: drawn in that order and
       // before the ground, a covered pixel fails its depth test and is not shaded.
-      mesh.renderOrder = at - groups.length;
+      mesh.renderOrder = at - groups.length - (program.covers ? 0.5 : 0);
       this.add(mesh);
     });
   }

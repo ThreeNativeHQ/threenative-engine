@@ -282,6 +282,7 @@ export class LeafFoliage3D extends GpuScatter {
       everyChunk += Math.ceil(kind.stems.length / 8 / SCATTER_CHUNK);
     }
     this.build({
+      covers: true,
       groups: [
         leafGroup(0),
         leafGroup(1),

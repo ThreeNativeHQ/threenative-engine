@@ -8856,6 +8856,15 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "depthPrepass",
+          "type": "boolean",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
         }
       ],
       "methods": [
@@ -12257,6 +12266,15 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "depthPrepass",
+          "type": "boolean",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
         }
       ],
       "methods": [
@@ -12808,6 +12826,15 @@
         {
           "name": "aoMapIntensity",
           "type": "number",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "depthPrepass",
+          "type": "boolean",
           "mutable": true,
           "lifetime": "owned",
           "status": {
@@ -13701,6 +13728,15 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "depthPrepass",
+          "type": "boolean",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
         }
       ],
       "methods": [
@@ -14414,6 +14450,15 @@
         {
           "name": "version",
           "type": "number",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "depthPrepass",
+          "type": "boolean",
           "mutable": true,
           "lifetime": "owned",
           "status": {
@@ -15187,6 +15232,15 @@
         {
           "name": "version",
           "type": "number",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "depthPrepass",
+          "type": "boolean",
           "mutable": true,
           "lifetime": "owned",
           "status": {
@@ -19071,6 +19125,15 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "depthPrepass",
+          "type": "boolean",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
         }
       ],
       "methods": [
@@ -22617,6 +22680,15 @@
         {
           "name": "version",
           "type": "number",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "depthPrepass",
+          "type": "boolean",
           "mutable": true,
           "lifetime": "owned",
           "status": {
@@ -29906,6 +29978,15 @@
           "status": {
             "kind": "supported"
           }
+        },
+        {
+          "name": "depthPrepass",
+          "type": "boolean",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
         }
       ],
       "methods": [
@@ -30348,6 +30429,15 @@
         {
           "name": "version",
           "type": "number",
+          "mutable": true,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "depthPrepass",
+          "type": "boolean",
           "mutable": true,
           "lifetime": "owned",
           "status": {

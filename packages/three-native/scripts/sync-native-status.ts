@@ -363,6 +363,8 @@ const UNDECLARED_FIELDS: Record<string, string> = {
   sourceRadius: "number",
   // The farthest a positionNode moves a vertex, in geometry units (UE's MaxWorldPositionOffsetDisplacement).
   maxPositionOffset: "number",
+  // Asks for the depth prepass on a draw the engine leaves out of it by default (PRD-1031).
+  depthPrepass: "boolean",
   // The Two Sided Foliage leaf's Subsurface Color (PRD-643): unset until written, so it reads undefined.
   subsurfaceColor: "Color | undefined",
   "BufferGeometry.parameters": "Record<string, unknown>",
