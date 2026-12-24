@@ -30,6 +30,7 @@ struct StandardMaterial {
     double maxPositionOffset = 0;  // Material::maxPositionOffset: how far a positionNode moves a vertex, 0 unknown
     bool alphaHash = false;
     bool alphaToCoverage = false;
+    bool depthPrepass = false;
     float roughness = 1;
     float metalness = 0;
     std::array<float, 3> emissive{0, 0, 0};

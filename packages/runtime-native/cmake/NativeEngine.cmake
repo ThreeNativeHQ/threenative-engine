@@ -164,6 +164,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_renderer_denoise_face_normal=denoise_face_normal
         native_engine_renderer_emissive_validation=emissive_validation
         native_engine_renderer_output_ramp=output_ramp
+        native_engine_renderer_canvas_frame=canvas_frame
         native_engine_renderer_lit_reference=lit_reference
         native_engine_renderer_lambert_reference=lambert_reference
         native_engine_renderer_phong_reference=phong_reference

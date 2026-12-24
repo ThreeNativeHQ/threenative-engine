@@ -161,6 +161,22 @@ describe("LeafFoliage3D", () => {
     expect(foliage.children.filter((child) => child instanceof Mesh)).toHaveLength(4);
   });
 
+  it("draws each level of leaves before the same level of grass, so a bush hides the blades behind", () => {
+    const foliage = new LeafFoliage3D({
+      look: foliageLook(),
+      placements: [{ plant: 0, x: 0, y: 0, z: 0 }],
+    });
+    const [near, far] = look().groups as [IGrassLook["groups"][0], IGrassLook["groups"][0]];
+    const grass = meadow({ look: { ...look(), groups: [near, near, far, far] } });
+    const order = (at: { children: { renderOrder: number }[] }): number[] =>
+      at.children.map(({ renderOrder }) => renderOrder);
+    order(foliage).forEach((leaves, level) => {
+      expect(leaves).toBeLessThan(order(grass)[level] as number);
+      if (level > 0) expect(leaves).toBeGreaterThan(order(grass)[level - 1] as number);
+    });
+    expect(Math.max(...order(grass))).toBeLessThan(0);
+  });
+
   it("draws the ground shade once, and again only for a new sun or a new leaf shape", () => {
     const look = { ...foliageLook(), version: 0 };
     const foliage = new LeafFoliage3D({
