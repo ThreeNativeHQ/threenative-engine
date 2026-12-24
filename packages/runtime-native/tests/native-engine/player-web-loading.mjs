@@ -31,7 +31,12 @@ const outfile = resolve(work, "game.js");
 const run = (assets) => spawnSync(resolve(executable), ["--check-game", outfile], { encoding: "utf8",
   env: { ...process.env, SDL_AUDIO_DRIVER: "dummy", TN_NATIVE_ASSET_PACKAGE: assets } });
 
+// Vite's three ways to name a file beside a module. The player has no such file, so the bundle carries it.
+await writeFile(resolve(work, "beside.bin"), "beside-bytes");
+await writeFile(resolve(work, "beside.html"), "<p>beside</p>");
 await writeFile(entry, `
+import besideUrl from "./beside.bin?url";
+import besideText from "./beside.html?raw";
 import ${JSON.stringify(resolve(native, "src/engine/player/core-host.mjs"))};
 import { AnimationClip, Bone, Group, Mesh, Object3D, PerspectiveCamera, Scene } from "three";
 const check = (value, name) => { if (!value) throw Error("WEB_LOADING_CHECK: " + name); };
@@ -42,6 +47,27 @@ globalThis.tn.__booting = true;
   check(await text("models/gun.glb") === "glTF-bytes", "fetch reads a model entry's file");
   check(await text("models/../shared/images/a.jpg") === "jpeg-bytes", "fetch resolves a parent folder");
   check(await text("/../shared/./images/a.jpg") === "jpeg-bytes", "a parent of the root is the root");
+
+  check(await text(besideUrl) === "beside-bytes", "?url names a file beside the module");
+  check(await text((await import("./beside.bin?url")).default) === "beside-bytes", "a lazy ?url");
+  check(await text(new URL("./beside.bin", import.meta.url).href) === "beside-bytes", "new URL(file, import.meta.url)");
+  check(besideText === "<p>beside</p>", "?raw is the file's text");
+
+  check(atob("dG4=") === "tn" && btoa("tn") === "dG4=", "atob and btoa");
+  let malformed;
+  try { atob("d"); } catch (error) { malformed = error; }
+  check(malformed, "atob refuses malformed text");
+  const audio = new AudioContext();
+  const shelf = new BiquadFilterNode(audio, { type: "highshelf", frequency: 1200, gain: 4 });
+  check(shelf.type === "highshelf" && shelf.frequency.value === 1200 && shelf.gain.value === 4, "new BiquadFilterNode");
+  const limiter = new DynamicsCompressorNode(audio, { threshold: -8, knee: 0, ratio: 20, attack: 0.002, release: 0.15 });
+  check(limiter.threshold.value === -8 && limiter.ratio.value === 20, "new DynamicsCompressorNode");
+  const gain = new GainNode(audio, { gain: 0.5 });
+  check(gain.gain.value === 0.5 && new GainNode(audio).gain.value === 1, "new GainNode");
+  gain.connect(shelf).connect(limiter).connect(audio.destination);
+  let refusedType;
+  try { shelf.type = "notch"; } catch (error) { refusedType = error; }
+  check(refusedType instanceof RangeError && shelf.type === "highshelf", "a filter type that does not filter is refused");
 
   const root = new Group(), mesh = new Mesh(), bone = new Bone(), plain = new Object3D();
   root.add(mesh, bone, plain);
