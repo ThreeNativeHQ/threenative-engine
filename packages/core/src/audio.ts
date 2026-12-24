@@ -791,7 +791,7 @@ export class AudioBus {
       if (this.#fading.delete(entry)) this.#retire(entry);
     };
     source.stop(now + CUT_SECONDS);
-    voice.isPlaying = false;
+    (voice as { isPlaying: boolean }).isPlaying = false;
   }
 
   /** A voice that ran out on its own: out of the graph, back on the free list. */
