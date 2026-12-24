@@ -4361,12 +4361,10 @@ void stablePassesMatchDirect() {
         camera.updateMatrixWorld(true);
         casters[2]->position.set(0, k ? 0.9 : 0.4, 0);
     };
-    const auto frames = [&](bool stable) {
-        Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
+    const auto frames = [&](RenderFeatures features) {
+        Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events, features);
         renderer.setSize(200, 150);
-        renderer.setStablePasses(stable);
-        renderer.setStableRows(stable);
-        RenderDatabase database;
+        RenderDatabase database(features);
         database.shadowMapEnabled = true;
         database.batching = false;
         std::vector<std::vector<uint8_t>> pixels;
@@ -4379,8 +4377,9 @@ void stablePassesMatchDirect() {
         }
         return std::pair{pixels, stats};
     };
-    const auto [direct, directStats] = frames(false);
-    const auto [stable, stableStats] = frames(true);
+    const auto [direct, directStats] = frames({.stablePasses = false});
+    const auto [stable, stableStats] = frames({.stableRows = true});
+    const auto [web, webStats] = frames(RenderFeatures::web());
     std::size_t differ = 0, covered = 0;
     for (std::size_t f = 0; f < direct.size(); ++f) {
         CHECK(direct[f].size() == stable[f].size() && !direct[f].empty());
@@ -4402,6 +4401,10 @@ void stablePassesMatchDirect() {
     }
     CHECK(stableStats[0].shadowRecorded == stableStats[0].shadowDraws);
     CHECK(stableStats[1].shadowRecorded == 0 && stableStats[2].shadowRecorded == 0);
+    // The web host replays its shadow passes too: a moved caster records nothing, and no pixel changes.
+    CHECK(web == direct);
+    CHECK(webStats[0].shadowRecorded == directStats[0].shadowDraws && webStats[1].shadowRecorded == 0);
+    CHECK(webStats[1].shadowDraws == directStats[1].shadowDraws && webStats[1].shadowDraws >= 5);
 }
 
 // PRD-754: a camera that turns in place culls meshes in and out of view, batched and unbatched. Once each draw has
