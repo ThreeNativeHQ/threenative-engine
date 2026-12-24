@@ -99,7 +99,7 @@ gap, so a kernel that two games repeat becomes an engine built-in.
 - [ ] AC-5 [local]: A cold agent with only a scaffolded kit and a brief that needs a large flock finds the capability, writes a kernel and gets a green playtest without a hint. proof: one `pnpm sandbox` run, with the search call and the `.cpp` file named in the PR
 - [x] AC-6 [local]: A wrong function or buffer name on a kernel fails `tsc`. proof: `pnpm exec vitest run packages/create-threenative/__tests__/kernels.spec.ts` — TS2551 on a wrong name and TS2554 on a missing argument, 2026-12-23
 - [x] AC-7 [local]: The same example runs 300 frames on the Linux desktop V8 host with the kernel active. proof: `pnpm --filter game-kernels playtest:desktop` — 300 frames, exit 0, 2026-12-23, published 0.3.44 player, software Vulkan (`--allow-software`)
-- [x] AC-8 [local]: The same example runs on the Android V8 emulator with the kernel active. proof: `pnpm --filter game-kernels playtest:android` — 300 frames, exit 0, 8,000 agents, 2026-12-23, API 35 x86_64, published 0.3.44 runtime, software GPU
+- [x] AC-8 [local]: The same example runs on the Android V8 emulator with the kernel active. proof: `pnpm --filter game-kernels playtest:android` — 300 frames, exit 0, 8,000 agents, 2026-12-23, API 35 x86_64, published 0.3.44 runtime, software GPU. The JavaScript form passed the same run in the same app
 
 ## Blocked on
 
