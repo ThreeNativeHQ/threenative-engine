@@ -159,4 +159,31 @@ export const TOOLING_MANIFEST_ENTRIES: readonly ICapabilityManifestEntry[] = [
       "Persistent solved contacts of one collider against a candidate set, written into a Float32Array.",
     symbol: "readContacts",
   }),
+  tool({
+    constraints: [
+      "Search for a built-in first, and measure the TypeScript version: a kernel pays only for a hot loop over hundreds of items or more.",
+      "Needs `pnpm add -D @yowasp/clang@22.0.0-git20695-13` in the game; the build stops with TN_KERNEL_TOOLCHAIN_MISSING without it.",
+      "Runs on web, desktop, Android and iOS. iOS has no WebAssembly, so the kernel becomes plain JavaScript there: same results, no speed gain, and the build needs `pnpm add -D binaryen@134.0.0`.",
+      "Copy whole arrays and call once per tick; a kernel owns its memory and cannot see scene objects.",
+      "Read `kernel.buffer` again after each call; a kept view is empty after the kernel's memory grows.",
+      "GPU-only results belong in TSL compute (ComputeDrivenRegistry), and a kernel never decides how something looks.",
+      "Guide with a complete example: node_modules/create-threenative/agent-docs/references/cpp-kernels.md.",
+    ],
+    example:
+      'import flock from "./kernels/flock.cpp"; // #include <tn_kernel.h>, TN_BUFFER(float, agents, 4 * 8192), TN_EXPORT(void, tick)(int count, float dt)\nflock.tick(count, dt);',
+    importPath: "src/kernels.ts",
+    packageName: "create-threenative",
+    signature: 'import kernel from "./kernels/<name>.cpp"',
+    situations: [
+      "write custom C++ for a hot loop the engine has no built-in for",
+      "a JavaScript loop over thousands of agents is too slow",
+      "simulate a flock, swarm or boids of thousands of agents on the CPU",
+      "run a custom numeric solver over large arrays every tick",
+      "speed up a heavy per-frame CPU simulation with native code",
+      "compile game-owned C++ to WebAssembly",
+    ],
+    summary:
+      "Import a C++ file from the game: the build compiles it to WebAssembly and gives its functions and typed-array buffers.",
+    symbol: "C++ kernel",
+  }),
 ];

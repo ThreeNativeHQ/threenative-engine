@@ -201,6 +201,8 @@ __pycache__/
 # scaffolded project uses. The compiled GLB, manifest and receipt are build output; only the
 # authored `assets/hull.glb` source is tracked.
 examples/auto-lod/public/
+# Written by the native builds of a game with no assets of its own.
+examples/game-kernels/public/
 
 # `examples/meadow` bakes its five plants before `dev` and `build`; the shared library holds the published ones.
 examples/meadow/public/

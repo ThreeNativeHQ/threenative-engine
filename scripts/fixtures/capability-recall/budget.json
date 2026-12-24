@@ -1,5 +1,5 @@
 {
-  "recallAtK": 0.9657142857142857,
+  "recallAtK": 0.9664804469273743,
   "recalledRows": [
     "brief.endless-runner.1",
     "brief.endless-runner.2",
@@ -169,10 +169,14 @@
     "request.bare-tree-without-leaves",
     "request.mushrooms",
     "request.jolt-the-screen",
-    "vfx.turbo-flame"
+    "vfx.turbo-flame",
+    "kernel.slow-loop",
+    "kernel.boids",
+    "kernel.cpp",
+    "kernel.solver"
   ],
   "rejectHits": 10,
-  "rowCount": 175,
+  "rowCount": 179,
   "rowIds": [
     "brief.endless-runner.1",
     "brief.endless-runner.2",
@@ -348,10 +352,14 @@
     "request.bare-tree-without-leaves",
     "request.mushrooms",
     "request.jolt-the-screen",
-    "vfx.turbo-flame"
+    "vfx.turbo-flame",
+    "kernel.slow-loop",
+    "kernel.boids",
+    "kernel.cpp",
+    "kernel.solver"
   ],
   "version": 1,
-  "zeroResultRate": 0.022857142857142857,
+  "zeroResultRate": 0.0223463687150838,
   "unresolvedResultRate": 0,
   "notOwnedRows": {
     "request.inventory-system": "inventory",

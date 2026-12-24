@@ -47,6 +47,7 @@ import {
 import { BUILD_REPORT_SUFFIX, measureTreeBytes, writeBuildReport } from "./buildReport.js";
 import { writeCompressionSidecars } from "./compress.js";
 import { type IResolvedThreeNativeConfig, loadConfig } from "./config.js";
+import { KERNEL_FORM_VARIABLE } from "./kernels.js";
 import {
   type INativeCssFinding,
   describeNativeCssFindings,
@@ -91,9 +92,14 @@ function packageRoot(cwd: string, packageName: string): string {
   }
 }
 
-async function run(command: string, args: readonly string[], cwd: string): Promise<void> {
+async function run(
+  command: string,
+  args: readonly string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<void> {
   await new Promise<void>((resolve, reject) => {
-    const child = spawn(command, [...args], { cwd, stdio: "inherit" });
+    const child = spawn(command, [...args], { cwd, env, stdio: "inherit" });
     child.once("error", reject);
     child.once("exit", (code) => {
       if (code === 0) resolve();
@@ -1519,6 +1525,8 @@ async function bundleNative(
         : []),
     ],
     cwd,
+    // An engine without WebAssembly gets the game's C++ kernels as JavaScript (PRD-1029).
+    { ...process.env, [KERNEL_FORM_VARIABLE]: nativeBackend ? "js" : "wasm" },
   );
   return output;
 }

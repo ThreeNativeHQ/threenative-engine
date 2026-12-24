@@ -1449,6 +1449,38 @@
       "source": "template:kart#This kit",
       "expect": ["createJetFlame"],
       "reject": []
+    },
+    {
+      "id": "kernel.slow-loop",
+      "query": "My update loop over 5000 agents takes 9 ms in JavaScript and there is no built-in for it.",
+      "scope": "mechanic",
+      "source": "template:starter#This kit",
+      "expect": ["C++ kernel"],
+      "reject": []
+    },
+    {
+      "id": "kernel.boids",
+      "query": "Simulate a flock of thousands of boids with separation, alignment and cohesion.",
+      "scope": "mechanic",
+      "source": "template:starter#This kit",
+      "expect": ["C++ kernel"],
+      "reject": []
+    },
+    {
+      "id": "kernel.cpp",
+      "query": "Can I write my own C++ code for this game?",
+      "scope": "mechanic",
+      "source": "template:starter#This kit",
+      "expect": ["C++ kernel"],
+      "reject": []
+    },
+    {
+      "id": "kernel.solver",
+      "query": "Run a custom grid solver over large float arrays every tick.",
+      "scope": "mechanic",
+      "source": "template:starter#This kit",
+      "expect": ["C++ kernel"],
+      "reject": []
     }
   ]
 }
