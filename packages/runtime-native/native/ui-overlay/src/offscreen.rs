@@ -457,8 +457,14 @@ fn web_thread(
     // See the module comment: accelerated compositing aborts the process on an offscreen window.
     settings.set_hardware_acceleration_policy(webkit2gtk::HardwareAccelerationPolicy::Never);
 
+    // The page is the player's own program, so its sound waits for no gesture, as wry's own views do.
+    let policies = webkit2gtk::WebsitePolicies::builder()
+        .autoplay(webkit2gtk::AutoplayPolicy::Allow)
+        .build();
+
     let view = webkit2gtk::WebView::builder()
         .web_context(&context)
+        .website_policies(&policies)
         .user_content_manager(&content_manager)
         .settings(&settings)
         .build();
@@ -578,7 +584,8 @@ fn serve(root: &Path, request: &webkit2gtk::URISchemeRequest) {
 /// it is a broken one.
 ///
 /// It reports whether the page holds the keyboard through the private `tnKeyFocus` channel, which
-/// is what lets the host forward keys to a focused control and leave every other key to the game.
+/// is what lets the host forward keys to a focused control, or to a menu that set `data-tn-keyboard`
+/// on its root element, and leave every other key to the game.
 const NATIVE_SELECT_SCRIPT: &str = r#"
 (function () {
   var host = window.tnHost
@@ -593,7 +600,8 @@ const NATIVE_SELECT_SCRIPT: &str = r#"
 
   function reportKeyFocus() {
     var active = document.activeElement;
-    var holds = !!active && (active.isContentEditable
+    var holds = document.documentElement.hasAttribute('data-tn-keyboard')
+      || !!active && (active.isContentEditable
       || active.tagName === 'INPUT' || active.tagName === 'TEXTAREA'
       || active.tagName === 'SELECT' || active.hasAttribute('data-tn-native-select'));
     var handlers = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.tnKeyFocus;
@@ -711,6 +719,9 @@ const NATIVE_SELECT_SCRIPT: &str = r#"
     }
   }, true);
 
+  // A menu asks for every key with <html data-tn-keyboard>, focused control or not.
+  new MutationObserver(reportKeyFocus).observe(document, { subtree: true, attributeFilter: ['data-tn-keyboard'] });
+  document.addEventListener('DOMContentLoaded', reportKeyFocus);
   document.addEventListener('focusin', reportKeyFocus, true);
   document.addEventListener('focusout', reportKeyFocus, true);
 })();
