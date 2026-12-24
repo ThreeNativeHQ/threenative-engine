@@ -101,20 +101,77 @@ treats a missing `x-threenative-backend: 1` header, a 404, a network error or a 
 ## Full host
 
 `@threenative/backend/full` is the client for the ThreeNative Backend full host (`threenative-mmorpg`,
-to be renamed `threenative-backend`): accounts, characters, social, chat, store, notifications and
-world sessions. A light-host game never imports it, so it downloads none of it. It needs
-`@threenative/core` (optional peer) for the gateway transport.
+to be renamed `threenative-backend`): accounts, matches, rooms, friends, leaderboards, store,
+notifications, and the characters and world of an MMO. A light-host game never imports it, so it
+downloads none of it. It needs `@threenative/core` (optional peer) for the gateway transport.
+
+### From guest login to a match
 
 ```ts
-import { MmoError, createMmoClient } from "@threenative/backend/full";
+import { type MatchSeat, createBackendClient } from "@threenative/backend/full";
 
-const client = createMmoClient({ apiUrl, gatewayUrl });
-await client.auth.login(email, password);
-const session = await client.join((await client.characters.list())[0].id);
+const client = createBackendClient({ apiUrl, gatewayUrl });
+const session = client.session();
+let playing: MatchSeat | null = null;
+
+session.subscribe(() => {
+  const { phase, match, error, profile } = session.getState();
+  showScreen(phase, profile?.balances); // signedOut, lobby, room, queued, starting or match
+  if (error !== null) showError(error.request, error.code);
+  const seat = match?.seat ?? null;
+  if (seat === null || seat === playing) return;
+  playing = seat;
+  // The match connection is the game's own.
+  connectToMatch(seat.endpoint, seat.token, {
+    onEnd: () => session.matchEnded(seat),
+    onLost: () => session.matchEnded(seat, "server_lost"),
+  });
+});
+
+// A new guest, or the stored login with its running match after a page reload.
+await session.guest("tn_web");
+if (session.getState().phase === "lobby") session.quickPlay("arena", "na");
 ```
 
-A full-host call that reaches the light host throws `MmoError` with code `TN_BACKEND_UNSUPPORTED`
-and the method and path in the message.
+`register`, `loginWithEmail` and `loginWithProvider` log in with an account. `queue`, `quickPlay`,
+`joinMatch`, and `createRoom` or `joinRoom` with `startRoom` all lead through
+`starting` to `match`. No session call rejects: read `getState().error`, whose `code` is the server's
+(`not_eligible`, `servers_full`, `denied` for a banned account) or `timeout`, `offline` or `network`.
+Each step has a time limit, a lost lobby reconnects with a growing delay, and a late reply of an older
+login or match is dropped. `getState().lobby` is the open `Lobby` for friends (`lobby.social`), party
+calls and chat. After a match, `room.inMatch` stays true until the host settled it: then the room can
+start again.
+
+### Login storage and refresh
+
+`createBackendClient({ storage })` takes `"shared"` (default: one login for all tabs, `localStorage`),
+`"tab"` (one login per tab, for example two test players), `"memory"`, or the game's own `TokenStorage`,
+which keeps the login JWT only. The client refreshes the 24-hour login before a call needs it. The
+server takes each refresh token once, so one tab at a time refreshes and the others use its result.
+Use `await client.auth.freshToken()` for your own calls: `loginToken` can be expired. With `"shared"`,
+the tab that opened its lobby last gets the pushes.
+
+A guest has no other credential than the stored login. `session.guest()` continues a stored login before
+it makes a new guest, `client.auth.upgrade(email, password)` makes the account permanent, and `logout()`
+ends a guest for good. A refresh whose reply is lost on the way also ends the login.
+
+Two tabs that open a game at once get the same guest. A call that waits while another tab logs out or
+changes the account rejects with `superseded`, so it is not sent for another player.
+
+### Single calls
+
+```ts
+await client.profile.rename("Ann");
+await client.matches.list({ mode: "arena" }); // the server list, for session.joinMatch(id)
+const { entries, you } = await client.leaderboards.get("weekly_wins");
+
+const world = await client.join((await client.characters.list())[0].id); // an MMO character
+```
+
+A failed call throws `BackendFullError` with the server's `code`. A full-host call that reaches the
+light host has the code `TN_BACKEND_UNSUPPORTED`, with the method and path in the message.
+`createMmoClient`, `MmoClient`, `MmoClientOptions` and `MmoError` are deprecated aliases for one minor
+version. `createMmoClient` still keeps the login in memory when it gets no `storage`.
 
 ## Server
 

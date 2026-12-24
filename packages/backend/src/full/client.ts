@@ -1,31 +1,43 @@
-// `createMmoClient`: the one object a game needs for the account, the
-// character list, the joined world session (PRD-080) and the lobby session
-// without a character (PRD-015).
+// `createBackendClient`: the one object a game needs for the account, the
+// character list, the joined world session (PRD-080), the lobby session
+// without a character (PRD-015) and the login-to-match session (PRD-132).
 
 import { Auction } from "./api/auction.js";
 import { Notifications } from "./api/notifications.js";
+import { Leaderboards, Matches, Profile } from "./api/player.js";
 import { Store } from "./api/store.js";
-import { Auth, type TokenStorage } from "./auth.js";
+import { Auth, type LoginStorage } from "./auth.js";
 import { Characters, type JoinWait } from "./characters.js";
-import { MmoError, transportError } from "./errors.js";
+import { BackendFullError, transportError } from "./errors.js";
 import { Lobby } from "./lobby.js";
+import { userIdOf } from "./login-store.js";
+import { PlayerSession } from "./session-flow.js";
 import { APPLICATION_PROTOCOL, MMO_CHANNELS, Session } from "./session.js";
 import { type TransportMode, connectTransport } from "./transport/select.js";
 
-export interface MmoClientOptions {
+export interface BackendClientOptions {
   /** Base URL of the HTTP API, for example `http://localhost:8080`. */
   apiUrl: string;
   /** WebTransport URL of the gateway, for example `https://localhost:4433/`. */
   gatewayUrl: string;
-  /** Optional persistence for the login JWT; memory only without it. */
-  storage?: TokenStorage;
+  /**
+   * `shared` (default) keeps one login for all tabs, `tab` one login per tab, for
+   * example two test players, and `memory` none after a reload. A game's own
+   * `TokenStorage` keeps the login JWT only, so that login ends after 24 hours.
+   */
+  storage?: LoginStorage;
   /** `auto` (default), `webtransport` or `websocket` (PRD-011). */
   transport?: TransportMode;
 }
 
-export interface MmoClient {
+export interface BackendClient {
   readonly auth: Auth;
   readonly characters: Characters;
+  /** Display name and balances of the player. */
+  readonly profile: Profile;
+  /** The server list and the player's running match. */
+  readonly matches: Matches;
+  readonly leaderboards: Leaderboards;
   /** Notification devices and preferences (PRD-062). */
   readonly notifications: Notifications;
   /** Auction house HTTP API (PRD-052, PRD-088). */
@@ -39,28 +51,41 @@ export interface MmoClient {
   join(characterId: string, wait?: JoinWait): Promise<Session>;
   /**
    * Opens a lobby session with the stored login JWT and no character: chat
-   * plus `lobby.matchmaking` (party, queue, ready check, draft) (PRD-015).
+   * plus `lobby.matchmaking` (party, queue, rooms, quick play, picks) and
+   * `lobby.social` (friends) (PRD-015). `session()` opens and reopens it for you.
    */
   lobby(): Promise<Lobby>;
+  /** The one state machine of this client, from login to lobby to match and back (PRD-132). */
+  session(): PlayerSession;
 }
 
+/** @deprecated Use `BackendClientOptions`. */
+export type MmoClientOptions = BackendClientOptions;
+/** @deprecated Use `BackendClient`. */
+export type MmoClient = BackendClient;
+
 /**
- * Creates the full-host client: account, characters, store, the joined world session and the lobby.
+ * Creates the full-host client: guest and email accounts, the session from login to match, rooms,
+ * quick play, the server list, leaderboards, and the characters and world of an MMO.
  *
- * @situation connect a game to the ThreeNative Backend full host for accounts, characters and world sessions
+ * @situation connect a game to the ThreeNative Backend full host for accounts, matches or world sessions
  * @requires npm i @threenative/backend
- * @example const client = createMmoClient({ apiUrl, gatewayUrl });
+ * @example const session = createBackendClient({ apiUrl, gatewayUrl }).session();
  */
-export function createMmoClient(options: MmoClientOptions): MmoClient {
+export function createBackendClient(options: BackendClientOptions): BackendClient {
   const apiUrl = options.apiUrl.replace(/\/+$/, "");
-  const auth = new Auth(apiUrl, options.storage);
+  const auth = new Auth(apiUrl, options.storage ?? "shared");
   const characters = new Characters(apiUrl, auth);
   const notifications = new Notifications(apiUrl, auth);
   const auction = new Auction(apiUrl, auth);
   const store = new Store(apiUrl, auth);
-  return {
+  let session: PlayerSession | undefined;
+  const client: BackendClient = {
     auth,
     characters,
+    profile: new Profile(apiUrl, auth),
+    matches: new Matches(apiUrl, auth),
+    leaderboards: new Leaderboards(apiUrl, auth),
     notifications,
     auction,
     store,
@@ -85,9 +110,9 @@ export function createMmoClient(options: MmoClientOptions): MmoClient {
       });
     },
     async lobby(): Promise<Lobby> {
-      const credential = auth.loginToken;
+      const credential = await auth.freshToken();
       if (credential === null) {
-        throw new MmoError("unauthorized", "log in before opening the lobby");
+        throw new BackendFullError("unauthorized", "log in before opening the lobby");
       }
       const connection = await connectTransport(options.gatewayUrl, {
         applicationProtocol: APPLICATION_PROTOCOL,
@@ -97,7 +122,24 @@ export function createMmoClient(options: MmoClientOptions): MmoClient {
       }).catch((error: unknown) => {
         throw transportError(error);
       });
-      return new Lobby(connection);
+      return new Lobby(connection, userIdOf(credential));
+    },
+    session(): PlayerSession {
+      session ??= new PlayerSession(client);
+      return session;
     },
   };
+  return client;
+}
+
+/**
+ * The old name of `createBackendClient`; without `storage` it keeps the login in memory only.
+ *
+ * @deprecated Use `createBackendClient`, which keeps the login after a reload by default.
+ * @situation keep a game compiling that still imports the old name createMmoClient
+ * @requires npm i @threenative/backend
+ * @example const client = createMmoClient({ apiUrl, gatewayUrl });
+ */
+export function createMmoClient(options: BackendClientOptions): BackendClient {
+  return createBackendClient({ ...options, storage: options.storage ?? "memory" });
 }
