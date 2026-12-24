@@ -70,6 +70,7 @@ const runnerAttached = () => globalThis.TN_PLAYTEST_ENDPOINT !== undefined;
 // A window the person resized reaches core's viewport (camera aspect) before the next frame draws.
 const resizeCallbacks = new Set();
 let lastSize = "";
+let soundsDue = false;
 globalThis.tn.onFrame((frameMs) => {
   const { width, height } = surface();
   const size = `${width}x${height}`;
@@ -84,6 +85,9 @@ globalThis.tn.onFrame((frameMs) => {
   // Keep both on one clock so a capture cannot move the next timestamp backwards.
   const timestamp = runnerAttached() ? globalThis.performance.now() : frameMs;
   for (const callback of pending) callback(timestamp);
+  // Each voice reads its world matrix, so a catch-up frame pushes the poses once, not once per tick.
+  if (soundsDue) audio.updateAudio();
+  soundsDue = false;
 });
 
 // A person's input from the player's window (SDL through the legacy host's DOM translation), as the events
@@ -198,7 +202,7 @@ globalThis.tn.onUpdate((dt) => {
       try { void bridge.advance(1, { render: false }); } finally { globalThis.__tnGameSpan?.(GAME_SPANS.playtest, 1); }
     }
   }
-  audio.updateAudio();
+  soundsDue = true;
 });
 
 const readSize = () => {
