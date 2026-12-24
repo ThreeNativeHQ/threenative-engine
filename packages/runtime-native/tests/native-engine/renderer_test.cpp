@@ -3286,6 +3286,74 @@ void alphaHashCoverage() {
     }
 }
 
+// A masked caster behind the camera casts into the view but has no main draw, so only the shadow pass loads its texture.
+// That upload drops every bind group. It came after the visible draws chose theirs, so they drew with released handles:
+// a web page lost its device when streamed trees arrived (TN_WASM_RENDERER_LOST).
+void lateShadowTextureKeepsGroups() {
+    mystral::webgpu::Context context;
+    const bool initialized = context.initializeHeadless();
+    CHECK(initialized);
+    if (!initialized) return;
+    EventQueue events;
+    Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
+    renderer.setSize(64, 64);
+    renderer.setPresentationRevealed(true);  // a revealed scene spreads its uploads, and publishes each one late
+    const auto texel = [](std::vector<uint8_t> rgba) {
+        auto map = std::make_shared<DataTexture>();
+        map->width = map->height = 1;
+        map->generateMipmaps = false;
+        map->minFilter = map->magFilter = static_cast<uint16_t>(TextureFilter::Nearest);
+        map->data = std::move(rgba);
+        map->needsUpdate();
+        return map;
+    };
+    Scene scene;
+    PerspectiveCamera camera(50, 1, 0.1, 100);
+    camera.position.set(0, 1, 6);
+    camera.updateProjectionMatrix();
+    auto groundMaterial = std::make_shared<Material>(MaterialType::Standard);
+    groundMaterial->maps["map"] = texel({200, 60, 30, 255});
+    auto ground = std::make_shared<Mesh>(makePlaneGeometry(20, 20), groundMaterial);
+    ground->rotation.x = -kPi / 2;
+    ground->setReceiveShadow(true);
+    auto leaves = std::make_shared<Material>(MaterialType::Standard);
+    leaves->alphaTest = 0.5;
+    leaves->maps["map"] = texel({40, 90, 30, 255});
+    auto tree = std::make_shared<Mesh>(makeBoxGeometry(1, 1, 1), leaves);
+    tree->position.set(0, 2, 8);
+    tree->setCastShadow(true);
+    tree->setVisible(false);
+    DirectionalLight light(Color(1, 1, 1), 3);
+    light.position.set(0, 10, 12);
+    light.setCastShadow(true);
+    light.shadow.mapSize.set(256, 256);
+    scene.add(*ground);
+    scene.add(*tree);
+    scene.add(light);
+    scene.add(*light.target);
+    RenderDatabase database;
+    database.shadowMapEnabled = true;
+    for (int frame = 0; frame < 3; ++frame) database.render(renderer, scene, camera, {0, 0, 0, 1});
+    const uint64_t before = renderer.currentGroupEpoch();
+    uint32_t shadowDraws = 0;  // a still caster is drawn once, then its map is kept
+    tree->setVisible(true);
+    bool refused = false;
+    try {
+        for (int frame = 0; frame < 3; ++frame) {
+            database.render(renderer, scene, camera, {0, 0, 0, 1});
+            shadowDraws += renderer.lastFrame().shadowDraws;
+            std::fprintf(stderr, "late shadow texture frame %d: %u shadow draws\n", frame, renderer.lastFrame().shadowDraws);
+        }
+    } catch (const std::logic_error& error) {
+        std::fprintf(stderr, "%s\n", error.what());
+        refused = true;
+    }
+    CHECK(!refused);
+    CHECK(renderer.currentGroupEpoch() != before);              // the caster's texture did drop the groups
+    CHECK(refused || shadowDraws > 0);                          // and the caster is in the shadow pass
+    CHECK(read(renderer, events).size() == 64 * 64 * 4);
+}
+
 void alphaHashShadowCoverage() {
     mystral::webgpu::Context context;
     const bool initialized = context.initializeHeadless();
@@ -5688,6 +5756,7 @@ TN_TEST_MAIN({"history_depth_rows", historyDepthRows}, {"raw_target_scene_only",
              {"alpha_to_coverage_prepass", alphaToCoveragePrepass},
              {"alpha_hash_coverage", alphaHashCoverage},
              {"alpha_hash_shadow_coverage", alphaHashShadowCoverage},
+             {"late_shadow_texture_keeps_groups", lateShadowTextureKeepsGroups},
              {"mipmaps_share_one_submit", mipmapsShareOneSubmit},
              {"indirect_record", indirectRecord},
              {"draw_range_updates_pixels", drawRangeUpdatesPixels},

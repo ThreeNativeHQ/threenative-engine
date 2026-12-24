@@ -214,7 +214,8 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_shared_view_uniforms=shared_view_uniforms
         native_engine_shadow_batch_lod_rungs=shadow_batch_lod_rungs
         native_engine_geometry_cache_quick_slots=geometry_cache_quick_slots
-        native_engine_velocity_and_shadow_group_caches=velocity_and_shadow_group_caches)
+        native_engine_velocity_and_shadow_group_caches=velocity_and_shadow_group_caches
+        native_engine_late_shadow_texture_keeps_groups=late_shadow_texture_keeps_groups)
     target_link_libraries(tn-native-engine-renderer-test PRIVATE tn_engine_renderer tn_host_services)
     # PRD-867: a KTX2 model's texture uploads as BC7 levels and draws; a device without the feature refuses it.
     # An ETC2-only device (an ARM Chromebook) uploads three's RGB_ETC2 in its own 8-byte blocks.
