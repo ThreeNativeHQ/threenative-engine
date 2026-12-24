@@ -131,7 +131,8 @@ await session.guest("tn_web");
 if (session.getState().phase === "lobby") session.quickPlay("arena", "na");
 ```
 
-`queue`, `quickPlay`, `joinMatch`, and `createRoom` or `joinRoom` with `startRoom` all lead through
+`register`, `loginWithEmail` and `loginWithProvider` log in with an account. `queue`, `quickPlay`,
+`joinMatch`, and `createRoom` or `joinRoom` with `startRoom` all lead through
 `starting` to `match`. No session call rejects: read `getState().error`, whose `code` is the server's
 (`not_eligible`, `servers_full`, `denied` for a banned account) or `timeout`, `offline` or `network`.
 Each step has a time limit, a lost lobby reconnects with a growing delay, and a late reply of an older

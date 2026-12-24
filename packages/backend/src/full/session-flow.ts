@@ -11,7 +11,7 @@ import type {
   RoomView,
 } from "./api/matchmaking.js";
 import type { MatchSeat, PlayerProfile } from "./api/player.js";
-import type { ClientRuntime } from "./auth.js";
+import type { ClientRuntime, FederatedProvider } from "./auth.js";
 import type { BackendClient } from "./client.js";
 import { BackendFullError } from "./errors.js";
 import { HTTP_TIMEOUT_MS, withTimeout } from "./http.js";
@@ -158,6 +158,7 @@ export class PlayerSession {
   private direct = false;
   /** Balances pushed while a profile request runs: the reply can be older. */
   private pushedBalances: Record<string, number> = {};
+  private profileReads = 0;
   private finishRequest: (() => void) | undefined;
   private retryTimer: Timer;
   private startTimer: Timer;
@@ -199,21 +200,39 @@ export class PlayerSession {
     return this.signIn(() => this.client.auth.login(email, password, clientRuntime));
   }
 
-  /**
-   * Runs any login of `client.auth`, for example register and login, or a provider login.
-   * Each call of `client.auth` has a time limit; `logout()` cancels your own steps between them.
-   */
-  async signIn(action: () => Promise<unknown>): Promise<void> {
+  /** Creates an email account and logs in. */
+  register(email: string, password: string, clientRuntime?: ClientRuntime): Promise<void> {
+    const { auth } = this.client;
+    return this.signIn(
+      () => auth.register(email, password),
+      () => auth.login(email, password, clientRuntime),
+    );
+  }
+
+  /** Logs in with the credential of a provider; the first login creates the account. */
+  loginWithProvider(
+    provider: FederatedProvider,
+    token: string,
+    clientRuntime?: ClientRuntime,
+  ): Promise<void> {
+    return this.signIn(() => this.client.auth.loginFederated(provider, token, clientRuntime));
+  }
+
+  /** Each step is one call of `auth`, which has a time limit. A logout stops the next step. */
+  private async signIn(...steps: (() => Promise<unknown>)[]): Promise<void> {
     if (this.state.pending !== null) return;
     const login = this.login;
     this.set({ pending: "login", error: null });
     try {
-      await action();
+      for (const step of steps) {
+        await step();
+        if (login !== this.login) return;
+      }
     } catch (error) {
       if (login === this.login) this.fail("login", codeOf(error), { pending: null });
       return;
     }
-    if (login === this.login) await this.enter();
+    await this.enter();
   }
 
   /** Reads name and balances again, for example after `client.profile.rename`. */
@@ -302,7 +321,7 @@ export class PlayerSession {
   matchEnded(seat: MatchSeat, code?: SessionErrorCode): void {
     const current = this.state.match?.seat;
     if (!current || keyOf(current) !== keyOf(seat)) return;
-    this.endMatch(seat.matchId, code === undefined ? {} : { error: { request: "match", code } });
+    this.endMatch(code === undefined ? {} : { error: { request: "match", code } });
   }
 
   // --- Entering and staying in the lobby ---
@@ -346,7 +365,8 @@ export class PlayerSession {
         return;
       }
       this.retry(login, attempt);
-      this.fail("lobby", code, { pending: null });
+      const { pending } = this.state;
+      this.fail("lobby", code, { pending: pending === "lobby" ? null : pending });
     }
   }
 
@@ -381,13 +401,19 @@ export class PlayerSession {
 
   private async readProfile(login: number): Promise<void> {
     const { auth, profile } = this.client;
-    this.pushedBalances = {};
-    const read = await profile.get().catch(async (error: unknown) => {
-      if (codeOf(error) !== "unauthorized") throw error;
-      // The login JWT was refused before its end: only the refresh token can tell why.
-      await auth.refresh();
-      return profile.get();
-    });
+    if (this.profileReads === 0) this.pushedBalances = {};
+    this.profileReads += 1;
+    const read = await profile
+      .get()
+      .catch(async (error: unknown) => {
+        if (codeOf(error) !== "unauthorized") throw error;
+        // The login JWT was refused before its end: only the refresh token can tell why.
+        await auth.refresh();
+        return profile.get();
+      })
+      .finally(() => {
+        if (login === this.login) this.profileReads -= 1;
+      });
     if (login !== this.login) return;
     this.set({
       userId: this.storedUser() || read.playerId,
@@ -403,7 +429,11 @@ export class PlayerSession {
     const mine = await this.client.matches.mine().catch(() => null);
     if (this.state.lobby !== lobby) return;
     this.rejoining = false;
-    const seat = mine ?? this.pushedSeat;
+    // The match can end while this question runs, also before the client knew its seat.
+    const over =
+      mine !== null && [keyOf(mine), seatKeyOf(mine.matchId, "")].includes(this.endedSeat);
+    const seat = over ? this.pushedSeat : (mine ?? this.pushedSeat);
+    this.pushedSeat = null;
     if (seat !== null) this.seated(seat);
   }
 
@@ -422,7 +452,7 @@ export class PlayerSession {
     on("queue", ({ queued, mode, region }) => {
       this.settle("QueueJoin", "QueueLeave");
       // A party leader can queue again while this player still looks at the last result.
-      if (queued) this.endMatch(undefined, { queue: { mode, region } });
+      if (queued) this.endMatch({ queue: { mode, region } });
       else this.set(this.direct ? {} : { queue: null });
     });
     on("room", (room) => this.roomChanged(room));
@@ -443,9 +473,13 @@ export class PlayerSession {
     });
     on("cancelled", ({ matchId, reason, requeued }) => {
       const { match, queue } = this.state;
-      if (matchId === this.endedMatch && match?.matchId !== matchId) return;
+      const held = this.pushedSeat?.matchId === matchId ? this.pushedSeat : null;
+      if (held !== null) this.pushedSeat = null;
+      const seat = held ?? (match?.matchId === matchId ? match.seat : null);
+      if (matchId === this.endedMatch && seat === null) return;
+      this.markEnded(matchId, seat);
       if (match !== null && match.matchId !== "" && match.matchId !== matchId) return;
-      this.endMatch(matchId, {
+      this.leaveMatch({
         queue: requeued ? queue : null,
         ...(reason !== "" && { error: { request: "match", code: reason } }),
       });
@@ -517,9 +551,12 @@ export class PlayerSession {
 
   private async startTimedOut(login: number): Promise<void> {
     const { lobby } = this.state;
-    if (lobby !== null) await this.rejoin(lobby);
+    const timer = this.startTimer;
+    if (lobby !== null && !this.rejoining) await this.rejoin(lobby);
     const { match } = this.state;
-    if (login !== this.login || match === null || match.seat !== null) return;
+    // News during the question started a new time limit, perhaps for the next match.
+    if (login !== this.login || timer !== this.startTimer) return;
+    if (match === null || match.seat !== null) return;
     // The match is not marked as ended: a seat that still comes is a real one.
     this.fail("match", "timeout", { match: null, queue: null });
   }
@@ -538,17 +575,21 @@ export class PlayerSession {
     });
   }
 
-  private endMatch(
-    matchId = this.state.match?.matchId ?? "",
-    patch: Partial<SessionState> = {},
-  ): void {
-    if (matchId !== "") {
-      const seat = this.state.match?.seat;
-      this.endedMatch = matchId;
-      this.endedSeat = seat ? keyOf(seat) : seatKeyOf(matchId, "");
-    }
+  private endMatch(patch: Partial<SessionState> = {}): void {
+    const { match } = this.state;
+    if (match !== null && match.matchId !== "") this.markEnded(match.matchId, match.seat);
+    this.leaveMatch(patch);
+  }
+
+  private leaveMatch(patch: Partial<SessionState>): void {
     clearTimeout(this.startTimer);
+    this.stopSeatWait();
     this.set({ match: null, queue: null, ...patch });
+  }
+
+  private markEnded(matchId: string, seat: MatchSeat | null): void {
+    this.endedMatch = matchId;
+    this.endedSeat = seat === null ? seatKeyOf(matchId, "") : keyOf(seat);
   }
 
   // --- Requests ---
@@ -643,6 +684,8 @@ export class PlayerSession {
     this.endedMatch = "";
     this.endedSeat = "";
     this.rejoining = false;
+    this.pushedSeat = null;
+    this.profileReads = 0;
     this.direct = false;
     this.state = { ...this.state, lobby: null };
     this.finishRequest?.();

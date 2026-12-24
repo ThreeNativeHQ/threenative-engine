@@ -145,6 +145,8 @@ class FakeServer {
       if (body.password !== "pw") return json(403, { code: "denied", message: "banned" });
       return json(200, this.logIn(body.email));
     }
+    if (path === "/register") return json(200, { user_id: body.email });
+    if (path === "/login/federated") return json(200, this.logIn(`${body.provider}-${body.token}`));
     if (path === "/refresh") {
       const user = this.refreshTokens.get(body.refresh_token);
       if (user === undefined) return json(401, { code: "unauthorized", message: "invalid" });
@@ -319,19 +321,48 @@ describe("session login (PRD-132 AC-2)", () => {
     expect(session.getState()).toMatchObject({ phase: "lobby", error: null });
   });
 
-  it("drops a game's own login step that ends after a logout", async () => {
+  it("registers and logs in, or logs in with a provider", async () => {
     const session = tab();
-    let end = (): void => {};
-    const gate = new Promise<void>((resolve) => {
-      end = resolve;
-    });
-    const step = session.signIn(() => gate);
-    session.logout();
-    end();
-    await step;
+    void session.register("ann@example.test", "pw");
     await settle();
-    expect(session.getState()).toMatchObject({ phase: "signedOut", error: null });
-    expect(server.calls).toEqual([]);
+    expect(session.getState()).toMatchObject({ phase: "lobby", userId: "ann@example.test" });
+    session.logout();
+    void session.loginWithProvider("steam", "ticket");
+    await settle();
+    expect(session.getState()).toMatchObject({ phase: "lobby", userId: "steam-ticket" });
+  });
+
+  it("does not log in after a registration that a logout or the time limit ended", async () => {
+    for (const late of [false, true]) {
+      const session = tab();
+      server.held.add("/register");
+      void session.register("ann@example.test", "pw");
+      await settle(late ? 10_000 : 30);
+      if (!late) session.logout();
+      server.release();
+      await settle();
+      expect(session.getState()).toMatchObject({
+        phase: "signedOut",
+        pending: null,
+        error: late ? { request: "login", code: "timeout" } : null,
+      });
+      expect(server.count("/login")).toBe(0);
+      expect(shared.items.size).toBe(0);
+    }
+  });
+
+  it("keeps a new login pending while the old lobby cannot reconnect", async () => {
+    const session = await guest();
+    server.held.add("/login");
+    void session.loginWithEmail("ann@example.test", "pw");
+    server.lobbyDown = true;
+    server.lobby.dropped = true;
+    await settle(2_000);
+    expect(session.getState()).toMatchObject({ pending: "login", error: { request: "lobby" } });
+    server.lobbyDown = false;
+    server.release();
+    await settle();
+    expect(session.getState()).toMatchObject({ phase: "lobby", userId: "ann@example.test" });
   });
 
   it("keeps the stored guest when the game asks for a guest again", async () => {
@@ -790,6 +821,94 @@ describe("session matches (PRD-132 AC-2)", () => {
     expect(session.getState()).toMatchObject({ phase: "match", match: { matchId: "m1" } });
   });
 
+  it("drops a seat that is cancelled while the rejoin question runs", async () => {
+    const token = (id: string) => `h.${base64({ reservation_id: id })}.s`;
+    // The host pushed the seat before its end or not, and the late reply still names it or not.
+    for (const pushed of [true, false]) {
+      for (const named of [true, false]) {
+        const session = await guest();
+        server.running = named ? { match_id: "m1", endpoint: "m1:1", token: token("r1") } : null;
+        server.held.add("/matches/mine");
+        server.lobby.dropped = true;
+        await settle(1_100);
+        if (pushed) server.lobby.push(MatchServerSchema, seat("m1", token("r1")));
+        server.lobby.push(MatchCancelledSchema, { matchId: "m1", reason: "server_lost" });
+        if (!named) server.lobby.push(MatchCancelledSchema, { matchId: "m0", reason: "" });
+        await settle();
+        server.release();
+        await settle();
+        expect(session.getState()).toMatchObject({
+          phase: "lobby",
+          match: null,
+          error: { request: "match", code: "server_lost" },
+        });
+        // A fresh seat in the same match is a new start.
+        server.lobby.push(MatchServerSchema, seat("m1", token("r2")));
+        await settle();
+        expect(session.getState().phase).toBe("match");
+        server.running = null;
+        session.logout();
+      }
+    }
+  });
+
+  it("uses a fresh seat that comes after the cancelled one during the rejoin", async () => {
+    const token = (id: string) => `h.${base64({ reservation_id: id })}.s`;
+    const session = await guest();
+    server.running = { match_id: "m1", endpoint: "m1:1", token: token("r1") };
+    server.held.add("/matches/mine");
+    server.lobby.dropped = true;
+    await settle(1_100);
+    server.lobby.push(MatchServerSchema, seat("m1", token("r1")));
+    server.lobby.push(MatchCancelledSchema, { matchId: "m1", reason: "" });
+    server.lobby.push(MatchServerSchema, seat("m1", token("r2")));
+    await settle();
+    server.release();
+    await settle();
+    expect(session.getState().match?.seat?.token).toBe(token("r2"));
+  });
+
+  it("drops the newer seat of the match it plays when that one is cancelled", async () => {
+    const token = (id: string) => `h.${base64({ reservation_id: id })}.s`;
+    const session = await guest();
+    server.lobby.push(MatchServerSchema, seat("m1", token("r1")));
+    await settle();
+    server.running = { match_id: "m1", endpoint: "m1:1", token: token("r2") };
+    server.held.add("/matches/mine");
+    server.lobby.dropped = true;
+    await settle(1_100);
+    server.lobby.push(MatchServerSchema, seat("m1", token("r2")));
+    server.lobby.push(MatchCancelledSchema, { matchId: "m1", reason: "server_lost" });
+    await settle();
+    server.release();
+    await settle();
+    expect(session.getState()).toMatchObject({ phase: "lobby", match: null });
+  });
+
+  it("does not end a new start or quick play with the time limit of the one before", async () => {
+    const session = await guest();
+    server.lobby.push(MatchReadySchema, { matchId: "m1" });
+    await settle();
+    server.held.add("/matches/mine");
+    await settle(120_000);
+    server.lobby.push(MatchCancelledSchema, { matchId: "m1", reason: "servers_full" });
+    server.lobby.push(MatchReadySchema, { matchId: "m2" });
+    await settle();
+    server.release();
+    await settle();
+    expect(session.getState()).toMatchObject({ phase: "starting", match: { matchId: "m2" } });
+    server.lobby.push(MatchCancelledSchema, { matchId: "m2", reason: "servers_full" });
+    await settle();
+
+    session.quickPlay("arena", "na");
+    server.lobby.push(MatchCancelledSchema, { matchId: "m3", reason: "servers_full" });
+    await settle();
+    void session.queue("arena", "na");
+    server.lobby.push(QueueStatusSchema, { queued: true, mode: "arena", region: "na" });
+    await settle(61_000);
+    expect(session.getState()).toMatchObject({ phase: "queued", error: null });
+  });
+
   it("shows pushed balances, also when an older profile comes later", async () => {
     const session = await guest();
     server.lobby.push(BalancesChangedSchema, { matchId: "m1", balances: { coins: 15n } });
@@ -804,6 +923,17 @@ describe("session matches (PRD-132 AC-2)", () => {
     server.release();
     await settle();
     expect(session.getState().profile).toMatchObject({ name: "Ann", balances: { coins: 25 } });
+
+    // Two reads at once: the reply of the first one is older than the push.
+    server.held.add("/profile");
+    void session.refreshProfile();
+    await settle();
+    server.lobby.push(BalancesChangedSchema, { matchId: "m3", balances: { coins: 35n } });
+    await settle();
+    void session.refreshProfile();
+    server.release();
+    await settle();
+    expect(session.getState().profile?.balances).toEqual({ coins: 35 });
 
     server.balances = { coins: 30 };
     server.lobby.dropped = true;
