@@ -2880,6 +2880,9 @@ std::vector<std::shared_ptr<PipelineCompilation>> RenderDatabase::compileAsync(R
 }
 
 bool RenderDatabase::prepareEnvironments(Renderer& renderer, Object3D& scene, Camera& camera) {
+    // The caller asks again until the bake ends, and only the GPU moves it on: a walk of the scene for each question
+    // cost a 15,000 object game half a second, 51 times.
+    if (renderer.bakingEnvironment()) return false;
     LightState lights;
     gpuJoints_ = renderer.currentGpuJoints();
     gpuPreparing_ = true;

@@ -248,9 +248,13 @@ void databaseEnvironmentWarmUp() {
     RenderDatabase warmUp;
     CHECK(!warmUp.prepareEnvironments(renderer, scene, camera));  // begins the bake, draws nothing
     CHECK(renderer.lastFrame().draws == 0);
+    const uint64_t oneWalk = warmUp.matrixWalks();
     int steps = 1;
-    CHECK(waitFor(renderer, [&] { ++steps; return warmUp.prepareEnvironments(renderer, scene, camera); }));
+    bool ready = false;
+    CHECK(waitFor(renderer, [&] { return ready || (++steps, ready = warmUp.prepareEnvironments(renderer, scene, camera)); }));
     CHECK(steps > 2);  // the bake really spanned several submissions
+    // One walk finds the environment and one finds it baked. A walk per wait cost a large game's start 27 s.
+    CHECK(warmUp.matrixWalks() <= oneWalk * 2);
     CHECK(!renderer.environmentPending());
     CHECK(renderer.lastFrame().draws == 0);  // still no frame drawn by the warm-up
 

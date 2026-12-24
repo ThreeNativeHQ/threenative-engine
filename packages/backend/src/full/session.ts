@@ -27,7 +27,7 @@ import { Tasks } from "./api/tasks.js";
 import { Trade } from "./api/trade.js";
 import type { Auth } from "./auth.js";
 import type { JoinWait, QueueStatus } from "./characters.js";
-import { MmoError, transportError } from "./errors.js";
+import { BackendFullError, transportError } from "./errors.js";
 import {
   RECONNECT_MAX_ATTEMPTS,
   RECONNECT_WINDOW_MS,
@@ -158,7 +158,7 @@ export class Session {
     });
     const send = (channel: number, data: Uint8Array): void => {
       if (!this.connection.send(channel, data)) {
-        throw new MmoError("queue_full", "the reliable send queue is full");
+        throw new BackendFullError("queue_full", "the reliable send queue is full");
       }
     };
     this.combat = new Combat(send);
@@ -212,7 +212,7 @@ export class Session {
   /** Closes the connection and stops reconnecting. */
   async close(): Promise<void> {
     this.closed = true;
-    this.replies.fail(new MmoError("disconnected", "the session closed"));
+    this.replies.fail(new BackendFullError("disconnected", "the session closed"));
     this.stopWatching();
     this.cancelSleep?.();
     this.abort.abort();
@@ -237,7 +237,7 @@ export class Session {
         this.world.tick(now);
         return;
       }
-      this.replies.fail(new MmoError("disconnected", "the session disconnected"));
+      this.replies.fail(new BackendFullError("disconnected", "the session disconnected"));
       this.reconnecting = true;
       this.stopWatching();
       void this.reconnect(poll.reason);
@@ -358,7 +358,7 @@ export class Session {
       } catch (error) {
         if (this.closed) return;
         lastReason = error instanceof Error ? error.message : String(error);
-        if (error instanceof MmoError) {
+        if (error instanceof BackendFullError) {
           lastCode = error.code;
           if (TERMINAL_CODES.has(error.code)) {
             terminal = true;
@@ -389,7 +389,9 @@ export class Session {
       // A newer reconnect resyncs again; otherwise report the failed reload.
       if (this.closed || this.sessionId !== sessionId) return;
       const failure =
-        error instanceof MmoError ? error : new MmoError("resync_failed", String(error));
+        error instanceof BackendFullError
+          ? error
+          : new BackendFullError("resync_failed", String(error));
       this.emit("error", { code: failure.code, message: failure.message });
     }
   }

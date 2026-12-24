@@ -240,18 +240,25 @@ public:
     explicit BiquadFilterNode(AudioContext* context);
 
     bool setType(const std::string& value);
-    std::string type() const { return "lowpass"; }
+    std::string type() const;
 
     AudioParam& frequency() { return frequency_; }
     const AudioParam& frequency() const { return frequency_; }
     AudioParam& q() { return q_; }
     const AudioParam& q() const { return q_; }
+    /** The lift of a shelf, in dB. A low-pass does not read it. */
+    AudioParam& gain() { return gain_; }
+    const AudioParam& gain() const { return gain_; }
 
     void process(float* output, size_t numFrames, int numChannels) override;
 
 private:
     AudioParam frequency_{350.0f};
     AudioParam q_{1.0f};
+    AudioParam gain_{0.0f};
+    enum class Type { Lowpass, Lowshelf, Highshelf };
+    /** Written by the game, read by the audio thread. */
+    std::atomic<Type> type_{Type::Lowpass};
     /** Per-channel biquad delay line: x1, x2, y1, y2. Two channels is the whole output. */
     std::vector<std::array<float, 4>> state_;
 };

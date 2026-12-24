@@ -156,10 +156,10 @@ export class Store {
     }));
   }
 
-  private authed(method: string, path: string, body?: unknown): Promise<unknown> {
+  private async authed(method: string, path: string, body?: unknown): Promise<unknown> {
     return request(`${this.apiUrl}${path}`, {
       method,
-      token: this.auth.loginToken,
+      token: await this.auth.freshToken(),
       body,
     });
   }

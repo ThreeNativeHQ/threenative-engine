@@ -333,7 +333,7 @@ describe("createWebEnginePlugin", () => {
       expect(entries).toContain(name);
   });
 
-  it("ships only the web engine module and Wasm sidecar from the native build directory", async () => {
+  it("ships only the web engine module, Wasm sidecar and symbol map from the native build directory", async () => {
     const manifest = JSON.parse(
       await readFile(new URL("../../runtime-native/package.json", import.meta.url), "utf8"),
     );
@@ -341,8 +341,10 @@ describe("createWebEnginePlugin", () => {
     expect(manifest.files).toContain("build/web/tn-native-engine-web.wasm");
     expect(manifest.files.filter((file: string) => file.startsWith("build"))).toEqual([
       WASM_ENGINE_ENTRY,
+      `${WASM_ENGINE_ENTRY}.symbols`,
       "build/web/tn-native-engine-web.wasm",
       WASM_THREADS_ENTRY,
+      `${WASM_THREADS_ENTRY}.symbols`,
       "build/web/tn-native-engine-web-threads.wasm",
     ]);
   });

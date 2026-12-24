@@ -45,7 +45,7 @@ canvas.exitPointerLock = () => pointerLock(false);
 // A real monotonic clock, as a page has: ticks and timers keep their fixed-step time, but
 // intra-frame phases and startup milestones must read real milliseconds.
 globalThis.performance = { now: typeof globalThis.__tnWallMs === "function" ? globalThis.__tnWallMs : () => time };
-globalThis.console = Object.fromEntries(["log", "info", "warn", "error"].map((name) => [name, (...args) => globalThis.tn.log(...args)]));
+globalThis.console = Object.fromEntries(["debug", "log", "info", "warn", "error"].map((name) => [name, (...args) => globalThis.tn.log(...args)]));
 globalThis.requestAnimationFrame = (callback) => {
   frames.set(++nextId, callback);
   return nextId;
@@ -70,6 +70,7 @@ const runnerAttached = () => globalThis.TN_PLAYTEST_ENDPOINT !== undefined;
 // A window the person resized reaches core's viewport (camera aspect) before the next frame draws.
 const resizeCallbacks = new Set();
 let lastSize = "";
+let soundsDue = false;
 globalThis.tn.onFrame((frameMs) => {
   const { width, height } = surface();
   const size = `${width}x${height}`;
@@ -84,6 +85,10 @@ globalThis.tn.onFrame((frameMs) => {
   // Keep both on one clock so a capture cannot move the next timestamp backwards.
   const timestamp = runnerAttached() ? globalThis.performance.now() : frameMs;
   for (const callback of pending) callback(timestamp);
+  // Each voice reads its world matrix, so a catch-up frame pushes the poses once, not once per tick.
+  if (soundsDue) audio.updateAudio();
+  soundsDue = false;
+  turnTicks = TICKS_PER_PICTURE; // the next tick opens a turn, after the wait for the screen
 });
 
 // A person's input from the player's window (SDL through the legacy host's DOM translation), as the events
@@ -99,17 +104,36 @@ globalThis.__tnDispatchInput = (event) => {
 // `assets.resolve()` answers `tnpk:<path>` on the player, and a game reads that URL with fetch (procedural-animals
 // loads its `.animal` packs so). This fetch serves the installed package's Buffer entries and nothing else: a
 // network URL is refused by name. Blob and data URLs use the local shim.
+// The package answers at once, so a chain of loads would hold the thread until the last one and the window
+// would show nothing, not even a loading screen. A browser's fetch settles in a later task. Here a load that
+// starts after its turn's budget is spent waits for a later turn, so frames are presented between the loads.
+// The budget is per picture: the ticks that catch up with a slow one share it, or five loads would run in a row.
+const TURN_BUDGET_MS = 12;
+const TICKS_PER_PICTURE = 6;
+let turnTicks = TICKS_PER_PICTURE;
+let turnBegan = globalThis.performance.now();
+globalThis.__tnTurn = async () => {
+  while (globalThis.performance.now() - turnBegan > TURN_BUDGET_MS) await new Promise((resolve) => setTimeout(resolve));
+};
 const fetchEmbedded = globalThis.__tnFetchEmbedded;
 delete globalThis.__tnFetchEmbedded;
 globalThis.fetch = async (input, init) => {
   const url = typeof input === "string" ? input : String(input?.url ?? input);
+  await globalThis.__tnTurn();
   if (fetchEmbedded && /^(?:blob|data):/i.test(url)) return fetchEmbedded(input, init);
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(url))
     throw new TypeError(`TN_NATIVE_FETCH_NETWORK_UNSUPPORTED: ${url} (the native player reads only its installed package)`);
   init?.signal?.throwIfAborted?.();
   // core-textures' logicalPath, inlined: that module reads engine globals at import, which this host precedes.
   const hash = url.indexOf("#");
-  const path = url.startsWith("tnpk:") ? url.slice(5) : hash < 0 ? url : url.slice(hash + 1);
+  const written = url.startsWith("tnpk:") ? url.slice(5) : hash < 0 ? url : url.slice(hash + 1);
+  // As a URL does: a cooked model names its shared images `../shared/images/...` beside itself.
+  const parts = [];
+  for (const part of written.split("/")) {
+    if (part === "..") { if (parts.length > (parts[0] === "" ? 1 : 0)) parts.pop(); }
+    else if (part !== ".") parts.push(part);
+  }
+  const path = parts.join("/");
   return new Response(globalThis.tn.loadAsset("buffer", path).value, { url });
 };
 
@@ -171,6 +195,11 @@ function pumpTimers(limit = Number.POSITIVE_INFINITY) {
 
 globalThis.tn.onUpdate((dt) => {
   time += dt * 1000;
+  // A startup check draws no picture, so ticks alone open a turn too.
+  if (++turnTicks >= TICKS_PER_PICTURE) {
+    turnTicks = 0;
+    turnBegan = globalThis.performance.now();
+  }
   // Every held key by code (KeyW, ArrowUp), as keydown/keyup events with the DOM key beside the code.
   const now = new Set(globalThis.__tnHeldCodes());
   const send = (type, code) => {
@@ -191,7 +220,7 @@ globalThis.tn.onUpdate((dt) => {
       try { void bridge.advance(1, { render: false }); } finally { globalThis.__tnGameSpan?.(GAME_SPANS.playtest, 1); }
     }
   }
-  audio.updateAudio();
+  soundsDue = true;
 });
 
 const readSize = () => {

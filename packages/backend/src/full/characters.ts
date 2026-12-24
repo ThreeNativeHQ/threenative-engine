@@ -3,7 +3,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import type { Auth } from "./auth.js";
-import { MmoError } from "./errors.js";
+import { BackendFullError } from "./errors.js";
 import { type CharacterRecord, CharacterRecordSchema } from "./gen/character_pb.js";
 import { request } from "./http.js";
 import { retryAfterDelay } from "./reconnect.js";
@@ -197,15 +197,15 @@ export class Characters {
       options.onQueued?.(status);
       if (!(await wait(retryAfterDelay(status.retryAfterMs), options.signal))) {
         await this.authed("DELETE", path).catch(() => undefined);
-        throw new MmoError("cancelled", "the join wait was cancelled");
+        throw new BackendFullError("cancelled", "the join wait was cancelled");
       }
     }
   }
 
-  private authed(method: string, path: string, body?: unknown): Promise<unknown> {
+  private async authed(method: string, path: string, body?: unknown): Promise<unknown> {
     return request(`${this.apiUrl}${path}`, {
       method,
-      token: this.auth.loginToken,
+      token: await this.auth.freshToken(),
       body,
     });
   }

@@ -1537,6 +1537,12 @@ bool Renderer::prepareEnvironments(std::span<const DrawItem> items) {
     return !environmentPending_;
 }
 
+bool Renderer::bakingEnvironment() {
+    sweepTextures();  // as advanceEnvironments: a retired source must not keep a preparation reading a dead view
+    if (!envPrep_ || pumpEnvironment()) return false;
+    return environmentPending_ = true;
+}
+
 bool Renderer::advanceEnvironments(std::span<const DrawItem> items) {
     sweepTextures();  // a retired source must not keep a preparation reading a dead view
     // The active bake advances on every call, sampled by this pass or not: a render-target or

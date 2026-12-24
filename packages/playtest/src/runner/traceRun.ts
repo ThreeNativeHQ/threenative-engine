@@ -19,6 +19,7 @@ import {
   type TraceReadiness,
   summariseRafTimestamps,
 } from "./trace.js";
+import { installedWasmNames, wasmHash } from "./wasmSymbols.js";
 
 /**
  * The browser half of `threenative-playtest trace`: launch the game on a real display, wait for
@@ -106,6 +107,15 @@ async function recordTrace(args: ITraceArgs, output: string): Promise<ITraceSumm
       presentationControlError = error instanceof Error ? error.message : String(error);
     }
     const adapter = await probeAdapter(page);
+    // Which engine build the page runs: its function indexes name nothing in any other build.
+    const wasmHashes = new Map<string, string>();
+    const wasmReads: Promise<void>[] = [];
+    page.on("response", (response) => {
+      const file = new URL(response.url()).pathname.split("/").at(-1) ?? "";
+      if (!file.endsWith(".wasm")) return;
+      // A body the browser already dropped leaves the frames unnamed, and the summary says so.
+      wasmReads.push(response.body().then((body) => void wasmHashes.set(file, wasmHash(body)), () => undefined));
+    });
     await page.goto(args.url, { timeout: args.waitTimeoutSeconds * 1_000, waitUntil: "commit" });
     const readiness = await awaitWorld(page, args);
     await page.waitForTimeout(args.settleSeconds * 1_000);
@@ -136,6 +146,7 @@ async function recordTrace(args: ITraceArgs, output: string): Promise<ITraceSumm
     await cdp.send("Tracing.end");
     await complete;
     await writer.close();
+    await Promise.all(wasmReads);
 
     return accumulator.summarise({
       ...(adapter === undefined ? {} : { adapter }),
@@ -151,6 +162,7 @@ async function recordTrace(args: ITraceArgs, output: string): Promise<ITraceSumm
       seconds: args.seconds,
       url: args.url,
       virtualDisplay: display.strategy.kind === "private-xvfb",
+      wasmNames: installedWasmNames(wasmHashes, process.cwd()),
     });
   } finally {
     await browser?.close().catch(() => undefined);

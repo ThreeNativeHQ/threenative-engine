@@ -372,6 +372,42 @@ int main() {
         return 1;
     }
 
+    // A shelf moves its own side of the corner by its gain, and leaves the other side alone.
+    const auto shelved = [&context](const char* type, float hz) {
+        auto source = context.createBufferSource();
+        source->setBuffer(toneBuffer(context, hz));
+        auto shelf = context.createBiquadFilter();
+        if (!shelf->setType(type) || shelf->type() != type) return -1.0f;
+        shelf->frequency().setValue(1000.0f);
+        shelf->gain().setValue(6.0f);
+        source->connect(shelf.get());
+        shelf->connect(context.destination());
+        source->start();
+        float samples[4096] = {};
+        source->process(samples, 2048, 2);
+        // The second half, after the filter has settled.
+        return rms(samples + 2048, 2048);
+    };
+    const auto bare = [&context](float hz) {
+        auto source = context.createBufferSource();
+        source->setBuffer(toneBuffer(context, hz));
+        source->connect(context.destination());
+        source->start();
+        float samples[4096] = {};
+        source->process(samples, 2048, 2);
+        return rms(samples + 2048, 2048);
+    };
+    constexpr float kSixDecibels = 1.995f;
+    const float lifts[] = {shelved("highshelf", 10000.0f) / bare(10000.0f), shelved("lowshelf", 100.0f) / bare(100.0f)};
+    const float keeps[] = {shelved("highshelf", 100.0f) / bare(100.0f), shelved("lowshelf", 10000.0f) / bare(10000.0f)};
+    for (int i = 0; i < 2; i++) {
+        if (std::abs(lifts[i] - kSixDecibels) > 0.1f || std::abs(keeps[i] - 1.0f) > 0.05f) {
+            std::cerr << (i == 0 ? "highshelf" : "lowshelf") << " of 6 dB lifts by " << lifts[i]
+                      << " and passes by " << keeps[i] << '\n';
+            return 1;
+        }
+    }
+
     // The bus compressor: post-mix, so it holds down a sum rather than one voice. Two voices at
     // -6 dBFS each are quiet individually and clip when summed; post-mix they come out under.
     auto compressor = context.createDynamicsCompressor();

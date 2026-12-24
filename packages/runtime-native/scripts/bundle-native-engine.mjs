@@ -72,6 +72,32 @@ export function coreSourcePath(specifier, root = core) {
   return resolve(root, "src", target.replace(/^\.\/dist\//u, "").replace(/\.js$/u, ".ts"));
 }
 
+// Vite's ways to name a file beside a module: `./a.wasm?url`, `./a.html?raw` and
+// `new URL("./a.glb", import.meta.url)`. The player has no module folder to read them from, so the
+// bundle carries the bytes and its fetch reads the `data:` address.
+// ponytail: base64 costs a third more than the file. A game with large files keeps them in its assets folder.
+const viteFiles = { name: "vite-files", setup(builder) {
+  builder.onResolve({ filter: /\?(?:url|raw)$/ }, (args) => {
+    const [, file, kind] = /^(.+)\?(url|raw)$/.exec(args.path);
+    return { path: resolve(args.resolveDir, file), namespace: `vite-${kind}` };
+  });
+  builder.onLoad({ filter: /.*/, namespace: "vite-url" }, async (args) => ({ contents: await readFile(args.path), loader: "dataurl" }));
+  builder.onLoad({ filter: /.*/, namespace: "vite-raw" }, async (args) => ({ contents: await readFile(args.path), loader: "text" }));
+  builder.onLoad({ filter: /\.[cm]?[jt]sx?$/ }, async (args) => {
+    const source = await readFile(args.path, "utf8");
+    const files = [];
+    const contents = source.replace(/new URL\(\s*(["'])(\.{1,2}\/[^"'\n]+)\1\s*,\s*import\.meta\.url\s*,?\s*\)/g, (whole, _quote, file) => {
+      // A module address starts a worker, which is not a file to read.
+      if (/\.[cm]?[jt]sx?$/.test(file) || !existsSync(resolve(dirname(args.path), file))) return whole;
+      return `new URL(__tnFile${files.push(file) - 1})`;
+    });
+    if (files.length === 0) return;
+    // On the first line, so every line number in the source map stays right.
+    const head = files.map((file, index) => `import __tnFile${index} from ${JSON.stringify(`${file}?url`)};`).join("");
+    return { contents: head + contents, loader: /\.[cm]?([jt]sx?)$/.exec(args.path)[1], resolveDir: dirname(args.path) };
+  });
+} };
+
 function rejectUpstream(metafile) {
   const upstream = Object.keys(metafile.inputs).filter((file) =>
     /(?:^|\/)node_modules\/three\//.test(file) &&
@@ -201,7 +227,7 @@ export async function bundleNativeEngine({ entry, outfile, boot = true, define =
     loader: { ".css": "empty" },
     // Relative imports from fixtures inline core's source in this first pass. Route the browser-only
     // modules here too, before their imports reach native binding validation.
-    plugins: [packageImports, kernels, { name: "native-assets", setup(builder) {
+    plugins: [packageImports, kernels, viteFiles, { name: "native-assets", setup(builder) {
       builder.onResolve({ filter: /(?:^|\/)(?:assets|compressed-texture-preparation)\.js$/ }, (args) => {
         const source = resolve(args.resolveDir, args.path);
         if (source === resolve(core, "src/assets.js"))
@@ -257,6 +283,8 @@ export async function bundleNativeEngine({ entry, outfile, boot = true, define =
     "three/addons/loaders/LUTCubeLoader.js": resolve(player, "core-lut.mjs"),
     "three/addons/loaders/HDRLoader.js": resolve(player, "core-hdr.mjs"),
     "three/addons/loaders/GLTFLoader.js": resolve(threeNative, "src/addons/gltf-loader-web.ts"),
+    // The engine's glTF loader decodes EXT/KHR_meshopt_compression itself: a game may still hand it three's decoder.
+    "three/addons/libs/meshopt_decoder.module.js": resolve(player, "core-unused.mjs"),
     "three-mesh-bvh": resolve(threeNative, "src/addons/mesh-bvh.ts"),
     "three-mesh-bvh/webgpu": resolve(player, "core-unused.mjs"),
     "three/addons/utils/BufferGeometryUtils.js": resolve(threeNative, "src/addons/buffer-geometry-utils.ts"),

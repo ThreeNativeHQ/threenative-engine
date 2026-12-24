@@ -364,10 +364,22 @@ BiquadFilterNode::BiquadFilterNode(AudioContext* context)
     : AudioNode(context) {}
 
 bool BiquadFilterNode::setType(const std::string& value) {
-    // `lowpass` is the only type `AudioBus` ever asks for. Accepting a name and then not
-    // filtering that way is the silent failure this whole node exists to remove, so the other
-    // five Web Audio types are refused and the caller finds out at the call.
-    return value == "lowpass";
+    // Accepting a name and then not filtering that way is the silent failure this whole node
+    // exists to remove, so the Web Audio types without a formula below are refused, and the caller
+    // finds out at the call.
+    if (value == "lowpass") type_ = Type::Lowpass;
+    else if (value == "lowshelf") type_ = Type::Lowshelf;
+    else if (value == "highshelf") type_ = Type::Highshelf;
+    else return false;
+    return true;
+}
+
+std::string BiquadFilterNode::type() const {
+    switch (type_.load()) {
+    case Type::Lowshelf: return "lowshelf";
+    case Type::Highshelf: return "highshelf";
+    default: return "lowpass";
+    }
 }
 
 void BiquadFilterNode::process(float* output, size_t numFrames, int numChannels) {
@@ -375,7 +387,7 @@ void BiquadFilterNode::process(float* output, size_t numFrames, int numChannels)
     const double sampleRate = std::max(context_->sampleRate(), 1.0f);
     const double startTime = context_->currentTime();
 
-    // RBJ low-pass, with the corner clamped below Nyquist: an unfiltered corner would divide by
+    // RBJ filters, with the corner clamped below Nyquist: an unfiltered corner would divide by
     // zero in the coefficient and emit a full-scale oscillation. Coefficients are computed once
     // per block from the block's opening values — the same hoist `GainNode` does, for the same
     // reason. A retune mid-block is picked up on the next one, which is under 23 ms at 44.1 kHz.
@@ -384,13 +396,31 @@ void BiquadFilterNode::process(float* output, size_t numFrames, int numChannels)
     const double nyquist = sampleRate * 0.5;
     const double f0 = std::clamp(static_cast<double>(hz), 1.0, std::max(nyquist - 1.0, 1.0));
     const double w0 = 2.0 * 3.14159265358979323846 * f0 / sampleRate;
-    const double alpha = std::sin(w0) / (2.0 * static_cast<double>(q));
-    const double a0 = 1.0 + alpha;
-    const double b0 = ((1.0 - std::cos(w0)) / 2.0) / a0;
-    const double b1 = (1.0 - std::cos(w0)) / a0;
-    const double b2 = b0;  // A low-pass is symmetric: b0 == b2.
-    const double a1 = (-2.0 * std::cos(w0)) / a0;
-    const double a2 = (1.0 - alpha) / a0;
+    double b0, b1, b2, a1, a2;
+    if (const Type type = type_; type == Type::Lowpass) {
+        const double alpha = std::sin(w0) / (2.0 * static_cast<double>(q));
+        const double a0 = 1.0 + alpha;
+        b0 = ((1.0 - std::cos(w0)) / 2.0) / a0;
+        b1 = (1.0 - std::cos(w0)) / a0;
+        b2 = b0;  // A low-pass is symmetric: b0 == b2.
+        a1 = (-2.0 * std::cos(w0)) / a0;
+        a2 = (1.0 - alpha) / a0;
+    } else {
+        // A high shelf is the low shelf mirrored around half of Nyquist: the cosine and the odd
+        // coefficients change sign. Web Audio fixes the slope at 1 and does not read Q.
+        const double side = type == Type::Highshelf ? -1.0 : 1.0;
+        const double cosine = side * std::cos(w0);
+        const double amplitude = std::pow(10.0, static_cast<double>(gain_.valueAtTime(startTime)) / 40.0);
+        const double slope = std::sqrt(2.0 * amplitude) * std::sin(w0);
+        const double up = amplitude + 1.0;
+        const double down = amplitude - 1.0;
+        const double a0 = up + down * cosine + slope;
+        b0 = amplitude * (up - down * cosine + slope) / a0;
+        b1 = side * 2.0 * amplitude * (down - up * cosine) / a0;
+        b2 = amplitude * (up - down * cosine - slope) / a0;
+        a1 = side * -2.0 * (down + up * cosine) / a0;
+        a2 = (up + down * cosine - slope) / a0;
+    }
 
     // The delay line is per channel and lives for the life of the node, so a voice that keeps its
     // filter keeps its filter memory instead of restarting from silence on every cue.

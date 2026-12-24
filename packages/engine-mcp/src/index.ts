@@ -53,6 +53,8 @@ export interface ICapabilityEntry {
   readonly requires?: readonly string[];
   /** Absent unless something on this entry is deprecated; each string names what, and what to use. */
   readonly deprecated?: readonly string[];
+  /** The shipped TypeScript that implements it, absent when the package publishes no source. */
+  readonly source?: string;
 }
 
 export interface INotOwnedCapability {
@@ -98,6 +100,7 @@ export interface ICapabilitySearchResult {
   readonly overrides?: readonly string[];
   readonly requires?: readonly string[];
   readonly deprecated?: readonly string[];
+  readonly source?: string;
   readonly matchedSituation: string;
   readonly score: number;
 }
@@ -338,7 +341,7 @@ const MAX_NEAR_MATCHES = 3;
 /** Chosen by the current-manifest threshold sweep: the highest recalled candidate at 0.27. */
 export const RELEVANCE_FLOOR = 0.27;
 const AUTHORING_INSTRUCTIONS =
-  "Follow the Authoring flow in the game's AGENTS.md (the threenative-capabilities skill holds the detail): search capabilities and references before the first new src/ file, for a new game and for every change to an existing game. Follow binding capability constraints. Execute with subagents focused on specific areas: bounded tasks, file ownership, then coordinator integration before mechanics playtests. Use reference cards to build similar mechanics tuned to this game. Read relevant pinned source only for open questions and when authorized. Cite file:line. Keep upstream code, close translations, level layouts, character names, and distinctive audiovisual elements out of the game.";
+  "Start a new game with `npx create-threenative <dir>`: @threenative/core does not install on its own. Only a one-file HTML page with no npm install skips the scaffold. Follow the Authoring flow in the game's AGENTS.md (the threenative-capabilities skill holds the detail): search capabilities and references before the first new src/ file, for a new game and for every change to an existing game. Follow binding capability constraints. Execute with subagents focused on specific areas: bounded tasks, file ownership, then coordinator integration before mechanics playtests. Use reference cards to build similar mechanics tuned to this game. Read relevant pinned source only for open questions and when authorized. Cite file:line. Keep upstream code, close translations, level layouts, character names, and distinctive audiovisual elements out of the game.";
 const GENERIC_GUIDANCE =
   "No installed engine capability matches this situation. Decompose it into concrete mechanics and write the game-owned behavior in your project's src/ in TypeScript; inspect the relevant template AGENTS.md before adding a package. Only a measured hot loop over hundreds of items becomes a C++ kernel: node_modules/create-threenative/agent-docs/references/cpp-kernels.md.";
 
@@ -424,6 +427,7 @@ function validateManifest(value: unknown, file: string): ICapabilityManifest {
       !Array.isArray(raw.constraints) ||
       (raw.members !== undefined && !isStringArray(raw.members)) ||
       (raw.requires !== undefined && !isStringArray(raw.requires)) ||
+      (raw.source !== undefined && typeof raw.source !== "string") ||
       (raw.deprecated !== undefined && !isStringArray(raw.deprecated)) ||
       !raw.situations.every((situation) => typeof situation === "string") ||
       !raw.aliases.every((alias) => typeof alias === "string") ||
@@ -998,6 +1002,13 @@ interface IIndexedSymbol {
   readonly words: readonly string[];
 }
 
+/**
+ * How much of a request a spelled-out name must cover to count as naming the symbol. Plain words
+ * spell names by accident: "realistic grass field with flowers and wind" asks for a look, and
+ * `GrassField3D` outranked every phrase that described it. An identifier written as code is exempt.
+ */
+const NAMED_SHARE_FLOOR = 0.4;
+
 function scoreSymbolName(
   entry: ICapabilityEntry,
   { name, specificity, words }: IIndexedSymbol,
@@ -1010,10 +1021,16 @@ function scoreSymbolName(
 
   const share = Math.min(1, specificity / query.total);
   if (query.names.has(name)) {
-    if (words.length > 1) return { score: 2 + share, specificity };
+    if (words.length > 1 && share >= NAMED_SHARE_FLOOR) {
+      return { score: 2 + share, specificity };
+    }
     if (specificity >= 2.5 && share >= 0.3) return { score: 3.4 * share, specificity };
   }
-  if (words.length > 1 && hasTokenSubsequence(query.nameWords, words)) {
+  if (
+    words.length > 1 &&
+    share >= NAMED_SHARE_FLOOR &&
+    hasTokenSubsequence(query.nameWords, words)
+  ) {
     return { score: 1.8 + share, specificity };
   }
   if (
@@ -1530,6 +1547,7 @@ function searchMechanics(
       ...(entry.requires === undefined ? {} : { requires: entry.requires }),
       score,
       signature: entry.signature,
+      ...(entry.source === undefined ? {} : { source: entry.source }),
       summary: entry.summary,
       symbol: entry.symbol,
     }));
@@ -1639,7 +1657,7 @@ const TOOL_DEFINITIONS: readonly IEngineTool[] = [
     annotations: { destructiveHint: false, openWorldHint: false, readOnlyHint: true },
     name: "engine_search_capabilities",
     description:
-      'Search the installed engine by concrete gameplay mechanic or by an exact exported symbol name. Decompose genres first. Use scope "request" for the mechanically explicit full request and "mechanic" for each focused search; matchedSituation and score explain every result. A row carries the answer (importPath, signature, example, constraints, overrides, deprecations), so call engine_capability_detail only for a symbol the search did not return. The response verdict "none" is an actionable answer with guidance, not a failed search; its nearMatches are below-floor suggestions that are not binding capabilities.',
+      'Search the installed engine by concrete gameplay mechanic, performance symptom, config option, `TN_*` console code or exact exported symbol name. Decompose genres first. Use scope "request" for the mechanically explicit full request and "mechanic" for each focused search; matchedSituation and score explain every result. A row carries the answer (importPath, signature, example, constraints, overrides, deprecations, and source, the shipped TypeScript to read when the row is not enough), so call engine_capability_detail only for a symbol the search did not return. The response verdict "none" is an actionable answer with guidance, not a failed search; its nearMatches are below-floor suggestions that are not binding capabilities.',
     inputSchema: {
       additionalProperties: false,
       properties: {
