@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <atomic>
@@ -163,7 +164,7 @@ public:
     /** `fragment` null builds a depth-only pipeline. Returns null when the device refuses it. */
     WGPURenderPipeline get(const shader::StageModule& vertex, const shader::StageModule* fragment, const PipelineTarget& target);
 
-    /** Missing keys compile on two native workers, or through WebGPU's browser async entry. */
+    /** Missing keys compile on the native compile workers, or through WebGPU's browser async entry. */
     std::shared_ptr<PipelineCompilation> getAsync(const shader::StageModule& vertex,
         const shader::StageModule* fragment, const PipelineTarget& target);
     /**
@@ -203,7 +204,9 @@ private:
     std::unordered_map<std::string, std::shared_ptr<Pending>> compiling_;
     std::unordered_set<std::string> refused_;  // keys an async compile refused: getOrDefer compiles them in the draw
 #ifndef __EMSCRIPTEN__
-    std::array<std::thread, 2> workers_;
+    // The driver compiles on the caller's thread, tens of ms a pipeline with a cold shader cache: a large scene's
+    // warm-up of 240 took 8 s on two workers.
+    std::vector<std::thread> workers_ = std::vector<std::thread>(std::clamp(std::thread::hardware_concurrency() / 2, 2u, 8u));
     std::mutex workMutex_;
     std::condition_variable workReady_;  // TN_WORKER_ONLY: the compile workers park between jobs
     std::deque<std::function<void()>> pending_;
