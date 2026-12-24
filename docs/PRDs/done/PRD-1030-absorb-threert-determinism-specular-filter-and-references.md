@@ -115,7 +115,7 @@ ThreeRT replaced code written from Unreal source on 2026-11-24, and [says not to
   | Joints | 271 (21.4 m) | 0 | 0 |
   | Characters | 0 | 0 | 0 |
   | Vehicles | 19 (6 µm) | 8 (4 µm) | 0 |
-- [x] The existing physics suites pass with the new build. proof: `pnpm --filter @threenative/runtime-native native:physics:parity && pnpm exec vitest run packages/physics` — Result 2026-12-23: 29 parity tests and 29 crate tests pass, `packages/physics` 307 pass and 1 skipped. The transform table did not change (largest delta 5.2e-8).
+- [x] The existing physics suites pass with the new build. proof: `pnpm --filter @threenative/runtime-native native:physics:parity && pnpm exec vitest run packages/physics` — Result 2026-12-23: 29 parity tests and 29 crate tests pass, `packages/physics` 307 pass and 1 skipped. The transform table did not change (largest delta 5.2e-8). The desktop host builds with the new library, and `verify-desktop-physics.mjs` passes 14 playtest assertions.
 - [x] The step cost stays inside run noise on a contact-heavy world, native and Wasm, with paired runs. proof: release-build timing of the seeded worlds, both arms, median of five runs, numbers recorded here — Result 2026-12-23, 12 piles of 200 boxes, 180 ticks, on a loaded host (load 14 to 27), so instruction counts are the steadier number. Native: 0.7% more instructions, median paired time ratio 1.01 over 11 pairs. Wasm: 0.6% fewer instructions, median paired cycle ratio 1.03 and minimum against minimum 0.97 over 10 pairs (pairs spread from 0.90 to 1.17). The feature alone made Wasm 12% slower. See Decisions.
 
 #### Phase 2: Each ThreeRT reference is clean and sits with its owner
