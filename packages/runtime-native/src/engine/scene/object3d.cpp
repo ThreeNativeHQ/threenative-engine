@@ -1028,12 +1028,12 @@ uint32_t Object3D::updateMatrixWorldVisibleJobs(bool force, bool prune) {
     return walkNodes_ = visited + jobVisits.load(std::memory_order_relaxed);
 }
 
-void Object3D::updateWorldMatrix(bool updateParents, bool updateChildren, bool force) {
+bool Object3D::updateWorldMatrix(bool updateParents, bool updateChildren, bool force) {
     lastWorldEvaluation_ = ++matrixEvaluations_;
     materializeLocalTransform();
     Object3D* const parent_ = parent;
 
-    if (updateParents && parent_ != nullptr) parent_->updateWorldMatrix(true, false);
+    if (updateParents && parent_ != nullptr && parent_->updateWorldMatrix(true, false)) force = true;
 
     if (matrixAutoUpdate) updateMatrix();
 
@@ -1061,6 +1061,7 @@ void Object3D::updateWorldMatrix(bool updateParents, bool updateChildren, bool f
     if (updateChildren) {
         for (Object3D* child : children) child->updateWorldMatrix(false, true, force);
     }
+    return force;
 }
 
 Object3D& Object3D::copy(const Object3D& source) {

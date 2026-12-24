@@ -32,7 +32,7 @@ std::optional<std::string> group(const std::smatch& m, std::size_t i) {
 
 Object3D* searchNodeSubtree(const std::vector<Object3D*>& children, const std::string& nodeName) {
     for (Object3D* child : children) {
-        if (child->name == nodeName)
+        if (child->name == nodeName || child->uuid == nodeName)
             return child;
         if (Object3D* result = searchNodeSubtree(child->children, nodeName))
             return result;
@@ -80,7 +80,7 @@ bool parseTrackName(std::string_view trackName, ParsedPath& out, std::string& er
 }
 
 Object3D* findNode(Object3D& root, const std::optional<std::string>& nodeName) {
-    if (!nodeName || nodeName->empty() || *nodeName == "." || *nodeName == root.name)
+    if (!nodeName || nodeName->empty() || *nodeName == "." || *nodeName == root.name || *nodeName == root.uuid)
         return &root;
     return searchNodeSubtree(root.children, *nodeName);
 }

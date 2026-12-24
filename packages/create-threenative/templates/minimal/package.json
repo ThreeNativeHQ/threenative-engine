@@ -19,15 +19,15 @@
     "format:check": "biome format src"
   },
   "dependencies": {
-    "@threenative/core": ">=0.3.43",
-    "@threenative/physics": ">=0.3.43",
-    "three": "0.187.0"
+    "@threenative/core": ">=0.3.44",
+    "@threenative/physics": ">=0.3.44",
+    "three": "0.188.0"
   },
   "devDependencies": {
-    "@threenative/assets": ">=0.3.45",
-    "@threenative/playtest": ">=0.3.43",
-    "@types/three": "0.187.0",
-    "create-threenative": "0.2.48",
+    "@threenative/assets": ">=0.3.46",
+    "@threenative/playtest": ">=0.3.44",
+    "@types/three": "0.188.0",
+    "create-threenative": "0.2.49",
     "esbuild": "0.27.0",
     "playwright": "1.62.1",
     "typescript": "7.0.2",
@@ -36,7 +36,7 @@
     "eslint": "10.13.0"
   },
   "optionalDependencies": {
-    "@threenative/runtime-native": ">=0.3.44"
+    "@threenative/runtime-native": ">=0.3.45"
   },
   "overrides": {
     "sharp": ">=0.35.4",
@@ -55,7 +55,7 @@
     "supportedArchitectures": { "libc": ["current"] },
     "onlyBuiltDependencies": ["@threenative/core"],
     "patchedDependencies": {
-      "three@0.187.0": "patches/three@0.187.0.patch",
+      "three@0.188.0": "patches/three@0.188.0.patch",
       "vite@8.2.0": "patches/vite@8.2.0.patch"
     }
   }

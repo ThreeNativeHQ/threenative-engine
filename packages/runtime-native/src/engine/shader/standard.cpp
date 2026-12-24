@@ -1,4 +1,4 @@
-// The standard materials, ported from three@0.187.0's TSL node chain line by line where order of
+// The standard materials, ported from three@0.188.0's TSL node chain line by line where order of
 // operations is observable: src/nodes/functions/BSDF/{F_Schlick,V_GGX_SmithCorrelated,D_GGX,
 // BRDF_GGX,BRDF_Lambert,DFGLUT}.js, functions/material/getRoughness.js,
 // functions/PhysicalLightingModel.js (start, direct, indirect diffuse, indirect specular),
@@ -7,6 +7,8 @@
 // wire them. r186/r187 re-derived the energy conservation (PhysicalLightingModel.js:591-638, 675-703,
 // 786-798, 854-895): the DFG texel is sampled once in start() and shared, BRDF_GGX_Multiscatter is
 // gone, and both the direct and the indirect diffuse layers lose the energy the specular lobe keeps.
+// r188 feeds ambient and hemisphere lights to the specular lobe (indirectRadiance), scales the radiance by the whole
+// multi-scattering sum, and brightens occlusion by the surface's own bounces. A note that says r187 is unchanged in r188.
 
 #include "standard.h"
 #include "pmrem.h"
@@ -157,7 +159,7 @@ ExprId brdfBlinnPhong(Tsl& t, ExprId normalView, ExprId positionViewDirection, E
 }
 
 // ---------------------------------------------------------------------------------------------
-// Environment (IBL): three@0.187.0's PMREM sampling, nodes/pmrem/PMREMNode.js:336 and
+// Environment (IBL): three@0.188.0's PMREM sampling, nodes/pmrem/PMREMNode.js:336 and
 // nodes/pmrem/PMREMUtils.js:19. The PMREM is a six-mip cube render target whose mip `lod` holds
 // the radiance for roughness `lodToRoughness(lod, maxLod) = 1 - sqrt(1 - lod/maxLod)`, inverted
 // here by roughnessToMip. The cubeUV atlas, its piecewise roughness ramp and its 16px filter tiles
@@ -170,13 +172,10 @@ ExprId roughnessToMip(Program& p, ExprId roughness, std::string_view prefix) {
     return p.mul(p.uniform(std::string(prefix) + "MaxMip", Type::f32()), p.mul(r, p.sub(f(2), r)));
 }
 
-// three's PhysicalLightingModel.computeMultiscattering (r187 :623), returning (singleScatter,
-// multiScatter) for one f0 from the DFG texel start() sampled once at dotNV.
-struct Multiscatter {
-    ExprId single;
-    ExprId multi;
-};
-Multiscatter computeMultiscattering(Tsl& t, ExprId fab, ExprId f0, ExprId specularF90) {
+// three's EnvironmentBRDF_MultiScattering (r188 functions/BSDF): the single-scattering lobe plus the energy lost to
+// multiple scattering, for one f0, from the DFG texel start() sampled once at dotNV. r188 scales the radiance by the
+// sum; r187 scaled the irradiance by the multiple-scattering part.
+ExprId totalScattering(Tsl& t, ExprId fab, ExprId f0, ExprId specularF90) {
     Program& p = t.p;
     auto f = [&](float v) { return p.constant(v); };
     const ExprId FssEss = p.add(p.mul(f0, p.swizzle(fab, "x")), p.mul(specularF90, p.swizzle(fab, "y")));
@@ -184,7 +183,18 @@ Multiscatter computeMultiscattering(Tsl& t, ExprId fab, ExprId f0, ExprId specul
     const ExprId Ems = p.sub(f(1), Ess);
     const ExprId Favg = p.add(f0, p.mul(t.oneMinus(f0), f(0.047619f)));
     const ExprId Fms = p.div(p.mul(FssEss, Favg), p.sub(f(1), p.mul(Ems, Favg)));
-    return {FssEss, p.mul(Fms, Ems)};
+    return p.add(FssEss, p.mul(Fms, Ems));
+}
+
+// three r188's multiBounceOcclusion: the light a bright surface bounces back into its own crevice (Jimenez et al.,
+// "Practical Realtime Strategies for Accurate Indirect Occlusion", equation 17). `albedo` is a colour.
+ExprId multiBounceOcclusion(Tsl& t, ExprId visibility, ExprId albedo) {
+    Program& p = t.p;
+    const ExprId a = p.sub(p.mul(albedo, t.f(2.0404f)), t.f(0.3324f));
+    const ExprId b = p.add(p.mul(albedo, t.f(-4.7951f)), t.f(0.6417f));
+    const ExprId c = p.add(p.mul(albedo, t.f(2.7552f)), t.f(0.6903f));
+    const ExprId bounced = p.mul(p.add(p.mul(p.add(p.mul(a, visibility), b), visibility), c), visibility);
+    return p.call("max", {bounced, p.construct(Type::vec(3), {visibility})});
 }
 
 // three's `direction.transformDirection(cameraWorldMatrix)`: normalize((mat4 * vec4(v, 0)).xyz).
@@ -1691,8 +1701,8 @@ static StandardPrograms buildStandardProgram(const StandardMaterial& material, b
                                                   geometryRoughness), t.f(1)});
 
     // MeshStandardNodeMaterial.setupSpecular, or MeshPhysicalNodeMaterial's setupSpecular.
-    // Derivatives must execute before the environment's per-fragment branches (three's roughness variable).
-    if (variant.environment) roughness = f.load(f.var(Type::f32(), roughness));
+    // Derivatives must execute before any per-fragment branch (three's roughness variable).
+    roughness = f.load(f.var(Type::f32(), roughness));
     // specularF90 (mix(specularIntensity, 1, metalness)) is BRDF_GGX's f90 and F_Schlick's f90 in the direct
     // term since r187 (PhysicalLightingModel.js:678-680), as well as the indirect term's.
     ExprId specularColorBlended;
@@ -1769,13 +1779,11 @@ static StandardPrograms buildStandardProgram(const StandardMaterial& material, b
                                                        f.mul(tangentFrame, f.swizzle(axis, "y")))));
         // alphaT: roughness along the bitangent stays the material's, the tangent runs toward 1 with anisotropy.
         anisotropyAlphaT = f.load(f.var(Type::f32(), f.call("mix", {t.pow2(roughness), t.f(1), t.pow2(anisotropy)})));
-        if (variant.environment) {
-            // The bent normal the indirect specular radiance samples through (AccessorsUtils.js:43-51).
-            const ExprId bent = f.call("normalize", {f.call(
-                "cross", {f.call("cross", {anisotropyB, positionViewDirection}), anisotropyB})});
-            const ExprId bend = t.pow2(t.pow2(t.oneMinus(f.mul(anisotropy, t.oneMinus(roughness)))));
-            radianceNormal = f.load(f.var(Type::vec(3), f.call("normalize", {f.call("mix", {bent, n, bend})})));
-        }
+        // The bent normal the indirect specular radiance samples through (AccessorsUtils.js:43-51).
+        const ExprId bent = f.call("normalize", {f.call(
+            "cross", {f.call("cross", {anisotropyB, positionViewDirection}), anisotropyB})});
+        const ExprId bend = t.pow2(t.pow2(t.oneMinus(f.mul(anisotropy, t.oneMinus(roughness)))));
+        radianceNormal = f.load(f.var(Type::vec(3), f.call("normalize", {f.call("mix", {bent, n, bend})})));
     }
     // PhysicalLightingModel.start (r187 :591-607): the DFG texel at (roughness, dotNV) is sampled once and
     // shared by the direct compensation and by both indirect paths, and the dielectric multiscattering is
@@ -1791,9 +1799,8 @@ static StandardPrograms buildStandardProgram(const StandardMaterial& material, b
     const ExprId ess = f.add(f.swizzle(dfgTexel, "x"), f.swizzle(dfgTexel, "y"));
     const ExprId multiScatteringCompensation =
         f.add(f.mul(specularColorBlended, f.sub(f.div(t.f(1), ess), t.f(1))), t.f(1));
-    const Multiscatter dielectric = computeMultiscattering(t, dfgTexel, f0Dielectric, specularF90);
-    const Multiscatter metallic = computeMultiscattering(t, dfgTexel, diffuseColor, specularF90);
-    const ExprId energyLoss = t.oneMinus(f.add(dielectric.single, dielectric.multi));
+    const ExprId dielectricScattering = totalScattering(t, dfgTexel, f0Dielectric, specularF90);
+    const ExprId energyLoss = t.oneMinus(dielectricScattering);
 
     // MeshPhysicalNodeMaterial.setupVariants with useClearcoat: clearcoat = materialClearcoat (times the
     // clearcoatMap's red), clearcoatRoughness = getRoughness(materialClearcoatRoughness, times the
@@ -1811,12 +1818,47 @@ static StandardPrograms buildStandardProgram(const StandardMaterial& material, b
             clearcoatRoughnessFactor =
                 f.mul(clearcoatRoughnessFactor, f.swizzle(pbrTexel(f, variant, kClearcoatRoughnessMap), "y"));
         ExprId clearcoatRoughness = f.call("min", {f.add(f.call("max", {clearcoatRoughnessFactor, t.f(0.045f)}), geometryRoughness), t.f(1)});
-        // Its derivatives run before the environment's branches, as roughness's do.
-        if (variant.environment) clearcoatRoughness = f.load(f.var(Type::f32(), clearcoatRoughness));
+        // Its derivatives run before the light branches, as roughness's do: the indirect lobe reads it after them.
+        clearcoatRoughness = f.load(f.var(Type::f32(), clearcoatRoughness));
         clearcoatNormalView = clearcoatNormal(f, variant, n);
         coat = Surface{clearcoatNormalView, positionViewDirection, clearcoatRoughness,
                        f.construct(Type::vec(3), {t.f(0.04f)}), t.f(1), f.texture2d("dfg")};
         clearcoatSpecularDirect = f.construct(Type::vec(3), {t.f(0)});
+    }
+
+    const ExprId hemiDirection = f.call("normalize", {f.uniform("hemisphereDirection", Type::vec(3))});
+    const ExprId hemiGround = f.uniform("hemisphereGround", Type::vec(3)), hemiSky = f.uniform("hemisphereSky", Type::vec(3));
+    const ExprId ambient = f.uniform("ambient", Type::vec(3));
+    // The world direction the indirect radiance of one lobe comes from: the reflection, mixed with the normal for
+    // rough surfaces (r188 PhysicalLightingModel.indirectRadiance and EnvironmentNode.createRadianceContext).
+    const auto radianceDirection = [&](ExprId normal, ExprId lobeRoughness) {
+        const ExprId reflected = f.call("reflect", {f.neg(positionViewDirection), normal});
+        const ExprId roughness4 = f.mul(f.mul(t.pow2(lobeRoughness), lobeRoughness), lobeRoughness);
+        const ExprId mixed = f.call("normalize", {f.call("mix", {reflected, normal, roughness4})});
+        return transformDirection(f, f.uniform("cameraWorldMatrix", Type::mat(4, 4)), mixed);
+    };
+    // r188: ambient and hemisphere lights reach the specular lobe too. An ambient light is a uniform environment; a
+    // hemisphere light is a sharp sky/ground horizon prefiltered for the lobe's roughness and boxed over the pixel
+    // footprint (HemisphereLightNode.setup's radianceAt). This runs before the direct lights: a derivative must not follow
+    // their branches.
+    const auto lightRadiance = [&](ExprId direction, ExprId lobeRoughness) {
+        const ExprId lobeAlpha = t.pow2(lobeRoughness);
+        const ExprId width = f.div(f.mul(lobeAlpha, t.f(2)), f.add(lobeAlpha, t.f(1)));
+        const ExprId dotRL = f.load(f.var(Type::f32(), t.dot(direction, hemiDirection)));
+        const ExprId pixelHalfWidth = f.load(f.var(Type::f32(),
+            f.mul(f.call("length", {f.construct(Type::vec(2), {f.call("dFdx", {dotRL}), f.call("dFdy", {dotRL})})}), t.f(0.5f))));
+        const ExprId lobeWidth2 = f.mul(t.pow2(width), t.oneMinus(t.pow2(dotRL)));
+        const ExprId upper = f.call("sqrt", {f.add(t.pow2(f.add(dotRL, pixelHalfWidth)), lobeWidth2)});
+        const ExprId lower = f.call("sqrt", {f.add(t.pow2(f.sub(dotRL, pixelHalfWidth)), lobeWidth2)});
+        const ExprId weight = t.saturate(f.add(f.div(dotRL, f.call("max", {f.add(upper, lower), t.f(2e-4f)})), t.f(0.5f)));
+        return f.mul(f.add(f.call("mix", {hemiGround, hemiSky, weight}), ambient), t.f(1 / kPi));
+    };
+    const ExprId reflectVec = radianceDirection(radianceNormal, roughness);
+    ExprId radiance = lightRadiance(reflectVec, roughness);
+    ExprId coatReflect = kInvalid, clearcoatRadiance = kInvalid;
+    if (coated) {
+        coatReflect = radianceDirection(clearcoatNormalView, coat.roughness);
+        clearcoatRadiance = lightRadiance(coatReflect, coat.roughness);
     }
 
     // PhysicalLightingModel.direct (r187 :648-703) for each light, accumulated in three's order. Light
@@ -1909,18 +1951,16 @@ static StandardPrograms buildStandardProgram(const StandardMaterial& material, b
         if (coated) clearcoatSpecularDirect = f.load(coatSum);
     }
 
-    // Hemisphere and ambient irradiance, then PhysicalLightingModel.indirectDiffuse (r187 :786-798): energy
-    // reflected by the specular lobe is not available to the diffuse layer.
-    const ExprId hemiWeight = f.add(f.mul(t.dot(normalWorld, f.call("normalize", {f.uniform("hemisphereDirection", Type::vec(3))})), t.f(0.5f)), t.f(0.5f));
-    const ExprId hemisphere = f.call("mix", {f.uniform("hemisphereGround", Type::vec(3)), f.uniform("hemisphereSky", Type::vec(3)), hemiWeight});
-    const ExprId indirectIrradiance = f.add(hemisphere, f.uniform("ambient", Type::vec(3)));
-    const ExprId indirectDiffuse = f.mul(f.mul(indirectIrradiance, brdfLambert), energyLoss);
+    // Hemisphere and ambient irradiance, then PhysicalLightingModel.indirectDiffuse: energy reflected by the specular
+    // lobe is not available to the diffuse layer.
+    const ExprId hemiWeight = f.add(f.mul(t.dot(normalWorld, hemiDirection), t.f(0.5f)), t.f(0.5f));
+    const ExprId hemisphere = f.call("mix", {hemiGround, hemiSky, hemiWeight});
+    const ExprId indirectDiffuse = f.mul(f.mul(f.add(hemisphere, ambient), brdfLambert), energyLoss);
 
     // EnvironmentNode: IBL irradiance (normalWorld at level 1, which roughnessToMip turns into the
-    // last mip) and radiance (the roughness-mixed reflection at level = roughness), then
-    // PhysicalLightingModel.indirect. r187's PMREM is a cube texture (EnvironmentNode.js:104-118),
-    // so it is sampled as one; the render-target Y flip is gone with the cubeUV atlas.
-    ExprId environmentDiffuse = kInvalid, environmentSpecular = kInvalid;
+    // last mip) and radiance (the roughness-mixed reflection at level = roughness). The PMREM is a cube
+    // texture (EnvironmentNode.js:104-118), so it is sampled as one.
+    ExprId environmentDiffuse = kInvalid;
     if (variant.environment) {
         const uint32_t env = f.textureCube("env");
         const ExprId envIntensity = f.uniform("envMapIntensity", Type::f32());
@@ -1931,42 +1971,32 @@ static StandardPrograms buildStandardProgram(const StandardMaterial& material, b
         };
         // material.irradianceNode replaces the environment's diffuse irradiance (the PMREM level-1 sample, whose
         // blur leaks a bright horizon into a surface that faces down) with the author's own, already cosine-weighted.
-        const ExprId iblIrradiance = variant.nodes.irradianceNode
-            ? f.mul(slotValue(f, slots, variant.nodes.irradianceNode, Type::vec(3), kInvalid), t.f(kPi))
-            : f.mul(f.mul(pmremSample(f, env, rotated(normalWorld), t.f(1), "envMap"), t.f(kPi)), envIntensity);
-        ExprId reflectVec = f.call("reflect", {f.neg(positionViewDirection), radianceNormal});
-        reflectVec = f.call("normalize", {f.call("mix", {reflectVec, radianceNormal, f.mul(f.mul(t.pow2(roughness), roughness), roughness)})});
-        reflectVec = transformDirection(f, f.uniform("cameraWorldMatrix", Type::mat(4, 4)), reflectVec);
-        const ExprId radiance = f.mul(pmremSample(f, env, rotated(reflectVec), roughness, "envMap"), envIntensity);
-        const ExprId single = f.call("mix", {dielectric.single, metallic.single, metalness});
-        const ExprId multi = f.call("mix", {dielectric.multi, metallic.multi, metalness});
-        const ExprId cosineWeightedIrradiance = f.mul(iblIrradiance, t.f(1 / kPi));
-        environmentSpecular = f.add(f.mul(radiance, single), f.mul(multi, cosineWeightedIrradiance));
+        const ExprId cosineWeightedIrradiance = variant.nodes.irradianceNode
+            ? slotValue(f, slots, variant.nodes.irradianceNode, Type::vec(3), kInvalid)
+            : f.mul(pmremSample(f, env, rotated(normalWorld), t.f(1), "envMap"), envIntensity);
         environmentDiffuse = f.mul(f.mul(diffuseContribution, energyLoss), cosineWeightedIrradiance);
-        if (coated) {
-            // EnvironmentNode's clearcoatRadiance (the radiance context of clearcoatRoughness and the
-            // clearcoat normal), then PhysicalLightingModel.indirectSpecular's EnvironmentBRDF.
-            ExprId ccReflect = f.call("reflect", {f.neg(positionViewDirection), clearcoatNormalView});
-            ccReflect = f.call("normalize", {f.call("mix", {ccReflect, clearcoatNormalView,
-                                                            f.mul(f.mul(t.pow2(coat.roughness), coat.roughness), coat.roughness)})});
-            ccReflect = transformDirection(f, f.uniform("cameraWorldMatrix", Type::mat(4, 4)), ccReflect);
-            const ExprId clearcoatRadiance = f.mul(pmremSample(f, env, rotated(ccReflect), coat.roughness, "envMap"), envIntensity);
-            const ExprId fab = dfgLut(t, coat, t.saturate(t.dot(clearcoatNormalView, positionViewDirection)));
-            const ExprId clearcoatEnv = f.add(f.mul(coat.f0, f.swizzle(fab, "x")), f.mul(coat.f90, f.swizzle(fab, "y")));
-            clearcoatSpecularIndirect = f.mul(clearcoatRadiance, clearcoatEnv);
-        }
+        radiance = f.add(radiance, f.mul(pmremSample(f, env, rotated(reflectVec), roughness, "envMap"), envIntensity));
+        if (coated)
+            clearcoatRadiance = f.add(clearcoatRadiance, f.mul(pmremSample(f, env, rotated(coatReflect), coat.roughness, "envMap"), envIntensity));
     }
     // MaterialNode.envNode with no environment map: the author's node is the radiance itself, and its irradiance is
     // that radiance times pi (EnvironmentNode.js:90-107 with a plain env node, whose roughness context it ignores),
     // so the cosine-weighted irradiance is the radiance. The Strata ocean's sky reflection comes from here; without
     // it the water has no indirect light at all and renders black.
     else if (variant.nodes.envNode) {
-        const ExprId radiance = f.mul(slotValue(f, slots, variant.nodes.envNode, Type::vec(3), kInvalid),
+        const ExprId authored = f.mul(slotValue(f, slots, variant.nodes.envNode, Type::vec(3), kInvalid),
                                       f.uniform("envMapIntensity", Type::f32()));
-        const ExprId single = f.call("mix", {dielectric.single, metallic.single, metalness});
-        const ExprId multi = f.call("mix", {dielectric.multi, metallic.multi, metalness});
-        environmentSpecular = f.add(f.mul(radiance, single), f.mul(multi, radiance));
-        environmentDiffuse = f.mul(f.mul(diffuseContribution, energyLoss), radiance);
+        environmentDiffuse = f.mul(f.mul(diffuseContribution, energyLoss), authored);
+        radiance = f.add(radiance, authored);
+        if (coated) clearcoatRadiance = f.add(clearcoatRadiance, authored);
+    }
+    // PhysicalLightingModel.indirectSpecular (r188): the whole radiance through both scattering lobes.
+    ExprId indirectSpecular = f.mul(radiance, f.call("mix", {dielectricScattering,
+                                                             totalScattering(t, dfgTexel, diffuseColor, specularF90), metalness}));
+    if (coated) {
+        const ExprId fab = dfgLut(t, coat, t.saturate(t.dot(clearcoatNormalView, positionViewDirection)));
+        const ExprId clearcoatEnv = f.add(f.mul(coat.f0, f.swizzle(fab, "x")), f.mul(coat.f90, f.swizzle(fab, "y")));
+        clearcoatSpecularIndirect = f.mul(clearcoatRadiance, clearcoatEnv);
     }
 
     // No environment: irradianceNode is still the material's indirect diffuse, as an IrradianceNode adds to the
@@ -1985,30 +2015,30 @@ static StandardPrograms buildStandardProgram(const StandardMaterial& material, b
     ExprId totalIndirectDiffuse = environmentDiffuse == kInvalid ? indirectDiffuse : f.add(indirectDiffuse, environmentDiffuse);
     if (variant.reads(kAoMap) || variant.nodes.aoNode) {
         // MaterialNode.AO (the aoMap, times material.aoNode as NodeMaterial.setupAmbientOcclusion has it), then
-        // PhysicalLightingModel.ambientOcclusion: indirect diffuse times the occlusion, indirect specular times
-        // its roughness-shaped specular occlusion. Direct light never sees it.
+        // PhysicalLightingModel (r188): indirect diffuse times the occlusion, indirect specular times its
+        // roughness-shaped specular occlusion, both brightened by the surface's own bounces; the clearcoat takes its
+        // own lobe's occlusion. Direct light never sees it.
         ExprId ao = t.f(1);
         if (variant.reads(kAoMap))
             ao = f.add(f.mul(f.sub(f.swizzle(pbrTexel(f, variant, kAoMap), "x"), t.f(1)), f.uniform("aoMapIntensity", Type::f32())), t.f(1));
         if (variant.nodes.aoNode) ao = f.mul(ao, slotValue(f, slots, variant.nodes.aoNode, Type::f32(), kInvalid));
-        totalIndirectDiffuse = f.mul(totalIndirectDiffuse, ao);
-        if (clearcoatSpecularIndirect != kInvalid) clearcoatSpecularIndirect = f.mul(clearcoatSpecularIndirect, ao);
-        if (environmentSpecular != kInvalid) {
-            const ExprId dotNV = t.saturate(t.dot(n, positionViewDirection));
-            const ExprId aoExp = f.call("exp2", {f.neg(t.oneMinus(f.mul(roughness, t.f(-16))))});
-            const ExprId specularOcclusion = t.saturate(f.sub(ao, t.oneMinus(f.call("pow", {f.add(dotNV, ao), aoExp}))));
-            environmentSpecular = f.mul(environmentSpecular, specularOcclusion);
-        }
+        const auto specularOcclusion = [&](ExprId normal, ExprId lobeRoughness) {
+            const ExprId dotNV = t.saturate(t.dot(normal, positionViewDirection));
+            const ExprId aoExp = f.call("exp2", {f.neg(t.oneMinus(f.mul(lobeRoughness, t.f(-16))))});
+            return t.saturate(f.sub(ao, t.oneMinus(f.call("pow", {f.add(dotNV, ao), aoExp}))));
+        };
+        totalIndirectDiffuse = f.mul(totalIndirectDiffuse, multiBounceOcclusion(t, ao, diffuseContribution));
+        if (coated)
+            clearcoatSpecularIndirect = f.mul(clearcoatSpecularIndirect, specularOcclusion(clearcoatNormalView, coat.roughness));
+        indirectSpecular = f.mul(indirectSpecular, multiBounceOcclusion(t, specularOcclusion(n, roughness), specularColorBlended));
     }
-    const ExprId totalSpecular = environmentSpecular == kInvalid ? directSpecular : f.add(directSpecular, environmentSpecular);
-    ExprId outgoingLight = f.add(f.add(directDiffuse, totalIndirectDiffuse), totalSpecular);
+    ExprId outgoingLight = f.add(f.add(directDiffuse, totalIndirectDiffuse), f.add(directSpecular, indirectSpecular));
     if (coated) {
         // PhysicalLightingModel.finish: the base layer through (1 - clearcoat * Fcc), plus the clearcoat's
         // direct and indirect specular scaled by clearcoat; emissive is added after, as NodeMaterial does.
         const ExprId dotNVcc = t.saturate(t.dot(clearcoatNormalView, positionViewDirection));
         const ExprId Fcc = fSchlick(t, coat.f0, coat.f90, dotNVcc);
-        const ExprId ccSpecular = clearcoatSpecularIndirect == kInvalid ? clearcoatSpecularDirect
-                                                                         : f.add(clearcoatSpecularDirect, clearcoatSpecularIndirect);
+        const ExprId ccSpecular = f.add(clearcoatSpecularDirect, clearcoatSpecularIndirect);
         outgoingLight = f.add(f.mul(outgoingLight, t.oneMinus(f.mul(clearcoat, Fcc))), f.mul(ccSpecular, clearcoat));
     }
     const ExprId outgoing = f.add(outgoingLight, emissive);

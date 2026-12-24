@@ -457,6 +457,21 @@ android {
                 "proguard-rules.pro"
             )
         }
+        // PRD-991: the restart-versus-reuse benchmark APK. It is a debug build (installable, -O2
+        // native flags since AGP pins debug to CMAKE_BUILD_TYPE=Debug) whose `AssetMemo` helper
+        // comes from `src/benchmark/java`, the only place that forwards `TN_ASSET_MEMO` from the
+        // launch intent. No standard or release variant compiles that source set.
+        create("benchmark") {
+            initWith(getByName("debug"))
+            isDebuggable = true
+            signingConfig = signingConfigs.getByName("debug")
+            if (!usePrebuiltRuntime) externalNativeBuild {
+                cmake {
+                    cFlags.add("-O2")
+                    cppFlags.add("-O2")
+                }
+            }
+        }
     }
 
     if (!usePrebuiltRuntime) externalNativeBuild {
@@ -490,6 +505,10 @@ android {
             if (usePrebuiltRuntime) jniLibs.srcDir(prebuiltRoot.dir("jniLibs"))
             else jniLibs.srcDir(extractedSdl3JniLibs)
         }
+        // PRD-991: standard debug and release variants share the no-op asset-memo helper. Only
+        // the benchmark variant (`src/benchmark/java`) reads `TN_ASSET_MEMO` from the intent.
+        getByName("debug") { java.srcDir("src/standard/java") }
+        getByName("release") { java.srcDir("src/standard/java") }
     }
 
     compileOptions {

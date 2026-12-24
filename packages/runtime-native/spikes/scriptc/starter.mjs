@@ -86,20 +86,75 @@ ${text
         return best;
       }`)
   .replace("render(_ctx: ICtx): void {}", "render(): void {}").replace("active.render(ctx);","active.render();")
-  .replace("if (frame > warmup) game.finishFrame?.();","const simulationEnd=playerClock(); $&")
+  .replace("stepSimulation(steps, active, settle > 0 && held.warming);",`{
+      const pt = phaseTimingOn() ? playerClock() : 0;
+      stepSimulation(steps, active, settle > 0 && held.warming);
+      if (pt > 0) phaseRecord(23, playerClock() - pt);
+    }`)
+  .replace("if (frame > warmup) game.finishFrame?.();",`const simulationEnd=playerClock();
+    if (phaseTimingOn()) {
+      const pt = playerClock();
+      if (frame > warmup) game.finishFrame?.();
+      phaseRecord(0, playerClock() - pt);
+    } else {
+      if (frame > warmup) game.finishFrame?.();
+    }`)
+  .replace("ctx.autoBatch?.update(ticks);",`if (phaseTimingOn()) {
+      const pt = playerClock();
+      ctx.autoBatch?.update(ticks);
+      phaseRecord(6, playerClock() - pt);
+    } else {
+      ctx.autoBatch?.update(ticks);
+    }`)
+  .replaceAll(" updateAudio();",` if (phaseTimingOn()) {
+      const pt = playerClock();
+      updateAudio();
+      phaseRecord(7, playerClock() - pt);
+    } else {
+      updateAudio();
+    }`)
+  .replace(
+    `    let pixels = ctx.interpolation.render(ctx.alpha, () => {
+      ctx.scene.__tnUpdateMatrixWorld(false, true);
+      tslUpdateReferences(ctx.camera, ctx.scene, frame + waited, ctx.renderer.quadRenderer);
+      return ctx.renderer.draw(ctx.scene, ctx.camera, render, true);
+    });`,
+    `    const interpStart = phaseTimingOn() ? playerClock() : 0;
+    let bodyElapsed = 0;
+    let pixels = ctx.interpolation.render(ctx.alpha, () => {
+      if (interpStart > 0) {
+        const mw0 = playerClock();
+        ctx.scene.__tnUpdateMatrixWorld(false, true);
+        const mw1 = playerClock();
+        phaseRecord(9, mw1 - mw0);
+        tslUpdateReferences(ctx.camera, ctx.scene, frame + waited, ctx.renderer.quadRenderer);
+        const tsl1 = playerClock();
+        phaseRecord(10, tsl1 - mw1);
+        const px = ctx.renderer.draw(ctx.scene, ctx.camera, render, true);
+        bodyElapsed = playerClock() - mw0;
+        return px;
+      }
+      ctx.scene.__tnUpdateMatrixWorld(false, true);
+      tslUpdateReferences(ctx.camera, ctx.scene, frame + waited, ctx.renderer.quadRenderer);
+      return ctx.renderer.draw(ctx.scene, ctx.camera, render, true);
+    });
+    if (interpStart > 0) phaseRecord(8, playerClock() - interpStart - bodyElapsed);
+    const afterWorldStart = phaseTimingOn() ? playerClock() : 0;`
+  )
   .replace("class Scene {", "class Scene { applicationPaused(_ctx:ICtx):void{} applicationResumed(_ctx:ICtx):void{}")
   .replace("interface IConfig {",`interface IConfig { frameBudget?: {onWindow:(w:IFrameBudgetWindow)=>void};`)
   .replace("  const dt = 1 / 60;",`  const dt = 1 / 60;
   const frameMs:number[]=[]; const intervals:number[]=[];
-  let window=0; let prior=0; let windowTicks=0;
+  let window=0; let prior=0; let windowTicks=0; let phaseWindow=0;
   const budget=new NativeBudget();
   const reportEvery=${period};`)
   .replace('    if (!playerBeginFrame(frame)) throw new Error("TN_PLAYER_METRICS");\n', '$&    const startTime=playerClock();\n')
   .replace("if (settle === 0) ctx.beginDraw();","const ticksAtStart=ticks; $&")
   // Close the window on the world draw. player.mjs inserts HUD paint immediately before presentation.
   .replace("const presented = playerPresent();",`
+  const endTime = playerClock();
+  if (phaseTimingOn()) phaseRecord(20, endTime - afterWorldStart);
   if(game.config.frameBudget){
-    const endTime=playerClock();
     if(prior>0)intervals.push((startTime-prior)*1000);
     prior=startTime;
     frameMs.push((endTime-startTime)*1000);
@@ -109,10 +164,31 @@ ${text
     // Core reports on simulation ticks. A live, entirely held window counts frames.
     if(windowTicks >= reportEvery || (!clock && !windowTicks && frameMs.length>=reportEvery)){
       game.config.frameBudget.onWindow(budget.close(++window,intervals,frameMs));
+      if (phaseTimingOn()) phaseWindow=window;
       windowTicks=0;
     }
   }
-    const presented = playerPresent();`)}
+    const presentStart = phaseTimingOn() ? playerClock() : 0;
+    const presented = playerPresent();
+    const afterPresent = phaseTimingOn() ? playerClock() : 0;
+    if (presentStart > 0) phaseRecord(21, afterPresent - presentStart);`)
+  .replace(
+    `    if (ctx.startup.phase === "ready") {
+      if (hostPendingWork()) {
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, 0);
+        });
+      } else {
+        await Promise.resolve();
+      }
+    }`,
+    `$&
+    if (phaseTimingOn()) {
+      phaseRecord(22, playerClock() - afterPresent);
+      phaseCommitFrame();
+      if (phaseWindow) { phaseFlushWindow(phaseWindow); phaseWindow=0; }
+    }`
+  )}
 ${stats.slice(stats.indexOf("interface ISummary"))}`;
   writeFileSync(core,text);
   if(existsSync(join(out,"kit/src/scenes/Stress.ts")))stageStress(out,core,source);

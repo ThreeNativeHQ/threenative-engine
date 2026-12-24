@@ -239,6 +239,21 @@ void binding() {
     CHECK(bindings[7].diagnostic.rfind("TN_NATIVE_ANIMATION_PATH_UNSUPPORTED", 0) == 0);
 }
 
+// three's findNode matches a node by name or by uuid. Core's AnimationComposer names every track by uuid, so a
+// name-only search left its whole rig in the bind pose with no error.
+void byUuid() {
+    const auto root = std::make_shared<Object3D>(), arm = std::make_shared<Object3D>(), hand = std::make_shared<Object3D>();
+    arm->name = "arm";
+    hand->name = "hand";
+    root->add(*arm);
+    arm->add(*hand);
+    CHECK(findNode(*root, root->uuid) == root.get());
+    CHECK(findNode(*root, arm->uuid) == arm.get());
+    CHECK(findNode(*root, hand->uuid) == hand.get());
+    CHECK(findNode(*root, std::string("hand")) == hand.get());
+    CHECK(findNode(*root, std::string("absent")) == nullptr);
+}
+
 // A bound node that is released afterwards turns get and set into no-ops: the binding keeps a raw
 // pointer for the hot path, so this is the case that would read freed memory if the check went.
 void released() {
@@ -268,4 +283,4 @@ void released() {
 
 } // namespace
 
-TN_TEST_MAIN({"parse", parse}, {"binding", binding}, {"released", released})
+TN_TEST_MAIN({"parse", parse}, {"binding", binding}, {"released", released}, {"by_uuid", byUuid})

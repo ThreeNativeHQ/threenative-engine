@@ -1,9 +1,11 @@
-import game from "./game.js";
+import crowd from "./crowd-lod.js";
+import lod from "./game.js";
 import "./style.css";
 
 const app = document.querySelector<HTMLElement>("#app");
 if (app === null) throw new Error("Missing #app element.");
 
+const game = new URLSearchParams(location.search).has("crowdLod") ? crowd : lod;
 void game
   .start()
   .then(() => {

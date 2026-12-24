@@ -103,6 +103,36 @@ hostTest("host gap: only the exact value 1 turns detail on", () => {
   }
 });
 
+hostTest("host gap: JavaScript reads the same host frame id the TN_HOST_GAP samples carry", () => {
+  const result = runGame(
+    `const ids = [];
+     const tick = () => {
+       const host = globalThis.__THREENATIVE_NATIVE__;
+       if (!host || typeof host.hostFrameId !== "function") {
+         console.log("TN_HOST_FRAME_ID_MISSING");
+         process.exit(4);
+       }
+       ids.push(host.hostFrameId());
+       if (ids.length >= 420) {
+         console.log("TN_HOST_FRAME_IDS:" + JSON.stringify(ids));
+         process.exit(0);
+       }
+       requestAnimationFrame(tick);
+     };
+     requestAnimationFrame(tick);`,
+    { TN_HOST_GAP: "1" },
+  );
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const gapLine = result.stdout.split("\n").find((line) => line.startsWith("TN_HOST_GAP:"));
+  assert.ok(gapLine, `no TN_HOST_GAP line\n${result.stdout.slice(-800)}${result.stderr.slice(-400)}`);
+  const gap = JSON.parse(gapLine.slice("TN_HOST_GAP:".length));
+  const idsLine = result.stdout.split("\n").find((line) => line.includes("TN_HOST_FRAME_IDS:"));
+  assert.ok(idsLine, `no frame ids marker\n${result.stdout.slice(-800)}${result.stderr.slice(-400)}`);
+  const ids = JSON.parse(idsLine.slice(idsLine.indexOf("TN_HOST_FRAME_IDS:") + "TN_HOST_FRAME_IDS:".length));
+  // Frame 1 has no previous rAF to measure a period against, so the meter drops it.
+  assert.deepEqual(ids.slice(1, gap.samples.length + 1), gap.samples.map((sample) => sample.frame));
+});
+
 // A web UI is a game requirement: a UI root that is not a directory fails the launch closed with a
 // named diagnostic, and only the explicit scene-diagnostics flag lets the game run without it.
 hostTest("web UI startup fails closed unless --bypass-ui-loading is explicit", () => {

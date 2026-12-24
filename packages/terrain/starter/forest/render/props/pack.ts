@@ -86,7 +86,7 @@ import {
   lightNeedles,
   skyEnvironment,
 } from "./propMaterials.js";
-import type { IPropPart, PropRole } from "./props.js";
+import { type IPropPart, type PropRole, lodSteps } from "./props.js";
 
 export interface IPackSpecies {
   readonly asset: string;
@@ -649,6 +649,9 @@ function surface(
       const heart = mix(0.45, 1, smoothstep(0.0, 0.3, positionGeometry.y));
       material.colorNode = mix(sampled, sampled.mul(vec3(0.5, 0.66, 0.4)).mul(heart), leaf);
     }
+    if (look.woodCanopy && asset === "scrub")
+      // The lower leaves stand in the shade of the upper ones: without it a weed is lit as one sheet.
+      material.aoNode = mix(0.35, 1, smoothstep(0, 0.35, positionGeometry.y));
     if (look.swardTint && !FLOWERS.has(asset))
       material.colorNode = (material.colorNode as Node<"vec3">).mul(LOOK.sward);
     if (look.woodCanopy) {
@@ -657,6 +660,8 @@ function surface(
       // Roots and the gaps between blades stay dark; the upper blade carries the glow.
       lightNeedles(material, smoothstep(0.02, 0.4, positionGeometry.y), 0.4);
       material.emissiveNode = null;
+      // The owned engine draws no transmission here: its leaf model adds one uniform colour, and that
+      // flattened a crown or a weed into a brown sheet (2026-12-22).
     }
   } else if (source.map) tintedFoliage(material, context, snowMap);
   // River rock lies on the waterline, and wet stone is darker and glossier: water fills the pores
@@ -671,8 +676,11 @@ function surface(
   // Without it a shaded needle card gets only the hemisphere fill and falls to one flat dark value.
   // Per material, not `scene.environment`: the ground is tuned to the fill alone and cannot opt out.
   if (skyLight && !stone) skyEnvironment(material, skyLight);
-  // At full sky light a forest crown is ~85% lit by sky and emissive, so it shows no sun side.
-  if (skyLight && look.woodCanopy && canopy) material.envMapIntensity = 0.35;
+  // The sky lights a crown's shaded side: at 0.35 it drew as a black cut-out against the haze, and past
+  // 2 the sun side stops standing out.
+  // A sapling stands under the crowns and sees little of that sky.
+  if (skyLight && look.woodCanopy && canopy)
+    material.envMapIntensity = asset === "sapling" ? 0.35 : 1.2;
   // A plant under the crowns sees the sky through a few gaps: its ambient and sky-image light fall
   // to the row's share where the baked canopy closes over it, and the sun's own light is untouched,
   // so a sunlit meadow keeps its full sky and a fern in deep shade stops glowing.
@@ -759,7 +767,7 @@ let skyLight: Promise<Texture | undefined> | undefined;
 /** The CC0 sky photograph, loaded once; absent locally, vegetation keeps the fill alone. */
 export function loadSkyLight(assets: IAssetLoader): Promise<Texture | undefined> {
   skyLight ??= assets
-    .resolve("hdri/kloofendal_48d_partly_cloudy_2k.hdr")
+    .resolve("hdri/kloofendal_48d_partly_cloudy_1k.hdr")
     .then(async ([url]) => {
       if (!url) return undefined;
       const sky = await new HDRLoader().loadAsync(url);
@@ -906,6 +914,32 @@ function canopyCoverNode(ground: IPropGround, canopy: Float32Array): Node<"float
   return texture(map, at).r;
 }
 
+/** The share of its cards a grass or fern keeps at its second and third level (`LOD_STEPS` metres). */
+const THINNED_LEVELS: Readonly<Record<string, readonly [number, number]>> = {
+  fern: [0.5, 0.25],
+  grass: [0.5, 0.25],
+  meadow: [0.35, 0.12],
+};
+
+/**
+ * Scanned plants whose second and third level are the ones their asset cook baked
+ * (`TN_discrete_lod`): fewer triangles in each leaf, at the leaf's own size.
+ */
+const BAKED_LEVELS = new Set(["bloom", "bush", "poppy", "sapling", "scrub"]);
+/** Metres of shape error a metre of distance hides: one pixel of a 720-line, 55 degree frame. */
+const HIDDEN_ERROR = 0.00145;
+
+/** The cheapest baked level whose error, on a plant `metres` tall, hides at `distance`. */
+function bakedLevel(
+  chain: ReturnType<typeof lodChainOf>,
+  metres: number,
+  distance: number,
+): BufferAttribute | undefined {
+  // A chain's errors rise from level to level, so the hidden ones come first.
+  const hidden = chain?.errors.filter((error) => error * metres <= HIDDEN_ERROR * distance).length;
+  return hidden ? (chain?.levels[hidden - 1]?.index ?? undefined) : undefined;
+}
+
 export interface IPackProps {
   readonly parts: Map<string, IPropPart[]>;
   readonly dispose: () => void;
@@ -1018,6 +1052,16 @@ export async function loadPack(
           built.push({ geometry: reduced, material });
           horizon.set(part, reduced);
         }
+        if (BAKED_LEVELS.has(one.asset) && !section.group) {
+          const chain = lodChainOf(baseGeometryOf(mesh));
+          for (const [step, distance] of lodSteps(one.asset).entries()) {
+            const index = bakedLevel(chain, one.metres, distance);
+            if (!index) continue;
+            const reduced = geometry.clone().setIndex(index.clone());
+            built.push({ geometry: reduced, material });
+            entry.push({ ...part, geometry: reduced, level: step + 1 });
+          }
+        }
       }
     });
     // Past LOD_BANDS.far the far spruce draws its cook's terminal rung (TN_discrete_lod) of the opaque
@@ -1043,21 +1087,11 @@ export async function loadPack(
     // Engine/Source/Runtime/Landscape/Classes/LandscapeGrassType.h:59-79, cull distances and MinLOD).
     // The field grass and the ferns step down the same way at their own nearer `LOD_STEPS`, where a
     // tuft is still a dozen pixels tall: they keep half their blades, then a quarter.
-    const thinned =
-      one.asset === "meadow"
-        ? ([
-            [1, 0.35],
-            [2, 0.12],
-          ] as const)
-        : one.asset === "grass" || one.asset === "fern"
-          ? ([
-              [1, 0.5],
-              [2, 0.25],
-            ] as const)
-          : undefined;
+    const thinned = THINNED_LEVELS[one.asset];
     if (thinned)
       for (const part of entry.filter((candidate) => (candidate.level ?? 0) === 0))
-        for (const [level, keep] of thinned) {
+        for (const [step, keep] of thinned.entries()) {
+          const level = step + 1;
           if (!part.geometry.index || part.geometry.groups.length > 0 || !part.material) continue;
           const geometry = thinCards(part.geometry, keep);
           built.push({ geometry, material: part.material });

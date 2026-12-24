@@ -223,7 +223,8 @@ ExprId Program::equal(ExprId a, ExprId b, Where where) {
 
 ExprId Program::select(ExprId condition, ExprId whenTrue, ExprId whenFalse, Where where) {
     if (condition == kInvalid || whenTrue == kInvalid || whenFalse == kInvalid) return kInvalid;
-    if (exprs_[condition].type != Type::boolean()) {
+    const Type tc = exprs_[condition].type;
+    if (tc != Type::boolean() && tc != Type::vec(exprs_[whenTrue].type.rows, Type::Scalar::Bool)) {
         return fail("select", "condition is " + exprs_[condition].type.name() + ", not bool", where);
     }
     if (exprs_[whenTrue].type != exprs_[whenFalse].type) {

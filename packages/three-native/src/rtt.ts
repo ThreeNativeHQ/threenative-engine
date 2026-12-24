@@ -33,6 +33,82 @@ export interface IRttClasses {
     dispose(): void;
   };
 }
+type TargetDraw = (target: never, scene: unknown, camera: unknown) => void;
+const pendingBakes = new Set<(draw: TargetDraw) => void>();
+
+/** Draws each `autoUpdate: false` rtt into its target, once, before the first frame that can sample it. */
+export function drawBakedTargets(draw: TargetDraw): void {
+  for (const bake of [...pendingBakes]) {
+    pendingBakes.delete(bake);
+    bake(draw);
+  }
+}
+
+const MIN_FILTERS = [1003, 1004, 1005, 1006, 1007, 1008];
+
+/**
+ * three r188's SkyMesh bakes its cloud noise with `rtt(node, size, size, { autoUpdate: false, ... })`: a mipmapped,
+ * wrapping texture drawn once. A material samples it, so it is an ordinary texture node over a target drawn ahead of
+ * the frame, not a pass of the post graph. RedFormat stores as RGBA: `.r` reads the same value.
+ */
+function bakedTarget(
+  source: unknown,
+  width: number,
+  height: number,
+  options: Record<string, unknown>,
+  classes: IRttClasses,
+  texture: (value: unknown) => object,
+) {
+  const { autoUpdate: _once, format, type = 1016, ...rest } = options;
+  const {
+    minFilter = 1006,
+    magFilter = 1006,
+    wrapS = 1001,
+    wrapT = 1001,
+    generateMipmaps = false,
+    depthBuffer = false,
+    ...unknown
+  } = rest;
+  const wraps = [1000, 1001, 1002];
+  for (const [key, value, allowed] of [
+    ["format", format, [undefined, 1023, 1028]],
+    ["type", type, [1016]],
+    ["minFilter", minFilter, MIN_FILTERS],
+    ["magFilter", magFilter, [1003, 1006]],
+    ["wrapS", wrapS, wraps],
+    ["wrapT", wrapT, wraps],
+    ["generateMipmaps", generateMipmaps, [true, false]],
+    ["depthBuffer", depthBuffer, [false]],
+    ...Object.entries(unknown).map(([key, value]) => [key, value, []] as const),
+  ] as const)
+    if (!(allowed as readonly unknown[]).includes(value))
+      throw new TypeError(`TN_TSL_RTT_OPTION: unsupported ${key}=${value}`);
+  const material = new classes.NodeMaterial();
+  material.name = "RTT";
+  material.fragmentNode = source;
+  const quad = new classes.QuadMesh(material as never) as IRttQuad & { camera: unknown };
+  const target = new classes.RenderTarget(width, height, { type, depthBuffer, generateMipmaps });
+  Object.assign(target.texture as object, {
+    minFilter,
+    magFilter,
+    wrapS,
+    wrapT,
+    generateMipmaps,
+  });
+  const bake = (draw: TargetDraw) => draw(target as never, quad, quad.camera);
+  pendingBakes.add(bake);
+  return Object.defineProperties(texture(target.texture), {
+    isRTTNode: { value: true },
+    renderTarget: { value: target },
+    dispose: {
+      value: () => {
+        pendingBakes.delete(bake);
+        target.dispose();
+      },
+    },
+  });
+}
+
 function validateOptions(options: Record<string, unknown>): void {
   for (const [key, value] of Object.entries(options)) {
     if (key === "type" && value === 1016) continue;
@@ -47,16 +123,25 @@ function validateOptions(options: Record<string, unknown>): void {
     throw new TypeError(`TN_TSL_RTT_OPTION: unsupported ${key}=${value}`);
   }
 }
-export function defineRtt(make: (...args: unknown[]) => IRttNode, classes?: IRttClasses) {
+export function defineRtt(
+  make: (...args: unknown[]) => IRttNode,
+  classes?: IRttClasses,
+  texture?: (value: unknown) => object,
+) {
   return (
     source: unknown,
     width: number | null = null,
     height: number | null = null,
     options: Record<string, unknown> = { type: 1016 },
   ) => {
-    validateOptions(options);
+    const baked = options.autoUpdate === false && width !== null && height !== null;
+    if (!baked) validateOptions(options);
     if (!classes)
       throw new TypeError("TN_RTT_CLASSES: engine material, quad and target classes are required");
+    if (baked) {
+      if (!texture) throw new TypeError("TN_RTT_CLASSES: a baked rtt needs the texture() node");
+      return bakedTarget(source, width, height, options, classes, texture);
+    }
     const node = make(
       source,
       width ?? 0,

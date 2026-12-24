@@ -83,6 +83,8 @@ inline constexpr Flag FrameSpans{"TN_FRAME_SPANS", Read::Live};
 inline constexpr Flag AssetTrace{"TN_ASSET_TRACE", Read::Live};  // PRD-991: core's opt-in TN_ASSET records
 inline constexpr Flag EngineCost{"TN_ENGINE_COST", Read::Live};
 inline constexpr Flag UiRenderer{"TN_UI_RENDERER", Read::Live};
+inline constexpr Flag HudThread{"TN_HUD_THREAD", Read::Live};
+inline constexpr Flag DebugPhaseBreakdown{"TN_DEBUG_PHASE_BREAKDOWN", Read::Once};
 inline constexpr Flag JsCpuProfileStartFrame{"TN_JS_CPU_PROFILE_START_FRAME", Read::Once};
 // The PS4 guest cannot read its host environment, so the pad trace is on unless the host says 0.
 inline constexpr Flag Ps4PadTrace{"TN_PS4_PAD_TRACE", Read::Once};

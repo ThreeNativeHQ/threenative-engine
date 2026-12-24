@@ -354,7 +354,9 @@ describe("the world-space GI cache against closed forms (PRD-631 L7)", () => {
     expect([kept.roughness, kept.metalness]).toEqual([0.6, 0.2]);
     const pane = glass.material as MeshPhysicalMaterial;
     expect(pane.constructor.name).toBe("MeshPhysicalNodeMaterial");
-    expect([pane.map, pane.clearcoat, pane.transmission, pane.ior]).toEqual([map, 0.7, 0.4, 1.3]);
+    expect([pane.map, pane.clearcoat, pane.transmission]).toEqual([map, 0.7, 0.4]);
+    // r188 carries `ior` through the `reflectivity` setter when it copies the values: one ulp off.
+    expect(pane.ior).toBeCloseTo(1.3, 12);
     expect((kept as unknown as { irradianceNode: unknown }).irradianceNode).toBeDefined();
     expect((pane as unknown as { aoNode: unknown }).aoNode).toBeDefined();
   });

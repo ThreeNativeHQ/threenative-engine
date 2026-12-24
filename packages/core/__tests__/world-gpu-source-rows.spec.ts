@@ -32,9 +32,10 @@ vi.mock("three/tsl", async (importOriginal) => {
   const tsl = await importOriginal<typeof import("three/tsl")>();
   return {
     ...tsl,
-    storage: (attribute: unknown, type: unknown, count: number, ...rest: unknown[]) => {
-      recorded.bindings.push({ attribute: attribute as IBinding["attribute"], count, type });
-      return (tsl.storage as (...args: unknown[]) => unknown)(attribute, type, count, ...rest);
+    // r188's storage(attribute, type) binds the whole attribute: its count is the bound count.
+    storage: (attribute: IBinding["attribute"], type: unknown, ...rest: unknown[]) => {
+      recorded.bindings.push({ attribute, count: attribute.count, type });
+      return (tsl.storage as (...args: unknown[]) => unknown)(attribute, type, ...rest);
     },
   };
 });

@@ -499,6 +499,14 @@ export async function nativePackageEntries(
     if (entry.kind === "model") {
       // The GLB bytes the native glTF loader reads; it refuses by name any extension it cannot decode.
       specs.push({ data, kind: NativeEntryKind.Scene, name: logical, uploadSize: 0 });
+      // The chain's pixel budget is policy the web reads from the manifest, which no package carries.
+      if (entry.lod !== undefined)
+        specs.push({
+          data: Buffer.from(JSON.stringify(entry.lod.runtime)),
+          kind: NativeEntryKind.Buffer,
+          name: `${logical}#lod`,
+          uploadSize: 0,
+        });
       // The images it names by uri sit beside it as raw bytes, which the loader decodes: the model
       // is a root file, so the uri is the entry name.
       for (const image of declaredAuxiliaryOutputs(entry))

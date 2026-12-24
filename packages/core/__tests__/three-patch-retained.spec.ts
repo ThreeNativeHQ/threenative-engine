@@ -31,7 +31,7 @@ beforeAll(async () => {
   }
   await writeFile(join(root, "package.json"), '{"type":"module"}\n');
   if (process.env.TN_THREE_PATCH_STOCK === "1") {
-    const patch = readFileSync(new URL("../patches/three@0.187.0.patch", import.meta.url), "utf8")
+    const patch = readFileSync(new URL("../patches/three@0.188.0.patch", import.meta.url), "utf8")
       .split(/(?=^diff --git )/mu)
       .filter((block) => files.includes(/^diff --git a\/(\S+) /mu.exec(block)?.[1] ?? ""))
       .join("");
@@ -166,7 +166,9 @@ it("invalidates every cached bind group before recreating a destroyed render-tar
     createSampler: vi.fn(),
     destroySampler: vi.fn(),
   };
-  const manager = new texturesModule.default({}, backend, { memory: { textures: 0 } });
+  // r188's texture info also counts a recreated render-target texture.
+  const info = { memory: { textures: 0 }, updateTexture: vi.fn() };
+  const manager = new texturesModule.default({}, backend, info);
   const texture = new DepthTexture(16, 16);
   texture.needsUpdate = true;
   Object.assign(manager.get(texture), { initialized: true, version: 0, bindGroups: groups });

@@ -60,10 +60,27 @@ try {
       camera.position.set(center.x + Math.sin(Math.PI / 5) * distance, center.y + distance * 0.35,
         center.z + Math.cos(Math.PI / 5) * distance);
       camera.lookAt(center);
-      renderer.render(scene, camera);
       const gl = renderer.getContext();
       const pixels = new Uint8Array(SIZE * SIZE * 4);
-      gl.readPixels(0, 0, SIZE, SIZE, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      const background = scene.background.getHex();
+      const foreground = (p) => {
+        const i = 4 * p;
+        return ((pixels[i] << 16) | (pixels[i + 1] << 8) | pixels[i + 2]) !== background;
+      };
+      // Perspective can push the near corners of a deep model outside the tile.
+      function fits() {
+        renderer.render(scene, camera);
+        gl.readPixels(0, 0, SIZE, SIZE, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        for (let i = 0; i < SIZE; i++) {
+          if (foreground(i) || foreground(SIZE * (SIZE - 1) + i) ||
+              foreground(i * SIZE) || foreground((i + 1) * SIZE - 1)) return false;
+        }
+        return true;
+      }
+      if (!fits()) {
+        camera.position.sub(center).multiplyScalar(1.3).add(center);
+        if (!fits()) throw new Error('Model still touches the preview edge');
+      }
       let sum = 0, sum2 = 0;
       for (let i = 0; i < pixels.length; i += 4) { const v = pixels[i]; sum += v; sum2 += v * v; }
       const mean = sum / (SIZE * SIZE);

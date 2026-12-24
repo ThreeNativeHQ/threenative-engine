@@ -26,9 +26,9 @@ struct ParsedPath {
 bool parseTrackName(std::string_view trackName, ParsedPath& out, std::string& error);
 
 /**
- * three's `PropertyBinding.findNode`: the root itself for no name, "" or "." or the root's name,
- * else the first descendant with that name in three's depth-first order. The native object has no
- * `uuid` and no skeleton yet (PRD-518), so a name is only ever matched against `name`.
+ * three's `PropertyBinding.findNode`: the root itself for no name, "" or "." or the root's name or
+ * uuid, else the first descendant with that name or uuid in three's depth-first order. A skeleton's
+ * bones are not searched first, as three does (PRD-518).
  */
 Object3D* findNode(Object3D& root, const std::optional<std::string>& nodeName);
 

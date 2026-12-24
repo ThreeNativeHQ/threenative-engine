@@ -12,6 +12,7 @@ import {
   rename,
   rm,
   stat,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
@@ -1251,6 +1252,12 @@ export async function verifyPackedMutationControl(
     await cp(
       path.join(REPO_ROOT, "packages/terrain/package.json"),
       path.join(root, "packages/terrain/package.json"),
+    );
+    // Prepack's terrain staging imports terrain/dist/kit.js, which imports `three`.
+    await mkdir(path.join(root, "packages/terrain/node_modules"), { recursive: true });
+    await symlink(
+      path.join(REPO_ROOT, "packages/terrain/node_modules/three"),
+      path.join(root, "packages/terrain/node_modules/three"),
     );
     await mkdir(path.join(root, "packages/terrain/starter-assets"), { recursive: true });
     await cp(

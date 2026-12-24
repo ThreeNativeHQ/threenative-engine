@@ -66,6 +66,10 @@ main thread busy for about 18 of 19.5 s, so every cut below is CPU time taken of
   123 core checks but the combined run stalled before reveal. The terrain stream also needs
   `beforeRender` to admit its tiles and `warmUnculled` to finish. Removed the gate. The run
   had foreign GPU samples and cannot support a timing claim.
+- [x] Cell admission behind the loading cover follows the idle frame time instead of a fixed 16 ms, and
+  prop art is requested in `load()`. Proof: Debian, Iris Xe, five cold runs per arm at 20 Mbit/s,
+  2026-12-22: holds 6.8 to 3.3 s, `strata-spawn` 16.6 to 11.6 s
+  ([PRD-1027](../../../../../docs/PRDs/performance/PRD-1027-three-biggest-frame-and-load-levers.md)).
 - [x] Measure the remaining costs of spawn grounding, admission, collar construction and entry.
   proof: the final unminified CPU profile reached ready in 12.116 s on the real display
   with no foreign samples. Inclusive CPU was 1,737 ms for world draws, 1,513 ms creating

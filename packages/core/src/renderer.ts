@@ -26,6 +26,7 @@ import {
   type IGpuFrameObservation,
   type IGpuFrameObservationOptions,
 } from "./gpu-frame-observation.js";
+import { installGpuTimestamps } from "./gpu-timestamps.js";
 import {
   GPU_MEMORY_EXHAUSTED,
   GPU_MEMORY_SETTLE_MS,
@@ -1177,11 +1178,9 @@ function wrapRenderer(
       // reported absence rather than a frame-time error.
       const resolveTimestampsAsync = raw.resolveTimestampsAsync;
       if (resolveTimestampsAsync === undefined) return;
-      // Three records nothing on a frame its own cadence turned off (`setTimestampTracking`), and
-      // r187 answers the resolve with "WebGPURenderer: Timestamp tracking is disabled"
-      // (src/renderers/common/Backend.js:682). Ask only on a sampled frame. A renderer this engine
-      // never sampled (`timestampCapable` false) keeps three's tracking on and keeps resolving.
-      if (timestampCapable && raw.backend?.trackTimestamp !== true) return;
+      // Nothing was recorded on a frame the cadence turned off (`setTimestampTracking`), and on a
+      // renderer without per-pass pools three r188's own method only warns that it is removed.
+      if (raw.backend?.trackTimestamp !== true) return;
       const observationBatch = gpuObservation !== undefined ? gpuObservation.capture() : undefined;
       void resolveTimestampsAsync.call(raw)?.catch(() => undefined);
       gpuObservation?.submitted(observationBatch);
@@ -2267,8 +2266,9 @@ export function createRenderer(options: IRendererOptions = {}): Promise<IRendere
   return opened;
 }
 
-/** A browser without WebGPU: Three's and the Wasm engine's words for "requestAdapter returned null". */
-const NO_WEBGPU_ADAPTER = /Unable to create WebGPU adapter|requestAdapter returned null/u;
+/** A browser without WebGPU: Three's and the web engine's words for a null adapter, or for no answer. */
+const NO_WEBGPU_ADAPTER =
+  /Unable to create WebGPU adapter|requestAdapter returned null|requestAdapter did not answer/u;
 
 // Browser GPU requests have no abort signal. A late result must stay on its old surface.
 class RendererTimeout extends Error {}
@@ -2339,12 +2339,9 @@ async function openRenderer(
     canvas.style.height = "100%";
   }
   const preferWebGPU = options.preferWebGPU ?? true;
-  // `trackTimestamp` is on so GPU time is measured, not inferred from wall clock; it is inert on an
-  // adapter without `timestamp-query`, and `gpuTimestampFrameInterval` samples it (PRD-446).
-  const rendererParameters = {
-    antialias: options.antialias ?? true,
-    trackTimestamp: true,
-  } as const;
+  // GPU time is on without a parameter: the owned engine tracks its own timestamps, and
+  // `installGpuTimestamps` adds them to three r188. `gpuTimestampFrameInterval` samples both (PRD-446).
+  const rendererParameters = { antialias: options.antialias ?? true } as const;
   const report = options.report ?? ((line: string) => console.log(line));
   // Bound to the instance rather than to the request: the whole point is that `antialias: true`
   // and "this surface has samples to resolve into" are different facts, and only the second one
@@ -2370,9 +2367,11 @@ async function openRenderer(
   // dev server's reload) still holds its memory for a moment. Any other failure is not retried.
   // A page that defines `navigator.gpu` as undefined (how the Zero Build gate models a browser
   // without WebGPU) has the property but no API; ask for the value, not for the key.
+  // The web engine's probe already asked for an adapter: do not wait for the same answer again.
   const hasWebGpuApi =
-    source?.hasWebGPU() ??
-    (globalThis.navigator as { gpu?: unknown } | undefined)?.gpu !== undefined;
+    !(typeof webEngineFallback === "string" && NO_WEBGPU_ADAPTER.test(webEngineFallback)) &&
+    (source?.hasWebGPU() ??
+      (globalThis.navigator as { gpu?: unknown } | undefined)?.gpu !== undefined);
   // WebGL2 is for a browser without WebGPU, never a cure for one whose WebGPU failed (PRD-984).
   // `webgpuAbsent` turns true when Three finds no adapter behind a present `navigator.gpu`.
   const webglFallback = options.webglFallback ?? true;
@@ -2513,6 +2512,7 @@ async function openRenderer(
       // A game that sets `toneMapping` on the renderer later (WorldEnvironment, Daylight) replaces this.
       applyRendererToneMapping(instance, options.toneMapping ?? "filmic", report);
       const alphaAntialiasing = arm(instance);
+      installGpuTimestamps(instance);
       const timestampCapable = instance.backend?.trackTimestamp === true;
       const adapter = onWebglBackend
         ? readWebGlAdapterFacts(instance.backend?.gl ?? context)

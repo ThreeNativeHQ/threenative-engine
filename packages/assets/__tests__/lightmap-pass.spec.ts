@@ -1,7 +1,9 @@
+import { channel } from "node:diagnostics_channel";
 import { Document, NodeIO } from "@gltf-transform/core";
 import { ALL_EXTENSIONS, KHRLightsPunctual } from "@gltf-transform/extensions";
 import { read as readKtx2 } from "ktx-parse";
 import { describe, expect, it } from "vitest";
+import { type ILightmapTimingSpan, LIGHTMAP_TIMING_CHANNEL } from "../src/passes/lightmap-bake.js";
 import { createLightmapPass, lightmapPass } from "../src/passes/lightmap.js";
 import { modelPass } from "../src/passes/model.js";
 
@@ -195,6 +197,38 @@ describe("lightmapPass", () => {
     expect(compiled.getAttribute("NORMAL")?.getCount()).toBeGreaterThan(0);
     expect(compiled.getAttribute("TEXCOORD_0")?.getCount()).toBeGreaterThan(0);
     expect(compiled.getAttribute("TEXCOORD_1")?.getCount()).toBeGreaterThan(0);
+  });
+
+  it("publishes phase spans on an opt-in diagnostics channel", async () => {
+    const spans: ILightmapTimingSpan[] = [];
+    const listener = (message: unknown) => spans.push(message as ILightmapTimingSpan);
+    channel(LIGHTMAP_TIMING_CHANNEL).subscribe(listener);
+    try {
+      await lightmapPass({ atlasSize: 128, bounces: 0, padding: 2 }).apply(
+        await staticGlb(),
+        "room.glb",
+      );
+    } finally {
+      channel(LIGHTMAP_TIMING_CHANNEL).unsubscribe(listener);
+    }
+    expect(spans.map((span) => span.name)).toEqual(
+      expect.arrayContaining([
+        "parse",
+        "unwrap",
+        "bake",
+        "scene",
+        "occlusionIndex",
+        "cpuShade",
+        "compose",
+        "dilate",
+        "ktx2",
+        "glbWrite",
+      ]),
+    );
+    for (const span of spans) {
+      expect(Number.isFinite(span.startedAt)).toBe(true);
+      expect(span.durationMs).toBeGreaterThanOrEqual(0);
+    }
   });
 });
 

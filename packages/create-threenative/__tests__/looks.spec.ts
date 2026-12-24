@@ -62,7 +62,8 @@ describe("starter visual floor", () => {
     // The arena window covers the arena diagonal (starter-shadow-coverage.spec.ts owns its size).
     const arenaExtent = arena.key.shadow.camera.right;
     expect(arenaExtent).toBeGreaterThan(14);
-    expect(arena.key.shadow.shadowNode).toBeUndefined();
+    // Three 0.188 defaults the field to null: nothing replaced the stock shadow node.
+    expect(arena.key.shadow.shadowNode).toBeNull();
     expect(arena.shadows).toBeUndefined();
     arena.dispose();
     expect(arena.key.parent).toBeNull();

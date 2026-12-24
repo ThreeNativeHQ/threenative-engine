@@ -486,6 +486,8 @@ export class AudioBus {
 
   setCamera(camera: Object3D): void {
     this.#camera = camera;
+    // The parked voices leave the last camera's space; the next cue parks them in this one's.
+    for (const { voice } of this.#freePositional) voice.removeFromParent();
     camera.add(this.listener);
   }
 
@@ -547,12 +549,18 @@ export class AudioBus {
     voice.setRefDistance(options.refDistance ?? 1);
     voice.setRolloffFactor(options.rolloffFactor ?? 1);
     voice.setBuffer(buffer);
-    if (source instanceof Object3D) source.add(voice);
-    else {
+    if (source instanceof Object3D) {
+      voice.position.set(0, 0, 0); // a recycled voice still stands where its last point cue was
+      source.add(voice);
+    } else {
       voice.position.copy(source);
       // A root-level camera has no parent space; parenting to the camera itself would read the
       // point relative to the listener. Unparented, the voice's local space is world space.
-      this.#camera.parent?.add(voice);
+      const space = this.#camera.parent;
+      if (voice.parent !== space) {
+        voice.removeFromParent();
+        space?.add(voice);
+      }
       // The panner reads its position off the world matrix, and this voice moved after the
       // renderer's last update. Without this the cue plays where the slot last sounded.
       voice.updateMatrixWorld(true);
@@ -620,6 +628,7 @@ export class AudioBus {
     for (const { voice } of this.#queue) voice.removeFromParent();
     this.#queue = [];
     for (const entry of this.#live.splice(0)) this.#retire(entry);
+    for (const { voice } of this.#freePositional) voice.removeFromParent();
     this.#voices.clear();
   }
 
@@ -772,9 +781,11 @@ export class AudioBus {
       voice.stop();
     } catch {}
     this.#voices.delete(voice);
-    // Out of whatever scene graph it was parented into. Skipping this is the whole bug: the
-    // object outlives its sound and the scene grows for as long as the game runs.
-    voice.removeFromParent();
+    // Off the object it rode, which may outlive or predecease it. A world-point voice stays parked
+    // in the camera's space for the next cue: a renderer rebuilds what it keeps per scene structure
+    // on every add and remove, so a gunfight would pay that per shot. The pool bounds how many park,
+    // and `stop` takes them out.
+    if (this.#disposed || voice.parent !== this.#camera.parent) voice.removeFromParent();
     voice.setLoop(false);
     entry.looping = false;
     entry.held = false;

@@ -114,6 +114,32 @@ A GPU that is idle with a slow `render` phase is an object-count problem, not a 
 - A unique material or texture per copy. Share materials and images; the batcher merges equal
   material and geometry.
 
+## Per-frame JavaScript on the Wasm engine
+
+On the web the scene lives in the engine's memory. A call on a scene object, material or geometry
+crosses from JavaScript to Wasm. One crossing is cheap; one per bone, instance or particle is a frame.
+`Vector3`, `Quaternion`, `Matrix4` and `Color` values you create stay in JavaScript and cross nothing.
+
+- **Hold `attribute.array` in a local, outside the loop.** You may have edited an array you read, so each
+  read makes the next engine call send the whole array again. A ground lookup that reads
+  `position.array` per foot or particle sends the terrain each time. After an edit, set `needsUpdate`
+  once, with `addUpdateRange` when few rows changed. `TN_BRIDGE_WARNING` names
+  `get BufferAttribute.array` and its caller.
+- **Write an instance with `matrix.compose(position, quaternion, scale)`** on one reused `Matrix4`, then
+  `setMatrixAt`. A scratch `Object3D` does the same work through the engine.
+- **Pose once per picture.** `update` runs once per fixed step, so a slow frame repeats it. Keep game
+  rules there; put poses, particles and water in `ctx.beforeRender(fn)`.
+- **Read a hand-posed skeleton once.** Set every bone, call `root.updateWorldMatrix(true, true)` once, then
+  read each `matrixWorld`. `getWorldPosition` per bone walks its parents each time.
+- **Do not rewrite an instance buffer that did not change**, and do not cull or pick detail per instance
+  in JavaScript. `InstancedModel` with `autoLod` keeps both in the engine; a rewrite discards its data.
+- **Pool what lives for a moment.** Adding or removing a sound, light or flash makes every kept walk of
+  the scene stale. Keep it in the scene, and start and stop it.
+- **Give a still sun a still shadow.** With `light.shadow.autoUpdate = false`, set
+  `light.shadow.needsUpdate = true` only when a caster or the light moved.
+- **Export leaves and fences as `alphaMode: "MASK"`.** `BLEND` writes no depth, so what is drawn later
+  paints over them, and the result changes with draw order.
+
 ## Measure, then change one thing
 
 `TN_FRAME_BUDGET` reports `fps`, `gpuMs` and the five phases (`update`, `render`, `overlay`,

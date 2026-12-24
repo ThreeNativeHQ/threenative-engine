@@ -553,6 +553,21 @@ function __matSupportsProp(type: string, prop: string): boolean {
       return out;
     });
   }
+  for (const [clsName, field, tsType, initExpr] of [
+    ["Object3D", "modelViewMatrix", "Matrix4", "new Matrix4()"],
+    ["Material", "blendColor", "Color", "new Color(0, 0, 0)"],
+    ["MeshBasicMaterial", "envMapRotation", "Euler", "new Euler()"],
+    ["MeshStandardMaterial", "envMapRotation", "Euler", "new Euler()"],
+  ]) {
+    patchClassSection(clsName, (block) =>
+      block.replace(
+        new RegExp(
+          `get ${escapeRe(field)}\\(\\): ${tsType} \\{\\n {4}const known = this\\._${escapeRe(field)};\\n {4}return known !== null \\? known : \\(this\\._${escapeRe(field)} = ${tsType}\\.over\\((?:memberNumbers|arrayNumbers)\\([^)]+\\)\\)\\);\\n {2}\\}`,
+        ),
+        `get ${field}(): ${tsType} {\n    const known = this._${field};\n    return known !== null ? known : (this._${field} = ${initExpr});\n  }`,
+      ),
+    );
+  }
 
   // Redirect or guard the 7 Three.js classes whose constructors are not natively bound as standalone C++ types.
   const object3dId = nameIdOf("Object3D");
@@ -611,11 +626,29 @@ function __matSupportsProp(type: string, prop: string): boolean {
       ),
     );
   }
+  // The engine only hands out a Source, it never makes one. @types/three 0.188 made the constructor's
+  // `data` optional, so the generator offers `new Source()`: keep the handle required, as in 0.187.
+  const sourceId = nameIdOf("Source");
+  if (sourceId >= 0) {
+    patchClassSection("Source", (block) =>
+      block
+        .replace("constructor(made?: Handle)", "constructor(made: Handle)")
+        .replace(`super(made ?? construct(${sourceId}, 0))`, "super(made)"),
+    );
+  }
   if (source.includes("function makeAnimationAction(")) {
     section("function makeAnimationAction(", "\n}\n", (block) =>
       block.replace(
         /pushObject\(mixer\);[\s\S]*?return construct\(\d+, \d+\);/,
         `void mixer;\n  void clip;\n  void localRoot;\n  void blendMode;\n  throw new Error("TN_NATIVE_UNSUPPORTED AnimationAction: use AnimationMixer.clipAction");`,
+      ),
+    );
+  }
+  if (source.includes("export class CanvasRenderingContext2D extends EngineObject {")) {
+    section("export class CanvasRenderingContext2D extends EngineObject {", "\n}\n", (block) =>
+      block.replace(
+        /super\(made \?\? construct\(\d+, 0\)\);/,
+        `super(made ?? (((): Handle => { throw new TypeError("Illegal constructor"); })()));`,
       ),
     );
   }

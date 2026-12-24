@@ -6,6 +6,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
+import { Vector4 } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -26,6 +27,7 @@ import { loadCatalog } from "../src/catalog.js";
 import { debugTelemetry } from "../src/debug-telemetry.js";
 import { WEB_FRAME_FIELD } from "../src/generated/web-frame-fields.js";
 import { defineQuadMesh } from "../src/quad-mesh.js";
+import { defineLayeredTargets } from "../src/render-target.js";
 import { defineRendererUtils } from "../src/renderer-utils.js";
 
 const REPO = process.cwd();
@@ -151,6 +153,33 @@ it.each([true, false])(
     expect(renderer.info.engine.textureUploads).toEqual(supported ? uploads : undefined);
   },
 );
+
+it("answers the viewport of the canvas and of a target, which three r188's SkyMesh reads each render", async () => {
+  const { Renderer, canvas, classes } = host();
+  const renderer = new Renderer({ canvas }) as {
+    init(): Promise<unknown>;
+    getViewport(target: Vector4): Vector4;
+    setPixelRatio(ratio: number): void;
+    setSize(width: number, height: number): void;
+  };
+  await renderer.init();
+  renderer.setSize(640, 360);
+  renderer.setPixelRatio(2);
+  expect(renderer.getViewport(new Vector4()).toArray()).toEqual([0, 0, 640, 360]);
+
+  class RenderTarget {
+    constructor(
+      readonly width: number,
+      readonly height: number,
+    ) {}
+  }
+  defineLayeredTargets({ ...classes, RenderTarget } as never);
+  const { viewport } = new RenderTarget(32, 16) as unknown as { viewport: { w: number } };
+  expect(viewport).toEqual({ x: 0, y: 0, z: 32, w: 16 });
+  expect(() => {
+    viewport.w = 8;
+  }).toThrow(TypeError);
+});
 
 describe("the owned engine's CPU stage totals (PRD-771)", () => {
   const stageAddress = (field: number) => (field === 78 ? 64 : 0);
@@ -489,6 +518,35 @@ describe("the Wasm engine's temporal pass readout", () => {
 });
 
 describe("the Wasm engine's WebGPURenderer sample count", () => {
+  it("sends the edits JS keeps before the engine draws", async () => {
+    const { canvas, scene, camera, classes, module } = host();
+    const order: string[] = [];
+    const draw = module._tnw_web_render;
+    module._tnw_web_render = (...args) => {
+      order.push("draw");
+      return draw(...args);
+    };
+    const Renderer = defineWebRenderer(
+      module,
+      classes.Color as never,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      () => order.push("flush"),
+    );
+    const renderer = new Renderer({ canvas }) as {
+      init(): Promise<unknown>;
+      render(scene: unknown, camera: unknown): void;
+    };
+    await renderer.init();
+    order.length = 0;
+    renderer.render(scene, camera);
+    expect(order[0]).toBe("flush");
+    expect(order).toContain("draw");
+    expect(order.lastIndexOf("flush")).toBeLessThan(order.indexOf("draw"));
+  });
+
   it("declares that its surface-owned frame pass cannot retain a target sub-rectangle", () => {
     const { Renderer, canvas } = host();
     const renderer = new Renderer({ canvas }) as {

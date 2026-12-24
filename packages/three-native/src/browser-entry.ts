@@ -171,7 +171,7 @@ export async function bindWebEngine(
     globalThis.crossOriginIsolated === true,
   );
   const runtime = createWasmRuntime(module);
-  const { classes, wrap, collect, crossings, counters } = defineBrowserClasses(
+  const { classes, wrap, collect, flush, crossings, counters } = defineBrowserClasses(
     registry as IRegistryDump,
     runtime,
     engineCatalog,
@@ -212,6 +212,7 @@ export async function bindWebEngine(
         ...args: never[]
       ) => object)[],
       ...(classes.Shape === undefined ? {} : { shape: classes.Shape }),
+      ...(classes.Raycaster === undefined ? {} : { raycaster: classes.Raycaster }),
       ...(classes.BufferAttribute === undefined
         ? {}
         : { bufferAttribute: classes.BufferAttribute as never }),
@@ -307,7 +308,9 @@ export async function bindWebEngine(
         updating = true;
         try {
           collect();
-          tsl?.sync(frame);
+          // A dispatch before the first render has no frame yet: it too runs only the hooks its kernels read, since a
+          // sky's hook reads the renderer and camera of a render (r188's SkyMesh).
+          tsl?.sync(frame ?? { kernels });
           audio.updateAudio();
         } finally {
           updating = false;
@@ -316,6 +319,7 @@ export async function bindWebEngine(
       runtime.tsl,
       (surface, draw) => drawSecondaryPasses(surface, draw),
       bound.DataTexture as never,
+      flush,
     );
   // A GLB through the engine's own glTF loader, for the web GLTFLoader (addons/gltf-loader-web.ts).
   // Off the main thread when the engine has a loader thread (PRD-860), else in the call.

@@ -396,6 +396,7 @@ for (const [base, names] of [
       PointLight,
       SpotLight,
       Line,
+      Points,
     ],
   ],
   [Line, [LineSegments, LineLoop]],
@@ -435,6 +436,7 @@ defineObjectSurface({
   bufferAttribute: BufferAttribute,
   geometries,
   shape: Shape,
+  raycaster: Raycaster,
   materials: [
     LineBasicMaterial,
     MeshBasicMaterial,

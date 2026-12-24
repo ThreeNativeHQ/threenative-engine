@@ -2,10 +2,11 @@
  * PRD-540 phase 1: `engine: "threenative"` routes a web build's `three`, `three/webgpu` and `three/tsl`
  * imports to the Wasm engine; the legacy build is unchanged.
  */
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { transform } from "esbuild";
 import { build, createServer } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -150,6 +151,7 @@ type IBoot = {
   createModule?: () => unknown;
   /** The page's own fetch, which the module counts the engine binary's bytes through. */
   fetch?: typeof fetch;
+  requestAdapter?: () => Promise<unknown>;
 };
 
 /** Runs the generated web-engine module with its imports stubbed, on the page globals it reads. */
@@ -175,7 +177,7 @@ async function bootGenerated(root: string, options: IBoot) {
   const saved = Object.fromEntries(keys.map((key) => [key, host[key]]));
   Object.defineProperty(globalThis, "navigator", {
     configurable: true,
-    value: { gpu: { requestAdapter: async () => ({}) } },
+    value: { gpu: { requestAdapter: options.requestAdapter ?? (async () => ({})) } },
   });
   Object.assign(host, {
     crossOriginIsolated: true,
@@ -594,6 +596,25 @@ describe("createWebEnginePlugin", () => {
     }
   });
 
+  it("starts the Three.js engine when the browser never answers the adapter request", async () => {
+    const root = await project(true);
+    vi.useFakeTimers();
+    const bind = vi.fn(async () => ({}));
+    const boot = await bootGenerated(root, { bind, requestAdapter: () => new Promise(() => {}) });
+    try {
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await boot.done).toHaveProperty("upstream");
+      expect(bind).not.toHaveBeenCalled();
+      expect(boot.state()).toMatchObject({
+        fallback: expect.stringContaining("requestAdapter did not answer"),
+        kind: "threejs",
+      });
+    } finally {
+      boot.restore();
+      vi.useRealTimers();
+    }
+  });
+
   it("refuses a page or a pool without worker threads everywhere but a Vite build", async () => {
     const root = await project(false);
     const wasm = path.join(root, "engine/tn-native-engine-web.mjs");
@@ -707,6 +728,26 @@ describe("createWebEnginePlugin", () => {
     expect(() => plugin.resolveId("three/src/math/Color.js", "/game/src/main.ts")).toThrow(
       "TN_NATIVE_UPSTREAM_IMPORT",
     );
+  });
+
+  it("lets the engine's browser source import every upstream module it names", () => {
+    const source = fileURLToPath(new URL("../../three-native/src/", import.meta.url));
+    const plugin = createWebEnginePlugin({ root: "/game", engine: "threenative" });
+    const imports = readdirSync(source)
+      .filter((file) => file.startsWith("browser-") && file.endsWith(".ts"))
+      .flatMap((file) =>
+        [
+          ...readFileSync(path.join(source, file), "utf8").matchAll(/from "(three\/src\/[^"]+)"/gu),
+        ].map(([, id]) => [id as string, path.join(source, file)] as const),
+      );
+    expect(imports.length).toBeGreaterThan(10);
+    // The workspace source and the bundled runtime: a missing name stops every page before its first frame.
+    for (const [id, importer] of imports)
+      for (const from of [
+        importer,
+        "/game/node_modules/create-threenative/dist/web-engine-runtime.js",
+      ])
+        expect(plugin.resolveId(id, from)).toBeNull();
   });
 
   it("resolves three-mesh-bvh to the engine's own MeshBVH, never the upstream package", () => {

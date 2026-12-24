@@ -243,6 +243,7 @@ const FLAGS = new Map([
   ["--optimization", { key: "optimization", read: "value" }],
   ["--config", { key: "config", read: "value" }],
   ["--pipeline-cache-pairs", { key: "pipelineCachePairs", read: "number" }],
+  ["--launch-extra", { key: "launchExtra", read: "list" }],
   ["--startup-scenario", { key: "startupScenario", read: "value" }],
   ["--allow-device-condition", { key: "allowDeviceCondition", read: "flag" }],
   ["--allow-low-battery", { key: "allowDeviceCondition", read: "flag" }],
@@ -253,6 +254,12 @@ const REFUSALS = [
   // The two lanes measure the same launch on different hardware and must never be blended: a
   // desktop total quoted as a phone number is the mistake this whole instrument exists to stop.
   [(o) => o.desktop && o.device !== undefined, "TN_COLD_START_LANE_AMBIGUOUS"],
+  // Intent extras only exist on an Android activity launch. A desktop run that passed one would
+  // look configured while the option reached nothing.
+  // The paired pipeline-cache run launches its own fixed command and never reaches the cold-start
+  // launch path, so an intent extra here would be silently dropped.
+  [(o) => o.pipelineCachePairs !== undefined && o.launchExtra.length > 0, "TN_COLD_START_LAUNCH_EXTRA_PIPELINE_PAIRS"],
+  [(o) => o.desktop && o.launchExtra.length > 0, "TN_COLD_START_LAUNCH_EXTRA_DESKTOP"],
   [(o) => !o.desktop && o.device === undefined, "TN_COLD_START_DEVICE_REQUIRED"],
   [(o) => o.desktop && (!Number.isInteger(o.frames) || o.frames < 1), "TN_COLD_START_FRAMES_INVALID"],
   // One launch is a story, not a distribution. PRD-064 already asks desktop for five.
@@ -271,6 +278,7 @@ export function parseArgs(argv) {
     bundle: undefined,
     frames: 60,
     launches: 5,
+    launchExtra: [],
     settleMs: 20_000,
     report: undefined,
     optimization: "-O2",
@@ -287,7 +295,8 @@ export function parseArgs(argv) {
     const value = argv[index + 1];
     if (value === undefined) throw new ColdStartError(`TN_COLD_START_ARG_MISSING:${arg}`, 2);
     index += 1;
-    options[flag.key] = flag.read === "number" ? Number(value) : value;
+    if (flag.read === "list") options[flag.key].push(parseLaunchExtra(value));
+    else options[flag.key] = flag.read === "number" ? Number(value) : value;
   }
   for (const [refuses, code] of REFUSALS) {
     if (refuses(options)) throw new ColdStartError(code, 2);
@@ -300,6 +309,35 @@ export function parseArgs(argv) {
 export function assertPhysicalDevice(serial) {
   if (/^emulator-/u.test(serial)) throw new ColdStartError("TN_COLD_START_EMULATOR_BLOCKED", 2);
   return serial;
+}
+
+/**
+ * One `--launch-extra NAME=VALUE`: an Android intent extra the launch carries to the app.
+ *
+ * An Android app inherits no environment, so a launch flag the host reads with `getenv` reaches it
+ * as an intent extra the activity hands to the native entry. `adb shell` joins its arguments into
+ * one command line, so a value with whitespace would split into two arguments: refused here rather
+ * than silently passing a truncation.
+ */
+export function parseLaunchExtra(text) {
+  const at = typeof text === "string" ? text.indexOf("=") : -1;
+  const name = at > 0 ? text.slice(0, at) : "";
+  const value = at > 0 ? text.slice(at + 1) : "";
+  if (!/^[A-Z][A-Z0-9_]*$/u.test(name) || !/^[A-Za-z0-9_.:@+\-/]+$/u.test(value))
+    throw new ColdStartError(`TN_COLD_START_LAUNCH_EXTRA_INVALID:${text}`, 2);
+  return [name, value];
+}
+
+/** The `adb shell` arguments that start the activity with each launch extra as `--es NAME VALUE`. */
+export function activityLaunchArgs(activity, launchExtras) {
+  return [
+    "shell",
+    "am",
+    "start",
+    "-n",
+    activity,
+    ...launchExtras.flatMap(([name, value]) => ["--es", name, value]),
+  ];
 }
 
 /**
@@ -460,7 +498,7 @@ async function main() {
     // the most this can do without root; the report says "cold start" meaning process cold.
     adb(serial, ["logcat", "-c"]);
     await sleep(1_500);
-    adb(serial, ["shell", "am", "start", "-n", activity]);
+    adb(serial, activityLaunchArgs(activity, options.launchExtra));
     await sleep(options.settleMs);
     const logcat = adb(serial, ["logcat", "-d"]);
     samples.push(breakdown(parseMarkers(logcat)));
@@ -477,6 +515,7 @@ async function main() {
     device: { serial, model: listing, kind: "physical" },
     deviceCondition,
     nativeBuild: { optimization: options.optimization },
+    launchExtras: Object.fromEntries(options.launchExtra),
     apkSha256,
     provisional: deviceCondition.provisional,
     ...summarise(samples),

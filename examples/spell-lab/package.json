@@ -16,7 +16,7 @@
   },
   "devDependencies": {
     "@threenative/playtest": "workspace:*",
-    "@types/three": "0.187.0",
+    "@types/three": "0.188.0",
     "@typescript/native": "catalog:",
     "create-threenative": "workspace:*",
     "typescript": "catalog:",

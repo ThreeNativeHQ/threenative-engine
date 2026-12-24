@@ -83,6 +83,14 @@ constexpr const char* kRollbackScript = R"JS((() => {
   process.exit(refused ? 42 : 1);
 })())JS";
 
+constexpr const char* kAssetTraceScript = R"JS((() => {
+  const traced = globalThis.__TN_ASSET_TRACE__ === true;
+  const forwarded = typeof process === "object" && process.env && process.env.TN_ASSET_TRACE === "1";
+  if (traced && forwarded) process.exit(42);
+  else console.log("asset trace flag not forwarded: traced=" + traced + " env=" +
+    (typeof process === "object" && process.env ? process.env.TN_ASSET_TRACE : "<no process>"));
+})())JS";
+
 constexpr const char* kRetentionScript = R"JS((() => {
   const seen = { timeout: 0, interval: 0, listener: 0 };
   const token = () => ({ payload: new Array(64).fill(7) });
@@ -122,6 +130,7 @@ constexpr const char* kRetentionScript = R"JS((() => {
 int main(int argc, char** argv) {
     const bool rollback = argc > 1 && std::string(argv[1]) == "--worker-rollback";
     const bool retention = argc > 1 && std::string(argv[1]) == "--callback-retention";
+    const bool assetTrace = argc > 1 && std::string(argv[1]) == "--asset-trace";
     // MSVC has no setenv; the runtime reads this variable on both platforms, so it is set the way
     // player/v8_main.cpp sets TN_PLAYER_WIDTH.
     if (rollback) {
@@ -129,6 +138,13 @@ int main(int argc, char** argv) {
         _putenv_s("THREENATIVE_NATIVE_WORKER_ROLLBACK", "1");
 #else
         setenv("THREENATIVE_NATIVE_WORKER_ROLLBACK", "1", 1);
+#endif
+    }
+    if (assetTrace) {
+#if defined(_WIN32)
+        _putenv_s("TN_ASSET_TRACE", "1");
+#else
+        setenv("TN_ASSET_TRACE", "1", 1);
 #endif
     }
 
@@ -142,7 +158,7 @@ int main(int argc, char** argv) {
         std::cerr << "could not create headless native runtime\n";
         return 1;
     }
-    if (!runtime->evalScript(rollback ? kRollbackScript : retention ? kRetentionScript : kScript, "shim_bootstrap_test.js")) {
+    if (!runtime->evalScript(assetTrace ? kAssetTraceScript : rollback ? kRollbackScript : retention ? kRetentionScript : kScript, "shim_bootstrap_test.js")) {
         std::cerr << "could not run the shim probe\n";
         return 1;
     }
@@ -159,7 +175,8 @@ int main(int argc, char** argv) {
                   << '\n';
         return 1;
     }
-    std::cout << (rollback    ? "native worker rollback contract passed\n"
+    std::cout << (assetTrace ? "native asset trace flag contract passed\n"
+                  : rollback ? "native worker rollback contract passed\n"
                   : retention ? "native callback retention contract passed\n"
                               : "native shim bootstrap contract passed\n");
     return 0;

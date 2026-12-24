@@ -299,7 +299,8 @@ function draw(
         groupsData: new ChainMap(),
       },
       backend,
-      get: (key: object) => backend.get(key),
+      // r188 creates a group's texture set in getForRender, which this harness replaces.
+      get: (key: object) => Object.assign(backend.get(key), { textures: new Set() }),
       info: { createUniformBuffer: () => undefined },
       _createBindings: Bindings.prototype._createBindings,
       textures: {

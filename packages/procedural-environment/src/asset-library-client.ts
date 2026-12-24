@@ -3,7 +3,6 @@
 // lighting and backdrops, and the Toybox post stack. Everything else is the shell's.
 import * as THREE from "three";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
-import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
@@ -154,8 +153,9 @@ function biomeLight(ctx: IAssetViewContext, outcropBiome?: string): void {
 }
 
 /**
- * The Toybox frame: ambient occlusion darkens joints and contact lines, and bloom lifts the
- * glows and sunlit highlights, over the same scene render. The other kits render directly.
+ * The Toybox frame: bloom lifts the glows and sunlit highlights over the same scene render. The
+ * other kits render directly. three r188 removed GTAOPass and every other WebGL AO pass, so this
+ * WebGL viewer no longer darkens joints and contact lines.
  */
 let toyboxPost: EffectComposer | undefined;
 function toyboxComposer(ctx: IAssetViewContext): EffectComposer {
@@ -164,18 +164,6 @@ function toyboxComposer(ctx: IAssetViewContext): EffectComposer {
   composer.renderTarget1.samples = composer.renderTarget2.samples = 4;
   const size = ctx.renderer.getDrawingBufferSize(new THREE.Vector2());
   composer.addPass(new RenderPass(ctx.scene, ctx.camera));
-  const occlusion = new GTAOPass(ctx.scene, ctx.camera, size.x, size.y);
-  occlusion.updateGtaoMaterial({
-    radius: 0.55,
-    distanceExponent: 1.3,
-    thickness: 1.2,
-    scale: 1.15,
-    samples: 16,
-    screenSpaceRadius: false,
-  });
-  occlusion.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2 });
-  occlusion.blendIntensity = 0.85;
-  composer.addPass(occlusion);
   composer.addPass(new UnrealBloomPass(size, 0.3, 0.45, 1.25));
   composer.addPass(new OutputPass());
   toyboxPost = composer;

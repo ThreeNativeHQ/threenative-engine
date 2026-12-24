@@ -751,17 +751,27 @@ var STOP_WORDS = /* @__PURE__ */ new Set([
   "game",
   "get",
   "give",
+  "goes",
+  "going",
+  "gone",
   "got",
   "had",
   "has",
   "have",
+  "her",
+  "herself",
+  "him",
+  "himself",
+  "his",
   "how",
   "if",
   "in",
+  "instead",
   "into",
   "is",
   "it",
   "its",
+  "itself",
   "just",
   "keep",
   "know",
@@ -774,6 +784,8 @@ var STOP_WORDS = /* @__PURE__ */ new Set([
   "me",
   "might",
   "must",
+  "my",
+  "myself",
   "need",
   "no",
   "nor",
@@ -786,6 +798,7 @@ var STOP_WORDS = /* @__PURE__ */ new Set([
   "or",
   "other",
   "our",
+  "ourselves",
   "own",
   "please",
   "put",
@@ -793,6 +806,7 @@ var STOP_WORDS = /* @__PURE__ */ new Set([
   "really",
   "same",
   "shall",
+  "she",
   "should",
   "since",
   "so",
@@ -801,12 +815,16 @@ var STOP_WORDS = /* @__PURE__ */ new Set([
   "take",
   "than",
   "that",
+  "the",
   "their",
   "them",
+  "themselves",
   "then",
   "there",
   "these",
   "they",
+  "thing",
+  "things",
   "this",
   "those",
   "though",
@@ -821,6 +839,7 @@ var STOP_WORDS = /* @__PURE__ */ new Set([
   "way",
   "we",
   "well",
+  "went",
   "were",
   "what",
   "when",
@@ -839,7 +858,8 @@ var STOP_WORDS = /* @__PURE__ */ new Set([
   "would",
   "yet",
   "you",
-  "your"
+  "your",
+  "yourself"
 ]);
 var MAX_COMPLETE_REQUEST_RESULTS = 15;
 var MAX_SITUATION_RESULTS = 5;
@@ -936,16 +956,52 @@ function undouble(stem2) {
   const last = stem2.at(-1);
   return stem2.length > 3 && last !== void 0 && last === stem2.at(-2) && !"aeiou".includes(last) ? stem2.slice(0, -1) : stem2;
 }
+var IRREGULAR_PLURALS = /* @__PURE__ */ new Map([
+  ["axes", "axis"],
+  ["calves", "calf"],
+  ["children", "child"],
+  ["elves", "elf"],
+  ["feet", "foot"],
+  ["halves", "half"],
+  ["knives", "knife"],
+  ["leaves", "leaf"],
+  ["loaves", "loaf"],
+  ["men", "man"],
+  ["mice", "mouse"],
+  ["shelves", "shelf"],
+  ["teeth", "tooth"],
+  ["thieves", "thief"],
+  ["wolves", "wolf"],
+  ["women", "woman"]
+]);
 function stem(token) {
-  if (token === "leaves") return "leaf";
-  const stripped = suffixStripped(token);
+  const irregular = IRREGULAR_PLURALS.get(token);
+  const stripped = irregular ?? suffixStripped(token);
   return stripped.length > 3 && stripped.endsWith("e") ? stripped.slice(0, -1) : stripped;
 }
+function stripAdverb(token) {
+  if (token.length <= 5 || !token.endsWith("ly")) return void 0;
+  if (token.endsWith("ically")) return token.slice(0, -4);
+  if (token.endsWith("ily") && token !== "family") return `${token.slice(0, -3)}y`;
+  if (token.endsWith("ply")) return void 0;
+  const base = token.slice(0, -2);
+  return /[aeiouy]/u.test(base) ? base : void 0;
+}
 function suffixStripped(token) {
+  const adverb = stripAdverb(token);
+  if (adverb !== void 0) return adverb;
   if (token.length > 4 && token.endsWith("ies")) return `${token.slice(0, -3)}y`;
-  if (token.length > 4 && token.endsWith("ing")) return undouble(token.slice(0, -3));
-  if (token.length > 4 && token.endsWith("ed")) return undouble(token.slice(0, -2));
-  if (token.length > 3 && token.endsWith("s") && !token.endsWith("ss")) return token.slice(0, -1);
+  if (token.length > 4 && token.endsWith("ing")) {
+    const base = undouble(token.slice(0, -3));
+    if (/[aeiouy]/u.test(base)) return base;
+  }
+  if (token.length > 4 && token.endsWith("ed") && !token.endsWith("eed")) {
+    const base = undouble(token.slice(0, -2));
+    if (/[aeiouy]/u.test(base)) return base;
+  }
+  if (token.length > 3 && token.endsWith("s") && !/(?:ss|us|is)$/u.test(token)) {
+    return token.slice(0, -1);
+  }
   return token;
 }
 var STOP_WORD_STEMS = new Set([...STOP_WORDS].map(stem));
@@ -953,7 +1009,7 @@ function splitSymbolCase(value) {
   return value.replace(/([a-z0-9])([A-Z])/gu, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2");
 }
 function capabilitySituationTokens(value) {
-  return splitSymbolCase(value).toLocaleLowerCase().split(/[^a-z0-9]+/u).filter((token) => token.length > 1 && !STOP_WORDS.has(token)).map(stem).filter((token) => !STOP_WORD_STEMS.has(token));
+  return splitSymbolCase(value.replace(/\b([2-4])D\b/giu, (_, digit) => `${digit}d`)).toLocaleLowerCase().split(/[^a-z0-9]+/u).filter((token) => token.length > 1 && !STOP_WORDS.has(token)).map(stem).filter((token) => !STOP_WORD_STEMS.has(token));
 }
 var tokenCache = /* @__PURE__ */ new Map();
 var TOKEN_CACHE_LIMIT = 2e4;
@@ -1051,6 +1107,8 @@ function lexicalIndex(rows2, fieldsOf, boosts) {
 var BM25_B = 0.45;
 var BM25_K1 = 1.2;
 var DISTINCTIVE_FLOOR = Math.log1p(1 / 0.02);
+var RARE_TERM_FLOOR = Math.log1p(1 / 6e-3);
+var CORROBORATION_IDF_FLOOR = 3;
 var CAPABILITY_IDF_LIMIT = 4;
 function hasTokenSubsequence(haystack, needle) {
   return needle.length > 0 && needle.length <= haystack.length && haystack.some(
@@ -1058,42 +1116,94 @@ function hasTokenSubsequence(haystack, needle) {
   );
 }
 function lexicalQuery(words, idf, maxWeight = Number.POSITIVE_INFINITY, synonyms = []) {
+  const uniqueAuthored = [...new Set(words)];
   const weights = new Map(
-    [...new Set(words)].map((word) => [word, Math.min(idf.get(word) ?? 2, maxWeight)])
+    uniqueAuthored.map((word) => [word, Math.min(idf.get(word) ?? 2, maxWeight)])
   );
+  const rare = new Set(uniqueAuthored.filter((word) => (idf.get(word) ?? 0) >= RARE_TERM_FLOOR));
   const total = [...weights.values()].reduce((sum, weight) => sum + weight, 0);
   for (const synonym of synonyms) {
     if (!weights.has(synonym)) {
       weights.set(synonym, Math.min(idf.get(synonym) ?? 2, maxWeight) * SYNONYM_WEIGHT);
     }
   }
-  return { total, weights, words };
+  return { rare, total, weights, words };
 }
 function scoreField(phrase, query) {
   let matched = 0;
   let count = 0;
   let score = 0;
+  let hasRare = false;
+  const matchedTerms = [];
   for (const [word, tf] of phrase.terms) {
     const weight = query.weights.get(word);
     if (weight === void 0) continue;
     matched += weight;
     count += 1;
+    if (query.rare.has(word)) hasRare = true;
     score += weight * saturate(tf * phrase.boost);
+    matchedTerms.push([word, tf]);
   }
   if (count === 0) return void 0;
   const exact = hasTokenSubsequence(query.words, phrase.words) || hasTokenSubsequence(phrase.words, query.words);
   const bonus = exact ? 1.6 : 1;
-  const distinctive = exact && (count > 1 || query.weights.size === 1 || matched >= DISTINCTIVE_FLOOR) || matched >= DISTINCTIVE_FLOOR && (count > 1 || phrase.words.length <= 3);
-  return { boost: phrase.boost * bonus, count, distinctive, exact, phrase, score: score * bonus };
+  const boost = phrase.boost * bonus;
+  const distinctive = exact && (count > 1 || query.weights.size === 1 || matched >= DISTINCTIVE_FLOOR) || matched >= DISTINCTIVE_FLOOR && (count > 1 || phrase.words.length <= 3 || hasRare && phrase.words.length <= 6);
+  const terms = new Map(matchedTerms.map(([word, tf]) => [word, boost * tf]));
+  return { boost, count, distinctive, exact, phrase, score: score * bonus, terms };
 }
-function bestField(phrases, query, isAlias = false) {
+function mergeSecondaryPhrases(best, matches, query) {
+  const terms = new Map(best.terms);
+  let anyDistinctive = false;
+  for (const match of matches) {
+    if (match === best) continue;
+    if (match.distinctive) anyDistinctive = true;
+    for (const [word, boostedTf] of match.terms) {
+      if (best.terms.has(word) || (query.weights.get(word) ?? 0) < CORROBORATION_IDF_FLOOR)
+        continue;
+      const discounted = boostedTf * 0.5;
+      if (discounted > (terms.get(word) ?? 0)) terms.set(word, discounted);
+    }
+  }
+  let combinedMatched = 0;
+  for (const word of terms.keys()) combinedMatched += query.weights.get(word) ?? 0;
+  const distinctive = anyDistinctive || terms.size > 1 && combinedMatched >= DISTINCTIVE_FLOOR;
+  return {
+    ...best,
+    combined: !anyDistinctive && distinctive,
+    count: terms.size,
+    distinctive,
+    terms
+  };
+}
+function bestField(phrases, query, isAlias = false, combinePhrases = false) {
   let best;
+  const matches = [];
   for (const phrase of phrases ?? []) {
     const match = scoreField(phrase, query);
     if (match === void 0 || isAlias && match.count === 1 && phrase.words.length > 1) continue;
+    matches.push(match);
     if (best === void 0 || match.score > best.score) best = match;
   }
-  return best;
+  if (best === void 0 || !combinePhrases || best.distinctive || matches.length === 1) {
+    return best;
+  }
+  return mergeSecondaryPhrases(best, matches, query);
+}
+function partialAliasField(phrases, query) {
+  let best;
+  const terms = /* @__PURE__ */ new Map();
+  for (const phrase of phrases ?? []) {
+    const match = scoreField(phrase, query);
+    if (match === void 0 || match.count !== 1 || phrase.words.length <= 1) continue;
+    for (const [word, boostedTf] of match.terms) {
+      if ((query.weights.get(word) ?? 0) < CORROBORATION_IDF_FLOOR) continue;
+      if (best === void 0 || match.score > best.score) best = match;
+      const discounted = boostedTf * 0.5;
+      if (discounted > (terms.get(word) ?? 0)) terms.set(word, discounted);
+    }
+  }
+  return best === void 0 ? void 0 : { ...best, count: terms.size, distinctive: false, terms };
 }
 function saturate(tf) {
   return (BM25_K1 + 1) * tf / (BM25_K1 + tf);
@@ -1105,7 +1215,7 @@ function bm25f(query, fields, clauses = []) {
   for (const [word, weight] of query.weights) {
     let tf = 0;
     for (const field of fields) {
-      if (field !== void 0) tf += field.boost * (field.phrase.terms.get(word) ?? 0);
+      if (field !== void 0) tf += field.terms.get(word) ?? 0;
     }
     if (tf === 0) continue;
     matched += weight;
@@ -1117,7 +1227,7 @@ function bm25f(query, fields, clauses = []) {
     let clauseMatched = 0;
     let count = 0;
     for (const [word, weight] of clause.weights) {
-      if (!fields.some((field) => field?.phrase.terms.has(word))) continue;
+      if (!fields.some((field) => field?.terms.has(word))) continue;
       clauseMatched += weight;
       count += 1;
     }
@@ -1204,6 +1314,20 @@ var LIFECYCLE_INTENT = /* @__PURE__ */ new Map([
     /\b(?:launch|startup|boot)\s+(?:fails?|failed|failure|error|crash)\b|\b(?:fail(?:s|ed)?|error|crash)\s+(?:to\s+|during\s+)?(?:launch|start|boot)\b/iu
   ]
 ]);
+function isCrossFieldDistinctive(activeFields, query) {
+  const combinedTerms = /* @__PURE__ */ new Set();
+  for (const field of activeFields) {
+    for (const word of field?.terms.keys() ?? []) combinedTerms.add(word);
+  }
+  let combinedMatched = 0;
+  let substantiveCount = 0;
+  for (const word of combinedTerms) {
+    const weight = query.weights.get(word) ?? 0;
+    combinedMatched += weight;
+    if (weight >= CORROBORATION_IDF_FLOOR) substantiveCount += 1;
+  }
+  return combinedTerms.size > 1 && substantiveCount >= 1 && combinedMatched >= DISTINCTIVE_FLOOR;
+}
 function capabilityScore(query, entry, nameInfo, fields, scope) {
   const symbol = scoreSymbolName(entry, nameInfo, query);
   const intent = LIFECYCLE_INTENT.get(entry.symbol);
@@ -1213,16 +1337,29 @@ function capabilityScore(query, entry, nameInfo, fields, scope) {
   }
   const name = bestField(fields[0], query);
   const alias = bestField(fields[1], query, true);
-  const situation = bestField(fields[2], query);
+  const situation = bestField(fields[2], query, false, true);
   const summary2 = bestField(fields[3], query);
+  const singlePhraseDistinctive = alias?.distinctive && entry.situations.length > 0 || Boolean(situation?.distinctive && !situation.combined) || Boolean(summary2?.distinctive);
+  const alreadyDistinctive = singlePhraseDistinctive || Boolean(situation?.distinctive);
+  const nonAliasTerms = /* @__PURE__ */ new Set([
+    ...situation?.terms.keys() ?? [],
+    ...summary2?.terms.keys() ?? []
+  ]);
+  const partialAlias = !alreadyDistinctive && nonAliasTerms.size > 0 && entry.situations.length > 0 ? partialAliasField(fields[1], query) : void 0;
+  const corroboratingAlias = partialAlias !== void 0 && [...partialAlias.terms.keys()].some((word) => !nonAliasTerms.has(word)) ? partialAlias : void 0;
   const anchoredName = name !== void 0 && (name.count > 1 || name.phrase.words[0] === query.words[0] && (situation?.count ?? 0) > 1);
-  const lexical = bm25f(
-    query,
-    [anchoredName ? name : void 0, alias, situation, summary2],
-    query.clauseQueries
-  );
-  const distinctive = alias?.distinctive && entry.situations.length > 0 || situation?.distinctive || summary2?.distinctive;
-  const score = distinctive && explicit ? lexical : weakMatch(lexical);
+  const activeFields = [
+    anchoredName ? name : void 0,
+    alias,
+    corroboratingAlias,
+    situation,
+    summary2
+  ];
+  const lexical = bm25f(query, activeFields, query.clauseQueries);
+  const crossFieldDistinctive = !alreadyDistinctive && nonAliasTerms.size > 0 && isCrossFieldDistinctive(activeFields, query);
+  const distinctive = alreadyDistinctive || crossFieldDistinctive;
+  const rescued = distinctive && !singlePhraseDistinctive;
+  const score = distinctive && explicit ? rescued ? lexical * 0.65 : lexical : weakMatch(lexical);
   if (symbol !== void 0 && explicit && symbol.score > score) {
     return { ...symbol, matchedSituation: entry.symbol };
   }
@@ -1266,11 +1403,6 @@ function isSpecificNotOwnedMatch(query, matchedSituation) {
   if (query.length > phrase.length + 1) return false;
   return new Set(phrase.filter((token) => query.includes(token))).size >= 2;
 }
-function capabilitySearchKey(entry) {
-  return `${entry.importPath}
-${entry.summary}
-${entry.situations.join("\n")}`;
-}
 function matchedStarterKits(situation, kits) {
   const words = (text2) => ` ${text2.toLowerCase().replace(/[^a-z0-9]+/gu, " ").trim()} `;
   const request = words(situation);
@@ -1296,11 +1428,108 @@ function matchedStarterKits(situation, kits) {
     title
   }));
 }
+var starterKitIndexes = /* @__PURE__ */ new WeakMap();
+function starterKitIndex(kits) {
+  let cached = starterKitIndexes.get(kits);
+  if (cached !== void 0) return cached;
+  const frequency = /* @__PURE__ */ new Map();
+  const indexed = kits.map((kit) => {
+    const wordPhrases = kit.words.map((word) => [...new Set(tokens(word))]);
+    const titleWords = [...new Set(tokens(`${kit.name} ${kit.title}`))];
+    const blurbWords = [...new Set(tokens(kit.blurb))];
+    for (const word of /* @__PURE__ */ new Set([...wordPhrases.flat(), ...titleWords, ...blurbWords]))
+      frequency.set(word, (frequency.get(word) ?? 0) + 1);
+    return { blurbWords, kit, titleWords, wordPhrases };
+  });
+  const idf = /* @__PURE__ */ new Map();
+  for (const [word, df] of frequency) {
+    idf.set(word, Math.log1p((kits.length - df + 0.5) / (df + 0.5)));
+  }
+  cached = { idf, kits: indexed };
+  starterKitIndexes.set(kits, cached);
+  return cached;
+}
+var KIT_FALLBACK_TERM_IDF = 2.2;
+var KIT_FALLBACK_SCORE_FLOOR = 6.5;
+var KIT_ALIAS_BOOST = 1.8;
+var KIT_TITLE_BOOST = 1.3;
+var KIT_CORROBORATION_BOOST = 1.2;
+function kitTermMatch(queryWord, kitWord) {
+  if (queryWord === kitWord) return 1;
+  if (queryWord.length < 4 || kitWord.length < 4) return 0;
+  return kitWord.startsWith(queryWord) || queryWord.startsWith(kitWord) ? 0.85 : 0;
+}
+function kitPhraseMatches(queryWords, phrase, idfOf) {
+  const hits = [];
+  for (const query of queryWords) {
+    let best = 0;
+    for (const term of phrase) best = Math.max(best, kitTermMatch(query, term));
+    if (best > 0) hits.push({ query, weight: idfOf(query) * best });
+  }
+  if (hits.length === 0) return hits;
+  const coverage = 0.6 + 0.4 * hits.length / Math.max(1, phrase.length);
+  return hits.map(({ query, weight }) => ({ query, weight: weight * coverage }));
+}
+function lexicalStarterKits(situation, kits) {
+  if (kits.length === 0) return [];
+  const { idf, kits: indexed } = starterKitIndex(kits);
+  const queryWords = [...new Set(tokens(situation))];
+  if (queryWords.length < 2) return [];
+  const unknownIdf = Math.log1p((kits.length + 0.5) / 0.5);
+  const idfOf = (word) => idf.get(word) ?? unknownIdf;
+  const scored = indexed.map(({ blurbWords, kit, titleWords, wordPhrases }) => {
+    const hits = new Map(
+      queryWords.map((query) => [query, { max: 0, title: false, word: false }])
+    );
+    for (const phrase of wordPhrases) {
+      for (const { query, weight } of kitPhraseMatches(queryWords, phrase, idfOf)) {
+        const hit = hits.get(query);
+        if (hit === void 0) continue;
+        hit.word = true;
+        hit.max = Math.max(hit.max, weight * KIT_ALIAS_BOOST);
+      }
+    }
+    for (const { query, weight } of kitPhraseMatches(queryWords, titleWords, idfOf)) {
+      const hit = hits.get(query);
+      if (hit === void 0) continue;
+      hit.title = true;
+      hit.max = Math.max(hit.max, weight * KIT_TITLE_BOOST);
+    }
+    for (const query of queryWords) {
+      let best = 0;
+      for (const term of blurbWords) best = Math.max(best, kitTermMatch(query, term));
+      if (best === 0) continue;
+      const hit = hits.get(query);
+      if (hit !== void 0) hit.max = Math.max(hit.max, idfOf(query) * best);
+    }
+    let score = 0;
+    let strong = 0;
+    for (const query of queryWords) {
+      const hit = hits.get(query);
+      if (hit === void 0 || hit.max <= 0) continue;
+      score += hit.max;
+      const weight = idfOf(query);
+      if (weight >= KIT_FALLBACK_TERM_IDF) strong += 1;
+      if (hit.word && hit.title) score += weight * KIT_CORROBORATION_BOOST;
+    }
+    return { kit, score, strong };
+  }).filter(({ score, strong }) => strong >= 2 && score >= KIT_FALLBACK_SCORE_FLOOR).sort((left, right) => right.score - left.score || left.kit.name.localeCompare(right.kit.name));
+  const lead = scored[0];
+  if (lead === void 0) return [];
+  return scored.filter(({ score }) => score >= lead.score * 0.85).slice(0, 2).map(({ kit: { blurb, name, title } }) => ({
+    blurb,
+    command: `npx create-threenative <dir> --template ${name}`,
+    name,
+    title
+  }));
+}
 function searchCapabilities(situation, manifestFile = defaultManifestPath(), scope = "mechanic") {
   if (typeof situation !== "string" || situation.trim().length === 0)
     throw new Error("engine_search_capabilities requires a non-empty situation string.");
   const manifest = loadCapabilityManifest(manifestFile);
-  const starterKits = matchedStarterKits(situation, manifest.starterKits ?? []);
+  const kits = manifest.starterKits ?? [];
+  const exactKits = matchedStarterKits(situation, kits);
+  const starterKits = exactKits.length > 0 ? exactKits : scope === "request" && notOwnedMatch(manifest, tokens(situation)) === void 0 ? lexicalStarterKits(situation, kits) : [];
   const response = withReferenceTools(
     situation,
     searchMechanics(situation, manifest, scope, starterKits.length === 0)
@@ -1363,6 +1592,12 @@ function capabilityIndex(entries) {
   }
   return index;
 }
+function byScore(left, right) {
+  return right.score - left.score || right.specificity - left.specificity || `${left.entry.importPath}:${left.entry.symbol}`.localeCompare(
+    `${right.entry.importPath}:${right.entry.symbol}`
+  );
+}
+var DUPLICATE_ANSWER_DISCOUNT = 0.7;
 function searchMechanics(situation, manifest, scope, suggest = true) {
   const limit = scope === "request" ? MAX_COMPLETE_REQUEST_RESULTS : MAX_SITUATION_RESULTS;
   const { entries, idf } = capabilityIndex(manifest.entries);
@@ -1375,20 +1610,19 @@ function searchMechanics(situation, manifest, scope, suggest = true) {
     return { guidance: notOwned.entry.guidance, results: [], verdict: "none" };
   }
   const floor = optionalPackage === void 0 ? RELEVANCE_FLOOR : Number.MIN_VALUE;
-  const seen = /* @__PURE__ */ new Set();
   const scored = entries.flatMap(
     ({ entry, fields, symbol }) => includesEntry(entry) ? [{ entry, ...capabilityScore(query, entry, symbol, fields, scope) }] : []
-  ).filter(({ matchedSituation }) => matchedSituation.length > 0).sort(
-    (left, right) => right.score - left.score || right.specificity - left.specificity || `${left.entry.importPath}:${left.entry.symbol}`.localeCompare(
-      `${right.entry.importPath}:${right.entry.symbol}`
-    )
-  ).filter(({ entry }) => {
-    const key = capabilitySearchKey(entry);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-  const results = scored.filter(({ score }) => score >= floor).slice(0, limit).map(({ entry, matchedSituation, score }) => ({
+  ).filter(({ matchedSituation }) => matchedSituation.length > 0).sort(byScore);
+  const answerCounts = /* @__PURE__ */ new Map();
+  const diversified = scored.map((row) => {
+    const key = `${row.entry.importPath}
+${row.entry.summary}
+${row.entry.situations.join("\n")}`;
+    const seen = answerCounts.get(key) ?? 0;
+    answerCounts.set(key, seen + 1);
+    return seen === 0 ? row : { ...row, score: row.score * DUPLICATE_ANSWER_DISCOUNT };
+  }).sort(byScore);
+  const results = diversified.filter(({ score }) => score >= floor).slice(0, limit).map(({ entry, matchedSituation, score }) => ({
     constraints: entry.constraints,
     ...entry.deprecated === void 0 ? {} : { deprecated: entry.deprecated },
     example: entry.example,
@@ -1900,7 +2134,7 @@ async function handleLine(line2, manifestFile) {
         capabilities: { tools: { listChanged: false } },
         instructions: AUTHORING_INSTRUCTIONS,
         protocolVersion: "2025-06-18",
-        serverInfo: { name: "threenative-engine-mcp", version: "0.2.43" }
+        serverInfo: { name: "threenative-engine-mcp", version: "0.2.44" }
       });
     }
     if (request.method === "tools/list") {

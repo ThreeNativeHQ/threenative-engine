@@ -78,7 +78,7 @@ tracks: Array<{ name: string; times: number[]; values: number[]; ValueTypeName: 
 /** Catalog supported: three/AnimationMixer. */
 export declare class AnimationMixer extends EventDispatcher {
 constructor(root: Object3D);
-readonly time: number;
+time: number;
 timeScale: number;
 readonly stats: { actions: { total: number; inUse: number }; bindings: { total: number; inUse: number }; controlInterpolants: { total: number; inUse: number } };
 
@@ -3088,6 +3088,9 @@ export declare const TrianglesDrawMode: 0;
 /** Catalog supported: three/TubeGeometry. */
 export declare class TubeGeometry extends BufferGeometry {
 constructor();
+readonly binormals: Vector3[];
+readonly normals: Vector3[];
+readonly tangents: Vector3[];
 }
 
 /** Catalog partial (native-not-implemented): three/TypedArray. */

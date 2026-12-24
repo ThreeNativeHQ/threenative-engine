@@ -8,8 +8,8 @@
  *
  *   sh scripts/xvfb.sh pnpm --filter @threenative/three-native test:reference
  *
- * `three/webgpu` is served from its own build directory rather than bundled: the build is two
- * files with one relative import, so the page loads it as an ordinary ES module over 127.0.0.1
+ * `three/webgpu` is served from its own build directory rather than bundled: the build is a few
+ * files with relative imports, so the page loads it as an ordinary ES module over 127.0.0.1
  * (a secure context, which a `file://` page is not).
  */
 
@@ -27,9 +27,9 @@ import {
   TONE_MAPPING_CONSTANTS,
 } from "../../src/fixture-format.js";
 
-const { buildSync, transformSync } = createRequire(
-  path.join(REPO_ROOT, "packages/runtime-native/package.json"),
-)("esbuild");
+const { buildSync } = createRequire(path.join(REPO_ROOT, "packages/runtime-native/package.json"))(
+  "esbuild",
+);
 const { PNG } = createRequire(path.join(REPO_ROOT, "packages/runtime-native/package.json"))(
   "pngjs",
 ) as {
@@ -123,7 +123,7 @@ function page(request: Record<string, unknown>): string {
     '<!doctype html><meta charset="utf-8">',
     "<style>html,body{margin:0;background:#000}canvas{display:block}</style>",
     `<canvas id="c" width="${String(width)}" height="${String(height)}"></canvas>`,
-    '<script type="importmap">{"imports":{"three":"/build/three.webgpu.js","three/webgpu":"/build/three.webgpu.js","three/tsl":"/build/three.tsl.js"}}</script>',
+    '<script type="importmap">{"imports":{"three":"/build/three.webgpu.js","three/webgpu":"/build/three.webgpu.js","three/tsl":"/build/three.tsl.js","three/addons/":"/addons/"}}</script>',
     '<script type="module">',
     'import { reportOutcome } from "/render-fixture-page.js";',
     `reportOutcome(${JSON.stringify(request)});`,
@@ -151,7 +151,7 @@ function addonSource(pathname: string): [string, string] | undefined {
   return ["text/javascript", readFileSync(file, "utf8")];
 }
 
-/** Serves the page, the in-page module and the two `three/webgpu` build files from one origin. */
+/** Serves the page, the in-page module and the `three/webgpu` build files from one origin. */
 async function withServer(
   fixtures: ReadonlyMap<string, IFixture>,
   fn: (origin: string) => Promise<void>,
@@ -159,27 +159,30 @@ async function withServer(
   const build = threeBuildDir();
   const served = new Map<string, [string, string | Buffer]>([
     ["/render-fixture-page.js", ["text/javascript", readFileSync(PAGE_FILE, "utf8")]],
-    [
-      "/tsl-programs.js",
-      [
-        "text/javascript",
-        readFileSync(path.join(path.dirname(PAGE_FILE), "tsl-programs.js"), "utf8"),
-      ],
-    ],
   ]);
-  for (const name of ["three.webgpu.js", "three.core.js", "three.tsl.js"])
+  for (const name of ["tsl-programs.js", "denoise-r187.js"])
+    served.set(`/${name}`, [
+      "text/javascript",
+      readFileSync(path.join(path.dirname(PAGE_FILE), name), "utf8"),
+    ]);
+  for (const name of ["three.webgpu.js", "three.core.js", "three.nodes.js", "three.tsl.js"])
     served.set(`/build/${name}`, ["text/javascript", readFileSync(path.join(build, name), "utf8")]);
   // The pinned three's SkeletonUtils addon, which imports "three" through the page's import map.
   served.set("/addons/SkeletonUtils.js", [
     "text/javascript",
     readFileSync(path.join(build, "../examples/jsm/utils/SkeletonUtils.js"), "utf8"),
   ]);
-  for (const name of ["particles", "fluid-particles", "gpu-readback"]) {
-    const source = transformSync(
-      readFileSync(path.join(REPO_ROOT, "packages/core/src", `${name}.ts`), "utf8"),
-      { loader: "ts" },
-    );
-    served.set(`/core/${name}.js`, ["text/javascript", source.code]);
+  for (const name of ["particles", "fluid-particles"]) {
+    // Bundled, so a module these import later is not one more path this list has to name.
+    const source = buildSync({
+      entryPoints: [path.join(REPO_ROOT, "packages/core/src", `${name}.ts`)],
+      bundle: true,
+      format: "esm",
+      platform: "browser",
+      external: ["three", "three/*"],
+      write: false,
+    });
+    served.set(`/core/${name}.js`, ["text/javascript", source.outputFiles[0].text]);
   }
   if ([...fixtures.values()].some((fixture) => fixture.name.startsWith("vsm-"))) {
     const virtual = buildSync({

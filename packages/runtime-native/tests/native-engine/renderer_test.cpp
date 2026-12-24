@@ -2004,6 +2004,8 @@ void litReference() {
     CameraState camera;
     camera.matrixWorldInverse = {x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0,
                                  -dot(x, eye), -dot(y, eye), -dot(z, eye), 1};
+    // The specular lobe reads the hemisphere light along a world-space reflection (three r188).
+    camera.matrixWorld = {x[0], x[1], x[2], 0, y[0], y[1], y[2], 0, z[0], z[1], z[2], 0, eye[0], eye[1], eye[2], 1};
     const double t = std::tan(30 * kPi / 180), aspect = 4.0 / 3;
     camera.projectionMatrix = {1 / (aspect * t), 0, 0, 0, 0, 1 / t, 0, 0, 0, 0, -100 / 99.9, -1, 0, 0, -10 / 99.9, 0};
 
@@ -2094,6 +2096,8 @@ void materialReference(const char* golden, MaterialKind kind, const shader::Stan
     CameraState camera;
     camera.matrixWorldInverse = {x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0,
                                  -dot(x, eye), -dot(y, eye), -dot(z, eye), 1};
+    // The specular lobe reads the hemisphere light along a world-space reflection (three r188).
+    camera.matrixWorld = {x[0], x[1], x[2], 0, y[0], y[1], y[2], 0, z[0], z[1], z[2], 0, eye[0], eye[1], eye[2], 1};
     const double t = std::tan(30 * kPi / 180), aspect = 4.0 / 3;
     camera.projectionMatrix = {1 / (aspect * t), 0, 0, 0, 0, 1 / t, 0, 0, 0, 0, -100 / 99.9, -1, 0, 0, -10 / 99.9, 0};
 
@@ -3579,6 +3583,62 @@ void cameraTurnRecords() {
     }
 }
 
+// Without retained rows the main pass replays its draws in blocks: a frame that changes one draw of 80 records that
+// draw's block alone, a shorter list drops the blocks past its end, and each frame's pixels and counters match a
+// renderer that records everything.
+void mainPassRecordsChangedBlocks() {
+    mystral::webgpu::Context context;
+    const bool initialized = context.initializeHeadless();
+    CHECK(initialized);
+    if (!initialized || !rendersPixels(context)) return;
+    const auto small = plane(0.12, 0.12), wide = plane(0.2, 0.05);
+    std::array<shader::StandardMaterial, 80> materials;  // one each, so no batch holds two in one draw
+    std::vector<DrawItem> items(materials.size());
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        materials[i].color = {float(i % 3 == 0), float(i % 3 == 1), float(i % 3 == 2)};
+        items[i].key = items[i].id = i + 1;
+        items[i].kind = MaterialKind::Basic;
+        items[i].positions = &small->positions; items[i].indices = &small->indices;
+        items[i].material = &materials[i];
+        items[i].matrixWorld = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, double(i % 10) * 0.2 - 0.9, double(i / 10) * 0.2 - 0.7, 0, 1};
+    }
+    std::vector<DrawItem> changed = items;
+    changed[70].positions = &wide->positions; changed[70].indices = &wide->indices;
+    const std::vector<DrawItem> fewer(items.begin(), items.begin() + 40);
+    struct Seen { std::vector<uint8_t> pixels; uint32_t recorded, draws; uint64_t triangles; };
+    const auto run = [&](const std::vector<const std::vector<DrawItem>*>& frames) {
+        EventQueue events;
+        Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
+        renderer.setSize(64, 64);
+        renderer.setOutput(OutputState{shader::ToneMapping::Linear, 1, false});
+        renderer.setStablePasses(false);
+        renderer.setStableRows(false);
+        std::vector<Seen> seen;
+        for (const auto* list : frames) {
+            renderer.render(std::span<const DrawItem>(*list), camera(1), LightState{}, {0, 0, 0, 1});
+            const auto& f = renderer.lastFrame();
+            const uint32_t recorded = f.mainRecorded, draws = f.draws;
+            const uint64_t triangles = f.triangles;
+            seen.push_back({read(renderer, events), recorded, draws, triangles});
+        }
+        return seen;
+    };
+    const auto seen = run({&items, &items, &items, &changed, &changed, &fewer, &items});
+    const std::vector<DrawItem>* fresh[] = {&changed, &fewer, &items};
+    const std::size_t at[] = {3, 5, 6};
+    for (int k = 0; k < 3; ++k) {
+        const Seen whole = run({fresh[k], fresh[k], fresh[k]}).back();
+        const Seen& part = seen[at[k]];
+        std::printf("main blocks frame %zu: recorded %u, draws %u/%u, triangles %llu/%llu\n", at[k], part.recorded, part.draws,
+                    whole.draws, (unsigned long long)part.triangles, (unsigned long long)whole.triangles);
+        CHECK(!whole.pixels.empty() && part.pixels == whole.pixels);
+        CHECK(part.draws == whole.draws && part.triangles == whole.triangles);
+    }
+    CHECK(seen[3].pixels != seen[2].pixels);  // the changed draw reached the screen
+    CHECK(seen[2].recorded == 0 && seen[4].recorded == 0);
+    CHECK(seen[3].recorded == 16);  // rows 64 to 79, not all 80
+}
+
 // PRD-754: two exactly coplanar quads, where three's order (equal depth, then id) and a state order (material first)
 // disagree. At equal depth the draw order picks the winner (the shooter's door trim), so the stable passes keep three's
 // order: the pixels match direct encode over a camera turn.
@@ -4410,6 +4470,82 @@ void uniformScanCounters() {
     CHECK(turnBytes > 0);
     CHECK(turn.memcmpBytes >= turnBytes / 2);  // early-exits once half the arena is dirty
     CHECK(movedInstance.storageBytes > 0);
+}
+
+// NodeMaterial.lightsNode sums the lights it lists wherever they live: a first-person rig keeps its key and fill
+// outside the scene, so they light nothing else (three's LightsNode never asks for a parent). The left box carries the
+// rig, the right box is lit by the scene; each must match a scene that holds only its own lights.
+void lightsNodeOutsideTheScene() {
+    namespace g = shader::graph;
+    mystral::webgpu::Context context;
+    const bool initialized = context.initializeHeadless();
+    CHECK(initialized);
+    if (!initialized || !rendersPixels(context)) return;
+    enum class Lights { Rig, SceneOnly, RigInScene };
+    const auto draw = [&](Lights lights) {
+        Scene scene;
+        PerspectiveCamera camera(50, 1, 0.1, 100);
+        camera.position.set(0, 0, 5);
+        camera.updateProjectionMatrix();
+        const auto sun = std::make_shared<DirectionalLight>(Color().setHex(0xff4020), 2.0);
+        sun->position.set(-3, 1, 2);
+        const auto sky = std::make_shared<HemisphereLight>(Color().setHex(0x2040ff), Color().setHex(0x102010), 0.6);
+        const auto ambient = std::make_shared<AmbientLight>(Color().setHex(0x203020), 0.5);
+        const auto key = std::make_shared<DirectionalLight>(Color().setHex(0x40ff60), 1.6);
+        key->position.set(1, 2, 3);
+        const auto fill = std::make_shared<HemisphereLight>(Color().setHex(0xffff80), Color().setHex(0x804020), 0.75);
+        fill->position.set(0.5, 1, 0);
+        const auto glow = std::make_shared<AmbientLight>(Color().setHex(0x401040), 0.7);
+        for (Light* light : std::initializer_list<Light*>{key.get(), fill.get(), glow.get()}) light->updateMatrixWorld();
+        if (lights == Lights::RigInScene) { scene.add(*key); scene.add(*fill); scene.add(*glow); }
+        else { scene.add(*sun); scene.add(*sky); scene.add(*ambient); }
+        const auto geometry = makeBoxGeometry();
+        std::shared_ptr<Mesh> boxes[2];
+        for (int i = 0; i < 2; ++i) {
+            const auto material = std::make_shared<Material>(MaterialType::Standard);
+            material->roughness = 0.4;
+            boxes[i] = std::make_shared<Mesh>(geometry, material);
+            boxes[i]->position.set(i ? 1 : -1, 0, 0);
+            boxes[i]->rotation.set(0.5, 0.6, 0);
+            scene.add(*boxes[i]);
+        }
+        if (lights == Lights::Rig) {
+            auto rig = std::make_shared<g::NodeData>();
+            rig->kind = g::Kind::Struct; rig->name = "lights";
+            for (const std::shared_ptr<Light>& light : std::initializer_list<std::shared_ptr<Light>>{key, fill, glow}) {
+                auto entry = std::make_shared<g::NodeData>();
+                entry->object = light;
+                rig->args.push_back(std::move(entry));
+            }
+            boxes[0]->material->nodes.lightsNode = rig;
+        }
+        EventQueue events;
+        Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
+        renderer.setSize(64, 64);
+        renderer.setOutput(OutputState{std::nullopt, 1, false});
+        RenderDatabase database;
+        for (int frame = 0; frame < 3; ++frame) database.render(renderer, scene, camera);  // the settled frame too
+        return read(renderer, events);
+    };
+    const auto half = [](const std::vector<uint8_t>& pixels, bool right) {
+        std::vector<uint8_t> out;
+        for (std::size_t y = 0; y < 64; ++y)
+            out.insert(out.end(), pixels.begin() + (y * 64 + (right ? 32 : 0)) * 4, pixels.begin() + (y * 64 + (right ? 64 : 32)) * 4);
+        return out;
+    };
+    const char* priorRaw = std::getenv("TN_SHARED_VIEW_UNIFORM");
+    const std::optional<std::string> prior = priorRaw ? std::optional<std::string>(priorRaw) : std::nullopt;
+    for (const char* shared : {"1", "0"}) {
+        setenv("TN_SHARED_VIEW_UNIFORM", shared, 1);
+        const auto rig = draw(Lights::Rig), sceneOnly = draw(Lights::SceneOnly), rigInScene = draw(Lights::RigInScene);
+        CHECK(rig.size() == 64 * 64 * 4 && sceneOnly.size() == rig.size() && rigInScene.size() == rig.size());
+        if (rig.size() != 64 * 64 * 4 || sceneOnly.size() != rig.size() || rigInScene.size() != rig.size()) break;
+        CHECK(half(sceneOnly, false) != half(rigInScene, false));
+        CHECK(half(rig, false) == half(rigInScene, false));  // the rig lights its own box
+        CHECK(half(rig, true) == half(sceneOnly, true));     // and nothing else
+    }
+    if (prior) setenv("TN_SHARED_VIEW_UNIFORM", prior->c_str(), 1);
+    else unsetenv("TN_SHARED_VIEW_UNIFORM");
 }
 
 // PRD-913 Phase 2: the frame-constant half of every draw's uniform block (camera, projection, lights, shadow
@@ -5413,7 +5549,7 @@ void velocityAndShadowGroupCaches() {
 
 }  // namespace
 
-TN_TEST_MAIN({"history_depth_rows", historyDepthRows}, {"raw_target_scene_only", rawTargetOmitsUnusedOutput}, {"resize_readback", resizeReadback}, {"camera_turn_records", cameraTurnRecords}, {"coplanar_keeps_winner", coplanarKeepsWinner}, {"cull_keeps_main_bundle", cullKeepsMainBundle}, {"emissive_target", emissiveTarget}, {"indirect_target", indirectTarget}, {"aux_targets_one_pass", auxTargetsOnePass}, {"aux_targets_alpha_tested", auxTargetsAlphaTested}, {"aux_targets_normal_node", auxTargetsNormalNode}, {"aux_routes_written_normals", auxRoutesWrittenNormals}, {"unified_basepass_mrt", unifiedBasepassMrt}, {"denoise_face_normal", denoiseFaceNormal}, {"emissive_validation", emissiveValidation}, {"output_ramp", outputRamp},
+TN_TEST_MAIN({"history_depth_rows", historyDepthRows}, {"raw_target_scene_only", rawTargetOmitsUnusedOutput}, {"resize_readback", resizeReadback}, {"camera_turn_records", cameraTurnRecords}, {"main_pass_records_changed_blocks", mainPassRecordsChangedBlocks}, {"coplanar_keeps_winner", coplanarKeepsWinner}, {"cull_keeps_main_bundle", cullKeepsMainBundle}, {"emissive_target", emissiveTarget}, {"indirect_target", indirectTarget}, {"aux_targets_one_pass", auxTargetsOnePass}, {"aux_targets_alpha_tested", auxTargetsAlphaTested}, {"aux_targets_normal_node", auxTargetsNormalNode}, {"aux_routes_written_normals", auxRoutesWrittenNormals}, {"unified_basepass_mrt", unifiedBasepassMrt}, {"denoise_face_normal", denoiseFaceNormal}, {"emissive_validation", emissiveValidation}, {"output_ramp", outputRamp},
              {"traa_alpha", traaAlpha},
              {"traa_reset_seed", traaResetSeed},
              {"traa_resolve_blend", traaResolveBlend},
@@ -5465,6 +5601,7 @@ TN_TEST_MAIN({"history_depth_rows", historyDepthRows}, {"raw_target_scene_only",
              {"main_instance_frustum_cull", mainInstanceFrustumCull},
              {"uniform_scan_counters", uniformScanCounters},
              {"shared_view_uniforms", sharedViewUniforms},
+             {"lights_node_outside_the_scene", lightsNodeOutsideTheScene},
               {"traa_dynamic_only_velocity", traaDynamicOnlyVelocity},
               {"traa_static_zero_churn", traaStaticZeroChurn},
               {"velocity_and_shadow_group_caches", velocityAndShadowGroupCaches},

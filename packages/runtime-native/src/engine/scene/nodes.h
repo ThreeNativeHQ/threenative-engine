@@ -91,6 +91,8 @@ class Mesh : public Object3D {
     double count = 1;
     std::vector<double> morphTargetInfluences;
     virtual Vector3& getVertexPosition(uint64_t index, Vector3& target) const;
+    /** three r188's getVertexAttribute('normal'): the stored normal with morphs (and a SkinnedMesh's bones) applied. */
+    virtual Vector3& getVertexNormal(uint64_t index, Vector3& target) const;
     /** Whether getVertexPosition moves stored positions past morphs (a SkinnedMesh's bones); raycast then
      *  tests every triangle, since a triangle tree built from stored positions would cull posed ones. */
     [[nodiscard]] virtual bool posesVertices() const { return false; }
@@ -132,6 +134,8 @@ public:
     [[nodiscard]] std::string_view type() const override { return "Line"; }
     /** three's LineSegments draws each vertex pair as its own segment (a line list). */
     [[nodiscard]] virtual bool segments() const { return false; }
+    /** three's LineLoop closes the last vertex back to the first in raycast. */
+    [[nodiscard]] virtual bool loop() const { return false; }
     /** three's Line.raycast: each segment within the raycaster's line threshold of the ray. */
     bool raycast(const Raycaster& caster, std::vector<Intersection>& hits) override;
 };
@@ -152,6 +156,7 @@ class LineLoop final : public Line {
 public:
     using Line::Line;
     [[nodiscard]] std::string_view type() const override { return "LineLoop"; }
+    [[nodiscard]] bool loop() const override { return true; }
 };
 
 /**
@@ -166,6 +171,8 @@ class Points final : public Mesh {
 public:
     using Mesh::Mesh;
     [[nodiscard]] std::string_view type() const override { return "Points"; }
+    /** three's Points.raycast: each vertex within the raycaster's points threshold of the ray. */
+    bool raycast(const Raycaster& caster, std::vector<Intersection>& hits) override;
 };
 
 /** three's Sprite: a view-aligned quad; count supports GPUParticles3D's instanced sprites. */

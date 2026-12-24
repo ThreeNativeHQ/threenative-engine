@@ -53,6 +53,9 @@ import type { ComputeNode, Node, StorageBufferNode, UniformArrayNode } from "thr
 import { buildClothTopology } from "./softbody-topology.js";
 import { compactClothVec3Readback } from "./softbody.js";
 
+/** A vec4 uniform array built from vectors: three r188 types `array` as nullable, these never are. */
+type Vector4Rows = UniformArrayNode<"vec4"> & { array: Vector4[] };
+
 /** A capsule that follows a bone: from `start` to `end`, both in the bone's local space. */
 export interface ISoftBodyCapsule {
   readonly bone: Object3D;
@@ -813,7 +816,7 @@ export interface ISkinnedClothState {
   /** True when no `wind` option was given: the cloth reads the scene's `WindField3D`s each step. */
   readonly windFromScene: boolean;
   /** @internal The per-step carry uniforms; element 3 is (teleport, rest-on-GPU, 0, 0). */
-  readonly carry: UniformArrayNode<"vec4">;
+  readonly carry: Vector4Rows;
   /** Uploads this step's bone, capsule and carry uniforms, then dispatches the carry and every substep. */
   step(dispatch: (nodes: readonly ComputeNode[]) => void, sample?: Float32Array): void;
   requestReset(): void;
@@ -1078,28 +1081,28 @@ export function createSkinnedCloth(
   const originalToUnique = instancedArray(topology.originalToUnique, "uint");
 
   // Per-step uniforms. Bone rows: slot s, frame f (0 prev, 1 now), row r -> index (s * 2 + f) * 3 + r.
-  const boneRows: UniformArrayNode<"vec4"> = uniformArray(
+  const boneRows = uniformArray(
     Array.from({ length: Math.max(1, pinBones.length) * 6 }, () => new Vector4()),
     "vec4",
-  );
+  ) as Vector4Rows;
   // Capsules: c * 4 + [prevA(r), prevB, nowA(r), nowB].
-  const capsuleRows: UniformArrayNode<"vec4"> = uniformArray(
+  const capsuleRows = uniformArray(
     Array.from({ length: Math.max(1, capsules.length) * 4 }, () => new Vector4()),
     "vec4",
-  );
+  ) as Vector4Rows;
   // Carry: [rotation q, pivot, translation, flags(zeroVelocity, reset)], reset frame [q, position].
-  const carry: UniformArrayNode<"vec4"> = uniformArray(
+  const carry = uniformArray(
     Array.from({ length: 6 }, () => new Vector4()),
     "vec4",
-  );
+  ) as Vector4Rows;
   const alpha = uniform(1);
   const alphaPrev = uniform(0);
   const h = uniform(timeStep / substeps);
   // Gravity, wind, then the fictitious angular velocity and the reference bone's position.
-  const forces: UniformArrayNode<"vec4"> = uniformArray(
+  const forces = uniformArray(
     Array.from({ length: 4 }, () => new Vector4()),
     "vec4",
-  );
+  ) as Vector4Rows;
   const damping = uniform(dampingValue);
   const drag = uniform(dragValue);
   const lift = uniform(liftValue);

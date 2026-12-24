@@ -4,6 +4,26 @@ ThreeNative games are plain Three.js and TypeScript, so the coding agent you alr
 one. Claude Code, Codex and opencode all work: the scaffold writes each host's MCP configuration, its
 agent instructions and the discovery gate, and you build locally on your own plan.
 
+> Did Studio send you here? Studio is paused because its shared AI quota is used up. Build on your
+> own machine with your own agent until it opens again.
+
+## Send this to your agent
+
+Copy this prompt into Claude Code, Codex or opencode. Change step 3 to the game you want:
+
+```text
+Set up a ThreeNative game for me and build it. Docs: https://threenative.com/docs/own-ai-subscription/
+1. Run `pnpm create threenative my-game --template minimal`, then `cd my-game` and `pnpm install`.
+   If pnpm is missing, run `npm install -g pnpm` first.
+2. Read AGENTS.md in my-game and follow it. If you cannot see the ThreeNative MCP tools, tell me to
+   restart you inside the my-game folder, then continue.
+3. Build this game: a small racing game with a lap counter, one rival car and a Game Over scene.
+   Before you write a file, call engine_search_capabilities for each mechanic and reuse what it returns.
+4. Run `pnpm typecheck` and `pnpm test`, then start `pnpm dev` and give me the local URL.
+```
+
+The rest of this page does the same steps by hand.
+
 ## Create the game
 
 ```sh

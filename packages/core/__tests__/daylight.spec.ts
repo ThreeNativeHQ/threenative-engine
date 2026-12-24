@@ -7,7 +7,7 @@ import {
   Scene,
   Vector3,
 } from "three";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Daylight, type IDaylightOptions } from "../src/render/daylight.js";
 import type { VirtualShadowNode } from "../src/render/virtual-shadow.js";
 
@@ -40,6 +40,15 @@ describe("Daylight", () => {
     expect(toSun.distanceTo(new Vector3(-0.507, 0.616, 0.604).normalize())).toBeLessThan(1e-6);
     expect(daylight.sun.castShadow).toBe(true);
     expect(daylight.sun.shadow.shadowNode).toBeDefined();
+  });
+
+  it("scales the haze by turbidity the way three r188 asks, without its deprecation warning", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const daylight = new Daylight(options(new Object3D()));
+    expect(daylight.sky.mieCoefficient.value).toBeCloseTo((0.004 * 3.2) / 2);
+    expect(daylight.sky.turbidity.value).toBe(2);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it("sets the tone curve, exposure, shadow map and haze from the game's values on attach", () => {

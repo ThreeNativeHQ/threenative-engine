@@ -14,6 +14,24 @@ interface IEffectNode {
 
 type Effect = (...args: unknown[]) => IEffectNode;
 
+/** The three Matrix4 methods TRAA's jitter uses; the owned engine's Matrix4 has them too. */
+interface IMatrix4 {
+  readonly elements: readonly number[];
+  clone(): IMatrix4;
+  copy(matrix: IMatrix4): IMatrix4;
+  premultiply(matrix: IMatrix4): IMatrix4;
+  invert(): IMatrix4;
+  makeTranslation(x: number, y: number, z: number): IMatrix4;
+}
+
+/** three r188's denoise guides, plus the owned SSGI gather's packed-input mode. */
+interface IDenoiseOptions {
+  readonly depth?: unknown;
+  readonly normal?: unknown;
+  readonly camera?: unknown;
+  readonly ssgiInput?: 1 | 2;
+}
+
 /** The back end's TSL functions the effects are built by (the shared table's "ao", "bloom", ...). */
 export interface IEffectTsl {
   readonly ao: Effect;
@@ -158,12 +176,15 @@ export function definePostEffects(tsl: IEffectTsl) {
       uniforms(tsl.lut3D(input, lut, size, intensity), ["size"]),
     traa(input: unknown, depth: unknown, velocity: unknown, camera: unknown): IEffectNode {
       const node = tsl.traa(input, depth, velocity, camera);
+      // three r188 TRAANode: jitter the camera's own projection by a sub-pixel translation and
+      // restore it after the pipeline, with no updateProjectionMatrix() and no setViewOffset().
       const viewCamera = camera as {
-        updateProjectionMatrix(): void;
-        projectionMatrix: { elements: readonly number[] };
-        setViewOffset(w: number, h: number, x: number, y: number, vw: number, vh: number): void;
-        clearViewOffset(): void;
+        projectionMatrix: IMatrix4;
+        projectionMatrixInverse: IMatrix4;
       };
+      let original: IMatrix4 | undefined;
+      let jitterMatrix: IMatrix4 | undefined;
+      let jittered = false;
       let jitterIndex = 0;
       const halton = (start: number, base: number): number => {
         let index = start;
@@ -179,24 +200,30 @@ export function definePostEffects(tsl: IEffectTsl) {
       const setViewOffset = (width: number, height: number) => {
         if (![width, height].every((v) => Number.isFinite(v) && v > 0))
           throw new TypeError("TN_NATIVE_TRAA_SIZE: expected positive finite dimensions");
-        viewCamera.updateProjectionMatrix();
-        viewCamera.projectionMatrix.elements.forEach((value, i) =>
-          node.__effect(`projection${i}`, value),
+        const projection = viewCamera.projectionMatrix;
+        original ??= projection.clone();
+        jitterMatrix ??= projection.clone();
+        original.copy(projection);
+        jittered = true;
+        // The unjittered projection is the one the resolve reprojects with.
+        projection.elements.forEach((value, i) => node.__effect(`projection${i}`, value));
+        projection.premultiply(
+          jitterMatrix.makeTranslation(
+            (-2 * (halton(jitterIndex + 1, 2) - 0.5)) / width,
+            (2 * (halton(jitterIndex + 1, 3) - 0.5)) / height,
+            0,
+          ),
         );
-        viewCamera.setViewOffset(
-          width,
-          height,
-          halton(jitterIndex + 1, 2) - 0.5,
-          halton(jitterIndex + 1, 3) - 0.5,
-          width,
-          height,
-        );
+        viewCamera.projectionMatrixInverse.copy(projection).invert();
         node.__effect("viewOffset", 1);
       };
       const clearViewOffset = () => {
-        viewCamera.clearViewOffset();
+        if (!jittered || original === undefined) return;
+        jittered = false;
+        viewCamera.projectionMatrix.copy(original);
+        viewCamera.projectionMatrixInverse.copy(original).invert();
         node.__effect("viewOffset", 0);
-        jitterIndex = (jitterIndex + 1) % 32; // r187 wraps over every offset; r185 wrapped at length - 1
+        jitterIndex = (jitterIndex + 1) % 32; // r188 wraps over every one of its 32 offsets
       };
       Object.defineProperties(node, {
         setViewOffset: { value: setViewOffset, configurable: true },
@@ -254,14 +281,24 @@ export function definePostEffects(tsl: IEffectTsl) {
     },
     // The filter pass's target size, as on ao(): Unreal filters GTAO at the AO resolution
     // (UE 5.8.3: Engine/Shaders/Private/PostProcessAmbientOcclusion.usf:1600-1602).
+    // three r188 takes `denoise(node, { depth, normal, camera })`; r187's positional form still works.
     denoise: (
       node: unknown,
-      depthNode: unknown,
-      normalNode: unknown,
-      camera: unknown,
-      ssgiInput?: 1 | 2,
-    ): IEffectNode =>
-      scaled(
+      depthOrOptions: unknown,
+      normalArg?: unknown,
+      cameraArg?: unknown,
+      ssgiArg?: 1 | 2,
+    ): IEffectNode => {
+      // The positional form always names a camera; the options form passes one object.
+      const options =
+        cameraArg === undefined && typeof depthOrOptions === "object" && depthOrOptions !== null
+          ? (depthOrOptions as IDenoiseOptions)
+          : undefined;
+      const depthNode = options ? options.depth : depthOrOptions;
+      const normalNode = options ? options.normal : normalArg;
+      const camera = options ? options.camera : cameraArg;
+      const ssgiInput = options ? options.ssgiInput : ssgiArg;
+      return scaled(
         stageLabel(
           uniforms(
             ssgiInput === undefined
@@ -270,7 +307,8 @@ export function definePostEffects(tsl: IEffectTsl) {
             ["lumaPhi", "depthPhi", "normalPhi", "radius", "index"],
           ),
         ),
-      ),
+      );
+    },
     smaa: (node: unknown): IEffectNode => tsl.smaa(node),
     bloom: (node: unknown, strength?: number, radius?: number, threshold?: number): IEffectNode =>
       uniforms(tsl.bloom(node, strength, radius, threshold), [

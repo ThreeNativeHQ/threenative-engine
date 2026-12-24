@@ -677,7 +677,7 @@ const Renderer::MaterialTexture* Renderer::materialTexture(const Texture& textur
                 sampled.view = view;
                 sampled.key.wrapS = texture.wrapS; sampled.key.wrapT = texture.wrapT;
                 sampled.key.magFilter = texture.magFilter; sampled.key.minFilter = texture.minFilter;
-                WGPUSamplerDescriptor sampler = {};  // only an array target has a mip chain for the mip filter
+                WGPUSamplerDescriptor sampler = {};  // a target without a mip chain has one level to filter
                 sampler.addressModeU = addressMode(texture.wrapS);
                 sampler.addressModeV = addressMode(texture.wrapT);
                 sampler.addressModeW = WGPUAddressMode_ClampToEdge;
@@ -1007,8 +1007,16 @@ Renderer::BackgroundCube& Renderer::backgroundCube(const Texture& texture) {
     return cube;
 }
 
+void Renderer::dropMainBlocks() {
+    for (auto& blocks : mainBlocks_) {
+        for (ShadowBundle& block : blocks) wgpuRenderBundleRelease(block.bundle);
+        blocks.clear();
+    }
+}
+
 void Renderer::dropBundles() {
     fastQuad_.valid = false;
+    dropMainBlocks();
     for (WGPURenderBundle* bundle :
          {&mainBundle_, &prepassBundle_, &prepassTailBundle_, &tailBundle_, &viewportBundle_, &auxBundle_, &velocityBundle_, &mainDelta_, &auxDelta_, &velocityDelta_,
           &auxTail_, &velocityTail_}) {

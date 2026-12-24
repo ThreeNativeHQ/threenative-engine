@@ -32,3 +32,13 @@ double spike_rss(void) {
   fclose(f);
   return (double)resident * (double)sysconf(_SC_PAGESIZE);
 }
+
+#if defined(__x86_64__) && defined(__linux__)
+/* The game is compiled for x86-64-v2 (target-cpu.mjs). An older CPU stops here with a reason, not on an illegal instruction. */
+__attribute__((constructor)) static void require_cpu(void) {
+  __builtin_cpu_init();
+  if (__builtin_cpu_supports("sse4.2") && __builtin_cpu_supports("popcnt")) return;
+  fputs("TN_SCRIPTW_CPU this build needs an x86-64-v2 CPU (SSE4.2 and POPCNT)\n", stderr);
+  _Exit(1);
+}
+#endif

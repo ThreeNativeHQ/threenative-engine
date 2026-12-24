@@ -33,9 +33,9 @@ import {
 import { SceneRenderProjection } from "../src/renderProjection.js";
 import {
   SoftwareVelocityRenderer,
-  isObjectEvent,
   prepareVelocityShaderState,
   previousBuffer,
+  runObjectUpdate,
 } from "./velocity-render-fixture.js";
 
 /**
@@ -126,23 +126,21 @@ interface IInspectableVelocityBuilder {
 
 function buildVelocityUpdateNodes(object: Object3D, node: Node): IInspectableVelocityBuilder {
   const renderer = {
-    backend: { capabilities: { getUniformBufferLimit: () => 65_536 } },
+    backend: {
+      capabilities: { getUniformBufferLimit: () => 65_536 },
+      // r188 reads skin matrices through a sized texture and asks whether it is multisampled.
+      utils: { getTextureSampleData: () => ({ primarySamples: 1 }) },
+    },
     debug: { diagnostics: { keywords: false } },
     getMRT: () => new Set(["velocity"]),
+    // r188 asks the renderer whether a float texture is filterable.
+    hasFeature: () => false,
   } as never;
   const builder = new WGSLNodeBuilder(object, renderer) as unknown as IInspectableVelocityBuilder;
   builder.setShaderStage("vertex");
   builder.flowStagesNode(node, "void");
   builder.buildUpdateNodes();
   return builder;
-}
-
-function runObjectUpdate(builder: IInspectableVelocityBuilder, object: Object3D): void {
-  const event =
-    [...builder.nodes].find((node) => Reflect.get(node, "eventType") === "beforeObject") ??
-    [...builder.nodes].find(isObjectEvent);
-  if (event === undefined) throw new Error("velocity fixture did not build an object update");
-  event.update({ frameId: 1, object });
 }
 
 function velocitySceneFixture() {
@@ -761,9 +759,15 @@ describe("velocity provisioning on the shipped path", () => {
 
     const skinBuilder = buildVelocityUpdateNodes(character, skinning(character) as unknown as Node);
     runObjectUpdate(skinBuilder, character);
-    expect(previousBuffer(skinBuilder, character.skeleton.boneMatrices as Float32Array)).toEqual(
-      readVelocityPreviousBoneMatrices(character),
-    );
+    // r188's history is the bone texture's data: the scheduled bones, then the texture's padding.
+    const scheduledBones = readVelocityPreviousBoneMatrices(character);
+    if (scheduledBones === undefined) throw new Error("skinned fixture scheduled no bone history");
+    expect(
+      previousBuffer(skinBuilder, character.skeleton.boneMatrices as Float32Array).subarray(
+        0,
+        scheduledBones.length,
+      ),
+    ).toEqual(scheduledBones);
   });
 
   it("reads disocclusion rejection from the active temporal result and exposes a failing no-MRT control", () => {

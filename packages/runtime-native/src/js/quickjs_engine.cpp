@@ -829,9 +829,13 @@ public:
             return {nullptr, context_};
         }
 
-        // Execute any pending Promise jobs (microtasks)
-        executePendingJobs();
-
+        // Do not drain Promise jobs here: `call` is also entered from native
+        // WebGPU bindings while a JS stack is active (for example
+        // `pushErrorScope` flushing the frame recorder). QuickJS would run
+        // game promise continuations reentrantly there, and a nested
+        // `createRenderPipeline` resets the shared descriptor the outer call
+        // is about to submit. V8 and JSC do not drain on `call` either; the
+        // runtime pumps microtasks once per frame through `processMicrotasks`.
         return storeHandle(result);
     }
 

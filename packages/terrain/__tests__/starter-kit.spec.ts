@@ -89,7 +89,7 @@ describe("forest starter kit", () => {
     for (const layer of [table.base, ...table.layers])
       for (const map of Object.values(layer.maps))
         expect(files.has(join("world", map)), `${layer.id} ${map}`).toBe(true);
-    for (const art of ["hdri/kloofendal_48d_partly_cloudy_2k.hdr", "mannequin-swim.glb"])
+    for (const art of ["hdri/kloofendal_48d_partly_cloudy_1k.hdr", "mannequin-swim.glb"])
       expect(files.has(art), art).toBe(true);
     // The pinned survey bakes the pinned lake and creek the scene floods.
     const world = JSON.parse(readFileSync(join(out, "world/forest.json"), "utf8"));

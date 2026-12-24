@@ -15,6 +15,21 @@ import { vec2 } from "three/tsl";
 import { describe, expect, it, vi } from "vitest";
 import { WaterSurface3D } from "../src/water-surface.js";
 
+// r188's ReflectorNode saves, resets and restores the renderer state around its pass (RendererUtils).
+const RENDERER_STATE = {
+  getActiveCubeFace: (): number => 0,
+  getActiveMipmapLevel: (): number => 0,
+  getRenderObjectFunction: (): null => null,
+  setRenderObjectFunction: (): void => {},
+  getPixelRatio: (): number => 1,
+  setPixelRatio: (): void => {},
+  getClearColor: <T>(target: T): T => target,
+  getClearAlpha: (): number => 1,
+  setClearColor: (): void => {},
+  getScissorTest: (): boolean => false,
+  setScissorTest: (): void => {},
+};
+
 const reflection = { resolutionScale: 0.5 } as const;
 
 function isNode(value: unknown): boolean {
@@ -179,6 +194,7 @@ describe("WaterSurface3D reflection refresh interval", () => {
 
   function stubRenderer(renders: Camera[]): IStubRenderer {
     return {
+      ...RENDERER_STATE,
       autoClear: true,
       coordinateSystem: WebGPUCoordinateSystem,
       getDrawingBufferSize: (target: Vector2): Vector2 => target.set(960, 540),

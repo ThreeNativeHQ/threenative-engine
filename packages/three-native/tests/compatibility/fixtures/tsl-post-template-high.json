@@ -1,6 +1,6 @@
 {
   "name": "tsl-post-template-high",
-  "adaptedFrom": "original \u2014 PRD-531 slice 4: the minimal template's high-tier chain: exposure 0.62, GTAO with denoise, bloom 0.22/0.6/1, vignette 0.22, SMAA, built live from the addon on the native side \u2014 tolerance: the engine's DenoiseNode WGSL port (PRD-526) lands within one 8-bit level of three's TSL output after its bilateral blend, measured deltaE 0.038 at most, so this frame allows one level and deltaE 0.04",
+  "adaptedFrom": "original \u2014 PRD-531 slice 4: the minimal template's high-tier chain: exposure 0.62, GTAO with denoise, bloom 0.22/0.6/1, vignette 0.22, SMAA, built live from the addon on the native side \u2014 tolerance: the reference runs r187's DenoiseNode (render/denoise-r187.js), since r188's is another filter; the engine's DenoiseNode WGSL port (PRD-526) lands within one 8-bit level of three's TSL output after its bilateral blend, measured deltaE 0.038 at most, so this frame allows one level and deltaE 0.04",
   "tolerance": {
     "abs": 0
   },

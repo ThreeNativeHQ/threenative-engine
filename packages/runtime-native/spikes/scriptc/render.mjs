@@ -47,7 +47,7 @@ export function buildRenderer(out, hud = false, audio = false, { staticOnly = fa
       "-std=c++20",
       "-DNDEBUG",
       "-DMYSTRAL_WEBGPU_DAWN",
-      "-O2",
+      "-O3",
       "-I",
       join(runtime, "src"),
       "-I",
@@ -66,7 +66,7 @@ export function buildRenderer(out, hud = false, audio = false, { staticOnly = fa
       for (const source of ["src/audio/audio_context.cpp", "spikes/scriptc/audio.cpp", "src/audio/vorbis_impl.c"]) {
         const obj = join(out, source.split("/").at(-1) + ".o");
         if (source.endsWith(".cpp")) execFileSync("clang++", [...flags, join(runtime, source), "-o", obj]);
-        else execFileSync("clang", ["-O2", "-I", join(runtime, "third_party/stb"), "-c", join(runtime, source), "-o", obj]);
+        else execFileSync("clang", ["-O3", "-I", join(runtime, "third_party/stb"), "-c", join(runtime, source), "-o", obj]);
         objects.push(obj);
       }
     }
@@ -137,7 +137,9 @@ export function buildRenderer(out, hud = false, audio = false, { staticOnly = fa
       {name:"playerDrawPost",symbol:"playerDrawPost",params:["f64","f64","f64","f64","u32"],returns:"u32"},
       {name:"playerReadTarget",symbol:"playerReadTarget",params:["f64","u32","u32","u32","u32","mutable-bytes"],returns:"u32"},
       {name:"playerAnimationTick",symbol:"playerAnimationTick",params:["f64","f64","f64","f64","f64","f64","bool","bool","bool","mutable-bytes"],returns:"u32"},
+      {name:"playerAnimationTickBatch",symbol:"playerAnimationTickBatch",params:["u32","bytes","mutable-bytes"],returns:"u32"},
       {name:"playerVirtualShadow",symbol:"playerVirtualShadow",params:["f64","f64","bytes"],returns:"u32"},
+      {name:"playerInstancedLodAttach",symbol:"playerInstancedLodAttach",params:["f64","bytes","bytes"],returns:"u32"},
       {name:"playerRecordWorld",symbol:"playerRecordWorld",params:["f64"],returns:"u32"},
       {name:"playerWorldCounter",symbol:"playerWorldCounter",params:["u32"],returns:"f64"},
       {name:"playerDecodeImage",symbol:"playerDecodeImage",params:["f64","bytes"],returns:"u32"},
@@ -149,6 +151,7 @@ export function buildRenderer(out, hud = false, audio = false, { staticOnly = fa
       { name: "playerSurfaceHeight", symbol: "playerSurfaceHeight", params: [], returns: "u32" },
       { name: "playerBeginFrame", symbol: "playerBeginFrame", params: ["u32"], returns: "u32" },
       { name: "playerPresent", symbol: "playerPresent", params: [], returns: "u32" },
+      { name: "playerDrain", symbol: "playerDrain", params: [], returns: "u32" },
       { name: "playerReplayPointer", symbol: "playerReplayPointer", params: ["u32", "f64", "f64"], returns: "u32" },
       { name: "playerSurfaceSize", symbol: "playerSurfaceSize", params: [], returns: "u32" },
       { name: "playerRender", symbol: "playerRender", params: ["f64", "f64"], returns: "u32" },

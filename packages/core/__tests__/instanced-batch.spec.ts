@@ -407,6 +407,30 @@ describe("InstancedBatch automatic LOD", () => {
 });
 
 describe("InstancedBatch LOD on the owned engine (PRD-898 J3)", () => {
+  it("keeps a small set in one partition on the engine, which culls each instance itself", async () => {
+    const proto = InstancedMesh.prototype as unknown as Record<string, unknown>;
+    const cells = async (count: number): Promise<number> => {
+      const props = new InstancedBatch({
+        geometry: await bakedGeometry(),
+        material: new MeshBasicMaterial(),
+      });
+      for (let i = 0; i < count; i += 1) props.place({ position: [i * 10, 0, -10] });
+      const mesh = props.build({ parent: new Group() });
+      if (mesh === undefined) throw new Error("missing batch");
+      return new Set(mesh.children.map((child) => child.name.replace(/:lod\d+$/, ""))).size;
+    };
+    expect(await cells(60)).toBe(8);
+    proto.__tnInstancedLodAttach = vi.fn();
+    proto.__tnInstancedLodUpdate = vi.fn(() => 0);
+    try {
+      expect(await cells(60)).toBe(1);
+      expect(await cells(200)).toBe(4);
+    } finally {
+      Reflect.deleteProperty(proto, "__tnInstancedLodAttach");
+      Reflect.deleteProperty(proto, "__tnInstancedLodUpdate");
+    }
+  });
+
   it("hands the partitions over once and sorts every instance in one engine call a frame", async () => {
     const proto = InstancedMesh.prototype as InstancedMesh & Record<string, unknown>;
     const attach = vi.fn();

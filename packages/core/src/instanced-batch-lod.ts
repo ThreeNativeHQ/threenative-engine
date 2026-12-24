@@ -32,9 +32,15 @@ export interface IInstancedLodOptions {
   }[];
 }
 
+/**
+ * The owned engine culls every instance on the GPU, so a partition saves it nothing until its
+ * per-instance work outweighs one more draw. Plain three.js can only cull whole partitions.
+ */
+const ENGINE_MIN_PARTITION = 64;
+
 /** Split a broad instance set along its measured longest axis; each leaf owns stable public slots. */
-function spatialPartitions(mesh: InstancedMesh): number[][] {
-  const limit = Math.ceil(Math.sqrt(mesh.count));
+function spatialPartitions(mesh: InstancedMesh, minimum: number): number[][] {
+  const limit = Math.max(minimum, Math.ceil(Math.sqrt(mesh.count)));
   const matrices = mesh.instanceMatrix.array;
   const groups: number[][] = [];
   const split = (indices: number[]): void => {
@@ -147,7 +153,10 @@ export function attachInstancedLod(mesh: InstancedMesh, options: IInstancedLodOp
   preserveAssetProvenance(base.userData, mesh.userData);
   for (const level of levels) preserveAssetProvenance(base.userData, level.userData);
   mesh.geometry = carrier;
-  const groups = spatialPartitions(mesh);
+  // PRD-898 J3: on the owned engine the per-instance sort below is one call a frame
+  // (`lod::selectInstancedLods`), handed the partitions once, instead of three crossings per instance.
+  const engine = instancedLodHooks(mesh);
+  const groups = spatialPartitions(mesh, engine === undefined ? 1 : ENGINE_MIN_PARTITION);
   const spareCapacity = mesh.instanceMatrix.count - mesh.count;
   const partitionOf = new Uint32Array(mesh.instanceMatrix.count);
   groups.forEach((indices, partition) => {
@@ -160,9 +169,6 @@ export function attachInstancedLod(mesh: InstancedMesh, options: IInstancedLodOp
   const sphere = new Sphere();
   let children: InstancedMesh[] = [];
   let triangles = 0;
-  // PRD-898 J3: on the owned engine the per-instance sort below is one call a frame
-  // (`lod::selectInstancedLods`), handed the partitions once, instead of three crossings per instance.
-  const engine = instancedLodHooks(mesh);
   let attached = false;
   function attachEngine(hooks: IInstancedLodHooks): void {
     const authored = options.lods !== undefined;

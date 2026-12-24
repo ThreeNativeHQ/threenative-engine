@@ -22,7 +22,8 @@ struct TargetGpu {
     std::unique_ptr<Renderer> renderer;
     std::unique_ptr<RenderDatabase> database;
     bool rendered = false;  // the target's colour holds a render (else it is drawn empty before a read)
-    // An array target's layers, with the view a material samples (RenderTarget::layers > 1).
+    // The texture a material samples in place of the drawn colour (sampledCopy): an array target's layers, or a
+    // plain target's one image with its mip chain.
     WGPUTexture array = nullptr;
     WGPUTextureView arrayView = nullptr;
     uint32_t arrayWidth = 0, arrayHeight = 0, levels = 1;
@@ -45,6 +46,9 @@ bool mipFiltered(const Texture& texture) {
     const auto filter = static_cast<TextureFilter>(texture.minFilter);
     return filter != TextureFilter::Nearest && filter != TextureFilter::Linear;
 }
+
+/** The scene colour has one layer and one level, so an array or a mipmapped target is sampled from a copy of it. */
+bool sampledCopy(const RenderTarget& target) { return target.layers > 1 || target.texture->generateMipmaps; }
 
 float halfToFloat(uint16_t bits) {
     const int exponent = (bits >> 10) & 31;
@@ -92,14 +96,14 @@ TargetGpu& gpuOf(Renderer& main, RenderTarget& target) {
         gpu.renderer->flushTargetEncoder();
         gpu.renderer->setSize(target.width, target.height);
     }
-    if (target.layers > 1 && (!gpu.array || gpu.arrayWidth != target.width || gpu.arrayHeight != target.height)) {
+    if (sampledCopy(target) && (!gpu.array || gpu.arrayWidth != target.width || gpu.arrayHeight != target.height)) {
         gpu.renderer->flushTargetEncoder();
         gpu.releaseArray();
         gpu.levels = mipFiltered(*target.texture)
                          ? uint32_t(std::floor(std::log2(double(std::max(target.width, target.height))))) + 1 : 1;
         gpu.array = gpu.renderer->createLayerArray(target.width, target.height, target.layers, gpu.levels);
         WGPUTextureViewDescriptor view = {};
-        view.dimension = WGPUTextureViewDimension_2DArray;
+        view.dimension = target.layers > 1 ? WGPUTextureViewDimension_2DArray : WGPUTextureViewDimension_2D;
         view.format = gpu.renderer->sceneFormat();
         view.mipLevelCount = gpu.levels;
         view.arrayLayerCount = target.layers;
@@ -110,7 +114,7 @@ TargetGpu& gpuOf(Renderer& main, RenderTarget& target) {
 }
 
 WGPUTextureView renderedTargetView(RenderTarget& target) {
-    if (target.layers > 1 || !target.gpu) return nullptr;
+    if (sampledCopy(target) || !target.gpu) return nullptr;
     auto& gpu = *static_cast<TargetGpu*>(target.gpu.get());
     if (!gpu.rendered || target.width != gpu.renderer->targetWidth() ||
         target.height != gpu.renderer->targetHeight())
@@ -135,7 +139,7 @@ std::vector<std::string> renderToTarget(Renderer& main, RenderTarget& target, Ob
     if (layer >= target.layers)
         return {"TN_NATIVE_RENDER_TARGET_LAYER: layer " + std::to_string(layer) + " is outside the target's " +
                 std::to_string(target.layers) + " layer(s)"};
-    if (target.layers > 1) deferred = false;  // the copy into the layer reads this draw's colour now
+    if (sampledCopy(target)) deferred = false;  // the copy reads this draw's colour now
     if (deferred && target.depthTexture)
         return {"TN_NATIVE_DEFERRED_TARGET_DEPTH: a deferred render target cannot carry a depth texture"};
     main.flushDeferred(&target);  // an earlier plan for this target is recorded first, never dropped or drawn twice
@@ -151,7 +155,7 @@ std::vector<std::string> renderToTarget(Renderer& main, RenderTarget& target, Ob
     gpu.renderer->setSourceAttachments(main.sceneColorView(), main.sceneDepthView());
     gpu.renderer->setPostSource(&main);
 
-    Mesh* quadMesh = (!deferred && target.layers == 1 && !target.depthTexture && target.more.empty() &&
+    Mesh* quadMesh = (!deferred && !sampledCopy(target) && !target.depthTexture && target.more.empty() &&
                       root.children.empty())
                      ? dynamic_cast<Mesh*>(&root)
                      : nullptr;
@@ -256,7 +260,7 @@ std::vector<std::string> renderToTarget(Renderer& main, RenderTarget& target, Ob
         }
     }
     gpu.rendered = true;
-    if (target.layers > 1)
+    if (sampledCopy(target))
         gpu.renderer->copySceneColorToLayer(gpu.array, layer, target.layers, gpu.levels, target.texture->generateMipmaps);
     if (target.depthTexture) gpu.renderer->copyDepthToTexture(*target.depthTexture);
     if (gpu.database->diagnostics().empty() && gpu.renderer->diagnostics().empty() && target.more.empty()) return {};
@@ -277,12 +281,14 @@ void clearRenderTarget(Renderer& main, RenderTarget& target, std::array<double, 
     gpu.renderer->keepContents(!color, !depth);
     gpu.renderer->render({}, CameraState{}, LightState{}, clear);  // an empty pass: only its load ops act
     gpu.rendered = true;
+    if (color && target.layers == 1 && sampledCopy(target))
+        gpu.renderer->copySceneColorToLayer(gpu.array, 0, 1, gpu.levels, true);
     for (const auto& attachment : target.more) clearRenderTarget(main, *attachment, kSecondaryClear, color, depth);
 }
 
 WGPUTextureView renderTargetView(Renderer& main, RenderTarget& target) {
     TargetGpu& gpu = gpuOf(main, target);
-    if (target.layers > 1) return gpu.arrayView;  // its layers hold what each draw copied; an undrawn layer reads zero
+    if (sampledCopy(target)) return gpu.arrayView;  // it holds what each draw copied; an undrawn layer reads zero
     if (!gpu.rendered) {
         main.flushTargetEncoder();
         gpu.renderer->render({}, CameraState{}, LightState{}, {0, 0, 0, 0});
@@ -293,7 +299,8 @@ WGPUTextureView renderTargetView(Renderer& main, RenderTarget& target) {
 
 WGPUTexture renderTargetTexture(Renderer& main, RenderTarget& target) {
     renderTargetView(main, target);
-    return gpuOf(main, target).renderer->sceneColorTexture();
+    TargetGpu& gpu = gpuOf(main, target);
+    return target.layers == 1 && sampledCopy(target) ? gpu.array : gpu.renderer->sceneColorTexture();
 }
 
 GpuStatus readRenderTarget(RenderTarget& target, uint32_t x, uint32_t y, uint32_t width, uint32_t height,
@@ -302,7 +309,7 @@ GpuStatus readRenderTarget(RenderTarget& target, uint32_t x, uint32_t y, uint32_
     if (!target.gpu) return GpuStatus::InvalidHandle;
     auto& gpu = *static_cast<TargetGpu*>(target.gpu.get());
     gpu.renderer->flushTargetEncoder();
-    const bool layered = target.layers > 1;
+    const bool layered = sampledCopy(target);
     if ((!layered && (layer != 0 || level != 0)) || (layered && (layer >= target.layers || level >= gpu.levels)))
         return GpuStatus::OutOfRange;
     const uint32_t full = std::max(1u, target.width >> level), rows = std::max(1u, target.height >> level);

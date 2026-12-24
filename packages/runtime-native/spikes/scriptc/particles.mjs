@@ -69,8 +69,41 @@ export function stageParticles(out, source) {
       lanes.getText(),
       part("foldBounds").getText(),
       `declare function playerCompute(node: number): number;
+declare function playerComputeBatch(input: Uint8Array): number;
 function dispatch(node: ComputeNode): void {
   if (!playerCompute(node.nodeId)) throw new Error("TN_NATIVE_PARTICLES_DISPATCH");
+}
+let computeQueue: number[] | null = null;
+let computeCap = 0;
+let computeF64 = new Float64Array(0);
+let computeU8 = new Uint8Array(0);
+function flushComputeQueue(queue: number[]): void {
+  const count = queue.length;
+  if (count === 0) return;
+  if (count === 1) {
+    const nodeId = queue[0]!;
+    queue.length = 0;
+    if (!playerCompute(nodeId)) throw new Error("TN_NATIVE_PARTICLES_PROCESS");
+    return;
+  }
+  if (count > computeCap) {
+    computeCap = count;
+    computeF64 = new Float64Array(count);
+    computeU8 = new Uint8Array(computeF64.buffer);
+  }
+  for (let i = 0; i < count; i++) computeF64[i] = queue[i]!;
+  queue.length = 0;
+  const bytes = count === computeCap ? computeU8 : new Uint8Array(computeF64.buffer, 0, count * 8);
+  if (!playerComputeBatch(bytes)) throw new Error("TN_NATIVE_PARTICLES_PROCESS");
+}
+export function beginParticleComputeBatch(): void {
+  if (computeQueue === null) computeQueue = [];
+  else computeQueue.length = 0;
+}
+export function flushParticleComputeBatch(): void {
+  const queue = computeQueue;
+  computeQueue = null;
+  if (queue !== null) flushComputeQueue(queue);
 }
 export class GPUParticles3D extends Sprite {
   ${fields.map(member).join("\n")}
@@ -182,13 +215,15 @@ export class GPUParticles3D extends Sprite {
       super.visible = this.visible;
     }
     if (reason !== undefined) return;
-    if (!playerCompute(this.processNode.nodeId)) throw new Error("TN_NATIVE_PARTICLES_PROCESS");
+    if (computeQueue !== null) computeQueue.push(this.processNode.nodeId);
+    else if (!playerCompute(this.processNode.nodeId)) throw new Error("TN_NATIVE_PARTICLES_PROCESS");
     this.#spawnedThisFrame = 0;
     this.dispatches++;
     this.#frame += 1;
     if (readback !== undefined && this.#reduce !== undefined && !readback.pending &&
         !(readback.stats.failures > 0 && readback.stats.lands === 0) &&
         this.#frame - this.#lastMeasure >= this.#boundsEveryFrames) {
+      if (computeQueue !== null && computeQueue.length > 0) flushComputeQueue(computeQueue);
       this.#lastMeasure = this.#frame;
       dispatch(this.#reduce);
       readback.request();

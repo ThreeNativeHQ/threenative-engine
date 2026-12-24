@@ -13,7 +13,7 @@
  * publishes. The two cannot be told apart by scene at construction, because a pass hands out its
  * texture node before any frame has named the frame's scene.
  */
-
+import { drawBakedTargets } from "./rtt.js";
 const HALF_FLOAT_TYPE = 1016; // three's HalfFloatType
 
 interface ISurface {
@@ -701,6 +701,7 @@ export function definePass(
    * with no offscreen pass it reads neither.
    */
   function updateSecondaryPasses(surface: () => ISurface, draw: PassDraw): void {
+    drawBakedTargets(draw as never);
     if (offscreen.size === 0) return;
     const { width, height } = surface();
     if (!(width >= 1 && height >= 1))

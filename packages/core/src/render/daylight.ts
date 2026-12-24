@@ -106,9 +106,9 @@ export class Daylight extends Group implements IComputeDriven {
     this.sky.name = "daylight-sky";
     this.sky.scale.setScalar(options.skySize);
     this.sky.frustumCulled = false;
-    this.sky.turbidity.value = options.sky.turbidity;
     this.sky.rayleigh.value = options.sky.rayleigh;
-    this.sky.mieCoefficient.value = options.sky.mieCoefficient;
+    // three r188 deprecates the `turbidity` uniform and names this product as its exact replacement.
+    this.sky.mieCoefficient.value = (options.sky.mieCoefficient * options.sky.turbidity) / 2;
     this.sky.mieDirectionalG.value = options.sky.mieDirectionalG;
     // The haze is for the world in front of the sky, not for the sky: the dome is half a sky size
     // from the eye, fully fogged at any useful density, and a fogged dome is a flat grey sky.

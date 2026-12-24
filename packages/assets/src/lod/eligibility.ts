@@ -65,7 +65,8 @@ const DEFORMING_ATTRIBUTES: ReadonlySet<string> = new Set(["JOINTS_0", "WEIGHTS_
  * Whether a primitive is deforming: skinned, morph-targeted, or carrying per-vertex joint data.
  *
  * The one definition of the word, shared by every rule that declines to rewrite geometry a rig
- * drives — no discrete chain, no joined far rung, and no vertex reordering in the cook. A vertex
+ * drives — no joined far rung, and no vertex reordering in the cook. (A skinned primitive does get a
+ * discrete chain: its levels are index buffers over the same vertices, PRD-486.) A vertex
  * index into deforming geometry is an address something outside the file may already hold, and a
  * rig is where index-addressed data is most likely to come from: a MetaHuman sidecar records the
  * head vertex each brow strand root rides and reads its position back every frame.
@@ -188,13 +189,15 @@ function unsupportedMaterial(material: Material | null): boolean {
 /**
  * Non-manifold edges (`> 2` triangles on one edge) are the shape where independent simplification
  * of one primitive against a neighbour can open a crack. Manifold borders are handled by locking
- * the border in the simplifier; a non-manifold fan is declined outright.
+ * the border in the simplifier; a rigid non-manifold fan is declined outright. A rig keeps its chain
+ * and holds the fan's own vertices instead: the shipped mannequin has one such edge in 5,732 triangles
+ * (PRD-486). Returns 1 for each vertex on a fan edge, or null when there is none.
  */
-function nonManifold(primitive: Primitive): boolean {
+export function fanVertices(primitive: Primitive): Uint8Array | null {
   const indices = primitive.getIndices();
-  if (indices === null) return false;
+  if (indices === null) return null;
   const array = indices.getArray();
-  if (array === null) return false;
+  if (array === null) return null;
   const edges = new Float64Array(array.length);
   let written = 0;
   const vertices = primitive.getAttribute("POSITION")?.getCount() ?? 0;
@@ -213,10 +216,15 @@ function nonManifold(primitive: Primitive): boolean {
   }
   // Numeric typed-array sorting avoids a boxed Map entry for every distinct edge.
   const sorted = edges.subarray(0, written).sort();
+  let locks: Uint8Array | null = null;
   for (let index = 2; index < sorted.length; index++) {
-    if (sorted[index] === sorted[index - 2]) return true;
+    const edge = sorted[index] as number;
+    if (edge !== sorted[index - 2]) continue;
+    locks ??= new Uint8Array(vertices);
+    locks[Math.floor(edge / vertices)] = 1;
+    locks[edge % vertices] = 1;
   }
-  return false;
+  return locks;
 }
 
 /**
@@ -230,16 +238,20 @@ export function classifyPrimitive(primitive: Primitive, flags: IEligibilityFlags
   if (flags.legacySimplify) return { eligible: false, reason: "explicit-legacy-simplify" };
   if (flags.legacyVirtualNone) return { eligible: false, reason: "virtual-none" };
   if (flags.authoredLod) return { eligible: false, reason: "authored-lod" };
-  if (flags.skinned) return { eligible: false, reason: "deforming" };
 
   if (primitive.getMode() !== TRIANGLES_MODE)
     return { eligible: false, reason: "unsupported-topology" };
+  // Morph targets still have no measured error (PRD-486), so they keep every triangle.
   if (primitive.listTargets().length > 0) return { eligible: false, reason: "deforming" };
 
   const semantics = primitive.listSemantics();
+  // A rig needs both halves of its skin, and joint data without a rig has nothing to pose it.
+  for (const semantic of DEFORMING_ATTRIBUTES)
+    if (semantics.includes(semantic) !== flags.skinned)
+      return { eligible: false, reason: "deforming" };
   for (const semantic of semantics) {
-    if (DEFORMING_ATTRIBUTES.has(semantic)) return { eligible: false, reason: "deforming" };
-    if (!sharedByLevels(semantic)) return { eligible: false, reason: "unsupported-attributes" };
+    if (!DEFORMING_ATTRIBUTES.has(semantic) && !sharedByLevels(semantic))
+      return { eligible: false, reason: "unsupported-attributes" };
   }
   if (!semantics.includes("POSITION")) return { eligible: false, reason: "unsupported-topology" };
   if (!finitePositions(primitive) || !validIndices(primitive))
@@ -253,7 +265,8 @@ export function classifyPrimitive(primitive: Primitive, flags: IEligibilityFlags
   const measured =
     flags.minTrianglesScope === "asset" ? flags.assetTriangles : triangleCount(primitive);
   if (measured < flags.minTriangles) return { eligible: false, reason: "too-small" };
-  if (nonManifold(primitive)) return { eligible: false, reason: "boundary-unsafe" };
+  if (!flags.skinned && fanVertices(primitive) !== null)
+    return { eligible: false, reason: "boundary-unsafe" };
   return { eligible: true };
 }
 

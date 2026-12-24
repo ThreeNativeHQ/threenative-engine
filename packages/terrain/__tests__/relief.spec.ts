@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { bakeRelief } from "../src/cook/relief.js";
+import * as webgpu from "../src/runtime/relief-webgpu.js";
 import { checkRelief, loadRelief, reliefAtlas, reliefGrids } from "../src/runtime/relief.js";
 
 const field = {
@@ -68,6 +69,29 @@ it("keeps the original relief when the GPU adapter is unavailable", async () => 
     expect(reliefAtlas(field)).toEqual(reliefAtlas({ ...field }));
   } finally {
     warn.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("rebuilds on the GPU without downloading the baked atlas", async () => {
+  const { bytes, relief } = bakeRelief(field, "cpu");
+  const packed = new Uint16Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 2);
+  vi.stubGlobal("navigator", { gpu: {} });
+  const gpu = vi.spyOn(webgpu, "gpuRelief").mockResolvedValue(packed);
+  const fetchFile = vi.fn(async () => new Response(bytes));
+  try {
+    const source = { ...field, relief };
+    await loadRelief(source, fetchFile);
+    expect(gpu).toHaveBeenCalledOnce();
+    expect(fetchFile).not.toHaveBeenCalled();
+    expect(reliefAtlas(source)).toEqual(reliefAtlas({ ...field }));
+    // A GPU that fails leaves the file as the source.
+    gpu.mockRejectedValue(new Error("lost"));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await loadRelief({ ...source }, fetchFile);
+    expect(fetchFile).toHaveBeenCalledOnce();
+  } finally {
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   }
 });

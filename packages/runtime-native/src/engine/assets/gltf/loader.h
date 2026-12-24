@@ -21,6 +21,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <span>
 #include <string>
@@ -35,11 +36,19 @@ namespace tn::engine { struct TextureSource; }
 
 namespace tn::engine::gltf {
 
+/** One primitive's baked `TN_discrete_lod` chain, as the file declares it. core's DiscreteLodPlugin validates it. */
+struct DiscreteLod {
+    std::shared_ptr<Mesh> mesh;
+    std::string def;                              // the extension object's JSON
+};
+
 struct LoadResult {
     std::shared_ptr<Group> scene;                 // the default scene (json.scene, else the first)
     std::vector<std::shared_ptr<Group>> scenes;   // every scene, in file order
     std::vector<std::shared_ptr<animation::AnimationClip>> animations;
     std::vector<std::shared_ptr<Camera>> cameras;  // definitions, like GLTFLoader result.cameras
+    std::vector<DiscreteLod> lods;                // in mesh order; empty for a file without baked chains
+    std::map<std::size_t, std::shared_ptr<BufferAttribute>> lodIndices; // the chains' index accessors, by glTF index
     std::string error;                            // empty on success
 };
 

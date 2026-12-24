@@ -75,8 +75,9 @@ export type { IPortalVortex } from "./portal.js";
 
 /**
  * A steady flame that licks upward from one point.
- * @situation a campfire, torch or brazier flame
+ * @situation many small or distant campfires, torches or brazier flames
  * @situation a burning object that keeps burning
+ * @constraint It is a sprite. For a fire that the player sees up close, use the volume `createWoodFire`.
  * @constraint every colour, size, count and timing is a named override on the call
  * @constraint add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect
  * @override seed, amount, color, size, lifetime
@@ -90,6 +91,8 @@ export function createFire(overrides: IVfxOverrides = {}): readonly IParticleOpt
  * A fast, narrow jet of flame, like a thruster or a flamethrower.
  * @situation a rocket thruster or jet engine exhaust
  * @situation a flamethrower stream
+ * @situation blue flame spits from a turbo tailpipe or thruster nozzle
+ * @alias turbo flame
  * @constraint every colour, size, count and timing is a named override on the call
  * @constraint add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect
  * @override seed, amount, color, size, lifetime
@@ -181,6 +184,7 @@ export function createAshPlume(overrides: IVfxOverrides = {}): readonly IParticl
  * A fireball cloud that blooms and rolls into smoke.
  * @situation an explosion with a fire cloud
  * @situation a barrel or a car that explodes in fire and smoke
+ * @situation an explosive blast throws flame and dark smoke outward in a rolling fireball
  * @constraint every colour, size, count and timing is a named override on the call
  * @constraint add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect
  * @override seed, amount, color, size, lifetime
@@ -363,6 +367,7 @@ export function createCurlingFlame(overrides: IVfxOverrides = {}): readonly IPar
  * A flame that throws off embers.
  * @situation a fire with flying embers
  * @situation a burning torch with sparks
+ * @constraint It is a sprite. For a fire that the player sees up close, use the volume `createWoodFire`.
  * @constraint every colour, size, count and timing is a named override on the call
  * @constraint add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect
  * @override seed, amount, color, size, lifetime
@@ -376,6 +381,7 @@ export function createFlameWithEmbers(overrides: IVfxOverrides = {}): readonly I
  * A big fire with flame, smoke and embers.
  * @situation a bonfire or a large campfire
  * @situation a burning pile with smoke
+ * @constraint It is a sprite. For a fire that the player sees up close, use the volume `createWoodFire`.
  * @constraint every colour, size, count and timing is a named override on the call
  * @constraint add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect
  * @override seed, amount, color, size, lifetime
@@ -659,3 +665,64 @@ export function createShieldBreak(overrides: IVfxOverrides = {}): readonly IPart
 export function createWaterfallMist(overrides: IVfxOverrides = {}): readonly IParticleOptions[] {
   return createDonorEffect(godotWaterfallMistLayers, 227, overrides);
 }
+
+/*
+ * Volumetric effects: each factory returns one `VolumeEffect` object to place in the scene, not a
+ * list of particle layers. Ported from FireyJS (MIT); provenance in `THIRD_PARTY_NOTICES.md`.
+ */
+export type {
+  IFirePalette,
+  IVolumeOverrides,
+  VolumeQuality,
+} from "./volumes/effect.js";
+export { VolumeEffect } from "./volumes/effect.js";
+export type {
+  IFireJetOverrides,
+  IWickFlameOverrides,
+  IWoodFireOverrides,
+} from "./volumes/flames.js";
+export type { IFirePort, IFlameOverrides, IFlameSettings } from "./volumes/flame.js";
+export { FlameEffect } from "./volumes/flame.js";
+export {
+  createFireJet,
+  createGasBurner,
+  createWeldingArc,
+  createWickFlame,
+  createWitchfire,
+  createWoodFire,
+} from "./volumes/flames.js";
+export { FIRE_PALETTES } from "./volumes/palettes.js";
+export type { IExhaustOverrides, IExhaustSettings } from "./volumes/exhaust.js";
+export {
+  ExhaustEffect,
+  createAfterburner,
+  createHallThruster,
+  createMethaloxExhaust,
+  createVacuumPlume,
+} from "./volumes/exhaust.js";
+export type { ILavaContact, ILavaOverrides, ILavaSettings } from "./volumes/lava.js";
+export { LavaEffect, createLavaFlow, createMagmaPool } from "./volumes/lava.js";
+export type {
+  FireSpreadField,
+  IFireSpreadOptions,
+  IFireSpreadWeather,
+  IFlyingEmber,
+} from "./volumes/fire-spread.js";
+export { FireSpread } from "./volumes/fire-spread.js";
+export type {
+  IThermalBodyOptions,
+  IThermalControls,
+  IThermalStripOptions,
+  ThermalMaterial,
+} from "./volumes/thermal.js";
+export { ThermalBody, ThermalStrip, sampleThermalColor } from "./volumes/thermal.js";
+export type {
+  IPyroclasticOverrides,
+  IPyroclasticSettings,
+} from "./volumes/pyroclastic.js";
+export { PyroclasticEffect, createPyroclasticFlow } from "./volumes/pyroclastic.js";
+export type {
+  ISpreadingFireOverrides,
+  ISpreadingFireSettings,
+} from "./volumes/spreading-fire.js";
+export { SpreadingFireEffect, createSpreadingFire } from "./volumes/spreading-fire.js";

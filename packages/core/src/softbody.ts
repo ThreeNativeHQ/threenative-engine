@@ -638,9 +638,10 @@ export class SoftBody3D extends Mesh<BufferGeometry, NodeMaterial> implements IC
       this.#readback?.request(renderer);
       return;
     }
-    const forces = this.#forces as UniformArrayNode<"vec4">;
-    (forces.array[0] as Vector4).set(this.gravity.x, this.gravity.y, this.gravity.z, 0);
-    (forces.array[1] as Vector4).set(this.wind.x, this.wind.y, this.wind.z, 0);
+    // three r188 types a uniform array's values as nullable; these were built from two vectors.
+    const forces = (this.#forces as UniformArrayNode<"vec4">).array as Vector4[];
+    (forces[0] as Vector4).set(this.gravity.x, this.gravity.y, this.gravity.z, 0);
+    (forces[1] as Vector4).set(this.wind.x, this.wind.y, this.wind.z, 0);
     const collision = this.#collision;
     if (collision !== undefined) {
       this.updateWorldMatrix(true, false);
@@ -651,9 +652,10 @@ export class SoftBody3D extends Mesh<BufferGeometry, NodeMaterial> implements IC
           `SoftBody3D collision source returned ${count}; expected 0..${collision.source.capacity}.`,
         );
       collision.count.value = count;
+      const bounds = collision.bounds.array as Vector4[];
       for (let index = 0; index < collision.source.capacity * 2; index += 1) {
         const offset = index * 4;
-        (collision.bounds.array[index] as Vector4).set(
+        (bounds[index] as Vector4).set(
           collision.packed[offset] as number,
           collision.packed[offset + 1] as number,
           collision.packed[offset + 2] as number,

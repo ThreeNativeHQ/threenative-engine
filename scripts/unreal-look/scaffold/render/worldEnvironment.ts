@@ -532,6 +532,9 @@ function stage(definition: {
   };
 }
 
+/** three r187's filter, from the engine's three patch; three's types do not name it. */
+const SINGLE_PASS = { singlePass: true };
+
 /**
  * `three/addons` declares each TSL stage as its raw node class, and `DenoiseNode` is the only
  * one in this chain whose declaration omits the element API (`.mul`, `.rgb`, `.r`) that the
@@ -1019,11 +1022,17 @@ export class WorldEnvironment {
       if (!options.denoiseEnabled) return node;
       let result = node;
       for (let pass = 0; pass < options.giDenoisePasses; pass += 1) {
-        const filter = denoise(result, depth(), normal(), view) as unknown as {
+        // `singlePass` is the engine patch's name for three r187's filter, which has the per-pass `index`.
+        const filter = denoise(result, {
+          depth: depth(),
+          normal: normal(),
+          camera: view,
+          ...SINGLE_PASS,
+        }) as unknown as {
           gpuStage?: string;
-          index: { value: number };
+          index?: { value: number };
         };
-        filter.index.value = pass;
+        if (filter.index) filter.index.value = pass;
         // The owned engine times the gather's denoise with the gather (`GI_STAGES`); three ignores the property.
         if (options.ssgiTimedPass === undefined || options.ssgiTimedPass === "denoise")
           filter.gpuStage = "SSGI";
@@ -1246,11 +1255,22 @@ export class WorldEnvironment {
           // which is exactly the "not smooth" a player notices first.
           const filter =
             options.denoiseEnabled && options.gtaoDenoiseRadius !== 0
-              ? denoise(source as unknown as TextureNode, depth(), normal(), view)
+              ? denoise(source as unknown as TextureNode, {
+                  depth: depth(),
+                  normal: normal(),
+                  camera: view,
+                  ...SINGLE_PASS,
+                })
               : undefined;
-          if (filter && options.gtaoDenoiseRadius !== undefined)
-            (filter as unknown as { radius: { value: number } }).radius.value =
-              options.gtaoDenoiseRadius;
+          const filterRadius = (filter as unknown as { radius?: { value: number } } | undefined)
+            ?.radius;
+          if (filter && options.gtaoDenoiseRadius !== undefined) {
+            if (filterRadius) filterRadius.value = options.gtaoDenoiseRadius;
+            else
+              console.warn(
+                `TN_DENOISE_RADIUS_UNSUPPORTED: this engine's denoise has no radius; gtaoDenoiseRadius ${options.gtaoDenoiseRadius} is not applied`,
+              );
+          }
           if (filter && resolutionSubrect) {
             const denoiser = filter as unknown as {
               textureNode: TextureNode;
@@ -1383,7 +1403,10 @@ export class WorldEnvironment {
           // silhouettes the depth term owns. Denoise before the floor: the floor's
           // subtraction amplifies relative noise on near-floor values.
           let shaft: ChainNode = convertToTexture(shafts);
-          if (options.denoiseEnabled) shaft = denoised(denoise(shaft, depth(), normal(), view));
+          if (options.denoiseEnabled)
+            shaft = denoised(
+              denoise(shaft, { depth: depth(), normal: normal(), camera: view, ...SINGLE_PASS }),
+            );
           // Floor, then scale, then tint. The floor is what turns this from a whole-frame
           // brightener into a shaft renderer; the tint by the light's own colour is what
           // stops a warm sun throwing a white beam.
@@ -1444,7 +1467,16 @@ export class WorldEnvironment {
           const traced = float(1).sub(
             smoothstep(REFLECTION_CUTOFF - REFLECTION_FADE, REFLECTION_CUTOFF, rough().g),
           );
-          return base.add(reflections.mul(traced));
+          if (ownedEngine) return base.add(reflections.mul(traced));
+          // three r188 returns the light alone; r187 and the owned march weight it by metalness and 1 - cos².
+          const incident = view.isPerspectiveCamera
+            ? getViewPosition(uv(), float(0.5), uniform(view.projectionMatrixInverse)).normalize()
+            : vec3(0, 0, -1);
+          // A background with no mesh clears the normal to zero, and normalize(0) is NaN.
+          const surface = normal().xyz;
+          const facing = incident.dot(surface.div(surface.length().max(1e-4)));
+          const weight = metal().r.mul(float(1).sub(facing.mul(facing)));
+          return base.add(vec4(reflections.rgb.mul(weight).mul(traced), 0));
         },
       }),
       stage({

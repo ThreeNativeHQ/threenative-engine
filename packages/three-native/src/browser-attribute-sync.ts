@@ -44,7 +44,12 @@ export interface IAttributeSync {
   readonly pending: Set<object>;
   /** Item ranges a mesh-level write put in an attribute's array, sent with `pending` (PRD-860). */
   readonly dirty: Map<object, { from: number; to: number }>;
-  writeBack(): void;
+  /** `InstancedMesh.count` values JS wrote and the engine has not seen yet. */
+  readonly counts: Map<object, number>;
+  /** Sends every kept edit, when there is one: before an engine call that can read it, and before a draw. */
+  flush(): void;
+  /** `setXY`/`setXYZ`/`setXYZW` as three does them, into the array. False: the engine's call must run. */
+  writeLanesAt(attribute: object, lanes: number, args: readonly unknown[]): boolean;
   itemSizeOf(attribute: object): number;
   rangeOf(method: string, args: readonly unknown[], itemSize: number): readonly [number, number];
   syncRange(attribute: object, entry: { array: TypedArray }, offset: number, count: number): void;
@@ -204,7 +209,11 @@ export function defineAttributeSync(host: IAttributeSyncHost): IAttributeSync {
   const shapes = new WeakMap<object, Map<string, unknown>>();
   const pending = new Set<object>();
   const dirty = new Map<object, { from: number; to: number }>();
-  const writeBack = (): void => {
+  const counts = new Map<object, number>();
+  const flush = (): void => {
+    if (counts.size === 0 && dirty.size === 0 && pending.size === 0) return;
+    for (const [mesh, count] of counts) runtime.set(refOf(mesh), "count", count);
+    counts.clear();
     for (const [attribute, { from, to }] of dirty) {
       const entry = arrays.get(attribute);
       if (entry !== undefined && !pending.has(attribute))
@@ -361,6 +370,37 @@ export function defineAttributeSync(host: IAttributeSyncHost): IAttributeSync {
   // load (PRD-860). The written range goes to the engine once, before the next engine call, which is
   // the first thing that can read it. Anything three would not write (a bad index, no value) and the
   // first colour (the engine creates `instanceColor` then) take the engine's call.
+  const markDirty = (attribute: object, from: number, to: number): void => {
+    const range = dirty.get(attribute);
+    if (range === undefined) dirty.set(attribute, { from, to });
+    else {
+      range.from = Math.min(range.from, from);
+      range.to = Math.max(range.to, to);
+    }
+  };
+  // A particle pool writes one item a particle a frame: a call each cost thousands of crossings. As with
+  // `writeItemAt`, the range goes out once. A normalized or storage attribute, a bad index and an item
+  // past the end keep the engine's call, with its conversion, refusal or no-op.
+  const writeLanesAt = (attribute: object, lanes: number, args: readonly unknown[]): boolean => {
+    const entry = arrays.get(attribute);
+    const flags = attribute as {
+      normalized?: boolean;
+      isStorageBufferAttribute?: boolean;
+      isStorageInstancedBufferAttribute?: boolean;
+    };
+    if (
+      entry === undefined ||
+      flags.isStorageBufferAttribute === true ||
+      flags.isStorageInstancedBufferAttribute === true ||
+      flags.normalized === true
+    )
+      return false;
+    const at = Number(args[0]) * itemSizeOf(attribute);
+    if (!Number.isSafeInteger(at) || at < 0 || at + lanes > entry.array.length) return false;
+    for (let lane = 0; lane < lanes; lane++) entry.array[at + lane] = Number(args[lane + 1]);
+    markDirty(attribute, at, at + lanes);
+    return true;
+  };
   const writeItemAt = (
     mesh: object,
     name: "instanceMatrix" | "instanceColor",
@@ -400,12 +440,7 @@ export function defineAttributeSync(host: IAttributeSyncHost): IAttributeSync {
     }
     if (at + size > entry.array.length) return false;
     entry.array.set(values, at);
-    const range = dirty.get(attribute);
-    if (range === undefined) dirty.set(attribute, { from: at, to: at + size });
-    else {
-      range.from = Math.min(range.from, at);
-      range.to = Math.max(range.to, at + size);
-    }
+    markDirty(attribute, at, at + size);
     return true;
   };
   return {
@@ -416,7 +451,9 @@ export function defineAttributeSync(host: IAttributeSyncHost): IAttributeSync {
     shapes,
     pending,
     dirty,
-    writeBack,
+    counts,
+    flush,
+    writeLanesAt,
     itemSizeOf,
     rangeOf,
     syncRange,

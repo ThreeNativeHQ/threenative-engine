@@ -49,7 +49,14 @@ import { type IOutdoorSky, createOutdoorSky, installOutdoorOcclusion } from "./r
 import { SEA_EXTENT, createOcean, createWaterMesh } from "./render/water/ocean.js";
 import { type IRiverWater, WATER_LAYER, createLakes, createRivers } from "./render/water/river.js";
 import { WORLD } from "./render/worldNames.js";
-import { type IMeadow, type Scatter, type Variants, createMeadow } from "./sceneProps.js";
+import {
+  type IMeadow,
+  type IMeadowArt,
+  type Scatter,
+  type Variants,
+  createMeadow,
+  loadMeadowArt,
+} from "./sceneProps.js";
 import { type TerrainCtx, type TerrainState, initialState } from "./sceneState.js";
 import { walkBandSlices } from "./world/walkBand.js";
 import { waterCurrentAt, waterSurfaceAt } from "./world/water.js";
@@ -78,6 +85,7 @@ export class CoastalScene extends Scene<TerrainState, IPhysicsContext> {
   #biome: IWorldBiome | undefined;
   #erosionSamples = { flow: 0, deposition: 0 };
   #scatter: Scatter | undefined;
+  #art: IMeadowArt | undefined;
   #terrain: ReturnType<typeof createTerrain> | undefined;
   #fallbackParts: Variants | undefined;
   /** Bumped when a scene is left, so a band build still slicing stops instead of joining the next scene. */
@@ -108,6 +116,14 @@ export class CoastalScene extends Scene<TerrainState, IPhysicsContext> {
       loadSky(assets, world),
     ]);
     this.#scatter = { package: packageData, canopy, counts: propCounts(packageData) };
+    this.#art = loadMeadowArt(
+      assets,
+      world,
+      this.#data,
+      this.#biome,
+      this.#scatter,
+      ctx.state.getState().canopyComparison,
+    );
     await horizon;
     // Prepare scenery while the scene loads; enter only attaches it.
     // PRD-790: the ground streams past the playable square.
@@ -167,6 +183,8 @@ export class CoastalScene extends Scene<TerrainState, IPhysicsContext> {
     if (!data) throw new Error(`World ${world} was not loaded`);
     const sky = this.#sky;
     if (!sky) throw new Error(`World ${world} sky was not loaded`);
+    const art = this.#art;
+    if (!art) throw new Error(`World ${world} props were not loaded`);
     // ctx.goto carries state; camera names from the outgoing biome must not carry with it.
     ctx.state.set({
       view: "player",
@@ -524,6 +542,7 @@ export class CoastalScene extends Scene<TerrainState, IPhysicsContext> {
       released: () => released,
       reveal,
       scatter: this.#scatter,
+      art,
       spawn: rig.spawn,
       groundReady,
       world,

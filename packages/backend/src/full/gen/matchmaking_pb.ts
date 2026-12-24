@@ -12,7 +12,7 @@ import { enumDesc, fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
 export const file_matchmaking: GenFile =
   /*@__PURE__*/
   fileDesc(
-    "ChFtYXRjaG1ha2luZy5wcm90bxIPbW1vLm1hdGNobWFraW5nIm0KDExvYmJ5U2Vzc2lvbhIPCgd1c2VyX2lkGAEgASgJEhYKDmNsaWVudF9ydW50aW1lGAIgASgJEhMKC2dhdGV3YXlfcG9kGAMgASgJEg8KB3Nlc3Npb24YBCABKAkSDgoGb25saW5lGAUgASgIIlgKB0xvYmJ5SW4SLgoHc2Vzc2lvbhgBIAEoCzIdLm1tby5tYXRjaG1ha2luZy5Mb2JieVNlc3Npb24SDAoEdHlwZRgCIAEoCRIPCgdwYXlsb2FkGAMgASgMIh4KCk1hdGNoRW5kZWQSEAoIdXNlcl9pZHMYASADKAkiJQoLUGFydHlJbnZpdGUSFgoOdGFyZ2V0X3VzZXJfaWQYASABKAkiHwoLUGFydHlBY2NlcHQSEAoIcGFydHlfaWQYASABKAkiDAoKUGFydHlMZWF2ZSIjCglQYXJ0eUtpY2sSFgoOdGFyZ2V0X3VzZXJfaWQYASABKAkiJgoMUGFydHlQcm9tb3RlEhYKDnRhcmdldF91c2VyX2lkGAEgASgJIikKCVF1ZXVlSm9pbhIMCgRtb2RlGAEgASgJEg4KBnJlZ2lvbhgCIAEoCSIMCgpRdWV1ZUxlYXZlIi4KClJlYWR5UmVwbHkSEAoIbWF0Y2hfaWQYASABKAkSDgoGYWNjZXB0GAIgASgIIisKCURyYWZ0UGljaxIQCghtYXRjaF9pZBgBIAEoCRIMCgRoZXJvGAIgASgJIjUKDkRyYWZ0VXRpbGl0aWVzEhAKCG1hdGNoX2lkGAEgASgJEhEKCXV0aWxpdGllcxgCIAMoCSJRCg9QcmVzZW5jZUNoYW5nZWQSDwoHdXNlcl9pZBgBIAEoCRItCgVzdGF0ZRgCIAEoDjIeLm1tby5tYXRjaG1ha2luZy5QcmVzZW5jZVN0YXRlIjYKC1BhcnR5TWVtYmVyEg8KB3VzZXJfaWQYASABKAkSFgoOY2xpZW50X3J1bnRpbWUYAiABKAkiZQoKUGFydHlTdGF0ZRIQCghwYXJ0eV9pZBgBIAEoCRIWCg5sZWFkZXJfdXNlcl9pZBgCIAEoCRItCgdtZW1iZXJzGAMgAygLMhwubW1vLm1hdGNobWFraW5nLlBhcnR5TWVtYmVyIjYKDFBhcnR5SW52aXRlZBIQCghwYXJ0eV9pZBgBIAEoCRIUCgxmcm9tX3VzZXJfaWQYAiABKAkiTwoLUXVldWVTdGF0dXMSDgoGcXVldWVkGAEgASgIEgwKBG1vZGUYAiABKAkSDgoGcmVnaW9uGAMgASgJEhIKCmlucHV0X3Bvb2wYBCABKAkiOAoKUmVhZHlDaGVjaxIQCghtYXRjaF9pZBgBIAEoCRIYChBkZWFkbGluZV91bml4X21zGAIgASgDIkQKDk1hdGNoQ2FuY2VsbGVkEhAKCG1hdGNoX2lkGAEgASgJEg4KBnJlYXNvbhgCIAEoCRIQCghyZXF1ZXVlZBgDIAEoCCJLCglEcmFmdFNsb3QSDwoHdXNlcl9pZBgBIAEoCRIMCgR0ZWFtGAIgASgNEgwKBGhlcm8YAyABKAkSEQoJdXRpbGl0aWVzGAQgAygJIogBCgpEcmFmdFN0YXRlEhAKCG1hdGNoX2lkGAEgASgJEg0KBXBoYXNlGAIgASgJEhQKDHR1cm5fdXNlcl9pZBgDIAEoCRIYChBkZWFkbGluZV91bml4X21zGAQgASgDEikKBXNsb3RzGAUgAygLMhoubW1vLm1hdGNobWFraW5nLkRyYWZ0U2xvdCIwCgpNYXRjaFJlYWR5EhAKCG1hdGNoX2lkGAEgASgJEhAKCG1hbmlmZXN0GAIgASgJIkAKC01hdGNoU2VydmVyEhAKCG1hdGNoX2lkGAEgASgJEhAKCGVuZHBvaW50GAIgASgJEg0KBXRva2VuGAMgASgJIjEKEE1hdGNobWFraW5nRXJyb3ISDwoHcmVxdWVzdBgBIAEoCRIMCgRjb2RlGAIgASgJKmAKDVByZXNlbmNlU3RhdGUSCwoHT0ZGTElORRAAEgoKBk9OTElORRABEgwKCElOX0xPQkJZEAISDAoISU5fUVVFVUUQAxIMCghJTl9EUkFGVBAEEgwKCElOX01BVENIEAViBnByb3RvMw",
+    "ChFtYXRjaG1ha2luZy5wcm90bxIPbW1vLm1hdGNobWFraW5nIm0KDExvYmJ5U2Vzc2lvbhIPCgd1c2VyX2lkGAEgASgJEhYKDmNsaWVudF9ydW50aW1lGAIgASgJEhMKC2dhdGV3YXlfcG9kGAMgASgJEg8KB3Nlc3Npb24YBCABKAkSDgoGb25saW5lGAUgASgIIlgKB0xvYmJ5SW4SLgoHc2Vzc2lvbhgBIAEoCzIdLm1tby5tYXRjaG1ha2luZy5Mb2JieVNlc3Npb24SDAoEdHlwZRgCIAEoCRIPCgdwYXlsb2FkGAMgASgMIh4KCk1hdGNoRW5kZWQSEAoIdXNlcl9pZHMYASADKAkiJQoLUGFydHlJbnZpdGUSFgoOdGFyZ2V0X3VzZXJfaWQYASABKAkiHwoLUGFydHlBY2NlcHQSEAoIcGFydHlfaWQYASABKAkiDAoKUGFydHlMZWF2ZSIjCglQYXJ0eUtpY2sSFgoOdGFyZ2V0X3VzZXJfaWQYASABKAkiJgoMUGFydHlQcm9tb3RlEhYKDnRhcmdldF91c2VyX2lkGAEgASgJIikKCVF1ZXVlSm9pbhIMCgRtb2RlGAEgASgJEg4KBnJlZ2lvbhgCIAEoCSIMCgpRdWV1ZUxlYXZlIi4KClJlYWR5UmVwbHkSEAoIbWF0Y2hfaWQYASABKAkSDgoGYWNjZXB0GAIgASgIIisKCURyYWZ0UGljaxIQCghtYXRjaF9pZBgBIAEoCRIMCgRoZXJvGAIgASgJIjUKDkRyYWZ0VXRpbGl0aWVzEhAKCG1hdGNoX2lkGAEgASgJEhEKCXV0aWxpdGllcxgCIAMoCSIoCglMb2JieUNoYXQSDQoFc2NvcGUYASABKAkSDAoEdGV4dBgCIAEoCSJRCg9QcmVzZW5jZUNoYW5nZWQSDwoHdXNlcl9pZBgBIAEoCRItCgVzdGF0ZRgCIAEoDjIeLm1tby5tYXRjaG1ha2luZy5QcmVzZW5jZVN0YXRlIjYKC1BhcnR5TWVtYmVyEg8KB3VzZXJfaWQYASABKAkSFgoOY2xpZW50X3J1bnRpbWUYAiABKAkiZQoKUGFydHlTdGF0ZRIQCghwYXJ0eV9pZBgBIAEoCRIWCg5sZWFkZXJfdXNlcl9pZBgCIAEoCRItCgdtZW1iZXJzGAMgAygLMhwubW1vLm1hdGNobWFraW5nLlBhcnR5TWVtYmVyIjYKDFBhcnR5SW52aXRlZBIQCghwYXJ0eV9pZBgBIAEoCRIUCgxmcm9tX3VzZXJfaWQYAiABKAkiTwoLUXVldWVTdGF0dXMSDgoGcXVldWVkGAEgASgIEgwKBG1vZGUYAiABKAkSDgoGcmVnaW9uGAMgASgJEhIKCmlucHV0X3Bvb2wYBCABKAkiOAoKUmVhZHlDaGVjaxIQCghtYXRjaF9pZBgBIAEoCRIYChBkZWFkbGluZV91bml4X21zGAIgASgDIkQKDk1hdGNoQ2FuY2VsbGVkEhAKCG1hdGNoX2lkGAEgASgJEg4KBnJlYXNvbhgCIAEoCRIQCghyZXF1ZXVlZBgDIAEoCCJLCglEcmFmdFNsb3QSDwoHdXNlcl9pZBgBIAEoCRIMCgR0ZWFtGAIgASgNEgwKBGhlcm8YAyABKAkSEQoJdXRpbGl0aWVzGAQgAygJIogBCgpEcmFmdFN0YXRlEhAKCG1hdGNoX2lkGAEgASgJEg0KBXBoYXNlGAIgASgJEhQKDHR1cm5fdXNlcl9pZBgDIAEoCRIYChBkZWFkbGluZV91bml4X21zGAQgASgDEikKBXNsb3RzGAUgAygLMhoubW1vLm1hdGNobWFraW5nLkRyYWZ0U2xvdCJFChBMb2JieUNoYXRNZXNzYWdlEg0KBXNjb3BlGAEgASgJEhQKDGZyb21fdXNlcl9pZBgCIAEoCRIMCgR0ZXh0GAMgASgJIjAKCk1hdGNoUmVhZHkSEAoIbWF0Y2hfaWQYASABKAkSEAoIbWFuaWZlc3QYAiABKAkiQAoLTWF0Y2hTZXJ2ZXISEAoIbWF0Y2hfaWQYASABKAkSEAoIZW5kcG9pbnQYAiABKAkSDQoFdG9rZW4YAyABKAkiMQoQTWF0Y2htYWtpbmdFcnJvchIPCgdyZXF1ZXN0GAEgASgJEgwKBGNvZGUYAiABKAkqYAoNUHJlc2VuY2VTdGF0ZRILCgdPRkZMSU5FEAASCgoGT05MSU5FEAESDAoISU5fTE9CQlkQAhIMCghJTl9RVUVVRRADEgwKCElOX0RSQUZUEAQSDAoISU5fTUFUQ0gQBWIGcHJvdG8z",
   );
 
 /**
@@ -314,6 +314,33 @@ export const DraftUtilitiesSchema: GenMessage<DraftUtilities> =
   messageDesc(file_matchmaking, 12);
 
 /**
+ * Chat sent to the caller's party (`scope = "party"`) or the draft's team
+ * (`scope = "draft"`). The gateway adds the verified user; `text` is at most
+ * `CHAT_MAX_CHARS` Unicode scalars.
+ *
+ * @generated from message mmo.matchmaking.LobbyChat
+ */
+export type LobbyChat = Message<"mmo.matchmaking.LobbyChat"> & {
+  /**
+   * @generated from field: string scope = 1;
+   */
+  scope: string;
+
+  /**
+   * @generated from field: string text = 2;
+   */
+  text: string;
+};
+
+/**
+ * Describes the message mmo.matchmaking.LobbyChat.
+ * Use `create(LobbyChatSchema)` to create a new message.
+ */
+export const LobbyChatSchema: GenMessage<LobbyChat> =
+  /*@__PURE__*/
+  messageDesc(file_matchmaking, 13);
+
+/**
  * A party member's or friend's lobby presence changed.
  *
  * @generated from message mmo.matchmaking.PresenceChanged
@@ -336,7 +363,7 @@ export type PresenceChanged = Message<"mmo.matchmaking.PresenceChanged"> & {
  */
 export const PresenceChangedSchema: GenMessage<PresenceChanged> =
   /*@__PURE__*/
-  messageDesc(file_matchmaking, 13);
+  messageDesc(file_matchmaking, 14);
 
 /**
  * @generated from message mmo.matchmaking.PartyMember
@@ -359,7 +386,7 @@ export type PartyMember = Message<"mmo.matchmaking.PartyMember"> & {
  */
 export const PartyMemberSchema: GenMessage<PartyMember> =
   /*@__PURE__*/
-  messageDesc(file_matchmaking, 14);
+  messageDesc(file_matchmaking, 15);
 
 /**
  * The caller's party after every change; `members` is empty when the caller
@@ -390,7 +417,7 @@ export type PartyState = Message<"mmo.matchmaking.PartyState"> & {
  */
 export const PartyStateSchema: GenMessage<PartyState> =
   /*@__PURE__*/
-  messageDesc(file_matchmaking, 15);
+  messageDesc(file_matchmaking, 16);
 
 /**
  * @generated from message mmo.matchmaking.PartyInvited
@@ -413,7 +440,7 @@ export type PartyInvited = Message<"mmo.matchmaking.PartyInvited"> & {
  */
 export const PartyInvitedSchema: GenMessage<PartyInvited> =
   /*@__PURE__*/
-  messageDesc(file_matchmaking, 16);
+  messageDesc(file_matchmaking, 17);
 
 /**
  * @generated from message mmo.matchmaking.QueueStatus
@@ -448,7 +475,7 @@ export type QueueStatus = Message<"mmo.matchmaking.QueueStatus"> & {
  */
 export const QueueStatusSchema: GenMessage<QueueStatus> =
   /*@__PURE__*/
-  messageDesc(file_matchmaking, 17);
+  messageDesc(file_matchmaking, 18);
 
 /**
  * A match formed: every player accepts before `deadline_unix_ms`.
@@ -473,7 +500,7 @@ export type ReadyCheck = Message<"mmo.matchmaking.ReadyCheck"> & {
  */
 export const ReadyCheckSchema: GenMessage<ReadyCheck> =
   /*@__PURE__*/
-  messageDesc(file_matchmaking, 18);
+  messageDesc(file_matchmaking, 19);
 
 /**
  * The ready check or draft ended without a match. `requeued` is true for the
@@ -504,7 +531,7 @@ export type MatchCancelled = Message<"mmo.matchmaking.MatchCancelled"> & {
  */
 export const MatchCancelledSchema: GenMessage<MatchCancelled> =
   /*@__PURE__*/
-  messageDesc(file_matchmaking, 19);
+  messageDesc(file_matchmaking, 20);
 
 /**
  * @generated from message mmo.matchmaking.DraftSlot
@@ -537,7 +564,7 @@ export type DraftSlot = Message<"mmo.matchmaking.DraftSlot"> & {
  */
 export const DraftSlotSchema: GenMessage<DraftSlot> =
   /*@__PURE__*/
-  messageDesc(file_matchmaking, 20);
+  messageDesc(file_matchmaking, 21);
 
 /**
  * The draft after every change. `turn_user_id` picks next in a pick phase.
@@ -577,7 +604,38 @@ export type DraftState = Message<"mmo.matchmaking.DraftState"> & {
  */
 export const DraftStateSchema: GenMessage<DraftState> =
   /*@__PURE__*/
-  messageDesc(file_matchmaking, 21);
+  messageDesc(file_matchmaking, 22);
+
+/**
+ * A lobby chat line, fanned out to the party (`party`) or the draft's team
+ * (`draft`), the sender included.
+ *
+ * @generated from message mmo.matchmaking.LobbyChatMessage
+ */
+export type LobbyChatMessage = Message<"mmo.matchmaking.LobbyChatMessage"> & {
+  /**
+   * @generated from field: string scope = 1;
+   */
+  scope: string;
+
+  /**
+   * @generated from field: string from_user_id = 2;
+   */
+  fromUserId: string;
+
+  /**
+   * @generated from field: string text = 3;
+   */
+  text: string;
+};
+
+/**
+ * Describes the message mmo.matchmaking.LobbyChatMessage.
+ * Use `create(LobbyChatMessageSchema)` to create a new message.
+ */
+export const LobbyChatMessageSchema: GenMessage<LobbyChatMessage> =
+  /*@__PURE__*/
+  messageDesc(file_matchmaking, 23);
 
 /**
  * The draft locked. `manifest` is the EdDSA-signed `match_manifest` JWT
@@ -604,7 +662,7 @@ export type MatchReady = Message<"mmo.matchmaking.MatchReady"> & {
  */
 export const MatchReadySchema: GenMessage<MatchReady> =
   /*@__PURE__*/
-  messageDesc(file_matchmaking, 22);
+  messageDesc(file_matchmaking, 24);
 
 /**
  * The match server is up (PRD-016): connect to `endpoint` with `token`, the
@@ -635,11 +693,12 @@ export type MatchServer = Message<"mmo.matchmaking.MatchServer"> & {
  */
 export const MatchServerSchema: GenMessage<MatchServer> =
   /*@__PURE__*/
-  messageDesc(file_matchmaking, 23);
+  messageDesc(file_matchmaking, 25);
 
 /**
  * A rejected request: `not_eligible`, `penalized`, `not_leader`, `not_found`,
- * `invalid`, `taken`, `not_your_turn` or `busy`.
+ * `invalid`, `taken`, `not_your_turn`, `busy`, `too_long`, `rate_limited`,
+ * `blocked` or `unavailable`.
  *
  * @generated from message mmo.matchmaking.MatchmakingError
  */
@@ -661,7 +720,7 @@ export type MatchmakingError = Message<"mmo.matchmaking.MatchmakingError"> & {
  */
 export const MatchmakingErrorSchema: GenMessage<MatchmakingError> =
   /*@__PURE__*/
-  messageDesc(file_matchmaking, 24);
+  messageDesc(file_matchmaking, 26);
 
 /**
  * Lobby presence states. `OFFLINE` means no lobby session.

@@ -437,26 +437,50 @@ describe("AudioBus", () => {
     }
   });
 
-  it("should take an ended positional voice back out of the scene graph", async () => {
+  it("should leave the scene graph alone from one world-point cue to the next, and empty it on stop", async () => {
     audioContext();
     const camera = new PerspectiveCamera();
-    const scene = new Object3D();
-    scene.add(camera);
+    const world = new Object3D();
+    world.add(camera);
     const bus = new AudioBus({ camera });
     await bus.unlock();
-
-    try {
-      const voice = bus.playAt(buffer, new Vector3(1, 0, 2));
-      expect(scene.children).toContain(voice);
-      endVoice(voice);
-      // The leak this replaces: the object stayed parented for the rest of the session, so a
-      // game emitting hundreds of cues a minute grew its scene by hundreds of nodes a minute.
-      expect(scene.children).not.toContain(voice);
-      expect(bus.voices).toBe(0);
-      expect(bus.pooled).toBe(1);
-    } finally {
-      bus.dispose();
+    const first = bus.playAt(buffer, new Vector3(1, 0, 2));
+    expect(first.parent).toBe(world);
+    const settled = world.children.length;
+    const add = vi.spyOn(world, "add");
+    const remove = vi.spyOn(world, "remove");
+    // Every add or remove makes a renderer drop what it keeps per scene structure, so a gunfight
+    // must not cost one per shot. The pool bounds what stays parked.
+    for (let index = 0; index < 50; index += 1) {
+      endVoice(first);
+      expect(bus.playAt(buffer, new Vector3(index, 0, 0))).toBe(first);
+      expect(first.getWorldPosition(new Vector3()).x).toBe(index);
     }
+    expect(add).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(world.children).toHaveLength(settled);
+    endVoice(first);
+    bus.stop();
+    expect(world.children).toHaveLength(settled - 1);
+    bus.dispose();
+  });
+
+  it("should take an ended voice off the object it rode, and centre it on the next one", async () => {
+    audioContext();
+    const camera = new PerspectiveCamera();
+    const world = new Object3D();
+    const rider = new Object3D();
+    world.add(camera, rider);
+    const bus = new AudioBus({ camera });
+    await bus.unlock();
+    const voice = bus.playAt(buffer, new Vector3(9, 0, 0));
+    endVoice(voice);
+    expect(bus.playAt(buffer, rider)).toBe(voice);
+    expect(voice.parent).toBe(rider);
+    expect(voice.position.x).toBe(0);
+    endVoice(voice);
+    expect(rider.children).toHaveLength(0);
+    bus.dispose();
   });
 
   it("should reuse a retired voice rather than build another", async () => {
@@ -491,7 +515,7 @@ describe("AudioBus", () => {
       // One voice, reused five hundred times. Session length must not be a growth term.
       expect(bus.pooled).toBe(1);
       expect(bus.voices).toBe(0);
-      expect(scene.children).toHaveLength(1);
+      expect(scene.children).toHaveLength(2); // the camera and the one parked voice
     } finally {
       bus.dispose();
     }

@@ -2,9 +2,9 @@
   "$schema": "./catalog.schema.json",
   "version": 1,
   "reference": {
-    "three": "0.187.0",
-    "types": "@types/three@0.187.0",
-    "patch": "packages/core/patches/three@0.187.0.patch"
+    "three": "0.188.0",
+    "types": "@types/three@0.188.0",
+    "patch": "packages/core/patches/three@0.188.0.patch"
   },
   "abi": {
     "engine": 1,
@@ -386,7 +386,7 @@
         {
           "name": "time",
           "type": "number",
-          "mutable": false,
+          "mutable": true,
           "lifetime": "owned",
           "status": {
             "kind": "supported"
@@ -24441,7 +24441,35 @@
       },
       "extends": "BufferGeometry",
       "constructor": [],
-      "fields": [],
+      "fields": [
+        {
+          "name": "binormals",
+          "type": "Vector3[]",
+          "mutable": false,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "normals",
+          "type": "Vector3[]",
+          "mutable": false,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        },
+        {
+          "name": "tangents",
+          "type": "Vector3[]",
+          "mutable": false,
+          "lifetime": "owned",
+          "status": {
+            "kind": "supported"
+          }
+        }
+      ],
       "methods": []
     },
     {

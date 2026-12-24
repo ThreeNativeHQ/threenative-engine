@@ -262,7 +262,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         set_tests_properties(native_engine_traa_projection_reference PROPERTIES LABELS "native-engine")
     endif()
     target_compile_definitions(tn-native-engine-renderer-test PRIVATE
-        TN_GOLDENS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../three-native/tests/compatibility/goldens/0.187.0")
+        TN_GOLDENS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../three-native/tests/compatibility/goldens/0.188.0")
 
     # The fixture driver with a GPU: it answers render fixtures' `render` lines (PRD-514).
     add_executable(tn-native-engine-render-driver EXCLUDE_FROM_ALL tests/native-engine/fixture/render_main.cpp)
@@ -323,7 +323,8 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_render_thread_order=order
         native_engine_render_thread_uniform_order=uniform_node
         native_engine_render_thread_reflection_order=reflection_order
-        native_engine_render_thread_baton=baton)
+        native_engine_render_thread_baton=baton
+        native_engine_render_thread_cancel_failure=cancel_failure)
     target_link_libraries(tn-native-engine-render-thread-order-test PRIVATE tn_engine_renderer tn_host_services)
 
     tn_native_engine_test(tn-native-engine-compute-test tests/native-engine/compute_test.cpp
@@ -340,6 +341,8 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     set_tests_properties(native_engine_update_scaling PROPERTIES LABELS "tn-perf" TIMEOUT 300)
 
     tn_native_engine_test(tn-native-engine-render-database-test tests/native-engine/render_database_test.cpp
+        native_engine_cloned_rigs_share_one_reach_scan=cloned_rigs_share_one_reach_scan
+        native_engine_hidden_precache_shares_shadow_lod_chains=hidden_precache_shares_shadow_lod_chains
         native_engine_virtual_shadow_page_jobs=virtual_shadow_page_jobs
         native_engine_virtual_shadow_pages_instance_skinned_casters=virtual_shadow_pages_instance_skinned_casters
         native_engine_mover_pages_keep_entering_skinned_casters=mover_pages_keep_entering_skinned_casters
@@ -435,6 +438,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_unsupported_map_slot=unsupported_map_slot
         native_engine_env_map_slot_is_read=env_map_slot_is_read
         native_engine_converted_copies_swept=converted_copies_swept
+        native_engine_converted_copy_survives_update=converted_copy_survives_update
         native_engine_gpu_timer_covers_shadows=gpu_timer_covers_shadows
         native_engine_gpu_timer_covers_offscreen=gpu_timer_covers_offscreen
         native_engine_gpu_timer_splits_the_gather=gpu_timer_splits_the_gather
@@ -467,6 +471,8 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_lamp_cache=lamp_cache
         native_engine_cached_lamp_has_no_uniform_upload=cached_lamp_has_no_uniform_upload
         native_engine_sun_cache=sun_cache
+        native_engine_shadow_manual_update=shadow_manual_update
+        native_engine_sun_gpu_instance_cull=sun_gpu_instance_cull
         native_engine_lamp_atlas=lamp_atlas
         native_engine_spot_light_frustum_cull_and_grouping=spot_light_frustum_cull_and_grouping
         native_engine_gpu_timer_splits_lamp_shadows=gpu_timer_splits_lamp_shadows
@@ -490,7 +496,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     # The skinned cases drive the player's SkinnedCrowd scene.
     target_link_libraries(tn-native-engine-render-database-test PRIVATE tn_engine_renderer tn_host_services tn_engine_player tn_engine_batch)
     target_compile_definitions(tn-native-engine-render-database-test PRIVATE
-        TN_GOLDENS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../three-native/tests/compatibility/goldens/0.187.0"
+        TN_GOLDENS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../three-native/tests/compatibility/goldens/0.188.0"
         TN_NATIVE_LIT_OUT="${CMAKE_CURRENT_BINARY_DIR}/native-lit-render.rgba")
     # PRD-634: the sun filter's edge widens with the caster gap as the browser's penumbraUv model says.
     tn_native_engine_test(tn-native-engine-vsm-source-angle-test tests/native-engine/vsm/vsm_source_angle_gpu_test.cpp

@@ -17,8 +17,9 @@ it.each(Object.values(BIOMES))("sets $world shadow contact bias as intended", (b
       PCFShadowFilter,
     );
   } else {
+    // Three 0.188 defaults the field to null: the stock filter.
     expect((sky.sun.shadow as typeof sky.sun.shadow & { filterNode?: unknown }).filterNode).toBe(
-      undefined,
+      null,
     );
   }
   if (biome.world === "coastal") {

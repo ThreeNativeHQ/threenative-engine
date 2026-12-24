@@ -39,6 +39,9 @@ std::shared_ptr<BufferGeometry> geometry(const J& s) {
         std::vector<double> m;
         for (uint64_t i = 0; i < pos->count(); ++i) { m.push_back(pos->getX(i)); m.push_back(pos->getY(i)); m.push_back(0.5); }
         g->morphPositions.push_back(BufferAttribute::fromFloats(m, 3));
+        std::vector<double> n;
+        for (uint64_t i = 0; i < pos->count(); ++i) n.insert(n.end(), {0.6, 0, 0.8});
+        g->morphNormals.push_back(BufferAttribute::fromFloats(n, 3));
     }
     if (flag(s, "box", false)) g->computeBoundingBox();
     if (flag(s, "clippedBox", false)) { g->boundingBox = std::make_shared<Box3>(); g->boundingBox->set({-1,-1,-1},{-0.5,1,1}); }
@@ -709,6 +712,53 @@ int raycaster() {
         check(layers.isEnabled(layer)==field(test,"enabled").boolean(),"layer enabled");
     }
     check(count>=30 && observations>0,"ray table not vacuous");
+    // PRD-961 Phase 3: Line.threshold, Points.threshold and LineLoop closing segment.
+    {
+        auto lineGeo = std::make_shared<BufferGeometry>();
+        lineGeo->setAttribute("position", BufferAttribute::fromFloats({0.4, -1, 0, 0.4, 1, 0}, 3));
+        auto lineMat = std::make_shared<Material>(MaterialType::Basic);
+        lineMat->lineMaterial = true;
+        Line line(lineGeo, lineMat);
+        line.updateMatrixWorld(true);
+        Raycaster caster({0, 0, 5}, {0, 0, -1});
+        caster.lineThreshold = 0.5;
+        check(caster.intersectObject(line, false).size() == 1, "line threshold hit");
+        caster.lineThreshold = 0.2;
+        check(caster.intersectObject(line, false).empty(), "line threshold miss");
+
+        auto loopGeo = std::make_shared<BufferGeometry>();
+        loopGeo->setAttribute("position", BufferAttribute::fromFloats({-1, 0, 0, 0, 2, 0, 1, 0, 0}, 3));
+        LineLoop loop(loopGeo, lineMat);
+        loop.updateMatrixWorld(true);
+        caster.lineThreshold = 0.1;
+        const auto loopHits = caster.intersectObject(loop, false);
+        check(loopHits.size() == 1 && loopHits[0].index && *loopHits[0].index == 2, "line loop closing segment");
+
+        auto ptsGeo = std::make_shared<BufferGeometry>();
+        ptsGeo->setAttribute("position", BufferAttribute::fromFloats({0.4, 0, 0, 2.0, 0, 0}, 3));
+        auto ptsMat = std::make_shared<Material>(MaterialType::Basic);
+        Points pts(ptsGeo, ptsMat);
+        pts.updateMatrixWorld(true);
+        caster.pointsThreshold = 0.5;
+        const auto ptsHits = caster.intersectObject(pts, false);
+        check(ptsHits.size() == 1 && ptsHits[0].index && *ptsHits[0].index == 0 &&
+                  ptsHits[0].distanceToRay && std::abs(*ptsHits[0].distanceToRay - 0.4) < 1e-6 &&
+                  std::abs(ptsHits[0].distance - 5.0) < 1e-6,
+              "points threshold hit");
+        caster.pointsThreshold = 0.2;
+        check(caster.intersectObject(pts, false).empty(), "points threshold miss");
+
+        // Scaled Points and indexed Points with drawRange.
+        ptsGeo->setIndexFromArray({1, 0});
+        ptsGeo->setDrawRange(1, 1);
+        pts.scale.set(2, 2, 2);
+        pts.updateMatrixWorld(true);
+        caster.pointsThreshold = 0.9; // world point is at x=0.8, localThreshold = 0.9 / 2 = 0.45 > 0.4
+        const auto scaledHits = caster.intersectObject(pts, false);
+        check(scaledHits.size() == 1 && scaledHits[0].index && *scaledHits[0].index == 0, "scaled indexed points hit");
+        caster.pointsThreshold = 0.7; // localThreshold = 0.35 < 0.4
+        check(caster.intersectObject(pts, false).empty(), "scaled indexed points miss");
+    }
     std::printf("raycaster: %d rays, %d hits, %d differ\n",count,observations,differ); return differ ? 1 : 0;
 }
 int lod() {
