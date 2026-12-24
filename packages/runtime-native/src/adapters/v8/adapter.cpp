@@ -1693,6 +1693,34 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                 throwStatus(isolate, diagnostic);
         },
         v8::External::New(isolate_, this)).ToLocalChecked()).Check();
+    // The web back end's __tnAnimationPose, same JS contract: core's `poseMixers` hands it a crowd whose clip times
+    // the game owns. False when a mixer is not this engine's, so that core poses the crowd with its own methods.
+    target->Set(context, str(isolate_, "__tnAnimationPose"), v8::Function::New(context,
+        [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+            v8::Isolate* isolate = info.GetIsolate();
+            Adapter& a = *static_cast<Adapter*>(info.Data().As<v8::External>()->Value());
+            if (info.Length() < 2 || !info[0]->IsArray() || !info[1]->IsNumber()) {
+                isolate->ThrowException(v8::Exception::TypeError(
+                    str(isolate, "TN_ANIM_ARGUMENT: __tnAnimationPose(mixers: array, delta: number)")));
+                return;
+            }
+            const auto mixers = info[0].As<v8::Array>();
+            const uint32_t count = mixers->Length();
+            a.animHandles_.resize(count);
+            for (uint32_t i = 0; i < count; ++i) {
+                v8::Local<v8::Value> mixer;
+                if (!mixers->Get(isolate->GetCurrentContext(), i).ToLocal(&mixer)) return;
+                if (!a.unwrap(mixer, a.animHandles_[i])) return info.GetReturnValue().Set(false);
+            }
+            if (count != 0) {
+                tn::abi::noteCrossing("tn_anim_pose");
+                tn_diagnostic_t diagnostic{nullptr, 0};
+                if (tn_anim_pose(a.context(), a.animHandles_.data(), count, info[1].As<v8::Number>()->Value(), &diagnostic) != TN_OK)
+                    return throwStatus(isolate, diagnostic);
+            }
+            info.GetReturnValue().Set(true);
+        },
+        v8::External::New(isolate_, this)).ToLocalChecked()).Check();
     // Last, so the math classes replace the native ones as globals.
     if (jsMath_) {
         if (!math_) math_ = std::make_unique<MathBridge>(isolate_, context_);

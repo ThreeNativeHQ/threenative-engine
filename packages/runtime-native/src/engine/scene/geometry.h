@@ -255,6 +255,11 @@ public:
      */
     [[nodiscard]] const Box3& morphReachBox() const;
     void computeBoundingSphere();
+    /**
+     * Grows the sphere by the points in the position's update ranges, after one write since `version`.
+     * False when the write named no range, or a point is not a number: then all points must be read again.
+     */
+    bool growBoundingSphere(uint32_t version);
     void computeVertexNormals();
     void normalizeNormals();
     [[nodiscard]] std::shared_ptr<BufferGeometry> toNonIndexed() const;

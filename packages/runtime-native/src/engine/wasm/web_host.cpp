@@ -1440,7 +1440,7 @@ extern "C" double tnw_web_frame(int field) {
         case TN_WEB_FRAME_TEXTURE_COMPRESSION_BC: return compressedTextureTarget().load() == kTextureBC7Format ? 1 : 0;
         case TN_WEB_FRAME_GPU_BUSY:
             tnw_web_poll();  // delivers the work-done callbacks that advance completedSerial
-            return frameGate.decline(renderer->gpu().completedSerial(), emscripten_get_now()) ? 1 : 0;
+            return frameGate.decline(renderer->gpu().completedSerial(), emscripten_get_now(), renderer->lastGpuMs()) ? 1 : 0;
         case TN_WEB_FRAME_ENVIRONMENT_PENDING: return renderer->environmentPending() ? 1 : 0;
         case TN_WEB_FRAME_TEMPORAL_ACTIVE: return renderer->temporalStatus().active ? 1 : 0;
         case TN_WEB_FRAME_TEMPORAL_FRAME: return double(renderer->temporalStatus().frame);

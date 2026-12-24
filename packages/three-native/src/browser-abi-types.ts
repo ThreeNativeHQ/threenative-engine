@@ -85,6 +85,11 @@ export interface IBrowserRuntime {
    * one mixer step each. A backend that cannot batch leaves it out and the JS loop keeps running.
    */
   animTick?(batch: IAnimationTickBatch): void;
+  /**
+   * `mixer.update(delta); mixer.getRoot().updateMatrixWorld(true)` for every mixer, in one crossing and on
+   * the engine's job pool (`tn_anim_pose`). A backend that leaves it out keeps core's loop.
+   */
+  animPose?(mixers: readonly IEngineRef[], delta: number): void;
   /** A numeric typed array argument crosses as is, no boxed copy; Wasm only. */
   readonly typedArrays?: boolean;
   /** Doubles at `address` in the engine's memory (one as a number, more as an array); Wasm only. */
@@ -174,7 +179,8 @@ type AbiCall =
   | "_tn_set"
   | "_tn_set_callback"
   | "_tn_diagnostic_release"
-  | "_tn_anim_tick";
+  | "_tn_anim_tick"
+  | "_tn_anim_pose";
 export type TnAbiModule = Record<AbiCall, (...args: number[]) => number> &
   Partial<
     Record<

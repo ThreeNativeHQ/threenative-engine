@@ -181,3 +181,58 @@ with engine work.
 The compatibility denominator lands with the API catalog slice: every module reachable from
 `packages/core/src` is classified, and every `three*` symbol that templates and examples import
 becomes a row of the catalog.
+
+## 8. Where Scriptw fits (assessed 2026-12-24)
+
+Scriptw compiles TypeScript ahead of time. It helps where a platform bans a JIT. **For us that means
+heavy gameplay modules on iOS, and only when a measurement on an iPhone shows the need.** V8 stays the
+game runtime on desktop and Android, and the browser's own engine stays the runtime on web.
+
+| Target | Use Scriptw? | Reason |
+| --- | --- | --- |
+| Web | No | Three kits took 1.9x to 3.8x as long per simulation tick as JS ([PRD-975](../PRDs/native-engine/N05-native-typescript-qualification/PRD-975-scriptw-public-engine-bindings.md), [PRD-976](../PRDs/BLOCKED/requires-quiet-rtx-desktop/PRD-976-scriptw-kits-and-stress-lab.md)) |
+| Desktop, Android | No | A JIT is allowed, and game logic runs at about the same speed |
+| iOS, whole game | No | Scriptw builds libraries only for iOS, without async code or outbound FFI. Our player is an executable that needs FFI |
+| iOS, heavy gameplay module | Candidate, unverified on iOS | Library mode compiled a plain simulation without source changes |
+| Consoles | Not planned | The no-JIT reasoning applies, but the Scriptw docs list no console target |
+
+**Why the player needs patches and V8 does not.** V8 runs the bundle that the web runs. The Scriptw
+player in `packages/runtime-native/spikes/scriptc/` edits the text of core, kit and game source, then
+compiles that copy. A rename in core or a new pattern in a game can break the copy. The compiler adds
+its own limits. Of 13 small valid programs on the pinned 0.5.1, native target, 8 gave the right result
+and 4 were rejected: a live getter passed as a typed record, a class passed as `Pick<Class>`, a spread
+of `unknown` values, and destructured `Math`. One gave a **wrong result with no error**: a class
+instance stored in an interface-typed field was copied, so later changes did not show. 0.7.1 rejects
+the same 4 programs. The other 9 are unverified there.
+
+**Library-mode spike.** `logic-sim.ts` (8 gameplay systems, 1,500 agents, no engine calls) was built
+as a static library and called from C. Linux x64, host load 23 to 29, 300 warm-up ticks and 900
+measured ticks:
+
+| Arm | Tick p50, 3 runs | Result |
+| --- | ---: | --- |
+| Scriptw library | 2.79, 3.02, 3.36 ms | Checksum equal to V8 |
+| V8 with JIT (Node 24) | 3.11, 3.19, 3.84 ms | Reference |
+| V8 `--jitless` | above about 37 ms on average | Stopped at 45 s, before 1,200 ticks |
+
+The first two arms are a tie at this load. Resident memory grew about 0.6 MB over the 900 ticks in each
+run, and no test separates normal growth from a leak. `--jitless` V8 is a stand-in for JavaScriptCore on
+iOS, not a measurement of it.
+
+**Evidence against this conclusion.** One matched desktop StressLab comparison gave Scriptw 77.7 FPS and
+V8 57.3 FPS ([PERFORMANCE-LEARNINGS](../../PERFORMANCE-LEARNINGS.md), 2026-12-21). It is one scene on a
+busy host. The paired kit timing in PRD-976 did not run.
+
+**Order of work for iOS.**
+
+1. Bring the C++ engine to iOS. Its renderer rejects iOS today, so Three.js runs there without a JIT.
+2. Measure game code on an iPhone. If it fits the frame budget, Scriptw is not needed.
+3. If a module is too slow, compare a Scriptw library with a C++ kernel
+   ([PRD-1029](../PRDs/done/authoring/PRD-1029-agents-write-cpp-kernels-the-engine-runs.md)) built for
+   arm64. Keep the module to plain TypeScript with numbers in and out: no Three.js, UI or async code.
+
+**Parked 2026-12-24 (owner).** The whole-game player gets no more work, and PRD-974, PRD-975 and PRD-976
+are parked with their open boxes unproven. The source stays in `packages/runtime-native/spikes/scriptc/`.
+The advisory `scriptw-census` CI job checks only that the starter kit and Midway still compile. It builds
+no engine and runs no player, so it cannot see a runtime break. A red there is a note, not a task: do not
+add patches to clear it. `pnpm scriptw:census` runs the full census locally.

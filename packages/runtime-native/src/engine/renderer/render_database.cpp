@@ -1100,6 +1100,25 @@ DirectLight::Shadow RenderDatabase::shadowOnPolicy(const Light& light, LightShad
     return out;
 }
 
+/** Every light under `root`, shown or not, in scene order; kept until a hierarchy changes. */
+const std::vector<Object3D*>& RenderDatabase::lightsUnder(Object3D& root) {
+    if (shadowLightsRoot_ != &root || shadowLightsVersion_ != Object3D::hierarchyVersion()) {
+        shadowLightsRoot_ = &root;
+        shadowLightsVersion_ = Object3D::hierarchyVersion();
+        shadowLights_.clear();
+        auto collect = [&](auto& self, Object3D& obj) -> void {
+            const std::string_view type = obj.type();
+            if (type == "DirectionalLight" || type == "SpotLight" || type == "PointLight" || type == "AmbientLight" ||
+                type == "HemisphereLight")
+                shadowLights_.push_back(&obj);
+            for (Object3D* child : obj.children)
+                if (child) self(self, *child);
+        };
+        collect(collect, root);
+    }
+    return shadowLights_;
+}
+
 void RenderDatabase::collectShadowFrustums(Object3D& root, const Camera& mainCamera) {
     shadowFrustums_.clear();
     virtualControls_.clear();
@@ -1109,19 +1128,7 @@ void RenderDatabase::collectShadowFrustums(Object3D& root, const Camera& mainCam
     shadowPointLightActive_ = false;
     if (!shadowMapEnabled) return;
 
-    if (shadowLightsRoot_ != &root || shadowLightsVersion_ != Object3D::hierarchyVersion()) {
-        shadowLightsRoot_ = &root;
-        shadowLightsVersion_ = Object3D::hierarchyVersion();
-        shadowLights_.clear();
-        auto collect = [&](auto& self, Object3D& obj) -> void {
-            const std::string_view type = obj.type();
-            if (type == "DirectionalLight" || type == "SpotLight" || type == "PointLight") shadowLights_.push_back(&obj);
-            for (Object3D* child : obj.children)
-                if (child) self(self, *child);
-        };
-        collect(collect, root);
-    }
-    for (Object3D* light : shadowLights_) {
+    for (Object3D* light : lightsUnder(root)) {
         // The walk skipped invisible subtrees: a light counts only if it and every ancestor are visible.
         const Object3D* node = light;
         while (node->visible() && node != &root) node = node->parent;
@@ -1334,7 +1341,17 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
                     mainPass = false;
                 }
             }
+            // A set that the last render drew empty (a LOD level or a world cell with no instance now) has nothing to
+            // cull, sort, track or plan until an instance returns. Its first empty render still reports the change.
             bool reflectorSkip = false;
+            if (skipEmptySets_ && type == "InstancedMesh" && !mesh.onBeforeRender &&
+                static_cast<const InstancedMesh&>(mesh).count == 0) {
+                Record* r = cached ? (cached->meshId == mesh.id() ? cached : nullptr) : findRecord(mesh, false);
+                if (r && r->drewEmpty) {
+                    markSeen(*r);
+                    reflectorSkip = true;
+                }
+            }
             if (reflecting_ && activeReflector_) {
                 if (activeReflector_->excludeInstancedAndSkinned &&
                     (type == "InstancedMesh" || type == "SkinnedMesh")) {
@@ -1547,6 +1564,7 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
                             d.instanceColors = instanced.instanceColor ? instanced.instanceColor->store.get() : nullptr;
                             d.instanceCount = static_cast<uint32_t>(
                                 std::min<uint64_t>(instanced.count, instanced.instanceMatrix->count()));
+                            r.drewEmpty = d.instanceCount == 0;
                         }
                         if (type == "Line" || type == "LineSegments" || type == "LineLoop") {
                             DrawItem& d = items.back();
@@ -1677,7 +1695,7 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
 void RenderDatabase::batch(std::vector<DrawItem>& items, Object3D& scene,
                            const std::vector<std::pair<double, const DrawItem*>>& ordered) {
     // A decline writes no verdict, so a settled one holds no verdict until its rescan; an empty scene (still
-    // loading) is judged again next frame. A projecting one holds while the scene's structure does, re-judged on
+    // loading) is judged again next frame. A projecting one holds while the rigs it judged do, re-judged on
     // the same cadence (PRD-613: hostProjectionReport's rule; deciding every frame cost Midway ~1.5 ms).
     static const projection::Decision none;
     const projection::Decision* decision = &none;
@@ -1686,43 +1704,38 @@ void RenderDatabase::batch(std::vector<DrawItem>& items, Object3D& scene,
         Walks& walks = projection::walkCounters(projection::WalkCaller::RenderDatabase);
         uint64_t& nodes = projection::walkedNodes();
         const bool cadence = ++framesSinceDeclineScan_ >= kDeclineRescanFrames;
-        bool due = cadence || &scene != batchScene_;
+        // A drawn hook declines the scene, so a projecting decision has not seen it.
+        bool due = cadence || &scene != batchScene_ || (batchDecision_.projecting && ranCallbacks_);
         Walks::Trigger trigger = cadence ? Walks::Cadence : Walks::Scene;
-        if (!due && batchDecision_.projecting && Object3D::hierarchyVersion() != batchHierarchy_) {
-            batchHierarchy_ = Object3D::hierarchyVersion();
-            const uint64_t before = nodes;
-            due = projection::structureStamp(scene) != batchStamp_;
-            ++walks.stampWalks;
-            walks.stampNodes += nodes - before;
-            ++walks.stampBy[Walks::Hierarchy];
-            trigger = Walks::Structure;
-        }
-        // The structure held, so every rig is alive: a rig that scaled, mirrored or changed material leaves now.
-        for (std::size_t i = 0; !due && i < batchRigs_.size(); ++i) {
-            due = projection::detail::rigLaneKey(*batchRigs_[i].first) != batchRigs_[i].second;
-            trigger = Walks::Rig;
-        }
+        const auto judge = [](const SkinnedMesh& rig) {
+            return JudgedRig{rig.geometry.get(), rig.material.get(), projection::detail::batchFlags(rig), projection::detail::rigLaneKey(rig)};
+        };
+        // Only rigs read the decision, and the draws name them: one it did not judge, or judged otherwise, sends for a
+        // new one. Nothing else in the scene does, so a sound or a flash that comes and goes walks no scene.
+        if (!due && batchDecision_.projecting)
+            for (const DrawItem& item : items) {
+                if (!item.skinnedRig || item.gpuJoints) continue;
+                const auto judged = batchRigs_.find(item.skinnedRig);
+                if (judged != batchRigs_.end() && judged->second == judge(*item.skinnedRig)) continue;
+                due = true;
+                trigger = Walks::Rig;
+                break;
+            }
         if (due) {
-            uint64_t before = nodes;
+            const uint64_t before = nodes;
             batchDecision_ = projection::decide(scene, 200, true, true);
             ++walks.decideWalks;
             walks.decideNodes += nodes - before;
             ++walks.decideBy[trigger];
             ++batchDecisions_;
             batchScene_ = &scene;
-            batchHierarchy_ = Object3D::hierarchyVersion();
-            before = nodes;
-            batchStamp_ = batchDecision_.projecting ? projection::structureStamp(scene) : -1;
-            if (batchDecision_.projecting) {
-                ++walks.stampWalks;
-                walks.stampNodes += nodes - before;
-                ++walks.stampBy[trigger];
-            }
             batchRigs_.clear();
-            if (batchDecision_.projecting)
+            if (batchDecision_.projecting) {
                 for (const auto& [object, lane] : batchDecision_.verdict)
-                    if (const auto* rig = dynamic_cast<const SkinnedMesh*>(object))
-                        batchRigs_.emplace_back(rig, projection::detail::rigLaneKey(*rig));
+                    if (const auto* rig = dynamic_cast<const SkinnedMesh*>(object)) batchRigs_.emplace(rig, judge(*rig));
+                for (const DrawItem& item : items)  // a drawn rig that decide passed over is judged too: not again next frame
+                    if (item.skinnedRig && !item.gpuJoints) batchRigs_.emplace(item.skinnedRig, judge(*item.skinnedRig));
+            }
             // TN_BATCH_DECISION_CACHE=0 (diagnostic): a projecting decision is judged again next frame, as before PRD-613.
             static const bool held = [] { const char* flag = flags::once<flags::BatchDecisionCache>(); return !flag || std::strcmp(flag, "0") != 0; }();
             framesSinceDeclineScan_ = batchDecision_.sourceRenderables == 0 || (!held && batchDecision_.projecting) ? kDeclineRescanFrames : 0;
@@ -2554,8 +2567,16 @@ const std::vector<DrawItem>& RenderDatabase::prepare(Object3D& scene, Camera& ca
     slotRoot_ = flat ? nullptr : &scene;
     project(scene, camera, items, lights, flat, force);
     slotRoot_ = nullptr;
-    if (targetScene && targetScene != &scene)
-        project(*targetScene, camera, items, lights, false, false, nullptr, false, true, &scene);
+    if (targetScene && targetScene != &scene) {
+        // A compiled subtree is lit by its scene: the lights that a walk of the scene would reach, without the walk.
+        for (Object3D* light : lightsUnder(*targetScene)) {
+            const Object3D* node = light;
+            while (node && node != &scene && !node->batchHidden() && !node->skipsGpuJointSubtree() &&
+                   (compiling_ || node->visible()))
+                node = node == targetScene ? nullptr : node->parent;
+            if (!node && light->layers().test(camera.layers())) collectLight(*light, camera, lights, true);
+        }
+    }
     const auto projected = profiling ? Clock::now() : Clock::time_point{};
     // three's LightsNode sorts its lights by id; the direct terms are summed in that order.
     std::stable_sort(direct_.begin(), direct_.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
@@ -2883,6 +2904,14 @@ std::size_t nodeCount(const Object3D& node, std::size_t cap) {
 }
 
 /**
+ * An emptied batch has no draw. Speculatively compiling it after reveal builds the zero-count variant without
+ * instance culling. Explicit and startup prewarm still compile it.
+ */
+bool emptiedSet(const Object3D& node) {
+    return node.children.empty() && typeid(node) == typeid(InstancedMesh) && static_cast<const InstancedMesh&>(node).count == 0;
+}
+
+/**
  * The hidden subtrees not compiled yet. A hidden group too big for one frame's budget gives its children instead, so
  * no unit is a whole ship; a mesh stays one unit with its children. An AutoBatch source is skipped, as its merge draws it.
  */
@@ -2890,10 +2919,7 @@ void hiddenRoots(Object3D& node, bool hidden, bool warming, const std::unordered
     if (node.batchHidden()) return;
     hidden = hidden || !node.visible();
     if (hidden) {
-        // An emptied batch has no draw. Speculatively compiling it after reveal builds the
-        // zero-count variant without instance culling. Keep explicit and startup prewarm intact.
-        if (!warming && node.children.empty() && typeid(node) == typeid(InstancedMesh) &&
-            static_cast<const InstancedMesh&>(node).count == 0) return;
+        if (!warming && emptiedSet(node)) return;
         if (done.contains(node.id())) return;
         constexpr std::size_t kUnitNodes = 48;
         const bool group = typeid(node) == typeid(Group) || typeid(node) == typeid(Object3D);
@@ -2907,13 +2933,17 @@ void hiddenRoots(Object3D& node, bool hidden, bool warming, const std::unordered
 }  // namespace
 
 void RenderDatabase::precacheHidden(Renderer& renderer, Object3D& scene, Camera& camera) {
+    // A removed or destroyed object changes the version, so the queue holds live objects while the version does.
     const uint64_t version = Object3D::hierarchyVersion();
-    if (!hiddenPending_ && version == hiddenScanVersion_) return;
-    hiddenScanVersion_ = version;
-    std::vector<Object3D*> roots;
-    hiddenRoots(scene, false, !renderer.precachesAfterReveal(), hiddenPrecached_, roots);
-    hiddenPending_ = false;
-    if (roots.empty()) return;
+    const bool warming = !renderer.precachesAfterReveal();
+    if (version != hiddenScanVersion_) {
+        hiddenScanVersion_ = version;
+        hiddenQueue_.clear();
+        ++hiddenScans_;
+        hiddenRoots(scene, false, warming, hiddenPrecached_, hiddenQueue_);
+        std::reverse(hiddenQueue_.begin(), hiddenQueue_.end());
+    }
+    if (hiddenQueue_.empty()) return;
     if (!hiddenPrecache_) {
         hiddenPrecache_ = std::make_unique<RenderDatabase>(features_);
         // A chain simplifies a whole mesh: built once, then the frame that first shows the object finds it.
@@ -2923,15 +2953,15 @@ void RenderDatabase::precacheHidden(Renderer& renderer, Object3D& scene, Camera&
     hiddenPrecache_->shadowMapEnabled = shadowMapEnabled;
     using Clock = std::chrono::steady_clock;
     const auto start = Clock::now();
-    for (std::size_t i = 0; i < roots.size(); ++i) {
-        // ponytail: 2 ms of unit compiles a frame; a unit already built costs a cache walk, a new one a program or two.
-        if (i > 0 && std::chrono::duration<double, std::milli>(Clock::now() - start).count() > 2.0) {
-            hiddenPending_ = true;
-            return;
-        }
-        hiddenPrecached_.insert(roots[i]->id());
-        hiddenPrecache_->compileAsync(renderer, *roots[i], camera, &scene);
-    }
+    // ponytail: 2 ms of unit compiles a frame; a unit already built costs a cache walk, a new one a program or two.
+    do {
+        Object3D& root = *hiddenQueue_.back();
+        hiddenQueue_.pop_back();
+        if (!warming && emptiedSet(root)) continue;
+        hiddenPrecached_.insert(root.id());
+        hiddenPrecache_->compileAsync(renderer, root, camera, &scene);
+        if (Object3D::hierarchyVersion() != version) return;  // a callback edited the scene: scan again
+    } while (!hiddenQueue_.empty() && std::chrono::duration<double, std::milli>(Clock::now() - start).count() <= 2.0);
 }
 
 uint64_t RenderDatabase::render(Renderer& renderer, Object3D& scene, Camera& camera, std::array<double, 4> clear, std::array<double, 2>* cpuMs) {
@@ -2956,6 +2986,9 @@ uint64_t RenderDatabase::render(Renderer& renderer, Object3D& scene, Camera& cam
     static const bool drawUse = [] { const auto* flag = flags::once<flags::GpuJointDrawUse>(); return flag && std::strcmp(flag, "1") == 0; }();
     if (drawUse && !reflecting_ && gpuJoints_) gpuJoints_->drawUse.assign(gpuJoints_->rigs.size(), 0);
     if (previousJoints && previousJoints != gpuJoints_) scene.updateMatrixWorld(true);
+    // Until the reveal an empty set is planned, so that its program is warm. ponytail: a virtual shadow atlas keys its
+    // caster cache on the draw list, so a scene with one keeps its empty draws; drop them there if that list gets long.
+    skipEmptySets_ = renderer.precachesAfterReveal() && !renderer.hasVirtualShadows();
     gpuPreparing_ = true;
     try { prepare(scene, camera, lights_, nullptr, renderer.hasVirtualShadows()); } catch (...) { gpuPreparing_ = false; throw; }
     gpuPreparing_ = false;

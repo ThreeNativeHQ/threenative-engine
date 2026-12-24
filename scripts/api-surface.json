@@ -387,6 +387,7 @@
         "@threenative/core#PipelineCensus": "export class PipelineCensus { … }",
         "@threenative/core#PointerEvents3D": "export class PointerEvents3D implements IPointerEvents3D { … }",
         "@threenative/core#posedBounds": "export function posedBounds(root: Object3D, meshes?: readonly Object3D[]): IThreePoseBounds { … }",
+        "@threenative/core#poseMixers": "export function poseMixers(mixers: readonly IPosableMixer[], delta = 0): void { … }",
         "@threenative/core#prewarm": "export function prewarm(object: Object3D | readonly Object3D[]): void { … }",
         "@threenative/core#ProbeVolume": "export class ProbeVolume extends Object3D implements IComputeDriven { … }",
         "@threenative/core#publishDevGlobal": "export function publishDevGlobal(name: string, value: unknown, scope: unknown): void { … }",
