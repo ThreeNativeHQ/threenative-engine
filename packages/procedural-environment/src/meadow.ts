@@ -72,11 +72,13 @@ import {
   UNORM,
 } from "./meadow-wgsl.js";
 
+// quality-allow: one alias for TSL nodes, whose types refuse the swizzles a kernel reads.
 // biome-ignore lint/suspicious/noExplicitAny: three's TSL types refuse the swizzles a kernel reads.
 type Kernel = Record<string, any>;
 const nodes = (value: unknown): Kernel => value as Kernel;
 /** A typed WGSL function called with nodes three's types cannot follow. */
 const call = (source: string) => {
+  // quality-allow: three types a linked function by its literal source, which is a template here.
   const linked = wgslFn(source) as unknown as (...values: unknown[]) => unknown;
   return (...args: unknown[]): Kernel => nodes(linked(...args));
 };
@@ -221,6 +223,7 @@ const HEAD_END = 12;
 const ROWS = [7, 3, 1] as const;
 
 const columns = (...of: readonly [Kernel, Kernel, Kernel, Kernel]): Kernel =>
+  // quality-allow: three types mat4's columns as its own node classes; a Kernel is any of them.
   nodes(mat4(...(of as unknown as [never, never, never, never])));
 
 /**

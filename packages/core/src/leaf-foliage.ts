@@ -417,6 +417,7 @@ export class LeafFoliage3D extends GpuScatter {
     this.#bakedVersion = version;
     // A sun on the horizon throws endless shade; past 3 degrees the slide stops growing.
     this.#sun.value.set(sun.x, Math.max(sun.y, 0.05), sun.z);
+    // quality-allow: the facade types `raw` narrowly; the instance is three's Renderer.
     const raw = renderer.raw as unknown as Renderer;
     const target = raw.getRenderTarget();
     const autoClear = raw.autoClear;

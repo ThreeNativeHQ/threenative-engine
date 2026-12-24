@@ -284,6 +284,7 @@ interface IExtrasNode {
  * holds a node's own primitives before its child nodes, so the last children match by place.
  */
 function assignExtras(data: ArrayBuffer | string, scenes: readonly object[]): void {
+  // quality-allow: the file's JSON, read here for the extras that IGltfJson leaves out.
   const json = readGltf(data).json as unknown as {
     readonly meshes?: readonly { readonly extras?: object }[];
     readonly nodes?: readonly IExtrasNode[];

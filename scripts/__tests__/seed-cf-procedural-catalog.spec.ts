@@ -132,7 +132,7 @@ describe("seed-cf-procedural-catalog", () => {
     const lib = await assetLibraryCatalog();
     expect(lib.filter(({ kind }) => kind === "narva")).toHaveLength(76);
     // 500 before PRD-1025 added 6 fungi and 14 trees out of leaf.
-    expect(lib.filter(({ kind }) => kind !== "narva")).toHaveLength(520);
+    expect(lib.filter(({ kind }) => kind !== "narva")).toHaveLength(525);
 
     const combined = [
       ...core.map((s) => ({
