@@ -5383,7 +5383,8 @@
         "realistic dense grass across a whole field or landscape",
         "a first-person walk through tall wild grass, wildflowers and seed heads",
         "grass costs too many draw calls or too much CPU time",
-        "GPU-driven grass with compute culling and indirect draws"
+        "GPU-driven grass with compute culling and indirect draws",
+        "a wheat field, a lawn over the hills or an open grassy field"
       ],
       "summary": "Draw a dense, realistic meadow on the GPU: hundreds of thousands of blades in four draw calls",
       "supersedes": [],
@@ -13561,7 +13562,8 @@
       "signature": "export function rapier(options: IPhysicsOptions = { … }",
       "situations": [
         "add physics to a portable game",
-        "provide the context used by character and rigid bodies"
+        "provide the context used by character and rigid bodies",
+        "deterministic physics: the same result on web and native, for replays or lockstep multiplayer"
       ],
       "summary": "Install the Rapier physics plugin and simulation backend.",
       "supersedes": [],

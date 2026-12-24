@@ -1647,6 +1647,7 @@ export type {
  * @situation a first-person walk through tall wild grass, wildflowers and seed heads
  * @situation grass costs too many draw calls or too much CPU time
  * @situation GPU-driven grass with compute culling and indirect draws
+ * @situation a wheat field, a lawn over the hills or an open grassy field
  * @constraint add it with `ctx.add`: it dispatches and culls itself every rendered frame, with no `update` call
  * @constraint WebGPU only, on the browser and the native host; `GrassField3D` is the choice for a WebGL2 fallback
  * @constraint `getHeight` is sampled once over `bounds`; call `resample()` after the ground moves
