@@ -824,16 +824,9 @@ impl Simulation {
             return false;
         }
         body.set_translation(vector![x, y, z], true);
-        // Godot's yaw is a turn about up: (0, sin(yaw / 2), 0, cos(yaw / 2)) in w, x, y, z order.
-        body.set_rotation(
-            UnitQuaternion::new_normalize(Quaternion::new(
-                (yaw * 0.5).cos(),
-                0.0,
-                (yaw * 0.5).sin(),
-                0.0,
-            )),
-            true,
-        );
+        // Godot's yaw is a turn about up. `from_axis_angle` takes its sine and cosine from Rapier's
+        // deterministic math; `f32::sin` would take them from the platform.
+        body.set_rotation(UnitQuaternion::from_axis_angle(&Vector::y_axis(), yaw), true);
         body.set_linvel(Vector::zeros(), true);
         body.set_angvel(Vector::zeros(), true);
         self.bodies
