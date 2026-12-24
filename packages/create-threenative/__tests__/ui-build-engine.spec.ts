@@ -111,4 +111,57 @@ describe("the native UI page", () => {
     );
     expect(bundle).toContain(version?.[1]);
   }, 120_000);
+
+  // A start screen shows its picture from `public/`. The page is served from its own folder, so a
+  // file the build leaves out is a hole in the menu that no build step reports.
+  it("ships the public files the UI names, and none of the game's others", async () => {
+    const root = await fixture();
+    for (const [name, body] of [
+      ["title/back.webp", "back"],
+      ["title/film-0.m4s", "film 0"],
+      ["title/film-1.m4s", "film 1"],
+      ["title/bar.webp", "bar"],
+      ["models/tank.glb", "tank"],
+    ] as const) {
+      await mkdir(path.join(root, "public", path.dirname(name)), { recursive: true });
+      await writeFile(path.join(root, "public", name), body);
+    }
+    await writeFile(
+      path.join(root, "src/ui/main.css"),
+      "#bar { background: url(/title/bar.webp) }",
+    );
+    await writeFile(
+      path.join(root, "src/ui/main.tsx"),
+      [
+        'import "./main.css";',
+        "document.body.innerHTML = '<img src=\"/title/back.webp\">';",
+        'for (let i = 0; i < 2; i++) void fetch("/title/film-" + i + ".m4s");',
+        'console.log("/", "/missing/file.webp");',
+      ].join("\n"),
+    );
+    const output = await buildUi(root, {
+      engine: "threenative",
+      ui: { renderer: "web" },
+    } as Parameters<typeof buildUi>[1]);
+    expect((await readdir(path.join(output, "title"))).sort()).toEqual([
+      "back.webp",
+      "bar.webp",
+      "film-0.m4s",
+      "film-1.m4s",
+    ]);
+    expect(await readdir(output)).not.toContain("models");
+    const script = (
+      await Promise.all((await jsFiles(output)).map((file) => readFile(file, "utf8")))
+    ).join("");
+    // Android serves the page from /ui/, so an address from the root of the host misses it.
+    expect(script).toMatch(/src=\\?["']\.\/title\/back\.webp/u);
+    expect(script).toContain("./title/film-");
+    expect(script).toContain("/missing/file.webp");
+    const styles = (await readdir(path.join(output, "assets"))).filter((name) =>
+      name.endsWith(".css"),
+    );
+    expect(await readFile(path.join(output, "assets", styles[0] ?? ""), "utf8")).toContain(
+      "url(../title/bar.webp)",
+    );
+  }, 60_000);
 });
