@@ -1,5 +1,5 @@
 // A vertex walk (`getX(i)` up to `count`) reads the attribute's array in JS, as in three. One engine call
-// per read made a large game's load cross 48 million times. The values stay three's: past the end, a
+// per read made a large game's load cross 48 million times, 5.8 million of them `geometry.attributes.x` lookups. The values stay three's: past the end, a
 // normalized lane, an engine write, a regrouped or shortened attribute, a copy.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -29,7 +29,17 @@ const big = new BufferAttribute(new Float32Array(30000).fill(1), 3);
 const instanced = new InstancedBufferAttribute(new Float32Array(30000).fill(2), 3);
 const before = crossings();
 const sums = [walk(big), walk(instanced)];
+const geometry = new BoxGeometry(2, 2, 2);
+let looked = 0;
+for (let i = 0; i < 20000; i++) looked += Math.abs(geometry.attributes.position.getX(i % geometry.attributes.position.count));
 const crossed = crossings() - before;
+const replaced = new Float32BufferAttribute([7, 0, 0], 3);
+geometry.setAttribute("position", replaced);
+const lookups = [looked, geometry.attributes.position === replaced, geometry.getAttribute("position").getX(0)];
+geometry.deleteAttribute("normal");
+lookups.push(geometry.attributes.normal === undefined);
+geometry.computeVertexNormals();
+lookups.push(geometry.attributes.normal?.count, geometry.clone().attributes.position === replaced);
 
 const plain = new Float32BufferAttribute([1, 2, 3, 4, 5, 6], 3);
 const values = [plain.getX(1), plain.getX(2) === undefined, plain.getX(-1) === undefined, plain.getW(0)];
@@ -46,7 +56,7 @@ plain.normalized = false;
 const raw = plain.getX(1);
 const { position } = new BoxGeometry(2, 2, 2).attributes;
 const box = [position.count, Math.abs(position.getX(0))];
-globalThis.tn.__startupError = "ATTRIBUTE_READS " + JSON.stringify({ sums, crossed, values, written, shortened, regrouped, copied, raw, box });
+globalThis.tn.__startupError = "ATTRIBUTE_READS " + JSON.stringify({ sums, crossed, lookups, values, written, shortened, regrouped, copied, raw, box });
 `);
 await bundleNativeEngine({ entry, outfile, boot: false });
 const run = spawnSync(resolve(executable), ["--check-game", outfile], { encoding: "utf8", env: { ...process.env, TN_PLAYER_CROSSINGS: "1" } });
@@ -55,6 +65,7 @@ assert(line, run.stdout + run.stderr);
 const { crossed, ...got } = JSON.parse(line[1]);
 assert.deepEqual(got, {
   sums: [40000, 80000],
+  lookups: [20000, true, 7, true, 1, false],
   values: [4, true, true, 4],
   written: [10, 5],
   shortened: 1,
@@ -63,5 +74,5 @@ assert.deepEqual(got, {
   raw: 255,
   box: [24, 1],
 });
-assert(crossed < 50, `walking 20,000 vertices crossed to the engine ${crossed} times`);
-console.log(`PASS a vertex walk reads the attribute's array in JS (${crossed} crossings for 20,000 vertices)`);
+assert(crossed < 100, `walking 40,000 vertices crossed to the engine ${crossed} times`);
+console.log(`PASS a vertex walk reads the attribute's array in JS (${crossed} crossings for 40,000 vertices)`);

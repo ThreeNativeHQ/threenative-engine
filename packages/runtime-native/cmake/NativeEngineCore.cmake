@@ -194,6 +194,7 @@ endif()
 add_library(tn_engine_assets STATIC src/engine/assets/sha256.cpp src/engine/assets/package.cpp)
 tn_native_engine_target(tn_engine_assets)
 target_include_directories(tn_engine_assets PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(tn_engine_assets PUBLIC tn_engine_foundation)
 # The package's targetDecoders() reports the meshopt decoder only where it is compiled in.
 if(TARGET tn_engine_meshopt)
     target_link_libraries(tn_engine_assets PUBLIC tn_engine_meshopt)
