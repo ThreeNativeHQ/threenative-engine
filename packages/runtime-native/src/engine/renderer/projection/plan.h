@@ -713,7 +713,12 @@ inline Decision decide(Object3D& scene, int minMeshes = 200, bool skinnedVerdict
         for (Mesh* mesh : group.members)
             if (!materialClaimed.count(mesh) && !uniformClaimed(mesh)) predicted += 1;
     }
-    if (predicted > d.sourceRenderables * kWorthwhileDrawRatio) {
+    // The ratio is what core's mirror of the whole scene must save. The renderer (`drawnOnly`) builds no mirror and
+    // reads this for its rigs alone, so one group of them is worth its draw whatever the rest of the scene is.
+    const bool rigsBatch = drawnOnly && std::any_of(skinnedGroups.begin(), skinnedGroups.end(), [](const auto& group) {
+        return int(group.second.members.size()) >= kMinBatchMembers;
+    });
+    if (!rigsBatch && predicted > d.sourceRenderables * kWorthwhileDrawRatio) {
         d.reasonCode = "notWorthwhile";
         // declineCause: a mesh drawing alone whose content class has too few meshes in the scene is
         // held back by its geometry, one whose class has enough by its material or flags.

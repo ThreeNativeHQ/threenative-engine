@@ -350,6 +350,7 @@ export type { ISkyCaptureOptions } from "./render/sky-capture.js";
 /**
  * Register game-owned IComputeDriven objects with the shared compute lifetime.
  * @situation use IComputeDriven for a cloth, fluid, boid, or other GPU simulation
+ * @situation run a compute shader every frame
  * @situation run a cloth or fluid simulation with ordered GPU passes
  * @situation keep IComputeDriven kernels warm before the first visible frame
  * @constraint add the object through ctx.add so it attaches, dispatches, and releases with its scene
@@ -982,6 +983,10 @@ export type { GIMethod, IGIBudgetOptions, IGIBudgetReport } from "./render/gi-bu
  * own frame-rate-dependent work, and `TN_FRAME_BUDGET` reports the resolved target and its source
  * on every window.
  * @situation my game does frame-rate-dependent work and must not hardcode 60
+ * @situation cap the frame rate to save battery
+ * @situation limit the game to 30 or 60 fps
+ * @situation the device overheats, throttles or drains the battery
+ * @situation unlock the frame rate above 60 on a high refresh display
  * @constraint pass the measured display rate when you have one; without it the answer is the 60 fallback and says so
  * @example resolveTargetFps(config, getPlatform()).targetFps;
  */
@@ -1545,6 +1550,7 @@ export type { IVirtualShadowOptions, IVirtualShadowStats } from "./render/virtua
 /**
  * Attach hundreds of built objects to the scene in slices with an 8 ms default budget, presenting a frame between each.
  * @situation add hundreds of built objects to the scene without one multi-second frame
+ * @situation split work over several frames while adding objects
  * @situation stream a detail tier in behind a loading curtain without the page looking hung
  * @constraint the objects, and where each one goes, stay the game's; this decides only when each joins the graph
  * @constraint input order is the attach order and cannot be changed
@@ -1660,6 +1666,7 @@ export type {
 /**
  * Draw a dense, realistic meadow on the GPU: hundreds of thousands of blades in four draw calls
  * @situation realistic dense grass across a whole field or landscape
+ * @situation a realistic grass field with flowers and wind
  * @situation a first-person walk through tall wild grass, wildflowers and seed heads
  * @situation grass costs too many draw calls or too much CPU time
  * @situation GPU-driven grass with compute culling and indirect draws
@@ -1715,9 +1722,11 @@ export type { IScatterGroup, IScatterView, ScatterEmit } from "./gpu-scatter.js"
  * @situation scatter fallen logs, twigs and leaf litter on the forest floor
  * @situation stream instanced props around the player without one draw per prop
  * @situation place rocks, debris or plants on a heightfield with distance thinning and level of detail
+ * @situation small scattered objects or props cost too many draw calls
  * @constraint call `update(follow)` once per rendered frame
  * @constraint `place` runs once per candidate per tile build: return false for paths and clearings
  * @constraint rotating or scaling the field is not supported; translating it is
+ * @override mergeBelow: opaque tiles with fewer instances share one draw per part and level (default 128, 0 turns it off)
  * @requires npm i -D @threenative/procedural-environment for the bake these instances come from
  * @example
  * const floor = new ScatterField3D({ parts: [{ lods, material }], getHeight, density: 0.05, place });
@@ -1737,6 +1746,7 @@ export type {
  * Dispatch a game-owned particle surface and process function through a pooled system.
  * @situation emit sparks, smoke, or other transient effects
  * @situation update many small visual particles
+ * @situation too many particles drop the frame rate
  * @situation emit floating fireflies or drifting dust motes
  * @situation trail dust, exhaust, or spray behind a moving object
  * @situation emit cannon smoke and muzzle flash particles
@@ -1935,6 +1945,7 @@ export { applyTriplanarUvs } from "./look/environment-preset.js";
 /**
  * Pool travelling bullet-streak meshes for hitscan shots.
  * @situation show where a hitscan round went
+ * @situation pool bullets instead of creating a mesh for each shot
  * @situation show each round a weapon fires, one tracer per trigger press
  * @situation draw incoming fire without spawning projectiles
  * @constraint the surface comes from the game; pooling, travel, and fading belong to the engine
@@ -2137,6 +2148,7 @@ export type {
 /**
  * Raycast the game scene using the framework's picker.
  * @situation select an object under the pointer
+ * @situation raycast against a large scene every frame is slow
  * @situation interact with the first collider or mesh hit
  * @situation find which target a shot hit, so the struck target can score and react
  * @supersedes new Raycaster(

@@ -49,7 +49,7 @@ export const {
 } = globalThis.tsl;
 export const {
   oneMinus, screenCoordinate, normalGeometry, tangentGeometry, positionViewDirection, dFdx, dFdy, lengthSq,
-  normalLocal, tangentLocal, positionPrevious,
+  normalLocal, tangentLocal, positionPrevious, positionView, bumpMap, normalMap,
   atan, mod, fwidth, saturation, mat2, hash, time, deltaTime, transformDirection, normalWorldGeometry,
   getViewPosition, frameGroup, renderGroup, objectGroup, transformNormalToView, property, varyingProperty,
 } = globalThis.tsl;
@@ -140,7 +140,6 @@ export const shadowPositionWorld = unsupportedExport("shadowPositionWorld");
 export const element = unsupportedExport("element");
 export const instancedBufferAttribute = unsupportedExport("instancedBufferAttribute");
 export const instancedDynamicBufferAttribute = unsupportedExport("instancedDynamicBufferAttribute");
-export const positionView = unsupportedExport("positionView");
 export const transformNormal = unsupportedExport("transformNormal");
 // Core's rough diffuse lighting model reads these on three's renderer only; the engine shades roughDiffuse in C++.
 // biome-ignore lint/style/useNamingConvention: the name is three/tsl's export, which core imports.

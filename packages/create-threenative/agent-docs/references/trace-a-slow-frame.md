@@ -64,6 +64,12 @@ Read it in this order, because each line rules out a whole class of fix:
 5. **Top self time.** The functions. This is the answer; everything above it narrows which answer
    is plausible.
 
+Engine functions print their C++ names, such as `tn::engine::Renderer::render()`. The names ship in
+`@threenative/runtime-native` and apply only when the page runs that exact engine build. When the
+summary warns `TN_TRACE_ENGINE_UNNAMED`, run the trace from the game root and rebuild the page. To
+read the TypeScript behind a `@threenative/core` function, open the `source` path of its
+`engine_search_capabilities` row.
+
 Only then open the raw trace file, and only if the summary points somewhere specific.
 
 ## Go deeper with the `threenative-devtools` MCP server

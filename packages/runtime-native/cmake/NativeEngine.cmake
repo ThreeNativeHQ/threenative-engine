@@ -197,6 +197,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_traa_history_swap=traa_history_swap
         native_engine_traa_history_swap_is_bit_identical=traa_history_swap_is_bit_identical
         native_engine_traa_ghosting=traa_ghosting
+        native_engine_traa_mover_over_thin_line=traa_mover_over_thin_line
         native_engine_traa_camera_pan=traa_camera_pan
         native_engine_traa_rejection=traa_rejection
         native_engine_traa_receding_mover=traa_receding_mover
@@ -432,6 +433,9 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_camera_cull_keeps_bundle=camera_cull_keeps_bundle
         native_engine_skinned_batched_vs_unbatched=skinned_crowd
         native_engine_skinned_decline_cadence=skinned_decline_cadence
+        native_engine_skinned_crowd_beside_exact_draws=skinned_crowd_beside_exact_draws
+        native_engine_empty_instanced_sets_are_not_projected=empty_instanced_sets_are_not_projected
+        native_engine_hidden_precache_visits_what_it_compiles=hidden_precache_visits_what_it_compiles
         native_engine_skinned_projecting_cadence=skinned_projecting_cadence
         native_engine_skinned_normalized_weights=skinned_normalized_weights
         native_engine_normal_map_tilt=normal_map_tilt

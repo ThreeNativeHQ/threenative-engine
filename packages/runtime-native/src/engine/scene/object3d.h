@@ -295,6 +295,14 @@ public:
     [[nodiscard]] uint64_t id() const { return id_; }
     [[nodiscard]] static uint64_t hierarchyVersion();
     /** Bumps only on hierarchy mutations involving a Bone, SkinnedMesh, or direct child of one. */
+    /** What a subtree says about its rigs. A skeleton is named by its pose counter, which its bones share. */
+    struct RigProbe {
+        std::vector<const void*> held;                      // live skeletons with a bone here
+        std::vector<std::pair<const void*, uint32_t>> worn;  // per skinned mesh here: its skeleton, and every mesh that wears it
+    };
+    virtual void probeRig(RigProbe&) const {}
+    /** Moves whenever a mesh takes or drops a skeleton. */
+    static void markSkeletonWorn();
     [[nodiscard]] static uint64_t skinnedHierarchyVersion();
     /** Where `hierarchyVersion()` lives, so a back end (Wasm) reads it in place instead of asking. */
     [[nodiscard]] static const uint64_t* hierarchyVersionAddress();
@@ -458,8 +466,8 @@ public:
     /**
      * core's per-frame MatrixWorldPass (packages/core/src/matrix-world.ts), natively: three's walk, except that
      * with `prune` a hidden node composes only itself and its subtree waits for the first frame it shows
-     * (forced then if it was skipped dirty). A hidden node with a Bone under it is walked whole, since a visible
-     * SkinnedMesh draws with those matrices. A frozen root (`isStatic` with matrixWorldAutoUpdate off) is a leaf in
+     * (forced then if it was skipped dirty). A hidden node with a Bone under it is walked whole while a SkinnedMesh
+     * outside it wears that skeleton, since it draws with those matrices. A frozen root (`isStatic` with matrixWorldAutoUpdate off) is a leaf in
      * either mode: markStatic composed its subtree and a re-arm composes it again. Answers the nodes visited.
      */
     uint32_t updateMatrixWorldVisible(bool force, bool prune);
@@ -505,7 +513,8 @@ public:
     bool matrixWorldNeedsUpdate = false;
 private:
     bool worldStale_ = false;  // hidden and skipped by the pruned walk: recompose it and force its subtree when shown
-    int8_t holdsBones_ = -1;   // a Bone anywhere under this node: -1 not yet asked (a rig is built whole)
+    bool drawsElsewhere_ = false;  // a mesh outside this subtree wears a skeleton with a bone in it
+    uint64_t riggedAsOf_ = 0;      // the skinned-hierarchy and skeleton revisions `drawsElsewhere_` was asked at
     bool batchHidden_ = false;  // drawn inside core's AutoBatch merge; never copied, never seen by the game
     int renderOrder_ = 0;
     Layers layers_;
@@ -520,6 +529,8 @@ private:
     uint32_t directSkinnedChildren_ = 0;
     void adjustSkinnedSubtree(int32_t delta);
     static void markSkinnedHierarchy();
+    /** Whether the hidden subtree here must still compose: a mesh outside it can draw with a bone inside it. */
+    [[nodiscard]] bool posesMeshElsewhere();
     // The walk's step at this node: -1 when its subtree waits, else the force its children take.
     int visitMatrixWorldVisible(bool force, bool prune);
     void own(Object3D& child);

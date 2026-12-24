@@ -194,6 +194,7 @@ endif()
 add_library(tn_engine_assets STATIC src/engine/assets/sha256.cpp src/engine/assets/package.cpp)
 tn_native_engine_target(tn_engine_assets)
 target_include_directories(tn_engine_assets PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(tn_engine_assets PUBLIC tn_engine_foundation)
 # The package's targetDecoders() reports the meshopt decoder only where it is compiled in.
 if(TARGET tn_engine_meshopt)
     target_link_libraries(tn_engine_assets PUBLIC tn_engine_meshopt)
@@ -436,6 +437,9 @@ tn_native_engine_test(tn-native-engine-frame-gate-test tests/native-engine/frame
     native_engine_frame_gate_debug_reasons=debug_reasons_follow_gate
     native_engine_frame_gate_late_signal=late_signal_draws_every_frame
     native_engine_frame_gate_steady_late_signal=steady_late_signal_draws_every_frame
+    native_engine_frame_gate_fast_loop=fast_loop_with_late_signal_draws_every_frame
+    native_engine_frame_gate_wandering=fast_loop_with_wandering_signal_draws_every_frame
+    native_engine_frame_gate_busy=fast_loop_on_a_busy_gpu_stays_bounded
     native_engine_frame_gate_growing_backlog=growing_backlog_is_declined
     native_engine_frame_gate_gpu_behind=gpu_behind_is_declined
     native_engine_frame_gate_unthrottled=unthrottled_loop_stays_bounded)
@@ -630,6 +634,8 @@ tn_native_engine_test(tn-native-engine-abi-test tests/native-engine/abi_test.cpp
     native_engine_abi_material_alpha_hash=material_alpha_hash
     native_engine_abi_material_uuid=material_uuid
     native_engine_abi_matrix_walk_count=matrix_walk_count
+    native_engine_abi_instanced_matrix_read=instanced_matrix_read
+    native_engine_abi_hidden_rig_waits=hidden_rig_waits
     native_engine_abi_sphere_bounds=sphere_bounds
     native_engine_abi_static_watch=static_watch
     native_engine_abi_geometry_index_null=geometry_index_null
@@ -1321,7 +1327,9 @@ if(EMSCRIPTEN)
             COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/web-host-abi.mjs
             VERBATIM)
     endif()
-    target_link_options(tn-native-engine-web PRIVATE -Oz --no-entry -sMODULARIZE=1 -sEXPORT_ES6=1
+    # `--emit-symbol-map` writes `<module>.symbols`, the C++ name of each function index. The module itself
+    # carries no names, so without the map a browser profile reads `wasm-function[1234]`.
+    target_link_options(tn-native-engine-web PRIVATE -Oz --no-entry --emit-symbol-map -sMODULARIZE=1 -sEXPORT_ES6=1
         # The whole 32-bit address space: a game the size of Midway (161 MB of GLBs, decoded on the
         # engine side) ran past emscripten's 2 GB default maximum and failed with std::bad_alloc.
         # `worker`: a game can run in a worker on an OffscreenCanvas (PRD-752); without it the glue

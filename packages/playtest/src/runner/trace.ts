@@ -1,5 +1,6 @@
 import { PlaytestCliUsageError } from "./config.js";
 import { softwareAdapterName } from "./browser.js";
+import { isUnnamedEngineFrame, wasmFrameName, type WasmNames } from "./wasmSymbols.js";
 
 /**
  * `threenative-playtest trace` — record a Chrome performance trace of a running game and say
@@ -98,6 +99,8 @@ export interface ITraceRunContext {
   readonly seconds: number;
   readonly url: string;
   readonly virtualDisplay: boolean;
+  /** C++ names of the engine functions, for the modules whose installed build matches the page. */
+  readonly wasmNames?: WasmNames;
 }
 
 export interface IRafStats {
@@ -361,7 +364,8 @@ function summarise(input: ISummariseInput): ITraceSummary {
     .sort((left, right) => right[1] - left[1] || (left[0] < right[0] ? -1 : 1))
     .slice(0, input.options.topFunctions)
     .map(([key, selfUs]) => {
-      const [name = "(anonymous)", site = ""] = key.split("\u0000");
+      const [frame = "(anonymous)", site = ""] = key.split("\u0000");
+      const name = wasmFrameName(frame, site, run.wasmNames);
       return { name, percent: totalUs === 0 ? 0 : (selfUs / totalUs) * 100, selfMs: selfUs / MICROSECONDS_PER_MS, site };
     });
   const mainBusyUs = input.frameThread === undefined ? undefined : input.busyByThread.get(input.frameThread);
@@ -384,7 +388,7 @@ function summarise(input: ISummariseInput): ITraceSummary {
       worstMs: [...input.stalls].sort((left, right) => right - left).slice(0, 8).map((value) => value / MICROSECONDS_PER_MS),
     },
     url: run.url,
-    warnings: warningsFor(run),
+    warnings: warningsFor(run, top),
   };
   return summary;
 }
@@ -456,8 +460,13 @@ function blockersFor(input: ISummariseInput, sampledUs: number): readonly ITrace
   return blockers;
 }
 
-function warningsFor(run: ITraceRunContext): readonly string[] {
+function warningsFor(run: ITraceRunContext, top: readonly ITraceFunctionSelfTime[]): readonly string[] {
   const warnings: string[] = [];
+  if (top.some(({ name, site }) => isUnnamedEngineFrame(name, site))) {
+    warnings.push(
+      "TN_TRACE_ENGINE_UNNAMED: some engine functions read `wasm-function[n]`. Names need the page to run the engine that @threenative/runtime-native installs under the current directory: run the trace from the game's root, update that package, and rebuild the page.",
+    );
+  }
   const control = run.presentationControl;
   if (control !== undefined) {
     const nominalIntervalMs = 1_000 / 60;

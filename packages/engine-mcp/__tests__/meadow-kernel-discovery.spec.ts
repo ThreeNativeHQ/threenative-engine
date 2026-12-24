@@ -1,5 +1,5 @@
 // The 0.3.44 cohort added the GPU meadow (PRD-1031), C++ kernels (PRD-1029) and cross-platform
-// physics determinism (PRD-1030) and crowd posing (#1002). A game brief names the field or the slow loop, not the class.
+// physics determinism (PRD-1030), crowd posing (#1002) and merged scatter tiles (#1009). A game brief names the field or the slow loop, not the class.
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { searchCapabilities } from "../src/index.js";
@@ -24,6 +24,13 @@ describe("0.3.44 capability discovery", () => {
     "wheat field",
   ])("reaches the GPU meadow from %j", (situation) => {
     expect(top(situation).some((s) => s === "meadowGrass" || s === "MeadowGrass3D")).toBe(true);
+  });
+
+  it("puts the realistic meadow ahead of the field class its words happen to spell", () => {
+    const ranked = top("realistic grass field with flowers and wind", 5);
+    expect(["meadowGrass", "MeadowGrass3D"]).toContain(ranked[0]);
+    expect(top("GrassField3D", 1)).toEqual(["GrassField3D"]);
+    expect(top("grass field", 1)).toEqual(["GrassField3D"]);
   });
 
   it.each(["hedge", "autumn trees", "draw many trees with real leaves cheaply"])(
@@ -64,5 +71,12 @@ describe("0.3.44 capability discovery", () => {
     "update many AnimationMixers in one call",
   ])("reaches the crowd pose call from %j", (situation) => {
     expect(top(situation)).toContain("poseMixers");
+  });
+
+  it.each([
+    "too many draw calls from small scattered objects",
+    "scatter small rocks and debris over the ground",
+  ])("reaches the merged scatter tiles from %j", (situation) => {
+    expect(top(situation, 1)).toEqual(["ScatterField3D"]);
   });
 });

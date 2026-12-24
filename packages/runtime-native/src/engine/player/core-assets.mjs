@@ -88,7 +88,7 @@ export function createAssetLoader(options = {}) {
       startup: globalThis.__TN_STARTUP_READY__ !== true } : undefined;
     const child = (stage, startMs, endMs) => traceAssetSpan({ endMs, kind, path, stage, startMs,
       ...(trace.startup ? { parent: trace.id } : {}) });
-    const result = Promise.resolve().then(() => {
+    const result = Promise.resolve(globalThis.__tnTurn?.()).then(() => {
       const [record, via] = read(kind, path);
       if (kind === "model") {
         modelDecode.parses++;
