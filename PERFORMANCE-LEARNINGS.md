@@ -1598,6 +1598,25 @@ no COOP/COEP); that lane is open.
   - A rate below the cap does not show which side is the limit. Read GPU time, main-thread time and the GPU clock together.
   - A new Wasm build with an old cached loader falls back to three.js in silence. Refuse a measurement whose page reports `TN_ENGINE_FALLBACK`.
 
+### 2026-12-24 — Native V8 calls: handle slots, flat ray hits, one call per crowd ground snap — KEEP
+
+- Setup: StressLab with stress, systems and extended on, uncapped, 1280x720 on private Xvfb displays. Both builds run at the same moment, and each number is the median of the paired differences in main-thread CPU. Host load was 29-50, so there is no FPS claim here. Real-display FPS is unverified.
+- KEEP, cheap calls (`js/v8_engine.cpp`, `adapters/v8/`, `engine/abi/abi.cpp`, `physics/native_bindings.cpp`): host handles sit in an intrusive table instead of two hash sets, number reads make no handle, ray hits cross as flat records, and a call lends its argument list. CPU `-7.8%`, instructions `-9.4%` (4 pairs). The light scene is flat, `-0.8%` (5 pairs).
+- KEEP, leak fix (`V8Game::safePoint`): the player did not end the host frame, so each host handle stayed a GC root. 42,049 were live after 150 ticks in the test scene, now 0. In a 4 minute StressLab run the old build peaked at `1,477 MB` RSS, the new one at `979-997 MB`.
+- KEEP, `GroundSnap.applyAll`: one call grounds the crowd on the job pool, bit-identical to one call per character. A further `-7.0%` CPU (3 complete pairs), calls `3,381 -> 2,667` a frame. The game must call it. Total CPU of the workers was not measured. Under 16 characters it runs serially.
+- REJECT, billboards in one call: `billboardFace` is `0.14%` of the thread.
+- REJECT, caching `paused` and `timeScale` in JS: 720 reads a frame at about 137 ns is about `0.4%` of the frame.
+- KEEP, the animation batch on the job pool (`TickBatch::run`): stride rates in order, mixer steps on the workers, events afterwards in the order of the rigs. 120 rigs: `0.87 -> 0.60 ms` a tick (median of eight reports, one process that switched arms every 10 batches, load 60). Too small to see in the paired whole-frame runs (`-0.6%`). It needs a batch: `GroundSnap.apply` in a per-character loop flushes one rig at a time.
+- OPEN, draw planning on the render thread. A prototype ran `renderDeferred` in the render-thread job and made the game wait at its first conflicting engine write. Five complete StressLab pairs, one binary, on against off: main-thread CPU `-14.9%`, render thread CPU `1.2 -> 6.8 ms`. Not shipped, for two reasons:
+  - Little frame time gained: the game waits for the plan at `setMatrixAt`. In the last pair the game and render wall time went only from `30.2` to `30.1 ms`. The next step is to let `setMatrixAt` run beside the plan, which moves the first wait from about `4 ms` to about `18 ms` into the frame.
+  - No thread-safety proof: ThreadSanitizer was not run, and script writes to a raw `attribute.array` cross no fence.
+- REJECT, workers inside the plan: each draw's uniform block packed on the job pool. The main draws' packing is `0.17 ms` for 201 draws, `0.16 ms` pooled. The shadow draws' goes from `0.01` to `0.02 ms`. Reverted.
+- Lessons:
+  - Run both builds at the same moment on a busy host. Runs one after the other moved more than the effect.
+  - Measure the overlap window to the first conflicting write, not to the first call. Counting every call gave `0.3 ms` and a wrong REJECT; the first conflict is at about `4 ms`.
+  - Time a section before you move it to the pool. A guess of 5 us per uniform block was 0.9 us.
+  - `perf record --user-callchains` takes call stacks where `perf_event_paranoid` is 2 and plain `--call-graph` is refused.
+
 ### 2026-12-23 — ScriptW WasmGC on heavy game logic: about equal to V8, and slowed by its own array checks (CLOSED: V8 parity)
 
 - Question: PR 990 compared `logic-sim.ts` (8 systems, 1,500 agents) only as a native program. Here the same source runs as WasmGC, `release: true` (wasm-opt -O2), Node 24.22, one pinned core, host load 26 to 43, same checksum in every arm. Best of 6: V8 `3.12 ms`, WasmGC `3.22 ms` per tick. WasmGC wins grid (2.1x), inventory (1.4x), steering (1.15x) and loses paths (0.53x), terrain (0.66x), combat (0.72x), projectiles (0.78x). A build without `release` read slower: do not measure one.

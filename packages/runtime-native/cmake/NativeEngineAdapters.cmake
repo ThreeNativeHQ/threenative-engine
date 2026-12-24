@@ -174,6 +174,15 @@ if(TN_ENABLE_NATIVE_PHYSICS AND TARGET threenative-native-physics)
     target_compile_definitions(tn-native-engine-player-v8 PRIVATE TN_PLAYER_NATIVE_PHYSICS=1)
 endif()
 tn_adapter_v8_executable(tn-native-engine-player-v8)
+# The player's own V8 handle table, on the contract test the legacy host runs.
+if(NOT TN_PS4)
+    add_executable(tn-native-engine-player-handle-test EXCLUDE_FROM_ALL tests/handle_lifetime_test.cpp src/js/engine_factory.cpp)
+    target_compile_definitions(tn-native-engine-player-handle-test PRIVATE MYSTRAL_JS_V8=1)
+    target_link_libraries(tn-native-engine-player-handle-test PRIVATE tn_player_v8_services)
+    tn_adapter_v8_executable(tn-native-engine-player-handle-test)
+    add_test(NAME native_engine_player_handle_lifetime COMMAND tn-native-engine-player-handle-test v8)
+    set_tests_properties(native_engine_player_handle_lifetime PROPERTIES LABELS "native-engine")
+endif()
 # Both tests run the host's node against the player binary; on PS4 the target is a cross-compiled
 # archive, so there is nothing here to run.
 if(TN_NODE_EXECUTABLE AND NOT TN_PS4)
@@ -441,6 +450,13 @@ if(TN_NODE_EXECUTABLE)
         COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-crossing-budget.mjs
             $<TARGET_FILE:tn-native-engine-player-v8>)
     set_tests_properties(native_engine_player_crossing_budget PROPERTIES LABELS "native-engine" TIMEOUT 300)
+    # The JS handles host bindings make end with the frame: none is a garbage collection root after it.
+    if(TN_ENABLE_NATIVE_PHYSICS)
+        add_test(NAME native_engine_player_handles
+            COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-handles.mjs
+                $<TARGET_FILE:tn-native-engine-player-v8>)
+        set_tests_properties(native_engine_player_handles PROPERTIES LABELS "native-engine" TIMEOUT 180)
+    endif()
     # PRD-573 v1.11 step 3: core's projection with the host seam against core's JS mirror (`renderer.projection: "js"`),
     # both drawn by the player into a render target and compared pixel by pixel, and their draw lists on the player's frame.
     add_test(NAME native_engine_player_host_projection

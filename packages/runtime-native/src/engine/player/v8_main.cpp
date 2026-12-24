@@ -269,6 +269,7 @@ class V8Game {
     /** Wrappers the adapter's safe points have looked at, and how many are alive (TN_PLAYER_CROSSINGS reports both). */
     uint64_t collectVisits() const { return adapter_ ? adapter_->collectVisits() : 0; }
     uint64_t liveWrappers() const { return adapter_ ? adapter_->liveWrappers() : 0; }
+    uint64_t liveHandles() const { return services_ ? services_->outstandingHandleCount() : 0; }
     /** Tells the game's page whether its window is hidden, as a browser sets `document.hidden` (PRD-906). */
     void setVisibility(bool hidden);
     /** The code a game passed to `process.exit`, or -1 while it asked for none. */
@@ -2364,6 +2365,10 @@ void V8Game::safePoint() {
     // PRD-986: run V8's foreground tasks (the scavenge job, incremental marking steps and finalization) here,
     // between frames, then the microtasks. Unpumped, V8 collects only when an allocation fails: inside a frame.
     services_->processMicrotasks();
+    // The host bindings (physics, audio, canvas) make handles that live until the frame ends: end it here. Kept,
+    // each one is a GC root: StressLab held 1.3 million after 100 frames. The pair leaves V8 marked busy.
+    services_->clearFrameHandles();
+    services_->beginFrame();
     adapter_->collect();
 }
 
@@ -2666,6 +2671,7 @@ int main(int argc, char** argv) {
             {"total", json::Value::makeNumber(double(tn::abi::crossings()))},
             {"collectVisits", json::Value::makeNumber(double(game.collectVisits()))},
             {"liveWrappers", json::Value::makeNumber(double(game.liveWrappers()))},
+            {"liveHandles", json::Value::makeNumber(double(game.liveHandles()))},
             {"names", json::Value::makeObject(std::move(names))}})).c_str());
         std::fflush(stdout);
     }

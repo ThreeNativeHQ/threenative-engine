@@ -1,4 +1,5 @@
 #include "adapters/v8/adapter.h"
+#include "adapters/v8/math_bridge.h"
 #include "check.h"
 #include "engine/abi/abi_internal.h"
 #include "engine/abi/bindings.h"
@@ -1822,6 +1823,24 @@ void jsMath() {
         const again = new CatmullRomCurve3([4, 5, 6, 7].map((i) => new Vector3(i, i, i)));
         `${kept} ${curve.points.map((p) => p.x).join()} ${ray.ray.origin.x} ${ray.ray.direction.z} ${other.ray.origin.x} ${again.points[3].x}`
     )JS") == "0,1,4,9 0,1,2,3 0.2 -1 7 7");
+    // A ray hit's vectors are JS's own objects. As views of engine memory each cost a handle, a claim and a weak
+    // reference: StressLab spent about a tenth of its main thread on them. A hit still names the scene's own object.
+    const uint64_t views = adapter.math()->liveViews();
+    const std::string hits = run(rt, adapter, R"JS(
+        const target = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial());
+        target.updateMatrixWorld(true);
+        const picker = new Raycaster(new Vector3(0.2, -0.3, 5), new Vector3(0, 0, -1));
+        const into = [];
+        let hits = [];
+        for (let i = 0; i < 50; i++) hits = picker.intersectObject(target, true);
+        picker.intersectObjects([target], true, into);
+        const [hit] = hits;
+        const plain = [hit.point, hit.face.normal, hit.normal, hit.barycoord].every((v) => Object.getPrototypeOf(v) === Vector3.prototype);
+        `${plain} ${Object.getPrototypeOf(hit.uv) === Vector2.prototype} ${hit.object === target} ${hit.point.toArray().map((v) => +v.toFixed(6))} ${hit.face.normal.toArray()} ${hit.uv.toArray().map((v) => +v.toFixed(6))} ${+hit.distance.toFixed(6)} ${into.length} ${into[0].point.equals(hit.point)}`
+    )JS");
+    if (hits != "true true true 0.2,-0.3,0.5 0,0,1 0.7,0.2 4.5 1 true") std::fprintf(stderr, "ray hits: %s\n", hits.c_str());
+    CHECK(hits == "true true true 0.2,-0.3,0.5 0,0,1 0.7,0.2 4.5 1 true");
+    CHECK(adapter.math()->liveViews() <= views + 4);  // the ray's own members at most, not one per hit
 }
 
 // A transform member is a view over the object's own memory (PRD-573 v1.11 step 4b): component writes

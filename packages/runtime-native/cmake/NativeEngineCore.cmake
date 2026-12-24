@@ -654,6 +654,7 @@ tn_native_engine_test(tn-native-engine-abi-test tests/native-engine/abi_test.cpp
     native_engine_abi_instanced_mesh_clone=instanced_mesh_clone
     native_engine_abi_instanced_lod_partial_partition=instanced_lod_partial_partition
     native_engine_abi_ground_snap_apply=ground_snap_apply
+    native_engine_abi_ground_snap_apply_all=ground_snap_apply_all
     native_engine_abi_billboard_face=billboard_face
     native_engine_abi_ground_snap_skips_unchanged_deferred_skeleton=ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes
     native_engine_abi_raycaster_flat_intersections=raycaster_flat_intersections_match_standard_without_handles)
@@ -1024,6 +1025,7 @@ endif()
 tn_native_engine_test(tn-native-engine-animation-tick-batch-test tests/native-engine/animation/tick_batch_test.cpp
     native_engine_animation_tick_batch=tick_batch
     native_engine_animation_pose_mixers=pose_mixers
+    native_engine_animation_tick_batch_parallel=tick_batch_parallel
     native_engine_animation_tick_micros_counted=animation_tick_micros_counted)
 # PRD-875 Phase 1: the counter's case drives the real `tn_anim_tick`, which lives in tn_engine_abi.
 target_link_libraries(tn-native-engine-animation-tick-batch-test PRIVATE tn_engine_animation tn_engine_abi)

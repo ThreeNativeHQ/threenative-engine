@@ -122,6 +122,12 @@ bool MathBridge::install(v8::Local<v8::Context> context, v8::Local<v8::Object> t
         !bridge->Get(context, literal(isolate_, "bytes")).ToLocal(&bytes) || !bytes->IsObject())
         return fail("the installer answered no views");
     link_.Reset(isolate_, link.As<v8::Function>());
+    for (std::size_t k = 0; k < vectors_.size(); ++k) {
+        v8::Local<v8::Value> cls;
+        if (!target->Get(context, literal(isolate_, k == 0 ? "Vector2" : "Vector3")).ToLocal(&cls) || !cls->IsFunction())
+            return fail("a vector class is missing");
+        vectors_[k].Reset(isolate_, cls.As<v8::Function>());
+    }
     tags_.fill(-1);
     const v8::Local<v8::Array> names = kinds.As<v8::Array>();
     for (uint32_t tag = 0; tag < names->Length() && tag < tags_.size(); ++tag) {
@@ -239,6 +245,15 @@ v8::MaybeLocal<v8::Value> MathBridge::view(tn_handle_t handle) {
     if (column == 2 || column == 3) pair(made, column, address);
     tn::abi::dropHandle(handle);
     return made;
+}
+
+v8::MaybeLocal<v8::Value> MathBridge::vector(const double* numbers, uint64_t count) {
+    if (!installed_ || (count != 2 && count != 3)) return {};
+    v8::Local<v8::Value> lanes[3];
+    for (uint64_t k = 0; k < count; ++k) lanes[k] = v8::Number::New(isolate_, numbers[k]);
+    v8::Local<v8::Object> made;
+    if (!vectors_[count - 2].Get(isolate_)->NewInstance(isolate_->GetCurrentContext(), int(count), lanes).ToLocal(&made)) return {};
+    return made.As<v8::Value>();
 }
 
 void MathBridge::drain() {

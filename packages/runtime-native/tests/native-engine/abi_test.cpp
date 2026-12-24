@@ -26,6 +26,7 @@
 #include "engine/scene/geometry.h"
 #include "engine/scene/geometries.h"
 #include "engine/scene/projected_cull.h"
+#include "engine/foundation/job_pool.h"
 #include "engine/scene/raycaster.h"
 #include "engine/renderer/lod/instanced_lod.h"
 #include "engine/renderer/lod/model_lod.h"
@@ -6337,6 +6338,101 @@ void sphere_bounds_build_keeps_gpu_skin_eligible() {
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 
+// A crowd grounded in one call answers and leaves exactly what one call per character does, bit for bit, and its poses
+// are measured on the job pool. A rider and its mount depend on each other, so they keep the caller's order.
+void ground_snap_apply_all() {
+    using tn::engine::Object3D;
+    constexpr int kRigs = 40;
+    Diag d;
+    tn_context_t* ctx = nullptr;
+    const tn_version_info_t own = tn_engine_version();
+    CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
+    struct Rig { tn_handle_t group{}, model{}, bones[2]{}; };
+    const auto make = [&](const char* type, tn_handle_t parent) {
+        tn_handle_t h{};
+        CHECK(tn_construct(ctx, type, nullptr, 0, &h, &d.value) == TN_OK);
+        if (tn::abi::objectOf(parent)) {
+            const tn_value_t child = ref(h);
+            tn_value_t out{};
+            CHECK(tn_invoke(parent, "add", &child, 1, &out, &d.value) == TN_OK);
+        }
+        return h;
+    };
+    const auto object = [](tn_handle_t h) { return static_cast<Object3D*>(tn::abi::objectOf(h)->ptr.get()); };
+    // Rig 1 rides rig 0 when `rider` is set.
+    const auto crowd = [&](bool rider) {
+        const tn_handle_t world = make("Group", {});
+        object(world)->position.set(0.5, 1.25, -2.0);
+        object(world)->rotation.set(0.1, 0.0, 0.2);
+        object(world)->scale.set(1.0, 1.2, 0.9);
+        std::vector<Rig> rigs(kRigs);
+        for (int i = 0; i < kRigs; ++i) {
+            Rig& rig = rigs[i];
+            rig.group = make("Group", rider && i == 1 ? rigs[0].bones[1] : world);
+            rig.model = make("Group", rig.group);
+            rig.bones[0] = make("Bone", rig.model);
+            rig.bones[1] = make("Bone", rig.bones[0]);
+            const tn_value_t bones[] = {ref(rig.bones[0]), ref(rig.bones[1])};
+            const double radii[] = {0.1 + i * 0.003, 0.2};
+            tn_value_t args[2]{}, out{};
+            args[0].kind = TN_VALUE_ARRAY; args[0].count = 2; args[0].values = bones;
+            args[1].kind = TN_VALUE_NUMBERS; args[1].count = 2; args[1].numbers = radii;
+            CHECK(tn_invoke(rig.model, "__tnSphereBoundsAttach", args, 2, &out, &d.value) == TN_OK);
+        }
+        return rigs;
+    };
+    for (const bool rider : {false, true}) {
+        const std::vector<Rig> one = crowd(rider), all = crowd(rider);
+        for (int frame = 0; frame < 4; ++frame) {
+            for (const auto* rigs : {&one, &all})
+                for (int i = 0; i < kRigs; ++i) {
+                    if (frame == 2 && i % 3 == 0) continue;  // a held pose answers from its cache
+                    object((*rigs)[i].group)->position.x = i * 0.7 + frame * 0.31;
+                    object((*rigs)[i].bones[0])->position.set(0.1 * i, 0.4 + 0.05 * frame, 0.03 * i);
+                    object((*rigs)[i].bones[0])->rotation.set(0.07 * i, 0.11 * frame, 0.05);
+                    object((*rigs)[i].bones[1])->position.set(0.0, -0.3 - 0.01 * i, 0.2);
+                }
+            const auto input = [&](int i) {
+                return std::array<double, 5>{0.25 * (i % 5), 1.0 / 60.0, i % 4 == 0 ? 0.5 : -1.0, i % 7 == 0 ? 0.0 : 1.0, -0.01 * i};
+            };
+            std::vector<double> expected, values;
+            std::vector<tn_value_t> models, groups;
+            for (int i = 0; i < kRigs; ++i) {
+                const auto v = input(i);
+                const tn_value_t args[] = {ref(one[i].group), num(v[0]), num(v[1]), num(v[2]), num(v[3]), num(v[4])};
+                tn_value_t out{};
+                CHECK(tn_invoke(one[i].model, "__tnGroundSnapApply", args, 6, &out, &d.value) == TN_OK);
+                expected.push_back(out.number);
+                values.insert(values.end(), v.begin(), v.end());
+                models.push_back(ref(all[i].model));
+                groups.push_back(ref(all[i].group));
+            }
+            tn_value_t args[3]{}, out{};
+            args[0].kind = args[1].kind = TN_VALUE_ARRAY;
+            args[0].count = args[1].count = kRigs;
+            args[0].values = models.data(); args[1].values = groups.data();
+            args[2].kind = TN_VALUE_NUMBERS; args[2].count = values.size(); args[2].numbers = values.data();
+            const uint64_t crossings = tn::abi::crossings(), items = tn::engine::JobPool::items();
+            CHECK(tn_invoke(all[0].model, "__tnGroundSnapApplyAll", args, 3, &out, &d.value) == TN_OK);
+            CHECK(tn::abi::crossings() - crossings == 1);
+            CHECK(tn::engine::JobPool::items() - items == (rider ? 0u : 5u));
+            CHECK(out.kind == TN_VALUE_NUMBERS && out.count == kRigs);
+            CHECK(std::memcmp(out.numbers, expected.data(), kRigs * sizeof(double)) == 0);
+            for (int i = 0; i < kRigs; ++i) {
+                CHECK(std::memcmp(&object(one[i].group)->position, &object(all[i].group)->position, 3 * sizeof(double)) == 0);
+                for (const auto [a, b] : {std::pair{one[i].group, all[i].group}, std::pair{one[i].bones[1], all[i].bones[1]}}) {
+                    object(a)->updateWorldMatrix(true, false, false);
+                    object(b)->updateWorldMatrix(true, false, false);
+                    CHECK(object(a)->matrixWorld.elements == object(b)->matrixWorld.elements);
+                }
+            }
+            args[1].count = kRigs - 1;
+            CHECK(tn_invoke(all[0].model, "__tnGroundSnapApplyAll", args, 3, &out, &d.value) != TN_OK);
+        }
+    }
+    CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
+}
+
 void post_copy_unwrap_and_smaa_direct_input() {
     namespace g = tn::engine::shader::graph;
     using tn::abi::TslArg;
@@ -6536,5 +6632,5 @@ TN_TEST_MAIN({"scriptw", scriptw}, {"tsl_texture_level_argument", tsl_texture_le
              {"projected_cull_multiple_views", projected_cull_multiple_views},
              {"bounds_in_view", bounds_in_view}, {"projected_cull_held_restore", projected_cull_held_restore},
              {"instanced_mesh_clone", instanced_mesh_clone}, {"object3d_clone_cameras_points_sprite_lod", object3d_clone_cameras_points_sprite_lod}, {"instanced_lod_partial_partition", instanced_lod_partial_partition},
-             {"ground_snap_apply", ground_snap_apply},
+             {"ground_snap_apply", ground_snap_apply}, {"ground_snap_apply_all", ground_snap_apply_all},
              {"billboard_face", billboard_face}, {"ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes", ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes}, {"ground_snap_animated_bones_single_pass", ground_snap_animated_bones_single_pass}, {"instanced_lod_store_version_and_lease", instanced_lod_store_version_and_lease}, {"raycaster_flat_intersections_match_standard_without_handles", raycaster_flat_intersections_match_standard_without_handles}, {"dotted_bindings_roundtrip", dotted_bindings_roundtrip})

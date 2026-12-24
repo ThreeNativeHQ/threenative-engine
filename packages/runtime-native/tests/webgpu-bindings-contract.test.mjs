@@ -401,7 +401,7 @@ test("descriptor snapshot ownership is explicit for V8, QuickJS, and JSC", () =>
   const jsc = read("src/js/jsc_engine.mm");
   const nativeControl = read("tests/webgpu_bindings_reentrancy_test.cpp");
 
-  assert.match(v8, /void releasePropertyInfo\([\s\S]*frameHandles_\.erase/u);
+  assert.match(v8, /void releasePropertyInfo\([^}]*untrackHandle/u);
   assert.match(quickjs, /void releasePropertyInfo\([\s\S]*JS_FreeValue/u);
   assert.match(jsc, /info\.value\s*=\s*\{\(void\*\)value, context_\};[\s\S]*JSValueProtect/u);
   assert.match(jsc, /void releasePropertyInfo\([\s\S]*JSValueUnprotect/u);

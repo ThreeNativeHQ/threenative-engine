@@ -140,17 +140,25 @@ struct tn_context : tn::binding::Store {
         it->second += delta;
         if (it->second == 0) ownCopies_.erase(it);
     }
-    void setOwner(const void* address, std::shared_ptr<void> ptr) {
-        auto& owner = owners_[address];
-        ownCopy(owner, -1);
-        ownCopy(ptr, +1);
-        owner = std::move(ptr);
+    static bool sameOwner(const std::shared_ptr<void>& a, const std::shared_ptr<void>& b) {
+        return !a.owner_before(b) && !b.owner_before(a);
     }
-    void dropOwner(const void* address) {
-        const auto it = owners_.find(address);
-        if (it == owners_.end()) return;
-        ownCopy(it->second, -1);
+    // A handle slot and the owner record almost always start and stop holding one object together, so both
+    // copies move in one ownCopies_ search.
+    void addCopies(const std::shared_ptr<void>& ptr) {
+        auto& owner = owners_[ptr.get()];
+        if (owner && sameOwner(owner, ptr)) return ownCopy(ptr, +1);
+        ownCopy(owner, -1);
+        owner = ptr;
+        ownCopy(ptr, +2);
+    }
+    void dropCopies(const std::shared_ptr<void>& ptr, bool withOwner) {
+        const auto it = withOwner ? owners_.find(ptr.get()) : owners_.end();
+        if (it == owners_.end()) return ownCopy(ptr, -1);
+        const bool same = sameOwner(it->second, ptr);
+        if (!same) ownCopy(it->second, -1);
         owners_.erase(it);
+        ownCopy(ptr, same ? -2 : -1);
     }
     // Registry entries live for the process. Keep the registry's key, never the caller's method buffer.
     const tn::binding::ClassBinding* lastClass = nullptr;
@@ -264,8 +272,7 @@ struct tn_context : tn::binding::Store {
         if (type == 0) return false;
         const tn::engine::Handle h = objects.allocate(type);
         if (values.size() <= h.index) values.resize(h.index + 1);
-        setOwner(ptr.get(), ptr);
-        ownCopy(ptr, +1);
+        addCopies(ptr);
         values[h.index] = tn::binding::Object{std::move(cls), std::move(ptr)};
         out = tn_handle_t{h.type, h.context, h.index, h.generation};
         if (primary) primary_[values[h.index].ptr.get()] = out;
@@ -394,11 +401,15 @@ tn_status_t tn_context_destroy(tn_context_t* context, tn_diagnostic_t* diagnosti
 
 uint16_t tn_type_id(const char* name) {
     if (!name) return 0;
-    const std::string_view wanted(name);
-    for (const TypeEntry& entry : kTypes) {
-        if (entry.name == wanted) return entry.id;
-    }
-    return 0;
+    // Asked for every handle the context mints, so it is a lookup and not a walk of the catalog.
+    static const auto* const ids = [] {
+        auto* map = new std::unordered_map<std::string_view, uint16_t>;
+        map->reserve(kTypeCount);
+        for (const TypeEntry& entry : kTypes) map->emplace(entry.name, entry.id);
+        return map;
+    }();
+    const auto found = ids->find(name);
+    return found == ids->end() ? 0 : found->second;
 }
 
 tn_status_t tn_object_create(tn_context_t* context, uint16_t type, tn_handle_t* out_object,
@@ -458,9 +469,8 @@ tn_status_t tn_object_release(tn_handle_t object, tn_diagnostic_t* diagnostic) {
                         for (const auto& [cls, other] : known->second) shared = shared || lives(other);
                     if (const auto primary = context->primary_.find(address); primary != context->primary_.end())
                         shared = shared || lives(primary->second);
-                    if (!shared) context->dropOwner(address);
+                    context->dropCopies(slot.ptr, !shared);
                 }
-                context->ownCopy(slot.ptr, -1);
                 slot = tn::binding::Object{};
             }
             return ok(diagnostic);
@@ -811,8 +821,7 @@ void dropHandle(tn_handle_t handle) {
     if (const auto known = context->identities_.find(address); known != context->identities_.end())
         for (const auto& [cls, other] : known->second) shared = shared || lives(other);
     if (const auto primary = context->primary_.find(address); primary != context->primary_.end()) shared = shared || lives(primary->second);
-    if (slot.ptr && !shared) context->dropOwner(address);
-    context->ownCopy(slot.ptr, -1);
+    if (slot.ptr) context->dropCopies(slot.ptr, !shared);
     slot = tn::binding::Object{};
 }
 
@@ -956,10 +965,14 @@ tn_status_t invokeMethod(tn_handle_t self, MethodSlot& slot, const std::string& 
         slot = {&binding, &m->second};
     }
     return guarded(diagnostic, [&]() -> tn_status_t {
+        // As tn_invoke: a callback can re-enter, so lend the capacity and keep each call's values local.
         tn::binding::Args in;
+        in.swap(context->scratchArgs);
         if (!toBinding(context, args, count, in)) return report(diagnostic, TN_ERROR_INVALID_ARGUMENT, 0, "TN_ABI_VALUE: bad value kind");
         numberArguments(in);
         fromBinding(context, self, (*slot.method)(object->ptr.get(), in, *context), result);
+        in.clear();
+        in.swap(context->scratchArgs);
         return ok(diagnostic);
     });
 }
