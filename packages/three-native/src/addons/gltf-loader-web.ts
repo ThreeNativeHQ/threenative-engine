@@ -273,6 +273,43 @@ function associate(json: IGltfJson, scene: object, into: IEngineParser["associat
   for (const [i, mesh] of meshes.entries()) into.set(mesh, expected[i] as never);
 }
 
+interface IExtrasNode {
+  readonly children?: readonly number[];
+  readonly extras?: object;
+  readonly mesh?: number;
+}
+
+/**
+ * Copies `extras` of nodes and meshes to `userData`, as three's GLTFLoader does. The engine scene
+ * holds a node's own primitives before its child nodes, so the last children match by place.
+ */
+function assignExtras(data: ArrayBuffer | string, scenes: readonly object[]): void {
+  const json = readGltf(data).json as unknown as {
+    readonly meshes?: readonly { readonly extras?: object }[];
+    readonly nodes?: readonly IExtrasNode[];
+    readonly scenes?: readonly { readonly extras?: object; readonly nodes?: readonly number[] }[];
+  };
+  const { meshes = [], nodes = [] } = json;
+  if (![...meshes, ...nodes, ...(json.scenes ?? [])].some(({ extras }) => extras)) return;
+  type Target = { readonly children: readonly Target[]; readonly userData: object };
+  const visit = (object: Target, own: object | undefined, children: readonly number[] = []) => {
+    if (own !== undefined) Object.assign(object.userData, own);
+    const first = object.children.length - children.length;
+    if (first < 0) return;
+    children.forEach((at, place) => {
+      const def = nodes[at];
+      const child = object.children[first + place];
+      if (def === undefined || child === undefined) return;
+      const mesh = def.mesh === undefined ? undefined : meshes[def.mesh]?.extras;
+      visit(child, mesh || def.extras ? { ...mesh, ...def.extras } : undefined, def.children);
+    });
+  };
+  scenes.forEach((scene, at) => {
+    const def = json.scenes?.[at];
+    visit(scene as Target, def?.extras, def?.nodes);
+  });
+}
+
 /** Builds the registered plugins over the file's parser; any plugin but the one hosted is refused by name. */
 function hostPlugins(
   factories: readonly PluginFactory[],
@@ -421,6 +458,7 @@ export class GLTFLoader {
           nativeImageUris: indexedImages.map((uri) => (uri === undefined ? undefined : path + uri)),
           userData: {},
         };
+        assignExtras(data, model.scenes);
         if (hosted !== undefined) {
           associate(hosted.parser.json, model.scene, hosted.parser.associations);
           for (const plugin of hosted.plugins) await plugin.afterRoot?.(result);

@@ -5193,6 +5193,40 @@
     {
       "aliases": [],
       "constraints": [
+        "add it with `ctx.add`: it dispatches and culls itself every rendered frame, with no `update` call",
+        "WebGPU only, on the browser and the native host",
+        "the plants are fixed once built; a plant that moves or falls is its own mesh",
+        "the ground shade reaches what samples `groundShade(xz)`; the leaves cast into no engine shadow map"
+      ],
+      "example": "import { meadowFoliage } from \"@threenative/procedural-environment/meadow\";\nconst look = meadowFoliage({ plants: [shrub.scene], sun });\nconst bushes = ctx.add(new LeafFoliage3D({ look, placements: [{ plant: 0, x: 3, y: 0, z: -4 }] }));\nctx.add(new MeadowGrass3D({ look: meadowGrass({ sun, shade: (xz) => bushes.groundShade(xz, 1) }), getHeight, bounds }));",
+      "importPath": "@threenative/core",
+      "kind": "class",
+      "overrides": [
+        "leafPixels, shade; `clock` pins the sway; the look's own options change every plant"
+      ],
+      "package": "@threenative/core",
+      "members": [
+        "options.look: IFoliageLook",
+        "options.placements: readonly IFoliagePlacement[]",
+        "options.leafPixels?: number",
+        "options.shade?: { readonly x: number; readonly z: number; readonly size: number; readonly resolution?: number; }",
+        "look: IFoliageLook",
+        "groundShade(xz: Kernel, level?: number): Kernel",
+        "detach(): void"
+      ],
+      "signature": "export class LeafFoliage3D extends GpuScatter { … }",
+      "situations": [
+        "many bushes, shrubs or trees with real leaves, close up and out to the horizon",
+        "a tree line, hedge or undergrowth that costs too many draw calls or triangles",
+        "tree and bush shade on grass and ground without a shadow map"
+      ],
+      "summary": "Draw bushes and trees leaf by leaf on the GPU: thousands of plants in four draw calls",
+      "supersedes": [],
+      "symbol": "LeafFoliage3D"
+    },
+    {
+      "aliases": [],
+      "constraints": [
         "results are written to each item's own index and never appended, so a positional lookup finds the same asset on every load",
         "the first rejection rejects the call and no lane starts a load it had not begun"
       ],
@@ -5310,6 +5344,45 @@
       "summary": "Walk the scene graph's world matrices each frame without recursing into a hidden subtree. On by default as `renderer.matrixWorld: \"visible\"`. three's `updateMatrixWorld` recurses into every child whatever its `visible` flag, so a hidden LOD body, a merged stand-in and a parked model cost a world-matrix multiply each while nothing under them can draw. This pass mirrors three exactly for every visible node and defers a hidden node's subtree until the frame it shows again. A class that overrides `updateMatrixWorld` (`SkinnedMesh`, `Camera`) runs its own, and a hidden node that holds bones is walked, so no skeleton or view matrix goes stale.",
       "supersedes": [],
       "symbol": "MatrixWorldPass"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "add it with `ctx.add`: it dispatches and culls itself every rendered frame, with no `update` call",
+        "WebGPU only, on the browser and the native host; `GrassField3D` is the choice for a WebGL2 fallback",
+        "`getHeight` is sampled once over `bounds`; call `resample()` after the ground moves",
+        "the look comes from the game or from `meadowGrass()` in `@threenative/procedural-environment/meadow`"
+      ],
+      "example": "import { meadowGrass } from \"@threenative/procedural-environment/meadow\";\nconst bounds = { minX: -200, minZ: -200, maxX: 200, maxZ: 200 };\nctx.add(new MeadowGrass3D({ look: meadowGrass({ sun }), getHeight: height, bounds }));",
+      "importPath": "@threenative/core",
+      "kind": "class",
+      "overrides": [
+        "density, fullDensityRadius, drawDistance, heightSampleSpacing; `clock` pins the wind; the look's own options change every plant"
+      ],
+      "package": "@threenative/core",
+      "members": [
+        "options.look: IGrassLook",
+        "options.getHeight: (x: number, z: number) => number",
+        "options.getDensity?: (x: number, z: number, height: number) => number",
+        "options.bounds: IGrassFieldBounds",
+        "options.heightSampleSpacing?: number",
+        "options.density?: number",
+        "options.fullDensityRadius?: number",
+        "options.drawDistance?: number",
+        "look: IGrassLook",
+        "bounds: IGrassFieldBounds",
+        "resample(): void"
+      ],
+      "signature": "export class MeadowGrass3D extends GpuScatter { … }",
+      "situations": [
+        "realistic dense grass across a whole field or landscape",
+        "a first-person walk through tall wild grass, wildflowers and seed heads",
+        "grass costs too many draw calls or too much CPU time",
+        "GPU-driven grass with compute culling and indirect draws"
+      ],
+      "summary": "Draw a dense, realistic meadow on the GPU: hundreds of thousands of blades in four draw calls",
+      "supersedes": [],
+      "symbol": "MeadowGrass3D"
     },
     {
       "aliases": [],
@@ -16941,6 +17014,39 @@
     {
       "aliases": [],
       "constraints": [
+        "metres, +Y up, the root at the origin; a plant is 45,000 to 105,000 triangles, so lower `fullness` or draw it with `LeafFoliage3D` when many stand",
+        "a `bare` plant has no leaf slot and `meadowFoliage` refuses it",
+        "keep the vertex order: `reorder`, `weld` and `simplify` break the leaf list `LeafFoliage3D` reads"
+      ],
+      "example": "await bakeMeadowPlant({ module: \"meadow-field-oak\", fullness: 0.6, out: \"assets/meadow\" });",
+      "importPath": "@threenative/procedural-environment",
+      "kind": "function",
+      "overrides": ["seed, scale, fullness, bare, accent, materials.leaf, materials.bark"],
+      "package": "@threenative/procedural-environment",
+      "requires": ["npm i -D @threenative/procedural-environment"],
+      "members": [
+        "options.module: string",
+        "options.out: string",
+        "options.seed?: number",
+        "options.scale?: number",
+        "options.accent?: string",
+        "options.fullness?: number",
+        "options.bare?: boolean",
+        "options.materials?: Readonly<Partial<Record<Slot, IProceduralMaterialOverride>>>"
+      ],
+      "signature": "export async function bakeMeadowPlant( options: IBakeMeadowPlantOptions, ): Promise<IEnvironmentBake[]> { … }",
+      "situations": [
+        "bake a realistic bush, shrub, thicket, bramble or hedge plant as a GLB with no leaf cards",
+        "bake a field oak or tall ash for a meadow, a hedgerow or a tree line",
+        "fill a meadow with GPU-drawn bushes: load the GLB and give it to `meadowFoliage` for `LeafFoliage3D`"
+      ],
+      "summary": "Bake a bush or tree whose every leaf is geometry: two shrubs, a bramble, a field oak and a tall ash.",
+      "supersedes": [],
+      "symbol": "bakeMeadowPlant"
+    },
+    {
+      "aliases": [],
+      "constraints": [
         "all pieces stand at y = 0; conveyor flow and signal faces point +Z",
         "active lights the emitter, receiver and socket indicators"
       ],
@@ -17405,6 +17511,110 @@
       "summary": "This package's bake catalog as a source of the shared Asset Library (`/__assets/` in a kit).",
       "supersedes": [],
       "symbol": "proceduralEnvironmentSource"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "`plants` are GLBs from `bakeMeadowPlant` or the shared library's `meadow-` models; a welded or simplified copy throws",
+        "load a GLB with its vertex order kept: `reorder` and `simplify` break the leaf list"
+      ],
+      "example": "import { LeafFoliage3D } from \"@threenative/core\";\nimport { meadowFoliage } from \"@threenative/procedural-environment/meadow\";\nconst look = meadowFoliage({ plants: [shrub.scene, oak.scene], sun });\nctx.add(new LeafFoliage3D({ look, placements: [{ plant: 0, x: 3, y: 0, z: -4 }] }));",
+      "importPath": "@threenative/procedural-environment/meadow",
+      "kind": "function",
+      "overrides": ["tint, wind (`surroundings.wind`), sun, sunColor, skyColor, finish, capacity"],
+      "package": "@threenative/procedural-environment",
+      "requires": ["npm i -D @threenative/procedural-environment"],
+      "members": [
+        "options.plants: readonly Object3D[]",
+        "options.surroundings?: MeadowSurroundings",
+        "options.tint?: Color",
+        "options.finish?: (color: Kernel, world: Kernel) => Kernel",
+        "options.capacity?: readonly [number, number, number]",
+        "options.sunDirection?: Vector3",
+        "options.sunColor?: Color",
+        "options.skyColor?: Color",
+        "options.sun?: DirectionalLight"
+      ],
+      "signature": "export function meadowFoliage(options: IMeadowFoliageOptions) { … }",
+      "situations": [
+        "realistic bushes, hedges or a tree line whose every leaf is geometry, with no leaf cards",
+        "shrubs and trees that stand in the same wind, light and shade as `meadowGrass`"
+      ],
+      "summary": "Realistic bushes and trees for `LeafFoliage3D`, read from `bakeMeadowPlant` GLBs: every leaf is real geometry with midrib and veins, light through it, shade inside the crown and wind.",
+      "supersedes": [],
+      "symbol": "meadowFoliage"
+    },
+    {
+      "aliases": [],
+      "constraints": [
+        "the browser and the native host need WebGPU; there is no WebGL fallback",
+        "blades take tree and bush shade from `shade`, not from the engine's shadow maps"
+      ],
+      "example": "import { MeadowGrass3D } from \"@threenative/core\";\nimport { meadowGrass } from \"@threenative/procedural-environment/meadow\";\nctx.add(new MeadowGrass3D({ look: meadowGrass({ sun }), getHeight: height, bounds }));",
+      "importPath": "@threenative/procedural-environment/meadow",
+      "kind": "function",
+      "overrides": [
+        "height, variety, flowers, tint, wind (`surroundings.wind`), sun, sunColor, skyColor, tall, shade, finish, capacity"
+      ],
+      "package": "@threenative/procedural-environment",
+      "requires": ["npm i -D @threenative/procedural-environment"],
+      "members": [
+        "options.surroundings?: MeadowSurroundings",
+        "options.height?: number",
+        "options.variety?: number",
+        "options.flowers?: number",
+        "options.tint?: Color",
+        "options.tall?: (xz: Kernel, noise: Kernel) => Kernel",
+        "options.shade?: (xz: Kernel) => Kernel",
+        "options.finish?: (color: Kernel, world: Kernel) => Kernel",
+        "options.capacity?: readonly [number, number, number, number]",
+        "options.sunDirection?: Vector3",
+        "options.sunColor?: Color",
+        "options.skyColor?: Color",
+        "options.sun?: DirectionalLight"
+      ],
+      "signature": "export function meadowGrass(options: IMeadowGrassOptions = { … }",
+      "situations": [
+        "realistic grass, a meadow or a field of tall grass that covers the whole ground",
+        "wild grass with seed heads and wildflowers that bends in the wind"
+      ],
+      "summary": "A realistic mixed meadow for `MeadowGrass3D`: eight kinds of plant in natural patches, with wind, light through the blades, seed heads and wildflowers.",
+      "supersedes": [],
+      "symbol": "meadowGrass"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const surroundings = new MeadowSurroundings({ sun });\nconst grass = meadowGrass({ surroundings });\nsurroundings.wind.z = 0.8; // a gale",
+      "importPath": "@threenative/procedural-environment/meadow",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/procedural-environment",
+      "requires": ["npm i -D @threenative/procedural-environment"],
+      "members": [
+        "light.sunDirection?: Vector3",
+        "light.sunColor?: Color",
+        "light.skyColor?: Color",
+        "light.sun?: DirectionalLight",
+        "wind: Vector4",
+        "sunDirection: Vector3",
+        "sunColor: Color",
+        "skyColor: Color",
+        "noise: DataTexture",
+        "nodes: { readonly wind: Kernel; readonly sunDirection: Kernel; readonly sunColor: Kernel; readonly skyColor: Kernel; }",
+        "update(): void",
+        "sample(xz: Kernel, scale: number, offset = 0): Kernel",
+        "gust(xz: Kernel, clock: Kernel): Kernel",
+        "lightColumns(eye: Kernel): Kernel"
+      ],
+      "signature": "export class MeadowSurroundings { … }",
+      "situations": [
+        "make grass, bushes and trees move in the same wind and share one sun and sky color",
+        "change wind strength or direction, sunset light or an overcast sky while the game runs"
+      ],
+      "summary": "One wind and one light for everything in a meadow; change a value at any time.",
+      "supersedes": [],
+      "symbol": "MeadowSurroundings"
     },
     {
       "aliases": [],
