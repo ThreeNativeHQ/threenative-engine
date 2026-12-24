@@ -256,7 +256,7 @@ export const MEADOW_STYLES = {
     browning: 0,
     dryness: -0.4,
     kinds: only("fine", "broad"),
-    colors: { short: "#5a7d2c", tall: "#4a6d24", drift: ["#ffffff", "#e6f5e0"] },
+    colors: { short: "#64783c", tall: "#566a32", drift: ["#fff8e8", "#e2f0e0"] },
   },
   savanna: {
     height: 1.45,
@@ -412,7 +412,7 @@ export function packFoliageStyle(style: IFoliageStyle, out: Float32Array, plant:
  */
 export const FOLIAGE_STYLES = {
   summer: {},
-  spring: { leaves: ["#4f7a22", "#8fb53a"], turned: 0, size: 0.8, gloss: 1.2 },
+  spring: { leaves: ["#4a6a28", "#84a046"], turned: 0, size: 0.8, gloss: 1.2 },
   autumn: {
     leaves: ["#7a3a14", "#c9822a"],
     turnedColor: "#d9b030",

@@ -13,6 +13,8 @@ export default defineGame<MeadowState>({
     back: { keys: ["KeyS", "ArrowDown"] },
     left: { keys: ["KeyA", "ArrowLeft"] },
     right: { keys: ["KeyD", "ArrowRight"] },
+    nextSeason: { keys: ["KeyR"] },
+    nextStyle: { keys: ["KeyE"] },
     run: { keys: ["ShiftLeft", "ShiftRight"] },
   },
   plugins: [playtest()],

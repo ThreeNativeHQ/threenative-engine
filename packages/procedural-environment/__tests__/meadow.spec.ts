@@ -138,10 +138,10 @@ describe("Meadow Kit", () => {
     expect(stock.made.bounds.min[1]).toBeGreaterThan(-0.3);
     expect(painted.made.bounds).toEqual(stock.made.bounds);
     const leaf = painted.doc.materials.find(({ name }: { name: string }) => name === "leaf");
-    const wanted = new Color("#c05020");
+    const wanted = new Color("#c05020").toArray();
     leaf.pbrMetallicRoughness.baseColorFactor
       .slice(0, 3)
-      .forEach((value: number, at: number) => expect(value).toBeCloseTo(wanted.toArray()[at], 3));
+      .forEach((value: number, at: number) => expect(value).toBeCloseTo(wanted[at] as number, 3));
     expect(bare.doc.meshes).toHaveLength(1);
     await expect(bake({ fullness: 0 })).rejects.toThrow("fullness must be between");
   });

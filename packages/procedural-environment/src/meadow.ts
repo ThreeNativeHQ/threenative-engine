@@ -630,12 +630,20 @@ export function meadowFoliage(options: IMeadowFoliageOptions) {
   const capacity = options.capacity ?? [80_000, 500_000, 1_300_000];
   const finish = options.finish ?? ((color: Kernel) => color);
   const plants = options.plants.map((plant) => ("model" in plant ? plant : { model: plant }));
-  const styles: IFoliageStyle[] = plants.map(({ style }) => ({ ...options.style, ...style }));
+  let styles: IFoliageStyle[] = plants.map(({ style }) => ({ ...options.style, ...style }));
   const rows = new StyleRows(plants.length * LEAF_STYLE.size);
-  const repack = (out: Float32Array): void =>
-    styles.forEach((style, at) => packFoliageStyle(style, out, at));
-  rows.write(repack);
+  rows.write((out) => styles.forEach((style, at) => packFoliageStyle(style, out, at)));
   let version = 0;
+  const put = (change: (style: IFoliageStyle) => IFoliageStyle, plant?: number): void => {
+    if (plant !== undefined && styles[plant] === undefined)
+      throw new Error(`meadowFoliage: there is no plant ${plant}; ${styles.length} are listed.`);
+    const next = styles.map((style, at) =>
+      plant === undefined || plant === at ? change(style) : style,
+    );
+    rows.write((out) => next.forEach((style, at) => packFoliageStyle(style, out, at)));
+    styles = next;
+    version += 1;
+  };
   const models = new Map<Object3D, IMeadowPrototype>();
   const prototypeOf = (model: Object3D): IMeadowPrototype => {
     const known = models.get(model) ?? readMeadowPlant(model);
@@ -760,22 +768,11 @@ export function meadowFoliage(options: IMeadowFoliageOptions) {
     },
     /** Lays `change` over every plant's style, or over one, live: one small buffer write. */
     set(change: IFoliageStyle, plant?: number): void {
-      if (plant !== undefined && styles[plant] === undefined)
-        throw new Error(
-          `meadowFoliage.set: there is no plant ${plant}; ${styles.length} are listed.`,
-        );
-      const before = [...styles];
-      styles.forEach((style, at) => {
-        if (plant === undefined || plant === at) styles[at] = { ...style, ...change };
-      });
-      try {
-        rows.write(repack);
-      } catch (error) {
-        styles.splice(0, styles.length, ...before);
-        rows.write(repack);
-        throw error;
-      }
-      version += 1;
+      put((style) => ({ ...style, ...change }), plant);
+    },
+    /** Drops the style in force of every plant, or of one, for another; live. */
+    restyle(next: IFoliageStyle, plant?: number): void {
+      put(() => next, plant);
     },
     prototypes: plants.map(({ model }) => prototypeOf(model)),
     leaves: capacity.map((most, level) => ({

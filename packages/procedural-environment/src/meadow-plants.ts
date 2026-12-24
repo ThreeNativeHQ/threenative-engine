@@ -410,7 +410,9 @@ function leafColor({ hue, openness }: ILeaf): XYZ {
   color = add(scaled(color, 1 - yellow), [0.17, 0.14, 0.035], yellow);
   const sky = clamp01(0.09 + 1.1 * clamp01(openness[0] + openness[2] * 0.5) ** 1.25);
   const shade = 1.25 * (0.4 + 0.6 * sky);
-  return [color[0] * 1.17 * shade, color[1] * 1.12 * shade, color[2] * 0.97 * shade];
+  // `meadowFoliage` also lights a leaf from behind; a plain PBR material does not, so it starts brighter.
+  const lift = shade * 1.9;
+  return [color[0] * 1.17 * lift, color[1] * 1.12 * lift, color[2] * 0.97 * lift];
 }
 
 function leafGeometry(leaves: readonly ILeaf[], scale: number): BufferGeometry {
