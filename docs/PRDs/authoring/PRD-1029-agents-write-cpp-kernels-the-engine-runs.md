@@ -127,6 +127,7 @@ gap, so a kernel that two games repeat becomes an engine built-in.
 - 2026-12-23 (Claude): Phase 2 text is written on the branch before the verdict, because the desktop is reserved for a release. It does not merge if AC-3 fails.
 - 2026-12-23 (João): the feature must work "smoothly cross platform". A target whose engine has no WebAssembly gets the same kernel converted to plain JavaScript (`binaryen`, installed by the game only for such a target) instead of a refused build.
 - 2026-12-23 (Claude): no 64-bit integers in exported functions (`TN_KERNEL_INT64`). The JavaScript form cannot pass them.
+- 2026-12-23 (Claude): the kernel plugin mounts itself in `worker.plugins` too. The cold agent of AC-5 found that a standard kit, which runs its game in a worker, could not build with a kernel.
 - 2026-12-23 (Claude): do not advertise the capability before the spike passes. A row for something that does not pay sends agents to the wrong layer.
 
 ## Execution Phases
