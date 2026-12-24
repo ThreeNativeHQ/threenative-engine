@@ -1,7 +1,7 @@
 // PRD-1029: a game imports its own C++ file and gets its functions and buffers. These run the real
 // compiler and a real Vite build, because the claim is that both agree with the generated module.
 import { spawnSync } from "node:child_process";
-import { mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import Module from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,7 +12,7 @@ import { linkConfigLoader } from "../../../test-support/config-loader.js";
 import { makeTempDir } from "../../../test-support/temp-dir.js";
 import { bundleNativeEngine } from "../../runtime-native/scripts/bundle-native-engine.mjs";
 import { assertNativeBundleCompatible } from "../src/build.js";
-import { createKernelPlugin } from "../src/kernels.js";
+import { compileKernel, createKernelPlugin } from "../src/kernels.js";
 
 const COMPILER = path.resolve("packages/create-threenative/node_modules/@yowasp");
 const CONVERTER = path.resolve("packages/create-threenative/node_modules/binaryen");
@@ -229,6 +229,28 @@ console.log(JSON.stringify([kernel.sum(3), kernel.values.length, kernel.grow(4),
     runInNewContext(await readFile(outfile, "utf8"), realm);
     expect(realm.atob).toBeUndefined();
     expect(realm.answer).toBe(12);
+  });
+
+  it("passes the starter's format check with the generated types of a long function", async () => {
+    const list = Array.from({ length: 9 }, (_, i) => `float parameter${i}`).join(", ");
+    const root = await game("");
+    await mkdir(path.join(root, "src"));
+    await copyFile(
+      "packages/create-threenative/template-assets/quality/biome.json",
+      path.join(root, "biome.json"),
+    );
+    await writeFile(
+      path.join(root, "src/long.cpp"),
+      `#include <tn_kernel.h>\nTN_EXPORT(float, first)(${list}) { return parameter0; }\n`,
+    );
+    await compileKernel(root, path.join(root, "src/long.cpp"));
+    await writeFile(path.join(root, "src/game.ts"), "export const ready = true;\n");
+    const check = spawnSync(path.resolve("node_modules/.bin/biome"), ["format", "src"], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    expect(check.stderr).not.toContain("long.cpp.d.ts");
+    expect(check.status).toBe(0);
   });
 
   // The example's benchmark compares these two arms, so they have to be the same work.
