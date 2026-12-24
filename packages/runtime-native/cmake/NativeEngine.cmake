@@ -370,6 +370,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_unchanged_frame_storage=unchanged_frame_storage
         native_engine_points_rewrite_keeps_one_buffer=points_rewrite_keeps_one_buffer
         native_engine_instance_upload_is_stable_across_a_camera_turn=instance_upload_is_stable_across_a_camera_turn
+        native_engine_instance_storage_grows_without_a_second_upload=instance_storage_grows_without_a_second_upload
         native_engine_instance_places_survive_a_draw_leaving_the_view=instance_places_survive_a_draw_leaving_the_view
         native_engine_static_instances_are_not_recopied=static_instances_are_not_recopied
         native_engine_frame_slab_is_per_program=frame_slab_is_per_program

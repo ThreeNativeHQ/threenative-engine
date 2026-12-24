@@ -5074,12 +5074,22 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         if (storage.data.empty() && !jointPrefix) continue;
         const uint64_t prefix = name == "boneMatrices" ? jointPrefix : 0;
         if (prefix + storage.data.size() * 4 > storage.capacity) {
-            gpu_.destroy(storage.buffer);
+            const Handle outgrown = storage.buffer;
             storage.capacity = std::max<uint64_t>((prefix + storage.data.size() * 4) * 2, 64 * 1024);
             jointBufferMoved = jointBufferMoved || (name == "boneMatrices" && jointPrefix);
             storage.buffer = gpu_.createBuffer(storage.capacity, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc);
-            storage.uploaded.clear();
-            storage.uploadedBuffer = Handle{};
+            // The GPU moves the bytes it holds to the larger buffer, so only the new ones cross to it: a crowd or a field
+            // that comes into view used to send every instance of the scene again in one frame.
+            const Handle& last = storage.uploadedBuffer;
+            const bool current = last.type == outgrown.type && last.context == outgrown.context &&
+                                 last.index == outgrown.index && last.generation == outgrown.generation;
+            if (current && storage.uploadedPrefix == prefix && gpu_.copyBuffer(outgrown, storage.buffer, prefix, storage.uploaded.size())) {
+                storage.uploadedBuffer = storage.buffer;
+            } else {
+                storage.uploaded.clear();
+                storage.uploadedBuffer = Handle{};
+            }
+            gpu_.destroy(outgrown);
             rebuildGroups();
         }
         if (storage.data.empty()) continue;

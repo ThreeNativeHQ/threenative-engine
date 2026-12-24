@@ -117,6 +117,8 @@ public:
 
     /** The queue copies the bytes before returning, so the caller's memory is free at once. */
     GpuStatus writeBuffer(Handle buffer, uint64_t offset, const void* data, uint64_t size);
+    /** Copies the same byte range from one buffer to another on the GPU, before any later write. False copies nothing. */
+    bool copyBuffer(Handle from, Handle to, uint64_t offset, uint64_t size);
     /** Bytes sent through queue writes so far; the geometry cache test bounds it. */
     uint64_t queueWriteBytes() const { return queueWriteBytes_; }
     // `borrowed`: the caller keeps `pixels` alive until the GPU thread's next wait(), so a posted write needs no copy.

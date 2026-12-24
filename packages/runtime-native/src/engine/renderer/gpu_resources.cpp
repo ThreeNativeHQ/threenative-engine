@@ -243,6 +243,25 @@ GpuStatus GpuResources::writeBuffer(Handle buffer, uint64_t offset, const void* 
     return GpuStatus::Ok;
 }
 
+bool GpuResources::copyBuffer(Handle from, Handle to, uint64_t offset, uint64_t size) {
+    GpuStatus status;
+    Record* source = record(from, kBuffer, status);
+    Record* target = record(to, kBuffer, status);
+    if (!source || !target || size == 0 || size % 4 != 0 || offset % 4 != 0) return false;
+    if (offset > source->size || size > source->size - offset || offset > target->size || size > target->size - offset) return false;
+    if (!(wgpuBufferGetUsage(source->buffer) & WGPUBufferUsage_CopySrc) ||
+        !(wgpuBufferGetUsage(target->buffer) & WGPUBufferUsage_CopyDst)) return false;
+    WGPUCommandEncoderDescriptor encoderDesc = {};
+    WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device_, &encoderDesc);
+    wgpuCommandEncoderCopyBufferToBuffer(encoder, source->buffer, offset, target->buffer, offset, size);
+    WGPUCommandBufferDescriptor commandDesc = {};
+    WGPUCommandBuffer commands = wgpuCommandEncoderFinish(encoder, &commandDesc);
+    wgpuCommandEncoderRelease(encoder);
+    submit(commands);
+    flushSubmits();  // the copy reaches the queue before the writes that follow it
+    return true;
+}
+
 GpuStatus GpuResources::writeTexture(Handle texture, const void* pixels, uint64_t size, bool borrowed) {
     GpuStatus status;
     Record* target = record(texture, kTexture, status);
