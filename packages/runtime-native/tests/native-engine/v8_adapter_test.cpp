@@ -2448,9 +2448,52 @@ void animationTick() {
     CHECK(result == "ok");
 }
 
+// core's `poseMixers` on the V8 player: one call steps every mixer, composes its bones and reports its events, and
+// a mixer that is not the engine's sends the whole crowd back to core unposed.
+void animationPose() {
+    Runtime& rt = runtime();
+    v8::Isolate::Scope isolateScope(rt.isolate);
+    Adapter adapter(rt.isolate, rt.context);
+    const std::string result = run(rt, adapter, R"JS(
+      (() => {
+        const check = (ok, name) => { if (!ok) throw Error(name); };
+        check(typeof __tnAnimationPose === 'function', 'installed');
+        const crowd = Array.from({ length: 6 }, (_, i) => {
+          const root = new Group(); const hip = new Bone(); hip.name = 'hip'; root.position.set(100 * i, 0, 0); root.add(hip);
+          const clip = new AnimationClip('walk', 1, [new VectorKeyframeTrack('hip.position', [0, 1], [0, 0, 0, 10, 0, 0])]);
+          const mixer = new AnimationMixer(root);
+          return { hip, mixer, action: mixer.clipAction(clip).play() };
+        });
+        const mixers = crowd.map((man) => man.mixer);
+        const x = (man) => man.hip.matrixWorld.elements[12];
+        crowd.forEach((man, i) => { man.action.time = 0.1 * i; });
+        check(__tnAnimationPose(mixers, 0) === true, 'answers true');
+        crowd.forEach((man, i) => check(Math.abs(x(man) - 101 * i) < 1e-4, 'posed ' + i + ' at ' + x(man)));
+        crowd[0].action.setLoop(LoopOnce, 1);
+        let finished = 0;
+        crowd[0].mixer.addEventListener('finished', () => { finished++; });
+        __tnAnimationPose(mixers, 2);
+        check(finished === 1, 'finished ' + finished);
+        crowd[1].action.time = 0.5;
+        const before = x(crowd[1]);
+        check(__tnAnimationPose([mixers[1], {}], 0) === false && x(crowd[1]) === before, 'leaves a foreign crowd alone');
+        check(__tnAnimationPose([], 0) === true, 'empty');
+        let refused = '';
+        try { __tnAnimationPose([crowd[0].hip], 0); } catch (e) { refused = e.message; }
+        check(refused.includes('TN_ANIM_MIXER_INVALID'), 'refuses an object that is no mixer: ' + refused);
+        refused = '';
+        try { __tnAnimationPose(mixers); } catch (e) { refused = e.message; }
+        check(refused.includes('TN_ANIM_ARGUMENT'), 'refuses a missing delta: ' + refused);
+        return 'ok';
+      })()
+    )JS");
+    if (result != "ok") std::fprintf(stderr, "animation pose: %s\n", result.c_str());
+    CHECK(result == "ok");
+}
+
 }  // namespace
 
-TN_TEST_MAIN({"animation_tick", animationTick}, {"gc_telemetry", gcTelemetry}, {"template_material", templateMaterial}, {"template_bounds", templateBounds}, {"template_ranges", templateRanges}, {"handles", handles}, {"fast_paths", fastPaths}, {"structure_stamp", structureStamp}, {"crossing_histogram", crossingHistogram}, {"collect_visits", collectVisits}, {"native_matrix_world", nativeMatrixWorld}, {"native_projection_report", nativeProjectionReport}, {"unsupported", unsupported}, {"gc_release", gcRelease},
+TN_TEST_MAIN({"animation_tick", animationTick}, {"animation_pose", animationPose}, {"gc_telemetry", gcTelemetry}, {"template_material", templateMaterial}, {"template_bounds", templateBounds}, {"template_ranges", templateRanges}, {"handles", handles}, {"fast_paths", fastPaths}, {"structure_stamp", structureStamp}, {"crossing_histogram", crossingHistogram}, {"collect_visits", collectVisits}, {"native_matrix_world", nativeMatrixWorld}, {"native_projection_report", nativeProjectionReport}, {"unsupported", unsupported}, {"gc_release", gcRelease},
              {"runtime_churn", runtimeChurn}, {"fog_node", fogNode}, {"node_material_fragment", nodeMaterialFragment},
              {"crossing_bench", crossingBench},
              {"scene", scene}, {"raycaster_lod", raycasterLOD}, {"object_raycast", objectRaycast},
