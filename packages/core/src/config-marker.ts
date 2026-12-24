@@ -24,7 +24,7 @@ export interface IThreeNativeInit {
 // No copyable standalone line here: an agent on a core-only install would paste it and carry on.
 // A one-file page reads its route in the guides.
 const FIX =
-  "Scaffold a project with `npm create threenative@latest my-game` (or `pnpm create threenative my-game`). An existing project needs threenative.config.ts at its root and threenative() (exported by the create-threenative package) first in the plugins of vite.config.ts, and a native build runs through `threenative build`. A one-file HTML page with no project and no npm install follows docs/guides/zero-build.md or docs/guides/no-build.md instead.";
+  "Scaffold a project with `npm create threenative@latest my-game` (or `pnpm create threenative my-game`). A project that only installed @threenative/core moves its game code into that new project's src/; do not wire it by hand. A generated project that lost its setup restores threenative.config.ts at its root and threenative() first in the plugins of vite.config.ts, and a native build runs through `threenative build`. A one-file HTML page with no project and no npm install follows docs/guides/zero-build.md or docs/guides/no-build.md instead.";
 
 /** Returns the page's init record, or throws `TN_CONFIG_MISSING` / `TN_CONFIG_INIT_INVALID` with the fix. */
 export function assertThreeNativeInit(): IThreeNativeInit {

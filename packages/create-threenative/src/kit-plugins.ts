@@ -4,9 +4,11 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { type IAssetLibraryOptions, createAssetLibraryPlugin } from "./asset-library/plugin.js";
+import { warnUiEntry } from "./build.js";
 import { loadConfig } from "./config.js";
 import { createEngineCatalogPlugin } from "./engine-catalog.js";
 import { createEngineFreshnessPlugin } from "./engine-freshness.js";
+import { assertScaffoldedGame } from "./index.js";
 import { createKernelPlugin } from "./kernels.js";
 import { createWebBrandPlugin } from "./web-brand.js";
 import { webRuntimeDecoders } from "./web-engine.js";
@@ -71,6 +73,24 @@ export function createAssetsWatchPlugin() {
   };
 }
 
+/**
+ * Stops a hand-wired project before any other plugin does work (`TN_SCAFFOLD_REQUIRED`), and warns
+ * about a HUD that native could not show (`TN_UI_ENTRY_MISSING`). Here and not in `threenative
+ * build` alone, because a game that runs plain `vite` never reaches that command.
+ */
+function scaffoldRequired() {
+  return {
+    name: "threenative-scaffold-required",
+    // Ahead of the brand plugin, whose config error would send a hand-wired project another way.
+    enforce: "pre" as const,
+    async config(user: { readonly root?: string }) {
+      const root = path.resolve(user.root ?? process.cwd());
+      await assertScaffoldedGame(root);
+      warnUiEntry(root, (await loadConfig(root)).ui.renderer);
+    },
+  };
+}
+
 /** Dev-server and build defaults every kit carried: a polling watch, and the worker page's twin. */
 function kitDefaults() {
   return {
@@ -109,7 +129,7 @@ function kitDefaults() {
 }
 
 /**
- * Every plugin a ThreeNative kit needs, in order: engine freshness, brand and web engine, the
+ * Every plugin a ThreeNative kit needs, in order: the scaffold check, engine freshness, brand and web engine, the
  * engine catalog, the C++ kernels, the Asset Library, the assets watch, and the dev-server defaults.
  *
  * @example
@@ -117,6 +137,7 @@ function kitDefaults() {
  */
 export function threenative(options: IThreeNativeKitOptions = {}) {
   return [
+    scaffoldRequired(),
     createEngineFreshnessPlugin(),
     createWebBrandPlugin(),
     createEngineCatalogPlugin(),
