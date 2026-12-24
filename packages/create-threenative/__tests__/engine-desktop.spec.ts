@@ -431,3 +431,30 @@ describe("packageEngineDesktop", () => {
     ).rejects.toThrow(/TN_UI_BUNDLE_MISSING/u);
   });
 });
+
+describe("a UI page with video or audio on a Linux desktop package", () => {
+  it.each([
+    ["title/film-0.m4s", true],
+    ["audio/shot.ogg", true],
+    ["logo.webp", false],
+  ])("carries the GStreamer plugins beside game.js for %s: %s", async (file, carries) => {
+    const root = await temp("threenative-gstreamer-");
+    await mkdir(path.join(root, "ui", path.dirname(file)), { recursive: true });
+    await writeFile(path.join(root, "ui/index.html"), "<!doctype html>");
+    await writeFile(path.join(root, "ui", file), "x");
+    await mkdir(path.join(root, "plugins"));
+    await writeFile(path.join(root, "plugins/libgstisomp4.so"), "plugin");
+    await writeFile(path.join(root, "player"), "player");
+    const output = path.join(root, "out");
+    await packageEngineDesktop(
+      { project: root, entry: "game.ts", player: path.join(root, "player"), ui: path.join(root, "ui"), output },
+      {
+        bundle: async ({ outfile }: { outfile: string }) => writeFile(outfile, ""),
+        cook: async () => {},
+        platform: "linux",
+        plugins: async () => path.join(root, "plugins"),
+      },
+    );
+    expect(existsSync(path.join(output, "gstreamer-1.0/libgstisomp4.so"))).toBe(carries);
+  });
+});
