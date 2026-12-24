@@ -69,7 +69,7 @@ describe("a game starts only when a supported route initialized it", () => {
 
   it("refuses the one-file route while Vite serves a project, and names the scaffold", () => {
     vi.stubGlobal("__TN_INIT__", { game: "one-file", route: "standalone" });
-    // Vitest sets `import.meta.env.DEV`, as a Vite dev server does. Only the page is missing.
+    // Vitest sets `import.meta.env.MODE`, as Vite does in dev and in a build. Only the page is missing.
     vi.stubGlobal("document", {});
     expect(() => assertThreeNativeInit()).toThrow(
       /^TN_SCAFFOLD_REQUIRED[\s\S]*npm create threenative@latest[\s\S]*zero-build\.md/u,
