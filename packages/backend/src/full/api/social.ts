@@ -44,6 +44,8 @@ export interface Friend {
   /** `pending`, `accepted` or `blocked`. */
   status: string;
   online: boolean;
+  /** Display name; missing when the host does not know it. */
+  name?: string;
 }
 
 /** A confirmed party revision (`mmo.social.PartyView`). */
@@ -108,6 +110,7 @@ function friendOf(entry: FriendEntryProto): Friend {
     characterId: entry.characterId,
     status: entry.status,
     online: entry.online,
+    name: entry.name || undefined,
   };
 }
 

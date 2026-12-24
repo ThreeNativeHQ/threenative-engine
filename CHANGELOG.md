@@ -11,6 +11,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Backend `@threenative/backend/full` adds `client.session()` (threenative-mmorpg PRD-132): one state
+  machine without a UI framework, from login to lobby, room, queue and match and back. It refreshes the
+  login, one tab at a time, reconnects a lost lobby, rejoins a running match after a page reload, limits
+  each step in time and drops late replies of an older login or match. New calls: `auth.guest`,
+  `auth.upgrade`, `auth.freshToken`, `profile`, `matches.list`, `matches.mine`, `leaderboards.get`,
+  `lobby.social` (friends), and rooms, quick play, join and picks on `lobby.matchmaking`.
+  `createBackendClient`, `BackendClient` and `BackendFullError` replace `createMmoClient`, `MmoClient`
+  and `MmoError`, which stay as deprecated aliases for one minor version. `createBackendClient` keeps
+  the login for all tabs by default. An HTTP call without a reply now fails with `timeout` after 10 s,
+  and `auth.logout()` also ends the refresh token on the server.
+
 - The Dev Dashboard has a Cloth section (Cloth Lab) for any rigged model in the project: pick the skinned
   mesh and the cloth bones, play a clip with the body really moving, tune every look-and-feel option of a
   skinned `SoftBody3D` against its engine default, and copy the settings as JSON for an agent or as a
@@ -124,6 +135,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- `@threenative/backend/full`'s `MmoError` is now a deprecated alias of the class `BackendFullError`
+  (threenative-mmorpg PRD-132). `instanceof` and `code` work as before, and `error.name` now reads
+  `BackendFullError`. `createMmoClient` is a deprecated alias too: its types are now
+  `BackendClientOptions` and `BackendClient`, and `storage` also takes `"shared"`, `"tab"` and
+  `"memory"`. Existing calls compile and behave as before.
 - `@threenative/backend/full`'s `interpolate` takes an optional third argument `tickMs`
   (leagueoflosers PRD-028), the server tick length for its 250 ms extrapolation cap. Existing
   two-argument calls keep the 20 Hz `TICK_MS` and behave as before.

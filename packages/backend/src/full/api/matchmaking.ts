@@ -10,9 +10,11 @@ import {
   toBinary,
 } from "@bufbuild/protobuf";
 import {
+  BalancesChangedSchema,
   DraftPickSchema,
   DraftStateSchema,
   DraftUtilitiesSchema,
+  JoinMatchSchema,
   LobbyChatMessageSchema,
   LobbyChatSchema,
   MatchCancelledSchema,
@@ -26,13 +28,24 @@ import {
   PartyLeaveSchema,
   PartyPromoteSchema,
   PartyStateSchema,
+  PickLockSchema,
+  PickStateSchema,
   PresenceChangedSchema,
   PresenceState,
   QueueJoinSchema,
   QueueLeaveSchema,
   QueueStatusSchema,
+  QuickPlaySchema,
   ReadyCheckSchema,
   ReadyReplySchema,
+  RoomCreateSchema,
+  RoomJoinSchema,
+  RoomKickSchema,
+  RoomLeaveSchema,
+  RoomSetSettingsSchema,
+  RoomSetTeamSchema,
+  RoomStartSchema,
+  RoomStateSchema,
 } from "../gen/matchmaking_pb.js";
 import { Emitter } from "./events.js";
 import { GAMEPLAY_CHANNEL, encodeFrame } from "./frame.js";
@@ -59,6 +72,8 @@ export interface LobbyPartyMember {
   userId: string;
   /** Login JWT `client_runtime`: `unity_pc`, `unity_mobile`, `tn_web` or `tn_desktop`. */
   clientRuntime: string;
+  /** Display name; missing until the lobby knows it. */
+  name?: string;
 }
 
 /** The caller's party; `members` is empty after a leave or kick. */
@@ -92,24 +107,80 @@ export interface DraftView {
   slots: DraftSeat[];
 }
 
+/** One member's locked values in a picks flow, by the key of the phase. */
+export interface PickSeat {
+  userId: string;
+  team: number;
+  picks: Record<string, string[]>;
+}
+
+/** A picks flow of the game's content, after every change. */
+export interface PickView {
+  matchId: string;
+  phase: string;
+  /** The player who picks next in a turns phase; empty otherwise. */
+  turnUserId: string;
+  deadlineUnixMs: number;
+  slots: PickSeat[];
+}
+
+export interface RoomSeat {
+  userId: string;
+  name: string;
+  clientRuntime: string;
+  team: number;
+  online: boolean;
+}
+
+/** A private room; `code` is empty after a leave or kick. */
+export interface RoomView {
+  code: string;
+  hostUserId: string;
+  mode: string;
+  region: string;
+  /** JSON object that merges over the settings of the mode. */
+  settingsJson: string;
+  members: RoomSeat[];
+  /** From the start until the server knows that the match ended. */
+  inMatch: boolean;
+}
+
+/** One way to reach a match server, by the lane name of `MATCH_PORTS`. */
+export interface MatchEndpoint {
+  lane: string;
+  endpoint: string;
+}
+
 /** Lobby chat scope: the caller's party or the draft's team (PRD-065). */
 export type LobbyChatScope = "party" | "draft";
 
 export interface MatchmakingEvents {
   presence: { userId: string; state: LobbyPresence };
   party: LobbyParty;
-  invited: { partyId: string; fromUserId: string };
+  invited: { partyId: string; fromUserId: string; fromName?: string };
   queue: QueueState;
   readyCheck: { matchId: string; deadlineUnixMs: number };
   /** The ready check or draft ended; `requeued` players are back at the front of the queue. */
   cancelled: { matchId: string; reason: string; requeued: boolean };
   draft: DraftView;
+  /** The picks flow of the match changed. */
+  picks: PickView;
+  /** The caller's private room changed. */
+  room: RoomView;
+  /** A settled match changed these balances; the amounts are the new totals. Best effort: `profile.get()` is the truth. */
+  balances: { matchId: string; balances: Record<string, number> };
   /** The draft locked: `manifest` is the signed `match_manifest` JWT (PRD-016). */
   matchReady: { matchId: string; manifest: string };
   /** The match server is up (PRD-016): connect to `endpoint` with `token`, the player's match JWT. Sent again after a lobby reconnect. */
-  matchServer: { matchId: string; endpoint: string; token: string };
+  matchServer: {
+    matchId: string;
+    endpoint: string;
+    token: string;
+    /** Every lane of the server; missing from an older host. */
+    endpoints?: MatchEndpoint[];
+  };
   /** A lobby chat line, fanned out to the party (`party`) or the draft's team (`draft`) (PRD-065). */
-  chat: { scope: string; fromUserId: string; text: string };
+  chat: { scope: string; fromUserId: string; text: string; fromName?: string };
   /** A refused request: `not_eligible`, `penalized`, `not_leader`, `not_found`, `invalid`, `taken`, `not_your_turn`, `busy`, `full`, `too_long`, `rate_limited`, `blocked` or `unavailable`. */
   error: { request: string; code: string };
 }
@@ -163,6 +234,53 @@ export class Matchmaking extends Emitter<MatchmakingEvents> {
     this.send("QueueLeave", QueueLeaveSchema, {});
   }
 
+  /** Joins the fullest running open match of the mode, or starts a new one. */
+  quickPlay(mode: string, region: string): void {
+    this.send("QuickPlay", QuickPlaySchema, { mode, region });
+  }
+
+  /** Joins one running open match, from `client.matches.list()` or a join link. */
+  joinMatch(matchId: string): void {
+    this.send("JoinMatch", JoinMatchSchema, { matchId });
+  }
+
+  createRoom(mode: string, region: string): void {
+    this.send("RoomCreate", RoomCreateSchema, { mode, region });
+  }
+
+  joinRoom(code: string): void {
+    this.send("RoomJoin", RoomJoinSchema, { code });
+  }
+
+  leaveRoom(): void {
+    this.send("RoomLeave", RoomLeaveSchema, {});
+  }
+
+  /** Changes the caller's team; the host can name another member. */
+  setRoomTeam(team: number, userId = ""): void {
+    this.send("RoomSetTeam", RoomSetTeamSchema, { team, targetUserId: userId });
+  }
+
+  /** Host only. */
+  setRoomSettings(settings: object): void {
+    this.send("RoomSetSettings", RoomSetSettingsSchema, { json: JSON.stringify(settings) });
+  }
+
+  /** Host only. */
+  kickFromRoom(userId: string): void {
+    this.send("RoomKick", RoomKickSchema, { target: userId });
+  }
+
+  /** Host only; again after a match for the rematch. */
+  startRoom(): void {
+    this.send("RoomStart", RoomStartSchema, {});
+  }
+
+  /** Locks the caller's values for one phase of a picks flow. */
+  lockPick(matchId: string, phase: string, values: string[]): void {
+    this.send("PickLock", PickLockSchema, { matchId, phase, values });
+  }
+
   /** Answers the ready check; a decline locks only this player out of the queue. */
   ready(matchId: string, accept: boolean): void {
     this.send("ReadyReply", ReadyReplySchema, { matchId, accept });
@@ -203,13 +321,18 @@ export class Matchmaking extends Emitter<MatchmakingEvents> {
           members: m.members.map((member) => ({
             userId: member.userId,
             clientRuntime: member.clientRuntime,
+            name: member.name || undefined,
           })),
         });
         return true;
       }
       case "PartyInvited": {
         const m = fromBinary(PartyInvitedSchema, payload);
-        this.emit("invited", { partyId: m.partyId, fromUserId: m.fromUserId });
+        this.emit("invited", {
+          partyId: m.partyId,
+          fromUserId: m.fromUserId,
+          fromName: m.fromName || undefined,
+        });
         return true;
       }
       case "QueueStatus": {
@@ -255,6 +378,50 @@ export class Matchmaking extends Emitter<MatchmakingEvents> {
         });
         return true;
       }
+      case "PickState": {
+        const m = fromBinary(PickStateSchema, payload);
+        this.emit("picks", {
+          matchId: m.matchId,
+          phase: m.phase,
+          turnUserId: m.turnUserId,
+          deadlineUnixMs: Number(m.deadlineUnixMs),
+          slots: m.slots.map((slot) => ({
+            userId: slot.userId,
+            team: slot.team,
+            picks: Object.fromEntries(slot.picks.map((pick) => [pick.key, pick.values])),
+          })),
+        });
+        return true;
+      }
+      case "RoomState": {
+        const m = fromBinary(RoomStateSchema, payload);
+        this.emit("room", {
+          code: m.code,
+          hostUserId: m.host,
+          mode: m.mode,
+          region: m.region,
+          settingsJson: m.settingsJson,
+          members: m.members.map((member) => ({
+            userId: member.userId,
+            name: member.name,
+            clientRuntime: member.clientRuntime,
+            team: member.team,
+            online: member.online,
+          })),
+          inMatch: m.inMatch,
+        });
+        return true;
+      }
+      case "BalancesChanged": {
+        const m = fromBinary(BalancesChangedSchema, payload);
+        this.emit("balances", {
+          matchId: m.matchId,
+          balances: Object.fromEntries(
+            Object.entries(m.balances).map(([id, amount]) => [id, Number(amount)]),
+          ),
+        });
+        return true;
+      }
       case "MatchReady": {
         const m = fromBinary(MatchReadySchema, payload);
         this.emit("matchReady", { matchId: m.matchId, manifest: m.manifest });
@@ -266,6 +433,10 @@ export class Matchmaking extends Emitter<MatchmakingEvents> {
           matchId: m.matchId,
           endpoint: m.endpoint,
           token: m.token,
+          endpoints:
+            m.endpoints.length === 0
+              ? undefined
+              : m.endpoints.map(({ lane, endpoint }) => ({ lane, endpoint })),
         });
         return true;
       }
@@ -275,6 +446,7 @@ export class Matchmaking extends Emitter<MatchmakingEvents> {
           scope: m.scope,
           fromUserId: m.fromUserId,
           text: m.text,
+          fromName: m.fromName || undefined,
         });
         return true;
       }

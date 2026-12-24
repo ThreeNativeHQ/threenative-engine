@@ -995,8 +995,13 @@
       "requires": ["npm i @threenative/backend"],
       "members": [
         "apiUrl: string",
-        "storage?: TokenStorage",
+        "storage: LoginStorage",
         "loginToken: string | null",
+        "async freshToken(): Promise<string | null>",
+        "refresh(): Promise<void>",
+        "onChanged(listener: () => void): () => void",
+        "async guest(clientRuntime?: ClientRuntime): Promise<void>",
+        "async upgrade(email: string, password: string): Promise<void>",
         "async register(email: string, password: string): Promise<{ userId: string }>",
         "async login(email: string, password: string, clientRuntime?: ClientRuntime): Promise<void>",
         "async loginFederated( provider: FederatedProvider, token: string, clientRuntime?: ClientRuntime, ): Promise<void>",
@@ -1017,6 +1022,32 @@
       "summary": "Player account on the full host: register, log in, verify email and manage the password.",
       "supersedes": [],
       "symbol": "Auth"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "if (error instanceof BackendFullError && error.code === \"TN_BACKEND_UNSUPPORTED\") showOfflineMode();",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "code: string",
+        "message: string",
+        "status?: number",
+        "retryAfterMs?: number",
+        "code: string",
+        "status: number | undefined",
+        "retryAfterMs: number | undefined"
+      ],
+      "signature": "export class BackendFullError extends Error { … }",
+      "situations": [
+        "handle a full-host failure, including TN_BACKEND_UNSUPPORTED on the light host"
+      ],
+      "summary": "The only error the SDK throws. `code` is from the server envelope when there is one.",
+      "supersedes": [],
+      "symbol": "BackendFullError"
     },
     {
       "aliases": [],
@@ -1168,6 +1199,29 @@
     {
       "aliases": [],
       "constraints": [],
+      "example": "const session = createBackendClient({ apiUrl, gatewayUrl }).session();",
+      "importPath": "@threenative/backend/full",
+      "kind": "function",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "options.apiUrl: string",
+        "options.gatewayUrl: string",
+        "options.storage?: LoginStorage",
+        "options.transport?: TransportMode"
+      ],
+      "signature": "export function createBackendClient(options: BackendClientOptions): BackendClient { … }",
+      "situations": [
+        "connect a game to the ThreeNative Backend full host for accounts, matches or world sessions"
+      ],
+      "summary": "Creates the full-host client: guest and email accounts, the session from login to match, rooms, quick play, the server list, leaderboards, and the characters and world of an MMO.",
+      "supersedes": [],
+      "symbol": "createBackendClient"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
       "example": "const client = createMmoClient({ apiUrl, gatewayUrl });",
       "importPath": "@threenative/backend/full",
       "kind": "function",
@@ -1177,14 +1231,12 @@
       "members": [
         "options.apiUrl: string",
         "options.gatewayUrl: string",
-        "options.storage?: TokenStorage",
+        "options.storage?: LoginStorage",
         "options.transport?: TransportMode"
       ],
-      "signature": "export function createMmoClient(options: MmoClientOptions): MmoClient { … }",
-      "situations": [
-        "connect a game to the ThreeNative Backend full host for accounts, characters and world sessions"
-      ],
-      "summary": "Creates the full-host client: account, characters, store, the joined world session and the lobby.",
+      "signature": "export function createMmoClient(options: BackendClientOptions): BackendClient { … }",
+      "situations": ["keep a game compiling that still imports the old name createMmoClient"],
+      "summary": "The old name of `createBackendClient`; without `storage` it keeps the login in memory only. @deprecated Use `createBackendClient`, which keeps the login after a reload by default.",
       "supersedes": [],
       "symbol": "createMmoClient"
     },
@@ -1315,6 +1367,26 @@
     {
       "aliases": [],
       "constraints": [],
+      "example": "const { entries, you } = await client.leaderboards.get(\"weekly_wins\");",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "apiUrl: string",
+        "auth: Auth",
+        "async get(id: string, week?: string): Promise<Leaderboard>"
+      ],
+      "signature": "export class Leaderboards { … }",
+      "situations": ["show a weekly or all-time leaderboard with the player's own rank"],
+      "summary": "Leaderboards of the game's content.",
+      "supersedes": [],
+      "symbol": "Leaderboards"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
       "example": "const lobby = await client.lobby(); lobby.matchmaking.queue(\"casual_5v5\", \"local\");",
       "importPath": "@threenative/backend/full",
       "kind": "class",
@@ -1326,8 +1398,10 @@
         "connection.send(channel: number, data: Uint8Array): boolean",
         "connection.poll(): INetworkPoll",
         "connection.close(): Promise<void>",
+        "userId: string",
         "matchmaking: Matchmaking",
         "chat: Chat",
+        "social: Social",
         "sessionId: string",
         "onDisconnected(listener: (reason: string | null) => void): () => void",
         "async close(): Promise<void>"
@@ -1399,6 +1473,29 @@
     {
       "aliases": [],
       "constraints": [],
+      "example": "const seat = await client.matches.mine();",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "apiUrl: string",
+        "auth: Auth",
+        "async list(filter: { mode?: string; region?: string } = {}): Promise<OpenMatch[]>",
+        "async mine(): Promise<MatchSeat | null>"
+      ],
+      "signature": "export class Matches { … }",
+      "situations": [
+        "show a server browser, or bring a player back to the running match after a page reload"
+      ],
+      "summary": "Running matches: the server list and the player's own match.",
+      "supersedes": [],
+      "symbol": "Matches"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
       "example": "lobby.matchmaking.on(\"matchServer\", ({ endpoint, token }) => join(endpoint, token));",
       "importPath": "@threenative/backend/full",
       "kind": "class",
@@ -1414,6 +1511,16 @@
         "promote(userId: string): void",
         "queue(mode: string, region: string): void",
         "leaveQueue(): void",
+        "quickPlay(mode: string, region: string): void",
+        "joinMatch(matchId: string): void",
+        "createRoom(mode: string, region: string): void",
+        "joinRoom(code: string): void",
+        "leaveRoom(): void",
+        "setRoomTeam(team: number, userId = \"\"): void",
+        "setRoomSettings(settings: object): void",
+        "kickFromRoom(userId: string): void",
+        "startRoom(): void",
+        "lockPick(matchId: string, phase: string, values: string[]): void",
         "ready(matchId: string, accept: boolean): void",
         "pick(matchId: string, hero: string): void",
         "utilities(matchId: string, utilities: string[]): void",
@@ -1429,26 +1536,15 @@
     {
       "aliases": [],
       "constraints": [],
-      "example": "if (error instanceof MmoError && error.code === \"TN_BACKEND_UNSUPPORTED\") showOfflineMode();",
+      "example": "if (error instanceof MmoError) showOfflineMode();",
       "importPath": "@threenative/backend/full",
-      "kind": "class",
+      "kind": "function",
       "overrides": [],
       "package": "@threenative/backend",
       "requires": ["npm i @threenative/backend"],
-      "members": [
-        "code: string",
-        "message: string",
-        "status?: number",
-        "retryAfterMs?: number",
-        "code: string",
-        "status: number | undefined",
-        "retryAfterMs: number | undefined"
-      ],
-      "signature": "export class MmoError extends Error { … }",
-      "situations": [
-        "handle a full-host failure, including TN_BACKEND_UNSUPPORTED on the light host"
-      ],
-      "summary": "The only error the SDK throws. `code` is from the server envelope when there is one.",
+      "signature": "MmoError = BackendFullError",
+      "situations": ["keep a game compiling that still imports the old name MmoError"],
+      "summary": "The old name of `BackendFullError`. @deprecated Use `BackendFullError`.",
       "supersedes": [],
       "symbol": "MmoError"
     },
@@ -1474,6 +1570,77 @@
       "summary": "Push devices and notification preferences on the full host.",
       "supersedes": [],
       "symbol": "Notifications"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "session.subscribe(() => render(session.getState())); await session.guest(\"tn_web\");",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "client.auth: Auth",
+        "client.characters: Characters",
+        "client.profile: Profile",
+        "client.matches: Matches",
+        "client.leaderboards: Leaderboards",
+        "client.notifications: Notifications",
+        "client.auction: Auction",
+        "client.store: Store",
+        "client.join(characterId: string, wait?: JoinWait): Promise<Session>",
+        "client.lobby(): Promise<Lobby>",
+        "client.session(): PlayerSession",
+        "getState: () => SessionState",
+        "subscribe: (listener: () => void) => (() => void)",
+        "async resume(): Promise<void>",
+        "guest(clientRuntime?: ClientRuntime): Promise<void>",
+        "loginWithEmail(email: string, password: string, clientRuntime?: ClientRuntime): Promise<void>",
+        "async signIn(action: () => Promise<unknown>): Promise<void>",
+        "async refreshProfile(): Promise<void>",
+        "logout(): void",
+        "close(): void",
+        "queue(mode: string, region: string): Promise<void>",
+        "leaveQueue(): Promise<void>",
+        "quickPlay(mode: string, region: string): void",
+        "joinMatch(matchId: string): void",
+        "createRoom(mode: string, region: string): Promise<void>",
+        "joinRoom(code: string): Promise<void>",
+        "leaveRoom(): Promise<void>",
+        "startRoom(): Promise<void>",
+        "ready(accept: boolean): void",
+        "pick(phase: string, values: string[]): void",
+        "matchEnded(code?: SessionErrorCode): void"
+      ],
+      "signature": "export class PlayerSession { … }",
+      "situations": [
+        "guest login, lobby, private room by code, quick play, matchmaking queue, rejoin after a page reload and rematch for an online session game"
+      ],
+      "summary": "A player's way from login to a match and back, as one state that a game reads with its own UI. No call rejects: read `getState().error`.",
+      "supersedes": [],
+      "symbol": "PlayerSession"
+    },
+    {
+      "aliases": [],
+      "constraints": [],
+      "example": "const { name, balances } = await client.profile.get();",
+      "importPath": "@threenative/backend/full",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/backend",
+      "requires": ["npm i @threenative/backend"],
+      "members": [
+        "apiUrl: string",
+        "auth: Auth",
+        "async get(): Promise<PlayerProfile>",
+        "async rename(name: string): Promise<PlayerProfile>"
+      ],
+      "signature": "export class Profile { … }",
+      "situations": ["show or rename the player and read coins or other balances"],
+      "summary": "The player's display name and balances on the full host.",
+      "supersedes": [],
+      "symbol": "Profile"
     },
     {
       "aliases": [],
