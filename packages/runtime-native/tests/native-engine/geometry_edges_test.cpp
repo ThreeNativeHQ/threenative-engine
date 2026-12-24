@@ -62,6 +62,24 @@ void normalized() {
     CHECK(copied->normalized && copied->raw(0) == 32768 && copied->raw(3) == 32768);
 }
 
+// The whole-attribute read answers what `getComponent` answers, for each array type and for a shortened count.
+void floatsMatchComponents() {
+    for (const Scalar scalar : {Scalar::F32, Scalar::F64, Scalar::I8, Scalar::U8, Scalar::I16, Scalar::U16, Scalar::I32, Scalar::U32})
+        for (const bool normalize : {false, true}) {
+            if (normalize && scalar == Scalar::F64) continue;  // refused when an attribute is made
+            for (const int size : {1, 2, 3, 4}) {
+                BufferAttribute attribute(scalar, 24, size, normalize);
+                const double values[] = {-128, 127, 0, 255, -32768, 32767, 65535, 1, -2147483648.0, 2147483647, 4294967295.0, 77};
+                for (uint64_t i = 0; i < 24; ++i) attribute.setRaw(i, values[i % 12]);
+                if (size == 4) attribute.setCount(5);
+                const std::vector<float> floats = attribute.toFloats();
+                CHECK(floats.size() == attribute.count() * uint64_t(size));
+                for (uint64_t i = 0; i < floats.size(); ++i)
+                    CHECK(floats[i] == static_cast<float>(attribute.getComponent(i / uint64_t(size), int(i % uint64_t(size)))));
+            }
+        }
+}
+
 // Past the end reads NaN (undefined in JS) and writes nothing; an index whose element would wrap
 // past 2^64 is out of range, not a wrapped-around element.
 void outOfRange() {
@@ -278,4 +296,4 @@ void mergeFrom() {
 }  // namespace
 
 TN_TEST_MAIN({"merge_from", mergeFrom}, {"reads_leave_writes", readsLeaveWrites}, {"float_items_match_elements", floatItemsMatchElements}, {"typed_items_match_elements", typedItemsMatchElements}, {"from_doubles_matches_set_raw", fromDoublesMatchesSetRaw}, {"js_numbers", jsNumbers}, {"typed_writes", typedWrites}, {"normalized", normalized},
-             {"out_of_range", outOfRange}, {"nan_bounds", nanBounds})
+             {"out_of_range", outOfRange}, {"floats_match_components", floatsMatchComponents}, {"nan_bounds", nanBounds})

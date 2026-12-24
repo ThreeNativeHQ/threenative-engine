@@ -261,6 +261,39 @@ double BufferAttribute::normalize(double value) const {
     }
 }
 
+// One loop per array type. An element at a time, a colour attribute of a large mesh validated and pulled its
+// store 4 times per vertex, and the first frame that drew such meshes waited 60 to 90 ms for it.
+template <typename T>
+static void dequantize(const std::byte* in, std::vector<float>& out, double scale) {
+    for (size_t i = 0; i < out.size(); ++i) {
+        T value;
+        std::memcpy(&value, in + i * sizeof(T), sizeof(T));
+        double number = static_cast<double>(value);
+        if (scale != 0) {
+            number /= scale;
+            if constexpr (std::is_signed_v<T>) number = std::max(number, -1.0);
+        }
+        out[i] = static_cast<float>(number);
+    }
+}
+
+std::vector<float> BufferAttribute::toFloats() const {
+    std::vector<float> out(count() * static_cast<uint64_t>(itemSize));
+    const std::byte* in = std::as_const(*store).data();
+    const auto scale = [this](double most) { return normalized ? most : 0.0; };
+    switch (store->scalar()) {
+        case Scalar::F32: dequantize<float>(in, out, 0); break;
+        case Scalar::F64: dequantize<double>(in, out, 0); break;
+        case Scalar::I8: dequantize<int8_t>(in, out, scale(127)); break;
+        case Scalar::U8: dequantize<uint8_t>(in, out, scale(255)); break;
+        case Scalar::I16: dequantize<int16_t>(in, out, scale(32767)); break;
+        case Scalar::U16: dequantize<uint16_t>(in, out, scale(65535)); break;
+        case Scalar::I32: dequantize<int32_t>(in, out, scale(2147483647)); break;
+        case Scalar::U32: dequantize<uint32_t>(in, out, scale(4294967295)); break;
+    }
+    return out;
+}
+
 // index * itemSize + component without wrapping: a caller-supplied index can be anything, and a
 // product that wrapped would land back inside the array.
 bool BufferAttribute::element(uint64_t index, int component, uint64_t& out) const {

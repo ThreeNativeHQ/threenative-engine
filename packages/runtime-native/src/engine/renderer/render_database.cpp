@@ -466,12 +466,8 @@ BufferStore* RenderDatabase::floatStore(const BufferAttribute& attribute) {
     Converted& copy = converted_[&attribute];
     const auto source = copy.source.lock();
     if (!copy.store || copy.version != attribute.version() || source != attribute.store) {
-        const uint64_t items = attribute.count() * static_cast<uint64_t>(attribute.itemSize);
-        std::vector<float> values;
-        values.reserve(items);
-        for (uint64_t i = 0; i < attribute.count(); ++i)
-            for (int c = 0; c < attribute.itemSize; ++c)
-                values.push_back(static_cast<float>(attribute.getComponent(i, c)));
+        const std::vector<float> values = attribute.toFloats();
+        const uint64_t items = values.size();
         // Written in place: records and draws hold this store's raw pointer until their geometry revision moves.
         if (!copy.store) copy.store = std::make_shared<BufferStore>(Scalar::F32, items);
         if (!copy.store->resize(items)) throw std::runtime_error("TN_NATIVE_CONVERTED_ATTRIBUTE_LEASED");
