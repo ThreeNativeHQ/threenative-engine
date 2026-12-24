@@ -1607,13 +1607,13 @@ no COOP/COEP); that lane is open.
 - REJECT, billboards in one call: `billboardFace` is `0.14%` of the thread.
 - REJECT, caching `paused` and `timeScale` in JS: 720 reads a frame at about 137 ns is about `0.4%` of the frame.
 - KEEP, the animation batch on the job pool (`TickBatch::run`): stride rates in order, mixer steps on the workers, events afterwards in the order of the rigs. 120 rigs: `0.87 -> 0.60 ms` a tick (median of eight reports, one process that switched arms every 10 batches, load 60). Too small to see in the paired whole-frame runs (`-0.6%`). It needs a batch: `GroundSnap.apply` in a per-character loop flushes one rig at a time.
-- REJECT, draw planning off the main thread, tried two ways:
-  - Overlap with the next frame: the plan reads live scene objects, so it can overlap only until the next frame touches the scene. That window is `0.24-0.35 ms`, against a plan of `9-14 ms` on this loaded host. The bar for this threading change is `1.5 ms`. More needs a scene snapshot.
-  - Workers inside the plan: each draw's uniform block packed on the job pool. The main draws' packing is `0.17 ms` for 201 draws, `0.16 ms` pooled. The shadow draws' goes from `0.01` to `0.02 ms`. Reverted.
-  - The plan is flat: `renderPrepared` is `12.9%` of the main thread and its largest single line `0.67%`. Fewer draws is the lever, not a thread.
+- OPEN, draw planning on the render thread. A prototype ran `renderDeferred` in the render-thread job and made the game wait at its first conflicting engine write. Five complete StressLab pairs, one binary, on against off: main-thread CPU `-14.9%`, render thread CPU `1.2 -> 6.8 ms`. Not shipped, for two reasons:
+  - Little frame time gained: the game waits for the plan at `setMatrixAt`. In the last pair the game and render wall time went only from `30.2` to `30.1 ms`. The next step is to let `setMatrixAt` run beside the plan, which moves the first wait from about `4 ms` to about `18 ms` into the frame.
+  - No thread-safety proof: ThreadSanitizer was not run, and script writes to a raw `attribute.array` cross no fence.
+- REJECT, workers inside the plan: each draw's uniform block packed on the job pool. The main draws' packing is `0.17 ms` for 201 draws, `0.16 ms` pooled. The shadow draws' goes from `0.01` to `0.02 ms`. Reverted.
 - Lessons:
   - Run both builds at the same moment on a busy host. Runs one after the other moved more than the effect.
-  - Measure the overlap window before you design a thread hand-off. The size of the work says nothing about how much of it can overlap.
+  - Measure the overlap window to the first conflicting write, not to the first call. Counting every call gave `0.3 ms` and a wrong REJECT; the first conflict is at about `4 ms`.
   - Time a section before you move it to the pool. A guess of 5 us per uniform block was 0.9 us.
   - `perf record --user-callchains` takes call stacks where `perf_event_paranoid` is 2 and plain `--call-graph` is refused.
 
