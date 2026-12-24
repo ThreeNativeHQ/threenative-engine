@@ -88,6 +88,7 @@ globalThis.tn.onFrame((frameMs) => {
   // Each voice reads its world matrix, so a catch-up frame pushes the poses once, not once per tick.
   if (soundsDue) audio.updateAudio();
   soundsDue = false;
+  turnTicks = TICKS_PER_PICTURE; // the next tick opens a turn, after the wait for the screen
 });
 
 // A person's input from the player's window (SDL through the legacy host's DOM translation), as the events
@@ -103,10 +104,22 @@ globalThis.__tnDispatchInput = (event) => {
 // `assets.resolve()` answers `tnpk:<path>` on the player, and a game reads that URL with fetch (procedural-animals
 // loads its `.animal` packs so). This fetch serves the installed package's Buffer entries and nothing else: a
 // network URL is refused by name. Blob and data URLs use the local shim.
+// The package answers at once, so a chain of loads would hold the thread until the last one and the window
+// would show nothing, not even a loading screen. A browser's fetch settles in a later task. Here a load that
+// starts after its turn's budget is spent waits for a later turn, so frames are presented between the loads.
+// The budget is per picture: the ticks that catch up with a slow one share it, or five loads would run in a row.
+const TURN_BUDGET_MS = 12;
+const TICKS_PER_PICTURE = 6;
+let turnTicks = TICKS_PER_PICTURE;
+let turnBegan = globalThis.performance.now();
+globalThis.__tnTurn = async () => {
+  while (globalThis.performance.now() - turnBegan > TURN_BUDGET_MS) await new Promise((resolve) => setTimeout(resolve));
+};
 const fetchEmbedded = globalThis.__tnFetchEmbedded;
 delete globalThis.__tnFetchEmbedded;
 globalThis.fetch = async (input, init) => {
   const url = typeof input === "string" ? input : String(input?.url ?? input);
+  await globalThis.__tnTurn();
   if (fetchEmbedded && /^(?:blob|data):/i.test(url)) return fetchEmbedded(input, init);
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(url))
     throw new TypeError(`TN_NATIVE_FETCH_NETWORK_UNSUPPORTED: ${url} (the native player reads only its installed package)`);
@@ -182,6 +195,11 @@ function pumpTimers(limit = Number.POSITIVE_INFINITY) {
 
 globalThis.tn.onUpdate((dt) => {
   time += dt * 1000;
+  // A startup check draws no picture, so ticks alone open a turn too.
+  if (++turnTicks >= TICKS_PER_PICTURE) {
+    turnTicks = 0;
+    turnBegan = globalThis.performance.now();
+  }
   // Every held key by code (KeyW, ArrowUp), as keydown/keyup events with the DOM key beside the code.
   const now = new Set(globalThis.__tnHeldCodes());
   const send = (type, code) => {
