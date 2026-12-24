@@ -50,6 +50,12 @@ extern "C" {
 TN_EXPORT tn_status_t tn_anim_tick(tn_context_t *context, const tn_handle_t *handles,
                                    const double *rigs, uint32_t count, double *status,
                                    tn_diagnostic_t *diagnostic);
+/* Steps `count` mixers by `delta` seconds and composes the world matrices under each one's root, on the
+ * engine's job pool: `mixer.update(delta); mixer.getRoot().updateMatrixWorld(true)` per rig, in one call.
+ * For a game that owns its rigs' clip times (it writes `action.time` and weights, then poses with a delta
+ * of 0) and reads bones afterwards. Mixer events are dispatched on the calling thread, after every rig. */
+TN_EXPORT tn_status_t tn_anim_pose(tn_context_t *context, const tn_handle_t *mixers, uint32_t count,
+                                   double delta, tn_diagnostic_t *diagnostic);
 #ifdef __cplusplus
 }
 #endif

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <limits>
 
+#include "engine/foundation/job_pool.h"
 #include "engine/scene/object3d.h"
 
 namespace tn::engine::animation {
@@ -16,7 +17,43 @@ double clampRate(double rate, const TickPolicy& policy) {
     return std::min(policy.rateMax, std::max(policy.rateMin, rate));
 }
 
+/** True when no rig of the batch reads or writes an object of another. */
+bool independent(const std::vector<AnimationMixer*>& mixers) {
+    static thread_local std::vector<const Object3D*> roots;
+    roots.clear();
+    for (const AnimationMixer* mixer : mixers) {
+        if (!mixer->posesOnlyRoot()) return false;
+        roots.push_back(&mixer->getRoot());
+    }
+    std::sort(roots.begin(), roots.end());
+    if (std::adjacent_find(roots.begin(), roots.end()) != roots.end()) return false;
+    for (const AnimationMixer* mixer : mixers)
+        for (const Object3D* above = mixer->getRoot().parent; above != nullptr; above = above->parent)
+            if (std::binary_search(roots.begin(), roots.end(), above)) return false;
+    return true;
+}
+
 }  // namespace
+
+bool poseMixers(const std::vector<AnimationMixer*>& mixers, double delta) {
+    if (mixers.size() < kParallelRigs || JobPool::inJob() || AnimationMixer::poseObservation.enabled ||
+        AnimationMixer::cpuTiming.clock != nullptr || !independent(mixers) || JobPool::shared().workers() == 0) {
+        for (AnimationMixer* mixer : mixers) {
+            mixer->update(delta);
+            mixer->getRoot().updateMatrixWorld(true);
+        }
+        return false;
+    }
+    struct Batch { const std::vector<AnimationMixer*>& mixers; double delta; } batch{mixers, delta};
+    Object3D::composeJobs(uint32_t(mixers.size()), [](void* context, uint32_t i) {
+        const Batch& shared = *static_cast<const Batch*>(context);
+        AnimationMixer& mixer = *shared.mixers[i];
+        mixer.evaluate(shared.delta);
+        mixer.getRoot().updateMatrixWorld(true);
+    }, &batch);
+    for (AnimationMixer* mixer : mixers) mixer->flushEvents();
+    return true;
+}
 
 void TickBatch::run(const std::vector<TickRig>& rigs, std::vector<TickStatus>& status,
                     const TickPolicy& policy) {

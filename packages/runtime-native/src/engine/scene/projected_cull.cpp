@@ -88,6 +88,10 @@ ProjectedCull::Bound ProjectedCull::boundsOf(Node& node, const Sphere*& sphere,
         v.stale = false;
         return answer();
     }
+    if (!v.stale && mutableGeometry.growBoundingSphere(v.version)) {
+        v.version = version;
+        return answer();
+    }
     v.version = version;
     if (v.changedLastConsult) {
         v.stale = true;

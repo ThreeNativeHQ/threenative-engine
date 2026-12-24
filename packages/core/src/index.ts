@@ -48,6 +48,22 @@ export const version = CORE_VERSION;
  * @example const player = new AnimationPlayer({ clips, root: rig, strideRoot: body });
  */
 export { AnimationPlayer } from "./animation.js";
+/**
+ * Pose a crowd whose clip times the game owns in one call: step every mixer by `delta` (default 0) and compose
+ * the world matrices under each mixer's root, so the caller can read any bone's `matrixWorld` right after. The
+ * Wasm engine runs the rigs on its threads with one crossing for the whole crowd; a loop over `mixer.update`
+ * and `updateMatrixWorld` costs two crossings a rig on one thread. A game that lets clips run on their own
+ * uses `AnimationPlayer`, which batches by itself.
+ * @situation pose many animated characters whose clip time the game owns
+ * @situation update a crowd of AnimationMixers in one call on engine threads
+ * @situation a crowd of zombies, soldiers or villagers whose animation costs too much CPU time
+ * @constraint Compose the parents of the roots first; the call composes from each root down.
+ * @constraint Mixer events (`finished`, `loop`) are dispatched after every rig is posed, in the order given.
+ * @constraint Rigs that share objects, for example a rider under his horse, are posed in order on one thread.
+ * @example for (const man of crowd) man.action.time = man.clipTime;
+ * poseMixers(crowd.map((man) => man.mixer));
+ */
+export { type IPosableMixer, poseMixers } from "./animation-batch.js";
 export type {
   IAnimationPlayerOptions,
   IAnimationPlayOptions,
@@ -1699,9 +1715,11 @@ export type { IScatterGroup, IScatterView, ScatterEmit } from "./gpu-scatter.js"
  * @situation scatter fallen logs, twigs and leaf litter on the forest floor
  * @situation stream instanced props around the player without one draw per prop
  * @situation place rocks, debris or plants on a heightfield with distance thinning and level of detail
+ * @situation small scattered objects or props cost too many draw calls
  * @constraint call `update(follow)` once per rendered frame
  * @constraint `place` runs once per candidate per tile build: return false for paths and clearings
  * @constraint rotating or scaling the field is not supported; translating it is
+ * @override mergeBelow: opaque tiles with fewer instances share one draw per part and level (default 128, 0 turns it off)
  * @requires npm i -D @threenative/procedural-environment for the bake these instances come from
  * @example
  * const floor = new ScatterField3D({ parts: [{ lods, material }], getHeight, density: 0.05, place });
