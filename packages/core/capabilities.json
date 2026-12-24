@@ -6494,6 +6494,7 @@
         "options.alignToGround?: boolean",
         "options.receiveShadow?: boolean",
         "options.castShadow?: boolean",
+        "options.mergeBelow?: number",
         "options.densityScale?: number",
         "options.cullDistanceScale?: number",
         "parts: readonly IScatterPart[]",
@@ -6510,8 +6511,7 @@
         "minAltitude: number",
         "maxAltitude: number",
         "drawDistance: number",
-        "lodDistances: readonly number[]",
-        "+12 more in node_modules/@threenative/core/dist/scatter-field.d.ts"
+        "+14 more in node_modules/@threenative/core/dist/scatter-field.d.ts"
       ],
       "signature": "export class ScatterField3D extends Group { … }",
       "situations": [

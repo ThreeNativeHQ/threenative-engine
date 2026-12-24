@@ -210,6 +210,7 @@ std::atomic<uint64_t> nextObjectId{0};
 std::atomic<uint64_t> hierarchyRevision{0};
 // Starts at 1 so `gpuJointSkinnedEpoch == 0` stays reserved for direct legacy callers in tests.
 std::atomic<uint64_t> skinnedHierarchyRevision{1};
+std::atomic<uint64_t> skeletonWornRevision{0};
 static_assert(std::atomic<uint64_t>::is_always_lock_free && sizeof(std::atomic<uint64_t>) == sizeof(uint64_t));
 
 // three's module-level scratch values.
@@ -283,6 +284,28 @@ void EventDispatcher::dispatchEvent(Event& event) {
 uint64_t Object3D::hierarchyVersion() { return hierarchyRevision.load(std::memory_order_relaxed); }
 uint64_t Object3D::skinnedHierarchyVersion() { return skinnedHierarchyRevision.load(std::memory_order_relaxed); }
 void Object3D::markSkinnedHierarchy() { skinnedHierarchyRevision.fetch_add(1, std::memory_order_relaxed); }
+void Object3D::markSkeletonWorn() { skeletonWornRevision.fetch_add(1, std::memory_order_relaxed); }
+bool Object3D::posesMeshElsewhere() {
+    if (skinnedSubtreeCount_ == 0) return false;  // no bone and no skinned mesh
+    // Both only grow, so their sum names one state of every rig.
+    const uint64_t asOf = skinnedHierarchyVersion() + skeletonWornRevision.load(std::memory_order_relaxed);
+    if (riggedAsOf_ == asOf) return drawsElsewhere_;
+    riggedAsOf_ = asOf;
+    struct Found { RigProbe probe; bool bones = false; } found;
+    traverse([](Object3D& node, void* context) {
+        auto& into = *static_cast<Found*>(context);
+        into.bones |= node.isBoneNode_;
+        node.probeRig(into.probe);
+    }, &found);
+    const auto& [held, worn] = found.probe;
+    // Bones that no mesh here wears belong to something this subtree cannot answer for.
+    drawsElsewhere_ = found.bones && worn.empty();
+    for (const auto& [skeleton, wearers] : worn)
+        drawsElsewhere_ |= wearers != std::count_if(worn.begin(), worn.end(), [&](const auto& mesh) { return mesh.first == skeleton; });
+    for (const void* skeleton : held)
+        drawsElsewhere_ |= std::none_of(worn.begin(), worn.end(), [&](const auto& mesh) { return mesh.first == skeleton; });
+    return drawsElsewhere_;
+}
 void Object3D::adjustSkinnedSubtree(int32_t delta) {
     for (Object3D* node = this; node != nullptr; node = node->parent) {
         node->skinnedSubtreeCount_ = uint32_t(int64_t(node->skinnedSubtreeCount_) + delta);
@@ -942,18 +965,10 @@ int Object3D::visitMatrixWorldVisible(bool force, bool prune) {
     if (skipsGpuJointSubtree()) { ++gpuBoundaryVisits_; return -1; }
     // Nothing here can draw, so its own compose waits for the frame it shows, as core's MatrixWorldPass
     // does. Remembered even when clean: its local or an ancestor's transform can change while it is hidden.
-    // A camera renders from its world matrix whatever its flag, and a rig's bones pose a visible mesh.
-    if (prune && !visible_ && !isCamera()) {
-        if (holdsBones_ < 0) {
-            holdsBones_ = 0;
-            traverse([](Object3D& node, void* found) {
-                if (node.type() == "Bone") *static_cast<int8_t*>(found) = 1;
-            }, &holdsBones_);
-        }
-        if (holdsBones_ == 0) {
-            worldStale_ = true;
-            return -1;
-        }
+    // A camera renders from its world matrix whatever its flag, and a rig's bones can pose a visible mesh elsewhere.
+    if (prune && !visible_ && !isCamera() && !posesMeshElsewhere()) {
+        worldStale_ = true;
+        return -1;
     }
     bool childForce = updateMatrixWorldSelf(force || worldStale_);
     afterMatrixWorld();

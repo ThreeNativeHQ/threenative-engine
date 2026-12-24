@@ -4953,7 +4953,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             } else if (bytes != 0) {
                 uint64_t firstDirty = bytes;
                 for (uint64_t at = 0; at < commonBytes; at += stride) {
-                    if (std::memcmp(uploaded.data() + at, src.data() + at, stride) != 0) {
+                    if (!sameBytes(uploaded.data() + at, src.data() + at, stride)) {
                         firstDirty = at;
                         break;
                     }
@@ -5025,7 +5025,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             for (uint64_t at = 0; at < common; at += kUniformBlock) {
                 const uint64_t end = std::min(at + kUniformBlock, common);
                 scannedBytes = end;
-                if (std::memcmp(frameUniforms_.data() + at, uploadedUniforms_.data() + at, end - at) != 0) {
+                if (!sameBytes(frameUniforms_.data() + at, uploadedUniforms_.data() + at, end - at)) {
                     if (runEnd == runStart) runStart = at;
                     runEnd = end;
                     dirty += end - at;
