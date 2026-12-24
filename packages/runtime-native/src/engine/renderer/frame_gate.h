@@ -39,6 +39,7 @@ public:
     static constexpr double kQueueMs = 50;
     static constexpr double kWanderMs = 40;
     static constexpr double kDrains = 1.2;  // the page's time between two drawn frames, over the GPU's for one
+    static constexpr double kLongRun = 0.02;  // both followed over about 50 frames: a queue grows on the average, not in a fast stretch
 
     static std::size_t queueLimit(double gpuMs) {
         return gpuMs > 0 ? std::size_t(std::clamp(kQueueMs / gpuMs, double(kMinFrames), double(kMaxFrames))) : kMinFrames;
@@ -52,7 +53,8 @@ public:
             intervalMs_ += 0.1 * (std::clamp(nowMs - lastAttemptMs_, 1.0, 100.0) - intervalMs_);
         lastAttemptMs_ = nowMs;
         learnSignalDelay(completedSerial, nowMs);
-        const bool drains = gpuMs > 0 && drawnIntervalMs_ > kDrains * gpuMs;
+        gpuMs_ += kLongRun * (gpuMs - gpuMs_);
+        const bool drains = gpuMs > 0 && drawnIntervalMs_ > kDrains * gpuMs_;
         if (frames_.size() >= (drains ? kMaxFrames : queueLimit(gpuMs))) {
             waste::debugAdd(waste::counters().gateDeclinedCapacity);
             return true;
@@ -65,7 +67,7 @@ public:
 
     // Called after a drawn frame's submit, with the serial the frame ended at.
     void submitted(uint64_t serial, double nowMs) {
-        if (lastDrawnMs_ >= 0) drawnIntervalMs_ += 0.1 * (std::clamp(nowMs - lastDrawnMs_, 0.0, 100.0) - drawnIntervalMs_);
+        if (lastDrawnMs_ >= 0) drawnIntervalMs_ += kLongRun * (std::clamp(nowMs - lastDrawnMs_, 0.0, 100.0) - drawnIntervalMs_);
         lastDrawnMs_ = nowMs;
         frames_.push_back({serial, nowMs});
     }
@@ -97,6 +99,7 @@ private:
     double lastAttemptMs_ = -1;
     double drawnIntervalMs_ = 0;  // the time between drawn frames, followed as it runs; zero until two were drawn
     double lastDrawnMs_ = -1;
+    double gpuMs_ = 0;  // the GPU's time for a frame, followed the same way
 };
 
 }  // namespace tn::engine

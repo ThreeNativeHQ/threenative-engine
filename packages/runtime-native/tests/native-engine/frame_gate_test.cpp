@@ -102,22 +102,23 @@ void fastLoopWithLateSignalDrawsEveryFrame() {
 }
 
 // The same page at 200 Hz: a 3.5 ms GPU frame, and a signal that wanders between 33 and 67 ms (measured p10 and p99).
-// Up to fourteen frames are on their way and the GPU is idle a third of the time, so nothing is declined.
+// The page draws in fast stretches of 4 ms between slower frames, 5 ms on average. Up to sixteen frames are on their way
+// and the GPU is idle a third of the time, so nothing is declined.
 void fastLoopWithWanderingSignalDrawsEveryFrame() {
     FrameGate gate;
-    const double interval = 5.0;
+    double now = 0;
     const int warmUp = 200;
     int declinedAfterWarmUp = 0;
     uint64_t submitted = 0;
     uint64_t done = 0;
     std::deque<std::pair<uint64_t, double>> drawn;  // serial and the time its signal arrives
     for (int frame = 0; frame < 4000; ++frame) {
-        const double now = frame * interval;
+        now += frame % 20 == 0 ? 24.0 : 4.0;
         while (!drawn.empty() && drawn.front().second <= now) {
             done = drawn.front().first;
             drawn.pop_front();
         }
-        if (gate.decline(done, now, 3.5)) {
+        if (gate.decline(done, now, frame % 9 ? 3.4 : 4.2)) {
             if (frame >= warmUp) ++declinedAfterWarmUp;
             continue;
         }
