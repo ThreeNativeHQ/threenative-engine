@@ -1387,11 +1387,16 @@ describe("IAssetLoader compressed textures", () => {
     const scene = new Group();
     scene.add(mesh);
     mesh.position.set(100, 0, -2);
+    // A second mesh on the same material: one scan reads that material's slots once.
+    const slot = vi.fn(() => null);
+    Object.defineProperty(mesh.material, "clearcoatNormalMap", { get: slot });
+    scene.add(mesh.clone());
     const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
     camera.updateMatrixWorld();
     scene.updateMatrixWorld(true);
     await assets.startBackgroundFill();
     assets.updateTextureMips?.(scene, camera, 2048);
+    expect(slot).toHaveBeenCalledTimes(1);
     expect(host.ranges).toHaveLength(1);
 
     clock = 101;
