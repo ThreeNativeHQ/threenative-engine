@@ -1,6 +1,6 @@
 # PRD-974 — scriptc compiles game logic over the engine ABI (gate T compiler spike)
 
-**Status:** BLOCKED
+**Status:** PARKED (owner, 2026-12-24). The whole-game player gets no more work, and its CI census covers only the starter kit and Midway. Open boxes stay open and unproven. Reopen when the C++ engine runs on an iPhone and measured game code misses the frame budget, or when a paired run on a real game shows a Scriptw win. See [where Scriptw fits](../../../architecture/NATIVE-ENGINE-DECISION.md#8-where-scriptw-fits-assessed-2026-12-24).
 **Blocker:** Verdict recorded: park. AC-2 (frame time at most V8) waits on a public column and memory ABI in `tn_abi.h`; see Blocked on.
 **Priority:** P3 — Spike parked with a verdict; its one open box (AC-2) reopens only after the column ABI lands.
 **Complexity:** 6 (MEDIUM) — new spike module, an external compiler's build boundary, a C adapter over `tn_abi.h`; risk override: none

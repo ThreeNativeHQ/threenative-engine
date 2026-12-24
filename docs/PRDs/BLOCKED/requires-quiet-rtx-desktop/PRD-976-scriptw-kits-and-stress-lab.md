@@ -1,6 +1,6 @@
 # PRD-976 — Can Scriptw ship all 37 kits without JavaScript on Linux?
 
-**Status:** BLOCKED — the paired RTX 2080 run needs a quiet desktop window (see Blocked on).
+**Status:** PARKED (owner, 2026-12-24). The whole-game player gets no more work, and its CI census covers only the starter kit and Midway. Open boxes stay open and unproven. Reopen when the C++ engine runs on an iPhone and measured game code misses the frame budget, or when a paired run on a real game shows a Scriptw win. See [where Scriptw fits](../../../architecture/NATIVE-ENGINE-DECISION.md#8-where-scriptw-fits-assessed-2026-12-24).
 **Priority:** P2 — We lack full-kit parity and paired frame measurements to decide whether Scriptw can replace desktop V8.
 **Complexity:** 7 (HIGH) — 6–10 implementation files (2), player integration (2), sandbox build boundary (2), Scriptw API (1). Risk override is none.
 **Owner:** João
