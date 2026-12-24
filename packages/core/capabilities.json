@@ -9951,6 +9951,45 @@
     {
       "aliases": [],
       "constraints": [
+        "It is one flat card, made to be seen from the ground at half its height away or more. For smoke that the player walks through, use `createSmoke`.",
+        "Set its position on the ground: the foot reaches 4% of the height below it, so the ground must hide it.",
+        "It is unlit: at night, darken it with `color` or `palette`. Scene fog applies.",
+        "`ctx.add(smoke)` drives the clock. Without `ctx`, call `smoke.update(seconds)` each frame."
+      ],
+      "example": "const smoke = ctx.add(createDistantSmoke({ height: 200, wind: [60, 0] })); smoke.position.set(-300, 0, -900);",
+      "importPath": "@threenative/core/vfx",
+      "kind": "function",
+      "overrides": [
+        "height, width, topWidth, wind, sun, palette, amount, color, size, lifetime, seed"
+      ],
+      "package": "@threenative/core",
+      "members": [
+        "overrides.amount?: number",
+        "overrides.height?: number",
+        "overrides.width?: number",
+        "overrides.topWidth?: number",
+        "overrides.seed?: number",
+        "overrides.color?: ColorRepresentation",
+        "overrides.size?: number",
+        "overrides.lifetime?: number",
+        "overrides.palette?: ISmokePalette",
+        "overrides.wind?: Vec2",
+        "overrides.sun?: Vec3"
+      ],
+      "signature": "export function createDistantSmoke(overrides: IDistantSmokeOverrides = { … }",
+      "situations": [
+        "a smoke column rising on the horizon, far behind trees or hills",
+        "smoke from a burning village, a crash site or a wildfire far away",
+        "smoke over a battlefield in the background",
+        "smoke from a far chimney, factory or campfire that marks a place on the skyline"
+      ],
+      "summary": "A tall column of dark smoke on the horizon that billows, leans with the wind and thins out at the top.",
+      "supersedes": [],
+      "symbol": "createDistantSmoke"
+    },
+    {
+      "aliases": [],
+      "constraints": [
         "every colour, size, count and timing is a named override on the call",
         "add one GPUParticles3D per returned layer with ctx.add; move or scale those emitters to place the effect"
       ],
@@ -11352,6 +11391,38 @@
       "summary": "A volumetric wood fire: folded reaction sheets that rise from advected fuel, with real depth from every camera angle and a light that follows the flame. Presets: campfire, torch, sconce, barrel, brazier, stove, forge and wall (nine ports that catch from the centre).",
       "supersedes": [],
       "symbol": "createWoodFire"
+    },
+    {
+      "aliases": [],
+      "constraints": ["Make one with `createDistantSmoke`."],
+      "example": "const smoke = ctx.add(createDistantSmoke()); smoke.set({ wind: [40, 10], amount: 0.6 });",
+      "importPath": "@threenative/core/vfx",
+      "kind": "class",
+      "overrides": [],
+      "package": "@threenative/core",
+      "members": [
+        "name: string",
+        "overrides.amount?: number",
+        "overrides.height?: number",
+        "overrides.width?: number",
+        "overrides.topWidth?: number",
+        "overrides.seed?: number",
+        "overrides.color?: ColorRepresentation",
+        "overrides.size?: number",
+        "overrides.lifetime?: number",
+        "overrides.palette?: ISmokePalette",
+        "overrides.wind?: Vec2",
+        "overrides.sun?: Vec3",
+        "reach: number",
+        "set({ amount, palette, sun, wind }: IDistantSmokeSettings): this"
+      ],
+      "signature": "export class DistantSmokeEffect extends VolumeEffect { … }",
+      "situations": [
+        "thin out, blow over, recolor or put out a distant smoke column while the game runs"
+      ],
+      "summary": "A tall smoke column on one card that turns to the camera: two triangles and four noise reads.",
+      "supersedes": [],
+      "symbol": "DistantSmokeEffect"
     },
     {
       "aliases": [],

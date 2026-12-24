@@ -1,0 +1,25 @@
+{
+  "name": "vfx-gallery-distant-smoke",
+  "target": "web",
+  "schemaVersion": 1,
+  "viewport": { "width": 1280, "height": 720 },
+  "warmupFrames": 8,
+  "subject": "smoke",
+  "artifacts": { "screenshots": "before-after" },
+  "steps": [{ "kind": "wait", "label": "rises", "waitTicks": 90, "release": true }],
+  "assert": {
+    "diagnostics": { "noConsoleErrors": true, "runtimeReady": true },
+    "components": [{ "entity": "smoke", "component": "seconds", "changed": true, "gte": 1 }],
+    "visual": [
+      {
+        "region": {
+          "x": 540,
+          "y": 260,
+          "width": 200,
+          "height": 200,
+          "minNonblankPixelRatio": 0.5
+        }
+      }
+    ]
+  }
+}

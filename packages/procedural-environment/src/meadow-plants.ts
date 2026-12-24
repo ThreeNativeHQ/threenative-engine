@@ -49,7 +49,7 @@ interface IMeadowSpecies {
 export const meadowPlants: readonly IMeadowSpecies[] = [
   {
     id: "broadleaf-shrub",
-    name: "Broadleaf shrub",
+    name: "Broadleaf shrub (hedge bush)",
     category: "Bushes",
     stems: 13,
     spread: 0.75,
@@ -71,7 +71,7 @@ export const meadowPlants: readonly IMeadowSpecies[] = [
   },
   {
     id: "round-thicket",
-    name: "Round thicket",
+    name: "Round thicket (hedge bush)",
     category: "Bushes",
     stems: 26,
     spread: 1,
@@ -93,7 +93,7 @@ export const meadowPlants: readonly IMeadowSpecies[] = [
   },
   {
     id: "low-bramble",
-    name: "Low bramble",
+    name: "Low bramble (wild bush)",
     category: "Bushes",
     stems: 20,
     spread: 1.25,
@@ -115,7 +115,7 @@ export const meadowPlants: readonly IMeadowSpecies[] = [
   },
   {
     id: "field-oak",
-    name: "Field oak",
+    name: "Field oak tree",
     category: "Trees",
     stems: 1,
     spread: 0.05,
@@ -137,7 +137,7 @@ export const meadowPlants: readonly IMeadowSpecies[] = [
   },
   {
     id: "tall-ash",
-    name: "Tall ash",
+    name: "Tall ash tree",
     category: "Trees",
     stems: 1,
     spread: 0.04,
