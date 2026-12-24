@@ -194,6 +194,8 @@ export function resetAudioCueLedger(): void {
   state.cueLog = [];
 }
 
+/** How long a voice that is cut short takes to fall silent: too short to hear as a fade, long enough not to click. */
+const CUT_SECONDS = 0.02;
 const DEFAULT_MAX_VOICES = 48;
 /** Above 20 kHz a low-pass is inaudible, so this doubles as "no filter". */
 const OPEN_LOWPASS_HZ = 20_000;
@@ -266,6 +268,8 @@ export class AudioBus {
   #voices = new Set<ThreeAudio<AudioNode>>();
   /** Sounding voices, in start order, so the oldest can be stolen without a scan. */
   #live: PooledVoice[] = [];
+  /** Voices cut short that still fall off: silent in a few milliseconds, then pooled. See `#cut`. */
+  #fading = new Set<PooledVoice>();
   /** Retired voices ready to sound again, split by kind: a panner cannot be un-built. */
   #freeFlat: PooledVoice[] = [];
   #freePositional: PooledVoice[] = [];
@@ -619,7 +623,8 @@ export class AudioBus {
     const entry = this.#live.find((candidate) => candidate.voice === voice);
     if (entry === undefined) return false;
     this.#queue = this.#queue.filter((pending) => pending.voice !== voice);
-    this.#reclaim(entry);
+    this.#live.splice(this.#live.indexOf(entry), 1);
+    this.#cut(entry);
     return true;
   }
 
@@ -627,7 +632,8 @@ export class AudioBus {
     for (const stream of [...this.#streams]) stream.stop();
     for (const { voice } of this.#queue) voice.removeFromParent();
     this.#queue = [];
-    for (const entry of this.#live.splice(0)) this.#retire(entry);
+    for (const entry of [...this.#live.splice(0), ...this.#fading]) this.#retire(entry);
+    this.#fading.clear();
     for (const { voice } of this.#freePositional) voice.removeFromParent();
     this.#voices.clear();
   }
@@ -759,8 +765,33 @@ export class AudioBus {
         continue;
       }
       this.#live.splice(index, 1);
-      this.#retire(entry);
+      this.#cut(entry);
     }
+  }
+
+  /**
+   * End a voice that still sounds. A stop in the middle of a wave is a step to zero, which a player
+   * hears as a click, and a firefight at the ceiling makes several of them each second. So it falls
+   * off over a few milliseconds and joins the pool when its source ends.
+   */
+  #cut(entry: PooledVoice): void {
+    const voice = entry.voice;
+    const gain = voice.gain.gain;
+    const source = voice.source as (AudioScheduledSourceNode | null) | undefined;
+    if (!voice.isPlaying || !source || !("onended" in source) || gain.setTargetAtTime === undefined) {
+      this.#retire(entry);
+      return;
+    }
+    const now = this.listener.context.currentTime;
+    gain.cancelScheduledValues?.(now);
+    gain.setTargetAtTime(0, now, CUT_SECONDS / 5);
+    this.#voices.delete(voice);
+    this.#fading.add(entry);
+    source.onended = () => {
+      if (this.#fading.delete(entry)) this.#retire(entry);
+    };
+    source.stop(now + CUT_SECONDS);
+    voice.isPlaying = false;
   }
 
   /** A voice that ran out on its own: out of the graph, back on the free list. */
