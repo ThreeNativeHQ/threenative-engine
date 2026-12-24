@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
-import { type Document, NodeIO } from "@gltf-transform/core";
+import { Document, NodeIO } from "@gltf-transform/core";
 import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
 import { getBounds } from "@gltf-transform/functions";
 import { MeshoptDecoder } from "meshoptimizer";
 import { describe, expect, it } from "vitest";
+import { OPS_COOK_PATH, uploadCooks } from "../lib/cook-model.js";
 import {
   assertValidSelfContainedGlb,
   assetLibraryCatalog,
@@ -127,11 +129,45 @@ describe("seed-cf-procedural-catalog", () => {
     expect(Buffer.from(String(sent[0]?.body.glbBase64), "base64")).toEqual(Buffer.from(fern.bytes));
   });
 
+  it("stores a model's cooked entries first, because the route refuses a model without one", async () => {
+    const document = new Document();
+    const position = document
+      .createAccessor()
+      .setType("VEC3")
+      .setArray(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]))
+      .setBuffer(document.createBuffer());
+    const mesh = document
+      .createMesh("tri")
+      .addPrimitive(document.createPrimitive().setAttribute("POSITION", position));
+    document.createScene().addChild(document.createNode("tri").setMesh(mesh));
+    const bytes = await new NodeIO().writeBinary(document);
+    const sent: { url: string; body: { files: object; metadata: Record<string, unknown> } }[] = [];
+    const fake = (async (url: URL, init: RequestInit) => {
+      sent.push({ body: JSON.parse(String(init.body)), url: String(url) });
+      return Response.json({ stored: true });
+    }) as unknown as typeof fetch;
+    const stored = await uploadCooks("tri", bytes, "http://127.0.0.1:8787", "ops", fake);
+    expect(stored).toBeGreaterThan(0);
+    expect(sent).toHaveLength(stored);
+    for (const { body, url } of sent) {
+      expect(url).toBe(`http://127.0.0.1:8787${OPS_COOK_PATH}`);
+      expect(body.metadata).toMatchObject({
+        logical: "models/tri.glb",
+        rawHash: createHash("sha256").update(bytes).digest("hex"),
+      });
+      expect(Object.keys(body.files)).toEqual(Object.keys(body.metadata.files as object));
+    }
+    const refuse = (async () => new Response("no", { status: 422 })) as unknown as typeof fetch;
+    await expect(uploadCooks("tri", bytes, "http://127.0.0.1:8787", "ops", refuse)).rejects.toThrow(
+      "tri cook: 422 no",
+    );
+  }, 60_000);
+
   it("produces unique valid slugs, prompts, and tags across wolf, floor, and every Asset Library item", async () => {
     const core = await seeds();
     const lib = await assetLibraryCatalog();
     expect(lib.filter(({ kind }) => kind === "narva")).toHaveLength(76);
-    // 500 before PRD-1025 added 6 fungi and 14 trees out of leaf.
+    // 500 before PRD-1025 added 6 fungi and 14 trees out of leaf, 520 before the 5 meadow plants.
     expect(lib.filter(({ kind }) => kind !== "narva")).toHaveLength(525);
 
     const combined = [

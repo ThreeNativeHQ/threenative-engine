@@ -410,9 +410,10 @@ function leafColor({ hue, openness }: ILeaf): XYZ {
   color = add(scaled(color, 1 - yellow), [0.17, 0.14, 0.035], yellow);
   const sky = clamp01(0.09 + 1.1 * clamp01(openness[0] + openness[2] * 0.5) ** 1.25);
   const shade = 1.25 * (0.4 + 0.6 * sky);
-  // `meadowFoliage` also lights a leaf from behind; a plain PBR material does not, so it starts brighter.
-  const lift = shade * 1.9;
-  return [color[0] * 1.17 * lift, color[1] * 1.12 * lift, color[2] * 0.97 * lift];
+  // `meadowFoliage` lights a leaf from behind, which makes it green. A plain PBR material does not,
+  // and its white reflection turns a dark leaf gray, so the file carries a lit leaf's color.
+  const lift = shade * 2.3;
+  return [color[0] * lift, color[1] * 1.35 * lift, color[2] * 0.6 * lift];
 }
 
 function leafGeometry(leaves: readonly ILeaf[], scale: number): BufferGeometry {
@@ -422,8 +423,6 @@ function leafGeometry(leaves: readonly ILeaf[], scale: number): BufferGeometry {
   const normal = new Float32Array(total * 3);
   const uv = new Float32Array(total * 2);
   const color = new Uint16Array(total * 4);
-  const openness = new Int8Array(total * 4);
-  const traits = new Int8Array(total * 4);
   const index = new Uint32Array(leaves.length * LEAF_INDEX.length);
   leaves.forEach((leaf, at) => {
     const side = unit(cross(leaf.direction, leaf.normal));
@@ -441,8 +440,6 @@ function leafGeometry(leaves: readonly ILeaf[], scale: number): BufferGeometry {
       normal.set(unit(facing), vertex * 3);
       uv.set([u, v * 0.5 + 0.5], vertex * 2);
       color.set([...tone, 65535], vertex * 4);
-      openness.set(leaf.openness.map(snorm), vertex * 4);
-      traits.set([snorm(leaf.hue * 2 - 1), snorm(leaf.seed), 0, 0], vertex * 4);
     });
     index.set(
       LEAF_INDEX.map((corner) => at * corners + corner),
@@ -454,8 +451,6 @@ function leafGeometry(leaves: readonly ILeaf[], scale: number): BufferGeometry {
   geometry.setAttribute("normal", new BufferAttribute(normal, 3));
   geometry.setAttribute("uv", new BufferAttribute(uv, 2));
   geometry.setAttribute("color", new BufferAttribute(color, 4, true));
-  geometry.setAttribute("openness", new BufferAttribute(openness, 4, true));
-  geometry.setAttribute("traits", new BufferAttribute(traits, 4, true));
   geometry.setIndex(new BufferAttribute(index, 1));
   return geometry;
 }
@@ -507,7 +502,7 @@ export interface IMeadowPlantBuild {
   readonly bark?: { readonly map: Texture; readonly normalMap: Texture };
 }
 
-/** The plant as two meshes, `leaf` and `bark`, with what `readMeadowPlant` needs in `userData`. */
+/** The plant as two meshes, `leaf` and `bark`; the leaf mesh carries what `readMeadowPlant` needs. */
 export function buildMeadowPlant(id: string, build: IMeadowPlantBuild = {}): Group {
   const { accent = meadowLeafTint, bare = false, fullness = 1, scale = 1 } = build;
   const shape = growMeadowPlant(id, build.seed ?? 1);
@@ -518,24 +513,27 @@ export function buildMeadowPlant(id: string, build: IMeadowPlantBuild = {}): Gro
     .map((leaf) => ({ ...leaf, size: leaf.size * larger }));
   const group = new Group();
   group.name = `meadow-${id}`;
-  group.userData.meadowPlant = {
-    centre: shape.centre * scale,
-    height: shape.height * scale,
-    leafSize: shape.leafSize * larger * scale,
-    radius: shape.radius * scale,
-    stemReach: shape.stemReach,
-  };
   if (!bare) {
     const leaf = new MeshStandardMaterial({
       color: new Color(accent),
       metalness: 0,
       name: "leaf",
-      roughness: 0.62,
+      roughness: 0.8,
       side: DoubleSide,
       vertexColors: true,
     });
     const mesh = new Mesh(leafGeometry(leaves, scale), leaf);
     mesh.name = "leaf";
+    // On this node, not the root: the asset cook drops a node that draws nothing, and it may
+    // quantize and reorder vertices, so the lists travel as data and not as the mesh's corners.
+    mesh.userData.meadowPlant = {
+      centre: shape.centre * scale,
+      height: shape.height * scale,
+      leafSize: shape.leafSize * larger * scale,
+      radius: shape.radius * scale,
+      stemReach: shape.stemReach,
+      ...packLists(leaves, shape.stems, scale),
+    };
     group.add(mesh);
   }
   const bark = new MeshStandardMaterial({ metalness: 0, name: "bark", roughness: 0.94 });
@@ -571,86 +569,101 @@ const packed = (a: number, b: number, c: number, d: number): number =>
     ((snorm(d) & 255) << 24)) >>>
   0;
 
-/** glTF puts an underscore before a custom attribute; a plant still in memory has none. */
-const custom = (geometry: BufferGeometry, name: string) =>
-  geometry.getAttribute(`_${name}`) ?? geometry.getAttribute(name);
+/** The lists as `readMeadowPlant` reads them: places on a 16-bit grid over the plant, then base64. */
+interface IPackedLists {
+  readonly leafCount: number;
+  /** The grid's corner, its span in metres, and the largest leaf size or stem radius. */
+  readonly grid: readonly [x: number, y: number, z: number, span: number, reach: number];
+  readonly lists: string;
+}
+
+const LEAF_WORDS = 5;
+
+function packLists(leaves: readonly ILeaf[], stems: readonly Piece[], scale: number): IPackedLists {
+  const places = [
+    ...leaves.map(({ at, size }) => [...at, size]),
+    ...stems.flatMap((piece) => [piece.slice(0, 4), piece.slice(4, 8)]),
+  ].map((place) => place.map((value) => value * scale));
+  const low = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY];
+  let [span, reach] = [0, 0];
+  for (const place of places)
+    for (let k = 0; k < 3; k += 1) low[k] = Math.min(low[k] as number, place[k] as number);
+  for (const place of places) {
+    for (let k = 0; k < 3; k += 1) span = Math.max(span, (place[k] as number) - (low[k] as number));
+    reach = Math.max(reach, place[3] as number);
+  }
+  const words = new Uint32Array(leaves.length * LEAF_WORDS + stems.length * 4);
+  places.forEach((place, at) => {
+    const [x, y, z, w] = place.map((value, k) =>
+      Math.round(k < 3 ? ((value - (low[k] as number)) / span) * 65535 : (value / reach) * 65535),
+    ) as [number, number, number, number];
+    const leaf = leaves[at];
+    const first =
+      leaf === undefined ? leaves.length * LEAF_WORDS + (at - leaves.length) * 2 : at * LEAF_WORDS;
+    words[first] = x | (y << 16);
+    words[first + 1] = z | (w << 16);
+    if (leaf === undefined) return;
+    const up = cross(unit(cross(leaf.direction, leaf.normal)), leaf.direction);
+    words[first + 2] = packed(...leaf.direction, leaf.hue * 2 - 1);
+    words[first + 3] = packed(...up, leaf.seed);
+    words[first + 4] = packed(...leaf.openness);
+  });
+  let binary = "";
+  for (const byte of new Uint8Array(words.buffer)) binary += String.fromCharCode(byte);
+  return {
+    grid: [...(low as unknown as XYZ), span, reach],
+    leafCount: leaves.length,
+    lists: btoa(binary),
+  };
+}
+
+const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/** Base64 to words. By hand, because the desktop player has no `atob`. */
+function unpackWords(text: string): Uint32Array {
+  const bytes = new Uint8Array(Math.floor((text.replace(/=+$/u, "").length * 3) / 4));
+  const digits = Uint8Array.from({ length: 128 }, (_, code) =>
+    Math.max(0, BASE64.indexOf(String.fromCharCode(code))),
+  );
+  const digit = (at: number): number => digits[text.charCodeAt(at) & 127] as number;
+  for (let at = 0, out = 0; out < bytes.length; at += 4) {
+    const bits = (digit(at) << 18) | (digit(at + 1) << 12) | (digit(at + 2) << 6) | digit(at + 3);
+    for (let shift = 16; shift >= 0; shift -= 8)
+      if (out < bytes.length) bytes[out++] = bits >> shift;
+  }
+  return new Uint32Array(bytes.buffer);
+}
 
 /** Reads the leaf and stem lists back out of a loaded `bakeMeadowPlant` GLB. */
 export function readMeadowPlant(model: Object3D): IMeadowPrototype {
-  let facts: Omit<IMeadowPrototype, "leaves" | "traits" | "stems"> | undefined;
-  let leafMesh: BufferGeometry | undefined;
-  let stemMesh: BufferGeometry | undefined;
+  type Facts = Omit<IMeadowPrototype, "leaves" | "traits" | "stems"> & IPackedLists;
+  let found: Facts | undefined;
   model.traverse((node) => {
-    facts ??= node.userData.meadowPlant as typeof facts;
-    const { geometry } = node as Mesh;
-    if (geometry === undefined) return;
-    if (custom(geometry, "openness") !== undefined) leafMesh = geometry;
-    else stemMesh ??= geometry;
+    found ??= node.userData.meadowPlant as Facts | undefined;
   });
-  if (facts === undefined || leafMesh === undefined || stemMesh === undefined)
+  if (typeof found?.lists !== "string")
     throw new Error(
       `readMeadowPlant: "${model.name}" is not a bakeMeadowPlant GLB with leaves; bake one, or fetch a "meadow-" model from the shared library.`,
     );
-  const position = leafMesh.getAttribute("position");
-  const openness = custom(leafMesh, "openness");
-  const traits = custom(leafMesh, "traits");
-  const corners = LEAF_OUTLINE.length;
-  const count = position.count / corners;
-  // Six corners of one leaf share their seed; a tool that moved vertices breaks that at once.
-  const ordered = Array.from({ length: Math.min(count, 256) }, (_, leaf) => leaf * corners).every(
-    (first) =>
-      traits.getY(first) === traits.getY(first + 3) &&
-      openness.getX(first) === openness.getX(first + 5),
-  );
-  if (!Number.isInteger(count) || !ordered)
-    throw new Error(
-      `readMeadowPlant: "${model.name}" was welded, reordered or simplified; use the baked GLB.`,
-    );
-  const leaves = new Float32Array(count * 4);
-  const words = new Uint32Array(count * 3);
-  const at = (vertex: number): XYZ => [
-    position.getX(vertex),
-    position.getY(vertex),
-    position.getZ(vertex),
-  ];
-  for (let leaf = 0; leaf < count; leaf += 1) {
-    const first = leaf * corners;
-    const root = at(first);
-    const curl = curlOf(traits.getY(first));
-    // tip - root = size (d - curl n), and side × that = size (n + curl d): solve for size, d and n.
-    const side = unit(add(at(first + 5), at(first + 1), -1));
-    const reach = add(at(first + 3), root, -1);
-    const lifted = cross(side, reach);
-    const size = Math.hypot(...reach) / Math.sqrt(1 + curl * curl);
-    const direction = unit(add(reach, lifted, curl));
-    const normal = cross(side, direction);
-    leaves.set([...root, size], leaf * 4);
-    words[leaf * 3] = packed(...direction, traits.getX(first));
-    words[leaf * 3 + 1] = packed(...normal, traits.getY(first));
-    words[leaf * 3 + 2] = packed(
-      openness.getX(first),
-      openness.getY(first),
-      openness.getZ(first),
-      openness.getW(first),
-    );
+  const { grid, leafCount, lists, ...facts } = found;
+  const [x, y, z, span, reach] = grid;
+  const words = unpackWords(lists);
+  const leafEnd = leafCount * LEAF_WORDS;
+  const place = (into: Float32Array, at: number, first: number): void => {
+    const [a, b] = [words[first] as number, words[first + 1] as number];
+    into[at] = x + ((a & 65535) / 65535) * span;
+    into[at + 1] = y + ((a >>> 16) / 65535) * span;
+    into[at + 2] = z + ((b & 65535) / 65535) * span;
+    into[at + 3] = ((b >>> 16) / 65535) * reach;
+  };
+  const leaves = new Float32Array(leafCount * 4);
+  const traits = new Uint32Array(leafCount * 3);
+  for (let leaf = 0; leaf < leafCount; leaf += 1) {
+    const first = leaf * LEAF_WORDS;
+    place(leaves, leaf * 4, first);
+    traits.set(words.subarray(first + 2, first + LEAF_WORDS), leaf * 3);
   }
-  return { ...facts, leaves, stems: readStems(stemMesh), traits: words };
-}
-
-function readStems(geometry: BufferGeometry): Float32Array {
-  const position = geometry.getAttribute("position");
-  const ring = SIDES + 1;
-  const ends = Math.floor(position.count / ring);
-  const stems = new Float32Array(ends * 4);
-  for (let end = 0; end < ends; end += 1) {
-    let middle: XYZ = [0, 0, 0];
-    const corner = (k: number): XYZ => [
-      position.getX(end * ring + k),
-      position.getY(end * ring + k),
-      position.getZ(end * ring + k),
-    ];
-    for (let k = 0; k < SIDES; k += 1) middle = add(middle, corner(k), 1 / SIDES);
-    stems.set([...middle, Math.hypot(...add(corner(0), middle, -1))], end * 4);
-  }
-  return stems;
+  const stems = new Float32Array((words.length - leafEnd) * 2);
+  for (let end = 0; end < stems.length / 4; end += 1) place(stems, end * 4, leafEnd + end * 2);
+  return { ...facts, leaves, stems, traits };
 }

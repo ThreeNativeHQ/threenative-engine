@@ -1653,7 +1653,7 @@ export type {
  * @constraint the look comes from the game or from `meadowGrass()` in `@threenative/procedural-environment/meadow`
  * @override density, fullDensityRadius, drawDistance, heightSampleSpacing; `clock` pins the wind; the look's own options change every plant
  * @example
- * import { meadowGrass } from "@threenative/procedural-environment/meadow";
+ * // meadowGrass: @threenative/procedural-environment/meadow
  * const bounds = { minX: -200, minZ: -200, maxX: 200, maxZ: 200 };
  * ctx.add(new MeadowGrass3D({ look: meadowGrass({ sun }), getHeight: height, bounds }));
  */
@@ -1675,7 +1675,7 @@ export type {
  * @constraint the ground shade reaches what samples `groundShade(xz)`; the leaves cast into no engine shadow map
  * @override leafPixels, shade; `clock` pins the sway; the look's own options change every plant
  * @example
- * import { meadowFoliage } from "@threenative/procedural-environment/meadow";
+ * // meadowFoliage, meadowGrass: @threenative/procedural-environment/meadow
  * const look = meadowFoliage({ plants: [shrub.scene], sun });
  * const bushes = ctx.add(new LeafFoliage3D({ look, placements: [{ plant: 0, x: 3, y: 0, z: -4 }] }));
  * ctx.add(new MeadowGrass3D({ look: meadowGrass({ sun, shade: (xz) => bushes.groundShade(xz, 1) }), getHeight, bounds }));

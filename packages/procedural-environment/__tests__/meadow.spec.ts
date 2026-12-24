@@ -104,7 +104,7 @@ describe("Meadow Kit", () => {
     expect(() => growMeadowPlant("cactus")).toThrow('No meadow plant "cactus"');
   });
 
-  it("reads the leaves back out of the mesh exactly where they grew", () => {
+  it("reads the leaves back out of the model where they grew", () => {
     const shape = growMeadowPlant("low-bramble");
     const read = readMeadowPlant(buildMeadowPlant("low-bramble"));
     expect(read.leaves.length / 4).toBe(shape.leaves.length);
@@ -112,6 +112,9 @@ describe("Meadow Kit", () => {
     shape.leaves.slice(0, 200).forEach((leaf, at) => {
       leaf.at.forEach((value, axis) => expect(read.leaves[at * 4 + axis]).toBeCloseTo(value, 3));
       expect(read.leaves[at * 4 + 3]).toBeCloseTo(leaf.size, 3);
+    });
+    shape.stems.slice(0, 200).forEach((piece, at) => {
+      piece.forEach((value, word) => expect(read.stems[at * 8 + word]).toBeCloseTo(value, 3));
     });
     expect(() => readMeadowPlant(new Group())).toThrow("not a bakeMeadowPlant GLB");
   });

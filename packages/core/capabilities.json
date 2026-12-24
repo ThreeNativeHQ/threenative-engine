@@ -5198,7 +5198,7 @@
         "the plants are fixed once built; a plant that moves or falls is its own mesh",
         "the ground shade reaches what samples `groundShade(xz)`; the leaves cast into no engine shadow map"
       ],
-      "example": "import { meadowFoliage } from \"@threenative/procedural-environment/meadow\";\nconst look = meadowFoliage({ plants: [shrub.scene], sun });\nconst bushes = ctx.add(new LeafFoliage3D({ look, placements: [{ plant: 0, x: 3, y: 0, z: -4 }] }));\nctx.add(new MeadowGrass3D({ look: meadowGrass({ sun, shade: (xz) => bushes.groundShade(xz, 1) }), getHeight, bounds }));",
+      "example": "// meadowFoliage, meadowGrass: @threenative/procedural-environment/meadow\nconst look = meadowFoliage({ plants: [shrub.scene], sun });\nconst bushes = ctx.add(new LeafFoliage3D({ look, placements: [{ plant: 0, x: 3, y: 0, z: -4 }] }));\nctx.add(new MeadowGrass3D({ look: meadowGrass({ sun, shade: (xz) => bushes.groundShade(xz, 1) }), getHeight, bounds }));",
       "importPath": "@threenative/core",
       "kind": "class",
       "overrides": [
@@ -5354,7 +5354,7 @@
         "`getHeight` is sampled once over `bounds`; call `resample()` after the ground moves",
         "the look comes from the game or from `meadowGrass()` in `@threenative/procedural-environment/meadow`"
       ],
-      "example": "import { meadowGrass } from \"@threenative/procedural-environment/meadow\";\nconst bounds = { minX: -200, minZ: -200, maxX: 200, maxZ: 200 };\nctx.add(new MeadowGrass3D({ look: meadowGrass({ sun }), getHeight: height, bounds }));",
+      "example": "// meadowGrass: @threenative/procedural-environment/meadow\nconst bounds = { minX: -200, minZ: -200, maxX: 200, maxZ: 200 };\nctx.add(new MeadowGrass3D({ look: meadowGrass({ sun }), getHeight: height, bounds }));",
       "importPath": "@threenative/core",
       "kind": "class",
       "overrides": [
