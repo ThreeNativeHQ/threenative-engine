@@ -95,8 +95,8 @@ void fastLoopWithLateSignalDrawsEveryFrame() {
     std::fprintf(stderr, "fast loop, late signal: declined %d of %d frames\n", declinedAfterWarmUp, 1500 - warmUp);
     CHECK(declinedAfterWarmUp == 0);
     // A slow GPU, or one without a timer, keeps the short queue: each frame in it is input delay the player feels.
-    CHECK(FrameGate::queueLimit(4) == 10);
-    CHECK(FrameGate::queueLimit(10) == 6);
+    CHECK(FrameGate::queueLimit(4) == 12);
+    CHECK(FrameGate::queueLimit(7.5) == 6);
     CHECK(FrameGate::queueLimit(0) == 6);
     CHECK(FrameGate::queueLimit(0.1) == FrameGate::kMaxFrames);
 }

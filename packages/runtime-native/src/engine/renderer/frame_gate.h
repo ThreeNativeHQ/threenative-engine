@@ -26,15 +26,15 @@ namespace tn::engine {
 // average to follow its backlog is stopped by `queueLimit`, the hard bound on the queue whatever the ages say.
 //
 // That bound counts the GPU's work, not only frames. At 150 Hz the constant delay alone holds seven frames while the
-// GPU is idle (2026-12-24, a first-person game: 4 ms GPU frames, signal p50 33 ms, p99 51 ms), and Chrome leaves a
+// GPU is idle (2026-12-24, a first-person game: 3.5 to 4 ms GPU frames, signal p50 33 to 44 ms, p99 51 to 65 ms), and Chrome leaves a
 // page that skips a frame waiting for a whole 60 Hz tick. So a GPU with short frames may have `kQueueMs` of them
-// queued. A GPU whose frames take 7 ms or more, or whose time is not known, keeps `kMinFrames`.
+// queued. A GPU whose frames take 7.2 ms or more, or whose time is not known, keeps `kMinFrames`.
 class FrameGate {
 public:
     static constexpr double kBehindIntervals = 4;
     static constexpr std::size_t kMinFrames = 6;
     static constexpr std::size_t kMaxFrames = 16;
-    static constexpr double kQueueMs = 40;
+    static constexpr double kQueueMs = 50;
 
     static std::size_t queueLimit(double gpuMs) {
         return gpuMs > 0 ? std::size_t(std::clamp(kQueueMs / gpuMs, double(kMinFrames), double(kMaxFrames))) : kMinFrames;
