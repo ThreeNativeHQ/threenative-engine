@@ -1620,3 +1620,14 @@ no COOP/COEP); that lane is open.
   - A dev launch walks the scene once per report window for the pool hint, `10 to 18 ms`. Measure tail frames in a production bundle.
   - A CPU profile can hold one sample of 300 ms where the profiler lost data. Cap samples before you add them up.
   - A write to each vertex through `setXYZ` is one engine crossing each: a torn uniform took `45 ms`. Fill an array and hand it over once.
+
+### 2026-12-24 — The web frame gate bounds the GPU's queued work, not six frames — KEEP
+
+- Where: `packages/runtime-native/src/engine/renderer/frame_gate.h`, `web_host.cpp` (`TN_WEB_FRAME_GPU_BUSY`).
+- Result: first-person game with 106 rigs, RTX 2080, 1440x810, uncapped, one tab after the other, passes with at least 62 % of the CPU idle. Limit six frames: `112 / 124 / 135 / 133 / 117` fps. Limit 40 ms of GPU work: `131 / 148 / 177 / 162 / 175`. Limit 50 ms against 40 ms, a later pair: `120 / 147 / 195 / 182 / 194` against `139 / 157 / 186 / 171 / 180`; the first view varies with the load.
+- Cause: Chrome's work-done promise comes 33 ms (p50) after the submit while the GPU frame costs 4 ms. At 150 Hz that alone is five to six frames, so the gate refused up to 45 % of the attempts with an idle GPU. Uncapped Chrome then sees no damage and waits a whole 60 Hz tick: frames of 18 to 24 ms that looked like spikes in the game.
+- The bound is now `50 ms / GPU frame time`, from 6 to 16 frames. A GPU that takes 7.2 ms or more, or has no timer, keeps six, so the input delay of a slow GPU does not grow. Core's port for three.js (`core/src/frame-gate.ts`) has no GPU time and still counts six.
+- Lessons:
+  - The faster a page gets, the more often a limit in frames bites. Express a queue bound in time.
+  - Slow frames in which the page is idle are not a cost in the game. Compare thread time with wall time before you profile functions.
+  - A counter around each WebGPU call took 3 to 5 % of the traced frame. Look for your own tool in the profile first.
