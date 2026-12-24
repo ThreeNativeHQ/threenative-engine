@@ -53,6 +53,8 @@ export interface ICapabilityEntry {
   readonly requires?: readonly string[];
   /** Absent unless something on this entry is deprecated; each string names what, and what to use. */
   readonly deprecated?: readonly string[];
+  /** The shipped TypeScript that implements it, absent when the package publishes no source. */
+  readonly source?: string;
 }
 
 export interface INotOwnedCapability {
@@ -98,6 +100,7 @@ export interface ICapabilitySearchResult {
   readonly overrides?: readonly string[];
   readonly requires?: readonly string[];
   readonly deprecated?: readonly string[];
+  readonly source?: string;
   readonly matchedSituation: string;
   readonly score: number;
 }
@@ -424,6 +427,7 @@ function validateManifest(value: unknown, file: string): ICapabilityManifest {
       !Array.isArray(raw.constraints) ||
       (raw.members !== undefined && !isStringArray(raw.members)) ||
       (raw.requires !== undefined && !isStringArray(raw.requires)) ||
+      (raw.source !== undefined && typeof raw.source !== "string") ||
       (raw.deprecated !== undefined && !isStringArray(raw.deprecated)) ||
       !raw.situations.every((situation) => typeof situation === "string") ||
       !raw.aliases.every((alias) => typeof alias === "string") ||
@@ -1530,6 +1534,7 @@ function searchMechanics(
       ...(entry.requires === undefined ? {} : { requires: entry.requires }),
       score,
       signature: entry.signature,
+      ...(entry.source === undefined ? {} : { source: entry.source }),
       summary: entry.summary,
       symbol: entry.symbol,
     }));
@@ -1639,7 +1644,7 @@ const TOOL_DEFINITIONS: readonly IEngineTool[] = [
     annotations: { destructiveHint: false, openWorldHint: false, readOnlyHint: true },
     name: "engine_search_capabilities",
     description:
-      'Search the installed engine by concrete gameplay mechanic or by an exact exported symbol name. Decompose genres first. Use scope "request" for the mechanically explicit full request and "mechanic" for each focused search; matchedSituation and score explain every result. A row carries the answer (importPath, signature, example, constraints, overrides, deprecations), so call engine_capability_detail only for a symbol the search did not return. The response verdict "none" is an actionable answer with guidance, not a failed search; its nearMatches are below-floor suggestions that are not binding capabilities.',
+      'Search the installed engine by concrete gameplay mechanic, performance symptom, config option, `TN_*` console code or exact exported symbol name. Decompose genres first. Use scope "request" for the mechanically explicit full request and "mechanic" for each focused search; matchedSituation and score explain every result. A row carries the answer (importPath, signature, example, constraints, overrides, deprecations, and source, the shipped TypeScript to read when the row is not enough), so call engine_capability_detail only for a symbol the search did not return. The response verdict "none" is an actionable answer with guidance, not a failed search; its nearMatches are below-floor suggestions that are not binding capabilities.',
     inputSchema: {
       additionalProperties: false,
       properties: {
