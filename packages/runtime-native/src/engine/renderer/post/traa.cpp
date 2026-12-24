@@ -221,6 +221,9 @@ fn catmullRomHistory(uv: vec2<f32>, size: vec2<f32>) -> vec4<f32> {
     var overlay = 0.0;
     var previousFlags = vec2<f32>(0);
     if (upsampling) { previousFlags = textureSampleLevel(previousDynamic, linearSampler, historyUV, 0).rg; }
+    // The edge exemption in `valid` keeps a thin line's history through the depth test, so at full resolution too the mask is
+    // what shows that a mover stood there. One texel, not a filtered fetch: a filtered flag spreads a pixel a frame in a pan.
+    else { previousFlags.r = textureLoad(previousDynamic, vec2<i32>(historyUV * outputSize), 0).r; }
     if (upsampling) {
         // The 3x3 footprint, as the complete-motion test reads it: a transparent rim spans the closest texel's neighbours.
         responsive = transparentRim;
