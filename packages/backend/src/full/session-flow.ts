@@ -427,14 +427,16 @@ export class PlayerSession {
     this.pushedSeat = null;
     // Without a reply the pushed seat still counts.
     const mine = await this.client.matches.mine().catch(() => null);
-    if (this.state.lobby !== lobby) return;
-    this.rejoining = false;
-    // The match can end while this question runs, also before the client knew its seat.
-    const over =
-      mine !== null && [keyOf(mine), seatKeyOf(mine.matchId, "")].includes(this.endedSeat);
-    const seat = over ? this.pushedSeat : (mine ?? this.pushedSeat);
-    this.pushedSeat = null;
+    // A match that ended during the question can still be in the reply.
+    if (this.state.lobby !== lobby || !this.rejoining) return;
+    const seat = mine ?? this.pushedSeat;
+    this.stopRejoin();
     if (seat !== null) this.seated(seat);
+  }
+
+  private stopRejoin(): void {
+    this.rejoining = false;
+    this.pushedSeat = null;
   }
 
   private listen(lobby: Lobby): void {
@@ -473,11 +475,11 @@ export class PlayerSession {
     });
     on("cancelled", ({ matchId, reason, requeued }) => {
       const { match, queue } = this.state;
-      const held = this.pushedSeat?.matchId === matchId ? this.pushedSeat : null;
-      if (held !== null) this.pushedSeat = null;
-      const seat = held ?? (match?.matchId === matchId ? match.seat : null);
+      const held = this.pushedSeat;
+      const seat = [held, match?.seat].find((known) => known?.matchId === matchId) ?? null;
       if (matchId === this.endedMatch && seat === null) return;
       this.markEnded(matchId, seat);
+      if (held === null || held === seat) this.stopRejoin();
       if (match !== null && match.matchId !== "" && match.matchId !== matchId) return;
       this.leaveMatch({
         queue: requeued ? queue : null,
@@ -578,6 +580,7 @@ export class PlayerSession {
   private endMatch(patch: Partial<SessionState> = {}): void {
     const { match } = this.state;
     if (match !== null && match.matchId !== "") this.markEnded(match.matchId, match.seat);
+    this.stopRejoin();
     this.leaveMatch(patch);
   }
 
@@ -683,8 +686,7 @@ export class PlayerSession {
     this.unwatch = undefined;
     this.endedMatch = "";
     this.endedSeat = "";
-    this.rejoining = false;
-    this.pushedSeat = null;
+    this.stopRejoin();
     this.profileReads = 0;
     this.direct = false;
     this.state = { ...this.state, lobby: null };

@@ -817,6 +817,8 @@ describe("session matches (PRD-132 AC-2)", () => {
     server.lobby.dropped = true;
     await settle(1_100);
     server.lobby.push(MatchServerSchema, seat("m1"));
+    // Late news about another match.
+    server.lobby.push(MatchCancelledSchema, { matchId: "m0", reason: "" });
     await settle(10_000);
     expect(session.getState()).toMatchObject({ phase: "match", match: { matchId: "m1" } });
   });
@@ -852,6 +854,28 @@ describe("session matches (PRD-132 AC-2)", () => {
     }
   });
 
+  it("does not open a room match that ends while the rejoin question runs", async () => {
+    for (const pushed of [true, false]) {
+      const before = await guest();
+      before.close();
+      server.running = { match_id: "m1", endpoint: "m1:1", token: "t" };
+      server.held.add("/matches/mine");
+      const session = tab();
+      void session.resume();
+      await settle();
+      server.lobby.push(RoomStateSchema, room(true));
+      if (pushed) server.lobby.push(MatchServerSchema, seat("m1"));
+      await settle();
+      server.lobby.push(RoomStateSchema, room(false));
+      await settle();
+      server.release();
+      await settle();
+      expect(session.getState()).toMatchObject({ phase: "room", pending: null, match: null });
+      session.logout();
+      server.running = null;
+    }
+  });
+
   it("uses a fresh seat that comes after the cancelled one during the rejoin", async () => {
     const token = (id: string) => `h.${base64({ reservation_id: id })}.s`;
     const session = await guest();
@@ -881,6 +905,8 @@ describe("session matches (PRD-132 AC-2)", () => {
     server.lobby.push(MatchCancelledSchema, { matchId: "m1", reason: "server_lost" });
     await settle();
     server.release();
+    await settle();
+    server.lobby.push(MatchServerSchema, seat("m1", token("r2")));
     await settle();
     expect(session.getState()).toMatchObject({ phase: "lobby", match: null });
   });
