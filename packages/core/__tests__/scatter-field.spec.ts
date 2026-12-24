@@ -33,6 +33,8 @@ function field(options: Partial<IScatterField3DOptions> = {}) {
       },
       { lods: [geometry(), geometry()], material: new MeshBasicMaterial() },
     ],
+    // One set of meshes per tile, so a test can name a tile; the merged field has its own tests below.
+    mergeBelow: 0,
     place: (_point, out) => {
       out.x = _point.x;
       out.y = _point.y;
@@ -121,6 +123,94 @@ describe("ScatterField3D", () => {
     expect(names.filter((name) => partOf(name) === 0)).toHaveLength(a.stats.tiles * 3);
     expect(names.filter((name) => partOf(name) === 1)).toHaveLength(a.stats.tiles * 2);
     expect(a.stats.instances).toBeGreaterThan(0);
+  });
+
+  // Every instance a field draws, in field space, by part and level.
+  function drawn(scene: ScatterField3D) {
+    const out: Record<string, number[][]> = {};
+    const matrix = new Matrix4();
+    for (const mesh of scene.children as InstancedMesh[]) {
+      if (!mesh.visible) continue;
+      mesh.updateMatrix();
+      const key = `${partOf(mesh.name)}:${lodOf(mesh.name)}`;
+      const list = out[key] ?? [];
+      out[key] = list;
+      for (let i = 0; i < mesh.count; i++) {
+        mesh.getMatrixAt(i, matrix);
+        list.push([...matrix.premultiply(mesh.matrix).elements]);
+      }
+      list.sort((a, b) => (a[12] as number) - (b[12] as number));
+    }
+    return out;
+  }
+
+  it("draws small tiles as one mesh per part and level, with the same instances", () => {
+    const options = {
+      bounds: null,
+      castShadow: false,
+      drawDistance: 60,
+      farDensity: 0.3,
+      lodDistances: [8, 18],
+      thinEnd: 50,
+      thinStart: 5,
+    };
+    const apart = field(options);
+    const merged = field({ ...options, mergeBelow: 128 });
+    for (const [x, z] of [
+      [24, 24],
+      [30, 24],
+      [31, 26],
+      [140, 24],
+      [24, 24],
+    ] as const) {
+      for (const scene of [apart, merged]) {
+        scene.prewarm();
+        scene.update(followAt(x, z));
+      }
+      const [want, got] = [drawn(apart), drawn(merged)];
+      const counts = (of: typeof want) =>
+        Object.entries(of).map(([key, list]) => [key, list.length]);
+      expect(counts(got).sort()).toEqual(counts(want).sort());
+      let off = 0;
+      for (const [key, list] of Object.entries(want))
+        list.flat().forEach((value, i) => {
+          off = Math.max(off, Math.abs(value - (got[key]?.[i >> 4]?.[i & 15] as number)));
+        });
+      expect(off).toBeLessThan(2e-5); // float32 at 200 m
+      expect(merged.stats).toEqual(apart.stats);
+      expect(merged.children).toHaveLength(5);
+      expect(apart.children.length).toBeGreaterThan(200);
+    }
+    const meshes = merged.children as InstancedMesh[];
+    expect(meshes.some((mesh) => mesh.castShadow)).toBe(false);
+    // A follow point that stands still writes nothing, and one tile's change leaves the other levels alone.
+    const versions = () => meshes.map((mesh) => mesh.instanceMatrix.version);
+    const before = versions();
+    merged.update(followAt(24, 24));
+    expect(versions()).toEqual(before);
+    // A new setting reaches every batch that draws; away, nothing draws; disposed, nothing is left.
+    merged.castShadow = true;
+    merged.update(followAt(24, 24));
+    expect(meshes.filter((mesh) => mesh.visible).every((mesh) => mesh.castShadow)).toBe(true);
+    merged.bounds = { maxX: -900, maxZ: -900, minX: -999, minZ: -999 };
+    merged.update(followAt(24, 24));
+    expect(drawn(merged)).toEqual({});
+    merged.dispose();
+    expect(merged.children).toHaveLength(0);
+  });
+
+  it("keeps a dense tile and a transparent part in draws of their own", () => {
+    const dense = field({ mergeBelow: 10 });
+    const glass = field({
+      mergeBelow: 128,
+      parts: [{ lods: [geometry()], material: new MeshBasicMaterial({ transparent: true }) }],
+    });
+    for (const scene of [dense, glass]) {
+      scene.prewarm();
+      scene.update(followAt(24, 24));
+      expect(scene.children.length).toBeGreaterThan(5);
+      expect(scene.children.some((mesh) => mesh.name.endsWith("merged"))).toBe(false);
+    }
   });
 
   it("builds no tile past the per-frame budget", () => {
