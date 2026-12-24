@@ -92,6 +92,24 @@ describe("a game's C++ kernel", { timeout: 120_000 }, () => {
     expect(kernel.sum(3)).toBe(12);
   });
 
+  it("compiles in a worker, where the kits run the game", async () => {
+    const root = await game(SUM);
+    await writeFile(
+      path.join(root, "worker.js"),
+      'import k from "./sum.cpp";\npostMessage(k.sum(1));\n',
+    );
+    await writeFile(
+      path.join(root, "main.js"),
+      'export const start = () => new Worker(new URL("./worker.js", import.meta.url), { type: "module" });\n',
+    );
+    await bundle(root);
+    const assets = path.join(root, "dist/assets");
+    const [worker = ""] = (await readdir(assets)).filter((file) => file.startsWith("worker"));
+    expect(await readFile(path.join(assets, worker), "utf8")).toContain(
+      "TN_KERNEL_NO_SYSTEM: sum.cpp",
+    );
+  });
+
   it("stops the build with the file, line and compiler message", async () => {
     const root = await game(SUM.replace("float total = 0;", "float total = missing;"));
     await expect(bundle(root)).rejects.toThrow(

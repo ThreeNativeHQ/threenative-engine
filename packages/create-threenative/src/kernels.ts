@@ -3,7 +3,7 @@
 // engine alone, and the game copies whole arrays in and out.
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -125,6 +125,9 @@ async function sources(file: string): Promise<{ files: Files; headers: string[] 
   return { files, headers: headers.map((name) => path.join(directory, name)) };
 }
 
+/** Compiles under way, by cache file: a kit builds its page and its worker at the same time. */
+const compiling = new Map<string, Promise<Uint8Array>>();
+
 async function compile(
   root: string,
   file: string,
@@ -138,6 +141,22 @@ async function compile(
   const cache = path.join(root, "node_modules/.cache/threenative/kernels");
   const cached = path.join(cache, `${key}.wasm`);
   if (existsSync(cached)) return readFile(cached);
+  const running = compiling.get(cached) ?? runCompiler(root, file, files, flags, cached);
+  compiling.set(cached, running);
+  try {
+    return await running;
+  } finally {
+    compiling.delete(cached);
+  }
+}
+
+async function runCompiler(
+  root: string,
+  file: string,
+  files: Files,
+  flags: readonly string[],
+  cached: string,
+): Promise<Uint8Array> {
   const runClang = await loadCompiler(root);
   const messages: Uint8Array[] = [];
   let wasm: Uint8Array | undefined;
@@ -153,8 +172,11 @@ async function compile(
     throw new Error(`TN_KERNEL_COMPILE: ${file}\n${text || String(error)}`);
   }
   if (wasm === undefined) throw new Error(`TN_KERNEL_COMPILE: ${file} produced no module.`);
-  await mkdir(cache, { recursive: true });
-  await writeFile(cached, wasm);
+  await mkdir(path.dirname(cached), { recursive: true });
+  // Renamed into place, so another build of this game reads a whole file or none.
+  const partial = `${cached}.${process.pid}`;
+  await writeFile(partial, wasm);
+  await rename(partial, cached);
   return wasm;
 }
 
@@ -318,18 +340,25 @@ export async function compileKernel(
 /** Compiles each `.cpp` file that game code imports, as `compileKernel` does. Mounted by `threenative()`. */
 export function createKernelPlugin() {
   let root = process.cwd();
+  const load = async function (this: { addWatchFile(file: string): void }, id: string) {
+    const file = id.split("?", 1)[0] ?? id;
+    if (!file.endsWith(".cpp")) return null;
+    const kernel = await compileKernel(root, file);
+    for (const header of kernel.headers) this.addWatchFile(header);
+    return kernel.code;
+  };
   return {
     name: "threenative-kernels",
     enforce: "pre" as const,
+    // A game booted in a worker (the kits' default page) bundles through `worker.plugins` only.
+    config: () => ({
+      worker: {
+        plugins: () => [{ name: "threenative-kernels-worker", enforce: "pre" as const, load }],
+      },
+    }),
     configResolved(config: { readonly root: string }) {
       root = config.root;
     },
-    async load(this: { addWatchFile(file: string): void }, id: string) {
-      const file = id.split("?", 1)[0] ?? id;
-      if (!file.endsWith(".cpp")) return null;
-      const kernel = await compileKernel(root, file);
-      for (const header of kernel.headers) this.addWatchFile(header);
-      return kernel.code;
-    },
+    load,
   };
 }
