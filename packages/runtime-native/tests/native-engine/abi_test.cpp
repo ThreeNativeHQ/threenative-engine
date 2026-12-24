@@ -3397,6 +3397,45 @@ void projected_cull_list() {
     ProjectedCull::cpuTiming = {};
 }
 
+/** A write with update ranges grows the bound by those points alone: a crater must not scan the whole beach again. */
+void projected_cull_ranged_bound() {
+    using namespace tn::engine;
+    auto scene = std::make_shared<Scene>();
+    auto geometry = std::make_shared<BufferGeometry>();
+    auto position = std::make_shared<BufferAttribute>(Scalar::F32, 300, 3);
+    for (uint64_t i = 0; i < 100; ++i) position->setXYZ(i, i % 2 ? 1 : -1, 0, 0);
+    geometry->setAttribute("position", position);
+    auto mesh = std::make_shared<Mesh>(geometry, nullptr);
+    mesh->position.z = -5;
+    scene->add(*mesh);
+    PerspectiveCamera camera(50, 1, 0.1, 5000);
+    camera.updateMatrixWorld();
+    scene->updateMatrixWorld();
+    ProjectedCull cull;
+    const auto consult = [&] { cull.apply(*scene, camera, true, 700, 0.5, true); cull.restore(); };
+    consult();
+    CHECK(std::abs(geometry->boundingSphere->radius - 1) < 1e-6);
+    // Point 90 also moves, but no range names it. Only a scan of all points would find it.
+    position->setXYZ(90, 0, 50, 0);
+    // Two frames in a row, as two craters are: the bound stays exact enough to cull with.
+    for (const double y : {3.0, 4.0}) {
+        position->setXYZ(7, 0, y, 0);
+        position->store->addUpdateRange(7 * 3, 3);
+        position->setNeedsUpdate();
+        consult();
+        const Sphere& bound = *geometry->boundingSphere;
+        CHECK(bound.center.distanceTo(Vector3(0, y, 0)) <= bound.radius + 1e-6);
+        CHECK(bound.radius < 5);
+        position->store->clearUpdateRanges();  // the upload
+    }
+    consult();
+    CHECK(geometry->boundingSphere->radius < 5);
+    // Without ranges the write can be anywhere: all points count again.
+    position->setNeedsUpdate();
+    consult();
+    CHECK(geometry->boundingSphere->radius > 20);
+}
+
 }  // namespace
 
 void gpu_bind_escape() {
@@ -6420,7 +6459,7 @@ TN_TEST_MAIN({"scriptw", scriptw}, {"tsl_texture_level_argument", tsl_texture_le
              {"unsupported_member", unsupported_member}, {"material", material}, {"light", light}, {"spot_target_in_scene", spot_target_in_scene}, {"hierarchy_revision", hierarchy_revision}, {"matrix_evaluations", matrix_evaluations}, {"source_guard", source_guard}, {"shadow_camera_in_scene", shadow_camera_in_scene}, {"lifetime", lifetime},
              {"callbacks", callbacks}, {"color_set", color_set}, {"children", children}, {"tsl_call", tsl_call}, {"tsl_uniform_value", tsl_uniform_value}, {"tsl_set_uniforms", tsl_set_uniforms}, {"tsl_reads", tsl_reads}, {"tsl_matrix_columns", tsl_matrix_columns}, {"tsl_statements", tsl_statements}, {"tsl_assign_expression_target", tsl_assign_expression_target}, {"tsl_loop_nested", tsl_loop_nested}, {"tsl_effect_parameter", tsl_effect_parameter}, {"mixer_time_field", mixer_time_field}, {"visible_field", visible_field}, {"layers_field", layers_field}, {"walk_parents", walk_parents}, {"property_bind", property_bind}, {"euler_order_field", euler_order_field}, {"object_addresses", object_addresses}, {"geometry_shapes", geometry_shapes}, {"typed_bytes", typed_bytes}, {"attribute_fields_copy", attribute_fields_copy}, {"array_offset", array_offset}, {"data_texture_bytes", data_texture_bytes}, {"material_events", material_events}, {"attribute_view_writes", attribute_view_writes},
              {"attribute_defer", attribute_defer}, {"material_uuid", material_uuid}, {"material_alpha_hash", material_alpha_hash}, {"matrix_walk_count", matrix_walk_count}, {"hidden_rig_waits", hidden_rig_waits}, {"sphere_bounds", sphere_bounds}, {"static_watch", static_watch}, {"geometry_index_null", geometry_index_null}, {"world_space_conversions", world_space_conversions},
-             {"projected_cull_list", projected_cull_list}, {"projected_cull_bands", projected_cull_bands},
+             {"projected_cull_list", projected_cull_list}, {"projected_cull_ranged_bound", projected_cull_ranged_bound}, {"projected_cull_bands", projected_cull_bands},
              {"projected_cull_band_animation", projected_cull_band_animation},
              {"projected_cull_multiple_views", projected_cull_multiple_views},
              {"bounds_in_view", bounds_in_view}, {"projected_cull_held_restore", projected_cull_held_restore},

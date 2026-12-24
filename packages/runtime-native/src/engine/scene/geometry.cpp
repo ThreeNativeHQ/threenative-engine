@@ -559,6 +559,25 @@ void BufferGeometry::computeBoundingSphere() {
     boundingSphere->radius = std::sqrt(maxRadiusSq);
 }
 
+bool BufferGeometry::growBoundingSphere(uint32_t version) {
+    const std::shared_ptr<BufferAttribute> position = getAttribute("position");
+    if (boundingSphere == nullptr || position == nullptr || position->itemSize != 3 || position->version() != version + 1) return false;
+    const auto ranges = position->updateRanges();
+    if (ranges.empty()) return false;
+    double radiusSq = boundingSphere->radius * boundingSphere->radius;
+    Vector3 point;
+    for (const UpdateRange& range : ranges) {
+        const uint64_t end = std::min(position->count(), (range.start + range.count + 2) / 3);
+        for (uint64_t i = range.start / 3; i < end; ++i) {
+            const double d = boundingSphere->center.distanceToSquared(position->getXYZ(i, point));
+            if (std::isnan(d)) return false;
+            radiusSq = std::max(radiusSq, d);
+        }
+    }
+    boundingSphere->radius = std::sqrt(radiusSq);
+    return true;
+}
+
 void BufferGeometry::computeVertexNormals() {
     const std::shared_ptr<BufferAttribute> position = getAttribute("position");
     if (position == nullptr) return;
