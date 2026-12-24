@@ -197,6 +197,19 @@ describe("seed-cf-procedural-catalog", () => {
     }
   });
 
+  it("names the meadow plants with the words people search, and the node that draws many", async () => {
+    const rows = (await assetLibraryCatalog()).filter(({ kind }) => kind === "meadow");
+    expect(rows).toHaveLength(5);
+    for (const { name, prompt, tags } of rows) {
+      const word = /oak|ash/iu.test(name) ? "tree" : "bush";
+      expect(name.toLowerCase()).toContain(word);
+      expect(tags.split(" ")).toContain(word);
+      expect(prompt).toContain("LeafFoliage3D");
+    }
+    const hedges = rows.filter(({ tags }) => tags.split(" ").includes("hedge"));
+    expect(hedges).toHaveLength(3);
+  });
+
   it("publishes dead, burnt and winter trees as rows of their own, with the donor's notice", async () => {
     const lib = await assetLibraryCatalog();
     const states = lib.filter(({ condition }) => condition !== undefined);
