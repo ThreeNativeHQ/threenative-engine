@@ -591,6 +591,9 @@ export class ScatterField3D extends Group {
       this.#merged.add(tile);
       return tile;
     }
+    // Packed once and copied as one array: `setMatrixAt` is an engine call per instance, part and level.
+    const packed = new Float32Array(k * 16);
+    matrices.forEach(({ elements }, i) => packed.set(elements, i * 16));
     const meshes: InstancedMesh[][] = [];
     for (let part = 0; part < this.parts.length; part++) {
       const source = this.parts[part] as IScatterPart;
@@ -599,7 +602,7 @@ export class ScatterField3D extends Group {
         const geometry = source.lods[l] as BufferGeometry;
         const mesh = new InstancedMesh(geometry, source.material, k);
         mesh.name = `scatter part${part} lod${l} ${ix},${iz}`;
-        for (let i = 0; i < k; i++) mesh.setMatrixAt(i, matrices[i] as Matrix4);
+        mesh.instanceMatrix.array.set(packed);
         mesh.instanceMatrix.needsUpdate = true;
         mesh.position.set(ox, 0, oz);
         mesh.matrixAutoUpdate = false;

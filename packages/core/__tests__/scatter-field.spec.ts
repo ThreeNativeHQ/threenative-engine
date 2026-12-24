@@ -4,7 +4,7 @@ import {
   BufferAttribute,
   BufferGeometry,
   type InstancedBufferGeometry,
-  type InstancedMesh,
+  InstancedMesh,
   Matrix4,
   type Mesh,
   MeshBasicMaterial,
@@ -211,6 +211,20 @@ describe("ScatterField3D", () => {
       expect(scene.children.length).toBeGreaterThan(5);
       expect(scene.children.some((mesh) => mesh.name.endsWith("merged"))).toBe(false);
     }
+  });
+
+  it("fills a tile's meshes with one array each, not with a call per instance", () => {
+    const perInstance = vi.spyOn(InstancedMesh.prototype, "setMatrixAt");
+    const scene = field({ buildBudgetMs: 1000 });
+    scene.update(followAt(24, 24));
+    const placed = (scene.children as InstancedMesh[]).reduce(
+      (sum, mesh) => sum + mesh.instanceMatrix.count,
+      0,
+    );
+    expect(placed).toBeGreaterThan(100);
+    // three's constructor writes one identity for each instance; the field adds none of its own.
+    expect(perInstance).toHaveBeenCalledTimes(placed);
+    perInstance.mockRestore();
   });
 
   it("builds no tile past the per-frame budget", () => {
