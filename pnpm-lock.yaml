@@ -536,6 +536,40 @@ importers:
         specifier: 'catalog:'
         version: 8.2.0(patch_hash=c99095f3002ba7f0997f348d6c1bcf5952587ed5dee18c058269c0d634d146c1)(@types/node@20.19.43)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.5)(yaml@2.9.1)
 
+  examples/game-kernels:
+    dependencies:
+      '@threenative/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      three:
+        specifier: 0.188.0
+        version: 0.188.0(patch_hash=bd7f27173695a777d585013c18a40e8d3d75d86709ceab24cc0fca25224a1a7d)
+    devDependencies:
+      '@threenative/playtest':
+        specifier: workspace:*
+        version: link:../../packages/playtest
+      '@threenative/runtime-native':
+        specifier: workspace:*
+        version: link:../../packages/runtime-native
+      '@types/three':
+        specifier: 0.188.0
+        version: 0.188.0
+      '@yowasp/clang':
+        specifier: 22.0.0-git20695-13
+        version: 22.0.0-git20695-13
+      binaryen:
+        specifier: 134.0.0
+        version: 134.0.0
+      create-threenative:
+        specifier: workspace:*
+        version: link:../../packages/create-threenative
+      typescript:
+        specifier: 'catalog:'
+        version: '@typescript/typescript6@6.0.2'
+      vite:
+        specifier: 'catalog:'
+        version: 8.2.0(patch_hash=c99095f3002ba7f0997f348d6c1bcf5952587ed5dee18c058269c0d634d146c1)(@types/node@20.19.43)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.5)(yaml@2.9.1)
+
   examples/hitch-lab:
     dependencies:
       '@threenative/core':
@@ -1534,6 +1568,12 @@ importers:
       '@typescript/typescript6':
         specifier: 'catalog:'
         version: 6.0.2
+      '@yowasp/clang':
+        specifier: 22.0.0-git20695-13
+        version: 22.0.0-git20695-13
+      binaryen:
+        specifier: 134.0.0
+        version: 134.0.0
       esbuild:
         specifier: 'catalog:'
         version: 0.27.0
@@ -3600,6 +3640,9 @@ packages:
   '@webgpu/types@0.1.74':
     resolution: {integrity: sha512-lgiI4hbuLcI9unnm2cL/tvCaQU45dp0xcLWJh5uB/9MBGvIA4F8XIk7nSiBeg+K4xWGYwgZKn80LmERI5CxoTA==}
 
+  '@yowasp/clang@22.0.0-git20695-13':
+    resolution: {integrity: sha512-nNIUdoQKrttdSEvO7gpkgczB1fhRtiWEqxYNJHloD9EBf0HBu1bvcYnkTYTmUacXDItRGTFWnogWKnfSe+04Cg==}
+
   '@zip.js/zip.js@2.8.34':
     resolution: {integrity: sha512-+6a3lyqq69rpseLbvDPiVIWsZ/HdTGAAD6afFtug6ECPDGttb2dHnPC6cJgdPofYkzL9OvXizegq+DQVfL2rnA==}
     engines: {bun: '>=0.7.0', deno: '>=1.0.0', node: '>=18.0.0'}
@@ -3649,6 +3692,10 @@ packages:
   baseline-browser-mapping@2.11.30:
     resolution: {integrity: sha512-YJs6Pz17RMNv8HoyKREtCY38E3BV1nPkWVmIb+XN1uHC1Vqt3KZCH/uJH9ZKRoiKb/icZ6tvehyee6RZNbFfRA==}
     engines: {node: '>=6.0.0'}
+    hasBin: true
+
+  binaryen@134.0.0:
+    resolution: {integrity: sha512-iKmXcktGAG8SaA5fO89u/d+c4CI5cFttwa1jy092kLMaRsleMssPWa5cTDlc39iNVd5gzA+nv+ssqzR1eVUeJQ==}
     hasBin: true
 
   body-parser@2.3.0:
@@ -6445,6 +6492,8 @@ snapshots:
 
   '@webgpu/types@0.1.74': {}
 
+  '@yowasp/clang@22.0.0-git20695-13': {}
+
   '@zip.js/zip.js@2.8.34': {}
 
   accepts@2.0.0:
@@ -6489,6 +6538,8 @@ snapshots:
   balanced-match@4.0.4: {}
 
   baseline-browser-mapping@2.11.30: {}
+
+  binaryen@134.0.0: {}
 
   body-parser@2.3.0:
     dependencies:

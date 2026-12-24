@@ -33,8 +33,10 @@ function findThreenativeManifest(root) {
  * The loader is resolved from the project, not imported by this package: create-threenative
  * already runs these scripts, and a dependency back would be a cycle. A project with no
  * create-threenative is not a create-threenative project, so it is refused by name.
+ *
+ * Returns the loader module too: the engine bundler compiles the game's C++ kernels with it.
  */
-export async function loadProjectConfig(project) {
+export async function loadProject(project) {
   const root = resolve(project);
   if (!existsSync(join(root, 'threenative.config.ts'))) {
     throw new Error(
@@ -65,5 +67,10 @@ export async function loadProjectConfig(project) {
       `TN_CONFIG_LOADER_MISSING: the create-threenative at '${dirname(manifestPath)}' exports no loadConfig, so it is too old to validate '${root}/threenative.config.ts' for a native build. Update it (\`npm install -D create-threenative@latest\`; in an engine checkout, \`pnpm --filter create-threenative build\`).`,
     );
   }
-  return loadConfig(root);
+  return { loader, config: await loadConfig(root) };
+}
+
+/** The validated config alone. */
+export async function loadProjectConfig(project) {
+  return (await loadProject(project)).config;
 }

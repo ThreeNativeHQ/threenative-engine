@@ -113,6 +113,8 @@
     "@types/node": "20.19.43",
     "@types/three": "0.188.0",
     "esbuild": "catalog:",
+    "@yowasp/clang": "22.0.0-git20695-13",
+    "binaryen": "134.0.0",
     "playwright": "1.62.1",
     "publint": "0.3.22",
     "tailwindcss": "catalog:",
