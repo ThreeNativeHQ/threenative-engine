@@ -45,7 +45,7 @@ canvas.exitPointerLock = () => pointerLock(false);
 // A real monotonic clock, as a page has: ticks and timers keep their fixed-step time, but
 // intra-frame phases and startup milestones must read real milliseconds.
 globalThis.performance = { now: typeof globalThis.__tnWallMs === "function" ? globalThis.__tnWallMs : () => time };
-globalThis.console = Object.fromEntries(["log", "info", "warn", "error"].map((name) => [name, (...args) => globalThis.tn.log(...args)]));
+globalThis.console = Object.fromEntries(["debug", "log", "info", "warn", "error"].map((name) => [name, (...args) => globalThis.tn.log(...args)]));
 globalThis.requestAnimationFrame = (callback) => {
   frames.set(++nextId, callback);
   return nextId;
@@ -109,7 +109,14 @@ globalThis.fetch = async (input, init) => {
   init?.signal?.throwIfAborted?.();
   // core-textures' logicalPath, inlined: that module reads engine globals at import, which this host precedes.
   const hash = url.indexOf("#");
-  const path = url.startsWith("tnpk:") ? url.slice(5) : hash < 0 ? url : url.slice(hash + 1);
+  const written = url.startsWith("tnpk:") ? url.slice(5) : hash < 0 ? url : url.slice(hash + 1);
+  // As a URL does: a cooked model names its shared images `../shared/images/...` beside itself.
+  const parts = [];
+  for (const part of written.split("/")) {
+    if (part === "..") { if (parts.length > (parts[0] === "" ? 1 : 0)) parts.pop(); }
+    else if (part !== ".") parts.push(part);
+  }
+  const path = parts.join("/");
   return new Response(globalThis.tn.loadAsset("buffer", path).value, { url });
 };
 

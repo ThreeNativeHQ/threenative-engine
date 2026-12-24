@@ -285,6 +285,11 @@ if(TN_NODE_EXECUTABLE)
         COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-textures.mjs
             $<TARGET_FILE:tn-native-engine-player-v8>)
     set_tests_properties(native_engine_player_textures PROPERTIES LABELS "native-engine")
+    # A web game's own loading code: fetch and models over the package, scene lookups, class statics.
+    add_test(NAME native_engine_player_web_loading
+        COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-web-loading.mjs
+            $<TARGET_FILE:tn-native-engine-player-v8>)
+    set_tests_properties(native_engine_player_web_loading PROPERTIES LABELS "native-engine")
     # Without a playtest runner the player's clock follows real time (headless GPU, no window).
     add_test(NAME native_engine_player_free_run
         COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-free-run.mjs

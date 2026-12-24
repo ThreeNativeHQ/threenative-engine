@@ -727,8 +727,12 @@ void V8Game::loadAsset(const v8::FunctionCallbackInfo<v8::Value>& info) {
     if (game.assetBytes_.empty()) {
         std::ifstream file(game.assetPath_, std::ios::binary | std::ios::ate);
         const auto size = file.tellg();
-        if (!file || size <= 0 || size > 512 * 1024 * 1024)
-            return refuse("TN_NATIVE_ASSET_PACKAGE_MISSING: " + game.assetPath_);
+        if (!file || size <= 0) return refuse("TN_NATIVE_ASSET_PACKAGE_MISSING: " + game.assetPath_);
+        // The whole package is held in memory. A game past this needs a mapped file, not a larger number.
+        constexpr std::streamoff kMaxPackageBytes = std::streamoff{2} * 1024 * 1024 * 1024;
+        if (size > kMaxPackageBytes)
+            return refuse("TN_NATIVE_ASSET_PACKAGE_TOO_LARGE: " + game.assetPath_ + " is " + std::to_string(static_cast<long long>(size)) +
+                          " bytes, over the player's " + std::to_string(static_cast<long long>(kMaxPackageBytes)));
         std::vector<uint8_t> bytes(static_cast<size_t>(size));
         file.seekg(0);
         if (!file.read(reinterpret_cast<char*>(bytes.data()), size))
@@ -792,9 +796,11 @@ void V8Game::loadAsset(const v8::FunctionCallbackInfo<v8::Value>& info) {
         std::copy(data.begin(), data.end(), static_cast<uint8_t*>(bytes->Data()));
         value = bytes;
     } else if (kind == "buffer") {
-        // Raw bytes a JS decoder parses (an HDRLoader's .hdr), copied out of the package.
-        if (entry->kind != static_cast<uint16_t>(assets::EntryKind::Buffer))
-            return refuse("TN_NATIVE_ASSET_KIND_MISMATCH: buffer requires a Buffer entry: " + path);
+        // Raw bytes a JS decoder parses (an HDRLoader's .hdr), copied out of the package. A Scene entry
+        // is the model file itself, so a game's own GLTFLoader reads it here as it does over HTTP.
+        if (entry->kind != static_cast<uint16_t>(assets::EntryKind::Buffer) &&
+            entry->kind != static_cast<uint16_t>(assets::EntryKind::Scene))
+            return refuse("TN_NATIVE_ASSET_KIND_MISMATCH: buffer requires a Buffer or Scene entry: " + path);
         auto buffer = v8::ArrayBuffer::New(isolate, data.size());
         if (!data.empty()) std::memcpy(buffer->Data(), data.data(), data.size());
         value = buffer;

@@ -8,6 +8,7 @@ import { unsupportedExport } from "../../../../three-native/src/refused.ts";
 import {
   Material,
   defineObjectSurface,
+  defineClassStatics,
   defineReleaseNoops,
   defineTypeFlags,
 } from "../../../../three-native/src/object-surface.ts";
@@ -342,12 +343,21 @@ for (const name of [
   prototype.traverse = function (callback) {
     for (const object of this.__walk(false)) callback(object);
   };
+  // three reads any property of each node; the native lookup knows eleven names and matches nothing else.
+  prototype.getObjectsByProperty = function (property, value, result = []) {
+    this.traverse((object) => { if (object[property] === value) result.push(object); });
+    return result;
+  };
+  prototype.getObjectByProperty = function (property, value) {
+    return this.getObjectsByProperty(property, value)[0];
+  };
   prototype.traverseVisible = function (callback) {
     for (const object of this.__walk(true)) callback(object);
   };
 }
 defineTypeFlags(globalThis);
 defineReleaseNoops(globalThis);
+defineClassStatics(globalThis);
 // three gives Material, Texture and BufferGeometry a userData too: as on Wasm (browser-backend.ts), every engine
 // class with a dispose method (prd493's terrain splat writes material.userData.TN_TERRAIN_SPLAT).
 for (const name of Object.getOwnPropertyNames(globalThis)) {
@@ -458,6 +468,10 @@ defineUnsupportedFieldWarnings(UNSUPPORTED_FIELDS, { __proto__: globalThis, Cube
 // three's blending constant "use the material's own blending" (constants.js). It is a value in three,
 // not an engine class, so it has no catalog entry; `new BlendMode(MaterialBlending)` names it.
 export const MaterialBlending = 6;
+// The store widens RED and RG texels to the RGBA three samples them as (bindings_material.cpp).
+export const RedFormat = 1028;
+// three's older spelling of LinearMipmapLinearFilter.
+export const LinearMipMapLinearFilter = LinearMipmapLinearFilter;
 
 // three r185 constants that core's own modules compare against and the Wasm engine already exports
 // with these catalog values. CustomToneMapping is the mode the tone-mapping library compiles

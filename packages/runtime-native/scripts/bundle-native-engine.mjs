@@ -257,6 +257,8 @@ export async function bundleNativeEngine({ entry, outfile, boot = true, define =
     "three/addons/loaders/LUTCubeLoader.js": resolve(player, "core-lut.mjs"),
     "three/addons/loaders/HDRLoader.js": resolve(player, "core-hdr.mjs"),
     "three/addons/loaders/GLTFLoader.js": resolve(threeNative, "src/addons/gltf-loader-web.ts"),
+    // The engine's glTF loader decodes EXT/KHR_meshopt_compression itself: a game may still hand it three's decoder.
+    "three/addons/libs/meshopt_decoder.module.js": resolve(player, "core-unused.mjs"),
     "three-mesh-bvh": resolve(threeNative, "src/addons/mesh-bvh.ts"),
     "three-mesh-bvh/webgpu": resolve(player, "core-unused.mjs"),
     "three/addons/utils/BufferGeometryUtils.js": resolve(threeNative, "src/addons/buffer-geometry-utils.ts"),
