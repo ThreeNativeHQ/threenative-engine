@@ -1053,11 +1053,11 @@ struct ThreadPlacement {
 class UiGuard {
 public:
     static constexpr std::chrono::milliseconds kLongTurn{16};
-    UiGuard(std::function<void(std::function<void()>*)> interrupt, std::function<void()> serve)
+    UiGuard(std::function<void(std::function<void()>*)> interrupt, std::function<void(int64_t waitedMs)> serve)
         : interrupt_(std::move(interrupt)) {
         breakIn() = [this, serve = std::move(serve)] {
             asked_ = false;
-            serve();
+            serve(now() - servedAt_);
             served();
         };
         served();
@@ -1424,7 +1424,12 @@ int Session::initialize() {
                 runner ? "on" : "off");
 
     if (windowed && game.uiDraw && game.interruptScript)
-        uiGuard = std::make_unique<UiGuard>(game.interruptScript, [this] { serveUi(); });
+        uiGuard = std::make_unique<UiGuard>(game.interruptScript, [this](int64_t waitedMs) {
+            // A native call cannot be interrupted, so the script stands right after the one that took this long.
+            if (metrics && waitedMs > 100 && game.scriptPlace)
+                std::printf("TN_UI_STALL:{\"ms\":%lld,\"after\":\"%s\"}\n", static_cast<long long>(waitedMs), game.scriptPlace().c_str());
+            serveUi();
+        });
     freeRunStart = std::chrono::steady_clock::now();
     database.shadowMapEnabled = game.shadowMapEnabled;
     // Diagnostic (PRD-613 stage 0): per-frame prepare split and upload bytes in TN_PLAYER_FRAME.
