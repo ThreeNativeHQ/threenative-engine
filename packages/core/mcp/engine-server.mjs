@@ -1009,7 +1009,9 @@ function splitSymbolCase(value) {
   return value.replace(/([a-z0-9])([A-Z])/gu, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2");
 }
 function capabilitySituationTokens(value) {
-  return splitSymbolCase(value.replace(/\b([2-4])D\b/giu, (_, digit) => `${digit}d`)).toLocaleLowerCase().split(/[^a-z0-9]+/u).filter((token) => token.length > 1 && !STOP_WORDS.has(token)).map(stem).filter((token) => !STOP_WORD_STEMS.has(token));
+  return splitSymbolCase(
+    value.replace(/\bC\+\+/giu, "cpp").replace(/\b([2-4])D\b/giu, (_, digit) => `${digit}d`)
+  ).toLocaleLowerCase().split(/[^a-z0-9]+/u).filter((token) => token.length > 1 && !STOP_WORDS.has(token)).map(stem).filter((token) => !STOP_WORD_STEMS.has(token));
 }
 var tokenCache = /* @__PURE__ */ new Map();
 var TOKEN_CACHE_LIMIT = 2e4;

@@ -165,6 +165,7 @@ class Builder {
         if (!error_.empty()) return fail(result);
         resolveMeshes();
         if (!error_.empty()) return fail(result);
+        collectExtras(result);
         if (used_.count("TN_discrete_lod")) collectDiscreteLods(result);
         if (!error_.empty()) return fail(result);
         bindSkins();
@@ -492,6 +493,18 @@ class Builder {
             if (const auto found = nodeNames_.find(use.object.get()); found != nodeNames_.end())
                 use.object->name = found->second;
         }
+    }
+
+    // assignExtrasToUserData: a mesh's extras go to each primitive's mesh, then the node's own and the scene's.
+    void collectExtras(LoadResult& result) {
+        const auto collect = [&](const std::shared_ptr<Object3D>& object, const char* list, std::size_t at) {
+            const Value* extras = member(item(member(&json_, list), at), "extras");
+            if (object && extras && extras->isObject()) result.extras.push_back({object, json::stringify(*extras)});
+        };
+        for (const MeshUse& use : uses_)
+            for (const auto& mesh : use.meshes) collect(mesh, "meshes", use.mesh);
+        for (std::size_t n = 0; n < nodes_.size(); ++n) collect(nodes_[n], "nodes", n);
+        for (std::size_t s = 0; s < result.scenes.size(); ++s) collect(result.scenes[s], "scenes", s);
     }
 
     // The cook's baked detail chains: each names index accessors over the primitive's own vertices. An

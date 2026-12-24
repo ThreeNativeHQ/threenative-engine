@@ -26,6 +26,7 @@
 #include "engine/scene/geometry.h"
 #include "engine/scene/geometries.h"
 #include "engine/scene/projected_cull.h"
+#include "engine/foundation/job_pool.h"
 #include "engine/scene/raycaster.h"
 #include "engine/renderer/lod/instanced_lod.h"
 #include "engine/renderer/lod/model_lod.h"
@@ -1750,18 +1751,14 @@ void tsl_assign_expression_target() {
     CHECK(tn_tsl_call(ctx, "assign", &lane, &source, 1, &done, &d.value) == TN_OK);
     CHECK(close(&clipArg, &fn) == TN_OK);
 
-    // A value that reads a Fn variable would see the variable's initial value where the vertex stage recomputes
-    // it: refused by name, so the game writes the expression.
+    // A value that reads a Fn variable is written where the Fn assigns it, not recomputed by the link.
     CHECK(open() == TN_OK);
     uint64_t variable = 0;
     const tn_tsl_arg_t zero = number(0);
     CHECK(tn_tsl_call(ctx, "float", nullptr, &zero, 1, &value, &d.value) == TN_OK);
     CHECK(tn_tsl_call(ctx, "toVar", &value, nullptr, 0, &variable, &d.value) == TN_OK);
     const tn_tsl_arg_t variableArg = nodeArg(variable);
-    CHECK(tn_tsl_call(ctx, "assign", &varying, &variableArg, 1, &done, &d.value) == TN_ERROR_INVALID_ARGUMENT);
-    CHECK(d.message() == "TN_ABI_ARGUMENT TN_TSL_VARYING_PROPERTY_VARIABLE: vSunDirection is assigned a value that "
-                         "reads a Fn variable; assign an expression");
-    tn_diagnostic_release(&d.value);
+    CHECK(tn_tsl_call(ctx, "assign", &varying, &variableArg, 1, &done, &d.value) == TN_OK);
     CHECK(close(nullptr, &done) == TN_OK);
 
     // The graph a material keeps: the Fn body is the varying statement, then the lane assignment, and both end
@@ -1806,6 +1803,58 @@ void tsl_assign_expression_target() {
     for (size_t at = lowered.find("(l"); at != std::string::npos; at = lowered.find("(l", at + 3))
         lowered.erase(at + 2, lowered.find(')', at) - at - 2);
     CHECK(lowered.find(" = vec4<f32>((l).x, (l).y, (l).w, (l).w);") != std::string::npos);
+    CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
+}
+
+// One toVar() of a costly vertex value feeds the position and two varyings: the stage evaluates it once, and a varying
+// keeps the value the variable had where the Fn assigned it.
+void tsl_varying_from_variable() {
+    const tn_version_info_t own = tn_engine_version();
+    tn_context_t* ctx = nullptr;
+    Diag d;
+    CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
+    const auto stringArg = [](const char* s) { tn_tsl_arg_t a{}; a.kind = TN_TSL_ARG_STRING; a.text = s; return a; };
+    const auto nodeArg = [](uint64_t id) { tn_tsl_arg_t a{}; a.kind = TN_TSL_ARG_NODE; a.node = id; return a; };
+    const auto call = [&](const char* name, const uint64_t* receiver, std::vector<tn_tsl_arg_t> args) {
+        uint64_t out = 0;
+        CHECK(tn_tsl_call(ctx, name, receiver, args.data(), args.size(), &out, &d.value) == TN_OK);
+        return out;
+    };
+    namespace s = tn::engine::shader;
+    const uint64_t first = call("varyingProperty", nullptr, {stringArg("vec3"), stringArg("vFirst")});
+    const uint64_t second = call("varyingProperty", nullptr, {stringArg("vec3"), stringArg("vSecond")});
+    call("scope:open", nullptr, {});
+    const uint64_t local = call("constant:positionLocal", nullptr, {});
+    const uint64_t costly = call("normalize", nullptr, {nodeArg(local)});
+    const uint64_t held = call("toVar", &costly, {});
+    call("assign", &first, {nodeArg(held)});
+    const uint64_t doubled = call("add", &held, {nodeArg(held)});
+    call("assign", &held, {nodeArg(doubled)});
+    call("assign", &second, {nodeArg(held)});
+    const uint64_t position = call("scope:close", nullptr, {nodeArg(held)});
+    const uint64_t color = call("add", &first, {nodeArg(second)});
+    tn_handle_t material{};
+    CHECK(tn_construct(ctx, "MeshBasicNodeMaterial", nullptr, 0, &material, &d.value) == TN_OK);
+    CHECK(tn_tsl_set(ctx, material, "positionNode", position, &d.value) == TN_OK);
+    CHECK(tn_tsl_set(ctx, material, "colorNode", color, &d.value) == TN_OK);
+    s::VertexVariant variant;
+    variant.nodes.positionNode = tn::abi::shaderNode(material, "positionNode");
+    variant.nodes.colorNode = tn::abi::shaderNode(material, "colorNode");
+    const auto programs = s::buildBasic(variant);
+    CHECK(programs.diagnostics.empty());
+    const auto vertex = s::WgslEmitter::emit(programs.vertex, 0), fragment = s::WgslEmitter::emit(programs.fragment, 1);
+    CHECK(vertex.ok() && fragment.ok());
+    const auto count = [&](const std::string& text) {
+        size_t n = 0;
+        for (size_t at = vertex.code.find(text); at != std::string::npos; at = vertex.code.find(text, at + 1)) ++n;
+        return n;
+    };
+    CHECK(count("normalize(") == 1);
+    CHECK(count("out.o_vFirst = ") == 1 && count("out.o_vSecond = ") == 1);
+    // The first varying is written before the variable doubles, the second after.
+    const size_t before = vertex.code.find("out.o_vFirst = "), after = vertex.code.find("out.o_vSecond = ");
+    const size_t change = vertex.code.find(" + ", before);
+    CHECK(before < change && change < after);
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 
@@ -6289,6 +6338,101 @@ void sphere_bounds_build_keeps_gpu_skin_eligible() {
     CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
 }
 
+// A crowd grounded in one call answers and leaves exactly what one call per character does, bit for bit, and its poses
+// are measured on the job pool. A rider and its mount depend on each other, so they keep the caller's order.
+void ground_snap_apply_all() {
+    using tn::engine::Object3D;
+    constexpr int kRigs = 40;
+    Diag d;
+    tn_context_t* ctx = nullptr;
+    const tn_version_info_t own = tn_engine_version();
+    CHECK(tn_context_create(&ctx, &own, &d.value) == TN_OK);
+    struct Rig { tn_handle_t group{}, model{}, bones[2]{}; };
+    const auto make = [&](const char* type, tn_handle_t parent) {
+        tn_handle_t h{};
+        CHECK(tn_construct(ctx, type, nullptr, 0, &h, &d.value) == TN_OK);
+        if (tn::abi::objectOf(parent)) {
+            const tn_value_t child = ref(h);
+            tn_value_t out{};
+            CHECK(tn_invoke(parent, "add", &child, 1, &out, &d.value) == TN_OK);
+        }
+        return h;
+    };
+    const auto object = [](tn_handle_t h) { return static_cast<Object3D*>(tn::abi::objectOf(h)->ptr.get()); };
+    // Rig 1 rides rig 0 when `rider` is set.
+    const auto crowd = [&](bool rider) {
+        const tn_handle_t world = make("Group", {});
+        object(world)->position.set(0.5, 1.25, -2.0);
+        object(world)->rotation.set(0.1, 0.0, 0.2);
+        object(world)->scale.set(1.0, 1.2, 0.9);
+        std::vector<Rig> rigs(kRigs);
+        for (int i = 0; i < kRigs; ++i) {
+            Rig& rig = rigs[i];
+            rig.group = make("Group", rider && i == 1 ? rigs[0].bones[1] : world);
+            rig.model = make("Group", rig.group);
+            rig.bones[0] = make("Bone", rig.model);
+            rig.bones[1] = make("Bone", rig.bones[0]);
+            const tn_value_t bones[] = {ref(rig.bones[0]), ref(rig.bones[1])};
+            const double radii[] = {0.1 + i * 0.003, 0.2};
+            tn_value_t args[2]{}, out{};
+            args[0].kind = TN_VALUE_ARRAY; args[0].count = 2; args[0].values = bones;
+            args[1].kind = TN_VALUE_NUMBERS; args[1].count = 2; args[1].numbers = radii;
+            CHECK(tn_invoke(rig.model, "__tnSphereBoundsAttach", args, 2, &out, &d.value) == TN_OK);
+        }
+        return rigs;
+    };
+    for (const bool rider : {false, true}) {
+        const std::vector<Rig> one = crowd(rider), all = crowd(rider);
+        for (int frame = 0; frame < 4; ++frame) {
+            for (const auto* rigs : {&one, &all})
+                for (int i = 0; i < kRigs; ++i) {
+                    if (frame == 2 && i % 3 == 0) continue;  // a held pose answers from its cache
+                    object((*rigs)[i].group)->position.x = i * 0.7 + frame * 0.31;
+                    object((*rigs)[i].bones[0])->position.set(0.1 * i, 0.4 + 0.05 * frame, 0.03 * i);
+                    object((*rigs)[i].bones[0])->rotation.set(0.07 * i, 0.11 * frame, 0.05);
+                    object((*rigs)[i].bones[1])->position.set(0.0, -0.3 - 0.01 * i, 0.2);
+                }
+            const auto input = [&](int i) {
+                return std::array<double, 5>{0.25 * (i % 5), 1.0 / 60.0, i % 4 == 0 ? 0.5 : -1.0, i % 7 == 0 ? 0.0 : 1.0, -0.01 * i};
+            };
+            std::vector<double> expected, values;
+            std::vector<tn_value_t> models, groups;
+            for (int i = 0; i < kRigs; ++i) {
+                const auto v = input(i);
+                const tn_value_t args[] = {ref(one[i].group), num(v[0]), num(v[1]), num(v[2]), num(v[3]), num(v[4])};
+                tn_value_t out{};
+                CHECK(tn_invoke(one[i].model, "__tnGroundSnapApply", args, 6, &out, &d.value) == TN_OK);
+                expected.push_back(out.number);
+                values.insert(values.end(), v.begin(), v.end());
+                models.push_back(ref(all[i].model));
+                groups.push_back(ref(all[i].group));
+            }
+            tn_value_t args[3]{}, out{};
+            args[0].kind = args[1].kind = TN_VALUE_ARRAY;
+            args[0].count = args[1].count = kRigs;
+            args[0].values = models.data(); args[1].values = groups.data();
+            args[2].kind = TN_VALUE_NUMBERS; args[2].count = values.size(); args[2].numbers = values.data();
+            const uint64_t crossings = tn::abi::crossings(), items = tn::engine::JobPool::items();
+            CHECK(tn_invoke(all[0].model, "__tnGroundSnapApplyAll", args, 3, &out, &d.value) == TN_OK);
+            CHECK(tn::abi::crossings() - crossings == 1);
+            CHECK(tn::engine::JobPool::items() - items == (rider ? 0u : 5u));
+            CHECK(out.kind == TN_VALUE_NUMBERS && out.count == kRigs);
+            CHECK(std::memcmp(out.numbers, expected.data(), kRigs * sizeof(double)) == 0);
+            for (int i = 0; i < kRigs; ++i) {
+                CHECK(std::memcmp(&object(one[i].group)->position, &object(all[i].group)->position, 3 * sizeof(double)) == 0);
+                for (const auto [a, b] : {std::pair{one[i].group, all[i].group}, std::pair{one[i].bones[1], all[i].bones[1]}}) {
+                    object(a)->updateWorldMatrix(true, false, false);
+                    object(b)->updateWorldMatrix(true, false, false);
+                    CHECK(object(a)->matrixWorld.elements == object(b)->matrixWorld.elements);
+                }
+            }
+            args[1].count = kRigs - 1;
+            CHECK(tn_invoke(all[0].model, "__tnGroundSnapApplyAll", args, 3, &out, &d.value) != TN_OK);
+        }
+    }
+    CHECK(tn_context_destroy(ctx, &d.value) == TN_OK);
+}
+
 void post_copy_unwrap_and_smaa_direct_input() {
     namespace g = tn::engine::shader::graph;
     using tn::abi::TslArg;
@@ -6481,12 +6625,10 @@ void dotted_bindings_roundtrip() {
 
 TN_TEST_MAIN({"scriptw", scriptw}, {"tsl_texture_level_argument", tsl_texture_level_argument}, {"denoise_over_a_red_field_keeps_one_lane", denoise_over_a_red_field_keeps_one_lane}, {"post_copy_unwrap_and_smaa_direct_input", post_copy_unwrap_and_smaa_direct_input}, {"sphere_bounds_build_keeps_gpu_skin_eligible", sphere_bounds_build_keeps_gpu_skin_eligible}, {"binding_fn", binding_fn}, {"tsl_ssr_parameters", tsl_ssr_parameters}, {"tsl_texture_store", tsl_texture_store}, {"tsl_mat4_element", tsl_mat4_element}, {"body_result_lowers_once", body_result_lowers_once}, {"body_result_in_a_branch", body_result_in_a_branch}, {"join_converts_integer_parts", join_converts_integer_parts}, {"join_truncates_overflow", join_truncates_overflow}, {"struct_function_return", struct_function_return}, {"authored_output", authored_output}, {"fragment_node_vec3_is_opaque", fragment_node_vec3_is_opaque}, {"rtt_quad_depth_has_a_vertex_output", rtt_quad_depth_has_a_vertex_output}, {"post_output_depth_has_a_vertex_output", post_output_depth_has_a_vertex_output}, {"skinned_bounds_before_the_first_frame", skinned_bounds_before_the_first_frame}, {"tsl_mat2_scalar_order", tsl_mat2_scalar_order}, {"tsl_bump_map", tsl_bump_map}, {"tsl_normal_map", tsl_normal_map}, {"tsl_flat_varying", tsl_flat_varying}, {"vertex_position_world", vertex_position_world}, {"starter_post_bindings", starter_post_bindings}, {"gpu_bind_escape", gpu_bind_escape}, {"version", version}, {"handles", handles}, {"generic", generic}, {"argument_position", argument_position}, {"scene", scene}, {"frustum_intersects_object", frustum_intersects_object}, {"frustum_intersects_boxes", frustum_intersects_boxes}, {"material_witness", material_witness}, {"rig_lane_follows_morph_set", rig_lane_follows_morph_set}, {"world_records", world_records}, {"world_stale_entries", world_stale_entries}, {"tsl_storage_texture_read", tsl_storage_texture_read}, {"tsl_storage_texture_3d", tsl_storage_texture_3d}, {"tsl_cube_texture", tsl_cube_texture}, {"tsl_mixed_operands", tsl_mixed_operands}, {"compressed_texture_levels", compressed_texture_levels},
              {"unsupported_member", unsupported_member}, {"material", material}, {"light", light}, {"spot_target_in_scene", spot_target_in_scene}, {"hierarchy_revision", hierarchy_revision}, {"matrix_evaluations", matrix_evaluations}, {"source_guard", source_guard}, {"shadow_camera_in_scene", shadow_camera_in_scene}, {"lifetime", lifetime},
-             {"callbacks", callbacks}, {"color_set", color_set}, {"children", children}, {"tsl_call", tsl_call}, {"tsl_uniform_value", tsl_uniform_value}, {"tsl_set_uniforms", tsl_set_uniforms}, {"tsl_reads", tsl_reads}, {"tsl_matrix_columns", tsl_matrix_columns}, {"tsl_statements", tsl_statements}, {"tsl_assign_expression_target", tsl_assign_expression_target}, {"tsl_loop_nested", tsl_loop_nested}, {"tsl_effect_parameter", tsl_effect_parameter}, {"mixer_time_field", mixer_time_field}, {"visible_field", visible_field}, {"layers_field", layers_field}, {"walk_parents", walk_parents}, {"property_bind", property_bind}, {"euler_order_field", euler_order_field}, {"object_addresses", object_addresses}, {"geometry_shapes", geometry_shapes}, {"typed_bytes", typed_bytes}, {"attribute_fields_copy", attribute_fields_copy}, {"array_offset", array_offset}, {"data_texture_bytes", data_texture_bytes}, {"material_events", material_events}, {"attribute_view_writes", attribute_view_writes},
-             {"attribute_defer", attribute_defer}, {"material_uuid", material_uuid}, {"material_alpha_hash", material_alpha_hash}, {"matrix_walk_count", matrix_walk_count}, {"hidden_rig_waits", hidden_rig_waits}, {"sphere_bounds", sphere_bounds}, {"instanced_matrix_read", instanced_matrix_read}, {"static_watch", static_watch}, {"geometry_index_null", geometry_index_null}, {"world_space_conversions", world_space_conversions},
-             {"projected_cull_list", projected_cull_list}, {"projected_cull_ranged_bound", projected_cull_ranged_bound}, {"projected_cull_bands", projected_cull_bands},
+             {"callbacks", callbacks}, {"color_set", color_set}, {"children", children}, {"tsl_call", tsl_call}, {"tsl_uniform_value", tsl_uniform_value}, {"tsl_set_uniforms", tsl_set_uniforms}, {"tsl_reads", tsl_reads}, {"tsl_matrix_columns", tsl_matrix_columns}, {"tsl_statements", tsl_statements}, {"tsl_assign_expression_target", tsl_assign_expression_target}, {"tsl_loop_nested", tsl_loop_nested}, {"tsl_effect_parameter", tsl_effect_parameter}, {"mixer_time_field", mixer_time_field}, {"visible_field", visible_field}, {"layers_field", layers_field}, {"walk_parents", walk_parents}, {"property_bind", property_bind}, {"euler_order_field", euler_order_field}, {"object_addresses", object_addresses}, {"geometry_shapes", geometry_shapes}, {"typed_bytes", typed_bytes}, {"attribute_fields_copy", attribute_fields_copy}, {"array_offset", array_offset}, {"data_texture_bytes", data_texture_bytes}, {"material_events", material_events}, {"attribute_view_writes", attribute_view_writes}, {"attribute_defer", attribute_defer}, {"material_uuid", material_uuid}, {"material_alpha_hash", material_alpha_hash}, {"matrix_walk_count", matrix_walk_count}, {"hidden_rig_waits", hidden_rig_waits}, {"sphere_bounds", sphere_bounds}, {"instanced_matrix_read", instanced_matrix_read}, {"static_watch", static_watch}, {"geometry_index_null", geometry_index_null}, {"world_space_conversions", world_space_conversions}, {"projected_cull_list", projected_cull_list}, {"projected_cull_ranged_bound", projected_cull_ranged_bound}, {"projected_cull_bands", projected_cull_bands}, {"tsl_varying_from_variable", tsl_varying_from_variable},
              {"projected_cull_band_animation", projected_cull_band_animation},
              {"projected_cull_multiple_views", projected_cull_multiple_views},
              {"bounds_in_view", bounds_in_view}, {"projected_cull_held_restore", projected_cull_held_restore},
              {"instanced_mesh_clone", instanced_mesh_clone}, {"object3d_clone_cameras_points_sprite_lod", object3d_clone_cameras_points_sprite_lod}, {"instanced_lod_partial_partition", instanced_lod_partial_partition},
-             {"ground_snap_apply", ground_snap_apply},
+             {"ground_snap_apply", ground_snap_apply}, {"ground_snap_apply_all", ground_snap_apply_all},
              {"billboard_face", billboard_face}, {"ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes", ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes}, {"ground_snap_animated_bones_single_pass", ground_snap_animated_bones_single_pass}, {"instanced_lod_store_version_and_lease", instanced_lod_store_version_and_lease}, {"raycaster_flat_intersections_match_standard_without_handles", raycaster_flat_intersections_match_standard_without_handles}, {"dotted_bindings_roundtrip", dotted_bindings_roundtrip})

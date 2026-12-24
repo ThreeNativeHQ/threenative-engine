@@ -611,6 +611,8 @@ tn_native_engine_test(tn-native-engine-abi-test tests/native-engine/abi_test.cpp
     native_engine_abi_tsl_set_uniforms=tsl_set_uniforms
     native_engine_abi_tsl_reads=tsl_reads
     native_engine_abi_tsl_statements=tsl_statements
+    native_engine_abi_tsl_assign_expression_target=tsl_assign_expression_target
+    native_engine_abi_tsl_varying_from_variable=tsl_varying_from_variable
     native_engine_abi_tsl_effect_parameter=tsl_effect_parameter
     native_engine_abi_mixer_time_field=mixer_time_field
     native_engine_abi_visible_field=visible_field
@@ -652,6 +654,7 @@ tn_native_engine_test(tn-native-engine-abi-test tests/native-engine/abi_test.cpp
     native_engine_abi_instanced_mesh_clone=instanced_mesh_clone
     native_engine_abi_instanced_lod_partial_partition=instanced_lod_partial_partition
     native_engine_abi_ground_snap_apply=ground_snap_apply
+    native_engine_abi_ground_snap_apply_all=ground_snap_apply_all
     native_engine_abi_billboard_face=billboard_face
     native_engine_abi_ground_snap_skips_unchanged_deferred_skeleton=ground_snap_skips_unchanged_deferred_skeleton_and_tracks_pose_changes
     native_engine_abi_raycaster_flat_intersections=raycaster_flat_intersections_match_standard_without_handles)

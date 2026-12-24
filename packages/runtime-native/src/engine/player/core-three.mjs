@@ -139,6 +139,7 @@ export const {
   Quaternion,
   QuaternionKeyframeTrack,
   RGBAFormat,
+  RGFormat,
   Ray,
   Raycaster,
   RenderTarget,

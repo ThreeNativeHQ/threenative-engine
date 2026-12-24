@@ -591,10 +591,11 @@ public:
     /** The main renderer's scene colour and depth this target's materials read by name. A bind group built over views the
      *  main renderer has since replaced (a resize, or temporal AA replacing multisampling) holds textures that keep their
      *  last frame, so replaced views rebuild the groups. */
-    void setSourceAttachments(WGPUTextureView color, WGPUTextureView depth) {
-        const bool replaced = color != sourceScene_ || depth != sourceDepth_;
-        sourceScene_ = color;
-        sourceDepth_ = depth;
+    void setSourceAttachments(Renderer& main) {
+        const bool replaced = sourceScene_ != main.sceneView_ || sourceDepth_ != main.depthView_;
+        source_ = &main;
+        sourceScene_ = main.sceneView_;
+        sourceDepth_ = main.depthView_;
         if (replaced) rebuildGroups();
     }
     /** A render target's renderer is read through `sceneColorView()` and `readProbePixels()`, never as a finished frame: its output pass would draw an image nothing reads. */
@@ -613,7 +614,8 @@ public:
     }
     /** The renderer whose post render-to-texture passes this target's materials sample (a material node may read one). */
     void setPostSource(const Renderer* main) { postSource_ = main; }
-    WGPUTextureView sceneDepthView() const { return depthView_; }
+    /** The scene depth, single-sampled, for a target that samples it: every later canvas frame resolves it (drawsCanvas). */
+    WGPUTextureView sceneDepthView();
     WGPUTextureView sceneColorView() const { return sceneView_; }
     /** An array render target's storage: `layers` 2D images of the scene colour's size and format, `levels` mips each. */
     WGPUTexture createLayerArray(uint32_t width, uint32_t height, uint32_t layers, uint32_t levels);
@@ -626,6 +628,13 @@ public:
     WGPUTextureView outputColorView() const { return colorView_; }
     /** The format the scene colour is drawn and read in: RGBA16Float, RGBA32Float for a FloatType render target, RG16Float/RG32Float for an RGFormat one (a 32-bit target is never multisampled). */
     void setSceneFormat(WGPUTextureFormat format);
+    /**
+     * This renderer draws the game's canvas and picks its own targets. With no tone mapping, no display encode and no
+     * post graph, the output pass is a copy, so the scene draws into 8-bit colour as three draws straight to its canvas
+     * (Renderer._getFrameBufferTarget), and a multisampled frame resolves into an RGBA8 canvas with no output pass. A
+     * multisampled depth resolves only for a frame that reads it.
+     */
+    void drawsCanvas();
     /** True when a blended draw into RGBA32Float is valid on this device (float32-blendable); `forceHalfFloatTargets` says no, for tests. */
     bool float32Blendable() const { return !forceHalfFloatTargets_ && wgpuDeviceHasFeature(device_, WGPUFeatureName_Float32Blendable); }
     void forceHalfFloatTargets(bool force) { forceHalfFloatTargets_ = force; }
@@ -1458,6 +1467,7 @@ private:
     /** Creates light `light`'s virtual-shadow depth map and view once; true when it did. */
     bool ensureVirtualShadowMap(std::size_t light);
     void releaseTargets();
+    void chooseSceneFormat();
     void resolveDepth(WGPUCommandEncoder encoder);  // 4x: depth_ takes sample 0 of msaaDepth_
     GpuStatus readRgba16(WGPUTexture texture, ReadbackCallback done, uint32_t texelBytes = 8, uint32_t layer = 0,
                          uint32_t level = 0);
@@ -1632,6 +1642,9 @@ private:
     uint32_t presentedWidth_ = 0, presentedHeight_ = 0;
     WGPUTexture depth_ = nullptr;
     WGPUTextureView colorView_ = nullptr;
+    bool canvas_ = false;     // drawsCanvas()
+    bool depthRead_ = false;  // something outside the frame's own passes has asked for depth_
+    bool colorRead_ = false;  // ...or a render target's material samples sceneColor_
     bool sceneOnly_ = false;  // raw render targets expose sceneColorView(), not the RGBA8 output frame
     bool keepColor_ = false, keepDepth_ = false, preserveMsaa_ = true;  // keepContents()
     WGPUTextureView depthView_ = nullptr;
@@ -1697,6 +1710,7 @@ private:
     OutputState output_;
     std::shared_ptr<const shader::PostNode> post_;
     shader::graph::Node postGraph_;
+    Renderer* source_ = nullptr;  // setSourceAttachments: whose attachments those are
     WGPUTextureView sourceScene_ = nullptr, sourceDepth_ = nullptr;
     const Renderer* postSource_ = nullptr;
     const PostEffects* postTextureOwner(const std::string& name) const;

@@ -3283,11 +3283,10 @@ jobs:
             ${{ runner.temp }}/ios-consumer-*.log
           if-no-files-found: error
 
-  # PRD-1003: the ScriptW census. Every kit template and Midway pass every static ScriptW
-  # stage (`outputKind: "llvm"` + HUD + static hole scan), then quick 5-frame packaged-player
-  # smoke runs on starter, Midway, and api-surface smoke; any hole fails the job. It is
-  # exempt from the required receipt until the kits are ported, so a hole shows red without
-  # blocking unrelated merges.
+  # PRD-1003: the light ScriptW census. The whole-game player is parked (NATIVE-ENGINE-DECISION.md
+  # section 8), so this only reports when core stops compiling for it: the starter kit and Midway
+  # pass every static stage, with no engine build and no player run. It stays advisory. The full
+  # census of every kit is `pnpm scriptw:census`, run locally.
   scriptw-census:
     name: ScriptW census
     needs: scope
@@ -3297,16 +3296,7 @@ jobs:
     timeout-minutes: 90
     env:
       SCRIPTW_SRC: ${{ github.workspace }}/.cache/scriptw
-      TN_ENGINE_LIBS: ${{ github.workspace }}/packages/runtime-native/build/tn-engine-ui
-      TN_RENDER_LIBS: ${{ github.workspace }}/packages/runtime-native/build/tn-engine-ui
       MIDWAY_GAME: ${{ github.workspace }}/.cache/sandbox/midway-open-pacific/src/game.ts
-      SDL_AUDIODRIVER: dummy
-      CCACHE_DIR: ${{ github.workspace }}/.cache/ccache
-      CCACHE_MAXSIZE: 900M
-      CCACHE_COMPRESS: "1"
-      CCACHE_BASEDIR: ${{ github.workspace }}
-      CMAKE_C_COMPILER_LAUNCHER: ccache
-      CMAKE_CXX_COMPILER_LAUNCHER: ccache
     steps:
       - uses: actions/checkout@v7
         with:
@@ -3331,17 +3321,6 @@ jobs:
             .cache/scriptw/packages/runtime-linux-x64-gnu/runtime-pack.json
             .cache/scriptw/packages/*/dist
           key: scriptw-prebuilt-v1-${{ runner.os }}-${{ runner.arch }}-1372cc95b1bf4e4d555b7d060f61cadad8500360
-      - name: Restore native third-party dependencies
-        uses: actions/cache@v4
-        with:
-          path: packages/runtime-native/third_party
-          key: native-third-party-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/runtime-native/scripts/download-deps.mjs', 'packages/runtime-native/scripts/package-android.mjs') }}
-      - name: Restore native compiler cache
-        uses: actions/cache@v4
-        with:
-          path: ${{ github.workspace }}/.cache/ccache
-          key: native-ccache-scriptw-census-${{ runner.os }}-${{ runner.arch }}-gcc-${{ hashFiles('packages/runtime-native/CMakeLists.txt', 'packages/runtime-native/CMakePresets.json', 'packages/runtime-native/**/*.cmake') }}-${{ github.run_id }}
-          restore-keys: native-ccache-scriptw-census-${{ runner.os }}-${{ runner.arch }}-gcc-${{ hashFiles('packages/runtime-native/CMakeLists.txt', 'packages/runtime-native/CMakePresets.json', 'packages/runtime-native/**/*.cmake') }}-
       - uses: ./.github/actions/pnpm
       - uses: actions/setup-node@v7
         with:
@@ -3352,17 +3331,13 @@ jobs:
         if: steps.scriptw-cache.outputs.cache-hit != 'true'
       - uses: ./.cache/scriptw/.github/actions/zig
         if: steps.scriptw-cache.outputs.cache-hit != 'true'
-      - name: Install native build and display dependencies
+      - name: Install the ScriptW build tools
+        if: steps.scriptw-cache.outputs.cache-hit != 'true'
         run: >-
           sh scripts/retry-download.sh sudo apt-get update && sh scripts/retry-download.sh sudo apt-get install -y
-          ccache clang lld cmake ninja-build xvfb
-          libasound2-dev libcurl4-openssl-dev libfontconfig1-dev libfreetype6-dev
-          libpulse-dev libudev-dev libx11-dev libxext-dev libxrandr-dev
-          libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxkbcommon-dev
-          libgtk-3-dev libwebkit2gtk-4.1-dev libxcomposite-dev
-          libvulkan1 mesa-vulkan-drivers zlib1g-dev
+          clang lld cmake ninja-build zlib1g-dev
       - run: pnpm install --frozen-lockfile
-      # check-compile.mjs scaffolds each kit with create-threenative's built CLI; kit HUDs import ui.
+      # The starter is scaffolded with create-threenative's built CLI; kit HUDs import ui.
       - name: Restore or build workspace packages
         uses: ./.github/actions/workspace-dist
         with:
@@ -3392,25 +3367,20 @@ jobs:
             .cache/scriptw/packages/runtime-linux-x64-gnu/runtime-pack.json
             .cache/scriptw/packages/*/dist
           key: ${{ steps.scriptw-cache.outputs.cache-primary-key }}
-      - uses: ./.github/actions/native-rust-cache
-      - name: Zero the compiler cache counters
-        shell: bash
-        run: ccache --zero-stats
-      - name: Build the ScriptW engine libraries
-        working-directory: packages/runtime-native
+      - name: Census the starter kit and Midway
         run: |
-          node scripts/download-deps.mjs
-          node scripts/build-native-physics.mjs --desktop
-          node scripts/build-native-ui-overlay.mjs
-          node scripts/build-native-css-ui.mjs
-          cmake --preset tn-linux -B build/tn-engine-ui -DTN_ENGINE_ONLY=ON -DTN_ENGINE_PLAYER=ON -DTN_ENGINE_PLAYER_UI_OVERLAY=ON
-          cmake --build build/tn-engine-ui --target tn_engine_abi tn_engine_renderer
-      - name: Report the compiler cache hit rate
-        if: always()
-        shell: bash
-        run: ccache --show-stats
-      - name: Census every kit and Midway
-        run: sh scripts/xvfb.sh pnpm --filter @threenative/runtime-native scriptw:census
+          set -euo pipefail
+          node packages/create-threenative/dist/index.js "$RUNNER_TEMP/starter" --template starter --no-install
+          census() {
+            SPIKE_OUT="$RUNNER_TEMP/census-$1" node packages/runtime-native/spikes/scriptc/run.mjs \
+              --player "$2" --canvas --census --census-frames 0
+          }
+          census starter "$RUNNER_TEMP/starter/src/game.ts" & starter=$!
+          census midway "$MIDWAY_GAME" & midway=$!
+          status=0
+          wait "$starter" || status=1
+          wait "$midway" || status=1
+          exit "$status"
 
   completion:
     name: Native required coverage receipt

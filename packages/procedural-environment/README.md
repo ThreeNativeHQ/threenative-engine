@@ -147,6 +147,66 @@ out of the vessel. **Remove lid** places the separate `barrel-lid` beside the ba
 travels with the lid. The `bucket-handle` rotates around its local X axis, carrying
 `bucket-grip` with it. The `tankard-grip` faces outward along +X in the tankard's frame.
 
+### Meadow Kit
+
+Five plants grown leaf by leaf: `meadow-broadleaf-shrub`, `meadow-round-thicket`,
+`meadow-low-bramble`, `meadow-field-oak` and `meadow-tall-ash`. **Fullness** (0.2 to 1) keeps fewer,
+larger leaves, **Bare** leaves only the stems, and **Leaf tint** and **Bark tint** set the colors. The
+slots are `leaf` and `bark`. The pivot is the root collar.
+
+```ts
+import { bakeMeadowPlant } from "@threenative/procedural-environment";
+
+await bakeMeadowPlant({ module: "meadow-field-oak", fullness: 0.6, seed: 4, out: "assets/meadow" });
+```
+
+A GLB works as an ordinary model. In a field of them, `LeafFoliage3D` reads the same file and draws
+every plant with four indirect draws. `MeadowGrass3D` grows the grass round them with four more. The
+nearest level of each is drawn twice, depth first, so hidden blades and leaves are not shaded.
+
+```ts
+import { LeafFoliage3D, MeadowGrass3D } from "@threenative/core";
+import {
+  FOLIAGE_STYLES, MEADOW_STYLES, MeadowSurroundings, meadowFoliage, meadowGrass,
+} from "@threenative/procedural-environment/meadow";
+
+const surroundings = new MeadowSurroundings({ sun });
+const leaves = meadowFoliage({
+  surroundings,
+  plants: [shrub.scene, { model: oak.scene, style: FOLIAGE_STYLES.autumn }],
+});
+const plants = new LeafFoliage3D({ look: leaves, placements: [{ plant: 1, x: 4, y: 0, z: -9 }] });
+const look = meadowGrass({
+  surroundings,
+  style: MEADOW_STYLES.savanna,
+  shade: (xz) => plants.groundShade(xz, 1),
+});
+const grass = new MeadowGrass3D({ look, getHeight, bounds });
+ctx.add(plants);
+ctx.add(grass);
+
+// Everything below is live: one small buffer write, no rebuild.
+look.set({ height: 0.7, flowers: 3, blooms: { cup: { color: ["#ff5a3c", "#ffd23c"] } } });
+leaves.set({ cover: 0.4, turned: 0.6 }, 1);
+surroundings.wind.z = 0.8;
+grass.pushers = [player, wolf];
+grass.density = 200;
+```
+
+| To change | Use |
+| --- | --- |
+| The whole look | `MEADOW_STYLES`: `meadow`, `lawn`, `savanna`, `wheat`, `reeds`, `alpine`, `autumn`, `alien` |
+| The season of the leaves | `FOLIAGE_STYLES`: `summer`, `spring`, `autumn`, `winter`, `blossom`, `olive`, `crimson`, `alien` |
+| Size and posture | `height`, `width`, `lean`, `sway`, `tall`, for the meadow or for one of its eight `kinds` |
+| Which plants grow | `kinds.<fine, broad, rush, straw, weed, oat, foxtail, flower>.amount`, `variety`, `flowers`, `blooms` |
+| Color | `colors`, `kinds.*.tint`, `dryness`, `browning`; leaves: `leaves`, `turnedColor`, `turned`, `bark` |
+| Leaf shape | `width`, `point`, `curl`, `size`, `cover`, `gloss` |
+| One place in the world | `tint(xz)`, `tall(xz, noise)`, `dry(xz, noise)` on the look; `getDensity(x, z)` on the node |
+| Cost | `density`, `drawDistance`, `detail`, `leafPixels` |
+
+`look.groundColor(xz)` is the same color for the ground's own material, so the far field matches the
+blades. `examples/meadow` is the whole scene.
+
 ### Workshop Kit
 
 Open **Workshop Kit** for workshop, bedroom, lounge, dining, kitchen, bathroom and office furniture.
@@ -634,6 +694,8 @@ agent asked for "a realistic forest" should not have to find nine places by itse
 | City roads, buildings, street props, vehicles, race kit (75 modules) | `bakeCity`, Apex City Kit modules, kind `city` | `@threenative/procedural-environment` |
 | Which of these belong in a biome | `environmentElements({ biome, kind, search })`, `environmentBiomes()` | `@threenative/procedural-environment` |
 | Grass that sways and parts around the player | `GrassField3D`, streamed in chunks under a frame budget | `@threenative/core` |
+| Realistic dense meadow, lawn, wheat or reeds with wind, seed heads and flowers | `MeadowGrass3D` with `meadowGrass()`, grown on the GPU each frame, WebGPU only | `@threenative/core`, `@threenative/procedural-environment/meadow` |
+| A field of bushes and trees with a real leaf each | `bakeMeadowPlant`, kind `meadow`, drawn by `LeafFoliage3D` with `meadowFoliage()` | `@threenative/procedural-environment`, `@threenative/core` |
 | Any other baked mesh scattered round the player | `ScatterField3D`, the same tile ring as grass, one `InstancedMesh` per level per part | `@threenative/core` |
 | The look: materials, wind TSL, distance fade | the game's own `src/render/`, reading `_WIND` and `GRASS_FIELD_ATTRIBUTES` | game source |
 | Sky and sun | `Daylight` | `@threenative/core` |

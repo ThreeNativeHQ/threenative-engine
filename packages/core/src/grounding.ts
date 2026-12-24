@@ -1,6 +1,11 @@
 import { Matrix4, type Object3D, Vector3 } from "three";
 import { copyMatrixWorld } from "./engine-hooks.js";
-import { groundSnapApplyNative, measureThreePose, posedBounds } from "./pose-measure.js";
+import {
+  groundSnapApplyAllNative,
+  groundSnapApplyNative,
+  measureThreePose,
+  posedBounds,
+} from "./pose-measure.js";
 
 export interface IGroundSnapOptions {
   /** Whether to apply the correction. Measurement and `clearance` continue when this is false. */
@@ -14,6 +19,14 @@ export interface IGroundSnapOptions {
   readonly maxRate?: number;
   /** Visual meshes to measure. Defaults to every mesh below `model`. */
   readonly meshes?: readonly Object3D[];
+}
+
+/** One character of a {@link GroundSnap.applyAll} call: the arguments its own `apply` would take. */
+export interface IGroundSnapRequest {
+  readonly snap: GroundSnap;
+  readonly group: Object3D;
+  readonly surfaceY: number;
+  readonly dt: number;
 }
 
 /**
@@ -43,10 +56,7 @@ export class GroundSnap {
 
   /** Move `group` so its lowest posed point meets `surfaceY`, then report the real clearance. */
   apply(group: Object3D, surfaceY: number, dt: number): void {
-    if (!Number.isFinite(surfaceY)) throw new Error("GroundSnap surfaceY must be finite.");
-    if (!Number.isFinite(dt) || dt < 0)
-      throw new Error("GroundSnap dt must be finite and non-negative.");
-    validateMaxRate(this.maxRate);
+    validate(this, surfaceY, dt);
 
     const nativeClearance = groundSnapApplyNative(
       this.model,
@@ -83,6 +93,30 @@ export class GroundSnap {
     else this.clearance = posedBounds(this.model, this.meshes).min[1] - surfaceY;
   }
 
+  /**
+   * `apply` for a crowd, with the same results in the same order. Update every character first, then
+   * ground them all here: the engine then runs their animation as one batch and measures the poses
+   * across its worker threads. An `apply` inside the character loop does both one rig at a time.
+   */
+  static applyAll(requests: readonly IGroundSnapRequest[]): void {
+    for (const { snap, surfaceY, dt } of requests) validate(snap, surfaceY, dt);
+    const clearances = groundSnapApplyAllNative(
+      requests.map(({ snap, group, surfaceY, dt }) => ({
+        model: snap.model,
+        meshes: snap.meshes,
+        group,
+        surfaceY,
+        dt,
+        maxRate: snap.maxRate,
+        enabled: snap.enabled,
+      })),
+    );
+    requests.forEach(({ snap, group, surfaceY, dt }, index) => {
+      if (clearances === undefined) snap.apply(group, surfaceY, dt);
+      else snap.clearance = clearances[index] ?? null;
+    });
+  }
+
   private applyWorldCorrection(group: Object3D, correction: number): void {
     const parent = group.parent;
     if (parent === null) {
@@ -117,6 +151,13 @@ function carries(group: Object3D, model: Object3D): boolean {
   for (let node: Object3D | null = model; node !== null; node = node.parent)
     if (node === group) return true;
   return false;
+}
+
+function validate(snap: GroundSnap, surfaceY: number, dt: number): void {
+  if (!Number.isFinite(surfaceY)) throw new Error("GroundSnap surfaceY must be finite.");
+  if (!Number.isFinite(dt) || dt < 0)
+    throw new Error("GroundSnap dt must be finite and non-negative.");
+  validateMaxRate(snap.maxRate);
 }
 
 function validateMaxRate(maxRate: number | undefined): void {

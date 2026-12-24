@@ -62,6 +62,8 @@ local-fog-volume files alone are about 2,320 lines: 1,258 renderer, 746 shader a
 - `packages/create-threenative/capabilities.json` has no fog-volume entry (`rg -i 'FogVolume|LocalFog'`,
   2026-10-21).
 
+**Secondary reference: ThreeRT** (MIT, `meshy-dev/ThreeRT@0526676`, checked 2026-12-23). Its [fog boxes and spheres](https://github.com/meshy-dev/ThreeRT/blob/05266768a57a6e2f4016d973b5c5a2ae23f755b3/packages/three/src/hybrid-media.ts) composite overlapping volumes correctly. Their density is constant, so this PRD keeps its own falloff.
+
 ## Solution
 
 **The node and its sorted buffer are mechanism. The density model and the light are the game's.**

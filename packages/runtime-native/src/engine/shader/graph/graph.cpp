@@ -661,6 +661,11 @@ void Lowerer::statement(Node node) {
             return;
         }
         case Kind::Call: case Kind::AtomicAdd: (void)expression(node); return;
+        case Kind::Varying:
+            // The first write wins: velocity lowers the position graph a second time for the previous frame.
+            if (s.bits == kVaryingInPlace && program_.stage() == Stage::Vertex && !program_.hasOutput(s.name))
+                program_.output(s.name, convert(expression(s.args[0]), s.type));
+            return;
         case Kind::TextureStore: {
             const auto* texture = static_cast<const tn::engine::Texture*>(s.object.get());
             program_.textureStore(program_.storageTexture2d(s.name, texture->storageFormat(), texture->volume),

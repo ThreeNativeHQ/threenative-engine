@@ -683,6 +683,8 @@ struct Renderer::FrameJob {
     std::vector<std::string> unifiedAuxMrt;
     uint64_t mainAuxKey = 0;  // the aux layout the main bundles were recorded for
     bool translucentActive = false;  // the post graph reads "translucent": the transparent draws have their own pass
+    bool readsColor = true;  // a render target samples this frame's scene colour
+    bool readsDepth = true;  // a 4x frame resolves its depth into depth_ (Renderer::drawsCanvas)
     uint64_t source = 0;  // the caller frame id this frame's timed sample is reported under
     // The main, aux and velocity bundles' inputs, built while the draws' stores were live; and each shadow pass's.
     std::vector<uint64_t> bundleKey, auxKey, velocityKey;

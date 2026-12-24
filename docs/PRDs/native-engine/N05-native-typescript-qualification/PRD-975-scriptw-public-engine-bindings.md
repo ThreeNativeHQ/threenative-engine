@@ -1,6 +1,6 @@
 # PRD-975 — Give scriptw public engine bindings for game code
 
-**Status:** IN PROGRESS
+**Status:** PARKED (owner, 2026-12-24). The whole-game player gets no more work, and its CI census covers only the starter kit and Midway. Open boxes stay open and unproven. Reopen when the C++ engine runs on an iPhone and measured game code misses the frame budget, or when a paired run on a real game shows a Scriptw win. See [where Scriptw fits](../../../architecture/NATIVE-ENGINE-DECISION.md#8-where-scriptw-fits-assessed-2026-12-24).
 **Priority:** P2 — The private adapter cannot support a real game or release its memory views.
 **Complexity:** 10 (HIGH) — 11+ implementation files (3), player module (2), shared view lifetime (2), independent compiler build (2), scriptw API (1). Risk override remains HIGH for public ABI compatibility.
 **Owner:** João

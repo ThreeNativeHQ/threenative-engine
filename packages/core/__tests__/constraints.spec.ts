@@ -88,6 +88,12 @@ describe("core constraints", () => {
           // The tighter check is below.
           file !== "render/scene-trace.ts" &&
           file !== "render/traced-reflections.ts" &&
+          // The GPU meadow (PRD-1031): the `look` a game passes returns every blade, leaf and stem material,
+          // and these place and count its instances. The one material they build writes 1 into a coverage
+          // mask, the ground shade, which the look colors.
+          file !== "gpu-scatter.ts" &&
+          file !== "meadow-grass.ts" &&
+          file !== "leaf-foliage.ts" &&
           // FlightModel integrates lift, drag, thrust and moments on a game-owned airframe. It
           // constructs no material, light, colour or shader; the word "light" it trips on is
           // inside "flight".

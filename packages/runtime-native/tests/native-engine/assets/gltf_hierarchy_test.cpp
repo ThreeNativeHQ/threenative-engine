@@ -669,6 +669,16 @@ int main() {
         level->second->getX(1) != 1 || level->second->getX(2) != 0) {
         std::printf("detail chain: not carried to the host (%s)\n", lod.error.c_str()); ++differ;
     }
+    // extras reach the host as three assigns them: the mesh's to its mesh, then the node's own, then the scene's.
+    const std::string extrasJson = R"({"asset":{"version":"2.0"},"meshes":[],
+      "nodes":[{"name":"plant","extras":{"kind":"oak"}},{"name":"plain"}],
+      "scenes":[{"nodes":[0,1],"extras":{"seed":7}}],"scene":0})";
+    auto extras = gltf::load(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(extrasJson.data()), extrasJson.size()));
+    if (!extras.error.empty() || extras.extras.size() != 2 ||
+        extras.extras[0].object.get() != extras.scene->getObjectByName("plant") || extras.extras[0].json != R"({"kind":"oak"})" ||
+        extras.extras[1].object.get() != extras.scene.get() || extras.extras[1].json != R"({"seed":7})") {
+        std::printf("extras: not carried to the host (%s)\n", extras.error.c_str()); ++differ;
+    }
     for (const Value& expected : reference.find("files")->items()) {
         const std::string file = expected.find("file")->string();
         const std::string bytes = readFile(std::string(TN_REPO_ROOT) + "/" + file);

@@ -174,6 +174,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Models load again once a web game's memory passes 2 GB. The threaded engine's glTF loader read the address it
+  waits on as a negative number, so every later model failed with `Invalid atomic access index` (0.3.37 to 0.3.43).
+- `TN_STARTUP_LATE` and `TN_STARTUP_HANDOFF_BOUNDED` no longer count the time a tab is hidden. A hidden tab runs no
+  frame, so each 10 s startup bound starts again when the tab is shown.
+- The texture streaming scan reads a material that many meshes share once, not once for each mesh, and
+  `TN_BRIDGE_WARNING` now needs 0.5 ms of repeated reads as well as 2% of the frame. A repeated `.array` read, which
+  sends a whole buffer, keeps the 2% rule alone.
+- Error telemetry keeps the start and the end of a long message, names a refused shader by its fault, names the
+  browser and its major version, and names the game of a standalone page.
 - The web HUD no longer measures every `data-tn-interactive` element after each DOM change, or on every
   frame while a CSS animation loops. Only a native host reads those rectangles, so on the web
   `publishHitRegions` now measures once at mount and when `refresh()` is called.

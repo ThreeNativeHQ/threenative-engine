@@ -56,6 +56,7 @@ export { AnimationPlayer } from "./animation.js";
  * uses `AnimationPlayer`, which batches by itself.
  * @situation pose many animated characters whose clip time the game owns
  * @situation update a crowd of AnimationMixers in one call on engine threads
+ * @situation a crowd of zombies, soldiers or villagers whose animation costs too much CPU time
  * @constraint Compose the parents of the roots first; the call composes from each root down.
  * @constraint Mixer events (`finished`, `loop`) are dispatched after every rig is posed, in the order given.
  * @constraint Rigs that share objects, for example a rider under his horse, are posed in order on one thread.
@@ -1657,6 +1658,57 @@ export type {
 } from "./grass-field.js";
 
 /**
+ * Draw a dense, realistic meadow on the GPU: hundreds of thousands of blades in four draw calls
+ * @situation realistic dense grass across a whole field or landscape
+ * @situation a first-person walk through tall wild grass, wildflowers and seed heads
+ * @situation grass costs too many draw calls or too much CPU time
+ * @situation GPU-driven grass with compute culling and indirect draws
+ * @situation a wheat field, a lawn over the hills or an open grassy field
+ * @constraint add it with `ctx.add`: it dispatches and culls itself every rendered frame, with no `update` call
+ * @constraint WebGPU only, on the browser and the native host; `GrassField3D` is the choice for a WebGL2 fallback
+ * @constraint `getHeight` is sampled once over `bounds`; call `resample()` after the ground moves
+ * @constraint the look comes from the game or from `meadowGrass()` in `@threenative/procedural-environment/meadow`
+ * @override density, fullDensityRadius, drawDistance, heightSampleSpacing; `clock` pins the wind; the look's own options change every plant
+ * @example
+ * // meadowGrass: @threenative/procedural-environment/meadow
+ * const bounds = { minX: -200, minZ: -200, maxX: 200, maxZ: 200 };
+ * ctx.add(new MeadowGrass3D({ look: meadowGrass({ sun }), getHeight: height, bounds }));
+ */
+export { MeadowGrass3D } from "./meadow-grass.js";
+export type {
+  IGrassAdmitted,
+  IGrassCandidate,
+  IGrassLook,
+  IMeadowGrass3DOptions,
+} from "./meadow-grass.js";
+/**
+ * Draw bushes and trees leaf by leaf on the GPU: thousands of plants in four draw calls
+ * @situation many bushes, shrubs or trees with real leaves, close up and out to the horizon
+ * @situation a treeline, hedge or undergrowth that costs too many draw calls or triangles
+ * @situation tree and bush shade on grass and ground without a shadow map
+ * @constraint add it with `ctx.add`: it dispatches and culls itself every rendered frame, with no `update` call
+ * @constraint WebGPU only, on the browser and the native host
+ * @constraint the plants are fixed once built; a plant that moves or falls is its own mesh
+ * @constraint the ground shade reaches what samples `groundShade(xz)`; the leaves cast into no engine shadow map
+ * @override leafPixels, shade; `clock` pins the sway; the look's own options change every plant
+ * @example
+ * // meadowFoliage, meadowGrass: @threenative/procedural-environment/meadow
+ * const look = meadowFoliage({ plants: [shrub.scene], sun });
+ * const bushes = ctx.add(new LeafFoliage3D({ look, placements: [{ plant: 0, x: 3, y: 0, z: -4 }] }));
+ * ctx.add(new MeadowGrass3D({ look: meadowGrass({ sun, shade: (xz) => bushes.groundShade(xz, 1) }), getHeight, bounds }));
+ */
+export { LeafFoliage3D } from "./leaf-foliage.js";
+export type {
+  IFoliageLook,
+  IFoliagePlacement,
+  IFoliagePrototype,
+  ILeafFoliage3DOptions,
+  ILeafNodes,
+  IStemNodes,
+} from "./leaf-foliage.js";
+export type { IScatterGroup, IScatterView, ScatterEmit } from "./gpu-scatter.js";
+
+/**
  * Stream instanced copies of any baked mesh around a follow point, with distance thinning and levels
  * of detail, from the game's own placement rule.
  * @situation scatter fallen logs, twigs, leaf litter, stones and ferns over a forest floor
@@ -1903,10 +1955,13 @@ export { PathFollow3D } from "./path-follow.js";
  * Keep a rendered model's feet on a surface while preserving an auditable override.
  * @situation keep a character's feet on the floor
  * @situation correct visual grounding after an animation update
+ * @situation ground a crowd, horde or army of animated characters without a slow frame
  * @constraint import from `@threenative/core`; this moves the rendered model, not its physics collider
  * @override enabled controls whether correction is applied while clearance is still measured
  * @example import { GroundSnap } from "@threenative/core";
  * const snap = new GroundSnap(character, { enabled: true });
+ * // A crowd: update every character first, then ground them all in one engine call.
+ * GroundSnap.applyAll(crowd.map((npc) => ({ snap: npc.snap, group: npc.root, surfaceY: npc.floorY, dt })));
  */
 export { GroundSnap } from "./grounding.js";
 /**
@@ -2011,7 +2066,7 @@ export type {
   IFlightState,
   IFlightVector3,
 } from "./flight.js";
-export type { IGroundSnapOptions } from "./grounding.js";
+export type { IGroundSnapOptions, IGroundSnapRequest } from "./grounding.js";
 /**
  * Measure a Three.js pose for grounded or attachment-aware checks.
  * @situation inspect a skinned model's posed bounds

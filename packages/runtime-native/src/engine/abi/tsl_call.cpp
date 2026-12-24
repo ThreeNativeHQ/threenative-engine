@@ -1727,15 +1727,17 @@ bool TslScopes::call(const std::string& name, const TslArg* receiver, const std:
             return true;
         }
         // varyingProperty.assign(value): the statement is varying(value, name), which the vertex stage
-        // computes and links to the fragment's read by name (linkNodeVaryings). The vertex stage
-        // recomputes `value` from the graph, so a value that reads a Fn variable (toVar) would see the
-        // variable's initial value, not its assignments: refused by name.
+        // computes and links to the fragment's read by name (linkNodeVaryings), which recomputes `value`
+        // from the graph. A value that reads a Fn variable (toVar) is written where the Fn assigns it
+        // instead: it sees the variable as it stands there, and one evaluation feeds every varying.
         if (target->kind == g::Kind::Varying && target->args.empty() && target->bits == kVaryingProperty) {
             const g::Node value = input(args[0]);
-            if (readsVariable(value))
-                throw std::runtime_error("TN_TSL_VARYING_PROPERTY_VARIABLE: " + target->name +
-                                         " is assigned a value that reads a Fn variable; assign an expression");
-            open().back().statements.push_back(g::varying(value, target->name));
+            auto carried = std::make_shared<g::NodeData>(*g::varying(value, target->name));
+            if (readsVariable(value)) {
+                carried->type = target->type;
+                carried->bits = g::kVaryingInPlace;
+            }
+            open().back().statements.push_back(carried);
             out = target;
             return true;
         }

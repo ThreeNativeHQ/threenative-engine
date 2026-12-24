@@ -209,6 +209,7 @@ export type { IRigidBody3DOptions, RigidBodyType } from "./RigidBody3D.js";
  * Install the Rapier physics plugin and simulation backend.
  * @situation add physics to a portable game
  * @situation provide the context used by character and rigid bodies
+ * @situation deterministic physics: the same result on web and native, for replays or lockstep multiplayer
  * @constraint place rapier() before recast() in the plugin list
  * @constraint ctx.physics is set before Scene.enter(), not during load(): Rapier initializes while the scene loads, so create bodies in enter() or later (TN_PHYSICS_NOT_READY)
  * @example const game = defineGame({ plugins: [rapier()] });

@@ -1,4 +1,5 @@
 #include "adapters/v8/adapter.h"
+#include "adapters/v8/math_bridge.h"
 #include "check.h"
 #include "engine/abi/abi_internal.h"
 #include "engine/abi/bindings.h"
@@ -1822,6 +1823,24 @@ void jsMath() {
         const again = new CatmullRomCurve3([4, 5, 6, 7].map((i) => new Vector3(i, i, i)));
         `${kept} ${curve.points.map((p) => p.x).join()} ${ray.ray.origin.x} ${ray.ray.direction.z} ${other.ray.origin.x} ${again.points[3].x}`
     )JS") == "0,1,4,9 0,1,2,3 0.2 -1 7 7");
+    // A ray hit's vectors are JS's own objects. As views of engine memory each cost a handle, a claim and a weak
+    // reference: StressLab spent about a tenth of its main thread on them. A hit still names the scene's own object.
+    const uint64_t views = adapter.math()->liveViews();
+    const std::string hits = run(rt, adapter, R"JS(
+        const target = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial());
+        target.updateMatrixWorld(true);
+        const picker = new Raycaster(new Vector3(0.2, -0.3, 5), new Vector3(0, 0, -1));
+        const into = [];
+        let hits = [];
+        for (let i = 0; i < 50; i++) hits = picker.intersectObject(target, true);
+        picker.intersectObjects([target], true, into);
+        const [hit] = hits;
+        const plain = [hit.point, hit.face.normal, hit.normal, hit.barycoord].every((v) => Object.getPrototypeOf(v) === Vector3.prototype);
+        `${plain} ${Object.getPrototypeOf(hit.uv) === Vector2.prototype} ${hit.object === target} ${hit.point.toArray().map((v) => +v.toFixed(6))} ${hit.face.normal.toArray()} ${hit.uv.toArray().map((v) => +v.toFixed(6))} ${+hit.distance.toFixed(6)} ${into.length} ${into[0].point.equals(hit.point)}`
+    )JS");
+    if (hits != "true true true 0.2,-0.3,0.5 0,0,1 0.7,0.2 4.5 1 true") std::fprintf(stderr, "ray hits: %s\n", hits.c_str());
+    CHECK(hits == "true true true 0.2,-0.3,0.5 0,0,1 0.7,0.2 4.5 1 true");
+    CHECK(adapter.math()->liveViews() <= views + 4);  // the ray's own members at most, not one per hit
 }
 
 // A transform member is a view over the object's own memory (PRD-573 v1.11 step 4b): component writes
@@ -2448,9 +2467,52 @@ void animationTick() {
     CHECK(result == "ok");
 }
 
+// core's `poseMixers` on the V8 player: one call steps every mixer, composes its bones and reports its events, and
+// a mixer that is not the engine's sends the whole crowd back to core unposed.
+void animationPose() {
+    Runtime& rt = runtime();
+    v8::Isolate::Scope isolateScope(rt.isolate);
+    Adapter adapter(rt.isolate, rt.context);
+    const std::string result = run(rt, adapter, R"JS(
+      (() => {
+        const check = (ok, name) => { if (!ok) throw Error(name); };
+        check(typeof __tnAnimationPose === 'function', 'installed');
+        const crowd = Array.from({ length: 6 }, (_, i) => {
+          const root = new Group(); const hip = new Bone(); hip.name = 'hip'; root.position.set(100 * i, 0, 0); root.add(hip);
+          const clip = new AnimationClip('walk', 1, [new VectorKeyframeTrack('hip.position', [0, 1], [0, 0, 0, 10, 0, 0])]);
+          const mixer = new AnimationMixer(root);
+          return { hip, mixer, action: mixer.clipAction(clip).play() };
+        });
+        const mixers = crowd.map((man) => man.mixer);
+        const x = (man) => man.hip.matrixWorld.elements[12];
+        crowd.forEach((man, i) => { man.action.time = 0.1 * i; });
+        check(__tnAnimationPose(mixers, 0) === true, 'answers true');
+        crowd.forEach((man, i) => check(Math.abs(x(man) - 101 * i) < 1e-4, 'posed ' + i + ' at ' + x(man)));
+        crowd[0].action.setLoop(LoopOnce, 1);
+        let finished = 0;
+        crowd[0].mixer.addEventListener('finished', () => { finished++; });
+        __tnAnimationPose(mixers, 2);
+        check(finished === 1, 'finished ' + finished);
+        crowd[1].action.time = 0.5;
+        const before = x(crowd[1]);
+        check(__tnAnimationPose([mixers[1], {}], 0) === false && x(crowd[1]) === before, 'leaves a foreign crowd alone');
+        check(__tnAnimationPose([], 0) === true, 'empty');
+        let refused = '';
+        try { __tnAnimationPose([crowd[0].hip], 0); } catch (e) { refused = e.message; }
+        check(refused.includes('TN_ANIM_MIXER_INVALID'), 'refuses an object that is no mixer: ' + refused);
+        refused = '';
+        try { __tnAnimationPose(mixers); } catch (e) { refused = e.message; }
+        check(refused.includes('TN_ANIM_ARGUMENT'), 'refuses a missing delta: ' + refused);
+        return 'ok';
+      })()
+    )JS");
+    if (result != "ok") std::fprintf(stderr, "animation pose: %s\n", result.c_str());
+    CHECK(result == "ok");
+}
+
 }  // namespace
 
-TN_TEST_MAIN({"animation_tick", animationTick}, {"gc_telemetry", gcTelemetry}, {"template_material", templateMaterial}, {"template_bounds", templateBounds}, {"template_ranges", templateRanges}, {"handles", handles}, {"fast_paths", fastPaths}, {"structure_stamp", structureStamp}, {"crossing_histogram", crossingHistogram}, {"collect_visits", collectVisits}, {"native_matrix_world", nativeMatrixWorld}, {"native_projection_report", nativeProjectionReport}, {"unsupported", unsupported}, {"gc_release", gcRelease},
+TN_TEST_MAIN({"animation_tick", animationTick}, {"animation_pose", animationPose}, {"gc_telemetry", gcTelemetry}, {"template_material", templateMaterial}, {"template_bounds", templateBounds}, {"template_ranges", templateRanges}, {"handles", handles}, {"fast_paths", fastPaths}, {"structure_stamp", structureStamp}, {"crossing_histogram", crossingHistogram}, {"collect_visits", collectVisits}, {"native_matrix_world", nativeMatrixWorld}, {"native_projection_report", nativeProjectionReport}, {"unsupported", unsupported}, {"gc_release", gcRelease},
              {"runtime_churn", runtimeChurn}, {"fog_node", fogNode}, {"node_material_fragment", nodeMaterialFragment},
              {"crossing_bench", crossingBench},
              {"scene", scene}, {"raycaster_lod", raycasterLOD}, {"object_raycast", objectRaycast},

@@ -310,6 +310,7 @@ shader::StandardMaterial paramsOf(const Material& m) {
     p.maxPositionOffset = m.maxPositionOffset;
     p.alphaHash = m.alphaHash;
     p.alphaToCoverage = m.alphaToCoverage;
+    p.depthPrepass = m.depthPrepass;
     p.roughness = float(m.roughness);
     p.metalness = float(m.metalness);
     p.envMapIntensity = float(m.envMapIntensity);

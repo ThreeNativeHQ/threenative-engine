@@ -324,7 +324,8 @@ bool toValues(Adapter& a, const v8::FunctionCallbackInfo<v8::Value>& info, std::
     return true;
 }
 
-v8::Local<v8::Value> fromValue(Adapter& a, const tn_value_t& v, MathBridge::Stand* stand = nullptr) {
+// `vectors`: the value is the engine's flat ray hits, whose every number list is a vector three makes new per hit.
+v8::Local<v8::Value> fromValue(Adapter& a, const tn_value_t& v, MathBridge::Stand* stand = nullptr, bool vectors = false) {
     v8::Isolate* isolate = a.isolate();
     switch (v.kind) {
         case TN_VALUE_NULL: return v8::Null(isolate);
@@ -346,7 +347,7 @@ v8::Local<v8::Value> fromValue(Adapter& a, const tn_value_t& v, MathBridge::Stan
         case TN_VALUE_ARRAY: {
             // One bulk construction: an element-by-element CreateDataProperty dominated the profile of a scene walk.
             std::vector<v8::Local<v8::Value>> items(v.count);
-            for (uint32_t i = 0; i < v.count; ++i) items[i] = fromValue(a, v.values[i], stand);
+            for (uint32_t i = 0; i < v.count; ++i) items[i] = fromValue(a, v.values[i], stand, vectors);
             return v8::Array::New(isolate, items.data(), items.size());
         }
         case TN_VALUE_RECORD: {
@@ -354,11 +355,12 @@ v8::Local<v8::Value> fromValue(Adapter& a, const tn_value_t& v, MathBridge::Stan
             for (uint64_t i = 0; i < v.count; ++i) {
                 const auto& key = v.values[i * 2];
                 record->CreateDataProperty(isolate->GetCurrentContext(), str(isolate, std::string(key.text, key.count)),
-                    fromValue(a, v.values[i * 2 + 1], stand)).Check();
+                    fromValue(a, v.values[i * 2 + 1], stand, vectors)).Check();
             }
             return record;
         }
         case TN_VALUE_NUMBERS: {
+            if (v8::Local<v8::Value> made; vectors && a.math()->vector(v.numbers, v.count).ToLocal(&made)) return made;
             // three exposes `elements` and `toArray()` as plain arrays, so JS gets a plain array.
             v8::Local<v8::Value> stack[16];
             std::vector<v8::Local<v8::Value>> heap;
@@ -381,6 +383,10 @@ struct MethodData {
     // names the same native object for the owner's life, so later reads cross nothing.
     v8::Global<v8::Private> cache;
     bool intersections = false;  // intersectObject(s): the only methods whose third argument is a target array
+    // The same query answering plain numbers: with JS math a hit's vectors are three's own objects, so none of
+    // them mints a handle, a view of engine memory and a weak reference to drop again.
+    std::string flatName;
+    tn::abi::MethodSlot flatMethod;
     int slot = 0;                // a fixed member's internal-field cache slot; 0: none left, use the private key
     tn::abi::SetterSlot setter;  // the numeric write's setter for the class last written
     tn::abi::GetterSlot getter;  // the read's getter or member for the class last read
@@ -924,6 +930,7 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                 continue;
             auto* data = keep(new MethodData{this, method});
             data->intersections = method == "intersectObject" || method == "intersectObjects";
+            if (data->intersections) data->flatName = method == "intersectObject" ? "__tnIntersectObject" : "__tnIntersectObjects";
             proto->Set(str(isolate_, method),
                        v8::FunctionTemplate::New(
                            isolate_,
@@ -966,14 +973,15 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                                }
                                tn_value_t result{};
                                tn_diagnostic_t diagnostic{nullptr, 0};
-                               if (tn::abi::invokeMethod(h, d->method, d->name, args.data(), static_cast<uint32_t>(args.size()), &result,
-                                                         &diagnostic) != TN_OK) {
+                               const bool flat = intersections && d->adapter->math() != nullptr;
+                               if (tn::abi::invokeMethod(h, flat ? d->flatMethod : d->method, flat ? d->flatName : d->name, args.data(),
+                                                         static_cast<uint32_t>(args.size()), &result, &diagnostic) != TN_OK) {
                                    throwStatus(isolate, diagnostic);
                                    return;
                                }
                                stand.copyBack();
                                trackFreshClone(*d->adapter, d->name, result);
-                               auto converted = fromValue(*d->adapter, result, &stand);
+                               auto converted = fromValue(*d->adapter, result, &stand, flat);
                                if (intersections && info.Length() > 2 && !info[2]->IsUndefined()) {
                                    if (!info[2]->IsArray() || !converted->IsArray()) {
                                        isolate->ThrowException(v8::Exception::TypeError(str(isolate, "intersection target must be an array"))); return;
@@ -1691,6 +1699,34 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
             tn_diagnostic_t diagnostic{nullptr, 0};
             if (tn_anim_tick(a.context(), a.animHandles_.data(), a.animValues_.data(), count, status, &diagnostic) != TN_OK)
                 throwStatus(isolate, diagnostic);
+        },
+        v8::External::New(isolate_, this)).ToLocalChecked()).Check();
+    // The web back end's __tnAnimationPose, same JS contract: core's `poseMixers` hands it a crowd whose clip times
+    // the game owns. False when a mixer is not this engine's, so that core poses the crowd with its own methods.
+    target->Set(context, str(isolate_, "__tnAnimationPose"), v8::Function::New(context,
+        [](const v8::FunctionCallbackInfo<v8::Value>& info) {
+            v8::Isolate* isolate = info.GetIsolate();
+            Adapter& a = *static_cast<Adapter*>(info.Data().As<v8::External>()->Value());
+            if (info.Length() < 2 || !info[0]->IsArray() || !info[1]->IsNumber()) {
+                isolate->ThrowException(v8::Exception::TypeError(
+                    str(isolate, "TN_ANIM_ARGUMENT: __tnAnimationPose(mixers: array, delta: number)")));
+                return;
+            }
+            const auto mixers = info[0].As<v8::Array>();
+            const uint32_t count = mixers->Length();
+            a.animHandles_.resize(count);
+            for (uint32_t i = 0; i < count; ++i) {
+                v8::Local<v8::Value> mixer;
+                if (!mixers->Get(isolate->GetCurrentContext(), i).ToLocal(&mixer)) return;
+                if (!a.unwrap(mixer, a.animHandles_[i])) return info.GetReturnValue().Set(false);
+            }
+            if (count != 0) {
+                tn::abi::noteCrossing("tn_anim_pose");
+                tn_diagnostic_t diagnostic{nullptr, 0};
+                if (tn_anim_pose(a.context(), a.animHandles_.data(), count, info[1].As<v8::Number>()->Value(), &diagnostic) != TN_OK)
+                    return throwStatus(isolate, diagnostic);
+            }
+            info.GetReturnValue().Set(true);
         },
         v8::External::New(isolate_, this)).ToLocalChecked()).Check();
     // Last, so the math classes replace the native ones as globals.

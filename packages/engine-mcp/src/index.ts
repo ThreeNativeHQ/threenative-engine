@@ -587,7 +587,12 @@ function splitSymbolCase(value: string): string {
 }
 
 export function capabilitySituationTokens(value: string): string[] {
-  return splitSymbolCase(value.replace(/\b([2-4])D\b/giu, (_, digit: string) => `${digit}d`))
+  // "C++" would split into the one-letter token "c", which the length filter drops.
+  return splitSymbolCase(
+    value
+      .replace(/\bC\+\+/giu, "cpp")
+      .replace(/\b([2-4])D\b/giu, (_, digit: string) => `${digit}d`),
+  )
     .toLocaleLowerCase()
     .split(/[^a-z0-9]+/u)
     .filter((token) => token.length > 1 && !STOP_WORDS.has(token))

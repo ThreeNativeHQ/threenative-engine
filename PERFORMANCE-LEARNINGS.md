@@ -1640,3 +1640,16 @@ no COOP/COEP); that lane is open.
 - Result: in the 8 s after a jump into dense plants, frames over 16.7 ms went from 62 to 19, and the 99th percentile from `23.4` to `18.3` and `19.6 ms` (two passes).
 - Lesson for games: a field builds at least one tile per update whatever its budget says. Twelve fields updated in one frame are twelve builds. Update them in turns.
 - The same game had a loop over all pairs of 106 agents that read each agent's properties: `94 µs`. With the positions in two flat arrays it is `9.7 µs`, and as a C++ kernel `8.9 µs`, all three with the same result. Change the data layout before the language.
+
+### 2026-12-24 — Native V8 calls: handle slots, flat ray hits, one call per crowd ground snap — KEEP
+
+- Setup: StressLab with stress, systems and extended on, uncapped, 1280x720 on private Xvfb displays. Both builds run at the same moment, and each number is the median of the paired differences in main-thread CPU. Host load was 29-50, so there is no FPS claim here. Real-display FPS is unverified.
+- KEEP, cheap calls (`js/v8_engine.cpp`, `adapters/v8/`, `engine/abi/abi.cpp`, `physics/native_bindings.cpp`): host handles sit in an intrusive table instead of two hash sets, number reads make no handle, ray hits cross as flat records, and a call lends its argument list. CPU `-7.8%`, instructions `-9.4%` (4 pairs). The light scene is flat, `-0.8%` (5 pairs).
+- KEEP, leak fix (`V8Game::safePoint`): the player did not end the host frame, so each host handle stayed a GC root. 42,049 were live after 150 ticks in the test scene, now 0. In a 4 minute StressLab run the old build peaked at `1,477 MB` RSS, the new one at `979-997 MB`.
+- KEEP, `GroundSnap.applyAll`: one call grounds the crowd on the job pool, bit-identical to one call per character. A further `-7.0%` CPU (3 complete pairs), calls `3,381 -> 2,667` a frame. The game must call it. Total CPU of the workers was not measured. Under 16 characters it runs serially.
+- REJECT, billboards in one call: `billboardFace` is `0.14%` of the thread.
+- REJECT, caching `paused` and `timeScale` in JS: 720 reads a frame at about 137 ns is about `0.4%` of the frame.
+- DEFERRED, draw planning on the render thread: the plan reads live scene objects, so it can overlap the main thread only until the next frame touches the scene. That window is `0.24-0.35 ms` against a plan of `12-14 ms` (loaded host). The bar for this threading change is `1.5 ms`. It needs a scene snapshot first, so that the plan stops reading live objects.
+- Lessons:
+  - Run both builds at the same moment on a busy host. Runs one after the other moved more than the effect.
+  - Measure the overlap window before you design a thread hand-off. The size of the work says nothing about how much of it can overlap.
