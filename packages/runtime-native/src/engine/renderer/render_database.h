@@ -75,6 +75,10 @@ class RenderDatabase {
     [[nodiscard]] uint64_t matrixWalks() const { return matrixWalks_; }
     /** Nodes projection visited since construction; a chain of bones costs one visit (PRD-878). */
     [[nodiscard]] uint64_t projectVisits() const { return projectVisits_; }
+    /** Scans for hidden subtrees, the ones still to compile, and the nodes that their compiles visited. */
+    [[nodiscard]] uint64_t hiddenScans() const { return hiddenScans_; }
+    [[nodiscard]] std::size_t hiddenPending() const { return hiddenQueue_.size(); }
+    [[nodiscard]] uint64_t hiddenVisits() const { return hiddenPrecache_ ? hiddenPrecache_->projectVisits_ : 0; }
     /** What the last prepare drew, before sorting. */
     [[nodiscard]] const std::vector<DrawItem>& drawn() const { return items_; }
     /** The database behind a reflector's pass, null before its first frame. */
@@ -207,7 +211,8 @@ class RenderDatabase {
     std::unique_ptr<RenderDatabase> hiddenPrecache_;
     std::unordered_set<uint64_t> hiddenPrecached_;  // object ids already compiled
     uint64_t hiddenScanVersion_ = ~uint64_t{0};
-    bool hiddenPending_ = false;                    // a budgeted scan left roots for the next frame
+    std::vector<Object3D*> hiddenQueue_;            // what that scan found, last first; valid while the version holds
+    uint64_t hiddenScans_ = 0;
     bool skipEmptySets_ = false;                    // render(): past the reveal, a set that stays empty is not projected
     struct ReflectionFilterEntry {
         bool valid = false;
@@ -367,6 +372,7 @@ class RenderDatabase {
     std::vector<Object3D*> shadowLights_;
     const Object3D* shadowLightsRoot_ = nullptr;
     uint64_t shadowLightsVersion_ = ~uint64_t(0);
+    const std::vector<Object3D*>& lightsUnder(Object3D& root);
     void collectShadowFrustums(Object3D& root, const Camera& mainCamera);
     bool boundingSphereOf(Object3D& object, std::string_view type, Sphere& sphere);
     bool inShadowFrustum(const Object3D& object, const Sphere* sphere);
