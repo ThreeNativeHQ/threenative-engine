@@ -545,6 +545,7 @@ defineUnsupportedFieldWarnings(UNSUPPORTED_FIELDS, { __proto__: globalThis, Cube
 export const MaterialBlending = 6;
 // The store widens RED and RG texels to the RGBA three samples them as (bindings_material.cpp).
 export const RedFormat = 1028;
+export const RGFormat = 1030;
 // three's older spelling of LinearMipmapLinearFilter.
 export const LinearMipMapLinearFilter = LinearMipmapLinearFilter;
 

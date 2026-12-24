@@ -193,10 +193,6 @@ if(TN_NODE_EXECUTABLE AND NOT TN_PS4)
         COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-attribute-source.mjs
             $<TARGET_FILE:tn-native-engine-player-v8>)
     set_tests_properties(native_engine_player_attribute_source PROPERTIES LABELS "native-engine")
-    add_test(NAME native_engine_player_start_screen
-        COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-start-screen.mjs
-            $<TARGET_FILE:tn-native-engine-player-v8>)
-    set_tests_properties(native_engine_player_start_screen PROPERTIES LABELS "native-engine")
     add_test(NAME native_engine_player_exports
         COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-exports.mjs
             $<TARGET_FILE:tn-native-engine-player-v8>)
@@ -330,6 +326,10 @@ if(TN_NODE_EXECUTABLE)
             COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-ui-overlay.mjs
                 $<TARGET_FILE:tn-native-engine-player-v8>)
         set_tests_properties(native_engine_player_ui_overlay PROPERTIES LABELS "native-engine" TIMEOUT 300)
+        add_test(NAME native_engine_player_start_screen
+            COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-start-screen.mjs
+                $<TARGET_FILE:tn-native-engine-player-v8>)
+        set_tests_properties(native_engine_player_start_screen PROPERTIES LABELS "native-engine" TIMEOUT 300)
     endif()
     # A person's keys, mouse and wheel reach the game: real X11 events (xdotool, XTEST) on the player's window under
     # its own Xvfb, not the playtest mailbox. The second run has the web HUD overlay attached.
