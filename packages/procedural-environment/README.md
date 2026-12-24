@@ -161,7 +161,8 @@ await bakeMeadowPlant({ module: "meadow-field-oak", fullness: 0.6, seed: 4, out:
 ```
 
 A GLB works as an ordinary model. In a field of them, `LeafFoliage3D` reads the same file and draws
-every plant with four indirect draws. `MeadowGrass3D` grows the grass round them with four more.
+every plant with four indirect draws. `MeadowGrass3D` grows the grass round them with four more. The
+nearest level of each is drawn twice, depth first, so hidden blades and leaves are not shaded.
 
 ```ts
 import { LeafFoliage3D, MeadowGrass3D } from "@threenative/core";
