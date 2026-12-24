@@ -292,6 +292,9 @@ export abstract class GpuScatter extends Group implements IComputeDriven {
       mesh.frustumCulled = false;
       mesh.matrixAutoUpdate = false;
       mesh.raycast = () => {};
+      // Groups come near to far, and plants hide what stands behind them: drawn in that order and
+      // before the ground, a covered pixel fails its depth test and is not shaded.
+      mesh.renderOrder = at - groups.length;
       this.add(mesh);
     });
   }

@@ -292,21 +292,25 @@ function assignExtras(data: ArrayBuffer | string, scenes: readonly object[]): vo
   const { meshes = [], nodes = [] } = json;
   if (![...meshes, ...nodes, ...(json.scenes ?? [])].some(({ extras }) => extras)) return;
   type Target = { readonly children: readonly Target[]; readonly userData: object };
-  const visit = (object: Target, own: object | undefined, children: readonly number[] = []) => {
-    if (own !== undefined) Object.assign(object.userData, own);
+  const visit = (object: Target, def?: IExtrasNode) => {
+    const { children = [] } = def ?? {};
     const first = object.children.length - children.length;
     if (first < 0) return;
+    // A mesh of several primitives is a group, and each primitive's mesh takes the mesh's extras.
+    const mesh = def?.mesh === undefined ? undefined : meshes[def.mesh]?.extras;
+    for (const target of first > 0 ? object.children.slice(0, first) : [object])
+      Object.assign(target.userData, mesh);
+    Object.assign(object.userData, def?.extras);
     children.forEach((at, place) => {
       const def = nodes[at];
       const child = object.children[first + place];
       if (def === undefined || child === undefined) return;
-      const mesh = def.mesh === undefined ? undefined : meshes[def.mesh]?.extras;
-      visit(child, mesh || def.extras ? { ...mesh, ...def.extras } : undefined, def.children);
+      visit(child, def);
     });
   };
   scenes.forEach((scene, at) => {
     const def = json.scenes?.[at];
-    visit(scene as Target, def?.extras, def?.nodes);
+    visit(scene as Target, { children: def?.nodes, extras: def?.extras });
   });
 }
 

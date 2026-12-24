@@ -81,7 +81,7 @@ describe("the web GLTFLoader's scenes", () => {
 });
 
 describe("the web GLTFLoader's extras", () => {
-  it("copies node and mesh extras to userData, past a node's own primitives", async () => {
+  it("copies node and mesh extras to userData, as three assigns them", async () => {
     const object = (children: object[] = []) => ({ children, userData: {} as object });
     const [primitive, twin, child, root] = [object(), object(), object(), object()];
     const parent = object([primitive, twin, child]);
@@ -95,9 +95,10 @@ describe("the web GLTFLoader's extras", () => {
     });
     await new GLTFLoader().parseAsync(file, "assets/");
     expect(root.userData).toEqual({ plant: "oak" });
-    expect(parent.userData).toEqual({ cloth: 1 });
+    expect(parent.userData).toEqual({});
     expect(child.userData).toEqual({ seat: true });
-    expect(primitive.userData).toEqual({});
+    expect(primitive.userData).toEqual({ cloth: 1 });
+    expect(twin.userData).toEqual({ cloth: 1 });
   });
 });
 

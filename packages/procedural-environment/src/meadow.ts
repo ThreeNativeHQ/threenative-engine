@@ -19,6 +19,7 @@ import {
   Vector4,
 } from "three";
 import {
+  Fn,
   attribute,
   float,
   mat4,
@@ -29,6 +30,7 @@ import {
   uint,
   uniform,
   varying,
+  varyingProperty,
   vec2,
   vec4,
   wgslFn,
@@ -221,6 +223,27 @@ const ROWS = [7, 3, 1] as const;
 const columns = (...of: readonly [Kernel, Kernel, Kernel, Kernel]): Kernel =>
   nodes(mat4(...(of as unknown as [never, never, never, never])));
 
+/**
+ * A vertex stage that runs once. `run` returns the position and the vec4s the pixels read; with a
+ * `varying` each instead, the shader would run the whole plant function again for every one of them.
+ */
+function vertexStage(
+  count: number,
+  run: () => readonly [position: Kernel, ...out: Kernel[]],
+): readonly [position: Kernel, ...out: Kernel[]] {
+  const out = Array.from({ length: count }, (_, k) =>
+    nodes(varyingProperty("vec4", `meadowOut${k}`)),
+  );
+  const position = Fn(() => {
+    const [at, ...values] = run();
+    if (values.length !== count)
+      throw new Error(`Meadow vertex stage: ${values.length} outputs for ${count} slots.`);
+    values.forEach((value, k) => (out[k] as Kernel & { assign(v: Kernel): void }).assign(value));
+    return at as never;
+  })();
+  return [nodes(position), ...out];
+}
+
 /** Packed style rows on the GPU: written when a style changes, never per frame. */
 class StyleRows {
   readonly #rows: StorageBufferAttribute;
@@ -302,75 +325,80 @@ export function meadowGrass(options: IMeadowGrassOptions = {}) {
       .add(uint(STYLE.heads));
 
   const material = (level: number, read: (word: number) => Kernel, view: Kernel): Material => {
-    const root = fn.openRoot(read(0), read(1), read(2), read(3));
-    const traits = fn.openTraits(read(4), read(5), read(6));
-    const kind = nodes(uint(fn.column(traits, uint(1)).y.mul(255).add(0.5))).bitAnd(uint(7));
-    const heads = headRow(kind, fn.column(traits, uint(2)).x).toVar();
-    const variety = rows.read(STYLE.tall).w;
-    const place = nodes(attribute("position", "vec3"));
-    const vertex =
-      level === 3
-        ? fn.head(
-            root,
-            traits,
-            columns(view.eye, rgb(heads), rgb(heads.add(uint(1))), rgb(STYLE.cupCentre)),
-            vec4(place.x, 0, 0, view.pixels),
-          )
-        : fn.blade(
-            root,
-            traits,
-            columns(
-              view.eye,
-              nodes(vec4(0, 0, 0, variety as never)),
-              nodes(vec4(0)),
-              nodes(vec4(0)),
-            ),
-            vec4(place.x, place.y, level, view.pixels),
-          );
-    const column = (at: number): Kernel => fn.column(vertex, uint(at));
-    const plain =
-      level === 3
-        ? column(2).xyz
-        : fn.bladeColor(
-            vertex,
-            columns(
-              rgb(STYLE.short, level),
-              rgb(STYLE.tall, variety),
-              rgb(STYLE.dry),
-              rgb(STYLE.straw),
-            ),
-            columns(rgb(STYLE.strawOther), rgb(STYLE.aged), rgb(STYLE.foot), rgb(STYLE.driftWarm)),
-            columns(
-              rgb(STYLE.driftCool),
-              rgb(kind.add(uint(STYLE.tints))),
-              rgb(heads),
-              rgb(heads.add(uint(1))),
-            ),
-          );
-    const foot = fn.column(root, uint(0));
-    const albedo = options.tint === undefined ? plain : plain.mul(options.tint(foot.xz));
     const light = world.lightColumns(view.eye);
-    const result = new MeshBasicNodeMaterial({ side: DoubleSide });
-    result.positionNode = column(0).xyz;
     const lookOf = (at: Kernel, normal: Kernel, color: Kernel, detail: Kernel): Kernel =>
-      nodes(mat4(at as never, normal as never, vec4(color as never, 0), detail as never));
-    if (level === 0) {
-      const [at, normal, color, detail] = [column(0), column(1), albedo, column(3)].map((value) =>
-        nodes(varying(value as never)),
+      columns(at, normal, nodes(vec4(color.xyz as never, 0)), detail);
+    const [position, ...out] = vertexStage(level === 0 ? 4 : 1, () => {
+      const root = fn.openRoot(read(0), read(1), read(2), read(3)).toVar();
+      const traits = fn.openTraits(read(4), read(5), read(6)).toVar();
+      const kind = nodes(uint(fn.column(traits, uint(1)).y.mul(255).add(0.5)))
+        .bitAnd(uint(7))
+        .toVar();
+      const heads = headRow(kind, fn.column(traits, uint(2)).x).toVar();
+      const variety = rows.read(STYLE.tall).w.toVar();
+      const place = nodes(attribute("position", "vec3"));
+      const none = nodes(vec4(0));
+      const vertex = (
+        level === 3
+          ? fn.head(
+              root,
+              traits,
+              columns(view.eye, rgb(heads), rgb(heads.add(uint(1))), rgb(STYLE.cupCentre)),
+              vec4(place.x, 0, 0, view.pixels),
+            )
+          : fn.blade(
+              root,
+              traits,
+              columns(view.eye, nodes(vec4(0, 0, 0, variety as never)), none, none),
+              vec4(place.x, place.y, level, view.pixels),
+            )
+      ).toVar();
+      const [at, normal, traitsOut, detail] = [0, 1, 2, 3].map((k) =>
+        fn.column(vertex, uint(k)).toVar(),
       ) as [Kernel, Kernel, Kernel, Kernel];
-      result.colorNode = finish(
-        fn.litFragment(lookOf(at, normal, color, detail), light),
-        at.xyz,
-      ) as never;
-    } else {
+      const plain =
+        level === 3
+          ? traitsOut.xyz
+          : fn.bladeColor(
+              vertex,
+              columns(
+                rgb(STYLE.short, level),
+                rgb(STYLE.tall, variety),
+                rgb(STYLE.dry),
+                rgb(STYLE.straw),
+              ),
+              columns(
+                rgb(STYLE.strawOther),
+                rgb(STYLE.aged),
+                rgb(STYLE.foot),
+                rgb(STYLE.driftWarm),
+              ),
+              columns(
+                rgb(STYLE.driftCool),
+                rgb(kind.add(uint(STYLE.tints))),
+                rgb(heads),
+                rgb(heads.add(uint(1))),
+              ),
+            );
+      const foot = fn.column(root, uint(0));
+      const albedo = options.tint === undefined ? plain : plain.mul(options.tint(foot.xz));
+      if (level === 0) return [at.xyz, at, normal, nodes(vec4(albedo as never, 0)), detail];
       // A seed head is lit as the top of its stem: level 0 and height 1.
       const lit = fn.litVertex(
-        lookOf(column(0), column(1), albedo, column(3)),
+        lookOf(at, normal, albedo, detail),
         light,
         float(level === 3 ? 0 : level),
       );
-      result.colorNode = varying(finish(lit, column(0).xyz) as never) as never;
-    }
+      return [at.xyz, nodes(vec4(finish(lit, at.xyz) as never, 1))];
+    });
+    const result = new MeshBasicNodeMaterial({ side: DoubleSide });
+    result.positionNode = position as never;
+    const [first, normal, color, detail] = out as [Kernel, Kernel, Kernel, Kernel];
+    result.colorNode = (
+      level === 0
+        ? finish(fn.litFragment(lookOf(first, normal, color, detail), light), first.xyz)
+        : first.xyz
+    ) as never;
     return result;
   };
 
@@ -690,38 +718,47 @@ export function meadowFoliage(options: IMeadowFoliageOptions) {
   };
 
   const leafMaterial = (level: number, input: ILeafInput, view: Kernel): Material => {
-    const vertex = vertexOf(input, level, view.eye);
-    const column = (at: number): Kernel => fn.column(vertex, uint(at));
     const light = world.lightColumns(view.eye);
-    const color = fn.leafColor(
-      vec2(column(2).w, fn.column(input.plant, uint(1)).w),
-      mat4(
-        styleOf(input.plant, LEAF_STYLE.dark) as never,
-        styleOf(input.plant, LEAF_STYLE.bright) as never,
-        styleOf(input.plant, LEAF_STYLE.turned) as never,
-        styleOf(input.plant, LEAF_STYLE.tint) as never,
-      ),
-    );
-    const gloss = styleOf(input.plant, LEAF_STYLE.bright).w;
-    const result = new MeshBasicNodeMaterial({ side: DoubleSide });
-    result.positionNode = column(0).xyz;
-    if (level === 0) {
+    const [position, ...out] = vertexStage(level === 0 ? 5 : 1, () => {
+      const plant = input.plant.toVar();
+      const vertex = vertexOf(
+        { growth: input.growth, leaf: input.leaf.toVar(), plant },
+        level,
+        view.eye,
+      ).toVar();
       const [at, normal, along, trait] = [0, 1, 2, 3].map((k) =>
-        nodes(varying(column(k) as never)),
+        fn.column(vertex, uint(k)).toVar(),
       ) as [Kernel, Kernel, Kernel, Kernel];
+      const bright = styleOf(plant, LEAF_STYLE.bright).toVar();
+      const color = fn.leafColor(
+        vec2(along.w, fn.column(plant, uint(1)).w),
+        columns(
+          styleOf(plant, LEAF_STYLE.dark),
+          bright,
+          styleOf(plant, LEAF_STYLE.turned),
+          styleOf(plant, LEAF_STYLE.tint),
+        ),
+      );
+      const gloss = bright.w;
+      if (level === 0)
+        return [at.xyz, at, normal, along, trait, nodes(vec4(color as never, gloss as never))];
+      const lit = fn.leafVertex(color, vertex, light, gloss.mul(level === 1 ? 0.8 : 0.18));
+      return [at.xyz, nodes(vec4(finish(lit, at.xyz) as never, 1))];
+    });
+    const result = new MeshBasicNodeMaterial({ side: DoubleSide });
+    result.positionNode = position as never;
+    const [first, normal, along, trait, tone] = out as [Kernel, Kernel, Kernel, Kernel, Kernel];
+    if (level === 0) {
       const spot = trait.xy.mul(vec2(0.11, 0.05)).add(vec2(along.w, trait.z).mul(7));
       const mottle = nodes(texture(world.noise, spot as never).level(float(0))).g;
       const pixel = fn.leafFragment(
-        varying(color as never),
-        mat4(at as never, normal as never, along as never, trait as never),
+        tone.xyz,
+        columns(first, normal, along, trait),
         light,
-        vec2(mottle, nodes(varying(gloss as never)) as never),
+        vec2(mottle, tone.w),
       );
-      result.colorNode = finish(pixel, at.xyz) as never;
-    } else {
-      const lit = fn.leafVertex(color, vertex, light, gloss.mul(level === 1 ? 0.8 : 0.18));
-      result.colorNode = varying(finish(lit, column(0).xyz) as never) as never;
-    }
+      result.colorNode = finish(pixel, first.xyz) as never;
+    } else result.colorNode = first.xyz as never;
     return result;
   };
 
@@ -729,26 +766,26 @@ export function meadowFoliage(options: IMeadowFoliageOptions) {
     { from, plant, to }: { from: Kernel; plant: Kernel; to: Kernel },
     view: Kernel,
   ): Material => {
-    const end = shape.x.greaterThan(0.5).select(to, from);
-    const wind = windAt(fn.plantPoint(plant, end), view.eye.w);
-    const vertex = fn.stem(
-      styled(plant),
-      mat4(from as never, to as never, vec4(wind as never, 0, 0), vec4(0)),
-      mat4(view.eye, vec4(view.pixels, shape.x, shape.y, 0), vec4(0), vec4(0)),
-    );
-    const [at, normal, side] = [0, 1, 2].map((k) =>
-      nodes(varying(fn.column(vertex, uint(k)) as never)),
-    ) as [Kernel, Kernel, Kernel];
+    const none = nodes(vec4(0));
+    const [position, at, normal, side, bark] = vertexStage(4, () => {
+      const [root, foot, tip] = [plant.toVar(), from.toVar(), to.toVar()];
+      const end = shape.x.greaterThan(0.5).select(tip, foot);
+      const wind = windAt(fn.plantPoint(root, end), view.eye.w);
+      const vertex = fn
+        .stem(
+          styled(root),
+          columns(foot, tip, nodes(vec4(wind as never, 0, 0)), none),
+          columns(view.eye, nodes(vec4(view.pixels, shape.x, shape.y, 0)), none, none),
+        )
+        .toVar();
+      const column = (k: number): Kernel => fn.column(vertex, uint(k));
+      return [column(0).xyz, column(0), column(1), column(2), styleOf(root, LEAF_STYLE.bark)];
+    }) as readonly [Kernel, Kernel, Kernel, Kernel, Kernel];
     const grain = nodes(texture(world.noise, vec2(side.x.mul(0.16), at.y.mul(0.35)))).b;
     const result = new MeshBasicNodeMaterial({ side: DoubleSide });
-    result.positionNode = fn.column(vertex, uint(0)).xyz;
+    result.positionNode = position as never;
     result.colorNode = finish(
-      fn.stemLit(
-        mat4(at as never, normal as never, side as never, vec4(0)),
-        world.lightColumns(view.eye),
-        varying(styleOf(plant, LEAF_STYLE.bark).xyz as never),
-        grain,
-      ),
+      fn.stemLit(columns(at, normal, side, none), world.lightColumns(view.eye), bark.xyz, grain),
       at.xyz,
     ) as never;
     return result;

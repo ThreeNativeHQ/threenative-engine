@@ -607,6 +607,8 @@ tn_native_engine_test(tn-native-engine-abi-test tests/native-engine/abi_test.cpp
     native_engine_abi_tsl_set_uniforms=tsl_set_uniforms
     native_engine_abi_tsl_reads=tsl_reads
     native_engine_abi_tsl_statements=tsl_statements
+    native_engine_abi_tsl_assign_expression_target=tsl_assign_expression_target
+    native_engine_abi_tsl_varying_from_variable=tsl_varying_from_variable
     native_engine_abi_tsl_effect_parameter=tsl_effect_parameter
     native_engine_abi_mixer_time_field=mixer_time_field
     native_engine_abi_visible_field=visible_field
