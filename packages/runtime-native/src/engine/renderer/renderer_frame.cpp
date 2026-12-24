@@ -5422,7 +5422,14 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     for (const auto& texture : postTextures_) materialTexture(*texture.second);
     for (const ShadowPass& pass : shadowPasses)
         for (const Planned& draw : pass.draws)
-            if (draw.item->material->alphaHash && draw.item->map) materialTexture(*draw.item->map, !compilation);
+            // A masked caster outside the view is in no main draw, so its textures load here or not before the choice.
+            if (draw.item->material->alphaHash || probesOf(*draw.program).fragmentPerDraw) {
+                if (draw.item->map) materialTexture(*draw.item->map, !compilation);
+                if (draw.item->nodeTextures)
+                    for (const auto& [label, texture] : *draw.item->nodeTextures) if (texture) materialTexture(*texture);
+            }
+    // Read before the first choice: a drop from here on leaves a chosen group released, and encodeFrame refuses it.
+    const uint64_t groupsChosenAt = groupEpoch_;
     for (Planned& draw : velocityPlan) draw.vertexGroup = vertexGroupOf(draw);
     for (ShadowPass& pass : shadowPasses)
         for (Planned& draw : pass.draws) {
@@ -5530,7 +5537,6 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                                                     nullptr, nullptr, nullptr, nullptr, nullptr, draw.item->nodeTextures))
                       .first->second;
         }
-    const uint64_t groupsChosenAt = groupEpoch_;
     for (const auto& [index, pipeline] : responsiveDraws) {
         Planned responsive = plan[index];
         responsive.pipeline = pipeline;
