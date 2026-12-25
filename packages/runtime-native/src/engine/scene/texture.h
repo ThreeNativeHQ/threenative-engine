@@ -415,9 +415,10 @@ public:
     }
 
     /** The typed array's own bytes, when they already are the stored layout (Uint16Array binary16,
-     *  Float32Array float, Uint8Array bytes): one copy, no per-value round trip. False otherwise. */
+     *  Float32Array float, Uint8Array bytes): one copy, no per-value round trip. False otherwise.
+     *  `lanes` 1 or 2: the array of a red or two-channel texture, stored as RGBA with (0, 0, 1) in the rest. */
     bool setImageBytes(std::string_view bytes, const std::string& arrayType, uint32_t w, uint32_t h,
-                       uint16_t fmt, uint16_t dataType, bool bump = true) {
+                       uint16_t fmt, uint16_t dataType, bool bump = true, uint8_t lanes = 4) {
         const bool exact = dataType == kTextureHalfFloatType ? arrayType == "Uint16Array"
                            : dataType == kTextureFloatType || arrayType == "Float32Array"
                                ? arrayType == "Float32Array"
@@ -428,9 +429,23 @@ public:
         format = fmt;
         type = dataType;
         external.reset();
-        data.assign(bytes.begin(), bytes.end());
+        if (lanes == 4) data.assign(bytes.begin(), bytes.end());
+        else if (arrayType == "Float32Array") widenLanes(bytes, lanes, 1.0f);
+        else if (arrayType == "Uint16Array") widenLanes(bytes, lanes, uint16_t{0x3c00});
+        else widenLanes(bytes, lanes, uint8_t{255});
         if (bump) needsUpdate();
         return true;
+    }
+
+private:
+    template <class T>
+    void widenLanes(std::string_view bytes, std::size_t lanes, T one) {
+        const std::size_t texels = bytes.size() / (lanes * sizeof(T));
+        data.assign(texels * 4 * sizeof(T), 0);
+        for (std::size_t i = 0; i < texels; ++i) {
+            std::memcpy(data.data() + i * 4 * sizeof(T), bytes.data() + i * lanes * sizeof(T), lanes * sizeof(T));
+            std::memcpy(data.data() + (i * 4 + 3) * sizeof(T), &one, sizeof(T));
+        }
     }
 };
 

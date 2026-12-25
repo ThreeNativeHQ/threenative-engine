@@ -1041,12 +1041,12 @@ void registerTextureClass(ClassBinding& b, bool data, const char* cls) {
             // The C ABI hands DataTexture its typed array's bytes (ctorTakesBytes); V8 hands numbers.
             if (a[0].bytes.empty() && a[0].number != 0)
                 throw Unsupported{"DataTexture data must arrive with its contents, not deferred"};
-            if (format == kTextureRGBAFormat && !a[0].bytes.empty() &&
-                texture->setImageBytes(a[0].bytes, a[0].text, width, height, format, type))
+            texture->sourceLanes = format == kTextureRedFormat ? 1 : format == kTextureRGFormat ? 2 : 4;
+            if (!a[0].bytes.empty() && texture->setImageBytes(a[0].bytes, a[0].text, width, height, kTextureRGBAFormat, type,
+                                                              true, texture->sourceLanes))
                 return std::static_pointer_cast<void>(texture);
             std::vector<double> values = a[0].bytes.empty() ? a[0].numbers : typedArrayNumbers(a[0].text, a[0].bytes);
             if (type == kTextureHalfFloatType) checkHalfFloatBits(values);
-            texture->sourceLanes = format == kTextureRedFormat ? 1 : format == kTextureRGFormat ? 2 : 4;
             if (texture->sourceLanes != 4) values = widenChannels(values, texture->sourceLanes, type);
             texture->setImage(values, a[0].text, width, height, kTextureRGBAFormat, type);
         }
@@ -1066,8 +1066,8 @@ void registerTextureClass(ClassBinding& b, bool data, const char* cls) {
         if (v.kind != Value::Kind::Numbers || texels == 0 || count != texels * lanes)
             throw Unsupported{"image.data must be a typed array of width * height * " + std::to_string(lanes) + " values"};
         // three moves `version` on needsUpdate only, so the new texels wait for it.
-        if (texture->sourceLanes == 4 && !v.bytes.empty() && texture->setImageBytes(v.bytes, v.text, texture->width, texture->height,
-                                                       texture->format, texture->type, false))
+        if (!v.bytes.empty() && texture->setImageBytes(v.bytes, v.text, texture->width, texture->height, texture->format,
+                                                       texture->type, false, texture->sourceLanes))
             return;
         const std::vector<double> values = v.bytes.empty() ? v.numbers : typedArrayNumbers(v.text, v.bytes);
         if (texture->isHalfFloat()) checkHalfFloatBits(values);
