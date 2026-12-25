@@ -971,6 +971,11 @@ const chunkScenes = [
   },
   { name: "chunkZero", parts: [box(0, 0, 0, true)], maxTriangles: 1 },
   { name: "chunkMissingUv", parts: [box(0, 0), { ...box(1, 0), uv: false }], maxTriangles: 43690 },
+  {
+    name: "chunkMissingUvInstanced",
+    parts: [box(0, 0), { ...box(1, 0, 2, true), uv: false }],
+    maxTriangles: 43690,
+  },
   { name: "chunkNoUv", parts: [{ ...box(0, 0), uv: false, normal: false }], maxTriangles: 43690 },
 ];
 async function runChunk(scene: (typeof chunkScenes)[number]): Promise<unknown> {
@@ -1118,6 +1123,9 @@ const covered: Record<string, string[]> = {
     "boundedAdmission",
   ],
   "merges mapped parts while preserving a shared-material mesh without UVs": ["chunkMissingUv"],
+  "counts an instanced mesh without UVs as kept, because it stays instanced": [
+    "chunkMissingUvInstanced",
+  ],
   "counts a real terrain byte-budget throw as byte pressure": ["terrainBytePressure"],
   "streams ahead of a moving follow point and keeps the cell it is in": ["lookahead"],
   "keeps exactly the in-ring cells, plus hysteresis, along a scripted path": [

@@ -229,6 +229,7 @@ function mergeChunk(
   const skipped = new Set<Mesh>();
   const materialsWithUv = new Set<Material>();
   let instanced = 0;
+  let keptInstanced = 0;
   chunk.traverse((object) => {
     const mesh = object as Mesh & { isInstancedMesh?: boolean };
     if (mesh.isMesh !== true) return;
@@ -250,11 +251,14 @@ function mergeChunk(
   // A shared material can have both UV layouts. Keep the unmapped parts and merge their peers.
   for (const mesh of meshes) {
     if (
-      !Array.isArray(mesh.material) &&
-      materialsWithUv.has(mesh.material) &&
-      !mesh.geometry.hasAttribute("uv")
+      skipped.has(mesh) ||
+      Array.isArray(mesh.material) ||
+      !materialsWithUv.has(mesh.material) ||
+      mesh.geometry.hasAttribute("uv")
     )
-      skipped.add(mesh);
+      continue;
+    skipped.add(mesh);
+    if ((mesh as Mesh & { isInstancedMesh?: boolean }).isInstancedMesh === true) keptInstanced += 1;
   }
   const before = meshes.length;
   let result: Mesh[];
@@ -269,7 +273,6 @@ function mergeChunk(
     return undefined;
   }
   const kept = new Set(skipped);
-  let keptInstanced = 0;
   for (const mesh of result) {
     if ((mesh as Mesh & { isInstancedMesh?: boolean }).isInstancedMesh !== true) continue;
     kept.add(mesh);

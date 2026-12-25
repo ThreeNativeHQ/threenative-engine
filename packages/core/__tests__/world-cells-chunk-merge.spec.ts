@@ -619,6 +619,22 @@ describe("a hand-placed chunk merged by material", () => {
     world.dispose();
   });
 
+  it("counts an instanced mesh without UVs as kept, because it stays instanced", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const group = new Group();
+    const material = new MeshBasicMaterial();
+    const unmapped = new InstancedMesh(new BoxGeometry().deleteAttribute("uv"), material, 2);
+    group.add(new Mesh(new BoxGeometry(), material), unmapped);
+
+    const { chunk, world } = await attached(group, {});
+
+    expect(unmapped.parent).toBe(chunk);
+    expect(markers()).toEqual([
+      "TN_WORLD_CHUNK_MERGE meshes=2 draws=2 bytes=840 uploaded=0 instancedExpanded=0 keptInstanced=1 shadowDraws=0",
+    ]);
+    world.dispose();
+  });
+
   it("tags every mesh the main pass draws from the chunk as chunks", async () => {
     vi.spyOn(console, "info").mockImplementation(() => undefined);
     const { group } = chunkModel();

@@ -892,7 +892,8 @@ if(TN_ENABLE_NATIVE_PHYSICS AND TARGET threenative-native-physics)
     target_include_directories(tn_engine_physics_sync PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src
         ${CMAKE_CURRENT_SOURCE_DIR}/include)
     tn_native_engine_test(tn-native-engine-physics-sync-test tests/native-engine/world/physics_sync_test.cpp
-        native_engine_rapier_sync=sync native_engine_rapier_events=events)
+        native_engine_rapier_sync=sync native_engine_rapier_events=events
+        native_engine_rapier_slow_frame=slow_frame)
     target_link_libraries(tn-native-engine-physics-sync-test PRIVATE tn_engine_physics_sync)
     target_include_directories(tn-native-engine-physics-sync-test PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/world)

@@ -489,7 +489,12 @@ IWorldChunkMerge mergeWorldChunk(std::span<const IWorldChunkPart> parts, uint32_
         });
     };
     for (const auto& part : parts) {
-        if (part.chain || part.morph || (!part.multiMaterial && unmapped(part))) { result.kept.push_back(part.id); continue; }
+        if (part.chain || part.morph) { result.kept.push_back(part.id); continue; }
+        if (!part.multiMaterial && unmapped(part)) {
+            result.kept.push_back(part.id);
+            if (part.instanced) ++result.keptInstanced;
+            continue;
+        }
         // mergeChunk removes these non-mergeable sources after mergeByMaterial omits them. Match the
         // current TS decision rather than silently fixing its skinned/multi-material behavior here.
         if (part.skinned || part.multiMaterial) continue;
