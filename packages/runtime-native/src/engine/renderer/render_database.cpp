@@ -494,7 +494,7 @@ const shadows::ShadowLodChain* RenderDatabase::autoShadowLodFor(
     auto& [entries, sweepAt, builds] = *autoShadowLods_;
     if (entries.size() >= sweepAt) {
         for (auto it = entries.begin(); it != entries.end();)
-            it = it->second.owner.expired() ? entries.erase(it) : std::next(it);
+            it = it->second[0].owner.expired() && it->second[1].owner.expired() ? entries.erase(it) : std::next(it);
         sweepAt = std::max<std::size_t>(64, entries.size() * 2);
     }
     const auto posAttr = geometry->getAttribute("position");
@@ -505,16 +505,15 @@ const shadows::ShadowLodChain* RenderDatabase::autoShadowLodFor(
     const uint32_t skinIdxVer = skinIndex ? skinIndex->version() : 0;
     const uint32_t skinWtVer = skinWeight ? skinWeight->version() : 0;
 
-    AutoShadowLodEntry& entry = entries[geometry.get()];
+    AutoShadowLodEntry& entry = entries[geometry.get()][skinned];
     if (entry.owner.lock() != geometry || entry.revision != rev || entry.indexVersion != idxVer ||
-        entry.posVersion != posVer || entry.skinned != skinned ||
+        entry.posVersion != posVer ||
         (skinned && (entry.skinIndexVersion != skinIdxVer || entry.skinWeightVersion != skinWtVer))) {
         entry.edits = entry.owner.lock() == geometry ? entry.edits + 1 : 0;
         entry.owner = geometry;
         entry.revision = rev;
         entry.indexVersion = idxVer;
         entry.posVersion = posVer;
-        entry.skinned = skinned;
         entry.skinIndexVersion = skinIdxVer;
         entry.skinWeightVersion = skinWtVer;
         // A chain simplifies the whole mesh, milliseconds of the frame. One edit after the first build is a mesh being

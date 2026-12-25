@@ -535,12 +535,12 @@ class RenderDatabase {
         uint32_t posVersion = 0;
         uint32_t skinIndexVersion = 0;
         uint32_t skinWeightVersion = 0;
-        bool skinned = false;
         uint32_t edits = 0;  // changes seen after the first build
         shadows::ShadowLodChain chain;
     };
     struct AutoShadowLods {
-        std::unordered_map<const BufferGeometry*, AutoShadowLodEntry> entries;
+        // A rigid draw and a skinned one of the same geometry need different chains: [0] and [1].
+        std::unordered_map<const BufferGeometry*, std::array<AutoShadowLodEntry, 2>> entries;
         std::size_t sweepAt = 64;
         uint64_t builds = 0;
     };
