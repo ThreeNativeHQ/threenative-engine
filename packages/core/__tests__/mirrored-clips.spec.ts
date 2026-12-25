@@ -11,6 +11,7 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import { reconcileMirroredClips } from "../src/assets.js";
 import { LOCAL_TRS_HOOK } from "../src/engine-hooks.js";
+import { copyingTracks } from "./fixtures/copying-tracks.js";
 
 /**
  * The fixture's bone, or a failure that names it. A missing bone means the fixture drifted, and
@@ -114,6 +115,16 @@ describe("reconcileMirroredClips", () => {
     const bind = bone(rig, "head").quaternion;
     expect(headQuat?.values[0]).toBeCloseTo(bind.x, 6);
     expect(headQuat?.values[1]).toBeCloseTo(bind.y, 6);
+  });
+
+  it("repairs tracks that answer their values as a copy, as the owned engine's do", () => {
+    const rig = forwardRig();
+    const clip = mirroredClip(rig);
+    copyingTracks(clip);
+    expect(reconcileMirroredClips(rig, [clip])).toBe(true);
+    const spine = clip.tracks.find((track) => track.name === "spine.position");
+    expect(spine?.values[2]).toBeCloseTo(0.4, 6);
+    expect(reconcileMirroredClips(rig, [clip])).toBe(false);
   });
 
   it("leaves a healthy clip set untouched, byte for byte", () => {
