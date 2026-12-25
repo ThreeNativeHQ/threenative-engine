@@ -23,6 +23,7 @@ import {
 } from "three/webgpu";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { IRendererLike } from "../src/renderer.js";
+import { staticRoots } from "../src/static-transform.js";
 import { bundleSafeMaterial } from "../src/world-cells.js";
 import { type IWorldPackage, WorldCells } from "../src/world.js";
 
@@ -783,6 +784,7 @@ describe("the main pass's draw bundles", () => {
         painted,
       ]);
       expect(values.mock.calls.filter(([value]) => ArrayBuffer.isView(value))).toEqual([]);
+      cells.dispose();
     } finally {
       values.mockRestore();
     }
@@ -871,6 +873,23 @@ describe("the main pass's draw bundles", () => {
     for (const held of watched.values()) expect(held.count).toBeGreaterThan(0);
     expect(cells.stats().failures).toBe(0);
     cells.dispose();
+  });
+
+  it("lets go of every frozen draw of a chunk the record split", async () => {
+    // Two recorded draws beside the glass: handing one back to its root must not skip the next.
+    const materials = [new MeshStandardNodeMaterial(), ...mixedMainMaterials()];
+    const { renderer, world: cells } = await world({
+      bundles: true,
+      chunkModel: (url) => standAtCellOf(url, chunkOf(materials)),
+      gpuScene: false,
+    });
+    cells.update(renderer, playerCamera());
+    await flushed(cells, renderer, playerCamera());
+    expect(
+      staticRoots().filter((root) => root.parent instanceof BundleGroup).length,
+    ).toBeGreaterThan(1);
+    cells.dispose();
+    expect(staticRoots()).toEqual([]);
   });
 
   it("records a main batch the GPU scene does not own, so its window costs no traversal", async () => {

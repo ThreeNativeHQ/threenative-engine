@@ -431,9 +431,8 @@ void RenderDatabase::sortCenterOf(const BufferGeometry& geometry, DrawItem& d) {
     // edited every frame refreshes its draw every frame; the centre moves only with the vertices.
     if (geometry.sortCenterRevision_ != geometry.revision() || geometry.sortCenterVersion_ != position->version()) {
         Box3 box;
-        Vector3 point, center;
-        box.makeEmpty();
-        for (uint64_t i = 0, count = position->count(); i < count; ++i) box.expandByPoint(position->getXYZ(i, point));
+        Vector3 center;
+        box.setFromBufferAttribute(*position);
         box.getCenter(center);
         geometry.sortCenter_ = {center.x, center.y, center.z};
         geometry.sortCenterRevision_ = geometry.revision();
@@ -466,12 +465,8 @@ BufferStore* RenderDatabase::floatStore(const BufferAttribute& attribute) {
     Converted& copy = converted_[&attribute];
     const auto source = copy.source.lock();
     if (!copy.store || copy.version != attribute.version() || source != attribute.store) {
-        const uint64_t items = attribute.count() * static_cast<uint64_t>(attribute.itemSize);
-        std::vector<float> values;
-        values.reserve(items);
-        for (uint64_t i = 0; i < attribute.count(); ++i)
-            for (int c = 0; c < attribute.itemSize; ++c)
-                values.push_back(static_cast<float>(attribute.getComponent(i, c)));
+        const std::vector<float> values = attribute.toFloats();
+        const uint64_t items = values.size();
         // Written in place: records and draws hold this store's raw pointer until their geometry revision moves.
         if (!copy.store) copy.store = std::make_shared<BufferStore>(Scalar::F32, items);
         if (!copy.store->resize(items)) throw std::runtime_error("TN_NATIVE_CONVERTED_ATTRIBUTE_LEASED");
@@ -481,6 +476,11 @@ BufferStore* RenderDatabase::floatStore(const BufferAttribute& attribute) {
         copy.source = attribute.store;
     }
     return copy.store.get();
+}
+
+const std::shared_ptr<RenderDatabase::AutoShadowLods>& RenderDatabase::sharedShadowLods() {
+    static thread_local const auto lods = std::make_shared<AutoShadowLods>();
+    return lods;
 }
 
 const shadows::ShadowLodChain* RenderDatabase::autoShadowLodFor(
@@ -969,6 +969,7 @@ const RenderDatabase::GraphSources& RenderDatabase::graphSources(const Material&
         for (const auto& [name, mirror] : cached.reflectors)
             cached.reflectorViews.push_back(GraphReflector{name, mirror.get()});
     }
+    cached.seen = frame_;
     for (size_t i = 0; i < cached.textureNodes.size(); ++i)
         cached.textures[i].second = static_cast<const Texture*>(cached.textureNodes[i]->textureObject().get());
     return cached;
@@ -1102,20 +1103,29 @@ DirectLight::Shadow RenderDatabase::shadowOnPolicy(const Light& light, LightShad
 
 /** Every light under `root`, shown or not, in scene order; kept until a hierarchy changes. */
 const std::vector<Object3D*>& RenderDatabase::lightsUnder(Object3D& root) {
-    if (shadowLightsRoot_ != &root || shadowLightsVersion_ != Object3D::hierarchyVersion()) {
-        shadowLightsRoot_ = &root;
-        shadowLightsVersion_ = Object3D::hierarchyVersion();
-        shadowLights_.clear();
+    const uint64_t version = Object3D::hierarchyVersion();
+    if (shadowLightsRoot_ == &root && shadowLightsVersion_ == version) return shadowLights_;
+    // A start compiles a scene part by part, each part in a database of its own: one walk serves them all.
+    static thread_local struct { const Object3D* root = nullptr; uint64_t version = 0; std::vector<Object3D*> lights; } last;
+    if (last.root != &root || last.version != version) {
+        last.root = &root;
+        last.version = version;
+        last.lights.clear();
         auto collect = [&](auto& self, Object3D& obj) -> void {
             const std::string_view type = obj.type();
-            if (type == "DirectionalLight" || type == "SpotLight" || type == "PointLight" || type == "AmbientLight" ||
-                type == "HemisphereLight")
-                shadowLights_.push_back(&obj);
+            // One look at the end of the name first: a load changes the tree on every frame, and few objects are lights.
+            if (type.ends_with("Light") &&
+                (type == "DirectionalLight" || type == "SpotLight" || type == "PointLight" || type == "AmbientLight" ||
+                 type == "HemisphereLight"))
+                last.lights.push_back(&obj);
             for (Object3D* child : obj.children)
                 if (child) self(self, *child);
         };
         collect(collect, root);
     }
+    shadowLightsRoot_ = &root;
+    shadowLightsVersion_ = version;
+    shadowLights_ = last.lights;
     return shadowLights_;
 }
 
@@ -1628,8 +1638,10 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
         markSeen(*found); // in the scene, on another camera's layer: its record stays
     }
     const bool ordered = !updateChildren && &object == slotRoot_;
+    BatchHiddenChildren* merged = !updateChildren && !ordered && object.children.size() >= 64 ? &batchHiddenChildren_[&object] : nullptr;
     for (std::size_t i = 0; i < object.children.size(); ++i) {
         Object3D* child = object.children[i];
+        if (merged && merged->holds(i, child)) continue;
         Record* slot = updateChildren ? &flatRecords_[i] : nullptr;
         bool plainChild = updateChildren && flatPlainMeshes_[i];
         if (ordered && i < slotRecords_.size() && typeid(*child) == typeid(Mesh)) {
@@ -2471,6 +2483,7 @@ const std::vector<DrawItem>& RenderDatabase::prepare(Object3D& scene, Camera& ca
     const auto start = profiling ? Clock::now() : Clock::time_point{};
     if (targetScene && targetScene != &scene && targetScene->matrixWorldAutoUpdate) targetScene->updateMatrixWorld();
     ++frame_;
+    if (frame_ % 256 == 0) batchHiddenChildren_.clear();  // a removed parent leaves no entry behind
     mapSeen_ = 0;
     ++projection::detail::uniformEpoch();
     diagnostics_.clear();
@@ -2658,7 +2671,11 @@ const std::vector<DrawItem>& RenderDatabase::prepare(Object3D& scene, Camera& ca
         r = Record{};
     }
     // A chain unseen for 256 renders leaves the cache: its bone may be gone, and the entry never reads its pointer.
-    if (frame_ % 256 == 0) std::erase_if(boneChains_, [&](const auto& entry) { return frame_ - entry.second.seen > 256; });
+    if (frame_ % 256 == 0) {
+        const auto unseen = [&](const auto& entry) { return frame_ - entry.second.seen > 256; };
+        std::erase_if(boneChains_, unseen);
+        std::erase_if(graphSources_, unseen);  // every draw's material asks again below
+    }
     // Objects that left the scene leave the database.
     // When every record in the map was seen this render, there is nothing to sweep.
     bool erased = false;
@@ -2691,7 +2708,7 @@ const std::vector<DrawItem>& RenderDatabase::prepare(Object3D& scene, Camera& ca
             state.matrixWorldInverse = toArray(camera.matrixWorldInverse);
             state.projectionMatrix = toArray(camera.projectionMatrix);
             const auto filter = virtualShadows_ ? Renderer::BatchFilter::Virtual : Renderer::BatchFilter::Standard;
-            batch(items, scene, Renderer::sortDraws(items, state, false, filter));
+            batch(items, scene, Renderer::sortDraws(items, state, filter));
         }
         batchMeshes(items);
     }
@@ -2860,7 +2877,7 @@ const std::vector<DrawItem>& RenderDatabase::prepare(Object3D& scene, Camera& ca
 }
 
 std::vector<std::shared_ptr<PipelineCompilation>> RenderDatabase::compileAsync(Renderer& renderer,
-    Object3D& root, Camera& camera, Object3D* targetScene, WGPUTextureFormat outputFormat) {
+    Object3D& root, Camera& camera, Object3D* targetScene, WGPUTextureFormat outputFormat, bool sendGeometry) {
     LightState lights;
     gpuJoints_ = renderer.currentGpuJoints();
     gpuPreparing_ = true;
@@ -2874,7 +2891,7 @@ std::vector<std::shared_ptr<PipelineCompilation>> RenderDatabase::compileAsync(R
     state.matrixWorld = toArray(camera.matrixWorld);
     state.matrixWorldInverse = toArray(camera.matrixWorldInverse);
     state.projectionMatrix = toArray(camera.projectionMatrix);
-    auto compilations = renderer.compileAsync(items, state, lights, outputFormat, dirtyPrimitives_, true, topologyVersion_);
+    auto compilations = renderer.compileAsync(items, state, lights, outputFormat, dirtyPrimitives_, true, topologyVersion_, sendGeometry);
     if (!reflecting_) precacheReflections(renderer, root, camera, targetScene, compilations);
     return compilations;
 }
@@ -2946,11 +2963,14 @@ void RenderDatabase::precacheHidden(Renderer& renderer, Object3D& scene, Camera&
         hiddenRoots(scene, false, warming, hiddenPrecached_, hiddenQueue_);
         std::reverse(hiddenQueue_.begin(), hiddenQueue_.end());
     }
-    if (hiddenQueue_.empty()) return;
+    if (hiddenQueue_.empty()) {
+        // It renders no frame that would sweep its materials and textures, so it goes after 256 idle ones; the programs stay.
+        if (hiddenPrecache_ && ++hiddenIdle_ > 256) hiddenPrecache_.reset();
+        return;
+    }
+    hiddenIdle_ = 0;
     if (!hiddenPrecache_) {
         hiddenPrecache_ = std::make_unique<RenderDatabase>(features_);
-        // A chain simplifies a whole mesh: built once, then the frame that first shows the object finds it.
-        hiddenPrecache_->autoShadowLods_ = autoShadowLods_;
     }
     hiddenPrecache_->batching = batching;
     hiddenPrecache_->shadowMapEnabled = shadowMapEnabled;
@@ -2962,12 +2982,17 @@ void RenderDatabase::precacheHidden(Renderer& renderer, Object3D& scene, Camera&
         hiddenQueue_.pop_back();
         if (!warming && emptiedSet(root)) continue;
         hiddenPrecached_.insert(root.id());
-        hiddenPrecache_->compileAsync(renderer, root, camera, &scene);
+        // Its pipelines only: an object that never shows must not hold graphics memory.
+        hiddenPrecache_->compileAsync(renderer, root, camera, &scene, WGPUTextureFormat_RGBA8Unorm, false);
         if (Object3D::hierarchyVersion() != version) return;  // a callback edited the scene: scan again
     } while (!hiddenQueue_.empty() && std::chrono::duration<double, std::milli>(Clock::now() - start).count() <= 2.0);
 }
 
 uint64_t RenderDatabase::render(Renderer& renderer, Object3D& scene, Camera& camera, std::array<double, 4> clear, std::array<double, 2>* cpuMs) {
+    struct Rendering {
+        Rendering() { ++rendering_; }
+        ~Rendering() { --rendering_; }
+    } rendering;
     // Planning rewrites the draws a pending encode reads, so a second frame in flight is refused first.
     if (renderer.framePending())
         throw std::logic_error("TN_RENDER_THREAD_BATON: a frame was planned before the previous one was encoded");

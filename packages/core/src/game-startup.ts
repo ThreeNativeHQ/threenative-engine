@@ -74,6 +74,7 @@ import {
   StartupReadiness,
   revealBootSplash,
 } from "./startup-readiness.js";
+import { releaseStatics } from "./static-transform.js";
 import { Viewport } from "./viewport.js";
 import {
   type IWarmUpOptions,
@@ -328,8 +329,9 @@ export async function startGameWorld<TState extends object, TPhysics>(
   const canvasLayer = new CanvasLayer(viewport);
   game.cleanup.push(() => canvasLayer.dispose());
   const lazyKtx2 = web && rendererFacts(renderer).ownedEngine;
+  let starting = true;
   const assets = createAssetLoader(
-    { ...game.config.assets, renderer: renderer.raw },
+    { uploadWhile: () => starting, ...game.config.assets, renderer: renderer.raw },
     { lazyKtx2, manifest },
   );
   game.cleanup.push(() => assets.dispose());
@@ -677,6 +679,7 @@ export async function startGameWorld<TState extends object, TPhysics>(
   };
   void startupReadiness.whenReady().then(
     () => {
+      starting = false;
       if (game.aborted || checkStartupFailure()) return;
       // Revealed: a failure from here on is the game's, never a reason to change engines.
       markLaunchRevealed();
@@ -1238,6 +1241,7 @@ export async function startScenes<TState extends object, TPhysics>(
     game.sceneFrame = undefined;
     game.sceneEntered = false;
     const failures = runAll([
+      () => releaseStatics(ctx.scene),
       () => {
         if (entered) game.scene?.exit(scope?.ctx ?? ctx);
       },

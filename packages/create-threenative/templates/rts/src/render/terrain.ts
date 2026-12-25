@@ -67,6 +67,7 @@ export function createTerrain(): ITerrain {
   const cells = WORLD / MAP_CELL;
   const fogBytes = new Uint8Array(cells * cells * 4);
   const fog = new DataTexture(fogBytes, cells, cells);
+  const seen = new Uint8Array(cells * cells);
   const sheet = new Float32Array(cells * cells);
   const pass = new Float32Array(cells * cells);
   fog.minFilter = LinearFilter;
@@ -110,8 +111,15 @@ export function createTerrain(): ITerrain {
     root,
     updateFog: (game) => {
       const size = game.gridSize;
-      for (let cell = 0; cell < size * size; cell += 1)
-        sheet[cell] = game.visible[cell] === 1 ? 255 : game.explored[cell] === 1 ? 194 : 105;
+      // The rules renew the vision a few times a second and call here on every tick: blur and upload only a new one.
+      let moved = false;
+      for (let cell = 0; cell < size * size; cell += 1) {
+        const ground = game.visible[cell] === 1 ? 255 : game.explored[cell] === 1 ? 194 : 105;
+        if (seen[cell] !== ground) moved = true;
+        seen[cell] = ground;
+      }
+      if (!moved) return;
+      sheet.set(seen);
       // Separable: along x into `pass`, then along z back into `sheet`, clamped at the map's rim.
       blur(sheet, pass, size, 1);
       blur(pass, sheet, size, size);

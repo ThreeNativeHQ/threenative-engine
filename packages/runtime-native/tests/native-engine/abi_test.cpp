@@ -954,6 +954,16 @@ void source_guard() {
     CHECK(tn_set(meshes[2], "position.x", &far, &d.value) == TN_OK);
     CHECK(changed(2).empty());  // sources 0 and 1
     CHECK((changed(2) == std::vector<double>{2}));
+    // Listed in any order, sources are checked in the order they were created, and answered by their own index.
+    const tn_value_t shuffled[3] = {ref(meshes[2]), ref(meshes[0]), ref(meshes[1])};
+    tn_value_t shuffledList = list;
+    shuffledList.values = shuffled;
+    CHECK(tn_invoke(scene, "__tnGuardWatch", &shuffledList, 1, &result, &d.value) == TN_OK && result.number == 3);
+    CHECK(tn_set(meshes[0], "position.x", &far, &d.value) == TN_OK);
+    CHECK(tn_set(meshes[2], "position.x", &zero, &d.value) == TN_OK);
+    CHECK((changed(1) == std::vector<double>{1}));
+    CHECK(changed(1).empty());
+    CHECK((changed(1) == std::vector<double>{0}));
     // PRD-828: a second list watches the sources' ancestors, all checked by __tnGuardCheckAncestors.
     tn_handle_t holder{}, still{};
     CHECK(tn_construct(ctx, "Group", nullptr, 0, &holder, &d.value) == TN_OK);
@@ -2611,6 +2621,23 @@ void data_texture_bytes() {
             const uint16_t updated[8] = {0x3c00, 0, 0, 0x3c00, 0x3800, 0, 0, 0x3c00};
             CHECK(same(widened->data, updated, sizeof(updated)));
         }
+        // One and two channels keep their bits as well: no 64-bit number for each of the millions of values of a field.
+        const tn_value_t pairArgs[5] = {bytes("Float32Array", floats, 4), num(2), num(1), num(1030), num(1015)};
+        tn_handle_t pair{};
+        CHECK(tn_construct(ctx, "DataTexture", pairArgs, 5, &pair, &d.value) == TN_OK);
+        const auto* two = engineObject<tn::engine::DataTexture>(pair);
+        const uint32_t filled[8] = {floats[0], floats[1], 0, 0x3f800000u, floats[2], floats[3], 0, 0x3f800000u};
+        CHECK(two->format == 1023 && same(two->data, filled, sizeof(filled)));
+        const uint32_t turned[4] = {floats[2], floats[0], floats[3], floats[1]};
+        const tn_value_t pairImage = bytes("Float32Array", turned, 4);
+        CHECK(tn_set(pair, "image.data", &pairImage, &d.value) == TN_OK);
+        const uint32_t refilled[8] = {turned[0], turned[1], 0, 0x3f800000u, turned[2], turned[3], 0, 0x3f800000u};
+        CHECK(same(two->data, refilled, sizeof(refilled)));
+        const uint8_t foam[4] = {9, 200, 255, 0};
+        const tn_value_t foamArgs[5] = {bytes("Uint8Array", foam, 4), num(2), num(1), num(1030), num(1009)};
+        CHECK(tn_construct(ctx, "DataTexture", foamArgs, 5, &pair, &d.value) == TN_OK);
+        const uint8_t wideFoam[8] = {9, 200, 0, 255, 255, 0, 0, 255};
+        CHECK(same(engineObject<tn::engine::DataTexture>(pair)->data, wideFoam, sizeof(wideFoam)));
     }
 
     // `image.data = array` keeps the bytes the same way, and the new texels wait for needsUpdate.

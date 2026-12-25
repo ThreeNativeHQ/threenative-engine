@@ -331,6 +331,22 @@ describe("TerrainTiles blend-frame cost", () => {
     }
   });
 
+  it("checks no seam while a GPU blend runs, and checks them when it ends", () => {
+    const tiles = blendingTile();
+    try {
+      tiles.follow({ x: 9, z: 0 });
+      const epoch = tiles.debug().ringEpoch as number;
+      tiles.process();
+      expect(tiles.blendingTiles).toBe(1);
+      expect(tiles.debug().ringEpoch).toBe(epoch);
+      for (let frame = 0; frame < 3; frame += 1) tiles.process();
+      expect(tiles.blendingTiles).toBe(0);
+      expect(tiles.debug().ringEpoch).toBeGreaterThan(epoch);
+    } finally {
+      tiles.dispose();
+    }
+  });
+
   it("reads no field heights or normals for a GPU blend frame", () => {
     const tiles = blendingTile();
     try {

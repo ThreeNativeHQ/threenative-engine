@@ -236,7 +236,7 @@ int main() {
 });
 
 test.skipIf(process.platform !== 'linux')('keyboard ownership survives focus changes until the matching release', () => {
-  const source = readFileSync(new URL('../src/platform/window.cpp', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../src/platform/ui_overlay.cpp', import.meta.url), 'utf8');
   const structure = /struct UiKeyOwnership \{[\s\S]*?\n\};/u.exec(source)?.[0];
   const reset = /void resetUiOverlayKeyboard\(\) \{[\s\S]*?\n\}/u.exec(source)?.[0];
   assert.ok(structure, 'a key needs one ownership decision shared by repeats and release');

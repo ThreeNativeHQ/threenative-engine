@@ -167,6 +167,7 @@ Renderer::Program* Renderer::program(MaterialKind kind, const shader::VertexVari
         return &built;
     }
     shader::StandardPrograms source;
+    waste::debugAdd(waste::counters().programSources);
     try {
         switch (kind) {
         case MaterialKind::Standard: source = shader::buildStandard(shader::StandardMaterial{}, vv, layout); break;
@@ -194,7 +195,29 @@ Renderer::Program* Renderer::program(MaterialKind kind, const shader::VertexVari
     Program& built = add(key, std::move(vertex), std::move(fragment));
     lit(built);
     rememberEqual(built, std::move(canonical), std::move(serials));
+    // A sprite's other stages are built as a Basic mesh's, which is another source.
+    sourceOf_ = vv.sprite ? nullptr : &built;
+    if (sourceOf_) lastSource_ = std::move(source);
     return &built;
+}
+
+/**
+ * The built program of the material again, for the stages that change its outputs. A warm-up asks for the post targets
+ * and the depth prepass right after the program itself, so the last source is kept: one build for the three stages.
+ */
+shader::StandardPrograms Renderer::programSource(const Program& program) {
+    if (sourceOf_ == &program) return lastSource_;
+    waste::debugAdd(waste::counters().programSources);
+    const shader::VertexVariant& variant = program.variant;
+    const shader::LightLayout layout{program.lightKinds};
+    switch (program.kind) {
+    case MaterialKind::Standard: return shader::buildStandard(shader::StandardMaterial{}, variant, layout);
+    case MaterialKind::Lambert: return shader::buildLambert(variant, layout);
+    case MaterialKind::Phong: return shader::buildPhong(variant, layout);
+    case MaterialKind::Physical: return shader::buildPhysical(shader::StandardMaterial{}, variant, layout);
+    case MaterialKind::Basic: return shader::buildBasic(variant);  // unlit: only a custom MRT slot is written
+    }
+    return {};
 }
 
 // The same builder run again with one output per target. Every uniform, texture and varying is created in the same
@@ -217,7 +240,6 @@ const shader::StageModule* Renderer::auxFragment(Program& program, uint8_t mask,
     // whose lit fragment exports `out.normal` may leave the shared geometry-normal pass.
     waste::count(waste::counters().auxFragments);
     const shader::VertexVariant& variant = program.variant;
-    const shader::LightLayout layout{program.lightKinds};
     const auto store = [&](std::unique_ptr<shader::StageModule> module) -> const shader::StageModule* {
         const auto* result = module.get();
         if (slots.empty()) program.aux[mask] = std::move(module);
@@ -225,14 +247,7 @@ const shader::StageModule* Renderer::auxFragment(Program& program, uint8_t mask,
         return result;
     };
     try {
-        shader::StandardPrograms source;
-        switch (program.kind) {
-        case MaterialKind::Standard: source = shader::buildStandard(shader::StandardMaterial{}, variant, layout); break;
-        case MaterialKind::Lambert: source = shader::buildLambert(variant, layout); break;
-        case MaterialKind::Phong: source = shader::buildPhong(variant, layout); break;
-        case MaterialKind::Physical: source = shader::buildPhysical(shader::StandardMaterial{}, variant, layout); break;
-        case MaterialKind::Basic: source = shader::buildBasic(variant); break;  // unlit: only a custom MRT slot is written
-        }
+        shader::StandardPrograms source = programSource(program);
         auto& f = source.fragment;
         if (!f.diagnostics().empty()) return store(nullptr);
         const std::size_t varyings = f.varyings().size();
@@ -320,16 +335,8 @@ const shader::StageModule* Renderer::basePassAuxFragment(Program& program, uint8
         return result;
     };
     const shader::VertexVariant& variant = program.variant;
-    const shader::LightLayout layout{program.lightKinds};
     try {
-        shader::StandardPrograms source;
-        switch (program.kind) {
-        case MaterialKind::Standard: source = shader::buildStandard(shader::StandardMaterial{}, variant, layout); break;
-        case MaterialKind::Lambert: source = shader::buildLambert(variant, layout); break;
-        case MaterialKind::Phong: source = shader::buildPhong(variant, layout); break;
-        case MaterialKind::Physical: source = shader::buildPhysical(shader::StandardMaterial{}, variant, layout); break;
-        case MaterialKind::Basic: source = shader::buildBasic(variant); break;
-        }
+        shader::StandardPrograms source = programSource(program);
         auto& f = source.fragment;
         if (!f.diagnostics().empty()) return store(nullptr);
         const std::size_t varyings = f.varyings().size();
@@ -395,16 +402,8 @@ const shader::StageModule* Renderer::prepassFragment(Program& program) {
     if (program.prepassBuilt) return program.prepass.get();
     program.prepassBuilt = true;
     const shader::VertexVariant& variant = program.variant;
-    const shader::LightLayout layout{program.lightKinds};
     try {
-        shader::StandardPrograms source;
-        switch (program.kind) {
-        case MaterialKind::Standard: source = shader::buildStandard(shader::StandardMaterial{}, variant, layout); break;
-        case MaterialKind::Lambert: source = shader::buildLambert(variant, layout); break;
-        case MaterialKind::Phong: source = shader::buildPhong(variant, layout); break;
-        case MaterialKind::Physical: source = shader::buildPhysical(shader::StandardMaterial{}, variant, layout); break;
-        case MaterialKind::Basic: source = shader::buildBasic(variant); break;
-        }
+        shader::StandardPrograms source = programSource(program);
         auto& f = source.fragment;
         if (!f.diagnostics().empty()) return nullptr;
         if (variant.alphaToCoverage && source.alpha == shader::kInvalid) return nullptr;

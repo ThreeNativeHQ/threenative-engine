@@ -2005,6 +2005,7 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "raw-window-handle",
+ "soup3",
  "webkit2gtk",
  "webview2-com",
  "windows",

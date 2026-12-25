@@ -95,6 +95,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_gpu_uncaptured_validation=uncaptured_validation
         native_engine_gpu_debug_counters=debug_counters
         native_engine_gpu_upload_readback=upload_readback
+        native_engine_gpu_filled_buffers=filled_buffers
         native_engine_gpu_deferred_destroy=deferred_destroy
         native_engine_gpu_async_only=async_only
         native_engine_gpu_thread_ordering=gpu_thread_ordering
@@ -150,6 +151,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_raw_target_scene_only=raw_target_scene_only
         native_engine_renderer_resize_readback=resize_readback
         native_engine_renderer_camera_turn_records=camera_turn_records
+        native_engine_renderer_order_bound_draw_ends_rows=order_bound_draw_ends_rows
         native_engine_renderer_coplanar_keeps_winner=coplanar_keeps_winner
         native_engine_renderer_indirect_record=indirect_record
         native_engine_renderer_draw_range_updates_pixels=draw_range_updates_pixels
@@ -248,6 +250,16 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_probe_capture_callback_camera=probe_capture_callback_camera
         native_engine_database_environment_warmup=database_environment_warmup)
     target_link_libraries(tn-native-engine-renderer-lifetime-test PRIVATE tn_engine_renderer tn_host_services)
+
+    # A resize destroys the textures of the old size. The wrapped calls count them.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND MYSTRAL_USE_DAWN)
+        tn_native_engine_test(tn-native-engine-renderer-resize-memory-test tests/native-engine/renderer_resize_memory_test.cpp
+            native_engine_renderer_resize_memory_multisampled=multisampled
+            native_engine_renderer_resize_memory_temporal=temporal)
+        target_link_libraries(tn-native-engine-renderer-resize-memory-test PRIVATE tn_engine_renderer tn_host_services)
+        target_link_options(tn-native-engine-renderer-resize-memory-test PRIVATE
+            "-Wl,--wrap=wgpuDeviceCreateTexture" "-Wl,--wrap=wgpuTextureDestroy")
+    endif()
     if(TN_ENGINE_SANITIZE)
         # Like Gate E, exercise ASan/UBSan without judging the GPU driver's exit allocations.
         set_tests_properties(native_engine_traa_alpha PROPERTIES
@@ -344,6 +356,9 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     set_tests_properties(native_engine_update_scaling PROPERTIES LABELS "tn-perf" TIMEOUT 300)
 
     tn_native_engine_test(tn-native-engine-render-database-test tests/native-engine/render_database_test.cpp
+        native_engine_compile_sends_geometry=compile_sends_geometry
+        native_engine_nested_lights_keep_their_shadow_casters=nested_lights_keep_their_shadow_casters
+        native_engine_auto_shadow_lod_chain_is_pinned=auto_shadow_lod_chain_is_pinned
         native_engine_cloned_rigs_share_one_reach_scan=cloned_rigs_share_one_reach_scan
         native_engine_hidden_precache_shares_shadow_lod_chains=hidden_precache_shares_shadow_lod_chains
         native_engine_virtual_shadow_page_jobs=virtual_shadow_page_jobs
@@ -356,6 +371,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_virtual_shadow_bounds_cache=virtual_shadow_bounds_cache
         native_engine_virtual_shadow_bounds_arvo_parity=virtual_shadow_bounds_arvo_parity
         native_engine_bone_chains_are_not_projected=bone_chains_are_not_projected
+        native_engine_merged_sources_are_not_projected=merged_sources_are_not_projected
         native_engine_palette_lifetime=palette_lifetime
         native_engine_batch_compacts_in_place=batch_compacts_in_place
         native_engine_gpu_scene_dirty_uploads=gpu_scene_dirty_uploads
@@ -370,6 +386,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_unchanged_frame_storage=unchanged_frame_storage
         native_engine_points_rewrite_keeps_one_buffer=points_rewrite_keeps_one_buffer
         native_engine_instance_upload_is_stable_across_a_camera_turn=instance_upload_is_stable_across_a_camera_turn
+        native_engine_instance_storage_grows_without_a_second_upload=instance_storage_grows_without_a_second_upload
         native_engine_instance_places_survive_a_draw_leaving_the_view=instance_places_survive_a_draw_leaving_the_view
         native_engine_static_instances_are_not_recopied=static_instances_are_not_recopied
         native_engine_frame_slab_is_per_program=frame_slab_is_per_program
@@ -436,6 +453,8 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_skinned_crowd_beside_exact_draws=skinned_crowd_beside_exact_draws
         native_engine_empty_instanced_sets_are_not_projected=empty_instanced_sets_are_not_projected
         native_engine_hidden_precache_visits_what_it_compiles=hidden_precache_visits_what_it_compiles
+        native_engine_node_textures_leave_the_database=node_textures_leave_the_database
+        native_engine_node_textures_leave_the_renderer=node_textures_leave_the_renderer
         native_engine_skinned_projecting_cadence=skinned_projecting_cadence
         native_engine_skinned_normalized_weights=skinned_normalized_weights
         native_engine_normal_map_tilt=normal_map_tilt
@@ -548,7 +567,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     target_link_libraries(tn-native-engine-renderer-caches-test PRIVATE tn_engine_renderer tn_host_services)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND MYSTRAL_USE_DAWN)
         target_compile_definitions(tn-native-engine-renderer-caches-test PRIVATE TN_TEST_PIPELINE_WORKERS)
-        target_link_options(tn-native-engine-renderer-caches-test PRIVATE "-Wl,--wrap=wgpuDeviceCreateRenderPipeline")
+        target_link_options(tn-native-engine-renderer-caches-test PRIVATE "-Wl,--wrap=wgpuDeviceCreateRenderPipeline,--wrap=_ZNSt6thread20hardware_concurrencyEv")
         # PRD-876 Phase 1: `compile_reaches_off_screen` was in TN_TEST_MAIN but no ctest entry named it;
         # `sync_creates_counted` is Phase 1's own case.
         foreach(case compile_reaches_off_screen sync_creates_counted failed_ticket synchronous_adoption shutdown_queue nonstandard_exception deferred_draw interleaved_tickets)

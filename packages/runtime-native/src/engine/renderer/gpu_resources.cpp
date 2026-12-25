@@ -31,6 +31,10 @@ constexpr uint32_t kBytesPerPixel = 4;
 // Idle readback leases kept per owner; a readback of another size is a different lease.
 constexpr size_t kMaxIdleStaging = 4;
 constexpr uint64_t kMaxIdleStagingBytes = 8u << 20;
+// Dawn serves a small write from a ring of staging memory that it keeps. A larger one, and each buffer that is mapped at
+// its creation, gets memory of its own: 1545 buffers with 203 MB took a browser 740 to 870 ms mapped, 59 to 116 ms in
+// writes of 1 MB, 54 to 82 ms in writes of 256 KB, and 54 to 74 ms in writes of this size.
+constexpr uint64_t kInitialWriteBytes = 128u << 10;
 
 // The formats this table uploads: RGBA8 (4 bytes), RGBA16Float (8) and RGBA32Float (16). Anything
 // else keeps 4 so a new format fails its size check rather than writing a wrong row pitch.
@@ -164,8 +168,9 @@ Handle GpuResources::createBuffer(uint64_t size, WGPUBufferUsage usage, const vo
     WGPUBufferDescriptor desc = {};
     desc.size = size;
     desc.usage = usage;
-    // Mapped creation needs a whole number of words; the mapped memory starts zeroed.
-    desc.mappedAtCreation = bytes > 0 && bytes <= size && size % 4 == 0;
+    // Both ways need a whole number of words, and leave the bytes behind the data zero.
+    const bool filled = bytes > 0 && bytes <= size && size % 4 == 0;
+    desc.mappedAtCreation = filled && !(usage & WGPUBufferUsage_CopyDst);
     WGPUBuffer buffer = wgpuDeviceCreateBuffer(device_, &desc);
     if (!buffer) return Handle{};
     if (desc.mappedAtCreation) {
@@ -176,12 +181,23 @@ Handle GpuResources::createBuffer(uint64_t size, WGPUBufferUsage usage, const vo
             wgpuBufferRelease(buffer);
             return Handle{};
         }
+    } else if (filled) {
+        // Nothing submitted so far can read a new buffer, so these writes wait for no posted job.
+        const auto* from = static_cast<const uint8_t*>(data);
+        const uint64_t words = bytes & ~uint64_t{3};
+        for (uint64_t at = 0; at < words; at += kInitialWriteBytes)
+            wgpuQueueWriteBuffer(queue_, buffer, at, from + at, std::min(kInitialWriteBytes, words - at));
+        if (words < bytes) {
+            uint8_t last[4] = {};
+            std::memcpy(last, from + words, bytes - words);
+            wgpuQueueWriteBuffer(queue_, buffer, words, last, sizeof last);
+        }
     }
     const Handle handle = handles_.allocate(kBuffer);
     if (records_.size() <= handle.index) records_.resize(handle.index + 1);
     records_[handle.index] = Record{buffer, nullptr, size, 0, 0};
     waste::debugAdd(waste::counters().bufferCreatedBytes, size);
-    if (desc.mappedAtCreation) waste::debugAdd(waste::counters().bufferUploadBytes, bytes);
+    if (filled) waste::debugAdd(waste::counters().bufferUploadBytes, bytes);
     return handle;
 }
 
@@ -241,6 +257,25 @@ GpuStatus GpuResources::writeBuffer(Handle buffer, uint64_t offset, const void* 
     waste::debugAdd(waste::counters().bufferUploadBytes, size);
     queueWriteBytes_ += size;
     return GpuStatus::Ok;
+}
+
+bool GpuResources::copyBuffer(Handle from, Handle to, uint64_t offset, uint64_t size) {
+    GpuStatus status;
+    Record* source = record(from, kBuffer, status);
+    Record* target = record(to, kBuffer, status);
+    if (!source || !target || size == 0 || size % 4 != 0 || offset % 4 != 0) return false;
+    if (offset > source->size || size > source->size - offset || offset > target->size || size > target->size - offset) return false;
+    if (!(wgpuBufferGetUsage(source->buffer) & WGPUBufferUsage_CopySrc) ||
+        !(wgpuBufferGetUsage(target->buffer) & WGPUBufferUsage_CopyDst)) return false;
+    WGPUCommandEncoderDescriptor encoderDesc = {};
+    WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device_, &encoderDesc);
+    wgpuCommandEncoderCopyBufferToBuffer(encoder, source->buffer, offset, target->buffer, offset, size);
+    WGPUCommandBufferDescriptor commandDesc = {};
+    WGPUCommandBuffer commands = wgpuCommandEncoderFinish(encoder, &commandDesc);
+    wgpuCommandEncoderRelease(encoder);
+    submit(commands);
+    flushSubmits();  // the copy reaches the queue before the writes that follow it
+    return true;
 }
 
 GpuStatus GpuResources::writeTexture(Handle texture, const void* pixels, uint64_t size, bool borrowed) {

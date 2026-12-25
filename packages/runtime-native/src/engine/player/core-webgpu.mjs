@@ -73,6 +73,9 @@ function drawTarget(renderer, target, root, camera, deferred, layer = 0) {
   globalThis.tn.renderTarget(target, root, camera, deferred === true, renderer.autoClear !== false, layer);
 }
 
+/** The game's RenderPipeline leaves its installer here, so a warm-up compiles the passes that pipeline draws. */
+const PIPELINE_POST = Symbol("tn.pipelinePost");
+
 // Every offscreen PassNode plans its draw into its own target; the player records it in this frame, after the post
 // render-to-texture passes when the post graph samples the target, else ahead of the scene pass.
 function drawSecondaryPasses(renderer) {
@@ -211,6 +214,7 @@ export class WebGPURenderer {
     syncUniforms();
     this.library.apply(this.toneMapping);
     globalThis.tn.setRendererState(this);
+    this[PIPELINE_POST]?.();
     return globalThis.tn.compileAsync(root, camera, scene);
   }
   // Core warm-up's PMREM preparer (warmup.ts nativeEnvironmentPreparer): the player skips every frame
@@ -220,6 +224,7 @@ export class WebGPURenderer {
     syncUniforms();
     this.library.apply(this.toneMapping);
     globalThis.tn.setRendererState(this);
+    this[PIPELINE_POST]?.();
     while (performance.now() < deadlineMs) {
       if (globalThis.tn.prepareEnvironment(scene, camera)) return true;
       // A macrotask: the GPU completion that advances the bake lands between tasks.
@@ -264,11 +269,11 @@ defineRenderTargets(WebGPURenderer.prototype, (renderer) => ({
 export const QuadMesh = defineQuadMesh(globalThis);
 
 // three's node base (shared with the Wasm back end): the V8 TSL adapter reads a game node's engine node
-// under `threenative.tslNode`, and each top-level render runs the FRAME nodes' updateBefore first. An
-// engine node carries its methods itself; the adapter calls them on the receiver's engine node. `Node` is
+// under `threenative.tslNode`, and each top-level render runs the FRAME nodes' updateBefore first. The
+// engine's nodes share one prototype of methods; the adapter calls them on the receiver's engine node. `Node` is
 // r187's name for it and `TempNode` the deprecated alias (r187 src/nodes/core/TempNode.js:39).
 const tslNode = Symbol.for("threenative.tslNode");
-const nodeMethods = Object.defineProperties({}, Object.getOwnPropertyDescriptors(globalThis.tsl.float(0)));
+const nodeMethods = Object.getPrototypeOf(globalThis.tsl.float(0));
 const tempNodes = defineTempNode(nodeMethods, tslNode, (output) => (tslNode in output ? output[tslNode] : output));
 export const { Node, TempNode } = tempNodes;
 // The game's startup render() runs before the player opens its renderer and draws no frame, so its nodes
@@ -288,7 +293,20 @@ export class RenderPipeline {
   constructor(renderer, outputNode = null) {
     this.renderer = renderer;
     this.outputNode = outputNode;
+    // The post graph sets the main pass's colour targets and sample count, so a warm-up that compiles before the
+    // first render() installs it too (as three-native's browser-entry.ts), or every pipeline it builds is one the
+    // game never draws, and the first frame compiles them all again on the game thread.
+    renderer[PIPELINE_POST] = this._install;
   }
+  _install = () => {
+    if (this._source !== this.outputNode) {
+      this._source = this.outputNode;
+      this._graph = null;
+    }
+    if (!this.outputColorTransform && this.outputNode !== null)
+      this._graph ??= globalThis.tsl.pipelineOutput(this.outputNode, 0);
+    globalThis.tn.setPostGraph(this.outputColorTransform ? this.outputNode : this._graph);
+  };
   render() {
     this.context.onBeforeRenderPipeline?.();
     try {
@@ -297,16 +315,13 @@ export class RenderPipeline {
     syncUniforms();
     this.renderer.library.apply(this.renderer.toneMapping);
     globalThis.tn.setRendererState(this.renderer);
-    if (this._source !== this.outputNode) {
-      this._source = this.outputNode;
-      this._graph = null;
-    }
-    if (!this.outputColorTransform && this.outputNode !== null)
-      this._graph ??= globalThis.tsl.pipelineOutput(this.outputNode, 0);
-    globalThis.tn.setPostGraph(this.outputColorTransform ? this.outputNode : this._graph);
+    this._install();
     } finally { this.context.onAfterRenderPipeline?.(); }
   }
-  dispose() { globalThis.tn.setPostGraph(null); }
+  dispose() {
+    if (this.renderer[PIPELINE_POST] === this._install) delete this.renderer[PIPELINE_POST];
+    globalThis.tn.setPostGraph(null);
+  }
 }
 // three's PassNode: pass() is the frame's pass; `new PassNode(PassNode.COLOR, scene, camera)` is an offscreen one (pass-node.ts).
 export { PassNode };

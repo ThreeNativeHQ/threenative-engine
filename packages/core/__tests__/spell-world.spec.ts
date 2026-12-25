@@ -1,6 +1,7 @@
-import { Color, Scene, Vector3 } from "three";
+import { Color, type Mesh, Scene, Vector3 } from "three";
 import { describe, expect, it } from "vitest";
 import { SpellWorld } from "../src/spells/spell-world.js";
+import { createAegis, createFireball, createThunderstrike } from "../src/spells/spells.js";
 
 describe("SpellWorld", () => {
   it("owns the floor the game supplied and never assumes y = 0", () => {
@@ -99,6 +100,26 @@ describe("SpellWorld", () => {
     world.focus.set(1, 2, 3);
     expect(world.focus).toBeInstanceOf(Vector3);
     expect(world.focus.toArray()).toEqual([1, 2, 3]);
+  });
+
+  it("builds only what a spell shows, and one geometry for each kind", () => {
+    const built = (make: (world: SpellWorld) => { update(dt: number): void }) => {
+      const scene = new Scene();
+      const world = new SpellWorld({ castSlots: 16, lightCount: 1, scene });
+      make(world);
+      const hidden = scene.children.filter((child) => !child.visible) as Mesh[];
+      return {
+        geometries: new Set(hidden.map((mesh) => mesh.geometry)).size,
+        meshes: hidden.length,
+      };
+    };
+    // A ball and a shell. A ball's sprite geometry is three's own shared one.
+    expect(built((world) => createFireball(world) as never)).toEqual({ geometries: 2, meshes: 32 });
+    expect(built((world) => createThunderstrike(world) as never)).toEqual({
+      geometries: 2,
+      meshes: 32,
+    });
+    expect(built((world) => createAegis(world) as never)).toEqual({ geometries: 1, meshes: 16 });
   });
 
   it("never hides a pooled light: a hidden light is a different light count", () => {

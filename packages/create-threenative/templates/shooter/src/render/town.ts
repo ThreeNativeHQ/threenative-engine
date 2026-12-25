@@ -15,6 +15,7 @@
 // collider; raised decks sit overhead so ground navigation ignores them while
 // their posts still block it. Site letters are built from boxes because
 // CanvasTexture samples black under WebGPURenderer.
+
 import {
   BoxGeometry,
   BufferGeometry,
@@ -91,6 +92,8 @@ export type TownRoute = readonly Vector3[];
 export type Town = {
   readonly updateSwell: () => void;
   readonly group: Group;
+  /** Everything that stays where it is built. */
+  readonly fixed: Group;
   /** Every solid the round and the sight lines meet. */
   readonly hittable: Mesh[];
   readonly colliders: TownCollider[];
@@ -594,8 +597,12 @@ function addWire(
  */
 
 export function buildTown(materials: TownMaterials): Town {
+  const town = new Group();
+  town.name = "town";
+  // Everything that stays where it is built. The sea and the boats move, so they hang from `town`.
   const group = new Group();
-  group.name = "town";
+  group.name = "town-fixed";
+  town.add(group);
   const hittable: Mesh[] = [];
   const colliders: TownCollider[] = [];
 
@@ -636,12 +643,12 @@ export function buildTown(materials: TownMaterials): Town {
   const water = new Mesh(new PlaneGeometry(220, 260), materials.water);
   water.rotation.x = -Math.PI / 2;
   water.position.set(WATER_X + 108, -1.1, -10);
-  group.add(water);
+  town.add(water);
   const shallows = new Mesh(
     gridSolid([5.5, 0.04, 260], [WATER_X + 2.75, -0.96, -10]),
     materials.shallow,
   );
-  group.add(shallows);
+  town.add(shallows);
 
   // Quay wall along the east edge, with the dock gap z −10…−2 left open.
   addSolid(
@@ -900,7 +907,7 @@ export function buildTown(materials: TownMaterials): Town {
   // The van is a solid the player can hide behind; the boat is out at sea and
   // gets no collider at all.
   for (const van of VANS) colliders.push(addVan(group, hittable, materials, van));
-  const boats = BOATS.map((boat) => addFishingBoat(group, materials, boat));
+  const boats = BOATS.map((boat) => addFishingBoat(town, materials, boat));
 
   // Player spawns T spawn centre facing north into the town.
   const spawn: TownSpawn = { x: 0, z: 32, yaw: 0 };
@@ -972,7 +979,8 @@ export function buildTown(materials: TownMaterials): Town {
   tagSurfaces(hittable, materials);
 
   return {
-    group,
+    group: town,
+    fixed: group,
     updateSwell: () => {
       for (const update of boats) update();
     },

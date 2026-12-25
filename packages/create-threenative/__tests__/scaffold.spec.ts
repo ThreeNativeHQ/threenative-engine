@@ -194,7 +194,7 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
   },
   "open-world": {
     shared: "0814458d04ba6cab8bf621eaf605253d7cb1124b1c387ba691a88803b02aa527",
-    kit: "05b01abf89a3eaefdb04e605da9cd297933d68ee240bf0eec32da39735897610",
+    kit: "ec5e6d6fda01db911ac1af69f71c8224b68e60ea3fb48afca9d3a8cdcc27ef72",
   },
   "planet-platformer": {
     shared: "a0a8f6dc7121ccd4707cee2eeda27b917eb623a6624468234f12720563a1a4c9",
@@ -242,7 +242,7 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
   },
   rts: {
     shared: "ebb20e543af4c9944dc8e3c334b86c0ac480196eb792d96eec3262a837d24eff",
-    kit: "8682237a920d9f77df60e83fdb798c48951a60599bbba032e27eed8e185c0f08",
+    kit: "1fe954ff4fa48c1f45f2902b1e68fba7a21447aced77b5aff43b38c5acbf9f9c",
   },
   runner: {
     shared: "02956284b329fa5c6685a5a4efc436969421514ad553790416f68ee6f59a0d0a",
@@ -254,7 +254,7 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
   },
   shooter: {
     shared: "52f84b5ccfc34f4337fe7a66605e68d13f66de4add994653368631ac7f52479c",
-    kit: "ce121375b6d3b87f8b9789a0c32083d64f6f67f07693547f09fdcd270ef353d0",
+    kit: "0ed37e29995013563d1975278339251427d1ba648348f22e3fae4ce546e1cfde",
   },
   snow: {
     shared: "2997e53db46b3e8c8a63cabb9dc2ba143803304e87d90fb1f5d1f5507f1b5b15",
