@@ -426,7 +426,12 @@ it.each(["unused", "used", "late"] as const)(
         // The cover looks for its shadow on every frame of a load: it asks the shadow nodes, not the whole world.
         let visits = 0;
         const box = new Object3D();
-        Object.defineProperty(box, "castShadow", { get: () => ((visits += 1), false) });
+        Object.defineProperty(box, "castShadow", {
+          get() {
+            visits += 1;
+            return false;
+          },
+        });
         ctx.add(box);
         await pump(12.5);
         expect(visits).toBe(0);
