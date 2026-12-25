@@ -4,6 +4,7 @@ import {
   BufferAttribute,
   BufferGeometry,
   DirectionalLight,
+  Group,
   DoubleSide,
   FloatType,
   Frustum,
@@ -4331,5 +4332,37 @@ describe("VirtualShadowNode automatic movers", () => {
     );
     expect(parsed).toMatchObject({ autoMovers: 1, autoTransitions: 1 });
     expect(built.node.stats.autoScanMs).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe("virtual shadow tree listeners", () => {
+  it("should not re-listen to the whole scene when one object is added or removed", () => {
+    const { light, scene, camera } = world();
+    const bystander = new Group();
+    const leaving = new Group();
+    const inside = new Group();
+    leaving.add(inside);
+    scene.add(bystander, leaving);
+    const node = setupNode(light);
+    settle(node, camera);
+    let removals = 0;
+    const removeFrom = bystander.removeEventListener.bind(bystander);
+    bystander.removeEventListener = ((...args: Parameters<typeof removeFrom>) => {
+      removals += 1;
+      removeFrom(...args);
+    }) as typeof removeFrom;
+    const listeners = (object: Object3D): number =>
+      (object as unknown as { _listeners?: Record<string, unknown[]> })._listeners?.childadded
+        ?.length ?? 0;
+    const added = new Group();
+    scene.remove(leaving);
+    scene.add(added);
+    node.updateBefore(frameFor(camera));
+    expect(removals).toBe(0);
+    expect(listeners(added)).toBe(1);
+    expect(listeners(bystander)).toBe(1);
+    expect(listeners(leaving) + listeners(inside)).toBe(0);
+    node.dispose();
+    expect(listeners(added) + listeners(bystander)).toBe(0);
   });
 });
