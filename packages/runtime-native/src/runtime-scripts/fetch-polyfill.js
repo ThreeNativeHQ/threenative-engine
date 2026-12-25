@@ -983,6 +983,12 @@ function fetchFileStreamed(path, url, signal, abortError) {
         // `maxBytes` bounds one read (a BYOB reader's buffer); undefined reads the rest.
         async read(maxBytes) {
           if (cancelled) return null;
+          // A bulk reader takes the whole file in one chunk, read again from the start: joining
+          // the first chunk to the rest would copy every byte once more.
+          if (maxBytes === undefined && pendingFirst !== null && !complete) {
+            pendingFirst = null;
+            offset = 0;
+          }
           if (pendingFirst !== null) {
             const chunk = pendingFirst;
             pendingFirst = null;
