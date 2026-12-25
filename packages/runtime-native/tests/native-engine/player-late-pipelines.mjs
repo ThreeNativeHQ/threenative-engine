@@ -60,8 +60,12 @@ const frame = () => {
     late.castShadow = true;
     scene.add(late);
     globalThis.tn.log("LATE_ADDED");
+    globalThis.tn.log("COUNTS:" + JSON.stringify(globalThis.tn.pipelineCounts()));
   }
-  if (ticks === 400) return globalThis.tn.log("LATE_END");
+  if (ticks === 400) {
+    globalThis.tn.log("COUNTS:" + JSON.stringify(globalThis.tn.pipelineCounts()));
+    return globalThis.tn.log("LATE_END");
+  }
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 };
@@ -91,3 +95,8 @@ console.log(`${compiles.length} pipelines after the late mesh, ${inFrame.length}
 assert(compiles.length > 0, "the late mesh compiled nothing, so the test proves nothing");
 assert.equal(inFrame.length, 0, "a pipeline compiled inside a drawn frame");
 console.log("PASS a late material and its shadow compile beside the frame");
+// The same pipelines in the engine's own count, which core's TN_WARMUP reports.
+const [before, after] = [...output.matchAll(/COUNTS:(\{.*?\})/gu)].map(([, counts]) => JSON.parse(counts));
+assert.equal(after.creations - before.creations, compiles.length, "the engine counts another number of pipelines");
+assert.deepEqual([after.pending, after.failures], [0, 0]);
+console.log("PASS the engine counts its own pipelines");
