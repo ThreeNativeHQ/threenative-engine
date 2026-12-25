@@ -316,3 +316,26 @@ hostTest("the surface marker proves the first frames and then stops", () => {
   const presents = [...out.matchAll(/TN_SURFACE_FRAME:(\{.*\})/gu)].map(([, json]) => JSON.parse(json).present);
   assert.deepEqual(presents, Array.from({ length: 60 }, (_, index) => index + 1));
 });
+
+// This path presents by itself. It counted no present, so the frame cap let it run as fast as the CPU could, and it
+// copied every frame for a screenshot that nobody had asked for.
+hostTest("a game that draws on a 2D main canvas is paced and still saves a screenshot", () => {
+  const png = join(scratch, "canvas2d.png");
+  const out = runWindowed("canvas2d", `
+    globalThis.__TN_STARTUP_READY__ = true;
+    const canvas = document.querySelector("canvas") ?? document.createElement("canvas");
+    const context = canvas.getContext("2d");
+    const frame = () => {
+      context.fillStyle = "#20c040";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  `, ["--screenshot", png, "--frames", "400"]);
+  const { data } = PNG.sync.read(readFileSync(png));
+  assert.deepEqual([...data.subarray(0, 4)], [32, 192, 64, 255]);
+  const gap = out.match(/TN_HOST_GAP:(\{.*\})/u);
+  assert.ok(gap, `no TN_HOST_GAP line\n${out.slice(-800)}`);
+  // 60 Hz is 16.7 ms. Half of it is far above an unpaced frame and safe on a loaded machine.
+  assert.ok(JSON.parse(gap[1]).periodP50Ms > 8, gap[1].slice(0, 120));
+});

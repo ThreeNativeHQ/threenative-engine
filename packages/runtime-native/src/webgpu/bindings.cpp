@@ -3009,7 +3009,8 @@ void endDawnFrame(BindingsState* state) {
     // individual queue.submit (a frame may contain several submits).
     emitAndroidJsNativeProfile(state, 0, state->profiling.lastPresentNs);
 #endif
-    // Composite Canvas 2D content to WebGPU if the main canvas uses 2D context
+    const uint64_t presentsBefore = state->profiling.presentCount;
+    // Composite Canvas 2D content to WebGPU if the main canvas uses 2D context (this path presents the frame itself)
     compositeCanvas2DToWebGPU(state);
 
     // The native UI layer, over whatever the world left in the frame's colour target and before
@@ -3023,7 +3024,6 @@ void endDawnFrame(BindingsState* state) {
     }
 
     // Every pass this frame has been submitted; put the one image on screen.
-    const uint64_t presentsBefore = state->profiling.presentCount;
     const steady::time_point presentBegin = steady::now();
     presentPendingSurface(state);
     const uint64_t presentNs = static_cast<uint64_t>(
