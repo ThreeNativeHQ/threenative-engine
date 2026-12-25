@@ -1,6 +1,7 @@
 // A still page costs the player nothing, and a hover on it shows at once, however much the page costs to paint.
 // The same while the game's script holds the game thread, as a load behind a menu does: each hover is answered in
-// the middle of a 1.5 s turn, and a press and release that arrive together in one are a click on the page.
+// the middle of a 1.5 s turn, and a press and release that arrive together in one are a click on the page. A screen that
+// opened during the turn has its buttons at once: the press is tested against the places the page published last.
 // The page is a full-screen menu: blurred and blended layers under one button. The overlay once repainted all
 // of it for every capture (130 to 280 ms each at 1920x1080), so the page held a core and a hover came seconds late.
 //   node packages/runtime-native/tests/native-engine/player-ui-latency.mjs <tn-native-engine-player-v8>
@@ -49,7 +50,18 @@ writeFileSync(resolve(work, "ui/index.html"), `<!doctype html><html><style>
   const send = (frame) => window.webkit.messageHandlers.tnHost.postMessage(JSON.stringify(frame));
   const button = document.querySelector("button");
   button.addEventListener("click", () => send({ type: "tn:intent", name: "click" }));
-  addEventListener("keydown", () => send({ type: "tn:intent", name: "load" }));
+  // Two screens with one small button each, and only the shown one is published: "n" starts them, each click changes them.
+  const screens = [[100, 400], [900, 800]];
+  let shown = -1;
+  const next = () => {
+    shown = (shown + 1) % 2;
+    const [left, top] = screens[shown];
+    button.style.left = left + "px";
+    button.style.top = top + "px";
+    send({ type: "tn:hit-regions", regions: [{ x: left / 1920, y: top / 1080, width: 300 / 1920, height: 60 / 1080 }] });
+  };
+  button.addEventListener("click", () => { if (shown >= 0) next(); });
+  addEventListener("keydown", (event) => event.key === "n" ? next() : send({ type: "tn:intent", name: "load" }));
   document.documentElement.setAttribute("data-tn-keyboard", "");
   setTimeout(() => {
     send({ type: "tn:hit-regions", regions: [{ x: 0, y: 0, width: 1, height: 1 }] });
@@ -83,6 +95,13 @@ done
 xdotool mousemove 200 430
 for i in 1 2 3; do xdotool click 1; sleep 0.7; done
 sleep 4
+echo "SCREENS" >> "$LOG"
+xdotool key n; sleep 0.4
+for i in 1 2 3 4; do
+  xdotool mousemove 200 430 click 1; sleep 0.4
+  xdotool mousemove 1000 830 click 1; sleep 0.4
+done
+sleep 4
 kill $PLAYER_PID
 wait $PLAYER_PID
 `;
@@ -92,7 +111,8 @@ delete env.DISPLAY;
 delete env.SDL_VIDEODRIVER;
 spawnSync("sh", [resolve(native, "scripts/xvfb.sh"), "sh", "-c", script], { env, encoding: "utf8", timeout: 150_000 });
 const whole = readFileSync(logFile, "utf8");
-const [log, busy = ""] = whole.split("BUSY\n");
+const [log, afterwards = ""] = whole.split("BUSY\n");
+const [busy, changing = ""] = afterwards.split("SCREENS\n");
 const cpu = Number(/STILL_TICKS (\d+)/u.exec(log)?.[1] ?? Number.NaN) / 4;
 const reports = [...log.slice(log.indexOf("STILL_TICKS")).matchAll(/TN_UI_SNAPSHOT:(\{.*\})/gu)].map((match) => JSON.parse(match[1]));
 const times = reports.map((report) => report.lastRoundTripMs).filter(Number.isFinite).sort((a, b) => a - b);
@@ -111,4 +131,6 @@ const clicks = [...busy.matchAll(/SEEN page click/gu)].length;
 assert((busy.match(/TURN true/gu) ?? []).length >= 4, `the game thread was not busy: ${busy.slice(-800)}`);
 assert(answered >= 11, `${answered} of 12 hovers showed within 0.4 s while the game's script ran (${greens("HOVER_ON")} / ${greens("HOVER_OFF")})`);
 assert.equal(clicks, 3, "each click during a long turn reaches the page once");
-console.log(`PASS ${seen}; under a busy game thread ${answered} of 12 hovers showed within 0.4 s, and ${clicks} of 3 clicks arrived`);
+const changed = [...changing.matchAll(/SEEN page click/gu)].length;
+assert.equal(changed, 8, "a click on a screen that opened during the turn reaches its button");
+console.log(`PASS ${seen}; under a busy game thread ${answered} of 12 hovers showed within 0.4 s, and ${clicks} of 3 clicks and ${changed} of 8 on changing screens arrived`);

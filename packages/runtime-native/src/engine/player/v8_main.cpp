@@ -2803,6 +2803,8 @@ int main(int argc, char** argv) {
                 renderer.setOverlay(ui.pixels, ui.width, ui.height, ui.counter, ui.stride, !ui.isRgba);
         };
         configured.uiPointer = [](const char* type, float x, float y, int buttons) {
+            // A long turn of the script takes presses but not the page's frames: get its newest hit regions first.
+            if (std::strcmp(type, "pointerdown") == 0) mystral::platform::pumpUiOverlay();
             return mystral::platform::uiOverlayAttached() && !mystral::platform::uiOverlayTakesOsPointer() &&
                    mystral::platform::uiOverlayRoutePointer(type, x, y, buttons, 1);
         };
