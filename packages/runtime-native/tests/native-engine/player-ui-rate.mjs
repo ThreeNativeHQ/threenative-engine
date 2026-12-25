@@ -88,7 +88,10 @@ for (const [name, html] of Object.entries(CASES)) {
   delete env.WAYLAND_DISPLAY;
   const run = spawn("gamescope", ["--backend", "headless", "-W", "1920", "-H", "1080", "-w", "1920", "-h", "1080", "-r", "240", "--",
     "stdbuf", "-oL", resolve(executable), outfile], { env, detached: true });
-  let text = "", log = [], display, measuring = false;
+  let text = "";
+  const log = [];
+  let display;
+  let measuring = false;
   const read = (data) => {
     text += data;
     const parts = text.split("\n");
@@ -122,7 +125,9 @@ for (const [name, html] of Object.entries(CASES)) {
   const lines = log.filter(([during]) => during).map(([, line]) => line);
   const reports = lines.flatMap((line) => /TN_UI_SNAPSHOT:(\{.*\})/u.exec(line)?.[1] ?? []).map((json) => JSON.parse(json));
   assert(reports.length >= 6, `${name}: the overlay reported ${reports.length} times`);
-  const first = reports[0], last = reports.at(-1), seconds = reports.length - 1;
+  const first = reports[0];
+  const last = reports.at(-1);
+  const seconds = reports.length - 1;
   const median = (values) => values.filter(Number.isFinite).sort((a, b) => a - b)[values.length >> 1];
   results[name] = {
     // Distinct pictures the game took; an old player reports only the published ones.
