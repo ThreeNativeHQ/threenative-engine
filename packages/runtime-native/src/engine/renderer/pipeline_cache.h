@@ -188,6 +188,8 @@ public:
     uint64_t shaderModules() const { return shaderModules_; }
     /** Async compiles not adopted yet. It polls first, so a compile that landed no longer counts. */
     size_t pending() { poll(); return compiling_.size(); }
+    /** Pipelines the device refused off the queue. */
+    size_t refused() const { return refused_.size(); }
 
 private:
     /** The same pipeline by the ids of its stages' texts: a lookup that copies and hashes no WGSL. */

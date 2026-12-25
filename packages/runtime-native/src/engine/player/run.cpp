@@ -1570,8 +1570,9 @@ int Session::initialize() {
         // ponytail: an overlay alone, or over a world frame the environment bake skipped, composites over the last
         // output frame, so a translucent one builds up; core holds an opaque cover there, a clear pass if one is not.
         if (overlay != 2) try {
-            database.render(*renderer, *scene, *camera, game.clear ? game.clear() : std::array<double, 4>{0.05, 0.06, 0.09, 1},
-                            metrics ? &renderSplitMs : nullptr);
+            const uint64_t submission = database.render(*renderer, *scene, *camera,
+                game.clear ? game.clear() : std::array<double, 4>{0.05, 0.06, 0.09, 1}, metrics ? &renderSplitMs : nullptr);
+            if (submission != 0 && game.worldDrawn) game.worldDrawn(*renderer);
         } catch (...) {
             // A pass that planned before the failure still holds its frame: encode it, as the inline path would have.
             for (auto& job : encodeJobs) job();
