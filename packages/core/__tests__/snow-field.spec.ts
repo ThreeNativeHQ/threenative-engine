@@ -652,4 +652,51 @@ describe("SnowField recovery windows", () => {
     rewritten.setDepth(rewritten.depth);
     expect(recovered).toEqual(rewritten.field.heights);
   });
+
+  it("keeps the whole surface when the tracks pass the window cap", () => {
+    // 36 tracks, one in each recovery block, are more than the 32 windows a field keeps apart.
+    const spots = [0, 1, 2, 3, 4, 5].map((block) => -21 + 8 * block);
+    const build = (): SnowField => {
+      const snow = new SnowField({
+        field: new Heightfield({
+          columns: 101,
+          depth: 50,
+          heights: new Float32Array(101 * 101),
+          origin: { x: 0, z: 0 },
+          rows: 101,
+          width: 50,
+        }),
+      });
+      for (const x of spots)
+        for (const z of spots)
+          snow.stamp({ area: 0.07, footprint: snowDiscFootprint(0.6), load: 800, x, z });
+      snow.takeDirtyRegions();
+      return snow;
+    };
+    const snow = build();
+    const version = snow.version;
+    snow.recover(1 / 60, 0.5, 0.4);
+    expect(snow.version).toBe(version + 1);
+    const windows = snow.takeDirtyRegions();
+    expect(windows.length).toBeGreaterThan(0);
+    expect(windows.length).toBeLessThanOrEqual(32);
+    for (const x of spots)
+      for (const z of spots) {
+        const column = (x + 25) * 2;
+        const row = (z + 25) * 2;
+        expect(
+          windows.some(
+            (w) =>
+              column >= w.column &&
+              column < w.column + w.columns &&
+              row >= w.row &&
+              row < w.row + w.rows,
+          ),
+        ).toBe(true);
+      }
+    const rewritten = build();
+    rewritten.recover(1 / 60, 0.5, 0.4);
+    rewritten.setDepth(rewritten.depth);
+    expect(snow.field.heights).toEqual(rewritten.field.heights);
+  });
 });
