@@ -70,7 +70,7 @@ const frames = [...span.matchAll(/"renderBarriers":(\d+),"renderBarrierMs":([\d.
 const waits = frames.reduce((sum, [count]) => sum + count, 0);
 const ms = frames.reduce((sum, [, spent]) => sum + spent, 0);
 console.log(`${frames.length} frames with a compile open: ${waits} waits for the render thread, ${ms.toFixed(2)} ms`);
-// Below this the poll cannot be told from the first step.
-assert(frames.length >= 3, `the compile ended too soon to tell (${frames.length} frames)\n${span.slice(0, 1500)}`);
+// One wait is the first step. The old poll waited in each frame, so two frames tell them apart.
+assert(frames.length >= 2, `the compile ended too soon to tell (${frames.length} frames)\n${span.slice(0, 1500)}`);
 assert.equal(waits, 1, "a poll of an open compile waited for the render thread");
 console.log("PASS the poll of an open compile does not wait for the render thread");
