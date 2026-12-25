@@ -567,7 +567,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     target_link_libraries(tn-native-engine-renderer-caches-test PRIVATE tn_engine_renderer tn_host_services)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND MYSTRAL_USE_DAWN)
         target_compile_definitions(tn-native-engine-renderer-caches-test PRIVATE TN_TEST_PIPELINE_WORKERS)
-        target_link_options(tn-native-engine-renderer-caches-test PRIVATE "-Wl,--wrap=wgpuDeviceCreateRenderPipeline")
+        target_link_options(tn-native-engine-renderer-caches-test PRIVATE "-Wl,--wrap=wgpuDeviceCreateRenderPipeline,--wrap=_ZNSt6thread20hardware_concurrencyEv")
         # PRD-876 Phase 1: `compile_reaches_off_screen` was in TN_TEST_MAIN but no ctest entry named it;
         # `sync_creates_counted` is Phase 1's own case.
         foreach(case compile_reaches_off_screen sync_creates_counted failed_ticket synchronous_adoption shutdown_queue nonstandard_exception deferred_draw interleaved_tickets)
