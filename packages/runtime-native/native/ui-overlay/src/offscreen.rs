@@ -490,11 +490,13 @@ fn web_thread(
             &[],
         ));
     }
-    let unseen = media.then(|| enter_window_unseen(&view));
-
     let window = gtk::OffscreenWindow::new();
     window.set_size_request(width as i32, height as i32);
-    window.add(&view);
+    if media {
+        enter_window_unseen(&view, &window);
+    } else {
+        window.add(&view);
+    }
     window.show_all();
 
     let driver = Rc::new(RefCell::new(Driver::new(
@@ -563,9 +565,6 @@ fn web_thread(
     // No service or load callback can query this window after destruction. Detaching the view
     // first leaves any outstanding snapshot callback with a live view of its own.
     unsafe { window.destroy() };
-    if let Some(unseen) = unseen {
-        unsafe { unseen.destroy() };
-    }
 }
 
 /// Whether GStreamer, which WebKitGTK plays media with and has already linked, has `element`.
@@ -600,14 +599,17 @@ fn gstreamer_has(element: &std::ffi::CStr) -> bool {
 /// WebKitGTK loads no media element of a view that is in no on-screen window, and it takes a
 /// `GtkOffscreenWindow` for none: a `<video>` or `<audio>` waits for ever and a `MediaSource` never
 /// opens. So the view first enters a window that is never shown, which WebKit counts, and leaves it
-/// without being told: the class's `hierarchy_changed` is taken away for that one removal. The
-/// returned window must outlive the view.
-fn enter_window_unseen(view: &WebView) -> gtk::Window {
+/// without being told: the class's `hierarchy_changed` is taken away for that move.
+fn enter_window_unseen(view: &WebView, window: &gtk::OffscreenWindow) {
     use gtk::glib::translate::ToGlibPtr;
     let unseen = gtk::Window::new(gtk::WindowType::Toplevel);
     // Realized and never mapped: WebKit asks its GdkWindow where it is.
     unseen.realize();
     unseen.add(view);
+    // WebKit queries the monitor when the view realizes. Give it a real GdkWindow
+    // first and preserve that window across the move to the offscreen container.
+    view.realize();
+    window.realize();
     let widget: *mut gtk::ffi::GtkWidget = view.upcast_ref::<gtk::Widget>().to_glib_none().0;
     // SAFETY: a live widget's first field is its class, a `GtkWidgetClass`; only this thread runs GTK.
     unsafe {
@@ -615,10 +617,11 @@ fn enter_window_unseen(view: &WebView) -> gtk::Window {
             .g_class
             .cast::<gtk::ffi::GtkWidgetClass>();
         let notice = (*class).hierarchy_changed.take();
-        unseen.remove(view);
+        gtk::ffi::gtk_widget_reparent(widget, window.upcast_ref::<gtk::Widget>().to_glib_none().0);
         (*class).hierarchy_changed = notice;
     }
-    unseen
+    // An outstanding snapshot can keep the view alive after the main loop exits.
+    view.add_weak_ref_notify_local(move || unsafe { unseen.destroy() });
 }
 
 /// Answer one `threenative://` request out of the staged UI directory.
@@ -1744,7 +1747,11 @@ field.addEventListener('keydown', event => {
 button.addEventListener('click', () => send('done=' + field.value));
 send('loaded');
 </script>"#).unwrap();
-        let mut overlay = spawn(directory.clone(), 640, 360).expect("WebKit must start");
+        // A Gdk critical on startup fails the packaged starter even if its first frame renders.
+        let previous = glib::log_set_fatal_mask(Some("Gdk"), glib::LogLevels::LEVEL_CRITICAL);
+        let started = spawn(directory.clone(), 640, 360);
+        glib::log_set_fatal_mask(Some("Gdk"), previous);
+        let mut overlay = started.expect("WebKit must start");
         wait(&overlay.shared, "loaded");
         for (kind, buttons) in [("pointerdown", 1), ("pointerup", 0)] {
             overlay.shared.push_command(Command::Pointer {
