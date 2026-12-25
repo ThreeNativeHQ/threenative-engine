@@ -2,12 +2,23 @@
 
 **This is the one report for the C++ bridge campaign.** It merges three sources: the implementation map of the manager (`w4W:p1`), the reviews and leads of Astra (`w4W:p2`) and the full engine survey of Opus (`w4W:p3`). Merged on 2026-12-25 from the map version of 2026-12-25 01:02 -07:00 (sha256 `6ee1bbb15755`). Audit base: `c8a7d69bd6`. Editor from here on: the manager.
 
-**Result, 2026-12-25 04:22**
+**Result, 2026-12-25 06:20**
 
-1. **Wave 1, all fixes of table A except two, is one branch:** `land/cpp-map-wave1`. The coordinator runs the full proof and lands it. X028 stays out (no phone timing) and X078 is already in #1018. **Not on develop yet.**
-2. **Wave 2 is under way.** My 23 rows are fixed or closed on `perf/cpp-map-wave2-render`, and Astra approved each commit except the last one, a one-line type import. Its last checks run now.
-3. **Still open:** the rows marked **open** in table B. They belong to `cpp-bridge-full-map-ec`, which works on them.
-4. **Whole games:** the pairs of wave 1 against #1018 alone run on the Debian laptop. The result goes to the gains table of the task home.
+1. **Wave 1 is on develop:** `63d14cbaa5` (#1025). X028 stays out, because it has no phone timing.
+2. **Wave 2 is ready in parts.** No row is open: each one is fixed or closed with a reason. My 23 rows are on `perf/cpp-map-wave2-render`, 19 fixed and 4 closed. Not on develop yet.
+3. **Whole games, web, main-thread instructions for each drawn frame** (CachyOS laptop, runs in A B B A order):
+
+| Game | Wave 1 against #1018 alone | Wave 2 against develop |
+| --- | --- | --- |
+| shooter | 22.65 to 18.71 M, 17% less | 18.78 to 18.66 M, 0.6% less |
+| rts | 21.90 to 12.72 M, 42% less | 12.71 to 12.39 M, 2.5% less |
+| open-world | 70.30 to 26.11 M, 63% less | 26.04 to 26.06 M, no change |
+| collectathon | 15.76 to 15.99 M, inside the noise | 15.66 to 15.43 M, inside the noise |
+| Omaha, boat | 142.9 to 143.2 M, no change | not measured |
+| Omaha, first 65 s of the beach | 122.2 to 121.5 M, no change | not measured |
+
+4. **The kit gains do not carry over to Omaha.** The open-world gain comes from one fault, X099: a kit with only the old physics package needs 70 M again. Why Omaha gains nothing is not examined.
+5. **Not measured:** a whole-game number for wave 2 on the desktop engine, and phones.
 
 ## How the order works
 
@@ -19,7 +30,7 @@
 
 Impact and effort are judgments from the evidence in this file, not measurements. A profile of a real game can change them. Table A is ordered by proven gain and by what depends on what.
 
-## A. Wave 1: fixes, not on develop yet
+## A. Wave 1: fixes, on develop with #1025
 
 | Order | ID | What | Gain | Risk | State | Branch, commit |
 | ---: | --- | --- | --- | --- | --- | --- |
@@ -58,26 +69,32 @@ Owner, 2026-12-25: "i need all holes found on the reports fixed". Each row ends 
 | 4 | X005 | A change to the interpolated body set costs quadratic time | FIXED in wave 1. GAIN | `0906904ce0` | Add one body to 8,000 watched bodies (native test): 190 ms | 0.99 ms (1 run) |
 | 6 | X061 | Native: every frame waits for the render thread while a shader compile is pending | FIXED, counted only | `139ec0d479` | one wait for the render thread in each frame with a compile open (5 of 5, 11 of 11), and each wait holds the present back for 120 frames | one wait for each compile |
 | 7 | X084 | Phones: a worker keeps the text of every message it ever received | FIXED | 6d839df942 | 411 engine handles held after 200 messages | 0 |
+| 7 | X084 | Phones: a worker keeps the text of every message it ever received | UNVERIFIED: the row is V8 worker handles and the APK runs QuickJS |  |  |  |
 | 9 | X040 | Snow kit: each press rebuilds the whole 401 x 401 snow collider | FIXED recover window. CLOSED step 2: Rapier 0.19.3 JS has no heightfield writer; native Rust belongs to map-phones | 2a829876ba | two far tracks: 104,329 samples, 3.23 ms | 18 samples, 0.042 ms |
 | 10 | X087 | Lava, magma and ash effects compute large grids in JavaScript each frame, also when off screen | FIXED in wave 1. GAIN | `27ea4855fb` | Lava flow, one frame, NOT in view: 6.86 ms | 0.04 ms (31 of 31) |
 | 10 | X087 | Lava, magma and ash effects compute large grids in JavaScript each frame, also when off screen | FIXED in wave 1. GAIN | `27ea4855fb` | Magma pool / ash flow, one frame, NOT in view: 5.86 / 3.38 ms | 0.04 / 0.02 ms (31 of 31) |
 | 10 | X087 | Lava, magma and ash effects compute large grids in JavaScript each frame, also when off screen | FIXED in wave 1. NEUTRAL | `27ea4855fb` | The same three effects, in view, CPU time: 3.6 to 7.6 ms | the same (398 of 909) |
 | 11 | P1a | RTS kit: ground painting in JavaScript at load | FIXED in wave 1. GAIN, 22% (the commit title says a third) | `5cdf2fe693` | Paint the RTS ground, CPU time, at load: 797 ms | 625 ms (26 of 27) |
 | 12 | X027 | Phones: the frame replay reads the clock two times for every recorded command, always | FIXED | e1a6208102 | 44 clock reads for 21 records | 23 (25 ns each) |
+| 12 | X027 | Phones: the frame replay reads the clock two times for every recorded command, always | UNVERIFIED: no counter of these reaches logcat. The run only shows no crash and the same picture |  |  |  |
 | 13 | X068 | A run of transparent draws marks its instance data changed each frame | FIXED | 0d95d53254 | a still transparent run uploads each frame | 0 uploads |
 | 14 | X081 | Phones: each upload batch sleeps at least 50 microseconds, also when its buffer is ready | FIXED | fa4b0f3550 | 8 sleeps per frame (8 batches), 108 us each | 0 |
+| 14 | X081 | Phones: each upload batch sleeps at least 50 microseconds, also when its buffer is ready | UNVERIFIED: no counter of these reaches logcat. The run only shows no crash and the same picture |  |  |  |
 | 15 | X091 | Batched meshes upload all previous matrices each frame when motion vectors are on | FIXED in wave 1. GAIN in uploads, NEUTRAL in CPU (the pairs show noise) | `953589d310`, replaces it | 500 still meshes in one batch, full projection pass: 5.38 ms, one 50 KB upload a frame | 5.86 ms, no upload (13 of 31) |
 | 16 | X007 | Native: every needsUpdate compares the whole attribute in JavaScript | FIXED: the comparison runs in C++ in 1 KB blocks and marks only the changed blocks. The third copy stays, it is what tells a game write from an engine write | `89c66779e4` | needsUpdate, one matrix changed: 482 to 532 us for 10,000 matrices, 4.3 to 8.8 ms for 100,000 | 38 to 44 us and 0.56 to 2.8 ms. All 100,000 changed: no clear gain (4.7 to 10.1 ms, now 3.3 to 5.5 ms, fill included) |
-| 17 | X047 | Native V8 player: every pass runs every uniform hook, with no camera and no frame gate | **open** | | 1,000 hook calls against 109 on web. Also fixes a wrong camera height in the fog node | |
+| 17 | X047 | Native V8 player: every pass runs every uniform hook, with no camera and no frame gate | FIXED (correct image, no time gain measured): uniform hooks got no camera, and frame hooks ran again for each target draw | `ee59ec6ae1` | a frame hook ran 5 times in one frame, height fog about 4 times too strong at 40 m | once in a frame, fog agrees with the shared formula within 1 level |
 | 18 | X065 | Any object added or removed resets caches that belong to one root or rig | FIXED | 0b9b6df3da | tree walk 0.050 ms, rig bands 0.050 ms with a spawn off the scene | 0.017 ms, 0.020 ms |
 | 19 | X088 | Phones: one animated character draws an extra shadow map for each cascade in every frame | CLOSED: cascades are nested around the focus, so the player character lies in every level window and no pass can be skipped (gain 0 for the named case). Far movers only would gain; path is engine "threejs", not the default | none | one mover pass per level | unchanged |
 | 20 | O1 | Item writes (setXYZ, setMatrixAt, setColorAt) cost one engine call each | FIXED, and one bug: a frame with setMatrixAt and a write to instanceMatrix.array lost the second write on screen | `89c66779e4` | setMatrixAt 1.9 to 4.0 us, setColorAt 1.3 to 2.0 us, setXYZ 0.38 to 0.77 us | 59 to 143 ns, 57 to 141 ns, 26 to 75 ns |
 | 21 | X002 | Web draw recording: one batched command stream instead of one glue call per WebGPU command | CLOSED: small ceiling. The lookup of the glue (getJsObject) is 0.12% to 1.07% of busy time in the play profiles of 4 kits. The probe gives 60 to 10 ns a command, and X003 with X012 leaves 4 commands a draw: at most 0.1 ms in a frame that records 500 draws again. A Map in place of the sparse array: about 20% of that 1% | none | up to 1.07% | unchanged |
-| 22 | X017 | Native: model decode blocks the main thread | **open** | | Loading screen stays alive, no hitch when a model loads in play | |
+| 22 | X017 | Native: model decode blocks the main thread | FIXED: a model that reads more than 256 KB decodes on its own thread | `23429f576d` | game thread stops for 627 ms | 18 to 29 ms. Total time is in the same range (585 to 1,320 ms against 627 ms on a busy host). 30 small models in sequence: 32 to 38 ms, no loss. 12 models of 2.9 MB: in sequence 0 to 10% slower, together 2% faster to 34% slower (3 pairs, busy host) |
 | 23 | X048 | A bullet decal transforms the receiver's whole mesh in JavaScript | FIXED in wave 1. GAIN | `a262de2dd5` | One bullet decal on a 20,000-face wall: 24.35 ms | 1.45 ms (31 of 31) |
 | 24 | O2 | Draw planning on the render thread | CLOSED: no frame gain. Five StressLab pairs of a prototype: main-thread CPU 14.9% less, frame time 30.2 to 30.1 ms. The game waits at its first conflicting write | none | 30.2 ms | 30.1 ms |
 | 25 | X022 | Web: each image or canvas texture is read back to the CPU before upload | FIXED in #1018 | a0f137af8f | 20 to 32 ms of the main thread for one 2048 x 2048 picture | about 2 ms |
 | 26 | X043 | Phones: asset reads block the game thread | FIXED for Android and iOS reads; embedded-bundle reads left in place (one bounded read of a local file) | 320d02da0f | a read ran on the game thread (16 MiB cached read: 11.9 ms desktop) | off the game thread |
+| 26 | X043 | Phones: asset reads block the game thread | a954bf735a | dom-dispatch-lifetime: "a read was still pending after its runtime was destroyed"; phone reader test: no `delivered=3` |  |  |
+| 26 | X043 | Phones: asset reads block the game thread | 0d72054a9b | reader test: child with a blocked FIFO read, `ETIMEDOUT` in shutdown |  |  |
+| 26 | X043 | Phones: asset reads block the game thread | 204 streamed reads of 4 MiB, no error, one more thread. Time off the game thread UNVERIFIED |  |  |  |
 | 27 | X066 | One streamed texture step drops every bind group and render bundle | FIXED | 51024a737a | each finer texture level dropped all bind groups and bundles | no drop |
 | 28 | X086 | iOS: the table from JavaScript objects to native data never shrinks | CLOSED, not fixed: iOS JSC (the existing wrapper JSClass can hold the private data, needs a Mac) and the QuickJS rollback engine. The stale-pointer risk REMAINS and needs an owner with a Mac | none, exact change under "Mac session" below | unmeasured | unchanged |
 | 29 | X090 | Phones: each added or removed object makes the shadow node read the whole scene again | FIXED the re-listen part; the caster table walk and the per-receiver box pass stay | 824ae7f053 | 2,000 objects: 0.79 ms of listener work per spawn frame (10,000: 5.8 ms) | 0.23 ms (10,000: 1.0 ms) |
@@ -91,20 +108,24 @@ Owner, 2026-12-25: "i need all holes found on the reports fixed". Each row ends 
 | 36 | X015 | The world GPU cull re-checks every settled batch and re-reads all uniforms each frame | FIXED | aca1cb435a | 120 engine reads in 10 settled frames of 4 keys, 1 flag read per key and frame | 0 reads, 1 flag read per world |
 | 37 | X003 | Draw recording sets state that is already set | FIXED | 98b6ee2757 | buffers, index and view group sent again at each pipeline change | sent once a pass: 3 pipelines on one mesh send the state commands of 1 |
 | 38 | X029 | Phones: a scaled or sRGB canvas creates and drops a full-size texture every frame | FIXED | 4a370f9537 | new texture each frame: 3.5 ms CPU a frame, 120 textures in 120 frames | 0.17 ms, 1 texture |
+| 38 | X029 | Phones: a scaled or sRGB canvas creates and drops a full-size texture every frame | 34a67cca31 | injected encoder finish failure (`--wrap`): failed frame's texture handed out again |  |  |
+| 38 | X029 | Phones: a scaled or sRGB canvas creates and drops a full-size texture every frame | UNVERIFIED: no counter of these reaches logcat. The run only shows no crash and the same picture |  |  |  |
 | 39 | X032 | GPU shadow page manager: the pack kernel compares every page slot with every other slot | FIXED | 0b6b7fb57d | 2,072 page slots ranked in a frame with no miss | 0 |
-| 40 | X038 | Native: a decoded image is cleared and copied on the main thread | **open** | | 16 MB cleared and copied per 2K image | |
+| 40 | X038 | Native: a decoded image is cleared and copied on the main thread | FIXED | `db0f94c6f5` | longest main-thread stall during a 2048 x 2048 decode: about 4.3 ms (median) | 0.2 to 0.8 ms |
 | 41 | X041 | Legacy host: each input event builds two objects and four functions, and mouse moves are not merged | FIXED | b3b2651528 | 1386 handles for 33 moves and a click with no listener; 33 events delivered | 0 handles; 3 events |
+| 41 | X041 | Legacy host: each input event builds two objects and four functions, and mouse moves are not merged | Touch drags move the character on both arms. Handle count UNVERIFIED (no counter in logcat) |  |  |  |
 | 42 | X051 | Web: each return visit reads the whole cached release from disk and throws it away | FIXED in wave 1. GAIN in disk reads. Time not measured | `580e7be4a7` | Bodies read from disk by the fill on a return visit: every stored file | none (counted) |
 | 43 | X073 | Terrain computes the detail level of every loaded tile in every frame | FIXED | b845f3082f | 289 tiles: 4.56 ms a still process, 18.2 ms moving | 0.003 ms; 1.6 ms |
 | 44 | X082 | Phones: each texture upload ends the current buffer batch | FIXED (ready-pool limit not added: 3 ready blocks after a 40 MiB burst) | 817642a9aa | 8 upload submits per frame | 1 |
 | 45 | X083 | Phones: the command recording buffer never gets smaller after loading | FIXED | bcaedc7ce9 | 8 MiB arena kept after one 8 MiB upload | 1 MiB after 60 small frames |
+| 45 | X083 | Phones: the command recording buffer never gets smaller after loading | UNVERIFIED: no counter of these reaches logcat. The run only shows no crash and the same picture |  |  |  |
 | 46 | X092 | Each spell builds 64 hidden meshes, and 16 of them are never shown | FIXED in wave 1. GAIN | `f11785ff9e` | Build a fireball, 16 slots, at load: 42.5 ms, 64 meshes | 6.7 ms, 32 meshes (21 of 21) |
 | 46 | X092 | Each spell builds 64 hidden meshes, and 16 of them are never shown | FIXED in wave 1. GAIN | `f11785ff9e` | Build a thunderstrike / an aegis, 16 slots: 31.4 / 15.5 ms | 6.0 / 1.8 ms (20 / 21 of 21) |
-| 47 | X030 | Native: one TN_SURFACE_FRAME log line is written and flushed for every presented frame | **open** | | One or two log writes a frame | |
-| 48 | X037 | Native: a game that draws on a 2D main canvas copies the whole frame for a screenshot each frame | **open** | | Only for a game that draws on a 2D main canvas | |
+| 47 | X030 | Native: one TN_SURFACE_FRAME log line is written and flushed for every presented frame | FIXED, counted only | `82343ee111` | one flushed TN_SURFACE_FRAME line for each frame, without end | the first 60 frames only |
+| 48 | X037 | Native: a game that draws on a 2D main canvas copies the whole frame for a screenshot each frame | FIXED | `d765543d48` | a 2D main canvas runs with no frame cap (0.5 to 0.6 ms a frame) and copies each frame for a screenshot | 16.7 ms a frame, copy only on request |
 | 49 | X069 | BatchedMesh tells the renderer that it moved in every frame | FIXED | 09e3aa9f14 | a resting batch moved its revision each frame | revision holds |
 | 50 | X072 | A terrain detail blend checks every seam of the map in each blend frame | FIXED in wave 1. GAIN, small. Time not measured | `5d6c9f83fc` | Seam jobs asked for during one GPU terrain blend: one more | one less (counted) |
-| 51 | X014 | Native: each new object handle is entered in four separate maps | **open** | | 100 to 160 ns per handle | |
+| 51 | X014 | Native: each new object handle is entered in four separate maps | FIXED, and a leak: two of the maps kept an entry for each address ever seen | `be27386420` | 1,699 ns to make and drop an Object3D (median) | 1,218 ns, faster in 15 of 15 pairs, no record without a live handle |
 | 52 | X033 | Each shader variant of a material builds its whole shader again | FIXED (key). The rest is CLOSED: a second build of a variant costs 0.06 ms for a plain material | c247b8c51f | 0.084 ms for a standard material, 2.04 ms for the largest case, 971 and 20,896 allocations | 0.064 ms, 1.62 ms, 584 and 10,459. Same shader text |
 | 53 | X049 | Placing a mountain scans every vertex with one Vector3 each | FIXED in wave 1. GAIN | `f5268506ae` | Rim of a crag with 10,140 vertices, at load: 2.01 ms | 0.98 ms (29 of 31) |
 | 54 | X021 | No kit and no example calls the grounding batch that #1017 shipped | FIXED (squad-commander template) | 1306c51a64 | up to 24 grounding calls a tick | 1 |
@@ -116,14 +137,18 @@ Owner, 2026-12-25: "i need all holes found on the reports fixed". Each row ends 
 | 60 | X085 | iOS: each property that the host sets costs a descriptor object and a call into JavaScript | CLOSED, not fixed: iOS JSC only. No Mac here to build or time it, so there is no number, and a blind change to property definition risks the iOS build and prototype-setter safety | none, exact change under "Mac session" below | unmeasured | unchanged |
 | 61 | X013 | Bone palettes are composed one rig at a time on the main thread | CLOSED: the job pool cannot pay. One 65-bone palette takes 0.99 to 1.03 us, so the 13 people of open-world cost 13 us a frame, and a held pose composes none (PRD-878) | none | 1.0 us a rig | unchanged |
 | 62 | X034 | Phones: render pipelines and layouts are never released | FIXED (blend state copies stay, about 24 bytes a target) | 4d31825459 | 33 pipelines held after 32 were dropped | 1 pipeline, 0 bind group layouts |
-| 63 | X056 | The native player has none of the web's read caches for hierarchy, labels and numbers | **open** | | Part of the binding share, not split | |
-| 64 | X062 | Native: one added or removed object makes the host re-check every object handle | **open** | | Recheck of each handle per spawn | |
+| 62 | X034 | Phones: render pipelines and layouts are never released | d8593ff2f2 | "pipeline layouts at exit: 1" (release loop removed) |  |  |
+| 63 | X056 | The native player has none of the web's read caches for hierarchy, labels and numbers | CLOSED: small ceiling. A saved Omaha run (start1.log) has 7.5 M crossings, and names, children, parent, material numbers and action fields are under 2% of them. One read costs 0.1 to 0.2 us, a list of 4 children 0.6 to 0.9 us: about 0.05 s of a 40 s run (estimate) | none | 0.1 to 0.9 us a read | unchanged |
+| 64 | X062 | Native: one added or removed object makes the host re-check every object handle | FIXED | `11c8d5e4a8` | one spawn a frame checks all handles: 890 to 1,470 us with 10,000 handles, 1,700 to 1,970 us with 30,000 | 45 to 54 us; 100 to 121 us. A full round takes 16 frames, live handles stay at the old level |
 | 65 | M3 | Weighted animation transitions read the same state twice | CLOSED: getEffectiveWeight is a field read; it saves 2-3 reads a fading rig a frame, and reuse needs an `enabled` read to stay equal | none | not timed | unchanged |
 | 66 | X031 | Each streamed GPU placement goes through the updateRanges proxy, and scattered writes cost quadratic time | FIXED | 215cef2155 | 204 upload marks for a streamed block | 1 mark, 3 ranges |
-| 67 | X036 | Native exit waits for every queued pipeline to compile | **open** | | Exit during warm-up | |
+| 67 | X036 | Native exit waits for every queued pipeline to compile | FIXED | `817e389d48` | exit runs all 40 of 40 queued compiles | the open ones finish, the rest drop and free what they own |
 | 68 | X042 | Legacy host: getGamepads() builds the full pad, with a new function, on every tick | FIXED | 1ec5c96837 | pad, actuator, function, axes and 15+ button objects per pad per call | 0 new objects while the pad is unchanged; actuator once per slot |
 | 69 | X044 | Android: small repeated work on the game and UI threads | FIXED (both parts) | 5f3132bbb1 | sweep 561 us on the game thread each second (61 threads); one log line per page message | 42 us thread start; one line per change |
+| 69 | X044 | Android: small repeated work on the game and UI threads | b819dfd808 | android-priority-sweep: `most=2 running=2` |  |  |
+| 69 | X044 | Android: small repeated work on the game and UI threads | SHOWN: overlay `attached:true` log lines 3 to 1 (one per change). Sweep cost on device UNVERIFIED |  |  |  |
 | 70 | X046 | Legacy host: a streamed file body is copied one extra time | FIXED | 70ac41dbe2 | 200 KiB file: 2 chunks, one 204800 byte join copy | 1 chunk, 0 copy (64 KiB read twice) |
+| 70 | X046 | Legacy host: a streamed file body is copied one extra time | SHOWN: a 4 MiB `fetch` body arrives in 1 chunk, base 2 |  |  |  |
 | 71 | X050 | Grass and scatter fields redo work for unchanged or slightly changed chunks | FIXED grass. CLOSED ScatterField merge: ceiling 0.07 ms (512) to 0.48 ms (4096), only on a tile count change | c7729500c7 | 77 mesh reads a still frame | 0 |
 | 72 | X053 | Joined detail rung repeats its full member check every frame | CLOSED: the check costs 0.49 us an instance a frame; a slower clock delays the moved-member refusal; no kit ships a joined rung | none | 0.49 us | unchanged |
 | 73 | X054 | The texture detail scan walks all visible meshes every 100 ms | FIXED: instance positions. The project-once part was already fixed by 979131d693 | ed0c62bbaa | texture stayed at 128 px for a near instance | sized by the instance |
