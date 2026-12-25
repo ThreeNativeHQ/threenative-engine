@@ -59,7 +59,11 @@ export function defineAudioClasses(engine: IAudioEngine) {
   const up = new Vector3();
   // An attached audio object is held strongly, since the native scene graph does not keep a JS
   // wrapper (or its WebAudio nodes) alive; a detached one only weakly, so dropping it frees it.
-  type Tracked = { sync(refresh?: boolean): void } & IAudioObject3D;
+  type Tracked = {
+    readonly hasPlaybackControl?: boolean;
+    readonly isPlaying?: boolean;
+    sync(refresh?: boolean): void;
+  } & IAudioObject3D;
   const attached = new Set<Tracked>();
   const detached = new Set<WeakRef<Tracked>>();
   const warn = (message: string) => console.warn(`Audio: ${message}`);
@@ -594,8 +598,14 @@ export function defineAudioClasses(engine: IAudioEngine) {
     }
   }
 
-  /** Pushes every attached listener and voice to WebAudio; the host calls this once per frame. */
-  function updateAudio(): void {
+  // An idle voice has no pose to push, and an `AudioBus` parks its voices in the scene: reading each
+  // one's parent crossed to the engine every frame. One frame in 60 still finds the removed ones.
+  const isIdle = (object: Tracked): boolean =>
+    object.isPlaying === false && object.hasPlaybackControl === true;
+  let updates = 0;
+
+  /** Moves each audio object that a parent took since the last frame to the attached set. */
+  function attachAdded(): void {
     for (const reference of detached) {
       const object = reference.deref();
       if (object === undefined) detached.delete(reference);
@@ -604,7 +614,15 @@ export function defineAudioClasses(engine: IAudioEngine) {
         attached.add(object);
       }
     }
+  }
+
+  /** Pushes every attached listener and voice to WebAudio; the host calls this once per frame. */
+  function updateAudio(): void {
+    attachAdded();
+    updates += 1;
+    const sweep = updates % 60 === 0;
     for (const object of attached) {
+      if (!sweep && isIdle(object)) continue;
       if (!object.parent) {
         attached.delete(object);
         detached.add(new WeakRef(object));
