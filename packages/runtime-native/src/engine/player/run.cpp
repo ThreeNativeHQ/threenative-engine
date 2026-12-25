@@ -492,6 +492,9 @@ bool offerToUi(Window& window, const Game& game, const SDL_Event& event) {
         window.buttons = down ? window.buttons | button : window.buttons & ~button;
     }
     if (!game.uiPointer || window.width == 0 || window.height == 0) return false;
+    // A captured pointer is the game's, as under a page's pointer lock: the cursor's hidden position under a HUD
+    // region took the whole mouse look. A release still ends a press the page holds.
+    if (event.type != SDL_EVENT_MOUSE_BUTTON_UP && SDL_GetWindowRelativeMouseMode(window.handle)) return false;
     const float x = motion ? event.motion.x : event.button.x, y = motion ? event.motion.y : event.button.y;
     return game.uiPointer(motion ? "pointermove" : down ? "pointerdown" : "pointerup", x / float(window.width),
                           y / float(window.height), window.buttons);
@@ -520,6 +523,14 @@ bool pumpEvents(Window& window, const Game& game) {
         }
         if (event.type == SDL_EVENT_WINDOW_RESTORED || event.type == SDL_EVENT_WINDOW_SHOWN) {
             if (game.visibility) game.visibility(false);
+            continue;
+        }
+        // A browser ends pointer lock when its window loses the focus, and tells the page. SDL keeps the capture
+        // and takes the mouse again on return, so the game never learns that the player left.
+        if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+            window.buttons = 0;  // their releases go to another window
+            if (game.uiPointer) game.uiPointer("pointercancel", 0, 0, 0);
+            if (game.pointerLost && SDL_GetWindowRelativeMouseMode(window.handle)) game.pointerLost();
             continue;
         }
         if (!offered && offerToUi(window, game, event)) continue;
