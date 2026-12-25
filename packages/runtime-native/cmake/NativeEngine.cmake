@@ -69,7 +69,10 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     target_compile_definitions(tn-native-engine-vsm-atlas-test PRIVATE TN_NATIVE_ENGINE_GPU_PAGE_TEST=1)
     add_test(NAME native_engine_gpu_page_table_matches_cpu_atlas
         COMMAND tn-native-engine-vsm-atlas-test gpu_page_table_matches_cpu_atlas)
-    set_tests_properties(native_engine_gpu_page_table_matches_cpu_atlas PROPERTIES LABELS "native-engine")
+    add_test(NAME native_engine_gpu_page_pool_ranks_only_its_misses
+        COMMAND tn-native-engine-vsm-atlas-test gpu_page_pool_ranks_only_its_misses)
+    set_tests_properties(native_engine_gpu_page_table_matches_cpu_atlas native_engine_gpu_page_pool_ranks_only_its_misses
+        PROPERTIES LABELS "native-engine")
 endif()
 
 if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "android")
