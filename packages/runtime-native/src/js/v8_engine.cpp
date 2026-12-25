@@ -1432,7 +1432,11 @@ public:
         V8EntryScope entry_scope(isolate_);
         v8::Local<v8::Context> context = context_.Get(isolate_);
         entry_scope.enterContext(context);
-        while (v8::platform::PumpMessageLoop(g_platform.get(), isolate_)) {
+        // V8 cuts a long job, such as marking the heap, into tasks, and each task posts the next one. A loop until the
+        // queue is empty ran the whole job inside one frame. After 1 ms the rest waits for the next call.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1);
+        while (v8::platform::PumpMessageLoop(g_platform.get(), isolate_) &&
+               std::chrono::steady_clock::now() < deadline) {
         }
         isolate_->PerformMicrotaskCheckpoint();
     }
