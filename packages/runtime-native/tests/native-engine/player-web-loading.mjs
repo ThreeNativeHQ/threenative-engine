@@ -64,6 +64,9 @@ globalThis.tn.__booting = true;
   check(limiter.threshold.value === -8 && limiter.ratio.value === 20, "new DynamicsCompressorNode");
   const gain = new GainNode(audio, { gain: 0.5 });
   check(gain.gain.value === 0.5 && new GainNode(audio).gain.value === 1, "new GainNode");
+  const tone = new AudioBuffer({ length: 8, sampleRate: 44100, numberOfChannels: 1 });
+  tone.getChannelData(0)[3] = 0.25;
+  check(tone.length === 8 && tone.sampleRate === 44100 && tone.numberOfChannels === 1 && tone.getChannelData(0)[3] === 0.25, "new AudioBuffer");
   gain.connect(shelf).connect(limiter).connect(audio.destination);
   let refusedType;
   try { shelf.type = "notch"; } catch (error) { refusedType = error; }

@@ -114,6 +114,8 @@ public:
 
     /** The typed array as plain doubles, exactly what `Array.from(attribute.array)` answers. */
     [[nodiscard]] std::vector<double> toNumbers() const;
+    /** Every component of every item as `getComponent` answers it, in float32: what a shader reads. */
+    [[nodiscard]] std::vector<float> toFloats() const;
 
     /** `attribute.array[i]`: the stored element (NaN past the end, as JS reads undefined). */
     [[nodiscard]] double raw(uint64_t elementIndex) const;

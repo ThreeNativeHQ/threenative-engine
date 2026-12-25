@@ -6,7 +6,8 @@
 
 namespace tn::engine::world {
 
-FixedStepClock::FixedStepClock(double step, uint32_t maxSteps) : step_(step), maxSteps_(maxSteps) {}
+FixedStepClock::FixedStepClock(double step, uint32_t maxSteps, double maxElapsed)
+    : step_(step), maxSteps_(maxSteps), maxElapsed_(maxElapsed) {}
 
 void FixedStepClock::start(double nowMs) {
     // loop.ts's #lastTime and tick reset; the accumulator is not reset there either.
@@ -32,7 +33,7 @@ uint32_t FixedStepClock::advance(double nowMs) {
     const double elapsed = jsMax(0.0, (nowMs - last) / 1000.0);
     lastTime_ = jsMax(last, nowMs);
     started_ = true;
-    accumulator_ += elapsed;
+    accumulator_ += -jsMax(-elapsed, -maxElapsed_);
     uint32_t updates = 0;
     while (accumulator_ + DBL_EPSILON >= step_ && updates < maxSteps_) {
         tick_ += 1;

@@ -23,12 +23,13 @@ struct Device {
 
 #ifdef TN_TEST_BUFFER_WRAP
 extern "C" WGPUBuffer __real_wgpuDeviceCreateBuffer(WGPUDevice, const WGPUBufferDescriptor*);
-int stagingAllocations = 0;
+int stagingAllocations = 0, mappedCreations = 0;
 extern "C" WGPUBuffer __wrap_wgpuDeviceCreateBuffer(WGPUDevice device, const WGPUBufferDescriptor* desc) {
     if ((desc->usage & (WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst)) ==
         (WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst)) {
         ++stagingAllocations;
     }
+    if (desc->mappedAtCreation) ++mappedCreations;
     return __real_wgpuDeviceCreateBuffer(device, desc);
 }
 #endif
@@ -101,6 +102,41 @@ void debugCounters() {
     CHECK(gpu.destroy(buffer) == GpuStatus::Ok);
     CHECK(counters.bufferFreedBytes.load() == freed + 16);
     waste::setDebugEnabled(false);
+}
+
+// The first frame of a large world makes 1500 filled buffers. Each mapped one costs a browser its own staging memory:
+// 200 MB took 850 ms of its graphics process, and 55 ms when the same bytes went through the queue in small writes.
+void filledBuffersNeedNoMapping() {
+    Device device;
+    CHECK(device.ok);
+    if (!device.ok) return;
+    GpuResources gpu(device.context.getInstance(), device.context.getDevice(), device.context.getQueue(),
+                     device.events, 1);
+    // More than two writes, an end inside a word, and a rest that no byte is given for.
+    std::vector<uint8_t> bytes((300u << 10) + 5);
+    for (size_t i = 0; i < bytes.size(); ++i) bytes[i] = static_cast<uint8_t>(i * 7 + i / 251 + 3);
+    const uint64_t size = bytes.size() + 11;
+#ifdef TN_TEST_BUFFER_WRAP
+    const int before = mappedCreations;
+#endif
+    const Handle buffer = gpu.createBuffer(size, WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc, bytes.data(), bytes.size());
+#ifdef TN_TEST_BUFFER_WRAP
+    CHECK(mappedCreations == before);
+    // Without CopyDst the queue may not write it, so it still starts mapped.
+    gpu.createBuffer(16, WGPUBufferUsage_CopySrc, bytes.data(), 16);
+    CHECK(mappedCreations == before + 1);
+#endif
+    std::vector<uint8_t> read;
+    bool done = false;
+    CHECK(gpu.readBuffer(buffer, 0, size, [&](GpuStatus s, std::vector<uint8_t> out) {
+        CHECK(s == GpuStatus::Ok);
+        read = std::move(out);
+        done = true;
+    }) == GpuStatus::Ok);
+    CHECK(pump(gpu, device.events, [&] { return done; }));
+    std::vector<uint8_t> expected = bytes;
+    expected.resize(size);
+    CHECK(read == expected);
 }
 
 void uploadReadback() {
@@ -513,6 +549,6 @@ void readbackReusesStaging() {
     CHECK(lateCalls == 0);
 }
 
-TN_TEST_MAIN({"uncaptured_validation", uncapturedValidation}, {"debug_counters", debugCounters}, {"upload_readback", uploadReadback}, {"deferred_destroy", deferredDestroy}, {"async_only", asyncOnly}, {"gpu_thread_ordering", gpuThreadOrdering},
+TN_TEST_MAIN({"uncaptured_validation", uncapturedValidation}, {"debug_counters", debugCounters}, {"upload_readback", uploadReadback}, {"filled_buffers", filledBuffersNeedNoMapping}, {"deferred_destroy", deferredDestroy}, {"async_only", asyncOnly}, {"gpu_thread_ordering", gpuThreadOrdering},
              {"lifetime_deferred_gpu", lifetimeDeferredGpu}, {"batched_submits", batchedSubmits},
              {"readback_reuses_staging", readbackReusesStaging})

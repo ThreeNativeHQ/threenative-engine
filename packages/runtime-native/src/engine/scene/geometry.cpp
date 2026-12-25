@@ -261,6 +261,39 @@ double BufferAttribute::normalize(double value) const {
     }
 }
 
+// One loop per array type. An element at a time, a colour attribute of a large mesh validated and pulled its
+// store 4 times per vertex, and the first frame that drew such meshes waited 60 to 90 ms for it.
+template <typename T>
+static void dequantize(const std::byte* in, std::vector<float>& out, double scale) {
+    for (size_t i = 0; i < out.size(); ++i) {
+        T value;
+        std::memcpy(&value, in + i * sizeof(T), sizeof(T));
+        double number = static_cast<double>(value);
+        if (scale != 0) {
+            number /= scale;
+            if constexpr (std::is_signed_v<T>) number = std::max(number, -1.0);
+        }
+        out[i] = static_cast<float>(number);
+    }
+}
+
+std::vector<float> BufferAttribute::toFloats() const {
+    std::vector<float> out(count() * static_cast<uint64_t>(itemSize));
+    const std::byte* in = std::as_const(*store).data();
+    const auto scale = [this](double most) { return normalized ? most : 0.0; };
+    switch (store->scalar()) {
+        case Scalar::F32: dequantize<float>(in, out, 0); break;
+        case Scalar::F64: dequantize<double>(in, out, 0); break;
+        case Scalar::I8: dequantize<int8_t>(in, out, scale(127)); break;
+        case Scalar::U8: dequantize<uint8_t>(in, out, scale(255)); break;
+        case Scalar::I16: dequantize<int16_t>(in, out, scale(32767)); break;
+        case Scalar::U16: dequantize<uint16_t>(in, out, scale(65535)); break;
+        case Scalar::I32: dequantize<int32_t>(in, out, scale(2147483647)); break;
+        case Scalar::U32: dequantize<uint32_t>(in, out, scale(4294967295)); break;
+    }
+    return out;
+}
+
 // index * itemSize + component without wrapping: a caller-supplied index can be anything, and a
 // product that wrapped would land back inside the array.
 bool BufferAttribute::element(uint64_t index, int component, uint64_t& out) const {
@@ -486,8 +519,30 @@ DrawRange::Span DrawRange::clip(uint32_t total) const {
     return {uint32_t(first), uint32_t(last - first)};
 }
 
+// The floats of a plain float32 position list, or null: a level scans millions of them while it loads.
+static const float* plainPositions(const BufferAttribute& attribute) {
+    if (attribute.store->scalar() != Scalar::F32 || attribute.normalized || attribute.itemSize < 3) return nullptr;
+    return reinterpret_cast<const float*>(std::as_const(*attribute.store).data());
+}
+
 Box3& Box3::setFromBufferAttribute(const BufferAttribute& attribute) {
     makeEmpty();
+    if (const float* at = plainPositions(attribute); at != nullptr && attribute.count() > 0) {
+        float lo[3] = {at[0], at[1], at[2]}, hi[3] = {at[0], at[1], at[2]};
+        bool finite = true;
+        for (uint64_t i = 0, n = attribute.count(); i < n; ++i, at += attribute.itemSize)
+            for (int k = 0; k < 3; ++k) {
+                finite &= at[k] - at[k] == 0;
+                lo[k] = at[k] < lo[k] ? at[k] : lo[k];
+                hi[k] = at[k] > hi[k] ? at[k] : hi[k];
+            }
+        // NaN and infinity keep the rules of Math.min below.
+        if (finite) {
+            min.set(lo[0], lo[1], lo[2]);
+            max.set(hi[0], hi[1], hi[2]);
+            return *this;
+        }
+    }
     Vector3 point;
     for (uint64_t i = 0, n = attribute.count(); i < n; ++i) expandByPoint(attribute.getXYZ(i, point));
     return *this;
@@ -544,12 +599,21 @@ void BufferGeometry::computeBoundingSphere() {
     if (position == nullptr) return;
     Vector3& center = boundingSphere->center;
     Box3 box;
-    box.makeEmpty();
+    box.setFromBufferAttribute(*position);
     Vector3 point;
     const uint64_t vertices = position->count();
-    for (uint64_t i = 0; i < vertices; ++i) box.expandByPoint(position->getXYZ(i, point));
     box.getCenter(center);
     double maxRadiusSq = 0;
+    if (const float* at = plainPositions(*position); at != nullptr && vertices > 0 &&
+                                                     std::isfinite(center.x + center.y + center.z)) {
+        const double cx = center.x, cy = center.y, cz = center.z;
+        for (uint64_t i = 0; i < vertices; ++i, at += position->itemSize) {
+            const double dx = cx - at[0], dy = cy - at[1], dz = cz - at[2], d = dx * dx + dy * dy + dz * dz;
+            maxRadiusSq = d > maxRadiusSq ? d : maxRadiusSq;
+        }
+        boundingSphere->radius = std::sqrt(maxRadiusSq);
+        return;
+    }
     for (uint64_t i = 0; i < vertices; ++i) {
         position->getXYZ(i, point);
         // Math.max propagates NaN; std::max would drop it and report a finite radius.

@@ -251,6 +251,7 @@ void pipelines() {
     CHECK(depthOnly != nullptr && depthOnly != first);
     CHECK(cache.get(vs, nullptr, shadow) == depthOnly);
     CHECK(cache.compiles() == 2);
+    CHECK(cache.shaderModules() == 2);  // both pipelines read one vertex module
 
     // Emitted stages answer from their ids: after the first lookup of each, no text is built.
     const uint64_t texts = cache.textLookups();
@@ -274,6 +275,7 @@ void pipelines() {
     edited.wgsl.code += "\n// edited\n";
     WGPURenderPipeline other = cache.get(edited, &fs, color);
     CHECK(other != nullptr && other != first && cache.compiles() == 3);
+    CHECK(cache.shaderModules() == 3);  // only the edited text is new
 
     // Every field of the target is part of the key, by id as by text.
     PipelineTarget blended = color;
@@ -927,6 +929,24 @@ void syncCreatesCounted() {
         const Counts settled = between(before, now());
         return std::pair<Counts, Counts>{draw, settled};
     };
+    // The material program and its depth prepass are two stages of one material graph, so one build serves both.
+    {
+        Renderer renderer(d.instance, d.device, d.queue, d.events);
+        renderer.setSize(32, 32);
+        RenderDatabase database;
+        Scene scene;
+        PerspectiveCamera camera;
+        camera.position.z = 8;
+        auto material = std::make_shared<Material>(MaterialType::Standard);
+        material->alphaTest = 0.5;
+        auto mesh = std::make_shared<Mesh>(makeBoxGeometry(), material);
+        scene.add(*mesh);
+        const uint64_t sources = waste::counters().programSources.load(), prepass = waste::counters().prepassDraws.load();
+        compileScene(database, renderer, scene, camera);
+        database.render(renderer, scene, camera);
+        CHECK(waste::counters().prepassDraws.load() > prepass);
+        CHECK(waste::counters().programSources.load() - sources == 1);
+    }
     const auto lazy = arm(false);
     // A renderer's first draw pays 2: the material program's pipeline, plus one renderer-level pipeline
     // (post/output) that the first draw of the renderer's life creates. Both are measured here, exactly,

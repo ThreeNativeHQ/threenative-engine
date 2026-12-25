@@ -1009,9 +1009,11 @@ Renderer::BackgroundCube& Renderer::backgroundCube(const Texture& texture) {
 
 void Renderer::dropMainBlocks() {
     for (auto& blocks : mainBlocks_) {
-        for (ShadowBundle& block : blocks) wgpuRenderBundleRelease(block.bundle);
+        for (ShadowBundle& block : blocks)
+            if (block.bundle) wgpuRenderBundleRelease(block.bundle);
         blocks.clear();
     }
+    mainOpen_ = false;
 }
 
 void Renderer::dropBundles() {

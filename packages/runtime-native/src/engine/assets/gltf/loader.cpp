@@ -1136,10 +1136,18 @@ class Builder {
         return static_cast<int>(number(member(basisu ? basisu : webp ? webp : def, "source"), -1));
     }
 
+    /** The host's own picture for this image, asked for once: every texture over it shares the answer. */
+    std::shared_ptr<const ExternalImage> hostImage(int source) {
+        if (!options_.externalImage) return nullptr;
+        const auto [entry, asked] = hostImages_.try_emplace(source);
+        if (asked) entry->second = options_.externalImage(static_cast<std::size_t>(source));
+        return entry->second;
+    }
+
     /** The decode-once key of an image read through readUri; empty for embedded or host-decoded images. */
     std::string sharedImageKey(int source) {
-        if (source < 0 || static_cast<std::size_t>(source) >= data_.images_count || options_.externalImage ||
-            !options_.readUri)
+        if (source < 0 || static_cast<std::size_t>(source) >= data_.images_count || !options_.readUri ||
+            hostImage(source))
             return {};
         // Once per image per load: predecodeImages and every texture over the image ask for it.
         if (const auto known = imageKeys_.find(source); known != imageKeys_.end()) return known->second;
@@ -1160,13 +1168,11 @@ class Builder {
 
     void decodeImage(Texture& texture) {
         if (texture.source < 0 || static_cast<std::size_t>(texture.source) >= data_.images_count) return;
-        if (options_.externalImage) {
-            if (auto image = options_.externalImage(static_cast<std::size_t>(texture.source))) {
-                texture.width = image->width;
-                texture.height = image->height;
-                texture.external = std::move(image);
-                return;
-            }
+        if (auto image = hostImage(texture.source)) {
+            texture.width = image->width;
+            texture.height = image->height;
+            texture.external = std::move(image);
+            return;
         }
         if (const auto found = predecoded_.find(texture.source); found != predecoded_.end()) {
             texture.width = found->second.width;
@@ -1226,7 +1232,6 @@ class Builder {
      * image that fails here decodes again there, which refuses the model by name as before.
      */
     void predecodeImages() {
-        if (options_.externalImage) return;
         struct Job {
             int source;
             std::span<const uint8_t> bytes;
@@ -1240,6 +1245,7 @@ class Builder {
             const int source = textureSource(item(textures, index));
             if (source < 0 || static_cast<std::size_t>(source) >= data_.images_count || queued[source]) continue;
             queued[source] = true;
+            if (hostImage(source)) continue;
             const cgltf_image& image = data_.images[source];
             std::span<const uint8_t> bytes;
             if (image.buffer_view) {
@@ -1416,6 +1422,7 @@ class Builder {
     std::map<std::string, std::shared_ptr<Material>> finalMaterials_;
     std::map<std::size_t, std::shared_ptr<Texture>> textures_;
     std::map<int, std::string> imageKeys_;      // sharedImageKey by glTF image index
+    std::map<int, std::shared_ptr<const ExternalImage>> hostImages_;
     std::map<const cgltf_buffer_view*, DecodedView> decodedViews_;  // meshopt views, decoded once
     std::map<int, TextureSource> predecoded_;  // predecodeImages' pixels by glTF image index, until a texture takes them
 };

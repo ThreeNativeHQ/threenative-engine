@@ -25,7 +25,7 @@ const registry = JSON.parse(
   readFileSync(path.join(REPO, "packages/three-native/api/native-registry.json"), "utf8"),
 ) as IRegistryDump;
 
-function recording() {
+function recording(host: Partial<IBrowserRuntime> = {}) {
   const types = new Map<string, number>();
   const typeId = (name: string) =>
     types.get(name) ?? types.set(name, types.size + 1).get(name) ?? 0;
@@ -51,6 +51,7 @@ function recording() {
     },
     release: () => undefined,
     setCallback: () => undefined,
+    ...host,
   };
   const { classes } = defineBrowserClasses(registry, runtime, loadCatalog(REPO));
   return { bound: withTextureSources(classes, runtime), constructed, writes, invocations };
@@ -435,6 +436,78 @@ describe("browser texture sources", () => {
     vi.unstubAllGlobals();
   });
 
+  it("reads a decoded ImageBitmap back once: its pixels cannot change before needsUpdate", () => {
+    const { bound, writes } = recording();
+    let reads = 0;
+    vi.stubGlobal(
+      "OffscreenCanvas",
+      class {
+        getContext() {
+          return {
+            drawImage: () => undefined,
+            getImageData: () => {
+              reads += 1;
+              return { data: new Uint8ClampedArray([reads, 6, 7, 8]), width: 1, height: 1 };
+            },
+          };
+        }
+      },
+    );
+    class Bitmap {
+      width = 1;
+      height = 1;
+    }
+    vi.stubGlobal("ImageBitmap", Bitmap);
+    const sent = () => writes.filter(([, name]) => name === "image.data").length;
+    const texture = new (bound.Texture as Ctor)(new Bitmap());
+    texture.needsUpdate = true;
+    expect(reads).toBe(1);
+    expect(sent()).toBe(0);
+    expect(writes.at(-1)?.slice(1)).toEqual(["needsUpdate", true]);
+    // Another bitmap is another picture, read once too.
+    texture.image = new Bitmap();
+    texture.needsUpdate = true;
+    texture.needsUpdate = true;
+    expect(reads).toBe(2);
+    expect(sent()).toBe(1);
+    // An `<img>` can load another file, so it is read again as before.
+    const image = new (bound.Texture as Ctor)({ width: 1, height: 1 });
+    image.needsUpdate = true;
+    expect(reads).toBe(4);
+    vi.unstubAllGlobals();
+  });
+
+  it("hands a decoded ImageBitmap to a host that copies it to the GPU, and reads no pixel of it", () => {
+    const given: [string, unknown][] = [];
+    const { bound, writes, constructed } = recording({
+      textureImage: (self, bitmap) => void given.push([self.key, bitmap]),
+    });
+    class Bitmap {
+      width = 2;
+      height = 1;
+    }
+    vi.stubGlobal("ImageBitmap", Bitmap);
+    // No canvas exists here, so a read back would throw.
+    vi.stubGlobal("OffscreenCanvas", undefined);
+    const first = new Bitmap();
+    const texture = new (bound.Texture as Ctor)(first);
+    texture.needsUpdate = true;
+    expect(constructed.at(-1)).toEqual(["DataTexture", []]);
+    expect(texture.image).toBe(first);
+    expect(given.map(([, bitmap]) => bitmap)).toEqual([first]);
+    expect(writes.at(-1)?.slice(1)).toEqual(["needsUpdate", true]);
+    const second = new Bitmap();
+    texture.image = second;
+    texture.needsUpdate = true;
+    texture.needsUpdate = true;
+    expect(given.map(([, bitmap]) => bitmap)).toEqual([first, second]);
+    // Pixels still go as pixels.
+    texture.image = { data: new Uint8Array(8), width: 2, height: 1 };
+    texture.needsUpdate = true;
+    expect(given.length).toBe(2);
+    expect(writes.filter(([, name]) => name === "image.data").length).toBe(1);
+  });
+
   it("gives an adopted image three's mipmap chain, so a minified dial or label does not shimmer (Midway's cockpit)", () => {
     const { bound, writes } = recording();
     const Texture = bound.Texture as Ctor;
@@ -447,7 +520,7 @@ describe("browser texture sources", () => {
 
   it("loads an ImageBitmap as three's ImageBitmapLoader does: fetch, then createImageBitmap", async () => {
     const { bound } = recording();
-    const blob = new Blob([new Uint8Array([1])]);
+    let blob = new Blob([new Uint8Array([1])]);
     const decode = vi.fn(async () => ({ width: 1, height: 1 }));
     vi.stubGlobal("createImageBitmap", decode);
     vi.stubGlobal("fetch", async (url: string) =>
@@ -460,7 +533,12 @@ describe("browser texture sources", () => {
     const loader = new Loader();
     loader.setOptions({ imageOrientation: "flipY" });
     expect(await loader.loadAsync("/assets/dial.png")).toEqual({ width: 1, height: 1 });
-    expect(decode).toHaveBeenCalledWith(expect.any(Blob), {
+    expect(decode).toHaveBeenLastCalledWith(expect.any(Blob), { imageOrientation: "flipY" });
+    // Chrome copies a picture's pixels again on the page's thread for `colorSpaceConversion: "none"`, so only a
+    // file that names a colour space asks for it.
+    blob = new Blob(["\u00ff\u00d8 ICC_PROFILE"]);
+    await loader.loadAsync("/assets/dial.png");
+    expect(decode).toHaveBeenLastCalledWith(expect.any(Blob), {
       colorSpaceConversion: "none",
       imageOrientation: "flipY",
     });

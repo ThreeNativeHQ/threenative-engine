@@ -73,18 +73,18 @@ assert(critical(raised).includes("game"), `the game thread is reported: ${raised
 if (windowed) for (const key of ["render", "present"]) assert(critical(raised).includes(key), `windowed: the ${key} thread is reported: ${raised.report}`);
 
 if (process.platform === "win32") {
-  for (const key of critical(raised)) assert.equal(raised.field(key), "1", `${key} reads THREAD_PRIORITY_ABOVE_NORMAL: ${raised.report}`);
-  assert.equal(raised.field("background"), "-2", `every background thread reads THREAD_PRIORITY_LOWEST: ${raised.report}`);
+  for (const key of critical(raised)) assert.equal(raised.field(key), "2", `${key} reads THREAD_PRIORITY_HIGHEST: ${raised.report}`);
+  assert.equal(raised.field("background"), "0", `every background thread reads THREAD_PRIORITY_NORMAL: ${raised.report}`);
   assert.equal(raised.field("source"), "SetThreadPriority");
   // Read back outside the player: the frame-critical threads were raised — AboveNormal, or the
   // higher priority MMCSS "Games" gives them (a level .NET prints as its number) — and the rest
-  // Lowest.
+  // Normal.
   const elevated = (t) =>
-    t.level === "AboveNormal" || (Number.isInteger(Number(t.level)) && Number(t.level) >= 1);
+    t.level === "AboveNormal" || t.level === "Highest" || (Number.isInteger(Number(t.level)) && Number(t.level) >= 1);
   const above = raised.threads.filter(elevated);
   const others = raised.threads.filter((t) => !elevated(t));
   assert.equal(above.length, critical(raised).length, `frame-critical threads: ${JSON.stringify(raised.threads)}`);
-  for (const t of others) assert.equal(t.level, "Lowest", `thread ${t.tid} reads ${t.level}`);
+  for (const t of others) assert.equal(t.level, "Normal", `thread ${t.tid} reads ${t.level}`);
   for (const t of normal.threads) assert.equal(t.level, "Normal", `override: thread ${t.tid} reads ${t.level}`);
   for (const key of critical(normal)) assert.equal(normal.field(key), "0", `override: ${key} keeps THREAD_PRIORITY_NORMAL`);
 } else {

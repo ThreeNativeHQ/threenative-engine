@@ -335,6 +335,10 @@ if(TN_NODE_EXECUTABLE)
             COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-ui-overlay.mjs
                 $<TARGET_FILE:tn-native-engine-player-v8>)
         set_tests_properties(native_engine_player_ui_overlay PROPERTIES LABELS "native-engine" TIMEOUT 300)
+        add_test(NAME native_engine_player_ui_video
+            COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-ui-video.mjs
+                $<TARGET_FILE:tn-native-engine-player-v8>)
+        set_tests_properties(native_engine_player_ui_video PROPERTIES LABELS "native-engine" TIMEOUT 300)
         add_test(NAME native_engine_player_start_screen
             COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-start-screen.mjs
                 $<TARGET_FILE:tn-native-engine-player-v8>)
@@ -348,11 +352,29 @@ if(TN_NODE_EXECUTABLE)
             COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-real-input.mjs
                 $<TARGET_FILE:tn-native-engine-player-v8>)
         set_tests_properties(native_engine_player_real_input PROPERTIES LABELS "native-engine" TIMEOUT 300)
+        # Switching to another window and back keeps mouse look, and ends the game's pointer capture on the way.
+        add_test(NAME native_engine_player_focus_input
+            COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-focus-input.mjs
+                $<TARGET_FILE:tn-native-engine-player-v8>)
+        set_tests_properties(native_engine_player_focus_input PROPERTIES LABELS "native-engine" TIMEOUT 300)
         if(TN_ENGINE_PLAYER_UI_OVERLAY)
+            add_test(NAME native_engine_player_ui_keyboard
+                COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-ui-keyboard.mjs
+                    $<TARGET_FILE:tn-native-engine-player-v8>)
+            set_tests_properties(native_engine_player_ui_keyboard PROPERTIES LABELS "native-engine" TIMEOUT 300)
+            add_test(NAME native_engine_player_ui_latency
+                COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-ui-latency.mjs
+                    $<TARGET_FILE:tn-native-engine-player-v8>)
+            # It measures CPU and answer times, so nothing else runs beside it.
+            set_tests_properties(native_engine_player_ui_latency PROPERTIES LABELS "native-engine" TIMEOUT 300 RUN_SERIAL TRUE)
             add_test(NAME native_engine_player_real_input_ui
                 COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-real-input.mjs
                     $<TARGET_FILE:tn-native-engine-player-v8> --ui)
             set_tests_properties(native_engine_player_real_input_ui PROPERTIES LABELS "native-engine" TIMEOUT 300)
+            add_test(NAME native_engine_player_focus_input_ui
+                COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-focus-input.mjs
+                    $<TARGET_FILE:tn-native-engine-player-v8> --ui)
+            set_tests_properties(native_engine_player_focus_input_ui PROPERTIES LABELS "native-engine" TIMEOUT 300)
         endif()
     endif()
     add_test(NAME native_engine_player_async_bridge
@@ -364,6 +386,11 @@ if(TN_NODE_EXECUTABLE)
         COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-compile-reentry.mjs
             $<TARGET_FILE:tn-native-engine-player-v8>)
     set_tests_properties(native_engine_player_compile_reentry PROPERTIES LABELS "native-engine")
+    # A warm-up before the first render() compiles the pipelines that the game's RenderPipeline draws.
+    add_test(NAME native_engine_player_warm_post_pipelines
+        COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-warm-post-pipelines.mjs
+            $<TARGET_FILE:tn-native-engine-player-v8>)
+    set_tests_properties(native_engine_player_warm_post_pipelines PROPERTIES LABELS "native-engine")
     # Canvas2D exists only when Skia is staged (download-deps --only skia); without it the player answers null by design.
     if(TARGET skia::skia)
         # A game's 2D canvas draws into a CanvasTexture (Midway's gun steel was flat near-white without it).

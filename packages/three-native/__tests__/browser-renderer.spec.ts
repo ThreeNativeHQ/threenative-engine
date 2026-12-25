@@ -1251,6 +1251,36 @@ describe("the Wasm engine's environment preparation", () => {
     expect(render).not.toHaveBeenCalled();
   });
 
+  it("gives the page a turn between the scene's parts while it builds their shaders", async () => {
+    // One compile of the whole scene held the page for 1.0 s, and a menu click waited for it.
+    const { Renderer, canvas, scene, camera, module, classes } = host(() => 0);
+    const engine = module as unknown as Record<string, unknown>;
+    const parts = Array.from({ length: 6 }, () => new (classes.Scene as new () => object)());
+    Object.defineProperty(scene, "children", { value: parts });
+    let compiles = 0;
+    let turnAt = 0;
+    engine._tnw_web_prepare_environment = () => 1;
+    engine._tnw_web_compile_status = () => 1;
+    engine._tnw_web_compile_async = () => {
+      if (compiles++ === 0)
+        setTimeout(() => {
+          turnAt = compiles;
+        }, 0);
+      const until = performance.now() + 12;
+      while (performance.now() < until);
+      return 7;
+    };
+    const renderer = new Renderer({ canvas }) as {
+      init(): Promise<unknown>;
+      prepareEnvironmentAsync(scene: unknown, camera: unknown): Promise<boolean>;
+    };
+    await renderer.init();
+    expect(await renderer.prepareEnvironmentAsync(scene, camera)).toBe(true);
+    expect(compiles).toBe(parts.length + 1); // each part, then the scene for what no part holds
+    expect(turnAt).toBeGreaterThan(0);
+    expect(turnAt).toBeLessThan(compiles); // the page's timer ran while parts were still waiting
+  });
+
   it("never presents its final bake frame", async () => {
     // The bake reached the canvas through render(), so its last draw was the first picture the browser
     // presented: bright, without the next frame's cast shadows, held 0.7-1.6 s (VSM and plain shadow).

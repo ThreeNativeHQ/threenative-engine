@@ -76,11 +76,10 @@ bool attachDesktopUiOverlay(const std::string& uiRoot);
 
 /**
  * The game window a desktop overlay attaches to and measures: the legacy host's window module and
- * the native-engine player (PRD-554) each name their own, so this seam links without either.
+ * the native-engine player (PRD-554) each name their own, so this seam links without either. On Linux
+ * it also routes the window's keys: the page has them while it holds the keyboard, the game otherwise.
  */
 void setUiOverlayWindow(SDL_Window* window);
-/** Releases the keys the UI owns when an overlay detaches; the host that routes keys installs it. */
-void setUiOverlayKeyboardReset(void (*reset)());
 /** Applies a page's `tn:hit-regions` frame (true), or returns false for any other frame. */
 bool applyUiHitRegionsFrame(const std::string& frame);
 /** Applies a page's `tn:fullscreen` frame to the game window (true), or returns false for any other frame. */
