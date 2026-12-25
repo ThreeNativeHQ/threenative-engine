@@ -3904,6 +3904,34 @@ void mainPassRecordsChangedBlocks() {
         CHECK(!whole.pixels.empty() && moved[f].pixels == whole.pixels);
         CHECK(moved[f].draws == whole.draws && moved[f].triangles == whole.triangles);
     }
+    // The draws after the viewport copy (from the first one that samples the frame behind it) follow the same rule, and a
+    // change before the copy leaves them alone.
+    std::vector<DrawItem> soft = items;
+    shader::MaterialNodes behind;
+    behind.colorNode = shader::graph::vec4({shader::graph::viewportDepth(shader::graph::screenUV()), shader::graph::float_(0.5),
+                                            shader::graph::float_(0.25), shader::graph::float_(0.5)});
+    std::array<shader::StandardMaterial, 80> softMaterials = materials;
+    for (std::size_t i = 0; i < soft.size(); ++i) {
+        soft[i].material = &softMaterials[i];
+        if (i < 40) continue;
+        soft[i].transparent = true;
+        soft[i].nodes = &behind;
+    }
+    std::vector<DrawItem> softChanged = soft, solidChanged = soft;
+    softChanged[75].positions = &wide->positions; softChanged[75].indices = &wide->indices;
+    solidChanged[5].positions = &wide->positions; solidChanged[5].indices = &wide->indices;
+    const std::vector<const std::vector<DrawItem>*> drifting = {&soft, &softChanged, &soft, &softChanged, &soft, &soft, &soft, &solidChanged};
+    const auto drifted = run(drifting);
+    const uint32_t softBundles[] = {4, 1, 0, 0, 0, 1, 0, 1}, softRecorded[] = {80, 8, 8, 8, 8, 8, 0, 32};
+    for (std::size_t f = 0; f < drifting.size(); ++f) {
+        const Seen whole = run({drifting[f]}).back();
+        std::printf("after the copy, frame %zu: bundles %u, recorded %u, draws %u/%u\n", f, drifted[f].bundles, drifted[f].recorded,
+                    drifted[f].draws, whole.draws);
+        CHECK(drifted[f].bundles == softBundles[f] && drifted[f].recorded == softRecorded[f]);
+        CHECK(!whole.pixels.empty() && drifted[f].pixels == whole.pixels);
+        CHECK(drifted[f].draws == whole.draws && drifted[f].triangles == whole.triangles);
+    }
+    CHECK(drifted[1].pixels != drifted[0].pixels && drifted[0].pixels != seen[0].pixels);
 }
 
 // PRD-754: two exactly coplanar quads, where three's order (equal depth, then id) and a state order (material first)

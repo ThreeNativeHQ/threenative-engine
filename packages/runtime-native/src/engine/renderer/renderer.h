@@ -1828,11 +1828,11 @@ private:
         std::vector<uint32_t> rows;  // a main block without a bundle: the draws this frame's pass encodes itself
     };
     std::vector<ShadowBundle> shadowBundles_;
-    /** The main pass without retained rows, up to its viewport copy: its depth-only rows and its draws, each in blocks
-     *  that replay while their own rows hold. `mainBundle_` is null then. A block that changes frame after frame (depth
+    /** The main pass without retained rows: its depth-only rows and its draws, then the same two for the draws after its
+     *  viewport copy, each in blocks that replay while their own rows hold. `mainBundle_` and `viewportBundle_` are null then. A block that changes frame after frame (depth
      *  order under a moving camera) goes straight into the pass: a bundle has no destroy(), so on the web thousands of
      *  one-frame bundles waited for the garbage collector and were freed at once, a stall of 50 to 240 ms. */
-    std::array<std::vector<ShadowBundle>, 2> mainBlocks_;
+    std::array<std::vector<ShadowBundle>, 4> mainBlocks_;
     bool mainOpen_ = false;  // a block has no bundle, so an unchanged frame still visits the blocks
     std::vector<WGPURenderBundle> mainExecute_;
     void dropMainBlocks();
