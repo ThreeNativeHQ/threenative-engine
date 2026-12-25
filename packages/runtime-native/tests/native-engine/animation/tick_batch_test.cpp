@@ -234,6 +234,8 @@ void game_rate_kept() {
 // A crowd whose clip times the game owns: one call must leave what one update and one walk per rig leave.
 void pose_mixers() {
     JobPool::resetShared(3);
+    // A web build without `-pthread` has no workers: the same poses, one after the other, and no pool to report.
+    const bool pooled = JobPool::shared().workers() > 0;
     struct Man {
         std::shared_ptr<Object3D> root = std::make_shared<Object3D>(), hip = std::make_shared<Object3D>(),
                                   foot = std::make_shared<Object3D>();
@@ -261,7 +263,7 @@ void pose_mixers() {
             single[i]->action->time = batched[i]->action->time = std::fmod(0.013 * double(i) + 0.037 * frame, 1.0);
         for (const auto& man : single) { man->mixer->update(0); man->root->updateMatrixWorld(true); }
         const uint64_t before = Object3D::matrixEvaluations();
-        CHECK(poseMixers(mixers, 0));
+        CHECK(poseMixers(mixers, 0) == pooled);
         CHECK(Object3D::matrixEvaluations() - before == 64 * 3);
         for (std::size_t i = 0; i < single.size(); i++) CHECK(single[i]->feet() == batched[i]->feet());
     }
@@ -276,7 +278,7 @@ void pose_mixers() {
             static_cast<std::vector<const AnimationAction*>*>(context)->push_back(event.action);
         }, &finished);
     }
-    CHECK(poseMixers(mixers, 5));
+    CHECK(poseMixers(mixers, 5) == pooled);
     CHECK(finished.size() == batched.size());
     for (std::size_t i = 0; i < finished.size(); i++) CHECK(finished[i] == batched[i]->action);
 
@@ -288,7 +290,7 @@ void pose_mixers() {
     CHECK(!poseMixers(twice, 0.1));
     CHECK(std::abs(shared[0]->mixer->time - 0.2) < 1e-12 && std::abs(shared[1]->mixer->time - 0.1) < 1e-12);
     twice.pop_back();
-    CHECK(poseMixers(twice, 0));
+    CHECK(poseMixers(twice, 0) == pooled);
     shared[0]->foot->add(*shared[1]->root);
     CHECK(!poseMixers(twice, 0));
     CHECK(std::abs(shared[1]->root->matrixWorld.elements[12] - (shared[0]->feet()[12] + 1)) < 1e-9);
@@ -301,6 +303,7 @@ void pose_mixers() {
 // banks to the last bit, over rigs that hold, loop, finish and change rate.
 void tick_batch_parallel() {
     JobPool::resetShared(3);
+    const bool pooled = JobPool::shared().workers() > 0;  // none in a web build without `-pthread`
     constexpr int kRigs = 40;
     const auto crowd = [] {
         std::vector<std::unique_ptr<Rig>> rigs;
@@ -331,7 +334,7 @@ void tick_batch_parallel() {
             expected.push_back(one[0]);
             ticks.push_back(tick);
         }
-        CHECK(batch.run(ticks, all));
+        CHECK(batch.run(ticks, all) == pooled);
         for (int i = 0; i < kRigs; i++) {
             const AnimationMixer &a = *single[i]->mixer, &b = *batched[i]->mixer;
             CHECK(all[i].finished == expected[i].finished && all[i].changed == expected[i].changed &&
@@ -352,7 +355,7 @@ void tick_batch_parallel() {
     ticks.push_back(ticks.front());
     CHECK(!batch.run(ticks, all));
     ticks.pop_back();
-    CHECK(batch.run(ticks, all));
+    CHECK(batch.run(ticks, all) == pooled);
     batched[0]->body->add(*batched[1]->root);
     CHECK(!batch.run(ticks, all));
     JobPool::resetShared(JobPool::defaultWorkers());
