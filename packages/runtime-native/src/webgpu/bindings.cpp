@@ -230,6 +230,7 @@ static bool acquireMappedUploadStagingBlock(BindingsState* state) {
         wgpuDevicePoll(state->device, false, nullptr);
         if (mapData.completed) break;
 #endif
+        ++staging.mapSleeps;
         std::this_thread::sleep_for(std::chrono::microseconds(50));
         polls++;
     }
@@ -302,6 +303,7 @@ void flushUploadStaging(BindingsState* state) {
         return;
     }
 
+    ++staging.flushes;
     staging.retired.push_back(staging.current);
     staging.current = {};
     staging.pendingCopies.clear();

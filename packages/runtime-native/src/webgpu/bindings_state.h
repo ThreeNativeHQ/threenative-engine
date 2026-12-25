@@ -294,6 +294,8 @@ struct UploadStaging {
     std::vector<UploadStagingBlock> ready;       // completed, reusable, always unmapped
     std::vector<UploadStagingCopy> pendingCopies; // batched, not yet submitted
     bool disabled = false;                       // set when staging cannot allocate; go direct
+    uint64_t flushes = 0;                        // batches submitted (contract observation)
+    uint64_t mapSleeps = 0;                      // sleeps while a block was mapping
 };
 #endif
 
@@ -474,6 +476,7 @@ struct FrameProfiling {
     uint64_t frameOpStreamReplayCrossings = 0;
     uint64_t frameOpStreamDirectCommandCalls = 0;
     uint64_t frameOpStreamLastOpCount = 0;
+    uint64_t frameOpStreamClockReads = 0;  // clock reads made by frame replays
     bool captureFrameOpStreamTrace = false;
     std::vector<std::string> frameOpStreamLastOrder;
     // Test-only observer. Production leaves it null; malformed replay tests use it to prove a

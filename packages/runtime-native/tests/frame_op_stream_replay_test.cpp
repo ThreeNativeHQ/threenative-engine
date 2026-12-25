@@ -2,6 +2,13 @@
 #include "mystral/webgpu/bindings.h"
 
 #include "../src/webgpu/bindings_state.h"
+#if defined(MYSTRAL_WEBGPU_WGPU)
+#if __has_include(<webgpu/wgpu.h>)
+#include <webgpu/wgpu.h>
+#else
+#include <wgpu/wgpu.h>
+#endif
+#endif
 
 #include <iostream>
 #include <fstream>
@@ -1111,6 +1118,82 @@ void runWriteBufferContract(bool direct, const char* proofBundle) {
     }
 }
 
+#if defined(MYSTRAL_WEBGPU_WGPU) && TN_WEBGPU_UPLOAD_STAGING
+// The cost of one upload frame: batches flushed, sleeps waiting for a block, and clock reads per record. The bytes are read back, so fewer flushes cannot lose a write.
+void runUploadCostContract() {
+    mystral::RuntimeConfig config;
+    config.width = 1;
+    config.height = 1;
+    config.noSdl = true;
+    const auto runtime = mystral::Runtime::create(config);
+    if (!runtime || !runtime->getWebGPUBindingsState()) {
+        expect(false, "headless runtime for the upload cost contract");
+        return;
+    }
+    auto* state = static_cast<mystral::webgpu::BindingsState*>(runtime->getWebGPUBindingsState());
+    auto* engine = state->engine;
+    expect(engine->evalScript(R"JS((async () => {
+      const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+      const buffer = device.createBuffer({size: 32, usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST});
+      const read = device.createBuffer({size: 256 + 32, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ});
+      const texture = device.createTexture({size: [1, 1], format: "rgba8unorm",
+        usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC});
+      globalThis.__tnUploadFrame = () => requestAnimationFrame(() => {
+        for (let i = 0; i < 8; ++i) {
+          device.queue.writeBuffer(buffer, i * 4, new Uint32Array([i + 1]));
+          device.queue.writeTexture({texture}, new Uint8Array([i, 2, 3, 4]), {bytesPerRow: 4}, [1, 1]);
+        }
+        const encoder = device.createCommandEncoder();
+        encoder.copyTextureToBuffer({texture}, {buffer: read, bytesPerRow: 256}, [1, 1]);
+        encoder.copyBufferToBuffer(buffer, 0, read, 256, 32);
+        device.queue.submit([encoder.finish()]);
+        globalThis.__tnUploadFrameRan = true;
+      });
+      globalThis.__tnReadUploads = async () => {
+        await read.mapAsync(GPUMapMode.READ);
+        const bytes = read.getMappedRange();
+        globalThis.__tnUploads = JSON.stringify([Array.from(new Uint8Array(bytes, 0, 4)),
+          Array.from(new Uint32Array(bytes, 256, 8))]);
+        read.unmap();
+        globalThis.__tnUploadsRead = true;
+      };
+      globalThis.__tnUploadSetup = true;
+    })())JS", "tn-upload-cost.js"), "upload cost setup");
+    awaitFlag(runtime.get(), engine, "__tnUploadSetup");
+    auto& staging = state->registries.uploadStaging;
+    const auto runFrame = [&](const char* start, const char* flag) {
+        engine->evalScript(start, "tn-upload-frame.js");
+        awaitFlag(runtime.get(), engine, flag);
+        // Let the queue finish, so every retired block is back before the next frame.
+        for (int pump = 0; pump < 200; ++pump) {
+            runtime->pollEvents();
+            wgpuDevicePoll(state->device, true, nullptr);
+        }
+    };
+    runFrame("__tnUploadFrame()", "__tnUploadFrameRan");
+    const uint64_t flushes = staging.flushes;
+    const uint64_t sleeps = staging.mapSleeps;
+    const uint64_t clockReads = state->profiling.frameOpStreamClockReads;
+    engine->evalScript("__tnUploadFrameRan = false", "tn-upload-reset.js");
+    runFrame("__tnUploadFrame()", "__tnUploadFrameRan");
+    const uint64_t frameFlushes = staging.flushes - flushes;
+    const uint64_t frameSleeps = staging.mapSleeps - sleeps;
+    const uint64_t frameClockReads = state->profiling.frameOpStreamClockReads - clockReads;
+    const uint64_t frameOps = state->profiling.frameOpStreamLastOpCount;
+    std::cout << "[upload-cost] flushes=" << frameFlushes << " sleeps=" << frameSleeps
+              << " clockReads=" << frameClockReads << " ops=" << frameOps << std::endl;
+    expect(frameFlushes == 1, "texture writes do not end the buffer batch: " + std::to_string(frameFlushes));
+    expect(frameSleeps == 0, "a recycled block is used without a sleep: " + std::to_string(frameSleeps));
+    expect(frameClockReads > 0 && frameClockReads <= frameOps + 2,
+           "one clock read per record: " + std::to_string(frameClockReads));
+    engine->evalScript("__tnReadUploads()", "tn-upload-read.js");
+    awaitFlag(runtime.get(), engine, "__tnUploadsRead");
+    expect(engine->toString(engine->getGlobalProperty("__tnUploads")) ==
+               "[[7,2,3,4],[1,2,3,4,5,6,7,8]]",
+           "interleaved uploads landed: " + engine->toString(engine->getGlobalProperty("__tnUploads")));
+}
+#endif
+
 int main(int argc, char** argv) {
     if (argc > 1 && (std::string(argv[1]) == "write-buffer-direct" ||
                      std::string(argv[1]) == "write-buffer-stream")) {
@@ -1121,9 +1204,18 @@ int main(int argc, char** argv) {
         runWriteBufferContract(std::string(argv[1]) == "write-buffer-direct", argv[2]);
         return failures == 0 ? 0 : 1;
     }
+#if defined(MYSTRAL_WEBGPU_WGPU) && TN_WEBGPU_UPLOAD_STAGING
+    if (argc > 1 && std::string(argv[1]) == "upload-cost") {
+        runUploadCostContract();
+        return failures == 0 ? 0 : 1;
+    }
+#endif
     const bool disableStreamControl =
         argc > 1 && std::string(argv[1]) == "disabled-stream-control";
     runContract(disableStreamControl);
+#if defined(MYSTRAL_WEBGPU_WGPU) && TN_WEBGPU_UPLOAD_STAGING
+    if (!disableStreamControl) runUploadCostContract();
+#endif
     // Compiled frame plans run after the default contract, and only then: the recorder reads the
     // diagnostic override when the device is created, so a forced-plan runtime would change what the assertions
     // above are looking at.

@@ -292,7 +292,13 @@ static bool replayFrameRecords(BindingsState* state, const uint8_t* data, size_t
     uint32_t seen = 0;
     uint32_t replaySubmits = 0;
     std::vector<ReplayOpTiming> opTiming(kFrameOpCount);
-    const auto replayBegin = std::chrono::steady_clock::now();
+    uint64_t clockReads = 0;
+    const auto readClock = [&clockReads]() {
+        ++clockReads;
+        return std::chrono::steady_clock::now();
+    };
+    const auto replayBegin = readClock();
+    auto opBegin = replayBegin;
     while (r.cursor < declaredBytes && r.ok) {
         const size_t start = r.cursor;
         uint32_t opcode = 0;
@@ -320,7 +326,6 @@ static bool replayFrameRecords(BindingsState* state, const uint8_t* data, size_t
             state->profiling.frameOpStreamLastOrder.emplace_back(kFrameOpNames[opcode]);
         }
         seen += 1;
-        const auto opBegin = std::chrono::steady_clock::now();
 #if TN_ANDROID_JS_PROFILE
         const auto opProfileStart = beginProfiledBinding();
 #endif
@@ -1036,8 +1041,11 @@ static bool replayFrameRecords(BindingsState* state, const uint8_t* data, size_t
             default: break;
         }
 #endif
-        opTiming[opcode].ns += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                   std::chrono::steady_clock::now() - opBegin).count());
+        // One clock read per record: the end of this record is the start of the next.
+        const auto opEnd = readClock();
+        opTiming[opcode].ns += static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(opEnd - opBegin).count());
+        opBegin = opEnd;
         opTiming[opcode].count += 1;
         if (!r.ok) break;
         if (r.cursor > r.recordEnd) { fail("record length mismatch"); break; }
@@ -1050,8 +1058,8 @@ static bool replayFrameRecords(BindingsState* state, const uint8_t* data, size_t
     flushUploadStaging(state);
     state->profiling.frameOpStreamLastOpCount = seen;
     const uint64_t replayNs = static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - replayBegin)
-            .count());
+        std::chrono::duration_cast<std::chrono::nanoseconds>(readClock() - replayBegin).count());
+    state->profiling.frameOpStreamClockReads += clockReads;
     if (replayNs >= kSlowReplayNs)
         reportSlowReplay(replayNs, opTiming, kFrameOpNames, kFrameOpCount, seen);
     // Finished, unsubmitted buffers are valid discarded work; only recording objects remain open.
