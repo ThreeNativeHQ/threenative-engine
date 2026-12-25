@@ -150,13 +150,38 @@ describe("AutoBatch", () => {
     batch.settleNow();
     const walked = walks.mock.contexts.filter((root) => root === scene).length;
     walks.mockRestore();
-    expect(walked).toBe(0); // the snapshot's own walk is the one
+    expect(walked).toBe(1);
     expect(batch.census).toMatchObject({ meshes: 12, draws: 6 });
     const merged = scene.children.filter(isAutoBatchMerged) as Mesh[];
     const box = new Box3();
     for (const { geometry } of merged)
       box.union(new Box3().setFromBufferAttribute(geometry.getAttribute("position") as never));
     expect([...box.min.toArray(), ...box.max.toArray()]).toEqual([-0.5, 0, 99.5, 22.5, 1, 100.5]);
+  });
+
+  it("bakes meshes with fixed matrices where a moved scene puts them, and in the scene's present order", () => {
+    const scene = new Scene();
+    const meshes = town(4, scene);
+    for (const node of [scene, ...meshes]) {
+      node.updateMatrix();
+      node.matrixAutoUpdate = false;
+    }
+    scene.updateMatrixWorld(true);
+    scene.position.x = 10;
+    scene.updateMatrix();
+    const batch = new AutoBatch(scene, { report: () => undefined });
+    // Out and back in: it is the scene's last child now.
+    const [moved] = meshes as [Mesh];
+    scene.remove(moved);
+    scene.add(moved);
+    const order = [...new Set(scene.children.map((child) => (child as Mesh).material))];
+    batch.settleNow();
+    const merged = scene.children.filter(isAutoBatchMerged) as Mesh[];
+    expect(merged.map((mesh) => mesh.material)).toEqual(order);
+    const box = new Box3();
+    for (const { geometry } of merged)
+      box.union(new Box3().setFromBufferAttribute(geometry.getAttribute("position") as never));
+    expect([box.min.x, box.max.x]).toEqual([-0.5, 6.5]);
   });
 
   it("asks each geometry once for its attribute names, and leaves out one with a channel it would lose", () => {
