@@ -2649,6 +2649,13 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     add_executable(threenative-frame-op-stream-replay-test EXCLUDE_FROM_ALL
         tests/frame_op_stream_replay_test.cpp)
     target_link_libraries(threenative-frame-op-stream-replay-test PRIVATE mystral-runtime)
+    # The canvas reuse contract fails one encoder finish, which no valid input does.
+    if(MYSTRAL_USE_WGPU AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_options(threenative-frame-op-stream-replay-test PRIVATE
+            "LINKER:--wrap=wgpuCommandEncoderFinish")
+        target_compile_definitions(threenative-frame-op-stream-replay-test PRIVATE
+            TN_TEST_WRAP_ENCODER_FINISH=1)
+    endif()
     # The capture gate is self-contained on purpose: the ordering contract needs no display,
     # no GPU and no runtime to prove, so the test compiles the gate alone.
     add_executable(threenative-screenshot-capture-gate-test EXCLUDE_FROM_ALL

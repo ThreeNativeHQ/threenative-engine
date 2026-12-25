@@ -24,6 +24,18 @@ bool blitPresentationTexture(BindingsState* state, WGPUTextureView sourceView,
                              WGPUTextureView surfaceView);
 }  // namespace mystral::webgpu
 
+#if defined(TN_TEST_WRAP_ENCODER_FINISH)
+static bool failNextEncoderFinish = false;
+extern "C" WGPUCommandBuffer __real_wgpuCommandEncoderFinish(WGPUCommandEncoder,
+                                                             const WGPUCommandBufferDescriptor*);
+extern "C" WGPUCommandBuffer __wrap_wgpuCommandEncoderFinish(
+    WGPUCommandEncoder encoder, const WGPUCommandBufferDescriptor* descriptor) {
+    if (!failNextEncoderFinish) return __real_wgpuCommandEncoderFinish(encoder, descriptor);
+    failNextEncoderFinish = false;
+    return nullptr;
+}
+#endif
+
 namespace {
 
 int failures = 0;
@@ -1248,6 +1260,26 @@ void runCanvasReuseContract() {
     wgpuTextureRelease(next);
     wgpuTextureRelease(texture);
     wgpuBufferRelease(read);
+#if defined(TN_TEST_WRAP_ENCODER_FINISH)
+    // A frame whose encoder cannot finish submits nothing, so its texture was never cleared.
+    {
+        WGPUTexture unsubmitted = mystral::webgpu::getCurrentSwapchainTexture(state);
+        WGPUTextureView view = wgpuTextureCreateView(unsubmitted, nullptr);
+        presentation.currentViewSourceTexture = unsubmitted;
+        drawRed(view);
+        failNextEncoderFinish = true;
+        expect(!mystral::webgpu::blitPresentationTexture(state, view, targetView),
+               "a blit that cannot finish fails");
+        presentation.currentViewSourceTexture = nullptr;
+        const uint64_t before = presentation.linearTextureCreates;
+        WGPUTexture replaced = mystral::webgpu::getCurrentSwapchainTexture(state);
+        expect(presentation.linearTextureCreates == before + 1,
+               "a canvas texture that was not cleared is not handed out again");
+        wgpuTextureRelease(replaced);
+        wgpuTextureViewRelease(view);
+        wgpuTextureRelease(unsubmitted);
+    }
+#endif
     wgpuTextureViewRelease(targetView);
     wgpuTextureRelease(target);
     state->surface = nullptr;

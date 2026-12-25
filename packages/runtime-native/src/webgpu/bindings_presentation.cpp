@@ -293,9 +293,10 @@ static WGPUTexture acquireLinearPresentationTexture(BindingsState* state) {
 }
 
 // An empty pass that drops the pixels: the next read of the texture sees zeros, as a new one would.
-static void discardLinearPresentationTexture(BindingsState* state, WGPUCommandEncoder encoder) {
+// Returns whether the pass was recorded. The texture is reusable only once that pass is submitted.
+static bool discardLinearPresentationTexture(BindingsState* state, WGPUCommandEncoder encoder) {
     WGPUTextureView view = wgpuTextureCreateView(state->presentation.linearTexture, nullptr);
-    if (!view) return;
+    if (!view) return false;
     WGPURenderPassColorAttachment color = {};
     color.view = view;
     color.loadOp = WGPULoadOp_Clear;
@@ -308,9 +309,9 @@ static void discardLinearPresentationTexture(BindingsState* state, WGPUCommandEn
     if (pass) {
         wgpuRenderPassEncoderEnd(pass);
         wgpuRenderPassEncoderRelease(pass);
-        state->presentation.linearTextureDiscarded = true;
     }
     wgpuTextureViewRelease(view);
+    return pass != nullptr;
 }
 
 static bool ensureSrgbPresentationPipeline(BindingsState* state) {
@@ -464,10 +465,9 @@ bool blitPresentationTexture(BindingsState* state, WGPUTextureView sourceView,
     wgpuRenderPassEncoderDraw(renderPass, 3, 1, 0, 0);
     wgpuRenderPassEncoderEnd(renderPass);
     wgpuRenderPassEncoderRelease(renderPass);
-    if (state->presentation.linearTexture &&
-        state->presentation.currentViewSourceTexture == state->presentation.linearTexture) {
+    const bool discards = state->presentation.linearTexture &&
+        state->presentation.currentViewSourceTexture == state->presentation.linearTexture &&
         discardLinearPresentationTexture(state, encoder);
-    }
 
     WGPUCommandBufferDescriptor commandBufferDescriptor = {};
     WGPUCommandBuffer commandBuffer =
@@ -476,6 +476,7 @@ bool blitPresentationTexture(BindingsState* state, WGPUTextureView sourceView,
     if (encoded) {
         flushUploadStaging(state);
         wgpuQueueSubmit(state->queue, 1, &commandBuffer);
+        if (discards) state->presentation.linearTextureDiscarded = true;
     }
 
     if (commandBuffer) wgpuCommandBufferRelease(commandBuffer);
