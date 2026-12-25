@@ -218,6 +218,11 @@ export class Squad {
     }
     this.#separate(leader);
     for (const cargo of cargos) if (cargo.update(dt)) this.#deliver(cargo);
+    this.animate(dt, cargos);
+  }
+
+  /** Pose every follower, then ground the whole crowd in one batch. */
+  animate(dt: number, cargos: readonly Cargo[] = []): void {
     const grounded: IGroundSnapRequest[] = [];
     for (const follower of this.followers) {
       const load =
