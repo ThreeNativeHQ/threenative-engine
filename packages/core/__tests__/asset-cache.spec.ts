@@ -549,6 +549,27 @@ describe("asset cache", () => {
     expect(read.filter((body: ArrayBuffer) => body.byteLength === 4)).toHaveLength(2);
   });
 
+  it("should not evict a stored file of this release to make room for a missing one", async () => {
+    const storage = stubStorage(8);
+    const disk = await storage.open("threenative-assets");
+    seedEntry(disk, "last.bbbb.bin", 4);
+    seedEntry(disk, "late.cccc.bin", 4);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(new Uint8Array(4))),
+    );
+    const cache = createAssetCache({ concurrency: 1, retryDelaysMs: [0] });
+    cache.setManifest([
+      { bytes: 4, url: "first.aaaa.bin" },
+      { bytes: 4, url: "last.bbbb.bin" },
+      { bytes: 4, url: "late.cccc.bin" },
+    ]);
+    await cache.startFill();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(disk.store.has(fakeKey("last.bbbb.bin"))).toBe(true);
+    expect(disk.store.has(fakeKey("late.cccc.bin"))).toBe(true);
+  });
+
   it("should answer a Range read from the cached whole body with a 206 slice", async () => {
     stubStorage();
     const body = new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7]);
