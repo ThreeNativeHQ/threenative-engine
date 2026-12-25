@@ -207,6 +207,11 @@ if(TN_NODE_EXECUTABLE AND NOT TN_PS4)
         COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-item-writes.mjs
             $<TARGET_FILE:tn-native-engine-player-v8>)
     set_tests_properties(native_engine_player_item_writes PROPERTIES LABELS "native-engine")
+    # onFrameUpdate once in a frame, onRenderUpdate with its own camera, and the main camera last.
+    add_test(NAME native_engine_player_uniform_hooks
+        COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-uniform-hooks.mjs
+            $<TARGET_FILE:tn-native-engine-player-v8>)
+    set_tests_properties(native_engine_player_uniform_hooks PROPERTIES LABELS "native-engine")
     add_test(NAME native_engine_player_exports
         COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-exports.mjs
             $<TARGET_FILE:tn-native-engine-player-v8>)
