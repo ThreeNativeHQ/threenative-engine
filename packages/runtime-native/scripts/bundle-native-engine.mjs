@@ -7,7 +7,7 @@ import { readFile, mkdir, rm, writeFile, rename, unlink } from "node:fs/promises
 import { createRequire } from "node:module";
 import nodePath, { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { loadProject } from "./project-config.mjs";
+import { loadProject, loadProjectDefines } from "./project-config.mjs";
 
 const native = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repo = resolve(native, "../..");
@@ -200,8 +200,12 @@ export async function bundleNativeEngine({ entry, outfile, boot = true, define =
     gameName ??= initGame;
   }
   // React and its reconciler branch on `process.env.NODE_ENV`; the player has no `process` (Vite defines it
-  // on the desktop path, bundle.mjs). A caller's own define wins.
-  define = { "process.env.NODE_ENV": JSON.stringify(process.env.NODE_ENV ?? "production"), ...define };
+  // on the desktop path, bundle.mjs). The game's Vite config wins over it, and a caller's own define over both.
+  define = {
+    "process.env.NODE_ENV": JSON.stringify(process.env.NODE_ENV ?? "production"),
+    ...(project === undefined ? {} : await loadProjectDefines(project)),
+    ...define,
+  };
   let engineCommit;
   try {
     const git = (args) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();

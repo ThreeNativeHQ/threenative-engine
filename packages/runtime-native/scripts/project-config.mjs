@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -73,4 +74,26 @@ export async function loadProject(project) {
 /** The validated config alone. */
 export async function loadProjectConfig(project) {
   return (await loadProject(project)).config;
+}
+
+/**
+ * The `define` values of the game's own Vite config, which its web and Android builds apply.
+ * A project with no Vite or no Vite config has none.
+ */
+export async function loadProjectDefines(project) {
+  const root = resolve(project);
+  let vite;
+  try {
+    vite = createRequire(join(root, 'package.json')).resolve('vite');
+  } catch {
+    return {};
+  }
+  const { loadConfigFromFile } = await import(pathToFileURL(vite).href);
+  const loaded = await loadConfigFromFile({ command: 'build', mode: 'production' }, undefined, root);
+  return Object.fromEntries(
+    Object.entries(loaded?.config.define ?? {}).map(([name, value]) => [
+      name,
+      typeof value === 'string' ? value : JSON.stringify(value),
+    ]),
+  );
 }

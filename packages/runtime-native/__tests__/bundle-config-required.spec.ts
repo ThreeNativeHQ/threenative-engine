@@ -168,6 +168,33 @@ describe("bundleNativeEngine (engine player bundle of a project)", () => {
     expect(realm.__TN_GAME__).toBe("Named Fox");
   }, 60_000);
 
+  test("the game reads the define values of its own Vite config, as its web build does", async () => {
+    const root = await project('export default { app: { name: "Named Fox" } };\n');
+    await writeFile(
+      path.join(root, "vite.config.js"),
+      `export default ({ command, mode }) => ({ define: {
+        "import.meta.env.HAS_VOICES": JSON.stringify(command === "build" && mode === "production"),
+        __BUILD__: { number: 7 },
+      } });\n`,
+    );
+    const entry = await entryOf(root);
+    await writeFile(
+      entry,
+      "globalThis.seen = [import.meta.env.HAS_VOICES, import.meta.env.OTHER, __BUILD__.number];\nexport default { start: async () => {} };",
+    );
+    const outfile = path.join(root, "game.js");
+    await bundleNativeEngine({ entry, host: false, outfile, project: root });
+    const realm: Record<string, unknown> = {};
+    runInNewContext(
+      `var env = {};${(await readFile(outfile, "utf8"))
+        .match(/globalThis\.seen = \[[^\]]*\]/u)?.[0]
+        .replace(/define_import_meta_env_default\w*/gu, "env")
+        .replace(/define_BUILD_default\w*/gu, "({ number: 7 })")}`,
+      realm,
+    );
+    expect([...(realm.seen as unknown[])]).toEqual([true, undefined, 7]);
+  }, 60_000);
+
   test.each(invalidConfigs)(
     "the CLI (--assets) refuses %s",
     async (_name, config, code) => {
