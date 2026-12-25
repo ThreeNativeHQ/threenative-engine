@@ -1,6 +1,6 @@
 # C++ / JS↔Wasm optimization map
 
-Updated: 2026-12-24 19:45 -07:00. Audit base: `c8a7d69bd6`. Sole editor: the C++ bridge manager (`w4W:p1`).
+Updated: 2026-12-24 19:52 -07:00. Audit base: `c8a7d69bd6`. Sole editor: the C++ bridge manager (`w4W:p1`).
 
 **Goal:** profile and map first, then implement worthwhile quick wins, test, get an independent review, measure, repeat. Fewer JS lines or bridge calls are not acceptance. The Three.js API and the browser and native behavior stay intact.
 
@@ -16,6 +16,7 @@ Updated: 2026-12-24 19:45 -07:00. Audit base: `c8a7d69bd6`. Sole editor: the C++
 | --- | --- | --- | --- | --- | --- |
 | O3 | `posedBounds` uses the C++ envelope build | **independently reviewed**, web gate open | Manager, review by Astra | first quick win / low | `audit/cpp-bridge-opportunities`, `5ce51f1311`, no PR |
 | P1 | CPU profile of real kits on web and native | **profiling** | Manager | next / low | none |
+| X | Exhaustive survey of every engine subsystem and language boundary | **in progress**, no batch handed over yet | `cpp-bridge-full-map` | discovery only | `audit/cpp-bridge-full-map` |
 | O1 | Item writes (`setXYZ`, `setMatrixAt`, `setColorAt`) without one engine call each | **profiled, blocked on a native build** | Manager | high / medium | none |
 | O2 | Draw planning on the render thread | **blocked**: the Omaha owner edits the same files | Omaha lane | later / high | none |
 | O4 | `ShallowWaterField` step in C++ | **parked**: one example uses it | Manager | low / medium | none |
@@ -52,6 +53,16 @@ This is a one-time cost for each model that calls `posedBounds`. It is not a gai
 
 Behavior changes, all toward the correct answer: Points below a model no longer count as its feet. An unselected child of a skinned mesh stays out of the lowest point. A bone whose vertices all sit at its head keeps its sphere. A second mesh selection of one model is calibrated once at the pose of that call.
 
+## P1: CPU profiles of real kits
+
+- **Done, existing records (Astra):** one current profile covers a kit path, the Strata forest walk of 2026-12-15 on browser WebGPU. The five largest engine JS functions together take 2.2% of busy time. The largest, `CellPlacements.addPlacements` (`packages/core/src/world-cell-placements.ts`), takes 0.83% on 25 samples. PRD-882 owns that path.
+- **Lead for later:** `PositionalAudio.sync` (`packages/three-native/src/audio.ts`) took 1.24% of 11 s of Omaha play. It needs a kit that shows the same cost.
+- **Running:** new load and play profiles of shooter, collectathon, rts and open-world on the Debian laptop, with a Wasm pair built from this exact source (stamp `4210f5d994f4`).
+- [x] Wasm pair built from the audit source on the laptop.
+- [ ] Load profiles.
+- [ ] Play profiles.
+- [ ] Ranked list by self time.
+
 ## O1: item writes
 
 Source: `packages/runtime-native/src/engine/player/core-three.mjs`, `packages/runtime-native/src/engine/abi/bindings_geometry.cpp`, `packages/runtime-native/src/engine/abi/bindings_scene.cpp`. The web version shipped with PRD-860 (`packages/three-native/src/browser-attribute-sync.ts`).
@@ -73,8 +84,11 @@ Source: `packages/runtime-native/src/engine/player/core-three.mjs`, `packages/ru
 | Omaha menu, hitch, render bundle and startup work | Owned by the Omaha lanes. |
 | Bridge crossing count as a ranking | All crossings of the Omaha run cost about 0.4 s of 40 s (estimated from the measured cost of each call). CPU profiles rank the work instead. |
 
-## Helper
+## Helpers
 
-Astra 6.3, medium effort, `astra-bridge-map` (`w4W:p2`), branch `audit/cpp-bridge-astra`. It reviews and recommends. It does not edit this map or active code.
+Neither helper edits this map or active code.
+
+- Astra 6.3, medium effort, `astra-bridge-map` (`w4W:p2`), branch `audit/cpp-bridge-astra`: reviews each fix and ranks work by measured CPU time.
+- Opus 5.6, high effort, `cpp-bridge-full-map` (`w4W:p3`), branch `audit/cpp-bridge-full-map`: surveys every subsystem and hands over findings in batches.
 
 Raw proofs, receipts and the review text stay outside git in the campaign task folder (`proofs/`, `receipts/`, `astra/findings.md`).
