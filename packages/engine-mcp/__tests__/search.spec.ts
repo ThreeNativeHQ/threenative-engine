@@ -1254,7 +1254,8 @@ describe("threenative-engine-mcp", () => {
   });
 
   it("finds GroundSnap for a crowd that floats or is slow to ground", () => {
-    const first = (query: string) => searchCapabilities(query, workspaceManifest).results[0]?.symbol;
+    const first = (query: string) =>
+      searchCapabilities(query, workspaceManifest).results[0]?.symbol;
     expect(first("ground a horde of zombies")).toBe("GroundSnap");
     expect(first("keep an army of soldiers on the ground without a slow frame")).toBe("GroundSnap");
   });
