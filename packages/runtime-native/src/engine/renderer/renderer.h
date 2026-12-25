@@ -841,9 +841,10 @@ public:
      * steady UI costs one draw and no copy. A null `pixels` removes the overlay. With a GPU thread the upload
      * runs there from `pixels` itself, which must stay valid until that thread's next wait() (a UI overlay
      * frame is valid until the next uiOverlayFrame call, which the player makes only after that wait).
+     * `dirty` is what changed since the version `base`: only that is uploaded when `base` is what is shown now.
      */
     void setOverlay(const uint8_t* pixels, uint32_t width, uint32_t height, uint64_t version, uint32_t stride = 0,
-                    bool bgra = false);
+                    bool bgra = false, std::vector<GpuResources::TextureRect> dirty = {}, uint64_t base = 0);
     /** How many overlay frames setOverlay uploaded: a steady UI adds none. */
     uint64_t overlayUploads() const { return overlayUploads_; }
     /** Bytes of map pixels written from the CPU by this renderer and its siblings: level 0 only, the GPU builds the mips. */
@@ -1657,7 +1658,6 @@ private:
     /** A shared map texture's view went away: drop the groups bound to views, here and (by generation) in siblings. */
     void texturesChanged();
     bool overlayBgra_ = false;
-    std::vector<uint8_t> overlayRows_;  // a padded frame's rows, packed for the upload
     Handle presented_;  // readPresented's RGBA8 copy of the presented frame
     WGPUTextureView presentedView_ = nullptr;
     uint32_t presentedWidth_ = 0, presentedHeight_ = 0;

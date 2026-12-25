@@ -125,6 +125,64 @@ const PACE_MARGIN: Duration = Duration::from_millis(8);
 /// Attach waits this long for the web thread to say whether it came up.
 const READY_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// A rectangle of the picture in pixels.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Which 64 x 64 tiles of a picture changed. A HUD changes a few small places far from each other, so
+/// one rectangle around them would be the whole screen.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Tiles {
+    columns: usize,
+    rows: usize,
+    set: Vec<bool>,
+}
+
+impl Tiles {
+    const SIDE: usize = 64;
+
+    fn new(width: usize, height: usize, set: bool) -> Self {
+        let (columns, rows) = (width.div_ceil(Self::SIDE), height.div_ceil(Self::SIDE));
+        Self { columns, rows, set: vec![set; columns * rows] }
+    }
+
+    fn any(&self) -> bool {
+        self.set.contains(&true)
+    }
+
+    fn add(&mut self, other: &Self) {
+        debug_assert_eq!((self.columns, self.rows), (other.columns, other.rows));
+        for (tile, more) in self.set.iter_mut().zip(&other.set) {
+            *tile |= more;
+        }
+    }
+
+    /// The changed tiles as rectangles inside `width` x `height`: neighbors in a row of tiles are one.
+    fn rects(&self, width: usize, height: usize) -> Vec<Rect> {
+        let mut rects = Vec::new();
+        for (row, tiles) in self.set.chunks_exact(self.columns.max(1)).enumerate() {
+            let mut column = 0;
+            while let Some(start) = tiles[column..].iter().position(|set| *set).map(|at| at + column) {
+                column = tiles[start..].iter().position(|set| !*set).map_or(self.columns, |at| at + start);
+                let (x, y) = (start * Self::SIDE, row * Self::SIDE);
+                rects.push(Rect {
+                    x: x as u32,
+                    y: y as u32,
+                    width: ((column * Self::SIDE).min(width) - x) as u32,
+                    height: ((y + Self::SIDE).min(height) - y) as u32,
+                });
+            }
+        }
+        rects
+    }
+}
+
 /// One completed web-view frame, shared between the web thread and the game thread.
 ///
 /// The pixels are behind an `Arc` so publishing never copies: the web thread compares the buffer it
@@ -135,6 +193,9 @@ struct Frame {
     height: u32,
     stride: u32,
     counter: u64,
+    /// What changed since the frame `base`, so the game copies only that to the graphics card.
+    dirty: Tiles,
+    base: u64,
     published_at: Instant,
 }
 
@@ -154,7 +215,7 @@ static EPOCH: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::n
 #[derive(Default)]
 pub struct Mailbox {
     state: Mutex<MailboxState>,
-    held: Mutex<Option<Frame>>,
+    held: Mutex<(Option<Frame>, Vec<Rect>)>,
     /// When the game last took a frame, and how long its frames take (moving average), in
     /// microseconds since `EPOCH`. Zero until the game has taken two. The web thread paces its
     /// captures against these: a frame it makes sooner than the game takes one is overwritten
@@ -178,11 +239,26 @@ pub struct FrameView {
     pub height: u32,
     pub stride: u32,
     pub counter: u64,
+    /// What changed since the frame `base`. It lives as long as `pixels`.
+    pub dirty: *const Rect,
+    pub dirty_count: usize,
+    pub base: u64,
 }
 
 impl Mailbox {
-    fn publish(&self, pixels: Arc<Vec<u8>>, width: u32, height: u32, stride: u32) {
+    /// `dirty` is what changed since the frame published before this one.
+    fn publish(&self, pixels: Arc<Vec<u8>>, width: u32, height: u32, stride: u32, mut dirty: Tiles) {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        // A frame the game never took leaves its own change to this one.
+        let base = match state.pending.take() {
+            Some(missed) => {
+                if (missed.width, missed.height) == (width, height) {
+                    dirty.add(&missed.dirty);
+                }
+                missed.base
+            }
+            None => state.published,
+        };
         state.published += 1;
         state.pending = Some(Frame {
             pixels,
@@ -190,6 +266,8 @@ impl Mailbox {
             height,
             stride,
             counter: state.published,
+            dirty,
+            base,
             published_at: Instant::now(),
         });
         self.counter.store(state.published, Ordering::Release);
@@ -232,21 +310,25 @@ impl Mailbox {
         {
             self.taken.fetch_add(1, Ordering::Relaxed);
             self.age_us.store(pending.published_at.elapsed().as_micros() as u64, Ordering::Relaxed);
-            *held = Some(pending);
+            held.1 = pending.dirty.rects(pending.width as usize, pending.height as usize);
+            held.0 = Some(pending);
         }
-        held.as_ref().map(|frame| FrameView {
+        held.0.as_ref().map(|frame| FrameView {
             pixels: frame.pixels.as_ptr(),
             length: frame.pixels.len(),
             width: frame.width,
             height: frame.height,
             stride: frame.stride,
             counter: frame.counter,
+            dirty: held.1.as_ptr(),
+            dirty_count: held.1.len(),
+            base: frame.base,
         })
     }
 
     /// Drop the retained frame. Detach only; the game does not release between frames.
     pub fn release(&self) {
-        *self.held.lock().unwrap_or_else(|error| error.into_inner()) = None;
+        self.held.lock().unwrap_or_else(|error| error.into_inner()).0 = None;
     }
 }
 
@@ -281,10 +363,35 @@ pub struct Shared {
     /// Whether the page holds the keyboard: a focused input, textarea, select or the open list.
     /// Reported by the page on every focus change, read by the game loop before it forwards a key.
     keyboard_captured: AtomicBool,
+    /// The web thread already has a wake for the commands in the queue.
+    woken: AtomicBool,
+}
+
+thread_local! {
+    /// The web thread's driver, for a wake from another thread.
+    static DRIVER: RefCell<std::rc::Weak<RefCell<Driver>>> = const { RefCell::new(std::rc::Weak::new()) };
 }
 
 impl Shared {
-    pub fn push_command(&self, command: Command) {
+    /// Queue a command, and wake the web thread for it. Its timer alone let a state of the game wait up
+    /// to `SERVICE_INTERVAL` before the page heard of it, half a picture at 60 Hz.
+    pub fn send(self: &Arc<Self>, command: Command) {
+        self.push_command(command);
+        if self.woken.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let shared = Arc::clone(self);
+        gtk::glib::source::idle_add_full(gtk::glib::Priority::DEFAULT, move || {
+            shared.woken.store(false, Ordering::Release);
+            let driver = DRIVER.with(|driver| driver.borrow().upgrade());
+            if let Some(driver) = driver {
+                Driver::service(&driver);
+            }
+            gtk::glib::ControlFlow::Break
+        });
+    }
+
+    fn push_command(&self, command: Command) {
         let mut queue = self
             .commands
             .lock()
@@ -346,7 +453,7 @@ pub struct Overlay {
 
 impl Overlay {
     pub fn detach(&mut self) {
-        self.shared.push_command(Command::Stop);
+        self.shared.send(Command::Stop);
         self.shared.frames.release();
         if let Some(thread) = self.thread.take() {
             // Bounded: the web thread sees `Stop` on its next service tick. Joining rather than
@@ -541,6 +648,8 @@ fn web_thread(
         height,
         compositor,
     )));
+
+    DRIVER.with(|slot| *slot.borrow_mut() = Rc::downgrade(&driver));
 
     // The compositor capture reads the view when WebKit commits a frame. A frame committed while the
     // driver is mid-service cannot be read, and its pixels do not come again: ask for a whole one.
@@ -1079,8 +1188,9 @@ struct Driver {
     last_report: Instant,
     /// The bytes published last, kept so an unchanged frame is not published at all.
     previous: Option<Arc<Vec<u8>>>,
-    /// Buffers to write the next snapshot into, so a static HUD is not an allocation per tick.
-    pool: Vec<Vec<u8>>,
+    /// Buffers to write the next picture into. The game reads the one it took last until it takes
+    /// another, so a few go round: a new one for each picture was 8 MB to fault in and to free.
+    pool: BufferPool,
     /// Force one full invalidation before the next snapshot.
     ///
     /// Only the first request after create, and the first after a resize: at those points the page
@@ -1136,7 +1246,7 @@ impl Driver {
             last_copy: Duration::ZERO,
             last_report: Instant::now(),
             previous: None,
-            pool: Vec::new(),
+            pool: BufferPool::default(),
             force_draw: true,
             compositor,
             misses: 0,
@@ -1456,31 +1566,26 @@ impl Driver {
     }
 
     /// Publish what a capture read, or back off when it read nothing usable.
-    fn settle(&mut self, read: Option<(u32, u32, u32, Vec<u8>, bool)>, now: Instant) {
-        let Some((width, height, stride, buffer, unchanged)) = read else {
+    fn settle(&mut self, read: Option<Picture>, now: Instant) {
+        let Some(Picture { width, height, stride, pixels, dirty }) = read else {
             // A snapshot that failed or came back in a shape we cannot upload: try again, but not
             // in a tight loop, so a permanently broken web view cannot spin a core.
             self.cadence.settled(now, false);
             self.trace_settled(now, false);
             return;
         };
-        if unchanged {
-            self.pool.push(buffer);
-        } else {
-            let published = Arc::new(buffer);
-            self.shared
-                .frames
-                .publish(Arc::clone(&published), width, height, stride);
-            if let Some(previous) = self.previous.replace(published) {
-                // Only recyclable when nobody else is holding it: the mailbox keeps its own
-                // reference to whatever it published, and the game holds one across a frame.
-                if let Ok(recycled) = Arc::try_unwrap(previous) {
-                    self.pool.push(recycled);
-                }
+        let changed = dirty.any();
+        if changed {
+            self.pool.changed(&dirty);
+            if let Some(previous) = self.previous.replace(Arc::clone(&pixels)) {
+                self.pool.keep(previous, dirty.clone());
             }
+            self.shared.frames.publish(pixels, width, height, stride, dirty);
+        } else {
+            self.pool.keep(pixels, dirty);
         }
-        self.cadence.settled(now, !unchanged);
-        self.trace_settled(now, !unchanged);
+        self.cadence.settled(now, changed);
+        self.trace_settled(now, changed);
     }
 
     /// The decision this completion bought, in the durations the composite trace can be read against.
@@ -1507,7 +1612,7 @@ impl Driver {
     fn read(
         &mut self,
         result: Result<gtk::cairo::Surface, gtk::glib::Error>,
-    ) -> Option<(u32, u32, u32, Vec<u8>, bool)> {
+    ) -> Option<Picture> {
         let surface = result.ok()?;
         surface.flush();
         let mut image = gtk::cairo::ImageSurface::try_from(surface).ok()?;
@@ -1523,20 +1628,16 @@ impl Driver {
             return None;
         }
         let previous = self.previous.clone();
-        let mut buffer = self.pool.pop().unwrap_or_default();
+        let (mut pixels, _) = self.pool.take(width as usize, height as usize, stride as usize);
         let unchanged = copy_and_compare(
             &data[..length],
             stride as usize,
             previous.as_deref().map(Vec::as_slice),
-            &mut buffer,
+            Arc::get_mut(&mut pixels).expect("the pool hands out buffers nobody reads"),
         );
-        Some((
-            width as u32,
-            height as u32,
-            stride as u32,
-            buffer,
-            unchanged,
-        ))
+        let (width, height) = (width as u32, height as u32);
+        let dirty = Tiles::new(width as usize, height as usize, !unchanged);
+        Some(Picture { width, height, stride: stride as u32, pixels, dirty })
     }
 }
 
@@ -1551,7 +1652,7 @@ impl Driver {
     }
 
     /// Draw the view into the kept surface and copy it out, or `None` when the frame is partial.
-    fn read_view(&mut self) -> Option<(u32, u32, u32, Vec<u8>, bool)> {
+    fn read_view(&mut self) -> Option<Picture> {
         use gtk::cairo::{Context, Format, ImageSurface, Operator};
         let (width, height) = (self.view.allocated_width(), self.view.allocated_height());
         // A frame of the size before a resize completes nothing.
@@ -1576,22 +1677,71 @@ impl Driver {
         let stride = surface.stride();
         let length = stride as usize * height as usize;
         let data = surface.data().ok()?;
-        let previous = self.previous.clone();
-        let mut buffer = self.pool.pop().unwrap_or_default();
-        let unchanged = copy_composited(
+        let (width, height, stride) = (width as usize, height as usize, stride as usize);
+        let previous = self.previous.clone().filter(|previous| previous.len() == length);
+        let (mut pixels, stale) = self.pool.take(width, height, stride);
+        let dirty = copy_composited(
             &data[..length],
-            stride as usize,
-            width as usize,
+            stride,
+            width,
             previous.as_deref().map(Vec::as_slice),
-            &mut buffer,
+            &stale,
+            Arc::get_mut(&mut pixels).expect("the pool hands out buffers nobody reads"),
         );
         self.last_copy = copying.elapsed();
-        match unchanged {
-            Some(unchanged) => Some((width as u32, height as u32, stride as u32, buffer, unchanged)),
+        match dirty {
+            Some(dirty) => {
+                Some(Picture { width: width as u32, height: height as u32, stride: stride as u32, pixels, dirty })
+            }
             None => {
-                self.pool.push(buffer);
+                self.pool.keep(pixels, Tiles::new(width, height, true));
                 None
             }
+        }
+    }
+}
+
+/// What a capture read: the whole picture, and what of it differs from the one before.
+struct Picture {
+    width: u32,
+    height: u32,
+    stride: u32,
+    pixels: Arc<Vec<u8>>,
+    dirty: Tiles,
+}
+
+/// Picture buffers that go round, each with the part in which it is older than the newest picture.
+#[derive(Default)]
+struct BufferPool {
+    idle: Vec<(Arc<Vec<u8>>, Tiles)>,
+}
+
+impl BufferPool {
+    /// The page's newest, the one the game reads, the one in the mailbox, and one to write.
+    const LIMIT: usize = 4;
+
+    /// A buffer that nobody else reads, and where it is old: everywhere, for a new one.
+    fn take(&mut self, width: usize, height: usize, stride: usize) -> (Arc<Vec<u8>>, Tiles) {
+        let whole = Tiles::new(width, height, true);
+        self.idle.retain(|(pixels, stale)| pixels.len() == stride * height && stale.columns == whole.columns);
+        match self.idle.iter_mut().position(|(pixels, _)| Arc::get_mut(pixels).is_some()) {
+            Some(free) => self.idle.swap_remove(free),
+            None => (Arc::new(vec![0; stride * height]), whole),
+        }
+    }
+
+    /// The newest picture moved on in `dirty`, and every buffer kept here did not.
+    fn changed(&mut self, dirty: &Tiles) {
+        self.idle.retain(|(_, stale)| (stale.columns, stale.rows) == (dirty.columns, dirty.rows));
+        for (_, stale) in &mut self.idle {
+            stale.add(dirty);
+        }
+    }
+
+    /// Keep a buffer that is `stale` against the newest picture, also while the game still reads it.
+    fn keep(&mut self, pixels: Arc<Vec<u8>>, stale: Tiles) {
+        if self.idle.len() < Self::LIMIT {
+            self.idle.push((pixels, stale));
         }
     }
 }
@@ -1630,44 +1780,71 @@ fn copy_and_compare(
     unchanged
 }
 
-/// Merge a compositor frame over `previous` into `buffer`, or `None` when the frame is partial and
-/// there is no `previous` of its size to complete it.
+/// Merge a compositor frame over `previous` into `buffer` and say where the picture changed, or `None`
+/// when the frame is partial and there is no `previous` to complete it.
 ///
 /// `width` is in pixels and `row` is the stride in bytes. A zero pixel was not repainted, because the
 /// coverage plate (`COMPOSITOR_STYLE`) leaves a non-zero word on every pixel that was: it keeps the
 /// pixel of `previous`. The coverage word itself is written back as transparent, so what the game
-/// blends is the page. Equality against `previous` is decided in the same pass, as `copy_and_compare` does.
+/// blends is the page. `buffer` is an older picture that differs from `previous` only in the `stale`
+/// tiles: a page that repaints one marker costs a scan for it and a copy of it, not a full picture.
 fn copy_composited(
     data: &[u8],
     row: usize,
     width: usize,
     previous: Option<&[u8]>,
-    buffer: &mut Vec<u8>,
-) -> Option<bool> {
-    buffer.clear();
-    buffer.resize(data.len(), 0);
-    let previous = previous.filter(|previous| previous.len() == data.len());
-    let mut unchanged = previous.is_some();
-    let mut start = 0;
-    while start < data.len() {
-        let end = (start + row).min(data.len());
-        let used = (start + width * 4).min(end);
-        let kept = previous.map(|previous| &previous[start..end]);
-        let out = &mut buffer[start..end];
-        for (at, source) in (0..used - start).step_by(4).zip(data[start..used].chunks_exact(4)) {
-            let word = u32::from_ne_bytes([source[0], source[1], source[2], source[3]]);
-            out[at..at + 4].copy_from_slice(match word {
-                0 => &kept?[at..at + 4],
-                COVERAGE_PIXEL => &[0; 4],
-                _ => source,
-            });
+    stale: &Tiles,
+    buffer: &mut [u8],
+) -> Option<Tiles> {
+    let height = data.len() / row;
+    let Some(previous) = previous else {
+        for (source, out) in data.chunks_exact(row).zip(buffer.chunks_exact_mut(row)) {
+            for (source, out) in source[..width * 4].chunks_exact(4).zip(out.chunks_exact_mut(4)) {
+                match word(source) {
+                    0 => return None,
+                    COVERAGE_PIXEL => out.fill(0),
+                    _ => out.copy_from_slice(source),
+                }
+            }
         }
-        if unchanged && previous.is_some_and(|previous| out != &previous[start..end]) {
-            unchanged = false;
+        return Some(Tiles::new(width, height, true));
+    };
+    for rect in stale.rects(width, height) {
+        for y in rect.y as usize..(rect.y + rect.height) as usize {
+            let from = y * row + rect.x as usize * 4;
+            let to = from + rect.width as usize * 4;
+            buffer[from..to].copy_from_slice(&previous[from..to]);
         }
-        start = end;
     }
-    Some(unchanged)
+    let mut changed = Tiles::new(width, height, false);
+    for y in 0..height {
+        let line = y * row..y * row + width * 4;
+        let tiles = &mut changed.set[y / Tiles::SIDE * changed.columns..];
+        let parts = data[line.clone()].chunks(Tiles::SIDE * 4)
+            .zip(previous[line.clone()].chunks(Tiles::SIDE * 4))
+            .zip(buffer[line].chunks_mut(Tiles::SIDE * 4));
+        for (((source, kept), out), tile) in parts.zip(tiles) {
+            // Nothing repainted here, which is most of a HUD's frame.
+            if source.iter().fold(0, |sum, byte| sum | byte) == 0 {
+                continue;
+            }
+            // Without a branch for each pixel, so the compiler does several at once.
+            let mut differs = 0;
+            for ((source, kept), out) in source.chunks_exact(4).zip(kept.chunks_exact(4)).zip(out.chunks_exact_mut(4)) {
+                let (painted, old) = (word(source), word(kept));
+                let shown = if painted == COVERAGE_PIXEL { 0 } else { painted };
+                let new = if painted == 0 { old } else { shown };
+                differs |= new ^ old;
+                out.copy_from_slice(&new.to_ne_bytes());
+            }
+            *tile |= differs != 0;
+        }
+    }
+    Some(changed)
+}
+
+fn word(pixel: &[u8]) -> u32 {
+    u32::from_ne_bytes([pixel[0], pixel[1], pixel[2], pixel[3]])
 }
 
 /// Whether a capture started now lands just before the game takes its next frame.
@@ -1856,13 +2033,18 @@ send('loaded');
         values.iter().flat_map(|word| word.to_ne_bytes()).collect()
     }
 
+    /// Merge into a new buffer: what is shown, and whether anything changed.
+    fn merge(data: &[u8], row: usize, width: usize, previous: Option<&[u8]>) -> Option<(Vec<u8>, bool)> {
+        let mut buffer = vec![0; data.len()];
+        let whole = Tiles::new(width, data.len() / row, true);
+        copy_composited(data, row, width, previous, &whole, &mut buffer).map(|dirty| (buffer, dirty.any()))
+    }
+
     #[test]
     fn a_complete_compositor_frame_loses_the_coverage_pixel_and_keeps_the_page() {
         let page = 0x80_40_20_10u32;
         let data = words(&[COVERAGE_PIXEL, page, COVERAGE_PIXEL, 0xff_00_00_00]);
-        let mut buffer = Vec::new();
-        assert_eq!(copy_composited(&data, 8, 2, None, &mut buffer), Some(false));
-        assert_eq!(buffer, words(&[0, page, 0, 0xff_00_00_00]));
+        assert_eq!(merge(&data, 8, 2, None), Some((words(&[0, page, 0, 0xff_00_00_00]), true)));
     }
 
     #[test]
@@ -1870,38 +2052,93 @@ send('loaded');
         let (old, new) = (0x80_40_20_10u32, 0xff_01_02_03u32);
         // Repainted: pixel 1 has a new color, pixel 2 is now clear. Pixels 0 and 3 were not touched.
         let data = words(&[0, new, COVERAGE_PIXEL, 0]);
-        assert_eq!(copy_composited(&data, 8, 2, None, &mut Vec::new()), None, "nothing to keep from");
-        assert_eq!(copy_composited(&data, 8, 2, Some(&[0; 4]), &mut Vec::new()), None, "another size");
-        let mut buffer = Vec::new();
-        assert_eq!(copy_composited(&data, 8, 2, Some(&words(&[old; 4])), &mut buffer), Some(false));
-        assert_eq!(buffer, words(&[old, new, 0, old]));
-        let still = words(&[0; 4]);
-        assert_eq!(copy_composited(&still, 8, 2, Some(&words(&[old; 4])), &mut buffer), Some(true));
+        let previous = words(&[old; 4]);
+        assert_eq!(merge(&data, 8, 2, None), None, "nothing to keep from");
+        assert_eq!(merge(&data, 8, 2, Some(&previous)), Some((words(&[old, new, 0, old]), true)));
+        assert_eq!(merge(&words(&[0; 4]), 8, 2, Some(&previous)), Some((previous.clone(), false)));
     }
 
     #[test]
     fn a_compositor_frame_is_unchanged_only_against_the_same_page() {
         let data = words(&[COVERAGE_PIXEL, 0x80_40_20_10]);
-        let mut buffer = Vec::new();
-        copy_composited(&data, 8, 2, None, &mut buffer).unwrap();
-        let published = buffer.clone();
-        assert_eq!(copy_composited(&data, 8, 2, Some(&published), &mut buffer), Some(true));
-        let moved = words(&[COVERAGE_PIXEL, 0x80_40_20_11]);
-        assert_eq!(copy_composited(&moved, 8, 2, Some(&published), &mut buffer), Some(false));
-        assert_eq!(
-            copy_composited(&data, 8, 2, Some(&published[..4]), &mut buffer),
-            Some(false),
-            "a frame of another size is never unchanged"
-        );
+        let (published, _) = merge(&data, 8, 2, None).unwrap();
+        assert!(!merge(&data, 8, 2, Some(&published)).unwrap().1);
+        assert!(merge(&words(&[COVERAGE_PIXEL, 0x80_40_20_11]), 8, 2, Some(&published)).unwrap().1);
     }
 
     #[test]
     fn padding_after_the_last_pixel_of_a_row_is_not_a_hole() {
         // Two pixels of 4 bytes in a 12-byte stride: the last word is padding and may be zero.
         let data = words(&[COVERAGE_PIXEL, 0x80_40_20_10, 0, COVERAGE_PIXEL, 0xff_00_00_00, 0]);
-        let mut buffer = Vec::new();
-        assert_eq!(copy_composited(&data, 12, 2, None, &mut buffer), Some(false));
-        assert_eq!(&buffer[..8], &words(&[0, 0x80_40_20_10])[..]);
+        let (shown, changed) = merge(&data, 12, 2, None).unwrap();
+        assert!(changed);
+        assert_eq!(&shown[..8], &words(&[0, 0x80_40_20_10])[..]);
+    }
+
+    /// A 200 x 130 page, 4 x 3 tiles, on which only the pixels at `at` are painted.
+    fn painted(at: &[(usize, usize, u32)]) -> Vec<u8> {
+        let mut page = vec![0; 200 * 130 * 4];
+        for (x, y, color) in at {
+            page[(y * 200 + x) * 4..][..4].copy_from_slice(&color.to_ne_bytes());
+        }
+        page
+    }
+
+    #[test]
+    fn two_far_parts_of_a_hud_are_two_small_rectangles() {
+        let old = vec![0; 200 * 130 * 4];
+        let mut buffer = old.clone();
+        let nothing = Tiles::new(200, 130, false);
+        // Two neighbors in the first row of tiles, and the last pixel, whose tile the picture cuts off.
+        let data = painted(&[(63, 0, 7), (64, 63, 7), (199, 129, 7), (10, 100, COVERAGE_PIXEL)]);
+        let dirty = copy_composited(&data, 800, 200, Some(&old), &nothing, &mut buffer).unwrap();
+        assert_eq!(
+            dirty.rects(200, 130),
+            [Rect { x: 0, y: 0, width: 128, height: 64 }, Rect { x: 192, y: 128, width: 8, height: 2 }],
+            "a repaint that shows the same pixel is no change"
+        );
+        assert_eq!(buffer, painted(&[(63, 0, 7), (64, 63, 7), (199, 129, 7)]));
+    }
+
+    /// The driver's own round: each picture is written into a buffer that is some pictures old, while the
+    /// game holds one and the mailbox another. Every one must be whole, and no buffer is made after the first few.
+    #[test]
+    fn recycled_buffers_catch_up_with_the_pictures_they_missed() {
+        let (mut pool, mailbox) = (BufferPool::default(), Mailbox::default());
+        let (mut truth, mut shown) = (vec![0; 200 * 130 * 4], vec![0; 200 * 130 * 4]);
+        let mut previous = Arc::new(truth.clone());
+        let (mut buffers, mut version) = (std::collections::HashSet::new(), 0);
+        for step in 0..60usize {
+            let (x, y) = (step * 37 % 200, step * 53 % 130);
+            let data = painted(&[(x, y, step as u32 + 1)]);
+            truth[(y * 200 + x) * 4..][..4].copy_from_slice(&(step as u32 + 1).to_ne_bytes());
+            let (mut pixels, stale) = pool.take(200, 130, 800);
+            let dirty = copy_composited(&data, 800, 200, Some(&previous), &stale, Arc::get_mut(&mut pixels).unwrap()).unwrap();
+            assert!(*pixels == truth, "picture {step}");
+            buffers.insert(pixels.as_ptr());
+            pool.changed(&dirty);
+            pool.keep(std::mem::replace(&mut previous, Arc::clone(&pixels)), dirty.clone());
+            mailbox.publish(pixels, 200, 130, 800, dirty);
+            // The game takes two of three pictures, and copies only what it is told.
+            if step % 3 == 2 {
+                continue;
+            }
+            let view = mailbox.acquire().unwrap();
+            assert_eq!(view.base, version);
+            version = view.counter;
+            // SAFETY: `view` is what the mailbox holds until the next acquire.
+            let (rects, from) = unsafe {
+                (std::slice::from_raw_parts(view.dirty, view.dirty_count), std::slice::from_raw_parts(view.pixels, view.length))
+            };
+            for rect in rects {
+                for line in rect.y as usize..(rect.y + rect.height) as usize {
+                    let span = (line * 200 + rect.x as usize) * 4..(line * 200 + (rect.x + rect.width) as usize) * 4;
+                    shown[span.clone()].copy_from_slice(&from[span]);
+                }
+            }
+            assert!(shown == truth, "what the game shows at picture {step}");
+        }
+        assert!(buffers.len() <= BufferPool::LIMIT + 1, "{} buffers", buffers.len());
     }
 
     #[test]
@@ -2052,8 +2289,8 @@ send('loaded');
         let mailbox = Mailbox::default();
         assert_eq!(mailbox.published(), 0);
         assert!(mailbox.acquire().is_none());
-        mailbox.publish(Arc::new(vec![1, 2, 3, 4]), 1, 1, 4);
-        mailbox.publish(Arc::new(vec![5, 6, 7, 8]), 1, 1, 4);
+        mailbox.publish(Arc::new(vec![1, 2, 3, 4]), 1, 1, 4, Tiles::new(1, 1, true));
+        mailbox.publish(Arc::new(vec![5, 6, 7, 8]), 1, 1, 4, Tiles::new(1, 1, true));
         assert_eq!(mailbox.published(), 2, "every published frame is counted");
         let first = mailbox.acquire().expect("a frame is retained");
         assert_eq!(first.counter, 2, "latest wins");
@@ -2070,7 +2307,7 @@ send('loaded');
     #[test]
     fn a_frame_carries_its_own_geometry_and_not_the_requested_size() {
         let mailbox = Mailbox::default();
-        mailbox.publish(Arc::new(vec![0; 8 * 2 * 4]), 8, 2, 32);
+        mailbox.publish(Arc::new(vec![0; 8 * 2 * 4]), 8, 2, 32, Tiles::new(8, 2, true));
         let frame = mailbox.acquire().expect("a frame is retained");
         assert_eq!((frame.width, frame.height, frame.stride), (8, 2, 32));
     }
@@ -2090,7 +2327,7 @@ send('loaded');
             std::thread::spawn(move || {
                 let mut value = 0u8;
                 while !stop.load(Ordering::Acquire) {
-                    mailbox.publish(std::sync::Arc::new(vec![value; 4]), 1, 1, 4);
+                    mailbox.publish(std::sync::Arc::new(vec![value; 4]), 1, 1, 4, Tiles::new(1, 1, true));
                     value = value.wrapping_add(1);
                     std::thread::sleep(std::time::Duration::from_millis(5));
                 }

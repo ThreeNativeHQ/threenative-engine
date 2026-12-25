@@ -326,13 +326,21 @@ void borrowedTextureWrites() {
         std::vector<uint8_t> page(size_t(width) * height * 4);
         for (int picture = 0; picture < 40; ++picture) {
             for (size_t i = 0; i < page.size(); ++i) page[i] = uint8_t(i * 7 + i / 400 + size_t(picture));
-            CHECK(gpu.writeTexture(texture, page.data(), page.size(), true) == GpuStatus::Ok);
+            CHECK(gpu.writeTextureParts(texture, page.data(), width * 4) == GpuStatus::Ok);
             WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device.context.getDevice(), nullptr);
             const uint64_t serial = gpu.submit(wgpuCommandEncoderFinish(encoder, nullptr));
             wgpuCommandEncoderRelease(encoder);
             CHECK(pump(gpu, device.events, [&] { return gpu.completedSerial() >= serial; }));
             thread->wait();  // the page may change again
         }
+        // Two far parts of the next picture: they arrive, and nothing around them does.
+        const std::vector<uint8_t> next(page.size(), 9);
+        const uint64_t sent = gpu.texturePartBytes();
+        CHECK(gpu.writeTextureParts(texture, next.data(), width * 4, {{1, 2, 3, 4}, {width - 5, height - 1, 5, 1}}) == GpuStatus::Ok);
+        CHECK(gpu.texturePartBytes() == sent + (3 * 4 + 5) * 4);
+        for (uint32_t y = 2; y < 6; ++y) std::fill_n(page.begin() + (y * width + 1) * 4, 3 * 4, uint8_t(9));
+        std::fill_n(page.end() - 5 * 4, 5 * 4, uint8_t(9));
+        CHECK(gpu.writeTextureParts(texture, next.data(), width * 4, {{width - 4, 0, 5, 1}}) == GpuStatus::OutOfRange);
         std::vector<uint8_t> read;
         bool done = false;
         CHECK(gpu.readTexture(texture, [&](GpuStatus s, std::vector<uint8_t> out) {
