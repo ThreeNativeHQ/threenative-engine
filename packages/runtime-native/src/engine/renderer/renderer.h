@@ -799,7 +799,7 @@ public:
     std::vector<std::shared_ptr<PipelineCompilation>> compileAsync(std::span<const DrawItem> items,
         const CameraState& camera, const LightState& lights, WGPUTextureFormat outputFormat = WGPUTextureFormat_RGBA8Unorm,
         std::span<const DirtyPrimitive> dirtyPrimitives = {}, bool hasDirtyTracking = false,
-        uint64_t topologyVersion = 0);
+        uint64_t topologyVersion = 0, bool sendGeometry = false);
     /**
      * Frame-pumped PMREM (PRD-573): submits at most one retained full-quality packet of the single
      * in-flight environment preparation and reports whether every environment the frame samples is
@@ -1508,6 +1508,7 @@ private:
     // (a test, a capture) budgets no uploads, so its first frame never depends on CPU load.
     bool revealed_ = false;
     bool switchingPost_ = false;
+    bool sendsGeometry_ = false;  // inside compileAsync: the vertices travel while the pipelines compile
     bool precaching_ = false;  // inside compileAsync: a program built there is precache work, never a late draw
     std::uint64_t lateProgramBuilds_ = 0;
     std::shared_ptr<PipelineLayoutCache> layouts_;

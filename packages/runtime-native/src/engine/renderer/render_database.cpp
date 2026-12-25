@@ -2869,7 +2869,7 @@ const std::vector<DrawItem>& RenderDatabase::prepare(Object3D& scene, Camera& ca
 }
 
 std::vector<std::shared_ptr<PipelineCompilation>> RenderDatabase::compileAsync(Renderer& renderer,
-    Object3D& root, Camera& camera, Object3D* targetScene, WGPUTextureFormat outputFormat) {
+    Object3D& root, Camera& camera, Object3D* targetScene, WGPUTextureFormat outputFormat, bool sendGeometry) {
     LightState lights;
     gpuJoints_ = renderer.currentGpuJoints();
     gpuPreparing_ = true;
@@ -2883,7 +2883,7 @@ std::vector<std::shared_ptr<PipelineCompilation>> RenderDatabase::compileAsync(R
     state.matrixWorld = toArray(camera.matrixWorld);
     state.matrixWorldInverse = toArray(camera.matrixWorldInverse);
     state.projectionMatrix = toArray(camera.projectionMatrix);
-    auto compilations = renderer.compileAsync(items, state, lights, outputFormat, dirtyPrimitives_, true, topologyVersion_);
+    auto compilations = renderer.compileAsync(items, state, lights, outputFormat, dirtyPrimitives_, true, topologyVersion_, sendGeometry);
     if (!reflecting_) precacheReflections(renderer, root, camera, targetScene, compilations);
     return compilations;
 }
@@ -2969,7 +2969,8 @@ void RenderDatabase::precacheHidden(Renderer& renderer, Object3D& scene, Camera&
         hiddenQueue_.pop_back();
         if (!warming && emptiedSet(root)) continue;
         hiddenPrecached_.insert(root.id());
-        hiddenPrecache_->compileAsync(renderer, root, camera, &scene);
+        // Its pipelines only: an object that never shows must not hold graphics memory.
+        hiddenPrecache_->compileAsync(renderer, root, camera, &scene, WGPUTextureFormat_RGBA8Unorm, false);
         if (Object3D::hierarchyVersion() != version) return;  // a callback edited the scene: scan again
     } while (!hiddenQueue_.empty() && std::chrono::duration<double, std::milli>(Clock::now() - start).count() <= 2.0);
 }

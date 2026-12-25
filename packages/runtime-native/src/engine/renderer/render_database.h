@@ -57,7 +57,8 @@ class RenderDatabase {
                     std::array<double, 2>* cpuMs = nullptr);
 
     std::vector<std::shared_ptr<PipelineCompilation>> compileAsync(Renderer& renderer, Object3D& root,
-        Camera& camera, Object3D* targetScene = nullptr, WGPUTextureFormat outputFormat = WGPUTextureFormat_RGBA8Unorm);
+        Camera& camera, Object3D* targetScene = nullptr, WGPUTextureFormat outputFormat = WGPUTextureFormat_RGBA8Unorm,
+        bool sendGeometry = true);
 
     /** Startup warm-up's PMREM step: advances the bake render() would gate on, draws nothing; true once every environment the scene samples is baked. */
     bool prepareEnvironments(Renderer& renderer, Object3D& scene, Camera& camera);

@@ -1110,14 +1110,16 @@ void Renderer::recordDeferred(bool sampled) {
 
 std::vector<std::shared_ptr<PipelineCompilation>> Renderer::compileAsync(std::span<const DrawItem> items,
     const CameraState& camera, const LightState& lights, WGPUTextureFormat outputFormat,
-    std::span<const DirtyPrimitive> dirtyPrimitives, bool hasDirtyTracking, uint64_t topologyVersion) {
+    std::span<const DirtyPrimitive> dirtyPrimitives, bool hasDirtyTracking, uint64_t topologyVersion, bool sendGeometry) {
     std::vector<std::shared_ptr<PipelineCompilation>> compilation;
     precaching_ = true;
+    // The encode half may read the cache on its own thread: the draw sends them then.
+    sendsGeometry_ = sendGeometry && !framePending();
     try {
         renderPrepared(items, camera, lights, {}, &compilation, outputFormat, false, dirtyPrimitives, hasDirtyTracking,
                        topologyVersion);
-    } catch (...) { precaching_ = false; throw; }
-    precaching_ = false;
+    } catch (...) { precaching_ = sendsGeometry_ = false; throw; }
+    precaching_ = sendsGeometry_ = false;
     return compilation;
 }
 
