@@ -778,7 +778,12 @@ export class AudioBus {
     const voice = entry.voice;
     const gain = voice.gain.gain;
     const source = voice.source as (AudioScheduledSourceNode | null) | undefined;
-    if (!voice.isPlaying || !source || !("onended" in source) || gain.setTargetAtTime === undefined) {
+    if (
+      !voice.isPlaying ||
+      !source ||
+      !("onended" in source) ||
+      gain.setTargetAtTime === undefined
+    ) {
       this.#retire(entry);
       return;
     }
