@@ -236,6 +236,7 @@ namespace {
 constexpr uint32_t kWidth = 1280;
 constexpr uint32_t kHeight = 720;
 constexpr double kTickStep = 1.0 / 60;
+constexpr double kMaxElapsed = 1.0 / 20;  // loop.ts MAX_PHYSICS_DELTA_SECONDS: a late frame slows the game instead of making the next one later still
 // How long a launched runner may take to send its first request before the host stops holding the
 // boot for it. The game's own attach timeout is the same 30 s (PLAYTEST_ATTACH_TIMEOUT_MS), so the
 // two never disagree about when a missing runner is a failure.
@@ -1147,7 +1148,7 @@ struct Session {
         if (renderThread && renderer) renderer->collectFrame();
         if (rethrow && renderError) std::rethrow_exception(std::exchange(renderError, nullptr));
     }
-    world::FixedStepClock clock{kTickStep, 5};
+    world::FixedStepClock clock{kTickStep, 5, kMaxElapsed};
     uint64_t drivenTicks = 0;
     double nowMs = 0;
     std::unique_ptr<inspect::Endpoint> endpoint;
@@ -1369,7 +1370,7 @@ int Session::initialize() {
     host.tick = [this] { return tick(); };
     host.setLiveClock = [this](bool) {
         waitRenderThread(true);
-        clock = world::FixedStepClock{kTickStep, 5};
+        clock = world::FixedStepClock{kTickStep, 5, kMaxElapsed};
         clock.start(0);
         freeRunStart = std::chrono::steady_clock::now();
     };
