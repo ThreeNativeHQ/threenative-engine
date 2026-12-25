@@ -86,6 +86,8 @@ export class Follower extends Fighter {
   readonly velocity = new Vector3();
   /** Arrived at its target and standing; cleared when the target moves out of the brake zone. */
   settled = false;
+  /** Ticks this body was posed, the frozen pose after the day included. */
+  posed = 0;
 
   constructor(
     ctx: GameCtx,
@@ -203,6 +205,7 @@ export class Follower extends Fighter {
    */
   animate(dt: number, loadMoving: boolean, grounded: IGroundSnapRequest[]): void {
     if (this.state === "dormant") return;
+    this.posed += 1;
     if (this.state === "eaten" || this.state === "stranded") {
       this.character.update(dt);
       return;
@@ -242,6 +245,7 @@ export class Follower extends Fighter {
       height: Math.round(this.height * 100) / 100,
       job: this.job,
       lostTimer: Math.round(this.lostTimer * 100) / 100,
+      posed: this.posed,
       position: this.mesh.position.toArray().map((value) => Math.round(value * 100) / 100),
       slot: this.slot,
       slotDistance: Math.round(this.slotDistance * 100) / 100,
