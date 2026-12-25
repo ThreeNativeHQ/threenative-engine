@@ -180,6 +180,29 @@ static void onBufferMapped(WGPUBufferMapAsyncStatus status, void* userdata) {
 }
 #endif
 
+// A work-done signal is recorded the same way: it never enters JavaScript and never blocks the game thread.
+static void completeQueueWait(void* userdata, WGPUQueueWorkDoneStatus status) {
+    const bool done = status == WGPUQueueWorkDoneStatus_Success;
+    const std::string error = done ? std::string()
+        : "GPUQueue.onSubmittedWorkDone failed with native status " + std::to_string(static_cast<int>(status));
+    completeBufferMap(takeBufferMapRequest(userdata),
+        done ? WGPUBufferMapAsyncStatus_Success_Compat : WGPUBufferMapAsyncStatus_Unknown_Compat,
+        error.data(), error.size());
+}
+#if defined(MYSTRAL_WEBGPU_DAWN)
+static void onQueueWorkDone(WGPUQueueWorkDoneStatus status, WGPUStringView, void* userdata1, void*) {
+    completeQueueWait(userdata1, status);
+}
+#elif defined(MYSTRAL_WEBGPU_WGPU_MODERN)
+static void onQueueWorkDone(WGPUQueueWorkDoneStatus status, void* userdata1, void*) {
+    completeQueueWait(userdata1, status);
+}
+#else
+static void onQueueWorkDone(WGPUQueueWorkDoneStatus status, void* userdata) {
+    completeQueueWait(userdata, status);
+}
+#endif
+
 static js::JSValueHandle bufferMapSettler(BindingsState* state) {
     return state->engine->getGlobalProperty("__tnBufferMapSettle");
 }
@@ -253,8 +276,21 @@ static void rejectBufferMapRequests(
     }
 }
 
-static void startBufferMapRequest(const std::shared_ptr<BufferMapRequest>& request) {
+static void startBufferMapRequest(BindingsState* state, const std::shared_ptr<BufferMapRequest>& request) {
     request->started = true;
+    if (!request->buffer) {
+        auto* holder = new std::shared_ptr<BufferMapRequest>(request);
+#if WGPU_USES_CALLBACK_INFO_PATTERN
+        WGPUQueueWorkDoneCallbackInfo info = {};
+        info.mode = WGPUCallbackMode_AllowSpontaneous;
+        info.callback = onQueueWorkDone;
+        info.userdata1 = holder;
+        (void)wgpuQueueOnSubmittedWorkDone(state->queue, info);
+#else
+        wgpuQueueOnSubmittedWorkDone(state->queue, onQueueWorkDone, holder);
+#endif
+        return;
+    }
 #if WGPU_BUFFER_MAP_USES_CALLBACK_INFO
     WGPUBufferMapCallbackInfo info = {};
     info.mode = WGPUCallbackMode_AllowSpontaneous;
@@ -274,15 +310,39 @@ void startDeferredBufferMaps(BindingsState* state) {
         for (const auto& entry : state->asyncBufferMaps.pending)
             if (!entry.second->started) requests.push_back(entry.second);
     }
-    for (const auto& request : requests) startBufferMapRequest(request);
+    for (const auto& request : requests) startBufferMapRequest(state, request);
+}
+
+// Started once the frame's recorded work is replayed, so the signal covers the frame that asked for it.
+js::JSValueHandle queueWorkDonePromise(BindingsState* state) {
+    auto request = std::make_shared<BufferMapRequest>();
+    request->requestId = state->asyncBufferMaps.nextRequestId++;
+    {
+        std::lock_guard<std::mutex> lock(state->asyncBufferMaps.mutex);
+        if (state->asyncBufferMaps.stopping)
+            return state->engine->evalScriptWithResult(
+                "Promise.reject(new Error('GPUQueue.onSubmittedWorkDone cancelled'))", "onSubmittedWorkDone-stopping");
+        state->asyncBufferMaps.pending.emplace(request->requestId, request);
+    }
+    auto promise = pendingBufferMapPromise(state, request->requestId);
+    if (!promise.ptr || state->engine->hasException()) {
+        std::lock_guard<std::mutex> lock(state->asyncBufferMaps.mutex);
+        state->asyncBufferMaps.pending.erase(request->requestId);
+    }
+    return promise;
 }
 
 void drainAsyncBufferMaps(BindingsState* state) {
     if (state == nullptr || state->engine == nullptr) return;
+    bool waiting = false;
     {
         std::lock_guard<std::mutex> lock(state->asyncBufferMaps.mutex);
         if (state->asyncBufferMaps.pending.empty()) return;
+        for (const auto& entry : state->asyncBufferMaps.pending) waiting = waiting || !entry.second->started;
     }
+    // Asked for outside a frame: no end of frame replays the recorded work, so it goes now.
+    if (waiting && flushRecordedFrameOps(state) && !state->profiling.frameOpStreamPendingOps)
+        startDeferredBufferMaps(state);
 
     js::JSValueGuard settle(*state->engine, bufferMapSettler(state));
     if (!settle || !state->engine->isFunction(settle.get())) return;
@@ -313,7 +373,7 @@ void drainAsyncBufferMaps(BindingsState* state) {
         }
         auto buffer = state->registries.bufferRegistry.find(request->bufferId);
         const bool success = status == WGPUBufferMapAsyncStatus_Success_Compat &&
-                             buffer != state->registries.bufferRegistry.end();
+                             (!request->buffer || buffer != state->registries.bufferRegistry.end());
         if (buffer != state->registries.bufferRegistry.end()) {
             buffer->second.mapPending = false;
             if (success) {
@@ -1271,7 +1331,7 @@ static js::JSValueHandle handleGpuBufferMapAsync(
                                     // An outer render pass can precede this submitted readback in
                                     // the recorder. Its unfinished tail cannot replay until end-frame.
                                     if (!state->profiling.frameOpStreamPendingOps)
-                                        startBufferMapRequest(request);
+                                        startBufferMapRequest(state, request);
                                     return promise;
 }
 

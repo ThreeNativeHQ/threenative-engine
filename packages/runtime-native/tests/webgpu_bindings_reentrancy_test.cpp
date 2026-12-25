@@ -14,6 +14,7 @@
 #include "mystral/runtime.h"
 #include "mystral/webgpu/bindings.h"
 #include "mystral/webgpu/registration_table.h"
+#include "../src/webgpu/bindings_frame_stream.h"
 #include "../src/webgpu/bindings_state.h"
 #include "../src/webgpu/surface_texture_transaction.h"
 #if defined(MYSTRAL_HAS_SKIA)
@@ -1997,6 +1998,7 @@ bool exerciseAsyncWebGPUObservation(mystral::Runtime& runtime) {
         static_cast<mystral::webgpu::BindingsState*>(runtime.getWebGPUBindingsState());
     const auto asyncDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     while (report.empty() && std::chrono::steady_clock::now() < asyncDeadline) {
+        mystral::webgpu::drainAsyncBufferMaps(bindingsState);  // the work-done promise settles here
         mystral::webgpu::drainAsyncPipelineCompiles(bindingsState);
         engine->processMicrotasks();
         if (!engine->evalScript("undefined", "webgpu-async-observation-drain.js")) return false;
@@ -2029,6 +2031,63 @@ bool checkOwnedArrayBufferTakesTheBytes(mystral::Runtime& runtime) {
     size = 1;
     engine->getArrayBufferData(engine->newArrayBufferOwned({}), &size);
     return size == 0;
+}
+
+// Core's frame gate asks for this signal after each drawn frame. The host used to hold the game's thread until the
+// GPU was done with the work on its queue, and to answer at once for a submit that was still in the recorder.
+bool checkQueueWaitDoesNotBlock(mystral::Runtime& runtime) {
+    auto* state = static_cast<mystral::webgpu::BindingsState*>(runtime.getWebGPUBindingsState());
+    if (!runtime.evalScript(R"JS(
+        const queueDevice = navigator.gpu.requestAdapter().requestDevice();
+        const queueModule = queueDevice.createShaderModule({ code: `
+            @group(0) @binding(0) var<storage, read_write> out: array<f32>;
+            @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+                var value = f32(id.x);
+                for (var i = 0u; i < 20000u; i++) { value = sin(value + out[id.x % 64u]); }
+                out[id.x % 64u] = value;
+            }` });
+        const queuePipeline = queueDevice.createComputePipeline({
+            layout: "auto", compute: { module: queueModule, entryPoint: "main" } });
+        const queueBuffer = queueDevice.createBuffer({ size: 256, usage: GPUBufferUsage.STORAGE });
+        const queueGroup = queueDevice.createBindGroup({
+            layout: queuePipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: queueBuffer } }] });
+        const queueEncoder = queueDevice.createCommandEncoder();
+        const queuePass = queueEncoder.beginComputePass();
+        queuePass.setPipeline(queuePipeline);
+        queuePass.setBindGroup(0, queueGroup);
+        for (let i = 0; i < 4; i += 1) queuePass.dispatchWorkgroups(256);
+        queuePass.end();
+        queueDevice.queue.submit([queueEncoder.finish()]);
+        globalThis.__tnQueueWait = { recordedMs: 0, callMs: 0, doneMs: 0 };
+        globalThis.__tnQueueWaitFrom = (field) => {
+            const begin = performance.now();
+            queueDevice.queue.onSubmittedWorkDone().then(() => { __tnQueueWait[field] = performance.now() - begin; });
+            return performance.now() - begin;
+        };
+        __tnQueueWaitFrom("recordedMs");
+    )JS", "webgpu-queue-wait.js")) return false;
+    if (!mystral::webgpu::flushRecordedFrameOps(state)) return false;  // the work is on the queue now
+    if (!runtime.evalScript("__tnQueueWait.callMs = __tnQueueWaitFrom('doneMs')", "webgpu-queue-call.js")) return false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    auto* engine = state->engine;
+    const auto read = [&](const char* name) {
+        return engine->toNumber(engine->getProperty(engine->getGlobalProperty("__tnQueueWait"), name));
+    };
+    while ((read("doneMs") == 0 || read("recordedMs") == 0) && std::chrono::steady_clock::now() < deadline) {
+        mystral::webgpu::drainAsyncBufferMaps(state);
+        engine->processMicrotasks();
+    }
+    std::cout << "queue wait: call " << read("callMs") << " ms, done " << read("doneMs") << " ms, recorded work "
+              << read("recordedMs") << " ms" << std::endl;
+    if (read("doneMs") == 0 || read("callMs") > read("doneMs") / 2) {
+        std::cerr << "onSubmittedWorkDone held the game's thread until the GPU was done" << std::endl;
+        return false;
+    }
+    if (read("recordedMs") < read("doneMs") / 2) {
+        std::cerr << "onSubmittedWorkDone answered before the recorded work ran" << std::endl;
+        return false;
+    }
+    return true;
 }
 
 // A game that closes during its warm-up leaves compiles in the queue. The host used to run every one of them before it
@@ -2177,6 +2236,8 @@ int main() {
     if (!checkRepeatedBindingsStateDestroy()) return 1;
     if (!checkOwnedArrayBufferTakesTheBytes(*second)) return 1;
     std::cout << "proof: owned-array-buffer-takes-the-bytes" << std::endl;
+    if (!checkQueueWaitDoesNotBlock(*second)) return 1;
+    std::cout << "proof: queue-wait-does-not-block" << std::endl;
     if (!checkTeardownDropsQueuedCompiles(config)) return 1;
     std::cout << "proof: teardown-drops-queued-compiles" << std::endl;
 

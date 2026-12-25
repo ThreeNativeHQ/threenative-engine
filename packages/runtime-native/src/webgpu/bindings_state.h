@@ -186,7 +186,7 @@ struct BufferInfo {
 struct BufferMapRequest {
     uint64_t requestId = 0;
     uint64_t bufferId = 0;
-    WGPUBuffer buffer = nullptr;
+    WGPUBuffer buffer = nullptr;  // null: this waits for the queue, not for a map
     WGPUMapMode mode = WGPUMapMode_None;
     uint64_t offset = 0;
     uint64_t size = 0;
