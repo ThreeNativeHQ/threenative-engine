@@ -5,10 +5,10 @@
 import {
   type EngineValue,
   HANDLE,
+  HandleRef,
   type IAbiHelpers,
   type IBrowserRuntime,
   type IEngineRef,
-  type IPackedRef,
   KIND,
   type TnAbiModule,
   VALUE,
@@ -144,16 +144,7 @@ export function createWasmRuntime(abi: TnAbiModule): IBrowserRuntime {
       const packed = packedRef(receiver);
       if (w0 === packed.w0 && index === packed.w1 && generation === packed.w2) return receiver;
     }
-    const type = w0 & 0xffff;
-    const context = w0 >>> 16;
-    const ref: IPackedRef = {
-      key: `${type}:${context}:${index}:${generation}`,
-      type,
-      w0,
-      w1: index,
-      w2: generation,
-    };
-    return ref;
+    return new HandleRef(w0, index, generation);
   };
   const writeHandle = (pointer: number, ref: IEngineRef) => {
     const packed = packedRef(ref);

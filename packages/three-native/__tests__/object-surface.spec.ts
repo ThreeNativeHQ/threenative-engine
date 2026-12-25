@@ -92,6 +92,30 @@ describe("defineObjectSurface", () => {
     expect(new Inherited().getAttribute("_wind")).toBeUndefined();
   });
 
+  it("asks the engine for the names once for each listing, and lists none for an empty geometry", () => {
+    let reads = 0;
+    class CountedGeometry extends BufferGeometry {
+      override get __attributeNames() {
+        reads += 1;
+        return super.__attributeNames;
+      }
+    }
+    defineObjectSurface({ bufferGeometry: CountedGeometry, geometries: [], materials: [] });
+    const geometry = new CountedGeometry() as unknown as { attributes: object } & BufferGeometry;
+    expect(Reflect.ownKeys(geometry.attributes)).toEqual([]);
+    geometry.setAttribute("custom", "c");
+    geometry.setAttribute("position", "p");
+    reads = 0;
+    expect(Reflect.ownKeys(geometry.attributes)).toEqual(["position", "custom"]);
+    expect(reads).toBe(1);
+    geometry.setAttribute("", "unnamed"); // the engine takes any text as a name
+    expect(Object.entries(geometry.attributes)).toEqual([
+      ["position", "p"],
+      ["custom", "c"],
+      ["", "unnamed"],
+    ]);
+  });
+
   it("reads geometry.attributes.position with one engine call", () => {
     class CountedGeometry extends BufferGeometry {
       calls = 0;

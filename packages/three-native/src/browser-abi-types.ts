@@ -16,6 +16,46 @@ export interface IPackedRef extends IEngineRef {
 }
 
 /**
+ * A handle as the engine hands it out. The engine answers the same objects again and again (`children`, `parent`),
+ * so the text key is built only for a caller that reads it.
+ */
+export class HandleRef implements IPackedRef {
+  readonly type: number;
+  #key: string | undefined;
+
+  constructor(
+    public w0: number,
+    public w1: number,
+    public w2: number,
+  ) {
+    this.type = w0 & 0xffff;
+  }
+
+  get key(): string {
+    this.#key ??= `${this.type}:${this.w0 >>> 16}:${this.w1}:${this.w2}`;
+    return this.#key;
+  }
+}
+
+/**
+ * What a map of engine objects keys on: the slot, its generation and its context as one exact number, which hashes
+ * without a text. A plain ref with the same key gets the same number. A handle too large for that, or a key that
+ * is no handle's, stays a text.
+ */
+export function refId(ref: IEngineRef): number | string {
+  let handle = ref as HandleRef;
+  if (!(ref instanceof HandleRef)) {
+    const [type = 0, context = 0, index = 0, generation = 0] = ref.key.split(":").map(Number);
+    handle = new HandleRef((type | (context << 16)) >>> 0, index >>> 0, generation >>> 0);
+    if (handle.key !== ref.key) return ref.key;
+  }
+  const { w0, w1, w2 } = handle;
+  return w1 < 2 ** 24 && w2 < 2 ** 20 && w0 < 2 ** 25
+    ? ((w0 >>> 16) * 2 ** 20 + w2) * 2 ** 24 + w1
+    : ref.key;
+}
+
+/**
  * The ref's handle words. A ref the runtime made carries them; any other ref is parsed once and keeps them, so
  * writing a handle is three stores and never a key parse per call.
  */
