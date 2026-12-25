@@ -36,7 +36,7 @@ Impact and effort are judgments from the evidence in this file, not measurements
 | 6 | X099 | Overlapping characters stay stuck and use physics time | Physics step 1.0 to 1.3 ms down to 0.28 to 0.6 ms, with version 6 | medium | reviewed, frame timing open | `fix/overlapping-characters`, `ac994e2b13` |
 | 7 | X028 | Phones: the frame gate waits for the GPU | No phone timing yet | low | reviewed | `perf/native-host-no-frame-gate`, `ca183f4fa3` |
 | 8 | X008 | Native: text and data URL decoding | 1 MB of text 97 to 14 ms | low | reviewed, needs a new player build | `perf/native-text-decode`, `667ef62411` |
-| 9 | X100 | RTS batches that stand still are uploaded each frame | About 0.3 ms a frame less, in 2 pairs | low | review of version 2 open | `perf/rts-still-batches`, `9b7db405de`, on X098 |
+| 9 | X100 | RTS batches that stand still are uploaded each frame | About 0.3 ms a frame less, in 2 pairs | low | reviewed | `perf/rts-still-batches`, `9b7db405de`, on X098 |
 | 10 | X098 | RTS fog of war is blurred and uploaded each tick | 2.56 to 2.39 ms a frame, 7% | low | ready for integration | `perf/rts-fog-once`, `72dd34028d` |
 | 11 | D1 | dispose() of instanced or batched meshes and lights fires no event on native | Correctness bug | low | ready for integration | `fix/static-root-release`, `a11cf9fd74` |
 | 12 | K (X039, X052) | Lost clip repair, track copies, rig bounds | Bug fix. Rig bounds 17.8 to 0.5 ms per model load in a probe | low | ready for integration | `fix/keyframe-track-copies`, `d54be65037`, `76b6f0feda` |
@@ -386,7 +386,8 @@ Source: `packages/create-threenative/templates/rts/src/render/army.ts`. In the p
 - [x] 53 rts unit tests, and 9 of 9 kit scenarios on the new build.
 - [x] Built kit, Iris Xe, against X098: 2.49 to 2.18 ms and 2.71 to 2.34 ms of CPU work for each frame. Three more pairs are not usable, because other jobs ran on the laptop.
 - [x] First review by Astra: rejected. With `engine: "threejs"` a still frame sent the whole buffer, because the mesh had dynamic usage. A copy that came back could keep an old place. Both are fixed, each with a test that failed first.
-- [ ] Second review by Astra.
+- [x] Second review by Astra: approved. A still frame sends 0 bytes, and one moved worker sends 640.
+- [ ] Kit scenarios with version 2.
 - [ ] Native player and phone runs.
 - [ ] Integrated.
 
