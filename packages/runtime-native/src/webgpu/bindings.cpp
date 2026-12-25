@@ -1684,6 +1684,7 @@ static js::JSValueHandle handleGpuQueueWriteTexture(BindingsState* state, Bindin
                             layout.rowsPerImage = rowsPerImage;
                             WGPUExtent3D copySize = {width, height, depthOrArrayLayers};
                             // Write texture
+                            flushUploadStaging(state);
                             wgpuQueueWriteTexture(state->queue, &destCopy, (uint8_t*)dataPtr + layoutOffset, dataSize - layoutOffset, &layout, &copySize);
                             if (state->verboseLogging) std::cout << "[WebGPU] writeTexture: " << width << "x" << height << " (" << dataSize << " bytes)" << std::endl;
                             return state->engine->newUndefined();

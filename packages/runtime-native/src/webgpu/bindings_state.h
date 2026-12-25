@@ -269,7 +269,7 @@ struct UploadStagingCopy {
 // Semantics-preserving upload staging for wgpu-native builds (PRD-222). Each queue.writeBuffer
 // memcpy's its bytes into a CPU scratch arena instead of driving wgpu-native's per-write
 // staging map/unmap cycle — the Pixel 8's largest measured seam cost at 538 writes/frame. A
-// boundary operation (queue.submit, mapAsync, onSubmittedWorkDone, the internal
+// boundary operation (queue.submit, queue.writeTexture, mapAsync, onSubmittedWorkDone, the internal
 // presentation blit) performs ONE async map of a COPY_SRC block, one bulk copy of the arena,
 // one unmap, then records the batch as copies in a single command buffer and submits it once,
 // so queue-order semantics are unchanged. The block is never mapped while the GPU can observe
