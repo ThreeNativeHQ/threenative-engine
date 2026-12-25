@@ -1006,6 +1006,12 @@ public:
         uvTimers_.clear();
 #endif
 
+        // The file reader outlives this runtime, so its reads end here and not in the next one.
+        fs::getAsyncFileReader().shutdown();
+        for (; !pendingFileCallbacks_.empty(); pendingFileCallbacks_.pop()) {
+            if (jsEngine_) jsEngine_->freeHandle(pendingFileCallbacks_.front().callback);
+        }
+
         // Unprotect all RAF callbacks before clearing
         if (jsEngine_) {
             for (auto& raf : rafCallbacks_) {

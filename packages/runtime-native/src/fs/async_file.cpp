@@ -174,7 +174,9 @@ void AsyncFileReader::init() {
     std::cout << "[AsyncFile] Initialized with libuv thread pool" << std::endl;
 }
 
+// Call it after EventLoop::shutdown(): that runs the loop until every read in flight has queued.
 void AsyncFileReader::shutdown() {
+    processCompletedReads();
     impl_->initialized = false;
 }
 
@@ -266,6 +268,16 @@ struct AsyncFileReader::Impl {
     bool stopping = false;
     std::thread worker;
 
+    void stop() {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            stopping = true;
+        }
+        wake.notify_one();
+        if (worker.joinable()) worker.join();
+        stopping = false;
+    }
+
     void run() {
         std::unique_lock<std::mutex> lock(mutex);
         for (;;) {
@@ -287,21 +299,19 @@ AsyncFileReader& AsyncFileReader::instance() {
 }
 
 AsyncFileReader::AsyncFileReader() : impl_(std::make_unique<Impl>()) {}
-AsyncFileReader::~AsyncFileReader() { shutdown(); }
+// At static destruction no owner is left to take a callback, so the reads are dropped.
+AsyncFileReader::~AsyncFileReader() { impl_->stop(); }
 
 void AsyncFileReader::init() {}
 
 void AsyncFileReader::shutdown() {
-    {
-        std::lock_guard<std::mutex> lock(impl_->mutex);
-        impl_->stopping = true;
+    impl_->stop();
+    // The worker is gone: every read not yet started is cancelled, and every callback runs now.
+    for (; !impl_->requested.empty(); impl_->requested.pop()) {
+        impl_->requested.front().error = "File read cancelled";
+        impl_->completed.push(std::move(impl_->requested.front()));
     }
-    impl_->wake.notify_one();
-    if (impl_->worker.joinable()) impl_->worker.join();
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    impl_->requested = {};
-    impl_->completed = {};
-    impl_->stopping = false;
+    processCompletedReads();
 }
 
 bool AsyncFileReader::isReady() const { return true; }

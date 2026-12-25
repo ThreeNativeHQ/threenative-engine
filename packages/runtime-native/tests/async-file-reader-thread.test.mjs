@@ -41,7 +41,11 @@ int main(int, char** argv) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     std::printf("%s\\n", order.c_str());
+    int delivered = 0;
+    for (int i = 0; i < 3; ++i)
+        reader.readFile(argv[2], [&](std::vector<uint8_t>, std::string) { ++delivered; });
     reader.shutdown();
+    std::printf("delivered=%d\\n", delivered);
 }
 `;
 
@@ -62,6 +66,8 @@ test("a read without libuv does not run on the calling thread", () => {
     });
     assert.match(out, /^returned\n/);
     assert.match(out, /\|Failed to open file: [^;]*;234;0:Failed to open file: \/no\/such\/file;/);
+    // Shutdown leaves no read for the next owner of the singleton reader.
+    assert.match(out, /delivered=3\n/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

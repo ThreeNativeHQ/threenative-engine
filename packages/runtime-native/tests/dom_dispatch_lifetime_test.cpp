@@ -8,22 +8,61 @@
 // on both targets, asserting each listener ran with its target identity intact.
 
 #include "mystral/runtime.h"
+#include "mystral/fs/async_file.h"
 #include "mystral/js/engine.h"
 #include "mystral/platform/window.h"
 #include "../src/webgpu/bindings_state.h"
 
 #include <SDL3/SDL.h>
 
+#include <filesystem>
+#include <fstream>
+
 #include <iostream>
 
 using mystral::Runtime;
 using mystral::RuntimeConfig;
+
+// X043: the file reader outlives a runtime. A read that is pending when its runtime is destroyed
+// must complete during that shutdown, or the next runtime runs a callback of the destroyed one.
+static bool fileReadsEndWithTheirRuntime(const RuntimeConfig& config) {
+    const auto path = std::filesystem::temp_directory_path() / "tn-file-read-lifetime.bin";
+    std::ofstream(path) << "data";
+    const std::string read =
+        "__readFileRangeAsync('" + path.generic_string() + "', 0, 4, (data) => { globalThis.__read = !!data; })";
+
+    auto first = Runtime::create(config);
+    if (!first || !first->evalScript(read.c_str(), "read-in-first-runtime")) return false;
+    // Queued after the first runtime's read, so it tells whether that shutdown delivered both.
+    bool delivered = false;
+    mystral::fs::getAsyncFileReader().readFile(
+        path.string(), [&delivered](std::vector<uint8_t>, std::string) { delivered = true; });
+    first.reset();
+    if (!delivered) {
+        std::cerr << "FAILED: a read was still pending after its runtime was destroyed\n";
+        return false;
+    }
+
+    auto second = Runtime::create(config);
+    if (!second || !second->evalScript(read.c_str(), "read-in-second-runtime")) return false;
+    for (int frame = 0; frame < 2000; ++frame) {
+        second->pollEvents();
+        SDL_Delay(1);
+        if (second->evalScript("if (!globalThis.__read) throw new Error('pending')", "read-check")) {
+            std::filesystem::remove(path);
+            return true;
+        }
+    }
+    std::cerr << "FAILED: the second runtime never got its own read\n";
+    return false;
+}
 
 int main() {
     RuntimeConfig config;
     config.noSdl = true;
     config.width = 64;
     config.height = 64;
+    if (!fileReadsEndWithTheirRuntime(config)) return 1;
     auto runtime = Runtime::create(config);
     if (!runtime) {
         std::cerr << "FAILED: runtime creation\n";
