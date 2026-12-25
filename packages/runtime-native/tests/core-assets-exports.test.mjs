@@ -30,3 +30,19 @@ it("the player's core-assets shim exports every value core imports from ./assets
   expect(wanted.size).toBeGreaterThan(0);
   expect([...wanted].filter((name) => !shim.has(name))).toEqual([]);
 });
+
+// The shim refuses an option it does not know. Core sent `uploadWhile` before the shim knew it, so every
+// desktop game stopped at start with TN_NATIVE_ASSET_OPTIONS_UNSUPPORTED.
+it("the player's core-assets shim accepts every option core itself passes to createAssetLoader", () => {
+  const shimSource = readFileSync(
+    join(root, "packages/runtime-native/src/engine/player/core-assets.mjs"),
+    "utf8",
+  );
+  const known = shimSource.match(/!\[([^\]]*)\]\.includes\(key\)/)?.[1].match(/\w+/g) ?? [];
+  const call = readFileSync(join(coreSrc, "game-startup.ts"), "utf8").match(
+    /createAssetLoader\(\s*\{([^}]*)\}/,
+  )?.[1];
+  const sent = [...(call ?? "").matchAll(/(?:^|,)\s*(\w+)\s*(?=[:,]|$)/g)].map(([, name]) => name);
+  expect(sent).toContain("renderer");
+  expect(sent.filter((name) => !known.includes(name))).toEqual([]);
+});
