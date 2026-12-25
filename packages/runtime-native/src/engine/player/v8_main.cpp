@@ -726,12 +726,18 @@ void V8Game::loadGltf(const v8::FunctionCallbackInfo<v8::Value>& info) {
     struct Bytes {
         std::shared_ptr<v8::BackingStore> backing;
         std::span<const uint8_t> view;
+        std::vector<uint8_t> copy;
+        void own() {
+            copy.assign(view.begin(), view.end());
+            view = copy;
+            backing.reset();
+        }
     };
     const auto read = [](v8::Local<v8::Value> value) -> Bytes {
         const auto array = value.As<v8::Uint8Array>();
         auto backing = array->Buffer()->GetBackingStore();
-        if (!array->ByteLength()) return {std::move(backing), {}};
-        return {backing, {static_cast<const uint8_t*>(backing->Data()) + array->ByteOffset(), array->ByteLength()}};
+        if (!array->ByteLength()) return {std::move(backing), {}, {}};
+        return {backing, {static_cast<const uint8_t*>(backing->Data()) + array->ByteOffset(), array->ByteLength()}, {}};
     };
     std::map<std::string, Bytes> files;
     const auto entries = info[1].As<v8::Map>()->AsArray();
@@ -742,11 +748,16 @@ void V8Game::loadGltf(const v8::FunctionCallbackInfo<v8::Value>& info) {
         v8::String::Utf8Value uri(isolate, name);
         files.emplace(std::string(*uri, uri.length()), read(value));
     }
-    info.GetReturnValue().Set(game.loadModel([bytes = read(info[0]), files = std::move(files)](uint64_t limit)
+    info.GetReturnValue().Set(game.loadModel([bytes = read(info[0]), files = std::move(files)](uint64_t limit) mutable
                                                  -> std::optional<gltf::LoadResult> {
         uint64_t size = bytes.view.size();
         for (const auto& [uri, file] : files) size += file.view.size();
-        if (size > limit) return {};
+        if (size > limit) {
+            // The loader thread decodes this one, and the game may use its arrays again before that.
+            bytes.own();
+            for (auto& [uri, file] : files) file.own();
+            return {};
+        }
         gltf::LoadOptions options;
         options.readUri = [&](const std::string& uri) -> std::span<const uint8_t> {
             const auto found = files.find(uri);
