@@ -437,6 +437,22 @@ it("the native player exports each three/tsl name that the web engine has", () =
   expect(web.filter((name) => !native.has(name))).toEqual([]);
 });
 
+// Upstream three has no such export, so nothing fails at build time: without the name core takes the
+// builder path, and the player refuses that one (TN_NATIVE_FN_BUILDER_UNSUPPORTED).
+it("the V8 player exports the engine-only names that core looks up in three/tsl", () => {
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+  const surface = read("../../core/src/render/world-impostor-surface.ts");
+  const names = [...surface.matchAll(/Reflect\.get\(threeTsl, "(\w+)"\)/g)]
+    .map((match) => match[1] as string)
+    .filter((name) => name !== "__tnTsl");
+  expect(names).toEqual(["instanceMatrix"]);
+  const player = read("../../runtime-native/src/engine/player/core-tsl.mjs");
+  const exported = [...player.matchAll(/export const \{([^}]+)\} = globalThis\.tsl;/g)].flatMap(
+    (match) => match[1]?.match(/\w+/g) ?? [],
+  );
+  expect(exported).toEqual(expect.arrayContaining(names));
+});
+
 describe("Wasm MaterialX scalar Worley noise", () => {
   it("forwards omitted arguments and explicit zero jitter to the shared engine call", () => {
     const { tsl, runtime } = setup();

@@ -51,7 +51,7 @@ export const {
   oneMinus, screenCoordinate, normalGeometry, tangentGeometry, positionViewDirection, dFdx, dFdy, lengthSq,
   normalLocal, tangentLocal, positionPrevious, positionView, bumpMap, normalMap,
   atan, mod, fwidth, saturation, mat2, hash, time, deltaTime, transformDirection, normalWorldGeometry,
-  getViewPosition, frameGroup, renderGroup, objectGroup, transformNormalToView, property, varyingProperty,
+  getViewPosition, frameGroup, renderGroup, objectGroup, transformNormalToView, property, varyingProperty, instanceMatrix,
 } = globalThis.tsl;
 // three's viewportCoordinate is screenCoordinate.sub(viewport.xy) (ScreenNode.js). Every native pass
 // draws the full target, so viewport.xy is (0, 0) and the two are equal.
