@@ -2051,13 +2051,15 @@ bool checkQueueWaitDoesNotBlock(mystral::Runtime& runtime) {
         const queueBuffer = queueDevice.createBuffer({ size: 256, usage: GPUBufferUsage.STORAGE });
         const queueGroup = queueDevice.createBindGroup({
             layout: queuePipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: queueBuffer } }] });
-        const queueEncoder = queueDevice.createCommandEncoder();
-        const queuePass = queueEncoder.beginComputePass();
-        queuePass.setPipeline(queuePipeline);
-        queuePass.setBindGroup(0, queueGroup);
-        for (let i = 0; i < 4; i += 1) queuePass.dispatchWorkgroups(256);
-        queuePass.end();
-        queueDevice.queue.submit([queueEncoder.finish()]);
+        const queueWork = (dispatches, encoder = queueDevice.createCommandEncoder()) => {
+            const pass = encoder.beginComputePass();
+            pass.setPipeline(queuePipeline);
+            pass.setBindGroup(0, queueGroup);
+            for (let i = 0; i < dispatches; i += 1) pass.dispatchWorkgroups(256);
+            pass.end();
+            queueDevice.queue.submit([encoder.finish()]);
+        };
+        queueWork(4);
         globalThis.__tnQueueWait = { recordedMs: 0, callMs: 0, doneMs: 0 };
         globalThis.__tnQueueWaitFrom = (field) => {
             const begin = performance.now();
@@ -2087,6 +2089,75 @@ bool checkQueueWaitDoesNotBlock(mystral::Runtime& runtime) {
         std::cerr << "onSubmittedWorkDone answered before the recorded work ran" << std::endl;
         return false;
     }
+    return true;
+}
+
+// Runs on the device and work of the check above. A wait belongs to the submit before it: not to a later one, and
+// not to an encoder that is still open.
+bool checkQueueWaitsKeepTheirSubmit(mystral::Runtime& runtime) {
+    auto* state = static_cast<mystral::webgpu::BindingsState*>(runtime.getWebGPUBindingsState());
+    auto* engine = state->engine;
+    // Reads the count without a script: each script prints a line, and this loop runs thousands of times.
+    const auto pump = [&](double seconds) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
+        while (std::chrono::steady_clock::now() < deadline) {
+            mystral::webgpu::drainAsyncBufferMaps(state);
+            engine->processMicrotasks();
+            if (engine->toNumber(engine->getProperty(engine->getGlobalProperty("__tnWaits"), "length")) == 2) return true;
+        }
+        return false;
+    };
+    const auto seen = [&] {
+        return engine->toString(engine->evalScriptWithResult("JSON.stringify(__tnWaits)", "webgpu-queue-waits.js"));
+    };
+    const auto refuse = [&](const char* message) {
+        const std::string waits = seen();
+        std::cerr << message << ": " << waits << std::endl;
+        return false;
+    };
+    // The game awaits its submit while the next encoder is open.
+    if (!runtime.evalScript(R"JS(
+        globalThis.__tnWaits = [];
+        globalThis.__tnWait = (name, begin = performance.now()) => queueDevice.queue.onSubmittedWorkDone().then(
+            () => { __tnWaits.push([name, performance.now() - begin]); });
+        queueWork(1);
+        __tnWait("before the encoder");
+        globalThis.__tnOpenEncoder = queueDevice.createCommandEncoder();
+        __tnWait("after the encoder");
+    )JS", "webgpu-queue-open-encoder.js")) return false;
+    if (!pump(20)) return refuse("an open encoder held back a wait for submitted work");
+    // Both signals are in before the host looks: the answers still come in the order of the questions.
+    for (int round = 0; round < 4; ++round) {
+        if (!runtime.evalScript(R"JS(
+            __tnWaits = [];
+            queueWork(1, globalThis.__tnOpenEncoder); globalThis.__tnOpenEncoder = undefined;
+            __tnWait("A");
+            queueWork(1);
+            __tnWait("B");
+        )JS", "webgpu-queue-order.js")) return false;
+        mystral::webgpu::drainAsyncBufferMaps(state);
+        for (int i = 0; i < 40; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            wgpuInstanceProcessEvents(state->instance);
+        }
+        if (!pump(20)) return refuse("a queue wait did not settle");
+        if (!engine->toBoolean(engine->evalScriptWithResult("__tnWaits[0][0] === 'A'", "webgpu-queue-order-check.js")))
+            return refuse("two queue waits settled in the wrong order");
+    }
+    // A short submit is done long before the long one behind it.
+    if (!runtime.evalScript(R"JS(
+        __tnWaits = [];
+        queueWork(1);
+        __tnWait("short");
+        queueWork(12);
+        __tnWait("long");
+    )JS", "webgpu-queue-boundary.js")) return false;
+    if (!pump(60)) return refuse("a queue wait did not settle");
+    if (!engine->toBoolean(engine->evalScriptWithResult(
+            "__tnWaits[0][0] === 'short' && __tnWaits[0][1] < __tnWaits[1][1] / 2", "webgpu-queue-boundary-check.js")))
+        return refuse("a wait answered for a later submit");
+    const std::string waits = seen();
+    std::cout << "queue waits: " << waits << std::endl;
     return true;
 }
 
@@ -2238,6 +2309,8 @@ int main() {
     std::cout << "proof: owned-array-buffer-takes-the-bytes" << std::endl;
     if (!checkQueueWaitDoesNotBlock(*second)) return 1;
     std::cout << "proof: queue-wait-does-not-block" << std::endl;
+    if (!checkQueueWaitsKeepTheirSubmit(*second)) return 1;
+    std::cout << "proof: queue-waits-keep-their-submit" << std::endl;
     if (!checkTeardownDropsQueuedCompiles(config)) return 1;
     std::cout << "proof: teardown-drops-queued-compiles" << std::endl;
 

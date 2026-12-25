@@ -2067,6 +2067,7 @@ static js::JSValueHandle handleGpuAdapterRequestDevice(BindingsState* state, Bin
                             return state->engine->newUndefined();
                         }
                         state->engine->freezeHandle(drain);
+                        startQueueWaits(state, UINT64_MAX);  // the counts of a replaced recorder end here
                         state->profiling.frameOpStreamDrain = drain;
                     }
                     // Install lifecycle wrappers last: destroy must invalidate the JS buffer

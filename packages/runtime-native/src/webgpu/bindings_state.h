@@ -206,6 +206,7 @@ struct BufferMapRequest {
     uint64_t requestId = 0;
     uint64_t bufferId = 0;
     WGPUBuffer buffer = nullptr;  // null: this waits for the queue, not for a map
+    uint64_t afterOps = 0;        // a queue wait starts once the host has replayed this many recorded operations
     WGPUMapMode mode = WGPUMapMode_None;
     uint64_t offset = 0;
     uint64_t size = 0;
@@ -219,6 +220,7 @@ struct BufferMapRequest {
 struct AsyncBufferMaps {
     std::mutex mutex;
     std::unordered_map<uint64_t, std::shared_ptr<BufferMapRequest>> pending;
+    std::deque<std::shared_ptr<BufferMapRequest>> queueWaits;  // in request order, game thread only
     uint64_t nextRequestId = 1;
     bool stopping = false;
 };
@@ -500,6 +502,7 @@ struct FrameProfiling {
     // Set while a mid-frame flush is replaying, so a nested flush cannot re-enter the drain.
     bool frameOpStreamFlushing = false;
     bool frameOpStreamPendingOps = false;
+    uint64_t frameOpStreamDrainedOps = 0;  // recorded operations up to the end of the packet in replay
     uint64_t frameOpStreamReplayCrossings = 0;
     uint64_t frameOpStreamDirectCommandCalls = 0;
     uint64_t frameOpStreamLastOpCount = 0;
