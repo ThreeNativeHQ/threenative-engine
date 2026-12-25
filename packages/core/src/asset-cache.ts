@@ -306,9 +306,16 @@ export function createAssetCache(options: IAssetCacheOptions = {}): IAssetCache 
       },
     });
 
-  /** Delete the files this release no longer lists and sum the ones it keeps. */
-  const pruneAndMeasure = async (cache: CacheLike, generation: number): Promise<void> => {
+  /**
+   * Delete the files this release no longer lists and sum the ones it keeps. Answers the keys stored
+   * at their manifest size, which the fill has no reason to read.
+   */
+  const pruneAndMeasure = async (
+    cache: CacheLike,
+    generation: number,
+  ): Promise<ReadonlySet<string>> => {
     let total = 0;
+    const complete = new Set<string>();
     for (const request of await cache.keys()) {
       if (!known.has(canonicalUrl(request.url))) {
         await cache.delete(request.url);
@@ -317,11 +324,14 @@ export function createAssetCache(options: IAssetCacheOptions = {}): IAssetCache 
       const response = await cache.match(request.url);
       const size = Number(response?.headers.get(BYTES_HEADER) ?? "0");
       if (Number.isFinite(size) && size > 0) total += size;
+      const key = canonicalUrl(request.url);
+      if (size > 0 && size === known.get(key)) complete.add(key);
     }
     if (generation === cacheGeneration) {
       bytesOnDisk = total;
       measured = true;
     }
+    return complete;
   };
 
   /**
@@ -716,14 +726,15 @@ export function createAssetCache(options: IAssetCacheOptions = {}): IAssetCache 
    * Nothing goes stale in between: a file this build still lists is content-addressed under the
    * same url, and one it dropped is never read.
    */
-  const pruneCache = async (): Promise<void> => {
+  const pruneCache = async (): Promise<ReadonlySet<string>> => {
     const generation = cacheGeneration;
     const cache = await openCache();
-    if (cache === undefined) return;
+    if (cache === undefined) return new Set();
     try {
-      await pruneAndMeasure(cache, generation);
+      return await pruneAndMeasure(cache, generation);
     } catch {
       // A storage failure must not stop a game from starting, and the fill still has the network.
+      return new Set();
     }
   };
 
@@ -732,7 +743,7 @@ export function createAssetCache(options: IAssetCacheOptions = {}): IAssetCache 
     if (!enabled || entries.length === 0) return;
     // It runs even when the game opted out of the fill: that game still reads and writes this disk,
     // and its size is still what `report` states, so it still gets the prune and the measurement.
-    await pruneCache();
+    const complete = await pruneCache();
     if (!backgroundFill) return;
     filling = true;
     try {
@@ -744,7 +755,14 @@ export function createAssetCache(options: IAssetCacheOptions = {}): IAssetCache 
         if (cleared || storageFull || saveDataEnabled()) break;
         const batch = entries.slice(index, index + chunk);
         await prefetch(
-          batch.filter((entry) => options.shouldFill?.(entry.url) !== false),
+          batch.filter((entry) => {
+            if (options.shouldFill?.(entry.url) === false) return false;
+            // A return visit has the release on disk. The fill keeps such a file from eviction and
+            // does not read its body only to drop it.
+            const key = canonicalUrl(entry.url);
+            if (complete.has(key)) touched.add(key);
+            return !complete.has(key);
+          }),
           "idle",
         );
       }
