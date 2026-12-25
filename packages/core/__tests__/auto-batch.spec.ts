@@ -1,3 +1,5 @@
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import {
   Box3,
   BoxGeometry,
@@ -639,6 +641,55 @@ describe("AutoBatch", () => {
     run(batch, 1);
     expect(batch.census.restored).toBe(50);
     expect(watches).toBe(settled + 1);
+  });
+
+  it("stops a lap at its time budget also where sources came back", () => {
+    const scene = new Scene();
+    const meshes = town(1600, scene);
+    for (const mesh of meshes) mesh.material = grey;
+    const cost: Record<string, number> = {};
+    (globalThis as { __tnEngineCost?: Record<string, number> }).__tnEngineCost = cost;
+    const batch = new AutoBatch(scene, { report: () => undefined, settleFrames: 3 });
+    run(batch, 8);
+    expect(batch.census.meshes).toBe(1600);
+    // Every 16th place in the list is empty, and that is where the guard reads the clock.
+    for (let at = 15; at < 1600; at += 16) (meshes[at] as Mesh).position.y = -3;
+    run(batch, 200);
+    expect(batch.census.restored).toBe(100);
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => {
+      now += 1;
+      return now;
+    });
+    const before = cost.autoBatchJsSourceChecks ?? 0;
+    run(batch, 1);
+    clock.mockRestore();
+    expect((cost.autoBatchJsSourceChecks ?? 0) - before).toBe(16);
+  });
+
+  it("holds nothing of a source that came back", async () => {
+    const scene = new Scene();
+    town(98, scene);
+    const batch = new AutoBatch(scene, { report: () => undefined, settleFrames: 3 });
+    const mergedThenRemoved = () => {
+      const group = new Group();
+      scene.add(group);
+      const green = new MeshStandardMaterial({ color: 0x123456 });
+      const pair = town(2, group);
+      for (const mesh of pair) mesh.material = green;
+      run(batch, 8);
+      expect(batch.census.meshes).toBe(100);
+      scene.remove(group);
+      run(batch, 20);
+      expect(batch.census.restored).toBe(2);
+      return [group, ...pair].map((object) => new WeakRef(object));
+    };
+    const gone = mergedThenRemoved();
+    setFlagsFromString("--expose_gc");
+    const collect = runInNewContext("gc") as () => void;
+    await new Promise((resolve) => setTimeout(resolve));
+    collect();
+    expect(gone.map((object) => object.deref())).toEqual([undefined, undefined, undefined]);
   });
 
   it("checks every source each frame on request", () => {

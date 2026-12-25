@@ -186,6 +186,9 @@ interface IRecord {
   out: boolean;
 }
 
+/** The place of a source that came back: the list keeps its order, and nothing of the source is held. */
+const HOLE = { out: true } as IRecord;
+
 interface IAncestor {
   readonly parent: Object3D | null;
   readonly stamp: Float64Array | undefined;
@@ -470,7 +473,7 @@ export class AutoBatch {
   #records: IRecord[] = [];
   readonly #ancestors = new Map<Object3D, IAncestor>();
   /** The ancestors in the order the engine's guard watches them, so its indices name them. */
-  #watchedAncestors: Object3D[] = [];
+  #watchedAncestors: (Object3D | undefined)[] = [];
   #watched = new Map<Mesh, Float64Array>();
   #state: State = "idle";
   #lastTick: number | undefined;
@@ -909,6 +912,14 @@ export class AutoBatch {
       this.#holes = 0;
       this.#cursor = 0;
       this.#watchEngine();
+    } else {
+      this.#records.forEach((record, at) => {
+        if (record.out) this.#records[at] = HOLE;
+      });
+      this.#watchedAncestors.forEach((node, at) => {
+        if (node !== undefined && !this.#ancestors.has(node))
+          this.#watchedAncestors[at] = undefined;
+      });
     }
     const ms = performance.now() - started;
     noteFrameEvent("autoBatch.giveBack", ms, given);
@@ -1000,10 +1011,11 @@ export class AutoBatch {
    */
   #watchEngine(): void {
     if (this.#engine === undefined) return;
-    this.#watchedAncestors = [...this.#ancestors.keys()];
+    const ancestors = [...this.#ancestors.keys()];
+    this.#watchedAncestors = ancestors;
     this.#engine.__tnGuardWatch(
       this.#records.map((record) => record.mesh),
-      this.#watchedAncestors,
+      ancestors,
     );
   }
 
@@ -1017,13 +1029,13 @@ export class AutoBatch {
       const record = records[this.#cursor] as IRecord;
       this.#cursor = (this.#cursor + 1) % records.length;
       checked += 1;
-      if (record.out) continue;
       const { mesh } = record;
       if (
-        mesh.parent !== record.parent ||
-        mesh.material !== record.material ||
-        mesh.geometry !== record.geometry ||
-        !stampMatches(mesh, record.stamp)
+        !record.out &&
+        (mesh.parent !== record.parent ||
+          mesh.material !== record.material ||
+          mesh.geometry !== record.geometry ||
+          !stampMatches(mesh, record.stamp))
       ) {
         this.#giveBack(record);
         given += 1;
