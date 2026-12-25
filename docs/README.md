@@ -75,6 +75,9 @@ The [technical-debt audit](verification/tech-debt-audit-2026-08-20.md) is a date
 repository rather than of one PRD: measured gate state, the code the gates do not fail, the friction
 recorded in builder sessions, and the defect shapes reviewers keep re-finding.
 
+The [C++, JavaScript and Wasm optimization map](performance/cpp-js-wasm-map.md) is the one list of engine
+costs across C++, JavaScript and Wasm, ordered by impact and effort, with the state and proof of each fix.
+
 A round ledger records one self-improvement round's inputs, decisions, evidence, and resulting
 state. `pnpm round:next` resumes from the latest ledger, and `pnpm round:deletions` reports
 persistent unused-export evidence. The [newest ledger is round 14](verification/round-14-2026-09-04.md);
