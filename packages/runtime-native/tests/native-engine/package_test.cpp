@@ -71,7 +71,8 @@ void load() {
     const uint64_t shared = tn::engine::JobPool::items();
     CHECK(verifyPackage(package, kDecoderMeshopt, error));
     // The entries are hashed by the pool: one thread took 2.9 s for a 725 MB game before its first asset loaded.
-    CHECK(tn::engine::JobPool::items() - shared == package.entries.size());
+    // A web build without `-pthread` has no workers, so its pool shares nothing.
+    CHECK(tn::engine::JobPool::items() - shared == (tn::engine::JobPool::shared().workers() ? package.entries.size() : 0));
     const auto data = package.data(package.entries[0]);
     CHECK(std::string(data.begin(), data.end()) == "vertex data, 24 bytes ok");
     CHECK(package.entries[2].dependencies.size() == 2 && package.entries[2].dependencies[1] == 1);
