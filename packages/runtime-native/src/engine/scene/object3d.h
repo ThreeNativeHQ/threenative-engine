@@ -309,6 +309,11 @@ public:
     /** The `hierarchyVersion()` of the last add, remove, attach or destroy under this node (or at it), so a
      * walk kept for one subtree (a rig, the camera's parts) holds while another subtree changes. */
     [[nodiscard]] uint64_t subtreeVersion() const { return subtreeVersion_; }
+    /** The key of a walk kept for this subtree. An add moves the version of a node and its parents to one number, so
+     * the node is named too. */
+    using SubtreeKey = std::pair<uint64_t, uint64_t>;
+    static constexpr SubtreeKey kNoSubtree{~uint64_t{0}, ~uint64_t{0}};
+    [[nodiscard]] SubtreeKey subtreeKey() const { return {id_, subtreeVersion_}; }
     std::string name;  // not a renderer input, so a plain field: writes do not bump `revision()`
 
     Object3D* parent = nullptr;

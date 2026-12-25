@@ -156,8 +156,7 @@ ProjectedCull::Report ProjectedCull::apply(Object3D& root, const Camera& camera,
         hidden_.push_back(object.weak_from_this());
         ++report.culled;
     };
-    if (nodesRoot_ != &root || nodesCamera_ != &camera || nodesVersion_ != Object3D::hierarchyVersion())
-        rebuild(root, camera);
+    walk(nodes_, nodesKey_, root, camera);
     // three's traverseVisible: a node is checked, then visited, then its children walked, so a node
     // the visit hides still has its children visited. A hidden node skips its whole subtree.
     for (uint32_t i = 0; i < nodes_.size();) {
@@ -178,15 +177,18 @@ ProjectedCull::Report ProjectedCull::apply(Object3D& root, const Camera& camera,
     return report;
 }
 
-void ProjectedCull::rebuild(Object3D& root, const Camera& camera) {
-    ++rebuilds_;
-    walk(nodes_, root, camera);
-    nodesRoot_ = &root;
-    nodesCamera_ = &camera;
-    nodesVersion_ = Object3D::hierarchyVersion();
+ProjectedCull::WalkKey ProjectedCull::walkKey(const Object3D& root, const Camera& camera) {
+    WalkKey key{root.subtreeKey(), camera.id(), false};
+    for (const Object3D* node = root.parent; node != nullptr; node = node->parent)
+        if (node == &camera) key.underCamera = true;
+    return key;
 }
 
-void ProjectedCull::walk(std::vector<Node>& nodes, Object3D& root, const Camera& camera) {
+void ProjectedCull::walk(std::vector<Node>& nodes, WalkKey& key, Object3D& root, const Camera& camera) {
+    const WalkKey wanted = walkKey(root, camera);
+    if (key == wanted) return;
+    key = wanted;
+    ++rebuilds_;
     nodes.clear();
     const auto add = [&](auto& self, Object3D& object, bool underCamera) -> void {
         const auto index = uint32_t(nodes.size());
@@ -197,10 +199,7 @@ void ProjectedCull::walk(std::vector<Node>& nodes, Object3D& root, const Camera&
         for (Object3D* child : object.children) self(self, *child, childrenUnderCamera);
         nodes[index].end = uint32_t(nodes.size());
     };
-    bool rootUnderCamera = false;
-    for (const Object3D* node = root.parent; node != nullptr; node = node->parent)
-        if (node == &camera) rootUnderCamera = true;
-    add(add, root, rootUnderCamera);
+    add(add, root, wanted.underCamera);
 }
 
 ProjectedCull::RateView& ProjectedCull::rateView(const Camera& camera) {
@@ -237,18 +236,16 @@ std::vector<double> ProjectedCull::bandRates(const std::vector<Object3D*>& rigs,
         const double ox = dx - fx * along, oy = dy - fy * along, oz = dz - fz * along;
         return ox * ox + oy * oy + oz * oz <= radius * radius;
     };
-    const uint64_t version = Object3D::hierarchyVersion();
     for (auto it = rigWalks_.begin(); it != rigWalks_.end();)
         it = it->second.rig.expired() ? rigWalks_.erase(it) : std::next(it);
     for (std::size_t r = 0; r < rigs.size(); ++r) {
         Object3D& rig = *rigs[r];
         RigWalk& rigWalk = rigWalks_[&rig];
-        if (rigWalk.rig.expired() || rigWalk.version != version || rigWalk.rig.lock().get() != &rig) {
-            if (rigWalk.rig.expired() || rigWalk.rig.lock().get() != &rig) rigWalk.frame = 0, rigWalk.rate = 0;
+        if (rigWalk.rig.lock().get() != &rig) {
+            rigWalk.frame = 0, rigWalk.rate = 0;
             rigWalk.rig = rig.weak_from_this();
-            rigWalk.version = version;
-            walk(rigWalk.nodes, rig, camera);
         }
+        walk(rigWalk.nodes, rigWalk.key, rig, camera);
         // The rig's sphere so far this walk: x, y, z, radius (render-camera-cull.ts #rigSphere).
         bool grown = false;
         double ux = 0, uy = 0, uz = 0, ur = 0;

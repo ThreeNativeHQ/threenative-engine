@@ -3451,6 +3451,25 @@ void projected_cull_list() {
     CHECK(report.considered == 3 && report.culled == 1 && cull.rebuilds() == 2);
     cull.restore();
     CHECK(farMesh->visible());
+    // What is added or freed outside a walk's own root leaves it: a pool filled off the scene keeps the tree's walk, and
+    // an object spawned beside a rig keeps the rig's.
+    const std::vector<Object3D*> rigs{group.get()};
+    CHECK(cull.bandRates(rigs, camera, true, scale).size() == 1 && cull.rebuilds() == 3);
+    { Object3D pool; auto spare = std::make_shared<Object3D>(); pool.add(*spare); }
+    CHECK(cull.apply(*scene, camera, true, scale, 2, true).considered == 3 && cull.rebuilds() == 3);
+    cull.restore();
+    auto bullet = std::make_shared<Object3D>();
+    scene->add(*bullet);
+    cull.bandRates(rigs, camera, true, scale);
+    CHECK(cull.rebuilds() == 3);
+    group->add(*bullet);
+    cull.bandRates(rigs, camera, true, scale);
+    CHECK(cull.rebuilds() == 4);
+    // Its place under the camera is read each time: nothing under the rig changes when its parent does.
+    camera.add(*group);
+    cull.bandRates(rigs, camera, true, scale);
+    CHECK(cull.rebuilds() == 5);
+    scene->add(*group);
     // A position attribute swapped on the geometry is read, not the one cached before it: the larger
     // bound it gives keeps the far mesh above the pixel threshold.
     auto wide = std::make_shared<BufferAttribute>(Scalar::F32, 6, 3);
