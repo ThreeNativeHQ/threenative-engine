@@ -224,11 +224,14 @@ PRD-1032 owns these rows.
 | X086 | QuickJS (Android rollback) and JSC (iOS): a new object can inherit the native pointer of a collected one | FIXED, tested on Linux. No device run |
 | X085 | JSC: a plain property costs a descriptor object and a JavaScript call | FIXED, 3.0 times faster on Linux. No device run |
 | X-N32 | The screen recorder keeps full frames without a limit | FIXED. The queue stops at 30 frames and reports the dropped ones. A dropped frame leaves a gap in time, so the video keeps its speed. No run with a slow encoder |
-| X-N10 | Shadow proxy parts read `geometry.groups` once for each part. A probe gave 4.33 ms for 128 parts against 0.031 ms with one read | in work, lane map-core |
-| X099 rest | A new or teleported character can get stuck on its first movement | in work, lane map-core |
-| L1 rest | A memo field with the name `__proto__` is lost | in work, lane map-core |
-| X009 rest | A truncated HDR file gives a black part instead of an error | in work, lane map-core |
-| X008 rest | Text decoding uses twice the input size as scratch memory | in work, lane map-core |
+| X-N10 | Shadow proxy parts read `geometry.groups` once for each part. A probe gave 4.33 ms for 128 parts against 0.031 ms with one read | FIXED (`c44d802b8f`). One read for each proxy call, red and green test. No kit run |
+| X099 rest | A new or teleported character can get stuck on its first movement | FIXED (`9976129238`, `8ae28d40f2`, `bd47047860`), in the Wasm and in the JavaScript host. A teleport on each tick does not hold a neighbor. Only changed colliders go into the search tree: one added box in each step with 5,000 boxes costs 1.45 ms for a step, before 1.68 ms (noisy host). A new wall in the JavaScript host is still missing from the tree for one step, as before |
+| L1 rest | A memo field with the name `__proto__` is lost | FIXED (`f883e5b538`), red and green test |
+| X009 rest | A truncated HDR file gives a black part instead of an error | FIXED (`f7cea1a30f`). The decoder refuses the file with `TN_HDR_INVALID` |
+| X008 rest | Text decoding uses twice the input size as scratch memory | FIXED (`a71cfa0b4b`). The scratch memory is at most 8,192 units. 1 MB of ASCII text: 11.7 to 10.0 ms in Node. No run on the player |
+| S-1 | A native game that a test runner starts stands still at tick 0 when its start takes more than 12 ms before the first file load. A load waits for a tick, and the runner gives no tick before the scene is loaded (since #1013) | FIXED (`6198b35a48`), found by the stress lab. Red and green test |
+| S-2 | The V8 bridge refuses a list of engine objects in an options object. A native game with a level-of-detail model and a virtual shadow ends in its first frames with `TN_ABI error` | FIXED, found by the stress lab. Red and green test |
+| S-3 | JS Rapier host (`engine: "threejs"`): no sensor exit event after `setBodyTransform` | NOT REPRODUCED. A reviewer saw it one time. A new probe moved each of 4 body types into and out of 2 sensor types with `setBodyTransform`, in the JavaScript and in the Wasm host: both hosts gave the same events, and a dynamic body gave enter and exit |
 
 ## E. Closed, parked or rejected
 
