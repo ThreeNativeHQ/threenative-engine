@@ -1,6 +1,6 @@
 # C++ / JS↔Wasm optimization map
 
-Updated: 2026-12-24 20:13 -07:00. Audit base: `c8a7d69bd6`. Sole editor: the C++ bridge manager (`w4W:p1`).
+Updated: 2026-12-24 21:07 -07:00. Audit base: `c8a7d69bd6`. Sole editor: the C++ bridge manager (`w4W:p1`).
 
 **Goal:** profile and map first, then implement worthwhile quick wins, test, get an independent review, measure, repeat. Fewer JS lines or bridge calls are not acceptance. The Three.js API and the browser and native behavior stay intact.
 
@@ -17,10 +17,17 @@ Updated: 2026-12-24 20:13 -07:00. Audit base: `c8a7d69bd6`. Sole editor: the C++
 | O3 | `posedBounds` uses the C++ envelope build | **independently reviewed**, web gate open | Manager, review by Astra | first quick win / low | `audit/cpp-bridge-opportunities`, `5ce51f1311`, no PR |
 | A1 | A silent voice costs a bridge read each frame | **independently reviewed**, web timing open | Manager, review by Astra | quick win / low | `perf/idle-voices`, `114102b585`, no PR |
 | L1 | Asset memo hashes 12 MB by 32-bit word, not by byte | **independently reviewed**, measured in 2 built kits | Manager, review by Astra | quick win / low | `perf/memo-one-hash`, `b19c497b27`, no PR |
-| X008 | Native: UTF-8, base64 and data URL decoding without one JS string for each character | **selected**, not started | Manager, found by the survey | high / low | none yet |
-| X001 | The camera cull walks what hangs from the camera a second time | **in progress**, waits for review | Manager, found by the survey | quick win / one line | `perf/camera-cull-one-walk`, not committed, no PR |
-| P1 | CPU profile of real kits on web and native | **profiling** | Manager | next / low | none |
-| X | Exhaustive survey of every engine subsystem and language boundary | **survey closed**: 37 rows, see [Survey](#survey-x) | `cpp-bridge-full-map` | discovery only | `audit/cpp-bridge-full-map` |
+| K1 | Shooter kit: the fixed town is marked static | **measured, test and visual gates open**, not committed | Manager | highest gain so far / low | `perf/shooter-static-town`, no PR |
+| S1 | A frozen root stays in memory after its scene or world block is gone (X057) | **in progress**: version 1 rejected in review, version 2 in test | Manager, review by Astra | needed before K1 / medium | `fix/static-root-release`, not committed, no PR |
+| X089 | The mesh pool keeps the geometry of released models | **in progress**, test passes, waits for review | Manager | leak / one line | same branch as S1 |
+| K | Keyframe tracks: a lost clip repair, copies read for each key (X039), rig bounds (X052) | **tests passing**, in review | Manager, review by Astra | quick win / low | `fix/keyframe-track-copies`, not committed, no PR |
+| X008 | Native: text and data URL decoding without one JS string for each character | **independently reviewed**, ships only with a new player build | Manager, review by Astra | high / low | `perf/native-text-decode`, `667ef62411`, no PR |
+| X028 | Phones: the frame gate blocks the main thread until the GPU is done | **independently reviewed**, no phone timing | Manager, review by Astra | high for phones / low | `perf/native-host-no-frame-gate`, `ca183f4fa3`, no PR |
+| X001 | The camera cull walks what hangs from the camera a second time | **independently reviewed**, no game timing | Manager, review by Astra | quick win / one line | `perf/camera-cull-one-walk`, `144e4f0f86`, no PR |
+| T1 | The profiler stopped on a page with a blocked worker | **tests passing** (tool fix) | Manager | tool / low | `fix/profile-blocked-worker`, `c9e896e332`, no PR |
+| W1 | Skip merged meshes in the C++ matrix walk | **rejected in review**: a merged mesh can be a light target or take a raycast, so its matrix would be old | Manager | replaced by K1 | none |
+| P1 | CPU profile of real kits | **done on web** for load (3 of 4 kits) and play (4 kits) | Manager | | none |
+| X | Survey of every engine subsystem and language boundary | **source survey complete**, X001 to X096. Phones, heap sampling and MetaHuman play are not measured | `cpp-bridge-full-map` | discovery only | `audit/cpp-bridge-full-map` |
 | O1 | Item writes (`setXYZ`, `setMatrixAt`, `setColorAt`) without one engine call each | **profiled, blocked on a native build** | Manager | high / medium | none |
 | O2 | Draw planning on the render thread | **blocked**: the Omaha owner edits the same files | Omaha lane | later / high | none |
 | O4 | `ShallowWaterField` step in C++ | **parked**: one example uses it | Manager | low / medium | none |
@@ -101,14 +108,64 @@ Accepted limit: a view that starts off a 4-byte boundary is copied for a moment 
 Source: `packages/core/src/render-camera-cull.ts` (`#prepareCamera`). The survey measured three walks of the camera subtree, 4.4% of an Omaha web camera turn. Only the walk in `apply` (about 1.4%) is safe to remove, because the matrix pass runs just before it. Rig bands, `beforeRender` callbacks and LOD selection read the result of the other two.
 
 - [x] Failing test first: 2 walks in one frame, now 1.
-- [ ] Core test suite.
-- [ ] Independent review.
+- [x] Core test suite.
+- [x] Independent review by Astra: APPROVE on the third version.
 - [ ] Before and after in a first-person game.
 - [ ] Integrated.
 
+## K1: static town
+
+Source: `packages/create-threenative/templates/shooter/src/render/town.ts`. The town has 8,304 meshes that stay where they are built. The engine composed each matrix and checked each merged source on every frame. The kit now puts the fixed part in one group and calls the shipped `markStatic`. The sea, the boats and the targets stay outside it.
+
+**Measured** in the built kit, Debian laptop, Intel Iris Xe, WebGPU, 3 alternating pairs, CPU work for each frame:
+
+| | Before | After |
+| --- | --- | --- |
+| CPU work, 3 runs | 6.10, 6.17, 5.95 ms | 4.58, 4.57, 4.55 ms |
+| Matrix visits | 9,387 | 1,057 |
+| Merged sources, draws | 8,304, 30 | 8,304, 30 |
+
+- [x] Before and after in a built web kit: median 1.53 ms less, 25%.
+- [ ] S1 first: without it a restart keeps the old town in memory.
+- [ ] Failing test first.
+- [ ] Same-pose images and a visual judge.
+- [ ] Shooter playtests.
+- [ ] Independent review.
+- [ ] Integrated.
+
+## S1 and X089: released objects stay in memory
+
+Source: `packages/core/src/static-transform.ts`, `packages/core/src/render/mesh-pool.ts`. `markStatic` keeps each root in a module map, and no owner took it out. The survey kept 500 unloaded blocks (58 MB) in a probe.
+
+Version 1 looked for detached roots on a timer. The review rejected it with 4 findings. In version 2 each owner releases its own roots: a scene at its exit, a world block at its eviction, an instanced draw at `dispose`.
+
+Found on the way: on the native player and on web, `dispose()` of an instanced mesh, a batched mesh or a light did not fire the `dispose` event that three fires. Game or core code that waits for that event did not run. Version 2 fixes it in `packages/three-native/src/object-surface.ts`.
+
+- [x] Failing tests first: 5 core cases, then 1 for the event.
+- [ ] Core and three-native suites on version 2.
+- [ ] Independent review.
+- [ ] Integrated.
+
+## K: keyframe tracks and rig bounds
+
+The owned engine answers `track.values` and `track.times` as copies.
+
+- **Bug:** `reconcileMirroredClips` (`packages/core/src/asset-model.ts`) wrote its repair into a copy, so it changed nothing. On the real native player the repaired key read -0.3 before and 0.3 after the fix.
+- **X039:** the animation composer read a copy for each key: 1,010 reads became 30 in the test.
+- **X052:** the rig bounds loop stops early. Survey probe in Node: 17.8 to 0.5 ms for 30,000 vertices and 65 bones, once for each model load.
+- [x] Failing tests first.
+- [x] core and three-native suites: 6,342 passed, 8 skipped. Core typecheck is clean.
+- [ ] Independent review.
+- [ ] Integrated.
+
+## X008 and X028: native host
+
+- **X008** (`packages/runtime-native/src/runtime-scripts/fetch-polyfill.js`): 1 MB of text 97 to 14 ms, a data URL 224 to 14 ms on the V8 player. In Node, garbage collection for 24 MB 948 to 16 ms. Review: APPROVE, 21 tests pass.
+- **X028** (`packages/core/src/renderer.ts`): the gate asked the native host to wait for the GPU on each frame. It now runs in browsers only. Review: APPROVE on the third version. There is no phone timing yet, and João's phone needs João's permission.
+
 ## Survey X
 
-By `cpp-bridge-full-map`, 36 of 36 areas have a disposition. "Measured" here means an isolated probe or a profile share, not a whole-frame gain. The rows below are its evidence, and I verified only the rows that have their own section.
+By `cpp-bridge-full-map`. The source survey covers 36 of 36 areas. "Measured" here means an isolated probe or a profile share, not a whole-frame gain. The rows below are its evidence, and I verified only the rows that have their own section.
 
 | ID | Lead | Evidence | State on this map |
 | --- | --- | --- | --- |
@@ -121,23 +178,37 @@ By `cpp-bridge-full-map`, 36 of 36 areas have a disposition. "Measured" here mea
 | X010 | `WorldCells.stats()` builds a full report | 2.0% of the Strata walk | **parked**: the reader on each frame is the preview example, not a kit |
 | X027 | Phones: the frame replay reads the clock twice for each command | About 0.26 ms a frame at desktop clock cost, no phone timing | discovered, needs a build and a phone |
 | X017, X013, X014, X004, X009, X011, X021, X022, X020, X026 | See the survey file | Measured or candidate | discovered |
+| X087 | Lava, magma and ash compute large grids in JS, also off screen | Probe: 1.3 to 2.4 ms a frame for each effect | **next**, TypeScript |
+| X077 | `playtest()` walks all entities in each tick, also for players | 0.9 to 2.9% of busy time in the play profiles | **next**, TypeScript |
+| X069, X070, X072, X075 | BatchedMesh reports motion each frame, impostor buffer uploads, terrain seams, batched skeletons | source only | next group, TypeScript |
+| X093, X095 | The renderer keeps textures of disposed node materials, and temporal AA keeps two matrices for each object ever drawn | source only | next group, C++ that the laptop Wasm build can test |
+| X058, X059, X061 to X068, X094, X096, X032, X033 | Engine renderer and shader nodes. X058: 10,000 live nodes 375 to 3.6 ms in a probe | mixed | discovered, C++ |
+| X031, X040, X048 to X051, X053 to X055, X060, X071, X073, X074, X076, X078 to X080, X091, X092 | Core and kit work in TypeScript | mixed | discovered |
+| X029, X030, X034 to X038, X041 to X046, X056, X081 to X086, X088, X090 | Phone and native host. X084 keeps the text of each worker message | source only | discovered, needs a native build or a phone |
+| X047 | Native: each pass runs each uniform hook, without a camera | 1,000 calls against 109 on web | **overlap**: Omaha edits the player |
+| X039, X052, X057, X089, X001, X008, X028 | See K, S1, X001 and native host | | owned here |
 | X006, X025 | Same as A1 and M4 | | duplicate |
 | X-D01, X-D02 | Strata buffer writes, `ctx.raycast` | | owned by PRD-891 and PRD-764 |
-| X018, X023, X024, X-N01 to X-N08 | Ten leads and one group of small items | | rejected by the survey |
+| X018, X023, X024, X-N01 to X-N29 | Leads without worthwhile cost | | rejected by the survey |
 
 Not covered by the survey: phones, a heap profile of the Strata walk, and MetaHuman play.
+
+**Correctness notes from the survey, source reading only, not run:** listener options stored as `capture` in the legacy host (`runtime.cpp`), canvas `drawImage` ignores scale there (`canvas2d_bindings.cpp`), instance positions ignored in the texture detail scan (`assets.ts`), a transposed Metal ray tracing transform (`metal_rt.mm`), and recorded image copies that drop `premultipliedAlpha`.
 
 ## P1: CPU profiles of real kits
 
 - **Done, existing records (Astra):** one current profile covers a kit path, the Strata forest walk of 2026-12-15 on browser WebGPU. The five largest engine JS functions together take 2.2% of busy time. The largest, `CellPlacements.addPlacements` (`packages/core/src/world-cell-placements.ts`), takes 0.83% on 25 samples. PRD-882 owns that path.
 - **Lead used:** `PositionalAudio.sync` and its caller took 2.8% of 11 s of Omaha play on native. This became A1.
 - **Load profiles, 2026-12-24:** collectathon, rts and open-world on the Debian laptop, with a Wasm pair built from this exact source (stamp `4210f5d994f4`). Collectathon gave L1. In rts, 36 to 45% of the busy load time is the kit's own ground painting in JS. In open-world no JS function exceeds 3.6%.
-- **Open:** the shooter load bench timed out after 180 s, cause unknown.
-- **Running:** play profiles of the same four kits.
+- **Open:** the shooter load bench timed out after 180 s, because its page runs in a worker.
+- **Play profiles, 2026-12-24**, same laptop, 60 fps. CPU work for each frame: shooter 6.21 ms, open-world 4.99, collectathon 4.36, rts 2.59.
+- **Largest items in play:** the shooter matrix walk 18.8% and the merge guard 7.0% (now K1), the open-world physics Wasm about 15%, the rts fog of war in kit JS 7.1%, `playtest()` 0.9 to 2.9% (X077).
 - [x] Wasm pair built from the audit source on the laptop.
 - [ ] Load profiles: 3 of 4 done, shooter open.
-- [ ] Play profiles.
-- [ ] Ranked list by self time.
+- [x] Play profiles of 4 kits.
+- [x] Ranked list by self time.
+
+**Test route without a native build:** the C++ engine tests run in Node through the laptop Wasm build. 11 of 292 fail on the untouched base there too, because of the environment.
 
 ## O1: item writes
 
@@ -165,6 +236,6 @@ Source: `packages/runtime-native/src/engine/player/core-three.mjs`, `packages/ru
 Neither helper edits this map or active code.
 
 - Astra 6.3, medium effort, `astra-bridge-map` (`w4W:p2`), branch `audit/cpp-bridge-astra`: reviews each fix and ranks work by measured CPU time.
-- Opus 5.6, high effort, `cpp-bridge-full-map` (`w4W:p3`), branch `audit/cpp-bridge-full-map`: the survey is closed. Its evidence is in its task folder (`new-findings.md`, `coverage.md`).
+- Opus 5.6, high effort, `cpp-bridge-full-map` (`w4W:p3`), branch `audit/cpp-bridge-full-map`: the source survey is complete. Its evidence is in its task folder (`new-findings.md`, `coverage.md`).
 
 Raw proofs, receipts and the review text stay outside git in the campaign task folder (`proofs/`, `receipts/`, `astra/findings.md`).
