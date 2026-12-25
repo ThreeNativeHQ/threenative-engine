@@ -1,3 +1,4 @@
+import { GroundSnap, type IGroundSnapRequest } from "@threenative/core";
 import { Vector3 } from "three";
 import type { Cargo } from "../entities/Cargo.js";
 import { FOLLOWER_RADIUS, FOLLOWER_RUN, type Follower, GRAVITY } from "../entities/Follower.js";
@@ -217,11 +218,13 @@ export class Squad {
     }
     this.#separate(leader);
     for (const cargo of cargos) if (cargo.update(dt)) this.#deliver(cargo);
+    const grounded: IGroundSnapRequest[] = [];
     for (const follower of this.followers) {
       const load =
         follower.state === "carry" ? cargos.find((cargo) => cargo.id === follower.job) : undefined;
-      follower.animate(dt, load?.state === "moving");
+      follower.animate(dt, load?.state === "moving", grounded);
     }
+    GroundSnap.applyAll(grounded);
   }
 
   /** Shake every clinger off the predator. */
