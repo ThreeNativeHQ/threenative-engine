@@ -4,11 +4,11 @@
 // place never returns. A FIFO with no writer blocks open for ever: shutdown must not wait on one.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "vitest";
+import { makeTempDirSync } from "../../../test-support/temp-dir.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -64,31 +64,27 @@ int main(int argc, char** argv) {
 `;
 
 test("a read without libuv does not run on the calling thread", () => {
-  const dir = mkdtempSync(join(tmpdir(), "tn-async-file-"));
-  try {
-    writeFileSync(join(dir, "main.cpp"), source);
-    writeFileSync(join(dir, "plain"), "0123456789");
-    writeFileSync(join(dir, "first"), "one");
-    execFileSync("mkfifo", [join(dir, "fifo")]);
-    execFileSync(process.env.CXX ?? "c++", [
-      "-std=c++17", "-pthread", "-DTN_ASYNC_FILE_TEST_HOLD", "-I", join(root, "include"),
-      join(root, "src/fs/async_file.cpp"), join(dir, "main.cpp"), "-o", join(dir, "reader"),
-    ]);
-    const out = execFileSync(join(dir, "reader"), [join(dir, "first"), join(dir, "plain")], {
-      timeout: 10_000,
-      encoding: "utf8",
-    });
-    assert.match(out, /^returned\n/);
-    assert.match(out, /one\|;234;0:Failed to open file: \/no\/such\/file;/);
-    // Shutdown leaves no read for the next owner of the singleton reader.
-    assert.match(out, /delivered=3\n/);
-    // A blocked open would hold the join in shutdown() past the timeout.
-    const blocked = execFileSync(join(dir, "reader"), [join(dir, "fifo")], {
-      timeout: 5_000,
-      encoding: "utf8",
-    });
-    assert.match(blocked, /^TN_FILE_NOT_REGULAR: /);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  const dir = makeTempDirSync("tn-async-file-");
+  writeFileSync(join(dir, "main.cpp"), source);
+  writeFileSync(join(dir, "plain"), "0123456789");
+  writeFileSync(join(dir, "first"), "one");
+  execFileSync("mkfifo", [join(dir, "fifo")]);
+  execFileSync(process.env.CXX ?? "c++", [
+    "-std=c++17", "-pthread", "-DTN_ASYNC_FILE_TEST_HOLD", "-I", join(root, "include"),
+    join(root, "src/fs/async_file.cpp"), join(dir, "main.cpp"), "-o", join(dir, "reader"),
+  ]);
+  const out = execFileSync(join(dir, "reader"), [join(dir, "first"), join(dir, "plain")], {
+    timeout: 10_000,
+    encoding: "utf8",
+  });
+  assert.match(out, /^returned\n/);
+  assert.match(out, /one\|;234;0:Failed to open file: \/no\/such\/file;/);
+  // Shutdown leaves no read for the next owner of the singleton reader.
+  assert.match(out, /delivered=3\n/);
+  // A blocked open would hold the join in shutdown() past the timeout.
+  const blocked = execFileSync(join(dir, "reader"), [join(dir, "fifo")], {
+    timeout: 5_000,
+    encoding: "utf8",
+  });
+  assert.match(blocked, /^TN_FILE_NOT_REGULAR: /);
 }, 120_000);

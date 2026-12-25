@@ -67,6 +67,10 @@ const allowedProductionCreators = new Map<string, string>([
     "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
   ],
   [
+    "packages/runtime-native/tests/native-engine/player-uniform-hooks.mjs",
+    "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
+  ],
+  [
     "packages/runtime-native/tests/native-engine/player-attribute-reads.mjs",
     "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
   ],

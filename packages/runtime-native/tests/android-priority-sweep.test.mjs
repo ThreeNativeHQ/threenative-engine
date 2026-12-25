@@ -3,10 +3,10 @@
 // log call that stalls: that holds a sweep open while the next second's sweep comes due.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "vitest";
+import { makeTempDirSync } from "../../../test-support/temp-dir.js";
 
 const main = readFileSync(new URL("../src/platform/android_main.cpp", import.meta.url), "utf8");
 const end = "}  // namespace mystral::platform";
@@ -57,15 +57,11 @@ int main() {
 `;
 
 test("one thread sweep runs at a time and teardown joins it", () => {
-  const dir = mkdtempSync(join(tmpdir(), "tn-priority-sweep-"));
-  try {
-    writeFileSync(join(dir, "main.cpp"), source);
-    execFileSync(process.env.CXX ?? "c++", [
-      "-std=c++17", "-pthread", join(dir, "main.cpp"), "-ldl", "-o", join(dir, "sweep"),
-    ]);
-    const out = execFileSync(join(dir, "sweep"), { timeout: 30_000, encoding: "utf8" });
-    assert.equal(out, "most=1 running=0\n");
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  const dir = makeTempDirSync("tn-priority-sweep-");
+  writeFileSync(join(dir, "main.cpp"), source);
+  execFileSync(process.env.CXX ?? "c++", [
+    "-std=c++17", "-pthread", join(dir, "main.cpp"), "-ldl", "-o", join(dir, "sweep"),
+  ]);
+  const out = execFileSync(join(dir, "sweep"), { timeout: 30_000, encoding: "utf8" });
+  assert.equal(out, "most=1 running=0\n");
 }, 120_000);
