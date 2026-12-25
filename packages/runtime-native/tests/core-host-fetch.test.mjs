@@ -39,6 +39,21 @@ it("serves a package entry by its tnpk: URL", async () => {
   await expect(globalThis.fetch("tnpk:animals/cat.animal")).rejects.toThrow(/TN_NATIVE_ASSET_MISSING/);
 });
 
+it("loads on while a playtest runner holds every tick: pictures alone open the turn a load waits for", async () => {
+  let wall = 0, picture;
+  globalThis.__tnWallMs = () => wall;
+  globalThis.tn.onFrame = (callback) => { picture = callback; };
+  globalThis.tn.surfaceSize = () => ({ width: 640, height: 360 });
+  await import("../src/engine/player/core-host.mjs");
+  wall = 50; // the boot spent this turn's budget before the first load
+  let body;
+  void globalThis.fetch("tnpk:animals/wolf.animal").then(async (answer) => { body = await answer.json(); });
+  await vi.waitFor(() => {
+    picture(wall);
+    expect(body).toEqual({ legs: 4 });
+  }, { timeout: 500, interval: 1 });
+});
+
 it("refuses a network URL by name", async () => {
   await import("../src/engine/player/core-host.mjs");
   await expect(globalThis.fetch("https://example.com/wolf.animal")).rejects.toThrow(/TN_NATIVE_FETCH_NETWORK_UNSUPPORTED/);
