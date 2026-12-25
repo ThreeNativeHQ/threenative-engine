@@ -91,15 +91,13 @@ function linearPixels(
   if (data instanceof Float32Array) return { width, height, at: (index) => data[index] ?? 0 };
   if (!(data instanceof Uint8Array || data instanceof Uint8ClampedArray)) return undefined;
   const srgb = environment?.colorSpace === SRGBColorSpace;
-  return {
-    width,
-    height,
-    at: (index) => {
-      const v = (data[index] ?? 0) / 255;
-      if (!srgb) return v;
-      return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-    },
-  };
+  // A byte has 256 values, so each is decoded once.
+  const linear = Float64Array.from({ length: 256 }, (_, byte) => {
+    const v = byte / 255;
+    if (!srgb) return v;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  return { width, height, at: (index) => linear[data[index] ?? 0] as number };
 }
 
 /**
@@ -118,26 +116,32 @@ export function skyAmbientCube(
   // +X, -X, +Y, -Y, +Z, -Z: a direction lights the axis on its own side of each component by that component.
   const sums = Array.from({ length: 6 }, () => [0, 0, 0] as [number, number, number]);
   // three's equirectUV: u = atan2(z, x) / 2pi + 0.5, v = asin(y) / pi + 0.5, with row 0 at v = 0 (no flip).
+  const turns = Array.from({ length: width }, (_, column) => {
+    const azimuth = ((column + 0.5) / width - 0.5) * 2 * Math.PI;
+    return [Math.cos(azimuth), Math.sin(azimuth)] as const;
+  });
+  const add = (axis: number, cosine: number, weight: number, r: number, g: number, b: number) => {
+    const sum = sums[2 * axis + (cosine >= 0 ? 0 : 1)] as [number, number, number];
+    const share = Math.abs(cosine) * weight;
+    sum[0] += r * share;
+    sum[1] += g * share;
+    sum[2] += b * share;
+  };
   for (let row = 0; row < height; row++) {
     const elevation = ((row + 0.5) / height - 0.5) * Math.PI;
+    const level = Math.cos(elevation);
+    const up = Math.sin(elevation);
     // The texel's solid angle, (2 pi / width) (pi / height) cos(elevation), over pi.
-    const weight = (2 * Math.PI * Math.cos(elevation) * intensity) / (width * height);
-    for (let column = 0; column < width; column++) {
-      const azimuth = ((column + 0.5) / width - 0.5) * 2 * Math.PI;
-      const direction = [
-        Math.cos(elevation) * Math.cos(azimuth),
-        Math.sin(elevation),
-        Math.cos(elevation) * Math.sin(azimuth),
-      ] as const;
-      const at = (row * width + column) * 4;
-      const radiance = [pixels.at(at), pixels.at(at + 1), pixels.at(at + 2)] as const;
-      direction.forEach((cosine, axis) => {
-        const sum = sums[2 * axis + (cosine >= 0 ? 0 : 1)] as [number, number, number];
-        const share = Math.abs(cosine) * weight;
-        sum[0] += radiance[0] * share;
-        sum[1] += radiance[1] * share;
-        sum[2] += radiance[2] * share;
-      });
+    const weight = (2 * Math.PI * level * intensity) / (width * height);
+    let at = row * width * 4;
+    for (const [x, z] of turns) {
+      const r = pixels.at(at);
+      const g = pixels.at(at + 1);
+      const b = pixels.at(at + 2);
+      add(0, level * x, weight, r, g, b);
+      add(1, up, weight, r, g, b);
+      add(2, level * z, weight, r, g, b);
+      at += 4;
     }
   }
   return sums;
