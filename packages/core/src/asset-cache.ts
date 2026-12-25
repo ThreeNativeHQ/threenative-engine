@@ -746,6 +746,13 @@ export function createAssetCache(options: IAssetCacheOptions = {}): IAssetCache 
     const complete = await pruneCache();
     if (!backgroundFill) return;
     filling = true;
+    // A return visit has the release on disk. The fill does not read those bodies only to drop them,
+    // and it keeps them all from eviction before a missing file needs room.
+    if (!cleared && !saveDataEnabled())
+      for (const { url } of entries) {
+        const key = canonicalUrl(url);
+        if (complete.has(key) && options.shouldFill?.(url) !== false) touched.add(key);
+      }
     try {
       const chunk = Math.max(1, concurrency);
       for (let index = 0; index < entries.length; index += chunk) {
@@ -755,14 +762,9 @@ export function createAssetCache(options: IAssetCacheOptions = {}): IAssetCache 
         if (cleared || storageFull || saveDataEnabled()) break;
         const batch = entries.slice(index, index + chunk);
         await prefetch(
-          batch.filter((entry) => {
-            if (options.shouldFill?.(entry.url) === false) return false;
-            // A return visit has the release on disk. The fill keeps such a file from eviction and
-            // does not read its body only to drop it.
-            const key = canonicalUrl(entry.url);
-            if (complete.has(key)) touched.add(key);
-            return !complete.has(key);
-          }),
+          batch.filter(
+            ({ url }) => !complete.has(canonicalUrl(url)) && options.shouldFill?.(url) !== false,
+          ),
           "idle",
         );
       }

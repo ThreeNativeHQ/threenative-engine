@@ -1,51 +1,10 @@
-import { PerspectiveCamera, Scene } from "three";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { FrameGate } from "../src/frame-gate.js";
 import { rendererFrameGateSkips } from "../src/renderer.js";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.resetModules();
-});
-
-/** How often three frames ask the queue for its work-done signal, on the web or on the native host. */
-async function workDoneCalls(native: unknown): Promise<number> {
-  vi.resetModules();
-  // A phone's browser in the web case: only the native host may drop the gate.
-  vi.stubGlobal("navigator", { gpu: {}, userAgent: "Mozilla/5.0 (Linux; Android 16; Pixel 8)" });
-  vi.stubGlobal("__THREENATIVE_NATIVE__", native);
-  const { createRenderer } = await import("../src/renderer.js");
-  const onSubmittedWorkDone = vi.fn(async () => undefined);
-  const canvas = new EventTarget() as HTMLCanvasElement;
-  const render = vi.fn();
-  const renderer = await createRenderer({
-    canvas,
-    webgpuFactory: () => ({
-      backend: { device: { queue: { onSubmittedWorkDone } } },
-      domElement: canvas,
-      init: async () => undefined,
-      render,
-      setSize: () => undefined,
-    }),
-  });
-  for (let frame = 0; frame < 3; frame += 1) renderer.render(new Scene(), new PerspectiveCamera());
-  expect(render).toHaveBeenCalledTimes(3);
-  renderer.dispose();
-  return onSubmittedWorkDone.mock.calls.length;
-}
-
 describe("FrameGate (three's WebGPU lane)", () => {
-  it("stays off a phone, whose work-done call blocks until the GPU finishes", async () => {
-    const platform = { formFactor: "mobile", maxTouchPoints: 5, os: "android", runtime: "native" };
-    expect(await workDoneCalls({ platform })).toBe(0);
-    // A headless desktop host presents nothing, so the wait is what bounds its queue.
-    const desktop = { formFactor: "desktop", maxTouchPoints: 0, os: "linux", runtime: "native" };
-    expect(await workDoneCalls({ platform: desktop })).toBe(3);
-    expect(await workDoneCalls(undefined)).toBe(3);
-  });
-
   it("draws every frame while the GPU keeps up", async () => {
     const gate = new FrameGate(() => Promise.resolve());
     let declined = 0;

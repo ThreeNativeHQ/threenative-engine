@@ -41,7 +41,7 @@ import {
   type PipelineCensus,
   createPipelineCensus,
 } from "./pipeline-census.js";
-import { hostDocument, hostResizeObserver, isMobile, isNative } from "./platform.js";
+import { hostDocument, hostResizeObserver } from "./platform.js";
 import { type ITimestampQueryPool, RenderPassBudget } from "./render-pass-budget.js";
 import { AlphaAntialiasing, type IAlphaAntialiasingReport } from "./render/alpha-antialiasing.js";
 import {
@@ -859,13 +859,11 @@ function wrapRenderer(
         : stockFramebufferCopy.apply(copyingBackend, args);
   let temporalUpscaleActive = false;
   // three's WebGPU device has no frame gate of its own (the owned engine reports `frameGateSkips`), so core
-  // runs the same one in front of it. Decided at the first draw that finds a device; WebGL has none. A phone
-  // presents to a paced surface, which bounds its queue, and the native host's `onSubmittedWorkDone` blocks this
-  // thread until the GPU is done. A headless desktop host presents nothing: that wait is its only bound.
+  // runs the same one in front of it. Decided at the first draw that finds a device; WebGL has none.
   let threeGate: FrameGate | null | undefined;
   const frameGate = (): FrameGate | null => {
     if (threeGate !== undefined) return threeGate;
-    if ((isNative() && isMobile()) || rendererFrameGateSkips(raw) !== undefined) {
+    if (rendererFrameGateSkips(raw) !== undefined) {
       threeGate = null;
       return null;
     }

@@ -357,6 +357,8 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
 
     tn_native_engine_test(tn-native-engine-render-database-test tests/native-engine/render_database_test.cpp
         native_engine_compile_sends_geometry=compile_sends_geometry
+        native_engine_nested_lights_keep_their_shadow_casters=nested_lights_keep_their_shadow_casters
+        native_engine_auto_shadow_lod_chain_is_pinned=auto_shadow_lod_chain_is_pinned
         native_engine_cloned_rigs_share_one_reach_scan=cloned_rigs_share_one_reach_scan
         native_engine_hidden_precache_shares_shadow_lod_chains=hidden_precache_shares_shadow_lod_chains
         native_engine_virtual_shadow_page_jobs=virtual_shadow_page_jobs
@@ -565,7 +567,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     target_link_libraries(tn-native-engine-renderer-caches-test PRIVATE tn_engine_renderer tn_host_services)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND MYSTRAL_USE_DAWN)
         target_compile_definitions(tn-native-engine-renderer-caches-test PRIVATE TN_TEST_PIPELINE_WORKERS)
-        target_link_options(tn-native-engine-renderer-caches-test PRIVATE "-Wl,--wrap=wgpuDeviceCreateRenderPipeline")
+        target_link_options(tn-native-engine-renderer-caches-test PRIVATE "-Wl,--wrap=wgpuDeviceCreateRenderPipeline,--wrap=_ZNSt6thread20hardware_concurrencyEv")
         # PRD-876 Phase 1: `compile_reaches_off_screen` was in TN_TEST_MAIN but no ctest entry named it;
         # `sync_creates_counted` is Phase 1's own case.
         foreach(case compile_reaches_off_screen sync_creates_counted failed_ticket synchronous_adoption shutdown_queue nonstandard_exception deferred_draw interleaved_tickets)

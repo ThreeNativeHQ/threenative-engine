@@ -60,7 +60,8 @@ const worldBounds = /* @__PURE__ */ new Sphere();
  * @situation keep a list of mixed volumetric effects and control them together
  * @constraint Make one with its factory, such as `createWoodFire`. The class itself is abstract.
  * @constraint `ctx.add` makes the scene own it, and leaving the scene releases it. Without `ctx`, call `dispose()`.
- * @override paused, seed
+ * @constraint The loop draws an effect for its own camera. Set `paintUnseen` when a mirror, a water reflection, a minimap or a second camera shows the effect while the player looks away.
+ * @override paused, seed, paintUnseen
  * @example const fires: VolumeEffect[] = [createWoodFire(), createLavaFlow()]; for (const fire of fires) fire.extinguish();
  */
 export abstract class VolumeEffect extends Group implements IComputeDriven {
@@ -68,6 +69,11 @@ export abstract class VolumeEffect extends Group implements IComputeDriven {
   readonly processCadence = "render" as const;
   /** Holds the clock that `ctx.add` drives. `update(seconds)` still works, so a game can scrub. */
   paused = false;
+  /**
+   * Keep the picture current outside the view of the loop's camera, for a second view of the effect.
+   * Off by default: a lava field costs about 3 ms a frame that no one sees.
+   */
+  paintUnseen = false;
   readonly seed: number;
   protected readonly size: number;
   protected readonly tint: Color;
@@ -121,7 +127,7 @@ export abstract class VolumeEffect extends Group implements IComputeDriven {
   ): void {
     const previous = this.#last;
     this.#last = simulatedSeconds;
-    this.#unseen = camera !== undefined && !this.#inView(camera);
+    this.#unseen = !this.paintUnseen && camera !== undefined && !this.#inView(camera);
     if (this.paused || previous === undefined || simulatedSeconds <= previous) {
       // A paused effect can come into view with an old picture.
       if (!this.#unseen && !this.#released) this.paint();
@@ -131,7 +137,8 @@ export abstract class VolumeEffect extends Group implements IComputeDriven {
 
   #inView(camera: Camera): boolean {
     if (this.drawBounds === undefined) return true;
-    if (camera.matrixWorldAutoUpdate) camera.updateMatrixWorld();
+    // With its parents: a rig that turned in this frame has not updated its camera yet.
+    if (camera.matrixWorldAutoUpdate) camera.updateWorldMatrix(true, false);
     this.updateWorldMatrix(true, false);
     viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     frustum.setFromProjectionMatrix(viewProjection, camera.coordinateSystem, camera.reversedDepth);

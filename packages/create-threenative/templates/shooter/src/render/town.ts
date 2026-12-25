@@ -16,7 +16,6 @@
 // their posts still block it. Site letters are built from boxes because
 // CanvasTexture samples black under WebGPURenderer.
 
-import { markStatic } from "@threenative/core";
 import {
   BoxGeometry,
   BufferGeometry,
@@ -93,6 +92,8 @@ export type TownRoute = readonly Vector3[];
 export type Town = {
   readonly updateSwell: () => void;
   readonly group: Group;
+  /** Everything that stays where it is built. */
+  readonly fixed: Group;
   /** Every solid the round and the sight lines meet. */
   readonly hittable: Mesh[];
   readonly colliders: TownCollider[];
@@ -976,11 +977,10 @@ export function buildTown(materials: TownMaterials): Town {
   // tag them all — while a crate is still called "crate": the engine
   // merges the settled town later, and a hit still names the authored mesh.
   tagSurfaces(hittable, materials);
-  // About 8,000 meshes: without the promise the engine composes and checks each one every frame.
-  markStatic(group);
 
   return {
     group: town,
+    fixed: group,
     updateSwell: () => {
       for (const update of boats) update();
     },
