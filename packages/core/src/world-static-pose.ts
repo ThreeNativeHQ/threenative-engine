@@ -125,38 +125,53 @@ export function baseRingGap(
   const box = geometry.boundingBox;
   if (!box) throw new Error("TN_STATIC_POSE_INVALID: the geometry has no bounds.");
   const centre = box.getCenter(new Vector3()).applyMatrix4(matrix);
-  const sectors = Array.from({ length: count }, () => ({ reach: 0, vertices: [] as Vector3[] }));
   const vertices = geometry.getAttribute("position");
+  // Plain numbers: a mountain has 40,000 vertices, and on native each Vector3 is an engine object.
+  const points = new Float64Array(vertices.count * 3);
+  const spans = new Float64Array(vertices.count);
+  const bins = new Uint32Array(vertices.count);
+  const reach = new Float64Array(count);
+  const m = Array.from(matrix.elements) as Matrix4["elements"];
   for (let i = 0; i < vertices.count; i++) {
-    const point = new Vector3().fromBufferAttribute(vertices, i).applyMatrix4(matrix);
-    const dx = point.x - centre.x;
-    const dz = point.z - centre.z;
+    const vx = vertices.getX(i);
+    const vy = vertices.getY(i);
+    const vz = vertices.getZ(i);
+    const w = 1 / (m[3] * vx + m[7] * vy + m[11] * vz + m[15]);
+    const x = (m[0] * vx + m[4] * vy + m[8] * vz + m[12]) * w;
+    const z = (m[2] * vx + m[6] * vy + m[10] * vz + m[14]) * w;
+    points[i * 3] = x;
+    points[i * 3 + 1] = (m[1] * vx + m[5] * vy + m[9] * vz + m[13]) * w;
+    points[i * 3 + 2] = z;
+    const dx = x - centre.x;
+    const dz = z - centre.z;
     const bin = Math.min(
       count - 1,
       Math.floor(((Math.atan2(dz, dx) + Math.PI) / (2 * Math.PI)) * count),
     );
-    const sector = sectors[bin];
-    if (!sector) continue;
-    sector.reach = Math.max(sector.reach, Math.hypot(dx, dz));
-    sector.vertices.push(point);
+    bins[i] = bin;
+    spans[i] = Math.hypot(dx, dz);
+    reach[bin] = Math.max(reach[bin] as number, spans[i] as number);
+  }
+  const lowest = new Int32Array(count).fill(-1);
+  for (let i = 0; i < vertices.count; i++) {
+    const bin = bins[i] as number;
+    const best = lowest[bin] as number;
+    if (
+      (spans[i] as number) >= (reach[bin] as number) * rim &&
+      (best < 0 || (points[i * 3 + 1] as number) < (points[best * 3 + 1] as number))
+    )
+      lowest[bin] = i;
   }
   let gap = Number.NEGATIVE_INFINITY;
   let samples = 0;
-  for (const sector of sectors) {
-    let lowest: Vector3 | undefined;
-    for (const point of sector.vertices)
-      if (
-        Math.hypot(point.x - centre.x, point.z - centre.z) >= sector.reach * rim &&
-        (!lowest || point.y < lowest.y)
-      )
-        lowest = point;
-    if (!lowest) continue;
-    const contact = ground(lowest.x, lowest.z);
+  for (const at of lowest) {
+    if (at < 0) continue;
+    const x = points[at * 3] as number;
+    const z = points[at * 3 + 2] as number;
+    const contact = ground(x, z);
     if (contact === null)
-      throw new Error(
-        `TN_STATIC_POSE_GROUND: no ground under the base ring at ${lowest.x}, ${lowest.z}.`,
-      );
-    gap = Math.max(gap, lowest.y - contact);
+      throw new Error(`TN_STATIC_POSE_GROUND: no ground under the base ring at ${x}, ${z}.`);
+    gap = Math.max(gap, (points[at * 3 + 1] as number) - contact);
     samples++;
   }
   return { gap, samples };
