@@ -116,9 +116,10 @@ v8::Local<v8::String> v8str(v8::Isolate* isolate, const std::string& s) {
 // The shim manifest's pure-JS globals (URL, URLSearchParams, AbortController, TextEncoder/Decoder, Blob,
 // Headers, streams, the Event classes), from the same embedded scripts the legacy host evaluates. Without
 // them a game that reads `location.search` or aborts a request died at startup on the player (PRD-784
-// sweep: skinned-crowd, procedural-animals). Scripts that need host natives the player lacks stay out:
-// storage, image-bitmap and scheduler-yield. tests/player-host-globals.test.mjs runs this list.
-constexpr const char* kPlayerRuntimeScripts[] = {"fetch-polyfill", "streams-polyfill", "url-worker-polyfill", "event-constructors-setup"};
+// sweep: skinned-crowd, procedural-animals). The storage script reaches the file through the functions that
+// installLocalStorage() adds. Scripts that need host natives the player lacks stay out: image-bitmap and
+// scheduler-yield. tests/player-host-globals.test.mjs runs this list.
+constexpr const char* kPlayerRuntimeScripts[] = {"fetch-polyfill", "streams-polyfill", "url-worker-polyfill", "event-constructors-setup", "storage-polyfill"};
 // Keep the shim's local blob/data handling for the packaged fetch facade. Do not install its
 // network fetch as the default: the player has no __httpRequestAsync binding.
 constexpr const char* kPlayerRuntimeTail = R"JS(
@@ -314,6 +315,7 @@ class V8Game {
     inspect::Endpoint* endpoint_ = nullptr;
     std::string assetPath_;
     std::unique_ptr<mystral::storage::DerivedAssetStore> derivedAssets_;
+    mystral::storage::LocalStorage localStorage_;
     std::vector<uint8_t> assetBytes_;
     assets::Package assets_;
     shader::graph::Node post_;
@@ -363,6 +365,7 @@ class V8Game {
     static void assetMemoRead(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void assetMemoWrite(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void assetMemoDelete(const v8::FunctionCallbackInfo<v8::Value>& info);
+    void installLocalStorage(v8::Local<v8::Context> ctx, const std::string& gamePath);
     v8::Local<v8::Value> adapterValue();
   public:
     void setAdapter(std::vector<std::pair<std::string, std::string>> info) { adapterInfo_ = std::move(info); }
@@ -936,6 +939,46 @@ void V8Game::assetMemoDelete(const v8::FunctionCallbackInfo<v8::Value>& info) {
         removed = game.derivedAssets_->remove(std::string(*keyValue, keyValue.length()));
     }
     info.GetReturnValue().Set(v8::Boolean::New(isolate, removed));
+}
+
+// The file behind the game's localStorage: the legacy host's store, file name and functions (runtime.cpp
+// setupStorage), so a game keeps its save on either host. A check has no player, so it stays in memory.
+void V8Game::installLocalStorage(v8::Local<v8::Context> ctx, const std::string& gamePath) {
+    using mystral::storage::LocalStorage;
+    if (hasGpu_) {
+        std::error_code noFolder;
+        localStorage_.init(LocalStorage::prepareStorageFile(LocalStorage::getStorageDirectory(), gamePath,
+                                                            std::filesystem::current_path(noFolder).string()));
+    }
+    const auto install = [&](const char* name, v8::FunctionCallback call) {
+        ctx->Global()
+            ->Set(ctx, v8str(isolate_, name),
+                  v8::Function::New(ctx, call, v8::External::New(isolate_, &localStorage_)).ToLocalChecked())
+            .Check();
+    };
+    using Info = v8::FunctionCallbackInfo<v8::Value>;
+    static const auto store = [](const Info& info) -> LocalStorage& {
+        return *static_cast<LocalStorage*>(info.Data().As<v8::External>()->Value());
+    };
+    static const auto text = [](const Info& info, int index) {
+        v8::String::Utf8Value value(info.GetIsolate(), info[index]);
+        return *value ? std::string(*value, value.length()) : std::string();
+    };
+    install("__storageGetItem", [](const Info& info) {
+        const std::string key = text(info, 0);
+        if (store(info).has(key)) info.GetReturnValue().Set(v8str(info.GetIsolate(), store(info).getItem(key)));
+        else info.GetReturnValue().SetNull();
+    });
+    install("__storageSetItem", [](const Info& info) { store(info).setItem(text(info, 0), text(info, 1)); });
+    install("__storageRemoveItem", [](const Info& info) { store(info).removeItem(text(info, 0)); });
+    install("__storageClear", [](const Info& info) { store(info).clear(); });
+    install("__storageKey", [](const Info& info) {
+        const int index = info[0]->Int32Value(info.GetIsolate()->GetCurrentContext()).FromMaybe(-1);
+        if (index >= 0 && index < store(info).length())
+            info.GetReturnValue().Set(v8str(info.GetIsolate(), store(info).key(index)));
+        else info.GetReturnValue().SetNull();
+    });
+    install("__storageLength", [](const Info& info) { info.GetReturnValue().Set(store(info).length()); });
 }
 
 void V8Game::waitForRenderer(const v8::FunctionCallbackInfo<v8::Value>& info) {
@@ -2047,6 +2090,7 @@ bool V8Game::start(const std::string& path, std::string& error) {
                       v8::Function::New(ctx, callback, self).ToLocalChecked())
                 .Check();
     }
+    installLocalStorage(ctx, path);
     v8::Local<v8::Script> script;
     v8::ScriptOrigin origin(
 #if V8_MAJOR_VERSION < 12
@@ -2385,6 +2429,8 @@ void V8Game::safePoint() {
     services_->clearFrameHandles();
     services_->beginFrame();
     adapter_->collect();
+    // Here and not at exit only: a player that is killed keeps what its last frame saved.
+    localStorage_.flushIfDirty();
 }
 
 json::Value V8Game::resource(const std::string& id, uint64_t tick) const {
