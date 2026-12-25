@@ -86,6 +86,58 @@ bool checkGlobalPropertyAssignmentSemantics(mystral::js::Engine& engine) {
     return passed;
 }
 
+// X086: private data lives and dies with its object. A new object at the address of a
+// collected one must not inherit the old native pointer, and a receiver that is not an
+// ordinary host object (an array here) keeps its data and reaches native methods.
+bool checkPrivateDataDiesWithObject(mystral::js::Engine& engine) {
+    static int stale = 0;
+    static int arrayData = 0;
+    for (int round = 0; round < 1000; ++round) {
+        const auto dropped = engine.newObject();
+        engine.setPrivateData(dropped, &stale);
+        const bool stored = engine.getPrivateData(dropped) == &stale;
+        engine.freeHandle(dropped);
+        if (!stored) {
+            std::cerr << "js-engine-contract: private data was not stored" << std::endl;
+            return false;
+        }
+    }
+    engine.gc();
+    for (int index = 0; index < 1000; ++index) {
+        const auto fresh = engine.newObject();
+        const bool clean = engine.getPrivateData(fresh) == nullptr;
+        engine.freeHandle(fresh);
+        if (!clean) {
+            std::cerr << "js-engine-contract: new object " << index
+                      << " inherited the private data of a collected object" << std::endl;
+            return false;
+        }
+    }
+
+    const auto array = engine.newArray(0);
+    engine.setPrivateData(array, &arrayData);
+    bool passed = engine.getPrivateData(array) == &arrayData;
+    if (passed && engine.supportsNativeMethods()) {
+        void* seen = nullptr;
+        const auto method = engine.newMethod(
+            "privateProbe",
+            [&seen](mystral::js::Engine& engineRef, void* receiverPrivate,
+                    const std::vector<mystral::js::JSValueHandle>&) {
+                seen = receiverPrivate;
+                return engineRef.newUndefined();
+            });
+        passed = engine.setProperty(array, "privateProbe", method) &&
+            engine.setGlobalProperty("__tnPrivateArray", array) &&
+            engine.evalScript("__tnPrivateArray.privateProbe(); delete globalThis.__tnPrivateArray;",
+                              "private-data-receiver.js") &&
+            seen == &arrayData;
+        engine.freeHandle(method);
+    }
+    engine.freeHandle(array);
+    engine.clearFrameHandles();
+    return passed;
+}
+
 bool checkNestedNativeCallbacks(mystral::js::Engine& engine) {
     int outerCalls = 0;
     int innerCalls = 0;
@@ -277,6 +329,11 @@ int main() {
                       << " global property semantics failed" << std::endl;
             return EXIT_FAILURE;
         }
+        if (!checkPrivateDataDiesWithObject(*engine)) {
+            std::cerr << "js-engine-contract: " << engineCase.name
+                      << " private data outlived its object" << std::endl;
+            return EXIT_FAILURE;
+        }
         if (engineCase.checkNestedCallbacks && !checkNestedNativeCallbacks(*engine)) {
             std::cerr << "js-engine-contract: " << engineCase.name
                       << " nested callback semantics failed" << std::endl;
@@ -294,7 +351,7 @@ int main() {
             return EXIT_FAILURE;
         }
         std::cout << "js-engine-contract: engine=" << engineCase.name
-                  << " property=own-data global=assignment";
+                  << " property=own-data global=assignment private=dies-with-object";
         if (engineCase.checkIsolatedMicrotasks) {
             std::cout << " microtasks=isolated";
         }
