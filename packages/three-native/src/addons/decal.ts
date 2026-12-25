@@ -5,7 +5,7 @@
  * published addon cannot enter the native bundle, so the port lives here and says nothing different.
  * decal-geometry.ts binds it to the engine's classes.
  */
-import type { Euler, Mesh, Vector3 } from "three";
+import type { BufferAttribute, Euler, Mesh, Vector3 } from "three";
 
 type Classes = Pick<
   typeof import("three"),
@@ -114,7 +114,7 @@ export function defineDecalGeometry(T: Classes) {
 
   /** Whether a face lies wholly beyond one side of the projector box, by plain numbers. */
   function faceMisses(
-    position: NonNullable<ReturnType<InstanceType<typeof BufferGeometry>["getAttribute"]>>,
+    position: Pick<BufferAttribute, "getX" | "getY" | "getZ">,
     toProjector: ArrayLike<number>,
     size: Vector3,
   ): (corner: readonly number[]) => boolean {

@@ -41,7 +41,7 @@
 #include <atomic>
 #include <thread>
 #include <mutex>
-#include <condition_variable>
+#include <condition_variable>  // TN_WORKER_ONLY: the UI guard's own thread sleeps on it
 #include <deque>
 #include <cerrno>
 #if defined(__linux__)
