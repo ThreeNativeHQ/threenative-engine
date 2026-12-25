@@ -55,6 +55,22 @@ describe("parseHDR", () => {
     expect(data).toEqual(expected);
   });
 
+  it("refuses a run-length file that ends inside a scanline or misses rows", () => {
+    // 16 texels wide, 4 rows; each channel of a scanline is one run of 16.
+    const header = new TextEncoder().encode("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 4 +X 16\n");
+    const scanline = [2, 2, 0, 16, 144, 10, 144, 20, 144, 30, 144, 129];
+    const file = (bytes: number) => {
+      const out = new Uint8Array(header.length + bytes);
+      out.set(header);
+      for (let at = 0; at < bytes; at += 1)
+        out[header.length + at] = scanline[at % scanline.length] as number;
+      return out.buffer;
+    };
+    expect(parseHDR(file(4 * scanline.length)).height).toBe(4);
+    for (const bytes of [3 * scanline.length, 3 * scanline.length + 7, 4 * scanline.length - 1])
+      expect(() => parseHDR(file(bytes))).toThrow(/TN_HDR_INVALID/);
+  });
+
   it("converts each mantissa and exponent pair once, however large the sky is", () => {
     const tall = new Uint8Array(rgbe.length * 4);
     for (let copy = 0; copy < 4; copy += 1) tall.set(rgbe, copy * rgbe.length);

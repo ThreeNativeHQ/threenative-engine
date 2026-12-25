@@ -272,6 +272,8 @@ function selectChunkShadowParts(proxy: Mesh, sources: readonly Mesh[]): void {
     );
     let changed = false;
     let count = 0;
+    // Read once: the owned engine parses JSON at each `groups` read.
+    const groups = geometry.groups;
     for (let part = 0; part < sources.length; part += 1) {
       const source = sources[part] as InstancedMesh;
       if (source.boundingSphere === null) source.computeBoundingSphere();
@@ -286,12 +288,12 @@ function selectChunkShadowParts(proxy: Mesh, sources: readonly Mesh[]): void {
       const next = draws ? 1 : 0;
       if (selected[part] !== next) changed = true;
       selected[part] = next;
-      if (draws) count += geometry.groups[part]?.count ?? 0;
+      if (draws) count += groups[part]?.count ?? 0;
     }
     if (changed) {
       let at = 0;
       for (let part = 0; part < sources.length; part += 1) {
-        const range = geometry.groups[part];
+        const range = groups[part];
         if (selected[part] !== 1 || range === undefined) continue;
         (index.array as Uint32Array).set(
           complete.subarray(range.start, range.start + range.count),
