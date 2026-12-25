@@ -262,7 +262,7 @@ const SCAFFOLD_TREE_HASHES: Readonly<Record<string, IScaffoldTreePin>> = {
   },
   "squad-commander": {
     shared: "070f8eb1f93bea85c688538b85436d4c7845a99c2ce4cf9faf411bca83b3d1e6",
-    kit: "f3ec5da8443289cba848ae7150170c0c94143c6b9d8fff4f83a5cff31a4bf57b",
+    kit: "892a466a8f206c7fc31b4e129f925cc9bcd72f859fc01476abbba767feecbb89",
   },
   starter: {
     shared: "20df11011bae07425e73c5dd5f2e9d799bc3b88d3cf63f6c759fa1619a5836bb",

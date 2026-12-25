@@ -231,6 +231,11 @@ public:
      */
     virtual JSValueHandle newArrayBuffer(const uint8_t* data, size_t length) = 0;
 
+    /** Create an ArrayBuffer that takes over the bytes, with no copy where the engine can. */
+    virtual JSValueHandle newArrayBufferOwned(std::vector<uint8_t>&& bytes) {
+        return newArrayBuffer(bytes.data(), bytes.size());
+    }
+
     /**
      * Create an ArrayBuffer backed by external memory (no copy)
      * WARNING: The memory must remain valid for the lifetime of the ArrayBuffer

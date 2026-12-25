@@ -195,6 +195,21 @@ function webGlMaxDrawBuffers(raw: unknown): number | undefined {
   return limits.length > 0 ? Math.min(...limits) : 4;
 }
 
+/**
+ * The most scene-pass outputs this backend takes, and the limit that says so. On WebGPU each output is an
+ * rgba16float target, 8 bytes a sample, against the device's limit, which is 32 by default.
+ */
+function maxSceneOutputs(raw: unknown): { count: number; reason: string } | undefined {
+  const drawBuffers = webGlMaxDrawBuffers(raw);
+  if (drawBuffers !== undefined)
+    return { count: drawBuffers, reason: `webgl2:max-draw-buffers(${drawBuffers})` };
+  const bytes = (raw as { backend?: { device?: { limits?: Record<string, unknown> } } } | undefined)
+    ?.backend?.device?.limits?.maxColorAttachmentBytesPerSample;
+  return typeof bytes === "number" && bytes > 0
+    ? { count: Math.floor(bytes / 8), reason: `webgpu:max-color-attachment-bytes(${bytes})` }
+    : undefined;
+}
+
 function mrtAttachmentCount(state: IMrtBudgetState): number {
   const velocityCount = state.motionBlurEnabled && !state.ownedEngine ? 1 : 0;
   if (!state.ssgiEnabled && !state.ssrEnabled && !state.gtaoEnabled) return 1 + velocityCount;
@@ -213,11 +228,11 @@ function mrtAttachmentCount(state: IMrtBudgetState): number {
 }
 
 /**
- * Fits the scene pass MRT outputs within the WebGL2 backend's `MAX_DRAW_BUFFERS` ceiling so
- * fragment shaders never declare an output location `>= MAX_DRAW_BUFFERS`.
+ * Fits the scene pass MRT outputs within `maxSceneOutputs`, so no fragment shader declares an output the
+ * backend refuses.
  */
 function fitMrtToDrawBuffers(
-  params: IMrtBudgetState & { readonly maxDrawBuffers: number | undefined },
+  params: IMrtBudgetState & { readonly maxOutputs: ReturnType<typeof maxSceneOutputs> },
 ): IMrtBudgetState & { readonly dropped: readonly { name: string; reason: string }[] } {
   const state: IMrtBudgetState = {
     ssgiEnabled: params.ssgiEnabled,
@@ -228,12 +243,12 @@ function fitMrtToDrawBuffers(
     indirectOcclusion: params.indirectOcclusion,
     ownedEngine: params.ownedEngine,
   };
-  const limit = params.maxDrawBuffers;
+  const limit = params.maxOutputs?.count;
   if (limit === undefined || mrtAttachmentCount(state) <= limit) {
     return { ...state, dropped: [] };
   }
   const dropped: Array<{ name: string; reason: string }> = [];
-  const reason = `webgl2:max-draw-buffers(${limit})`;
+  const reason = params.maxOutputs?.reason ?? "";
   const dropStage = (field: "ssrEnabled" | "ssgiEnabled" | "gtaoEnabled", name: string): void => {
     if (!state[field] || mrtAttachmentCount(state) <= limit) return;
     state[field] = false;
@@ -1086,7 +1101,8 @@ export class WorldEnvironment {
       motionBlurEnabled: baseOptions.motionBlurEnabled,
       indirectOcclusion,
       ownedEngine,
-      maxDrawBuffers: webGlMaxDrawBuffers(raw),
+      // The owned engine binds its own targets; its limits are not this device's.
+      maxOutputs: ownedEngine ? undefined : maxSceneOutputs(raw),
     });
     const seesThrough = mrtBudget.seesThrough;
     const options =

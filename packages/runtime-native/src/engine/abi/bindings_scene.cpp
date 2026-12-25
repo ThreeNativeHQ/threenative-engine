@@ -893,7 +893,7 @@ void registerEvents(ClassBinding& b, EventDispatcher* (*dispatcher)(void*), std:
 // mirrored or non-uniform rig leaves its batch). The renderer batches the root itself; this only reports it.
 struct HostProjection {
     double stamp = -1;
-    uint64_t hierarchy = ~uint64_t(0);
+    uint64_t hierarchy = ~uint64_t(0);  // the root's subtreeVersion()
     int minMeshes = -1;
     int sinceDecide = 0;
     projection::Decision decision;
@@ -911,9 +911,9 @@ HostProjection& hostProjectionOf(Object3D& root) {
 Value hostProjectionReport(Object3D& root, int minMeshes) {
     constexpr int kDeclineRescanFrames = 60;  // core's DECLINE_RESCAN_FRAMES
     HostProjection& host = hostProjectionOf(root);
-    // Walking 4,096 cubes to hash them costs more than the rest of the call: skip it while nothing in the
-    // process was added, removed or attached, and let the cadence catch a geometry or material swap.
-    const uint64_t hierarchy = Object3D::hierarchyVersion();
+    // Walking 4,096 cubes to hash them costs more than the rest of the call: skip it while nothing
+    // under the root was added, removed or attached, and let the cadence catch a geometry or material swap.
+    const uint64_t hierarchy = root.subtreeVersion();
     const bool settled = hierarchy == host.hierarchy && minMeshes == host.minMeshes && host.sinceDecide + 1 < kDeclineRescanFrames;
     using Walks = projection::WalkCounters;
     Walks& walks = projection::walkCounters(projection::WalkCaller::HostReport);

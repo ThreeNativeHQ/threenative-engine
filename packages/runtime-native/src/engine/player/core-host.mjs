@@ -185,7 +185,9 @@ if (typeof postTelemetry === "function" && globalThis.__TN_BUILD_ID__ === undefi
   });
 }
 
-function pumpTimers(limit = Number.POSITIVE_INFINITY) {
+// A timer that a callback sets waits for the next pump, as on a page: a callback that sets itself again
+// with no delay would otherwise hold this loop forever.
+function pumpTimers(limit = nextId) {
   for (const [id, timer] of timers) {
     if (id > limit) break;
     if (timer.due > time) continue;

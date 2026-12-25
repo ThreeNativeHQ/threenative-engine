@@ -534,6 +534,37 @@ describe("the main pass's draw bundles", () => {
     cells.dispose();
   });
 
+  it("reads nothing back from the engine for a dressed mesh on a settled frame", async () => {
+    const { renderer, world: cells } = await world({ bundles: true });
+    cells.update(renderer, playerCamera());
+    await flushed(cells, renderer, playerCamera());
+    let reads = 0;
+    // On the owned engine each of these fields is a call into Wasm or C++.
+    const counted = (target: object, name: string) => {
+      let value: unknown = Reflect.get(target, name);
+      Object.defineProperty(target, name, {
+        configurable: true,
+        get: () => {
+          reads += 1;
+          return value;
+        },
+        set: (next: unknown) => {
+          value = next;
+        },
+      });
+    };
+    const dressed = mainKeys(cells);
+    expect(dressed.length).toBeGreaterThan(0);
+    for (const mesh of dressed) {
+      counted(mesh, "instanceMatrix");
+      counted(mesh.geometry, "indirect");
+      counted(mesh.geometry, "indirectOffset");
+    }
+    for (let frame = 0; frame < 10; frame += 1) cells.update(renderer, playerCamera());
+    expect(reads).toBe(0);
+    cells.dispose();
+  });
+
   it("re-records a streaming walk only where a key is minted or retired", async () => {
     // The follow point walks two cells east and back, which carries `rock`'s keys out of the ring and
     // into it while the ring itself stays full. Five crossings is what the counter is allowed to move

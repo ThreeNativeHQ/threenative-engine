@@ -507,6 +507,7 @@ endif()
 
 tn_native_engine_test(tn-native-engine-shader-ir-test tests/native-engine/shader_ir_test.cpp
     native_engine_tsl_ir_storage_textures=storage_textures
+    native_engine_known_expressions_allocate_nothing=known_expressions_allocate_nothing
     native_engine_tsl_ir_order=order
     native_engine_tsl_ir_types=types
     native_engine_tsl_unsupported=unsupported
@@ -559,7 +560,8 @@ target_link_libraries(tn-native-engine-tonemap-test PRIVATE tn_engine_shader)
 tn_native_engine_test(tn-native-engine-package-test tests/native-engine/package_test.cpp
     native_engine_package_sha256=sha256
     native_engine_cooked_package_parse=load
-    native_engine_cooked_package_reject=reject)
+    native_engine_cooked_package_reject=reject
+    native_engine_cooked_package_first_use=first_use)
 target_link_libraries(tn-native-engine-package-test PRIVATE tn_engine_assets)
 # PRD-515: every format qualified or refused on this target, mobile and Wasm included.
 tn_native_engine_test(tn-native-engine-decoder-matrix-test tests/native-engine/decoder_matrix_test.cpp
@@ -568,6 +570,7 @@ target_link_libraries(tn-native-engine-decoder-matrix-test PRIVATE tn_engine_ass
 
 tn_native_engine_test(tn-native-engine-abi-test tests/native-engine/abi_test.cpp
     native_engine_gpu_bind_escape=gpu_bind_escape
+    native_engine_named_read_allocates_nothing=named_read_allocates_nothing
     native_engine_abi_version=version
     native_engine_abi_handles=handles
     native_engine_abi_scriptw=scriptw
@@ -575,6 +578,7 @@ tn_native_engine_test(tn-native-engine-abi-test tests/native-engine/abi_test.cpp
     native_engine_abi_argument_position=argument_position
     native_engine_abi_scene=scene
     native_engine_abi_lifetime=lifetime
+    native_engine_abi_handle_records=handle_records
     native_engine_unsupported_member=unsupported_member
     native_engine_abi_material=material
     native_engine_abi_light=light
@@ -886,6 +890,7 @@ tn_native_engine_test(tn-native-engine-buffers-test tests/native-engine/buffers_
     native_engine_buffers_views=views
     native_engine_buffer_view_regrowth=view_regrowth
     native_engine_buffers_writes=writes
+    native_engine_buffers_item_writes=item_writes
     native_engine_buffers_deferred=deferred
     native_engine_buffers_lazy_zero=lazy_zero)
 
@@ -939,6 +944,7 @@ tn_native_engine_test(tn-native-engine-scene-test tests/native-engine/scene_hier
     native_engine_scene_hierarchy=hierarchy
     native_engine_scene_alias=alias
     native_engine_scene_revision=revision
+    native_engine_scene_resting_batches_keep_their_revision=resting_batches_keep_their_revision
     native_engine_scene_hierarchy_upstream=upstream
     native_engine_scene_rotation_sync=rotation_sync
     native_engine_scene_teardown=teardown
@@ -1204,7 +1210,9 @@ if(NOT EMSCRIPTEN)
                 "world_heights_reference_current:packages/runtime-native/tests/native-engine/world/heights-reference.ts"
                 "world_package_reference_current:packages/runtime-native/tests/native-engine/world/world-package-reference.ts"
                 "vsm_reference_current:packages/runtime-native/tests/native-engine/vsm/vsm-reference.ts"
-                "probes_reference_current:packages/runtime-native/tests/native-engine/probes/probes-reference.ts")
+                "probes_reference_current:packages/runtime-native/tests/native-engine/probes/probes-reference.ts"
+                "loop_reference_current:packages/runtime-native/tests/native-engine/loop/loop-reference.ts"
+                "world_tiles_reference_current:packages/runtime-native/tests/native-engine/world/world-tiles-reference.ts")
             string(REPLACE ":" ";" reference_pair "${reference}")
             list(GET reference_pair 0 reference_name)
             list(GET reference_pair 1 reference_script)
@@ -1217,26 +1225,6 @@ if(NOT EMSCRIPTEN)
         unset(math_pair)
         unset(reference)
         unset(reference_pair)
-        # These tables were recorded against F's core, and develop's core moved after the fork, so the
-        # generators no longer reproduce them. They stay runnable under tn-known-red, not hidden:
-        #   loop: develop's FixedStepLoop has no `interpolationAlpha` (a core seam that lands with the
-        #     player), so the generator reads NaN.
-        #   world_tiles: develop's world-tiles.ts changed (Strata terrain, PRD-494); the regenerated
-        #     table differs from the port in 22 of 625 observations (starvedBudget first).
-        # The unit tests of the same names pass against the committed tables.
-        foreach(stale
-                "loop_reference_current:packages/runtime-native/tests/native-engine/loop/loop-reference.ts"
-                "world_tiles_reference_current:packages/runtime-native/tests/native-engine/world/world-tiles-reference.ts")
-            string(REPLACE ":" ";" stale_pair "${stale}")
-            list(GET stale_pair 0 stale_name)
-            list(GET stale_pair 1 stale_script)
-            add_test(NAME native_engine_${stale_name}
-                COMMAND ${TN_PNPM_EXECUTABLE} --workspace-root exec tsx ${stale_script} --check
-                WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../..)
-            set_tests_properties(native_engine_${stale_name} PROPERTIES LABELS "tn-known-red")
-        endforeach()
-        unset(stale)
-        unset(stale_pair)
     else()
         message(WARNING "pnpm not found: the native_engine_math_* and native_engine_scene_* fixture cases are not registered")
     endif()

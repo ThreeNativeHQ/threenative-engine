@@ -66,11 +66,28 @@ class NativeBackend {
   }
 }
 
+// What a uniform hook sees of a render, as the Wasm back end passes it. `hookFrame` gates the FRAME hooks to one run in a
+// frame, and moves on once the main scene is published.
+let hookFrame = 0;
+let published;  // the main render whose draw still waits for the end of the frame callback
+let main;
+const currentHookFrame = () => published?.frameId ?? hookFrame;
+const syncFor = (renderer, scene, camera) => syncUniforms({ renderer, scene, camera, frameId: currentHookFrame() });
+const publish = (renderer, scene, camera) => {
+  const frame = { renderer, scene, camera, frameId: hookFrame };
+  syncUniforms(frame);
+  main = published = frame;
+  hookFrame += 1;
+  Promise.resolve().then(() => { if (published === frame) published = undefined; });  // the callback has returned
+};
+
 function drawTarget(renderer, target, root, camera, deferred, layer = 0) {
-  syncUniforms();
+  syncFor(renderer, root, camera);
   renderer.library.apply(renderer.toneMapping);
   globalThis.tn.setRendererState(renderer);  // the target clears to the renderer's current clear colour
   globalThis.tn.renderTarget(target, root, camera, deferred === true, renderer.autoClear !== false, layer);
+  // The main scene draws after this one: give its hooks' values back.
+  if (published !== undefined) syncUniforms(published);
 }
 
 /** The game's RenderPipeline leaves its installer here, so a warm-up compiles the passes that pipeline draws. */
@@ -188,7 +205,7 @@ export class WebGPURenderer {
     updateTempNodes(this, scene, camera);
     drawSecondaryPasses(this);
     globalThis.__tnGameSpan?.(GAME_SPANS.transport, 0);
-    try { syncUniforms(); } finally { globalThis.__tnGameSpan?.(GAME_SPANS.transport, 1); }
+    try { publish(this, scene, camera); } finally { globalThis.__tnGameSpan?.(GAME_SPANS.transport, 1); }
     globalThis.__tnGameSpan?.(GAME_SPANS.publish, 0);
     try {
       globalThis.tn.scene = scene;
@@ -203,7 +220,7 @@ export class WebGPURenderer {
   // history and metered exposure. A frame core draws no world in (a held loader frame) draws the overlay alone;
   // core advances info.frame once per frame.
   renderOverlay(scene, camera) {
-    syncUniforms();
+    syncUniforms(main ?? { renderer: this, frameId: hookFrame });  // not the overlay's camera: the main scene draws after this call
     globalThis.tn.renderOverlay(scene, camera, this.__worldFrame === this.info.frame);
   }
   stagedDrawFrame(scene, camera, mesh) {
@@ -211,7 +228,7 @@ export class WebGPURenderer {
   }
 
   compileAsync(root, camera, scene) {
-    syncUniforms();
+    syncFor(this, scene ?? root, camera);
     this.library.apply(this.toneMapping);
     globalThis.tn.setRendererState(this);
     this[PIPELINE_POST]?.();
@@ -221,7 +238,7 @@ export class WebGPURenderer {
   // whose environment is not baked yet, so startup waits for the bake instead of counting empty frames.
   // True once baked; false at `deadlineMs` (a performance.now() time).
   async prepareEnvironmentAsync(scene, camera, deadlineMs = Number.POSITIVE_INFINITY) {
-    syncUniforms();
+    syncFor(this, scene, camera);
     this.library.apply(this.toneMapping);
     globalThis.tn.setRendererState(this);
     this[PIPELINE_POST]?.();
@@ -236,7 +253,7 @@ export class WebGPURenderer {
   // frame's passes (and before a render target or a read of one). A dispatch size override has no native form.
   compute(computeNodes, dispatchSize = null) {
     if (dispatchSize !== null) throw new Error("TN_COMPUTE_DISPATCH_SIZE: renderer.compute(nodes, dispatchSize) is not available on the native engine; give the node its count.");
-    syncUniforms();
+    syncUniforms({ ...main, renderer: this, frameId: currentHookFrame() });
     globalThis.tn.compute(computeNodes);
   }
   async computeAsync(computeNodes, dispatchSize = null) { this.compute(computeNodes, dispatchSize); }
@@ -312,7 +329,7 @@ export class RenderPipeline {
     try {
     updateTempNodes(this.renderer, globalThis.tn.scene, globalThis.tn.camera);
     drawSecondaryPasses(this.renderer);
-    syncUniforms();
+    publish(this.renderer, globalThis.tn.scene, globalThis.tn.camera);
     this.renderer.library.apply(this.renderer.toneMapping);
     globalThis.tn.setRendererState(this.renderer);
     this._install();
@@ -372,8 +389,10 @@ WebGPURenderer.prototype.SphereReflectionCapture = defineSphereReflectionCapture
     // A face is a render of `scene` (three's CubeCamera.update): its FRAME nodes update first, once per frame, so a
     // sky node's look-up tables are drawn before a face reads them (the Wasm back end does the same).
     if (globalThis.tn.hasRenderer()) tempNodes.update({ renderer, scene, frameId: tempFrame });
-    syncUniforms();
-    const bytes = await globalThis.tn.captureFace(scene, x, y, z, size, face);
+    syncFor(renderer, scene);
+    const captured = globalThis.tn.captureFace(scene, x, y, z, size, face);
+    if (published !== undefined) syncUniforms(published);
+    const bytes = await captured;
     return bytes === null ? null : new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
   }, DataTexture,
 );

@@ -459,6 +459,8 @@ test.runIf(!behaviorContract || behaviorContract === "webgpu")(
     console.log("proof: async-observation");
     console.log("proof: whole-table-verification");
     console.log("proof: wrapper-rollback");
+    console.log("proof: owned-array-buffer-takes-the-bytes");
+    console.log("proof: teardown-drops-queued-compiles");
   `);
     const executable = productExecutable ?? process.execPath;
     const args = productExecutable ? [] : [fixture];
@@ -472,6 +474,8 @@ test.runIf(!behaviorContract || behaviorContract === "webgpu")(
         "async-observation",
         "whole-table-verification",
         "wrapper-rollback",
+        "owned-array-buffer-takes-the-bytes",
+        "teardown-drops-queued-compiles",
       ],
       args,
     );
@@ -483,6 +487,8 @@ test.runIf(!behaviorContract || behaviorContract === "webgpu")(
       "async-observation",
       "whole-table-verification",
       "wrapper-rollback",
+      "owned-array-buffer-takes-the-bytes",
+      "teardown-drops-queued-compiles",
     ]);
   },
 );

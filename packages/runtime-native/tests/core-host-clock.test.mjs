@@ -39,6 +39,18 @@ it("timers keep fixed-step time while performance.now follows the wall", async (
   expect(fired).toHaveBeenCalledTimes(1);
 });
 
+it("a timer that sets itself again with no delay runs once a tick, not forever inside one", async () => {
+  await import("../src/engine/player/core-host.mjs");
+  let runs = 0;
+  // The limit ends the test on the old loop, which visited the timers that it added.
+  const again = () => { if (++runs < 1_000) globalThis.setTimeout(again); };
+  globalThis.setTimeout(again);
+  globalThis.__tick(0.016);
+  expect(runs).toBe(1);
+  globalThis.__tick(0.016);
+  expect(runs).toBe(2);
+});
+
 it("falls back to the fixed-step clock when the host has no wall clock", async () => {
   delete globalThis.__tnWallMs;
   await import("../src/engine/player/core-host.mjs");

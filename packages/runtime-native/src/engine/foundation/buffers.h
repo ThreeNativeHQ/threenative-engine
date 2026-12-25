@@ -62,7 +62,7 @@ public:
     uint32_t leaseCount() const { return leases_; }
 
     // BufferAttribute semantics, as three@0.185.1 records them.
-    void needsUpdate() { ++version_; }
+    void needsUpdate();
     uint32_t version() const { return version_; }
     /** three's `attribute.version = n`: a plain counter the GPU upload compares, so a game may set it. */
     void setVersion(uint32_t version) { version_ = version; }
@@ -76,9 +76,16 @@ public:
     void clearUpdateRanges() { ranges_.clear(); }
     std::span<const UpdateRange> updateRanges() const { return ranges_; }
     /** PRD-913 Phase 3: byte-level dirty ranges recorded since the last clear (resize/data() sets dirtyAll). */
-    bool dirtyAll() const { return dirtyAll_; }
-    std::span<const UpdateRange> dirtyByteRanges() const { return dirtyByteRanges_; }
+    bool dirtyAll() const {
+        foldItemWrites();
+        return dirtyAll_;
+    }
+    std::span<const UpdateRange> dirtyByteRanges() const {
+        foldItemWrites();
+        return dirtyByteRanges_;
+    }
     void clearDirtyByteRanges() const {
+        foldItemWrites();
         dirtyAll_ = false;
         dirtyByteRanges_.clear();
     }
@@ -91,7 +98,25 @@ public:
     /** Never reused: a cache keyed by it cannot mistake a new store for a dead one that had the same address. */
     uint64_t id() const { return id_; }
     /** Moves on every `write`, resize and mutable `data()`: a JS copy of the bytes is current while it holds. */
-    uint64_t writes() const { return writes_; }
+    uint64_t writes() const { return writes_ + (itemWrites_ ? itemWrites_[0] : 0); }
+    /** Bytes that a caller wrote through a raw view of the storage. */
+    void markWritten(uint64_t byteOffset, uint64_t byteLength) {
+        ++writes_;
+        recordDirtyBytes(byteOffset, byteLength);
+    }
+    /** A game holds a raw view and can write anywhere: each `needsUpdate` counts as a write of its update ranges, or of all. */
+    void expose() { exposed_ = true; }
+    /**
+     * Item writes that a script makes through a raw view, with no call: [0] counts them, [1] is the number of ranges
+     * (kItemWritesAll: too many, so everything), then [first, end) element pairs. The reads above fold them in.
+     */
+    static constexpr uint32_t kItemWriteRanges = 512;
+    static constexpr uint32_t kItemWritesAll = 0xffffffff;
+    static constexpr size_t kItemWriteWords = 2 + 2 * size_t{kItemWriteRanges};
+    uint32_t* itemWrites() {
+        if (!itemWrites_) itemWrites_ = std::make_unique<uint32_t[]>(kItemWriteWords);
+        return itemWrites_.get();
+    }
     std::byte* data() {
         pull();
         ++writes_;
@@ -153,7 +178,13 @@ private:
     std::vector<UpdateRange> ranges_;
     mutable bool dirtyAll_ = true;
     mutable std::vector<UpdateRange> dirtyByteRanges_;
-    void recordDirtyBytes(uint64_t byteOffset, uint64_t byteLength);
+    void recordDirtyBytes(uint64_t byteOffset, uint64_t byteLength) const;
+    std::unique_ptr<uint32_t[]> itemWrites_;
+    bool exposed_ = false;
+    void foldItemWrites() const {
+        if (itemWrites_ && itemWrites_[1] != 0) foldItemWriteRanges();
+    }
+    void foldItemWriteRanges() const;
 };
 
 /**

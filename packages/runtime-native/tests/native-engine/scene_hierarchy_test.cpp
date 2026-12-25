@@ -1244,6 +1244,20 @@ void rotation_sync() {
     CHECK(quatAssigned.rotation.z == 1.5707963267948963);
 }
 
+// The renderer asks a batched mesh for its draws in every frame, and each draw then read as an object that had moved.
+void restingBatchesKeepTheirRevision() {
+    BatchedMesh batch(2, 30, 60, std::make_shared<Material>(MaterialType::Basic));
+    batch.setRenderOrder(3);
+    batch.setLayerMask(5);
+    batch.addInstance(batch.addGeometry(*makeBoxGeometry()));
+    const auto draw = batch.drawBatches().at(0);
+    CHECK(draw->renderOrder() == 3 && draw->layers().mask == 5);
+    const uint64_t revision = draw->revision();
+    CHECK(batch.drawBatches().at(0) == draw && draw->revision() == revision);
+    batch.setRenderOrder(4);
+    CHECK(batch.drawBatches().at(0)->renderOrder() == 4 && draw->revision() != revision);
+}
+
 // PRD-552: three's BatchedMesh keeps what was set per instance, reuses a freed id first, and refuses
 // past its sizes with three's messages; the draws follow the visible instances.
 void batched_mesh() {
@@ -1522,7 +1536,7 @@ void concurrent_ids() {
     }
 }
 
-TN_TEST_MAIN({"batch_hidden", batch_hidden}, {"debug_scene_counts", debug_scene_counts}, {"pruned_walk", pruned_walk}, {"hierarchy", hierarchy}, {"alias", alias}, {"revision", revision}, {"upstream", upstream},
+TN_TEST_MAIN({"resting_batches_keep_their_revision", restingBatchesKeepTheirRevision}, {"batch_hidden", batch_hidden}, {"debug_scene_counts", debug_scene_counts}, {"pruned_walk", pruned_walk}, {"hierarchy", hierarchy}, {"alias", alias}, {"revision", revision}, {"upstream", upstream},
              {"rotation_sync", rotation_sync}, {"teardown", teardown}, {"batched_mesh", batched_mesh},
              {"transform_layout", transform_layout}, {"transform_lease", transform_lease},
              {"raw_writes", raw_writes}, {"needs_update_setter", needs_update_setter},

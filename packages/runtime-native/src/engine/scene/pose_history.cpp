@@ -113,6 +113,7 @@ void PoseHistory::blend(double alpha) {
             entry.current = now;
         }
         entry.saved = now;
+        entry.savedRotation.copy(object->rotation);
         blended_.push_back(index);
         Pose blended;
         for (int i = 0; i < 3; ++i)
@@ -141,7 +142,20 @@ void PoseHistory::restore() {
         const std::shared_ptr<Object3D> object = entry.object.lock();
         if (!object) continue;
         if (poseOf(*object) == entry.saved) continue;
-        writePose(*object, entry.saved);
+        const Euler& r = entry.savedRotation;
+        if (object->rotation.order != r.order) {  // reordered while blended: derive the angles in the new order
+            writePose(*object, entry.saved);
+            continue;
+        }
+        object->prepareLocalTransformWrite();
+        object->position.set(entry.saved.position[0], entry.saved.position[1], entry.saved.position[2]);
+        const double* q = entry.saved.quaternion;
+        // The base views write the plain fields with no sync: both forms of this rotation are known.
+        Quaternion& quaternion = object->quaternion;
+        Euler& rotation = object->rotation;
+        quaternion.x = q[0], quaternion.y = q[1], quaternion.z = q[2], quaternion.w = q[3];
+        rotation.x = r.x, rotation.y = r.y, rotation.z = r.z;
+        object->markLocalTransformDirty();
     }
     blended_.clear();
 }

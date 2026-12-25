@@ -107,6 +107,7 @@ struct OwnedWebGpuResources {
     std::unordered_map<uint64_t, WGPUSampler> samplers;
     std::unordered_map<uint64_t, WGPURenderBundleEncoder> renderBundleEncoders;
     std::unordered_map<uint64_t, WGPUBindGroupLayout> bindGroupLayouts;
+    std::unordered_map<uint64_t, WGPUPipelineLayout> pipelineLayouts;
 
     uint64_t trackSampler(WGPUSampler sampler) {
         const uint64_t id = nextId++;
@@ -131,6 +132,19 @@ struct OwnedWebGpuResources {
         return id;
     }
 
+    uint64_t trackPipelineLayout(WGPUPipelineLayout layout) {
+        const uint64_t id = nextId++;
+        pipelineLayouts.emplace(id, layout);
+        return id;
+    }
+
+    void releasePipelineLayout(uint64_t id) {
+        const auto entry = pipelineLayouts.find(id);
+        if (entry == pipelineLayouts.end()) return;
+        wgpuPipelineLayoutRelease(entry->second);
+        pipelineLayouts.erase(entry);
+    }
+
     void releaseAll() {
         for (const auto& [id, sampler] : samplers) {
             (void)id;
@@ -147,6 +161,11 @@ struct OwnedWebGpuResources {
             wgpuBindGroupLayoutRelease(layout);
         }
         bindGroupLayouts.clear();
+        for (const auto& [id, layout] : pipelineLayouts) {
+            (void)id;
+            wgpuPipelineLayoutRelease(layout);
+        }
+        pipelineLayouts.clear();
     }
 
     void releaseSampler(uint64_t id) {
@@ -269,7 +288,7 @@ struct UploadStagingCopy {
 // Semantics-preserving upload staging for wgpu-native builds (PRD-222). Each queue.writeBuffer
 // memcpy's its bytes into a CPU scratch arena instead of driving wgpu-native's per-write
 // staging map/unmap cycle — the Pixel 8's largest measured seam cost at 538 writes/frame. A
-// boundary operation (queue.submit, writeTexture, mapAsync, onSubmittedWorkDone, the internal
+// boundary operation (queue.submit, queue.writeTexture, mapAsync, onSubmittedWorkDone, the internal
 // presentation blit) performs ONE async map of a COPY_SRC block, one bulk copy of the arena,
 // one unmap, then records the batch as copies in a single command buffer and submits it once,
 // so queue-order semantics are unchanged. The block is never mapped while the GPU can observe
@@ -294,6 +313,8 @@ struct UploadStaging {
     std::vector<UploadStagingBlock> ready;       // completed, reusable, always unmapped
     std::vector<UploadStagingCopy> pendingCopies; // batched, not yet submitted
     bool disabled = false;                       // set when staging cannot allocate; go direct
+    uint64_t flushes = 0;                        // batches submitted (contract observation)
+    uint64_t mapSleeps = 0;                      // sleeps while a block was mapping
 };
 #endif
 
@@ -361,6 +382,14 @@ struct PresentationState {
     void* surfaceNativeHandle = nullptr;
     bool contextConfigured = false;
     WGPUTexture currentTexture = nullptr;
+    // The bridged canvas texture, kept while its size and format hold. `linearTextureDiscarded`
+    // says the last blit dropped its pixels, so handing it out again reads as a new texture.
+    WGPUTexture linearTexture = nullptr;
+    uint32_t linearTextureWidth = 0;
+    uint32_t linearTextureHeight = 0;
+    WGPUTextureFormat linearTextureFormat = WGPUTextureFormat_Undefined;
+    bool linearTextureDiscarded = false;
+    uint64_t linearTextureCreates = 0;  // contract observation
     WGPUTextureView currentTextureView = nullptr;
     // A renderer may create multiple views of one canvas texture in a frame (for example an
     // MSAA resolve target plus a later overlay). They all retain the acquired surface output.
@@ -474,6 +503,7 @@ struct FrameProfiling {
     uint64_t frameOpStreamReplayCrossings = 0;
     uint64_t frameOpStreamDirectCommandCalls = 0;
     uint64_t frameOpStreamLastOpCount = 0;
+    uint64_t frameOpStreamClockReads = 0;  // clock reads made by frame replays
     bool captureFrameOpStreamTrace = false;
     std::vector<std::string> frameOpStreamLastOrder;
     // Test-only observer. Production leaves it null; malformed replay tests use it to prove a

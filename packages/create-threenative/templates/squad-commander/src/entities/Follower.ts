@@ -1,3 +1,4 @@
+import type { IGroundSnapRequest } from "@threenative/core";
 import { MathUtils, Vector3 } from "three";
 import { UNIT } from "../level.js";
 import { dress, followerMaterial } from "../render/props.js";
@@ -85,6 +86,8 @@ export class Follower extends Fighter {
   readonly velocity = new Vector3();
   /** Arrived at its target and standing; cleared when the target moves out of the brake zone. */
   settled = false;
+  /** Ticks this body was posed, the frozen pose after the day included. */
+  posed = 0;
 
   constructor(
     ctx: GameCtx,
@@ -196,9 +199,13 @@ export class Follower extends Fighter {
     this.play("death", { fade: 0.05, hold: Number.POSITIVE_INFINITY });
   }
 
-  /** Pick the clip from the state and what the body is really doing, then advance the rig. */
-  animate(dt: number, loadMoving: boolean): void {
+  /**
+   * Pick the clip from the state and what the body is really doing, then advance the rig. A body
+   * that owes grounding joins `grounded`; the caller hands the whole crowd to `GroundSnap.applyAll`.
+   */
+  animate(dt: number, loadMoving: boolean, grounded: IGroundSnapRequest[]): void {
     if (this.state === "dormant") return;
+    this.posed += 1;
     if (this.state === "eaten" || this.state === "stranded") {
       this.character.update(dt);
       return;
@@ -221,7 +228,7 @@ export class Follower extends Fighter {
       loadMoving ? 1 : planar,
     );
     if (this.state !== "thrown" && this.state !== "held" && this.state !== "attack")
-      this.conventions.applyGrounding(0, dt);
+      grounded.push(this.conventions.grounding(0, dt));
   }
 
   /** Face a point on the floor (a load it carries, the predator it hits). */
@@ -238,6 +245,7 @@ export class Follower extends Fighter {
       height: Math.round(this.height * 100) / 100,
       job: this.job,
       lostTimer: Math.round(this.lostTimer * 100) / 100,
+      posed: this.posed,
       position: this.mesh.position.toArray().map((value) => Math.round(value * 100) / 100),
       slot: this.slot,
       slotDistance: Math.round(this.slotDistance * 100) / 100,

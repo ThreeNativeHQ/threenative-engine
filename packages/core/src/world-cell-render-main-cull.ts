@@ -106,6 +106,8 @@ export class CellMainCull {
 
   readonly #placements: ArrayBuffer;
 
+  readonly #cellBounds = new WeakMap<IWorldCell, Box3>();
+
   readonly #cellsPerCullCell: number;
 
   constructor(settings: ICellMainCullSettings, host: ICellMainCullHost) {
@@ -355,7 +357,17 @@ export class CellMainCull {
     }
     entry.cells += 1;
     this.#cullPacked = false;
-    const box = entry.box;
+    entry.box.union(this.#placedBounds(cell));
+  }
+
+  /**
+   * The box one cell's placements reach. Placements and asset bounds are the package's own data, so
+   * the walk runs on a cell's first admission and a return to it costs nothing.
+   */
+  #placedBounds(cell: IWorldCell): Box3 {
+    const known = this.#cellBounds.get(cell);
+    if (known !== undefined) return known;
+    const box = new Box3();
     for (const run of cell.runs) {
       const bounds = this.#manifest.assets[this.#host.render().canonical(run.asset)]?.bounds;
       if (bounds === undefined || run.count === 0) continue;
@@ -376,6 +388,8 @@ export class CellMainCull {
         );
       }
     }
+    this.#cellBounds.set(cell, box);
+    return box;
   }
 
   /**

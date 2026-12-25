@@ -21,6 +21,7 @@ import {
 } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { applyRecords, placedBox } from "../src/world-cell-records.js";
+import { CellMainCull } from "../src/world-cell-render-main-cull.js";
 import { STALE_ENTRY, STALE_HEADER, patchRows, staleRows } from "../src/world-cell-stale.js";
 import { type IWorldPackage, WorldCells } from "../src/world.js";
 
@@ -946,5 +947,36 @@ describe("WorldCells main-pass cluster cull", () => {
     expect(world.stats().pendingPrewarm).toBe(0);
     expect(world.stats().failures).toBe(0);
     world.dispose();
+  });
+});
+
+describe("CellMainCull admission bounds", () => {
+  it("walks a cell's placements once, not again on a return to the cell", () => {
+    const placements = new Float32Array([1, 2, 3, 0, 0, 0, 1, 2, 60, 0, 60, 0, 0, 0, 1, 1]).buffer;
+    let lookups = 0;
+    const cull = new CellMainCull(
+      {
+        cellSize: 64,
+        cellsPerCullCell: 4,
+        mainCullToldAt: 0,
+        manifest: { assets: { a: { bounds: { max: [1, 4, 1], min: [-1, 0, -1] } } } },
+        minX: 0,
+        minZ: 0,
+        placements,
+      } as never,
+      {
+        render: () => ({
+          canonical: (id: string) => {
+            lookups += 1;
+            return id;
+          },
+        }),
+      } as never,
+    );
+    const cell = { runs: [{ asset: "a", count: 2, offset: 0 }], x: 0, z: 0 } as never;
+    cull.cullResident(cell);
+    cull.cullEvicted(cell);
+    cull.cullResident(cell);
+    expect(lookups).toBe(1);
   });
 });

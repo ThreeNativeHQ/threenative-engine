@@ -111,6 +111,8 @@ class WorldCells {
     std::array<double, 2> span(std::size_t cell, double x, double z) const;
     std::array<double, 2> ahead(double x, double z, const std::function<double()>& now);
     void residency(double x, double z, double leadX, double leadZ);
+    /** Put the unstarted build nearest the follow point in front, unless a build is mid-way: jobs arrive in load order. */
+    void frontNearest();
     void refilter(double x, double z);
     bool step(Job& job);
     void noteGates(const Asset& asset);

@@ -594,8 +594,14 @@ bool TerrainTiles::follow(double x, double z, const TerrainTileAdmission& admiss
     std::vector<IWanted> wanted;
     for (int32_t tileZ = centerZ - reach; tileZ <= centerZ + reach; tileZ += 1)
         for (int32_t tileX = centerX - reach; tileX <= centerX + reach; tileX += 1) {
-            const double dx = x - static_cast<double>(tileX) * options_.tileSize;
-            const double dz = z - static_cast<double>(tileZ) * options_.tileSize;
+            const double tileCenterX = static_cast<double>(tileX) * options_.tileSize;
+            const double tileCenterZ = static_cast<double>(tileZ) * options_.tileSize;
+            const double half = options_.tileSize / 2.0;
+            if (options_.extent && !(tileCenterX + half > options_.extent->minX && tileCenterX - half < options_.extent->maxX &&
+                                     tileCenterZ + half > options_.extent->minZ && tileCenterZ - half < options_.extent->maxZ))
+                continue;
+            const double dx = x - tileCenterX;
+            const double dz = z - tileCenterZ;
             wanted.push_back({std::hypot(dx, dz), tileX, tileZ});
         }
     // Nearest first, then a total order, so two tiles at the same distance always break the same way.

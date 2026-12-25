@@ -216,7 +216,7 @@ class RenderDatabase {
     std::unique_ptr<RenderDatabase> hiddenPrecache_;
     uint32_t hiddenIdle_ = 0;  // renders since it last had work
     std::unordered_set<uint64_t> hiddenPrecached_;  // object ids already compiled
-    uint64_t hiddenScanVersion_ = ~uint64_t{0};
+    Object3D::SubtreeKey hiddenScanKey_ = Object3D::kNoSubtree;
     std::vector<Object3D*> hiddenQueue_;            // what that scan found, last first; valid while the version holds
     uint64_t hiddenScans_ = 0;
     bool skipEmptySets_ = false;                    // render(): past the reveal, a set that stays empty is not projected
@@ -393,11 +393,10 @@ class RenderDatabase {
     DirectLight::Shadow shadowOnPolicy(const Light& light, LightShadow& shadow, uint32_t layersMask, Frustum* frustum, Build&& build);
     bool shadowPointLightActive_ = false;
     bool virtualShadows_ = false;
-    // Directional, spot and point lights under `shadowLightsRoot_` in walk order, visible or not;
-    // rebuilt when any add/remove/attach/destructor moves Object3D::hierarchyVersion().
+    // Directional, spot and point lights under `shadowLightsKey_` in walk order, visible or not;
+    // rebuilt when an add, remove, attach or destructor under that root moves its subtreeVersion().
     std::vector<Object3D*> shadowLights_;
-    const Object3D* shadowLightsRoot_ = nullptr;
-    uint64_t shadowLightsVersion_ = ~uint64_t(0);
+    Object3D::SubtreeKey shadowLightsKey_ = Object3D::kNoSubtree;
     const std::vector<Object3D*>& lightsUnder(Object3D& root);
     void collectShadowFrustums(Object3D& root, const Camera& mainCamera);
     bool boundingSphereOf(Object3D& object, std::string_view type, Sphere& sphere);
@@ -409,7 +408,8 @@ class RenderDatabase {
     std::unordered_map<const Object3D*, BoneChain> boneChains_;
     bool bonesOnly(const Object3D& bone);
     std::vector<std::unique_ptr<SkinnedPalette>> skinnedPalettes_; // dense slots, borrowed by this frame's draws
-    uint64_t paletteHierarchy_ = ~uint64_t(0), paletteRecords_ = ~uint64_t(0), paletteDecision_ = ~uint64_t(0);
+    Object3D::SubtreeKey paletteHierarchy_ = Object3D::kNoSubtree;
+    uint64_t paletteRecords_ = ~uint64_t(0), paletteDecision_ = ~uint64_t(0);
     // core's DECLINE_RESCAN_FRAMES: a settled projection decline re-judges on this cadence, not per
     // frame. Starts at the interval so the first batch always scans.
     static constexpr std::size_t kDeclineRescanFrames = 60;
@@ -535,11 +535,12 @@ class RenderDatabase {
         uint32_t posVersion = 0;
         uint32_t skinIndexVersion = 0;
         uint32_t skinWeightVersion = 0;
-        bool skinned = false;
+        uint32_t edits = 0;  // changes seen after the first build
         shadows::ShadowLodChain chain;
     };
     struct AutoShadowLods {
-        std::unordered_map<const BufferGeometry*, AutoShadowLodEntry> entries;
+        // A rigid draw and a skinned one of the same geometry need different chains: [0] and [1].
+        std::unordered_map<const BufferGeometry*, std::array<AutoShadowLodEntry, 2>> entries;
         std::size_t sweepAt = 64;
         uint64_t builds = 0;
     };

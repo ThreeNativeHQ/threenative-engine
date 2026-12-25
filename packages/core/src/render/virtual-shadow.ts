@@ -443,10 +443,18 @@ export class VirtualShadowNode extends ShadowBaseNode {
    * decides what the *next* render reads, and a level that never renders is the whole problem. So the
    * child is measured and the levels covering it are asked, on the same event.
    */
+  #unlisten = (object: Object3D): void => {
+    object.removeEventListener("childadded", this.#onTreeChanged);
+    object.removeEventListener("childremoved", this.#onTreeChanged);
+  };
+
   #onTreeChanged = (event: { child?: Object3D; type?: string }): void => {
     this.#casterStale = true;
     const child = event.child;
     if (child === undefined) return;
+    // Only the subtree that left is unlistened, so a rebuild never touches the rest of the scene. A
+    // move fires `childadded` next, and the rebuild listens to it again.
+    if (event.type === "childremoved") child.traverse(this.#unlisten);
     // A removed caster's world matrix is the one it last drew with — the one the stale maps hold —
     // so it is read as it stands. An added one has not been composed into its parent yet.
     if (event.type !== "childremoved") child.updateWorldMatrix(true, false);
@@ -942,8 +950,8 @@ export class VirtualShadowNode extends ShadowBaseNode {
    * about a caster *without* touching the tree — `visible`, `castShadow`, the layers, its material,
    * and where it stands — is re-read on the render itself rather than held here.
    *
-   * The listeners come off the previous walk before the new one starts, so an object that has left
-   * the tree cannot keep marking this stale for whatever it is parented to now.
+   * An object that leaves the tree loses its listeners on that event, so it cannot keep marking this
+   * stale for whatever it is parented to now.
    */
   #ensureCasters(): void {
     const root = this.#root();
@@ -951,12 +959,11 @@ export class VirtualShadowNode extends ShadowBaseNode {
     // A streaming arrival can coincide with an older half's admission flip. Poll the old
     // table before reseeding its flags, or that change disappears without invalidating its map.
     this.#pollCasters();
+    // Under the same root the listeners stay: adding one twice is a no-op in three, and removing
+    // and adding them all cost 0.8 ms for 2,000 objects on every spawn.
+    if (this.#casterRoot !== root) this.#casterObjects.forEach(this.#unlisten);
     this.#casterRoot = root;
     this.#casterStale = false;
-    for (const object of this.#casterObjects) {
-      object.removeEventListener("childadded", this.#onTreeChanged);
-      object.removeEventListener("childremoved", this.#onTreeChanged);
-    }
     this.#casterObjects.length = 0;
     this.#heightSources.length = 0;
     this.#casterTable.length = 0;

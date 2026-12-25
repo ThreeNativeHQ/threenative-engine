@@ -571,3 +571,25 @@ it("drops ssgi cleanly on minimum-spec WebGL2 MAX_DRAW_BUFFERS=4 while keeping a
     ]),
   );
 });
+
+// X104: seven rgba16float outputs are 56 bytes a sample, and a device with WebGPU's default 32 rejects the
+// pipeline and the game stops. The Android emulator is such a device.
+it("fits the scene pass outputs into the device's colour bytes per sample", () => {
+  const device = (maxColorAttachmentBytesPerSample: number) => ({
+    backend: { device: { limits: { maxColorAttachmentBytesPerSample } } },
+  });
+  const options = { ...qualityPreset("high"), ssrEnabled: true };
+  const portable = mrtKeysCaptured(options, device(32));
+  expect(portable.mrtKeys).toEqual(["output", "normal", "emissive", "translucent"]);
+  expect(portable.requested).toContain("ambientOcclusion");
+  expect(portable.applied.dropped).toContainEqual({
+    name: "ssgi",
+    reason: "webgpu:max-color-attachment-bytes(32)",
+  });
+  // A device with room keeps every output, as before.
+  for (const bytes of [56, 128]) {
+    expect(mrtKeysCaptured(options, device(bytes)).mrtKeys).toEqual(
+      mrtKeysCaptured(options).mrtKeys,
+    );
+  }
+});

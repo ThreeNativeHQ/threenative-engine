@@ -386,7 +386,7 @@ export class Play extends Scene<GameState, IPhysicsContext> {
         }
       } else {
         leader.freeze(dt);
-        for (const follower of followers) follower.animate(dt, false);
+        squad.animate(dt);
       }
 
       cursor.position.set(leader.cursor.x, 0.03, leader.cursor.z);

@@ -229,8 +229,9 @@ const Vector3 axisZ{0, 0, 1};
 // and cleared around the parent dispatch, exactly as three does it.
 Event addedEvent{"added", nullptr, nullptr};
 Event removedEvent{"removed", nullptr, nullptr};
-Event childAddedEvent{"childadded", nullptr, nullptr};
-Event childRemovedEvent{"childremoved", nullptr, nullptr};
+// One for each thread: the model loader adds nodes while the game thread does (ThreadSanitizer).
+thread_local Event childAddedEvent{"childadded", nullptr, nullptr};
+thread_local Event childRemovedEvent{"childremoved", nullptr, nullptr};
 
 }  // namespace
 
@@ -397,11 +398,13 @@ void Object3D::setReceiveShadow(bool value) {
 }
 
 void Object3D::setRenderOrder(int value) {
+    if (renderOrder_ == value) return;
     renderOrder_ = value;
     bump();
 }
 
 void Object3D::setLayerMask(double mask) {
+    if (layers_.mask == mask) return;
     layers_.mask = mask;
     bump();
 }

@@ -3,11 +3,13 @@
 // compared against gltf_reference.json (written by gltf-reference.ts from the real loader).
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstring>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "engine/animation/skinning/skeleton.h"
@@ -682,8 +684,32 @@ int main() {
     for (const Value& expected : reference.find("files")->items()) {
         const std::string file = expected.find("file")->string();
         const std::string bytes = readFile(std::string(TN_REPO_ROOT) + "/" + file);
-        gltf::LoadResult loaded =
-            gltf::load(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()));
+        // As the player and the web host load: on their own thread, while the game thread makes, moves and
+        // drops objects. A ThreadSanitizer build of this test reports state that the two share.
+        gltf::LoadResult loaded;
+        std::atomic<bool> done{false};
+        const auto load = [&] {
+            loaded = gltf::load(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()));
+            done = true;
+        };
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+        load();  // a web build without `-pthread` cannot start a thread
+#else
+        std::thread loader(load);
+#endif
+        do {
+            const auto root = std::make_shared<Scene>();
+            const auto mesh = std::make_shared<Mesh>();
+            mesh->geometry = std::make_shared<BufferGeometry>();
+            mesh->material = std::make_shared<Material>(MaterialType::Standard);
+            root->add(*mesh);
+            mesh->position.x = 1;
+            root->updateMatrixWorld(true);
+            root->remove(*mesh);
+        } while (!done);
+#if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
+        loader.join();
+#endif
         ++files;
         if (!loaded.error.empty() || !loaded.scene) {
             std::printf("  %s: %s\n", file.c_str(), loaded.error.c_str());

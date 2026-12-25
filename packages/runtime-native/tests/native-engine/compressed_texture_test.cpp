@@ -221,7 +221,7 @@ void finerLevelWritesInPlace() {
     const auto coarse = drawn(renderer, events, map);
     CHECK(coarse.size() == 8 * 8 * 4);
     if (coarse.size() != 8 * 8 * 4) return;
-    const uint64_t before = renderer.textureUploadBytes();
+    const uint64_t before = renderer.textureUploadBytes(), groups = renderer.currentGroupEpoch();
     map->writeMipLevel(0, red->mipmaps[0].data);
     CHECK(map->residentLevel() == 0);
     CHECK(alias->version() != beforeVersion && alias->residentLevel() == 0);
@@ -236,6 +236,7 @@ void finerLevelWritesInPlace() {
     CHECK(a[0] < 25);                  // the black coarse level, not the red one
     CHECK(b[0] > 230 && b[1] < 25);    // the finer red level is sampled
     CHECK(uploaded == 2 * 2 * 16);     // level 0 alone: no re-create, no rewrite of level 1
+    CHECK(renderer.currentGroupEpoch() == groups);  // the other draws keep their groups and bundles
 
     const uint64_t fullId = map->ident.value();
     const uint64_t aliasId = alias->ident.value();

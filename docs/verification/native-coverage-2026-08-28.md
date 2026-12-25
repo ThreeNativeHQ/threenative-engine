@@ -7,28 +7,28 @@ targets could not be built and are named below.
 
 | Subsystem | Instrumented lines | Covered | Line coverage |
 | --- | ---: | ---: | ---: |
-| `src/async/` | 73 | 60 | 82.19% |
-| `src/audio/` | 1874 | 1641 | 87.57% |
-| `src/canvas/` | 1438 | 1143 | 79.49% |
+| `src/async/` | 73 | 58 | 79.45% |
+| `src/audio/` | 1874 | 1646 | 87.83% |
+| `src/canvas/` | 1443 | 1190 | 82.47% |
 | `src/cli/` | 1691 | 1243 | 73.51% |
-| `src/engine/` | 56848 | 47080 | 82.82% |
-| `src/fs/` | 236 | 197 | 83.47% |
+| `src/engine/` | 56975 | 47218 | 82.87% |
+| `src/fs/` | 249 | 212 | 85.14% |
 | `src/http/` | 630 | 581 | 92.22% |
-| `src/js/` | 2854 | 2248 | 78.77% |
-| `src/platform/` | 1641 | 1116 | 68.01% |
+| `src/js/` | 2868 | 2262 | 78.87% |
+| `src/platform/` | 1660 | 1191 | 71.75% |
 | `src/raytracing/` | 643 | 543 | 84.45% |
-| `src/runtime.cpp` | 2710 | 2012 | 74.24% |
+| `src/runtime.cpp` | 2724 | 2060 | 75.62% |
 | `src/screenshot_gate.cpp` | 27 | 24 | 88.89% |
 | `src/storage/` | 645 | 565 | 87.60% |
 | `src/utils/` | 0 | 0 | 0.00% |
 | `src/vfs/` | 267 | 223 | 83.52% |
-| `src/webgpu/` | 10210 | 7836 | 76.75% |
+| `src/webgpu/` | 10341 | 7945 | 76.83% |
 | `src/websocket/` | 491 | 444 | 90.43% |
 | `src/webtransport/` | 1391 | 1088 | 78.22% |
-| `src/workers/` | 615 | 524 | 85.20% |
-| **TOTAL** | **84284** | **68568** | **81.35%** |
+| `src/workers/` | 641 | 560 | 87.36% |
+| **TOTAL** | **84633** | **69053** | **81.59%** |
 
-Source digest: `sha256:8ed0b74bcc5e72929fd5ad5708206d2fa7d01efd46bd21ca06619ee9ecca29dc`
+Source digest: `sha256:c99d49227e9041461e325234b89049fdd96b57408e600b3f140dfe6fe8caa4b9`
 
 The default `pnpm budgets` gate reads this committed measurement without configuring or compiling
 the native host. Any native source, native C++ test, CTest registration, or coverage aggregation
@@ -41,10 +41,10 @@ change requires this opt-in command to refresh the record.
 | `src/canvas/` | 78.37% |
 | `src/cli/` | 70.94% |
 | `src/engine/` | 82.22% |
-| `src/fs/` | 78.47% |
+| `src/fs/` | 80.14% |
 | `src/http/` | 87.22% |
 | `src/js/` | 74.50% |
-| `src/platform/` | 65.40% |
+| `src/platform/` | 66.75% |
 | `src/raytracing/` | 81.55% |
 | `src/runtime.cpp` | 73.28% |
 | `src/screenshot_gate.cpp` | 88.89% |
@@ -54,7 +54,7 @@ change requires this opt-in command to refresh the record.
 | `src/webgpu/` | 72.08% |
 | `src/websocket/` | 90.43% |
 | `src/webtransport/` | 73.22% |
-| `src/workers/` | 80.69% |
+| `src/workers/` | 82.36% |
 
 ## Not compiled in this configuration
 

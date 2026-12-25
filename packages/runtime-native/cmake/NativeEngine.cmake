@@ -69,7 +69,10 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     target_compile_definitions(tn-native-engine-vsm-atlas-test PRIVATE TN_NATIVE_ENGINE_GPU_PAGE_TEST=1)
     add_test(NAME native_engine_gpu_page_table_matches_cpu_atlas
         COMMAND tn-native-engine-vsm-atlas-test gpu_page_table_matches_cpu_atlas)
-    set_tests_properties(native_engine_gpu_page_table_matches_cpu_atlas PROPERTIES LABELS "native-engine")
+    add_test(NAME native_engine_gpu_page_pool_ranks_only_its_misses
+        COMMAND tn-native-engine-vsm-atlas-test gpu_page_pool_ranks_only_its_misses)
+    set_tests_properties(native_engine_gpu_page_table_matches_cpu_atlas native_engine_gpu_page_pool_ranks_only_its_misses
+        PROPERTIES LABELS "native-engine")
 endif()
 
 if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "android")
@@ -357,6 +360,10 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
 
     tn_native_engine_test(tn-native-engine-render-database-test tests/native-engine/render_database_test.cpp
         native_engine_compile_sends_geometry=compile_sends_geometry
+        native_engine_rigid_and_skinned_uses_keep_their_shadow_lods=rigid_and_skinned_uses_keep_their_shadow_lods
+        native_engine_deforming_caster_stops_rebuilding_its_shadow_lods=deforming_caster_stops_rebuilding_its_shadow_lods
+        native_engine_still_transparent_run_uploads_once=still_transparent_run_uploads_once
+        native_engine_shared_draw_state_is_set_once=shared_draw_state_is_set_once
         native_engine_nested_lights_keep_their_shadow_casters=nested_lights_keep_their_shadow_casters
         native_engine_auto_shadow_lod_chain_is_pinned=auto_shadow_lod_chain_is_pinned
         native_engine_cloned_rigs_share_one_reach_scan=cloned_rigs_share_one_reach_scan
@@ -760,11 +767,7 @@ if(TN_PNPM_EXECUTABLE)
             COMMAND ${TN_PNPM_EXECUTABLE} --workspace-root exec tsx
                 packages/runtime-native/tests/native-engine/world/${world_reference_script}.ts --check
             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../..)
-        # Both are stale against develop's core (see NativeEngineCore.cmake): the regenerated gpu_scene
-        # table differs from the port at 1 of 38 steps (scene 1 step 21), and world-cells-reference.ts
-        # refuses a develop spec it does not account for (world-cells-admission.spec.ts, "reports
-        # completed spawn coverage separately from reserved cells and distant work").
-        set_tests_properties(native_engine_${world_reference_name}_reference_current PROPERTIES LABELS "tn-known-red")
+        set_tests_properties(native_engine_${world_reference_name}_reference_current PROPERTIES LABELS "native-engine")
     endforeach()
 else()
     message(WARNING "pnpm not found: the world gpu_scene and cells reference_current tests are not registered")
@@ -889,7 +892,8 @@ if(TN_ENABLE_NATIVE_PHYSICS AND TARGET threenative-native-physics)
     target_include_directories(tn_engine_physics_sync PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src
         ${CMAKE_CURRENT_SOURCE_DIR}/include)
     tn_native_engine_test(tn-native-engine-physics-sync-test tests/native-engine/world/physics_sync_test.cpp
-        native_engine_rapier_sync=sync native_engine_rapier_events=events)
+        native_engine_rapier_sync=sync native_engine_rapier_events=events
+        native_engine_rapier_slow_frame=slow_frame)
     target_link_libraries(tn-native-engine-physics-sync-test PRIVATE tn_engine_physics_sync)
     target_include_directories(tn-native-engine-physics-sync-test PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/world)

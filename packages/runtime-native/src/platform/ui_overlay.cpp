@@ -1432,6 +1432,10 @@ JNIEXPORT void JNICALL Java_com_threenative_runtime_TnUiOverlay_nativeUiMessage(
 JNIEXPORT void JNICALL Java_com_threenative_runtime_TnUiOverlay_nativeUiOverlayAttached(
     JNIEnv*, jclass, jboolean attached) {
     mystral::platform::setUiOverlayAttached(attached == JNI_TRUE);
+    // Java reports this with every page message. A first "false" is a failure and is still logged.
+    static std::atomic<int> logged{-1};
+    const int now = attached == JNI_TRUE ? 1 : 0;
+    if (logged.exchange(now) == now) return;
     __android_log_print(ANDROID_LOG_INFO, "Mystral", "TN_UI_OVERLAY:{\"attached\":%s}",
                         attached == JNI_TRUE ? "true" : "false");
 }

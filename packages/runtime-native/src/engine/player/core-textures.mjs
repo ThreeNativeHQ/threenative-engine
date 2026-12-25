@@ -18,6 +18,8 @@ for (const Native of [NativeTexture, NativeDataTexture, NativeCanvasTexture, Nat
   Native.prototype.clone = function () {
     const result = clone.call(this);
     if (sources.has(this)) sources.set(result, sources.get(this));
+    // three's clone shares its Source, so both textures answer with the same image object.
+    else if (Native === NativeTexture) images.set(result, this.image);
     return result;
   };
 }

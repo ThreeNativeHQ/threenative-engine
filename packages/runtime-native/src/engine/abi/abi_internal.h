@@ -24,6 +24,8 @@ tn::binding::Object* objectOf(tn_handle_t handle);
  * 0 for a dead handle.
  */
 uint32_t engineReferences(tn_handle_t handle);
+/** How many object addresses the context keeps a record of: none without a live handle. */
+size_t handleRecords(const tn_context_t* context);
 
 /** Adopt a native loader/clone result into the context's ordinary handle/lifetime table. */
 tn_handle_t shareObject(tn_context_t* context, std::string cls, std::shared_ptr<void> object);

@@ -494,7 +494,7 @@ const shadows::ShadowLodChain* RenderDatabase::autoShadowLodFor(
     auto& [entries, sweepAt, builds] = *autoShadowLods_;
     if (entries.size() >= sweepAt) {
         for (auto it = entries.begin(); it != entries.end();)
-            it = it->second.owner.expired() ? entries.erase(it) : std::next(it);
+            it = it->second[0].owner.expired() && it->second[1].owner.expired() ? entries.erase(it) : std::next(it);
         sweepAt = std::max<std::size_t>(64, entries.size() * 2);
     }
     const auto posAttr = geometry->getAttribute("position");
@@ -505,19 +505,26 @@ const shadows::ShadowLodChain* RenderDatabase::autoShadowLodFor(
     const uint32_t skinIdxVer = skinIndex ? skinIndex->version() : 0;
     const uint32_t skinWtVer = skinWeight ? skinWeight->version() : 0;
 
-    AutoShadowLodEntry& entry = entries[geometry.get()];
+    AutoShadowLodEntry& entry = entries[geometry.get()][skinned];
     if (entry.owner.lock() != geometry || entry.revision != rev || entry.indexVersion != idxVer ||
-        entry.posVersion != posVer || entry.skinned != skinned ||
+        entry.posVersion != posVer ||
         (skinned && (entry.skinIndexVersion != skinIdxVer || entry.skinWeightVersion != skinWtVer))) {
+        entry.edits = entry.owner.lock() == geometry ? entry.edits + 1 : 0;
         entry.owner = geometry;
         entry.revision = rev;
         entry.indexVersion = idxVer;
         entry.posVersion = posVer;
-        entry.skinned = skinned;
         entry.skinIndexVersion = skinIdxVer;
         entry.skinWeightVersion = skinWtVer;
-        ++builds;
-        entry.chain = shadows::buildAutoShadowLodChain(*geometry, skinIndex, skinWeight);
+        // A chain simplifies the whole mesh, milliseconds of the frame. One edit after the first build is a mesh being
+        // set up; a second is one that deforms, and it casts with its full mesh from then on.
+        // ponytail: a mesh edited twice and then at rest keeps the full mesh; count still frames if a game shows it.
+        if (entry.edits > 1) {
+            entry.chain = {};
+        } else {
+            ++builds;
+            entry.chain = shadows::buildAutoShadowLodChain(*geometry, skinIndex, skinWeight);
+        }
     }
     return entry.chain.rungs.empty() ? nullptr : &entry.chain;
 }
@@ -1101,15 +1108,14 @@ DirectLight::Shadow RenderDatabase::shadowOnPolicy(const Light& light, LightShad
     return out;
 }
 
-/** Every light under `root`, shown or not, in scene order; kept until a hierarchy changes. */
+/** Every light under `root`, shown or not, in scene order; kept until something under `root` changes. */
 const std::vector<Object3D*>& RenderDatabase::lightsUnder(Object3D& root) {
-    const uint64_t version = Object3D::hierarchyVersion();
-    if (shadowLightsRoot_ == &root && shadowLightsVersion_ == version) return shadowLights_;
+    const Object3D::SubtreeKey key = root.subtreeKey();
+    if (shadowLightsKey_ == key) return shadowLights_;
     // A start compiles a scene part by part, each part in a database of its own: one walk serves them all.
-    static thread_local struct { const Object3D* root = nullptr; uint64_t version = 0; std::vector<Object3D*> lights; } last;
-    if (last.root != &root || last.version != version) {
-        last.root = &root;
-        last.version = version;
+    static thread_local struct { Object3D::SubtreeKey key = Object3D::kNoSubtree; std::vector<Object3D*> lights; } last;
+    if (last.key != key) {
+        last.key = key;
         last.lights.clear();
         auto collect = [&](auto& self, Object3D& obj) -> void {
             const std::string_view type = obj.type();
@@ -1123,8 +1129,7 @@ const std::vector<Object3D*>& RenderDatabase::lightsUnder(Object3D& root) {
         };
         collect(collect, root);
     }
-    shadowLightsRoot_ = &root;
-    shadowLightsVersion_ = version;
+    shadowLightsKey_ = key;
     shadowLights_ = last.lights;
     return shadowLights_;
 }
@@ -1757,9 +1762,9 @@ void RenderDatabase::batch(std::vector<DrawItem>& items, Object3D& scene,
     projection::countWalkCall(projection::WalkCaller::RenderDatabase);
     // Rebuild on resource/structure versions, never on matrix or palette values. Dense slots are written in
     // draw order below, so a camera turn or a hidden member needs no claim-map rebuild (and leaves no holes).
-    if (paletteHierarchy_ != Object3D::hierarchyVersion() || paletteRecords_ != rebuilds_ || paletteDecision_ != batchDecisions_) {
+    if (paletteHierarchy_ != scene.subtreeKey() || paletteRecords_ != rebuilds_ || paletteDecision_ != batchDecisions_) {
         skinnedPalettes_.clear();
-        paletteHierarchy_ = Object3D::hierarchyVersion();
+        paletteHierarchy_ = scene.subtreeKey();
         paletteRecords_ = rebuilds_;
         paletteDecision_ = batchDecisions_;
     }
@@ -2063,24 +2068,31 @@ void RenderDatabase::batch(std::vector<DrawItem>& items, Object3D& scene,
         const auto slot = batchSlot(identity);
         while (batchStores_.size() <= slot) batchStores_.push_back(std::make_shared<BufferStore>(Scalar::F32, 0));
         BufferStore& store = *batchStores_[slot];
-        if (store.count() != run.size() * 16)
-            store.resize(run.size() * 16);
+        // A run whose members, order and colours hold sends nothing to the GPU, as the opaque groups do.
+        bool matricesChanged = store.count() != run.size() * 16;
+        if (matricesChanged) store.resize(run.size() * 16);
         if (batchColors_.size() <= slot) batchColors_.resize(slot + 1);
         auto& colorStore = batchColors_[slot];
         if (uniform && !colorStore) colorStore = std::make_shared<BufferStore>(Scalar::F32, 0);
-        if (uniform && colorStore->count() != run.size() * 3) colorStore->resize(run.size() * 3);
+        bool colorsChanged = uniform && colorStore->count() != run.size() * 3;
+        if (colorsChanged) colorStore->resize(run.size() * 3);
+        const auto put = [](float& at, float value, bool& changed) {
+            if (at == value) return;
+            at = value;
+            changed = true;
+        };
         auto* matrices = reinterpret_cast<float*>(store.data());
         auto* colors = uniform ? reinterpret_cast<float*>(colorStore->data()) : nullptr;
         std::size_t matrixOffset = 0, colorOffset = 0;
         for (std::size_t k : run) {
             // The run's own order is the blend order: the farthest first, so the pixels composite as before.
             for (double e : items[k].matrixWorld)
-                matrices[matrixOffset++] = static_cast<float>(e);
+                put(matrices[matrixOffset++], static_cast<float>(e), matricesChanged);
             if (colors)
-                for (float c : items[k].material->color) colors[colorOffset++] = c;
+                for (float c : items[k].material->color) put(colors[colorOffset++], c, colorsChanged);
             absorbed_[k] = true;
         }
-        store.needsUpdate();
+        if (matricesChanged) store.needsUpdate();
         // Every member is absorbed; move the first (the farthest) directly into the output, as the opaque groups do.
         double runMaxScale = 0.0;
         for (std::size_t k : run) {
@@ -2111,7 +2123,7 @@ void RenderDatabase::batch(std::vector<DrawItem>& items, Object3D& scene,
         d.cache = &batchCaches_[slot];
         d.key = (uint64_t{2} << 62) | (identity & ((uint64_t{1} << 62) - 1));
         if (uniform) {
-            colorStore->needsUpdate();
+            if (colorsChanged) colorStore->needsUpdate();
             d.instanceColors = colorStore.get();
             while (batchParams_.size() <= slot) batchParams_.push_back(std::make_unique<shader::StandardMaterial>());
             auto& params = *batchParams_[slot];
@@ -2953,11 +2965,11 @@ void hiddenRoots(Object3D& node, bool hidden, bool warming, const std::unordered
 }  // namespace
 
 void RenderDatabase::precacheHidden(Renderer& renderer, Object3D& scene, Camera& camera) {
-    // A removed or destroyed object changes the version, so the queue holds live objects while the version does.
-    const uint64_t version = Object3D::hierarchyVersion();
+    // An object removed from the scene or destroyed in it changes the key, so the queue holds live objects while it stands.
+    const Object3D::SubtreeKey key = scene.subtreeKey();
     const bool warming = !renderer.precachesAfterReveal();
-    if (version != hiddenScanVersion_) {
-        hiddenScanVersion_ = version;
+    if (key != hiddenScanKey_) {
+        hiddenScanKey_ = key;
         hiddenQueue_.clear();
         ++hiddenScans_;
         hiddenRoots(scene, false, warming, hiddenPrecached_, hiddenQueue_);
@@ -2984,7 +2996,7 @@ void RenderDatabase::precacheHidden(Renderer& renderer, Object3D& scene, Camera&
         hiddenPrecached_.insert(root.id());
         // Its pipelines only: an object that never shows must not hold graphics memory.
         hiddenPrecache_->compileAsync(renderer, root, camera, &scene, WGPUTextureFormat_RGBA8Unorm, false);
-        if (Object3D::hierarchyVersion() != version) return;  // a callback edited the scene: scan again
+        if (scene.subtreeKey() != key) return;  // a callback edited the scene: scan again
     } while (!hiddenQueue_.empty() && std::chrono::duration<double, std::milli>(Clock::now() - start).count() <= 2.0);
 }
 

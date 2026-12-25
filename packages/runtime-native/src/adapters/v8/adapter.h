@@ -54,7 +54,7 @@ public:
      * collector reclaims, and the reclaimed wrapper releases the object. The host calls this
      * between frames; a GC prologue also promotes wrappers the engine took since the last one.
      * It decides only for wrappers made or held by a call since the last safe point, unless the
-     * engine's ownership epoch moved (tn::abi::ownershipEpoch), when it decides for every wrapper.
+     * engine's ownership epoch moved (tn::abi::ownershipEpoch), when it decides for every wrapper, a part at a time.
      */
     void collect();
     /** An engine object passed into a call is held until the next safe point decides. */
@@ -93,6 +93,19 @@ private:
     void forget(uint64_t key);
     void visit(Wrapper* wrapper);
     void decideAtNextSafePoint(Wrapper* wrapper);
+    /** Around one engine call: when it moved the ownership epoch, its objects are decided for at the next safe point. */
+    class OwnershipNote {
+    public:
+        OwnershipNote(Adapter& adapter, const v8::FunctionCallbackInfo<v8::Value>& info);
+        ~OwnershipNote();
+        OwnershipNote(const OwnershipNote&) = delete;
+        OwnershipNote& operator=(const OwnershipNote&) = delete;
+
+    private:
+        Adapter& adapter_;
+        const v8::FunctionCallbackInfo<v8::Value>& info_;
+        uint64_t before_;
+    };
     void track(Wrapper* wrapper, v8::Local<v8::Object> object);
     void strong(Wrapper* wrapper);
     void weak(Wrapper* wrapper);
@@ -117,6 +130,8 @@ private:
     uint64_t collectVisits_ = 0;
     uint64_t ownershipSeen_ = 0;          // tn::abi::ownershipEpoch() at the last full decision
     unsigned safePointsSinceFull_ = 0;
+    size_t roundLeft_ = 0;                // wrappers that the round over order_ has still to decide for
+    size_t roundNext_ = 0;                // the round goes down from here, and wraps
     std::vector<uint64_t> undecided_;     // wrappers new or held by a call since the last safe point, by key
     std::vector<tn_handle_t> animHandles_;  // the packed rigs of __tnAnimationTick and __tnAnimationPose, reused across frames
     std::vector<double> animValues_;
@@ -126,6 +141,7 @@ private:
     v8::Global<v8::ObjectTemplate> instanceTemplate_;
     std::unordered_map<uint16_t, v8::Global<v8::FunctionTemplate>> classes_;  // by catalog type id
     std::unordered_map<uint64_t, Wrapper*> wrappers_;
+    std::vector<Wrapper*> order_;  // the same wrappers, dense: the last one takes the place of one that goes
     v8::Global<v8::Context> context_v8_;  // where callbacks run; set by install
     std::unordered_map<std::string, v8::Global<v8::Private>> callbackKeys_;  // by callback name
     v8::Global<v8::Private> listenersKey_;  // a wrapper's EventDispatcher listeners: {type: [fn, ...]}

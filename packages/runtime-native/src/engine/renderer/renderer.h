@@ -686,6 +686,8 @@ public:
     [[nodiscard]] const std::map<std::size_t, std::vector<CasterRecord>>& casterRecords() const { return casterRecords_; }
     /** Morph-target packs this renderer ran: one per geometry revision and target write, not one per frame. */
     [[nodiscard]] uint64_t morphPackCount() const { return morphPacks_; }
+    /** The morph target floats that the last frame's draws read. */
+    [[nodiscard]] size_t morphDataFloats() const { return storages_.at("morphData").data.size(); }
     void cutVirtualShadows() { virtualCut_ = true; }
     void setOutput(const OutputState& output);
     /** A post pass between the scene and the output transform; null draws the scene straight out. */
@@ -1066,6 +1068,10 @@ public:
      *  A/B of the meters' own cost) turns them off for every renderer. On by default; the totals stand while off. */
     static void setCpuMeters(bool enabled);
     static bool cpuMeters();
+    /** The vertex buffers, index buffers and view groups that draws had to set so far; one already set is not counted. */
+    uint64_t stateCommands() const { return stateCommands_; }
+    /** Text keys built to find a program's base-pass fragment: one when the frame's targets change, none per draw. */
+    uint64_t baseAuxKeys() const { return baseAuxKeys_; }
     /** Whether this renderer's stages are metered: the switch above, and not a sibling (a render target's or a reflection's
      *  totals are never published, so its clock reads would be a cost with no reader). */
     bool metered() const { return cpuMetered_ && cpuMeters(); }
@@ -1254,6 +1260,13 @@ private:
         std::map<std::string, std::unique_ptr<shader::StageModule>> auxMrt;
         /** PRD-914: the base-pass fragment that keeps `color` and adds the post targets, keyed like auxMrt. */
         std::map<std::string, std::unique_ptr<shader::StageModule>> baseAux;
+        /** The last fragment baseAux gave, and what it was asked for: every draw of a frame asks for the same. */
+        struct {
+            const std::unique_ptr<shader::StageModule>* module = nullptr;
+            std::vector<std::string> slots;
+            uint8_t mask = 0;
+            bool zeroNamed = false;
+        } lastBaseAux;
         /** What its stage modules alone decide about a draw of it (FM3): resolved once, never re-scanned. */
         DrawProbes probes;
         /** PRD-888: the program's masked depth-only fragment (prepassFragment), built on first request. */
@@ -1528,6 +1541,7 @@ private:
     // Moves whenever the per-draw bind groups (mapGroups_) are released, so a DrawCache's group
     // handles built under an older epoch are never reused.
     uint64_t groupEpoch_ = 0;
+    uint64_t viewEpoch_ = 0;  // moves when a map's view does: a draw looks its group up again, and no group is dropped
     bool writesOutput_ = true;
     bool skipShadows_ = false;
     WGPUTexture lut_ = nullptr;
@@ -1621,6 +1635,7 @@ private:
         std::vector<uint8_t> uploadRowPadding;
         std::unordered_set<uint64_t> pendingUploads;  // resumable uploads, by texture id
         uint64_t generation = 0;  // moves when a record's view is replaced or released
+        std::vector<WGPUTextureView> supersededViews;  // coarser views of live textures, held so no address comes back
         uint64_t uploadBytes = 0;
         uint64_t frameUploadBytes = 0;
         std::chrono::steady_clock::duration frameUploadTime{};
@@ -1795,6 +1810,8 @@ private:
     uint64_t renderId_ = 0;
     std::array<std::atomic<double>, kCpuStageCount> cpuStageMs_{};
     bool cpuMetered_ = true;
+    uint64_t stateCommands_ = 0;
+    uint64_t baseAuxKeys_ = 0;
     /** Adds the ms since `started` to a stage; the encode half adds its own from the render thread. */
     void addCpuStage(CpuStage stage, double started);
     struct CpuStageMeter {

@@ -18,6 +18,26 @@ namespace workers {
 thread_local js::Engine* g_workerEngine = nullptr;
 thread_local WorkerThread* g_workerThread = nullptr;
 
+std::vector<std::vector<uint8_t>> takeBuffers(js::Engine& engine, js::JSValueHandle list) {
+    std::vector<std::vector<uint8_t>> buffers;
+    if (!engine.isArray(list)) return buffers;
+    buffers.resize(static_cast<size_t>(engine.toNumber(engine.getProperty(list, "length"))));
+    for (size_t i = 0; i < buffers.size(); ++i) {
+        size_t size = 0;
+        const auto* bytes = static_cast<const uint8_t*>(
+            engine.getArrayBufferData(engine.getPropertyIndex(list, static_cast<uint32_t>(i)), &size));
+        if (bytes) buffers[i].assign(bytes, bytes + size);
+    }
+    return buffers;
+}
+
+js::JSValueHandle giveBuffers(js::Engine& engine, std::vector<std::vector<uint8_t>>&& buffers) {
+    auto list = engine.newArray(buffers.size());
+    for (size_t i = 0; i < buffers.size(); ++i)
+        engine.setPropertyIndex(list, static_cast<uint32_t>(i), engine.newArrayBufferOwned(std::move(buffers[i])));
+    return list;
+}
+
 WorkerThread::WorkerThread(int id, const std::string& code)
     : id_(id)
     , code_(code)
@@ -36,6 +56,7 @@ WorkerThread::WaitStats WorkerThread::waitStats() const {
     stats.loopEvals = loopEvals_.load();
     stats.idleWaits = idleWaits_.load();
     stats.idleWakes = idleWakes_.load();
+    stats.outstandingHandles = outstandingHandles_.load();
     return stats;
 }
 
@@ -49,7 +70,7 @@ void WorkerThread::start() {
 }
 
 void WorkerThread::postMessage(std::vector<uint8_t> data,
-                               std::vector<std::shared_ptr<ArrayBufferData>> transfers) {
+                               std::vector<std::vector<uint8_t>> buffers) {
     if (terminated_.load()) {
         return;
     }
@@ -57,7 +78,7 @@ void WorkerThread::postMessage(std::vector<uint8_t> data,
     WorkerMessage msg;
     msg.type = WorkerMessage::Type::MESSAGE;
     msg.payload = std::move(data);
-    msg.transfers = std::move(transfers);
+    msg.buffers = std::move(buffers);
 
     {
         std::lock_guard<std::mutex> lock(inMutex_);
@@ -114,7 +135,7 @@ WorkerMessage WorkerThread::popMessage() {
 void WorkerThread::setupWorkerGlobals(void* enginePtr) {
     auto* engine = static_cast<js::Engine*>(enginePtr);
 
-    // __workerPostMessage(jsonString, transfers) - Send message to main thread
+    // __workerPostMessage(jsonString, buffers) - Send message to main thread
     engine->setGlobalProperty("__workerPostMessage",
         engine->newFunction("__workerPostMessage",
             [](void* ctx, const std::vector<js::JSValueHandle>& args) {
@@ -135,10 +156,7 @@ void WorkerThread::setupWorkerGlobals(void* enginePtr) {
                 msg.type = WorkerMessage::Type::MESSAGE;
                 msg.payload = std::vector<uint8_t>(json.begin(), json.end());
 
-                // Handle transfers (ArrayBuffers)
-                if (args.size() > 1 && g_workerEngine->isArray(args[1])) {
-                    // TODO: Extract ArrayBuffers and mark as transferred
-                }
+                if (args.size() > 1) msg.buffers = takeBuffers(*g_workerEngine, args[1]);
 
                 // Queue message for main thread
                 {
@@ -254,7 +272,8 @@ void WorkerThread::setupWorkerGlobals(void* enginePtr) {
                         g_workerEngine->newString(json.c_str()));
                 }
 
-                // TODO: Handle transferred ArrayBuffers
+                if (!msg.buffers.empty())
+                    g_workerEngine->setProperty(result, "buffers", giveBuffers(*g_workerEngine, std::move(msg.buffers)));
 
                 return result;
             }
@@ -302,8 +321,8 @@ globalThis.self = globalThis;
     };
 
     // The declared clone matrix, mirrored from
-    // packages/runtime-native/src/runtime-scripts/url-worker-polyfill.js. The wire is JSON and
-    // JSON is lossy where structured clone is not, so every row JSON would corrupt is refused by
+    // packages/runtime-native/src/runtime-scripts/url-worker-polyfill.js. The wire is JSON plus the
+    // bytes of the binary values, and JSON is lossy where structured clone is not, so every row JSON would corrupt is refused by
     // name and by path rather than delivered wrong. tests/native-worker-production.test.mjs keeps
     // the two copies in step.
     const CLONE_MAX_DEPTH = 64;
@@ -342,7 +361,7 @@ globalThis.self = globalThis;
         return depth;
     };
 
-    const encodeClone = (root) => {
+    const encodeClone = (root, buffers) => {
         const onPath = new Set();
         const visited = new Set();
         const walk = (value, path, depth) => {
@@ -365,7 +384,8 @@ globalThis.self = globalThis;
                     : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
                 return {
                     __tnNativeWorkerBinary: value instanceof ArrayBuffer ? 'ArrayBuffer' : value.constructor.name,
-                    bytes: Array.from(view),
+                    buffer: buffers.push(view) - 1,
+                    byteLength: view.byteLength,
                 };
             }
 
@@ -399,24 +419,25 @@ globalThis.self = globalThis;
         return root === undefined ? undefined : walk(root, 'message', 0);
     };
 
-    const decodeClone = (value) => {
+    const decodeClone = (value, buffers) => {
         if (value === null || typeof value !== 'object') return value;
         if (value.__tnNativeWorkerUndefined === true && Object.keys(value).length === 1) {
             return undefined;
         }
-        if (typeof value.__tnNativeWorkerBinary === 'string' && Array.isArray(value.bytes)) {
-            const bytes = Uint8Array.from(value.bytes);
-            if (value.__tnNativeWorkerBinary === 'ArrayBuffer') return bytes.buffer;
+        if (typeof value.__tnNativeWorkerBinary === 'string' && typeof value.buffer === 'number') {
+            const buffer = buffers && buffers[value.buffer];
+            if (!buffer || buffer.byteLength !== value.byteLength) {
+                throw new Error('TN_NATIVE_WORKER_CLONE_FAILED: the bytes of a binary value are missing');
+            }
+            if (value.__tnNativeWorkerBinary === 'ArrayBuffer') return buffer;
             const Constructor = globalThis[value.__tnNativeWorkerBinary];
             if (typeof Constructor !== 'function') {
                 throw new Error('TN_NATIVE_WORKER_CLONE_FAILED: unknown binary view ' + value.__tnNativeWorkerBinary);
             }
-            return value.__tnNativeWorkerBinary === 'DataView'
-                ? new DataView(bytes.buffer)
-                : new Constructor(bytes.buffer);
+            return new Constructor(buffer);
         }
-        if (Array.isArray(value)) return value.map(decodeClone);
-        for (const key of Object.keys(value)) value[key] = decodeClone(value[key]);
+        if (Array.isArray(value)) return value.map((entry) => decodeClone(entry, buffers));
+        for (const key of Object.keys(value)) value[key] = decodeClone(value[key], buffers);
         return value;
     };
 
@@ -426,9 +447,10 @@ globalThis.self = globalThis;
         if (!Array.isArray(transfer) || transfer.some((value) => !(value instanceof ArrayBuffer))) {
             throw refuseClone('a non-ArrayBuffer transferable', 'transfer');
         }
-        const encoded = encodeClone(data);
+        const buffers = [];
+        const encoded = encodeClone(data, buffers);
         const json = encoded === undefined ? '' : JSON.stringify(encoded);
-        __workerPostMessage(json, transfer);
+        __workerPostMessage(json, buffers);
     };
 
     // close function
@@ -449,7 +471,7 @@ globalThis.self = globalThis;
 
             if (msg.type === 0 && (_onmessage || _messageListeners.length > 0)) {  // MESSAGE
                 try {
-                    const data = msg.data ? decodeClone(JSON.parse(msg.data)) : undefined;
+                    const data = msg.data ? decodeClone(JSON.parse(msg.data), msg.buffers) : undefined;
                     const event = { data: data, target: globalThis };
                     if (_onmessage) _onmessage(event);
                     for (const listener of [..._messageListeners]) listener(event);
@@ -582,6 +604,7 @@ globalThis.console = {
     // Main worker loop
     while (!terminated_.load()) {
         loopEvals_.fetch_add(1, std::memory_order_relaxed);
+        engine->beginFrame();
 
         // Process messages via JS
         auto processResult = engine->evalScriptWithResult("__processMessages()", "worker-loop.js");
@@ -595,6 +618,10 @@ globalThis.console = {
         }
 
         engine->processMicrotasks();
+        // One turn is one frame: release the handles the turn made, or every received message
+        // (object, type and JSON text) stays for the life of the worker.
+        engine->clearFrameHandles();
+        outstandingHandles_.store(engine->outstandingHandleCount(), std::memory_order_relaxed);
 
         idleWaits_.fetch_add(1, std::memory_order_relaxed);
         if (engine->supportsBlockingTaskWait()) {
