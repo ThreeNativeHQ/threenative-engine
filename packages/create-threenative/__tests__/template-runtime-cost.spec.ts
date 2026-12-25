@@ -54,6 +54,7 @@ const COMBAT_CLIPS = [
 ] as const;
 
 const probeState = vi.hoisted(() => ({
+  fixedTown: undefined as object | undefined,
   colliderReads: 0,
   vector2Allocations: 0,
   vector3Allocations: 0,
@@ -107,6 +108,7 @@ vi.mock("../templates/shooter/src/render/town.js", async (importOriginal) => {
     ...actual,
     buildTown: (...args: Parameters<typeof actual.buildTown>) => {
       const town = actual.buildTown(...args);
+      probeState.fixedTown = town.fixed;
       return { ...town, colliders: town.colliders.map(counted) };
     },
   };
@@ -850,6 +852,10 @@ describe("generated template ordinary-frame runtime cost", () => {
         },
       } as never);
       const frame = play.enter(context as never);
+      const { isStatic } = await import("@threenative/core");
+      expect(isStatic(probeState.fixedTown as Object3D), "the scene freezes the fixed town").toBe(
+        true,
+      );
       const walks = countKitWalks();
       try {
         runSceneFrames(frame, context, () => {
@@ -899,7 +905,7 @@ describe("generated template ordinary-frame runtime cost", () => {
     const { CityStreamer } = await import("../templates/open-world/src/systems/streaming.js");
     const fixture = await physicsFixture();
     try {
-      const city = new CityStreamer(fixture.physics);
+      const city = new CityStreamer(fixture.physics as never);
       city.update(new Vector3(), Number.POSITIVE_INFINITY);
       const blocks = [...city.root.children];
       expect(blocks.length).toBeGreaterThan(0);
@@ -915,7 +921,7 @@ describe("generated template ordinary-frame runtime cost", () => {
   it("draws the muzzle flash with each ray's direction worked out once, not for each pixel", async () => {
     const { flashTexture } = await import("../templates/shooter/src/render/gunfx.js");
     const cos = vi.spyOn(Math, "cos");
-    const data = flashTexture().image.data as Uint8Array;
+    const { data } = flashTexture().image as { data: Uint8Array };
     const directions = cos.mock.calls.length;
     cos.mockRestore();
     expect(directions).toBe(6);
@@ -987,12 +993,13 @@ describe("generated template ordinary-frame runtime cost", () => {
   });
 
   it("freezes the shooter's town, and leaves everything that moves outside the frozen part", async () => {
-    const { isStatic } = await import("@threenative/core");
+    const { isStatic, markStatic } = await import("@threenative/core");
     const { buildTown } = await import("../templates/shooter/src/render/town.js");
     const { createTownMaterials } = await import(
       "../templates/shooter/src/render/townMaterials.js"
     );
     const town = buildTown(createTownMaterials());
+    markStatic(town.fixed);
     const frozen: Object3D[] = [];
     const live: Object3D[] = [];
     const split = (node: Object3D, inside: boolean): void => {

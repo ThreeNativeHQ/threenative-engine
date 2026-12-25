@@ -489,15 +489,12 @@ describe("render camera cull", () => {
     const cull = new RenderCameraCull();
 
     view.position.x = 4;
-    cull.apply(
-      {
-        traverseVisible: vi.fn(),
-        __cullProjected: () => new Array(8).fill(0),
-        __restoreCull: vi.fn(),
-      },
-      view,
-      720,
-    );
+    const root = {
+      traverseVisible: vi.fn(),
+      __cullProjected: () => new Array(8).fill(0),
+      __restoreCull: vi.fn(),
+    };
+    cull.apply(root, view, 720);
     expect(walks).not.toHaveBeenCalled();
     expect(view.matrixWorldInverse.elements[12]).toBe(-4);
 

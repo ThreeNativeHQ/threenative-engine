@@ -52,7 +52,7 @@ const RUNTIME_SCRIPT_HASHES = {
   'image-bitmap-polyfill.js': '504b53df4835acd12dc9f9c0527dabb24218e3f6d445f175939bb3d1285b04f1',
   'webtransport-polyfill.js': '7a25c702d467985f89f3b8a6d4a3c222307397c22b9b76ed5381defefd8e8d32',
   'webtransport-stub.js': '9b653430e429a8fad538151523a2c4346b0b9c52a201ec5e01314128b788081e',
-  'audio-context-constructor.js': '1fd4d5a64f8f99fe45a64858d9a80adfe38aa883c289db99a376bc0ce3aed6c4',
+  'audio-context-constructor.js': '690d596b8ccae7a879cac8443801984fab96453a66901e56c4a7f5d362c16e2f',
   'webcodecs-audio-decoder.js': '2a2d9fb97aa32c4045f92da911cd9438d2314766fbf4d4e6e0e23181fbc2de1a',
   'audio-source-properties.js': 'e631cdd093d660c0ada6f9cf23e0627a2bd1f16d22d8c003c52d7f86419d29ef',
   'audio-gain-param.js': 'd12e77670eaafe552e90d9fcc78a95d51f872922880bb95b8d51e1bad23b9723',
