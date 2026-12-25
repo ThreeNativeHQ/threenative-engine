@@ -190,5 +190,39 @@ int main() {
     }
     SDL_CloseJoystick(virtualJoystick);
     SDL_DetachVirtualJoystick(padId);
+    // Canvas gradients: a game that makes one per redraw must not keep every one of them.
+    if (!runtime->evalScript(R"JS(
+        globalThis.__ctx = document.createElement('canvas').getContext('2d');
+        (() => {
+            for (let i = 0; i < 100; i++) {
+                __ctx.createLinearGradient(0, 0, 10, 0).addColorStop(0, '#ff0000');
+            }
+            globalThis.__kept = __ctx.createLinearGradient(0, 0, 10, 0);
+            __kept.addColorStop(0, '#0000ff');
+            __kept.addColorStop(1, '#0000ff');
+        })();
+    )JS", "gradient-make")) return 1;
+    for (int pass = 0; pass < 4; ++pass) {
+        engine->clearFrameHandles();
+        engine->gc();
+        runtime->pollEvents();
+    }
+    if (!runtime->evalScript(R"JS(
+        const paint = (style) => {
+            __ctx.fillStyle = '#00ff00';
+            __ctx.fillStyle = style;
+            __ctx.fillRect(0, 0, 4, 4);
+            return Array.from(__ctx.getImageData(1, 1, 1, 1).data).join(',');
+        };
+        // Index 0 is a dropped gradient: a forged handle to it no longer resolves.
+        const dropped = paint({ __tnGradientContext: __kept.__tnGradientContext, __tnGradientIndex: 0 });
+        const held = paint(__kept);
+        console.log('[gradient] dropped=' + dropped + ' held=' + held);
+        if (dropped !== '0,255,0,255') throw new Error('a collected gradient is still kept: ' + dropped);
+        if (held !== '0,0,255,255') throw new Error('a gradient in use was released: ' + held);
+    )JS", "gradient-check")) {
+        std::cerr << "FAILED: gradient release\n";
+        return 1;
+    }
     return 0;
 }

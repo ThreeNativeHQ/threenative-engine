@@ -641,6 +641,7 @@ js::JSValueHandle createCanvas2DContext(
             auto result = engine->newObject();
             engine->setProperty(result, "__tnGradientContext", engine->newNumber(contextIndex));
             engine->setProperty(result, "__tnGradientIndex", engine->newNumber(index));
+            engine->registerRelease(result, [ctxPtr, index]() { ctxPtr->releaseGradient(index); });
             engine->setProperty(result, "addColorStop", engine->newFunction("addColorStop",
                 [engine, gradient](void*, const std::vector<js::JSValueHandle>& stopArgs) {
                     if (stopArgs.size() < 2) {
@@ -684,6 +685,7 @@ js::JSValueHandle createCanvas2DContext(
             auto result = engine->newObject();
             engine->setProperty(result, "__tnGradientContext", engine->newNumber(contextIndex));
             engine->setProperty(result, "__tnGradientIndex", engine->newNumber(index));
+            engine->registerRelease(result, [ctxPtr, index]() { ctxPtr->releaseGradient(index); });
             engine->setProperty(result, "addColorStop", engine->newFunction("addColorStop",
                 [engine, gradient](void*, const std::vector<js::JSValueHandle>& stopArgs) {
                     if (stopArgs.size() < 2) {
