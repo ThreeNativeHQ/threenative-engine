@@ -166,7 +166,7 @@ class RenderDatabase {
   private:
     // A material's pmremTexture source and reflectors, walked once per material version: the graph
     // roots are kept so a new material at a freed one's address never reads the old answer.
-    // ponytail: entries for released materials stay until the database goes; prune if materials churn.
+    // Each entry shares the graph's textures and mirror passes, so one no draw asked for leaves by age.
     struct GraphSources {
         uint32_t version = 0;
         std::array<const void*, shader::kMaterialGraphRoots> roots{};  // one per MaterialNodes::pointers()
@@ -178,6 +178,7 @@ class RenderDatabase {
         std::vector<std::pair<std::string, const Texture*>> textures;  // texture(object) samples
         std::vector<shader::graph::Node> textureNodes;
         std::vector<std::pair<std::string, const BufferAttribute*>> storages;  // storage(attribute) reads
+        uint64_t seen = 0;  // the prepare that last asked
     };
     std::unordered_map<const Material*, GraphSources> graphSources_;
     const GraphSources& graphSources(const Material& material);
@@ -209,6 +210,7 @@ class RenderDatabase {
      */
     void precacheHidden(Renderer& renderer, Object3D& scene, Camera& camera);
     std::unique_ptr<RenderDatabase> hiddenPrecache_;
+    uint32_t hiddenIdle_ = 0;  // renders since it last had work
     std::unordered_set<uint64_t> hiddenPrecached_;  // object ids already compiled
     uint64_t hiddenScanVersion_ = ~uint64_t{0};
     std::vector<Object3D*> hiddenQueue_;            // what that scan found, last first; valid while the version holds
