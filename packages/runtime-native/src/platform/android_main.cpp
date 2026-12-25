@@ -145,7 +145,6 @@ void openSession(int64_t targetNs) {
 }
 
 void sweep() {
-    g_priority.lastSweep = std::chrono::steady_clock::now();
     int lowest = INT_MAX, batch = 0, background = 0;
     if (DIR* tasks = opendir("/proc/self/task")) {
         while (const dirent* entry = readdir(tasks)) {
@@ -182,6 +181,7 @@ void sweep() {
 void startGameThreadPriority(bool enabled) {
     g_priority.enabled = enabled;
     g_priority.game = gettid();
+    g_priority.lastSweep = std::chrono::steady_clock::now();
     if (enabled) {
         if (setpriority(PRIO_PROCESS, static_cast<id_t>(g_priority.game), -10) == 0) g_priority.source = "setpriority";
         else g_priority.source = std::string("none reason=") + (errno == EACCES ? "EACCES" : errno == EPERM ? "EPERM" : std::to_string(errno));
@@ -200,7 +200,11 @@ void noteGameFrameWork(int64_t targetNs) {
         if (g_priority.lastEnd != std::chrono::steady_clock::time_point{})
             g_priority.report(g_priority.session, std::chrono::duration_cast<std::chrono::nanoseconds>(now - g_priority.lastEnd).count());
     }
-    if (now - g_priority.lastSweep >= std::chrono::seconds(1)) sweep();
+    // The sweep reads /proc for every thread, about half a millisecond on a desktop: off this thread.
+    if (now - g_priority.lastSweep >= std::chrono::seconds(1)) {
+        g_priority.lastSweep = now;
+        std::thread(sweep).detach();
+    }
 }
 
 /** From the presentation pacing: the wait for the next present ended; the next frame's work starts now. */
