@@ -536,10 +536,15 @@ describe("AutoBatch", () => {
     expect(drawn(plate as Mesh)).toBe(true);
     expect(batch.census.restored).toBe(1);
     expect(draws(scene)).toBe(3);
-    // Rewatched in the frame it gave back, without that source.
-    expect(watches).toEqual([10, 9]);
+    // One hole in ten stays in the engine's list, and the check goes past it.
+    expect(watches).toEqual([10]);
     run(batch, 3);
     expect(batch.census.restored).toBe(1);
+    // With a quarter of the list back the engine gets it again, without those sources.
+    for (const at of [1, 7]) (meshes[at] as Mesh).position.y = -3;
+    run(batch, 3);
+    expect(batch.census.restored).toBe(3);
+    expect(watches.at(-1)).toBeLessThan(10);
     expect(cost.autoBatchJsSourceChecks).toBeUndefined();
   });
 
@@ -605,6 +610,35 @@ describe("AutoBatch", () => {
     run(batch, 1);
     expect(batch.census.restored).toBe(10);
     expect(ancestors).toEqual([]);
+  });
+
+  it("does not send every source to the engine again for each one that comes back", () => {
+    const scene = new Scene();
+    town(100, scene);
+    let watches = 0;
+    let changed: number[] = [];
+    Object.assign(scene, {
+      __tnGuardCheck: () => changed.splice(0),
+      __tnGuardCheckAncestors: () => [],
+      __tnGuardWatch: (sources: readonly Mesh[]) => {
+        watches += 1;
+        return sources.length;
+      },
+    });
+    const batch = new AutoBatch(scene, { report: () => undefined, settleFrames: 3 });
+    run(batch, 8);
+    const settled = watches;
+    // The index is the source's place in the list that the engine holds, holes included.
+    for (let frame = 0; frame < 10; frame += 1) {
+      changed = [frame * 2];
+      run(batch, 1);
+    }
+    expect(batch.census.restored).toBe(10);
+    expect(watches).toBe(settled);
+    changed = Array.from({ length: 40 }, (_, at) => 20 + at);
+    run(batch, 1);
+    expect(batch.census.restored).toBe(50);
+    expect(watches).toBe(settled + 1);
   });
 
   it("checks every source each frame on request", () => {

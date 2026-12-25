@@ -492,6 +492,8 @@ export class AutoBatch {
   #guardFrames = 0;
   #held = 0;
   #cursor = 0;
+  /** Records that are out and still in the list. */
+  #holes = 0;
   #staleFrames = 1;
   readonly #entities: Registry | undefined;
   readonly #everyFrame: boolean;
@@ -635,6 +637,7 @@ export class AutoBatch {
     this.#staged = [];
     this.#lastTick = undefined;
     this.#records = [];
+    this.#holes = 0;
     // The lap the guard was walking went with them, so its cursor names no record of the next scene.
     this.#cursor = 0;
     this.#ancestors.clear();
@@ -896,11 +899,17 @@ export class AutoBatch {
     }
     if (given === 0) return;
     this.#flushCollapses();
-    this.#records = this.#records.filter((record) => !record.out);
     for (const [node, entry] of this.#ancestors)
       if (entry.records.every((record) => record.out)) this.#ancestors.delete(node);
-    this.#cursor = 0;
-    this.#watchEngine();
+    // A record that is out is skipped on both sides, so the list is sent to the engine again only
+    // when a quarter of it is holes, not for each source that comes back.
+    this.#holes += given;
+    if (this.#holes * 4 >= this.#records.length) {
+      this.#records = this.#records.filter((record) => !record.out);
+      this.#holes = 0;
+      this.#cursor = 0;
+      this.#watchEngine();
+    }
     const ms = performance.now() - started;
     noteFrameEvent("autoBatch.giveBack", ms, given);
     this.#report(
