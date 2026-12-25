@@ -1,6 +1,6 @@
 # C++ / JS↔Wasm optimization map
 
-Updated: 2026-12-24 19:52 -07:00. Audit base: `c8a7d69bd6`. Sole editor: the C++ bridge manager (`w4W:p1`).
+Updated: 2026-12-24 20:08 -07:00. Audit base: `c8a7d69bd6`. Sole editor: the C++ bridge manager (`w4W:p1`).
 
 **Goal:** profile and map first, then implement worthwhile quick wins, test, get an independent review, measure, repeat. Fewer JS lines or bridge calls are not acceptance. The Three.js API and the browser and native behavior stay intact.
 
@@ -15,6 +15,7 @@ Updated: 2026-12-24 19:52 -07:00. Audit base: `c8a7d69bd6`. Sole editor: the C++
 | ID | Opportunity | Status | Owner | Priority / effort | Branch, commit, PR |
 | --- | --- | --- | --- | --- | --- |
 | O3 | `posedBounds` uses the C++ envelope build | **independently reviewed**, web gate open | Manager, review by Astra | first quick win / low | `audit/cpp-bridge-opportunities`, `5ce51f1311`, no PR |
+| A1 | A silent voice costs a bridge read each frame | **independently reviewed**, web timing open | Manager, review by Astra | quick win / low | `perf/idle-voices`, `114102b585`, no PR |
 | P1 | CPU profile of real kits on web and native | **profiling** | Manager | next / low | none |
 | X | Exhaustive survey of every engine subsystem and language boundary | **in progress**, no batch handed over yet | `cpp-bridge-full-map` | discovery only | `audit/cpp-bridge-full-map` |
 | O1 | Item writes (`setXYZ`, `setMatrixAt`, `setColorAt`) without one engine call each | **profiled, blocked on a native build** | Manager | high / medium | none |
@@ -53,10 +54,23 @@ This is a one-time cost for each model that calls `posedBounds`. It is not a gai
 
 Behavior changes, all toward the correct answer: Points below a model no longer count as its feet. An unselected child of a skinned mesh stays out of the lowest point. A bone whose vertices all sit at its head keeps its sphere. A second mesh selection of one model is calibrated once at the pose of that call.
 
+## A1: silent voices
+
+Source: `packages/three-native/src/audio.ts` (`updateAudio`), used by the browser and the native player. `AudioBus` (`packages/core/src/audio.ts`) parks up to 48 idle voices in the scene. Each one paid a `parent` read across the bridge on every frame.
+
+**Measured** on the native V8 player, one pinned core: 48 idle voices go from 8.1 to 0.95 µs a frame. 40 idle and 8 playing voices go from about 15 to about 7 µs. In Omaha play this read took 0.9% of the sampled time. A kit gains only a few µs a frame on native.
+
+- [x] Failing test first: 50 parent reads in 50 frames, now 0.
+- [x] three-native and core audio tests: 787 passed, 2 skipped. Typecheck and lint are clean.
+- [x] Independent review by Astra: APPROVE.
+- [ ] Web timing.
+- [ ] Before and after in a real game.
+- [ ] Integrated.
+
 ## P1: CPU profiles of real kits
 
 - **Done, existing records (Astra):** one current profile covers a kit path, the Strata forest walk of 2026-12-15 on browser WebGPU. The five largest engine JS functions together take 2.2% of busy time. The largest, `CellPlacements.addPlacements` (`packages/core/src/world-cell-placements.ts`), takes 0.83% on 25 samples. PRD-882 owns that path.
-- **Lead for later:** `PositionalAudio.sync` (`packages/three-native/src/audio.ts`) took 1.24% of 11 s of Omaha play. It needs a kit that shows the same cost.
+- **Lead used:** `PositionalAudio.sync` and its caller took 2.8% of 11 s of Omaha play on native. This became A1.
 - **Running:** new load and play profiles of shooter, collectathon, rts and open-world on the Debian laptop, with a Wasm pair built from this exact source (stamp `4210f5d994f4`).
 - [x] Wasm pair built from the audit source on the laptop.
 - [ ] Load profiles.
