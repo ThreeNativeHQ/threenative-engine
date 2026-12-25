@@ -200,8 +200,17 @@ public:
                 continue;
             }
 
-            const void* mappedData = wgpuBufferGetConstMappedRange(pending.buffer, 0, pending.bufferSize);
+            bool queueFull = false;
+            {
+                std::lock_guard<std::mutex> lock(frameMutex_);
+                queueFull = frameQueue_.size() >= kMaxQueuedFrames;
+            }
+            const void* mappedData = queueFull
+                ? nullptr
+                : wgpuBufferGetConstMappedRange(pending.buffer, 0, pending.bufferSize);
             if (!mappedData) {
+                // A full queue means the encoder is behind: the frame is dropped before its copy,
+                // so a slow encoder cannot grow memory without end (X-N32).
                 droppedFrames_++;
                 wgpuBufferUnmap(pending.buffer);
                 wgpuBufferDestroy(pending.buffer);
@@ -516,7 +525,9 @@ public:
     }
 
     VideoRecorderStats getStats() const override {
-        return stats_;
+        VideoRecorderStats stats = stats_;
+        stats.droppedFrames = droppedFrames_.load();
+        return stats;
     }
 
     const char* getTypeName() const override {
@@ -673,7 +684,9 @@ private:
     std::atomic<bool> encodingDone_{false};
     std::chrono::high_resolution_clock::time_point startTime_;
 
-    // Frame queue for encoder thread
+    // Frame queue for encoder thread. Each entry is a full RGBA frame, so the queue stops at the
+    // same 30 frames as the Windows capture path and counts the rest as dropped.
+    static constexpr size_t kMaxQueuedFrames = 30;
     std::queue<video::CapturedFrame> frameQueue_;
     mutable std::mutex frameMutex_;
     std::condition_variable frameCondition_;
