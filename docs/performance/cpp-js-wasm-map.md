@@ -16,9 +16,32 @@
 | collectathon | 15.76 to 15.99 M, inside the noise | 15.66 to 15.43 M, inside the noise |
 | Omaha, boat | 142.9 to 143.2 M, no change | not measured |
 | Omaha, first 65 s of the beach | 122.2 to 121.5 M, no change | not measured |
+| Omaha on the desktop RTX, boat, beach, village | old 70.7, 56.7, 54.3 M; new 66.5 and 67.7, 55.6 and 58.1, 53.6 and 54.4 M (one old run, two new) | not measured |
 
-4. **The kit gains do not carry over to Omaha.** The open-world gain comes from one fault, X099: a kit with only the old physics package needs 70 M again. Why Omaha gains nothing is not examined.
+4. **The kit gains do not carry over to Omaha.** The open-world gain comes from one fault, X099: a kit with only the old physics package needs 70 M again. The section "Omaha beach profile" shows why Omaha gains nothing.
 5. **Not measured:** a whole-game number for wave 2 on the desktop engine, and phones.
+
+## Omaha beach profile
+
+Measured on 2026-12-25: web build of game commit 10a9448 with engine 63d14cbaa5, 40 s of the beach, CachyOS laptop, 30.9 s busy and 9.7 s idle. The profiler makes many small calls look larger than they are, so read the shares as a rank.
+
+| Part of the busy main thread | Share |
+| --- | --- |
+| Game code and its simulation | 28.2% |
+| Engine C++ | 29.1% |
+| Browser and garbage collection | 17.3% |
+| Engine JavaScript in the web facade | 16.3% |
+| Engine JavaScript in core | about 4% |
+| Wasm glue | 3.9% |
+
+**No new row comes out of it.** The checked leads and the reason each one is closed:
+
+- **General method call of the facade:** 6.0% with all JavaScript below it. It is spread over many callers, the largest has 1.1%. The counted cost of all crossings is about 1% of the time.
+- **Camera subtree walks:** 1.65% in total. The game asks for 0.9%, two different steps of core ask for 0.45% and 0.28%. The walk that X001 removed is gone.
+- **Uploads:** 524 KB a frame on the beach, 66 KB in open-world. The large buffers change on nearly every write. The upload call takes 0.5% of the busy time.
+- **C++ draw recording:** `renderPrepared` is the largest single function with 4.9%. No other C++ function is above 1.6%.
+
+The wave 1 and wave 2 fixes remove work that Omaha has little of. X099 needs characters on the physics package, and Omaha has its own simulation.
 
 ## How the order works
 
