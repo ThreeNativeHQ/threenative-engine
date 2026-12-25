@@ -10,9 +10,16 @@
 
 #include "mystral/fs/async_file.h"
 #include "mystral/async/event_loop.h"
-#include <filesystem>
 #include <iostream>
+#if defined(_WIN32)
+#include <filesystem>
 #include <fstream>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 #include <mutex>
 
 #if !(defined(MYSTRAL_HAS_LIBUV) && !defined(__ANDROID__) && !defined(IOS))
@@ -30,27 +37,50 @@ void tnAsyncFileTestHold(const std::string& path);  // the reader contract holds
 namespace mystral {
 namespace fs {
 
+#if !defined(_WIN32)
 /**
- * A FIFO or a device can block in open for ever, and shutdown joins the reading thread. Such a path is
- * refused before the open. A path that does not exist is left to the open, which names its own error.
+ * A FIFO or a device can block for ever, and shutdown joins the reading thread. The open does not wait,
+ * and the descriptor that passes the check is the one read, so a swap of the path cannot get past it.
  */
-static bool refusesSpecialFile(const std::string& path, std::string& error) {
+static bool readRegularFile(const std::string& path, uint64_t offset, uint64_t length,
+                            std::vector<uint8_t>& data, std::string& error) {
+    const int file = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (file < 0) {
+        error = "Failed to open file: " + path;
+        return false;
+    }
+    struct stat info {};
+    if (::fstat(file, &info) != 0 || !S_ISREG(info.st_mode)) {
+        ::close(file);
+        error = "TN_FILE_NOT_REGULAR: " + path;
+        return false;
+    }
+    const uint64_t size = static_cast<uint64_t>(info.st_size);
+    const uint64_t start = offset < size ? offset : size;
+    const uint64_t count = length < size - start ? length : size - start;
+    data.resize(static_cast<size_t>(count));
+    size_t done = 0;
+    while (done < data.size()) {
+        const ssize_t got = ::pread(file, data.data() + done, data.size() - done, static_cast<off_t>(start + done));
+        if (got < 0 && errno == EINTR) continue;
+        if (got <= 0) break;
+        done += static_cast<size_t>(got);
+    }
+    ::close(file);
+    if (done != data.size()) error = "Failed to read file: " + path;
+    return done == data.size();
+}
+#endif
+
+/** `[offset, offset + length)` of the file, clamped to its end; a whole file by default. */
+static bool readFileBytes(const std::string& path, uint64_t offset, uint64_t length,
+                          std::vector<uint8_t>& data, std::string& error) {
 #if defined(TN_ASYNC_FILE_TEST_HOLD)
     ::tnAsyncFileTestHold(path);
 #endif
-    std::error_code code;
-    const auto status = std::filesystem::status(path, code);
-    if (code || !std::filesystem::exists(status) || std::filesystem::is_regular_file(status)) return false;
-    error = "TN_FILE_NOT_REGULAR: " + path;
-    return true;
-}
-
-/** `[offset, offset + length)` of the file, clamped to its end; a whole file by default. */
 #if defined(__ANDROID__)
-// SDL reads APK assets through AAssetManager and attaches this thread to the JVM itself.
-static bool readFileBytes(const std::string& path, uint64_t offset, uint64_t length,
-                          std::vector<uint8_t>& data, std::string& error) {
-    if (refusesSpecialFile(path, error)) return false;
+    if (!path.empty() && path[0] == '/') return readRegularFile(path, offset, length, data, error);
+    // SDL reads APK assets through AAssetManager and attaches this thread to the JVM itself.
     SDL_IOStream* io = SDL_IOFromFile(path.c_str(), "rb");
     if (!io) {
         error = "Failed to open Android asset: " + path + " - " + SDL_GetError();
@@ -66,11 +96,16 @@ static bool readFileBytes(const std::string& path, uint64_t offset, uint64_t len
     SDL_CloseIO(io);
     if (!ok) error = "Failed to read Android asset: " + path;
     return ok;
-}
+#elif !defined(_WIN32)
+    return readRegularFile(path, offset, length, data, error);
 #else
-static bool readFileBytes(const std::string& path, uint64_t offset, uint64_t length,
-                          std::vector<uint8_t>& data, std::string& error) {
-    if (refusesSpecialFile(path, error)) return false;
+    // Windows has no FIFO in the file system, so the path check is enough.
+    std::error_code code;
+    const auto status = std::filesystem::status(path, code);
+    if (!code && std::filesystem::exists(status) && !std::filesystem::is_regular_file(status)) {
+        error = "TN_FILE_NOT_REGULAR: " + path;
+        return false;
+    }
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     if (!file.is_open()) {
         error = "Failed to open file: " + path;
@@ -86,8 +121,8 @@ static bool readFileBytes(const std::string& path, uint64_t offset, uint64_t len
         return false;
     }
     return true;
-}
 #endif
+}
 
 } // namespace fs
 } // namespace mystral
