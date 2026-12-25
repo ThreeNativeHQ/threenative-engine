@@ -125,13 +125,16 @@ struct tn_context : tn::binding::Store {
     uint64_t tslSerial = 0;  // names the uniforms and render textures tn_tsl_call makes
     tn::abi::TslScopes tslScopes;  // the bodies open while the game's TSL callbacks run
     std::vector<tn::binding::Object> values;  // by handle index
-    // (address, class) -> the one handle naming it: member aliases and shared objects. The class is
-    // part of the key because a first member shares its owner's address (Box3::min).
-    // address -> (class, handle) pairs: almost always one; the class tells a first member from its owner.
-    std::unordered_map<const void*, std::vector<std::pair<std::string, tn_handle_t>>> identities_;
-    std::unordered_map<const void*, tn_handle_t> primary_;  // an object's own handle, by address
-    std::unordered_map<const void*, std::shared_ptr<void>> owners_;  // an object pointer -> its record
-    // The shared_ptr copies the context itself holds (handle slots and owners_), by control block: an
+    // What the context knows of one object address, from its first handle to its last.
+    struct Record {
+        std::shared_ptr<void> owner;
+        tn_handle_t primary{};  // the object's own handle
+        // (class, handle) of member aliases and shared objects: almost always one. The class tells a first member
+        // from its owner, which has the same address (Box3::min).
+        std::vector<std::pair<std::string, tn_handle_t>> identities;
+    };
+    std::unordered_map<const void*, Record> records_;
+    // The shared_ptr copies the context itself holds (handle slots and record owners), by control block: an
     // object's use count minus these is what other engine objects hold (engineReferences).
     std::map<std::weak_ptr<void>, uint32_t, std::owner_less<>> ownCopies_;
     void ownCopy(const std::shared_ptr<void>& ptr, int delta) {
@@ -145,20 +148,31 @@ struct tn_context : tn::binding::Store {
     }
     // A handle slot and the owner record almost always start and stop holding one object together, so both
     // copies move in one ownCopies_ search.
-    void addCopies(const std::shared_ptr<void>& ptr) {
-        auto& owner = owners_[ptr.get()];
+    void addCopies(std::shared_ptr<void>& owner, const std::shared_ptr<void>& ptr) {
         if (owner && sameOwner(owner, ptr)) return ownCopy(ptr, +1);
         ownCopy(owner, -1);
         owner = ptr;
         ownCopy(ptr, +2);
     }
-    void dropCopies(const std::shared_ptr<void>& ptr, bool withOwner) {
-        const auto it = withOwner ? owners_.find(ptr.get()) : owners_.end();
-        if (it == owners_.end()) return ownCopy(ptr, -1);
-        const bool same = sameOwner(it->second, ptr);
-        if (!same) ownCopy(it->second, -1);
-        owners_.erase(it);
-        ownCopy(ptr, same ? -2 : -1);
+    // Empties the slot of a released handle. The record outlives it while another handle names the same address: a
+    // Ray and its first member, `origin`. That record is what adoptAlias reads for both.
+    void forget(tn_handle_t handle) {
+        if (handle.index >= values.size()) return;
+        tn::binding::Object& slot = values[handle.index];
+        if (slot.ptr) {
+            const auto it = records_.find(slot.ptr.get());
+            const auto lives = [&](const tn_handle_t& other) { return object(other) != nullptr; };
+            if (it == records_.end() || lives(it->second.primary) ||
+                std::any_of(it->second.identities.begin(), it->second.identities.end(), [&](const auto& known) { return lives(known.second); })) {
+                ownCopy(slot.ptr, -1);
+            } else {
+                const bool same = sameOwner(it->second.owner, slot.ptr);
+                if (!same) ownCopy(it->second.owner, -1);
+                ownCopy(slot.ptr, same ? -2 : -1);
+                records_.erase(it);
+            }
+        }
+        slot = tn::binding::Object{};
     }
     // Registry entries live for the process. Keep the registry's key, never the caller's method buffer.
     const tn::binding::ClassBinding* lastClass = nullptr;
@@ -203,20 +217,20 @@ struct tn_context : tn::binding::Store {
         return tn::binding::Value{tn::binding::Value::Kind::Ref, 0, refText(h)};
     }
     tn::binding::Value adoptAlias(std::string cls, void* member, void* owner) override {
-        const auto held = owners_.find(owner);
-        if (held == owners_.end()) throw tn::binding::Unsupported{"this object is not one the caller owns"};
+        const auto held = records_.find(owner);
+        if (held == records_.end()) throw tn::binding::Unsupported{"this object is not one the caller owns"};
         // One handle per member address, so `object.position` is the same handle on every call. The
         // aliasing shared_ptr keeps the owner alive, so releasing the owner's handle first is safe.
-        return identity(std::move(cls), std::shared_ptr<void>(held->second, member), false);
+        return identity(std::move(cls), std::shared_ptr<void>(held->second.owner, member), false);
     }
     tn::binding::Value share(std::string cls, std::shared_ptr<void> shared) override {
         if (!shared) return tn::binding::Value{};
         waste::count(waste::counters().shareCalls);
         // An object the caller already holds answers its own handle (`mesh.geometry` is the
         // BoxGeometry it was built from), whatever class name the asking binding knows it by.
-        if (const auto known = primary_.find(shared.get()); known != primary_.end() && object(known->second) != nullptr) {
+        if (const auto known = records_.find(shared.get()); known != records_.end() && object(known->second.primary) != nullptr) {
             waste::count(waste::counters().shareHits);
-            return tn::binding::Value{tn::binding::Value::Kind::Ref, 0, refText(known->second)};
+            return tn::binding::Value{tn::binding::Value::Kind::Ref, 0, refText(known->second.primary)};
         }
         // Counted here, not in identity(): adoptAlias asks identity() too, and is not a share.
         bool minted = false;
@@ -226,20 +240,19 @@ struct tn_context : tn::binding::Store {
     }
     // The cached handle while its object lives; a released handle is replaced, never reused.
     tn::binding::Value identity(std::string cls, std::shared_ptr<void> ptr, bool primary, bool* minted = nullptr) {
-        auto& known = identities_[ptr.get()];
-        for (auto& [knownCls, handle] : known) {
-            if (knownCls != cls) continue;
-            if (object(handle) != nullptr) return tn::binding::Value{tn::binding::Value::Kind::Ref, 0, refText(handle)};
-            tn_handle_t h{};
-            if (minted != nullptr) *minted = true;
-            if (!hold(cls, std::move(ptr), h, primary)) throw tn::binding::Unsupported{"the catalog publishes no such class"};
-            handle = h;
-            return tn::binding::Value{tn::binding::Value::Kind::Ref, 0, refText(h)};
-        }
+        const void* const address = ptr.get();
+        if (const auto it = records_.find(address); it != records_.end())
+            for (const auto& [knownCls, handle] : it->second.identities)
+                if (knownCls == cls && object(handle) != nullptr)
+                    return tn::binding::Value{tn::binding::Value::Kind::Ref, 0, refText(handle)};
         tn_handle_t h{};
         if (minted != nullptr) *minted = true;
-        if (!hold(cls, std::move(ptr), h, primary)) throw tn::binding::Unsupported{"the catalog publishes no such class"};
-        known.emplace_back(std::move(cls), h);
+        Record* record = nullptr;
+        if (!hold(cls, std::move(ptr), h, primary, &record)) throw tn::binding::Unsupported{"the catalog publishes no such class"};
+        auto& known = record->identities;
+        const auto stale = std::find_if(known.begin(), known.end(), [&](const auto& entry) { return entry.first == cls; });
+        if (stale != known.end()) stale->second = h;
+        else known.emplace_back(std::move(cls), h);
         return tn::binding::Value{tn::binding::Value::Kind::Ref, 0, refText(h)};
     }
     // A callback argument as share() answers it: the object's live handle, minted again if the
@@ -267,15 +280,17 @@ struct tn_context : tn::binding::Store {
         return tn::binding::numbersOf(arg);
     }
     // `primary`: the handle names the object itself, not a member alias at the same address.
-    bool hold(std::string cls, std::shared_ptr<void> ptr, tn_handle_t& out, bool primary = true) {
+    bool hold(std::string cls, std::shared_ptr<void> ptr, tn_handle_t& out, bool primary = true, Record** held = nullptr) {
         const uint16_t type = tn_type_id(cls.c_str());
         if (type == 0) return false;
         const tn::engine::Handle h = objects.allocate(type);
         if (values.size() <= h.index) values.resize(h.index + 1);
-        addCopies(ptr);
+        Record& record = records_[ptr.get()];
+        addCopies(record.owner, ptr);
         values[h.index] = tn::binding::Object{std::move(cls), std::move(ptr)};
         out = tn_handle_t{h.type, h.context, h.index, h.generation};
-        if (primary) primary_[values[h.index].ptr.get()] = out;
+        if (primary) record.primary = out;
+        if (held != nullptr) *held = &record;
         return true;
     }
 };
@@ -431,9 +446,10 @@ tn_status_t tn_object_create(tn_context_t* context, uint16_t type, tn_handle_t* 
 static bool releasesNoOwnership(tn_context& context, tn_handle_t handle) {
     const tn::binding::Object* held = context.object(handle);
     if (held == nullptr || holdsObjects(*held)) return false;
-    const auto primary = context.primary_.find(held->ptr.get());
-    return primary != context.primary_.end() && primary->second.index == handle.index &&
-           primary->second.generation == handle.generation && primary->second.type == handle.type;
+    const auto record = context.records_.find(held->ptr.get());
+    if (record == context.records_.end()) return false;
+    const tn_handle_t& primary = record->second.primary;
+    return primary.index == handle.index && primary.generation == handle.generation && primary.type == handle.type;
 }
 
 uint32_t tn_ownership_epoch(void) { return static_cast<uint32_t>(tn::abi::ownershipEpoch()); }
@@ -454,25 +470,7 @@ tn_status_t tn_object_release(tn_handle_t object, tn_diagnostic_t* diagnostic) {
     if (!releasesNoOwnership(*context, object)) gOwnership.fetch_add(1, std::memory_order_relaxed);
     switch (context->release(handle)) {
         case tn::engine::HandleError::None:
-            if (object.index < context->values.size()) {
-                tn::binding::Object& slot = context->values[object.index];
-                // An alias of one of its members still holds the object, so the record outlives the
-                // handle that named it; the aliasing shared_ptr is what keeps it alive.
-                if (slot.ptr) {
-                    const void* address = slot.ptr.get();
-                    const auto lives = [&](const tn_handle_t& other) {
-                        return !(other.index == object.index && other.generation == object.generation && other.type == object.type) &&
-                               context->object(other) != nullptr;
-                    };
-                    bool shared = false;
-                    if (const auto known = context->identities_.find(address); known != context->identities_.end())
-                        for (const auto& [cls, other] : known->second) shared = shared || lives(other);
-                    if (const auto primary = context->primary_.find(address); primary != context->primary_.end())
-                        shared = shared || lives(primary->second);
-                    context->dropCopies(slot.ptr, !shared);
-                }
-                slot = tn::binding::Object{};
-            }
+            context->forget(object);
             return ok(diagnostic);
         case tn::engine::HandleError::Stale:
             return report(diagnostic, TN_ERROR_STALE_HANDLE, 0, "TN_HANDLE_STALE: the slot was reclaimed");
@@ -744,6 +742,8 @@ tn::binding::Object* objectOf(tn_handle_t handle) {
     return context ? context->object(handle) : nullptr;
 }
 
+size_t handleRecords(const tn_context_t* context) { return context->records_.size(); }
+
 uint32_t engineReferences(tn_handle_t handle) {
     tn_context* context = contextFor(handle.context);
     tn::binding::Object* object = context ? context->object(handle) : nullptr;
@@ -808,21 +808,7 @@ void dropHandle(tn_handle_t handle) {
     tn_context* context = contextFor(handle.context);
     if (!context) return;
     const tn::engine::Handle h{handle.type, handle.context, handle.index, handle.generation};
-    if (context->release(h) != tn::engine::HandleError::None || handle.index >= context->values.size()) return;
-    tn::binding::Object& slot = context->values[handle.index];
-    // Another live handle may name the same address (a Ray and its first member, `origin`): the owner
-    // record is what adoptAlias reads for both, so it stays while any of them lives.
-    const void* address = slot.ptr.get();
-    const auto lives = [&](const tn_handle_t& other) {
-        return !(other.index == handle.index && other.generation == handle.generation && other.type == handle.type) &&
-               context->object(other) != nullptr;
-    };
-    bool shared = false;
-    if (const auto known = context->identities_.find(address); known != context->identities_.end())
-        for (const auto& [cls, other] : known->second) shared = shared || lives(other);
-    if (const auto primary = context->primary_.find(address); primary != context->primary_.end()) shared = shared || lives(primary->second);
-    if (slot.ptr) context->dropCopies(slot.ptr, !shared);
-    slot = tn::binding::Object{};
+    if (context->release(h) == tn::engine::HandleError::None) context->forget(handle);
 }
 
 tn_handle_t shareObject(tn_context_t* context, std::string cls, std::shared_ptr<void> object) {
