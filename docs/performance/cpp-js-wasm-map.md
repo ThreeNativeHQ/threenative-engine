@@ -22,8 +22,8 @@ Updated: 2026-12-24 22:00 -07:00. Audit base: `c8a7d69bd6`. Sole editor: the C++
 | D1 | `dispose()` of an instanced mesh, a batched mesh or a light fires no event on native | **ready for integration** | Manager, review by Astra | bug / low | same branch, `a11cf9fd74`, no PR |
 | X089 | The mesh pool keeps the geometry of released models | **ready for integration** | Manager, review by Astra | leak / one line | same branch, `527c387c97`, no PR |
 | K | Keyframe tracks: a lost clip repair, copies read for each key (X039), rig bounds (X052) | **ready for integration** | Manager, review by Astra | quick win / low | `fix/keyframe-track-copies`, `d54be65037`, `76b6f0feda`, no PR |
-| X093, X095 | The renderer keeps textures of disposed node materials, and temporal AA keeps two matrices for each object ever drawn | **tests passing**, second review runs | Manager, review by Astra | leak / low | `fix/renderer-age-sweeps`, not committed, no PR |
-| X097 | The guard that checks merged sources reads them out of memory order | **in progress**, paired timing runs | Manager, review by Astra | quick win / low | `perf/merged-source-checks`, not committed, no PR |
+| X093, X095 | The renderer keeps textures of disposed node materials, and temporal AA keeps two matrices for each object ever drawn | **ready for integration** | Manager, review by Astra | leak / low | `fix/renderer-age-sweeps`, `7b3a66b6bc`, no PR |
+| X097 | A town's merged sources are read twice in every frame | **ready for integration** | Manager, review by Astra | 0.5 ms a frame in the shooter / low | `perf/merged-source-checks`, `b1a3d30b64`, no PR |
 | X070 | Impostor handoff uploads the whole buffer | **parked, rejected in review**: the engine reads dirty byte spans, and the ranges would pile up. The finding belongs to PRD-891 | Manager | | none |
 | X077 | `playtest()` walks all entities in each tick, also for players | **parked**, no gain shown | Manager | | `perf/playtest-contact-sources`, not committed |
 | X008 | Native: text and data URL decoding without one JS string for each character | **independently reviewed**, ships only with a new player build | Manager, review by Astra | high / low | `perf/native-text-decode`, `667ef62411`, no PR |
@@ -164,12 +164,37 @@ Source: `render_database.cpp`, `renderer_frame.cpp` and `graph/history.cpp` in `
 | | Before | After |
 | --- | --- | --- |
 | Drawn materials | 876 MB | 232 MB |
-| Materials that were never visible | 880 MB | 232 MB |
+| Materials that were never visible | 880 MB | 235 MB |
 
 - [x] Browser probe before and after. JavaScript had freed the objects in both arms.
 - [x] X095: failing test first, `render_graph` case `objects`, in the Wasm build.
-- [ ] A C++ test for X093. It needs a GPU context, so only a native build or CI can run it. The browser probe is its proof until then.
-- [ ] Independent review by Astra. Version 1 was rejected for two missed owners. Version 2 is in review.
+- [x] X093: failing test first for the table, `node_textures_leave_the_database`, in the Wasm build.
+- [ ] `node_textures_leave_the_renderer` covers the programs and the warm-up. It needs a GPU context and has not run. The browser probe is the proof until then.
+- [x] Engine suite in Node: the same 11 of 292 tests fail on base and with the fix.
+- [x] Shooter kit: 14 scenarios pass. Five poses are pixel equal. The dock pose differs by 1 to 2 pixels, as base does from itself.
+- [x] Independent review by Astra: three versions rejected, version 4 approved.
+- [ ] Integrated.
+
+Accepted limit: a mirror that is alive but no longer draws keeps the graphs of its last programs.
+
+## X097: merged sources
+
+Source: `abi/bindings_scene.cpp` and `renderer/render_database.cpp`. The merge of a town keeps its 8,304 sources in the scene. The guard compared about 2,770 of them in each frame, in an order that missed the cache, and the scene walk asked each one whether it draws. The guard now goes in creation order. The walk skips a slot while it holds the same hidden child.
+
+**Measured** in the shooter kit with K1, Debian laptop, Intel Iris Xe, 5 alternating pairs, CPU work for each frame:
+
+| | Before | After |
+| --- | --- | --- |
+| CPU work, average | 4.91 ms | 4.37 ms |
+| Guard, share of busy time | 10.5% | 7.4% |
+| Scene walk, share of busy time | 4.6% | 1.6% |
+
+- [x] Failing tests first: `source_guard` and `merged_sources_are_not_projected`.
+- [x] Before and after in a built web kit: 0.53 ms less, 11%. Every pair is lower.
+- [x] Engine suite in Node: the same 11 of 292 tests fail on base and with the change.
+- [x] 14 scenarios pass on both builds. Five poses are pixel equal, the dock pose is within the noise of base.
+- [x] Independent review by Astra: version 1 rejected (it kept child pointers), version 2 approved.
+- [ ] Native player and phone runs.
 - [ ] Integrated.
 
 ## K: keyframe tracks and rig bounds
