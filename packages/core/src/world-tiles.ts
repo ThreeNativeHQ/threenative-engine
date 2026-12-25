@@ -1666,8 +1666,8 @@ export class TerrainTiles extends Object3D implements IComputeDriven {
         Math.min(1, transition.elapsedFrames / LOD_TRANSITION_FRAMES),
       );
       if (transition.remainingFrames > 0) {
-        // The validating CPU blend moved; GPU morphs keep shared edges canonical.
-        this.#ringEpoch += 1;
+        // The validating CPU blend moved vertices. A GPU morph moves only weights: no seam to check.
+        if (this.#validate) this.#ringEpoch += 1;
         continue;
       }
       this.#ringEpoch += 1;
