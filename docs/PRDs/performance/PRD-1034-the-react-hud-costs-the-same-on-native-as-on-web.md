@@ -43,3 +43,7 @@ A marker of 64 x 64 pixels pays for the full 1920 x 1080 picture three times. Th
 - [ ] AC-4: Click to answer: native is not slower than web.
 - [ ] AC-5: `player-ui-rate`, `player-ui-latency`, `player-ui-overlay`, `player-ui-bridge` and `late_pipelines` pass.
 - [ ] AC-6: A visual judge that did not write the change returns NEUTRAL or IMPROVEMENT on HUD frames before and after.
+
+## Possible limit (not measured)
+
+A comment in `offscreen.rs` says that the page runs at 60 Hz. A browser follows the monitor. If the comment is right, the two are equal on a 60 Hz monitor, which is what the owner has (`xrandr`, 2026-12-25). On a 144 Hz monitor web can show more HUD pictures. Check this in phase 3: the Omaha tools use a 240 Hz display.
