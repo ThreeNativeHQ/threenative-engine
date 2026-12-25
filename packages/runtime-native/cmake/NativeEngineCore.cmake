@@ -507,6 +507,7 @@ endif()
 
 tn_native_engine_test(tn-native-engine-shader-ir-test tests/native-engine/shader_ir_test.cpp
     native_engine_tsl_ir_storage_textures=storage_textures
+    native_engine_known_expressions_allocate_nothing=known_expressions_allocate_nothing
     native_engine_tsl_ir_order=order
     native_engine_tsl_ir_types=types
     native_engine_tsl_unsupported=unsupported
@@ -568,6 +569,7 @@ target_link_libraries(tn-native-engine-decoder-matrix-test PRIVATE tn_engine_ass
 
 tn_native_engine_test(tn-native-engine-abi-test tests/native-engine/abi_test.cpp
     native_engine_gpu_bind_escape=gpu_bind_escape
+    native_engine_named_read_allocates_nothing=named_read_allocates_nothing
     native_engine_abi_version=version
     native_engine_abi_handles=handles
     native_engine_abi_scriptw=scriptw
