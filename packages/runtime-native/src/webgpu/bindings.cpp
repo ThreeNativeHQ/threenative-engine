@@ -1165,7 +1165,7 @@ static js::JSValueHandle handleWebGpuDecodeImageData(BindingsState* state, Bindi
                         // The ImageBitmap-like object the polyfill wraps: dimensions and the RGBA
                         // payload as an ArrayBuffer, built here because only this thread owns V8.
                         result = engine->newObject();
-                        auto arrayBuffer = engine->newArrayBuffer(image.rgba.data(), image.rgba.size());
+                        auto arrayBuffer = engine->newArrayBufferOwned(std::move(image.rgba));
                         engine->setProperty(result, "width", engine->newNumber(image.width));
                         engine->setProperty(result, "height", engine->newNumber(image.height));
                         engine->setProperty(result, "_data", arrayBuffer);

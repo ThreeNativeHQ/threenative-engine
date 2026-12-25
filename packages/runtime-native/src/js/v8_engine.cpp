@@ -807,7 +807,8 @@ public:
 
         // Create a backing store with a copy of the data
         std::unique_ptr<v8::BackingStore> backingStore = v8::ArrayBuffer::NewBackingStore(
-            isolate_, length);
+            isolate_, length,
+            data ? v8::BackingStoreInitializationMode::kUninitialized : v8::BackingStoreInitializationMode::kZeroInitialized);
 
         // Copy the data into the backing store
         if (data && length > 0) {
@@ -819,6 +820,21 @@ public:
             isolate_, std::move(backingStore));
 
         v8::Persistent<v8::Value>* persistent = acquirePersistent(isolate_, arrayBuffer);
+        trackHandle(persistent);
+        return {persistent, isolate_};
+    }
+
+    JSValueHandle newArrayBufferOwned(std::vector<uint8_t>&& bytes) override {
+        if (bytes.empty()) return newArrayBuffer(nullptr, 0);
+        V8EntryScope entry_scope(isolate_);
+        v8::Local<v8::Context> context = context_.Get(isolate_);
+        entry_scope.enterContext(context);
+        // The store owns the vector: V8 may free it on another thread, and the deleter touches nothing else.
+        auto* owned = new std::vector<uint8_t>(std::move(bytes));
+        std::unique_ptr<v8::BackingStore> backingStore = v8::ArrayBuffer::NewBackingStore(
+            owned->data(), owned->size(), [](void*, size_t, void* vector) { delete static_cast<std::vector<uint8_t>*>(vector); }, owned);
+        v8::Persistent<v8::Value>* persistent =
+            acquirePersistent(isolate_, v8::ArrayBuffer::New(isolate_, std::move(backingStore)));
         trackHandle(persistent);
         return {persistent, isolate_};
     }

@@ -2,6 +2,7 @@
 #include <chrono>
 #include <iostream>
 #include <cstdint>
+#include <cstring>
 #include <fstream>
 #include <limits>
 #include <memory>
@@ -2008,6 +2009,28 @@ bool exerciseAsyncWebGPUObservation(mystral::Runtime& runtime) {
     return true;
 }
 
+// A decoded 2048 px image is 16 MB. V8 takes the decoder's bytes as they are, so the game's thread does not copy them.
+bool checkOwnedArrayBufferTakesTheBytes(mystral::Runtime& runtime) {
+    auto* engine = static_cast<mystral::webgpu::BindingsState*>(runtime.getWebGPUBindingsState())->engine;
+    std::vector<uint8_t> bytes(4096);
+    for (size_t i = 0; i < bytes.size(); ++i) bytes[i] = static_cast<uint8_t>(i * 7);
+    const std::vector<uint8_t> expected = bytes;
+    const void* const source = bytes.data();
+    size_t size = 0;
+    const void* held = engine->getArrayBufferData(engine->newArrayBufferOwned(std::move(bytes)), &size);
+    if (size != expected.size() || !held || std::memcmp(held, expected.data(), size) != 0) {
+        std::cerr << "an owned array buffer lost its bytes" << std::endl;
+        return false;
+    }
+    if (engine->getType() == mystral::js::EngineType::V8 && held != source) {
+        std::cerr << "an owned array buffer copied its bytes" << std::endl;
+        return false;
+    }
+    size = 1;
+    engine->getArrayBufferData(engine->newArrayBufferOwned({}), &size);
+    return size == 0;
+}
+
 // A game that closes during its warm-up leaves compiles in the queue. The host used to run every one of them before it
 // let the runtime go. Now it finishes the ones in work, drops the rest, and each dropped job frees what it owns.
 bool checkTeardownDropsQueuedCompiles(const mystral::RuntimeConfig& config) {
@@ -2152,6 +2175,8 @@ int main() {
     }
 
     if (!checkRepeatedBindingsStateDestroy()) return 1;
+    if (!checkOwnedArrayBufferTakesTheBytes(*second)) return 1;
+    std::cout << "proof: owned-array-buffer-takes-the-bytes" << std::endl;
     if (!checkTeardownDropsQueuedCompiles(config)) return 1;
     std::cout << "proof: teardown-drops-queued-compiles" << std::endl;
 
