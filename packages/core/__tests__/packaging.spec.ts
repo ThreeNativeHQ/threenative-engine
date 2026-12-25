@@ -220,6 +220,12 @@ test("should apply the packed Three.js patch in a clean consumer and remain idem
     await run("tar", ["-xzf", join(archiveDirectory, archive), "-C", archiveDirectory]);
 
     const packed = join(archiveDirectory, "package");
+    // The native build compiles a game against this package's sources and reads the names from their index.
+    const sources = async (root: string) =>
+      (await readdir(join(root, "src"), { recursive: true }))
+        .filter((file) => file.endsWith(".ts"))
+        .sort();
+    expect(await sources(packed)).toEqual(await sources(coreRoot));
     // The package ships exactly the patch files core holds; r188 has no released predecessor patch
     // state yet, so no upgrade file ships beside it (release run 42307165770 is why one may).
     expect((await readdir(join(packed, "patches"))).sort()).toEqual(

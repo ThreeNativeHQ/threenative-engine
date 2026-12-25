@@ -81,7 +81,7 @@ export const reflector = defineReflector(globalThis.tsl.reflector, { Object3D, P
 
 // saturate, densityFogFactor, fog, context, velocity and materialReference: plain JS over the engine's TSL functions,
 // shared with the Wasm back end.
-export const { saturate, densityFogFactor, fog, context, velocity, materialReference, mx_fractal_noise_float } = defineTslExtras({
+export const { saturate, densityFogFactor, fog, context, velocity, materialReference, mx_fractal_noise_float, rotateUV } = defineTslExtras({
   materialReferenceOpacity,
   get cameraNear() { return globalThis.tsl.cameraNear; },
   get cameraFar() { return globalThis.tsl.cameraFar; },
@@ -91,8 +91,12 @@ export const { saturate, densityFogFactor, fog, context, velocity, materialRefer
   mx_noise_float,
   vec3,
   vec4: (...args) => vec4(...args),
+  vec2,
+  sin,
+  cos,
 });
 
+export { NodeUpdateType } from "../../../../three-native/src/temp-node.ts";
 export const struct = defineStruct(globalThis.tsl.struct);
 
 import { defineRtt } from "../../../../three-native/src/rtt.ts";
@@ -128,6 +132,7 @@ export const {
   rand, mixElement, smoothstepElement, stepElement, faceforward, inversesqrt, notEqual,
   xor, bitAnd, bitNot, bitOr, bitXor, shiftLeft, shiftRight,
   incrementBefore, decrementBefore, increment, decrement, mat3, mat4,
+  bool, frontFacing, faceDirection, modelViewProjection,
 } = globalThis.tsl;
 
 // Refused at use, as on Wasm: the engine draws a lamp's cube shadow taps (shadowFilterOptions) and the
