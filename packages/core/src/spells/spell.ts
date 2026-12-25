@@ -7,7 +7,7 @@
  * That is what keeps the cost honest — a game that imports one spell gets one factory, not a
  * catalog.
  *
- * Drawables (the ball, the shell, the bolt, the shield) and emitters are built once at `create` and
+ * Drawables (the ball, the shell, the bolt) and emitters are built once at `create` and
  * only shown, hidden and re-emitted at cast time, so the first cast of a spell costs exactly what
  * its hundredth does. Every drawable is per pool slot: two fireballs in the air at once do not fight
  * over one sprite.
@@ -146,9 +146,9 @@ export function createSpell(world: SpellWorld, recipe: ISpellRecipe): ISpell {
         return;
       }
       // Retired: put every drawable this cast owns away. The floor mark belongs to the world.
-      drawables.core.hide();
-      drawables.shell.hide();
-      drawables.bolt.hide();
+      drawables.core?.hide();
+      drawables.shell?.hide();
+      drawables.bolt?.hide();
     },
 
     update(cast, dt) {
@@ -199,7 +199,11 @@ function build(world: SpellWorld, recipe: ISpellRecipe): IBuilt {
   return {
     burst: buildEmitter(world, table, recipe.burst, recipe.name, 1, recipe.tint),
     charge: buildEmitter(world, table, recipe.charge, recipe.name, 2, recipe.tint),
-    drawables: Array.from({ length: world.castSlots }, () => createDrawables(world.scene)),
+    drawables: createDrawables(world.scene, world.castSlots, {
+      bolt: recipe.bolt !== undefined,
+      core: recipe.core !== undefined,
+      shell: recipe.impact.shell !== undefined,
+    }),
     linger: buildEmitter(world, table, recipe.linger, recipe.name, 3, recipe.tint),
     scratch: Array.from({ length: world.castSlots }, () => ({ emitTimer: 0, sinceImpact: 0 })),
     trail: buildEmitter(world, table, recipe.trail, recipe.name, 4, recipe.tint),
@@ -256,9 +260,9 @@ function land(
   }
   if (impact.shell !== undefined) {
     shellColour.copy(recipe.tint.colour).lerp(recipe.tint.highlight, 0.5);
-    drawables.shell.show(cast.pos, 0.02, impact.shell.radius, shellColour, impact.shell.strength);
+    drawables.shell?.show(cast.pos, 0.02, impact.shell.radius, shellColour, impact.shell.strength);
   }
-  drawables.core.hide();
+  drawables.core?.hide();
 }
 
 /** Advance the shell and the bolt through the impact and the linger. */
@@ -275,10 +279,10 @@ function stepImpact(
     if (shell.hold === true) {
       // A held shell does not expand: it sits at its radius and pulses until the cast retires.
       const pulse = 0.9 + 0.1 * Math.sin(sinceImpact * 9);
-      drawables.shell.show(cast.pos, 0.999, shell.radius, colour, shell.strength * pulse, 1);
+      drawables.shell?.show(cast.pos, 0.999, shell.radius, colour, shell.strength * pulse, 1);
     } else {
       const progress = Math.min(1, sinceImpact / Math.max(0.05, shell.seconds));
-      drawables.shell.show(cast.pos, progress, shell.radius, colour, shell.strength);
+      drawables.shell?.show(cast.pos, progress, shell.radius, colour, shell.strength);
     }
   }
   const bolt = recipe.bolt;
@@ -292,7 +296,7 @@ function stepImpact(
 function drawBall(drawables: ISpellDrawables, recipe: ISpellRecipe, at: Vector3): void {
   const core = recipe.core;
   if (core === undefined) return;
-  drawables.core.show(at, core.radius, recipe.tint.colour, recipe.tint.highlight, core.intensity);
+  drawables.core?.show(at, core.radius, recipe.tint.colour, recipe.tint.highlight, core.intensity);
 }
 
 function chargeUp(
@@ -304,7 +308,7 @@ function chargeUp(
   const core = recipe.core;
   if (core === undefined) return;
   const eased = Math.min(1, Math.max(0, progress));
-  drawables.core.show(
+  drawables.core?.show(
     at,
     core.radius * (0.25 + 0.75 * eased),
     recipe.tint.colour,
@@ -323,10 +327,10 @@ function drawBolt(
 ): void {
   const bolt = recipe.bolt;
   if (bolt === undefined || strength <= 0.001) {
-    drawables.bolt.hide();
+    drawables.bolt?.hide();
     return;
   }
-  drawables.bolt.show(
+  drawables.bolt?.show(
     from,
     to,
     bolt.width,

@@ -12,6 +12,7 @@ import {
   Skeleton,
   SkinnedMesh,
   Texture,
+  Vector3,
 } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -681,6 +682,33 @@ describe("ModelLod on a skinned mesh (PRD-486)", () => {
     expect(plugin.attach(target, { hysteresis: 0.15, maxPixelError: 1 })).toBe(1);
     return { bones, target };
   }
+
+  it("stops a bone at the first vertex that is farther than the best bone reaches", async () => {
+    const geometry = baseGeometry();
+    const { count } = geometry.getAttribute("position");
+    const joints = new Uint16Array(count * 4);
+    const weights = new Float32Array(count * 4).fill(0.25);
+    for (let vertex = 0; vertex < count; vertex += 1) joints.set([0, 1, 2, 3], vertex * 4);
+    geometry.setAttribute("skinIndex", new BufferAttribute(joints, 4));
+    geometry.setAttribute("skinWeight", new BufferAttribute(weights, 4));
+    const target = new SkinnedMesh(geometry, new MeshBasicMaterial());
+    const bones = [0, 100, 200, 300].map((x) => {
+      const bone = new Bone();
+      bone.position.x = x;
+      target.add(bone);
+      return bone;
+    });
+    target.updateMatrixWorld(true);
+    target.bind(new Skeleton(bones));
+    const plugin = new DiscreteLodPlugin();
+    plugin.setParser(parserFor(target, definition()) as never);
+    await plugin.afterRoot({ scene: target });
+    const transforms = vi.spyOn(Vector3.prototype, "applyMatrix4");
+    expect(plugin.attach(target, { hysteresis: 0.15, maxPixelError: 1 })).toBe(1);
+    // The bind matrix and the first bone take every vertex; each far bone takes one.
+    expect(transforms.mock.calls.length).toBe(2 * count + 3);
+    transforms.mockRestore();
+  });
 
   it("measures the distance to the bones, not to the mesh node", async () => {
     const { bones, target } = await rig();

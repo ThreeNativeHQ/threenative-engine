@@ -18,6 +18,7 @@ import {
   type IBrowserRuntime,
   type IEngineRef,
   isRef,
+  refId,
 } from "./browser-abi-types.js";
 import { ATTRIBUTE_CLASSES, defineAttributeSync, denormalize } from "./browser-attribute-sync.js";
 import { REF, type TypedArray, isPlainObject, setValues } from "./browser-marshal.js";
@@ -35,6 +36,7 @@ import {
   valuePlans,
 } from "./browser-value-views.js";
 import { debugTelemetry, debugWritesRequested } from "./debug-telemetry.js";
+import { disposeObject } from "./object-surface.js";
 import { isCustomMrtOutput } from "./pass-node.js";
 import { detachVirtualShadow, shadowFilterOptions, virtualShadowOptions } from "./shadow-node.js";
 import { uploadRanges, withUpdateRanges } from "./update-ranges.js";
@@ -155,15 +157,6 @@ export const LANGUAGE_MEMBERS = [
   "raycast",
   "dispose",
 ] as const;
-
-/**
- * three r187's `Object3D.dispose()`: it fires `dispose`, the event a renderer frees the object's
- * render objects on, so a game's `Group` subclass can end its own `dispose()` with
- * `super.dispose()`. An engine binding with a `dispose` of its own keeps that one.
- */
-function disposeObject(this: { dispatchEvent?(event: { type: string }): void }): void {
-  this.dispatchEvent?.({ type: "dispose" });
-}
 
 type TraverseCallback = (object: object) => void;
 type EngineMethod = (this: object, ...args: unknown[]) => unknown;
@@ -710,7 +703,7 @@ export function defineBrowserClasses(
   };
 
   const math = defineMath() as Record<string, new (...args: unknown[]) => object>;
-  const wrappers = new Map<string, WeakRef<object>>();
+  const wrappers = new Map<number | string, WeakRef<object>>(); // by refId
   // Callbacks: the function lives on its wrapper (a WeakMap entry), so wrapper -> closure is an edge
   // the collector sees; `held` roots a wrapper while the engine may still call it.
   const callbackFunctions = new WeakMap<object, Map<string, (...args: unknown[]) => unknown>>();
@@ -782,9 +775,9 @@ export function defineBrowserClasses(
   const shaderNodes = new Map<string, Map<string, unknown>>(); // material key -> slot -> TSL node
 
   const released = new FinalizationRegistry<IEngineRef>((ref) => {
-    if (wrappers.get(ref.key)?.deref() === undefined) {
+    if (wrappers.get(refId(ref))?.deref() === undefined) {
       debug?.add("bridgeWrappersReleased");
-      wrappers.delete(ref.key);
+      wrappers.delete(refId(ref));
       shaderNodes.delete(ref.key); // the engine material keeps its graph; the JS nodes may go
       for (const name of callbackNames.get(ref.key) ?? []) runtime.setCallback(ref, name, null);
       callbackNames.delete(ref.key);
@@ -795,13 +788,13 @@ export function defineBrowserClasses(
   const adopt = (target: object, ref: IEngineRef): object => {
     debug?.add("bridgeWrappersCreated");
     (target as IWrapped)[REF] = ref;
-    wrappers.set(ref.key, new WeakRef(target));
+    wrappers.set(refId(ref), new WeakRef(target));
     released.register(target, ref);
     return target;
   };
   const wrap = (ref: IEngineRef): object => {
     debug?.add("bridgeWrapRequests");
-    const live = wrappers.get(ref.key)?.deref();
+    const live = wrappers.get(refId(ref))?.deref();
     if (live !== undefined) return live;
     const cls = byType.get(ref.type);
     if (cls === undefined)

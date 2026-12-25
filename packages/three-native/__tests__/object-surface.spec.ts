@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   Material,
+  defineObjectDispose,
   defineObjectSurface,
-  defineReleaseNoops,
   defineTypeFlags,
 } from "../src/object-surface.js";
 
@@ -90,6 +90,30 @@ describe("defineObjectSurface", () => {
     class Inherited extends Base {}
     defineObjectSurface({ bufferGeometry: Inherited as never, geometries: [], materials: [] });
     expect(new Inherited().getAttribute("_wind")).toBeUndefined();
+  });
+
+  it("asks the engine for the names once for each listing, and lists none for an empty geometry", () => {
+    let reads = 0;
+    class CountedGeometry extends BufferGeometry {
+      override get __attributeNames() {
+        reads += 1;
+        return super.__attributeNames;
+      }
+    }
+    defineObjectSurface({ bufferGeometry: CountedGeometry, geometries: [], materials: [] });
+    const geometry = new CountedGeometry() as unknown as { attributes: object } & BufferGeometry;
+    expect(Reflect.ownKeys(geometry.attributes)).toEqual([]);
+    geometry.setAttribute("custom", "c");
+    geometry.setAttribute("position", "p");
+    reads = 0;
+    expect(Reflect.ownKeys(geometry.attributes)).toEqual(["position", "custom"]);
+    expect(reads).toBe(1);
+    geometry.setAttribute("", "unnamed"); // the engine takes any text as a name
+    expect(Object.entries(geometry.attributes)).toEqual([
+      ["position", "p"],
+      ["custom", "c"],
+      ["", "unnamed"],
+    ]);
   });
 
   it("reads geometry.attributes.position with one engine call", () => {
@@ -184,7 +208,7 @@ describe("defineTypeFlags", () => {
   });
 });
 
-describe("defineReleaseNoops", () => {
+describe("defineObjectDispose", () => {
   it("gives lights and instanced meshes three's dispose, keeping one the back end defines", () => {
     // A scene's exit disposes its sun, as three allows; the engine frees the light with the object.
     class DirectionalLight {}
@@ -193,9 +217,24 @@ describe("defineReleaseNoops", () => {
         return "engine";
       }
     }
-    defineReleaseNoops({ DirectionalLight, InstancedMesh: Mesh });
+    defineObjectDispose({ DirectionalLight, InstancedMesh: Mesh });
     expect(new DirectionalLight() as { dispose?: () => void }).toHaveProperty("dispose");
     expect((new DirectionalLight() as { dispose: () => void }).dispose()).toBeUndefined();
     expect(new Mesh().dispose()).toBe("engine");
+  });
+
+  it("fires the dispose event, on a class that inherits it too, as three's Object3D does", () => {
+    class Object3D {
+      readonly fired: string[] = [];
+      dispatchEvent(event: { type: string }) {
+        this.fired.push(event.type);
+      }
+    }
+    class InstancedMesh extends Object3D {}
+    defineObjectDispose({ InstancedMesh, Object3D });
+    for (const object of [new InstancedMesh(), new Object3D()]) {
+      (object as Object3D & { dispose(): void }).dispose();
+      expect(object.fired).toEqual(["dispose"]);
+    }
   });
 });

@@ -281,6 +281,8 @@ void EventDispatcher::dispatchEvent(Event& event) {
 
 // ------------------------------------------------------------------------------ Object3D
 
+std::atomic<uint64_t> batchHiddenRevision{0};
+uint64_t Object3D::batchHiddenVersion() { return batchHiddenRevision.load(std::memory_order_relaxed); }
 uint64_t Object3D::hierarchyVersion() { return hierarchyRevision.load(std::memory_order_relaxed); }
 uint64_t Object3D::skinnedHierarchyVersion() { return skinnedHierarchyRevision.load(std::memory_order_relaxed); }
 void Object3D::markSkinnedHierarchy() { skinnedHierarchyRevision.fetch_add(1, std::memory_order_relaxed); }
@@ -369,6 +371,7 @@ void Object3D::setVisible(bool value) {
 void Object3D::setBatchHidden(bool value) {
     if (batchHidden_ == value) return;
     batchHidden_ = value;
+    batchHiddenRevision.fetch_add(1, std::memory_order_relaxed);
     bump();
 }
 
@@ -643,6 +646,7 @@ void Object3D::billboardFace(Object3D& camera, int lockAxis) {
 // ------------------------------------------------------------------------------ hierarchy
 
 Object3D::~Object3D() {
+    if (batchHidden_) batchHiddenRevision.fetch_add(1, std::memory_order_relaxed);  // its address may come back drawable
     // Only a linked object's death changes a children list. A scratch object (InstancedMesh::raycast
     // builds a Mesh per ray) left the counter alone, or every cache keyed on it dropped once per ray.
     if (parent != nullptr || !children.empty()) markHierarchy(parent);

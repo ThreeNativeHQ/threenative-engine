@@ -6,10 +6,13 @@ import {
   Group,
   Mesh,
   MeshBasicMaterial,
+  Points,
   Skeleton,
   SkinnedMesh,
+  Vector3,
 } from "three";
 import { describe, expect, it, vi } from "vitest";
+import { GroundSnap } from "../src/grounding.js";
 import { measureThreePose, posedBounds } from "../src/pose-measure.js";
 
 const vector3Allocations = vi.hoisted(() => ({ count: 0 }));
@@ -192,5 +195,147 @@ describe("posedBounds", () => {
 
     expect(observedY).toBe(first.min[1]);
     expect(vector3Allocations.count).toBe(constructionAllocations);
+  });
+});
+
+/** Engine hooks on `root`: the build answers `biasY`, or NaN for a rig the engine cannot measure. */
+function engineHooks(root: Group, biasY = 0.25) {
+  const hooks = {
+    __tnSphereBoundsAttach: vi.fn(),
+    __tnSphereBounds: vi.fn(() => [-1, -2, -3, 4, 5, 6]),
+    __tnSphereBoundsBuild: vi.fn((_meshes: unknown) => biasY),
+    __tnGroundSnapApply: vi.fn(() => 0),
+  };
+  Object.assign(root, hooks);
+  return hooks;
+}
+
+describe("posedBounds on the owned engine", () => {
+  it("lets the engine build the envelope, with no call per vertex", () => {
+    const { root, mesh } = rig(25);
+    const hooks = engineHooks(root);
+    const vertices = vi.spyOn(mesh, "getVertexPosition");
+
+    const first = posedBounds(root, [mesh]);
+    const second = posedBounds(root, [mesh]);
+
+    expect(vertices).not.toHaveBeenCalled();
+    expect(hooks.__tnSphereBoundsBuild).toHaveBeenCalledTimes(1);
+    expect(hooks.__tnSphereBoundsBuild).toHaveBeenCalledWith([mesh]);
+    expect(hooks.__tnSphereBoundsAttach).not.toHaveBeenCalled();
+    expect(first).toEqual({ min: [-1, -1.75, -3], max: [4, 5.25, 6], size: [5, 7, 9] });
+    expect(second).toBe(first);
+  });
+
+  it("shares one build with GroundSnap on the same model", () => {
+    const { root } = rig();
+    const hooks = engineHooks(root);
+    const snap = new GroundSnap(root);
+    for (let frame = 0; frame < 3; frame += 1) {
+      snap.apply(root, 0, 1 / 60);
+      posedBounds(root);
+    }
+    expect(hooks.__tnSphereBoundsBuild).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not rebuild when two mesh selections of one model take turns", () => {
+    const { root, mesh } = rig();
+    const hooks = engineHooks(root);
+    for (let frame = 0; frame < 5; frame += 1) {
+      posedBounds(root);
+      posedBounds(root, [mesh]);
+    }
+    expect(hooks.__tnSphereBoundsBuild).toHaveBeenCalledTimes(1);
+    expect(posedBounds(root)).not.toBe(posedBounds(root, [mesh]));
+  });
+
+  it("keeps one result object per mesh selection, whichever side built its envelope", () => {
+    const { root, mesh } = rig();
+    engineHooks(root);
+    const all = posedBounds(root);
+    const subset = posedBounds(root, [mesh]);
+    new GroundSnap(root, { meshes: [mesh] }).apply(root, 0, 1 / 60);
+    expect(posedBounds(root, [mesh])).toBe(subset);
+    expect(posedBounds(root)).toBe(all);
+    new GroundSnap(root).apply(root, 0, 1 / 60);
+    expect(posedBounds(root)).toBe(all);
+  });
+
+  it("builds in JavaScript, once, for a rig the engine refuses", () => {
+    const { root, mesh } = rig();
+    const hooks = engineHooks(root, Number.NaN);
+    const vertices = vi.spyOn(mesh, "getVertexPosition");
+
+    posedBounds(root, [mesh]);
+    const walked = vertices.mock.calls.length;
+    posedBounds(root, [mesh]);
+
+    expect(walked).toBeGreaterThan(0);
+    expect(vertices).toHaveBeenCalledTimes(walked);
+    expect(hooks.__tnSphereBoundsBuild).toHaveBeenCalledTimes(1);
+    expect(hooks.__tnSphereBoundsAttach).toHaveBeenCalledTimes(1);
+  });
+
+  it("hands the engine the meshes JavaScript would measure, so sibling Points stay out", () => {
+    const { root, mesh } = rig();
+    root.add(new Points(new BoxGeometry()));
+    const hooks = engineHooks(root);
+    posedBounds(root);
+    expect(hooks.__tnSphereBoundsBuild).toHaveBeenCalledWith([mesh]);
+    expect(() => {
+      const empty = new Group();
+      engineHooks(empty);
+      posedBounds(empty);
+    }).toThrow(/could not find any mesh geometry/u);
+  });
+
+  it("asks the engine once for a refused rig under GroundSnap, not every frame", () => {
+    const { root } = rig();
+    const hooks = engineHooks(root, Number.NaN);
+    const snap = new GroundSnap(root);
+    for (let frame = 0; frame < 5; frame += 1) snap.apply(root, 0, 1 / 60);
+    expect(hooks.__tnSphereBoundsBuild).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not rebuild when GroundSnap and posedBounds measure different meshes of one model", () => {
+    const { root, mesh } = rig();
+    const hooks = engineHooks(root);
+    const snap = new GroundSnap(root);
+    for (let frame = 0; frame < 5; frame += 1) {
+      snap.apply(root, 0, 1 / 60);
+      posedBounds(root, [mesh]);
+    }
+    expect(hooks.__tnSphereBoundsBuild).toHaveBeenCalledTimes(1);
+  });
+
+  it("still refuses an empty mesh list", () => {
+    const { root } = rig();
+    engineHooks(root);
+    expect(() => posedBounds(root, [])).toThrow(/at least one Object3D/u);
+  });
+});
+
+describe("the JavaScript envelope", () => {
+  it("leaves out a child of a skinned mesh that the caller did not select", () => {
+    const { root, mesh } = rig();
+    const alone = posedBounds(root, [mesh]).min[1];
+    const low = new Mesh(new BoxGeometry());
+    low.position.y = -5;
+    const other = rig();
+    other.mesh.add(low);
+    expect(posedBounds(other.root, [other.mesh]).min[1]).toBeCloseTo(alone, 9);
+  });
+
+  it("measures a bone whose vertices all sit at its head", () => {
+    const { root, mesh } = rig();
+    const position = mesh.geometry.getAttribute("position");
+    const skinIndex = mesh.geometry.getAttribute("skinIndex");
+    const heads = mesh.skeleton.bones.map((bone) => bone.getWorldPosition(new Vector3()));
+    for (let i = 0; i < position.count; i += 1) {
+      const head = heads[skinIndex.getX(i)] as Vector3;
+      position.setXYZ(i, head.x, head.y, head.z);
+      mesh.geometry.getAttribute("skinWeight").setXYZW(i, 1, 0, 0, 0);
+    }
+    expect(Number.isFinite(posedBounds(root).min[1])).toBe(true);
   });
 });

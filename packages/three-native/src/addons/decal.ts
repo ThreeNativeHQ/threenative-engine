@@ -5,7 +5,7 @@
  * published addon cannot enter the native bundle, so the port lives here and says nothing different.
  * decal-geometry.ts binds it to the engine's classes.
  */
-import type { Euler, Mesh, Vector3 } from "three";
+import type { BufferAttribute, Euler, Mesh, Vector3 } from "three";
 
 type Classes = Pick<
   typeof import("three"),
@@ -112,6 +112,38 @@ export function defineDecalGeometry(T: Classes) {
     return outVertices;
   }
 
+  /** Whether a face lies wholly beyond one side of the projector box, by plain numbers. */
+  function faceMisses(
+    position: Pick<BufferAttribute, "getX" | "getY" | "getZ">,
+    toProjector: ArrayLike<number>,
+    size: Vector3,
+  ): (corner: readonly number[]) => boolean {
+    const m = Array.from(toProjector);
+    // A hair outside the box, so a face on the limit still meets the exact clipping.
+    const half = [size.x, size.y, size.z].map((side) => Math.abs(side) * 0.5 * (1 + 1e-6) + 1e-9);
+    return (corner) => {
+      let beyond = 0b111111;
+      for (const at of corner) {
+        const x = position.getX(at);
+        const y = position.getY(at);
+        const z = position.getZ(at);
+        let sides = 0;
+        for (let axis = 0; axis < 3; axis += 1) {
+          const along =
+            (m[axis] as number) * x +
+            (m[axis + 4] as number) * y +
+            (m[axis + 8] as number) * z +
+            (m[axis + 12] as number);
+          if (along > (half[axis] as number)) sides |= 1 << (axis * 2);
+          else if (along < -(half[axis] as number)) sides |= 2 << (axis * 2);
+        }
+        beyond &= sides;
+        if (beyond === 0) return false;
+      }
+      return true;
+    };
+  }
+
   /**
    * A decal mesh's geometry: `mesh`'s faces clipped to the box a projector at `position` and
    * `orientation` with `size` covers, with uvs across that box.
@@ -162,22 +194,25 @@ export function defineDecalGeometry(T: Classes) {
         const normalAttribute = geometry.getAttribute("normal");
         if (!positionAttribute) return; // empty geometry (three throws on an indexed one with no positions)
         // Three consecutive DecalVertex objects are one face: the clipping works on faces.
-        if (geometry.index !== null) {
-          const index = geometry.index;
-          for (let i = 0; i < index.count; i += 1) {
-            vertex.fromBufferAttribute(positionAttribute, index.getX(i));
+        const index = geometry.index;
+        const misses = faceMisses(
+          positionAttribute,
+          projectorMatrixInverse.clone().multiply(mesh.matrixWorld).elements,
+          size,
+        );
+        const count = index === null ? positionAttribute.count : index.count;
+        if (count % 3 !== 0)
+          throw new Error(`DecalGeometry needs whole triangles; the mesh has ${count} corners.`);
+        const corner = [0, 0, 0];
+        for (let i = 0; i < count; i += 3) {
+          for (let j = 0; j < 3; j += 1) corner[j] = index === null ? i + j : index.getX(i + j);
+          // Not in upstream: a bullet mark covers a few faces of its wall, and the clipping below would
+          // drop the others only after it made objects for all of them.
+          if (misses(corner)) continue;
+          for (const at of corner) {
+            vertex.fromBufferAttribute(positionAttribute, at);
             if (normalAttribute) {
-              normal.fromBufferAttribute(normalAttribute, index.getX(i));
-              pushDecalVertex(decalVertices, vertex, normal);
-            } else {
-              pushDecalVertex(decalVertices, vertex);
-            }
-          }
-        } else {
-          for (let i = 0; i < positionAttribute.count; i += 1) {
-            vertex.fromBufferAttribute(positionAttribute, i);
-            if (normalAttribute) {
-              normal.fromBufferAttribute(normalAttribute, i);
+              normal.fromBufferAttribute(normalAttribute, at);
               pushDecalVertex(decalVertices, vertex, normal);
             } else {
               pushDecalVertex(decalVertices, vertex);

@@ -668,7 +668,7 @@ export class RenderCameraCull {
       // on the camera itself.
       this.#cameraResolved = false;
     } else {
-      if (camera.matrixWorldAutoUpdate === true) camera.updateMatrixWorld();
+      refreshCameraWorld(camera, engine !== undefined);
       this.#camera = camera;
       if (engine === undefined) {
         // The engine finds what hangs from the camera itself; this set serves only the JS walk.
@@ -1030,6 +1030,17 @@ export function projectedDiameterPixels(
   pixelsPerWorldUnit: number,
 ): number {
   return (2 * radius * pixelsPerWorldUnit) / Math.max(distance - radius, MIN_DISTANCE);
+}
+
+/**
+ * The camera's world matrix and view for this cull. The engine's matrix pass has just walked what hangs
+ * from the camera and its cull exempts it, so the camera alone is enough there. In three's own walk a
+ * later sibling can still move the camera.
+ */
+function refreshCameraWorld(camera: Camera, engineWalked: boolean): void {
+  if (camera.matrixWorldAutoUpdate !== true) return;
+  if (engineWalked) camera.updateWorldMatrix(false, false);
+  else camera.updateMatrixWorld();
 }
 
 function boundsOf(

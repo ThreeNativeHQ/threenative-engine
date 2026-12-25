@@ -407,7 +407,9 @@ export function reconcileMirroredClips(root: Object3D, clips: readonly Animation
           values[index] = -(values[index] ?? 0);
           values[index + 1] = -(values[index + 1] ?? 0);
         }
-      }
+      } else continue;
+      // Written back whole: the owned engine's `values` reads as a copy (three's is the array itself).
+      track.values = values;
     }
   }
   return true;

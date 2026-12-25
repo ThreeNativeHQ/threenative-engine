@@ -120,11 +120,23 @@ export function parseHDR(buffer: ArrayBuffer, type: number = HALF_FLOAT_TYPE): I
   const texels = header.width * header.height;
   const data = type === FLOAT_TYPE ? new Float32Array(texels * 4) : new Uint16Array(texels * 4);
   const one = type === FLOAT_TYPE ? 1 : toHalfFloat(1);
+  const channel = (mantissa: number, exponent: number): number =>
+    mantissa * (2 ** (exponent - 128) / 255);
+  // A mantissa and an exponent have 65,536 pairs and a 2K sky has six million channels, so each pair
+  // is converted once. 0xffff is a NaN, which no pair gives.
+  const halves = new Uint16Array(type === FLOAT_TYPE ? 0 : 65536).fill(0xffff);
   for (let j = 0; j < texels * 4; j += 4) {
-    const scale = 2 ** ((rgbe[j + 3] ?? 0) - 128) / 255;
-    for (let c = 0; c < 3; ++c) {
-      const value = (rgbe[j + c] ?? 0) * scale;
-      data[j + c] = type === FLOAT_TYPE ? value : toHalfFloat(Math.min(value, 65504));
+    const exponent = rgbe[j + 3] as number;
+    for (let c = j; c < j + 3; ++c) {
+      const mantissa = rgbe[c] as number;
+      if (type === FLOAT_TYPE) {
+        data[c] = channel(mantissa, exponent);
+        continue;
+      }
+      const pair = (exponent << 8) | mantissa;
+      if (halves[pair] === 0xffff)
+        halves[pair] = toHalfFloat(Math.min(channel(mantissa, exponent), 65504));
+      data[c] = halves[pair] as number;
     }
     data[j + 3] = one;
   }

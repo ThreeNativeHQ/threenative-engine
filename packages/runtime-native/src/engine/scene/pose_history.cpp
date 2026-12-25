@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <unordered_map>
 
 #include "engine/foundation/math/Quaternion.h"
 
@@ -37,18 +38,18 @@ PoseHistory::Pose PoseHistory::poseOf(const Object3D& object) {
 std::size_t PoseHistory::watch(const std::vector<Object3D*>& objects) {
     std::vector<Entry> next;
     next.reserve(objects.size());
+    std::unordered_map<const Object3D*, const Entry*> known;
+    known.reserve(entries_.size());
+    for (const Entry& entry : entries_)
+        if (const std::shared_ptr<Object3D> held = entry.object.lock()) known.try_emplace(held.get(), &entry);
     for (Object3D* object : objects) {
         if (object == nullptr) continue;
         Entry entry;
         entry.object = object->weak_from_this();
         // A body that was already watched keeps its three poses, so the frame a game adds one does
         // not reset the bodies beside it.
-        const auto found = std::find_if(entries_.begin(), entries_.end(), [object](const Entry& existing) {
-            const std::shared_ptr<Object3D> held = existing.object.lock();
-            return held.get() == object;
-        });
-        if (found != entries_.end()) {
-            entry = *found;
+        if (const auto found = known.find(object); found != known.end()) {
+            entry = *found->second;
         } else {
             entry.previous = poseOf(*object);
             entry.current = entry.previous;

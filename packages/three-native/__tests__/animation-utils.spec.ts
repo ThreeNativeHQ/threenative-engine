@@ -197,4 +197,27 @@ describe("createInterpolant port", () => {
         }
       });
     }
+
+  it("reads a track's times a fixed number of times, however many keys it holds", () => {
+    // The engine answers `times` as a copy, so a read for each key copies the track each time.
+    const reads = (keys: number): number => {
+      let count = 0;
+      const times = Array.from({ length: keys }, (_, key) => key / keys);
+      const track = new T.VectorKeyframeTrack(
+        "hip.position",
+        times,
+        times.flatMap(() => [0, 1, 0]),
+      );
+      const held = track.times;
+      Object.defineProperty(track, "times", {
+        get: () => {
+          count += 1;
+          return held.slice();
+        },
+      });
+      AnimationUtils.makeClipAdditive(new T.AnimationClip("walk", 1, [track]) as Loose);
+      return count;
+    };
+    expect(reads(200)).toBe(reads(4));
+  });
 });

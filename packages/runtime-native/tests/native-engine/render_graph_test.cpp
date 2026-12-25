@@ -141,6 +141,15 @@ void objects() {
     CHECK(h.objectFrame(7, m2, 0, 0) == m1);   // then the real previous frame
     h.endFrame();
     CHECK(h.objectFrame(7, m0, 0, 1) == m0);   // LOD transition: seeded, not the other LOD's matrix
+    // An object that left long ago is forgotten: back at another place, it is new, not a jump across the view.
+    HistoryTracker gone;
+    gone.objectFrame(7, m1, 0, 0);
+    for (int frame = 0; frame < 600; ++frame) {
+        gone.objectFrame(8, m2, 0, 0);
+        gone.endFrame();
+    }
+    CHECK(gone.objectFrame(7, m2, 0, 0) == m2);
+    CHECK(gone.objectFrame(8, m0, 0, 0) == m2);  // one drawn every frame keeps its history
     // A skeleton object 7 drove now drives object 9: 9 must not read 7's motion.
     HistoryTracker s;
     s.objectFrame(7, m1, 42, 0);

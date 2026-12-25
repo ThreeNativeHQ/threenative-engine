@@ -6,7 +6,7 @@ import {
   Matrix4,
   Mesh,
   MeshBasicMaterial,
-  type Object3D,
+  Object3D,
   OrthographicCamera,
   PerspectiveCamera,
   Ray,
@@ -478,6 +478,32 @@ describe("render camera cull", () => {
 
     expect(cockpit.visible).toBe(true);
     expect(cull.report.exemptCameraAttached).toBe(1);
+  });
+
+  it("leaves what hangs from the camera to the engine's matrix pass, and walks it in three's", () => {
+    const view = camera();
+    const weapon = new Object3D();
+    view.add(weapon);
+    const scene = sceneWith(view, ball(1, -10));
+    const walks = vi.spyOn(weapon, "updateMatrixWorld");
+    const cull = new RenderCameraCull();
+
+    view.position.x = 4;
+    const root = {
+      traverseVisible: vi.fn(),
+      __cullProjected: () => new Array(8).fill(0),
+      __restoreCull: vi.fn(),
+    };
+    cull.apply(root, view, 720);
+    expect(walks).not.toHaveBeenCalled();
+    expect(view.matrixWorldInverse.elements[12]).toBe(-4);
+
+    // A controller that the walk reaches after the camera moved it: the weapon must not lag a frame.
+    view.position.x = 7;
+    cull.apply(scene, view, 720);
+    expect(view.matrixWorldInverse.elements[12]).toBe(-7);
+    expect(weapon.matrixWorld.elements[12]).toBe(7);
+    cull.restore();
   });
 
   it("honours a game-supplied threshold over the default", () => {

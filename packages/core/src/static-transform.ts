@@ -22,7 +22,7 @@
  * announce with `invalidateStatic`, and `TN_RENDERLIST_VALIDATE=1` is what proves they did.
  */
 
-import { Matrix4, type Object3D, type Quaternion, type Vector3 } from "three";
+import { type InstancedMesh, Matrix4, type Object3D, type Quaternion, type Vector3 } from "three";
 import { copyMatrixWorld } from "./engine-hooks.js";
 
 /** Marker printed with the static census on each reported window. */
@@ -209,6 +209,8 @@ function freezeRoot(root: Object3D, engine: boolean): number {
   const watch = (root as Object3D & Partial<IStaticEngineRoot>).__tnStaticWatch;
   if (typeof watch === "function") watch.call(root);
   if (existing === undefined) engineRoots = undefined;
+  if (engine && existing?.parent === undefined)
+    (root as InstancedMesh).addEventListener("dispose", releaseDisposed);
   frozen.set(
     root,
     engine
@@ -228,12 +230,35 @@ function freezeRoot(root: Object3D, engine: boolean): number {
 export function unmarkStatic(root: Object3D): void {
   if (!frozen.delete(root)) return;
   engineRoots = undefined;
+  (root as InstancedMesh).removeEventListener("dispose", releaseDisposed);
   if (worldSilenced.delete(root)) root.matrixWorldAutoUpdate = true;
-  root.traverse((object) => {
-    if (composeSilenced.delete(object)) object.matrixAutoUpdate = true;
-    setThreeStatic(object, false);
-    object.matrixWorldNeedsUpdate = true;
+  thawSubtree(root);
+}
+
+/** A root frozen inside the released one keeps its own freeze: its mark is another owner's. */
+function thawSubtree(object: Object3D): void {
+  if (composeSilenced.delete(object)) object.matrixAutoUpdate = true;
+  setThreeStatic(object, false);
+  object.matrixWorldNeedsUpdate = true;
+  for (const child of object.children) if (!frozen.has(child)) thawSubtree(child);
+}
+
+/** An engine draw ends with `dispose`, whichever of a world's paths releases it. */
+function releaseDisposed({ target }: { readonly target: Object3D }): void {
+  unmarkStatic(target);
+}
+
+/**
+ * Unmarks every frozen root at or below `object`, for an owner that is about to drop it: the registry
+ * holds its roots, so one left in it keeps its geometry for the life of the page.
+ */
+export function releaseStatics(object: Object3D): void {
+  if (frozen.size === 0) return;
+  const roots: Object3D[] = [];
+  object.traverse((node) => {
+    if (frozen.has(node)) roots.push(node);
   });
+  for (const root of roots) unmarkStatic(root);
 }
 
 /**
@@ -321,7 +346,6 @@ export function refreshStaticTransforms(): void {
     }
     return;
   }
-  parentMovedThisFrame.clear();
   for (const entry of frozen.values()) {
     const engine = entry.parent !== undefined;
     if (engine) {
@@ -340,6 +364,8 @@ export function refreshStaticTransforms(): void {
     freezeRoot(entry.root, engine);
     rearmedSinceCensus += 1;
   }
+  // The answers are this refresh's alone, and a released parent must not stay held by them.
+  parentMovedThisFrame.clear();
 }
 
 /** Each watched parent's world matrix as the previous refresh read it. */
@@ -383,7 +409,7 @@ export function staticTransformCensus(): IStaticTransformCensus {
   return census;
 }
 
-/** Drops every registration. A game that tore down its scene must not keep its roots alive. */
+/** Drops every registration without thawing. A scene that ends releases its own: {@link releaseStatics}. */
 export function resetStaticTransforms(): void {
   frozen.clear();
   engineRoots = undefined;

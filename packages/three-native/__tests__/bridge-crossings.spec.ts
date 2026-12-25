@@ -24,6 +24,7 @@ import {
 } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { refId } from "../src/browser-abi-types.js";
 import {
   type IBrowserRuntime,
   type IEngineRef,
@@ -460,6 +461,92 @@ describe("Wasm memory growth under the bridge", () => {
       [5 | (2 << 16), 7, 9],
       [5 | (2 << 16), 7, 9, 6, 1, 2],
     ]);
+  });
+});
+
+describe("engine objects by handle", () => {
+  const objectAt = (words: () => readonly [number, number, number]) => {
+    const { module } = growableModule();
+    (module as unknown as Record<string, unknown>)._tn_get = (
+      _handle: number,
+      _name: number,
+      out: number,
+    ) => {
+      const v = new DataView(module.HEAPU8.buffer);
+      v.setUint32(out, 4, true); // KIND.handle
+      words().forEach((word, i) => v.setUint32(out + 16 + i * 4, word, true));
+      return 0;
+    };
+    const runtime = createWasmRuntime(module);
+    return () => runtime.get({ key: "1:0:1:1", type: 1 }, "parent") as IEngineRef;
+  };
+
+  it("finds an object the engine hands out again without reading its text key", () => {
+    const { runtime } = memoryRuntime();
+    const read = objectAt(() => [runtime.typeId("Mesh") | (2 << 16), 7, 9]);
+    let texts = 0;
+    runtime.get = () => {
+      const ref = read();
+      const { key } = ref;
+      return Object.defineProperty(ref, "key", {
+        get: () => {
+          texts += 1;
+          return key;
+        },
+      });
+    };
+    const { classes } = defineBrowserClasses(registry, runtime);
+    const Object3D = classes.Object3D as new () => { parent: object };
+    const child = new Object3D();
+    const mesh = child.parent;
+    for (let i = 0; i < 100; i += 1) expect(child.parent).toBe(mesh);
+    expect(mesh).toBeInstanceOf(classes.Mesh);
+    expect(engineKey(mesh)).toBe(`${runtime.typeId("Mesh")}:2:7:9`);
+    expect(texts).toBe(1); // the read on the line above
+  });
+
+  it("wraps a plain ref and the runtime's own ref of one handle as one object, in either order", () => {
+    for (const slot of [7, 2 ** 24]) {
+      const { runtime } = memoryRuntime();
+      const read = objectAt(() => [runtime.typeId("Mesh") | (2 << 16), slot, 9]);
+      const plain = () => Object.freeze({ key: read().key, type: runtime.typeId("Mesh") });
+      const first = defineBrowserClasses(registry, runtime);
+      expect(first.wrap(read())).toBe(first.wrap(plain()));
+      const second = defineBrowserClasses(registry, runtime);
+      expect(second.wrap(plain())).toBe(second.wrap(read()));
+    }
+  });
+
+  it("keeps a key that is no handle's as it is", () => {
+    for (const key of [
+      "Mesh:0:7:9",
+      "Mesh:7",
+      "5:02:7:9",
+      "5:2:7",
+      "5:2:7:9:1",
+      "5:2:-7:9",
+      "5:2:7.5:9",
+      "",
+    ])
+      expect(refId({ key, type: 5 })).toBe(key);
+  });
+
+  it("keeps two handles apart that differ in slot, generation or context, at any size", () => {
+    const handles: [number, number, number][] = [];
+    for (const context of [0, 1, 511, 512, 65535])
+      for (const slot of [0, 1, 2 ** 24 - 1, 2 ** 24, 2 ** 32 - 1])
+        for (const generation of [1, 2, 2 ** 20 - 1, 2 ** 20, 2 ** 32 - 1])
+          handles.push([(5 | (context << 16)) >>> 0, slot, generation]);
+    let at = 0;
+    const read = objectAt(() => handles[at] as [number, number, number]);
+    const refs = handles.map((_, i) => {
+      at = i;
+      return read();
+    });
+    expect(new Set(refs.map(refId)).size).toBe(handles.length);
+    expect(refs.map(({ key, type }) => refId({ key, type }))).toEqual(refs.map(refId));
+    // Built when read: an own field would mean a text for every object the engine hands out.
+    expect(Object.keys(read())).not.toContain("key");
   });
 });
 

@@ -422,6 +422,21 @@ describe("r185 math surface census", () => {
   }
 });
 
+it("the native player exports each three/tsl name that the web engine has", () => {
+  const player = readFileSync(
+    new URL("../../runtime-native/src/engine/player/core-tsl.mjs", import.meta.url),
+    "utf8",
+  );
+  const native = new Set(
+    [...player.matchAll(/export (?:const )?(?:\{([^}]+)\}|(\w+))/g)].flatMap(
+      (match) => (match[1] ?? match[2] ?? "").match(/\w+/g) ?? [],
+    ),
+  );
+  const web = Object.keys(setup().tsl).filter((name) => name in upstreamTsl);
+  expect(web.length).toBeGreaterThan(150);
+  expect(web.filter((name) => !native.has(name))).toEqual([]);
+});
+
 describe("Wasm MaterialX scalar Worley noise", () => {
   it("forwards omitted arguments and explicit zero jitter to the shared engine call", () => {
     const { tsl, runtime } = setup();
