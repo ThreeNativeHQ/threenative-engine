@@ -117,7 +117,7 @@ function warmSurface(
   return clone;
 }
 
-function hasHiddenAncestor(object: Object3D): boolean {
+export function hasHiddenAncestor(object: Object3D): boolean {
   let ancestor: Object3D | null = object.parent;
   while (ancestor !== null) {
     if (ancestor.visible === false) return true;
