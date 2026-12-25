@@ -24,8 +24,8 @@ const DEFAULTS = {
 } as const;
 
 interface IGeometryData {
-  readonly indices: number[];
-  readonly positions: number[];
+  readonly indices: Uint32Array;
+  readonly positions: Float64Array;
 }
 
 function finitePositive(name: string, value: number): number {
@@ -40,34 +40,47 @@ function finiteNonNegative(name: string, value: number): number {
   return value;
 }
 
-function collectGeometry(meshes: readonly Object3D[]): IGeometryData {
-  const positions: number[] = [];
-  const indices: number[] = [];
-  const vertex = new Vector3();
-  for (const root of meshes) {
+function collectGeometry(roots: readonly Object3D[]): IGeometryData {
+  const meshes: { geometry: BufferGeometry; object: Object3D }[] = [];
+  let vertexCount = 0;
+  let indexCount = 0;
+  for (const root of roots) {
     root.updateWorldMatrix(true, true);
     root.traverse((object) => {
       if (object.type !== "Mesh" || !("geometry" in object)) return;
-      const mesh = object as Object3D & { geometry: BufferGeometry };
-      const attribute = mesh.geometry.getAttribute("position");
+      const { geometry } = object as Object3D & { geometry: BufferGeometry };
+      const attribute = geometry.getAttribute("position");
       if (attribute === undefined) return;
-      const base = positions.length / 3;
-      for (let index = 0; index < attribute.count; index += 1) {
-        vertex.fromBufferAttribute(attribute, index).applyMatrix4(object.matrixWorld);
-        positions.push(vertex.x, vertex.y, vertex.z);
-      }
-      const index = mesh.geometry.getIndex();
-      if (index !== null) {
-        for (let offset = 0; offset < index.count; offset += 1)
-          indices.push(base + index.getX(offset));
-      } else {
-        if (attribute.count % 3 !== 0)
-          throw new Error("NavigationRegion3D requires triangle indices.");
-        for (let offset = 0; offset < attribute.count; offset += 1) indices.push(base + offset);
-      }
+      const index = geometry.getIndex();
+      if (index === null && attribute.count % 3 !== 0)
+        throw new Error("NavigationRegion3D requires triangle indices.");
+      meshes.push({ geometry, object });
+      vertexCount += attribute.count;
+      indexCount += index === null ? attribute.count : index.count;
     });
   }
-  if (indices.length === 0) throw new Error("NavigationRegion3D requires at least one triangle.");
+  if (indexCount === 0) throw new Error("NavigationRegion3D requires at least one triangle.");
+  // Sized once, and in doubles: the generator derives its grid bounds from these values.
+  const positions = new Float64Array(vertexCount * 3);
+  const indices = new Uint32Array(indexCount);
+  const vertex = new Vector3();
+  let base = 0;
+  let written = 0;
+  for (const { geometry, object } of meshes) {
+    const attribute = geometry.getAttribute("position");
+    for (let index = 0; index < attribute.count; index += 1) {
+      vertex.fromBufferAttribute(attribute, index).applyMatrix4(object.matrixWorld);
+      const at = (base + index) * 3;
+      positions[at] = vertex.x;
+      positions[at + 1] = vertex.y;
+      positions[at + 2] = vertex.z;
+    }
+    const index = geometry.getIndex();
+    const count = index === null ? attribute.count : index.count;
+    for (let offset = 0; offset < count; offset += 1)
+      indices[written++] = base + (index === null ? offset : index.getX(offset));
+    base += attribute.count;
+  }
   return { indices, positions };
 }
 
