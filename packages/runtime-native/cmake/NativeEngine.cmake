@@ -150,6 +150,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_raw_target_scene_only=raw_target_scene_only
         native_engine_renderer_resize_readback=resize_readback
         native_engine_renderer_camera_turn_records=camera_turn_records
+        native_engine_renderer_order_bound_draw_ends_rows=order_bound_draw_ends_rows
         native_engine_renderer_coplanar_keeps_winner=coplanar_keeps_winner
         native_engine_renderer_indirect_record=indirect_record
         native_engine_renderer_draw_range_updates_pixels=draw_range_updates_pixels

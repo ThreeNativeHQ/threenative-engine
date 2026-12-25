@@ -3846,6 +3846,64 @@ void cameraTurnRecords() {
     }
 }
 
+// An opaque draw that writes no depth, writes no colour or tests no depth covers what was drawn before it, so its place
+// in the draw order shows. The rows end at the first one, and it and the draws after it are drawn in their own order:
+// a sky dome (renderOrder 10) leaves the rows on, and one between two boxes gives the pixels of a renderer without rows.
+void orderBoundDrawEndsRows() {
+    mystral::webgpu::Context context;
+    const bool initialized = context.initializeHeadless();
+    CHECK(initialized);
+    if (!initialized || !rendersPixels(context)) return;
+    const std::array geometries = {plane(1.5, 1.5), plane(1.5, 1.4), plane(1.5, 1.3), plane(40, 40)};
+    std::array<shader::StandardMaterial, 4> materials;
+    materials[0].color = {1, 0, 0}; materials[1].color = {0, 1, 0}; materials[2].color = {0, 0, 1}; materials[3].color = {1, 1, 0};
+    std::array<DrawItem, 4> items;
+    const double x[4] = {-0.6, 0, 0.6, 0}, z[4] = {0, -0.3, -0.6, -9};
+    for (int i = 0; i < 4; ++i) {
+        items[i].key = items[i].id = uint64_t(i + 1);
+        items[i].kind = MaterialKind::Basic;
+        items[i].positions = &geometries[i]->positions; items[i].indices = &geometries[i]->indices;
+        items[i].material = &materials[i];
+        items[i].matrixWorld = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x[i], 0, z[i], 1};
+    }
+    items[3].renderOrder = 10; items[3].depthWrite = false;
+    materials[2].alphaTest = 0.5f;  // a draw with a depth prepass
+    struct Seen { std::vector<uint8_t> pixels; uint32_t recorded, draws, prepass; };
+    const auto run = [&](bool rows) {
+        EventQueue events;
+        Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
+        renderer.setSize(48, 48);
+        renderer.setOutput(OutputState{shader::ToneMapping::Linear, 1, false});
+        renderer.setStablePasses(rows);
+        renderer.setStableRows(rows);
+        std::vector<Seen> seen;
+        for (int f = 0; f < 24; ++f) {
+            const double yaw = (f % 8 - 4) * 10 * kPi / 180, cs = std::cos(yaw), sn = std::sin(yaw);
+            CameraState c = camera(1);
+            c.matrixWorld = {cs, 0, -sn, 0, 0, 1, 0, 0, sn, 0, cs, 0, 0, 0, 4, 1};
+            c.matrixWorldInverse = {cs, 0, sn, 0, 0, 1, 0, 0, -sn, 0, cs, 0, 4 * sn, 0, -4 * cs, 1};
+            renderer.render(std::span<const DrawItem>(items), c, LightState{}, {0, 0, 0, 1});
+            const auto stats = renderer.lastFrame();
+            seen.push_back({read(renderer, events), stats.mainRecorded, stats.draws, stats.prepassDraws});
+        }
+        return seen;
+    };
+    for (const bool between : {false, true}) {
+        items[1].depthWrite = !between;
+        const auto direct = run(false), rows = run(true);
+        uint32_t recorded = 0;
+        for (std::size_t f = 0; f < rows.size(); ++f) {
+            CHECK(!direct[f].pixels.empty() && rows[f].pixels == direct[f].pixels);
+            CHECK(rows[f].draws == direct[f].draws && rows[f].prepass == direct[f].prepass);
+            if (f >= 8) recorded += rows[f].recorded;
+        }
+        std::printf("order-bound draw %s: %u draws recorded in 16 turns, %u depth draws\n",
+                    between ? "between two boxes" : "behind the rest", recorded, rows.back().prepass);
+        CHECK(rows.back().prepass == 1);
+        if (!between) CHECK(recorded == 0);
+    }
+}
+
 // Without retained rows the main pass replays its draws in blocks: a frame that changes one draw of 80 records that
 // draw's block alone, a shorter list drops the blocks past its end, and each frame's pixels and counters match a
 // renderer that records everything.
@@ -5911,7 +5969,7 @@ void velocityAndShadowGroupCaches() {
 
 }  // namespace
 
-TN_TEST_MAIN({"history_depth_rows", historyDepthRows}, {"raw_target_scene_only", rawTargetOmitsUnusedOutput}, {"resize_readback", resizeReadback}, {"camera_turn_records", cameraTurnRecords}, {"main_pass_records_changed_blocks", mainPassRecordsChangedBlocks}, {"coplanar_keeps_winner", coplanarKeepsWinner}, {"cull_keeps_main_bundle", cullKeepsMainBundle}, {"emissive_target", emissiveTarget}, {"indirect_target", indirectTarget}, {"aux_targets_one_pass", auxTargetsOnePass}, {"aux_targets_alpha_tested", auxTargetsAlphaTested}, {"aux_targets_normal_node", auxTargetsNormalNode}, {"aux_routes_written_normals", auxRoutesWrittenNormals}, {"unified_basepass_mrt", unifiedBasepassMrt}, {"denoise_face_normal", denoiseFaceNormal}, {"emissive_validation", emissiveValidation}, {"output_ramp", outputRamp},
+TN_TEST_MAIN({"history_depth_rows", historyDepthRows}, {"raw_target_scene_only", rawTargetOmitsUnusedOutput}, {"resize_readback", resizeReadback}, {"camera_turn_records", cameraTurnRecords}, {"order_bound_draw_ends_rows", orderBoundDrawEndsRows}, {"main_pass_records_changed_blocks", mainPassRecordsChangedBlocks}, {"coplanar_keeps_winner", coplanarKeepsWinner}, {"cull_keeps_main_bundle", cullKeepsMainBundle}, {"emissive_target", emissiveTarget}, {"indirect_target", indirectTarget}, {"aux_targets_one_pass", auxTargetsOnePass}, {"aux_targets_alpha_tested", auxTargetsAlphaTested}, {"aux_targets_normal_node", auxTargetsNormalNode}, {"aux_routes_written_normals", auxRoutesWrittenNormals}, {"unified_basepass_mrt", unifiedBasepassMrt}, {"denoise_face_normal", denoiseFaceNormal}, {"emissive_validation", emissiveValidation}, {"output_ramp", outputRamp},
              {"traa_alpha", traaAlpha},
              {"traa_reset_seed", traaResetSeed},
              {"traa_resolve_blend", traaResolveBlend},

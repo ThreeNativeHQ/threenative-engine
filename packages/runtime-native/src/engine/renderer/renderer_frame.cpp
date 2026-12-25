@@ -5684,7 +5684,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     // PRD-754: a pass as retained rows (UE 5.8.3: Engine/Source/Runtime/Renderer/Private/MeshDrawCommands.cpp keeps
     // cached draw commands across frames; only the visible set and instance counts change). A draw out of view keeps its
     // row with no instances, drawn through an indirect record, so the bundle holds while the visible set changes. Used
-    // while every opaque draw is order-free; `split` ends the rows (the main pass's viewport copy).
+    // for the draws before the first order-bound one; `split` ends the rows.
     // `keyTail` is how many words of `key` the pass itself appends after the last draw's (the main key's split
     // index, the aux key's mask and custom-slot count, the velocity key's zero): a row's words are its draw's,
     // never the pass layout's, or a layout word shifts every row's span and the rows churn on a static scene.
@@ -5977,18 +5977,18 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         for (auto* rows : {&mainRows_, &auxRows_, &velocityRows_})
             if (!*rows) *rows = std::make_unique<MainRows>();
     job.mainRows = job.auxRows = job.velocityRows = PassRows{};
-    if (features().stablePasses && features().stableRows && !compilation && !prepassSplit() &&
-        std::all_of(plan.begin(), plan.end(), [](const Planned& p) {
+    if (features().stablePasses && features().stableRows && !compilation && !prepassSplit()) {
+        // The rows end at the first draw whose place in the order shows: a transparent one, or an opaque one that writes no
+        // depth or no colour, or tests no depth (a sky dome). The draws from there on keep the plan's order.
+        const auto orderBound = [](const Planned& p) {
             const DrawItem& i = *p.item;
-            return i.transparent || i.background || (i.depthWrite && i.depthTest && i.colorWrite);
-        })) {
+            return i.transparent || (!i.background && !(i.depthWrite && i.depthTest && i.colorWrite));
+        };
         // The draws after the viewport copy record their own bundle, keyed by their rows of the per-draw key.
         // The transparent draws record their own bundle too: their depth order moves with every camera turn, and keeping them
         // as rows cost more than recording them (608 of the web shooter's 717 draws).
         const std::size_t split = job.bundleKey.back();
-        job.tail = std::min<std::size_t>(split, std::find_if(plan.begin(), plan.end(), [](const Planned& p) {
-                                                   return p.item->transparent;
-                                               }) - plan.begin());
+        job.tail = std::min<std::size_t>(split, std::find_if(plan.begin(), plan.end(), orderBound) - plan.begin());
         const auto rowOf = [&](std::size_t k) { return k < plan.size() ? job.bundleRows[k] : job.bundleKey.size() - 1; };
         job.viewportKey.assign(job.bundleKey.begin() + rowOf(split), job.bundleKey.end() - 1);
         job.tailKey.assign(job.bundleKey.begin() + rowOf(job.tail), job.bundleKey.begin() + rowOf(split));
@@ -5997,9 +5997,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         // The aux and velocity passes' transparent draws record their own bundle too, as the main pass's do.
         const auto retainTail = [&](MainRows& retained, const std::vector<Planned>& draws, std::vector<uint64_t>& key,
                                     std::vector<uint32_t>& keyRows, std::size_t keyTail, PassRows& out) {
-            const std::size_t tail = std::find_if(draws.begin(), draws.end(), [](const Planned& p) {
-                return p.item->transparent;
-            }) - draws.begin();
+            const std::size_t tail = std::find_if(draws.begin(), draws.end(), orderBound) - draws.begin();
             std::vector<uint64_t> tailKey(key.begin() + (tail < draws.size() ? keyRows[tail] : key.size() - keyTail),
                                           key.end() - keyTail);
             retainRows(retained, draws, key, keyRows, tail, keyTail, out);
