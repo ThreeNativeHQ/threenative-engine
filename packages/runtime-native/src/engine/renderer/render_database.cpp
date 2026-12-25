@@ -1104,8 +1104,10 @@ const std::vector<Object3D*>& RenderDatabase::lightsUnder(Object3D& root) {
         shadowLights_.clear();
         auto collect = [&](auto& self, Object3D& obj) -> void {
             const std::string_view type = obj.type();
-            if (type == "DirectionalLight" || type == "SpotLight" || type == "PointLight" || type == "AmbientLight" ||
-                type == "HemisphereLight")
+            // One look at the end of the name first: a load changes the tree on every frame, and few objects are lights.
+            if (type.ends_with("Light") &&
+                (type == "DirectionalLight" || type == "SpotLight" || type == "PointLight" || type == "AmbientLight" ||
+                 type == "HemisphereLight"))
                 shadowLights_.push_back(&obj);
             for (Object3D* child : obj.children)
                 if (child) self(self, *child);
