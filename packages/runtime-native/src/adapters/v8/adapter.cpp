@@ -46,6 +46,7 @@ struct Adapter::Wrapper {
     std::set<std::string> callbacks;  // JS callbacks set on the object, by name
     bool held = false;                // strong: another engine object references this one
     bool undecided = false;           // queued in Adapter::undecided_ for the next safe point
+    size_t at = 0;                    // its place in Adapter::order_
 };
 
 
@@ -588,7 +589,7 @@ Adapter::~Adapter() {
     }
     // The isolate may outlive this adapter: wrappers left alive stop pointing at it, and the engine
     // stops calling into it.
-    for (auto& [k, w] : wrappers_) {
+    for (Wrapper* w : order_) {
         for (const std::string& name : w->callbacks) {
             tn_diagnostic_t diagnostic{nullptr, 0};
             tn_set_callback(w->handle, name.c_str(), nullptr, nullptr, nullptr, &diagnostic);
@@ -610,6 +611,10 @@ void Adapter::forget(uint64_t k) {
     }
     tn_object_release(it->second->handle, &diagnostic);
     tn_diagnostic_release(&diagnostic);
+    Wrapper* last = order_.back();
+    last->at = it->second->at;
+    order_[last->at] = last;
+    order_.pop_back();
     delete it->second;
     wrappers_.erase(it);
 }
@@ -630,7 +635,6 @@ v8::Local<v8::Value> Adapter::wrap(tn_handle_t handle) {
     }
     auto* w = new Wrapper{this, handle, {}};
     track(w, object);
-    wrappers_[k] = w;
     decideAtNextSafePoint(w);
     return scope.Escape(object);
 }
@@ -659,6 +663,9 @@ bool Adapter::unwrapForCall(v8::Local<v8::Value> value, tn_handle_t& out) {
 void Adapter::track(Wrapper* w, v8::Local<v8::Object> object) {
     object->SetAlignedPointerInInternalField(0, w);
     w->object.Reset(isolate_, object);
+    w->at = order_.size();
+    order_.push_back(w);
+    wrappers_[key(w->handle)] = w;
     weak(w);
 }
 
@@ -691,6 +698,19 @@ void Adapter::decideAtNextSafePoint(Wrapper* w) {
     undecided_.push_back(key(w->handle));
 }
 
+Adapter::OwnershipNote::OwnershipNote(Adapter& adapter, const v8::FunctionCallbackInfo<v8::Value>& info)
+    : adapter_(adapter), info_(info), before_(tn::abi::ownershipEpoch()) {}
+Adapter::OwnershipNote::~OwnershipNote() {
+    if (tn::abi::ownershipEpoch() == before_) return;
+    const auto note = [this](v8::Local<v8::Value> value) {
+        tn_handle_t h{};
+        if (adapter_.unwrap(value, h))
+            adapter_.decideAtNextSafePoint(static_cast<Wrapper*>(value.As<v8::Object>()->GetAlignedPointerFromInternalField(0)));
+    };
+    note(info_.This());
+    for (int i = 0; i < info_.Length(); ++i) note(info_[i]);
+}
+
 void Adapter::visit(Wrapper* w) {
     ++collectVisits_;
     w->undecided = false;
@@ -701,8 +721,12 @@ void Adapter::visit(Wrapper* w) {
 // Which wrappers the engine still holds only changes when it starts or stops holding an object, and the ABI
 // counts those moments (ownershipEpoch). With the epoch unmoved, only a wrapper made or held by a call since
 // the last safe point needs a decision, so a steady frame decides for none of them. Something the epoch cannot
-// see, an engine-side drop with no call and no hierarchy change, is caught by the full pass every
-// kFullEvery safe points, so a wrapper is never kept longer than that by a missed change.
+// see, an engine-side drop with no call and no hierarchy change, is caught by the full round every
+// kFullEvery safe points.
+// A round is spread over at most kRoundPoints safe points: with 10,000 wrappers, a game that added one object a
+// frame paid 1.1 ms in each of them for the whole round. A late decision only releases an object some frames later,
+// and the objects of the call that moved the epoch (`parent.remove(child)`) do not wait for it: see OwnershipNote.
+// The other direction cannot be late: promote() holds what the engine took before any collection.
 void Adapter::collect() {
     constexpr unsigned kFullEvery = 512;
     drainArrayViews();
@@ -711,12 +735,18 @@ void Adapter::collect() {
     if (epoch != ownershipSeen_ || ++safePointsSinceFull_ >= kFullEvery) {
         ownershipSeen_ = epoch;
         safePointsSinceFull_ = 0;
-        for (auto& [k, w] : wrappers_) visit(w);
-    } else {
-        for (const uint64_t k : undecided_)
-            if (const auto it = wrappers_.find(k); it != wrappers_.end()) visit(it->second);
+        roundLeft_ = order_.size();
     }
+    for (const uint64_t k : undecided_)
+        if (const auto it = wrappers_.find(k); it != wrappers_.end()) visit(it->second);
     undecided_.clear();
+    constexpr size_t kRoundPoints = 16, kLeastVisits = 512;
+    size_t visits = std::min({roundLeft_, order_.size(), std::max(kLeastVisits, order_.size() / kRoundPoints + 1)});
+    roundLeft_ -= visits;
+    for (; visits > 0; --visits) {
+        if (roundNext_ == 0 || roundNext_ > order_.size()) roundNext_ = order_.size();
+        visit(order_[--roundNext_]);
+    }
 }
 
 void Adapter::enableGcTelemetry() {
@@ -747,7 +777,7 @@ void Adapter::promote(v8::Isolate*, v8::GCType, v8::GCCallbackFlags, void* data)
     // Only up: a wrapper the engine took since the last safe point survives this collection. Down
     // waits for collect(), which also ends holdIfCallback's hold.
     auto* a = static_cast<Adapter*>(data);
-    for (auto& [k, w] : a->wrappers_) {
+    for (Wrapper* w : a->order_) {
         if (!w->held && tn::abi::engineReferences(w->handle) > 0) a->strong(w);
     }
 }
@@ -1005,7 +1035,6 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                 v8::Local<v8::Object> object = info.This();
                 auto* w = new Wrapper{&a, h, {}};
                 a.track(w, object);
-                a.wrappers_[key(h)] = w;
                 if (parameters) setValues(a, isolate, *cls, object, info[0].As<v8::Object>());
             },
             self);
@@ -1036,6 +1065,7 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                                if (!d->intersections && fastArguments(*d->adapter, info, fast)) {
                                    tn_value_t result{};
                                    tn_diagnostic_t diagnostic{nullptr, 0};
+                                   const OwnershipNote note(*d->adapter, info);
                                    if (tn::abi::invokeMethod(h, d->method, d->name, fast, static_cast<uint32_t>(info.Length()), &result,
                                                              &diagnostic) != TN_OK) {
                                        throwStatus(isolate, diagnostic);
@@ -1064,6 +1094,7 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
                                tn_value_t result{};
                                tn_diagnostic_t diagnostic{nullptr, 0};
                                const bool flat = intersections && d->adapter->math() != nullptr;
+                               const OwnershipNote note(*d->adapter, info);
                                if (tn::abi::invokeMethod(h, flat ? d->flatMethod : d->method, flat ? d->flatName : d->name, args.data(),
                                                          static_cast<uint32_t>(args.size()), &result, &diagnostic) != TN_OK) {
                                    throwStatus(isolate, diagnostic);

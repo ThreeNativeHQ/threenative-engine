@@ -1295,6 +1295,7 @@ void collectVisits() {
         v8::String::Utf8Value text(rt.isolate, result);
         return std::string(*text ? *text : "");
     };
+    const auto settle = [&] { for (int i = 0; i < 17; ++i) adapter.collect(); };  // to the end of a round
     const auto gc = [&] { for (int i = 0; i < 4; ++i) rt.isolate->LowMemoryNotification(); };
     CHECK(js(R"JS(
         globalThis.scene = new Group();
@@ -1311,8 +1312,7 @@ void collectVisits() {
         return kids.length;
     })())JS";
     CHECK(js(frame) == "25000");
-    adapter.collect();
-    adapter.collect();
+    settle();
     // The steady frame.
     const uint64_t before = adapter.collectVisits();
     const std::string steadyResult = js(frame);
@@ -1326,7 +1326,7 @@ void collectVisits() {
     // Releasing an object that can hold no other object changes nobody's ownership, so it must not make the
     // next safe point decide for all 25,000 wrappers again (Midway: a full pass on every frame).
     CHECK(js("(() => { for (let i = 0; i < 200; ++i) { new Vector3(i, 0, 0); new Matrix4(); new Quaternion(); } return 'ok'; })()") == "ok");
-    adapter.collect();
+    settle();
     gc();
     const uint64_t beforeTemporaries = adapter.collectVisits();
     adapter.collect();
@@ -1335,7 +1335,7 @@ void collectVisits() {
     CHECK(temporaries == 0);
     // Core's animation bands, every frame, in one call over the rigs the engine tracks: it keeps none of them.
     CHECK(js("globalThis.cam = new PerspectiveCamera(); globalThis.rigs = scene.children.slice(0, 64); rigs.forEach((rig, i) => rig.__trackAnimationRate(i)); scene.__bandAnimation(cam, true, 1, 1); 'ok'") == "ok");
-    adapter.collect();
+    settle();
     const uint64_t beforeBands = adapter.collectVisits();
     CHECK(js("typeof scene.__bandAnimation(cam, true, 1, 2).length") == "number");
     adapter.collect();
@@ -1351,9 +1351,21 @@ void collectVisits() {
     gc();
     adapter.collect();
     CHECK(adapter.liveWrappers() < held);  // the removed child's wrapper went weak and was collected
-    // ... and cleared with no argument at all: every child lets go.
+    // One spawn a frame decides for a sixteenth of the wrappers, not for all, and the round still reaches every one.
+    const size_t all = adapter.liveWrappers();
+    const uint64_t beforeSpawns = adapter.collectVisits();
+    for (int i = 0; i < 16; ++i) {
+        CHECK(js("scene.add(new Object3D()); 'ok'") == "ok");
+        const uint64_t atSpawn = adapter.collectVisits();
+        adapter.collect();
+        const uint64_t spawn = adapter.collectVisits() - atSpawn;
+        if (spawn > all / 16 + 16) std::fprintf(stderr, "one spawn visited %llu wrappers\n", (unsigned long long)spawn);
+        CHECK(spawn <= all / 16 + 16);
+    }
+    CHECK(adapter.collectVisits() - beforeSpawns >= all);
+    // ... and cleared with no argument at all: every child lets go, within one round.
     CHECK(js("scene.clear(); 'ok'") == "ok");
-    adapter.collect();
+    settle();
     gc();
     adapter.collect();
     if (adapter.liveWrappers() > 200) std::fprintf(stderr, "live wrappers after clear: %zu\n", adapter.liveWrappers());
