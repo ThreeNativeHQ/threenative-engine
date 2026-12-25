@@ -3,9 +3,11 @@ import {
   BufferAttribute,
   BufferGeometry,
   InterleavedBufferAttribute,
+  Matrix4,
   Mesh,
   MeshBasicMaterial,
   Object3D,
+  PerspectiveCamera,
   Vector3,
 } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -846,4 +848,54 @@ it("reads each unwritten attribute version once per validating seam pass", () =>
     tiles.dispose();
     Reflect.deleteProperty(BufferAttribute.prototype, "version");
   }
+});
+
+describe("TerrainTiles level selection", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("selects nothing again for a still view and matches a fresh ring after it moves", () => {
+    const camera = new PerspectiveCamera(60, 16 / 9, 0.1, 10_000);
+    camera.position.set(0, 30, 100);
+    const view = { camera, viewportHeight: 720, maxPixelError: 1, hysteresis: 0.15 };
+    const build = (): TerrainTiles => {
+      const tiles = new TerrainTiles({
+        mergeTiles: false,
+        residentByteBudget: 100_000_000,
+        residentTileBudget: 25,
+        sampleHeight,
+        streamRadius: 2,
+        surface: new MeshBasicMaterial(),
+        tileResolution: 33,
+        tileSize: 64,
+        validate: false,
+      });
+      for (let frame = 0; frame < 4; frame += 1) tiles.follow({ x: 0, z: 0 }, undefined, view);
+      return tiles;
+    };
+    const settle = (tiles: TerrainTiles): void => {
+      for (let frame = 0; frame < 40; frame += 1)
+        tiles.process(undefined, undefined, undefined, view);
+    };
+    const levels = (tiles: TerrainTiles): number[] =>
+      tiles.residentKeys.map((key) => tiles.getTile(key)?.lodLevel ?? -1);
+    const tiles = build();
+    settle(tiles);
+
+    const scales = vi.spyOn(Matrix4.prototype, "getMaxScaleOnAxis");
+    tiles.process(undefined, undefined, undefined, view);
+    tiles.follow({ x: 0, z: 0 }, undefined, view);
+    expect(scales.mock.calls.length).toBe(0);
+    scales.mockRestore();
+
+    const before = levels(tiles);
+    camera.position.set(0, 4000, 0);
+    camera.lookAt(0, 0, 0);
+    settle(tiles);
+    const fresh = build();
+    settle(fresh);
+    expect(levels(tiles)).not.toEqual(before);
+    expect(levels(tiles)).toEqual(levels(fresh));
+    tiles.dispose();
+    fresh.dispose();
+  });
 });
