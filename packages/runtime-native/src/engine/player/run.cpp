@@ -1127,7 +1127,11 @@ struct Session {
      * JavaScript stalls every wgpu call that script makes, such as a synchronous target draw (PRD-854). After a
      * frame whose script touched the renderer, the next present waits here and the next frame-boundary wait posts
      * it; any other frame posts its present at once, so it still overlaps the next frame's script.
+     * A script that touched the renderer once does it again: a game that draws a target every few frames met the
+     * present on each of them (13 ms of a 16.7 ms frame). So the present stays behind for kTouchMemory frames.
      */
+    static constexpr int kTouchMemory = 120;
+    int touchedFrames = 0;
     std::function<void()> pendingPresent;
     bool rendererTouched = false;  // the game's script reached the render barrier since the last frame was posted
     /**
@@ -1565,8 +1569,9 @@ int Session::initialize() {
                 // The jobs hold renderers, never scene data, and the game thread does not touch them until
                 // its next waitRenderThread().
                 renderJobPosted = true;
+                touchedFrames = std::exchange(rendererTouched, false) ? kTouchMemory : std::max(0, touchedFrames - 1);
                 renderThread->post([this, format, queue = context->getQueue(), presentationEpoch,
-                                    deferPresent = std::exchange(rendererTouched, false)]() mutable {
+                                    deferPresent = touchedFrames > 0]() mutable {
                     const double begin = threadCpuMs();
                     try {
                         for (auto& job : encodeJobs) job();
