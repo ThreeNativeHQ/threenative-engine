@@ -857,7 +857,15 @@ test("the GPU readback recorder queue stops at 30 frames and reports the drops (
   assert.match(
     functionBody(fallback, "VideoRecorderStats getStats() const override"),
     /stats\.droppedFrames = droppedFrames_\.load\(\);/u,
-  );
+  );  // A dropped frame leaves a gap in time: each callback takes a frame number before any drop,
+  // and the encoder stamps a frame from its number, so a slow encoder keeps the video speed.
+  const capture = functionBody(fallback, "void onVideoCaptureCallback(WGPUTexture texture");
+  const numbered = capture.indexOf("const int frameNumber = frameNumber_++;");
+  assert.ok(numbered >= 0 && numbered < capture.indexOf("droppedFrames_++"), "number before drop");
+  const encode = functionBody(fallback, "bool encodeFrame(const CapturedFrame& frame)");
+  assert.match(encode, /const int timestampMs = frame\.frameNumber \* frameDurationMs_;/u);
+  assert.match(encode, /WebPAnimEncoderAdd\(encoder_, &pic, timestampMs, &config\)/u);
+  assert.doesNotMatch(encode, /timestampMs_ \+= frameDurationMs_/u);
 });
 
 test("the missing-state video guard is wired to a native executable", () => {

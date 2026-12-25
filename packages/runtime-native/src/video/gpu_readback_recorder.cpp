@@ -268,6 +268,9 @@ public:
         if (!recording_ || !texture || !device_ || !queue_) {
             return;
         }
+        // Every presented frame takes a number, dropped or not: the encoder stamps frames from it,
+        // so a drop leaves a gap in time and the video keeps its speed.
+        const int frameNumber = frameNumber_++;
 
         // First, process any pending buffers from previous frames
         processPendingBuffers();
@@ -347,13 +350,11 @@ public:
                 height,
                 bytesPerRow,
                 bufferSize,
-                frameNumber_,
+                frameNumber,
                 mapComplete,
                 mapStatus
             });
         }
-
-        frameNumber_++;
     }
 
     ~GPUReadbackRecorder() override {
@@ -613,8 +614,9 @@ private:
         config.quality = static_cast<float>(config_.quality);
         config.method = 4;  // Balance speed/quality
 
-        // Add frame to animation
-        if (!WebPAnimEncoderAdd(encoder_, &pic, timestampMs_, &config)) {
+        // Add frame to animation, timed by its frame number so dropped frames keep their time.
+        const int timestampMs = frame.frameNumber * frameDurationMs_;
+        if (!WebPAnimEncoderAdd(encoder_, &pic, timestampMs, &config)) {
             std::cerr << "[GPUReadbackRecorder] Failed to add frame " << frame.frameNumber << ": "
                       << WebPAnimEncoderGetError(encoder_) << std::endl;
             WebPPictureFree(&pic);
@@ -623,7 +625,7 @@ private:
 
         WebPPictureFree(&pic);
 
-        timestampMs_ += frameDurationMs_;
+        timestampMs_ = timestampMs + frameDurationMs_;  // end of this frame, for finalizeWebP
         encodedFrames_++;
         stats_.encodedFrames = encodedFrames_;
 
