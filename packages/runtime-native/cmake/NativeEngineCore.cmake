@@ -887,6 +887,7 @@ tn_native_engine_test(tn-native-engine-buffers-test tests/native-engine/buffers_
     native_engine_buffers_views=views
     native_engine_buffer_view_regrowth=view_regrowth
     native_engine_buffers_writes=writes
+    native_engine_buffers_item_writes=item_writes
     native_engine_buffers_deferred=deferred
     native_engine_buffers_lazy_zero=lazy_zero)
 

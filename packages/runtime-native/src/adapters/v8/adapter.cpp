@@ -479,6 +479,96 @@ v8::Local<v8::Function> engineConstructor(v8::Isolate* isolate, v8::Local<v8::Va
     return newTarget.As<v8::Function>();
 }
 
+/** The store of the attribute a call is made on, or null after it throws. */
+const std::shared_ptr<engine::BufferStore>* attributeStore(const v8::FunctionCallbackInfo<v8::Value>& info) {
+    Adapter& a = *static_cast<Adapter*>(info.Data().As<v8::External>()->Value());
+    tn_handle_t h{};
+    tn::binding::Object* object = a.unwrap(info.This(), h) ? tn::abi::objectOf(h) : nullptr;
+    if (object == nullptr || !isAttributeClass(object->cls)) {
+        v8::Isolate* isolate = info.GetIsolate();
+        isolate->ThrowException(v8::Exception::TypeError(str(isolate, "TN_NATIVE_UNSUPPORTED array: not an attribute")));
+        return nullptr;
+    }
+    return &static_cast<engine::BufferAttribute*>(object->ptr.get())->store;
+}
+template <bool kExpose>
+void attributeArray(const v8::FunctionCallbackInfo<v8::Value>& info) {
+    const auto* held = attributeStore(info);
+    if (held == nullptr) return;
+    const auto& store = *held;
+    if (kExpose) store->expose();
+    v8::Isolate* isolate = info.GetIsolate();
+    v8::Local<v8::Context> ctx = isolate->GetCurrentContext();
+    v8::Local<v8::Private> viewKey = v8::Private::ForApi(isolate, str(isolate, "tn:array-view"));
+    v8::Local<v8::Private> storeKey = v8::Private::ForApi(isolate, str(isolate, "tn:array-store"));
+    v8::Local<v8::Value> cached, cachedStore;
+    if (info.This()->GetPrivate(ctx, viewKey).ToLocal(&cached) && cached->IsTypedArray() &&
+        info.This()->GetPrivate(ctx, storeKey).ToLocal(&cachedStore) && cachedStore->IsExternal() &&
+        cachedStore.As<v8::External>()->Value() == store.get()) {
+        info.GetReturnValue().Set(cached);
+        return;
+    }
+    v8::Local<v8::Value> view = arrayView(isolate, store);
+    info.This()->SetPrivate(ctx, viewKey, view).Check();
+    info.This()->SetPrivate(ctx, storeKey, v8::External::New(isolate, store.get())).Check();
+    info.GetReturnValue().Set(view);
+}
+// BufferStore::itemWrites in place: a script that writes an item through the view records it there with no call.
+void attributeItemWrites(const v8::FunctionCallbackInfo<v8::Value>& info) {
+    const auto* store = attributeStore(info);
+    if (store == nullptr) return;
+    (*store)->acquireLease();
+    auto backing = v8::ArrayBuffer::NewBackingStore((*store)->itemWrites(), engine::BufferStore::kItemWriteWords * sizeof(uint32_t),
+                                                    releaseArrayView, new ArrayViewHold{*store});
+    info.GetReturnValue().Set(v8::Uint32Array::New(v8::ArrayBuffer::New(info.GetIsolate(), std::move(backing)), 0,
+                                                   engine::BufferStore::kItemWriteWords));
+}
+
+// The typed array an attribute was made from (`source`) against the engine's storage, with `synced` as both were at
+// the last call: what the game changed goes to the engine, what the engine changed comes back, and the game wins a tie.
+template <typename T>
+void syncSource(engine::BufferStore& store, std::byte* sourceBytes, std::byte* syncedBytes) {
+    constexpr size_t kBlock = 1024 / sizeof(T);
+    T* const source = reinterpret_cast<T*>(sourceBytes);
+    T* const synced = reinterpret_cast<T*>(syncedBytes);
+    T* const view = reinterpret_cast<T*>(store.writableBytesNoDirty());
+    const size_t count = store.byteLength() / sizeof(T);
+    for (size_t at = 0; at < count; at += kBlock) {
+        const size_t n = std::min(kBlock, count - at);
+        if (std::memcmp(source + at, synced + at, n * sizeof(T)) == 0 && std::memcmp(view + at, synced + at, n * sizeof(T)) == 0) continue;
+        T* const s = source + at;
+        T* const was = synced + at;
+        T* const v = view + at;
+        T wrote = 0;
+        for (size_t i = 0; i < n; ++i) {
+            const T next = s[i] != was[i] ? s[i] : v[i];
+            wrote |= next ^ v[i];
+            s[i] = was[i] = v[i] = next;
+        }
+        if (wrote != 0) store.markWritten(at * sizeof(T), n * sizeof(T));
+    }
+}
+void attributeSyncSource(const v8::FunctionCallbackInfo<v8::Value>& info) {
+    const auto* held = attributeStore(info);
+    if (held == nullptr) return;
+    engine::BufferStore& store = **held;
+    std::byte* bytes[2]{};
+    for (int i = 0; i < 2; ++i) {
+        v8::Local<v8::TypedArray> array = info[i]->IsTypedArray() ? info[i].As<v8::TypedArray>() : v8::Local<v8::TypedArray>();
+        if (array.IsEmpty() || array->ByteLength() != store.byteLength() || array->Length() != store.count()) {
+            info.GetIsolate()->ThrowException(v8::Exception::TypeError(
+                str(info.GetIsolate(), "TN_NATIVE_ATTRIBUTE_SOURCE: the arrays do not fit the attribute")));
+            return;
+        }
+        bytes[i] = static_cast<std::byte*>(array->Buffer()->Data()) + array->ByteOffset();
+    }
+    switch (engine::scalarSize(store.scalar())) {
+        case 1: return syncSource<uint8_t>(store, bytes[0], bytes[1]);
+        case 2: return syncSource<uint16_t>(store, bytes[0], bytes[1]);
+        case 4: return syncSource<uint32_t>(store, bytes[0], bytes[1]);
+        default: return syncSource<uint64_t>(store, bytes[0], bytes[1]);
+    }
+}
 }  // namespace
 
 Adapter::Adapter(v8::Isolate* isolate, tn_context_t* context) : tsl_(std::make_unique<Tsl>(isolate)), isolate_(isolate), context_(context) {
@@ -1507,32 +1597,15 @@ void Adapter::install(v8::Local<v8::Context> context, v8::Local<v8::Object> targ
         if (!cls->second.Get(isolate_)->GetFunction(context).ToLocalChecked()->Get(context, str(isolate_, "prototype")).ToLocal(&prototype) ||
             !prototype->IsObject())
             continue;
-        prototype.As<v8::Object>()->SetAccessorProperty(str(isolate_, "array"),
-            v8::Function::New(context, [](const v8::FunctionCallbackInfo<v8::Value>& info) {
-                v8::Isolate* isolate = info.GetIsolate();
-                Adapter& a = *static_cast<Adapter*>(info.Data().As<v8::External>()->Value());
-                tn_handle_t h{};
-                tn::binding::Object* object = a.unwrap(info.This(), h) ? tn::abi::objectOf(h) : nullptr;
-                if (object == nullptr || !isAttributeClass(object->cls)) {
-                    isolate->ThrowException(v8::Exception::TypeError(str(isolate, "TN_NATIVE_UNSUPPORTED array: not an attribute")));
-                    return;
-                }
-                const auto& store = static_cast<engine::BufferAttribute*>(object->ptr.get())->store;
-                v8::Local<v8::Context> ctx = isolate->GetCurrentContext();
-                v8::Local<v8::Private> viewKey = v8::Private::ForApi(isolate, str(isolate, "tn:array-view"));
-                v8::Local<v8::Private> storeKey = v8::Private::ForApi(isolate, str(isolate, "tn:array-store"));
-                v8::Local<v8::Value> cached, cachedStore;
-                if (info.This()->GetPrivate(ctx, viewKey).ToLocal(&cached) && cached->IsTypedArray() &&
-                    info.This()->GetPrivate(ctx, storeKey).ToLocal(&cachedStore) && cachedStore->IsExternal() &&
-                    cachedStore.As<v8::External>()->Value() == store.get()) {
-                    info.GetReturnValue().Set(cached);
-                    return;
-                }
-                v8::Local<v8::Value> view = arrayView(isolate, store);
-                info.This()->SetPrivate(ctx, viewKey, view).Check();
-                info.This()->SetPrivate(ctx, storeKey, v8::External::New(isolate, store.get())).Check();
-                info.GetReturnValue().Set(view);
-            }, v8::External::New(isolate_, this)).ToLocalChecked());
+        // `__view` is the same array for core-three.mjs, which tells the store what it writes (`__itemWrites`,
+        // `__syncSource`). A game that reads `array` can write anywhere, so its next `needsUpdate` counts as a write.
+        const auto method = [&](v8::FunctionCallback callback) {
+            return v8::Function::New(context, callback, v8::External::New(isolate_, this)).ToLocalChecked();
+        };
+        prototype.As<v8::Object>()->SetAccessorProperty(str(isolate_, "array"), method(&attributeArray<true>));
+        prototype.As<v8::Object>()->SetAccessorProperty(str(isolate_, "__view"), method(&attributeArray<false>), {}, v8::DontEnum);
+        prototype.As<v8::Object>()->SetAccessorProperty(str(isolate_, "__itemWrites"), method(&attributeItemWrites), {}, v8::DontEnum);
+        prototype.As<v8::Object>()->DefineOwnProperty(context, str(isolate_, "__syncSource"), method(&attributeSyncSource), v8::DontEnum).Check();
     }
     // Keep array mutations and the renderer's range clearing on the same native store.
     const char* rangesSource = R"JS((prototype) => {

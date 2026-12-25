@@ -204,9 +204,12 @@ function syncAttributeSource(attribute) {
   const entry = attributeSources.get(attribute);
   if (!entry) return;
   const { source, synced } = entry;
-  const view = attribute.array;
+  let view = attribute.__view;
   // setArray or a resize replaced the storage: the handed array no longer describes it.
   if (!view || view.length !== source.length) return void attributeSources.delete(attribute);
+  // The engine compares two arrays of one type in blocks, and marks only the blocks that the game changed.
+  if (view.constructor === source.constructor) return void attribute.__syncSource(source, synced);
+  view = attribute.array; // written below with no mark, as a game writes it
   for (let i = 0; i < source.length; i++) {
     const wrote = source[i];
     const was = synced[i];
@@ -250,25 +253,51 @@ function attributeKeepingSource(Native) {
 // a large game's load cross 48 million times, one frame of it 23 s; the browser back end answers them in JS too
 // (browser-backend.ts). The view is live engine memory, so an engine write shows with no copy to keep in step.
 const attributeShapes = new WeakMap();
+// Item writes go through the view too, as on the web (browser-attribute-sync.ts). The engine learns the elements from
+// BufferStore::itemWrites: [0] a count of writes, [1] the number of ranges, then [first, end) pairs.
+const ITEM_WRITES_ALL = 0xffffffff;
+const ITEM_WRITE_RANGES = 512;
+function wroteItems(attribute, shape, first, end) {
+  shape.writes ??= attribute.__itemWrites;
+  const { writes } = shape;
+  writes[0] += 1;
+  const ranges = writes[1];
+  if (ranges === ITEM_WRITES_ALL) return;
+  const last = ranges * 2;
+  if (ranges > 0 && first <= writes[last + 1] && end >= writes[last]) {
+    if (first < writes[last]) writes[last] = first;
+    if (end > writes[last + 1]) writes[last + 1] = end;
+  } else if (ranges === ITEM_WRITE_RANGES) writes[1] = ITEM_WRITES_ALL;
+  else {
+    writes[last + 2] = first;
+    writes[last + 3] = end;
+    writes[1] = ranges + 1;
+  }
+}
+const memberOf = (prototype, name) => {
+  for (let proto = prototype; proto; proto = Object.getPrototypeOf(proto)) {
+    const found = Object.getOwnPropertyDescriptor(proto, name);
+    if (found) return found;
+  }
+  throw new Error(`TN_NATIVE_ATTRIBUTE_READ: no ${name}`);
+};
+// The engine's own getters, which answer for an attribute of any class.
+const shapeFields = ["count", "itemSize", "normalized"].map((name) => [
+  name,
+  memberOf(globalThis.BufferAttribute.prototype, name),
+]);
+function shapeOf(attribute) {
+  let shape = attributeShapes.get(attribute);
+  if (shape === undefined) {
+    shape = { array: attribute.__view, writes: undefined };
+    for (const [name, field] of shapeFields) shape[name] = field.get.call(attribute);
+    attributeShapes.set(attribute, shape);
+  }
+  return shape;
+}
 function readAttributesInJs(prototype) {
-  const find = (name) => {
-    for (let proto = prototype; proto; proto = Object.getPrototypeOf(proto)) {
-      const found = Object.getOwnPropertyDescriptor(proto, name);
-      if (found) return found;
-    }
-    throw new Error(`TN_NATIVE_ATTRIBUTE_READ: no ${name}`);
-  };
-  const fields = ["count", "itemSize", "normalized"].map((name) => [name, find(name)]);
-  const shapeOf = (attribute) => {
-    let shape = attributeShapes.get(attribute);
-    if (shape === undefined) {
-      shape = { array: attribute.array };
-      for (const [name, field] of fields) shape[name] = field.get.call(attribute);
-      attributeShapes.set(attribute, shape);
-    }
-    return shape;
-  };
-  for (const [name, field] of fields)
+  const find = (name) => memberOf(prototype, name);
+  for (const [name, field] of shapeFields)
     Object.defineProperty(prototype, name, {
       configurable: true,
       enumerable: field.enumerable,
@@ -297,12 +326,127 @@ function readAttributesInJs(prototype) {
       return this;
     },
   };
+  // The element of an item that a script may write in place, else -1: the engine converts, refuses or ignores the rest.
+  const writable = (shape, index, lanes) => {
+    const at = index * shape.itemSize;
+    return !shape.normalized && Number.isInteger(index) && at >= 0 && at + lanes <= shape.array.length ? at : -1;
+  };
+  for (const [lane, name] of ["setX", "setY", "setZ", "setW"].entries()) {
+    const set = find(name).value;
+    methods[name] = function (index, value) {
+      const shape = shapeOf(this);
+      const at = writable(shape, index, lane + 1);
+      if (at < 0 || typeof value !== "number") return set.call(this, index, value);
+      shape.array[at + lane] = value;
+      wroteItems(this, shape, at + lane, at + lane + 1);
+      return this;
+    };
+  }
+  const { setXY, setXYZ, setXYZW } = Object.fromEntries(
+    ["setXY", "setXYZ", "setXYZW"].map((name) => [name, find(name).value]),
+  );
+  Object.assign(methods, {
+    setXY(index, x, y) {
+      const shape = shapeOf(this);
+      const at = writable(shape, index, 2);
+      if (at < 0 || typeof x !== "number" || typeof y !== "number") return setXY.call(this, index, x, y);
+      shape.array[at] = x;
+      shape.array[at + 1] = y;
+      wroteItems(this, shape, at, at + 2);
+      return this;
+    },
+    setXYZ(index, x, y, z) {
+      const shape = shapeOf(this);
+      const at = writable(shape, index, 3);
+      if (at < 0 || typeof x !== "number" || typeof y !== "number" || typeof z !== "number")
+        return setXYZ.call(this, index, x, y, z);
+      const { array } = shape;
+      array[at] = x;
+      array[at + 1] = y;
+      array[at + 2] = z;
+      wroteItems(this, shape, at, at + 3);
+      return this;
+    },
+    setXYZW(index, x, y, z, w) {
+      const shape = shapeOf(this);
+      const at = writable(shape, index, 4);
+      if (at < 0 || typeof x !== "number" || typeof y !== "number" || typeof z !== "number" || typeof w !== "number")
+        return setXYZW.call(this, index, x, y, z, w);
+      const { array } = shape;
+      array[at] = x;
+      array[at + 1] = y;
+      array[at + 2] = z;
+      array[at + 3] = w;
+      wroteItems(this, shape, at, at + 4);
+      return this;
+    },
+  });
   for (const [name, value] of Object.entries(methods))
     Object.defineProperty(prototype, name, { configurable: true, writable: true, value });
 }
 for (const name of ATTRIBUTE_CLASSES) if (globalThis[name]) readAttributesInJs(globalThis[name].prototype);
 export const BufferAttribute = attributeKeepingSource(globalThis.BufferAttribute);
 export const InstancedBufferAttribute = attributeKeepingSource(globalThis.InstancedBufferAttribute);
+// setMatrixAt and setColorAt in place too. The mesh's attribute is kept until the mesh is given another one.
+function writeInstancesInJs({ prototype }) {
+  const kept = new WeakMap();
+  for (const name of ["instanceMatrix", "instanceColor"]) {
+    const field = Object.getOwnPropertyDescriptor(prototype, name);
+    Object.defineProperty(prototype, name, {
+      ...field,
+      set(value) {
+        kept.delete(this);
+        field.set.call(this, value);
+      },
+    });
+  }
+  const { copy, setColorAt, setMatrixAt } = prototype;
+  // The first element of the item, or -1 for a mesh, an attribute or an index that the engine must answer.
+  const itemAt = (mesh, name, index, lanes) => {
+    let attributes = kept.get(mesh);
+    if (attributes === undefined) {
+      attributes = { instanceMatrix: null, instanceColor: null };
+      kept.set(mesh, attributes);
+    }
+    attributes[name] ??= mesh[name];
+    if (!attributes[name]) return -1;
+    item.attribute = attributes[name];
+    item.shape = shapeOf(item.attribute);
+    const { array, count, itemSize } = item.shape;
+    const fits = itemSize === lanes && array instanceof Float32Array && Number.isInteger(index);
+    return fits && index >= 0 && index < count ? index * lanes : -1;
+  };
+  const item = { attribute: null, shape: null };
+  const methods = {
+    copy(...args) {
+      kept.delete(this);
+      return copy.apply(this, args);
+    },
+    setMatrixAt(index, matrix) {
+      const elements = matrix?.elements;
+      const at = Array.isArray(elements) && elements.length === 16 ? itemAt(this, "instanceMatrix", index, 16) : -1;
+      if (at < 0) return setMatrixAt.call(this, index, matrix);
+      const { array } = item.shape;
+      for (let lane = 0; lane < 16; lane++) array[at + lane] = elements[lane];
+      wroteItems(item.attribute, item.shape, at, at + 16);
+      return this;
+    },
+    setColorAt(index, color) {
+      const at = color?.isColor === true ? itemAt(this, "instanceColor", index, 3) : -1;
+      if (at < 0) return setColorAt.call(this, index, color);
+      const { array } = item.shape;
+      array[at] = color.r;
+      array[at + 1] = color.g;
+      array[at + 2] = color.b;
+      wroteItems(item.attribute, item.shape, at, at + 3);
+      return this;
+    },
+  };
+  for (const [name, value] of Object.entries(methods))
+    Object.defineProperty(prototype, name, { configurable: true, writable: true, value });
+}
+// With native math a matrix's elements are engine calls themselves, so the one call per item stays.
+if (Array.isArray(new globalThis.Matrix4().elements)) writeInstancesInJs(InstancedMesh);
 
 // The binding registry represents the stateless namespaces as native objects.
 // With JS math (the player's default) the global is three's own namespace object; otherwise a bound class.

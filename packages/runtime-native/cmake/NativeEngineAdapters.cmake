@@ -202,6 +202,11 @@ if(TN_NODE_EXECUTABLE AND NOT TN_PS4)
         COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-attribute-source.mjs
             $<TARGET_FILE:tn-native-engine-player-v8>)
     set_tests_properties(native_engine_player_attribute_source PROPERTIES LABELS "native-engine")
+    # setMatrixAt, `attribute.array` and the source array in one frame: the partial upload loses none of them.
+    add_test(NAME native_engine_player_item_writes
+        COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-item-writes.mjs
+            $<TARGET_FILE:tn-native-engine-player-v8>)
+    set_tests_properties(native_engine_player_item_writes PROPERTIES LABELS "native-engine")
     add_test(NAME native_engine_player_exports
         COMMAND ${TN_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/player-exports.mjs
             $<TARGET_FILE:tn-native-engine-player-v8>)

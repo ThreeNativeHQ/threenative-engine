@@ -117,6 +117,39 @@ void writes() {
     CHECK(store.writes() > start + 2);
 }
 
+// A write that no call reported still reaches the ranges that a partial upload copies.
+void itemWrites() {
+    BufferStore store(Scalar::F32, 4096);
+    CHECK(store.data() != nullptr);
+    store.clearDirtyByteRanges();
+    const uint64_t start = store.writes();
+    uint32_t* items = store.itemWrites();
+    const auto range = [&](size_t i, uint64_t from, uint64_t count) {
+        return store.dirtyByteRanges().size() > i && store.dirtyByteRanges()[i].start == from && store.dirtyByteRanges()[i].count == count;
+    };
+    items[0] += 2, items[1] = 2, items[2] = 4, items[3] = 8, items[4] = 100, items[5] = 103;
+    CHECK(store.writes() == start + 2 && !store.dirtyAll());
+    CHECK(range(0, 16, 16) && range(1, 400, 12) && items[1] == 0);
+    store.markWritten(412, 4);  // joins the last range
+    CHECK(store.writes() == start + 3 && store.dirtyByteRanges().size() == 2 && range(1, 400, 16));
+    store.clearDirtyByteRanges();
+    CHECK(!store.dirtyAll() && store.dirtyByteRanges().empty());
+    items[1] = BufferStore::kItemWritesAll;
+    CHECK(store.dirtyAll() && items[1] == 0);
+
+    store.clearDirtyByteRanges();
+    store.needsUpdate();  // no raw view with the game: the writes above were all of them
+    CHECK(!store.dirtyAll() && store.dirtyByteRanges().empty());
+    store.expose();
+    store.addUpdateRange(8, 2);
+    store.addUpdateRange(4090, 100);  // cut to the array
+    store.needsUpdate();
+    CHECK(!store.dirtyAll() && range(0, 32, 8) && range(1, 16360, 24));
+    store.clearUpdateRanges();
+    store.needsUpdate();
+    CHECK(store.dirtyAll());
+}
+
 int pulls = 0;
 int forgets = 0;
 
@@ -210,4 +243,5 @@ void lazyZero() {
 }  // namespace
 
 TN_TEST_MAIN({"range", range}, {"lease", lease}, {"views", views}, {"view_regrowth", viewRegrowth}, {"writes", writes},
+             {"item_writes", itemWrites},
              {"deferred", deferred}, {"lazy_zero", lazyZero})
