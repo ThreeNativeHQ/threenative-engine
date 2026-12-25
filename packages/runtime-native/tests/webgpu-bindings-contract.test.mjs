@@ -857,7 +857,8 @@ test("the GPU readback recorder queue stops at 30 frames and reports the drops (
   assert.match(
     functionBody(fallback, "VideoRecorderStats getStats() const override"),
     /stats\.droppedFrames = droppedFrames_\.load\(\);/u,
-  );  // A dropped frame leaves a gap in time: each callback takes a frame number before any drop,
+  );
+  // A dropped frame leaves a gap in time: each callback takes a frame number before any drop,
   // and the encoder stamps a frame from its number, so a slow encoder keeps the video speed.
   const capture = functionBody(fallback, "void onVideoCaptureCallback(WGPUTexture texture");
   const numbered = capture.indexOf("const int frameNumber = frameNumber_++;");
