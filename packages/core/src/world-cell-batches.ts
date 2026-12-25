@@ -266,6 +266,41 @@ export class SharedBatch implements IRecordWriter {
     this.#rebound();
   }
 
+  /**
+   * Whether this mesh draws the record at byte `offset` of `args` out of `drawn`. A yes is
+   * remembered with the objects it was read from, so a settled frame reads nothing from the engine.
+   */
+  drawsFrom(drawn: InstancedBufferAttribute, args: BufferAttribute, offset: number): boolean {
+    const { mesh } = this;
+    const geometry = this.#currentGeometry;
+    const seen = this.#drawnFrom;
+    if (
+      seen !== undefined &&
+      seen.mesh === mesh &&
+      seen.geometry === geometry &&
+      seen.drawn === drawn &&
+      seen.args === args &&
+      seen.offset === offset
+    )
+      return true;
+    const answer =
+      mesh.instanceMatrix === drawn &&
+      geometry.indirect === args &&
+      geometry.indirectOffset === offset;
+    this.#drawnFrom = answer ? { mesh, geometry, drawn, args, offset } : undefined;
+    return answer;
+  }
+
+  #drawnFrom:
+    | {
+        readonly mesh: InstancedMesh;
+        readonly geometry: BufferGeometry;
+        readonly drawn: InstancedBufferAttribute;
+        readonly args: BufferAttribute;
+        readonly offset: number;
+      }
+    | undefined;
+
   get currentGeometry(): BufferGeometry {
     return this.#currentGeometry;
   }
