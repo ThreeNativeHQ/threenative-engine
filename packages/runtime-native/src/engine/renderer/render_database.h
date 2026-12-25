@@ -234,6 +234,26 @@ class RenderDatabase {
     bool ranCallbacks_ = false;  // this prepare ran onBeforeRender hooks, which may have moved objects
     uint64_t matrixWalks_ = 0;
     uint64_t projectVisits_ = 0;
+    // Which slots of a large parent hold a child core's AutoBatch draws in a merge: a town keeps thousands of
+    // merged sources, and asking each one every frame costs a cache miss. The walk still reads the live children
+    // list, and a slot counts only while it holds the same pointer and no batch flag has moved since; the kept
+    // pointer is compared, never read.
+    struct BatchHiddenChildren {
+        uint64_t asOf = ~uint64_t(0);
+        std::vector<const Object3D*> slots;
+        bool holds(std::size_t i, const Object3D* child) {
+            if (const uint64_t now = Object3D::batchHiddenVersion(); asOf != now) {
+                asOf = now;
+                slots.clear();
+            }
+            if (i < slots.size() && slots[i] == child) return true;
+            if (!child->batchHidden()) return false;
+            if (i >= slots.size()) slots.resize(i + 1);
+            slots[i] = child;
+            return true;
+        }
+    };
+    std::unordered_map<const Object3D*, BatchHiddenChildren> batchHiddenChildren_;
     void renderReflections(Renderer& renderer, Object3D& scene, Camera& camera, std::vector<DrawItem>& items,
                            std::array<double, 4> clear);
     std::shared_ptr<BufferGeometry> backgroundGeometry_;

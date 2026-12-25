@@ -1628,8 +1628,10 @@ void RenderDatabase::project(Object3D& object, const Camera& camera, std::vector
         markSeen(*found); // in the scene, on another camera's layer: its record stays
     }
     const bool ordered = !updateChildren && &object == slotRoot_;
+    BatchHiddenChildren* merged = !updateChildren && !ordered && object.children.size() >= 64 ? &batchHiddenChildren_[&object] : nullptr;
     for (std::size_t i = 0; i < object.children.size(); ++i) {
         Object3D* child = object.children[i];
+        if (merged && merged->holds(i, child)) continue;
         Record* slot = updateChildren ? &flatRecords_[i] : nullptr;
         bool plainChild = updateChildren && flatPlainMeshes_[i];
         if (ordered && i < slotRecords_.size() && typeid(*child) == typeid(Mesh)) {
@@ -2471,6 +2473,7 @@ const std::vector<DrawItem>& RenderDatabase::prepare(Object3D& scene, Camera& ca
     const auto start = profiling ? Clock::now() : Clock::time_point{};
     if (targetScene && targetScene != &scene && targetScene->matrixWorldAutoUpdate) targetScene->updateMatrixWorld();
     ++frame_;
+    if (frame_ % 256 == 0) batchHiddenChildren_.clear();  // a removed parent leaves no entry behind
     mapSeen_ = 0;
     ++projection::detail::uniformEpoch();
     diagnostics_.clear();

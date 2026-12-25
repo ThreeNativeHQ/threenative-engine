@@ -361,6 +361,8 @@ public:
     void setVisible(bool value);
     [[nodiscard]] bool batchHidden() const { return batchHidden_; }
     void setBatchHidden(bool value);
+    /** Moves each time any object's `batchHidden` changes, and when an object that has it dies. */
+    [[nodiscard]] static uint64_t batchHiddenVersion();
     /** Where each flag sits from `flags()`, for a back end that reads it in place (Wasm). The
      *  offsets count from the first flag, not the object, so they hold for every pointer size. */
     struct FlagOffsets { uint32_t visible, castShadow, receiveShadow, matrixWorldNeedsUpdate; };
