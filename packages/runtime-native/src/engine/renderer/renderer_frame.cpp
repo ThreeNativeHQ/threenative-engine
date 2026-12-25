@@ -527,7 +527,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     const auto opaque = items.size() <= 1
         ? (items.empty() ? std::vector<std::pair<double, const DrawItem*>>{}
                          : std::vector<std::pair<double, const DrawItem*>>{{0.0, &items[0]}})
-        : sortDraws(items, camera, features().stablePasses && features().stableRows);
+        : sortDraws(items, camera);
 
     double stageStarted = meterStart(cpuMetered_);
     // The light layout every lit program this frame is specialized for, in three's light order.
@@ -1463,7 +1463,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     // PRD-888 (prepass.h): TN_PREPASS draws masked opaque draws and heavy/instanced lit solid draws depth-only first
     // (solids before masked), then shades them at depth Equal. Pure per-DrawItem eligibility guarantees live
     // frustum-culled renders match compileAsync pipeline keys identically.
-    const bool prepass = !features().stableRows && prepassEnabled();
+    const bool prepass = prepassEnabled();
     // variantOf's inputs that refresh()'s material half does not own (see DepthRowKey).
     const auto depthRowKey = [invariantPosition](const DrawItem& item) {
         DepthRowKey k;
@@ -5627,6 +5627,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             key.push_back(p.viewOffset);
             key.push_back(std::bit_cast<uint64_t>(item.drawRange.start));
             key.push_back(std::bit_cast<uint64_t>(item.drawRange.count));
+            key.push_back(reinterpret_cast<uintptr_t>(p.prepass));
             const auto appendStore = [&](BufferStore* store) {
                 const Handle handle = store
                     ? (syncStores ? geometry_->cache.sync(*store,
@@ -5697,7 +5698,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         retained.destroys = destroys;
         // The same per-draw key word for word, instance counts too: no row, record or indirect count moves. The row
         // clock stands still, so a frame that changes nothing ages no row either.
-        if (!destroyed && retained.ordered && key == retained.planKey && keyRows == retained.planRows) {
+        const bool stale = ++retained.age > MainRows::kHeldFrames && retained.drifted;
+        if (!stale && !destroyed && retained.ordered && key == retained.planKey && keyRows == retained.planRows) {
             out = retained.last;
             key = {retained.generation, reinterpret_cast<uintptr_t>(out.indirect)};
             keyRows = {0};
@@ -5725,6 +5727,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         const auto fill = [&](MainRow& row, const Planned& p) {
             const DrawItem& item = *p.item;
             row.pipeline = p.pipeline;
+            row.prepass = &retained == mainRows_.get() ? p.prepass : nullptr;
+            row.prepassSolid = p.prepassSolid;
             row.vertexGroup = p.vertexGroup ? p.vertexGroup : p.program->groups[0];
             if (row.vertexGroup == nullptr && !p.program->vertex.bindings.empty())
                 throw std::runtime_error("TN_NATIVE_BINDING_NULL: active draw has no vertex bind group");
@@ -5750,6 +5754,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             row.indirect = p.gpuIndirect ? p.gpuIndirect
                 : item.indirect ? geometry_->gpu.buffer(geometry_->cache.resolved(*item.indirect).buffer) : nullptr;
             row.indirectOffset = p.gpuIndirect ? p.gpuIndirectOffset : item.indirectOffset;
+            row.authored = item.indirect && !p.gpuIndirect;
             row.index = nullptr;
             if (item.indices) {
                 const auto indices = geometry_->cache.resolved(*item.indices);
@@ -5783,6 +5788,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             row.instances = item.instanceCount;
             row.seen = retained.frame;
             ++out.draws;
+            out.prepassDraws += draws[k].prepass != nullptr;
             out.triangles += uint64_t{item.instanceCount} * (row.count / 3);
             if (item.boneMatrices) {
                 ++out.skinned.draws;
@@ -5834,10 +5840,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             }
             if (!tail) {
                 const auto before = row->order();
-                row->background = item.background; row->transparent = item.transparent; row->renderOrder = item.renderOrder;
-                row->kind = item.kind; row->side = item.side; row->material = reinterpret_cast<uintptr_t>(item.material);
-                row->positions = reinterpret_cast<uintptr_t>(item.positions); row->indices = reinterpret_cast<uintptr_t>(item.indices);
-                row->id = item.key; row->slot = p.slot;
+                row->background = item.background; row->renderOrder = item.renderOrder; row->slot = p.slot;
                 if (row->order() != before) {
                     changed = true;
                     appended &= fresh && p.slot != 0;
@@ -5847,6 +5850,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             row->seen = retained.frame;
             // three's Info.update, as encode counts a recorded draw
             ++out.draws;
+            out.prepassDraws += draws[k].prepass != nullptr;
             out.triangles += uint64_t{item.instanceCount} * (row->count / 3);
             if (item.boneMatrices) {
                 ++out.skinned.draws;
@@ -5860,12 +5864,13 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         }
         retained.planKey = key;
         retained.planRows = keyRows;
-        // A row out of view keeps its place with no instances, until it ages out or any GPU resource is destroyed.
+        // A row out of view keeps its place with no instances, until it ages out or any GPU resource is destroyed. A draw
+        // with a record that the game fills leaves at once: only that stops it.
         bool moved = false;
         if (!quiet) for (uint32_t i = 0; i < retained.rows.size();) {
             MainRow& row = retained.rows[i];
             if (row.seen == retained.frame) { ++i; continue; }
-            if (destroyed || retained.frame - row.seen > kSlotFrames) {
+            if (destroyed || row.authored || retained.frame - row.seen > kSlotFrames) {
                 const uint64_t gone = row.slot;
                 if (i + 1 != retained.rows.size()) {
                     row = std::move(retained.rows.back());
@@ -5894,34 +5899,48 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         // Rows first seen this frame follow the kept ones, so the kept rows' bundle records nothing (UE 5.8.3 caches a
         // mesh draw command when its primitive is added). A full sort waits until they outgrow a quarter of the rows.
         const std::size_t fresh = retained.rows.size() - rowsBefore;
-        if (changed && appended && retained.ordered && fresh &&
+        if (!stale && changed && appended && retained.ordered && fresh &&
+            (retained.ordered->empty() || !(retained.rows[rowsBefore].order() < retained.ordered->back().order())) &&
             recordedRows + fresh - retained.sorted <= std::max<std::size_t>(8, retained.sorted / 4)) {
             const auto first = retained.source.size();
-            for (uint32_t i = uint32_t(rowsBefore); i < retained.rows.size(); ++i) retained.source.push_back(i);
-            std::sort(retained.source.begin() + std::ptrdiff_t(first), retained.source.end(),
-                      [&](uint32_t a, uint32_t b) { return retained.rows[a].order() < retained.rows[b].order(); });
+            for (uint32_t i = uint32_t(rowsBefore); i < retained.rows.size(); ++i) {  // in plan order already
+                retained.place.push_back(uint32_t(retained.source.size()));
+                retained.source.push_back(i);
+            }
             auto ordered = std::make_shared<std::vector<MainRow>>(*retained.ordered);
             for (std::size_t at = first; at < retained.source.size(); ++at) snapshot(retained.rows[retained.source[at]], *ordered);
             retained.ordered = std::move(ordered);
             out.cause = RecordCount;
-        } else if (changed || !retained.ordered) {
+        } else if (stale || changed || !retained.ordered) {
+            // This frame's depth order, then the rows out of view.
             std::vector<uint32_t>& source = retained.source;
-            source.clear();
-            for (uint32_t i = 0; i < retained.rows.size(); ++i) source.push_back(i);
-            for (uint32_t i = 0; i < retained.loose.size(); ++i) source.push_back(MainRows::kLoose | i);
-            const auto rowOf = [&](uint32_t at) -> const MainRow& {
-                return at & MainRows::kLoose ? retained.loose[at & ~MainRows::kLoose] : retained.rows[at];
-            };
-            std::sort(source.begin(), source.end(), [&](uint32_t a, uint32_t b) { return rowOf(a).order() < rowOf(b).order(); });
+            source.assign(retained.planSource.begin(), retained.planSource.begin() + std::ptrdiff_t(std::min(split, draws.size())));
+            for (uint32_t i = 0; i < retained.rows.size(); ++i)
+                if (retained.rows[i].seen != retained.frame) source.push_back(i);
+            std::stable_sort(source.begin(), source.end(),
+                             [&](uint32_t a, uint32_t b) { return retained.at(a).order() < retained.at(b).order(); });
+            retained.place.assign(retained.rows.size(), 0);
+            for (uint32_t at = 0; at < source.size(); ++at)
+                if (!(source[at] & MainRows::kLoose)) retained.place[source[at]] = at;
+            retained.age = 0;
             auto ordered = std::make_shared<std::vector<MainRow>>();
             ordered->reserve(source.size());
             for (uint32_t at : source) snapshot(retained.at(at), *ordered);
             retained.ordered = std::move(ordered);
             retained.sorted = source.size();
             ++retained.generation;
-            out.cause = retained.ordered->size() != recordedRows ? RecordCount : RecordOther;
+            out.cause = retained.ordered->size() != recordedRows ? RecordCount : changed ? RecordOther : RecordOrder;
         } else {
             out.cause = RecordNone;
+        }
+        if (!quiet || stale) {
+            retained.drifted = false;
+            uint32_t last = 0;
+            for (std::size_t k = 0; k < std::min(split, draws.size()) && !retained.drifted; ++k)
+                if (const uint32_t at = retained.planSource[k]; !(at & MainRows::kLoose)) {
+                    retained.drifted = retained.place[at] < last;
+                    last = retained.place[at];
+                }
         }
         out.rows = retained.ordered;
         // One indirect record per row: count, instances, starting element, then zero base vertex and first instance.
@@ -5958,7 +5977,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         for (auto* rows : {&mainRows_, &auxRows_, &velocityRows_})
             if (!*rows) *rows = std::make_unique<MainRows>();
     job.mainRows = job.auxRows = job.velocityRows = PassRows{};
-    if (features().stablePasses && features().stableRows && !compilation &&
+    if (features().stablePasses && features().stableRows && !compilation && !prepassSplit() &&
         std::all_of(plan.begin(), plan.end(), [](const Planned& p) {
             const DrawItem& i = *p.item;
             return i.transparent || i.background || (i.depthWrite && i.depthTest && i.colorWrite);

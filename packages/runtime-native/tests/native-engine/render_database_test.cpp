@@ -2475,8 +2475,8 @@ void batchOrderOmitsOnlyIneligibleOpaqueDraws() {
     d[4].transparent = d[5].transparent = true;
     d[4].castShadow = true;  // even an unbatchable transparent separates two blend runs
     const auto full = Renderer::sortDraws(d, camera);
-    const auto normal = Renderer::sortDraws(d, camera, false, Renderer::BatchFilter::Standard);
-    const auto pages = Renderer::sortDraws(d, camera, false, Renderer::BatchFilter::Virtual);
+    const auto normal = Renderer::sortDraws(d, camera, Renderer::BatchFilter::Standard);
+    const auto pages = Renderer::sortDraws(d, camera, Renderer::BatchFilter::Virtual);
     CHECK(full.size() == 6 && normal.size() == 5 && pages.size() == 4);
     if (full.size() != 6 || normal.size() != 5 || pages.size() != 4) return;
     CHECK(std::equal(normal.begin(), normal.end(), full.begin() + 1));
@@ -4544,7 +4544,7 @@ void cameraCull() {
     };
     const auto direct = laps(false), stable = laps(true);
     std::size_t differ = 0, covered = 0;
-    uint32_t firstLap = 0, secondLap = 0, directRecorded = 0, batches = 0;
+    uint32_t firstLap = 0, secondLap = 0, directRecorded = 0, batches = 0, prepassDraws = 0;
     for (std::size_t f = 0; f < direct.size(); ++f) {
         CHECK(direct[f].pixels.size() == stable[f].pixels.size() && !direct[f].pixels.empty());
         for (std::size_t p = 0; p + 3 < direct[f].pixels.size() && direct[f].pixels.size() == stable[f].pixels.size(); p += 4) {
@@ -4554,6 +4554,8 @@ void cameraCull() {
             covered += d[p] + d[p + 1] + d[p + 2] > 0;
         }
         CHECK(direct[f].stats.draws == stable[f].stats.draws && direct[f].stats.triangles == stable[f].stats.triangles);
+        CHECK(direct[f].stats.prepassDraws == stable[f].stats.prepassDraws);
+        prepassDraws += stable[f].stats.prepassDraws;
         (f < 16 ? firstLap : secondLap) += stable[f].stats.mainRecorded;
         if (f >= 16) directRecorded += direct[f].stats.mainRecorded;
         batches += uint32_t(stable[f].batches);
@@ -4563,6 +4565,7 @@ void cameraCull() {
     CHECK(covered > 20000 && differ == 0);
     CHECK(directRecorded > 0);
     CHECK(secondLap == 0);
+    CHECK(prepassDraws > 0);  // the kept rows keep the depth prepass
     // With the velocity and normal passes on, they replay their bundles too: the second lap records no aux draw.
     const auto postDirect = laps(false, true), postStable = laps(true, true);
     std::size_t postDiffer = 0;

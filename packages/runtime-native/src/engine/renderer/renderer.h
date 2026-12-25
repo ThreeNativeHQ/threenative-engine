@@ -754,11 +754,9 @@ public:
 
     /** Batch orders preserve the submission order of eligible draws and every transparent separator. */
     enum class BatchFilter { None, Standard, Virtual };
-    /** stateFirst (PRD-754): opaque draws order by program state, not depth, so a camera turn keeps the order and
-     *  the recorded bundle; it holds only when every opaque draw writes depth and colour (then order cannot change
-     *  a pixel but at exactly equal depth), else the frame keeps three's depth order. */
+    /** three's RenderList order: opaque draws front to back, then transparent draws back to front. */
     static std::vector<std::pair<double, const DrawItem*>> sortDraws(std::span<const DrawItem> items,
-                                                                  const CameraState& camera, bool stateFirst = false,
+                                                                  const CameraState& camera,
                                                                   BatchFilter filter = BatchFilter::None);
 
     /**
@@ -960,7 +958,7 @@ public:
         /** PRD-754: the draws the main pass recorded into its bundle this frame (zero while it holds), why its key
          *  moved (RecordCause), and the wall ms spent recording bundles and encoding the shadow passes directly. */
         uint32_t mainRecorded = 0, shadowRecorded = 0;
-        uint32_t mainBundles = 0;  // the bundles made for the main pass's blocks
+        uint32_t mainBundles = 0;  // the bundles made for the main pass
         uint8_t recordCause = 0;
         double recordMs = 0, shadowEncodeMs = 0;
         /** The shadow maps (sun or lamp, not virtual) kept from the last frame because nothing they draw changed: their
@@ -1813,6 +1811,7 @@ private:
     WGPURenderBundle auxTail_ = nullptr, velocityTail_ = nullptr;  // PRD-754: their transparent draws, else null
     std::vector<uint64_t> auxTailKey_, velocityTailKey_;
     std::vector<uint64_t> tailKey_;
+    bool tailMoving_ = false, viewportMoving_ = false;  // their draws changed last frame too: drawn into the pass, not recorded
     std::vector<uint64_t> mainBundleKey_;
     std::vector<uint32_t> mainBundleRows_;
     std::vector<uint64_t> viewportKey_;  // PRD-754: the viewport bundle's draws, recorded beside the main rows
