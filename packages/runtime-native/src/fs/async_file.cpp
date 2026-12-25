@@ -10,6 +10,7 @@
 
 #include "mystral/fs/async_file.h"
 #include "mystral/async/event_loop.h"
+#include <filesystem>
 #include <iostream>
 #include <fstream>
 #include <mutex>
@@ -22,14 +23,34 @@
 #include <SDL3/SDL.h>
 #endif
 
+#if defined(TN_ASYNC_FILE_TEST_HOLD)
+void tnAsyncFileTestHold(const std::string& path);  // the reader contract holds a read here
+#endif
+
 namespace mystral {
 namespace fs {
+
+/**
+ * A FIFO or a device can block in open for ever, and shutdown joins the reading thread. Such a path is
+ * refused before the open. A path that does not exist is left to the open, which names its own error.
+ */
+static bool refusesSpecialFile(const std::string& path, std::string& error) {
+#if defined(TN_ASYNC_FILE_TEST_HOLD)
+    ::tnAsyncFileTestHold(path);
+#endif
+    std::error_code code;
+    const auto status = std::filesystem::status(path, code);
+    if (code || !std::filesystem::exists(status) || std::filesystem::is_regular_file(status)) return false;
+    error = "TN_FILE_NOT_REGULAR: " + path;
+    return true;
+}
 
 /** `[offset, offset + length)` of the file, clamped to its end; a whole file by default. */
 #if defined(__ANDROID__)
 // SDL reads APK assets through AAssetManager and attaches this thread to the JVM itself.
 static bool readFileBytes(const std::string& path, uint64_t offset, uint64_t length,
                           std::vector<uint8_t>& data, std::string& error) {
+    if (refusesSpecialFile(path, error)) return false;
     SDL_IOStream* io = SDL_IOFromFile(path.c_str(), "rb");
     if (!io) {
         error = "Failed to open Android asset: " + path + " - " + SDL_GetError();
@@ -49,6 +70,7 @@ static bool readFileBytes(const std::string& path, uint64_t offset, uint64_t len
 #else
 static bool readFileBytes(const std::string& path, uint64_t offset, uint64_t length,
                           std::vector<uint8_t>& data, std::string& error) {
+    if (refusesSpecialFile(path, error)) return false;
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     if (!file.is_open()) {
         error = "Failed to open file: " + path;
