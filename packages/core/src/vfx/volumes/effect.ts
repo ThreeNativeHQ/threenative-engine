@@ -1,5 +1,13 @@
 // `Ignition` is ported from FireyJS src/fire.js @93a4c30 (MIT, Copyright (c) 2026 Max Liebscher and FireyJS contributors).
-import { Color, type ColorRepresentation, Group } from "three";
+import {
+  type Camera,
+  Color,
+  type ColorRepresentation,
+  Frustum,
+  Group,
+  Matrix4,
+  Sphere,
+} from "three";
 import type { IComputeDriven } from "../../compute-driven.js";
 import { finite, smooth, vector } from "./flow.js";
 
@@ -41,6 +49,10 @@ export function tinted(rgb: Rgb, tint: Color): Rgb {
   return [rgb[0] * tint.r, rgb[1] * tint.g, rgb[2] * tint.b];
 }
 
+const viewProjection = /* @__PURE__ */ new Matrix4();
+const frustum = /* @__PURE__ */ new Frustum();
+const worldBounds = /* @__PURE__ */ new Sphere();
+
 /**
  * One volumetric effect: a `Group` to place in the scene. `ctx.add(effect)` drives it from the game
  * clock. Without `ctx`, call `update(seconds)` each frame. It reads no clock and owns no renderer.
@@ -64,6 +76,9 @@ export abstract class VolumeEffect extends Group implements IComputeDriven {
   #lit = true;
   #time = 0;
   #last: number | undefined;
+  #unseen = false;
+  /** All that `paint` can draw, in the frame of the effect. Without it the effect is always painted. */
+  protected drawBounds: Sphere | undefined;
 
   constructor(name: string, overrides: IVolumeOverrides) {
     super();
@@ -93,17 +108,36 @@ export abstract class VolumeEffect extends Group implements IComputeDriven {
 
   attachRenderer(): void {}
 
+  /**
+   * The loop drives this with the camera of the frame. Outside its view the clock, the heat and the
+   * position go on, and the picture waits for `paint`.
+   */
   process(
     _renderer?: unknown,
-    _camera?: unknown,
+    camera?: Camera,
     _covered?: boolean,
     _view?: undefined,
     simulatedSeconds: number = performance.now() / 1000,
   ): void {
     const previous = this.#last;
     this.#last = simulatedSeconds;
-    if (this.paused || previous === undefined || simulatedSeconds <= previous) return;
-    this.update(this.#time + simulatedSeconds - previous);
+    this.#unseen = camera !== undefined && !this.#inView(camera);
+    if (this.paused || previous === undefined || simulatedSeconds <= previous) {
+      // A paused effect can come into view with an old picture.
+      if (!this.#unseen && !this.#released) this.paint();
+    } else this.update(this.#time + simulatedSeconds - previous);
+    this.#unseen = false;
+  }
+
+  #inView(camera: Camera): boolean {
+    if (this.drawBounds === undefined) return true;
+    if (camera.matrixWorldAutoUpdate) camera.updateMatrixWorld();
+    this.updateWorldMatrix(true, false);
+    viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    frustum.setFromProjectionMatrix(viewProjection, camera.coordinateSystem, camera.reversedDepth);
+    return frustum.intersectsSphere(
+      worldBounds.copy(this.drawBounds).applyMatrix4(this.matrixWorld),
+    );
   }
 
   /** Show the effect at an absolute time in seconds. A smaller time than the last one seeks back. */
@@ -111,6 +145,7 @@ export abstract class VolumeEffect extends Group implements IComputeDriven {
     if (this.#released) return this;
     this.#time = finite(seconds, "time", 0);
     this.advance(this.#time / this.#lifetime);
+    if (!this.#unseen) this.paint();
     return this;
   }
 
@@ -151,7 +186,10 @@ export abstract class VolumeEffect extends Group implements IComputeDriven {
     this.dispose();
   }
 
+  /** Move the state to a time. It runs each frame, so leave work that only a viewer needs to `paint`. */
   protected abstract advance(seconds: number): void;
+  /** Bring the picture up to the state. It does nothing when the picture is current. */
+  protected paint(): void {}
   protected abstract switched(lit: boolean, seconds: number): void;
   protected abstract restart(): void;
   protected abstract release(): void;

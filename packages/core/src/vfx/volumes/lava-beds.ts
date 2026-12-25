@@ -59,9 +59,13 @@ export abstract class LavaBed {
   move(t: number): void {
     if (t === this.#moved) return;
     this.#moved = t;
+    this.pulse(t);
     this.deform(t);
     this.position.needsUpdate = this.data.needsUpdate = true;
   }
+
+  /** Move the vents and the jets alone. */
+  pulse(_t: number): void {}
 
   /** Height and flow distance on the triangle under a point, or the analytic bed outside the grid. */
   sample(x: number, z: number, out: IBedPoint): IBedPoint {
@@ -223,7 +227,7 @@ export class PoolBed extends LavaBed {
     return 1 - smooth(0.007, 1.28, shade);
   }
 
-  protected deform(t: number): void {
+  override pulse(t: number): void {
     let pressure = 0;
     for (const [i, vent] of this.vents.entries()) {
       const u = (t * vent.rate + vent.offset) % 1;
@@ -236,6 +240,9 @@ export class PoolBed extends LavaBed {
         0.186 * vent.crest + 0.814 * smooth(0.389, 0.489, u) * (1 - smooth(0.493, 0.637, u));
     }
     this.jets.w = pressure;
+  }
+
+  protected deform(t: number): void {
     const { rest, band, scale, stride } = this;
     const p = this.position.array;
     for (const k of this.#active)
