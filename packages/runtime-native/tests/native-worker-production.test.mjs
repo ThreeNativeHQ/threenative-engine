@@ -460,6 +460,7 @@ test("should prove the registry contract against real worker threads", () => {
     "terminateStopsCallbacks",
     "shutdownJoinsEveryWorker",
     "registryReopensForASecondRuntime",
+    "handleCountStaysFlat",
   ];
   // Each marker is emitted whole and ends its line, even with worker threads logging at once. A
   // worker thread may still have written its own "[Worker N" prefix before it on that line.

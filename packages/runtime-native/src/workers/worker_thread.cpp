@@ -36,6 +36,7 @@ WorkerThread::WaitStats WorkerThread::waitStats() const {
     stats.loopEvals = loopEvals_.load();
     stats.idleWaits = idleWaits_.load();
     stats.idleWakes = idleWakes_.load();
+    stats.outstandingHandles = outstandingHandles_.load();
     return stats;
 }
 
@@ -582,6 +583,7 @@ globalThis.console = {
     // Main worker loop
     while (!terminated_.load()) {
         loopEvals_.fetch_add(1, std::memory_order_relaxed);
+        engine->beginFrame();
 
         // Process messages via JS
         auto processResult = engine->evalScriptWithResult("__processMessages()", "worker-loop.js");
@@ -595,6 +597,10 @@ globalThis.console = {
         }
 
         engine->processMicrotasks();
+        // One turn is one frame: release the handles the turn made, or every received message
+        // (object, type and JSON text) stays for the life of the worker.
+        engine->clearFrameHandles();
+        outstandingHandles_.store(engine->outstandingHandleCount(), std::memory_order_relaxed);
 
         idleWaits_.fetch_add(1, std::memory_order_relaxed);
         if (engine->supportsBlockingTaskWait()) {

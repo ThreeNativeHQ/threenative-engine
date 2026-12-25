@@ -116,6 +116,7 @@ public:
         uint64_t loopEvals = 0;  // times the main loop evaluated __processMessages()
         uint64_t idleWaits = 0;  // times the loop entered a blocking wait on inCondition_
         uint64_t idleWakes = 0;  // times a blocking wait returned because the predicate held
+        uint64_t outstandingHandles = 0;  // engine handles still held after the last turn
     };
 
     /**
@@ -149,6 +150,7 @@ private:
     std::atomic<uint64_t> loopEvals_{0};
     std::atomic<uint64_t> idleWaits_{0};
     std::atomic<uint64_t> idleWakes_{0};
+    std::atomic<uint64_t> outstandingHandles_{0};
 
     void threadMain();
     void processMessages(void* engine);  // void* is js::Engine*

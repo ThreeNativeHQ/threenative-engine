@@ -348,6 +348,43 @@ int main() {
     }
     std::cout << "WORKER_CONTRACT registryReopensForASecondRuntime PASS" << std::endl;
 
+    second.reset();
+
+    // Every message a worker receives makes engine handles (the object, its type, its JSON text).
+    // The loop must release them each turn, or the worker keeps the text of every message.
+    {
+        mystral::workers::WorkerThread worker(
+            900, "self.onmessage = (event) => { postMessage({ n: event.data.length }); };");
+        worker.start();
+        const std::string json = "\"" + std::string(64 * 1024, 'x') + "\"";
+        const auto roundTrips = [&](int count) {
+            for (int i = 0; i < count; ++i) {
+                worker.postMessage(std::vector<uint8_t>(json.begin(), json.end()));
+            }
+            const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+            int replies = 0;
+            while (replies < count && std::chrono::steady_clock::now() < limit) {
+                if (worker.hasMessages()) {
+                    worker.popMessage();
+                    ++replies;
+                } else {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+            }
+            // The reply is posted inside the turn; give the turn time to end.
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            return replies == count;
+        };
+        const bool warm = roundTrips(1);
+        const auto before = worker.waitStats().outstandingHandles;
+        const bool all = roundTrips(200);
+        const auto after = worker.waitStats().outstandingHandles;
+        const bool flat = warm && all && after <= before;
+        std::cout << "[worker-handles] before=" << before << " after=" << after << std::endl;
+        std::cout << "WORKER_CONTRACT handleCountStaysFlat " << (flat ? "PASS" : "FAIL") << std::endl;
+        if (!flat) return 1;
+    }
+
     std::cout << "[worker-production] every worker contract held" << std::endl;
     return 0;
 }
