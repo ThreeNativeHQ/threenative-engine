@@ -8,7 +8,7 @@ const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf
 test("the per-second thread sweep does not run on the game thread", () => {
   const main = read("src/platform/android_main.cpp");
   const frame = main.slice(main.indexOf("void noteGameFrameWork("), main.indexOf("void noteGameFrameWaitEnded("));
-  assert.match(frame, /std::thread\(sweep\)\.detach\(\);/u);
+  assert.match(frame, /std::async\(std::launch::async, sweep\)/u);
   assert.doesNotMatch(frame, /\bsweep\(\);/u);
 });
 

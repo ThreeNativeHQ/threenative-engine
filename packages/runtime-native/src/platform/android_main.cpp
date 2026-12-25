@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <thread>
+#include <future>
 #include <chrono>
 #include <climits>
 #include <cerrno>
@@ -110,6 +111,7 @@ struct GameThreadPriority {
     std::chrono::steady_clock::time_point lastEnd{}, lastSweep{};
 };
 GameThreadPriority g_priority;
+std::future<void> g_sweep;  // the one sweep in flight; it owns its thread
 
 int niceOf(int tid) {
     errno = 0;
@@ -201,10 +203,17 @@ void noteGameFrameWork(int64_t targetNs) {
             g_priority.report(g_priority.session, std::chrono::duration_cast<std::chrono::nanoseconds>(now - g_priority.lastEnd).count());
     }
     // The sweep reads /proc for every thread, about half a millisecond on a desktop: off this thread.
-    if (now - g_priority.lastSweep >= std::chrono::seconds(1)) {
+    // A sweep still running is left to end: two would race on `g_priority.reported`.
+    if (now - g_priority.lastSweep >= std::chrono::seconds(1) &&
+        (!g_sweep.valid() || g_sweep.wait_for(std::chrono::seconds(0)) == std::future_status::ready)) {
         g_priority.lastSweep = now;
-        std::thread(sweep).detach();
+        g_sweep = std::async(std::launch::async, sweep);
     }
+}
+
+/** At teardown, on the game thread: the sweep in flight ends before the runtime does. */
+void stopGameThreadPriority() {
+    if (g_sweep.valid()) g_sweep.wait();
 }
 
 /** From the presentation pacing: the wait for the next present ended; the next frame's work starts now. */
@@ -440,6 +449,7 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int argc, char* a
     mystral::platform::startGameThreadPriority(gamePriority);
     runtime->run();
     LOGI("run() returned");
+    mystral::platform::stopGameThreadPriority();
 
     LOGI("Main loop exited");
     return 0;
