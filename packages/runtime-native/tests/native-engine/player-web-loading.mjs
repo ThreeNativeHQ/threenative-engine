@@ -143,7 +143,8 @@ if (!loaded.stdout.includes("NO_GLTF")) {
 
 // Models decode off the game thread (X017): timers keep their pace while three big models load, and the
 // models are the ones that were asked for, made in the order of the calls.
-const side = 1500, count = side * side;  // 81 MB in each model
+const side = 1500;
+const count = side * side;  // 81 MB in each model
 const values = new Float32Array(count * 9);
 for (let i = 0; i < values.length; i++) values[i] = (i % 1013) / 1013;
 const heavy = (name) => Buffer.from(JSON.stringify({
