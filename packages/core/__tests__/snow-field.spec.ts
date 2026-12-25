@@ -613,3 +613,43 @@ describe("SnowField validation", () => {
     expect(snow.memoryBytes).toBe(cells * 5 * Float32Array.BYTES_PER_ELEMENT);
   });
 });
+
+describe("SnowField recovery windows", () => {
+  it("rewrites two distant tracks as two windows, with the same surface", () => {
+    const build = (): SnowField => {
+      const field = new Heightfield({
+        columns: 101,
+        depth: 50,
+        heights: new Float32Array(101 * 101),
+        origin: { x: 0, z: 0 },
+        rows: 101,
+        width: 50,
+      });
+      const snow = new SnowField({ field });
+      for (const corner of [-18, 18])
+        snow.stamp({
+          area: 0.07,
+          footprint: snowDiscFootprint(0.6),
+          load: 800,
+          x: corner,
+          z: corner,
+        });
+      snow.takeDirtyRegions();
+      return snow;
+    };
+    const snow = build();
+    const version = snow.version;
+    snow.recover(1 / 60, 0.5, 0.4);
+    expect(snow.version).toBe(version + 1);
+    const windows = snow.takeDirtyRegions();
+    expect(windows).toHaveLength(2);
+    const written = windows.reduce((sum, window) => sum + window.columns * window.rows, 0);
+    expect(written).toBeLessThan(400);
+    // Every sample equals a full rewrite: the cells between the windows never changed.
+    const recovered = snow.field.heights;
+    const rewritten = build();
+    rewritten.recover(1 / 60, 0.5, 0.4);
+    rewritten.setDepth(rewritten.depth);
+    expect(recovered).toEqual(rewritten.field.heights);
+  });
+});
