@@ -251,10 +251,23 @@ export function workspacePackageSourceFlag(name: string): string {
   );
 }
 
-function buildWorkspacePackages(repo: string): void {
+// Keep peer and dev edges from workspaceBuildOrder even when pnpm would not link them.
+export function workspaceBuildBatches(repo: string): string[][] {
+  const levels = new Map<string, number>();
+  const batches: string[][] = [];
   for (const item of workspaceBuildOrder(repo)) {
-    if (item.scripts.build === undefined || item.scripts.build.trim().length === 0) continue;
-    execFileSync("pnpm", ["--filter", item.name, "run", "build"], {
+    const level = Math.max(0, ...item.dependencies.map((name) => (levels.get(name) ?? -1) + 1));
+    levels.set(item.name, level);
+    batches[level] ??= [];
+    if (item.scripts.build?.trim()) batches[level].push(item.name);
+  }
+  return batches.filter((batch) => batch.length > 0);
+}
+
+function buildWorkspacePackages(repo: string): void {
+  for (const batch of workspaceBuildBatches(repo)) {
+    const filters = batch.flatMap((name) => ["--filter", name]);
+    execFileSync("pnpm", [...filters, "--workspace-concurrency=2", "run", "build"], {
       cwd: repo,
       stdio: "inherit",
     });
