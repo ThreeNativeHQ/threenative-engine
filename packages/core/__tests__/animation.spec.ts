@@ -989,7 +989,8 @@ describe("AnimationPlayer stride sync on in-place clips", () => {
       expect(player.stride.clipGroundSpeed).toBeCloseTo(1, 1);
       // The world matrices come from each node's own transform: no engine world read per node per
       // sample (65 each before), and one world update, the restore, instead of one per sample (66).
-      for (const copy of copies) expect(copy).not.toHaveBeenCalled();
+      // One read of the owner's scale keys the shared measure; none depends on nodes or samples.
+      expect(copies.flatMap((copy) => copy.mock.calls)).toHaveLength(1);
       expect(worldUpdates).toHaveBeenCalledTimes(1);
       for (const clone of clones) expect(clone).not.toHaveBeenCalled();
       for (const { object, position, quaternion, scale, values } of originals) {
@@ -1001,6 +1002,48 @@ describe("AnimationPlayer stride sync on in-place clips", () => {
     } finally {
       for (const clone of clones) clone.mockRestore();
     }
+  });
+
+  describe("standalone stride sharing", () => {
+    const rig = (footZ = 0.1) => {
+      const root = new Group();
+      const foot = new Bone();
+      foot.name = "Foot";
+      foot.position.set(0.2, 0.4, footZ);
+      root.add(foot);
+      return root;
+    };
+    const measure = (root: Group, clip: AnimationClip): number => {
+      const player = new AnimationPlayer({ root, clips: [clip] });
+      player.play("walk");
+      return player.stride.clipGroundSpeed;
+    };
+
+    it("samples a clip once for players whose rigs give the sample the same inputs", () => {
+      const clip = plantedWalk();
+      clip.tracks.push(
+        new QuaternionKeyframeTrack("Foot.quaternion", [0, 1], [0, 0, 0, 1, 0, 0, 0, 1]),
+      );
+      const sample = vi.spyOn(AnimationMixer.prototype, "setTime");
+      const first = measure(rig(), clip);
+      const sampled = sample.mock.calls.length;
+      expect(sampled).toBeGreaterThan(0);
+      expect(measure(rig(), clip)).toBe(first);
+      expect(sample.mock.calls.length).toBe(sampled);
+      // A rig with another rest pose, another scale or an edited clip samples again.
+      const moved = rig();
+      moved.add(Object.assign(new Group(), { name: "Prop" }));
+      measure(moved, clip);
+      expect(sample.mock.calls.length).toBe(sampled * 2);
+      const scaled = rig();
+      scaled.scale.setScalar(2);
+      measure(scaled, clip);
+      expect(sample.mock.calls.length).toBe(sampled * 3);
+      (clip.tracks[0] as VectorKeyframeTrack).values[3] += 0.5;
+      measure(rig(), clip);
+      expect(sample.mock.calls.length).toBe(sampled * 4);
+      sample.mockRestore();
+    });
   });
 
   it("keeps the engine's world read for a rig with a hand-set matrix, and both reads agree exactly", () => {

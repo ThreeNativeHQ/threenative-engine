@@ -1,4 +1,4 @@
-import type { AnimationClip, Object3D } from "three";
+import type { AnimationClip, Box3, Object3D } from "three";
 import { localTrs } from "./engine-hooks.js";
 
 /**
@@ -136,52 +136,93 @@ function bindingSignature(source: Object3D, clip: AnimationClip): string | undef
   return signatureOf(hash);
 }
 
+/** The last hash of each clip, with the values it was taken from. */
+const clipHashes = new WeakMap<
+  AnimationClip,
+  { hash: number; head: string; values: ArrayLike<number>[] }
+>();
+
+function sameValues(a: ArrayLike<number>, b: ArrayLike<number>): boolean {
+  if (a.length !== b.length) return false;
+  for (let index = 0; index < a.length; index += 1)
+    if (!Object.is(a[index], b[index])) return false;
+  return true;
+}
+
 /**
- * The stride sample starts from the rig's current pose and overwrites only the nodes the clip
- * drives, so sharing requires full coverage; then only the clip's content matters. Duration and
- * values are hashed, not the track object, so an in-place edit is a different signature.
+ * A clip's content: name, duration, track names and values. The hash is kept per clip object and
+ * checked against a copy of the values, so an in-place edit is a different hash and an unchanged
+ * clip costs one compare for each value instead of one hash step.
  */
-function strideSignature(source: Object3D, clip: AnimationClip): string | undefined {
-  if (!drivesEveryBone(source, clip)) return undefined;
-  let hash = FNV_OFFSET;
-  hash = hashString(hash, clip.name);
-  hash = hashFloat(hash, clip.duration);
-  const driven = new Set<string>();
+function clipHash(clip: AnimationClip): number {
+  const head = JSON.stringify([clip.name, clip.duration, clip.tracks.map((track) => track.name)]);
+  const known = clipHashes.get(clip);
+  if (
+    known !== undefined &&
+    known.head === head &&
+    clip.tracks.every((track, index) =>
+      sameValues(track.values, known.values[index] as ArrayLike<number>),
+    )
+  )
+    return known.hash;
+  let hash = hashString(FNV_OFFSET, head);
   for (const track of clip.tracks) {
-    const node = ordinaryTrackNode(track.name);
-    if (node !== undefined) driven.add(node);
-    hash = hashString(hash, track.name);
     const values = track.values;
     hash = hashFloat(hash, values.length);
     for (let index = 0; index < values.length; index += 1) {
       hash = hashFloat(hash, values[index] ?? 0);
     }
   }
-  // An untracked mesh or prop starts from the pose its clone arrived with, so its local transform
-  // is an input the sampled result depends on. Hashing it makes a mutated prop a miss. The rig
-  // root's own transform is left out: translation, yaw and uniform scale are normalized out and
-  // checked separately by `uniformYawScale`.
+  const values = clip.tracks.map((track) => track.values.slice());
+  clipHashes.set(clip, { hash, head, values });
+  return hash;
+}
+
+function hashAll(hash: number, values: ArrayLike<number>): number {
+  let result = hash;
+  for (let index = 0; index < values.length; index += 1)
+    result = hashFloat(result, values[index] ?? 0);
+  return result;
+}
+
+/** What one node gives the sample besides its driven tracks: its box and its undriven pose. */
+function hashStrideNode(hash: number, object: Object3D, driven: ReadonlySet<string>): number {
+  let result = hashString(hash, object.name);
+  const box = (object as { geometry?: { boundingBox?: Box3 | null; computeBoundingBox(): void } })
+    .geometry;
+  if (box !== undefined && (object as { isSkinnedMesh?: boolean }).isSkinnedMesh !== true) {
+    if (box.boundingBox === null) box.computeBoundingBox();
+    const { min, max } = box.boundingBox as Box3;
+    result = hashAll(result, [min.x, min.y, min.z, max.x, max.y, max.z]);
+  }
+  if (object.matrixAutoUpdate === false) return hashAll(result, object.matrix.elements);
+  const { position: p, quaternion: q, scale: s } = object;
+  if (!driven.has(`${object.name}.position`)) result = hashAll(result, [p.x, p.y, p.z]);
+  if (!driven.has(`${object.name}.quaternion`)) result = hashAll(result, [q.x, q.y, q.z, q.w]);
+  if (!driven.has(`${object.name}.scale`)) result = hashAll(result, [s.x, s.y, s.z]);
+  return result;
+}
+
+/**
+ * The stride sample starts from the rig's current pose and overwrites only what the clip drives, so
+ * the signature is the clip's content plus everything else the sample reads: the hierarchy, each
+ * node's box and each undriven property. It is complete across source rigs, so players that share
+ * a clip object share its measure.
+ */
+function strideSignature(source: Object3D, clip: AnimationClip): string | undefined {
+  if (!drivesEveryBone(source, clip)) return undefined;
+  const driven = new Set(clip.tracks.map((track) => track.name));
+  let hash = hashFloat(FNV_OFFSET, clipHash(clip));
+  const order = new Map<Object3D, number>([[source, 0]]);
   source.traverse((object) => {
     if (object === source) return;
-    if ((object as { isBone?: boolean }).isBone === true) return;
-    if (object.name.length > 0 && driven.has(object.name)) return;
-    hash = hashString(hash, object.name);
-    const trs = localTrs(object);
-    if (trs !== undefined) {
-      for (let i = 0; i < 10; i += 1) hash = hashFloat(hash, trs[i] ?? 0);
-      return;
-    }
-    hash = hashFloat(hash, object.position.x);
-    hash = hashFloat(hash, object.position.y);
-    hash = hashFloat(hash, object.position.z);
-    hash = hashFloat(hash, object.quaternion.x);
-    hash = hashFloat(hash, object.quaternion.y);
-    hash = hashFloat(hash, object.quaternion.z);
-    hash = hashFloat(hash, object.quaternion.w);
-    hash = hashFloat(hash, object.scale.x);
-    hash = hashFloat(hash, object.scale.y);
-    hash = hashFloat(hash, object.scale.z);
+    order.set(object, order.size);
+    hash = hashFloat(hash, order.get(object.parent as Object3D) ?? -1);
+    hash = hashStrideNode(hash, object, driven);
   });
+  // Translation and yaw are normalized out; the root's own scale and tilt are not.
+  const { quaternion: q, scale: s } = source;
+  hash = hashAll(hash, [q.x, q.z, s.x, s.y, s.z]);
   return signatureOf(hash);
 }
 

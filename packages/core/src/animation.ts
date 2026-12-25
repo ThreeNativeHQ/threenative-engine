@@ -35,7 +35,7 @@ import {
   trackAnimationRate,
   untrackAnimationRate,
 } from "./render-camera-cull.js";
-import { type ISharedStride, type RigPreparation, uniformYawScale } from "./rig-preparation.js";
+import { type ISharedStride, RigPreparation, uniformYawScale } from "./rig-preparation.js";
 
 export interface IAnimationPlayerOptions {
   readonly clips: readonly AnimationClip[];
@@ -43,7 +43,8 @@ export interface IAnimationPlayerOptions {
   readonly requiredClips?: readonly string[] | Readonly<Record<string, string>>;
   /**
    * Shared preparation for clones of one source rig. Set by `SkeletalMesh3D`; a standalone
-   * player leaves it undefined and keeps the per-instance binding audit and stride sample.
+   * player leaves it undefined, keeps the per-instance binding audit and shares stride measures
+   * with every other standalone player of the same clip object.
    */
   readonly preparation?: RigPreparation;
   /**
@@ -403,6 +404,9 @@ function tracksTargetRoot(root: Object3D, clip: AnimationClip): boolean {
   }
   return false;
 }
+
+/** Stride measures of players built without a source rig's preparation. */
+const standaloneStrides = new RigPreparation();
 
 function footPlantSpeed(root: Object3D, clip: AnimationClip): number {
   const objects: Object3D[] = [];
@@ -933,19 +937,25 @@ export class AnimationPlayer {
    * translation, so a tilted, mirrored or non-uniformly scaled instance keeps its own sample.
    */
   #sharedStride(clip: AnimationClip): ISharedStride | undefined {
-    if (this.#preparation === undefined) return undefined;
-    if (this.#uniformWorldScale() === undefined) return undefined;
-    return this.#preparation.stride(this.mixer.getRoot() as Object3D, clip);
+    const shared = (this.#preparation ?? standaloneStrides).stride(
+      this.mixer.getRoot() as Object3D,
+      clip,
+    );
+    // The world read comes after the lookup: a miss owes the engine nothing.
+    return shared !== undefined && this.#uniformWorldScale() !== undefined ? shared : undefined;
   }
 
   #rememberSharedStride(clip: AnimationClip, measured: IClipStride): void {
-    if (this.#preparation === undefined) return;
     const scale = this.#uniformWorldScale();
     if (scale === undefined) return;
-    this.#preparation.rememberStride(this.mixer.getRoot() as Object3D, clip, {
-      groundSpeed: measured.groundSpeed / scale,
-      inPlace: measured.inPlace,
-    });
+    (this.#preparation ?? standaloneStrides).rememberStride(
+      this.mixer.getRoot() as Object3D,
+      clip,
+      {
+        groundSpeed: measured.groundSpeed / scale,
+        inPlace: measured.inPlace,
+      },
+    );
   }
 
   #uniformWorldScale(): number | undefined {
