@@ -41,11 +41,19 @@ export function uploadRanges(attribute: object): readonly IRange[] {
   return ranges as IRange[];
 }
 
-// What was added since a clear, right until the next draw: the usual clear, add and `needsUpdate` of a
+// What was added since a clear, right until the next upload: the usual clear, add and `needsUpdate` of a
 // frame then reads no JSON back from the engine.
 const known = new WeakMap<object, { at: number; ranges: IRange[] }>();
 /** Attributes cleared through the facade with nothing added since. */
 const emptied = new WeakSet<object>();
+
+/** Uploads so far. Each one makes the engine clear the ranges it sent. */
+let uploads = 0;
+
+/** Called where the engine uploads: before a draw, and when a storage read runs the queued kernels. */
+export function noteUpload(): void {
+  uploads += 1;
+}
 
 /** An engine call changed the attribute's ranges behind the facade: the next reader asks the engine. */
 export function forgetUploadRanges(attribute: object): void {
@@ -53,8 +61,7 @@ export function forgetUploadRanges(attribute: object): void {
   emptied.delete(attribute);
 }
 
-/** `draws` counts the draws so far: a draw is what makes the engine clear the ranges it uploaded. */
-export function withUpdateRanges(prototype: object, draws?: () => number): void {
+export function withUpdateRanges(prototype: object): void {
   const read = Object.getOwnPropertyDescriptor(prototype, "updateRanges")?.get;
   const proto = prototype as {
     addUpdateRange?: (start: number, count: number) => unknown;
@@ -65,12 +72,14 @@ export function withUpdateRanges(prototype: object, draws?: () => number): void 
   if (read === undefined || engineClear === undefined || engineAdd === undefined) return;
   const clear = function (this: object): unknown {
     const result = engineClear.call(this);
-    if (draws !== undefined) known.set(this, { at: draws(), ranges: [] });
+    known.set(this, { at: uploads, ranges: [] });
     return result;
   };
   const add = function (this: object, start: number, count: number): unknown {
     const result = engineAdd.call(this, start, count);
-    known.get(this)?.ranges.push({ start, count });
+    const held = known.get(this);
+    if (held?.at === uploads) held.ranges.push({ start, count });
+    else known.delete(this);
     return result;
   };
   const proxies = new WeakMap<object, IRange[]>();
@@ -90,7 +99,7 @@ export function withUpdateRanges(prototype: object, draws?: () => number): void 
     value(this: object): string | readonly IRange[] {
       if (emptied.has(this)) return "[]";
       const held = known.get(this);
-      if (held !== undefined && held.at === draws?.()) return held.ranges;
+      if (held !== undefined && held.at === uploads) return held.ranges;
       return String(read.call(this));
     },
   });

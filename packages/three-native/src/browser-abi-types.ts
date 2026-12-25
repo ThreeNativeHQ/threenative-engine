@@ -7,6 +7,7 @@ import type { TypedArray } from "./browser-marshal.js";
 import type { ITslRuntime, TslArgValue } from "./browser-tsl.js";
 import type { DebugTelemetry } from "./debug-telemetry.js";
 import { decodePicture } from "./decode-picture.js";
+import { noteUpload } from "./update-ranges.js";
 
 /** A ref with its handle words kept (see `createWasmRuntime`): type | context << 16, index, generation. */
 export interface IPackedRef extends IEngineRef {
@@ -712,6 +713,7 @@ export function tslOf(
           return readStorage(pointer);
         });
         if (id === 0) throw new Error(abi.UTF8ToString(webError()));
+        noteUpload();
         computeFlush();
         for (;;) {
           poll();
