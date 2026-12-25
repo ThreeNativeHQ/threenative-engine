@@ -72,6 +72,33 @@ function records(buffer) {
 }
 
 describe("packed frame op stream", () => {
+  it("gives a load-sized recording buffer back once frames are small again", () => {
+    const { device, queue, drain } = harness();
+    const buffer = device.createBuffer({ size: 16, usage: 8 });
+    const small = new Uint32Array(4);
+    const frame = (data) => {
+      queue.writeBuffer(buffer, 0, data);
+      return drain().byteLength;
+    };
+    drain();
+    const loaded = frame(new Uint8Array(8 << 20));
+    expect(loaded).toBeGreaterThanOrEqual(8 << 20);
+    let kept = loaded;
+    for (let index = 0; index < 62; index += 1) kept = frame(small);
+    expect(kept).toBeLessThanOrEqual(2 << 20);
+  });
+
+  it("sizes the unfinished tail of a split frame to the tail, not to the whole arena", () => {
+    const { device, queue, drain } = harness();
+    const buffer = device.createBuffer({ size: 16, usage: 8 });
+    drain();
+    queue.writeBuffer(buffer, 0, new Uint8Array(8 << 20));
+    const encoder = device.createCommandEncoder();
+    const head = drain(true);
+    expect(head.byteLength).toBeGreaterThanOrEqual(8 << 20);
+    queue.submit([encoder.finish()]);
+    expect(drain().byteLength).toBeLessThanOrEqual(2 << 20);
+  });
   it("eagerly snapshots a Canvas2D source before later drawing changes its pixels", () => {
     const { queue, drain } = harness();
     const pixels = new Uint8ClampedArray([19, 39, 28, 255, 230, 217, 183, 255]);

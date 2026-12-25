@@ -73,6 +73,11 @@
   // The arena starts behind a header either way: a v2 packet's 16 bytes, or the 24 a v3 packet needs
   // so a frame that cannot be patched can be handed over as a capture without copying it.
   let headerBytes = planMode ? 24 : 16;
+  // A load grows the arena to hold its textures. It is given back after this many frames that each
+  // used less than a quarter of it, so a game that streams large frames does not reallocate.
+  const kKeepArenaBytes = 4 << 20;
+  const kSmallFramesBeforeShrink = 60;
+  let smallFrames = 0;
   let storage = new ArrayBuffer(headerBytes + (1 << 20));
   let view = new DataView(storage);
   let arenaBytes = new Uint8Array(storage);
@@ -148,7 +153,7 @@
   };
   const raw = (v) => {
     ensure(v.byteLength + 7);
-    new Uint8Array(storage, cursor, v.byteLength).set(v);
+    arenaBytes.set(v, cursor);
     cursor += v.byteLength;
     while (cursor & 7) view.setUint8(cursor++, 0);
   };
@@ -1241,6 +1246,17 @@
         }
       }
     }
+    if (storage.byteLength > kKeepArenaBytes && cursor < storage.byteLength / 4) {
+      smallFrames += 1;
+      if (smallFrames >= kSmallFramesBeforeShrink) {
+        // The returned packet may be this buffer; a new one leaves its bytes where they are.
+        useArena(new ArrayBuffer(headerBytes + (1 << 20)));
+        spare = null;
+        smallFrames = 0;
+      }
+    } else {
+      smallFrames = 0;
+    }
     resetFrame();
     if (frameScopedIds) {
       frameSerial += 1;
@@ -1357,7 +1373,7 @@
       // The host reads `frame` after this returns, so the bytes it was handed must not move: the
       // still-recording tail continues in a buffer of its own.
       const tail = new Uint8Array(storage, end, cursor - end);
-      const next = new ArrayBuffer(storage.byteLength);
+      const next = new ArrayBuffer(Math.max(headerBytes + (1 << 20), 16 + tail.byteLength));
       new Uint8Array(next, 16, tail.byteLength).set(tail);
       useArena(next);
       cursor = 16 + tail.byteLength;
