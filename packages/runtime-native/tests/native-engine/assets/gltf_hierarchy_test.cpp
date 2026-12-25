@@ -688,10 +688,15 @@ int main() {
         // drops objects. A ThreadSanitizer build of this test reports state that the two share.
         gltf::LoadResult loaded;
         std::atomic<bool> done{false};
-        std::thread loader([&] {
+        const auto load = [&] {
             loaded = gltf::load(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()));
             done = true;
-        });
+        };
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+        load();  // a web build without `-pthread` cannot start a thread
+#else
+        std::thread loader(load);
+#endif
         do {
             const auto root = std::make_shared<Scene>();
             const auto mesh = std::make_shared<Mesh>();
@@ -702,7 +707,9 @@ int main() {
             root->updateMatrixWorld(true);
             root->remove(*mesh);
         } while (!done);
+#if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
         loader.join();
+#endif
         ++files;
         if (!loaded.error.empty() || !loaded.scene) {
             std::printf("  %s: %s\n", file.c_str(), loaded.error.c_str());
