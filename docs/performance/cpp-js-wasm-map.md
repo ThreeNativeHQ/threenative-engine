@@ -1,6 +1,6 @@
 # C++ / JS↔Wasm optimization map
 
-Updated: 2026-12-24 21:07 -07:00. Audit base: `c8a7d69bd6`. Sole editor: the C++ bridge manager (`w4W:p1`).
+Updated: 2026-12-24 22:00 -07:00. Audit base: `c8a7d69bd6`. Sole editor: the C++ bridge manager (`w4W:p1`).
 
 **Goal:** profile and map first, then implement worthwhile quick wins, test, get an independent review, measure, repeat. Fewer JS lines or bridge calls are not acceptance. The Three.js API and the browser and native behavior stay intact.
 
@@ -17,10 +17,13 @@ Updated: 2026-12-24 21:07 -07:00. Audit base: `c8a7d69bd6`. Sole editor: the C++
 | O3 | `posedBounds` uses the C++ envelope build | **independently reviewed**, web gate open | Manager, review by Astra | first quick win / low | `audit/cpp-bridge-opportunities`, `5ce51f1311`, no PR |
 | A1 | A silent voice costs a bridge read each frame | **independently reviewed**, web timing open | Manager, review by Astra | quick win / low | `perf/idle-voices`, `114102b585`, no PR |
 | L1 | Asset memo hashes 12 MB by 32-bit word, not by byte | **independently reviewed**, measured in 2 built kits | Manager, review by Astra | quick win / low | `perf/memo-one-hash`, `b19c497b27`, no PR |
-| K1 | Shooter kit: the fixed town is marked static | **measured, test and visual gates open**, not committed | Manager | highest gain so far / low | `perf/shooter-static-town`, no PR |
-| S1 | A frozen root stays in memory after its scene or world block is gone (X057) | **in progress**: version 1 rejected in review, version 2 in test | Manager, review by Astra | needed before K1 / medium | `fix/static-root-release`, not committed, no PR |
-| X089 | The mesh pool keeps the geometry of released models | **in progress**, test passes, waits for review | Manager | leak / one line | same branch as S1 |
-| K | Keyframe tracks: a lost clip repair, copies read for each key (X039), rig bounds (X052) | **tests passing**, in review | Manager, review by Astra | quick win / low | `fix/keyframe-track-copies`, not committed, no PR |
+| K1 | Shooter kit: the fixed town is marked static | **ready for integration**, after S1 | Manager, review by Astra | highest gain so far / low | `perf/shooter-static-town`, `e68e7268d1`, no PR |
+| S1 | A frozen root stays in memory after its scene, world block or draw is gone (X057) | **ready for integration** | Manager, review by Astra | needed before K1 / medium | `fix/static-root-release`, `57b5b3d345`, no PR |
+| D1 | `dispose()` of an instanced mesh, a batched mesh or a light fires no event on native | **ready for integration** | Manager, review by Astra | bug / low | same branch, `a11cf9fd74`, no PR |
+| X089 | The mesh pool keeps the geometry of released models | **ready for integration** | Manager, review by Astra | leak / one line | same branch, `527c387c97`, no PR |
+| K | Keyframe tracks: a lost clip repair, copies read for each key (X039), rig bounds (X052) | **ready for integration** | Manager, review by Astra | quick win / low | `fix/keyframe-track-copies`, `d54be65037`, `76b6f0feda`, no PR |
+| X093, X095 | The renderer keeps textures of disposed node materials, and temporal AA keeps two matrices for each object ever drawn | **in progress**: X095 test passes, X093 browser probe waits for the laptop | Manager | leak / low | `fix/renderer-age-sweeps`, not committed, no PR |
+| X077 | `playtest()` walks all entities in each tick, also for players | **parked**, no gain shown | Manager | | `perf/playtest-contact-sources`, not committed |
 | X008 | Native: text and data URL decoding without one JS string for each character | **independently reviewed**, ships only with a new player build | Manager, review by Astra | high / low | `perf/native-text-decode`, `667ef62411`, no PR |
 | X028 | Phones: the frame gate blocks the main thread until the GPU is done | **independently reviewed**, no phone timing | Manager, review by Astra | high for phones / low | `perf/native-host-no-frame-gate`, `ca183f4fa3`, no PR |
 | X001 | The camera cull walks what hangs from the camera a second time | **independently reviewed**, no game timing | Manager, review by Astra | quick win / one line | `perf/camera-cull-one-walk`, `144e4f0f86`, no PR |
@@ -117,34 +120,38 @@ Source: `packages/core/src/render-camera-cull.ts` (`#prepareCamera`). The survey
 
 Source: `packages/create-threenative/templates/shooter/src/render/town.ts`. The town has 8,304 meshes that stay where they are built. The engine composed each matrix and checked each merged source on every frame. The kit now puts the fixed part in one group and calls the shipped `markStatic`. The sea, the boats and the targets stay outside it.
 
-**Measured** in the built kit, Debian laptop, Intel Iris Xe, WebGPU, 3 alternating pairs, CPU work for each frame:
+**Measured** in the built kit with S1, Debian laptop, Intel Iris Xe, WebGPU, 3 pairs, CPU work for each frame:
 
 | | Before | After |
 | --- | --- | --- |
-| CPU work, 3 runs | 6.10, 6.17, 5.95 ms | 4.58, 4.57, 4.55 ms |
+| CPU work, 3 runs | 5.94, 6.21, 6.71 ms | 4.50, 4.58, 4.90 ms |
 | Matrix visits | 9,387 | 1,057 |
 | Merged sources, draws | 8,304, 30 | 8,304, 30 |
 
-- [x] Before and after in a built web kit: median 1.53 ms less, 25%.
-- [ ] S1 first: without it a restart keeps the old town in memory.
-- [ ] Failing test first.
-- [ ] Same-pose images and a visual judge.
-- [ ] Shooter playtests.
-- [ ] Independent review.
+An earlier set of 3 pairs without S1 gave 6.10 to 4.57 ms.
+
+- [x] Before and after in a built web kit: median 1.63 ms less, 26%.
+- [x] Failing test first: 0 frozen meshes, now more than 5,000, and the boats still move.
+- [x] Pictures: 6 poses, 2 runs for each arm, all pixels equal. Visual judge (Astra): NEUTRAL on all 6, which is the target.
+- [x] 8 shooter playtests and 6 pose scenarios pass on both builds, the restart included.
+- [x] Independent review by Astra: APPROVE.
+- [ ] Native player and phone runs.
 - [ ] Integrated.
 
-## S1 and X089: released objects stay in memory
+## S1, D1 and X089: released objects stay in memory
 
-Source: `packages/core/src/static-transform.ts`, `packages/core/src/render/mesh-pool.ts`. `markStatic` keeps each root in a module map, and no owner took it out. The survey kept 500 unloaded blocks (58 MB) in a probe.
+Source: `packages/core/src/static-transform.ts`, `packages/core/src/render/mesh-pool.ts`, `packages/three-native/src/object-surface.ts`.
 
-Version 1 looked for detached roots on a timer. The review rejected it with 4 findings. In version 2 each owner releases its own roots: a scene at its exit, a world block at its eviction, an instanced draw at `dispose`.
-
-Found on the way: on the native player and on web, `dispose()` of an instanced mesh, a batched mesh or a light did not fire the `dispose` event that three fires. Game or core code that waits for that event did not run. Version 2 fixes it in `packages/three-native/src/object-surface.ts`.
-
-- [x] Failing tests first: 5 core cases, then 1 for the event.
-- [ ] Core and three-native suites on version 2.
-- [ ] Independent review.
+- **S1:** `markStatic` kept each root in a module map, and no owner took it out. The survey kept 500 unloaded blocks (58 MB) in a probe. Now a scene releases its roots at its exit, a world its chunks at eviction, the open-world kit its blocks, and an instanced draw itself on `dispose`.
+- **Older bug found in review:** eviction of a split chunk skipped every second recorded draw. Fixed there too.
+- **D1:** on the native player, `dispose()` did nothing for these classes. Core and game code that waits for three's `dispose` event did not run. Checked on the V8 player before and after.
+- **X089:** a released geometry stayed as a key of the pool.
+- [x] Failing tests first, for each case.
+- [x] core and three-native suites: 6,347 passed on version 3. core alone on the final version: 5,611 passed, 6 skipped.
+- [x] Independent review by Astra: five versions rejected, version 6 approved.
 - [ ] Integrated.
+
+Accepted limits: a chunk whose own root the caller also froze loses that mark at eviction. A chunk whose attachment throws still takes the older failure path.
 
 ## K: keyframe tracks and rig bounds
 
@@ -155,8 +162,12 @@ The owned engine answers `track.values` and `track.times` as copies.
 - **X052:** the rig bounds loop stops early. Survey probe in Node: 17.8 to 0.5 ms for 30,000 vertices and 65 bones, once for each model load.
 - [x] Failing tests first.
 - [x] core and three-native suites: 6,342 passed, 8 skipped. Core typecheck is clean.
-- [ ] Independent review.
+- [x] Independent review by Astra: APPROVE.
 - [ ] Integrated.
+
+## X077: playtest tick, parked
+
+A counter from `Area3D` removed the walk between contacts, with tests. The walk was 43 ms of 2,189 busy ms in open-world and 13 ms of 1,979 in collectathon. Whole-frame CPU work, median: open-world 4.70 to 4.52 ms (3 pairs), collectathon 4.32 to 4.54 ms (7 pairs). The laptop ran near its heat limit, and the loss has no explanation, so nothing is claimed and nothing ships. The patch is in the task folder (`proofs/x077/parked-x077.patch`).
 
 ## X008 and X028: native host
 
@@ -178,15 +189,15 @@ By `cpp-bridge-full-map`. The source survey covers 36 of 36 areas. "Measured" he
 | X010 | `WorldCells.stats()` builds a full report | 2.0% of the Strata walk | **parked**: the reader on each frame is the preview example, not a kit |
 | X027 | Phones: the frame replay reads the clock twice for each command | About 0.26 ms a frame at desktop clock cost, no phone timing | discovered, needs a build and a phone |
 | X017, X013, X014, X004, X009, X011, X021, X022, X020, X026 | See the survey file | Measured or candidate | discovered |
-| X087 | Lava, magma and ash compute large grids in JS, also off screen | Probe: 1.3 to 2.4 ms a frame for each effect | **next**, TypeScript |
-| X077 | `playtest()` walks all entities in each tick, also for players | 0.9 to 2.9% of busy time in the play profiles | **next**, TypeScript |
-| X069, X070, X072, X075 | BatchedMesh reports motion each frame, impostor buffer uploads, terrain seams, batched skeletons | source only | next group, TypeScript |
-| X093, X095 | The renderer keeps textures of disposed node materials, and temporal AA keeps two matrices for each object ever drawn | source only | next group, C++ that the laptop Wasm build can test |
-| X058, X059, X061 to X068, X094, X096, X032, X033 | Engine renderer and shader nodes. X058: 10,000 live nodes 375 to 3.6 ms in a probe | mixed | discovered, C++ |
+| X087 | Lava, magma and ash compute large grids in JS, also off screen | Probe: 1.3 to 2.4 ms a frame for each effect. No kit uses them | after the leaks, TypeScript |
+| X070, X072 | Impostor buffer uploads, terrain seams | source only | **next**, TypeScript |
+| X069, X075 | BatchedMesh reports motion each frame, batched skeletons are copied | source only | next group, C++ that the laptop Wasm build can test |
+| X058 | Native: each shader node scans all live nodes | Measured on the V8 player: 35 µs a node at 500 live nodes, 154 µs at 16,000. A shooter scene makes 1,000 to 3,000 nodes (counted on upstream three), so about 40 to 150 ms of a load (estimated) | **blocked on a native build** |
+| X059, X061 to X068, X094, X096, X032, X033 | Engine renderer and shader nodes | mixed | discovered, C++ |
 | X031, X040, X048 to X051, X053 to X055, X060, X071, X073, X074, X076, X078 to X080, X091, X092 | Core and kit work in TypeScript | mixed | discovered |
 | X029, X030, X034 to X038, X041 to X046, X056, X081 to X086, X088, X090 | Phone and native host. X084 keeps the text of each worker message | source only | discovered, needs a native build or a phone |
 | X047 | Native: each pass runs each uniform hook, without a camera | 1,000 calls against 109 on web | **overlap**: Omaha edits the player |
-| X039, X052, X057, X089, X001, X008, X028 | See K, S1, X001 and native host | | owned here |
+| X039, X052, X057, X077, X089, X093, X095, X001, X008, X028 | See their own rows | | owned here |
 | X006, X025 | Same as A1 and M4 | | duplicate |
 | X-D01, X-D02 | Strata buffer writes, `ctx.raycast` | | owned by PRD-891 and PRD-764 |
 | X018, X023, X024, X-N01 to X-N29 | Leads without worthwhile cost | | rejected by the survey |
