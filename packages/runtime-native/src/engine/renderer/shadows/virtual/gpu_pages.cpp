@@ -1,4 +1,5 @@
 #include "gpu_pages.h"
+#include "engine/renderer/compile_meter.h"
 
 #include <algorithm>
 #include <array>
@@ -555,7 +556,7 @@ bool GpuVsmResources::ensurePipelines() {
         desc.multisample.count = 1;
         desc.multisample.mask = 0xffffffffu;
         desc.depthStencil = &depth;
-        if (pageClearPipelineLayout_) pageClearPipeline_ = wgpuDeviceCreateRenderPipeline(device_, &desc);
+        if (pageClearPipelineLayout_) pageClearPipeline_ = createRenderPipelineNow(device_, &desc);
         wgpuShaderModuleRelease(module);
         if (pageClearPipeline_ == nullptr) return false;
     }
@@ -582,7 +583,7 @@ bool GpuVsmResources::ensurePipelines() {
         desc.layout = cullPipelineLayout_;
         desc.compute.module = module;
         WGPU_SET_ENTRY_POINT(desc.compute, "main");
-        if (cullPipelineLayout_) cullPipeline_ = wgpuDeviceCreateComputePipeline(device_, &desc);
+        if (cullPipelineLayout_) cullPipeline_ = createComputePipelineNow(device_, &desc);
         wgpuShaderModuleRelease(module);
         if (cullPipeline_ == nullptr) return false;
     }
@@ -859,7 +860,7 @@ bool GpuPhysicalPagePool::ensurePipelines() {
         desc.layout = pipelineLayout;
         desc.compute.module = module;
         WGPU_SET_ENTRY_POINT(desc.compute, "main");
-        if (pipelineLayout) pipeline = wgpuDeviceCreateComputePipeline(device_, &desc);
+        if (pipelineLayout) pipeline = createComputePipelineNow(device_, &desc);
         wgpuShaderModuleRelease(module);
         return pipeline != nullptr;
     };

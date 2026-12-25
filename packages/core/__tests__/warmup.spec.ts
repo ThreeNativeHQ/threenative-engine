@@ -2,6 +2,7 @@ import { BoxGeometry, Mesh, MeshBasicMaterial, Scene } from "three";
 import { PMREMNode } from "three/webgpu";
 import { describe, expect, test, vi } from "vitest";
 
+import { createPipelineCensus } from "../src/pipeline-census.js";
 import { StartupReadiness } from "../src/startup-readiness.js";
 import {
   type IWarmUpProgress,
@@ -893,6 +894,30 @@ describe("scene warm-up", () => {
         uniquePipelines: 2,
         status: "incomplete",
       },
+    });
+  });
+
+  test("should count a native engine's pipelines from its own cache", async () => {
+    // The desktop player's backend: no creation hook to wrap, and the engine's cache answers for itself.
+    let engine = { creations: 4, failures: 0, pending: 0, uniquePrograms: 2 };
+    const census = createPipelineCensus({ kind: "webgpu" });
+    census.install({ pipelineCounts: () => engine });
+    const renderer = {
+      ...fakeRenderer(),
+      pipelineCensus: () => census.snapshot(),
+      compileAsync: () => {
+        engine = { creations: 11, failures: 0, pending: 0, uniquePrograms: 5 };
+        return Promise.resolve();
+      },
+    };
+    const report = await run(renderer, sceneOf(2), { yieldFrame: () => Promise.resolve() });
+    expect(report.observed).toEqual({
+      created: 7,
+      failed: 0,
+      pending: 0,
+      uniquePrograms: 3,
+      uniquePipelines: 7,
+      status: "complete",
     });
   });
 

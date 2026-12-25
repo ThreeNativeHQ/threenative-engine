@@ -1,4 +1,5 @@
 #include "engine/renderer/frame_gpu_timer.h"
+#include "engine/renderer/compile_meter.h"
 #include "compute.h"
 #include "engine/renderer/pipeline_cache.h"
 
@@ -32,7 +33,7 @@ ComputePass::ComputePass(WGPUDevice device, GpuResources& gpu, const shader::Pro
     WGPUComputePipelineDescriptor desc = {};
     desc.compute.module = shaderModule;
     WGPU_SET_ENTRY_POINT(desc.compute, module_.wgsl.entryPoint.c_str());
-    pipeline_ = shaderModule ? wgpuDeviceCreateComputePipeline(device, &desc) : nullptr;
+    pipeline_ = shaderModule ? createComputePipelineNow(device, &desc) : nullptr;
     if (shaderModule) wgpuShaderModuleRelease(shaderModule);
     if (!pipeline_) {
         error_ = "TN_COMPUTE_PIPELINE_REFUSED";

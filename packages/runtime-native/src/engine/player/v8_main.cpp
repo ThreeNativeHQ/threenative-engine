@@ -339,6 +339,9 @@ class V8Game {
     uint64_t shadowTriangles_ = 0;
     bool hasFrameStats_ = false;
     bool presentationHeld_ = false;
+    // The held startup's world frames, as web_host.cpp counts them for frame fields 71 and 72.
+    uint64_t worldSubmissions_ = 0;
+    bool shadowInputsReady_ = false;
     uint64_t pipelineCompiles_ = 0;  // pipelines the renderer has compiled so far, cumulative
     // The newest resolved GPU time, as the Wasm engine reports it (tnw_web_frame 7..9, 19..23). Timing is off until a
     // reader asks (`tn.setGpuTimer`), since a timed frame resolves and reads back a query set every frame.
@@ -380,6 +383,8 @@ class V8Game {
     static void renderPassInfo(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void setGpuTimer(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void setPresentationHeld(const v8::FunctionCallbackInfo<v8::Value>& info);
+    static void startupFrames(const v8::FunctionCallbackInfo<v8::Value>& info);
+    static void pipelineCounts(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void surfaceSize(const v8::FunctionCallbackInfo<v8::Value>& info);
     /** PRD-993: the app-private memo store bridge behind core's ctx.assets.memo. */
     static void assetMemoRead(const v8::FunctionCallbackInfo<v8::Value>& info);
@@ -390,6 +395,11 @@ class V8Game {
   public:
     void setAdapter(std::vector<std::pair<std::string, std::string>> info) { adapterInfo_ = std::move(info); }
     unsigned pendingStorage = 0;
+    void worldDrawn(Renderer& renderer) {
+        ++worldSubmissions_;
+        // A frame planned while a pipeline compiled skipped the draws that need it: not the first image.
+        shadowInputsReady_ = renderer.virtualShadowsInitialized() && renderer.pipelinesCompiling() == 0;
+    }
     void frameDrawn(Renderer& renderer) {
         player::drainReplayStorage(renderer, pendingStorage);
         // three's renderer.info.render counts every pass of a render(): the shadow pass's draws and
@@ -1245,7 +1255,40 @@ void V8Game::setGpuTimer(const v8::FunctionCallbackInfo<v8::Value>& info) {
 void V8Game::setPresentationHeld(const v8::FunctionCallbackInfo<v8::Value>& info) {
     auto& game = *static_cast<V8Game*>(info.Data().As<v8::External>()->Value());
     game.presentationHeld_ = info.Length() > 0 && info[0]->IsTrue();
-    if (game.renderer_) game.renderer_->setPresentationRevealed(!game.presentationHeld_);
+    if (!game.renderer_) return;
+    // From the first hold on, as web_host.cpp: a draw waits for its pipeline instead of holding the frame for the driver.
+    if (game.presentationHeld_) game.renderer_->deferUncompiledDraws(true);
+    game.renderer_->setPresentationRevealed(!game.presentationHeld_);
+}
+
+// `tn.startupFrames()`: { worldSubmissions, shadowInputsReady }, what core's loading cover waits for.
+void V8Game::startupFrames(const v8::FunctionCallbackInfo<v8::Value>& info) {
+    const auto& game = *static_cast<V8Game*>(info.Data().As<v8::External>()->Value());
+    auto* isolate = info.GetIsolate();
+    auto ctx = isolate->GetCurrentContext();
+    auto record = v8::Object::New(isolate);
+    record->Set(ctx, v8str(isolate, "worldSubmissions"), v8::Number::New(isolate, double(game.worldSubmissions_))).Check();
+    record->Set(ctx, v8str(isolate, "shadowInputsReady"), v8::Boolean::New(isolate, game.shadowInputsReady_)).Check();
+    info.GetReturnValue().Set(record);
+}
+
+// `tn.pipelineCounts()`: the engine's own pipeline cache now, for core's warm-up report. renderInfo has the last
+// drawn frame's count, and a warm-up runs while no frame is drawn.
+void V8Game::pipelineCounts(const v8::FunctionCallbackInfo<v8::Value>& info) {
+    auto& game = *static_cast<V8Game*>(info.Data().As<v8::External>()->Value());
+    if (!game.renderer_) return;
+    game.idleRenderer();
+    auto* isolate = info.GetIsolate();
+    auto ctx = isolate->GetCurrentContext();
+    auto record = v8::Object::New(isolate);
+    const auto put = [&](const char* name, double value) {
+        record->Set(ctx, v8str(isolate, name), v8::Number::New(isolate, value)).Check();
+    };
+    put("pending", double(game.renderer_->pipelinesCompiling()));
+    put("creations", double(game.renderer_->pipelines().compiles()));
+    put("failures", double(game.renderer_->pipelines().refused()));
+    put("uniquePrograms", double(game.renderer_->programCount()));
+    info.GetReturnValue().Set(record);
 }
 
 // `tn.surfaceSize()`: { width, height } of the drawing buffer. The player owns the window, so a game's
@@ -1771,6 +1814,7 @@ void V8Game::setPost(const v8::FunctionCallbackInfo<v8::Value>& info) {
 
 void V8Game::initialize(Renderer& renderer) {
     renderer_ = &renderer;
+    if (presentationHeld_) renderer.deferUncompiledDraws(true);
     renderer.setPresentationRevealed(!presentationHeld_);
     if (gpuTimerWanted_) renderer.setGpuTimer(true);
     renderer.drawsCanvas();
@@ -2138,6 +2182,8 @@ bool V8Game::start(const std::string& path, std::string& error) {
     host->Set(ctx, v8str(isolate_, "renderInfo"), v8::Function::New(ctx, &renderInfo, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "renderPassInfo"), v8::Function::New(ctx, &renderPassInfo, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "setGpuTimer"), v8::Function::New(ctx, &setGpuTimer, self).ToLocalChecked()).Check();
+    host->Set(ctx, v8str(isolate_, "pipelineCounts"), v8::Function::New(ctx, &pipelineCounts, self).ToLocalChecked()).Check();
+    host->Set(ctx, v8str(isolate_, "startupFrames"), v8::Function::New(ctx, &startupFrames, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "setPresentationHeld"),
               v8::Function::New(ctx, &setPresentationHeld, self).ToLocalChecked()).Check();
     host->Set(ctx, v8str(isolate_, "surfaceSize"), v8::Function::New(ctx, &surfaceSize, self).ToLocalChecked()).Check();
@@ -2766,6 +2812,7 @@ int main(int argc, char** argv) {
     configured.beforeRender = [&game](Renderer& renderer, RenderDatabase& database) { game.beforeRender(renderer, database); };
     configured.clear = [&game] { return game.clearColor(); };
     configured.bridgeCalls = [] { return tn::abi::crossings(); };
+    configured.worldDrawn = [&game](Renderer& renderer) { game.worldDrawn(renderer); };
     configured.frameComplete = [&game](Renderer& renderer, const std::vector<std::string>&) { game.frameDrawn(renderer); };
     configured.frameWithoutView = [&game] { game.frameWithoutView(); };
     // PRD-906: the window the person hid is the page's visibility, and a game's process.exit ends the run.
@@ -2803,6 +2850,8 @@ int main(int argc, char** argv) {
                 renderer.setOverlay(ui.pixels, ui.width, ui.height, ui.counter, ui.stride, !ui.isRgba);
         };
         configured.uiPointer = [](const char* type, float x, float y, int buttons) {
+            // A long turn of the script takes presses but not the page's frames: get its newest hit regions first.
+            if (std::strcmp(type, "pointerdown") == 0) mystral::platform::pumpUiOverlay();
             return mystral::platform::uiOverlayAttached() && !mystral::platform::uiOverlayTakesOsPointer() &&
                    mystral::platform::uiOverlayRoutePointer(type, x, y, buttons, 1);
         };

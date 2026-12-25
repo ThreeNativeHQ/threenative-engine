@@ -52,6 +52,8 @@ class NativeBackend {
   // Pipelines the player's renderer has compiled so far (three counts createRenderPipeline calls on its
   // backend; the engine counts its own pipeline cache). A window's compiles are the difference of two reads.
   pipelineCompiles = () => globalThis.tn.renderInfo().pipelineCompiles;
+  // The same cache read now, for core's warm-up report: the engine makes its pipelines in C++, so no hook sees them.
+  pipelineCounts = () => globalThis.tn.pipelineCounts?.();
   // The frame the newest resolved GPU time belongs to, as the Wasm backend reports it (core's `stageGpuReading` reads it).
   // The first reader turns the player's frame timing on: an unread timer costs a query resolve and readback per frame.
   #timing = false;
@@ -134,6 +136,8 @@ export class WebGPURenderer {
     engine: {
       get samples() { return globalThis.tn.renderInfo().samples; },
       get temporal() { return globalThis.tn.renderInfo().temporal; },
+      // What core's loading cover waits for, as the Wasm engine reports it.
+      get startup() { return globalThis.tn.startupFrames(); },
       get frameSplit() { return globalThis.tn.renderPassInfo?.(); },
       get textureUploads() {
         const { uploadQueueDepth, uploadBytesPerFrame } = globalThis.tn.renderInfo();

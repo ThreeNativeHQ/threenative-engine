@@ -1,5 +1,6 @@
 // The renderer: shader programs: layouts, the material, depth and auxiliary programs, and their reuse. PRD-840 split renderer.cpp by concern; renderer_internal.h holds what they share.
 #include "engine/renderer/renderer_internal.h"
+#include "engine/renderer/compile_meter.h"
 
 namespace tn::engine {
 
@@ -138,6 +139,7 @@ Renderer::Program* Renderer::program(MaterialKind kind, const shader::VertexVari
         return found->second ? found->second.get() : refuse(refusedPrograms_.at(key));
     }
     // PRD-876 Phase 1: past the cache, this call compiles the program however it resolves.
+    const CompileMeter meter("program");
     waste::debugAdd(waste::counters().programBuilds);
     const auto refuseBuild = [&](const std::string& why) -> Program* {
         programs_[key] = nullptr;
@@ -466,6 +468,7 @@ Renderer::Program& Renderer::depthProgram(const shader::VertexVariant& variant, 
     const bool sharedView = sharedViewEnabled();
     const std::string key = std::string(masked ? "depth-masked|" : "depth|") + kind.key() + (sharedView ? "|sv1" : "|sv0");
     if (const auto found = programs_.find(key); found != programs_.end()) return *found->second;
+    const CompileMeter meter("program");
     waste::debugAdd(waste::counters().programBuilds);  // PRD-876 Phase 1: the depth pass's own build
     std::string canonical;
     std::vector<std::string> serials;

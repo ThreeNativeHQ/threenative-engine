@@ -4,6 +4,7 @@
 #include "engine/renderer/gpu_resources.h"
 #include "mystral/webgpu/context.h"
 
+#include <atomic>
 #include <chrono>
 #include <thread>
 
@@ -31,6 +32,14 @@ extern "C" WGPUBuffer __wrap_wgpuDeviceCreateBuffer(WGPUDevice device, const WGP
     }
     if (desc->mappedAtCreation) ++mappedCreations;
     return __real_wgpuDeviceCreateBuffer(device, desc);
+}
+extern "C" void __real_wgpuQueueWriteTexture(WGPUQueue, const WGPUTexelCopyTextureInfo*, const void*, size_t,
+                                             const WGPUTexelCopyBufferLayout*, const WGPUExtent3D*);
+std::atomic<int> queueTextureWrites = 0;
+extern "C" void __wrap_wgpuQueueWriteTexture(WGPUQueue queue, const WGPUTexelCopyTextureInfo* to, const void* data, size_t size,
+                                             const WGPUTexelCopyBufferLayout* layout, const WGPUExtent3D* extent) {
+    ++queueTextureWrites;
+    __real_wgpuQueueWriteTexture(queue, to, data, size, layout, extent);
 }
 #endif
 #ifdef TN_TEST_MAP_WRAP
@@ -296,6 +305,50 @@ void gpuThreadOrdering() {
     CHECK(thread->ran() >= 5);  // the busy job, two submits, two maps, and the polls
 }
 
+// A borrowed texture write (the web UI's page, up to 60 a second) goes through mapped buffers that are used again:
+// a queue write holds the device lock while it copies the page, and the game thread waited for it in its next
+// WebGPU call, 0.9 s of one game's load. The width is not a whole 256-byte row, and the size changes on the way.
+void borrowedTextureWrites() {
+    Device device;
+    CHECK(device.ok);
+    if (!device.ok) return;
+    GpuResources gpu(device.context.getInstance(), device.context.getDevice(), device.context.getQueue(),
+                     device.events, 1);
+    auto thread = std::make_shared<tn::engine::GpuThread>();
+    gpu.setThread(thread);
+    const auto usage = WGPUTextureUsage_CopyDst | WGPUTextureUsage_CopySrc;
+#ifdef TN_TEST_BUFFER_WRAP
+    const int writes = queueTextureWrites, made = mappedCreations;
+#endif
+    for (const uint32_t width : {100u, 70u}) {
+        const uint32_t height = 30;
+        const Handle texture = gpu.createTexture(width, height, WGPUTextureFormat_BGRA8Unorm, usage);
+        std::vector<uint8_t> page(size_t(width) * height * 4);
+        for (int picture = 0; picture < 40; ++picture) {
+            for (size_t i = 0; i < page.size(); ++i) page[i] = uint8_t(i * 7 + i / 400 + size_t(picture));
+            CHECK(gpu.writeTexture(texture, page.data(), page.size(), true) == GpuStatus::Ok);
+            WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device.context.getDevice(), nullptr);
+            const uint64_t serial = gpu.submit(wgpuCommandEncoderFinish(encoder, nullptr));
+            wgpuCommandEncoderRelease(encoder);
+            CHECK(pump(gpu, device.events, [&] { return gpu.completedSerial() >= serial; }));
+            thread->wait();  // the page may change again
+        }
+        std::vector<uint8_t> read;
+        bool done = false;
+        CHECK(gpu.readTexture(texture, [&](GpuStatus s, std::vector<uint8_t> out) {
+            CHECK(s == GpuStatus::Ok);
+            read = std::move(out);
+            done = true;
+        }) == GpuStatus::Ok);
+        CHECK(pump(gpu, device.events, [&] { return done; }));
+        CHECK(read == page);
+    }
+#ifdef TN_TEST_BUFFER_WRAP
+    CHECK(queueTextureWrites == writes);
+    CHECK(mappedCreations - made <= 6);  // three for each size
+#endif
+}
+
 // Render target tables batch their submits: two target draws and the frame's submit reach the queue as one
 // wgpuQueueSubmit, and a target's second write after its own waiting draw still lands after that draw.
 void batchedSubmitsOnQueue(bool threaded) {
@@ -549,6 +602,6 @@ void readbackReusesStaging() {
     CHECK(lateCalls == 0);
 }
 
-TN_TEST_MAIN({"uncaptured_validation", uncapturedValidation}, {"debug_counters", debugCounters}, {"upload_readback", uploadReadback}, {"filled_buffers", filledBuffersNeedNoMapping}, {"deferred_destroy", deferredDestroy}, {"async_only", asyncOnly}, {"gpu_thread_ordering", gpuThreadOrdering},
+TN_TEST_MAIN({"uncaptured_validation", uncapturedValidation}, {"debug_counters", debugCounters}, {"upload_readback", uploadReadback}, {"filled_buffers", filledBuffersNeedNoMapping}, {"deferred_destroy", deferredDestroy}, {"async_only", asyncOnly}, {"gpu_thread_ordering", gpuThreadOrdering}, {"borrowed_texture_writes", borrowedTextureWrites},
              {"lifetime_deferred_gpu", lifetimeDeferredGpu}, {"batched_submits", batchedSubmits},
              {"readback_reuses_staging", readbackReusesStaging})

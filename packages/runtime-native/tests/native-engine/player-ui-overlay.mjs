@@ -32,6 +32,9 @@ const BLOCK = { x: 0.1, y: 0.1, width: 0.2, height: 0.2 };
 const BUTTON = { x: 0.4, y: 0.7, width: 0.2, height: 0.2 };
 // Taken away by the press: the overlay keeps what the page did not repaint, so a removal must reach it too.
 const REMOVED = { x: 0.4, y: 0.1, width: 0.2, height: 0.2 };
+// A lit layer behind a plate's text, as a menu button's glow: a composited ::before at z-index -1 is drawn over the
+// plate's background, not behind it (WebKit's graphics path once dropped it under).
+const GLOW = { x: 0.7, y: 0.4, width: 0.2, height: 0.2 };
 const entry = resolve(work, "game.ts");
 const outfile = resolve(work, "game.js");
 await writeFile(entry, `
@@ -48,6 +51,9 @@ await writeFile(resolve(work, "ui/index.html"), `<!doctype html><html><body styl
 <div id="block" style="position:fixed;${percent(BLOCK)};background:#00ff00"></div>
 <div style="position:fixed;left:0;top:92%;width:100%;height:8%;background:linear-gradient(90deg,#ff0000,#ffff00,#0000ff)"></div>
 <div id="removed" style="position:fixed;${percent(REMOVED)};background:#ffffff"></div>
+<style>#glow::before{content:"";position:absolute;inset:-24px;z-index:-1;border:24px solid transparent;
+  border-image:linear-gradient(#ff8800,#ff8800) 24 fill;will-change:opacity}</style>
+<div id="glow" style="position:fixed;${percent(GLOW)};isolation:isolate;background:#223344"></div>
 <button id="button" style="position:fixed;${percent(BUTTON)};border:0;background:#ff00ff"></button>
 <script>
   const send = (frame) => window.webkit.messageHandlers.tnHost.postMessage(JSON.stringify(frame));
@@ -106,6 +112,7 @@ assert(share(before, BLOCK, [0, 255, 0]) > 0.95, `the HUD block is not in the pr
 assert(share(before, BUTTON, [255, 0, 255]) > 0.95, "the HUD button is not in the presented frame");
 assert(share(before, { x: 0.7, y: 0.1, width: 0.2, height: 0.2 }, [0, 0, 0]) > 0.95, "the frame outside the HUD is not the game's");
 assert(share(before, REMOVED, [255, 255, 255]) > 0.95, "the element to remove is not in the presented frame");
+assert(share(before, GLOW, [255, 136, 0]) > 0.95, `a composited ::before is behind its parent (share ${share(before, GLOW, [255, 136, 0])})`);
 assert.match(logged, /UI_RECEIVED [^\n]*"name":"hud-click"/u, `the press never reached the page's button: ${why}`);
 assert(share(after, BLOCK, [0, 0, 255]) > 0.95, `the page's reaction to the press is not in the presented frame (blue share ${share(after, BLOCK, [0, 0, 255])})`);
 assert(share(after, REMOVED, [0, 0, 0]) > 0.95, "an element that the page removed is still in the presented frame");
