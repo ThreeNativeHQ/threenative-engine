@@ -48,3 +48,37 @@ test("names every native executable outside the sanitizer lane", async () => {
     /sanitizer lane omitted required targets/u,
   );
 });
+
+test("runs the engine under ASan and then TSan with a bounded job count", async () => {
+  const { runEngineSanitizers } = await import("../scripts/measure-native-coverage.mjs");
+  assert.equal(
+    packageJson.scripts["native:test:engine-sanitizers"],
+    "node scripts/measure-native-coverage.mjs --engine-sanitizers",
+  );
+  const commands = [];
+  const lanes = runEngineSanitizers({
+    execute: (_command, args) => commands.push(args),
+    listTests: () => [{ name: "t", properties: [{ name: "LABELS", value: ["native-engine"] }] }],
+  });
+  assert.deepEqual(lanes, [
+    { lane: "asan", tests: 1 },
+    { lane: "tsan", tests: 1 },
+  ]);
+  const builds = commands.filter((args) => args[0] === "--build");
+  assert.equal(builds.length, 2);
+  for (const args of builds) assert.match(args[args.indexOf("--parallel") + 1], /^\d+$/u);
+  assert.ok(commands[0].includes("-DTN_ENGINE_SANITIZE=ON"));
+  assert.ok(commands.some((args) => args.includes("-DTN_ENGINE_TSAN=ON")));
+  assert.doesNotMatch(runner, /"--parallel",\s*"--"/u);
+});
+
+test("fails closed on zero engine tests and on a bad job count", async () => {
+  const { runEngineSanitizers, sanitizerJobs } = await import(
+    "../scripts/measure-native-coverage.mjs"
+  );
+  assert.throws(
+    () => runEngineSanitizers({ execute: () => "", listTests: () => [] }),
+    /zero native-engine tests/u,
+  );
+  assert.throws(() => sanitizerJobs("0"), /positive integer/u);
+});
