@@ -18,6 +18,9 @@ const same = (label, got, want) => {
   const a = Array.from(got), b = Array.from(want);
   if (a.length !== b.length || a.some((value, i) => value !== b[i])) faults.push(label + " got [" + a.slice(0, 12) + "] want [" + b.slice(0, 12) + "]");
 };
+// Green is 0.5, and 0.5 * 255 = 127.5 is exactly between two bytes. The graphics APIs leave that tie to the
+// driver: NVIDIA writes 127, lavapipe 128. Both are right, so 127 counts as 128 for that one channel.
+const greenTie = (pixel) => Array.from(pixel, (value, i) => (i === 1 && value === 127 ? 128 : value));
 let started = false;
 const waiting = [];
 const frames = (n) => new Promise((done) => waiting.push({ left: n, done }));
@@ -122,7 +125,7 @@ async function run() {
   renderer.setRenderTarget(target);
   new QuadMesh(material).render(renderer);
   renderer.setRenderTarget(null);
-  same("render read", await renderer.readRenderTargetPixelsAsync(target, 0, 0, 1, 1), [64, 128, 191, 255]);
+  same("render read", greenTie(await renderer.readRenderTargetPixelsAsync(target, 0, 0, 1, 1)), [64, 128, 191, 255]);
 
   // A storage texture's writes reach the next kernel and the ordinary sampled-texture path.
   const extent = new StorageTexture();
@@ -158,7 +161,7 @@ async function run() {
   renderer.setRenderTarget(target);
   new QuadMesh(lutMaterial).render(renderer);
   renderer.setRenderTarget(null);
-  same("storage texture render read", await renderer.readRenderTargetPixelsAsync(target, 0, 0, 1, 1), [64, 128, 96, 255]);
+  same("storage texture render read", greenTie(await renderer.readRenderTargetPixelsAsync(target, 0, 0, 1, 1)), [64, 128, 96, 255]);
 
   // r185's storageTexture node can be handed to textureStore, or append its own store.
   renderer.compute(Fn(() => {

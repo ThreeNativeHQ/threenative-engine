@@ -767,11 +767,7 @@ if(TN_PNPM_EXECUTABLE)
             COMMAND ${TN_PNPM_EXECUTABLE} --workspace-root exec tsx
                 packages/runtime-native/tests/native-engine/world/${world_reference_script}.ts --check
             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../..)
-        # Both are stale against develop's core (see NativeEngineCore.cmake): the regenerated gpu_scene
-        # table differs from the port at 1 of 38 steps (scene 1 step 21), and world-cells-reference.ts
-        # refuses a develop spec it does not account for (world-cells-admission.spec.ts, "reports
-        # completed spawn coverage separately from reserved cells and distant work").
-        set_tests_properties(native_engine_${world_reference_name}_reference_current PROPERTIES LABELS "tn-known-red")
+        set_tests_properties(native_engine_${world_reference_name}_reference_current PROPERTIES LABELS "native-engine")
     endforeach()
 else()
     message(WARNING "pnpm not found: the world gpu_scene and cells reference_current tests are not registered")
@@ -896,7 +892,8 @@ if(TN_ENABLE_NATIVE_PHYSICS AND TARGET threenative-native-physics)
     target_include_directories(tn_engine_physics_sync PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src
         ${CMAKE_CURRENT_SOURCE_DIR}/include)
     tn_native_engine_test(tn-native-engine-physics-sync-test tests/native-engine/world/physics_sync_test.cpp
-        native_engine_rapier_sync=sync native_engine_rapier_events=events)
+        native_engine_rapier_sync=sync native_engine_rapier_events=events
+        native_engine_rapier_slow_frame=slow_frame)
     target_link_libraries(tn-native-engine-physics-sync-test PRIVATE tn_engine_physics_sync)
     target_include_directories(tn-native-engine-physics-sync-test PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/native-engine/world)
