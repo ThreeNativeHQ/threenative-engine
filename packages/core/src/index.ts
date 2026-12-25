@@ -1976,7 +1976,7 @@ export { PathFollow3D } from "./path-follow.js";
  * Keep a rendered model's feet on a surface while preserving an auditable override.
  * @situation keep a character's feet on the floor
  * @situation correct visual grounding after an animation update
- * @situation ground a crowd, horde or army of animated characters without a slow frame
+ * @situation a crowd, horde or army floats, or grounding it makes the frame slow
  * @constraint import from `@threenative/core`; this moves the rendered model, not its physics collider
  * @override enabled controls whether correction is applied while clearance is still measured
  * @example import { GroundSnap } from "@threenative/core";

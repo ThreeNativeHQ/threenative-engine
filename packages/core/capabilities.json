@@ -4896,7 +4896,7 @@
 "situations": [
 "keep a character's feet on the floor",
 "correct visual grounding after an animation update",
-"ground a crowd, horde or army of animated characters without a slow frame"
+"a crowd, horde or army floats, or grounding it makes the frame slow"
 ],
 "source": "node_modules/@threenative/core/src/grounding.ts",
 "summary": "Keep a rendered model's feet on a surface while preserving an auditable override.",
