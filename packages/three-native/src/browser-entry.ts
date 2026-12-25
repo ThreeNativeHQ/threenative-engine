@@ -46,8 +46,8 @@ import { withMathUtilsExtras } from "./math-utils.js";
 import {
   Material,
   defineClassStatics,
+  defineObjectDispose,
   defineObjectSurface,
-  defineReleaseNoops,
   defineTypeFlags,
 } from "./object-surface.js";
 import { type PassDraw, definePass } from "./pass-node.js";
@@ -192,7 +192,7 @@ export async function bindWebEngine(
         }
       : counters;
   defineTypeFlags(classes);
-  defineReleaseNoops(classes);
+  defineObjectDispose(classes);
   // attributes/groups, shape.holes and the abstract Material, as on the V8 player (object-surface.ts).
   const entries = engineCatalog.entries;
   const extending = (base: string) =>

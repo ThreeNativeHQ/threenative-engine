@@ -373,18 +373,28 @@ const FLAGGED_CLASSES = [
 ] as const;
 
 /**
- * three's `dispose()` on lights and instanced meshes frees a shadow map or the instance textures. The
- * engine frees those with the object, so the call has nothing to release (core's projection mirror
- * and a scene's exit make it). A back end's own `dispose` stays.
+ * three r187's `Object3D.dispose()`: it fires `dispose`, the event a renderer frees the object's
+ * render objects on, so a game's `Group` subclass can end its own `dispose()` with
+ * `super.dispose()`. An engine binding with a `dispose` of its own keeps that one.
  */
-export function defineReleaseNoops(classes: Readonly<Record<string, unknown>>): void {
+export function disposeObject(this: { dispatchEvent?(event: { type: string }): void }): void {
+  this.dispatchEvent?.({ type: "dispose" });
+}
+
+/**
+ * Gives scene classes three's `dispose()`. The engine frees a light's shadow map and an instanced mesh's
+ * buffers with the object, so the call only fires the event, which core and games release their own
+ * resources on. A back end's own `dispose` stays.
+ */
+export function defineObjectDispose(classes: Readonly<Record<string, unknown>>): void {
   for (const name of [
+    "Object3D",
     "BatchedMesh",
     "InstancedMesh",
     ...FLAGGED_CLASSES.filter((n) => n.endsWith("Light")),
   ]) {
     const cls = classes[name] as (new () => { dispose?: () => void }) | undefined;
-    if (typeof cls === "function") cls.prototype.dispose ??= () => {};
+    if (typeof cls === "function") cls.prototype.dispose ??= disposeObject;
   }
 }
 

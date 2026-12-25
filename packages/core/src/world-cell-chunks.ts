@@ -1055,6 +1055,7 @@ export class CellChunks {
         this.#host.addChunk(cell, object);
         // A loaded chunk is placed once and never rewritten: its transforms, geometry and material
         // are the ones the export gave it, so it is the one subtree here with nothing to announce.
+        // Only from here on is the freeze this world's to release: see `CellResidency`.
         markStatic(object);
         // The proxies' shadow pipelines are the one thing a compile cannot build — three creates a
         // shadow variant on the first pass that draws the caster, and the pass is the levels'. So

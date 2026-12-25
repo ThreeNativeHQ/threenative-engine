@@ -36,6 +36,7 @@ import type { ICtx, IStartupTimeline, Scene, SceneConstructor } from "./scene.js
 import type { IStartupOffscreenBytes } from "./startup-offscreen-bytes.js";
 import { STARTUP_COMPILE_BUDGET_MS } from "./startup-readiness.js";
 import { type GameStore, createGameStore } from "./state.js";
+import { releaseStatics } from "./static-transform.js";
 import { installTelemetry, uninstallTelemetry } from "./telemetry.js";
 import type { IViewportOptions } from "./viewport.js";
 import { type IWarmUpOptions, prepareSceneEnvironment, warmUpComputeNodes } from "./warmup.js";
@@ -629,6 +630,8 @@ class GameImpl<TState extends object, TPhysics> implements IGame<TState, TPhysic
     boot.sceneEntered = false;
     boot.sceneFrame = undefined;
     const failures = runAll([
+      // First: the scene's own exit, and a world's, detach what they froze.
+      () => releaseStatics(ctx.scene),
       () => {
         if (exit) scene?.exit(scope?.ctx ?? ctx);
       },
