@@ -255,12 +255,16 @@ export function prepareAnimationLayers(
   // Pose snapshots only: root-motion validation keeps its authored linear interpolants.
   // Constant stock quaternion keys need no SLERP; retain every key, track and owned buffer.
   for (const clip of all)
-    for (const track of clip.tracks)
+    for (const track of clip.tracks) {
       if (
-        Object.getPrototypeOf(track) === QuaternionKeyframeTrack.prototype &&
-        track.getInterpolation() === InterpolateLinear &&
-        track.values.every((value, index) => value === track.values[index % 4])
+        Object.getPrototypeOf(track) !== QuaternionKeyframeTrack.prototype ||
+        track.getInterpolation() !== InterpolateLinear
       )
+        continue;
+      // One read: the owned engine's `values` reads as a copy of the whole array.
+      const { values } = track;
+      if (values.every((value, index) => value === values[index % 4]))
         track.setInterpolation(InterpolateDiscrete);
+    }
   return { samples: preparedSamples, layers: preparedLayers, clips: all };
 }

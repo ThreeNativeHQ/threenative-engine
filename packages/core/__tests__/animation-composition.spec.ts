@@ -1,7 +1,15 @@
 import { AnimationComposer, AnimationPlayer, BlendSpace1D, BlendSpace2D } from "@threenative/core";
-import { AnimationClip, Group, QuaternionKeyframeTrack, VectorKeyframeTrack } from "three";
+import {
+  AnimationClip,
+  Bone,
+  Group,
+  InterpolateDiscrete,
+  KeyframeTrack,
+  QuaternionKeyframeTrack,
+  VectorKeyframeTrack,
+} from "three";
 import { describe, expect, it } from "vitest";
-import { canonicalAnimationClip } from "../src/animation-layers.js";
+import { canonicalAnimationClip, prepareAnimationLayers } from "../src/animation-layers.js";
 import { compositionRig } from "./fixtures/composition-rig.js";
 
 describe("one normalized phase owner", () => {
@@ -237,4 +245,45 @@ describe("validated animation blend weights", () => {
         ),
     ).toThrow(/duplicate/);
   });
+});
+
+it("reads a track's keys once to find out that they are constant", () => {
+  // As on the owned engine: `values` is an accessor there, and each read copies the whole array. One read for each
+  // key took 120 ms of a game's load.
+  const own = new WeakMap<object, unknown>();
+  let reads = 0;
+  Object.defineProperty(KeyframeTrack.prototype, "values", {
+    configurable: true,
+    get(this: object) {
+      reads += 1;
+      return own.get(this);
+    },
+    set(this: object, value: unknown) {
+      own.set(this, value);
+    },
+  });
+  try {
+    const readsFor = (keys: number) => {
+      const root = new Bone();
+      root.name = "Hips";
+      const track = new QuaternionKeyframeTrack(
+        "Hips.quaternion",
+        Array.from({ length: keys }, (_, key) => key),
+        Array.from({ length: keys }, () => [0, 0, 0, 1]).flat(),
+      );
+      reads = 0;
+      const { clips } = prepareAnimationLayers(
+        root,
+        [new AnimationClip("Idle", keys, [track])],
+        ["Idle"],
+        [],
+      );
+      const during = reads;
+      expect(clips[0]?.tracks[0]?.getInterpolation()).toBe(InterpolateDiscrete);
+      return during;
+    };
+    expect(readsFor(200)).toBe(readsFor(2));
+  } finally {
+    Reflect.deleteProperty(KeyframeTrack.prototype, "values");
+  }
 });
