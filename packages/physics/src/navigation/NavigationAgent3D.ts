@@ -1,10 +1,4 @@
-import {
-  Crowd,
-  type CrowdAgent,
-  type Vector3 as NavigationVector3,
-  Raw,
-  statusSucceed,
-} from "recast-navigation";
+import { Crowd, type CrowdAgent, type Vector3 as NavigationVector3, Raw } from "recast-navigation";
 import { type Object3D, Vector3 } from "three";
 import type { INavigationContext } from "./index.js";
 
@@ -123,11 +117,6 @@ export class NavigationAgent3D {
   readonly #crowdNearestRef: InstanceType<typeof Raw.UnsignedIntRef>;
   readonly #crowdNearestPoint: InstanceType<typeof Raw.Vec3>;
   readonly #crowdPointOverPoly: InstanceType<typeof Raw.BoolRef>;
-  readonly #crowdPolyFlags: InstanceType<typeof Raw.UnsignedShortRef>;
-  /** What the held target polygon was searched with; `undefined` before the first search. */
-  #crowdSearched:
-    | { flags: number; query: object; revision: number; x: number; y: number; z: number }
-    | undefined;
 
   constructor(options: INavigationAgent3DOptions) {
     if (options.navigation === undefined)
@@ -150,7 +139,6 @@ export class NavigationAgent3D {
     this.#crowdNearestRef = new Raw.UnsignedIntRef();
     this.#crowdNearestPoint = new Raw.Vec3();
     this.#crowdPointOverPoly = new Raw.BoolRef();
-    this.#crowdPolyFlags = new Raw.UnsignedShortRef();
     this.#avoidanceEnabled = options.avoidanceEnabled ?? true;
     this.#crowdAgent = undefined;
     if (this.#avoidanceEnabled) this.#enableAvoidance();
@@ -384,7 +372,6 @@ export class NavigationAgent3D {
     Raw.destroy(this.#crowdNearestRef);
     Raw.destroy(this.#crowdNearestPoint);
     Raw.destroy(this.#crowdPointOverPoly);
-    Raw.destroy(this.#crowdPolyFlags);
   }
 
   #enableAvoidance(): void {
@@ -440,46 +427,6 @@ export class NavigationAgent3D {
       query.defaultQueryHalfExtents,
       this.#crowdHalfExtentsArray,
     );
-    if (!this.#holdsTargetPolygon(query)) this.#searchTargetPolygon(query, targetArray);
-    crowd.raw.requestMoveTarget(
-      crowdAgent.agentIndex,
-      this.#crowdNearestRef.value,
-      this.#crowdNearestPointArray,
-    );
-  }
-
-  /**
-   * Whether the last search still answers. An agent re-sends its target after every move, and the
-   * answer depends on the target, the query, its half extents and the polygon's own flags.
-   */
-  #holdsTargetPolygon(query: CrowdAgent["crowd"]["navMeshQuery"]): boolean {
-    const held = this.#crowdSearched;
-    const halfExtents = this.#crowdHalfExtentsArray;
-    if (
-      held === undefined ||
-      held.query !== query ||
-      held.revision !== this.#targetRevision ||
-      held.x !== halfExtents[0] ||
-      held.y !== halfExtents[1] ||
-      held.z !== halfExtents[2]
-    )
-      return false;
-    return this.#polygonFlags() === held.flags;
-  }
-
-  /** The held polygon's flags, or -1 once the navmesh no longer has it. */
-  #polygonFlags(): number {
-    const status = this.navigation.navMesh.raw.getPolyFlags(
-      this.#crowdNearestRef.value,
-      this.#crowdPolyFlags,
-    );
-    return statusSucceed(status) ? this.#crowdPolyFlags.value : -1;
-  }
-
-  #searchTargetPolygon(
-    query: CrowdAgent["crowd"]["navMeshQuery"],
-    targetArray: NavigationArray,
-  ): void {
     this.#crowdNearestRef.value = 0;
     this.#crowdNearestPoint.x = 0;
     this.#crowdNearestPoint.y = 0;
@@ -487,7 +434,7 @@ export class NavigationAgent3D {
     this.#crowdPointOverPoly.value = false;
     query.raw.findNearestPoly(
       targetArray,
-      this.#crowdHalfExtentsArray,
+      halfExtentsArray,
       query.defaultFilter.raw,
       this.#crowdNearestRef,
       this.#crowdNearestPoint,
@@ -496,10 +443,11 @@ export class NavigationAgent3D {
     this.#crowdNearestPointArray[0] = this.#crowdNearestPoint.x;
     this.#crowdNearestPointArray[1] = this.#crowdNearestPoint.y;
     this.#crowdNearestPointArray[2] = this.#crowdNearestPoint.z;
-    const [x, y, z] = this.#crowdHalfExtentsArray;
-    const flags = this.#polygonFlags();
-    this.#crowdSearched =
-      flags < 0 ? undefined : { flags, query, revision: this.#targetRevision, x, y, z };
+    crowd.raw.requestMoveTarget(
+      crowdAgent.agentIndex,
+      this.#crowdNearestRef.value,
+      this.#crowdNearestPointArray,
+    );
   }
 
   #hasEnabledRegion(): boolean {

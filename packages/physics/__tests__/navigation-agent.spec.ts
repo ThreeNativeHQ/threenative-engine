@@ -343,13 +343,11 @@ describe("NavigationAgent3D hot-path cost", () => {
     try {
       agent.setTargetPosition(new Vector3(0, 0.75, 0));
 
-      // The first moved frame warms the reusable records; later searches must retain every
+      // The first moved frame warms the reusable records; later frames must retain every
       // array and query-record identity passed through the Recast crowd boundary.
       agent.syncCrowd();
-      agent.setTargetPosition(new Vector3(0.25, 0.75, 0));
       object.position.x += 0.25;
       agent.syncCrowd();
-      agent.setTargetPosition(new Vector3(0, 0.75, 0));
       object.position.x += 0.25;
       agent.syncCrowd();
 
@@ -385,7 +383,7 @@ describe("NavigationAgent3D hot-path cost", () => {
     }
   });
 
-  it("searches the target polygon once while the agent walks to the same target", async () => {
+  it("sends the polygon a fresh search finds, after another one becomes eligible", async () => {
     const { ctx } = await setup();
     new NavigationRegion3D({ meshes: levelMeshes(), navigation: navigation(ctx) });
     const object = new Object3D();
@@ -393,27 +391,22 @@ describe("NavigationAgent3D hot-path cost", () => {
     const agent = new NavigationAgent3D({ navigation: navigation(ctx), object });
     const crowdAgent = agent.crowdAgent;
     if (crowdAgent === undefined) throw new Error("Test setup produced no crowd agent.");
-    const search = vi.spyOn(crowdAgent.crowd.navMeshQuery.raw, "findNearestPoly");
     const request = vi.spyOn(crowdAgent.crowd.raw, "requestMoveTarget");
-    const walk = (): void => {
+    const walk = (): number => {
       object.position.x -= 0.1;
       agent.syncCrowd();
+      return (request.mock.calls.at(-1) as unknown as [number, number])[1];
     };
     agent.setTargetPosition(new Vector3(0, 0.75, 0));
-    for (let tick = 0; tick < 5; tick += 1) walk();
-    expect(search).toHaveBeenCalledTimes(1);
-    expect(request.mock.calls.length).toBeGreaterThanOrEqual(5);
-    expect(new Set(request.mock.calls.map((call) => call[1])).size).toBe(1);
-    // A new target, or new flags on the held polygon, searches again.
-    agent.setTargetPosition(new Vector3(1, 0.75, 0));
-    walk();
-    expect(search).toHaveBeenCalledTimes(2);
+    const best = walk();
     const mesh = navigation(ctx).navMesh;
-    const held = (request.mock.calls.at(-1) as unknown as [number, number])[1];
-    mesh.setPolyFlags(held, mesh.getPolyFlags(held).flags ^ 2);
-    walk();
-    expect(search).toHaveBeenCalledTimes(3);
-    search.mockRestore();
+    const { flags } = mesh.getPolyFlags(best);
+    mesh.setPolyFlags(best, 0);
+    const second = walk();
+    expect(second).not.toBe(best);
+    // The held polygon is still walkable, so only a search can see that the nearest one returned.
+    mesh.setPolyFlags(best, flags);
+    expect(walk()).toBe(best);
     request.mockRestore();
   });
 
