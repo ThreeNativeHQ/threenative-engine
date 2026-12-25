@@ -649,7 +649,9 @@ describe("SnowField recovery windows", () => {
     const recovered = snow.field.heights;
     const rewritten = build();
     rewritten.recover(1 / 60, 0.5, 0.4);
-    rewritten.setDepth(rewritten.depth);
+    const depth = rewritten.depth;
+    rewritten.setDepth(depth + 0.1);
+    rewritten.setDepth(depth);
     expect(recovered).toEqual(rewritten.field.heights);
   });
 
@@ -696,7 +698,10 @@ describe("SnowField recovery windows", () => {
       }
     const rewritten = build();
     rewritten.recover(1 / 60, 0.5, 0.4);
-    rewritten.setDepth(rewritten.depth);
+    // Another depth and back writes every sample; the same depth would return before the write.
+    const depth = rewritten.depth;
+    rewritten.setDepth(depth + 0.1);
+    rewritten.setDepth(depth);
     expect(snow.field.heights).toEqual(rewritten.field.heights);
   });
 });
