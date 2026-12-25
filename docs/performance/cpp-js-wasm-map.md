@@ -45,8 +45,8 @@ Impact and effort are judgments from the evidence in this file, not measurements
 | 15 | O3 | posedBounds uses the C++ envelope build | First call 16 to 2.4 ms. No kit calls it | low | reviewed, web gate open | `audit/cpp-bridge-opportunities`, `5ce51f1311` |
 | 16 | A1 (X006) | A silent voice costs a bridge read each frame | 8.1 to 0.95 µs for 48 voices | low | reviewed, web timing open | `perf/idle-voices`, `114102b585` |
 | 17 | T1 | Profiler stopped on a page with a blocked worker | Tool fix | low | tests passing | `fix/profile-blocked-worker`, `c9e896e332` |
-| 18 | X009 | Sky decode and noise volume on the main thread at load | First call in Node: 2K sky 120 to 48 ms, noise 126 to 93 ms. No kit uses them | very low | tests passing, review open | `perf/load-loops`, `02a1ea49bf` |
-| 19 | X078 | The pipeline record hashed each shader with BigInt | In Node: 40 KB of source 1.4 to 0.26 ms. No phone timing | very low | tests passing, review open | `perf/pipeline-record-hash`, `8215472e79` |
+| 18 | X009 | Sky decode and noise volume on the main thread at load | First call in Node: 2K sky 120 to 48 ms, noise 126 to 93 ms. No kit uses them | very low | reviewed | `perf/load-loops`, `02a1ea49bf` |
+| 19 | X078 | The pipeline record hashed each shader with BigInt | In Node: 40 KB of source 1.4 to 0.26 ms. No phone timing | very low | reviewed | `perf/pipeline-record-hash`, `8215472e79` |
 
 ## B. Open: quick wins
 
