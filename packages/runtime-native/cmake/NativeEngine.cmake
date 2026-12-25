@@ -767,11 +767,7 @@ if(TN_PNPM_EXECUTABLE)
             COMMAND ${TN_PNPM_EXECUTABLE} --workspace-root exec tsx
                 packages/runtime-native/tests/native-engine/world/${world_reference_script}.ts --check
             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../..)
-        # Both are stale against develop's core (see NativeEngineCore.cmake): the regenerated gpu_scene
-        # table differs from the port at 1 of 38 steps (scene 1 step 21), and world-cells-reference.ts
-        # refuses a develop spec it does not account for (world-cells-admission.spec.ts, "reports
-        # completed spawn coverage separately from reserved cells and distant work").
-        set_tests_properties(native_engine_${world_reference_name}_reference_current PROPERTIES LABELS "tn-known-red")
+        set_tests_properties(native_engine_${world_reference_name}_reference_current PROPERTIES LABELS "native-engine")
     endforeach()
 else()
     message(WARNING "pnpm not found: the world gpu_scene and cells reference_current tests are not registered")

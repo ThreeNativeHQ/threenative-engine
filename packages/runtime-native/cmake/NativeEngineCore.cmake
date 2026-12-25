@@ -1210,7 +1210,9 @@ if(NOT EMSCRIPTEN)
                 "world_heights_reference_current:packages/runtime-native/tests/native-engine/world/heights-reference.ts"
                 "world_package_reference_current:packages/runtime-native/tests/native-engine/world/world-package-reference.ts"
                 "vsm_reference_current:packages/runtime-native/tests/native-engine/vsm/vsm-reference.ts"
-                "probes_reference_current:packages/runtime-native/tests/native-engine/probes/probes-reference.ts")
+                "probes_reference_current:packages/runtime-native/tests/native-engine/probes/probes-reference.ts"
+                "loop_reference_current:packages/runtime-native/tests/native-engine/loop/loop-reference.ts"
+                "world_tiles_reference_current:packages/runtime-native/tests/native-engine/world/world-tiles-reference.ts")
             string(REPLACE ":" ";" reference_pair "${reference}")
             list(GET reference_pair 0 reference_name)
             list(GET reference_pair 1 reference_script)
@@ -1223,26 +1225,6 @@ if(NOT EMSCRIPTEN)
         unset(math_pair)
         unset(reference)
         unset(reference_pair)
-        # These tables were recorded against F's core, and develop's core moved after the fork, so the
-        # generators no longer reproduce them. They stay runnable under tn-known-red, not hidden:
-        #   loop: develop's FixedStepLoop has no `interpolationAlpha` (a core seam that lands with the
-        #     player), so the generator reads NaN.
-        #   world_tiles: develop's world-tiles.ts changed (Strata terrain, PRD-494); the regenerated
-        #     table differs from the port in 22 of 625 observations (starvedBudget first).
-        # The unit tests of the same names pass against the committed tables.
-        foreach(stale
-                "loop_reference_current:packages/runtime-native/tests/native-engine/loop/loop-reference.ts"
-                "world_tiles_reference_current:packages/runtime-native/tests/native-engine/world/world-tiles-reference.ts")
-            string(REPLACE ":" ";" stale_pair "${stale}")
-            list(GET stale_pair 0 stale_name)
-            list(GET stale_pair 1 stale_script)
-            add_test(NAME native_engine_${stale_name}
-                COMMAND ${TN_PNPM_EXECUTABLE} --workspace-root exec tsx ${stale_script} --check
-                WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../..)
-            set_tests_properties(native_engine_${stale_name} PROPERTIES LABELS "tn-known-red")
-        endforeach()
-        unset(stale)
-        unset(stale_pair)
     else()
         message(WARNING "pnpm not found: the native_engine_math_* and native_engine_scene_* fixture cases are not registered")
     endif()

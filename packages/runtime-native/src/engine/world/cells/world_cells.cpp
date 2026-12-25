@@ -360,13 +360,16 @@ void WorldCells::update(double x, double z, const std::function<double()>& now, 
         }
         const auto point = ahead(x, z, now);
         residency(x, z, point[0], point[1]);
-        if (owed_ || epoch_ != filterEpoch_ || distance(x - refilterX_, z - refilterZ_) >= kRefilterStepMetres) {
-            filterEpoch_ = epoch_; refilterX_ = x; refilterZ_ = z;
-            refilter(x, z);
-        }
     } else if (terrain_ && terrain_->blendingTiles() > 0) terrain_->process();
+    // On its own cadence, as in world-cells.ts: a walk that crosses the step between two residency
+    // passes is refiltered on that update and not one pass later.
+    if (owed_ || epoch_ != filterEpoch_ || distance(x - refilterX_, z - refilterZ_) >= kRefilterStepMetres) {
+        filterEpoch_ = epoch_; refilterX_ = x; refilterZ_ = z;
+        refilter(x, z);
+    }
     Budget props{options_.admissionBudgetMs - std::min(ground.spent, terrainLimit), 0, now};
     while (!jobs_.empty()) {
+        frontNearest();
         bool done = false;
         if (!props.admit([&] { done = step(jobs_[0]); })) break;
         if (done) {
@@ -381,8 +384,22 @@ void WorldCells::update(double x, double z, const std::function<double()>& now, 
     terrainSpentMs_ = ground.spent;
     spentMs_ = ground.spent + props.spent;
 }
+void WorldCells::frontNearest() {
+    const auto started = [](const Job& j) { return j.next > 0 || !j.levels.empty(); };
+    if (started(jobs_.front())) return;
+    std::size_t nearest = 0;
+    double best = std::numeric_limits<double>::infinity();
+    for (std::size_t i = 0; i < jobs_.size(); ++i) {
+        if (started(jobs_[i])) continue;
+        const auto& cell = cells_[jobs_[i].cell];
+        const double d = distance(minX_ + (cell.x + 0.5) * cellSize_ - x_, minZ_ + (cell.z + 0.5) * cellSize_ - z_);
+        if (d < best) { best = d; nearest = i; }
+    }
+    const auto front = jobs_.begin();
+    std::rotate(front, front + static_cast<std::ptrdiff_t>(nearest), front + static_cast<std::ptrdiff_t>(nearest) + 1);
+}
 uint32_t WorldCells::backlog() const {
-    uint32_t total = 0;
+    uint32_t total = terrain_ ? static_cast<uint32_t>(terrain_->deferredAdmissions()) : 0;
     for (const auto& j : jobs_) {
         const auto& run = cells_[j.cell].runs[j.run];
         const auto a = std::find_if(assets_.begin(), assets_.end(), [&](const Asset& v) { return v.id == run.asset; });
@@ -465,8 +482,14 @@ IWorldChunkMerge mergeWorldChunk(std::span<const IWorldChunkPart> parts, uint32_
         group.vertices += part.vertices;
         group.triangles += (part.indices == 0 ? part.vertices : part.indices) / 3;
     };
+    // A shared material can have both UV layouts. Keep the unmapped parts and merge their peers.
+    const auto unmapped = [&](const IWorldChunkPart& part) {
+        return !part.uv && std::any_of(parts.begin(), parts.end(), [&](const IWorldChunkPart& peer) {
+            return peer.uv && peer.material == part.material && !peer.chain && !peer.morph && !peer.multiMaterial;
+        });
+    };
     for (const auto& part : parts) {
-        if (part.chain || part.morph) { result.kept.push_back(part.id); continue; }
+        if (part.chain || part.morph || (!part.multiMaterial && unmapped(part))) { result.kept.push_back(part.id); continue; }
         // mergeChunk removes these non-mergeable sources after mergeByMaterial omits them. Match the
         // current TS decision rather than silently fixing its skinned/multi-material behavior here.
         if (part.skinned || part.multiMaterial) continue;
@@ -485,17 +508,12 @@ IWorldChunkMerge mergeWorldChunk(std::span<const IWorldChunkPart> parts, uint32_
     };
     for (const auto& [material, groups] : materials) for (const auto& group : groups) {
         if (group.parts.empty()) continue;
-        bool indexed = true, allUv = true, someUv = false;
+        // Every part of one group has the same UV layout: the unmapped peers were kept above.
+        bool indexed = true;
+        const bool uv = source(group.parts.front()[0]).uv;
         for (const auto& item : group.parts) {
             const auto& p = source(item[0]);
             indexed = indexed && p.indices > 0;
-            allUv = allUv && p.uv;
-            someUv = someUv || p.uv;
-        }
-        if (someUv && !allUv) {
-            result = {}; result.refused = true;
-            for (const auto& p : parts) { result.kept.push_back(p.id); if (p.instanced) ++result.keptInstanced; }
-            return result;
         }
         IWorldChunkGroup merged;
         merged.material = material;
@@ -506,7 +524,7 @@ IWorldChunkMerge mergeWorldChunk(std::span<const IWorldChunkPart> parts, uint32_
             if (indexed) merged.indices += p.indices;
         }
         merged.indexBytes = indexed ? merged.indices * (merged.vertices > 65535 ? 4 : 2) : 0;
-        merged.bytes = static_cast<uint64_t>(merged.vertices) * (someUv ? 32 : 24) + merged.indexBytes;
+        merged.bytes = static_cast<uint64_t>(merged.vertices) * (uv ? 32 : 24) + merged.indexBytes;
         result.bytes += merged.bytes;
         result.groups.push_back(std::move(merged));
     }

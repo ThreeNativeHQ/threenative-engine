@@ -1113,6 +1113,11 @@ async function runChunk(scene: (typeof chunkScenes)[number]): Promise<unknown> {
 
 // Each covered title names the actual scripted fixture. Only the decision portion is claimed.
 const covered: Record<string, string[]> = {
+  "builds the nearest cell first even when its model loads last": [
+    "refilterCap",
+    "boundedAdmission",
+  ],
+  "merges mapped parts while preserving a shared-material mesh without UVs": ["chunkMissingUv"],
   "counts a real terrain byte-budget throw as byte pressure": ["terrainBytePressure"],
   "streams ahead of a moving follow point and keeps the cell it is in": ["lookahead"],
   "keeps exactly the in-ring cells, plus hysteresis, along a scripted path": [
@@ -1410,7 +1415,138 @@ const excluded: Record<string, string> = {
     "Per-shadow-camera proxy geometry/frustum/diameter selection, outside chunk material merge decisions.",
   "does no retained proxy index writes or uploads after warming each %s level":
     "Shadow proxy upload/index-buffer caching, outside chunk material merge decisions.",
+  "counts completed admission units but not queued or idle work":
+    "View coverage, draw readiness and unit counters of the web host; C++ WorldCells has no camera, draw or cover input.",
+  "flushes each covered publication to shadows while uncovered notifications remain throttled":
+    "View coverage, draw readiness and unit counters of the web host; C++ WorldCells has no camera, draw or cover input.",
+  "observes drawable runs before cell readiness, but excludes outside-view publications":
+    "View coverage, draw readiness and unit counters of the web host; C++ WorldCells has no camera, draw or cover input.",
+  "preserves bounded baseline residency after movement: $name":
+    "NOT REPRODUCED: a residency decision that no scene drives yet, so this table does not show that C++ agrees.",
+  "requires visible distant placements within their draw reach, while preserving circle queries":
+    "View coverage, draw readiness and unit counters of the web host; C++ WorldCells has no camera, draw or cover input.",
+  "reuses exact view membership while readiness, projection and mutable reach stay live":
+    "View coverage, draw readiness and unit counters of the web host; C++ WorldCells has no camera, draw or cover input.",
+  "spends the time a slow covered frame leaves idle, and keeps a named covered budget":
+    "View coverage, draw readiness and unit counters of the web host; C++ WorldCells has no camera, draw or cover input.",
+  "tells only the boxes of the placements a refilter added or dropped, never the cell":
+    "Shadow invalidation boxes sent to the shadow levels, a renderer notification outside the C++ decision API.",
+  "tells the shadow levels nothing for a world that casts no shadow":
+    "Shadow invalidation boxes sent to the shadow levels, a renderer notification outside the C++ decision API.",
+  "tells the shadow levels nothing when a refilter only moves the same casters between levels":
+    "Shadow invalidation boxes sent to the shadow levels, a renderer notification outside the C++ decision API.",
+  "keeps one proxy index per ladder level, with no rewrite once the %s half's five are warm":
+    "Shadow proxy index buffers and Three matrix freeze flags, not merge membership or byte accounting.",
+  "leaves only the caller's own freeze on a model when %s":
+    "Shadow proxy index buffers and Three matrix freeze flags, not merge membership or byte accounting.",
+  "answers parts() with one object, whose terrain is the ring built after the host":
+    "Object identity and read counts between the TypeScript collaborators; C++ WorldCells is one class.",
+  "reads the grid once across readiness scans, not once per cached cell":
+    "Object identity and read counts between the TypeScript collaborators; C++ WorldCells is one class.",
+  "reads the grid once across residency passes, not once per pass":
+    "Object identity and read counts between the TypeScript collaborators; C++ WorldCells is one class.",
+  "rejects a whenSpawnReady that exceeds its finite deadline and clears the timer":
+    "Promise, deadline and asset-load reporting of whenSpawnReady; the C++ decision kernel has no such API.",
+  "rejects a whenSpawnReady waiter when its spawn asset fails to load":
+    "Promise, deadline and asset-load reporting of whenSpawnReady; the C++ decision kernel has no such API.",
+  "rejects malformed whenSpawnReady inputs %#":
+    "Promise, deadline and asset-load reporting of whenSpawnReady; the C++ decision kernel has no such API.",
+  "rejects whenSpawnReady on a disposed world without arming a deadline":
+    "Promise, deadline and asset-load reporting of whenSpawnReady; the C++ decision kernel has no such API.",
+  "resolves a whenSpawnReady once and keeps that success after the region is evicted":
+    "Promise, deadline and asset-load reporting of whenSpawnReady; the C++ decision kernel has no such API.",
+  "resolves whenSpawnReady immediately when the spawn region is already loaded":
+    "Promise, deadline and asset-load reporting of whenSpawnReady; the C++ decision kernel has no such API.",
+  "settles a waiting whenSpawnReady when the world is disposed and clears its deadline":
+    "Promise, deadline and asset-load reporting of whenSpawnReady; the C++ decision kernel has no such API.",
+  "settles a whenSpawnReady waiter on a later update that admits the spawn region":
+    "Promise, deadline and asset-load reporting of whenSpawnReady; the C++ decision kernel has no such API.",
+  "settles every concurrent whenSpawnReady waiter and clears each deadline":
+    "Promise, deadline and asset-load reporting of whenSpawnReady; the C++ decision kernel has no such API.",
+  "snapshots the spawn coordinates taken at whenSpawnReady call time":
+    "Promise, deadline and asset-load reporting of whenSpawnReady; the C++ decision kernel has no such API.",
+  "keeps proxy geometry alive after warm-up times out until its compile settles":
+    "Proxy compile, submission and geometry lifetime, renderer work outside the C++ decision API.",
+  "releases timed-out proxy geometry after its compile rejects":
+    "Proxy compile, submission and geometry lifetime, renderer work outside the C++ decision API.",
+  "requires a new submission for the staged mesh in the current scene and camera":
+    "Proxy compile, submission and geometry lifetime, renderer work outside the C++ decision API.",
+  "clamps a runaway at LOD_BIAS_MAX and decays comfortably under budget back to 1":
+    "The adaptive bias reads GPU frame samples that C++ WorldCells does not receive.",
+  "holds while the prewarm is owed, then raises by LOD_BIAS_RISE once per step":
+    "The adaptive bias reads GPU frame samples that C++ WorldCells does not receive.",
+  "pins the multiplier at 1 when adaptiveLod is off":
+    "The adaptive bias reads GPU frame samples that C++ WorldCells does not receive.",
+  "prints at most one TN_LOD_BIAS line per second while it moves the bias":
+    "The adaptive bias reads GPU frame samples that C++ WorldCells does not receive.",
+  "takes one step per cadence and holds on a window with no fresh GPU sample":
+    "The adaptive bias reads GPU frame samples that C++ WorldCells does not receive.",
+  "measures a placed box as Box3.applyMatrix4 does, in closed form (PRD-879)":
+    "Main-pass culling and the number of engine calls, not residency/merge/LOD decisions.",
+  "refuses an engine scan that cannot be handed its rows (PRD-879)":
+    "Main-pass culling and the number of engine calls, not residency/merge/LOD decisions.",
+  "sends the engine's stale rows only the cell blocks that changed (PRD-879)":
+    "Main-pass culling and the number of engine calls, not residency/merge/LOD decisions.",
+  "streams a walk in one engine call per system a frame and no per-cell or per-record JS pass (PRD-879 guard)":
+    "Main-pass culling and the number of engine calls, not residency/merge/LOD decisions.",
+  "tests every visibility cell in one engine call when the engine binds it":
+    "Main-pass culling and the number of engine calls, not residency/merge/LOD decisions.",
+  "walks a cell's placements once, not again on a return to the cell":
+    "Main-pass culling and the number of engine calls, not residency/merge/LOD decisions.",
+  "counts the terrain tiles the camera sees and answers zero for the ones behind it":
+    "Launch and option resolution of the web host; C++ receives resolved options.",
+  "grades levels from the camera unless the launch or the option says otherwise":
+    "Launch and option resolution of the web host; C++ receives resolved options.",
+  "lets the option win over every launch source":
+    "Launch and option resolution of the web host; C++ receives resolved options.",
+  "names who decided the draw bundles: the option, the launch, or nobody":
+    "Launch and option resolution of the web host; C++ receives resolved options.",
+  "reads mainGpuShare from the option, then the launch, and refuses a share outside (0, 1]":
+    "Launch and option resolution of the web host; C++ receives resolved options.",
+  "refuses an impostorFar value the option does not name":
+    "Launch and option resolution of the web host; C++ receives resolved options.",
+  "reports an option that turned the GPU scene off as the option, never as a launch":
+    "Launch and option resolution of the web host; C++ receives resolved options.",
+  "resolves the share before the impostor option, so an invalid share is the error reported":
+    "Launch and option resolution of the web host; C++ receives resolved options.",
+  "turns the adaptive LOD bias off from the launch, unless the option turns it back on":
+    "Launch and option resolution of the web host; C++ receives resolved options.",
+  "ends every seeded interleaving with no resident bytes, nothing resident, no HLOD bytes or refcounts, and each geometry disposed once":
+    "Asynchronous loader interleavings and resource lifetime, not residency/merge/LOD decisions.",
+  "grades levels from the camera in the root's frame, not the world's":
+    "Camera and frustum in the root's frame; C++ WorldCells has no camera input.",
+  "is exactly projection \u00d7 view when the root has not moved":
+    "Camera and frustum in the root's frame; C++ WorldCells has no camera input.",
+  "keeps a placement in the view that a world-frame frustum drops":
+    "Camera and frustum in the root's frame; C++ WorldCells has no camera input.",
+  "keeps a square the root-frame frustum covers when the root is moved":
+    "Camera and frustum in the root's frame; C++ WorldCells has no camera input.",
+  "reads a root that is placed, turned and scaled, not only one that is moved":
+    "Camera and frustum in the root's frame; C++ WorldCells has no camera input.",
+  "terminal impostor=%s":
+    "Shadow caster prewarm, outside residency/merge/main-chain LOD decisions.",
+  "clears cloned streamed render children on the clone's first update":
+    "Three clone lifetime, not residency/merge/LOD decisions.",
+  "draws a part with the game's partMaterial, one surface per source, kept off a part it declines":
+    "Three material identity, not residency/merge/LOD decisions.",
+  "meshes terrain tiles at the heightmap's own sample spacing by default":
+    "Default option of the web host; C++ receives the tile resolution.",
+  "picks a placement's level from the %s when the camera is %i m from the follow point":
+    'Camera grading needs a camera; C++ WorldCells grades from the follow point (lodFrom "follow").',
+  "selects the named scene when one file carries every level":
+    "glTF scene selection in the loader, not residency/merge/LOD decisions.",
+  "settles the draw gate for a world holding no cell near the follow point":
+    "Warm-up draw gate of the renderer, outside the C++ decision API.",
+  "loads a real baked 3x3-cell package and verifies resident cells and instances during walk":
+    "Package bake, fetch and asset load end to end, not one residency/merge/LOD decision.",
 };
+/** Parameter tables that are not plain literals; each is one row under its own title. */
+const unexpanded = new Set([
+  "rejects malformed placement reach before loading models: %s",
+  "rejects unsupported authored CPU hysteresis settings before model work: %j",
+  "rejects malformed whenSpawnReady inputs %#",
+  "preserves bounded baseline residency after movement: $name",
+]);
 function coverage(): unknown[] {
   const rows: unknown[] = [];
   for (const file of readdirSync(SPECS)
@@ -1438,17 +1574,13 @@ function coverage(): unknown[] {
           const reason = lanes ? undefined : excluded[title];
           if (!lanes && !reason) throw new Error(`unaccounted spec: ${file}: ${title}`);
           let cases = [title];
-          if (
-            each &&
-            ts.isCallExpression(expression) &&
-            title !== "rejects malformed placement reach before loading models: %s" &&
-            title !== "rejects unsupported authored CPU hysteresis settings before model work: %j"
-          ) {
+          if (each && ts.isCallExpression(expression) && !unexpanded.has(title)) {
             let data = expression.arguments[0];
             if (data && ts.isAsExpression(data)) data = data.expression;
             if (!data || !ts.isArrayLiteralExpression(data))
               throw new Error(`nonliteral cases: ${title}`);
             const literal = (value: ts.Expression): unknown => {
+              if (ts.isAsExpression(value)) return literal(value.expression);
               if (ts.isStringLiteral(value)) return value.text;
               if (ts.isNumericLiteral(value)) return Number(value.text);
               if (value.kind === ts.SyntaxKind.TrueKeyword) return true;
