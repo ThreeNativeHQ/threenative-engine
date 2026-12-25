@@ -23,13 +23,19 @@ export type MeshSurface = NonNullable<ConstructorParameters<typeof Mesh>[1]>;
 import { CONSTRUCTION_CHUNK_SAMPLES, edgeSamplesFor, resolutionFor } from "./world-tile-budget.js";
 import type { IEdgeSamples, ILevelGeometry, IResidentTile, IStitchBridge } from "./world-tiles.js";
 export function appendQuad(
-  indices: number[],
+  indices: number[] | Uint32Array,
+  at: number,
   topLeft: number,
   bottomLeft: number,
   topRight: number,
   bottomRight: number,
 ): void {
-  indices.push(topLeft, bottomLeft, topRight, topRight, bottomLeft, bottomRight);
+  indices[at] = topLeft;
+  indices[at + 1] = bottomLeft;
+  indices[at + 2] = topRight;
+  indices[at + 3] = topRight;
+  indices[at + 4] = bottomLeft;
+  indices[at + 5] = bottomRight;
 }
 
 /**
@@ -120,9 +126,12 @@ export function* buildLevel(
   grid: Float32Array,
   chunked: boolean,
 ): Generator<void, ILevelGeometry> {
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const heights: number[] = [];
+  // Sized once: boxed arrays grown by push cost more than the vertex arithmetic.
+  const surfaceCount = resolution * resolution;
+  const vertexCount = surfaceCount + 4 * resolution;
+  const positions = new Float32Array(vertexCount * 3);
+  const normals = new Float32Array(vertexCount * 3);
+  const heights = new Float32Array(surfaceCount);
   const minimumX = field.origin.x - field.width / 2;
   const minimumZ = field.origin.z - field.depth / 2;
   const cellWidth = field.width / (resolution - 1);
@@ -141,8 +150,11 @@ export function* buildLevel(
       const fieldColumn = column * step;
       const at = gridRow * gridColumns + fieldColumn + 1;
       const height = grid[at] as number;
-      heights.push(height);
-      positions.push(x - field.origin.x, height, z - field.origin.z);
+      const vertex = row * resolution + column;
+      heights[vertex] = height;
+      positions[vertex * 3] = x - field.origin.x;
+      positions[vertex * 3 + 1] = height;
+      positions[vertex * 3 + 2] = z - field.origin.z;
       // `normalAt`'s stencil, off the same grid: a field cell either side, clamped at the border,
       // over the distance those two samples really are apart.
       const column0 = Math.min(field.columns - 1, Math.max(0, fieldColumn - 1));
@@ -158,15 +170,27 @@ export function* buildLevel(
           (grid[(row0 + 1) * gridColumns + fieldColumn + 1] as number)) /
         ((row1 - row0) * fieldCellDepth);
       normal.set(-slopeX, 1, -slopeZ).normalize();
-      normals.push(normal.x, normal.y, normal.z);
+      normals[vertex * 3] = normal.x;
+      normals[vertex * 3 + 1] = normal.y;
+      normals[vertex * 3 + 2] = normal.z;
       if (chunked && (row * resolution + column + 1) % CONSTRUCTION_CHUNK_SAMPLES === 0) yield;
     }
   }
-  const indices: number[] = [];
+  const quads = (resolution - 1) * (resolution - 1) + 4 * (resolution - 1);
+  const indices = new Uint32Array(quads * 6);
+  let written = 0;
   for (let row = 0; row < resolution - 1; row += 1) {
     for (let column = 0; column < resolution - 1; column += 1) {
       const topLeft = row * resolution + column;
-      appendQuad(indices, topLeft, topLeft + resolution, topLeft + 1, topLeft + resolution + 1);
+      appendQuad(
+        indices,
+        written,
+        topLeft,
+        topLeft + resolution,
+        topLeft + 1,
+        topLeft + resolution + 1,
+      );
+      written += 6;
       if (chunked && (row * (resolution - 1) + column + 1) % CONSTRUCTION_CHUNK_SAMPLES === 0)
         yield;
     }
@@ -178,31 +202,30 @@ export function* buildLevel(
     (index: number) => index * resolution,
     (index: number) => index * resolution + resolution - 1,
   ];
-  for (const edge of edges) {
-    const bottom = positions.length / 3;
+  for (const [side, edge] of edges.entries()) {
+    const bottom = surfaceCount + side * resolution;
     for (let index = 0; index < resolution; index += 1) {
       const top = edge(index);
-      positions.push(
-        positions[top * 3] as number,
-        (positions[top * 3 + 1] as number) - skirtDepth,
-        positions[top * 3 + 2] as number,
-      );
-      normals.push(0, 1, 0);
+      const at = (bottom + index) * 3;
+      positions[at] = positions[top * 3] as number;
+      positions[at + 1] = (positions[top * 3 + 1] as number) - skirtDepth;
+      positions[at + 2] = positions[top * 3 + 2] as number;
+      normals[at + 1] = 1;
     }
     for (let index = 0; index < resolution - 1; index += 1) {
       const topLeft = edge(index);
       const topRight = edge(index + 1);
-      appendQuad(indices, topLeft, bottom + index, topRight, bottom + index + 1);
+      appendQuad(indices, written, topLeft, bottom + index, topRight, bottom + index + 1);
+      written += 6;
     }
   }
 
-  const positionArray = Float32Array.from(positions);
-  const bounds = yield* levelBounds(positionArray, chunked);
+  const bounds = yield* levelBounds(positions, chunked);
   const geometry = new BufferGeometry();
   geometry.morphTargetsRelative = true;
-  geometry.setAttribute("position", new BufferAttribute(positionArray, 3));
-  geometry.setAttribute("normal", new BufferAttribute(Float32Array.from(normals), 3));
-  geometry.setIndex(new BufferAttribute(Uint32Array.from(indices), 1));
+  geometry.setAttribute("position", new BufferAttribute(positions, 3));
+  geometry.setAttribute("normal", new BufferAttribute(normals, 3));
+  geometry.setIndex(new BufferAttribute(indices, 1));
   geometry.boundingBox = bounds.box;
   geometry.boundingSphere = bounds.sphere;
   const skirt = inspectSkirtGeometry(geometry, resolution, edges);

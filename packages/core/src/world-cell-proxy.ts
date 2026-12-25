@@ -297,82 +297,96 @@ export function prepareCellProxy(
   return { root, meshes, ranges, bounds: box.getBoundingSphere(new Sphere()), bytes };
 }
 
-/** Cook-compatible fixed materials. No image serialization or quantized/HDR-clamped colors. */
-export function cellProxyMaterialMatches(a: Material, b: Material): boolean {
-  if (a.type !== b.type) return false;
-  const descriptor = (material: Material): string => {
-    const fields: Record<string, unknown> = {};
-    for (const [name, value] of Object.entries(material)) {
-      if (
-        ["id", "uuid", "name", "version", "userData"].includes(name) ||
-        value instanceof Texture ||
-        typeof value === "function"
-      )
-        continue;
-      if (value == null || ["string", "number", "boolean"].includes(typeof value))
-        fields[name] = value;
-      else if (Reflect.get(value, "isColor") === true)
-        fields[name] = [Reflect.get(value, "r"), Reflect.get(value, "g"), Reflect.get(value, "b")];
-      else if (Reflect.get(value, "isEuler") === true)
-        fields[name] = [
-          Reflect.get(value, "x"),
-          Reflect.get(value, "y"),
-          Reflect.get(value, "z"),
-          Reflect.get(value, "order"),
-        ];
-      else if (Reflect.get(value, "isVector2") === true)
-        fields[name] = [Reflect.get(value, "x"), Reflect.get(value, "y")];
-      else if (name === "defines") fields[name] = value;
-    }
-    return JSON.stringify(fields);
-  };
-  if (descriptor(a) !== descriptor(b)) return false;
-  const textureFields = new Set(
-    [...Object.entries(a), ...Object.entries(b)]
-      .filter(([, value]) => value instanceof Texture)
-      .map(([name]) => name),
+/** Fields that name one material rather than describe what it draws. */
+const IDENTITY_FIELDS = new Set(["id", "uuid", "name", "version", "userData"]);
+const COLOR = ["r", "g", "b"] as const;
+const EULER = ["x", "y", "z", "order"] as const;
+const VECTOR2 = ["x", "y"] as const;
+
+/** The parts a field of one value kind is compared by. */
+function components(name: string, value: unknown): readonly string[] | undefined {
+  if (value === null || typeof value !== "object") return undefined;
+  if (Reflect.get(value, "isColor") === true) return COLOR;
+  if (Reflect.get(value, "isEuler") === true) return EULER;
+  if (Reflect.get(value, "isVector2") === true) return VECTOR2;
+  return name === "defines" ? Object.keys(value) : undefined;
+}
+
+/** A field as it is compared: `undefined` is a field the comparison does not read. */
+function fixedValue(value: unknown): unknown {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
+  return typeof value === "number" ? (Number.isFinite(value) ? value : null) : undefined;
+}
+
+function sourceUrl(texture: Texture): string {
+  const src = (texture.image as { src?: unknown } | null | undefined)?.src;
+  return typeof src === "string" ? src : "";
+}
+
+function sameTexture(value: Texture, other: Texture): boolean {
+  if (
+    value.source !== other.source &&
+    value.image !== other.image &&
+    !(sourceUrl(value) !== "" && sourceUrl(value) === sourceUrl(other))
+  )
+    return false;
+  if (value.mipmaps !== other.mipmaps && value.mipmaps.length + other.mipmaps.length > 0)
+    return false;
+  return (
+    value.mapping === other.mapping &&
+    value.channel === other.channel &&
+    value.wrapS === other.wrapS &&
+    value.wrapT === other.wrapT &&
+    value.magFilter === other.magFilter &&
+    value.minFilter === other.minFilter &&
+    value.anisotropy === other.anisotropy &&
+    value.flipY === other.flipY &&
+    value.colorSpace === other.colorSpace &&
+    value.format === other.format &&
+    value.type === other.type &&
+    value.internalFormat === other.internalFormat &&
+    value.matrix.equals(other.matrix) &&
+    value.offset.equals(other.offset) &&
+    value.repeat.equals(other.repeat) &&
+    value.center.equals(other.center) &&
+    value.rotation === other.rotation &&
+    value.matrixAutoUpdate === other.matrixAutoUpdate &&
+    value.generateMipmaps === other.generateMipmaps &&
+    value.premultiplyAlpha === other.premultiplyAlpha &&
+    value.unpackAlignment === other.unpackAlignment
   );
-  for (const name of textureFields) {
-    const value = Reflect.get(a, name);
-    const other = Reflect.get(b, name);
-    if (!(value instanceof Texture) || !(other instanceof Texture)) return false;
-    if (
-      value.source !== other.source &&
-      value.image !== other.image &&
-      !(
-        typeof value.image?.src === "string" &&
-        value.image.src.length > 0 &&
-        value.image.src === other.image?.src
-      )
-    )
-      return false;
-    if (value.mipmaps !== other.mipmaps && value.mipmaps.length + other.mipmaps.length > 0)
-      return false;
-    const parameters = (texture: Texture): string =>
-      JSON.stringify([
-        texture.mapping,
-        texture.channel,
-        texture.wrapS,
-        texture.wrapT,
-        texture.magFilter,
-        texture.minFilter,
-        texture.anisotropy,
-        texture.flipY,
-        texture.colorSpace,
-        texture.format,
-        texture.type,
-        texture.internalFormat,
-        texture.matrix.toArray(),
-        texture.offset.toArray(),
-        texture.repeat.toArray(),
-        texture.center.toArray(),
-        texture.rotation,
-        texture.matrixAutoUpdate,
-        texture.generateMipmaps,
-        texture.premultiplyAlpha,
-        texture.unpackAlignment,
-      ]);
-    if (parameters(value) !== parameters(other)) return false;
+}
+
+function sameField(name: string, value: unknown, other: unknown): boolean {
+  if (value === other || IDENTITY_FIELDS.has(name)) return true;
+  if (value instanceof Texture || other instanceof Texture)
+    return value instanceof Texture && other instanceof Texture && sameTexture(value, other);
+  const parts = components(name, value);
+  const count = components(name, other)?.length;
+  if (parts?.length !== count) return false;
+  if (parts === undefined) return fixedValue(value) === fixedValue(other);
+  return parts.every(
+    (part) =>
+      Object.hasOwn(other as object, part) === Object.hasOwn(value as object, part) &&
+      fixedValue(Reflect.get(value as object, part)) ===
+        fixedValue(Reflect.get(other as object, part)),
+  );
+}
+
+/**
+ * Cook-compatible fixed materials. No image serialization or quantized/HDR-clamped colors.
+ *
+ * A stand-in asks this for each of its meshes in every frame, so it walks the two materials field
+ * by field and stops at the first difference. It builds no descriptor and no string.
+ */
+export function cellProxyMaterialMatches(a: Material, b: Material): boolean {
+  if (a === b) return true;
+  if (a.type !== b.type) return false;
+  for (const name in a) {
+    if (!sameField(name, Reflect.get(a, name), Reflect.get(b, name))) return false;
+  }
+  for (const name in b) {
+    if (!Object.hasOwn(a, name) && !sameField(name, undefined, Reflect.get(b, name))) return false;
   }
   return true;
 }

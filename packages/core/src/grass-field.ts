@@ -126,6 +126,8 @@ interface IChunk {
   readonly mesh: Mesh | null;
   readonly priority: Float32Array | null;
   readonly radius: number;
+  /** What the mesh was last told; a plan that holds asks the mesh nothing. */
+  readonly plan: { blades: number; lod: number; shadow: boolean; visible: boolean | undefined };
 }
 
 /**
@@ -324,7 +326,9 @@ export class GrassField3D extends Group {
       },
       dispose: (chunk) => this.#dispose(chunk),
       hide: (chunk) => {
-        if (chunk.mesh?.visible) chunk.mesh.visible = false;
+        if (chunk.mesh === null || chunk.plan.visible === false) return;
+        chunk.mesh.visible = false;
+        chunk.plan.visible = false;
       },
       inBounds: (ix, iz) => this.#inBounds(ix, iz),
       show: (chunk, distance) => this.#applyLod(chunk, distance),
@@ -404,19 +408,22 @@ export class GrassField3D extends Group {
       }
       n = lo;
     }
-    // Every write below is guarded: a standing camera re-plans nothing on the owned engine.
-    if (geo.instanceCount !== n) geo.instanceCount = n;
+    // Only a changed plan writes: on the owned engine each mesh property is a wrapped read too.
+    const { plan } = chunk;
+    if (plan.blades !== n) geo.instanceCount = plan.blades = n;
     const visible = n > 0 && d < this.drawDistance * this.cullDistanceScale;
-    if (mesh.visible !== visible) mesh.visible = visible;
+    if (plan.visible !== visible) mesh.visible = plan.visible = visible;
     if (!visible) return;
     const lods = this.blade.lods;
     let lod = 0;
     while (lod < lods.length - 1 && d >= (this.lodDistances[lod] ?? Number.POSITIVE_INFINITY) * k)
       lod++;
     const range = lods[lod] as { start: number; count: number };
-    if (geo.drawRange.start !== range.start || geo.drawRange.count !== range.count)
+    if (plan.lod !== lod) {
+      plan.lod = lod;
       geo.setDrawRange(range.start, range.count);
-    if (mesh.receiveShadow !== this.receiveShadow) mesh.receiveShadow = this.receiveShadow;
+    }
+    if (plan.shadow !== this.receiveShadow) mesh.receiveShadow = plan.shadow = this.receiveShadow;
     this.#shown.visibleChunks++;
     this.#shown.blades += n;
     this.#shown.triangles += n * (range.count / 3);
@@ -531,7 +538,8 @@ export class GrassField3D extends Group {
     mesh.updateMatrix();
     mesh.raycast = () => {};
     this.add(mesh);
-    return { ix, iz, count: k, mesh, priority: priority.slice(0, k), radius };
+    const plan = { blades: -1, lod: -1, shadow: !this.receiveShadow, visible: undefined };
+    return { ix, iz, count: k, mesh, priority: priority.slice(0, k), radius, plan };
   }
 
   #pointInBounds(x: number, z: number): boolean {

@@ -4,6 +4,7 @@ import { BoxGeometry, Mesh, MeshBasicMaterial, Object3D, Vector3 } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import "../src/index.js";
 import { NavigationAgent3D } from "../src/navigation/NavigationAgent3D.js";
+import { NavigationObstacle3D } from "../src/navigation/NavigationObstacle3D.js";
 import { NavigationRegion3D } from "../src/navigation/NavigationRegion3D.js";
 import { recast } from "../src/navigation/index.js";
 import { type IPhysicsContext, rapier } from "../src/plugin.js";
@@ -380,6 +381,67 @@ describe("NavigationAgent3D hot-path cost", () => {
       requestMoveTargetSpy.mockRestore();
       teleportSpy.mockRestore();
     }
+  });
+
+  it("sends the polygon a fresh search finds, after another one becomes eligible", async () => {
+    const { ctx } = await setup();
+    new NavigationRegion3D({ meshes: levelMeshes(), navigation: navigation(ctx) });
+    const object = new Object3D();
+    object.position.set(7.5, 0.75, 0);
+    const agent = new NavigationAgent3D({ navigation: navigation(ctx), object });
+    const crowdAgent = agent.crowdAgent;
+    if (crowdAgent === undefined) throw new Error("Test setup produced no crowd agent.");
+    const request = vi.spyOn(crowdAgent.crowd.raw, "requestMoveTarget");
+    const walk = (): number => {
+      object.position.x -= 0.1;
+      agent.syncCrowd();
+      return (request.mock.calls.at(-1) as unknown as [number, number])[1];
+    };
+    agent.setTargetPosition(new Vector3(0, 0.75, 0));
+    const best = walk();
+    const mesh = navigation(ctx).navMesh;
+    const { flags } = mesh.getPolyFlags(best);
+    mesh.setPolyFlags(best, 0);
+    const second = walk();
+    expect(second).not.toBe(best);
+    // The held polygon is still walkable, so only a search can see that the nearest one returned.
+    mesh.setPolyFlags(best, flags);
+    expect(walk()).toBe(best);
+    request.mockRestore();
+  });
+
+  it("walks to a moved target and around an obstacle that appears on the way", async () => {
+    const { ctx } = await setup();
+    new NavigationRegion3D({ meshes: levelMeshes(), navigation: navigation(ctx) });
+    const object = new Object3D();
+    object.position.set(7.5, 0.75, 0);
+    const agent = new NavigationAgent3D({ navigation: navigation(ctx), object });
+    const next = new Vector3();
+    let closest = Number.POSITIVE_INFINITY;
+    const walk = (ticks: number, obstacle?: Object3D): void => {
+      for (let tick = 0; tick < ticks; tick += 1) {
+        agent.syncCrowd();
+        navigation(ctx).crowd?.update(1 / 60);
+        agent.advance();
+        agent.getNextPathPosition(next).sub(object.position).setY(0);
+        if (next.lengthSq() > 1e-4) object.position.addScaledVector(next.normalize(), 3 / 60);
+        if (obstacle !== undefined)
+          closest = Math.min(closest, object.position.distanceTo(obstacle.position));
+      }
+    };
+    agent.setTargetPosition(new Vector3(7.5, 0.75, 2.8));
+    walk(20);
+    // The crowd steers from the polygon the search found, so a held stale one walks to the old end.
+    agent.setTargetPosition(new Vector3(-4, 0.75, 0));
+    walk(150);
+    const obstacle = new Object3D();
+    obstacle.position.set(-1, 0.75, object.position.z);
+    new NavigationObstacle3D({ navigation: navigation(ctx), object: obstacle, radius: 0.5 });
+    for (const entry of navigation(ctx).obstacles) entry.syncCrowd();
+    walk(450, obstacle);
+    expect(object.position.x).toBeCloseTo(-4, 0);
+    expect(object.position.z).toBeCloseTo(0, 0);
+    expect(closest).toBeGreaterThan(0.4);
   });
 
   it("reuses target validation storage across repeated avoidance retargets", async () => {

@@ -1615,6 +1615,45 @@ export function createAssetLoader(
       if (entry.resident === previous) return;
     }
   };
+  interface IInstancedField {
+    readonly computed: boolean;
+    readonly count: number;
+    readonly matrix: InstancedMesh["instanceMatrix"];
+    readonly scale: number;
+    readonly sphere: Sphere;
+    readonly version: number;
+  }
+  const instanceScales = new WeakMap<Mesh, IInstancedField>();
+  /** An instanced mesh's field sphere and largest instance scale, read once per instance write. */
+  const instancedField = (object: Mesh): IInstancedField | undefined => {
+    const mesh = object as InstancedMesh;
+    if (mesh.isInstancedMesh !== true) return undefined;
+    const matrix = mesh.instanceMatrix;
+    const { version } = matrix;
+    const known = instanceScales.get(mesh);
+    const same =
+      known?.matrix === matrix && known.version === version && known.count === mesh.count;
+    if (same && known.sphere === mesh.boundingSphere) return known;
+    // The sphere the renderer culls with: computed only when it has none, so a game's own stays.
+    // One computed here is ours, and the next instance write makes it stale.
+    const ours = known?.computed === true && known.sphere === mesh.boundingSphere;
+    const computed = mesh.boundingSphere == null || ours;
+    if (mesh.boundingSphere == null || (ours && !same)) mesh.computeBoundingSphere();
+    const sphere = mesh.boundingSphere as Sphere;
+    let squared = 0;
+    const array = matrix.array;
+    for (let at = 0; at < mesh.count * 16; at += 16)
+      for (let column = at; column < at + 12; column += 4) {
+        const x = array[column] as number;
+        const y = array[column + 1] as number;
+        const z = array[column + 2] as number;
+        squared = Math.max(squared, x * x + y * y + z * z);
+      }
+    const scale = Math.sqrt(squared);
+    const field = { computed, count: mesh.count, matrix, scale, sphere, version };
+    instanceScales.set(mesh, field);
+    return field;
+  };
   const scanMips = (root: Object3D, camera: Camera, height: number): void => {
     if (
       activeMips.size === 0 ||
@@ -1637,12 +1676,19 @@ export function createAssetLoader(
       if (object.geometry.boundingSphere == null) object.geometry.computeBoundingSphere?.();
       const bounds = object.geometry.boundingSphere;
       if (bounds == null) return -1;
-      mipBounds.copy(bounds).applyMatrix4(object.matrixWorld);
-      if (!mipFrustum.intersectsSphere(mipBounds)) return -1;
+      // An instanced mesh is where its instances are: its field sphere answers what the camera
+      // sees and how near, and the largest single instance answers how big that looks.
+      const field = instancedField(object);
+      mipBounds.copy(field?.sphere ?? bounds).applyMatrix4(object.matrixWorld);
+      if (mipBounds.radius < 0 || !mipFrustum.intersectsSphere(mipBounds)) return -1;
       const depth = -mipBounds.center.applyMatrix4(camera.matrixWorldInverse).z;
       if (depth + mipBounds.radius <= 0) return -1;
       const nearest = Math.max(0, depth - mipBounds.radius);
-      return 2 * mipBounds.radius * lodPixelScale(camera, height, nearest);
+      const radius =
+        field === undefined
+          ? mipBounds.radius
+          : bounds.radius * field.scale * object.matrixWorld.getMaxScaleOnAxis();
+      return 2 * radius * lodPixelScale(camera, height, nearest);
     };
     const slotsRead = new Map<object, readonly Texture[]>();
     root.traverseVisible((object) => {
