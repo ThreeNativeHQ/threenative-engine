@@ -29,24 +29,41 @@ const UPLOAD_RANGES = Symbol("tnUploadRanges");
  * as three's `WebGPUAttributeUtils.updateAttribute` reads `updateRanges`. Malformed engine JSON throws.
  */
 export function uploadRanges(attribute: object): readonly IRange[] {
-  const read = Reflect.get(attribute, UPLOAD_RANGES) as (() => string) | undefined;
+  const read = Reflect.get(attribute, UPLOAD_RANGES) as
+    | (() => string | readonly IRange[])
+    | undefined;
   const json = read?.call(attribute) ?? "[]";
   if (json === "[]") return [];
+  if (typeof json !== "string") return json;
   const ranges = JSON.parse(json) as unknown;
   if (!Array.isArray(ranges))
     throw new TypeError(`TN_NATIVE_UNSUPPORTED updateRanges: expected a JSON array, got ${json}`);
   return ranges as IRange[];
 }
 
-export function withUpdateRanges(prototype: object): void {
+/** `draws` counts the draws so far: a draw is what makes the engine clear the ranges it uploaded. */
+export function withUpdateRanges(prototype: object, draws?: () => number): void {
   const read = Object.getOwnPropertyDescriptor(prototype, "updateRanges")?.get;
   const proto = prototype as {
     addUpdateRange?: (start: number, count: number) => unknown;
     clearUpdateRanges?: () => unknown;
   };
-  const clear = proto.clearUpdateRanges;
-  const add = proto.addUpdateRange;
-  if (read === undefined || clear === undefined || add === undefined) return;
+  const engineClear = proto.clearUpdateRanges;
+  const engineAdd = proto.addUpdateRange;
+  if (read === undefined || engineClear === undefined || engineAdd === undefined) return;
+  // What was added since a clear, right until the next draw: the usual clear, add and `needsUpdate`
+  // of a frame then reads no JSON back from the engine.
+  const known = new WeakMap<object, { at: number; ranges: IRange[] }>();
+  const clear = function (this: object): unknown {
+    const result = engineClear.call(this);
+    if (draws !== undefined) known.set(this, { at: draws(), ranges: [] });
+    return result;
+  };
+  const add = function (this: object, start: number, count: number): unknown {
+    const result = engineAdd.call(this, start, count);
+    known.get(this)?.ranges.push({ start, count });
+    return result;
+  };
   const proxies = new WeakMap<object, IRange[]>();
   const emptied = new WeakSet<object>();
   proto.clearUpdateRanges = function (this: object) {
@@ -62,8 +79,11 @@ export function withUpdateRanges(prototype: object): void {
   // The ranges the engine's next upload sends, as one getter read: no proxy, no parse when empty.
   Object.defineProperty(prototype, UPLOAD_RANGES, {
     configurable: true,
-    value(this: object): string {
-      return emptied.has(this) ? "[]" : String(read.call(this));
+    value(this: object): string | readonly IRange[] {
+      if (emptied.has(this)) return "[]";
+      const held = known.get(this);
+      if (held !== undefined && held.at === draws?.()) return held.ranges;
+      return String(read.call(this));
     },
   });
   Object.defineProperty(prototype, "updateRanges", {

@@ -2104,12 +2104,12 @@ export function defineBrowserClasses(
     byType.set(runtime.typeId(name), { prototype: accessors, ...(materialClass ? { own } : {}) });
     typeNames.set(runtime.typeId(name), name);
   }
-  for (const name of ATTRIBUTE_CLASSES) {
-    const cls = classes[name];
-    if (cls !== undefined) withUpdateRanges(cls.prototype);
-  }
   /** Draws so far, and the draw count at each attribute's first `needsUpdate`. */
   let draws = 0;
+  for (const name of ATTRIBUTE_CLASSES) {
+    const cls = classes[name];
+    if (cls !== undefined) withUpdateRanges(cls.prototype, () => draws);
+  }
   const firstSends = new WeakMap<object, number>();
   if (attributeArray !== undefined && attributeWrite !== undefined) {
     for (const name of ATTRIBUTE_CLASSES) {

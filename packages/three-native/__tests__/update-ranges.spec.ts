@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { withUpdateRanges } from "../src/update-ranges.js";
+import { uploadRanges, withUpdateRanges } from "../src/update-ranges.js";
 
 /** An attribute stand-in with the engine's shape: a JSON getter plus add and clear. */
 class FakeAttribute {
@@ -27,6 +27,8 @@ class FakeAttribute {
     if (value) this.version += 1;
   }
 }
+/** The engine's own members, before the facade wraps them. */
+const raw = Object.defineProperties({}, Object.getOwnPropertyDescriptors(FakeAttribute.prototype));
 withUpdateRanges(FakeAttribute.prototype);
 const ranges = (attribute: FakeAttribute) =>
   attribute.updateRanges as unknown as { start: number; count: number }[];
@@ -131,4 +133,27 @@ it("preserves native add and clear return values", () => {
   const attribute = new FakeAttribute();
   expect(attribute.clearUpdateRanges()).toBe(attribute);
   expect(attribute.addUpdateRange(0, 4)).toBe(attribute);
+});
+
+it("publishes what the frame cleared and added with no JSON read, and asks the engine after a draw", () => {
+  let draws = 0;
+  class Drawn extends FakeAttribute {}
+  for (const name of ["updateRanges", "addUpdateRange", "clearUpdateRanges", "needsUpdate"])
+    Object.defineProperty(
+      Drawn.prototype,
+      name,
+      Object.getOwnPropertyDescriptor(raw, name) as PropertyDescriptor,
+    );
+  withUpdateRanges(Drawn.prototype, () => draws);
+  const attribute = new Drawn();
+  for (; draws < 3; draws += 1) {
+    attribute.clearUpdateRanges();
+    if (draws === 1) attribute.addUpdateRange(draws, 16);
+    else ranges(attribute).push({ start: draws, count: 16 });
+    expect(uploadRanges(attribute)).toEqual([{ start: draws, count: 16 }]);
+  }
+  expect(attribute.reads).toBe(0);
+  attribute.ranges = []; // the draw uploaded them
+  expect(uploadRanges(attribute)).toEqual([]);
+  expect(attribute.reads).toBe(1);
 });
