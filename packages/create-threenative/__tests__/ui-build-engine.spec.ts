@@ -137,6 +137,8 @@ describe("the native UI page", () => {
         "document.body.innerHTML = '<img src=\"/title/back.webp\">';",
         'for (let i = 0; i < 2; i++) void fetch("/title/film-" + i + ".m4s");',
         'console.log("/", "/missing/file.webp");',
+        'document.body.className = "after:bg-[url(/title/bar.webp)]";',
+        'document.body.style.background = "url(/title/back.webp)";',
       ].join("\n"),
     );
     const output = await buildUi(root, {
@@ -157,6 +159,9 @@ describe("the native UI page", () => {
     expect(script).toMatch(/src=\\?["']\.\/title\/back\.webp/u);
     expect(script).toContain("./title/film-");
     expect(script).toContain("/missing/file.webp");
+    // A utility class is a name that a style rule matches, not an address.
+    expect(script).toContain("after:bg-[url(/title/bar.webp)]");
+    expect(script).toContain("url(./title/back.webp)");
     const styles = (await readdir(path.join(output, "assets"))).filter((name) =>
       name.endsWith(".css"),
     );

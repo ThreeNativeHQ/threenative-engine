@@ -685,7 +685,9 @@ async function shipNamedPublicFiles(output: string, publicRoot: string): Promise
       : "./";
     const text = await readFile(file, "utf8");
     // At least one folder or a full file name: "/" alone begins every file.
-    const named = text.replace(/(?<=["'`(])\/([\w@.-][\w@./-]*)/gu, (address, name: string) => {
+    // `bg-[url(/x.webp)]` is a class name that a style rule matches, so it stays as written.
+    const rooted = /(?<!\[[^\]\s"'`]*url\(["']?)(?<=["'`(])\/([\w@.-][\w@./-]*)/gu;
+    const named = text.replace(rooted, (address, name: string) => {
       const matches = files.includes(name)
         ? [name]
         : name.includes("/")
