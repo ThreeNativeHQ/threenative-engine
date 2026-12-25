@@ -91,7 +91,8 @@ export function mxPerlin3(x: number, y: number, z: number, period = 2 ** 31, zOf
 /**
  * The baked RGBA volume, SIZE³ texels, x fastest. Texel i of an axis sits at lattice coordinate
  * (i + 0.5) / NOISE_TEXELS, the centre the linear filter returns unblended. Gradients are hashed once
- * per lattice corner, so the bake is eight dot products and a trilinear blend per texel and channel.
+ * per lattice corner, and the part of each dot product that is constant along a cell's row once per
+ * row: the bake runs on the main thread at load.
  */
 export function bakeNoiseVolume(): Uint8Array {
   const corners = NOISE_PERIOD ** 3;
@@ -112,6 +113,7 @@ export function bakeNoiseVolume(): Uint8Array {
     frac[i] = (i + 0.5) / NOISE_TEXELS;
     weight[i] = fade(frac[i] as number);
   }
+  const edges = new Float64Array(4 * NOISE_TEXELS);
   const data = new Uint8Array(SIZE ** 3 * 4);
   const P = NOISE_PERIOD;
   for (let tz = 0; tz < SIZE; tz += 1) {
@@ -122,45 +124,40 @@ export function bakeNoiseVolume(): Uint8Array {
       const Y = Math.floor(ty / NOISE_TEXELS);
       const fy = frac[ty % NOISE_TEXELS] as number;
       const v = weight[ty % NOISE_TEXELS] as number;
-      for (let tx = 0; tx < SIZE; tx += 1) {
-        const X = Math.floor(tx / NOISE_TEXELS);
-        const fx = frac[tx % NOISE_TEXELS] as number;
-        const u = weight[tx % NOISE_TEXELS] as number;
-        for (let channel = 0; channel < 4; channel += 1) {
-          const base = channel * P;
-          const z0 = (base + Z) * P;
-          const z1 = (base + ((Z + 1) % P)) * P;
-          const y0 = Y;
-          const y1 = (Y + 1) % P;
-          const x0 = X * 3;
-          const x1 = ((X + 1) % P) * 3;
-          const dot = (zy: number, xi: number, dx: number, dy: number, dz: number): number => {
-            const at = zy * P * 3 + xi;
-            return (
-              (grads[at] as number) * (fx - dx) +
-              (grads[at + 1] as number) * (fy - dy) +
-              (grads[at + 2] as number) * (fz - dz)
+      for (let channel = 0; channel < 4; channel += 1)
+        for (let X = 0; X < P; X += 1) {
+          // The cell's four edges along x. Only x changes along one, so each end is a slope and a rest.
+          for (let edge = 0; edge < 4; edge += 1) {
+            const dy = edge & 1;
+            const dz = edge >> 1;
+            const row = ((channel * P + ((Z + dz) % P)) * P + ((Y + dy) % P)) * P * 3;
+            const near = row + X * 3;
+            const far = row + ((X + 1) % P) * 3;
+            const rest = (end: number): number =>
+              (grads[end + 1] as number) * (fy - dy) + (grads[end + 2] as number) * (fz - dz);
+            const nearSlope = grads[near] as number;
+            const farSlope = grads[far] as number;
+            const nearRest = rest(near);
+            const farRest = rest(far);
+            for (let i = 0; i < NOISE_TEXELS; i += 1) {
+              const fx = frac[i] as number;
+              const from = nearSlope * fx + nearRest;
+              const to = farSlope * (fx - 1) + farRest;
+              edges[edge * NOISE_TEXELS + i] = from + (to - from) * (weight[i] as number);
+            }
+          }
+          for (let i = 0; i < NOISE_TEXELS; i += 1) {
+            const x00 = edges[i] as number;
+            const x10 = edges[NOISE_TEXELS + i] as number;
+            const x01 = edges[2 * NOISE_TEXELS + i] as number;
+            const x11 = edges[3 * NOISE_TEXELS + i] as number;
+            const n = 0.982 * ((x00 + (x10 - x00) * v) * (1 - w) + (x01 + (x11 - x01) * v) * w);
+            data[((tz * SIZE + ty) * SIZE + X * NOISE_TEXELS + i) * 4 + channel] = Math.max(
+              0,
+              Math.min(255, Math.round((n * 0.5 + 0.5) * 255)),
             );
-          };
-          const c000 = dot(z0 + y0, x0, 0, 0, 0);
-          const c100 = dot(z0 + y0, x1, 1, 0, 0);
-          const c010 = dot(z0 + y1, x0, 0, 1, 0);
-          const c110 = dot(z0 + y1, x1, 1, 1, 0);
-          const c001 = dot(z1 + y0, x0, 0, 0, 1);
-          const c101 = dot(z1 + y0, x1, 1, 0, 1);
-          const c011 = dot(z1 + y1, x0, 0, 1, 1);
-          const c111 = dot(z1 + y1, x1, 1, 1, 1);
-          const x00 = c000 + (c100 - c000) * u;
-          const x10 = c010 + (c110 - c010) * u;
-          const x01 = c001 + (c101 - c001) * u;
-          const x11 = c011 + (c111 - c011) * u;
-          const n = 0.982 * ((x00 + (x10 - x00) * v) * (1 - w) + (x01 + (x11 - x01) * v) * w);
-          data[((tz * SIZE + ty) * SIZE + tx) * 4 + channel] = Math.max(
-            0,
-            Math.min(255, Math.round((n * 0.5 + 0.5) * 255)),
-          );
+          }
         }
-      }
     }
   }
   return data;
