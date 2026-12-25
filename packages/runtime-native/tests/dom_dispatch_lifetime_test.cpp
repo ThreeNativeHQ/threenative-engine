@@ -148,5 +148,47 @@ int main() {
         return 1;
     }
     std::cout << "[input] merged and idle-free" << std::endl;
+    // Gamepads: a pad that did not move is the same snapshot, not a new tree of objects each tick.
+    if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
+        std::cerr << "FAILED: SDL gamepad " << SDL_GetError() << "\n";
+        return 1;
+    }
+    SDL_VirtualJoystickDesc pad;
+    SDL_INIT_INTERFACE(&pad);
+    pad.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+    pad.naxes = SDL_GAMEPAD_AXIS_COUNT;
+    pad.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+    pad.name = "tn-virtual-pad";
+    const SDL_JoystickID padId = SDL_AttachVirtualJoystick(&pad);
+    if (!padId) {
+        std::cerr << "FAILED: virtual pad " << SDL_GetError() << "\n";
+        return 1;
+    }
+    mystral::platform::pollEvents();
+    if (!runtime->evalScript(R"JS(
+        const first = navigator.getGamepads()[0];
+        if (!first || !first.connected) throw new Error('no virtual pad');
+        const second = navigator.getGamepads()[0];
+        console.log('[gamepad] unchanged pad reused=' + (first === second));
+        if (first !== second) throw new Error('an unchanged pad was rebuilt');
+        globalThis.__pad = first;
+    )JS", "gamepad-idle")) {
+        std::cerr << "FAILED: idle gamepad\n";
+        return 1;
+    }
+    SDL_Joystick* virtualJoystick = SDL_OpenJoystick(padId);
+    SDL_SetJoystickVirtualButton(virtualJoystick, SDL_GAMEPAD_BUTTON_SOUTH, true);
+    mystral::platform::pollEvents();
+    if (!runtime->evalScript(R"JS(
+        const pressed = navigator.getGamepads()[0];
+        if (pressed === __pad || pressed.buttons[0].pressed !== true || __pad.buttons[0].pressed !== false)
+            throw new Error('a changed pad must be a new snapshot and leave the old one as it was');
+        if (pressed.vibrationActuator !== __pad.vibrationActuator) throw new Error('actuator rebuilt');
+    )JS", "gamepad-pressed")) {
+        std::cerr << "FAILED: pressed gamepad\n";
+        return 1;
+    }
+    SDL_CloseJoystick(virtualJoystick);
+    SDL_DetachVirtualJoystick(padId);
     return 0;
 }

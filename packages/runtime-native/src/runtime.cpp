@@ -3505,6 +3505,14 @@ private:
     std::map<std::string, std::map<std::string, std::vector<EventListener>>> eventListeners_;
     js::JSValueHandle ignoredPreventDefault_{};
     js::JSValueHandle ignoredStopPropagation_{};
+    // The pad object a slot last handed out. A game keeps last tick's object to find presses, so a
+    // changed pad is a new object; an unchanged one is the same object, at no cost.
+    struct GamepadSlot {
+        platform::GamepadState state{};
+        js::JSValueHandle snapshot{};
+        js::JSValueHandle actuator{};
+    };
+    GamepadSlot gamepadSlots_[4];
 
     // Cached canvas element (created once, returned by getElementById)
     js::JSValueHandle canvasElement_;
@@ -4279,58 +4287,13 @@ private:
 
         jsEngine_->setProperty(navigator, "getGamepads",
             jsEngine_->newFunction("getGamepads", [this](void* ctx, const std::vector<js::JSValueHandle>& args) {
-                int count = platform::getGamepadCount();
                 auto gamepads = jsEngine_->newArray(4);  // Standard says 4 slots
-
                 for (int i = 0; i < 4; i++) {
-                    platform::GamepadState state;
-                    if (platform::getGamepadState(i, &state)) {
-                        auto gamepad = jsEngine_->newObject();
-                        jsEngine_->setProperty(gamepad, "index", jsEngine_->newNumber(state.index));
-                        jsEngine_->setProperty(gamepad, "id", jsEngine_->newString(state.id.c_str()));
-                        jsEngine_->setProperty(gamepad, "connected", jsEngine_->newBoolean(state.connected));
-                        // Gamepad.vibrationActuator.playEffect("dual-rumble", {duration, weakMagnitude,
-                        // strongMagnitude}) -> SDL_RumbleGamepad. Returns the web result string.
-                        auto actuator = jsEngine_->newObject();
-                        const int padIndex = state.index;
-                        jsEngine_->setProperty(actuator, "playEffect",
-                            jsEngine_->newFunction("playEffect", [this, padIndex](void*, const std::vector<js::JSValueHandle>& args) {
-                                if (args.size() < 2) return jsEngine_->newString("invalid-parameter");
-                                const auto num = [this, &args](const char* key) {
-                                    auto v = jsEngine_->getProperty(args[1], key);
-                                    return jsEngine_->isUndefined(v) ? 0.0 : jsEngine_->toNumber(v);
-                                };
-                                const bool ok = platform::rumbleGamepad(padIndex,
-                                    static_cast<float>(num("weakMagnitude")), static_cast<float>(num("strongMagnitude")),
-                                    static_cast<uint32_t>(std::max(0.0, num("duration"))));
-                                return jsEngine_->newString(ok ? "complete" : "not-supported");
-                            })
-                        );
-                        jsEngine_->setProperty(gamepad, "vibrationActuator", actuator);
-
-                        // Axes
-                        auto axes = jsEngine_->newArray(state.numAxes);
-                        for (int a = 0; a < state.numAxes; a++) {
-                            jsEngine_->setPropertyIndex(axes, a, jsEngine_->newNumber(state.axes[a]));
-                        }
-                        jsEngine_->setProperty(gamepad, "axes", axes);
-
-                        // Buttons
-                        auto buttons = jsEngine_->newArray(state.numButtons);
-                        for (int b = 0; b < state.numButtons; b++) {
-                            auto btn = jsEngine_->newObject();
-                            jsEngine_->setProperty(btn, "pressed", jsEngine_->newBoolean(state.buttons[b]));
-                            jsEngine_->setProperty(btn, "value", jsEngine_->newNumber(state.buttonValues[b]));
-                            jsEngine_->setPropertyIndex(buttons, b, btn);
-                        }
-                        jsEngine_->setProperty(gamepad, "buttons", buttons);
-
-                        jsEngine_->setPropertyIndex(gamepads, i, gamepad);
-                    } else {
-                        jsEngine_->setPropertyIndex(gamepads, i, jsEngine_->newNull());
-                    }
+                    platform::GamepadState state{};
+                    jsEngine_->setPropertyIndex(gamepads, i,
+                        platform::getGamepadState(i, &state) ? gamepadSnapshot(i, state)
+                                                             : jsEngine_->newNull());
                 }
-
                 return gamepads;
             })
         );
@@ -4341,6 +4304,69 @@ private:
 
         std::cout << "[Mystral] DOM event system initialized" << std::endl;
         return true;
+    }
+
+    static bool sameGamepadState(const platform::GamepadState& a, const platform::GamepadState& b) {
+        if (a.index != b.index || a.connected != b.connected || a.numAxes != b.numAxes ||
+            a.numButtons != b.numButtons || a.id != b.id) return false;
+        for (int i = 0; i < a.numAxes; i++) {
+            if (a.axes[i] != b.axes[i]) return false;
+        }
+        for (int i = 0; i < a.numButtons; i++) {
+            if (a.buttons[i] != b.buttons[i] || a.buttonValues[i] != b.buttonValues[i]) return false;
+        }
+        return true;
+    }
+
+    js::JSValueHandle gamepadSnapshot(int slotIndex, const platform::GamepadState& state) {
+        GamepadSlot& slot = gamepadSlots_[slotIndex];
+        if (slot.snapshot.ptr && sameGamepadState(slot.state, state)) return slot.snapshot;
+        // Gamepad.vibrationActuator.playEffect("dual-rumble", {duration, weakMagnitude,
+        // strongMagnitude}) -> SDL_RumbleGamepad. Returns the web result string. One per slot.
+        if (!slot.actuator.ptr) {
+            slot.actuator = jsEngine_->newObject();
+            jsEngine_->setProperty(slot.actuator, "playEffect",
+                jsEngine_->newFunction("playEffect", [this, slotIndex](void*, const std::vector<js::JSValueHandle>& args) {
+                    if (args.size() < 2) return jsEngine_->newString("invalid-parameter");
+                    const auto num = [this, &args](const char* key) {
+                        auto v = jsEngine_->getProperty(args[1], key);
+                        return jsEngine_->isUndefined(v) ? 0.0 : jsEngine_->toNumber(v);
+                    };
+                    const bool ok = platform::rumbleGamepad(slotIndex,
+                        static_cast<float>(num("weakMagnitude")), static_cast<float>(num("strongMagnitude")),
+                        static_cast<uint32_t>(std::max(0.0, num("duration"))));
+                    return jsEngine_->newString(ok ? "complete" : "not-supported");
+                })
+            );
+            jsEngine_->freezeHandle(slot.actuator);
+        }
+
+        auto gamepad = jsEngine_->newObject();
+        jsEngine_->setProperty(gamepad, "index", jsEngine_->newNumber(state.index));
+        jsEngine_->setProperty(gamepad, "id", jsEngine_->newString(state.id.c_str()));
+        jsEngine_->setProperty(gamepad, "connected", jsEngine_->newBoolean(state.connected));
+        jsEngine_->setProperty(gamepad, "vibrationActuator", slot.actuator);
+
+        auto axes = jsEngine_->newArray(state.numAxes);
+        for (int a = 0; a < state.numAxes; a++) {
+            jsEngine_->setPropertyIndex(axes, a, jsEngine_->newNumber(state.axes[a]));
+        }
+        jsEngine_->setProperty(gamepad, "axes", axes);
+
+        auto buttons = jsEngine_->newArray(state.numButtons);
+        for (int b = 0; b < state.numButtons; b++) {
+            auto btn = jsEngine_->newObject();
+            jsEngine_->setProperty(btn, "pressed", jsEngine_->newBoolean(state.buttons[b]));
+            jsEngine_->setProperty(btn, "value", jsEngine_->newNumber(state.buttonValues[b]));
+            jsEngine_->setPropertyIndex(buttons, b, btn);
+        }
+        jsEngine_->setProperty(gamepad, "buttons", buttons);
+
+        if (slot.snapshot.ptr) jsEngine_->unprotect(slot.snapshot);
+        jsEngine_->freezeHandle(gamepad);
+        slot.state = state;
+        slot.snapshot = gamepad;
+        return gamepad;
     }
 
     bool hasDomListeners(const std::string& eventType) const {
