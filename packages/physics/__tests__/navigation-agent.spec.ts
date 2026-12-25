@@ -444,7 +444,7 @@ describe("NavigationAgent3D hot-path cost", () => {
     const obstacle = new Object3D();
     obstacle.position.set(-1, 0.75, object.position.z);
     new NavigationObstacle3D({ navigation: navigation(ctx), object: obstacle, radius: 0.5 });
-    navigation(ctx).obstacles.forEach((entry) => entry.syncCrowd());
+    for (const entry of navigation(ctx).obstacles) entry.syncCrowd();
     walk(450, obstacle);
     expect(object.position.x).toBeCloseTo(-4, 0);
     expect(object.position.z).toBeCloseTo(0, 0);
