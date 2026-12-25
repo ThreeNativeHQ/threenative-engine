@@ -7733,6 +7733,43 @@ void pointShadowCubeFaces() {
 }
 
 // three.js projectObject frustum-culls shadow casters against each shadow camera frustum.
+// The walk that collects the lights looks at the end of a type name first. A light below objects that are no
+// lights must still be found: its shadow camera is what keeps the near caster and drops the far one.
+void nestedLightsKeepTheirShadowCasters() {
+    const auto shadowOnly = [](const std::shared_ptr<Object3D>& light) {
+        Scene scene; PerspectiveCamera camera; LightState lights; RenderDatabase database;
+        database.shadowMapEnabled = true;
+        database.batching = false;
+        camera.position.set(0, 0, 100);
+        camera.lookAt(0, 0, 200);
+        const auto geometry = makeBoxGeometry();
+        const auto material = std::make_shared<Material>(MaterialType::Standard);
+        auto group = std::make_shared<Object3D>();
+        auto lamp = std::make_shared<Mesh>(geometry, material);
+        light->position.set(0, 10, 0);
+        lamp->add(*light);
+        group->add(*lamp);
+        scene.add(*group);
+        for (const double x : {0.0, 2000.0}) {
+            auto caster = std::make_shared<Mesh>(geometry, material);
+            caster->position.set(x, 0, 0);
+            caster->setCastShadow(true);
+            scene.add(*caster);
+        }
+        std::size_t count = 0;
+        for (const auto& item : database.prepare(scene, camera, lights)) count += item.mainPass ? 0 : 1;
+        return count;
+    };
+    auto sun = std::make_shared<DirectionalLight>(Color(1, 1, 1), 1.0);
+    auto spot = std::make_shared<SpotLight>();
+    CHECK(shadowOnly(sun) == 0);  // no light casts: nothing is drawn for a shadow
+    sun = std::make_shared<DirectionalLight>(Color(1, 1, 1), 1.0);
+    sun->setCastShadow(true);
+    spot->setCastShadow(true);
+    CHECK(shadowOnly(sun) == 1);
+    CHECK(shadowOnly(spot) == 1);
+}
+
 void shadowCasterFrustumCulling() {
     Scene scene; PerspectiveCamera camera; LightState lights; RenderDatabase database;
     database.shadowMapEnabled = true;
@@ -14675,6 +14712,49 @@ void autoShadowLodChainReducesSkinnedMeshWithExactError() {
     CHECK(shadows::buildAutoShadowLodChain(*partial).rungs.empty());
 }
 
+// The builder's tables and its threads may change, its meshes may not. The input is a bumpy grid made with
+// integers only, and the hashes come from the builder before its cells were hashed (e2c388b2be^).
+void autoShadowLodChainIsPinned() {
+    constexpr uint32_t side = 72;
+    const auto noise = [](uint32_t n) { return (n * 2654435761u) >> 25; };  // 0 to 127
+    std::vector<double> positions, skinIndices, skinWeights;
+    std::vector<uint32_t> indices;
+    for (uint32_t y = 0; y < side; ++y)
+        for (uint32_t x = 0; x < side; ++x) {
+            const uint32_t n = noise(y * side + x);
+            positions.insert(positions.end(), {x + n / 256.0, y + (127 - n) / 256.0, n / 32.0});
+            skinIndices.insert(skinIndices.end(), {double(x / 18), double(y / 24), 0, 0});
+            skinWeights.insert(skinWeights.end(), {n / 128.0, 1 - n / 128.0, 0, 0});
+        }
+    for (uint32_t y = 0; y + 1 < side; ++y)
+        for (uint32_t x = 0; x + 1 < side; ++x) {
+            const uint32_t v = y * side + x;
+            indices.insert(indices.end(), {v, v + 1, v + side, v + 1, v + side + 1, v + side});
+        }
+    auto geometry = std::make_shared<BufferGeometry>();
+    geometry->setAttribute("position", BufferAttribute::fromFloats(positions, 3));
+    geometry->setIndexFromArray(indices);
+    const auto skinIndex = BufferAttribute::fromDoubles(Scalar::U16, skinIndices, 4);
+    const auto skinWeight = BufferAttribute::fromFloats(skinWeights, 4);
+    const auto hashOf = [](const shadows::ShadowLodChain& chain) {
+        uint64_t hash = 14695981039346656037ull;
+        for (const auto& rung : chain.rungs) {
+            hash = (hash ^ rung->index->count()) * 1099511628211ull;
+            for (uint64_t i = 0; i < rung->index->count(); ++i)
+                hash = (hash ^ uint64_t(rung->index->raw(i))) * 1099511628211ull;
+        }
+        return hash;
+    };
+    const auto still = shadows::buildAutoShadowLodChain(*geometry);
+    const auto skinned = shadows::buildAutoShadowLodChain(*geometry, skinIndex.get(), skinWeight.get());
+    std::printf("automatic shadow meshes: still %zu rungs %016llx, skinned %zu rungs %016llx\n", still.rungs.size(),
+                static_cast<unsigned long long>(hashOf(still)), skinned.rungs.size(),
+                static_cast<unsigned long long>(hashOf(skinned)));
+    CHECK(!still.rungs.empty() && !skinned.rungs.empty());
+    CHECK(hashOf(still) == 0x5735b94712d64688ull);
+    CHECK(hashOf(skinned) == 0x7b7a4aba4ff16ecfull);
+}
+
 void vsmMoverAndSpotUseAutoShadowLod() {
     mystral::webgpu::Context context;
     CHECK(context.initializeHeadless());
@@ -14892,7 +14972,7 @@ TN_TEST_MAIN({"compile_sends_geometry", compileSendsGeometry}, {"batch_order", b
              {"virtual_sun_level_sizes", virtualSunLevelSizes},
              {"virtual_sun_auto_map_size", virtualSunAutoMapSize},
              {"batched_vs_unbatched", batchedVsUnbatched}, {"stable_passes_match_direct", stablePassesMatchDirect}, {"camera_cull_keeps_bundle", cameraCull}, {"skinned_crowd", skinnedCrowdPixels}, {"skinned_decline_cadence", skinnedDeclineCadence}, {"skinned_crowd_beside_exact_draws", skinnedCrowdBesideExactDraws}, {"skinned_projecting_cadence", skinnedProjectingCadence}, {"skinned_normalized_weights", skinnedNormalizedWeights}, {"normal_map_tilt", normalMapTilt}, {"unsupported_map_slot", unsupportedMapSlot}, {"env_map_slot_is_read", envMapSlotIsRead}, {"converted_copies_swept", convertedCopiesAreSwept}, {"converted_copy_survives_update", convertedCopySurvivesUpdate}, {"gpu_timer_covers_offscreen", gpuTimerCoversOffscreen}, {"gpu_timer_splits_the_gather", gpuTimerSplitsTheLabelledGather}, {"gpu_timer_covers_shadows", gpuTimerCoversShadows}, {"overlay_over_frame", overlayOverFrame}, {"gpu_timer_is_opt_in", gpuTimerIsOptIn}, {"msaa_edges", msaaEdges}, {"shadow_camera_layers", shadowCameraLayers}, {"flat_shading_needs_no_normals", flatShadingNeedsNoNormals}, {"map_sampleability_changes", mapSampleabilityChanges}, {"batch_caches_stay_put", batchCachesStayPut}, {"batch_keeps_member_id", batchKeepsMemberId}, {"frustum_culling", frustumCulling},
-             {"shadow_caster_frustum_culling", shadowCasterFrustumCulling}, {"skinned_shadow_caster_frustum_culling", skinnedShadowCasterFrustumCulling}, {"masked_shadow", maskedShadow}, {"alpha_test_node", alphaTestNode}, {"leaf_receiver", leafReceiver}, {"shadow_noise_frame", shadowNoiseFrame},{"foliage_transmission", foliageTransmission}, {"rough_diffuse", roughDiffuse}, {"point_shadow_cube_faces", pointShadowCubeFaces}, {"lamp_source_radius", lampSourceRadius}, {"lamp_source_radius_wall", lampSourceRadiusWall}, {"lamp_source_radius_crate", lampSourceRadiusCrate}, {"contact_shadow_foot", contactShadowFoot}, {"virtual_sun_contact_foot", virtualSunContactFoot}, {"lamp_cache", lampCache}, {"cached_lamp_has_no_uniform_upload", cachedLampHasNoUniformUpload}, {"sun_cache", sunCache}, {"shadow_manual_update", shadowManualUpdate}, {"sun_gpu_instance_cull", sunGpuInstanceCull}, {"lamp_atlas", lampAtlas}, {"gpu_timer_splits_lamp_shadows", gpuTimerSplitsLampShadows}, {"shadow_lights_follow_hierarchy", shadowLightsFollowHierarchy}, {"records_survive_siblings", recordsSurviveSiblings}, {"steady_frame_hashes_no_record", steadyFrameHashesNoRecord}, {"nested_record_cache", nestedRecordCache}, {"frustum_record_retention", frustumRecordRetention}, {"world_sphere_measured_once", worldSphereMeasuredOnce}, {"reflection_reuse", reflectionReuse}, {"program_probes_are_resolved_once", programProbesAreResolvedOnce}, {"late_program_builds_only_after_reveal", lateProgramBuildsOnlyAfterReveal}, {"precache_covers_hidden_objects_and_every_lod_level", precacheCoversHiddenObjectsAndEveryLodLevel}, {"idle_precache_covers_hidden_objects", idlePrecacheCoversHiddenObjects}, {"empty_instanced_sets_are_not_projected", emptyInstancedSetsAreNotProjected}, {"hidden_precache_visits_what_it_compiles", hiddenPrecacheVisitsWhatItCompiles}, {"single_instance_batch_keeps_its_culled_pipeline", singleInstanceBatchKeepsItsCulledPipeline}, {"shadow_depth_pipeline_defers_after_reveal", shadowDepthPipelineDefersAfterReveal}, {"virtual_shadow_caster_returns_after_its_pipeline_lands", virtualShadowCasterReturnsAfterItsPipelineLands}, {"maps_share_one_pipeline", mapsShareOnePipeline}, {"serial_uniforms_share_one_pipeline", serialUniformsShareOnePipeline}, {"mirror_programs_precompiled", mirrorProgramsPrecompiled}, {"bone_chains_are_not_projected", boneChainsAreNotProjected}, {"batch_compacts_in_place", batchCompactsInPlace}, {"gpu_scene_dirty_uploads", gpuSceneDirtyUploads}, {"static_shadow_casters_batch_under_virtual_shadows", staticShadowCastersBatchUnderVirtualShadows}, {"static_shadow_casters_batch_with_their_lod_chain", staticShadowCastersBatchWithTheirLodChain}, {"different_lod_chains_never_share_a_shadow_batch", differentLodChainsNeverShareAShadowBatch}, {"record_cached_scale_and_det_follow_transform_edits", recordCachedScaleAndDetFollowTransformEdits}, {"batch_instance_rows_read_the_scene", batchInstanceRowsReadTheScene}, {"batch_rows_follow_moves_seen_by_another_prepare", batchRowsFollowMovesSeenByAnotherPrepare}, {"transparent_contiguous_runs_batch", transparentContiguousRunsBatchInBackToFrontOrder}, {"spot_light_shadow_selects_coarser_lod_rung", spotLightShadowSelectsCoarserLodRung}, {"spot_light_gpu_instance_cull_keeps_storage_compact", spotLightGpuInstanceCullKeepsStorageCompact}, {"gpu_cull_obb_frustum", gpuCullObbFrustum}, {"fast_quad_rtt_shared_encoder", fastQuadRttSharedEncoder}, {"virtual_shadow_mover_pages_cull_rigid_and_instanced_movers", virtualShadowMoverPagesCullRigidAndInstancedMovers}, {"auto_shadow_lod_chain_reduces_skinned_mesh_with_exact_error", autoShadowLodChainReducesSkinnedMeshWithExactError}, {"vsm_mover_and_spot_use_auto_shadow_lod", vsmMoverAndSpotUseAutoShadowLod})
+             {"nested_lights_keep_their_shadow_casters", nestedLightsKeepTheirShadowCasters}, {"auto_shadow_lod_chain_is_pinned", autoShadowLodChainIsPinned}, {"shadow_caster_frustum_culling", shadowCasterFrustumCulling}, {"skinned_shadow_caster_frustum_culling", skinnedShadowCasterFrustumCulling}, {"masked_shadow", maskedShadow}, {"alpha_test_node", alphaTestNode}, {"leaf_receiver", leafReceiver}, {"shadow_noise_frame", shadowNoiseFrame},{"foliage_transmission", foliageTransmission}, {"rough_diffuse", roughDiffuse}, {"point_shadow_cube_faces", pointShadowCubeFaces}, {"lamp_source_radius", lampSourceRadius}, {"lamp_source_radius_wall", lampSourceRadiusWall}, {"lamp_source_radius_crate", lampSourceRadiusCrate}, {"contact_shadow_foot", contactShadowFoot}, {"virtual_sun_contact_foot", virtualSunContactFoot}, {"lamp_cache", lampCache}, {"cached_lamp_has_no_uniform_upload", cachedLampHasNoUniformUpload}, {"sun_cache", sunCache}, {"shadow_manual_update", shadowManualUpdate}, {"sun_gpu_instance_cull", sunGpuInstanceCull}, {"lamp_atlas", lampAtlas}, {"gpu_timer_splits_lamp_shadows", gpuTimerSplitsLampShadows}, {"shadow_lights_follow_hierarchy", shadowLightsFollowHierarchy}, {"records_survive_siblings", recordsSurviveSiblings}, {"steady_frame_hashes_no_record", steadyFrameHashesNoRecord}, {"nested_record_cache", nestedRecordCache}, {"frustum_record_retention", frustumRecordRetention}, {"world_sphere_measured_once", worldSphereMeasuredOnce}, {"reflection_reuse", reflectionReuse}, {"program_probes_are_resolved_once", programProbesAreResolvedOnce}, {"late_program_builds_only_after_reveal", lateProgramBuildsOnlyAfterReveal}, {"precache_covers_hidden_objects_and_every_lod_level", precacheCoversHiddenObjectsAndEveryLodLevel}, {"idle_precache_covers_hidden_objects", idlePrecacheCoversHiddenObjects}, {"empty_instanced_sets_are_not_projected", emptyInstancedSetsAreNotProjected}, {"hidden_precache_visits_what_it_compiles", hiddenPrecacheVisitsWhatItCompiles}, {"single_instance_batch_keeps_its_culled_pipeline", singleInstanceBatchKeepsItsCulledPipeline}, {"shadow_depth_pipeline_defers_after_reveal", shadowDepthPipelineDefersAfterReveal}, {"virtual_shadow_caster_returns_after_its_pipeline_lands", virtualShadowCasterReturnsAfterItsPipelineLands}, {"maps_share_one_pipeline", mapsShareOnePipeline}, {"serial_uniforms_share_one_pipeline", serialUniformsShareOnePipeline}, {"mirror_programs_precompiled", mirrorProgramsPrecompiled}, {"bone_chains_are_not_projected", boneChainsAreNotProjected}, {"batch_compacts_in_place", batchCompactsInPlace}, {"gpu_scene_dirty_uploads", gpuSceneDirtyUploads}, {"static_shadow_casters_batch_under_virtual_shadows", staticShadowCastersBatchUnderVirtualShadows}, {"static_shadow_casters_batch_with_their_lod_chain", staticShadowCastersBatchWithTheirLodChain}, {"different_lod_chains_never_share_a_shadow_batch", differentLodChainsNeverShareAShadowBatch}, {"record_cached_scale_and_det_follow_transform_edits", recordCachedScaleAndDetFollowTransformEdits}, {"batch_instance_rows_read_the_scene", batchInstanceRowsReadTheScene}, {"batch_rows_follow_moves_seen_by_another_prepare", batchRowsFollowMovesSeenByAnotherPrepare}, {"transparent_contiguous_runs_batch", transparentContiguousRunsBatchInBackToFrontOrder}, {"spot_light_shadow_selects_coarser_lod_rung", spotLightShadowSelectsCoarserLodRung}, {"spot_light_gpu_instance_cull_keeps_storage_compact", spotLightGpuInstanceCullKeepsStorageCompact}, {"gpu_cull_obb_frustum", gpuCullObbFrustum}, {"fast_quad_rtt_shared_encoder", fastQuadRttSharedEncoder}, {"virtual_shadow_mover_pages_cull_rigid_and_instanced_movers", virtualShadowMoverPagesCullRigidAndInstancedMovers}, {"auto_shadow_lod_chain_reduces_skinned_mesh_with_exact_error", autoShadowLodChainReducesSkinnedMeshWithExactError}, {"vsm_mover_and_spot_use_auto_shadow_lod", vsmMoverAndSpotUseAutoShadowLod})
 
 
 
