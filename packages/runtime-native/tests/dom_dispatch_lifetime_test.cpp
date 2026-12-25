@@ -224,5 +224,22 @@ int main() {
         std::cerr << "FAILED: gradient release\n";
         return 1;
     }
+    // An options object is not `capture: true`: the listener must come off, and go on only once.
+    if (!runtime->evalScript(R"JS(
+        for (const [name, target] of [['window', window], ['document', document]]) {
+            let calls = 0;
+            const listener = () => calls++;
+            target.addEventListener('tn-options', listener, { passive: true });
+            target.addEventListener('tn-options', listener);
+            target.dispatchEvent(new Event('tn-options'));
+            target.removeEventListener('tn-options', listener);
+            target.dispatchEvent(new Event('tn-options'));
+            console.log('[listener-options] ' + name + ' calls=' + calls);
+            if (calls !== 1) throw new Error(name + ' kept or doubled a listener: ' + calls);
+        }
+    )JS", "listener-options")) {
+        std::cerr << "FAILED: listener options\n";
+        return 1;
+    }
     return 0;
 }

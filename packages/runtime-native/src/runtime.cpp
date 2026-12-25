@@ -3479,6 +3479,23 @@ private:
     double playtestPointerY_ = 0;
     bool playtestPointerInitialized_ = false;
 
+    // A listener goes on once per (callback, capture), as removal finds it.
+    void addEventListenerToTarget(const std::string& target,
+                                  const std::vector<js::JSValueHandle>& args) {
+        if (args.size() < 2) return;
+
+        const std::string eventType = jsEngine_->toString(args[0]);
+        const bool useCapture = eventListenerCaptureFromArgs(args);
+        auto& listeners = eventListeners_[target][eventType];
+        for (const auto& listener : listeners) {
+            if (listener.useCapture == useCapture &&
+                jsEngine_->isSameValue(listener.callback, args[1])) {
+                return;
+            }
+        }
+        listeners.push_back({jsEngine_->retainHandle(args[1]), useCapture});
+    }
+
     bool eventListenerCaptureFromArgs(const std::vector<js::JSValueHandle>& args) {
         if (args.size() < 3) return false;
 
@@ -3520,24 +3537,7 @@ private:
         // canvas.addEventListener - SAME PATTERN AS document and window
         jsEngine_->setProperty(canvas, "addEventListener",
             jsEngine_->newFunction("addEventListener", [this](void* ctx, const std::vector<js::JSValueHandle>& args) {
-                if (args.size() < 2) return jsEngine_->newUndefined();
-
-                std::string eventType = jsEngine_->toString(args[0]);
-                js::JSValueHandle callback = args[1];
-                const bool useCapture = eventListenerCaptureFromArgs(args);
-
-                auto& listeners = eventListeners_["canvas"][eventType];
-                for (const auto& listener : listeners) {
-                    if (listener.useCapture == useCapture &&
-                        jsEngine_->isSameValue(listener.callback, callback)) {
-                        return jsEngine_->newUndefined();
-                    }
-                }
-
-                callback = jsEngine_->retainHandle(callback);
-                listeners.push_back({callback, useCapture});
-
-                // std::cout << "[DOM] canvas.addEventListener('" << eventType << "')" << std::endl;
+                addEventListenerToTarget("canvas", args);
 
                 return jsEngine_->newUndefined();
             })
@@ -3675,13 +3675,7 @@ private:
         // document.addEventListener
         jsEngine_->setProperty(document, "addEventListener",
             jsEngine_->newFunction("addEventListener", [this](void* ctx, const std::vector<js::JSValueHandle>& args) {
-                if (args.size() < 2) return jsEngine_->newUndefined();
-
-                std::string eventType = jsEngine_->toString(args[0]);
-                js::JSValueHandle callback = jsEngine_->retainHandle(args[1]);
-                bool useCapture = args.size() > 2 ? jsEngine_->toBoolean(args[2]) : false;
-
-                eventListeners_["document"][eventType].push_back({callback, useCapture});
+                addEventListenerToTarget("document", args);
 
                 return jsEngine_->newUndefined();
             })
@@ -3853,13 +3847,7 @@ private:
         // window.addEventListener
         jsEngine_->setProperty(window, "addEventListener",
             jsEngine_->newFunction("addEventListener", [this](void* ctx, const std::vector<js::JSValueHandle>& args) {
-                if (args.size() < 2) return jsEngine_->newUndefined();
-
-                std::string eventType = jsEngine_->toString(args[0]);
-                js::JSValueHandle callback = jsEngine_->retainHandle(args[1]);
-                bool useCapture = args.size() > 2 ? jsEngine_->toBoolean(args[2]) : false;
-
-                eventListeners_["window"][eventType].push_back({callback, useCapture});
+                addEventListenerToTarget("window", args);
 
                 return jsEngine_->newUndefined();
             })
