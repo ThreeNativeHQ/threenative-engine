@@ -1,3 +1,4 @@
+#include <atomic>
 #include <chrono>
 #include <iostream>
 #include <cstdint>
@@ -6,6 +7,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "mystral/runtime.h"
@@ -2006,6 +2008,45 @@ bool exerciseAsyncWebGPUObservation(mystral::Runtime& runtime) {
     return true;
 }
 
+// A game that closes during its warm-up leaves compiles in the queue. The host used to run every one of them before it
+// let the runtime go. Now it finishes the ones in work, drops the rest, and each dropped job frees what it owns.
+bool checkTeardownDropsQueuedCompiles(const mystral::RuntimeConfig& config) {
+    auto runtime = mystral::Runtime::create(config);
+    if (!runtime) return false;
+    auto* state = static_cast<mystral::webgpu::BindingsState*>(runtime->getWebGPUBindingsState());
+    constexpr int kJobs = 40;
+    auto owned = std::make_shared<int>(0);
+    std::atomic<int> ran{0};
+    {
+        std::lock_guard<std::mutex> lock(state->asyncPipelines.mutex);
+        for (int i = 0; i < kJobs; ++i)
+            state->asyncPipelines.queue.push_back([owned, &ran] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                ++ran;
+            });
+    }
+    // The first real compile starts the workers, and it stands last in the queue.
+    if (!runtime->evalScript(R"JS(
+        (async () => {
+            const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+            const module = device.createShaderModule({ code: "@compute @workgroup_size(1) fn main() {}" });
+            device.createComputePipelineAsync({ layout: "auto", compute: { module, entryPoint: "main" } }).catch(() => {});
+        })();
+    )JS", "webgpu-teardown-queue.js")) return false;
+    for (int i = 0; i < 200 && state->asyncPipelines.started == 0; ++i) runtime->pollEvents();
+    if (state->asyncPipelines.started == 0) {
+        std::cerr << "the teardown probe started no compile" << std::endl;
+        return false;
+    }
+    runtime.reset();
+    if (ran >= kJobs || owned.use_count() != 1) {
+        std::cerr << "teardown ran " << ran << " of " << kJobs << " queued compiles, " << owned.use_count() - 1 << " left alive"
+                  << std::endl;
+        return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 int main() {
@@ -2111,6 +2152,8 @@ int main() {
     }
 
     if (!checkRepeatedBindingsStateDestroy()) return 1;
+    if (!checkTeardownDropsQueuedCompiles(config)) return 1;
+    std::cout << "proof: teardown-drops-queued-compiles" << std::endl;
 
     second.reset();
 #if defined(MYSTRAL_HAS_SKIA)
