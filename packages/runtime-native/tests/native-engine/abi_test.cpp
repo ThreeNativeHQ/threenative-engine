@@ -6442,7 +6442,8 @@ void ground_snap_apply_all() {
             const uint64_t crossings = tn::abi::crossings(), items = tn::engine::JobPool::items();
             CHECK(tn_invoke(all[0].model, "__tnGroundSnapApplyAll", args, 3, &out, &d.value) == TN_OK);
             CHECK(tn::abi::crossings() - crossings == 1);
-            CHECK(tn::engine::JobPool::items() - items == (rider ? 0u : 5u));
+            // A web build without `-pthread` has no workers, so its pool shares nothing.
+            CHECK(tn::engine::JobPool::items() - items == (rider || !tn::engine::JobPool::shared().workers() ? 0u : 5u));
             CHECK(out.kind == TN_VALUE_NUMBERS && out.count == kRigs);
             CHECK(std::memcmp(out.numbers, expected.data(), kRigs * sizeof(double)) == 0);
             for (int i = 0; i < kRigs; ++i) {
