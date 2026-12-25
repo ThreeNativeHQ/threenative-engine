@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   BoxGeometry,
   BufferAttribute,
@@ -891,6 +892,35 @@ describe("generated template ordinary-frame runtime cost", () => {
       entities.clear();
       physics.dispose();
     }
+  });
+
+  it("draws the muzzle flash with each ray's direction worked out once, not for each pixel", async () => {
+    const { flashTexture } = await import("../templates/shooter/src/render/gunfx.js");
+    const cos = vi.spyOn(Math, "cos");
+    const data = flashTexture().image.data as Uint8Array;
+    const directions = cos.mock.calls.length;
+    cos.mockRestore();
+    expect(directions).toBe(6);
+    expect(createHash("sha256").update(data).digest("hex").slice(0, 16)).toBe("c5f456c119675b08");
+  });
+
+  it("builds each piece of the shooter's town once, with no copy that it throws away", async () => {
+    const { buildTown } = await import("../templates/shooter/src/render/town.js");
+    const { createTownMaterials } = await import(
+      "../templates/shooter/src/render/townMaterials.js"
+    );
+    const materials = createTownMaterials();
+    const dispose = vi.spyOn(BufferGeometry.prototype, "dispose");
+    const town = buildTown(materials);
+    const thrownAway = dispose.mock.calls.length;
+    dispose.mockRestore();
+    let meshes = 0;
+    town.group.traverse((node) => {
+      if ((node as Mesh).isMesh) meshes += 1;
+    });
+    expect(meshes).toBeGreaterThan(5_000);
+    // Thousands of boxes were made, copied and dropped while the player waited for the first frame.
+    expect(thrownAway).toBeLessThan(200);
   });
 
   it("answers the shooter's navigation queries like a full scan of the town", async () => {
