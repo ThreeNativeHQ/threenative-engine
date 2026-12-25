@@ -1203,8 +1203,15 @@ export function createWebPhysicsSimulation(
   ): IPhysicsVector3 => {
     const length = Math.hypot(movement.x, movement.y, movement.z);
     let time = 1;
+    let blocker: ISimulationBody | undefined;
     for (const other of unindexed) {
-      if (other === entry) continue;
+      // The controller skips sensors. A cast cannot leave an overlap as the controller does, so an
+      // overlapped one stays clear, as before this cast; one in the tree after the step is solid.
+      if (other === entry || other.collider.isSensor()) continue;
+      if (
+        (gapChange(entry, other.collider, current, movement, offset + GROUND_REACH)?.gap ?? 0) < 0
+      )
+        continue;
       const theirs = other.collider.collisionGroups();
       if (((groups >>> 16) & theirs & 0xffff) === 0 || ((theirs >>> 16) & groups & 0xffff) === 0)
         continue;
@@ -1219,12 +1226,35 @@ export function createWebPhysicsSimulation(
         1,
         false,
       );
-      if (hit !== null && hit.time_of_impact < time) time = hit.time_of_impact;
+      if (hit !== null && hit.time_of_impact < time) {
+        time = hit.time_of_impact;
+        blocker = other;
+      }
     }
     const { shortened } = kinematicScratch;
     shortened.x = movement.x * time;
     shortened.y = movement.y * time;
     shortened.z = movement.z * time;
+    const own = uprightRound(entry.collider);
+    const round = blocker && uprightRound(blocker.collider);
+    if (blocker === undefined || own === undefined || round === undefined) return shortened;
+    // Two upright capsules or balls: the rest slides along the contact, as the controller's does.
+    // ponytail: one slide, not cast again; a second fresh character in the slide is not seen.
+    const { x, y, z } = blocker.body.translation();
+    const apart = {
+      x: x - current.x - shortened.x,
+      y: y - current.y - shortened.y,
+      z: z - current.z - shortened.z,
+    };
+    const above = Math.sign(apart.y) * Math.max(0, Math.abs(apart.y) - own[0] - round[0]);
+    const norm = Math.hypot(apart.x, above, apart.z);
+    if (norm < 1e-9) return shortened;
+    const rest = 1 - time;
+    const into = (movement.x * apart.x + movement.y * above + movement.z * apart.z) / norm;
+    const keep = (rest * Math.max(0, into)) / norm;
+    shortened.x += movement.x * rest - apart.x * keep;
+    shortened.y += movement.y * rest - above * keep;
+    shortened.z += movement.z * rest - apart.z * keep;
     return shortened;
   };
   /** Whether the resolved `movement` starts towards an ignored character. */
