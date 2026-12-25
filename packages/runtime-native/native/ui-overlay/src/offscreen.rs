@@ -59,6 +59,11 @@ fn gpu_compositing() -> bool {
         && unsafe { (webkit2gtk::ffi::webkit_get_major_version(), webkit2gtk::ffi::webkit_get_minor_version()) } >= (2, 54)
 }
 
+/// WebKitGTK 2.54 paints a composited `::before` or `::after` at `z-index:-1`, that has only a border
+/// image, behind its parent's own background: a button's animated glow was gone until a hover. An
+/// outline nobody sees keeps the order. A page's own outline still wins over this user style.
+const LAYER_ORDER_STYLE: &str = "*::before,*::after{outline:1px solid transparent}";
+
 /// The private script-message channel the page reports keyboard focus on.
 ///
 /// Not part of the bridge contract: `@threenative/core/ui-bridge` knows nothing about it and must
@@ -457,6 +462,16 @@ fn web_thread(
         &[],
         &[],
     ));
+
+    if gpu_compositing() {
+        content_manager.add_style_sheet(&webkit2gtk::UserStyleSheet::new(
+            LAYER_ORDER_STYLE,
+            webkit2gtk::UserContentInjectedFrames::AllFrames,
+            webkit2gtk::UserStyleLevel::User,
+            &[],
+            &[],
+        ));
+    }
 
     let compositor = compositor_capture_enabled();
     if compositor {
