@@ -754,11 +754,9 @@ public:
 
     /** Batch orders preserve the submission order of eligible draws and every transparent separator. */
     enum class BatchFilter { None, Standard, Virtual };
-    /** stateFirst (PRD-754): opaque draws order by program state, not depth, so a camera turn keeps the order and
-     *  the recorded bundle; it holds only when every opaque draw writes depth and colour (then order cannot change
-     *  a pixel but at exactly equal depth), else the frame keeps three's depth order. */
+    /** three's RenderList order: opaque draws front to back, then transparent draws back to front. */
     static std::vector<std::pair<double, const DrawItem*>> sortDraws(std::span<const DrawItem> items,
-                                                                  const CameraState& camera, bool stateFirst = false,
+                                                                  const CameraState& camera,
                                                                   BatchFilter filter = BatchFilter::None);
 
     /**
@@ -801,7 +799,7 @@ public:
     std::vector<std::shared_ptr<PipelineCompilation>> compileAsync(std::span<const DrawItem> items,
         const CameraState& camera, const LightState& lights, WGPUTextureFormat outputFormat = WGPUTextureFormat_RGBA8Unorm,
         std::span<const DirtyPrimitive> dirtyPrimitives = {}, bool hasDirtyTracking = false,
-        uint64_t topologyVersion = 0);
+        uint64_t topologyVersion = 0, bool sendGeometry = false);
     /**
      * Frame-pumped PMREM (PRD-573): submits at most one retained full-quality packet of the single
      * in-flight environment preparation and reports whether every environment the frame samples is
@@ -960,7 +958,7 @@ public:
         /** PRD-754: the draws the main pass recorded into its bundle this frame (zero while it holds), why its key
          *  moved (RecordCause), and the wall ms spent recording bundles and encoding the shadow passes directly. */
         uint32_t mainRecorded = 0, shadowRecorded = 0;
-        uint32_t mainBundles = 0;  // the bundles made for the main pass's blocks
+        uint32_t mainBundles = 0;  // the bundles made for the main pass
         uint8_t recordCause = 0;
         double recordMs = 0, shadowEncodeMs = 0;
         /** The shadow maps (sun or lamp, not virtual) kept from the last frame because nothing they draw changed: their
@@ -1284,6 +1282,7 @@ private:
      * serve it; null when the builder refuses, the layout differs or the fragment has side effects.
      */
     const shader::StageModule* prepassFragment(Program& program);
+    shader::StandardPrograms programSource(const Program& program);
     void buildLayouts(Program& program);
     /** The program for a material kind, vertex variant and light layout, built on first use; null
      *  when its WGSL is invalid, which is reported once in diagnostics() and its draws are skipped,
@@ -1509,12 +1508,15 @@ private:
     // (a test, a capture) budgets no uploads, so its first frame never depends on CPU load.
     bool revealed_ = false;
     bool switchingPost_ = false;
+    bool sendsGeometry_ = false;  // inside compileAsync: the vertices travel while the pipelines compile
     bool precaching_ = false;  // inside compileAsync: a program built there is precache work, never a late draw
     std::uint64_t lateProgramBuilds_ = 0;
     std::shared_ptr<PipelineLayoutCache> layouts_;
     // By MaterialKind, vertex variant (0 plain, 1 instanced, 2 instanced with instanceColor) and light
     // layout; held by pointer so a frame's plan keeps its addresses while new programs are added.
     std::map<std::string, std::unique_ptr<Program>> programs_;  // a null entry: refused, never retried
+    const Program* sourceOf_ = nullptr;  // the program `lastSource_` built; programs_ keeps every entry
+    shader::StandardPrograms lastSource_;
     std::map<std::string, std::string> refusedPrograms_;          // why, reported each frame it skips draws
     struct EqualProgram { const Program* program; std::vector<std::string> serials; };
     std::unordered_map<std::string, EqualProgram> equalPrograms_;  // by canonical key: see equalStages()
@@ -1810,6 +1812,7 @@ private:
     WGPURenderBundle auxTail_ = nullptr, velocityTail_ = nullptr;  // PRD-754: their transparent draws, else null
     std::vector<uint64_t> auxTailKey_, velocityTailKey_;
     std::vector<uint64_t> tailKey_;
+    bool tailMoving_ = false, viewportMoving_ = false;  // their draws changed last frame too: drawn into the pass, not recorded
     std::vector<uint64_t> mainBundleKey_;
     std::vector<uint32_t> mainBundleRows_;
     std::vector<uint64_t> viewportKey_;  // PRD-754: the viewport bundle's draws, recorded beside the main rows

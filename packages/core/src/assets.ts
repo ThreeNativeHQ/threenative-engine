@@ -67,7 +67,11 @@ import {
 } from "./model-lod.js";
 import { countDebug, debugRequested, measureDebug } from "./profiling/debug-telemetry.js";
 import { isWebGLFallbackRenderer } from "./render/environment/gate.js";
-import { forEachMaterialTexture, streamedTextureUpgrade } from "./streamed-textures.js";
+import {
+  forEachMaterialTexture,
+  streamedTextureUpgrade,
+  uploadTextures,
+} from "./streamed-textures.js";
 import { type IKtx2Stream, openKtx2Stream } from "./texture-streaming.js";
 
 export interface IAssetLoaderOptions {
@@ -99,6 +103,12 @@ export interface IAssetLoaderOptions {
    * than silently uploading decoded RGBA.
    */
   readonly renderer?: unknown;
+  /**
+   * While this answers true, a loaded model's pictures go to the graphics card as soon as the model is there. The
+   * game passes "nothing is on the screen yet": the card's process has nothing else to do then, and the first frame
+   * no longer waits for all of them. After the start, the first draw sends a picture, as in three.
+   */
+  readonly uploadWhile?: () => boolean;
   /**
    * Keep compiled asset bytes on disk between visits. On by default where the Cache API exists;
    * `false` is the named override. A native host has no Cache API and reports the cache off with
@@ -2116,6 +2126,11 @@ export function createAssetLoader(
     };
   };
 
+  const sendPictures = (of: Object3D | Texture | undefined): void => {
+    if (of === undefined || options.uploadWhile?.() !== true) return;
+    // A picture that cannot be sent is reported by the draw that needs it.
+    void uploadTextures(options.renderer, of).catch(() => undefined);
+  };
   return {
     audio: (path) =>
       cached("audio", path, async (url) => {
@@ -2162,6 +2177,7 @@ export function createAssetLoader(
             stampAssetProvenance(value, path);
             await attachCompiledLightmaps(path, value);
             applyProjectedAtlasAnisotropy(path, value);
+            sendPictures((value as { scene?: Object3D }).scene);
             return value;
           }
           const parse = async (
@@ -2611,6 +2627,7 @@ export function createAssetLoader(
           stampAssetProvenance(value, path);
           await attachCompiledLightmaps(path, value);
           applyProjectedAtlasAnisotropy(path, value);
+          sendPictures((value as { scene?: Object3D }).scene);
           return value;
         },
         request?.priority ?? "now",
@@ -2685,7 +2702,11 @@ export function createAssetLoader(
         if (debug) countDebug("textureMainThreadDecodeFallbacks", 1, "loading", url);
         return loadWith(new Loader() as TextureLoader, url);
       });
-      return textureOptions === undefined ? texture : configuredTexture(texture, textureOptions);
+      // Without options the caller still has to set the color space, and that would send it twice.
+      if (textureOptions === undefined) return texture;
+      const configured = configuredTexture(texture, textureOptions);
+      sendPictures(configured);
+      return configured;
     },
   };
 }

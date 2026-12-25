@@ -884,60 +884,60 @@ void Renderer::releaseTargets() {
         gpu_.destroy(color_);
     }
     if (depthView_) wgpuTextureViewRelease(depthView_);
-    if (depth_) wgpuTextureRelease(depth_);
+    if (depth_) destroyTexture(depth_);
     if (msaaDepthView_) wgpuTextureViewRelease(msaaDepthView_);
-    if (msaaDepth_) wgpuTextureRelease(msaaDepth_);
+    if (msaaDepth_) destroyTexture(msaaDepth_);
     if (msaaColorView_) wgpuTextureViewRelease(msaaColorView_);
-    if (msaaColor_) wgpuTextureRelease(msaaColor_);
+    if (msaaColor_) destroyTexture(msaaColor_);
     if (msaaAuxColorView_) wgpuTextureViewRelease(msaaAuxColorView_);
-    if (msaaAuxColor_) wgpuTextureRelease(msaaAuxColor_);
+    if (msaaAuxColor_) destroyTexture(msaaAuxColor_);
     if (velocityCameraView_) wgpuTextureViewRelease(velocityCameraView_);
-    if (velocityCamera_) wgpuTextureRelease(velocityCamera_);
+    if (velocityCamera_) destroyTexture(velocityCamera_);
     if (sceneView_) wgpuTextureViewRelease(sceneView_);
-    if (sceneColor_) wgpuTextureRelease(sceneColor_);
+    if (sceneColor_) destroyTexture(sceneColor_);
     if (normalView_) wgpuTextureViewRelease(normalView_);
-    if (normalTexture_) wgpuTextureRelease(normalTexture_);
+    if (normalTexture_) destroyTexture(normalTexture_);
     if (msaaNormalView_) wgpuTextureViewRelease(msaaNormalView_);
-    if (msaaNormalTexture_) wgpuTextureRelease(msaaNormalTexture_);
+    if (msaaNormalTexture_) destroyTexture(msaaNormalTexture_);
     msaaNormalView_ = nullptr; msaaNormalTexture_ = nullptr;
     if (albedoView_) wgpuTextureViewRelease(albedoView_);
-    if (albedoTexture_) wgpuTextureRelease(albedoTexture_);
+    if (albedoTexture_) destroyTexture(albedoTexture_);
     albedoView_ = nullptr; albedoTexture_ = nullptr;
     if (msaaAlbedoView_) wgpuTextureViewRelease(msaaAlbedoView_);
-    if (msaaAlbedoTexture_) wgpuTextureRelease(msaaAlbedoTexture_);
+    if (msaaAlbedoTexture_) destroyTexture(msaaAlbedoTexture_);
     msaaAlbedoView_ = nullptr; msaaAlbedoTexture_ = nullptr;
     if (emissiveView_) wgpuTextureViewRelease(emissiveView_);
-    if (emissiveTexture_) wgpuTextureRelease(emissiveTexture_);
+    if (emissiveTexture_) destroyTexture(emissiveTexture_);
     emissiveView_ = nullptr; emissiveTexture_ = nullptr;
     if (msaaEmissiveView_) wgpuTextureViewRelease(msaaEmissiveView_);
-    if (msaaEmissiveTexture_) wgpuTextureRelease(msaaEmissiveTexture_);
+    if (msaaEmissiveTexture_) destroyTexture(msaaEmissiveTexture_);
     msaaEmissiveView_ = nullptr; msaaEmissiveTexture_ = nullptr;
     if (indirectView_) wgpuTextureViewRelease(indirectView_);
-    if (indirectTexture_) wgpuTextureRelease(indirectTexture_);
+    if (indirectTexture_) destroyTexture(indirectTexture_);
     indirectView_ = nullptr; indirectTexture_ = nullptr;
     if (msaaIndirectView_) wgpuTextureViewRelease(msaaIndirectView_);
-    if (msaaIndirectTexture_) wgpuTextureRelease(msaaIndirectTexture_);
+    if (msaaIndirectTexture_) destroyTexture(msaaIndirectTexture_);
     msaaIndirectView_ = nullptr; msaaIndirectTexture_ = nullptr;
     for (const auto& [name, view] : mrtViews_) wgpuTextureViewRelease(view);
-    for (const auto& [name, texture] : mrtTextures_) wgpuTextureRelease(texture);
+    for (const auto& [name, texture] : mrtTextures_) destroyTexture(texture);
     mrtViews_.clear();
     mrtTextures_.clear();
     for (const auto& [name, view] : msaaMrtViews_) wgpuTextureViewRelease(view);
-    for (const auto& [name, texture] : msaaMrtTextures_) wgpuTextureRelease(texture);
+    for (const auto& [name, texture] : msaaMrtTextures_) destroyTexture(texture);
     msaaMrtViews_.clear();
     msaaMrtTextures_.clear();
     if (translucentView_) wgpuTextureViewRelease(translucentView_);
-    if (translucentTexture_) wgpuTextureRelease(translucentTexture_);
+    if (translucentTexture_) destroyTexture(translucentTexture_);
     translucentView_ = nullptr; translucentTexture_ = nullptr;
     if (materialView_) wgpuTextureViewRelease(materialView_);
-    if (materialTexture_) wgpuTextureRelease(materialTexture_);
+    if (materialTexture_) destroyTexture(materialTexture_);
     if (msaaMaterialView_) wgpuTextureViewRelease(msaaMaterialView_);
-    if (msaaMaterialTexture_) wgpuTextureRelease(msaaMaterialTexture_);
+    if (msaaMaterialTexture_) destroyTexture(msaaMaterialTexture_);
     msaaMaterialView_ = nullptr; msaaMaterialTexture_ = nullptr;
     if (viewportColorView_) wgpuTextureViewRelease(viewportColorView_);
-    if (viewportColor_) wgpuTextureRelease(viewportColor_);
+    if (viewportColor_) destroyTexture(viewportColor_);
     if (viewportDepthView_) wgpuTextureViewRelease(viewportDepthView_);
-    if (viewportDepth_) wgpuTextureRelease(viewportDepth_);
+    if (viewportDepth_) destroyTexture(viewportDepth_);
     colorView_ = depthView_ = msaaColorView_ = msaaDepthView_ = sceneView_ = normalView_ = materialView_ = viewportColorView_ = viewportDepthView_ = nullptr;
     depth_ = msaaColor_ = msaaDepth_ = sceneColor_ = normalTexture_ = materialTexture_ = viewportColor_ = viewportDepth_ = nullptr;
     msaaAuxColor_ = nullptr;
@@ -1010,7 +1010,7 @@ Renderer::RecordCause Renderer::recordCause(const std::vector<uint64_t>& was, co
 }
 
 std::vector<std::pair<double, const DrawItem*>> Renderer::sortDraws(std::span<const DrawItem> items,
-                                                                 const CameraState& camera, bool stateFirst, BatchFilter filter) {
+                                                                 const CameraState& camera, BatchFilter filter) {
     // RenderList: z is the geometry's bounding-sphere centre in world space (StandardDrawingPipeline.js:236-241:
     // geometry.boundingSphere.center through object.matrixWorld; a merged draw keeps its own origin instead),
     // then the projection-view matrix; painterSortStable for opaques, reversePainterSortStable for the rest.
@@ -1034,21 +1034,6 @@ std::vector<std::pair<double, const DrawItem*>> Renderer::sortDraws(std::span<co
         const double w = projView[3] * origin[0] + projView[7] * origin[1] + projView[11] * origin[2] + projView[15];
         (item.transparent ? transparent : opaque).push_back({z / w, &item});
     }
-    // UE 5.8.3: Engine/Source/Runtime/Renderer/Private/MeshDrawCommands.cpp sorts a pass's visible commands by a
-    // state key (FMeshDrawCommandSortKey: pipeline, then state), never by view depth, so its cached commands hold.
-    // stateFirst is RenderFeatures' stablePasses and stableRows: only the retained rows sort by state.
-    stateFirst = stateFirst && std::all_of(opaque.begin(), opaque.end(), [](const auto& d) {
-        return d.second->background || (d.second->depthWrite && d.second->depthTest && d.second->colorWrite);
-    });
-    if (stateFirst) {
-        // ponytail: material and geometry order by address, so exactly coplanar draws can swap winners between runs.
-        std::sort(opaque.begin(), opaque.end(), [](const auto& a, const auto& b) {
-            const DrawItem& x = *a.second;
-            const DrawItem& y = *b.second;
-            return std::tie(y.background, x.renderOrder, x.kind, x.side, x.material, x.positions, x.indices, x.key) <
-                   std::tie(x.background, y.renderOrder, y.kind, y.side, y.material, y.positions, y.indices, y.key);
-        });
-    } else
     std::sort(opaque.begin(), opaque.end(), [](const auto& a, const auto& b) {
         if (a.second->background != b.second->background) return a.second->background;
         if (a.second->renderOrder != b.second->renderOrder) return a.second->renderOrder < b.second->renderOrder;
@@ -1125,14 +1110,16 @@ void Renderer::recordDeferred(bool sampled) {
 
 std::vector<std::shared_ptr<PipelineCompilation>> Renderer::compileAsync(std::span<const DrawItem> items,
     const CameraState& camera, const LightState& lights, WGPUTextureFormat outputFormat,
-    std::span<const DirtyPrimitive> dirtyPrimitives, bool hasDirtyTracking, uint64_t topologyVersion) {
+    std::span<const DirtyPrimitive> dirtyPrimitives, bool hasDirtyTracking, uint64_t topologyVersion, bool sendGeometry) {
     std::vector<std::shared_ptr<PipelineCompilation>> compilation;
     precaching_ = true;
+    // The encode half may read the cache on its own thread: the draw sends them then.
+    sendsGeometry_ = sendGeometry && !framePending();
     try {
         renderPrepared(items, camera, lights, {}, &compilation, outputFormat, false, dirtyPrimitives, hasDirtyTracking,
                        topologyVersion);
-    } catch (...) { precaching_ = false; throw; }
-    precaching_ = false;
+    } catch (...) { precaching_ = sendsGeometry_ = false; throw; }
+    precaching_ = sendsGeometry_ = false;
     return compilation;
 }
 
@@ -1506,6 +1493,27 @@ void Renderer::encodeFrame(FrameJob& job) {
     const bool splitPrepass =
         prepassSplit() && std::any_of(plan.begin(), plan.end(), [](const Planned& p) { return p.prepass; });
     const std::vector<uint64_t>& bundleKey = job.bundleKey;
+    // Draws [from, to) of the plan. PRD-888: the range's masked depth-only draws first, in plan order (front to back), then
+    // every draw. `rows` picks which: 0 both, 1 the depth draws alone (for the pass TN_PREPASS=split puts before this one),
+    // 2 the shipped draws alone.
+    const auto encodeRows = [&](auto into, std::size_t from, std::size_t to, int rows, Tally tally) {
+        bound = nullptr;
+        boundIndex = nullptr;
+        std::fill(std::begin(boundVertex), std::end(boundVertex), nullptr);
+        if (rows != 2) {
+            for (const bool wantSolid : {true, false}) {
+                for (std::size_t k = from; k < to; ++k) {
+                    if (!plan[k].prepass || plan[k].prepassSolid != wantSolid) continue;
+                    Planned depthOnly = plan[k];
+                    depthOnly.pipeline = plan[k].prepass;
+                    encode(into, depthOnly, Tally::Extra);
+                    if (tally == Tally::Main) ++lastFrame_.prepassDraws;
+                }
+            }
+        }
+        if (rows != 1)
+            for (std::size_t k = from; k < to; ++k) encode(into, plan[k], tally);
+    };
     // A pass's retained rows, recorded with each draw's counts read from its indirect record (firstInstance 0).
     // Rows [from, to): the sorted ones, or (delta) the ones first seen since the sort.
     const auto recordRows = [&](const WGPURenderBundleEncoderDescriptor& descriptor, const PassRows& pass, bool delta) {
@@ -1514,10 +1522,12 @@ void Renderer::encodeFrame(FrameJob& job) {
         WGPURenderPipeline pipeline = nullptr;
         WGPUBuffer vertexBuffers[16] = {}, index = nullptr;
         uint64_t vertexOffsets[16] = {};
-        for (std::size_t r = delta ? pass.sorted : 0; r < (delta ? rows.size() : pass.sorted); ++r) {
+        // PRD-888: the solid depth-only rows, the masked ones, then every row.
+        for (const int part : {0, 1, 2}) for (std::size_t r = delta ? pass.sorted : 0; r < (delta ? rows.size() : pass.sorted); ++r) {
             const MainRow& row = rows[r];
-            if (row.pipeline != pipeline) {
-                wgpuRenderBundleEncoderSetPipeline(bundle, pipeline = row.pipeline);
+            if (part < 2 && (!row.prepass || row.prepassSolid != (part == 0))) continue;
+            if (const WGPURenderPipeline wanted = part < 2 ? row.prepass : row.pipeline; wanted != pipeline) {
+                wgpuRenderBundleEncoderSetPipeline(bundle, pipeline = wanted);
                 std::fill(std::begin(vertexBuffers), std::end(vertexBuffers), nullptr);
                 index = nullptr;
             }
@@ -1625,65 +1635,53 @@ void Renderer::encodeFrame(FrameJob& job) {
         WGPURenderBundleEncoderDescriptor descriptor{};
         descriptor.colorFormatCount = mainColorCount; descriptor.colorFormats = mainFormats.data();
         descriptor.depthStencilFormat = WGPUTextureFormat_Depth32Float; descriptor.sampleCount = sampleCount_;
-        // The draws from the first transparent one to the viewport copy: a bundle keyed by their rows of the per-draw key.
-        if (job.tail == viewportSplit) {
-            if (tailBundle_) wgpuRenderBundleRelease(tailBundle_);
-            tailBundle_ = nullptr;
-        } else if (!tailBundle_ || job.tailKey != tailKey_) {
+        // The draws from the first transparent one to the viewport copy, and those after the copy: a bundle each, keyed by
+        // their rows of the per-draw key. Draws that change frame after frame are encoded into the pass instead: a bundle
+        // for one frame costs more than its commands.
+        const auto hold = [&](std::size_t from, std::size_t to, std::vector<uint64_t>& now, std::vector<uint64_t>& key,
+                              WGPURenderBundle& bundle, bool& moving) {
+            const bool same = now == key;
+            if (same && bundle) { moving = false; return; }
+            const bool direct = !same && moving;
+            moving = !same && !key.empty();
+            if (bundle) wgpuRenderBundleRelease(bundle);
+            bundle = nullptr;
+            key = std::move(now);
+            if (from == to) return;
+            lastFrame_.mainRecorded += uint32_t(to - from);
+            if (direct) return;
             const double recordStarted = meterMs();
-            const auto bundle = wgpuDeviceCreateRenderBundleEncoder(device_, &descriptor);
-            bound = nullptr;
-            boundIndex = nullptr;
-            std::fill(std::begin(boundVertex), std::end(boundVertex), nullptr);
-            for (std::size_t k = job.tail; k < viewportSplit; ++k) encode(bundle, plan[k], Tally::Main);  // Info: below
+            const auto recorder = wgpuDeviceCreateRenderBundleEncoder(device_, &descriptor);
+            encodeRows(recorder, from, to, 0, Tally::Extra);  // Info: below
             WGPURenderBundleDescriptor finish{};
-            const WGPURenderBundle recorded = wgpuRenderBundleEncoderFinish(bundle, &finish);
-            wgpuRenderBundleEncoderRelease(bundle);
-            if (tailBundle_) wgpuRenderBundleRelease(tailBundle_);
-            tailBundle_ = recorded;
-            tailKey_ = std::move(job.tailKey);
-            lastFrame_.mainRecorded += uint32_t(viewportSplit - job.tail);
+            bundle = wgpuRenderBundleEncoderFinish(recorder, &finish);
+            wgpuRenderBundleEncoderRelease(recorder);
+            ++lastFrame_.mainBundles;
             lastFrame_.recordMs += meterMs() - recordStarted;
-        }
-        if (viewportSplit == plan.size()) {
-            if (viewportBundle_) wgpuRenderBundleRelease(viewportBundle_);
-            viewportBundle_ = nullptr;
-            viewportKey_.clear();
-        } else if (!viewportBundle_ || job.viewportKey != viewportKey_) {
-            const double recordStarted = meterMs();
-            const auto bundle = wgpuDeviceCreateRenderBundleEncoder(device_, &descriptor);
-            bound = nullptr;
-            boundIndex = nullptr;
-            std::fill(std::begin(boundVertex), std::end(boundVertex), nullptr);
-            for (std::size_t k = viewportSplit; k < plan.size(); ++k) encode(bundle, plan[k], Tally::Main);  // Info: below
-            WGPURenderBundleDescriptor finish{};
-            const WGPURenderBundle recorded = wgpuRenderBundleEncoderFinish(bundle, &finish);
-            wgpuRenderBundleEncoderRelease(bundle);
-            if (viewportBundle_) wgpuRenderBundleRelease(viewportBundle_);
-            viewportBundle_ = recorded;
-            viewportKey_ = std::move(job.viewportKey);
-            lastFrame_.mainRecorded += uint32_t(plan.size() - viewportSplit);
-            lastFrame_.recordMs += meterMs() - recordStarted;
-        }
+        };
+        hold(job.tail, viewportSplit, job.tailKey, tailKey_, tailBundle_, tailMoving_);
+        hold(viewportSplit, plan.size(), job.viewportKey, viewportKey_, viewportBundle_, viewportMoving_);
         if (!mainBundle_ || bundleKey != mainBundleKey_) {
             const auto cause = mainBundleKey_.size() == 2 ? job.mainRows.cause : RecordOther;
             const double recordStarted = meterMs();
-            const std::vector<MainRow>& rows = *job.mainRows.rows;
             const WGPURenderBundle recorded = recordRows(descriptor, job.mainRows, false);
             if (mainBundle_) wgpuRenderBundleRelease(mainBundle_);  // after the record: the new bundle holds the rows' objects
             mainBundle_ = recorded;
             lastFrame_.mainRecorded += uint32_t(job.mainRows.sorted);
-            (void)rows;
+            ++lastFrame_.mainBundles;
             lastFrame_.recordCause = cause;
             lastFrame_.recordMs += meterMs() - recordStarted;
             mainBundleKey_ = std::move(job.bundleKey);
             mainBundleRows_ = std::move(job.bundleRows);
         }
+        const WGPURenderBundle deltaBefore = mainDelta_;
         delta(descriptor, job.mainRows, mainDelta_, mainDeltaKey_, lastFrame_.mainRecorded);
+        lastFrame_.mainBundles += mainDelta_ && mainDelta_ != deltaBefore;
         lastFrame_.recordMs += job.mainRows.ms;
         lastFrame_.draws = job.mainRows.draws;
         lastFrame_.triangles = job.mainRows.triangles;
         lastFrame_.mainSkinned = job.mainRows.skinned;
+        lastFrame_.prepassDraws = job.mainRows.prepassDraws;
     } else if ((!mainBundle_ && mainBlocks_[1].empty()) || mainOpen_ || bundleKey != mainBundleKey_) {
         if (mainBundle_) wgpuRenderBundleRelease(mainBundle_);
         if (prepassBundle_) wgpuRenderBundleRelease(prepassBundle_);
@@ -1704,27 +1702,9 @@ void Renderer::encodeFrame(FrameJob& job) {
         const auto cause = recordCause(mainBundleKey_, mainBundleRows_, bundleKey, job.bundleRows, features().recordCauseHashes);
         const double recordStarted = meterMs();
         lastFrame_ = FrameStats{};
-        // PRD-888: the range's masked depth-only draws first, in plan order (front to back), then every draw. `rows`
-        // picks which: 0 both, 1 the depth draws alone (for the pass TN_PREPASS=split puts before this one), 2 the
-        // shipped draws alone.
         const auto record = [&](std::size_t from, std::size_t to, int rows) {
             const auto bundle = wgpuDeviceCreateRenderBundleEncoder(device_, &descriptor);
-            bound = nullptr;
-            boundIndex = nullptr;
-            std::fill(std::begin(boundVertex), std::end(boundVertex), nullptr);
-            if (rows != 2) {
-                for (const bool wantSolid : {true, false}) {
-                    for (std::size_t k = from; k < to; ++k) {
-                        if (!plan[k].prepass || plan[k].prepassSolid != wantSolid) continue;
-                        Planned depthOnly = plan[k];
-                        depthOnly.pipeline = plan[k].prepass;
-                        encode(bundle, depthOnly, Tally::Extra);
-                        ++lastFrame_.prepassDraws;
-                    }
-                }
-            }
-            if (rows != 1)
-                for (std::size_t k = from; k < to; ++k) encode(bundle, plan[k], Tally::Main);
+            encodeRows(bundle, from, to, rows, Tally::Main);
             WGPURenderBundleDescriptor finish{};
             const WGPURenderBundle recorded = wgpuRenderBundleEncoderFinish(bundle, &finish);
             wgpuRenderBundleEncoderRelease(bundle);
@@ -1909,10 +1889,18 @@ void Renderer::encodeFrame(FrameJob& job) {
     for (const WGPURenderBundle more : {mainBundle_, mainDelta_, tailBundle_})
         if (more) mainExecute_.push_back(more);
     executeMain(pass);
+    const bool rowsOn = features().stableRows && job.mainRows.on;
+    const auto drawOpen = [&](WGPURenderPassEncoder into, std::size_t from, std::size_t to, WGPURenderBundle bundle) {
+        if (!rowsOn || bundle || from == to) return;
+        const double openStarted = meterMs();
+        encodeRows(into, from, to, 0, Tally::Extra);
+        lastFrame_.recordMs += meterMs() - openStarted;
+    };
+    drawOpen(pass, job.tail, viewportSplit, tailBundle_);
     wgpuRenderPassEncoderEnd(pass);
     wgpuRenderPassEncoderRelease(pass);
     // At 4x, the main pass draws depth into msaaDepth_. Resolve it into depth_ for the copy below.
-    const bool afterCopy = viewportBundle_ || !mainBlocks_[3].empty();
+    const bool afterCopy = viewportBundle_ || !mainBlocks_[3].empty() || (rowsOn && viewportSplit < plan.size());
     if (sampleCount_ == 4 && (job.readsDepth || afterCopy)) resolveDepth(encoder);
     if (afterCopy) {
         WGPUImageCopyTexture_Compat from = {}, to = {};
@@ -1939,6 +1927,7 @@ void Renderer::encodeFrame(FrameJob& job) {
         drawBlocks(rest, 2);
         if (viewportBundle_) mainExecute_.push_back(viewportBundle_);
         executeMain(rest);
+        drawOpen(rest, viewportSplit, plan.size(), viewportBundle_);
         wgpuRenderPassEncoderEnd(rest);
         wgpuRenderPassEncoderRelease(rest);
         // The rest pass draws more depth. Resolve it again for the normal, motion and post stages.

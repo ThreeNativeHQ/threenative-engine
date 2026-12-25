@@ -1247,11 +1247,24 @@ struct Session {
     std::unique_ptr<UiGuard> uiGuard;
     bool drawing = false;  // the renderer is mid-frame: script called from there must not present
     std::shared_ptr<std::atomic<bool>> uiPresenting = std::make_shared<std::atomic<bool>>(false);
+    bool drawUi();
     void serveUi();
     int initialize();
     int step();
     ~Session();
 };
+
+/** Upload the page's newest picture. True when there was one: a measured run prints it, so a test can time a click. */
+bool Session::drawUi() {
+    const uint64_t uploads = renderer->overlayUploads();
+    game.uiDraw(*renderer);
+    if (renderer->overlayUploads() == uploads) return false;
+    if (metrics) {
+        std::printf("TN_UI_PICTURE:{\"uiPicture\":%llu}\n", static_cast<unsigned long long>(renderer->overlayUploads()));
+        std::fflush(stdout);
+    }
+    return true;
+}
 
 /** Inside a long turn of the game's script (UiGuard): the UI gets its input, and the window the UI's newest picture. */
 void Session::serveUi() {
@@ -1263,9 +1276,7 @@ void Session::serveUi() {
     if (drawing || firstFrame || !presenter || !gpuThread || RenderDatabase::rendering() || *uiPresenting ||
         presenter->width() != window.width || presenter->height() != window.height) return;
     waitRenderThread(false);
-    const uint64_t uploads = renderer->overlayUploads();
-    game.uiDraw(*renderer);
-    if (renderer->overlayUploads() == uploads) return;
+    if (!drawUi()) return;
     const auto format = static_cast<WGPUTextureFormat>(context->getPreferredFormat());
     if (auto plan = renderer->prepareBlit(format)) {
         *uiPresenting = true;
@@ -1536,7 +1547,7 @@ int Session::initialize() {
         waitRenderThread(true);
         // The page's newest frame goes over the world in the blit (PRD-554); uploaded before the render
         // so its queue write never waits for this frame's submit on the GPU thread.
-        if (presenter && game.uiDraw) game.uiDraw(*renderer);
+        if (presenter && game.uiDraw) drawUi();
         const auto renderBegin = metrics ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         const double renderCpuBegin = metrics ? threadCpuMs() : -1;
         const double renderInstructionsBegin = metrics ? threadInstructions() : -1;

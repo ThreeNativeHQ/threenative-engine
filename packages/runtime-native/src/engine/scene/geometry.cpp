@@ -519,8 +519,30 @@ DrawRange::Span DrawRange::clip(uint32_t total) const {
     return {uint32_t(first), uint32_t(last - first)};
 }
 
+// The floats of a plain float32 position list, or null: a level scans millions of them while it loads.
+static const float* plainPositions(const BufferAttribute& attribute) {
+    if (attribute.store->scalar() != Scalar::F32 || attribute.normalized || attribute.itemSize < 3) return nullptr;
+    return reinterpret_cast<const float*>(std::as_const(*attribute.store).data());
+}
+
 Box3& Box3::setFromBufferAttribute(const BufferAttribute& attribute) {
     makeEmpty();
+    if (const float* at = plainPositions(attribute); at != nullptr && attribute.count() > 0) {
+        float lo[3] = {at[0], at[1], at[2]}, hi[3] = {at[0], at[1], at[2]};
+        bool finite = true;
+        for (uint64_t i = 0, n = attribute.count(); i < n; ++i, at += attribute.itemSize)
+            for (int k = 0; k < 3; ++k) {
+                finite &= at[k] - at[k] == 0;
+                lo[k] = at[k] < lo[k] ? at[k] : lo[k];
+                hi[k] = at[k] > hi[k] ? at[k] : hi[k];
+            }
+        // NaN and infinity keep the rules of Math.min below.
+        if (finite) {
+            min.set(lo[0], lo[1], lo[2]);
+            max.set(hi[0], hi[1], hi[2]);
+            return *this;
+        }
+    }
     Vector3 point;
     for (uint64_t i = 0, n = attribute.count(); i < n; ++i) expandByPoint(attribute.getXYZ(i, point));
     return *this;
@@ -577,12 +599,21 @@ void BufferGeometry::computeBoundingSphere() {
     if (position == nullptr) return;
     Vector3& center = boundingSphere->center;
     Box3 box;
-    box.makeEmpty();
+    box.setFromBufferAttribute(*position);
     Vector3 point;
     const uint64_t vertices = position->count();
-    for (uint64_t i = 0; i < vertices; ++i) box.expandByPoint(position->getXYZ(i, point));
     box.getCenter(center);
     double maxRadiusSq = 0;
+    if (const float* at = plainPositions(*position); at != nullptr && vertices > 0 &&
+                                                     std::isfinite(center.x + center.y + center.z)) {
+        const double cx = center.x, cy = center.y, cz = center.z;
+        for (uint64_t i = 0; i < vertices; ++i, at += position->itemSize) {
+            const double dx = cx - at[0], dy = cy - at[1], dz = cz - at[2], d = dx * dx + dy * dy + dz * dz;
+            maxRadiusSq = d > maxRadiusSq ? d : maxRadiusSq;
+        }
+        boundingSphere->radius = std::sqrt(maxRadiusSq);
+        return;
+    }
     for (uint64_t i = 0; i < vertices; ++i) {
         position->getXYZ(i, point);
         // Math.max propagates NaN; std::max would drop it and report a finite radius.

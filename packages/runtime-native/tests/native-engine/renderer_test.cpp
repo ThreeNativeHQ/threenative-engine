@@ -3833,6 +3833,74 @@ void cameraTurnRecords() {
         else CHECK(renderer.lastFrame().mainRecorded == 2 && renderer.lastFrame().recordCause == R::RecordOrder);
         frame(30 * kPi / 180);
         CHECK(renderer.lastFrame().mainRecorded == 0 && renderer.lastFrame().recordCause == R::RecordNone);
+        if (!stable) continue;
+        // The rows hold the old depth order for a while, then take the new one in one record.
+        int sorts = 0;
+        for (int i = 0; i < 500; ++i) {
+            frame(30 * kPi / 180);
+            if (renderer.lastFrame().mainRecorded == 0) continue;
+            CHECK(renderer.lastFrame().mainRecorded == 2 && renderer.lastFrame().recordCause == R::RecordOrder);
+            ++sorts;
+        }
+        CHECK(sorts == 1);
+    }
+}
+
+// An opaque draw that writes no depth, writes no colour or tests no depth covers what was drawn before it, so its place
+// in the draw order shows. The rows end at the first one, and it and the draws after it are drawn in their own order:
+// a sky dome (renderOrder 10) leaves the rows on, and one between two boxes gives the pixels of a renderer without rows.
+void orderBoundDrawEndsRows() {
+    mystral::webgpu::Context context;
+    const bool initialized = context.initializeHeadless();
+    CHECK(initialized);
+    if (!initialized || !rendersPixels(context)) return;
+    const std::array geometries = {plane(1.5, 1.5), plane(1.5, 1.4), plane(1.5, 1.3), plane(40, 40)};
+    std::array<shader::StandardMaterial, 4> materials;
+    materials[0].color = {1, 0, 0}; materials[1].color = {0, 1, 0}; materials[2].color = {0, 0, 1}; materials[3].color = {1, 1, 0};
+    std::array<DrawItem, 4> items;
+    const double x[4] = {-0.6, 0, 0.6, 0}, z[4] = {0, -0.3, -0.6, -9};
+    for (int i = 0; i < 4; ++i) {
+        items[i].key = items[i].id = uint64_t(i + 1);
+        items[i].kind = MaterialKind::Basic;
+        items[i].positions = &geometries[i]->positions; items[i].indices = &geometries[i]->indices;
+        items[i].material = &materials[i];
+        items[i].matrixWorld = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x[i], 0, z[i], 1};
+    }
+    items[3].renderOrder = 10; items[3].depthWrite = false;
+    materials[2].alphaTest = 0.5f;  // a draw with a depth prepass
+    struct Seen { std::vector<uint8_t> pixels; uint32_t recorded, draws, prepass; };
+    const auto run = [&](bool rows) {
+        EventQueue events;
+        Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
+        renderer.setSize(48, 48);
+        renderer.setOutput(OutputState{shader::ToneMapping::Linear, 1, false});
+        renderer.setStablePasses(rows);
+        renderer.setStableRows(rows);
+        std::vector<Seen> seen;
+        for (int f = 0; f < 24; ++f) {
+            const double yaw = (f % 8 - 4) * 10 * kPi / 180, cs = std::cos(yaw), sn = std::sin(yaw);
+            CameraState c = camera(1);
+            c.matrixWorld = {cs, 0, -sn, 0, 0, 1, 0, 0, sn, 0, cs, 0, 0, 0, 4, 1};
+            c.matrixWorldInverse = {cs, 0, sn, 0, 0, 1, 0, 0, -sn, 0, cs, 0, 4 * sn, 0, -4 * cs, 1};
+            renderer.render(std::span<const DrawItem>(items), c, LightState{}, {0, 0, 0, 1});
+            const auto stats = renderer.lastFrame();
+            seen.push_back({read(renderer, events), stats.mainRecorded, stats.draws, stats.prepassDraws});
+        }
+        return seen;
+    };
+    for (const bool between : {false, true}) {
+        items[1].depthWrite = !between;
+        const auto direct = run(false), rows = run(true);
+        uint32_t recorded = 0;
+        for (std::size_t f = 0; f < rows.size(); ++f) {
+            CHECK(!direct[f].pixels.empty() && rows[f].pixels == direct[f].pixels);
+            CHECK(rows[f].draws == direct[f].draws && rows[f].prepass == direct[f].prepass);
+            if (f >= 8) recorded += rows[f].recorded;
+        }
+        std::printf("order-bound draw %s: %u draws recorded in 16 turns, %u depth draws\n",
+                    between ? "between two boxes" : "behind the rest", recorded, rows.back().prepass);
+        CHECK(rows.back().prepass == 1);
+        if (!between) CHECK(recorded == 0);
     }
 }
 
@@ -3978,6 +4046,7 @@ void indirectRecord() {
         renderer.setSize(width, height);
         renderer.setOutput(OutputState{shader::ToneMapping::Linear, 1, false});
         renderer.setStablePasses(stable);
+        renderer.setStableRows(stable);
         const auto frame = [&]() {
             std::vector<uint8_t> px;
             for (int i = 0; i < 3; ++i) {  // a stable pass retains its rows from the second frame on
@@ -3998,6 +4067,10 @@ void indirectRecord() {
                                  0.6f, 0, 0, 0, 0, 0.6f, 0, 0, 0, 0, 0.6f, 0, 1.25f, 0, 0, 1};
         matrices.write(0, right, sizeof right);
         const auto gpuCopy = frame();
+        // The draw leaves the frame while its record still holds two instances: a kept row must not draw them.
+        renderer.render(std::span<const DrawItem>{}, camera(double(width) / height), LightState{}, {0, 0, 0, 1});
+        const auto gone = halves(read(renderer, events));
+        CHECK(gone[0] == 0 && gone[1] == 0);
         matrices.write(0, placed, sizeof placed);
         matrices.needsUpdate();
         item.indirect = nullptr; item.indirectOffset = 0;
@@ -4033,6 +4106,7 @@ void coplanarKeepsWinner() {
         renderer.setSize(16, 16);
         renderer.setOutput(OutputState{shader::ToneMapping::Linear, 1, false});
         renderer.setStablePasses(stable);
+        renderer.setStableRows(stable);  // the kept rows hold the depth order, so its winner too
         std::vector<std::vector<uint8_t>> frames;
         for (const double yaw : {0.0, 0.2, 0.4}) {
             CameraState c = camera(1);
@@ -4193,9 +4267,60 @@ void transparentKeepsVelocityRows() {
     }
 }
 
+// Transparent draws that change frame after frame are encoded into the pass beside the kept rows, with no bundle for one
+// frame. Each frame's pixels match the path without rows, and the draws are recorded again once they hold still.
+void changingTransparentMakesNoBundle() {
+    mystral::webgpu::Context context;
+    const bool initialized = context.initializeHeadless();
+    CHECK(initialized);
+    if (!initialized) return;
+    const std::array geometries = {plane(1, 1), plane(1, 2), plane(2, 1), plane(2, 2)};
+    std::array<shader::StandardMaterial, 4> materials;
+    materials[0].color = {1, 0, 0}; materials[1].color = {0, 1, 0}; materials[2].color = {0, 0, 1}; materials[3].color = {1, 1, 0};
+    std::vector<DrawItem> items(4);
+    const double x[4] = {-1, 1, 0, 0.5};
+    for (int i = 0; i < 4; ++i) {
+        items[i].key = items[i].id = uint64_t(i + 1);
+        items[i].kind = MaterialKind::Basic;
+        items[i].positions = &geometries[i]->positions; items[i].indices = &geometries[i]->indices;
+        items[i].material = &materials[i];
+        items[i].matrixWorld = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x[i], 0, 0, 1};
+        items[i].transparent = i >= 2;
+    }
+    struct Seen { std::vector<uint8_t> pixels; uint32_t bundles, draws; };
+    const auto run = [&](bool stable) {
+        EventQueue events;
+        Renderer renderer(context.getInstance(), context.getDevice(), context.getQueue(), events);
+        renderer.setSize(32, 16);
+        renderer.setOutput(OutputState{shader::ToneMapping::Linear, 1, false});
+        renderer.setStablePasses(stable);
+        renderer.setStableRows(stable);
+        std::vector<Seen> seen;
+        for (int frame = 0; frame < 10; ++frame) {  // the two transparent draws swap their depth order, then hold it
+            const double near = frame % 2 || frame > 6 ? 0.5 : -0.5;
+            items[2].matrixWorld[14] = near;
+            items[3].matrixWorld[14] = -near;
+            renderer.render(std::span<const DrawItem>(items), camera(1), LightState{}, {0, 0, 0, 1});
+            const uint32_t bundles = renderer.lastFrame().mainBundles, draws = renderer.lastFrame().draws;
+            seen.push_back({read(renderer, events), bundles, draws});
+        }
+        return seen;
+    };
+    const auto direct = run(false), stable = run(true);
+    for (std::size_t k = 0; k < direct.size(); ++k) {
+        std::printf("changing transparent frame %zu: pixels %s; draws %u/%u; bundles %u direct, %u stable\n", k,
+                    direct[k].pixels == stable[k].pixels ? "match" : "differ", direct[k].draws, stable[k].draws,
+                    direct[k].bundles, stable[k].bundles);
+        CHECK(!direct[k].pixels.empty() && direct[k].pixels == stable[k].pixels && direct[k].draws == stable[k].draws);
+        if (k >= 2 && k <= 6) CHECK(stable[k].bundles == 0);
+    }
+    CHECK(stable[8].bundles == 1 && stable[9].bundles == 0);
+}
+
 void cullKeepsMainBundle() {
     cullKeepsMain(false); cullKeepsMain(true); cullKeepsMain(false, true);
     transparentKeepsVelocityRows();
+    changingTransparentMakesNoBundle();
 }
 
 void emissiveTarget() { emissivePass(true); }
@@ -5844,7 +5969,7 @@ void velocityAndShadowGroupCaches() {
 
 }  // namespace
 
-TN_TEST_MAIN({"history_depth_rows", historyDepthRows}, {"raw_target_scene_only", rawTargetOmitsUnusedOutput}, {"resize_readback", resizeReadback}, {"camera_turn_records", cameraTurnRecords}, {"main_pass_records_changed_blocks", mainPassRecordsChangedBlocks}, {"coplanar_keeps_winner", coplanarKeepsWinner}, {"cull_keeps_main_bundle", cullKeepsMainBundle}, {"emissive_target", emissiveTarget}, {"indirect_target", indirectTarget}, {"aux_targets_one_pass", auxTargetsOnePass}, {"aux_targets_alpha_tested", auxTargetsAlphaTested}, {"aux_targets_normal_node", auxTargetsNormalNode}, {"aux_routes_written_normals", auxRoutesWrittenNormals}, {"unified_basepass_mrt", unifiedBasepassMrt}, {"denoise_face_normal", denoiseFaceNormal}, {"emissive_validation", emissiveValidation}, {"output_ramp", outputRamp},
+TN_TEST_MAIN({"history_depth_rows", historyDepthRows}, {"raw_target_scene_only", rawTargetOmitsUnusedOutput}, {"resize_readback", resizeReadback}, {"camera_turn_records", cameraTurnRecords}, {"order_bound_draw_ends_rows", orderBoundDrawEndsRows}, {"main_pass_records_changed_blocks", mainPassRecordsChangedBlocks}, {"coplanar_keeps_winner", coplanarKeepsWinner}, {"cull_keeps_main_bundle", cullKeepsMainBundle}, {"emissive_target", emissiveTarget}, {"indirect_target", indirectTarget}, {"aux_targets_one_pass", auxTargetsOnePass}, {"aux_targets_alpha_tested", auxTargetsAlphaTested}, {"aux_targets_normal_node", auxTargetsNormalNode}, {"aux_routes_written_normals", auxRoutesWrittenNormals}, {"unified_basepass_mrt", unifiedBasepassMrt}, {"denoise_face_normal", denoiseFaceNormal}, {"emissive_validation", emissiveValidation}, {"output_ramp", outputRamp},
              {"traa_alpha", traaAlpha},
              {"traa_reset_seed", traaResetSeed},
              {"traa_resolve_blend", traaResolveBlend},

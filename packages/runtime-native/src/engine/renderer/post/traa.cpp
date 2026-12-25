@@ -1,5 +1,6 @@
 #include "engine/renderer/frame_gpu_timer.h"
 #include "traa.h"
+#include "engine/renderer/gpu_resources.h"
 #include "engine/renderer/pipeline_cache.h"
 #include "engine/foundation/math/Matrix.h"
 #include "engine/shader/wgsl_strip.h"
@@ -494,7 +495,7 @@ void TraaPass::releaseTargets() {
     for (auto v : {historyView_[0], historyView_[1], historyDepthView_, resolveView_, velocityView_, dynamicView_[0],
                    dynamicView_[1]}) if (v) wgpuTextureViewRelease(v);
     for (auto t : {historyColor_[0], historyColor_[1], historyDepth_, resolve_, velocity_, dynamic_[0], dynamic_[1]})
-        if (t) wgpuTextureRelease(t);
+        if (t) destroyTexture(t);
     for (auto& v : historyView_) v = nullptr;
     for (auto& v : dynamicView_) v = nullptr;
     for (auto& t : historyColor_) t = nullptr;

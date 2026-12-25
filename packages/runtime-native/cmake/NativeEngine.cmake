@@ -95,6 +95,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_gpu_uncaptured_validation=uncaptured_validation
         native_engine_gpu_debug_counters=debug_counters
         native_engine_gpu_upload_readback=upload_readback
+        native_engine_gpu_filled_buffers=filled_buffers
         native_engine_gpu_deferred_destroy=deferred_destroy
         native_engine_gpu_async_only=async_only
         native_engine_gpu_thread_ordering=gpu_thread_ordering
@@ -150,6 +151,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_raw_target_scene_only=raw_target_scene_only
         native_engine_renderer_resize_readback=resize_readback
         native_engine_renderer_camera_turn_records=camera_turn_records
+        native_engine_renderer_order_bound_draw_ends_rows=order_bound_draw_ends_rows
         native_engine_renderer_coplanar_keeps_winner=coplanar_keeps_winner
         native_engine_renderer_indirect_record=indirect_record
         native_engine_renderer_draw_range_updates_pixels=draw_range_updates_pixels
@@ -248,6 +250,16 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_probe_capture_callback_camera=probe_capture_callback_camera
         native_engine_database_environment_warmup=database_environment_warmup)
     target_link_libraries(tn-native-engine-renderer-lifetime-test PRIVATE tn_engine_renderer tn_host_services)
+
+    # A resize destroys the textures of the old size. The wrapped calls count them.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND MYSTRAL_USE_DAWN)
+        tn_native_engine_test(tn-native-engine-renderer-resize-memory-test tests/native-engine/renderer_resize_memory_test.cpp
+            native_engine_renderer_resize_memory_multisampled=multisampled
+            native_engine_renderer_resize_memory_temporal=temporal)
+        target_link_libraries(tn-native-engine-renderer-resize-memory-test PRIVATE tn_engine_renderer tn_host_services)
+        target_link_options(tn-native-engine-renderer-resize-memory-test PRIVATE
+            "-Wl,--wrap=wgpuDeviceCreateTexture" "-Wl,--wrap=wgpuTextureDestroy")
+    endif()
     if(TN_ENGINE_SANITIZE)
         # Like Gate E, exercise ASan/UBSan without judging the GPU driver's exit allocations.
         set_tests_properties(native_engine_traa_alpha PROPERTIES
@@ -344,6 +356,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     set_tests_properties(native_engine_update_scaling PROPERTIES LABELS "tn-perf" TIMEOUT 300)
 
     tn_native_engine_test(tn-native-engine-render-database-test tests/native-engine/render_database_test.cpp
+        native_engine_compile_sends_geometry=compile_sends_geometry
         native_engine_cloned_rigs_share_one_reach_scan=cloned_rigs_share_one_reach_scan
         native_engine_hidden_precache_shares_shadow_lod_chains=hidden_precache_shares_shadow_lod_chains
         native_engine_virtual_shadow_page_jobs=virtual_shadow_page_jobs

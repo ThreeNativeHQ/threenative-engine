@@ -431,9 +431,8 @@ void RenderDatabase::sortCenterOf(const BufferGeometry& geometry, DrawItem& d) {
     // edited every frame refreshes its draw every frame; the centre moves only with the vertices.
     if (geometry.sortCenterRevision_ != geometry.revision() || geometry.sortCenterVersion_ != position->version()) {
         Box3 box;
-        Vector3 point, center;
-        box.makeEmpty();
-        for (uint64_t i = 0, count = position->count(); i < count; ++i) box.expandByPoint(position->getXYZ(i, point));
+        Vector3 center;
+        box.setFromBufferAttribute(*position);
         box.getCenter(center);
         geometry.sortCenter_ = {center.x, center.y, center.z};
         geometry.sortCenterRevision_ = geometry.revision();
@@ -477,6 +476,11 @@ BufferStore* RenderDatabase::floatStore(const BufferAttribute& attribute) {
         copy.source = attribute.store;
     }
     return copy.store.get();
+}
+
+const std::shared_ptr<RenderDatabase::AutoShadowLods>& RenderDatabase::sharedShadowLods() {
+    static thread_local const auto lods = std::make_shared<AutoShadowLods>();
+    return lods;
 }
 
 const shadows::ShadowLodChain* RenderDatabase::autoShadowLodFor(
@@ -1098,20 +1102,29 @@ DirectLight::Shadow RenderDatabase::shadowOnPolicy(const Light& light, LightShad
 
 /** Every light under `root`, shown or not, in scene order; kept until a hierarchy changes. */
 const std::vector<Object3D*>& RenderDatabase::lightsUnder(Object3D& root) {
-    if (shadowLightsRoot_ != &root || shadowLightsVersion_ != Object3D::hierarchyVersion()) {
-        shadowLightsRoot_ = &root;
-        shadowLightsVersion_ = Object3D::hierarchyVersion();
-        shadowLights_.clear();
+    const uint64_t version = Object3D::hierarchyVersion();
+    if (shadowLightsRoot_ == &root && shadowLightsVersion_ == version) return shadowLights_;
+    // A start compiles a scene part by part, each part in a database of its own: one walk serves them all.
+    static thread_local struct { const Object3D* root = nullptr; uint64_t version = 0; std::vector<Object3D*> lights; } last;
+    if (last.root != &root || last.version != version) {
+        last.root = &root;
+        last.version = version;
+        last.lights.clear();
         auto collect = [&](auto& self, Object3D& obj) -> void {
             const std::string_view type = obj.type();
-            if (type == "DirectionalLight" || type == "SpotLight" || type == "PointLight" || type == "AmbientLight" ||
-                type == "HemisphereLight")
-                shadowLights_.push_back(&obj);
+            // One look at the end of the name first: a load changes the tree on every frame, and few objects are lights.
+            if (type.ends_with("Light") &&
+                (type == "DirectionalLight" || type == "SpotLight" || type == "PointLight" || type == "AmbientLight" ||
+                 type == "HemisphereLight"))
+                last.lights.push_back(&obj);
             for (Object3D* child : obj.children)
                 if (child) self(self, *child);
         };
         collect(collect, root);
     }
+    shadowLightsRoot_ = &root;
+    shadowLightsVersion_ = version;
+    shadowLights_ = last.lights;
     return shadowLights_;
 }
 
@@ -2687,7 +2700,7 @@ const std::vector<DrawItem>& RenderDatabase::prepare(Object3D& scene, Camera& ca
             state.matrixWorldInverse = toArray(camera.matrixWorldInverse);
             state.projectionMatrix = toArray(camera.projectionMatrix);
             const auto filter = virtualShadows_ ? Renderer::BatchFilter::Virtual : Renderer::BatchFilter::Standard;
-            batch(items, scene, Renderer::sortDraws(items, state, false, filter));
+            batch(items, scene, Renderer::sortDraws(items, state, filter));
         }
         batchMeshes(items);
     }
@@ -2856,7 +2869,7 @@ const std::vector<DrawItem>& RenderDatabase::prepare(Object3D& scene, Camera& ca
 }
 
 std::vector<std::shared_ptr<PipelineCompilation>> RenderDatabase::compileAsync(Renderer& renderer,
-    Object3D& root, Camera& camera, Object3D* targetScene, WGPUTextureFormat outputFormat) {
+    Object3D& root, Camera& camera, Object3D* targetScene, WGPUTextureFormat outputFormat, bool sendGeometry) {
     LightState lights;
     gpuJoints_ = renderer.currentGpuJoints();
     gpuPreparing_ = true;
@@ -2870,7 +2883,7 @@ std::vector<std::shared_ptr<PipelineCompilation>> RenderDatabase::compileAsync(R
     state.matrixWorld = toArray(camera.matrixWorld);
     state.matrixWorldInverse = toArray(camera.matrixWorldInverse);
     state.projectionMatrix = toArray(camera.projectionMatrix);
-    auto compilations = renderer.compileAsync(items, state, lights, outputFormat, dirtyPrimitives_, true, topologyVersion_);
+    auto compilations = renderer.compileAsync(items, state, lights, outputFormat, dirtyPrimitives_, true, topologyVersion_, sendGeometry);
     if (!reflecting_) precacheReflections(renderer, root, camera, targetScene, compilations);
     return compilations;
 }
@@ -2945,8 +2958,6 @@ void RenderDatabase::precacheHidden(Renderer& renderer, Object3D& scene, Camera&
     if (hiddenQueue_.empty()) return;
     if (!hiddenPrecache_) {
         hiddenPrecache_ = std::make_unique<RenderDatabase>(features_);
-        // A chain simplifies a whole mesh: built once, then the frame that first shows the object finds it.
-        hiddenPrecache_->autoShadowLods_ = autoShadowLods_;
     }
     hiddenPrecache_->batching = batching;
     hiddenPrecache_->shadowMapEnabled = shadowMapEnabled;
@@ -2958,7 +2969,8 @@ void RenderDatabase::precacheHidden(Renderer& renderer, Object3D& scene, Camera&
         hiddenQueue_.pop_back();
         if (!warming && emptiedSet(root)) continue;
         hiddenPrecached_.insert(root.id());
-        hiddenPrecache_->compileAsync(renderer, root, camera, &scene);
+        // Its pipelines only: an object that never shows must not hold graphics memory.
+        hiddenPrecache_->compileAsync(renderer, root, camera, &scene, WGPUTextureFormat_RGBA8Unorm, false);
         if (Object3D::hierarchyVersion() != version) return;  // a callback edited the scene: scan again
     } while (!hiddenQueue_.empty() && std::chrono::duration<double, std::milli>(Clock::now() - start).count() <= 2.0);
 }

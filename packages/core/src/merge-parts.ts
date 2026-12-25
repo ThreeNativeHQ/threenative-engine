@@ -648,9 +648,10 @@ function mergeIndex(list: readonly IMergePart[], vertices: number): Uint16Array 
     const source = part.geometry.getIndex();
     if (source === null) continue;
     const values = source.array as Uint16Array | Uint32Array;
-    for (let entry = 0; entry < source.count; entry += 1)
+    const count = source.count;
+    for (let entry = 0; entry < count; entry += 1)
       merged[at + entry] = (values[entry] as number) + offset;
-    at += source.count;
+    at += count;
     offset += part.geometry.getAttribute("position")?.count ?? 0;
   }
   return merged;
