@@ -35,7 +35,6 @@
     "capabilities.json",
     "README.md",
     "src/**/*.ts",
-    "!src/index.ts",
     "src/vfx/volumes/LICENSE-FireyJS.txt"
   ],
   "main": "./dist/index.js",
