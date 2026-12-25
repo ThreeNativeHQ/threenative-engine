@@ -106,16 +106,42 @@ interface IMergeGroup {
 const INSTANCED_REPEAT_MAX_TRIANGLES = 2048;
 
 /**
- * Triangles one geometry submits: its index, or its vertex count where it carries none.
+ * The attributes and indexes one merge has read. On the owned engine each read is a call into it, and a
+ * town merges thousands of geometries that the steps below would each ask again.
  */
-function trianglesOf(geometry: BufferGeometry): number {
-  const drawn = geometry.index?.count ?? geometry.getAttribute("position")?.count ?? 0;
-  return Math.floor(drawn / 3);
-}
+class GeometryReads {
+  readonly #attributes = new Map<BufferGeometry, Map<string, BufferAttribute | undefined>>();
+  readonly #indexes = new Map<BufferGeometry, BufferAttribute | null>();
 
-/** Vertices one part contributes to a merged group: its own, de-indexed or not. */
-function verticesOf(geometry: BufferGeometry): number {
-  return geometry.getAttribute("position")?.count ?? 0;
+  attribute(geometry: BufferGeometry, name: string): BufferAttribute | undefined {
+    let known = this.#attributes.get(geometry);
+    if (known === undefined) {
+      known = new Map();
+      this.#attributes.set(geometry, known);
+    }
+    if (!known.has(name))
+      known.set(name, geometry.getAttribute(name) as BufferAttribute | undefined);
+    return known.get(name);
+  }
+
+  index(geometry: BufferGeometry): BufferAttribute | null {
+    let index = this.#indexes.get(geometry);
+    if (index === undefined) {
+      index = geometry.getIndex();
+      this.#indexes.set(geometry, index);
+    }
+    return index;
+  }
+
+  /** Triangles one geometry submits: its index, or its vertex count where it carries none. */
+  triangles(geometry: BufferGeometry): number {
+    return Math.floor((this.index(geometry)?.count ?? this.vertices(geometry)) / 3);
+  }
+
+  /** Vertices one part contributes to a merged group: its own, de-indexed or not. */
+  vertices(geometry: BufferGeometry): number {
+    return this.attribute(geometry, "position")?.count ?? 0;
+  }
 }
 
 function placementMatrix(part: IMergePart): Matrix4 | undefined {
@@ -192,9 +218,13 @@ function channelOf(attribute: BufferAttribute, count: number): IChannel | undefi
 }
 
 /** The index a de-indexing part reads its vertices through, or `null` when it reads them in order. */
-function indexOf(part: IMergePart, deindex: boolean): Uint16Array | Uint32Array | null {
+function indexOf(
+  reads: GeometryReads,
+  part: IMergePart,
+  deindex: boolean,
+): Uint16Array | Uint32Array | null {
   if (!deindex) return null;
-  const index = part.geometry.getIndex();
+  const index = reads.index(part.geometry);
   if (index === null) return null;
   const array = index.array;
   if (array instanceof Uint16Array) return array;
@@ -472,7 +502,14 @@ export function mergeParts(
   parts: Iterable<IMergePart>,
   options: IMergePartsOptions,
 ): BufferGeometry {
-  const list = [...parts];
+  return mergeList([...parts], options, new GeometryReads());
+}
+
+function mergeList(
+  list: readonly IMergePart[],
+  options: IMergePartsOptions,
+  reads: GeometryReads,
+): BufferGeometry {
   const { label } = options;
   const preserve = options.preserve ?? [];
   if (list.length === 0) throw new Error(`mergeParts(${label}): the part list is empty.`);
@@ -485,7 +522,7 @@ export function mergeParts(
   }
   list.forEach((part, index) => {
     for (const channel of preserve) {
-      if (part.geometry.getAttribute(channel) === undefined) {
+      if (reads.attribute(part.geometry, channel) === undefined) {
         throw new Error(
           `mergeParts(${label}): part ${index} has no ${channel} to preserve. Prepare the missing channel in the part's own data first.`,
         );
@@ -494,9 +531,9 @@ export function mergeParts(
   });
   // One indexed part among non-indexed ones is what `mergeGeometries` refuses, so a mixed group
   // de-indexes and an all-indexed group keeps its index and a third of its vertices.
-  const deindex = !list.every((part) => part.geometry.index !== null);
-  const merged = fusable(list, preserve, deindex)
-    ? concatenate(list, coloured !== 0, preserve, deindex, label)
+  const deindex = !list.every((part) => reads.index(part.geometry) !== null);
+  const merged = fusable(reads, list, preserve, deindex)
+    ? concatenate(reads, list, coloured !== 0, preserve, deindex, label)
     : mergeThroughThree(list, coloured !== 0, preserve, deindex, label);
   if (!preserve.includes("normal")) merged.computeVertexNormals();
   const provenance: string[] = [];
@@ -515,9 +552,9 @@ function keptChannels(first: IMergePart, preserve: readonly ("uv" | "normal")[])
 }
 
 /** Vertices one part contributes: its index count where the group de-indexes, else its own. */
-function contributes(part: IMergePart, deindex: boolean): number {
-  const index = part.geometry.getIndex();
-  if (!deindex || index === null) return part.geometry.getAttribute("position")?.count ?? 0;
+function contributes(reads: GeometryReads, part: IMergePart, deindex: boolean): number {
+  const index = deindex ? reads.index(part.geometry) : null;
+  if (index === null) return reads.vertices(part.geometry);
   return index.count;
 }
 
@@ -527,28 +564,34 @@ function contributes(part: IMergePart, deindex: boolean): number {
  * components, and those groups take the path that was always here.
  */
 function fusable(
+  reads: GeometryReads,
   list: readonly IMergePart[],
   preserve: readonly ("uv" | "normal")[],
   deindex: boolean,
 ): boolean {
   if (!preserve.every((channel) => channel === "uv" || channel === "normal")) return false;
   const names = keptChannels(list[0] as IMergePart, preserve);
-  return list.every((part) => fusablePart(part, names, deindex));
+  return list.every((part) => fusablePart(reads, part, names, deindex));
 }
 
 /** One part's answer to {@link fusable}, per kept channel. */
-function fusablePart(part: IMergePart, names: readonly string[], deindex: boolean): boolean {
-  const index = part.geometry.getIndex();
-  if (deindex && index !== null && indexOf(part, deindex) === null) return false;
-  const count = contributes(part, deindex);
+function fusablePart(
+  reads: GeometryReads,
+  part: IMergePart,
+  names: readonly string[],
+  deindex: boolean,
+): boolean {
+  if (deindex && reads.index(part.geometry) !== null && indexOf(reads, part, deindex) === null)
+    return false;
+  const count = contributes(reads, part, deindex);
   return names.every((name) => {
-    const attribute = part.geometry.getAttribute(name);
+    const attribute = reads.attribute(part.geometry, name);
     if (attribute === undefined) return false;
     // A channel whose vertex count is not the part's own would merge at a length of its own, which
     // is a buffer three had already stopped being able to draw; that part takes the three path.
     if (attribute.count !== count) return false;
     if (attribute.itemSize !== 3 && (name === "position" || name === "normal")) return false;
-    return channelOf(attribute as BufferAttribute, count) !== undefined;
+    return channelOf(attribute, count) !== undefined;
   });
 }
 
@@ -562,6 +605,7 @@ function fusablePart(part: IMergePart, names: readonly string[], deindex: boolea
  * a 5.5 ms/MB merge becoming a fraction of that.
  */
 function concatenate(
+  reads: GeometryReads,
   list: readonly IMergePart[],
   paint: boolean,
   preserve: readonly ("uv" | "normal")[],
@@ -570,28 +614,31 @@ function concatenate(
 ): BufferGeometry {
   const names = keptChannels(list[0] as IMergePart, preserve);
   if (paint) names.push("color");
-  const counts = list.map((part) => contributes(part, deindex));
+  const counts = list.map((part) => contributes(reads, part, deindex));
   const vertices = counts.reduce((total, count) => total + count, 0);
   const geometry = new BufferGeometry();
   for (const name of names) {
     const itemSize =
-      name === "color" ? 3 : ((list[0] as IMergePart).geometry.getAttribute(name)?.itemSize ?? 3);
+      name === "color"
+        ? 3
+        : (reads.attribute((list[0] as IMergePart).geometry, name)?.itemSize ?? 3);
     const values = new Float32Array(vertices * itemSize);
     let at = 0;
     for (let part = 0; part < list.length; part += 1) {
       const count = counts[part] as number;
       if (name === "color") writeColour(values, at, count, new Color(list[part]?.color));
-      else writeChannel(name, list[part] as IMergePart, count, deindex, label, values, at);
+      else writeChannel(reads, name, list[part] as IMergePart, count, deindex, label, values, at);
       at += count * itemSize;
     }
     geometry.setAttribute(name, new BufferAttribute(values, itemSize));
   }
-  geometry.setIndex(deindex ? null : new BufferAttribute(mergeIndex(list, vertices), 1));
+  geometry.setIndex(deindex ? null : new BufferAttribute(mergeIndex(reads, list, vertices), 1));
   return geometry;
 }
 
 /** One part's one kept channel, placed and de-quantized into `values` at `at`. */
 function writeChannel(
+  reads: GeometryReads,
   name: string,
   part: IMergePart,
   count: number,
@@ -600,10 +647,10 @@ function writeChannel(
   values: Float32Array,
   at: number,
 ): void {
-  const channel = channelOf(part.geometry.getAttribute(name) as BufferAttribute, count);
+  const channel = channelOf(reads.attribute(part.geometry, name) as BufferAttribute, count);
   if (channel === undefined)
     throw new Error(`mergeParts(${label}): a part has no ${name} this path can read.`);
-  const indices = indexOf(part, deindex);
+  const indices = indexOf(reads, part, deindex);
   const matrix = placementMatrix(part);
   if (name === "position") {
     writePosition(
@@ -638,20 +685,24 @@ function writeChannel(
  * 65,535 vertices, because a 16-bit one cannot name the vertex, which is the same rule `widenIndex`
  * applied to a merged index three had already built.
  */
-function mergeIndex(list: readonly IMergePart[], vertices: number): Uint16Array | Uint32Array {
+function mergeIndex(
+  reads: GeometryReads,
+  list: readonly IMergePart[],
+  vertices: number,
+): Uint16Array | Uint32Array {
   let total = 0;
-  for (const part of list) total += part.geometry.getIndex()?.count ?? 0;
+  for (const part of list) total += reads.index(part.geometry)?.count ?? 0;
   const merged = vertices > 65_535 ? new Uint32Array(total) : new Uint16Array(total);
   let at = 0;
   let offset = 0;
   for (const part of list) {
-    const source = part.geometry.getIndex();
+    const source = reads.index(part.geometry);
     if (source === null) continue;
     const values = source.array as Uint16Array | Uint32Array;
     for (let entry = 0; entry < source.count; entry += 1)
       merged[at + entry] = (values[entry] as number) + offset;
     at += source.count;
-    offset += part.geometry.getAttribute("position")?.count ?? 0;
+    offset += reads.vertices(part.geometry);
   }
   return merged;
 }
@@ -726,6 +777,26 @@ function widenIndex(geometry: BufferGeometry): void {
  */
 export function mergeByMaterial(root: Object3D, options: IMergeByMaterialOptions): Mesh[] {
   root.updateMatrixWorld(true);
+  const meshes: Mesh[] = [];
+  root.traverse((object) => {
+    // three's own discriminators, read structurally the way `assets.ts` reads `isTexture`.
+    const mesh = object as Mesh & { isSkinnedMesh?: boolean };
+    if (!mesh.isMesh || mesh.isSkinnedMesh || Array.isArray(mesh.material)) return;
+    if (options.skip?.(mesh) !== true) meshes.push(mesh);
+  });
+  return mergeMeshesByMaterial(root, meshes, options);
+}
+
+/**
+ * {@link mergeByMaterial} over meshes the caller has already picked, for one that merges a scene in several
+ * passes. Their world matrices must be current, and none may be skinned or carry a material list.
+ */
+export function mergeMeshesByMaterial(
+  root: Object3D,
+  meshes: Iterable<Mesh>,
+  options: Omit<IMergeByMaterialOptions, "skip">,
+): Mesh[] {
+  const reads = new GeometryReads();
   const toRoot = new Matrix4();
   if (!copyMatrixWorld(root, toRoot)) toRoot.copy(root.matrixWorld);
   toRoot.invert();
@@ -739,7 +810,7 @@ export function mergeByMaterial(root: Object3D, options: IMergeByMaterialOptions
       byMaterial.set(material, groups);
     }
     const open = groups[groups.length - 1];
-    const vertices = verticesOf(part.geometry);
+    const vertices = reads.vertices(part.geometry);
     if (
       open === undefined ||
       open.vertices + vertices > (options.maxGroupVertices ?? Number.POSITIVE_INFINITY)
@@ -760,15 +831,12 @@ export function mergeByMaterial(root: Object3D, options: IMergeByMaterialOptions
     group.parts.push(part);
     group.sources.push(source);
     group.triangles += triangles;
-    group.vertices += verticesOf(part.geometry);
+    group.vertices += reads.vertices(part.geometry);
     return group;
   };
   const renderableWorld = new Matrix4();
-  root.traverse((object) => {
-    // three's own discriminators, read structurally the way `assets.ts` reads `isTexture`.
-    const renderable = object as Mesh & { isInstancedMesh?: boolean; isSkinnedMesh?: boolean };
-    if (!renderable.isMesh || renderable.isSkinnedMesh) return;
-    if (Array.isArray(renderable.material) || options.skip?.(renderable) === true) return;
+  for (const mesh of meshes) {
+    const renderable = mesh as Mesh<BufferGeometry, Material> & { isInstancedMesh?: boolean };
     const world = copyMatrixWorld(renderable, renderableWorld)
       ? renderableWorld
       : renderable.matrixWorld;
@@ -777,13 +845,13 @@ export function mergeByMaterial(root: Object3D, options: IMergeByMaterialOptions
       add(
         renderable.material,
         { geometry: renderable.geometry, matrix: place },
-        trianglesOf(renderable.geometry),
+        reads.triangles(renderable.geometry),
         renderable,
       );
-      return;
+      continue;
     }
     const instanced = renderable as InstancedMesh;
-    const shape = trianglesOf(instanced.geometry);
+    const shape = reads.triangles(instanced.geometry);
     const cost = instanced.count * shape;
     const cap = options.expandInstancedUnderTriangles;
     // The group the repeats would join, which a shape too big to repeat never gets to: expanding a
@@ -799,7 +867,7 @@ export function mergeByMaterial(root: Object3D, options: IMergeByMaterialOptions
       target.triangles + cost > cap
     ) {
       kept.push(instanced);
-      return;
+      continue;
     }
     const instance = new Matrix4();
     for (let index = 0; index < instanced.count; index += 1) {
@@ -811,7 +879,7 @@ export function mergeByMaterial(root: Object3D, options: IMergeByMaterialOptions
         instanced,
       );
     }
-  });
+  }
   const merged: Mesh[] = [];
   [...byMaterial].forEach(([material, groups], index) => {
     groups.forEach((group, part) => {
@@ -820,17 +888,21 @@ export function mergeByMaterial(root: Object3D, options: IMergeByMaterialOptions
       // A normal missing from one piece is recomputed; a uv missing from one piece is a refusal, since
       // dropping it would leave the group's texture unmapped without a word.
       const has = (piece: IMergePart, channel: "normal" | "uv") =>
-        piece.geometry.getAttribute(channel) !== undefined;
+        reads.attribute(piece.geometry, channel) !== undefined;
       const preserve = MERGEABLE_CHANNELS.filter((channel) =>
         channel === "uv"
           ? group.parts.some((piece) => has(piece, channel))
           : group.parts.every((piece) => has(piece, channel)),
       );
       const mesh = new Mesh(
-        mergeParts(group.parts, {
-          label: `${options.label}:${material.name || index}${part === 0 ? "" : `#${part}`}`,
-          preserve,
-        }),
+        mergeList(
+          group.parts,
+          {
+            label: `${options.label}:${material.name || index}${part === 0 ? "" : `#${part}`}`,
+            preserve,
+          },
+          reads,
+        ),
         material,
       );
       const provenance: string[] = [...readAssetProvenance(mesh.geometry.userData)];

@@ -449,6 +449,31 @@ describe("mergeByMaterial", () => {
     expect(merged?.geometry.getAttribute("uv")).toBeDefined();
   });
 
+  it("asks each source geometry once for each channel and once for its index", () => {
+    // On the owned engine each of these is a call into it: a town of 8,300 meshes made 143,000.
+    const root = new Group();
+    const material = new MeshStandardMaterial();
+    const asked: string[] = [];
+    for (let at = 0; at < 3; at += 1) {
+      const geometry = new BoxGeometry(1, 1, 1);
+      const { getAttribute, getIndex } = geometry;
+      geometry.getAttribute = function (this: BufferGeometry, name: string) {
+        asked.push(`${at} ${name}`);
+        return getAttribute.call(this, name);
+      } as typeof getAttribute;
+      geometry.getIndex = function (this: BufferGeometry) {
+        asked.push(`${at} index`);
+        return getIndex.call(this);
+      };
+      root.add(new Mesh(geometry, material));
+    }
+    expect(mergeByMaterial(root, { label: "town" })).toHaveLength(1);
+    const once = [0, 1, 2].flatMap((at) =>
+      ["index", "normal", "position", "uv"].map((read) => `${at} ${read}`),
+    );
+    expect(asked.sort()).toEqual(once);
+  });
+
   it("should refuse a group where only some meshes carry uv, naming the label", () => {
     const hull = surface("hull");
     const root = new Group();

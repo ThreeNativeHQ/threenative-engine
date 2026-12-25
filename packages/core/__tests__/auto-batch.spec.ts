@@ -1,11 +1,12 @@
 import {
+  Box3,
   BoxGeometry,
   Group,
   InstancedMesh,
   Layers,
   Mesh,
   MeshStandardMaterial,
-  type Object3D,
+  Object3D,
   PerspectiveCamera,
   Scene,
   Vector2,
@@ -129,6 +130,60 @@ describe("AutoBatch", () => {
     expect(draws(scene)).toBe(2);
     expect(lines.some((line) => line.startsWith(`${AUTO_BATCH_MARKER}:`))).toBe(true);
     expect(batch.census).toMatchObject({ meshes: 40, draws: 2, optedOut: 0, restored: 0 });
+  });
+
+  it("walks the scene once for any number of flag kinds, and bakes where each mesh stands now", () => {
+    const scene = new Scene();
+    const street = new Group();
+    scene.add(street);
+    const meshes = town(12, street);
+    // Three kinds of draw: each merges on its own.
+    meshes.forEach((mesh, at) => {
+      mesh.castShadow = at % 3 === 0;
+      mesh.receiveShadow = at % 3 === 1;
+    });
+    scene.position.x = 7; // the merge is placed in the scene's own space
+    street.position.set(0, 0, 100); // moved since the last world update
+    const walks = vi.spyOn(Object3D.prototype, "traverse");
+    const batch = new AutoBatch(scene, { report: () => undefined });
+    walks.mockClear();
+    batch.settleNow();
+    const walked = walks.mock.contexts.filter((root) => root === scene).length;
+    walks.mockRestore();
+    expect(walked).toBe(0); // the snapshot's own walk is the one
+    expect(batch.census).toMatchObject({ meshes: 12, draws: 6 });
+    const merged = scene.children.filter(isAutoBatchMerged) as Mesh[];
+    const box = new Box3();
+    for (const { geometry } of merged)
+      box.union(new Box3().setFromBufferAttribute(geometry.getAttribute("position") as never));
+    expect([...box.min.toArray(), ...box.max.toArray()]).toEqual([-0.5, 0, 99.5, 22.5, 1, 100.5]);
+  });
+
+  it("asks each geometry once for its attribute names, and leaves out one with a channel it would lose", () => {
+    const scene = new Scene();
+    const meshes = town(5, scene);
+    (meshes[4] as Mesh).geometry.setAttribute(
+      "color",
+      (meshes[4] as Mesh).geometry.getAttribute("normal"),
+    );
+    let asked = 0;
+    for (const { geometry } of meshes) {
+      const count = <T>(answer: T): T => {
+        asked += 1;
+        return answer;
+      };
+      geometry.attributes = new Proxy(geometry.attributes, {
+        getOwnPropertyDescriptor: (names, name) =>
+          count(Reflect.getOwnPropertyDescriptor(names, name)),
+        ownKeys: (names) => count(Reflect.ownKeys(names)),
+      });
+    }
+    const batch = new AutoBatch(scene, { report: () => undefined });
+    asked = 0;
+    batch.settleNow();
+    expect(meshes.map(isAutoBatchSource)).toEqual([true, true, true, true, false]);
+    // One listing for each geometry, and the merge's own listing of the first part of each group, twice.
+    expect(asked).toBeLessThanOrEqual(5 + 2 * 2 * 4);
   });
 
   it("walks the scene under the observer mark, so the bridge census never bills the pass to the game", () => {
@@ -461,6 +516,39 @@ describe("AutoBatch", () => {
     run(batch, 3);
     expect(batch.census.restored).toBe(1);
     expect(cost.autoBatchJsSourceChecks).toBeUndefined();
+  });
+
+  it("on the native engine reads no source's pose at the merge, which on plain three it keeps itself", () => {
+    const poseReads = (guarded: boolean): number => {
+      const scene = new Scene();
+      const group = new Group();
+      scene.add(group);
+      let reads = 0;
+      for (const object of [group, ...town(10, group)]) {
+        // With its own matrix, three's world update reads no pose either.
+        object.updateMatrix();
+        object.matrixAutoUpdate = false;
+        const { quaternion } = object;
+        Object.defineProperty(object, "quaternion", {
+          get: () => {
+            reads += 1;
+            return quaternion;
+          },
+        });
+      }
+      if (guarded)
+        Object.assign(scene, {
+          __tnGuardCheck: () => [],
+          __tnGuardCheckAncestors: () => [],
+          __tnGuardWatch: (sources: readonly Mesh[]) => sources.length,
+        });
+      const batch = new AutoBatch(scene, { report: () => undefined });
+      batch.settleNow();
+      expect(batch.census.meshes).toBe(10);
+      return reads;
+    };
+    expect(poseReads(true)).toBe(0);
+    expect(poseReads(false)).toBe(11);
   });
 
   // PRD-828: the ancestors' stamps are the engine's to compare, not a JS read per ancestor per frame.
