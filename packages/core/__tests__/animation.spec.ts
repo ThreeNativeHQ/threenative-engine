@@ -1039,7 +1039,8 @@ describe("AnimationPlayer stride sync on in-place clips", () => {
       scaled.scale.setScalar(2);
       measure(scaled, clip);
       expect(sample.mock.calls.length).toBe(sampled * 3);
-      (clip.tracks[0] as VectorKeyframeTrack).values[3] += 0.5;
+      const values = (clip.tracks[0] as VectorKeyframeTrack).values;
+      values[3] = (values[3] as number) + 0.5;
       measure(rig(), clip);
       expect(sample.mock.calls.length).toBe(sampled * 4);
       sample.mockRestore();
