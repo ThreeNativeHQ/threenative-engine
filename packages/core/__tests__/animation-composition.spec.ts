@@ -1,6 +1,7 @@
 import { AnimationComposer, AnimationPlayer, BlendSpace1D, BlendSpace2D } from "@threenative/core";
-import { AnimationClip, Group, VectorKeyframeTrack } from "three";
+import { AnimationClip, Group, QuaternionKeyframeTrack, VectorKeyframeTrack } from "three";
 import { describe, expect, it } from "vitest";
+import { canonicalAnimationClip } from "../src/animation-layers.js";
 import { compositionRig } from "./fixtures/composition-rig.js";
 
 describe("one normalized phase owner", () => {
@@ -49,6 +50,31 @@ describe("one normalized phase owner", () => {
     }).toThrow(/nonnegative/);
     c.dispose();
     expect(() => c.update(1)).toThrow(/dispose/);
+  });
+
+  it("reads each track's keys a fixed number of times, however many keys it has (a read copies the array)", () => {
+    const r = compositionRig();
+    const keys = 200;
+    const times = Array.from({ length: keys }, (_, i) => i / (keys - 1));
+    const long = new AnimationClip("walk", 1, [
+      new QuaternionKeyframeTrack(
+        r.clips[0]?.tracks[0]?.name.replace(/\.[a-z]+$/u, ".quaternion") ?? "",
+        times,
+        times.flatMap(() => [0, 0, 0, 1]),
+      ),
+    ]);
+    const track = long.tracks[0] as QuaternionKeyframeTrack;
+    const values = track.values;
+    let reads = 0;
+    Object.defineProperty(track, "values", {
+      configurable: true,
+      get: () => {
+        reads += 1;
+        return values;
+      },
+    });
+    canonicalAnimationClip(r.root, long);
+    expect(reads).toBeLessThan(8);
   });
 
   it("leaves the incumbent player pose/stride trace and allocation counts unchanged", () => {
