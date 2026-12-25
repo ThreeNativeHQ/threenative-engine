@@ -56,7 +56,7 @@ const RUNTIME_SCRIPT_HASHES = {
   'webcodecs-audio-decoder.js': '2a2d9fb97aa32c4045f92da911cd9438d2314766fbf4d4e6e0e23181fbc2de1a',
   'audio-source-properties.js': 'e631cdd093d660c0ada6f9cf23e0627a2bd1f16d22d8c003c52d7f86419d29ef',
   'audio-gain-param.js': 'd12e77670eaafe552e90d9fcc78a95d51f872922880bb95b8d51e1bad23b9723',
-  'audio-param.js': '375719b8424e57c24aec55ccf012d7e7048c39c72af4dfa25c5ee96bc722e683',
+  'audio-param.js': 'a1369411388c6414d848f3d29b39364fc7f14c3dcec9e6663fb820ff6952d563',
   'audio-panner-properties.js': '347b79924b271915fce4259f5cd1ca48ce334d59d76b18730014bd1670cf1cea',
   'canvas2d-properties.js': 'cbf3babc67c09a1ab86f2c4eec79d8c54cd79fcce6aa9f24836ee6e8e7abd7c9',
 };
