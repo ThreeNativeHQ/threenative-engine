@@ -9,8 +9,10 @@ import {
   CompressedTexture,
   Group,
   ImageBitmapLoader,
+  InstancedMesh,
   InterleavedBuffer,
   InterleavedBufferAttribute,
+  Matrix4,
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
@@ -1462,6 +1464,34 @@ describe("IAssetLoader compressed textures", () => {
     projected.mockRestore();
     expect(projections).toBe(1);
     await vi.waitFor(() => expect(map.image.width).toBeGreaterThan(width));
+    assets.dispose();
+  });
+
+  it("sizes a streamed texture by where an instanced mesh's instances are", async () => {
+    const host = ktx2Host(wholeKtx2(2048, 12, 0), { ranges: true });
+    vi.stubGlobal("fetch", host.read);
+    const clock = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
+    const assets = createAssetLoader({
+      basePath: "/assets",
+      renderer: {
+        hasFeature: (name: string) => name === "texture-compression-bc",
+        isWebGPURenderer: true,
+      },
+    });
+    const texture = (await assets.texture("rock.png")) as CompressedTexture;
+    const width = texture.image.width;
+    // The field's node sits behind the camera; its two instances stand right in front of it.
+    const field = new InstancedMesh(new BoxGeometry(), new MeshBasicMaterial({ map: texture }), 2);
+    field.position.z = 100;
+    field.setMatrixAt(0, new Matrix4().makeTranslation(-1, 0, -102));
+    field.setMatrixAt(1, new Matrix4().makeTranslation(1, 0, -102));
+    field.updateMatrixWorld(true);
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    camera.updateMatrixWorld();
+    await assets.startBackgroundFill();
+    assets.updateTextureMips?.(field, camera, 2048);
+    await vi.waitFor(() => expect(texture.image.width).toBeGreaterThan(width));
     assets.dispose();
   });
 
