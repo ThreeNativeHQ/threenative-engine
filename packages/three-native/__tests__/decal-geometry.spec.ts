@@ -110,6 +110,14 @@ describe("DecalGeometry port", () => {
     expect(clones).toBeLessThan(500);
   });
 
+  it("refuses a mesh with a part of a triangle, as upstream does", () => {
+    const mesh = wall(new T.PlaneGeometry(1, 1, 1, 1));
+    mesh.geometry.setIndex(null);
+    const args = [new T.Vector3(), new T.Euler(), new T.Vector3(1, 1, 1)];
+    expect(() => new upstream.DecalGeometry(mesh, ...args)).toThrow();
+    expect(() => new Port(mesh, ...args)).toThrow("whole triangles");
+  });
+
   it("is empty when the projector misses the mesh", () => {
     const mesh = wall(new T.PlaneGeometry(1, 1));
     const miss = new Port(mesh, new T.Vector3(0, 0, 9), new T.Euler(), new T.Vector3(1, 1, 1));

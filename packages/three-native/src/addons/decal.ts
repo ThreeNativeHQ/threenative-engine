@@ -201,6 +201,8 @@ export function defineDecalGeometry(T: Classes) {
           size,
         );
         const count = index === null ? positionAttribute.count : index.count;
+        if (count % 3 !== 0)
+          throw new Error(`DecalGeometry needs whole triangles; the mesh has ${count} corners.`);
         const corner = [0, 0, 0];
         for (let i = 0; i < count; i += 3) {
           for (let j = 0; j < 3; j += 1) corner[j] = index === null ? i + j : index.getX(i + j);
