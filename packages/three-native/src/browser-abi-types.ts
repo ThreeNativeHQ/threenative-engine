@@ -385,7 +385,7 @@ export function embeddedPictures(
     if (part === undefined || part.buffer !== 0 || part.extensions !== undefined) return [];
     if (mimeType === undefined || !/^image\/(?:png|jpeg|webp)$/u.test(mimeType)) return [];
     const from = json + 8 + (part.byteOffset ?? 0);
-    // quality-allow: a model file is fetched into a plain ArrayBuffer, which is what the decoder takes.
+    // A model file is fetched into a plain ArrayBuffer, which is what the decoder takes.
     const content = bytes.subarray(from, from + part.byteLength) as Uint8Array<ArrayBuffer>;
     return [{ index, type: mimeType, content }];
   });

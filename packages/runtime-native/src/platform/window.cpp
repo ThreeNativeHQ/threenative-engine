@@ -8,6 +8,7 @@
 #include "mystral/config_keys.h"
 #include "mystral/platform/input.h"
 #include "mystral/platform/ui_overlay.h"
+#include "mystral/platform/window.h"
 #include "mystral/vfs/embedded_bundle.h"
 #include <iostream>
 
