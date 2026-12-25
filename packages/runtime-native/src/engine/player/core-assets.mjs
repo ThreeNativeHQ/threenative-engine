@@ -46,7 +46,7 @@ async function attachLods(model, path) {
 }
 
 export function createAssetLoader(options = {}) {
-  if (Object.keys(options).some((key) => !["renderer", "basePath", "manifest", "sourcePath", "cache", "backgroundFill", "shareModelDecode"].includes(key)))
+  if (Object.keys(options).some((key) => !["renderer", "basePath", "manifest", "sourcePath", "cache", "backgroundFill", "shareModelDecode", "uploadWhile"].includes(key)))
     throw new Error("TN_NATIVE_ASSET_OPTIONS_UNSUPPORTED: this player accepts cooked package paths only");
   if (options.shareModelDecode !== undefined && typeof options.shareModelDecode !== "boolean")
     throw new TypeError("assets.shareModelDecode must be a boolean");
