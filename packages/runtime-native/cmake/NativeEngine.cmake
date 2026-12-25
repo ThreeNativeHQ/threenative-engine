@@ -95,6 +95,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_gpu_uncaptured_validation=uncaptured_validation
         native_engine_gpu_debug_counters=debug_counters
         native_engine_gpu_upload_readback=upload_readback
+        native_engine_gpu_filled_buffers=filled_buffers
         native_engine_gpu_deferred_destroy=deferred_destroy
         native_engine_gpu_async_only=async_only
         native_engine_gpu_thread_ordering=gpu_thread_ordering
