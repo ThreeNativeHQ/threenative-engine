@@ -911,7 +911,8 @@ tn_native_engine_test(tn-native-engine-geometry-edges-test tests/native-engine/g
     native_engine_geometry_typed_writes=typed_writes
     native_engine_geometry_normalized=normalized
     native_engine_geometry_out_of_range=out_of_range
-    native_engine_geometry_nan_bounds=nan_bounds)
+    native_engine_geometry_nan_bounds=nan_bounds
+    native_engine_geometry_plain_bounds=plain_bounds)
 target_link_libraries(tn-native-engine-geometry-edges-test PRIVATE tn_engine_scene)
 
 # PRD-525: probe placement and the bounded incremental update schedule as pure CPU functions, ported

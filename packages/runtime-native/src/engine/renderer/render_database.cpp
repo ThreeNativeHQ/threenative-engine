@@ -431,9 +431,8 @@ void RenderDatabase::sortCenterOf(const BufferGeometry& geometry, DrawItem& d) {
     // edited every frame refreshes its draw every frame; the centre moves only with the vertices.
     if (geometry.sortCenterRevision_ != geometry.revision() || geometry.sortCenterVersion_ != position->version()) {
         Box3 box;
-        Vector3 point, center;
-        box.makeEmpty();
-        for (uint64_t i = 0, count = position->count(); i < count; ++i) box.expandByPoint(position->getXYZ(i, point));
+        Vector3 center;
+        box.setFromBufferAttribute(*position);
         box.getCenter(center);
         geometry.sortCenter_ = {center.x, center.y, center.z};
         geometry.sortCenterRevision_ = geometry.revision();

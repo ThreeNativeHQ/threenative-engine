@@ -100,6 +100,32 @@ void nanBounds() {
     CHECK(std::isnan(geometry.boundingSphere->radius));
 }
 
+// The scan of plain floats answers what the general one answers: the same values as float64 take the general one.
+void plainBounds() {
+    const auto same = [](double a, double b) { return a == b || (std::isnan(a) && std::isnan(b)); };
+    for (const int size : {3, 4})
+        for (const double odd : {0.25, double(NAN), double(INFINITY), -double(INFINITY)})
+            for (const uint64_t vertices : {uint64_t(0), uint64_t(1), uint64_t(1001)})
+                for (const uint64_t where : {uint64_t(0), uint64_t(1), uint64_t(1500)}) {
+                    std::vector<double> values(vertices * uint64_t(size));
+                    for (uint64_t i = 0; i < values.size(); ++i) values[i] = float(std::sin(double(i) * 12.9898) * 430.5 + 90);
+                    if (where < values.size()) values[where] = odd;
+                    BufferGeometry plain, general;
+                    plain.setAttribute("position", BufferAttribute::fromDoubles(Scalar::F32, values, size));
+                    general.setAttribute("position", BufferAttribute::fromDoubles(Scalar::F64, values, size));
+                    for (BufferGeometry* geometry : {&plain, &general}) {
+                        geometry->computeBoundingBox();
+                        geometry->computeBoundingSphere();
+                    }
+                    const Box3 &a = *plain.boundingBox, &b = *general.boundingBox;
+                    CHECK(same(a.min.x, b.min.x) && same(a.min.y, b.min.y) && same(a.min.z, b.min.z));
+                    CHECK(same(a.max.x, b.max.x) && same(a.max.y, b.max.y) && same(a.max.z, b.max.z));
+                    const Sphere &c = *plain.boundingSphere, &d = *general.boundingSphere;
+                    CHECK(same(c.center.x, d.center.x) && same(c.center.y, d.center.y) && same(c.center.z, d.center.z));
+                    CHECK(same(c.radius, d.radius));
+                }
+}
+
 // fromDoubles is the bulk path of every `new BufferAttribute(array, n)`: it must store exactly what
 // the element-wise typed-array write (setRaw) stores, edges included.
 void fromDoublesMatchesSetRaw() {
@@ -296,4 +322,5 @@ void mergeFrom() {
 }  // namespace
 
 TN_TEST_MAIN({"merge_from", mergeFrom}, {"reads_leave_writes", readsLeaveWrites}, {"float_items_match_elements", floatItemsMatchElements}, {"typed_items_match_elements", typedItemsMatchElements}, {"from_doubles_matches_set_raw", fromDoublesMatchesSetRaw}, {"js_numbers", jsNumbers}, {"typed_writes", typedWrites}, {"normalized", normalized},
-             {"out_of_range", outOfRange}, {"floats_match_components", floatsMatchComponents}, {"nan_bounds", nanBounds})
+             {"out_of_range", outOfRange}, {"floats_match_components", floatsMatchComponents}, {"nan_bounds", nanBounds},
+             {"plain_bounds", plainBounds})
