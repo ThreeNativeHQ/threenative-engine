@@ -185,6 +185,18 @@ globalThis.tn.__booting = true;
   let refused = "";
   try { await assets.model("models/absent.gltf"); } catch (error) { refused = error.message; }
   check(/TN_NATIVE_ASSET_MISSING/.test(refused), "a missing model is refused by name: " + refused);
+  // The game's own bytes: it may use its arrays again as soon as the call returns.
+  const read = async (path) => new Uint8Array(await (await fetch(path)).arrayBuffer());
+  const bytes = await read("models/one.gltf"), file = await read("models/one.bin");
+  const asked = performance.now();
+  const raw = globalThis.tn.loadGltf(bytes, new Map([["one.bin", file]]));
+  const copied = performance.now() - asked;
+  bytes.fill(0);
+  file.fill(0);
+  const position = (await raw).scene.children[0].geometry.getAttribute("position");
+  for (const at of [1, 500000, ${count - 1}])
+    check(position.getX(at) === Math.fround(((at * 3) % 1013) / 1013), "a reused array changed the model at " + at);
+  globalThis.tn.log("RAW_MODEL_CALL_MS:" + copied);
   globalThis.tn.scene = new Scene(); globalThis.tn.camera = new PerspectiveCamera(); globalThis.tn.onUpdate(() => {});
 })().catch((error) => { globalThis.tn.__startupError = String(error?.message ?? error); })
   .finally(() => { globalThis.tn.__booting = false; });
@@ -193,6 +205,20 @@ await bundleNativeEngine({ entry, outfile, boot: false });
 if (!loaded.stdout.includes("NO_GLTF")) {
   const heavyRun = run(heavyPackage);
   assert.equal(heavyRun.status, 0, `${heavyRun.stdout}\n${heavyRun.stderr}`);
-  console.log(heavyRun.stdout.match(/MODEL_LOAD:.*/)[0]);
+  console.log(heavyRun.stdout.match(/MODEL_LOAD:.*/)[0], heavyRun.stdout.match(/RAW_MODEL_CALL_MS:.*/)[0]);
+  // The player closes while one model decodes and two wait.
+  await writeFile(entry, `
+import ${JSON.stringify(resolve(native, "src/engine/player/core-host.mjs"))};
+import { createAssetLoader } from ${JSON.stringify(resolve(native, "src/engine/player/core-assets.mjs"))};
+import { PerspectiveCamera, Scene } from "three";
+const assets = createAssetLoader();
+for (const name of ${JSON.stringify(names)})
+  assets.model("models/" + name + ".gltf").then(() => globalThis.tn.log("LOADED_BEFORE_CLOSE"), () => {});
+globalThis.tn.scene = new Scene(); globalThis.tn.camera = new PerspectiveCamera(); globalThis.tn.onUpdate(() => {});
+`);
+  await bundleNativeEngine({ entry, outfile, boot: false });
+  const closing = run(heavyPackage);
+  assert.equal(closing.status, 0, `closing during a decode: ${closing.signal}\n${closing.stdout}\n${closing.stderr}`);
+  assert.doesNotMatch(closing.stdout, /LOADED_BEFORE_CLOSE[\s\S]*LOADED_BEFORE_CLOSE[\s\S]*LOADED_BEFORE_CLOSE/, "the player closed after the last load");
 }
 console.log("player-web-loading: ok");
