@@ -2587,6 +2587,10 @@ int main(int argc, char** argv) {
         const char* set = std::getenv("GST_PLUGIN_PATH_1_0");
         setenv("GST_PLUGIN_PATH_1_0",
                (set && set[0] ? plugins.string() + ":" + set : plugins.string()).c_str(), 1);
+        // The libraries a system may not have under the same name (libvpx) travel with them.
+        const char* libraries = std::getenv("LD_LIBRARY_PATH");
+        setenv("LD_LIBRARY_PATH",
+               (libraries && libraries[0] ? std::string(libraries) + ":" + plugins.string() : plugins.string()).c_str(), 1);
     }
 #endif
     if (!checkRequest.empty() && !checkGame)

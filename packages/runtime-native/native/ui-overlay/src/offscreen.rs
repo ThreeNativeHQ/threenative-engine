@@ -41,7 +41,7 @@ use std::time::{Duration, Instant};
 use gtk::prelude::*;
 use javascriptcore::ValueExt as _;
 use webkit2gtk::{
-    SettingsExt, SnapshotOptions, SnapshotRegion, URISchemeRequestExt, UserContentManagerExt,
+    SettingsExt, SnapshotOptions, SnapshotRegion, URISchemeRequestExt, URISchemeResponseExt, UserContentManagerExt,
     WebContextExt, WebView, WebViewExt,
 };
 
@@ -640,10 +640,34 @@ fn serve(root: &Path, request: &webkit2gtk::URISchemeRequest) {
         .is_some_and(|(file, root)| file.starts_with(root));
     match (inside, std::fs::read(&target)) {
         (true, Ok(body)) => {
+            // WebKit's media source asks for byte ranges, and takes a whole file answered to one
+            // for an error: a page's `<audio src>` then never plays.
+            let total = body.len() as u64;
+            let range = request
+                .http_headers()
+                .and_then(|headers| headers.one("Range"))
+                .and_then(|value| byte_range(&value, total));
+            let mut body = body;
+            if let Some((first, last)) = range {
+                body.truncate(last as usize + 1);
+                body.drain(..first as usize);
+            }
+            let body = gtk::glib::Bytes::from_owned(body);
             let length = body.len() as i64;
-            let stream =
-                gtk::gio::MemoryInputStream::from_bytes(&gtk::glib::Bytes::from_owned(body));
-            request.finish(&stream, length, Some(content_type(relative)));
+            let stream = gtk::gio::MemoryInputStream::from_bytes(&body);
+            let response = webkit2gtk::URISchemeResponse::new(&stream, length);
+            response.set_content_type(content_type(relative));
+            let headers = soup::MessageHeaders::new(soup::MessageHeadersType::Response);
+            headers.append("Accept-Ranges", "bytes");
+            match range {
+                Some((first, last)) => {
+                    headers.append("Content-Range", &format!("bytes {first}-{last}/{total}"));
+                    response.set_status(206, Some("Partial Content"));
+                }
+                None => response.set_status(200, Some("OK")),
+            }
+            response.set_http_headers(headers);
+            request.finish_with_response(&response);
         }
         _ => {
             let mut error = gtk::glib::Error::new(
@@ -653,6 +677,21 @@ fn serve(root: &Path, request: &webkit2gtk::URISchemeRequest) {
             request.finish_error(&mut error);
         }
     }
+}
+
+/// The first and last byte that a `Range: bytes=…` header asks of `total` bytes: one range, open at
+/// either end. Anything else is answered with the whole file.
+fn byte_range(header: &str, total: u64) -> Option<(u64, u64)> {
+    let (first, last) = header.strip_prefix("bytes=")?.split_once('-')?;
+    let end = total.checked_sub(1)?;
+    let (first, last) = if first.is_empty() {
+        (total.saturating_sub(last.parse().ok()?), end)
+    } else if last.is_empty() {
+        (first.parse().ok()?, end)
+    } else {
+        (first.parse().ok()?, last.parse::<u64>().ok()?.min(end))
+    };
+    (first <= last).then_some((first, last))
 }
 
 /// The page script that gives a `<select>` its list, because this host cannot.
@@ -833,6 +872,11 @@ fn content_type(path: &str) -> &'static str {
         Some("woff2") => "font/woff2",
         Some("woff") => "font/woff",
         Some("ttf") => "font/ttf",
+        Some("mp3") => "audio/mpeg",
+        Some("ogg" | "oga" | "opus") => "audio/ogg",
+        Some("wav") => "audio/wav",
+        Some("mp4" | "m4s") => "video/mp4",
+        Some("webm") => "video/webm",
         _ => "application/octet-stream",
     }
 }
@@ -2125,6 +2169,12 @@ send('loaded');
         assert_eq!(content_type("assets/index.js"), "text/javascript; charset=utf-8");
         assert_eq!(content_type("index.html"), "text/html; charset=utf-8");
         assert_eq!(content_type("thing.unknown"), "application/octet-stream");
+        assert_eq!(byte_range("bytes=2-", 10), Some((2, 9)));
+        assert_eq!(byte_range("bytes=2-4", 10), Some((2, 4)));
+        assert_eq!(byte_range("bytes=2-99", 10), Some((2, 9)));
+        assert_eq!(byte_range("bytes=-3", 10), Some((7, 9)));
+        assert_eq!(byte_range("bytes=10-", 10), None);
+        assert_eq!(byte_range("items=1-2", 10), None);
     }
 
     #[test]
