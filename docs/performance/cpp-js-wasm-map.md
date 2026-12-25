@@ -4,14 +4,14 @@
 
 **Result**
 
-1. **17 rows have a fix**, most of them reviewed. None is merged.
-2. **83 items are open:** 15 quick wins, 15 larger bets and 53 small or rare ones.
+1. **19 rows have a fix**, most of them reviewed. None is merged.
+2. **81 items are open:** 13 quick wins, 15 larger bets and 53 small or rare ones.
 3. **11 are closed or parked.** The survey also rejected 36 leads.
 
 **Do next**
 
 1. Merge the ready fixes in the order of table A. The manager prepares it, and the owner approves each merge.
-2. Then take the best items that need no build: X078, X009, X040, X087, P1a.
+2. Then take the best items that need no build: X040, X087, P1a. The mapper (`w4W:p3`) works on these, and on X091, X055, X079 and M1. Next it takes X005, X068, X058, X061 and X016.
 3. Put X016, X058 and X061 in one native player build, because each needs the same build.
 
 ## How the order works
@@ -33,10 +33,10 @@ Impact and effort are judgments from the evidence in this file, not measurements
 | 3 | X093, X095 | Textures of disposed node materials stay in the renderer. Temporal AA history never shrinks | 876 to 232 MB after 200 materials with 4 MB each | low | ready for integration | `fix/renderer-age-sweeps`, `7b3a66b6bc` |
 | 4 | L1 | Asset memo hashes by word, not by byte | collectathon repeat visit 1,369 to 1,083 ms, open-world 1,580 to 1,474 ms | low | reviewed | `perf/memo-one-hash`, `b19c497b27` |
 | 5 | X097 | Merged sources of a town are read twice a frame | 0.53 ms a frame less, 11%, in 5 pairs | low | ready for integration | `perf/merged-source-checks`, `b1a3d30b64` |
-| 6 | X099 | Overlapping characters stay stuck and use physics time | Physics step 1.0 to 1.3 ms down to 0.27 to 0.44 ms, with version 5 | medium | review of version 6 and frame timing open | `fix/overlapping-characters`, `957bcec808` |
+| 6 | X099 | Overlapping characters stay stuck and use physics time | Physics step 1.0 to 1.3 ms down to 0.28 to 0.6 ms, with version 6 | medium | reviewed, frame timing open | `fix/overlapping-characters`, `ac994e2b13` |
 | 7 | X028 | Phones: the frame gate waits for the GPU | No phone timing yet | low | reviewed | `perf/native-host-no-frame-gate`, `ca183f4fa3` |
 | 8 | X008 | Native: text and data URL decoding | 1 MB of text 97 to 14 ms | low | reviewed, needs a new player build | `perf/native-text-decode`, `667ef62411` |
-| 9 | X100 | RTS batches that stand still are uploaded each frame | About 0.3 ms a frame less, in 2 pairs | low | review open | `perf/rts-still-batches`, `8e1e52a3ec`, on X098 |
+| 9 | X100 | RTS batches that stand still are uploaded each frame | About 0.3 ms a frame less, in 2 pairs | low | review of version 2 open | `perf/rts-still-batches`, `9b7db405de`, on X098 |
 | 10 | X098 | RTS fog of war is blurred and uploaded each tick | 2.56 to 2.39 ms a frame, 7% | low | ready for integration | `perf/rts-fog-once`, `72dd34028d` |
 | 11 | D1 | dispose() of instanced or batched meshes and lights fires no event on native | Correctness bug | low | ready for integration | `fix/static-root-release`, `a11cf9fd74` |
 | 12 | K (X039, X052) | Lost clip repair, track copies, rig bounds | Bug fix. Rig bounds 17.8 to 0.5 ms per model load in a probe | low | ready for integration | `fix/keyframe-track-copies`, `d54be65037`, `76b6f0feda` |
@@ -45,6 +45,8 @@ Impact and effort are judgments from the evidence in this file, not measurements
 | 15 | O3 | posedBounds uses the C++ envelope build | First call 16 to 2.4 ms. No kit calls it | low | reviewed, web gate open | `audit/cpp-bridge-opportunities`, `5ce51f1311` |
 | 16 | A1 (X006) | A silent voice costs a bridge read each frame | 8.1 to 0.95 µs for 48 voices | low | reviewed, web timing open | `perf/idle-voices`, `114102b585` |
 | 17 | T1 | Profiler stopped on a page with a blocked worker | Tool fix | low | tests passing | `fix/profile-blocked-worker`, `c9e896e332` |
+| 18 | X009 | Sky decode and noise volume on the main thread at load | First call in Node: 2K sky 120 to 48 ms, noise 126 to 93 ms. No kit uses them | very low | tests passing, review open | `perf/load-loops`, `02a1ea49bf` |
+| 19 | X078 | The pipeline record hashed each shader with BigInt | In Node: 40 KB of source 1.4 to 0.26 ms. No phone timing | very low | tests passing, review open | `perf/pipeline-record-hash`, `8215472e79` |
 
 ## B. Open: quick wins
 
@@ -56,10 +58,8 @@ Score 1.2 or more.
 | 2 | X058 | Native: each shader node scans all live shader nodes when it is made | 3.0 | 3 | 1 | measured | native build | About 40 to 150 ms of a shooter load (estimated from a measured cost per node) |
 | 3 | X016 | Native: the first asset request reads and hashes the whole game package on the main thread | 2.5 | 5 | 2 | measured | native build | One 1.7 s block in the Omaha start. The faster hash is safe. Checking at first use needs a decision by the owner |
 | 4 | X005 | A change to the interpolated body set costs quadratic time | 2.0 | 2 | 1 | measured | Wasm build | Spawn hitch: 3.19 to 0.033 ms per change at 1,000 bodies, near zero below 100 |
-| 5 | X078 | The pipeline record hashes each shader byte by byte with BigInt | 2.0 | 2 | 1 | measured | TypeScript, now | Load time on phones and engine threejs, per shader |
 | 6 | X061 | Native: every frame waits for the render thread while a shader compile is pending | 1.8 | 3 | 1 | source only | native build | Frame wait while any shader compiles |
 | 7 | X084 | Phones: a worker keeps the text of every message it ever received | 1.8 | 3 | 1 | source only | native build and phone | Leak: text of each worker message |
-| 8 | X009 | Noise volume and HDR sky decode run on the main thread at load | 1.5 | 3 | 2 | measured | TypeScript, now | Load: 90 ms for world noise, 75 ms for a 2K sky |
 | 9 | X040 | Snow kit: each press rebuilds the whole 401 x 401 snow collider | 1.5 | 3 | 2 | measured | TypeScript, now | Snow kit: up to 0.87 ms a tick while a body presses the snow |
 | 10 | X087 | Lava, magma and ash effects compute large grids in JavaScript each frame, also when off screen | 1.5 | 3 | 2 | measured | TypeScript, now | 1.3 to 2.4 ms a frame per effect, also off screen. No kit uses them |
 | 11 | P1a | RTS kit: ground painting in JavaScript at load | 1.3 | 4 | 3 | measured | TypeScript, now | 36 to 45% of the busy load time in the rts kit |
@@ -370,7 +370,8 @@ Source: `packages/runtime-native/native/physics/src/lib.rs` (web and native) and
 - [x] Reviews 1 to 4 by Astra: each rejected. They showed ways for a character to pass through another one or to fall from a head. Each case that Astra found in versions 1 to 4 and that became a test passes now.
 - [x] Review 5 by Astra: rejected. The contact query of Rapier can be wrong by 12 mm for two overlapping capsules, and one walker then pushed another one back at walking speed. Version 6 uses the exact distance for upright capsules and balls. A mixed pair, such as a capsule and a box, stays solid as before.
 - [x] Version 5 in the built open-world kit: nobody stays stuck, 0.27 to 0.44 ms for each physics step after the start.
-- [ ] Review of version 6 by Astra.
+- [x] Review of version 6 by Astra: approved. Two limits stay: a dip inside the first millimetre, and a small noise in the query for two boxes.
+- [x] Version 6 in the built kit: 0.28 to 0.6 ms for each physics step.
 - [ ] Before and after in the built kit with version 6, and the kit scenarios.
 - [ ] Native player and phone runs. A new player build is needed to ship it there.
 - [ ] Integrated.
@@ -384,7 +385,8 @@ Source: `packages/create-threenative/templates/rts/src/render/army.ts`. In the p
 - [x] Failing test first: 48 meshes were uploaded although nothing moved.
 - [x] 53 rts unit tests, and 9 of 9 kit scenarios on the new build.
 - [x] Built kit, Iris Xe, against X098: 2.49 to 2.18 ms and 2.71 to 2.34 ms of CPU work for each frame. Three more pairs are not usable, because other jobs ran on the laptop.
-- [ ] Review by Astra.
+- [x] First review by Astra: rejected. With `engine: "threejs"` a still frame sent the whole buffer, because the mesh had dynamic usage. A copy that came back could keep an old place. Both are fixed, each with a test that failed first.
+- [ ] Second review by Astra.
 - [ ] Native player and phone runs.
 - [ ] Integrated.
 
