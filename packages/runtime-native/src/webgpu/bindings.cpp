@@ -228,6 +228,7 @@ static bool acquireMappedUploadStagingBlock(BindingsState* state) {
     while (!mapData.completed && polls < 400) {
 #if defined(MYSTRAL_WEBGPU_WGPU)
         wgpuDevicePoll(state->device, false, nullptr);
+        if (mapData.completed) break;
 #endif
         std::this_thread::sleep_for(std::chrono::microseconds(50));
         polls++;
