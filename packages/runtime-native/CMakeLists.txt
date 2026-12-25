@@ -2640,6 +2640,9 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     add_executable(threenative-js-engine-contract-test EXCLUDE_FROM_ALL
         tests/js_engine_contract_test.cpp)
     target_link_libraries(threenative-js-engine-contract-test PRIVATE mystral-runtime)
+    if(V8_INCLUDE_DIR)  # it starts a V8 heap marking through the isolate
+        target_include_directories(threenative-js-engine-contract-test SYSTEM PRIVATE ${V8_INCLUDE_DIR})
+    endif()
     add_executable(threenative-command-encoder-class-table-test EXCLUDE_FROM_ALL
         tests/command_encoder_class_table_test.cpp)
     target_link_libraries(threenative-command-encoder-class-table-test PRIVATE mystral-runtime)
