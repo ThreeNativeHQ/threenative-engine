@@ -41,6 +41,18 @@ export function uploadRanges(attribute: object): readonly IRange[] {
   return ranges as IRange[];
 }
 
+// What was added since a clear, right until the next draw: the usual clear, add and `needsUpdate` of a
+// frame then reads no JSON back from the engine.
+const known = new WeakMap<object, { at: number; ranges: IRange[] }>();
+/** Attributes cleared through the facade with nothing added since. */
+const emptied = new WeakSet<object>();
+
+/** An engine call changed the attribute's ranges behind the facade: the next reader asks the engine. */
+export function forgetUploadRanges(attribute: object): void {
+  known.delete(attribute);
+  emptied.delete(attribute);
+}
+
 /** `draws` counts the draws so far: a draw is what makes the engine clear the ranges it uploaded. */
 export function withUpdateRanges(prototype: object, draws?: () => number): void {
   const read = Object.getOwnPropertyDescriptor(prototype, "updateRanges")?.get;
@@ -51,9 +63,6 @@ export function withUpdateRanges(prototype: object, draws?: () => number): void 
   const engineClear = proto.clearUpdateRanges;
   const engineAdd = proto.addUpdateRange;
   if (read === undefined || engineClear === undefined || engineAdd === undefined) return;
-  // What was added since a clear, right until the next draw: the usual clear, add and `needsUpdate`
-  // of a frame then reads no JSON back from the engine.
-  const known = new WeakMap<object, { at: number; ranges: IRange[] }>();
   const clear = function (this: object): unknown {
     const result = engineClear.call(this);
     if (draws !== undefined) known.set(this, { at: draws(), ranges: [] });
@@ -65,7 +74,6 @@ export function withUpdateRanges(prototype: object, draws?: () => number): void 
     return result;
   };
   const proxies = new WeakMap<object, IRange[]>();
-  const emptied = new WeakSet<object>();
   proto.clearUpdateRanges = function (this: object) {
     const result = clear.call(this);
     emptied.add(this);

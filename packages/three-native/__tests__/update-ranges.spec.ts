@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { uploadRanges, withUpdateRanges } from "../src/update-ranges.js";
+import { forgetUploadRanges, uploadRanges, withUpdateRanges } from "../src/update-ranges.js";
 
 /** An attribute stand-in with the engine's shape: a JSON getter plus add and clear. */
 class FakeAttribute {
@@ -156,4 +156,10 @@ it("publishes what the frame cleared and added with no JSON read, and asks the e
   attribute.ranges = []; // the draw uploaded them
   expect(uploadRanges(attribute)).toEqual([]);
   expect(attribute.reads).toBe(1);
+  // An engine record stream declares its own ranges in C++, with no call through the facade.
+  attribute.clearUpdateRanges();
+  attribute.addUpdateRange(0, 4);
+  attribute.ranges = [{ start: 32, count: 16 }];
+  forgetUploadRanges(attribute);
+  expect(uploadRanges(attribute)).toEqual([{ start: 32, count: 16 }]);
 });

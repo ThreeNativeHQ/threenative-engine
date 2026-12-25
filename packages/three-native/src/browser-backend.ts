@@ -39,7 +39,7 @@ import { debugTelemetry, debugWritesRequested } from "./debug-telemetry.js";
 import { disposeObject } from "./object-surface.js";
 import { isCustomMrtOutput } from "./pass-node.js";
 import { detachVirtualShadow, shadowFilterOptions, virtualShadowOptions } from "./shadow-node.js";
-import { uploadRanges, withUpdateRanges } from "./update-ranges.js";
+import { forgetUploadRanges, uploadRanges, withUpdateRanges } from "./update-ranges.js";
 
 // The surface this module has always exported, kept on its path (PRD-803): `browser-entry.ts`,
 // `browser-renderer.ts`, `browser-tsl.ts`, `texture-sources.ts` and the specs import them here.
@@ -1248,6 +1248,7 @@ export function defineBrowserClasses(
             // Sync only the scalar subranges the op stream wrote instead of reading whole buffers back.
             if (method === "__tnRecords" && Array.isArray(args[0])) {
               syncRecords(args[0] as object[], args[1]);
+              for (const attribute of args[0] as object[]) forgetUploadRanges(attribute);
             }
           }
           // The engine's clone and copy carry the material's graphs; the TSL nodes a slot reads back
