@@ -94,6 +94,8 @@ PipelineCache::~PipelineCache() {
     for (auto& [key, pipeline] : pipelines_) {
         if (pipeline) wgpuRenderPipelineRelease(pipeline);
     }
+    for (auto& [code, shaderModule] : modules_)
+        if (shaderModule) wgpuShaderModuleRelease(shaderModule);
 }
 
 uint8_t materialBlend(uint8_t blending, bool transparent, uint64_t factors, uint32_t& state) {
@@ -290,7 +292,7 @@ WGPURenderPipeline PipelineCache::get(const shader::StageModule& vertex, const s
         if (named) byId_.emplace(id, found->second);
         return found->second;
     }
-    const auto pipeline = create(device_, vertex, fragment, target);
+    const auto pipeline = create(vertex, fragment, target);
     // PRD-876 Phase 1: `get` is the blocking path a turn pays on the frame it first meets a draw.
     waste::debugAdd(waste::counters().pipelineSyncCreates);
     if (!compiling_.contains(key)) waste::debugAdd(waste::counters().pipelineCompiles);
@@ -344,7 +346,7 @@ std::shared_ptr<PipelineCompilation> PipelineCache::getAsync(const shader::Stage
     ++compiles_;
     waste::debugAdd(waste::counters().pipelineCompiles);
 #ifdef __EMSCRIPTEN__
-    create(device_, vertex, fragment, target, pending);
+    create(vertex, fragment, target, pending);
 #else
     std::lock_guard lock(workMutex_);
     for (auto& worker : workers_) {
@@ -363,9 +365,9 @@ std::shared_ptr<PipelineCompilation> PipelineCache::getAsync(const shader::Stage
             }
         });
     }
-    pending_.push_back([pending, vertex, fragment = fragment ? std::optional(*fragment) : std::nullopt, target] {
+    pending_.push_back([this, pending, vertex, fragment = fragment ? std::optional(*fragment) : std::nullopt, target] {
         if (pending->ready()) return;  // a draw may have fulfilled this key while it was queued
-        try { pending->complete(create(pending->device, vertex, fragment ? &*fragment : nullptr, target)); }
+        try { pending->complete(create(vertex, fragment ? &*fragment : nullptr, target)); }
         catch (const std::exception& error) { pending->complete(nullptr, error.what()); }
         catch (...) { pending->complete(nullptr, "unknown pipeline compilation exception"); }
     });
@@ -374,8 +376,27 @@ std::shared_ptr<PipelineCompilation> PipelineCache::getAsync(const shader::Stage
     return pending;
 }
 
-WGPURenderPipeline PipelineCache::create(WGPUDevice device, const shader::StageModule& vertex,
+WGPUShaderModule PipelineCache::module(const std::string& code) {
+#ifndef __EMSCRIPTEN__
+    std::unique_lock lock(modulesMutex_);
+#endif
+    if (const auto found = modules_.find(code); found != modules_.end()) return found->second;
+#ifndef __EMSCRIPTEN__
+    lock.unlock();
+#endif
+    ++shaderModules_;
+    const WGPUShaderModule made = tn::engine::module(device_, code);
+#ifndef __EMSCRIPTEN__
+    lock.lock();
+#endif
+    const auto [stored, inserted] = modules_.emplace(code, made);
+    if (!inserted && made) wgpuShaderModuleRelease(made);  // another worker made the same one meanwhile
+    return stored->second;
+}
+
+WGPURenderPipeline PipelineCache::create(const shader::StageModule& vertex,
     const shader::StageModule* fragment, const PipelineTarget& target, const std::shared_ptr<Pending>& pending) {
+    const WGPUDevice device = device_;
     struct Timing {
         bool enabled = waste::debugEnabled().load(std::memory_order_relaxed);
         std::chrono::steady_clock::time_point start = enabled ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
@@ -429,8 +450,8 @@ WGPURenderPipeline PipelineCache::create(WGPUDevice device, const shader::StageM
 #ifdef __EMSCRIPTEN__
     if (pending) wgpuDevicePushErrorScope(device, WGPUErrorFilter_Validation);
 #endif
-    WGPUShaderModule vs = module(device, vertex.wgsl.code);
-    WGPUShaderModule fs = fragment ? module(device, fragment->wgsl.code) : nullptr;
+    WGPUShaderModule vs = module(vertex.wgsl.code);
+    WGPUShaderModule fs = fragment ? module(fragment->wgsl.code) : nullptr;
     WGPURenderPipelineDescriptor desc = {};
     desc.layout = target.layout;
     desc.vertex.module = vs;
@@ -515,8 +536,6 @@ WGPURenderPipeline PipelineCache::create(WGPUDevice device, const shader::StageM
     } else
 #endif
         pipeline = wgpuDeviceCreateRenderPipeline(device, &desc);
-    wgpuShaderModuleRelease(vs);
-    if (fs) wgpuShaderModuleRelease(fs);
 #ifdef __EMSCRIPTEN__
     if (pending) {
         WGPUPopErrorScopeCallbackInfo callback = {};

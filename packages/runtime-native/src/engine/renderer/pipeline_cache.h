@@ -182,6 +182,8 @@ public:
     /** Lookups that had to build the text key: the ones an id did not answer. */
     uint64_t textLookups() const { return textLookups_; }
     size_t size() const { return pipelines_.size(); }
+    /** Shader modules made: one per stage text, however many pipelines read it. */
+    uint64_t shaderModules() const { return shaderModules_; }
     /** Async compiles not adopted yet. It polls first, so a compile that landed no longer counts. */
     size_t pending() { poll(); return compiling_.size(); }
 
@@ -199,8 +201,11 @@ private:
     struct Pending;
     static IdKey idKey(const shader::StageModule& vertex, const shader::StageModule* fragment, const PipelineTarget& target);
     static std::string textKey(const shader::StageModule& vertex, const shader::StageModule* fragment, const PipelineTarget& target);
-    static WGPURenderPipeline create(WGPUDevice device, const shader::StageModule& vertex,
-        const shader::StageModule* fragment, const PipelineTarget& target, const std::shared_ptr<Pending>& pending = {});
+    WGPURenderPipeline create(const shader::StageModule& vertex, const shader::StageModule* fragment,
+        const PipelineTarget& target, const std::shared_ptr<Pending>& pending = {});
+    /** The module of a stage's text, shared by every pipeline that reads it: the driver parses a text once. The cache
+     *  owns it. Safe on the compile workers. */
+    WGPUShaderModule module(const std::string& code);
     std::unordered_map<std::string, std::shared_ptr<Pending>> compiling_;
     std::unordered_set<std::string> refused_;  // keys an async compile refused: getOrDefer compiles them in the draw
 #ifndef __EMSCRIPTEN__
@@ -215,6 +220,11 @@ private:
     WGPUDevice device_;
     std::unordered_map<std::string, WGPURenderPipeline> pipelines_;
     std::unordered_map<IdKey, WGPURenderPipeline, IdKeyHash> byId_;  // aliases of pipelines_, never owners
+    std::unordered_map<std::string, WGPUShaderModule> modules_;
+#ifndef __EMSCRIPTEN__
+    std::mutex modulesMutex_;  // the map only: a text is parsed outside it
+#endif
+    std::atomic<uint64_t> shaderModules_{0};
     std::atomic<uint64_t> compiles_{0};  // read by the game thread while the render thread encodes
     uint64_t textLookups_ = 0;
     uint64_t nextRequestId_ = 1;
