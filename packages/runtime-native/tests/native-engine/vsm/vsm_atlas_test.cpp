@@ -1229,7 +1229,77 @@ void gpuPageTableMatchesCpuAtlas() {
     for (int i = 0; i < 1000 && !popped; ++i) wgpuInstanceProcessEvents(context.getInstance());
     CHECK(popped && errorType == WGPUErrorType_NoError);
 }
+
+// A pool of a 1080p window. Its GPU slots equal the CPU pool's while pages arrive, stay, leave and are evicted, and the
+// ranking lists only the slots that the frame's misses take: none when every page is resident.
+void gpuPagePoolRanksOnlyItsMisses() {
+    mystral::webgpu::Context context;
+    CHECK(context.initializeHeadless());
+    if (context.getDevice() == nullptr) return;
+    EventQueue events;
+    GpuResources gpu(context.getInstance(), context.getDevice(), context.getQueue(), events, 1);
+    constexpr uint32_t capacity = 3072;
+    GpuPhysicalPagePool pool(capacity);
+    std::string error;
+    auto oracle = PhysicalPagePool::create(int(capacity), error);
+    CHECK(oracle.has_value());
+    if (!oracle) return;
+    const auto usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc;
+    const Handle table = gpu.createBuffer(uint64_t{capacity} * 16, usage);
+    float frame = 0;
+    const auto dispatch = [&](uint32_t first, uint32_t count) {
+        std::vector<shadows::VsmPageRequest> requests(count);
+        for (uint32_t i = 0; i < count; ++i) {
+            requests[i].pageIdLo = first + i * 7 % count;  // out of order; no count here divides by 7
+            requests[i].tableVec4Offset = i;
+            requests[i].gpuPageIndex = 0xFFFFFFFFu;
+        }
+        shadows::VsmPoolUniforms uniforms;
+        uniforms.slotsPerAxis = 64; uniforms.stride = 128; uniforms.invEdge = 1.0f / 8192.0f; uniforms.frameNumber = ++frame;
+        CHECK(pool.prepare(gpu, context.getDevice(), requests, uniforms, table, 0, uint64_t{capacity} * 16));
+        WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(context.getDevice(), nullptr);
+        pool.dispatch(encoder, gpu.buffer(table), nullptr);
+        gpu.submit(wgpuCommandEncoderFinish(encoder, nullptr));
+        wgpuCommandEncoderRelease(encoder);
+        return requests;
+    };
+    const auto step = [&](uint32_t first, uint32_t count) {
+        const auto requests = dispatch(first, count);
+        std::unordered_set<uint64_t> wanted;
+        for (const auto& request : requests) wanted.insert(request.pageIdLo);
+        uint32_t misses = 0;
+        for (const auto& request : requests) misses += !oracle->has(request.pageIdLo);
+        for (const auto& request : requests) CHECK(oracle->allocate(request.pageIdLo, frame, false, wanted).has_value());
+        std::vector<uint8_t> metaOut, listOut;
+        CHECK(readBack(gpu, events, pool.metaHandle(), uint64_t{capacity} * sizeof(shadows::VsmPhysicalPageMeta), metaOut));
+        CHECK(readBack(gpu, events, pool.listHandle(GpuPhysicalPagePool::PageList::Available), uint64_t{capacity} * 4, listOut));
+        const auto* meta = reinterpret_cast<const shadows::VsmPhysicalPageMeta*>(metaOut.data());
+        const auto* list = reinterpret_cast<const uint32_t*>(listOut.data());
+        std::size_t same = 0, resident = 0;
+        for (const PhysicalPageEntry& entry : oracle->entries())
+            same += meta[entry.slot].flags != 0 && meta[entry.slot].pageIdLo == entry.id;
+        for (uint32_t slot = 0; slot < capacity; ++slot) resident += meta[slot].flags != 0;
+        const auto listed = capacity - uint32_t(std::count(list, list + capacity, 0xFFFFFFFFu));
+        std::printf("pages %u to %u: %u misses, %u slots listed\n", first, first + count, misses, listed);
+        CHECK(same == oracle->size() && resident == same);
+        CHECK(listed == misses);
+    };
+    step(0, 1000);     // an empty pool
+    step(0, 1000);     // every page is resident
+    step(500, 1500);   // some stay, some arrive in empty slots
+    step(1500, 1300);
+    step(2500, 2500);  // more arrive than there are empty slots
+    step(100, 3000);
+    // What a resident frame costs on this GPU, for the record: no limit is set on it.
+    const auto started = std::chrono::steady_clock::now();
+    for (int i = 0; i < 100; ++i) dispatch(100, 3000);
+    std::vector<uint8_t> done;
+    CHECK(readBack(gpu, events, pool.countsHandle(), 16, done));
+    std::printf("resident frame: %.3f ms\n",
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count() / 100);
+}
 #else
+void gpuPagePoolRanksOnlyItsMisses() { CHECK(false); }  // needs the native WebGPU backend
 void gpuPageTableMatchesCpuAtlas() {
     CHECK(false);  // the GPU page table case needs the native WebGPU backend
 }
@@ -1307,4 +1377,4 @@ void vsmBatchedDepthClipsInHardware() {
     CHECK(code(maskedFragment).find("vsmPageClip") == std::string::npos);
 }
 
-TN_TEST_MAIN({"focus_point", focusPoint}, {"atlas", atlas}, {"initialized", initialized}, {"selection_follows_centre", selectionFollowsCentre}, {"pan_keeps_pages", panKeepsPages}, {"tilted_pan_keeps_pages", tiltedPanKeepsPages}, {"refresh_reasons", refreshReasons}, {"packing", packing}, {"map_sizes", mapSizes}, {"continuous_invalidation", continuousInvalidation}, {"sampling", sampling}, {"ground_window", groundWindow}, {"lod_rung", lodRung}, {"caster_plan", casterPlanRebuildsOnlyWhatMoved}, {"gpu_page_table_matches_cpu_atlas", gpuPageTableMatchesCpuAtlas}, {"vsm_batched_depth_skips_vsm_page_clip_attr", vsmBatchedDepthSkipsVsmPageClipAttribute}, {"vsm_batched_depth_clips_in_hardware", vsmBatchedDepthClipsInHardware})
+TN_TEST_MAIN({"gpu_page_pool_ranks_only_its_misses", gpuPagePoolRanksOnlyItsMisses}, {"focus_point", focusPoint}, {"atlas", atlas}, {"initialized", initialized}, {"selection_follows_centre", selectionFollowsCentre}, {"pan_keeps_pages", panKeepsPages}, {"tilted_pan_keeps_pages", tiltedPanKeepsPages}, {"refresh_reasons", refreshReasons}, {"packing", packing}, {"map_sizes", mapSizes}, {"continuous_invalidation", continuousInvalidation}, {"sampling", sampling}, {"ground_window", groundWindow}, {"lod_rung", lodRung}, {"caster_plan", casterPlanRebuildsOnlyWhatMoved}, {"gpu_page_table_matches_cpu_atlas", gpuPageTableMatchesCpuAtlas}, {"vsm_batched_depth_skips_vsm_page_clip_attr", vsmBatchedDepthSkipsVsmPageClipAttribute}, {"vsm_batched_depth_clips_in_hardware", vsmBatchedDepthClipsInHardware})

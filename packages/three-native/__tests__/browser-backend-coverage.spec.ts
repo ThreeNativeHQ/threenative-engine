@@ -586,9 +586,16 @@ describe("BufferAttribute sync between the JS array and the engine, on the brows
         case "__tnRecords": {
           const [attributes, ops, payload] = args as [IEngineRef[], number[], number[]];
           const [, slot, offset, count, from] = ops as [number, number, number, number, number];
-          store(attributes[slot] as IEngineRef).set(payload.slice(from, from + count), offset);
+          const target = attributes[slot] as IEngineRef;
+          // Op 6 declares an upload range and carries no data.
+          if (ops[0] === 6) updateRanges.set(target.key, [{ start: offset, count }]);
+          else store(target).set(payload.slice(from, from + count), offset);
           return [];
         }
+        case "copy":
+          store(self).set(store(args[0] as IEngineRef) as never);
+          updateRanges.delete(self.key);
+          return null;
         case "copyAt": {
           const source = args[1] as IEngineRef;
           for (let c = 0; c < size(self); c++)
@@ -722,13 +729,15 @@ describe("BufferAttribute sync between the JS array and the engine, on the brows
         writes.push({ key: self.key, values: Array.from(array as ArrayLike<number>), offset });
       },
     };
-    return { runtime, matrices, instances, counts, writes };
+    /** What a draw does to the declared ranges: the engine sends them and clears its list. */
+    const upload = () => updateRanges.clear();
+    return { runtime, matrices, instances, counts, writes, upload };
   }
 
   function facade() {
-    const { runtime, matrices, instances, counts, writes } = engine();
+    const { runtime, matrices, instances, counts, writes, upload } = engine();
     const { classes, flush } = defineBrowserClasses(registry, runtime, loadCatalog(REPO));
-    return { classes, matrices, instances, counts, writes, flush };
+    return { classes, matrices, instances, counts, writes, flush, upload };
   }
 
   function attributeClass(classes: Record<string, new (...args: never[]) => object>) {
@@ -781,6 +790,43 @@ describe("BufferAttribute sync between the JS array and the engine, on the brows
     a.needsUpdate = true;
     expect(counts.writes - sent).toBe(16 + 64);
     expect(a.getX(0)).toBe(9);
+  });
+
+  it("sends what the engine's own list says after a record stream, a copy or a draw", () => {
+    const { classes, writes, flush, upload } = facade();
+    const Attribute = classes.InstancedBufferAttribute as unknown as new (
+      array: Typed,
+      itemSize: number,
+    ) => IAttribute & {
+      copy(source: object): unknown;
+      __tnRecords(attributes: IAttribute[], ops: Float64Array, payload: Float32Array): number[];
+    };
+    const drawn = () => {
+      const a = new Attribute(new Float32Array(16), 4);
+      a.needsUpdate = true;
+      flush();
+      a.clearUpdateRanges();
+      a.addUpdateRange(0, 1);
+      return a;
+    };
+    const recorded = drawn();
+    recorded.__tnRecords([recorded], new Float64Array([6, 0, 8, 1, 0]), new Float32Array());
+    recorded.array[8] = 42;
+    recorded.needsUpdate = true;
+    expect(writes.at(-1)).toMatchObject({ offset: 8, values: [42] });
+
+    const sent = drawn();
+    flush();
+    upload();
+    sent.array[8] = 42;
+    sent.needsUpdate = true;
+    expect(writes.at(-1)).toMatchObject({ offset: 0, values: { length: 16, 8: 42 } });
+
+    const copied = drawn();
+    copied.copy(new Attribute(new Float32Array(16).fill(7), 4));
+    copied.array[8] = 42;
+    copied.needsUpdate = true;
+    expect(writes.at(-1)).toMatchObject({ offset: 0, values: { length: 16, 8: 42 } });
   });
 
   it("sends the whole array until a draw, because a buffer's first upload ignores its ranges", () => {

@@ -29,6 +29,7 @@ import { WEB_FRAME_FIELD } from "../src/generated/web-frame-fields.js";
 import { defineQuadMesh } from "../src/quad-mesh.js";
 import { defineLayeredTargets } from "../src/render-target.js";
 import { defineRendererUtils } from "../src/renderer-utils.js";
+import { uploadRanges, withUpdateRanges } from "../src/update-ranges.js";
 
 const REPO = process.cwd();
 const registry = JSON.parse(
@@ -1716,6 +1717,44 @@ describe("Wasm render target read failures", () => {
       });
     },
   );
+
+  it("ends the kept upload ranges when a named attachment is read", async () => {
+    const { Renderer, canvas, module } = host();
+    const engine = { ranges: "[]" };
+    class Attribute {
+      get updateRanges(): unknown {
+        return engine.ranges;
+      }
+      addUpdateRange(start: number, count: number): void {
+        engine.ranges = JSON.stringify([{ start, count }]);
+      }
+      clearUpdateRanges(): void {
+        engine.ranges = "[]";
+      }
+    }
+    withUpdateRanges(Attribute.prototype);
+    const attribute = new Attribute();
+    attribute.clearUpdateRanges();
+    attribute.addUpdateRange(0, 1);
+    Object.assign(module, {
+      _tnw_web_read_mrt: () => {
+        engine.ranges = "[]"; // a queued kernel's upload sent them
+        return 7;
+      },
+      _tnw_web_read_target_take: () => 1,
+    });
+    const renderer = new Renderer({ canvas }) as {
+      init(): Promise<unknown>;
+      readRenderTargetPixelsAsync(...args: unknown[]): Promise<unknown>;
+    };
+    await renderer.init();
+    const target = {
+      texture: { type: 1009 },
+      [Symbol.for("threenative.passAttachmentNames")]: ["output", "velocity"],
+    };
+    await renderer.readRenderTargetPixelsAsync(target, 0, 0, 1, 1, 1);
+    expect(uploadRanges(attribute)).toEqual([]);
+  });
 });
 
 describe("the Wasm engine's WebGPURenderer across a hot update", () => {

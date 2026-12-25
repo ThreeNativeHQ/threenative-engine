@@ -186,6 +186,9 @@ interface IRecord {
   out: boolean;
 }
 
+/** The place of a source that came back: the list keeps its order, and nothing of the source is held. */
+const HOLE = { out: true } as IRecord;
+
 interface IAncestor {
   readonly parent: Object3D | null;
   readonly stamp: Float64Array | undefined;
@@ -470,7 +473,7 @@ export class AutoBatch {
   #records: IRecord[] = [];
   readonly #ancestors = new Map<Object3D, IAncestor>();
   /** The ancestors in the order the engine's guard watches them, so its indices name them. */
-  #watchedAncestors: Object3D[] = [];
+  #watchedAncestors: (Object3D | undefined)[] = [];
   #watched = new Map<Mesh, Float64Array>();
   #state: State = "idle";
   #lastTick: number | undefined;
@@ -492,6 +495,8 @@ export class AutoBatch {
   #guardFrames = 0;
   #held = 0;
   #cursor = 0;
+  /** Records that are out and still in the list. */
+  #holes = 0;
   #staleFrames = 1;
   readonly #entities: Registry | undefined;
   readonly #everyFrame: boolean;
@@ -635,6 +640,7 @@ export class AutoBatch {
     this.#staged = [];
     this.#lastTick = undefined;
     this.#records = [];
+    this.#holes = 0;
     // The lap the guard was walking went with them, so its cursor names no record of the next scene.
     this.#cursor = 0;
     this.#ancestors.clear();
@@ -896,11 +902,23 @@ export class AutoBatch {
     }
     if (given === 0) return;
     this.#flushCollapses();
-    this.#records = this.#records.filter((record) => !record.out);
     for (const [node, entry] of this.#ancestors)
       if (entry.records.every((record) => record.out)) this.#ancestors.delete(node);
-    this.#cursor = 0;
-    this.#watchEngine();
+    // A record that is out is skipped on both sides, so the list is sent to the engine again only
+    // when a quarter of it is holes, not for each source that comes back.
+    this.#holes += given;
+    if (this.#holes * 4 >= this.#records.length) {
+      this.#closeHoles();
+      this.#watchEngine();
+    } else {
+      this.#records.forEach((record, at) => {
+        if (record.out) this.#records[at] = HOLE;
+      });
+      this.#watchedAncestors.forEach((node, at) => {
+        if (node !== undefined && !this.#ancestors.has(node))
+          this.#watchedAncestors[at] = undefined;
+      });
+    }
     const ms = performance.now() - started;
     noteFrameEvent("autoBatch.giveBack", ms, given);
     this.#report(
@@ -985,16 +1003,24 @@ export class AutoBatch {
     return given;
   }
 
+  #closeHoles(): void {
+    this.#records = this.#records.filter((record) => !record.out);
+    this.#holes = 0;
+    this.#cursor = 0;
+  }
+
   /**
    * Hands the engine's guard the sources as they are now. It runs in the same frame as each merge
    * and each give-back, so no game code runs between the state merged and the state watched.
    */
   #watchEngine(): void {
     if (this.#engine === undefined) return;
-    this.#watchedAncestors = [...this.#ancestors.keys()];
+    if (this.#holes > 0) this.#closeHoles();
+    const ancestors = [...this.#ancestors.keys()];
+    this.#watchedAncestors = ancestors;
     this.#engine.__tnGuardWatch(
       this.#records.map((record) => record.mesh),
-      this.#watchedAncestors,
+      ancestors,
     );
   }
 
@@ -1008,13 +1034,13 @@ export class AutoBatch {
       const record = records[this.#cursor] as IRecord;
       this.#cursor = (this.#cursor + 1) % records.length;
       checked += 1;
-      if (record.out) continue;
       const { mesh } = record;
       if (
-        mesh.parent !== record.parent ||
-        mesh.material !== record.material ||
-        mesh.geometry !== record.geometry ||
-        !stampMatches(mesh, record.stamp)
+        !record.out &&
+        (mesh.parent !== record.parent ||
+          mesh.material !== record.material ||
+          mesh.geometry !== record.geometry ||
+          !stampMatches(mesh, record.stamp))
       ) {
         this.#giveBack(record);
         given += 1;

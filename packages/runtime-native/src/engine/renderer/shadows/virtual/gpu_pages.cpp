@@ -289,7 +289,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 // Packs the available list in `PhysicalPagePool::allocate`'s exact order: empty slots ascending, then LRU slots by
 // (lastUsedFrame ascending, slot ascending). Each slot computes its own rank by counting the slots that order before
-// it, so no atomic append order can reorder the list. Invocation zero then numbers the misses in request order.
+// it, so no atomic append order can reorder the list. Only the first `misses` entries are ever read: a slot stops as
+// soon as it orders past them, and a frame whose pages are all resident ranks nothing. Invocation zero then numbers the
+// misses in request order.
 constexpr char kPackAvailableWgsl[] = R"WGSL(
 struct VsmPhysicalPageMeta {
     pageIdLo: u32,
@@ -321,30 +323,33 @@ struct VsmPoolUniforms {
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let p = gid.x;
-    if (p < u.capacity) {
+    let misses = u.numRequests - atomicLoad(&counts[3]);
+    let empties = atomicLoad(&counts[2]);
+    if (p < u.capacity && misses > 0u) {
         let mine = physicalMeta[p];
         if (mine.flags == 0u) {
             var rank = 0u;
-            for (var q = 0u; q < u.capacity; q = q + 1u) {
-                if (q < p && physicalMeta[q].flags == 0u) {
+            for (var q = 0u; q < p && rank < misses; q = q + 1u) {
+                if (physicalMeta[q].flags == 0u) {
                     rank = rank + 1u;
                 }
             }
-            listAvailable[rank] = p;
-        } else if (mine.lastUsedFrame < u.frameNumber) {
-            var empties = 0u;
-            var rank = 0u;
-            for (var q = 0u; q < u.capacity; q = q + 1u) {
+            if (rank < misses) {
+                listAvailable[rank] = p;
+            }
+        } else if (misses > empties && mine.lastUsedFrame < u.frameNumber) {
+            var rank = empties;
+            for (var q = 0u; q < u.capacity && rank < misses; q = q + 1u) {
                 let other = physicalMeta[q];
-                if (other.flags == 0u) {
-                    empties = empties + 1u;
-                } else if (other.lastUsedFrame < u.frameNumber &&
-                           (other.lastUsedFrame < mine.lastUsedFrame ||
-                            (other.lastUsedFrame == mine.lastUsedFrame && q < p))) {
+                if (other.flags != 0u && other.lastUsedFrame < u.frameNumber &&
+                    (other.lastUsedFrame < mine.lastUsedFrame ||
+                     (other.lastUsedFrame == mine.lastUsedFrame && q < p))) {
                     rank = rank + 1u;
                 }
             }
-            listAvailable[empties + rank] = p;
+            if (rank < misses) {
+                listAvailable[rank] = p;
+            }
         }
     }
     if (gid.x == 0u) {
