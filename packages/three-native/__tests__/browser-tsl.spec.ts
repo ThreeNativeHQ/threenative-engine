@@ -451,6 +451,11 @@ it("the V8 player exports the engine-only names that core looks up in three/tsl"
     (match) => match[1]?.match(/\w+/g) ?? [],
   );
   expect(exported).toEqual(expect.arrayContaining(names));
+  // The same surface calls these two on every engine, so the player may not refuse them.
+  for (const name of ["element", "transformNormal"]) {
+    expect(surface).toMatch(new RegExp(`\\b${name}\\(`));
+    expect(player).not.toContain(`unsupportedExport("${name}")`);
+  }
 });
 
 describe("Wasm MaterialX scalar Worley noise", () => {

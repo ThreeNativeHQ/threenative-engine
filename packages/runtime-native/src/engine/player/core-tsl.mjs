@@ -135,6 +135,12 @@ export const {
   bool, frontFacing, faceDirection, modelViewProjection,
 } = globalThis.tsl;
 
+// three's element(node, index) (ArrayElementNode) is the node method in function form.
+export const element = (node, index) => node.element(index);
+// three's transformNormal (accessors/Normal.js): the normal matrix of `matrix`, mat3(m)^-T, times the normal.
+export const transformNormal = (normal, matrix = globalThis.tsl.modelWorldMatrix) =>
+  globalThis.tsl.mat3(matrix).inverse().transpose().mul(normal).normalize();
+
 // Refused at use, as on Wasm: the engine draws a lamp's cube shadow taps (shadowFilterOptions) and the
 // virtual shadow map (virtualShadowOptions) in C++, so the three-only bodies of core's soft-shadow.ts
 // and VirtualShadowNode.setup name these and never call them here.
@@ -142,10 +148,8 @@ export const Stack = unsupportedExport("Stack");
 export const getShadowMaterial = unsupportedExport("getShadowMaterial");
 export const shadow = unsupportedExport("shadow");
 export const shadowPositionWorld = unsupportedExport("shadowPositionWorld");
-export const element = unsupportedExport("element");
 export const instancedBufferAttribute = unsupportedExport("instancedBufferAttribute");
 export const instancedDynamicBufferAttribute = unsupportedExport("instancedDynamicBufferAttribute");
-export const transformNormal = unsupportedExport("transformNormal");
 // Core's rough diffuse lighting model reads these on three's renderer only; the engine shades roughDiffuse in C++.
 // biome-ignore lint/style/useNamingConvention: the name is three/tsl's export, which core imports.
 export const F_Schlick = unsupportedExport("F_Schlick");
