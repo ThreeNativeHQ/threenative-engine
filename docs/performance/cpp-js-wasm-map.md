@@ -22,7 +22,9 @@ Updated: 2026-12-24 22:00 -07:00. Audit base: `c8a7d69bd6`. Sole editor: the C++
 | D1 | `dispose()` of an instanced mesh, a batched mesh or a light fires no event on native | **ready for integration** | Manager, review by Astra | bug / low | same branch, `a11cf9fd74`, no PR |
 | X089 | The mesh pool keeps the geometry of released models | **ready for integration** | Manager, review by Astra | leak / one line | same branch, `527c387c97`, no PR |
 | K | Keyframe tracks: a lost clip repair, copies read for each key (X039), rig bounds (X052) | **ready for integration** | Manager, review by Astra | quick win / low | `fix/keyframe-track-copies`, `d54be65037`, `76b6f0feda`, no PR |
-| X093, X095 | The renderer keeps textures of disposed node materials, and temporal AA keeps two matrices for each object ever drawn | **in progress**: X095 test passes, X093 browser probe waits for the laptop | Manager | leak / low | `fix/renderer-age-sweeps`, not committed, no PR |
+| X093, X095 | The renderer keeps textures of disposed node materials, and temporal AA keeps two matrices for each object ever drawn | **tests passing**, second review runs | Manager, review by Astra | leak / low | `fix/renderer-age-sweeps`, not committed, no PR |
+| X097 | The guard that checks merged sources reads them out of memory order | **in progress**, paired timing runs | Manager, review by Astra | quick win / low | `perf/merged-source-checks`, not committed, no PR |
+| X070 | Impostor handoff uploads the whole buffer | **parked, rejected in review**: the engine reads dirty byte spans, and the ranges would pile up. The finding belongs to PRD-891 | Manager | | none |
 | X077 | `playtest()` walks all entities in each tick, also for players | **parked**, no gain shown | Manager | | `perf/playtest-contact-sources`, not committed |
 | X008 | Native: text and data URL decoding without one JS string for each character | **independently reviewed**, ships only with a new player build | Manager, review by Astra | high / low | `perf/native-text-decode`, `667ef62411`, no PR |
 | X028 | Phones: the frame gate blocks the main thread until the GPU is done | **independently reviewed**, no phone timing | Manager, review by Astra | high for phones / low | `perf/native-host-no-frame-gate`, `ca183f4fa3`, no PR |
@@ -30,7 +32,7 @@ Updated: 2026-12-24 22:00 -07:00. Audit base: `c8a7d69bd6`. Sole editor: the C++
 | T1 | The profiler stopped on a page with a blocked worker | **tests passing** (tool fix) | Manager | tool / low | `fix/profile-blocked-worker`, `c9e896e332`, no PR |
 | W1 | Skip merged meshes in the C++ matrix walk | **rejected in review**: a merged mesh can be a light target or take a raycast, so its matrix would be old | Manager | replaced by K1 | none |
 | P1 | CPU profile of real kits | **done on web** for load (3 of 4 kits) and play (4 kits) | Manager | | none |
-| X | Survey of every engine subsystem and language boundary | **source survey complete**, X001 to X096. Phones, heap sampling and MetaHuman play are not measured | `cpp-bridge-full-map` | discovery only | `audit/cpp-bridge-full-map` |
+| X | Survey of every engine subsystem and language boundary | **source survey complete**, X001 to X096 (X097 is from my own profile). Phones, heap sampling and MetaHuman play are not measured | `cpp-bridge-full-map` | discovery only | `audit/cpp-bridge-full-map` |
 | O1 | Item writes (`setXYZ`, `setMatrixAt`, `setColorAt`) without one engine call each | **profiled, blocked on a native build** | Manager | high / medium | none |
 | O2 | Draw planning on the render thread | **blocked**: the Omaha owner edits the same files | Omaha lane | later / high | none |
 | O4 | `ShallowWaterField` step in C++ | **parked**: one example uses it | Manager | low / medium | none |
@@ -153,6 +155,23 @@ Source: `packages/core/src/static-transform.ts`, `packages/core/src/render/mesh-
 
 Accepted limits: a chunk whose own root the caller also froze loses that mark at eviction. A chunk whose attachment throws still takes the older failure path.
 
+## X093 and X095: textures of disposed node materials
+
+Source: `render_database.cpp`, `renderer_frame.cpp` and `graph/history.cpp` in `packages/runtime-native/src/engine/renderer`. Three owners kept a disposed material's node graph, which owns the pixels of its textures: a table for each material, each compiled program, and the hidden object warm-up after its work ended.
+
+**Measured** in the built collectathon kit, Debian laptop, 200 node materials with a 4 MB texture, made and disposed one by one. Wasm memory at the end:
+
+| | Before | After |
+| --- | --- | --- |
+| Drawn materials | 876 MB | 232 MB |
+| Materials that were never visible | 880 MB | 232 MB |
+
+- [x] Browser probe before and after. JavaScript had freed the objects in both arms.
+- [x] X095: failing test first, `render_graph` case `objects`, in the Wasm build.
+- [ ] A C++ test for X093. It needs a GPU context, so only a native build or CI can run it. The browser probe is its proof until then.
+- [ ] Independent review by Astra. Version 1 was rejected for two missed owners. Version 2 is in review.
+- [ ] Integrated.
+
 ## K: keyframe tracks and rig bounds
 
 The owned engine answers `track.values` and `track.times` as copies.
@@ -190,10 +209,11 @@ By `cpp-bridge-full-map`. The source survey covers 36 of 36 areas. "Measured" he
 | X027 | Phones: the frame replay reads the clock twice for each command | About 0.26 ms a frame at desktop clock cost, no phone timing | discovered, needs a build and a phone |
 | X017, X013, X014, X004, X009, X011, X021, X022, X020, X026 | See the survey file | Measured or candidate | discovered |
 | X087 | Lava, magma and ash compute large grids in JS, also off screen | Probe: 1.3 to 2.4 ms a frame for each effect. No kit uses them | after the leaks, TypeScript |
-| X070, X072 | Impostor buffer uploads, terrain seams | source only | **next**, TypeScript |
-| X069, X075 | BatchedMesh reports motion each frame, batched skeletons are copied | source only | next group, C++ that the laptop Wasm build can test |
+| X072 | Terrain seams | source only, no shipped kit shows it in a profile | discovered, low |
+| X063, X069, X075 | BatchedMesh reports motion each frame, batched skeletons are copied | Not seen in the play profiles of 4 kits | discovered, low |
 | X058 | Native: each shader node scans all live nodes | Measured on the V8 player: 35 µs a node at 500 live nodes, 154 µs at 16,000. A shooter scene makes 1,000 to 3,000 nodes (counted on upstream three), so about 40 to 150 ms of a load (estimated) | **blocked on a native build** |
-| X059, X061 to X068, X094, X096, X032, X033 | Engine renderer and shader nodes | mixed | discovered, C++ |
+| X059, X064, X067, X094, X096 | Engine renderer and shader nodes | At most 0.5% of busy time each in 4 kits | **closed by the play profiles** |
+| X061, X062, X065, X066, X068, X032, X033 | Engine renderer and shader nodes | mixed | discovered, C++ |
 | X031, X040, X048 to X051, X053 to X055, X060, X071, X073, X074, X076, X078 to X080, X091, X092 | Core and kit work in TypeScript | mixed | discovered |
 | X029, X030, X034 to X038, X041 to X046, X056, X081 to X086, X088, X090 | Phone and native host. X084 keeps the text of each worker message | source only | discovered, needs a native build or a phone |
 | X047 | Native: each pass runs each uniform hook, without a camera | 1,000 calls against 109 on web | **overlap**: Omaha edits the player |
