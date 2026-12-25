@@ -1284,6 +1284,7 @@ private:
      * serve it; null when the builder refuses, the layout differs or the fragment has side effects.
      */
     const shader::StageModule* prepassFragment(Program& program);
+    shader::StandardPrograms programSource(const Program& program);
     void buildLayouts(Program& program);
     /** The program for a material kind, vertex variant and light layout, built on first use; null
      *  when its WGSL is invalid, which is reported once in diagnostics() and its draws are skipped,
@@ -1515,6 +1516,8 @@ private:
     // By MaterialKind, vertex variant (0 plain, 1 instanced, 2 instanced with instanceColor) and light
     // layout; held by pointer so a frame's plan keeps its addresses while new programs are added.
     std::map<std::string, std::unique_ptr<Program>> programs_;  // a null entry: refused, never retried
+    const Program* sourceOf_ = nullptr;  // the program `lastSource_` built; programs_ keeps every entry
+    shader::StandardPrograms lastSource_;
     std::map<std::string, std::string> refusedPrograms_;          // why, reported each frame it skips draws
     struct EqualProgram { const Program* program; std::vector<std::string> serials; };
     std::unordered_map<std::string, EqualProgram> equalPrograms_;  // by canonical key: see equalStages()

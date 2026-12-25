@@ -929,6 +929,24 @@ void syncCreatesCounted() {
         const Counts settled = between(before, now());
         return std::pair<Counts, Counts>{draw, settled};
     };
+    // The material program and its depth prepass are two stages of one material graph, so one build serves both.
+    {
+        Renderer renderer(d.instance, d.device, d.queue, d.events);
+        renderer.setSize(32, 32);
+        RenderDatabase database;
+        Scene scene;
+        PerspectiveCamera camera;
+        camera.position.z = 8;
+        auto material = std::make_shared<Material>(MaterialType::Standard);
+        material->alphaTest = 0.5;
+        auto mesh = std::make_shared<Mesh>(makeBoxGeometry(), material);
+        scene.add(*mesh);
+        const uint64_t sources = waste::counters().programSources.load(), prepass = waste::counters().prepassDraws.load();
+        compileScene(database, renderer, scene, camera);
+        database.render(renderer, scene, camera);
+        CHECK(waste::counters().prepassDraws.load() > prepass);
+        CHECK(waste::counters().programSources.load() - sources == 1);
+    }
     const auto lazy = arm(false);
     // A renderer's first draw pays 2: the material program's pipeline, plus one renderer-level pipeline
     // (post/output) that the first draw of the renderer's life creates. Both are measured here, exactly,
