@@ -1049,6 +1049,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     std::vector<float>& bones = storages_["boneMatrices"].data;
     std::vector<float>& morphData = storages_["morphData"].data;
     std::vector<float>& morphInfluences = storages_["morphInfluences"].data;
+    std::unordered_map<const BufferGeometry*, double> morphBases;
     std::vector<float>& instances = storages_["instances"].data;
     std::unordered_map<const DrawItem*, double> instanceBases;
     // Twenty floats per instance: its matrix, then its colour and a pad. TR1: a draw keeps its place from plan to
@@ -1389,7 +1390,6 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         if (const BufferGeometry* g = drawn->morphGeometry) {
             const bool normals = !g->morphNormals.empty();
             const std::size_t vertices = g->morphPositions.front()->count();
-            d.morphBase = double(morphData.size() / 4);
             d.morphVertexCount = double(vertices);
             // three packs a geometry's morph texture once and reuses it (three r187 src/nodes/accessors/Morph.js:93-199
             // getEntry, a WeakMap per geometry); repacking every component every frame cost each morphed draw a
@@ -1423,7 +1423,12 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 for (const auto& target : g->morphNormals) g->morphPackedAt_.emplace_back(target.get(), target->version());
                 ++morphPacks_;
             }
-            morphData.insert(morphData.end(), g->morphPacked_.begin(), g->morphPacked_.end());
+            // Draws of one geometry read one copy, and a draw whose influences are all zero reads any: zero times it.
+            if (std::ranges::any_of(*drawn->morphInfluences, [](double influence) { return influence != 0; })) {
+                const auto [base, fresh] = morphBases.try_emplace(g, double(morphData.size() / 4));
+                if (fresh) morphData.insert(morphData.end(), g->morphPacked_.begin(), g->morphPacked_.end());
+                d.morphBase = base->second;
+            }
             d.morphInfluenceBase = double(morphInfluences.size());
             double sum = 0;
             for (const double influence : *drawn->morphInfluences) {

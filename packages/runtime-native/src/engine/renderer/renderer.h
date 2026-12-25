@@ -686,6 +686,8 @@ public:
     [[nodiscard]] const std::map<std::size_t, std::vector<CasterRecord>>& casterRecords() const { return casterRecords_; }
     /** Morph-target packs this renderer ran: one per geometry revision and target write, not one per frame. */
     [[nodiscard]] uint64_t morphPackCount() const { return morphPacks_; }
+    /** The morph target floats that the last frame's draws read. */
+    [[nodiscard]] size_t morphDataFloats() const { return storages_.at("morphData").data.size(); }
     void cutVirtualShadows() { virtualCut_ = true; }
     void setOutput(const OutputState& output);
     /** A post pass between the scene and the output transform; null draws the scene straight out. */

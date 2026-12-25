@@ -2597,6 +2597,17 @@ void morphTargetsPackOncePerTargetWrite() {
     CHECK(written == 1);
     CHECK(geometry->morphPacked_.size() == vertices * 4);
     CHECK(geometry->morphPacked_[0] == 1.0f && geometry->morphPacked_[4] == 0.25f);  // the write reached the pack
+    // Two faces of one model read one copy, and a face at rest sends none.
+    Mesh twin(geometry, std::make_shared<Material>(MaterialType::Basic));
+    twin.morphTargetInfluences = {0.25};
+    twin.position.x = 0.5;
+    scene.add(twin);
+    database.render(renderer, scene, camera, {0, 0, 0, 1});
+    std::fprintf(stderr, "morph floats of two draws: %zu of %zu\n", renderer.morphDataFloats(), geometry->morphPacked_.size());
+    CHECK(renderer.morphDataFloats() == geometry->morphPacked_.size());
+    quad.morphTargetInfluences = twin.morphTargetInfluences = {0};
+    database.render(renderer, scene, camera, {0, 0, 0, 1});
+    CHECK(renderer.morphDataFloats() == 0);
 }
 
 // An unported physical layer (sheen, transmission, iridescence, dispersion) is drawn as the plain PBR surface under
