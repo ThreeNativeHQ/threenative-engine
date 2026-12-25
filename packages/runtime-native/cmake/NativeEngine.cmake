@@ -102,6 +102,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         native_engine_gpu_deferred_destroy=deferred_destroy
         native_engine_gpu_async_only=async_only
         native_engine_gpu_thread_ordering=gpu_thread_ordering
+        native_engine_gpu_borrowed_texture_writes=borrowed_texture_writes
         native_engine_lifetime_deferred_gpu=lifetime_deferred_gpu
         native_engine_gpu_batched_submits=batched_submits
         native_engine_gpu_readback_reuses_staging=readback_reuses_staging)
@@ -110,7 +111,7 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
         # Counts staging allocations and forces one map failure without a seam in GpuResources.
         target_compile_definitions(tn-native-engine-gpu-resources-test PRIVATE TN_TEST_BUFFER_WRAP TN_TEST_MAP_WRAP)
         target_link_options(tn-native-engine-gpu-resources-test PRIVATE
-            "-Wl,--wrap=wgpuDeviceCreateBuffer" "-Wl,--wrap=wgpuBufferMapAsync")
+            "-Wl,--wrap=wgpuDeviceCreateBuffer" "-Wl,--wrap=wgpuQueueWriteTexture" "-Wl,--wrap=wgpuBufferMapAsync")
     endif()
     # A real window, so the ctest runs it under the repository's private Xvfb with SDL's dummy audio.
     add_executable(tn-native-engine-presentation-test EXCLUDE_FROM_ALL tests/native-engine/presentation_test.cpp)

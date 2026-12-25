@@ -222,11 +222,17 @@ private:
         // Completed readback leases wait here, by exact size, until the next read of that size.
         std::mutex stagingMutex;
         std::vector<IdleStaging> idleStaging;
+        // Mapped buffers a borrowed texture write fills on the GPU thread (writeTexture), all of one size.
+        std::vector<WGPUBuffer> mappedUploads;
+        uint64_t mappedUploadSize = 0;
+        size_t mappedUploadsMade = 0;
         ~Shared();
         void collect();
     };
 
     static void release(Record& record);
+    static WGPUBuffer leaseMappedUpload(const std::shared_ptr<Shared>& shared, WGPUInstance instance, WGPUDevice device, uint64_t size);
+    static void remapUpload(const std::shared_ptr<Shared>& shared, WGPUBuffer buffer, uint64_t size);
     static void recycleStaging(const std::shared_ptr<Shared>& shared, WGPUBuffer staging, uint64_t size);
     WGPUBuffer leaseStaging(uint64_t size);
     static void complete(const std::shared_ptr<void>& owner, uint64_t serial);

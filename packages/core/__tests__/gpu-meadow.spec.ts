@@ -148,6 +148,29 @@ describe("MeadowGrass3D", () => {
     expect(dispatched).toEqual([grass.warmupNodes]);
   });
 
+  // The crash itself: 406 declined frames queued 406 frames of culling, and one draw sent them all.
+  it("sends one frame of culling after hundreds of frames the renderer declined", () => {
+    const grass = meadow();
+    const queued: unknown[] = [];
+    const submissions: number[] = [];
+    let busy = false;
+    const raw = renderer(queued);
+    Object.assign(raw.raw as object, { frameGated: () => busy });
+    const frame = () => {
+      grass.process(raw, new PerspectiveCamera());
+      if (busy) return;
+      submissions.push(queued.length);
+      queued.length = 0;
+    };
+    frame();
+    busy = true;
+    for (let at = 0; at < 406; at += 1) frame();
+    busy = false;
+    frame();
+    frame();
+    expect(submissions).toEqual([1, 1, 1]);
+  });
+
   it("stops and lets go of its draws when it leaves the tree", () => {
     const grass = meadow();
     grass.detach();
@@ -227,6 +250,23 @@ describe("LeafFoliage3D", () => {
     expect([frame(), frame()]).toEqual([2, 2]);
     look.sunDirection.set(-0.5, 0.5, 0).normalize();
     expect([frame(), frame()]).toEqual([3, 3]);
+  });
+
+  it("neither culls nor draws the ground shade on a declined frame, and does both on the next", () => {
+    const foliage = new LeafFoliage3D({
+      look: foliageLook(),
+      placements: [{ plant: 0, x: 0, y: 0, z: 0 }],
+    });
+    const dispatched: unknown[] = [];
+    const drawn: unknown[] = [];
+    const gated = renderer(dispatched, drawn);
+    let busy = true;
+    Object.assign(gated.raw as object, { frameGated: () => busy });
+    foliage.process(gated, new PerspectiveCamera());
+    expect([dispatched.length, drawn.length]).toEqual([0, 0]);
+    busy = false;
+    foliage.process(gated, new PerspectiveCamera());
+    expect([dispatched.length, drawn.length]).toEqual([1, 1]);
   });
 
   it("refuses an unknown plant, no plants and a leaf size of nothing", () => {

@@ -1,5 +1,6 @@
 // The renderer: construction, child renderers, GPU joints, draw order, render() and the frame's encode. PRD-840 split renderer.cpp by concern; renderer_internal.h holds what they share.
 #include "engine/renderer/renderer_internal.h"
+#include "engine/renderer/compile_meter.h"
 #include "engine/renderer/shadows/lamp_resolution.h"
 
 namespace tn::engine {
@@ -862,7 +863,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     desc.layout = pipelineLayout;
     desc.compute.module = module;
     WGPU_SET_ENTRY_POINT(desc.compute, "main");
-    gpuCullPipeline_ = pipelineLayout ? wgpuDeviceCreateComputePipeline(device_, &desc) : nullptr;
+    gpuCullPipeline_ = pipelineLayout ? createComputePipelineNow(device_, &desc) : nullptr;
     if (pipelineLayout) wgpuPipelineLayoutRelease(pipelineLayout);
     wgpuShaderModuleRelease(module);
 }

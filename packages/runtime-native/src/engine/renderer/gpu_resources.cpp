@@ -28,6 +28,7 @@ namespace {
 
 constexpr uint32_t kBytesPerPixel = 4;
 
+constexpr size_t kMappedUploads = 3;  // one filled, one in flight, one spare
 // Idle readback leases kept per owner; a readback of another size is a different lease.
 constexpr size_t kMaxIdleStaging = 4;
 constexpr uint64_t kMaxIdleStagingBytes = 8u << 20;
@@ -293,9 +294,37 @@ GpuStatus GpuResources::writeTexture(Handle texture, const void* pixels, uint64_
     const WGPUExtent3D extent = {target->width, target->height, 1};
     if (shared_->thread && borrowed) {
         wgpuTextureAddRef(destination.texture);
-        shared_->thread->post([queue = queue_, destination, layout, extent, pixels, size] {
-            wgpuQueueWriteTexture(queue, &destination, pixels, size, &layout, &extent);
+        shared_->thread->post([shared = std::weak_ptr<Shared>(shared_), instance = instance_, device = device_, queue = queue_,
+                               destination, layout, extent, pixels, size] {
+            // A queue write holds the device lock while it copies: 3 ms for a full-screen page, which the
+            // game thread waited out in its next WebGPU call. Copied into a mapped buffer, only the short
+            // copy command takes the lock.
+            const uint64_t row = (layout.bytesPerRow + 255) & ~uint64_t{255}, padded = row * extent.height;
+            const auto owner = shared.lock();
+            WGPUBuffer staging = owner ? leaseMappedUpload(owner, instance, device, padded) : nullptr;
+            auto* mapped = staging ? static_cast<uint8_t*>(wgpuBufferGetMappedRange(staging, 0, padded)) : nullptr;
+            if (!mapped) {
+                if (staging) wgpuBufferRelease(staging);
+                wgpuQueueWriteTexture(queue, &destination, pixels, size, &layout, &extent);
+                wgpuTextureRelease(destination.texture);
+                return;
+            }
+            const auto* from = static_cast<const uint8_t*>(pixels);
+            if (row == layout.bytesPerRow) std::memcpy(mapped, from, size);
+            else for (uint32_t y = 0; y < extent.height; ++y) std::memcpy(mapped + y * row, from + size_t(y) * layout.bytesPerRow, layout.bytesPerRow);
+            wgpuBufferUnmap(staging);
+            WGPUImageCopyBuffer_Compat source = {};
+            source.buffer = staging;
+            source.layout = layout;
+            source.layout.bytesPerRow = uint32_t(row);
+            WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
+            wgpuCommandEncoderCopyBufferToTexture(encoder, &source, &destination, &extent);
+            WGPUCommandBuffer commands = wgpuCommandEncoderFinish(encoder, nullptr);
+            wgpuCommandEncoderRelease(encoder);
+            wgpuQueueSubmit(queue, 1, &commands);
+            wgpuCommandBufferRelease(commands);
             wgpuTextureRelease(destination.texture);
+            remapUpload(owner, staging, padded);
         });
     } else if (shared_->thread) {
         // Posted with its own copy, like writeBuffer.
@@ -314,6 +343,63 @@ GpuStatus GpuResources::writeTexture(Handle texture, const void* pixels, uint64_
 
 GpuResources::Shared::~Shared() {
     for (const IdleStaging& entry : idleStaging) wgpuBufferRelease(entry.buffer);
+    for (WGPUBuffer buffer : mappedUploads) wgpuBufferRelease(buffer);
+}
+
+static void deliverEvents([[maybe_unused]] WGPUInstance instance, [[maybe_unused]] WGPUDevice device) {
+#if defined(MYSTRAL_WEBGPU_DAWN)
+    wgpuInstanceProcessEvents(instance);
+#else
+    wgpuDevicePoll(device, false, nullptr);
+#endif
+}
+
+/** A mapped buffer of exactly `size`, or null when all are in flight. Runs on the GPU thread. */
+WGPUBuffer GpuResources::leaseMappedUpload(const std::shared_ptr<Shared>& shared, WGPUInstance instance, WGPUDevice device, uint64_t size) {
+    const auto take = [&]() -> WGPUBuffer {
+        std::lock_guard lock(shared->stagingMutex);
+        if (shared->mappedUploadSize != size) {  // the page was resized: a buffer still in flight is dropped as it lands
+            for (WGPUBuffer buffer : shared->mappedUploads) wgpuBufferRelease(buffer);
+            shared->mappedUploads.clear();
+            shared->mappedUploadSize = size;
+            shared->mappedUploadsMade = 0;
+        }
+        if (shared->mappedUploads.empty()) return nullptr;
+        WGPUBuffer buffer = shared->mappedUploads.back();
+        shared->mappedUploads.pop_back();
+        return buffer;
+    };
+    if (WGPUBuffer buffer = take()) return buffer;
+    deliverEvents(instance, device);  // a map that is ready lands here
+    if (WGPUBuffer buffer = take()) return buffer;
+    if (shared->mappedUploadsMade == kMappedUploads) return nullptr;
+    WGPUBufferDescriptor desc = {};
+    desc.size = size;
+    desc.usage = WGPUBufferUsage_MapWrite | WGPUBufferUsage_CopySrc;
+    desc.mappedAtCreation = true;
+    WGPUBuffer buffer = wgpuDeviceCreateBuffer(device, &desc);
+    if (buffer) ++shared->mappedUploadsMade;
+    return buffer;
+}
+
+/** Maps a submitted upload buffer again; it is leased once the graphics card has read it. */
+void GpuResources::remapUpload(const std::shared_ptr<Shared>& shared, WGPUBuffer buffer, uint64_t size) {
+    struct Request { std::weak_ptr<Shared> owner; WGPUBuffer buffer; uint64_t size; };
+    WGPUBufferMapCallbackInfo info = {};
+    info.mode = WGPUCallbackMode_AllowProcessEvents;
+    info.userdata1 = new Request{shared, buffer, size};
+    info.callback = [](WGPUMapAsyncStatus status, WGPUStringView, void* data, void*) {
+        const std::unique_ptr<Request> request(static_cast<Request*>(data));
+        if (const auto owner = request->owner.lock()) {
+            std::lock_guard lock(owner->stagingMutex);
+            if (status == WGPUMapAsyncStatus_Success && owner->mappedUploadSize == request->size) {
+                owner->mappedUploads.push_back(request->buffer);
+                return;
+            }
+        }
+        wgpuBufferRelease(request->buffer);
+    };
+    wgpuBufferMapAsync(buffer, WGPUMapMode_Write, 0, size, info);
 }
 
 WGPUBuffer GpuResources::leaseStaging(uint64_t size) {
@@ -683,15 +769,7 @@ uint64_t GpuResources::submit(WGPUCommandBuffer commands, bool batch_, std::vect
 }
 
 void GpuResources::poll() {
-    post([instance = instance_, device = device_] {
-#if defined(MYSTRAL_WEBGPU_DAWN)
-        (void)device;
-        wgpuInstanceProcessEvents(instance);
-#else
-        (void)instance;
-        wgpuDevicePoll(device, false, nullptr);
-#endif
-    });
+    post([instance = instance_, device = device_] { deliverEvents(instance, device); });
 }
 
 }  // namespace tn::engine

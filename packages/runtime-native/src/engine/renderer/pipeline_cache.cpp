@@ -2,6 +2,7 @@
 #include <chrono>
 #include "pipeline_cache.h"
 #include "attachment_mask.h"
+#include "compile_meter.h"
 
 #include <algorithm>
 #include <bit>
@@ -31,6 +32,7 @@ WGPUShaderModule module(WGPUDevice device, const std::string& code) {
     WGPUShaderModuleWGSLDescriptor_Compat wgsl = {};
     WGPUShaderModuleDescriptor desc = {};
     setupShaderModuleWGSL(&desc, &wgsl, code.c_str());
+    const CompileMeter meter("module");
     return wgpuDeviceCreateShaderModule(device, &desc);
 }
 
@@ -280,7 +282,7 @@ void PipelineCache::poll() {
 }
 
 WGPURenderPipeline PipelineCache::get(const shader::StageModule& vertex, const shader::StageModule* fragment,
-                                      const PipelineTarget& target) {
+                                      const PipelineTarget& target, std::source_location at) {
     poll();
     const bool named = vertex.wgsl.id != 0 && (!fragment || fragment->wgsl.id != 0);
     const IdKey id = idKey(vertex, fragment, target);
@@ -292,7 +294,11 @@ WGPURenderPipeline PipelineCache::get(const shader::StageModule& vertex, const s
         if (named) byId_.emplace(id, found->second);
         return found->second;
     }
-    const auto pipeline = create(vertex, fragment, target);
+    WGPURenderPipeline pipeline = nullptr;
+    {
+        const CompileMeter meter("pipeline", at);
+        pipeline = create(vertex, fragment, target);
+    }
     // PRD-876 Phase 1: `get` is the blocking path a turn pays on the frame it first meets a draw.
     waste::debugAdd(waste::counters().pipelineSyncCreates);
     if (!compiling_.contains(key)) waste::debugAdd(waste::counters().pipelineCompiles);
@@ -353,6 +359,7 @@ std::shared_ptr<PipelineCompilation> PipelineCache::getAsync(const shader::Stage
         if (worker.joinable()) continue;
         worker = std::thread([this] {
             mystral::platform::nameThread("tn-bg-pipe");  // PRD-986: known background work
+            CompileMeter::onWorker() = true;
             for (;;) {
                 std::function<void()> job;
                 {
@@ -367,6 +374,7 @@ std::shared_ptr<PipelineCompilation> PipelineCache::getAsync(const shader::Stage
     }
     pending_.push_back([this, pending, vertex, fragment = fragment ? std::optional(*fragment) : std::nullopt, target] {
         if (pending->ready()) return;  // a draw may have fulfilled this key while it was queued
+        const CompileMeter meter("pipeline");
         try { pending->complete(create(vertex, fragment ? &*fragment : nullptr, target)); }
         catch (const std::exception& error) { pending->complete(nullptr, error.what()); }
         catch (...) { pending->complete(nullptr, "unknown pipeline compilation exception"); }

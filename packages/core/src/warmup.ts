@@ -779,10 +779,25 @@ function censusDelta(
   return Math.max(0, after.counts[key] - before.counts[key]);
 }
 
+/** A native engine makes its pipelines in C++ where no hook sees them: its own cache answers instead. */
+function engineCounted(census: IPipelineCensus | undefined): IPipelineCensus | undefined {
+  const engine = census?.engineCounts;
+  if (census === undefined || engine === undefined) return census;
+  return {
+    ...census,
+    unsupported: false,
+    complete: engine.pending === 0 && engine.failures === 0,
+    // One cache entry for each creation.
+    counts: { ...census.counts, ...engine, uniquePipelines: engine.creations },
+  };
+}
+
 function observePipelineCensus(
-  before: IPipelineCensus | undefined,
-  after: IPipelineCensus | undefined,
+  opening: IPipelineCensus | undefined,
+  ending: IPipelineCensus | undefined,
 ): IWarmUpObservation {
+  const before = engineCounted(opening);
+  const after = engineCounted(ending);
   const status: WarmUpObservationStatus =
     before === undefined || after === undefined || before.unsupported || after.unsupported
       ? "unavailable"
