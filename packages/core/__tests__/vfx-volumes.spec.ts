@@ -1,5 +1,5 @@
 import type { InstancedBufferGeometry, Mesh, PointLight } from "three";
-import { BufferAttribute, PerspectiveCamera, Scene } from "three";
+import { BufferAttribute, Group, PerspectiveCamera, Scene } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { isComputeDriven } from "../src/compute-driven.js";
 import * as vfx from "../src/vfx/index.js";
@@ -383,6 +383,33 @@ describe("volumetric effects outside the view", () => {
     expect(far.front).toEqual(near.front);
     expect(dense(far)).toBeGreaterThan(0.2);
     expect(dense(far)).toBe(dense(near));
+  });
+
+  it("keeps the picture current for a second view when the game asks for it", () => {
+    const seen = keep(vfx.createLavaFlow({ quality: "low" }));
+    const mirrored = keep(vfx.createLavaFlow({ quality: "low" }));
+    mirrored.paintUnseen = true;
+    play(seen, towards, 0, 13);
+    play(mirrored, away, 0, 13);
+    const grid = (effect: Volume) =>
+      Array.from(meshOf(effect).geometry.getAttribute("position").array);
+    expect(grid(mirrored)).toEqual(grid(seen));
+  });
+
+  it("culls with the camera of a rig that turned in this frame", () => {
+    const flow = keep(vfx.createLavaFlow({ quality: "low" }));
+    const rig = new Group();
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    rig.add(camera);
+    rig.position.set(0, 5, 100);
+    rig.rotation.y = Math.PI;
+    rig.updateMatrixWorld(true);
+    play(flow, camera, 0, 5);
+    const position = meshOf(flow).geometry.getAttribute("position") as BufferAttribute;
+    const { version } = position;
+    rig.rotation.y = 0;
+    play(flow, camera, 6, 6);
+    expect(position.version).toBeGreaterThan(version);
   });
 
   it("does not fill the ash field of a flow that nobody sees", () => {

@@ -4896,7 +4896,7 @@
 "situations": [
 "keep a character's feet on the floor",
 "correct visual grounding after an animation update",
-"ground a crowd, horde or army of animated characters without a slow frame"
+"a crowd, horde or army floats, or grounding it makes the frame slow"
 ],
 "source": "node_modules/@threenative/core/src/grounding.ts",
 "summary": "Keep a rendered model's feet on a surface while preserving an auditable override.",
@@ -12317,12 +12317,13 @@
 "aliases": [],
 "constraints": [
 "Make one with its factory, such as `createWoodFire`. The class itself is abstract.",
-"`ctx.add` makes the scene own it, and leaving the scene releases it. Without `ctx`, call `dispose()`."
+"`ctx.add` makes the scene own it, and leaving the scene releases it. Without `ctx`, call `dispose()`.",
+"The loop draws an effect for its own camera. Set `paintUnseen` when a mirror, a water reflection, a minimap or a second camera shows the effect while the player looks away."
 ],
 "example": "const fires: VolumeEffect[] = [createWoodFire(), createLavaFlow()]; for (const fire of fires) fire.extinguish();",
 "importPath": "@threenative/core/vfx",
 "kind": "class",
-"overrides": ["paused, seed"],
+"overrides": ["paused, seed, paintUnseen"],
 "package": "@threenative/core",
 "members": [
 "name: string",
@@ -12334,6 +12335,7 @@
 "warmupNodes: readonly unknown[]",
 "processCadence: string",
 "paused: boolean",
+"paintUnseen: boolean",
 "seed: number",
 "time: number",
 "lit: boolean",

@@ -21,6 +21,8 @@ std::thread::id frameThread;
 std::atomic<int> workerCreates{0}, refusal{0};
 std::atomic<bool> holdWorkers{false};
 }
+// std::thread::hardware_concurrency(): the cache takes its worker count from it, and these tests are written for two.
+extern "C" unsigned __wrap__ZNSt6thread20hardware_concurrencyEv() noexcept { return 4; }
 extern "C" WGPURenderPipeline __real_wgpuDeviceCreateRenderPipeline(WGPUDevice, const WGPURenderPipelineDescriptor*);
 extern "C" WGPURenderPipeline __wrap_wgpuDeviceCreateRenderPipeline(WGPUDevice device, const WGPURenderPipelineDescriptor* desc) {
     if (std::this_thread::get_id() != frameThread) {
