@@ -1,5 +1,5 @@
 import "../../../test-support/project-init.js";
-import { DirectionalLight, Texture } from "three";
+import { DirectionalLight, Object3D, Texture } from "three";
 import { describe, expect, it } from "vitest";
 import { defineGame } from "../src/game.js";
 import { VirtualShadowNode } from "../src/render/virtual-shadow.js";
@@ -423,6 +423,13 @@ it.each(["unused", "used", "late"] as const)(
         return;
       }
       if (mode === "late") {
+        // The cover looks for its shadow on every frame of a load: it asks the shadow nodes, not the whole world.
+        let visits = 0;
+        const box = new Object3D();
+        Object.defineProperty(box, "castShadow", { get: () => ((visits += 1), false) });
+        ctx.add(box);
+        await pump(12.5);
+        expect(visits).toBe(0);
         expect(ctx.startup.phase).toBe("collapsing");
         expect(shadow.stats.frame).toBe(0);
         consumed = true;

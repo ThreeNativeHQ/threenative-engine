@@ -49,7 +49,7 @@ import { describeSceneShape, formatSceneWarning, sceneWarning } from "./profilin
 import { installSpanProbes } from "./profiling/span-probes.js";
 import { formatProjectionWindow } from "./projection-marker.js";
 import { RenderPassBudget } from "./render-pass-budget.js";
-import type { VirtualShadowNode } from "./render/virtual-shadow.js";
+import { virtualShadowNodes } from "./render/virtual-shadow-nodes.js";
 import { resolvePlatformResolutionFloor } from "./renderer-config.js";
 import { rendererFrameGateSkips, rendererWorldPresented } from "./renderer.js";
 import { RESOLUTION_SCALER, ResolutionScaler } from "./resolution-scaler.js";
@@ -386,16 +386,15 @@ export function startFrameLoop<TState extends object, TPhysics>(
       if (!startup.projectionSettled) {
         for (const node of startupShadows) node.startupCovered = false;
         startupShadows.clear();
-        threeScene.traverseVisible((object) => {
-          if (!object.castShadow || !object.visible) return;
-          // A type flag, not instanceof: a value import would pull the shadow nodes into every
-          // native bundle, where the engine binds none of them.
-          const node = Reflect.get(object, "shadow")?.shadowNode as VirtualShadowNode | undefined;
-          if (node?.isVirtualShadowNode === true) {
-            startupShadows.add(node);
-            node.startupCovered = startupCoverActive();
-          }
-        });
+        for (const node of virtualShadowNodes) {
+          const { light } = node;
+          if (!light.castShadow || Reflect.get(light, "shadow")?.shadowNode !== node) continue;
+          let top: typeof light.parent = light;
+          while (top?.visible && top !== threeScene) top = top.parent;
+          if (top !== threeScene || !threeScene.visible) continue;
+          startupShadows.add(node);
+          node.startupCovered = startupCoverActive();
+        }
       }
       renderPassBudget?.beginFrame();
       // Runs on web as well as native, so the two stay one behaviour rather than diverging into
