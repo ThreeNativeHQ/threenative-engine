@@ -1631,6 +1631,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     job.gpuCullFrustumCount = 1;
     job.staticVsmPasses = 0; job.dispatchVsmCull = false; job.vsmPageDispatches.clear();
     std::vector<Planned>& plan = job.plan;
+    std::vector<const DrawItem*> deferredDraws;  // no pipeline yet: they draw nothing now, but their textures load
     std::vector<Planned>& velocityPlan = job.velocityPlan;
     plan.reserve(opaque.size());
     job.deformationUpserts.reserve(opaque.size());
@@ -2087,7 +2088,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             bool deferred = false;
             pipeline = deferUncompiled_ ? pipelines_->getOrDefer(program.vertex, mainFragment, target, deferred)
                                         : pipelines_->get(program.vertex, mainFragment, target);
-            if (deferred) { incompleteInputs = true; continue; }
+            if (deferred) { incompleteInputs = true; deferredDraws.push_back(&item); continue; }
             if (!pipeline) throw std::runtime_error("TN_NATIVE_PIPELINE_REFUSED: material program");
             if (cache) { cache->targetKey = targetKey; cache->pipeline = pipeline; cache->prepass = equalDraw; cache->prepassPipeline = nullptr; }
         }
@@ -2100,7 +2101,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 const shader::StageModule* depthFragment = prepassFragment(program);
                 prepassPipeline = deferUncompiled_ ? pipelines_->getOrDefer(program.vertex, depthFragment, depthOnly, deferred)
                                                    : pipelines_->get(program.vertex, depthFragment, depthOnly);
-                if (deferred) { incompleteInputs = true; continue; }  // Equal needs its prepass
+                if (deferred) { incompleteInputs = true; deferredDraws.push_back(&item); continue; }  // Equal needs its prepass
                 if (!prepassPipeline) throw std::runtime_error("TN_NATIVE_PIPELINE_REFUSED: masked depth prepass");
                 if (cache) cache->prepassPipeline = prepassPipeline;
             }
@@ -5434,18 +5435,20 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
     };
 
     // Refresh every view before selecting groups: a later upload invalidates groups of earlier draws.
-    for (const Planned& p : plan) {
-        if (p.item->normalMap) materialTexture(*p.item->normalMap, !compilation, true);
-        for (const Texture* texture : p.item->pbrMaps) if (texture) materialTexture(*texture, !compilation);
-        if (p.item->map) {
-            if (p.item->background) backgroundCube(*p.item->map);
-            else materialTexture(*p.item->map, !compilation, false, maskedMap(*p.item));
+    const auto loadTextures = [&](const DrawItem& item) {
+        if (item.normalMap) materialTexture(*item.normalMap, !compilation, true);
+        for (const Texture* texture : item.pbrMaps) if (texture) materialTexture(*texture, !compilation);
+        if (item.map) {
+            if (item.background) backgroundCube(*item.map);
+            else materialTexture(*item.map, !compilation, false, maskedMap(item));
         }
-        if (p.item->envMap) environment(*p.item->envMap);
-        if (p.item->pmremMap) environment(*p.item->pmremMap);
-        if (p.item->nodeTextures)
-            for (const auto& [label, texture] : *p.item->nodeTextures) if (texture) materialTexture(*texture);
-    }
+        if (item.envMap) environment(*item.envMap);
+        if (item.pmremMap) environment(*item.pmremMap);
+        if (item.nodeTextures)
+            for (const auto& [label, texture] : *item.nodeTextures) if (texture) materialTexture(*texture);
+    };
+    for (const Planned& p : plan) loadTextures(*p.item);
+    for (const DrawItem* item : deferredDraws) if (item->instanceCount != 0) loadTextures(*item);
     // The post graph's textures are read after the plan; a render target's view that moves there would drop
     // the groups chosen below, so it moves here. A shadow draw's vertex group follows for the same reason.
     for (size_t i = 0; i < postTextureNodes_.size(); ++i) {

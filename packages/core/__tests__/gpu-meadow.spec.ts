@@ -1,9 +1,11 @@
 import {
   type BufferGeometry,
+  Group,
   type Material,
   Mesh,
   PerspectiveCamera,
   PlaneGeometry,
+  Scene,
   Vector3,
 } from "three";
 import { vec3 } from "three/tsl";
@@ -114,6 +116,61 @@ describe("MeadowGrass3D", () => {
     expect(() => meadow().attachRenderer(renderer([], [], "webgl2"))).toThrow("needs WebGPU");
   });
 
+  // Nothing submits the culling of a scene that is not drawn. Behind a menu it piled up, and the
+  // first frame after it sent hundreds of frames of culling at once: 20 s on an Intel HD 620.
+  it("asks for no work while the scene or a group above it is hidden", () => {
+    const grass = meadow();
+    const group = new Group().add(grass);
+    const scene = new Scene().add(group);
+    const dispatched: unknown[] = [];
+    const frame = () => grass.process(renderer(dispatched), new PerspectiveCamera());
+    for (const above of [scene, group, grass]) {
+      above.visible = false;
+      frame();
+      expect(dispatched).toEqual([]);
+      above.visible = true;
+    }
+    frame();
+    expect(dispatched).toEqual([grass.warmupNodes]);
+  });
+
+  // The Wasm engine keeps kernels until the next draw, and declines draws while the GPU is behind.
+  it("asks for no work on a frame the renderer will not draw", () => {
+    const grass = meadow();
+    const dispatched: unknown[] = [];
+    const gated = renderer(dispatched);
+    let busy = true;
+    Object.assign(gated.raw as object, { frameGated: () => busy });
+    grass.process(gated, new PerspectiveCamera());
+    expect(dispatched).toEqual([]);
+    busy = false;
+    grass.process(gated, new PerspectiveCamera());
+    expect(dispatched).toEqual([grass.warmupNodes]);
+  });
+
+  // The crash itself: 406 declined frames queued 406 frames of culling, and one draw sent them all.
+  it("sends one frame of culling after hundreds of frames the renderer declined", () => {
+    const grass = meadow();
+    const queued: unknown[] = [];
+    const submissions: number[] = [];
+    let busy = false;
+    const raw = renderer(queued);
+    Object.assign(raw.raw as object, { frameGated: () => busy });
+    const frame = () => {
+      grass.process(raw, new PerspectiveCamera());
+      if (busy) return;
+      submissions.push(queued.length);
+      queued.length = 0;
+    };
+    frame();
+    busy = true;
+    for (let at = 0; at < 406; at += 1) frame();
+    busy = false;
+    frame();
+    frame();
+    expect(submissions).toEqual([1, 1, 1]);
+  });
+
   it("stops and lets go of its draws when it leaves the tree", () => {
     const grass = meadow();
     grass.detach();
@@ -193,6 +250,23 @@ describe("LeafFoliage3D", () => {
     expect([frame(), frame()]).toEqual([2, 2]);
     look.sunDirection.set(-0.5, 0.5, 0).normalize();
     expect([frame(), frame()]).toEqual([3, 3]);
+  });
+
+  it("neither culls nor draws the ground shade on a declined frame, and does both on the next", () => {
+    const foliage = new LeafFoliage3D({
+      look: foliageLook(),
+      placements: [{ plant: 0, x: 0, y: 0, z: 0 }],
+    });
+    const dispatched: unknown[] = [];
+    const drawn: unknown[] = [];
+    const gated = renderer(dispatched, drawn);
+    let busy = true;
+    Object.assign(gated.raw as object, { frameGated: () => busy });
+    foliage.process(gated, new PerspectiveCamera());
+    expect([dispatched.length, drawn.length]).toEqual([0, 0]);
+    busy = false;
+    foliage.process(gated, new PerspectiveCamera());
+    expect([dispatched.length, drawn.length]).toEqual([1, 1]);
   });
 
   it("refuses an unknown plant, no plants and a leaf size of nothing", () => {

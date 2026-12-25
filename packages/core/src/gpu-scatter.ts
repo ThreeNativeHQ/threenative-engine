@@ -26,7 +26,7 @@ import {
 } from "three/tsl";
 import { IndirectStorageBufferAttribute, StorageBufferAttribute } from "three/webgpu";
 import type { IComputeDriven } from "./compute-driven.js";
-import type { IRendererLike } from "./renderer.js";
+import { type IRendererLike, hasHiddenAncestor } from "./renderer.js";
 import { DRAW_ARGS_WORDS, type Kernel, nodes } from "./world-gpu-types.js";
 import { localClip, localPoint } from "./world-root-frame.js";
 
@@ -161,7 +161,9 @@ export abstract class GpuScatter extends Group implements IComputeDriven {
     _view?: undefined,
     simulatedSeconds?: number,
   ): void {
-    if (camera === undefined || this.#released || !this.visible) return;
+    if (camera === undefined || this.#released || !this.visible || hasHiddenAncestor(this)) return;
+    // The kernels answer for one drawn frame. On a frame that is not drawn they would only pile up.
+    if ((renderer.raw as { frameGated?(): boolean }).frameGated?.() === true) return;
     localClip(this.#clip.value, camera, this.matrixWorld);
     localPoint(eye.setFromMatrixPosition(camera.matrixWorld), this.matrixWorld);
     const seconds = this.clock ?? simulatedSeconds ?? performance.now() / 1000;

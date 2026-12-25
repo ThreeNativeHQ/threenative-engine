@@ -859,8 +859,10 @@ void pumpUiOverlay() {
 #endif
     // Handing the page's frames to the game's own message queue. JavaScript may only be touched
     // from this thread, so this is the one crossing and the queue is the only thing it needs.
+    // The hit regions are the host's own and take effect here: a pump inside a long turn of the game's
+    // script (the player's uiPointer) routes the next press by the screen the page shows now.
     while (char* frame = tn_ui_overlay_take()) {
-        queueUiMessage(std::string(frame));
+        if (std::string text(frame); !applyUiHitRegionsFrame(text)) queueUiMessage(std::move(text));
         tn_ui_overlay_free(frame);
     }
 }

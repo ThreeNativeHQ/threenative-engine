@@ -1,5 +1,6 @@
 // The renderer: material textures, samplers, bundles and the PMREM environment bake. PRD-840 split renderer.cpp by concern; renderer_internal.h holds what they share.
 #include "engine/renderer/renderer_internal.h"
+#include "engine/renderer/compile_meter.h"
 
 namespace tn::engine {
 
@@ -1241,7 +1242,7 @@ void Renderer::buildEnvironmentPipelines() {
         desc.multisample.count = 1;
         desc.multisample.mask = 0xffffffffu;
         desc.fragment = &fragmentState;
-        WGPURenderPipeline created = wgpuDeviceCreateRenderPipeline(device_, &desc);
+        WGPURenderPipeline created = createRenderPipelineNow(device_, &desc);
         wgpuShaderModuleRelease(module);
         return created;
     };

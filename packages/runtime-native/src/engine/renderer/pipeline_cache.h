@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <atomic>
 #include <memory>
+#include <source_location>
 #ifndef __EMSCRIPTEN__
 #include <condition_variable>  // TN_WORKER_ONLY: the compile workers park between jobs
 #include <deque>
@@ -162,7 +163,8 @@ public:
     PipelineCache& operator=(const PipelineCache&) = delete;
 
     /** `fragment` null builds a depth-only pipeline. Returns null when the device refuses it. */
-    WGPURenderPipeline get(const shader::StageModule& vertex, const shader::StageModule* fragment, const PipelineTarget& target);
+    WGPURenderPipeline get(const shader::StageModule& vertex, const shader::StageModule* fragment, const PipelineTarget& target,
+        std::source_location at = std::source_location::current());
 
     /** Missing keys compile on the native compile workers, or through WebGPU's browser async entry. */
     std::shared_ptr<PipelineCompilation> getAsync(const shader::StageModule& vertex,
@@ -186,6 +188,8 @@ public:
     uint64_t shaderModules() const { return shaderModules_; }
     /** Async compiles not adopted yet. It polls first, so a compile that landed no longer counts. */
     size_t pending() { poll(); return compiling_.size(); }
+    /** Pipelines the device refused off the queue. */
+    size_t refused() const { return refused_.size(); }
 
 private:
     /** The same pipeline by the ids of its stages' texts: a lookup that copies and hashes no WGSL. */

@@ -1,4 +1,5 @@
 #include "engine/renderer/frame_gpu_timer.h"
+#include "engine/renderer/compile_meter.h"
 #include "traa.h"
 #include "engine/renderer/gpu_resources.h"
 #include "engine/renderer/pipeline_cache.h"
@@ -463,7 +464,7 @@ TraaPass::TraaPass(WGPUDevice device, WGPUQueue queue, TraaOptions options)
     pipeline.vertex.module = module; WGPU_SET_ENTRY_POINT(pipeline.vertex, "vs");
     pipeline.fragment = &fragment; pipeline.primitive.topology = WGPUPrimitiveTopology_TriangleList;
     pipeline.multisample.count = 1; pipeline.multisample.mask = 0xffffffffu;
-    pipeline_ = wgpuDeviceCreateRenderPipeline(device_, &pipeline);
+    pipeline_ = createRenderPipelineNow(device_, &pipeline);
     wgpuShaderModuleRelease(module);
     if (!pipeline_) throw std::runtime_error("TN_TRAA_PIPELINE_REFUSED");
     buffer.size = 384 + 16;  // six matrices and the frame size, padded to the next 16 bytes
@@ -478,7 +479,7 @@ TraaPass::TraaPass(WGPUDevice device, WGPUQueue queue, TraaOptions options)
     fillPipeline.vertex.module = fillModule; WGPU_SET_ENTRY_POINT(fillPipeline.vertex, "vs");
     fillPipeline.fragment = &fillFragment; fillPipeline.primitive.topology = WGPUPrimitiveTopology_TriangleList;
     fillPipeline.multisample.count = 1; fillPipeline.multisample.mask = 0xffffffffu;
-    fillPipeline_ = wgpuDeviceCreateRenderPipeline(device_, &fillPipeline);
+    fillPipeline_ = createRenderPipelineNow(device_, &fillPipeline);
     wgpuShaderModuleRelease(fillModule);
     if (!fillPipeline_) throw std::runtime_error("TN_TRAA_PIPELINE_REFUSED: camera velocity");
 }

@@ -6,6 +6,10 @@
 #include <iostream>
 #include <thread>
 
+#if defined(MYSTRAL_JS_V8)
+#include <v8.h>
+#endif
+
 namespace {
 
 bool checkBridgePropertySemantics(mystral::js::Engine& engine) {
@@ -246,7 +250,39 @@ bool checkConsumedWakeReleasesWait(mystral::js::Engine& engine) {
     return !rescued.load();
 }
 
+#if defined(MYSTRAL_JS_V8)
+// V8 marks the heap in foreground tasks that each post the next one. A pump that ran until the queue was empty did
+// all of it in one frame: 10 to 13 ms every few seconds in a game with a 120 MB heap.
+bool checkHeapMarkingSpreadsOverPumps(mystral::js::Engine& engine) {
+    if (!engine.evalScript(
+            "globalThis.__tnHeap = Array.from({ length: 1500000 }, (_, i) => ({ i, next: { i } }));",
+            "js-engine-marking-setup.js"))
+        return false;
+    engine.gc();
+    static bool finished = false;  // the callback stays with the isolate
+    const auto start = engine.newFunction(
+        "startMarking", [](void*, const std::vector<mystral::js::JSValueHandle>&) {
+            v8::Isolate* isolate = v8::Isolate::GetCurrent();
+            isolate->AddGCPrologueCallback(
+                [](v8::Isolate*, v8::GCType, v8::GCCallbackFlags, void* data) { *static_cast<bool*>(data) = true; },
+                &finished, v8::kGCTypeMarkSweepCompact);
+            isolate->MemoryPressureNotification(v8::MemoryPressureLevel::kModerate);  // starts the marking
+            return mystral::js::JSValueHandle{};
+        });
+    engine.freeHandle(engine.call(start, engine.newUndefined(), {}));
+    int pumps = 0;
+    for (; !finished && pumps < 10000; ++pumps) engine.processMicrotasks();
+    std::cout << "js-engine-contract: heap marked in " << pumps << " pumps" << std::endl;
+    engine.evalScript("delete globalThis.__tnHeap;", "js-engine-marking-cleanup.js");
+    return finished && pumps > 5;
+}
+#endif
+
 int main() {
+    // Without helper threads all marking runs in the foreground tasks, so the number of pumps does not depend on them.
+#if defined(MYSTRAL_JS_V8)
+    v8::V8::SetFlagsFromString("--no-concurrent-marking");
+#endif
     struct EngineCase {
         mystral::js::EngineType type;
         const char* name;
@@ -293,6 +329,12 @@ int main() {
                       << " a wake consumed before the wait stranded the wait" << std::endl;
             return EXIT_FAILURE;
         }
+#if defined(MYSTRAL_JS_V8)
+        if (engineCase.type == mystral::js::EngineType::V8 && !checkHeapMarkingSpreadsOverPumps(*engine)) {
+            std::cerr << "js-engine-contract: V8 marked the whole heap in one pump" << std::endl;
+            return EXIT_FAILURE;
+        }
+#endif
         std::cout << "js-engine-contract: engine=" << engineCase.name
                   << " property=own-data global=assignment";
         if (engineCase.checkIsolatedMicrotasks) {

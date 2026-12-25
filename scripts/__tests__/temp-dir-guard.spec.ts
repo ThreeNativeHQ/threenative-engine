@@ -95,6 +95,14 @@ const allowedProductionCreators = new Map<string, string>([
     "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
   ],
   [
+    "packages/runtime-native/tests/native-engine/player-late-pipelines.mjs",
+    "the process exit handler removes the bundled game's private directory",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-ui-rate.mjs",
+    "the process exit handler removes the test page's private directory",
+  ],
+  [
     "packages/runtime-native/tests/native-engine/player-ui-latency.mjs",
     "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
   ],
