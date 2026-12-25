@@ -5,7 +5,6 @@
 
 #include "bindings_commands.h"
 #include "bindings_presentation.h"
-#include "bindings_resources.h"
 #include "mystral/webgpu/bindings.h"
 #include "mystral/webgpu_compat.h"
 
@@ -872,8 +871,6 @@ static bool replayFrameRecords(BindingsState* state, const uint8_t* data, size_t
                     state->profiling.androidJsNativeProfile.submits += 1;
 #endif
                     replaySubmits += 1;
-                    if (hasUnstartedQueueWait(state))
-                        startQueueWaits(state, state->profiling.frameOpStreamDrainedOps - declaredOps + seen);
                     for (const auto& [id, commandBuffer] : submittedCommandBuffers) {
                         wgpuCommandBufferRelease(commandBuffer);
                         commandBuffers.erase(id);
@@ -1220,7 +1217,7 @@ static bool replayCompiledFramePacket(BindingsState* state, const uint8_t* data,
     return false;
 }
 
-static bool replayFramePacket(BindingsState* state, js::JSValueHandle frame) {
+bool replayPackedFrameOpStream(BindingsState* state, js::JSValueHandle frame) {
     size_t bytes = 0;
     const auto* data = static_cast<const uint8_t*>(state->engine->getArrayBufferData(frame, &bytes));
     if (!data || bytes < kFrameOpStreamHeaderBytes) { state->engine->throwException("frame op stream: truncated header"); return false; }
@@ -1234,19 +1231,6 @@ static bool replayFramePacket(BindingsState* state, js::JSValueHandle frame) {
     state->framePlan.invalidate();
     return replayFrameRecords(state, data, declaredBytes, declaredOps, version,
                               kFrameOpStreamHeaderBytes, nullptr, 0, nullptr);
-}
-
-bool replayPackedFrameOpStream(BindingsState* state, js::JSValueHandle frame) {
-    const auto recorder = state->profiling.frameOpStreamDrain;
-    if (!recorder.ptr || !hasUnstartedQueueWait(state)) return replayFramePacket(state, frame);
-    {
-        js::JSValueGuard drained(*state->engine, state->engine->getProperty(recorder, "drainedOps"));
-        state->profiling.frameOpStreamDrainedOps = static_cast<uint64_t>(state->engine->toNumber(drained.get()));
-    }
-    const bool replayed = replayFramePacket(state, frame);
-    // Also after a refused packet: its work will not come, and a wait must not hold the game for it.
-    startQueueWaits(state, state->profiling.frameOpStreamDrainedOps);
-    return replayed;
 }
 
 bool flushRecordedFrameOps(BindingsState* state) {

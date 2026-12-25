@@ -180,29 +180,6 @@ static void onBufferMapped(WGPUBufferMapAsyncStatus status, void* userdata) {
 }
 #endif
 
-// A work-done signal is recorded the same way: it never enters JavaScript and never blocks the game thread.
-static void completeQueueWait(void* userdata, WGPUQueueWorkDoneStatus status) {
-    const bool done = status == WGPUQueueWorkDoneStatus_Success;
-    const std::string error = done ? std::string()
-        : "GPUQueue.onSubmittedWorkDone failed with native status " + std::to_string(static_cast<int>(status));
-    completeBufferMap(takeBufferMapRequest(userdata),
-        done ? WGPUBufferMapAsyncStatus_Success_Compat : WGPUBufferMapAsyncStatus_Unknown_Compat,
-        error.data(), error.size());
-}
-#if defined(MYSTRAL_WEBGPU_DAWN)
-static void onQueueWorkDone(WGPUQueueWorkDoneStatus status, WGPUStringView, void* userdata1, void*) {
-    completeQueueWait(userdata1, status);
-}
-#elif defined(MYSTRAL_WEBGPU_WGPU_MODERN)
-static void onQueueWorkDone(WGPUQueueWorkDoneStatus status, void* userdata1, void*) {
-    completeQueueWait(userdata1, status);
-}
-#else
-static void onQueueWorkDone(WGPUQueueWorkDoneStatus status, void* userdata) {
-    completeQueueWait(userdata, status);
-}
-#endif
-
 static js::JSValueHandle bufferMapSettler(BindingsState* state) {
     return state->engine->getGlobalProperty("__tnBufferMapSettle");
 }
@@ -300,76 +277,8 @@ void startDeferredBufferMaps(BindingsState* state) {
     for (const auto& request : requests) startBufferMapRequest(request);
 }
 
-bool hasUnstartedQueueWait(const BindingsState* state) {
-    const auto& waits = state->asyncBufferMaps.queueWaits;
-    return !waits.empty() && !waits.back()->started;
-}
-
-void startQueueWaits(BindingsState* state, uint64_t replayedOps) {
-    for (const auto& request : state->asyncBufferMaps.queueWaits) {
-        if (request->started) continue;
-        if (request->afterOps > replayedOps) return;
-        request->started = true;
-        auto* holder = new std::shared_ptr<BufferMapRequest>(request);
-#if WGPU_USES_CALLBACK_INFO_PATTERN
-        WGPUQueueWorkDoneCallbackInfo info = {};
-        info.mode = WGPUCallbackMode_AllowSpontaneous;
-        info.callback = onQueueWorkDone;
-        info.userdata1 = holder;
-        (void)wgpuQueueOnSubmittedWorkDone(state->queue, info);
-#else
-        wgpuQueueOnSubmittedWorkDone(state->queue, onQueueWorkDone, holder);
-#endif
-    }
-}
-
-js::JSValueHandle queueWorkDonePromise(BindingsState* state) {
-    auto& maps = state->asyncBufferMaps;
-    if (maps.stopping)
-        return state->engine->evalScriptWithResult(
-            "Promise.reject(new Error('GPUQueue.onSubmittedWorkDone cancelled'))", "onSubmittedWorkDone-stopping");
-    auto request = std::make_shared<BufferMapRequest>();
-    request->requestId = maps.nextRequestId++;
-    auto promise = pendingBufferMapPromise(state, request->requestId);
-    if (!promise.ptr || state->engine->hasException()) return promise;
-    uint64_t replayedOps = 0;
-    if (const auto recorder = state->profiling.frameOpStreamDrain; recorder.ptr) {
-        const auto read = [&](const char* name) {
-            js::JSValueGuard value(*state->engine, state->engine->getProperty(recorder, name));
-            return static_cast<uint64_t>(state->engine->toNumber(value.get()));
-        };
-        request->afterOps = read("queuedOps");
-        replayedOps = read("drainedOps");
-    }
-    maps.queueWaits.push_back(std::move(request));
-    startQueueWaits(state, replayedOps);
-    return promise;
-}
-
-static void drainQueueWaits(BindingsState* state) {
-    auto& waits = state->asyncBufferMaps.queueWaits;
-    if (waits.empty()) return;
-    // Asked for outside a frame: no end of frame replays the submitted work, so it goes now.
-    if (hasUnstartedQueueWait(state) && !flushRecordedFrameOps(state)) return;
-    js::JSValueGuard settle(*state->engine, bufferMapSettler(state));
-    if (!settle || !state->engine->isFunction(settle.get())) return;
-    pollBufferMapCallbacks(state);
-    // In request order: a wait that is done stays behind an earlier one that is not.
-    std::vector<std::shared_ptr<BufferMapRequest>> completed;
-    while (!waits.empty()) {
-        std::lock_guard<std::mutex> lock(waits.front()->waitMutex);
-        if (!waits.front()->completed) break;
-        completed.push_back(waits.front());
-        waits.pop_front();
-    }
-    for (const auto& request : completed)
-        settleBufferMapPromise(state, settle.get(), request,
-            request->status == WGPUBufferMapAsyncStatus_Success_Compat, request->errorMessage);
-}
-
 void drainAsyncBufferMaps(BindingsState* state) {
     if (state == nullptr || state->engine == nullptr) return;
-    drainQueueWaits(state);
     {
         std::lock_guard<std::mutex> lock(state->asyncBufferMaps.mutex);
         if (state->asyncBufferMaps.pending.empty()) return;
@@ -427,10 +336,6 @@ void shutdownAsyncBufferMaps(BindingsState* state) {
         state->asyncBufferMaps.pending.clear();
     }
     rejectBufferMapRequests(state, pending, "Buffer map cancelled during shutdown");
-    const std::vector<std::shared_ptr<BufferMapRequest>> waits(
-        state->asyncBufferMaps.queueWaits.begin(), state->asyncBufferMaps.queueWaits.end());
-    state->asyncBufferMaps.queueWaits.clear();
-    rejectBufferMapRequests(state, waits, "GPUQueue.onSubmittedWorkDone cancelled during shutdown");
     for (const auto& request : pending) {
         auto buffer = state->registries.bufferRegistry.find(request->bufferId);
         if (buffer != state->registries.bufferRegistry.end()) {

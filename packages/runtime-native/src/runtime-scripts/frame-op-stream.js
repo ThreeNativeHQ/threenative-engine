@@ -84,9 +84,6 @@
   let arenaWords = new Uint32Array(storage);
   let cursor = headerBytes;
   let opCount = 0;
-  // Operations handed to the host since the recorder began, and how many stood recorded after the last submit.
-  let drainedOps = 0;
-  let submittedOps = 0;
   // Resource ids are assigned once, at creation, and never reused. Encoder, pass and command
   // buffer ids are per-*frame*: they restart every frame so a frame's records are the same bytes
   // as the last frame's whenever nothing moved, which is what makes a retained plan worth having.
@@ -948,7 +945,6 @@
       reusable(OP_SUBMIT, a.length, submitted[0] ?? 0, submitted[1] ?? 0, submitted[2] ?? 0, submitted[3] ?? 0)
     ) {
       reuseRecord(-submitted.length);
-      submittedOps = drainedOps + opCount;
       return;
     }
     emit(OP_SUBMIT,
@@ -957,7 +953,6 @@
         for (const b of a) u32(commandBufferId(b));
       },
       -a.length);
-    submittedOps = drainedOps + opCount;
   };
   // ---- compiled frame plans ------------------------------------------------------------------
   // The bytes this frame has to send, as one packet. Everything below runs only in plan mode; the
@@ -1280,7 +1275,6 @@
       if (frameScopedIds && !partial) finishFrame(0);
       return null;
     }
-    drainedOps += ops;
     hostEpoch = planEpoch;
     if (planMode) {
       if (partial) {
@@ -1402,11 +1396,5 @@
     return frame;
   };
   Object.defineProperty(drain, "pendingOps", { get: () => opCount > 0 });
-  Object.defineProperty(drain, "drainedOps", { get: () => drainedOps });
-  // How far the queue runs for a wait asked now. An encoder that is still open is not on the queue, so the wait
-  // stops at the last submit and does not hold for it.
-  Object.defineProperty(drain, "queuedOps", {
-    get: () => (openObjects === 0 ? drainedOps + opCount : submittedOps),
-  });
   return drain;
 };
