@@ -16,10 +16,16 @@
 #include <chrono>
 #include <utility>
 
-#if defined(MYSTRAL_JS_JSC) && defined(__APPLE__)
+// Apple builds this file as Objective-C++. The JSC engine test also compiles it as C++ on Linux
+// against javascriptcoregtk-4.1, which has the same C API, so only NSLog stays Apple-only.
+#if defined(MYSTRAL_JS_JSC)
 
+#if defined(__APPLE__)
 #import <Foundation/Foundation.h>
 #import <JavaScriptCore/JavaScriptCore.h>
+#else
+#include <JavaScriptCore/JavaScript.h>
+#endif
 
 namespace mystral {
 namespace js {
@@ -865,15 +871,32 @@ public:
     // Private Data
     // ========================================================================
 
+    // Every newObject() is of ordinaryObjectClass_, so its pointer lives in the object's own
+    // private slot and dies with it (X086). Only receivers of another class stay in
+    // privateDataMap_: arrays, functions and objects that the game made. JSC has no private slot
+    // for those, so their entries live until shutdown and keep the address-reuse risk.
     void setPrivateData(JSValueHandle obj, void* data) override {
-        // JSC doesn't have a direct "set private data" - we'd need to use a weak map
-        // or create a custom class. For now, use a property with a special name.
-        // A better approach would be to use JSObjectSetPrivate with a custom class.
-        privateDataMap_[(JSObjectRef)obj.ptr] = data;
+        JSObjectRef object = (JSObjectRef)obj.ptr;
+        if (!object || !JSValueIsObject(context_, object)) return;
+        if (ordinaryObjectClass_ &&
+            JSValueIsObjectOfClass(context_, object, ordinaryObjectClass_) &&
+            JSObjectSetPrivate(object, data)) {
+            return;
+        }
+        privateDataMap_[object] = data;
     }
 
     void* getPrivateData(JSValueHandle obj) override {
-        auto it = privateDataMap_.find((JSObjectRef)obj.ptr);
+        return privateDataOf((JSValueRef)obj.ptr);
+    }
+
+    void* privateDataOf(JSValueRef value) {
+        if (!value || !JSValueIsObject(context_, value)) return nullptr;
+        JSObjectRef object = (JSObjectRef)value;
+        if (ordinaryObjectClass_ && JSValueIsObjectOfClass(context_, object, ordinaryObjectClass_)) {
+            return JSObjectGetPrivate(object);
+        }
+        auto it = privateDataMap_.find(object);
         return it != privateDataMap_.end() ? it->second : nullptr;
     }
 
@@ -1091,7 +1114,9 @@ private:
                 }
                 const std::string output = message.str();
                 std::cout << output << std::endl;
+#if defined(__APPLE__)
                 NSLog(@"%s", output.c_str());
+#endif
                 return JSValueHandle{(void*)JSValueMakeUndefined(context), ctx};
             });
         };
@@ -1171,13 +1196,7 @@ private:
         // reports the missing receiver.
         JSValueHandle result;
         if (callbackData->method) {
-            void* receiverPrivate = nullptr;
-            if (thisObject && JSValueIsObject(ctx, thisObject)) {
-                const auto it = callbackData->engine->privateDataMap_.find(thisObject);
-                if (it != callbackData->engine->privateDataMap_.end()) {
-                    receiverPrivate = it->second;
-                }
-            }
+            void* receiverPrivate = callbackData->engine->privateDataOf(thisObject);
             result = (*callbackData->method)(*callbackData->engine, receiverPrivate, args);
         } else {
             result = callbackData->callback((void*)ctx, args);
@@ -1234,4 +1253,4 @@ std::unique_ptr<Engine> createJSCEngine() {
 }  // namespace js
 }  // namespace mystral
 
-#endif  // MYSTRAL_JS_JSC && __APPLE__
+#endif  // MYSTRAL_JS_JSC

@@ -2640,6 +2640,23 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
     add_executable(threenative-js-engine-contract-test EXCLUDE_FROM_ALL
         tests/js_engine_contract_test.cpp)
     target_link_libraries(threenative-js-engine-contract-test PRIVATE mystral-runtime)
+    # The JSC engine ships on iOS only, but javascriptcoregtk-4.1 has the same C API, so on Linux
+    # the contract test also compiles the real jsc_engine.mm as C++ and runs every check on it.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        find_package(PkgConfig QUIET)
+        if(PkgConfig_FOUND)
+            pkg_check_modules(TN_JSC_GTK QUIET IMPORTED_TARGET javascriptcoregtk-4.1)
+        endif()
+        if(TN_JSC_GTK_FOUND)
+            target_sources(threenative-js-engine-contract-test PRIVATE src/js/jsc_engine.mm)
+            set_source_files_properties(src/js/jsc_engine.mm PROPERTIES LANGUAGE CXX)
+            target_compile_definitions(threenative-js-engine-contract-test PRIVATE
+                MYSTRAL_JS_JSC=1 TN_TEST_JSC_ON_LINUX=1)
+            target_link_libraries(threenative-js-engine-contract-test PRIVATE PkgConfig::TN_JSC_GTK)
+        else()
+            message(STATUS "javascriptcoregtk-4.1 not found: the JS engine contract test skips JSC")
+        endif()
+    endif()
     add_executable(threenative-command-encoder-class-table-test EXCLUDE_FROM_ALL
         tests/command_encoder_class_table_test.cpp)
     target_link_libraries(threenative-command-encoder-class-table-test PRIVATE mystral-runtime)

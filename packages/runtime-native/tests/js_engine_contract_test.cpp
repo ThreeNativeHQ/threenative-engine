@@ -103,7 +103,8 @@ bool checkPrivateDataDiesWithObject(mystral::js::Engine& engine) {
         }
     }
     engine.gc();
-    for (int index = 0; index < 1000; ++index) {
+    // JSC collects lazily, so allocate until its collector runs and reuses the dropped cells.
+    for (int index = 0; index < 200000; ++index) {
         const auto fresh = engine.newObject();
         const bool clean = engine.getPrivateData(fresh) == nullptr;
         engine.freeHandle(fresh);
@@ -298,6 +299,20 @@ bool checkConsumedWakeReleasesWait(mystral::js::Engine& engine) {
     return !rescued.load();
 }
 
+#if defined(TN_TEST_JSC_ON_LINUX)
+namespace mystral::js {
+std::unique_ptr<Engine> createJSCEngine();
+}
+#endif
+
+std::unique_ptr<mystral::js::Engine> createContractEngine(mystral::js::EngineType type) {
+#if defined(TN_TEST_JSC_ON_LINUX)
+    // The engine factory offers JSC on Apple platforms only; this test compiles it on Linux.
+    if (type == mystral::js::EngineType::JavaScriptCore) return mystral::js::createJSCEngine();
+#endif
+    return mystral::js::createEngine(type);
+}
+
 int main() {
     struct EngineCase {
         mystral::js::EngineType type;
@@ -313,9 +328,13 @@ int main() {
 
     size_t availableEngines = 0;
     for (const auto& engineCase : engineCases) {
-        auto engine = mystral::js::createEngine(engineCase.type);
+        auto engine = createContractEngine(engineCase.type);
         if (!engine) {
-            std::cout << "SKIP: " << engineCase.name << " is not compiled in" << std::endl;
+            std::cout << "SKIP: " << engineCase.name << " is not compiled in";
+            if (engineCase.type == mystral::js::EngineType::JavaScriptCore) {
+                std::cout << " (on Linux it needs javascriptcoregtk-4.1 at configure time)";
+            }
+            std::cout << std::endl;
             continue;
         }
         availableEngines += 1;
