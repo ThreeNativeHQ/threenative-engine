@@ -370,11 +370,15 @@ jobs:
               fi
               ;;
             review)
-              # PRD-731: the unit tests that import a changed file; the merge queue runs them all.
-              node -p "JSON.parse(process.env.TN_CI_PLAN).files.join('\n')" \
-                | xargs pnpm exec vitest related --run --passWithNoTests
-              if [ '${{ fromJSON(needs.scope.outputs.plan).checks.ci }}' = true ]; then
-                pnpm exec vitest run scripts/__tests__/ci-*.spec.ts
+              if [ "$TN_SUITE_UNIT_SHARD" = "1/1" ]; then
+                node -p "JSON.parse(process.env.TN_CI_PLAN).files.join('\n')" \
+                  | xargs pnpm exec vitest related --run --passWithNoTests
+                if [ '${{ fromJSON(needs.scope.outputs.plan).checks.ci }}' = true ]; then
+                  pnpm exec vitest run scripts/__tests__/ci-*.spec.ts
+                fi
+              else
+                # A manifest or Vite config already selects every spec, including CI contracts.
+                pnpm exec vitest run --shard "$TN_SUITE_UNIT_SHARD"
               fi
               ;;
             full) pnpm test ;;
