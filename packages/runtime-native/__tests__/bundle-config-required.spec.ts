@@ -174,21 +174,35 @@ describe("bundleNativeEngine (engine player bundle of a project)", () => {
       path.join(root, "vite.config.js"),
       `export default ({ command, mode }) => ({ define: {
         "import.meta.env.HAS_VOICES": JSON.stringify(command === "build" && mode === "production"),
+        "import.meta.env.STAGE": '"file"',
+        "import.meta.env.FLAG": "globalThis.flag",
         __BUILD__: { number: 7 },
+        __SUM__: "[1, 2].length + 1",
       } });\n`,
     );
     const entry = await entryOf(root);
     await writeFile(
       entry,
       `const env = import.meta.env;
-      globalThis.seen = JSON.stringify([import.meta.env.HAS_VOICES, env.HAS_VOICES, env.OTHER ?? "none", __BUILD__]);
+      globalThis.seen = JSON.stringify([
+        [import.meta.env.HAS_VOICES, import.meta.env.STAGE, import.meta.env.FLAG],
+        [env.HAS_VOICES, env.STAGE, env.FLAG], env.OTHER ?? "none", __BUILD__, __SUM__,
+      ]);
       export default { start: async () => {} };`,
     );
     const outfile = path.join(root, "game.js");
-    await bundleNativeEngine({ entry, boot: false, outfile, project: root });
-    const realm: Record<string, unknown> = {};
+    await bundleNativeEngine({
+      entry,
+      boot: false,
+      // A caller's own value wins, however the game reads it.
+      define: { "import.meta.env.STAGE": '"caller"' },
+      outfile,
+      project: root,
+    });
+    const realm: Record<string, unknown> = { flag: "on" };
     runInNewContext(await readFile(outfile, "utf8"), realm);
-    expect(JSON.parse(String(realm.seen))).toEqual([true, true, "none", { number: 7 }]);
+    const env = [true, "caller", "on"];
+    expect(JSON.parse(String(realm.seen))).toEqual([env, env, "none", { number: 7 }, 3]);
   }, 60_000);
 
   test.each(invalidConfigs)(

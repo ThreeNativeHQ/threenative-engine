@@ -90,18 +90,38 @@ export async function loadProjectDefines(project) {
   }
   const { loadConfigFromFile } = await import(pathToFileURL(vite).href);
   const loaded = await loadConfigFromFile({ command: 'build', mode: 'production' }, undefined, root);
-  const defines = {};
-  const env = {};
-  for (const [name, value] of Object.entries(loaded?.config.define ?? {})) {
-    defines[name] = typeof value === 'string' ? value : JSON.stringify(value);
-    // `const env = import.meta.env` reads the whole object, so each JSON value is a member of it too.
+  return Object.fromEntries(
+    Object.entries(loaded?.config.define ?? {}).map(([name, value]) => [
+      name,
+      typeof value === 'string' ? value : JSON.stringify(value),
+    ]),
+  );
+}
+
+/**
+ * The same values in the form esbuild accepts, as Vite's own build applies them. esbuild takes only a
+ * literal or a dotted name, so any other expression becomes a global that `head` sets before the game.
+ * `const env = import.meta.env` reads the whole object, so `head` builds that from its members.
+ */
+export function esbuildDefines(values) {
+  const define = {};
+  const head = [];
+  const env = [];
+  for (const [name, value] of Object.entries(values)) {
     const member = /^import\.meta\.env\.(\w+)$/u.exec(name)?.[1];
-    if (member === undefined) continue;
+    if (member !== undefined) env.push(`${member}: ${value}`);
+    define[name] = value;
+    if (/^[\w$]+(?:\.[\w$]+)*$/u.test(value)) continue;
     try {
-      env[member] = JSON.parse(defines[name]);
+      JSON.parse(value);
     } catch {
-      // An expression has no JSON form: only the direct read gets it.
+      define[name] = `globalThis.__TN_DEFINE_${head.length}__`;
+      head.push(`${define[name]} = (${value});`);
     }
   }
-  return { 'import.meta.env': JSON.stringify(env), ...defines };
+  if (define['import.meta.env'] === undefined) {
+    define['import.meta.env'] = env.length === 0 ? '{}' : 'globalThis.__TN_ENV__';
+    if (env.length > 0) head.push(`globalThis.__TN_ENV__ = { ${env.join(', ')} };`);
+  }
+  return { define, head };
 }

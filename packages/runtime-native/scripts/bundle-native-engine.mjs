@@ -7,7 +7,7 @@ import { readFile, mkdir, rm, writeFile, rename, unlink } from "node:fs/promises
 import { createRequire } from "node:module";
 import nodePath, { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { loadProject, loadProjectDefines } from "./project-config.mjs";
+import { esbuildDefines, loadProject, loadProjectDefines } from "./project-config.mjs";
 
 const native = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repo = resolve(native, "../..");
@@ -201,11 +201,12 @@ export async function bundleNativeEngine({ entry, outfile, boot = true, define =
   }
   // React and its reconciler branch on `process.env.NODE_ENV`; the player has no `process` (Vite defines it
   // on the desktop path, bundle.mjs). The game's Vite config wins over it, and a caller's own define over both.
-  define = {
+  const defines = esbuildDefines({
     "process.env.NODE_ENV": JSON.stringify(process.env.NODE_ENV ?? "production"),
     ...(project === undefined ? {} : await loadProjectDefines(project)),
     ...define,
-  };
+  });
+  define = defines.define;
   let engineCommit;
   try {
     const git = (args) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -222,7 +223,7 @@ export async function bundleNativeEngine({ entry, outfile, boot = true, define =
   // compatibility denominator merely because the package's index reexports them.
   const game = await build({
     entryPoints: [entry], bundle: true, write: false, format: "esm", platform: "neutral",
-    target: "es2022", conditions: ["threenative-native"], define: { "import.meta.env": "{}", ...define },
+    target: "es2022", conditions: ["threenative-native"], define,
     external: ["three", "three/*", "three-mesh-bvh", "three-mesh-bvh/*",
       "@threenative/core", "@threenative/core/*"],
     logLevel: "silent", metafile: true, sourcemap: "inline", sourcesContent: true,
@@ -312,13 +313,14 @@ export async function bundleNativeEngine({ entry, outfile, boot = true, define =
     initGame === undefined ? undefined : `globalThis.__TN_INIT__ = ${JSON.stringify({ route: "project", game: initGame })};`,
     gameName === undefined ? undefined : `globalThis.__TN_GAME__ = ${JSON.stringify(gameName)};`,
     engine === undefined ? undefined : `globalThis.__TN_ENGINE__ = ${JSON.stringify(engine)};`,
+    ...defines.head,
   ].filter((line) => line !== undefined);
   const bundled = await build({
     stdin: { contents: boot
       ? `import ${JSON.stringify(resolve(player, "core-host.mjs"))}; import game from "tn:game"; globalThis.tn.__booting = true; void game.start().then(() => { globalThis.tn.__booting = false; game.ctx.renderer.render(game.ctx.scene, game.ctx.camera); }).catch(error => { globalThis.tn.__startupError = String(error.stack ?? error); });`
       : `${host ? `import ${JSON.stringify(resolve(player, "core-host.mjs"))}; ` : ""}import "tn:game";`, resolveDir: repo },
     bundle: true, write: false, format: "iife", platform: "neutral", target: "es2022",
-    conditions: ["threenative-native"], define: { "import.meta.env": "{}", ...define }, metafile: true,
+    conditions: ["threenative-native"], define, metafile: true,
     logLevel: "silent", outfile, sourcemap: "external", sourcesContent: true,
     ...(brand.length > 0 && { banner: { js: brand.join("\n") } }),
     loader: { ".css": "empty" },
