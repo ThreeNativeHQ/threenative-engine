@@ -723,15 +723,20 @@ void presentPendingSurface(BindingsState* state) {
 
         if (presented) {
             state->profiling.presentCount += 1;
+            // The first frames prove the surface path (conformance `windowedSurface`). A line for each later frame was
+            // one flushed write, two on Android, for as long as the game ran.
+            constexpr uint64_t kSurfaceFrameMarkers = 60;
             const bool hasSurfaceView = state->presentation.currentTextureView != nullptr;
-            std::cout << "TN_SURFACE_FRAME:{\"view\":" << (hasSurfaceView ? "true" : "false")
-                      << ",\"present\":" << state->profiling.presentCount << "}" << std::endl;
+            if (state->profiling.presentCount <= kSurfaceFrameMarkers) {
+                std::cout << "TN_SURFACE_FRAME:{\"view\":" << (hasSurfaceView ? "true" : "false")
+                          << ",\"present\":" << state->profiling.presentCount << "}" << std::endl;
 #if defined(__ANDROID__)
-            __android_log_print(ANDROID_LOG_INFO, "MystralRuntime",
-                                "TN_SURFACE_FRAME:{\"view\":%s,\"present\":%llu}",
-                                hasSurfaceView ? "true" : "false",
-                                static_cast<unsigned long long>(state->profiling.presentCount));
+                __android_log_print(ANDROID_LOG_INFO, "MystralRuntime",
+                                    "TN_SURFACE_FRAME:{\"view\":%s,\"present\":%llu}",
+                                    hasSurfaceView ? "true" : "false",
+                                    static_cast<unsigned long long>(state->profiling.presentCount));
 #endif
+            }
             // The last cold-start segment. Emitted from the present that actually reached the
             // display, so "first frame" means the player saw something rather than the loop merely ran.
             if (!state->profiling.firstPresentReported) {

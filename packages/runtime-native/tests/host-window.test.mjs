@@ -282,3 +282,37 @@ hostTest("a screenshot request in the playtest mailbox saves the presented frame
   assert.ok(width > 0 && height > 0);
   assert.deepEqual([...data.subarray(0, 4)], [255, 0, 255, 255], "the saved frame is the game's magenta clear");
 });
+
+/** Runs a script in a window on a private Xvfb until it exits; returns its output. */
+function runWindowed(name, source, args = []) {
+  const script = join(scratch, `${name}.js`);
+  writeFileSync(script, source);
+  const command = ["run", script, "--windowed", "--width", "64", "--height", "64", ...args];
+  const run = spawnSync("sh", [xvfb, mystral, ...command], { encoding: "utf8", timeout: 90_000 });
+  assert.equal(run.status, 0, run.stdout.slice(-1500) + run.stderr);
+  return run.stdout;
+}
+
+// Two hundred presented frames used to print two hundred flushed lines, and a game never stops presenting.
+hostTest("the surface marker proves the first frames and then stops", () => {
+  const out = runWindowed("markers", `
+    (async () => {
+      const canvas = document.getElementById("canvas") ?? document.createElement("canvas");
+      const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+      const context = canvas.getContext("webgpu");
+      context.configure({ device, format: navigator.gpu.getPreferredCanvasFormat(), alphaMode: "opaque" });
+      let frames = 0;
+      const frame = () => {
+        if (++frames > 200) process.exit(0);
+        const encoder = device.createCommandEncoder();
+        encoder.beginRenderPass({ colorAttachments: [{
+          view: context.getCurrentTexture().createView(), loadOp: "clear", storeOp: "store" }] }).end();
+        device.queue.submit([encoder.finish()]);
+        requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+    })();
+  `);
+  const presents = [...out.matchAll(/TN_SURFACE_FRAME:(\{.*\})/gu)].map(([, json]) => JSON.parse(json).present);
+  assert.deepEqual(presents, Array.from({ length: 60 }, (_, index) => index + 1));
+});
