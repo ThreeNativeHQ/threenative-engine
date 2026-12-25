@@ -90,10 +90,18 @@ export async function loadProjectDefines(project) {
   }
   const { loadConfigFromFile } = await import(pathToFileURL(vite).href);
   const loaded = await loadConfigFromFile({ command: 'build', mode: 'production' }, undefined, root);
-  return Object.fromEntries(
-    Object.entries(loaded?.config.define ?? {}).map(([name, value]) => [
-      name,
-      typeof value === 'string' ? value : JSON.stringify(value),
-    ]),
-  );
+  const defines = {};
+  const env = {};
+  for (const [name, value] of Object.entries(loaded?.config.define ?? {})) {
+    defines[name] = typeof value === 'string' ? value : JSON.stringify(value);
+    // `const env = import.meta.env` reads the whole object, so each JSON value is a member of it too.
+    const member = /^import\.meta\.env\.(\w+)$/u.exec(name)?.[1];
+    if (member === undefined) continue;
+    try {
+      env[member] = JSON.parse(defines[name]);
+    } catch {
+      // An expression has no JSON form: only the direct read gets it.
+    }
+  }
+  return { 'import.meta.env': JSON.stringify(env), ...defines };
 }

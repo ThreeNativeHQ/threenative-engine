@@ -180,19 +180,15 @@ describe("bundleNativeEngine (engine player bundle of a project)", () => {
     const entry = await entryOf(root);
     await writeFile(
       entry,
-      "globalThis.seen = [import.meta.env.HAS_VOICES, import.meta.env.OTHER, __BUILD__.number];\nexport default { start: async () => {} };",
+      `const env = import.meta.env;
+      globalThis.seen = JSON.stringify([import.meta.env.HAS_VOICES, env.HAS_VOICES, env.OTHER ?? "none", __BUILD__]);
+      export default { start: async () => {} };`,
     );
     const outfile = path.join(root, "game.js");
-    await bundleNativeEngine({ entry, host: false, outfile, project: root });
+    await bundleNativeEngine({ entry, boot: false, outfile, project: root });
     const realm: Record<string, unknown> = {};
-    runInNewContext(
-      `var env = {};${(await readFile(outfile, "utf8"))
-        .match(/globalThis\.seen = \[[^\]]*\]/u)?.[0]
-        .replace(/define_import_meta_env_default\w*/gu, "env")
-        .replace(/define_BUILD_default\w*/gu, "({ number: 7 })")}`,
-      realm,
-    );
-    expect([...(realm.seen as unknown[])]).toEqual([true, undefined, 7]);
+    runInNewContext(await readFile(outfile, "utf8"), realm);
+    expect(JSON.parse(String(realm.seen))).toEqual([true, true, "none", { number: 7 }]);
   }, 60_000);
 
   test.each(invalidConfigs)(
