@@ -278,16 +278,11 @@ if(TN_PNPM_EXECUTABLE)
         COMMAND ${TN_PNPM_EXECUTABLE} --filter @threenative/three-native exec tsx tests/compatibility/run-native.ts
             --driver $<TARGET_FILE:tn-native-engine-v8-fixture-driver> --only "scene-*"
             --out ${CMAKE_CURRENT_BINARY_DIR}/v8_scene.json)
-    # Math through JS: two rows stay blocked by the C ABI's Frustum.planes, an array of member
-    # objects the binding Value cannot carry yet. Every other math row passes through V8; a new
-    # blocked row changes the line and any FAIL row fails the test.
+    # Math through JS: every row passes through V8, and a blocked or failed row fails the test.
     add_test(NAME native_engine_v8_math_fixtures
         COMMAND ${TN_PNPM_EXECUTABLE} --filter @threenative/three-native exec tsx tests/compatibility/run-native.ts
-            --driver $<TARGET_FILE:tn-native-engine-v8-fixture-driver> --only "math-*" --allow-blocked
+            --driver $<TARGET_FILE:tn-native-engine-v8-fixture-driver> --only "math-*"
             --out ${CMAKE_CURRENT_BINARY_DIR}/v8_math.json)
-    set_tests_properties(native_engine_v8_math_fixtures PROPERTIES
-        PASS_REGULAR_EXPRESSION "ALLOWED_BLOCKED math-core-constructors, math-primitives-frustum\n"
-        FAIL_REGULAR_EXPRESSION "(^|\n)FAIL ")
     set_tests_properties(native_engine_v8_scene_fixtures native_engine_v8_math_fixtures PROPERTIES LABELS "native-engine")
     # The native Shape, ShapeGeometry and ExtrudeGeometry through JS, options objects included.
     add_test(NAME native_engine_v8_shape_fixtures

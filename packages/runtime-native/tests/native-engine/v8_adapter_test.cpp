@@ -535,7 +535,7 @@ void catalogCoverage() {
         {"AdditiveBlending", static_cast<double>(tn::engine::Blending::Additive)},
     };
     // A published enum is its member constants, each installed above; the enum itself has no global.
-    const std::set<std::string> enums = {"AnimationActionLoopStyles"};
+    const std::set<std::string> enums = {"AnimationActionLoopStyles", "ToneMapping"};
     for (const auto& name : enums) CHECK(!global->HasOwnProperty(ctx, key(name)).FromMaybe(true));
     const std::map<std::string, std::string> strings = {
         {"NoColorSpace", tn::engine::NoColorSpace},
@@ -635,16 +635,23 @@ void catalogCoverage() {
             continue;
         }
         std::set<std::string> exposed;
-        v8::Local<v8::Array> members = prototype.As<v8::Object>()->GetOwnPropertyNames(ctx).ToLocalChecked();
+        // `id` and the write-only fields are hidden from `for...in`, as in three, and still count. A hidden
+        // `__name` with no registry member is the adapter's own wiring (`__view` of an attribute).
+        v8::Local<v8::Array> members = prototype.As<v8::Object>()->GetOwnPropertyNames(ctx,
+            static_cast<v8::PropertyFilter>(v8::ALL_PROPERTIES | v8::SKIP_SYMBOLS)).ToLocalChecked();
         for (uint32_t i = 0; i < members->Length(); ++i) {
             v8::Local<v8::Value> member;
             if (!members->Get(ctx, i).ToLocal(&member)) continue;
             const std::string symbol = text(member);
             if (symbol == "constructor" || symbol.find('.') != std::string::npos) continue;
+            if (symbol.rfind("__", 0) == 0 && expected.count(symbol) == 0) continue;
             exposed.insert(symbol);
         }
         CHECK(exposed == expected);
-        if (exposed != expected) std::fprintf(stderr, "%s: adapter/registry member mismatch\n", name.c_str());
+        for (const auto& member : exposed)
+            if (!expected.count(member)) std::fprintf(stderr, "%s.%s: only the adapter has it\n", name.c_str(), member.c_str());
+        for (const auto& member : expected)
+            if (!exposed.count(member)) std::fprintf(stderr, "%s.%s: only the registry has it\n", name.c_str(), member.c_str());
     }
 }
 

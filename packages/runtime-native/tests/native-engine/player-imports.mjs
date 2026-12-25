@@ -110,7 +110,7 @@ check(JSON.stringify(Array.from(copiedAttribute.array)) === "[1,2,3,4]" && copie
 check(JSON.stringify(Array.from(new THREE.Int8BufferAttribute([-1, 300], 1).array)) === "[-1,44]" &&
   JSON.stringify(Array.from(new THREE.Uint8ClampedBufferAttribute([300, -5], 1).array)) === "[255,0]" &&
   new THREE.Int16BufferAttribute([-32768], 1, true).getX(0) === -1 && new THREE.Int32BufferAttribute([-5], 1).getX(0) === -5 &&
-  new THREE.Float16BufferAttribute([15872, 17024], 1).getX(1) === 3.25, "typed attributes");
+  new THREE.Float16BufferAttribute([1.5, 3.25], 1).getX(1) === 3.25, "typed attributes");
 check(new THREE.TetrahedronGeometry(1, 0).getAttribute("position").count === 12 &&
   new THREE.PolyhedronGeometry([1, 0, 0, -1, 0, 0, 0, 1, 0, 0, 0, 1], [0, 2, 3, 1, 2, 3]).getAttribute("position").count === 6 &&
   new THREE.WireframeGeometry(new THREE.TetrahedronGeometry(1, 0)).getAttribute("position").count === 12, "polyhedra and wireframe");
@@ -195,7 +195,7 @@ const panels = panel(THREE);
 check(panels[0] instanceof THREE.BufferGeometry && answers(panels) === ${JSON.stringify(answers(panel(three)))}, "Shape, holes and ExtrudeGeometry as three");
 const refuses = (make, pattern) => { try { make(); return false; } catch (error) { return pattern.test(String(error.message)); } };
 for (const [name, value] of Object.entries({ CompressedArrayTexture, InstancedInterleavedBuffer, TextureUtils, BundleGroup, EventNode,
-  element, instancedBufferAttribute, instancedDynamicBufferAttribute, positionView, transformNormal, varyingProperty }))
+  instancedBufferAttribute, instancedDynamicBufferAttribute }))
   check(refuses(() => (typeof value === "function" ? new value() : value.x), new RegExp("TN_NATIVE_UNSUPPORTED_" + name.toUpperCase())), name + " refused at use");
 check(refuses(() => new THREE.ExtrudeGeometry(new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(1, 0), new THREE.Vector2(0, 1)]),
   { extrudePath: curve }), /extrudePath is not supported/), "extrudePath refused");
@@ -461,6 +461,9 @@ const bones = new StorageBufferAttribute(8, 16);
 check(bones instanceof THREE.BufferAttribute && bones.isStorageBufferAttribute && bones.count === 8, "StorageBufferAttribute");
 const bone = storage(bones, "mat4", 8).toReadOnly().element(instanceIndex);
 check(bone && typeof bone.mul === "function", "storage element");
+check(typeof element(storage(bones, "mat4", 8).toReadOnly(), instanceIndex).mul === "function", "element in function form");
+check([transformNormal, varyingProperty].every((fn) => typeof fn === "function") && typeof positionView.mul === "function",
+  "TSL names that the engine now binds");
 let refusedWrite = false;
 try { Fn(() => { normalLocal.assign(vec3(0, 1, 0)); })(); } catch (error) { refusedWrite = /normalLocal/.test(error.message); }
 check(refusedWrite, "normalLocal write refused by name");
@@ -497,9 +500,11 @@ bus.unlock().then(() => {
   check(bus.play(buffer) instanceof THREE.Audio, "flat voice");
   mesh.position.set(-4, 0, 1);
   globalThis.tn.__update(1 / 60);
+  check(heard.length === 0, "poses wait for the drawn frame, so a catch-up tick costs none");
+  globalThis.tn.__frame(16);
   check(pose("voice0") === "3,0,-2", "fixed voice position " + pose("voice0"));
-  check(pose("voice1") === "-4,0,1", "voice follows its mesh on the tick " + pose("voice1"));
-  check(pose("listener") === "0,1,5", "listener follows the camera on the tick " + pose("listener"));
+  check(pose("voice1") === "-4,0,1", "voice follows its mesh on the frame " + pose("voice1"));
+  check(pose("listener") === "0,1,5", "listener follows the camera on the frame " + pose("listener"));
   globalThis.tn.scene = scene; globalThis.tn.camera = camera; globalThis.tn.onUpdate(() => {});
 }).catch((error) => { globalThis.tn.__startupError = String(error.stack ?? error); });
 `);
