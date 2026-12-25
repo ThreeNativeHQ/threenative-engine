@@ -1,7 +1,8 @@
 import {
   GroundSnap,
   type IGroundSnapRequest,
-  attachToBone, normaliseToMetres,
+  attachToBone,
+  normaliseToMetres,
   skeletonBones,
 } from "@threenative/core";
 import type { Object3D } from "three";
