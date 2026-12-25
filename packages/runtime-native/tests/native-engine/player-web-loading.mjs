@@ -1,9 +1,9 @@
 // A web game's own loading code on the real V8 player: fetch and GLTFLoader over the cooked package,
-// three's scene lookups and class statics, and the refusal of a package the player cannot hold.
+// three's scene lookups and class statics, a package of any size, and the refusal of a damaged file alone.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { rmSync } from "node:fs";
-import { mkdir, mkdtemp, open, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, open, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,10 +21,21 @@ await build({ entryPoints: [resolve(native, "../assets/src/native-package.ts")],
   bundle: true, platform: "node", format: "esm", logLevel: "silent" });
 const { writeNativePackage } = await import(writer);
 
+// One triangle whose positions are in a second file of the package.
+const triangle = Buffer.from(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]).buffer);
+const model = Buffer.from(JSON.stringify({
+  asset: { version: "2.0" }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],
+  meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+  accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: "VEC3", min: [0, 0, 0], max: [1, 1, 0] }],
+  bufferViews: [{ buffer: 0, byteLength: triangle.length }], buffers: [{ uri: "tri%20a.bin", byteLength: triangle.length }],
+}));
 const cooked = resolve(work, "assets.tnpk");
 await writeFile(cooked, writeNativePackage([
   { name: "/models/gun.glb", kind: 6, data: Buffer.from("glTF-bytes"), uploadSize: 0 },
   { name: "/shared/images/a.jpg", kind: 1, data: Buffer.from("jpeg-bytes"), uploadSize: 0 },
+  { name: "/models/tri.gltf", kind: 6, data: model, uploadSize: 0 },
+  { name: "models/tri a.bin", kind: 1, data: triangle, uploadSize: 0 },
+  { name: "/unused.bin", kind: 1, data: Buffer.from("unused"), uploadSize: 0 },
 ]));
 const entry = resolve(work, "game.ts");
 const outfile = resolve(work, "game.js");
@@ -52,6 +63,14 @@ globalThis.tn.__booting = true;
   check(await text((await import("./beside.bin?url")).default) === "beside-bytes", "a lazy ?url");
   check(await text(new URL("./beside.bin", import.meta.url).href) === "beside-bytes", "new URL(file, import.meta.url)");
   check(besideText === "<p>beside</p>", "?raw is the file's text");
+
+  try {
+    const { scene } = globalThis.tn.loadAsset("model", "models/tri.gltf").value;
+    check(scene.children[0].geometry.getAttribute("position").getX(1) === 1, "a model reads its second file");
+  } catch (error) {
+    if (!/TN_NATIVE_GLTF_UNAVAILABLE/.test(error.message)) throw error;
+    globalThis.tn.log("NO_GLTF");
+  }
 
   check(atob("dG4=") === "tn" && btoa("tn") === "dG4=", "atob and btoa");
   let malformed;
@@ -93,12 +112,32 @@ await bundleNativeEngine({ entry, outfile, boot: false });
 const loaded = run(cooked);
 assert.equal(loaded.status, 0, `${loaded.stdout}\n${loaded.stderr}`);
 
-// A sparse file: a package past the limit is refused by its size, not called missing.
+// A sparse tail: the player holds the entries that the game used, so a package past 2 GiB loads too.
 const large = resolve(work, "large.tnpk");
-const file = await open(large, "w");
+await copyFile(cooked, large);
+const file = await open(large, "r+");
 await file.truncate(2 * 1024 ** 3 + 1);
 await file.close();
-const refused = run(large);
+const big = run(large);
+assert.equal(big.status, 0, `${big.stdout}\n${big.stderr}`);
+
+// One damaged byte: the file that holds it is refused by its name at its first use, and no other file.
+const damaged = resolve(work, "damaged.tnpk");
+const damage = async (content) => {
+  const bytes = await readFile(cooked);
+  bytes[bytes.lastIndexOf(content)] ^= 1;
+  await writeFile(damaged, bytes);
+  return run(damaged);
+};
+const spare = await damage("unused"); // the entry that this game does not use
+assert.equal(spare.status, 0, `${spare.stdout}\n${spare.stderr}`);
+const refused = await damage("jpeg-bytes");
 assert.equal(refused.status, 1, `${refused.stdout}\n${refused.stderr}`);
-assert.match(refused.stdout + refused.stderr, /TN_NATIVE_ASSET_PACKAGE_TOO_LARGE: .*is 2147483649 bytes/);
+assert.match(refused.stdout + refused.stderr, /TN_PACKAGE_HASH: entry '\/shared\/images\/a\.jpg' is/);
+// A model with a damaged second file is refused by that file's name, not as a model with a missing buffer.
+if (!loaded.stdout.includes("NO_GLTF")) {
+  const second = await damage(triangle);
+  assert.equal(second.status, 1, `${second.stdout}\n${second.stderr}`);
+  assert.match(second.stdout + second.stderr, /TN_PACKAGE_HASH: entry 'models\/tri a\.bin' is/);
+}
 console.log("player-web-loading: ok");

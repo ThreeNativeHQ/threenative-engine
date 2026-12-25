@@ -559,7 +559,8 @@ target_link_libraries(tn-native-engine-tonemap-test PRIVATE tn_engine_shader)
 tn_native_engine_test(tn-native-engine-package-test tests/native-engine/package_test.cpp
     native_engine_package_sha256=sha256
     native_engine_cooked_package_parse=load
-    native_engine_cooked_package_reject=reject)
+    native_engine_cooked_package_reject=reject
+    native_engine_cooked_package_first_use=first_use)
 target_link_libraries(tn-native-engine-package-test PRIVATE tn_engine_assets)
 # PRD-515: every format qualified or refused on this target, mobile and Wasm included.
 tn_native_engine_test(tn-native-engine-decoder-matrix-test tests/native-engine/decoder_matrix_test.cpp

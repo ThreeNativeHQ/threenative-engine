@@ -318,8 +318,7 @@ class V8Game {
     std::string assetPath_;
     std::unique_ptr<mystral::storage::DerivedAssetStore> derivedAssets_;
     mystral::storage::LocalStorage localStorage_;
-    std::vector<uint8_t> assetBytes_;
-    assets::Package assets_;
+    assets::PackageFile assets_;
     shader::graph::Node post_;
     Renderer* renderer_ = nullptr;
     bool hasGpu_;
@@ -745,37 +744,16 @@ void V8Game::loadAsset(const v8::FunctionCallbackInfo<v8::Value>& info) {
     const std::string kind(*kindValue, kindValue.length()), path(*pathValue, pathValue.length());
     if (kind != "model" && kind != "texture" && kind != "audio" && kind != "buffer")
         return refuse("TN_NATIVE_ASSET_KIND_UNSUPPORTED: " + kind);
-    if (game.assetBytes_.empty()) {
-        std::ifstream file(game.assetPath_, std::ios::binary | std::ios::ate);
-        const auto size = file.tellg();
-        if (!file || size <= 0) return refuse("TN_NATIVE_ASSET_PACKAGE_MISSING: " + game.assetPath_);
-        // The whole package is held in memory. A game past this needs a mapped file, not a larger number.
-        constexpr std::streamoff kMaxPackageBytes = std::streamoff{2} * 1024 * 1024 * 1024;
-        if (size > kMaxPackageBytes)
-            return refuse("TN_NATIVE_ASSET_PACKAGE_TOO_LARGE: " + game.assetPath_ + " is " + std::to_string(static_cast<long long>(size)) +
-                          " bytes, over the player's " + std::to_string(static_cast<long long>(kMaxPackageBytes)));
-        std::vector<uint8_t> bytes(static_cast<size_t>(size));
-        file.seekg(0);
-        if (!file.read(reinterpret_cast<char*>(bytes.data()), size))
-            return refuse("TN_NATIVE_ASSET_PACKAGE_READ: " + game.assetPath_);
-        assets::Package package;
-        assets::PackageError error;
-        if (!assets::parsePackage(bytes, package, error) ||
-            !assets::verifyPackage(package, assets::targetDecoders(), error))
-            return refuse(error.code + ": " + error.detail);
-        game.assetBytes_ = std::move(bytes);
-        game.assets_ = std::move(package);
-        game.assets_.bytes = game.assetBytes_;
-    }
-    const assets::PackageEntry* entry = nullptr;
-    for (const auto& candidate : game.assets_.entries)
-        if (candidate.name == path) { entry = &candidate; break; }
+    assets::PackageError error;
+    if (!game.assets_.isOpen() && !game.assets_.open(game.assetPath_, assets::targetDecoders(), error))
+        return refuse(error.code + ": " + error.detail);
+    const assets::PackageEntry* entry = game.assets_.find(path);
     // As on the web, a relative path the cook does not name is a web-root URL: the package names
     // hand-placed web-root files `/` plus their path there (packages/assets nativePackageEntries).
-    for (const auto& candidate : game.assets_.entries)
-        if (!entry && !path.empty() && path[0] != '/' && candidate.name == "/" + path) entry = &candidate;
+    if (!entry && !path.empty() && path[0] != '/') entry = game.assets_.find("/" + path);
     if (!entry) return refuse("TN_NATIVE_ASSET_MISSING: " + path + " in " + game.assetPath_);
-    auto data = game.assets_.data(*entry);
+    std::span<const uint8_t> data;
+    if (!game.assets_.data(*entry, data, error)) return refuse(error.code + ": " + error.detail);
     v8::Local<v8::Value> value;
     double modelDecodeMs = 0;
     if (kind == "model") {
@@ -795,14 +773,18 @@ void V8Game::loadAsset(const v8::FunctionCallbackInfo<v8::Value>& info) {
             if (relative.empty() || relative.has_root_path() || *relative.begin() == "..") return {};
             const auto utf8 = relative.generic_u8string();
             const std::string key(utf8.begin(), utf8.end());
-            for (const auto& candidate : game.assets_.entries)
-                if (candidate.name == key || candidate.name == "/" + key)
-                    return game.assets_.data(candidate);
-            return {};
+            const auto* file = game.assets_.find(key);
+            if (!file) file = game.assets_.find("/" + key);
+            std::span<const uint8_t> bytes;
+            // A damaged file reads as missing here. `error` then refuses the model by the file's name.
+            if (file) game.assets_.data(*file, bytes, error);
+            return bytes;
         };
         v8::Local<v8::Object> model;
         const auto decodeStart = std::chrono::steady_clock::now();
-        if (!game.shareGltf(gltf::load(data, options)).ToLocal(&model)) return;
+        const auto loaded = gltf::load(data, options);
+        if (!error.code.empty()) return refuse(error.code + ": " + error.detail);
+        if (!game.shareGltf(loaded).ToLocal(&model)) return;
         modelDecodeMs = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - decodeStart).count();
         value = model;

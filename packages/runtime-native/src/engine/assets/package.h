@@ -1,8 +1,10 @@
 #pragma once
 
 #include <cstdint>
+#include <fstream>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "engine/assets/sha256.h"
@@ -57,6 +59,7 @@ struct PackageEntry {
 };
 
 struct PackageError {
+    // PackageFile only: TN_NATIVE_ASSET_PACKAGE_MISSING | _READ.
     // TN_PACKAGE_TRUNCATED | _MAGIC | _VERSION | _RANGE | _DEPENDENCY | _HASH | _DECODER (an unknown
     // decoder bit), or a format's own refusal: TN_NATIVE_KTX2_UNSUPPORTED, TN_NATIVE_MESH_COMPRESSION_UNSUPPORTED
     std::string code;
@@ -82,6 +85,32 @@ bool parsePackage(std::span<const uint8_t> bytes, Package& out, PackageError& er
  * `availableDecoders`. Nothing is loaded from a package that fails it.
  */
 bool verifyPackage(const Package& package, uint32_t availableDecoders, PackageError& error);
+
+/**
+ * A package on disk, for a host that loads entries one at a time. `open` reads the table alone and
+ * applies its checks. An entry's bytes are read and its hash is checked at the entry's first use:
+ * nothing unverified is ever handed out, and a game does not wait for entries that it does not use.
+ * One thread uses it.
+ */
+class PackageFile {
+public:
+    bool open(const std::string& path, uint32_t availableDecoders, PackageError& error);
+    bool isOpen() const { return file_.is_open(); }
+    const PackageEntry* find(const std::string& name) const;
+    /** The bytes of an entry that `find` returned. They stay valid until the next `open`. */
+    bool data(const PackageEntry& entry, std::span<const uint8_t>& out, PackageError& error);
+
+private:
+    struct Loaded {
+        std::vector<uint8_t> bytes;
+        bool checked = false;
+    };
+    std::ifstream file_;
+    std::string path_;
+    std::vector<PackageEntry> entries_;
+    std::vector<Loaded> loaded_;
+    std::unordered_map<std::string, size_t> byName_;
+};
 
 /**
  * The decoders this build qualifies (PRD-515): a decoder joins only once it passes on the target's
