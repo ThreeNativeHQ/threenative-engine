@@ -1615,22 +1615,33 @@ export function createAssetLoader(
       if (entry.resident === previous) return;
     }
   };
-  const instanceScales = new WeakMap<
-    Mesh,
-    { count: number; scale: number; sphere: Sphere; version: number }
-  >();
+  interface IInstancedField {
+    readonly computed: boolean;
+    readonly count: number;
+    readonly matrix: InstancedMesh["instanceMatrix"];
+    readonly scale: number;
+    readonly sphere: Sphere;
+    readonly version: number;
+  }
+  const instanceScales = new WeakMap<Mesh, IInstancedField>();
   /** An instanced mesh's field sphere and largest instance scale, read once per instance write. */
-  const instancedField = (object: Mesh): { scale: number; sphere: Sphere } | undefined => {
+  const instancedField = (object: Mesh): IInstancedField | undefined => {
     const mesh = object as InstancedMesh;
     if (mesh.isInstancedMesh !== true) return undefined;
-    const { version } = mesh.instanceMatrix;
+    const matrix = mesh.instanceMatrix;
+    const { version } = matrix;
     const known = instanceScales.get(mesh);
-    if (known?.version === version && known.count === mesh.count) return known;
+    const same =
+      known?.matrix === matrix && known.version === version && known.count === mesh.count;
+    if (same && known.sphere === mesh.boundingSphere) return known;
     // The sphere the renderer culls with: computed only when it has none, so a game's own stays.
-    if (mesh.boundingSphere == null) mesh.computeBoundingSphere();
+    // One computed here is ours, and the next instance write makes it stale.
+    const ours = known?.computed === true && known.sphere === mesh.boundingSphere;
+    const computed = mesh.boundingSphere == null || ours;
+    if (mesh.boundingSphere == null || (ours && !same)) mesh.computeBoundingSphere();
     const sphere = mesh.boundingSphere as Sphere;
     let squared = 0;
-    const array = mesh.instanceMatrix.array;
+    const array = matrix.array;
     for (let at = 0; at < mesh.count * 16; at += 16)
       for (let column = at; column < at + 12; column += 4) {
         const x = array[column] as number;
@@ -1638,7 +1649,8 @@ export function createAssetLoader(
         const z = array[column + 2] as number;
         squared = Math.max(squared, x * x + y * y + z * z);
       }
-    const field = { count: mesh.count, scale: Math.sqrt(squared), sphere, version };
+    const scale = Math.sqrt(squared);
+    const field = { computed, count: mesh.count, matrix, scale, sphere, version };
     instanceScales.set(mesh, field);
     return field;
   };
