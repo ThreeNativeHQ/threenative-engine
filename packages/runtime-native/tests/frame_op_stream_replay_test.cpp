@@ -1335,7 +1335,7 @@ void runPipelineReleaseContract() {
     config.width = 1;
     config.height = 1;
     config.noSdl = true;
-    const auto runtime = mystral::Runtime::create(config);
+    auto runtime = mystral::Runtime::create(config);
     if (!runtime || !runtime->getWebGPUBindingsState()) {
         expect(false, "headless runtime for the pipeline release contract");
         return;
@@ -1349,6 +1349,7 @@ void runPipelineReleaseContract() {
       const make = () => {
         const bindGroupLayout = device.createBindGroupLayout({entries: []});
         const layout = device.createPipelineLayout({bindGroupLayouts: [bindGroupLayout]});
+        globalThis.__tnKeptLayout ??= layout;
         return device.createComputePipeline({layout, compute: {module, entryPoint: "main"}});
       };
       globalThis.__tnKept = make();
@@ -1374,6 +1375,14 @@ void runPipelineReleaseContract() {
       const layout = __tnKept.getBindGroupLayout(0);
       if (!layout) throw new Error("kept pipeline lost its layout");
     })())JS", "tn-pipeline-kept.js"), "the pipeline still in use stays usable");
+
+    // The one the game still holds is released by teardown, which drops the weak release unrun.
+    const auto owned = state->registries.ownedResources;
+    const size_t live = owned->pipelineLayouts.size();
+    expect(live == 1, "dropped pipeline layouts are released: " + std::to_string(live));
+    runtime.reset();
+    std::cout << "[pipeline-release] pipeline layouts at exit: " << owned->pipelineLayouts.size() << std::endl;
+    expect(owned->pipelineLayouts.empty(), "no pipeline layout is live at exit");
 }
 
 // A recorded image copy must convert like the direct call: premultiplied alpha and BGRA order.

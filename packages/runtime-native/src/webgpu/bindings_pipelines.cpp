@@ -632,8 +632,11 @@ js::JSValueHandle handleGpuDeviceCreatePipelineLayout(BindingsState* state, Bind
                             auto jsLayout = createNativeWrapper(
                                 state, "GPUPipelineLayout", pipelineLayout);
                             // Pipelines hold their own reference, so the wrapper's can go with it.
-                            state->engine->registerRelease(jsLayout, [pipelineLayout]() {
-                                wgpuPipelineLayoutRelease(pipelineLayout);
+                            // Tracked, so a wrapper the game still holds is released at teardown.
+                            auto ownedResources = state->registries.ownedResources;
+                            const uint64_t layoutId = ownedResources->trackPipelineLayout(pipelineLayout);
+                            state->engine->registerRelease(jsLayout, [ownedResources, layoutId]() {
+                                ownedResources->releasePipelineLayout(layoutId);
                             });
                             if (state->verboseLogging) std::cout << "[WebGPU] Created pipeline layout with " << layoutCount << " bind group layouts" << std::endl;
                             return jsLayout;

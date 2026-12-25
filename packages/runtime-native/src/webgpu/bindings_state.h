@@ -107,6 +107,7 @@ struct OwnedWebGpuResources {
     std::unordered_map<uint64_t, WGPUSampler> samplers;
     std::unordered_map<uint64_t, WGPURenderBundleEncoder> renderBundleEncoders;
     std::unordered_map<uint64_t, WGPUBindGroupLayout> bindGroupLayouts;
+    std::unordered_map<uint64_t, WGPUPipelineLayout> pipelineLayouts;
 
     uint64_t trackSampler(WGPUSampler sampler) {
         const uint64_t id = nextId++;
@@ -131,6 +132,19 @@ struct OwnedWebGpuResources {
         return id;
     }
 
+    uint64_t trackPipelineLayout(WGPUPipelineLayout layout) {
+        const uint64_t id = nextId++;
+        pipelineLayouts.emplace(id, layout);
+        return id;
+    }
+
+    void releasePipelineLayout(uint64_t id) {
+        const auto entry = pipelineLayouts.find(id);
+        if (entry == pipelineLayouts.end()) return;
+        wgpuPipelineLayoutRelease(entry->second);
+        pipelineLayouts.erase(entry);
+    }
+
     void releaseAll() {
         for (const auto& [id, sampler] : samplers) {
             (void)id;
@@ -147,6 +161,11 @@ struct OwnedWebGpuResources {
             wgpuBindGroupLayoutRelease(layout);
         }
         bindGroupLayouts.clear();
+        for (const auto& [id, layout] : pipelineLayouts) {
+            (void)id;
+            wgpuPipelineLayoutRelease(layout);
+        }
+        pipelineLayouts.clear();
     }
 
     void releaseSampler(uint64_t id) {
