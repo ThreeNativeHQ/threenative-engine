@@ -397,11 +397,13 @@ void Object3D::setReceiveShadow(bool value) {
 }
 
 void Object3D::setRenderOrder(int value) {
+    if (renderOrder_ == value) return;
     renderOrder_ = value;
     bump();
 }
 
 void Object3D::setLayerMask(double mask) {
+    if (layers_.mask == mask) return;
     layers_.mask = mask;
     bump();
 }

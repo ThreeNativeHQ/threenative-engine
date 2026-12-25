@@ -939,6 +939,7 @@ tn_native_engine_test(tn-native-engine-scene-test tests/native-engine/scene_hier
     native_engine_scene_hierarchy=hierarchy
     native_engine_scene_alias=alias
     native_engine_scene_revision=revision
+    native_engine_scene_resting_batches_keep_their_revision=resting_batches_keep_their_revision
     native_engine_scene_hierarchy_upstream=upstream
     native_engine_scene_rotation_sync=rotation_sync
     native_engine_scene_teardown=teardown
