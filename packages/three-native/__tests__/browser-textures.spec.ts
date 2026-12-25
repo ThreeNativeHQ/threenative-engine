@@ -25,7 +25,7 @@ const registry = JSON.parse(
   readFileSync(path.join(REPO, "packages/three-native/api/native-registry.json"), "utf8"),
 ) as IRegistryDump;
 
-function recording() {
+function recording(host: Partial<IBrowserRuntime> = {}) {
   const types = new Map<string, number>();
   const typeId = (name: string) =>
     types.get(name) ?? types.set(name, types.size + 1).get(name) ?? 0;
@@ -51,6 +51,7 @@ function recording() {
     },
     release: () => undefined,
     setCallback: () => undefined,
+    ...host,
   };
   const { classes } = defineBrowserClasses(registry, runtime, loadCatalog(REPO));
   return { bound: withTextureSources(classes, runtime), constructed, writes, invocations };
@@ -474,6 +475,37 @@ describe("browser texture sources", () => {
     image.needsUpdate = true;
     expect(reads).toBe(4);
     vi.unstubAllGlobals();
+  });
+
+  it("hands a decoded ImageBitmap to a host that copies it to the GPU, and reads no pixel of it", () => {
+    const given: [string, unknown][] = [];
+    const { bound, writes, constructed } = recording({
+      textureImage: (self, bitmap) => void given.push([self.key, bitmap]),
+    });
+    class Bitmap {
+      width = 2;
+      height = 1;
+    }
+    vi.stubGlobal("ImageBitmap", Bitmap);
+    // No canvas exists here, so a read back would throw.
+    vi.stubGlobal("OffscreenCanvas", undefined);
+    const first = new Bitmap();
+    const texture = new (bound.Texture as Ctor)(first);
+    texture.needsUpdate = true;
+    expect(constructed.at(-1)).toEqual(["DataTexture", []]);
+    expect(texture.image).toBe(first);
+    expect(given.map(([, bitmap]) => bitmap)).toEqual([first]);
+    expect(writes.at(-1)?.slice(1)).toEqual(["needsUpdate", true]);
+    const second = new Bitmap();
+    texture.image = second;
+    texture.needsUpdate = true;
+    texture.needsUpdate = true;
+    expect(given.map(([, bitmap]) => bitmap)).toEqual([first, second]);
+    // Pixels still go as pixels.
+    texture.image = { data: new Uint8Array(8), width: 2, height: 1 };
+    texture.needsUpdate = true;
+    expect(given.length).toBe(2);
+    expect(writes.filter(([, name]) => name === "image.data").length).toBe(1);
   });
 
   it("gives an adopted image three's mipmap chain, so a minified dial or label does not shimmer (Midway's cockpit)", () => {

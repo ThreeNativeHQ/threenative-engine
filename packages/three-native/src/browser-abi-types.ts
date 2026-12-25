@@ -95,6 +95,11 @@ export interface IBrowserRuntime {
   /** Doubles at `address` in the engine's memory (one as a number, more as an array); Wasm only. */
   readDoubles?(address: number, count: number): number | number[];
   /**
+   * Gives the texture a decoded bitmap as its image: the browser copies it to the GPU at the upload, with
+   * no read back of its pixels. The engine holds the bitmap as long as the texture. Web only.
+   */
+  textureImage?(self: IEngineRef, bitmap: ImageBitmap): void;
+  /**
    * The engine's memory as doubles, current and reaching at least byte `end`: the view is replaced
    * when the memory grows, so a caller reads it per operation and never keeps it. Wasm only.
    */
@@ -187,7 +192,9 @@ export type TnAbiModule = Record<AbiCall, (...args: number[]) => number> &
       | "_tnw_attribute_view"
       | "_tnw_attribute_view_release"
       | "_tn_ownership_epoch"
-      | "_tn_update_matrix",
+      | "_tn_update_matrix"
+      | "_tnw_web_texture_image"
+      | "_tnw_web_error",
       (...args: number[]) => number
     >
   > &
@@ -200,6 +207,8 @@ export type TnAbiModule = Record<AbiCall, (...args: number[]) => number> &
   > & {
     stringToUTF8(text: string, pointer: number, maxBytes: number): void;
     lengthBytesUTF8(text: string): number;
+    /** The pictures the web host copies to the GPU, by the id their texture carries (`tnw_web_texture_image`). */
+    tnImages?: Map<number, ImageBitmap>;
   };
 
 /**
@@ -275,7 +284,7 @@ type TslCall =
 
 export interface IAbiHelpers {
   scoped<T>(work: () => T): T;
-  alloc(size: number): number;
+  alloc(size: number, clear?: boolean): number;
   string(text: string): { pointer: number; bytes: number };
   diagnostic(): number;
   check(status: number, diag: number, what: string): void;
@@ -353,7 +362,7 @@ export function gltfOf(
       withName(uri, (name) => {
         let copy = 0;
         if (content.byteLength !== 0) {
-          copy = h.alloc(content.byteLength);
+          copy = h.alloc(content.byteLength, false);
           heapFor(abi, copy + content.byteLength).set(content, copy);
         }
         const status = file(name, copy, content.byteLength, immutableFiles?.has(uri) ? 1 : 0);
@@ -390,7 +399,7 @@ export function gltfOf(
     h.scoped(() => {
       try {
         stageFiles(files, immutableFiles);
-        const data = h.alloc(Math.max(1, bytes.byteLength));
+        const data = h.alloc(Math.max(1, bytes.byteLength), false);
         heapFor(abi, data + bytes.byteLength).set(bytes, data);
         return handles((out, capacity, count, scenes) =>
           load(context, data, bytes.byteLength, out, capacity, count, scenes),
@@ -416,7 +425,7 @@ export function gltfOf(
       const ticket = h.scoped(() => {
         try {
           stageFiles(files, immutableFiles);
-          const data = h.alloc(Math.max(1, bytes.byteLength));
+          const data = h.alloc(Math.max(1, bytes.byteLength), false);
           heapFor(abi, data + bytes.byteLength).set(bytes, data);
           // begin copies the bytes and takes the staged files with it.
           return begin(data, bytes.byteLength);

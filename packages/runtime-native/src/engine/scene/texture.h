@@ -391,6 +391,7 @@ public:
         height = h;
         format = fmt;
         type = dataType;
+        external.reset();  // these texels replace a host image
         const bool asFloat = dataType == kTextureFloatType || arrayType == "Float32Array";
         data.clear();
         if (dataType == kTextureHalfFloatType) {
@@ -426,6 +427,7 @@ public:
         height = h;
         format = fmt;
         type = dataType;
+        external.reset();
         data.assign(bytes.begin(), bytes.end());
         if (bump) needsUpdate();
         return true;

@@ -94,9 +94,10 @@ export function defineTextureSources(
   // The ImageBitmap whose pixels a texture's engine copy already holds. A bitmap never changes, so one read is
   // enough: the read back is the costly part of a texture load, and every loader sets `needsUpdate` after the build.
   const bitmaps = new WeakMap<object, unknown>();
+  const isBitmap = (image: unknown): image is ImageBitmap =>
+    typeof ImageBitmap !== "undefined" && image instanceof ImageBitmap;
   const holds = (texture: object, image: unknown): void => {
-    if (typeof ImageBitmap !== "undefined" && image instanceof ImageBitmap)
-      bitmaps.set(texture, image);
+    if (isBitmap(image)) bitmaps.set(texture, image);
     else bitmaps.delete(texture);
   };
   const prototype = BaseData.prototype as object;
@@ -141,7 +142,14 @@ export function defineTextureSources(
         configurable: true,
         set(this: object, value: unknown) {
           const image = value ? sources.get(this) : undefined;
-          if (image !== undefined && bitmaps.get(this) !== image) {
+          if (
+            isBitmap(image) &&
+            bitmaps.get(this) !== image &&
+            runtime.textureImage !== undefined
+          ) {
+            runtime.textureImage(engineRef(this) as IEngineRef, image);
+            holds(this, image);
+          } else if (image !== undefined && bitmaps.get(this) !== image) {
             const data = pixelsOf(image).data;
             const pixels =
               runtime.typedArrays === true &&
@@ -164,8 +172,14 @@ export function defineTextureSources(
 
   /** An engine DataTexture holding `pixels`, re-read from `image` on every needsUpdate. */
   const fromImage = (image: unknown, target: object): object => {
-    const pixels = pixelsOf(image);
-    const texture = new BaseData(pixels.data, pixels.width, pixels.height);
+    let texture: object;
+    if (isBitmap(image) && runtime.textureImage !== undefined) {
+      texture = new BaseData();
+      runtime.textureImage(engineRef(texture) as IEngineRef, image);
+    } else {
+      const pixels = pixelsOf(image);
+      texture = new BaseData(pixels.data, pixels.width, pixels.height);
+    }
     Object.setPrototypeOf(texture, target);
     Object.assign(texture, IMAGE_DEFAULTS);
     sources.set(texture, image);

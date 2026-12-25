@@ -60,6 +60,17 @@ EM_JS(void, tn_web_refresh_views, (), {
 
 using namespace tn::engine;
 
+// The browser copies a decoded ImageBitmap to the GPU itself. The read back into this heap (canvas, getImageData, a copy,
+// writeTexture) took 20 to 32 ms of the main thread for one 2048 x 2048 picture; this copy takes 2.
+EM_JS_DEPS(tn_web_images, "$WebGPU");
+EM_JS(int, tn_web_copy_image, (WGPUQueue queue, WGPUTexture texture, uint32_t id, int flipY), {
+    const source = Module["tnImages"]?.get(id);
+    if (!source || !source.width) return 0;  // a closed bitmap has no size
+    WebGPU.getJsObject(queue).copyExternalImageToTexture({source, flipY : !!flipY},
+        {texture : WebGPU.getJsObject(texture), premultipliedAlpha : false}, [ source.width, source.height ]);
+    return 1;
+});
+
 namespace {
 // The tnw_* contract with the facade (browser-renderer.ts `WEB_HOST_ABI`). Bump both on every tnw_*
 // signature change: web-host-abi.spec.ts pins the signatures per number, and a mismatch fails init.
@@ -74,7 +85,8 @@ namespace {
 // 12 = tnw_web_load_gltf_begin/done/finish (PRD-860, the loader thread).
 // 13 = the merged host: the Strata lane's 12 and 13 (tnw_web_load_gltf returns every scene, tnw_web_device_feature)
 // over PRD-860's 12, with tnw_web_load_gltf_finish returning the scenes too.
-constexpr uint32_t kWebHostAbi = 15;
+// 16 = tnw_web_texture_image (a decoded ImageBitmap goes to the GPU without a read back).
+constexpr uint32_t kWebHostAbi = 16;
 
 enum WebState : int { Pending = 0, Ready = 1, Failed = 2 };
 
@@ -239,6 +251,9 @@ void onDevice(WGPURequestDeviceStatus status, WGPUDevice result, WGPUStringView 
     setenv("TN_GPU_PASSES", EM_ASM_INT({ return globalThis.TN_GPU_PASSES === true; }) ? "1" : "0", 1);
     renderer = std::make_unique<Renderer>(instance, device, queue, events, RenderFeatures::web());
     renderer->setGpuTimer(timestampTracking);
+    renderer->setExternalImageCopy([](uint32_t image, WGPUTexture texture, bool flipY) {
+        return tn_web_copy_image(queue, texture, image, flipY) != 0;
+    });
     if (presentationHeld) renderer->deferUncompiledDraws(true);
     renderer->setPresentationRevealed(!presentationHeld);
     configureWebSurface();
@@ -832,6 +847,24 @@ extern "C" int tnw_web_init_texture(const tn_handle_t* textureHandle, int texels
     } catch (const std::exception& error) {
         return refuse(error.what());
     }
+}
+
+/**
+ * `texture.image` is the ImageBitmap the facade holds as `id` in the module's `tnImages`: the texture keeps no bytes, and
+ * the renderer copies the picture at the upload. The facade's hold ends with the last texture that shares the image.
+ */
+extern "C" int tnw_web_texture_image(const tn_handle_t* textureHandle, uint32_t id, uint32_t w, uint32_t h) {
+    auto* texture = textureOf(textureHandle);
+    if (texture == nullptr || texture->volume || texture->array || texture->cube || w == 0 || h == 0)
+        return refuse("TN_WASM_TEXTURE_IMAGE: an ImageBitmap with a size goes into a 2D texture only");
+    std::vector<uint8_t>().swap(texture->data);
+    texture->width = w;
+    texture->height = h;
+    texture->external = std::make_shared<const ExternalImage>(id, w, h, [](uint32_t released) {
+        // The last owner can end on a pool worker, whose Module is another object.
+        MAIN_THREAD_ASYNC_EM_ASM({ Module["tnImages"]?.delete($0); }, released);
+    });
+    return 0;
 }
 
 /**
