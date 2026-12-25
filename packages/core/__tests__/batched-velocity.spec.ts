@@ -1,4 +1,12 @@
-import { BatchedMesh, BoxGeometry, DataTexture, Mesh, MeshStandardMaterial, Scene } from "three";
+import {
+  BatchedMesh,
+  BoxGeometry,
+  DataTexture,
+  Matrix4,
+  Mesh,
+  MeshStandardMaterial,
+  Scene,
+} from "three";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -7,6 +15,7 @@ import {
   isBatchedMeshVelocityPatched,
   readBatchedMeshPreviousMatrices,
   setBatchedMeshPreviousMatrices,
+  setBatchedMeshPreviousMatrix,
 } from "../src/render/batched-velocity.js";
 import { SceneRenderProjection } from "../src/renderProjection.js";
 
@@ -181,6 +190,26 @@ describe("BatchedMesh velocity", () => {
     expect(() => setBatchedMeshPreviousMatrices(mesh, new Float32Array(15))).toThrow(
       /does not match/,
     );
+  });
+
+  it("uploads the previous matrices only when one of them changed", () => {
+    const current = new DataTexture(new Float32Array(32), 4, 8);
+    const mesh = { _matricesTexture: current } as unknown as BatchedMesh;
+    // 0.1 has no exact 32-bit form, so the check must compare the stored value.
+    const pose = new Matrix4().makeTranslation(0.1, 2, 3);
+    setBatchedMeshPreviousMatrix(mesh, 1, pose);
+    const texture = readBatchedMeshPreviousMatrices(mesh) as DataTexture;
+    const written = texture.version;
+    setBatchedMeshPreviousMatrix(mesh, 1, pose);
+    setBatchedMeshPreviousMatrices(mesh, (texture.image.data as Float32Array).slice());
+    expect(texture.version).toBe(written);
+
+    setBatchedMeshPreviousMatrix(mesh, 1, pose.setPosition(0.1, 2, 4));
+    expect(texture.version).toBe(written + 1);
+    expect(texture.image.data?.[30]).toBe(4);
+    setBatchedMeshPreviousMatrices(mesh, new Float32Array(32));
+    expect(texture.version).toBe(written + 2);
+    expect(texture.image.data?.[30]).toBe(0);
   });
 
   it("disposes the previous texture and forgets it", () => {

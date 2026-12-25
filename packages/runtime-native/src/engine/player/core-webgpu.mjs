@@ -269,11 +269,11 @@ defineRenderTargets(WebGPURenderer.prototype, (renderer) => ({
 export const QuadMesh = defineQuadMesh(globalThis);
 
 // three's node base (shared with the Wasm back end): the V8 TSL adapter reads a game node's engine node
-// under `threenative.tslNode`, and each top-level render runs the FRAME nodes' updateBefore first. An
-// engine node carries its methods itself; the adapter calls them on the receiver's engine node. `Node` is
+// under `threenative.tslNode`, and each top-level render runs the FRAME nodes' updateBefore first. The
+// engine's nodes share one prototype of methods; the adapter calls them on the receiver's engine node. `Node` is
 // r187's name for it and `TempNode` the deprecated alias (r187 src/nodes/core/TempNode.js:39).
 const tslNode = Symbol.for("threenative.tslNode");
-const nodeMethods = Object.defineProperties({}, Object.getOwnPropertyDescriptors(globalThis.tsl.float(0)));
+const nodeMethods = Object.getPrototypeOf(globalThis.tsl.float(0));
 const tempNodes = defineTempNode(nodeMethods, tslNode, (output) => (tslNode in output ? output[tslNode] : output));
 export const { Node, TempNode } = tempNodes;
 // The game's startup render() runs before the player opens its renderer and draws no frame, so its nodes

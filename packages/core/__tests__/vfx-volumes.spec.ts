@@ -1,5 +1,5 @@
 import type { InstancedBufferGeometry, Mesh, PointLight } from "three";
-import { BufferAttribute, Scene } from "three";
+import { BufferAttribute, PerspectiveCamera, Scene } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { isComputeDriven } from "../src/compute-driven.js";
 import * as vfx from "../src/vfx/index.js";
@@ -329,6 +329,71 @@ describe("pyroclastic flow", () => {
     expect(() => vfx.createPyroclasticFlow({ quality: "low", ground: () => Number.NaN })).toThrow(
       /ground height/u,
     );
+  });
+});
+
+describe("volumetric effects outside the view", () => {
+  const watch = (z: number) => {
+    const camera = new PerspectiveCamera(60, 1, 0.1, 1000);
+    camera.position.set(0, 5, 100);
+    camera.lookAt(0, 0, z);
+    return camera;
+  };
+  const [towards, away] = [watch(0), watch(200)];
+  const play = (effect: Volume, camera: PerspectiveCamera, from: number, to: number) => {
+    for (let t = from; t <= to; t++) effect.process(undefined, camera, false, undefined, t / 10);
+  };
+  const dense = (flow: Volume) => {
+    const { x, z } = (flow as ReturnType<typeof vfx.createPyroclasticFlow>).front;
+    return (flow as ReturnType<typeof vfx.createPyroclasticFlow>).shadowAt(x, 0.5, z);
+  };
+
+  for (const make of [vfx.createLavaFlow, vfx.createMagmaPool]) {
+    it(`${make.name}: moves its state but not its grid, and is right when it comes into view`, () => {
+      const seen = keep(make({ quality: "low" }));
+      const hidden = keep(make({ quality: "low" }));
+      const position = meshOf(hidden).geometry.getAttribute("position") as BufferAttribute;
+      const { version } = position;
+      play(seen, towards, 0, 20);
+      play(hidden, away, 0, 20);
+      expect(position.version).toBe(version);
+      expect(hidden.time).toBe(seen.time);
+      expect(hidden.radiance).toBe(seen.radiance);
+      expect(hidden.upwelling).toBe(seen.upwelling);
+
+      // Also when it is paused before it comes into view.
+      hidden.paused = true;
+      play(hidden, towards, 20, 20);
+      const want = meshOf(seen).geometry.getAttribute("position").array;
+      expect(Array.from(position.array)).toEqual(Array.from(want));
+    });
+  }
+
+  it("samples current lava, and shades the ground, for a game that asks from behind", () => {
+    const seen = keep(vfx.createMagmaPool({ quality: "low" }));
+    const hidden = keep(vfx.createMagmaPool({ quality: "low" }));
+    play(seen, towards, 0, 13);
+    play(hidden, away, 0, 13);
+    expect(hidden.sample(0.8, 0)).toEqual(seen.sample(0.8, 0));
+
+    const near = keep(vfx.createPyroclasticFlow({ quality: "low" }));
+    const far = keep(vfx.createPyroclasticFlow({ quality: "low" }));
+    play(near, towards, 0, 50);
+    play(far, away, 0, 50);
+    expect(far.front).toEqual(near.front);
+    expect(dense(far)).toBeGreaterThan(0.2);
+    expect(dense(far)).toBe(dense(near));
+  });
+
+  it("does not fill the ash field of a flow that nobody sees", () => {
+    let asked = 0;
+    const flow = keep(vfx.createPyroclasticFlow({ quality: "low", ground: () => asked++ * 0 }));
+    play(flow, away, 0, 1);
+    asked = 0;
+    play(flow, away, 2, 50);
+    expect(asked).toBe(0);
+    play(flow, towards, 51, 51);
+    expect(asked).toBeGreaterThan(0);
   });
 });
 

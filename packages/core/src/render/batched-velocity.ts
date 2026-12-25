@@ -81,8 +81,17 @@ export function setBatchedMeshPreviousMatrix(
 ): void {
   ensureBatchedMeshVelocity(mesh);
   const previousTexture = state(mesh)._previousMatricesTexture as Texture;
-  previous.toArray(matrixImage(previousTexture).data, instanceId * 16);
-  previousTexture.needsUpdate = true;
+  const { data } = matrixImage(previousTexture);
+  const { elements } = previous;
+  const offset = instanceId * 16;
+  // A slot at rest keeps its bytes, so a batch in which nothing moved is not uploaded again.
+  let changed = false;
+  for (let i = 0; i < 16; i++) {
+    const before = data[offset + i];
+    data[offset + i] = elements[i] as number;
+    if (data[offset + i] !== before) changed = true;
+  }
+  if (changed) previousTexture.needsUpdate = true;
 }
 
 /** Writes the complete per-sub-draw previous frame without touching the current matrix texture. */
@@ -98,7 +107,11 @@ export function setBatchedMeshPreviousMatrices(
       `BatchedMesh previous matrix length ${String(previous.length)} does not match ${String(image.data.length)}.`,
     );
   }
-  image.data.set(previous);
+  const { data } = image;
+  let first = 0;
+  while (first < data.length && data[first] === previous[first]) first++;
+  if (first === data.length) return;
+  data.set(previous);
   previousTexture.needsUpdate = true;
 }
 

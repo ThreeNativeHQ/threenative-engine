@@ -12340,7 +12340,7 @@
 "released: boolean",
 "reach: number",
 "attachRenderer(): void",
-"process( _renderer?: unknown, _camera?: unknown, _covered?: boolean, _view?: undefined, simulatedSeconds: number = performance.now() / 1000, ): void",
+"process( _renderer?: unknown, camera?: Camera, _covered?: boolean, _view?: undefined, simulatedSeconds: number = performance.now() / 1000, ): void",
 "update(seconds: number): this",
 "ignite(): this",
 "extinguish(): this",

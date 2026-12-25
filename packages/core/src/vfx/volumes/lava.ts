@@ -99,6 +99,8 @@ export class LavaEffect extends VolumeEffect {
   /** Seconds of the last cut, so a seek back replays the heat before it. */
   #stopped = Number.POSITIVE_INFINITY;
   #flow = 0;
+  #energy = 0;
+  #stale = true;
 
   constructor(
     name: string,
@@ -129,6 +131,9 @@ export class LavaEffect extends VolumeEffect {
     this.#spray.mesh.name = `${name} spatter`;
     this.#spray.mesh.frustumCulled = false;
     this.add(this.#mesh, this.#spray.mesh);
+    this.drawBounds = bed.geometry.boundingSphere?.clone();
+    // The upwellings and the spatter rise above the resting surface.
+    if (this.drawBounds) this.drawBounds.radius += 2 * this.size;
     this.update(0);
   }
 
@@ -155,6 +160,7 @@ export class LavaEffect extends VolumeEffect {
   /** The surface under a point in the frame of the effect: for a contact, a footstep or damage. */
   sample(x: number, z: number): ILavaContact {
     const point: IBedPoint = { y: 0, stream: 0 };
+    this.paint();
     this.#profile.bed.sample(finite(x, "x"), finite(z, "z"), point);
     return {
       ...point,
@@ -183,10 +189,18 @@ export class LavaEffect extends VolumeEffect {
     this.#warmth.value = state.heat;
     this.#liquid.value = state.liquid;
     this.#crust.value = state.crust;
-    bed.move(this.#flow);
+    bed.pulse(this.#flow);
     this.upwelling = bed.jets.w * energy;
     this.radiance = radiance(this.#flow, this.upwelling);
-    this.#spray.update(this.#flow, energy, this.#spatter, t);
+    this.#energy = energy;
+    this.#stale = true;
+  }
+
+  protected override paint(): void {
+    if (!this.#stale) return;
+    this.#stale = false;
+    this.#profile.bed.move(this.#flow);
+    this.#spray.update(this.#flow, this.#energy, this.#spatter, this.#at);
   }
 
   protected switched(lit: boolean, t: number): void {

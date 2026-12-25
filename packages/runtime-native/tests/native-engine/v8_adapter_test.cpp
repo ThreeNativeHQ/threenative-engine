@@ -19,6 +19,7 @@
 #include <libplatform/libplatform.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <functional>
 #include <map>
@@ -795,6 +796,42 @@ void tslApi() {
     )JS");
     CHECK(got == "1111111111111111111111");
     if (got != "1111111111111111111111") std::fprintf(stderr, "TSL API got %s\n", got.c_str());
+
+    // A game's materials keep thousands of nodes alive. Each node carried its own copy of the method table (24 KB),
+    // and each new one searched all the others.
+    {
+        v8::HandleScope heapScope(rt.isolate);
+        const auto keep = [&](int count, double& ms) {
+            v8::HeapStatistics before, after;
+            rt.isolate->LowMemoryNotification();
+            rt.isolate->GetHeapStatistics(&before);
+            const std::string source = "(() => { const kept = []; for (let i = 0; i < " + std::to_string(count) +
+                                       "; i++) kept.push(tsl.float(i)); return kept; })()";
+            const auto from = std::chrono::steady_clock::now();
+            run(rt, adapter, source.c_str(), [&](v8::Local<v8::Value>) {
+                ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
+                rt.isolate->LowMemoryNotification();
+                rt.isolate->GetHeapStatistics(&after);
+            });
+            return (double(after.used_heap_size()) - double(before.used_heap_size())) / count;
+        };
+        double ms = 0;
+        const double bytes = keep(4000, ms);
+        CHECK(bytes < 4096);
+        if (bytes < 4096) {
+            keep(40000, ms);
+            CHECK(ms < 1500);
+        }
+        std::printf("tsl: %.0f heap bytes a node, %.0f ms for the last batch\n", bytes, ms);
+    }
+    CHECK(run(rt, adapter, R"JS(
+        (() => {
+            const a = tsl.uniform(1);
+            const { mul } = Object.getPrototypeOf(a);
+            return [a.setName('one') === a, a.setName('two') === a, a.isNode, 'xyz' in a, typeof mul.call(a, 2).add,
+                Object.getPrototypeOf(a) === Object.getPrototypeOf(tsl.float(0))].join();
+        })()
+    )JS") == "true,true,true,true,function,true");
 
     // Compare the actual native DAG, not just the presence of fluent methods. r185's
     // stepElement/mixElement/smoothstepElement reorder the fluent receiver to the last argument.

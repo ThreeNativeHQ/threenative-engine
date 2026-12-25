@@ -225,6 +225,23 @@ describe("sphere on deformable snow under real physics", () => {
     expect(worst).toBeLessThan(0.01);
   });
 
+  it("republishes a footprint without a copy of the whole field", async () => {
+    const { binding, ctx, snow } = await scene();
+    const body = ball(ctx.physics, 0, SNOW_DEPTH + 0.6, 0);
+    binding.add(body);
+    let copies = 0;
+    const whole = snow.field.toColliderHeights.bind(snow.field);
+    snow.field.toColliderHeights = () => {
+      copies += 1;
+      return whole();
+    };
+    run(ctx, binding, 120);
+    // The ball lies on the surface that it made, so the collider did follow the snow.
+    expect(snow.heightAt(0, 0)).toBeLessThan(SNOW_DEPTH - 0.01);
+    expect(copies).toBe(0);
+    expect(binding.observe().colliderError).toBeLessThanOrEqual(0.0005);
+  });
+
   it("wakes a resting sphere when the snow beneath it changes depth", async () => {
     const { binding, ctx, snow } = await scene({ depth: 0.4 });
     const body = ball(ctx.physics, 0, 0.8, 0);

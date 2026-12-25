@@ -515,6 +515,40 @@ describe("asset cache", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("should not read a file the last visit stored, and should fetch only what is missing", async () => {
+    const storage = stubStorage();
+    const disk = await storage.open("threenative-assets");
+    seedEntry(disk, "stored.aaaa.bin", 4);
+    seedEntry(disk, "short.bbbb.bin", 2);
+    const bodies = vi.spyOn(Response.prototype, "arrayBuffer");
+    const fetched: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        fetched.push(String(input));
+        return new Response(new Uint8Array(4));
+      }),
+    );
+    const cache = createAssetCache({ retryDelaysMs: [0] });
+    cache.setManifest([
+      { bytes: 4, url: "stored.aaaa.bin" },
+      { bytes: 4, url: "short.bbbb.bin" },
+      { bytes: 4, url: "absent.cccc.bin" },
+    ]);
+
+    await cache.startFill();
+    await vi.waitFor(() => expect(cache.report.bytesOnDisk).toBe(12));
+
+    expect(fetched.map((url) => url.split("/").at(-1)).sort()).toEqual([
+      "absent.cccc.bin",
+      "short.bbbb.bin",
+    ]);
+    // The short entry's body on disk, never the complete one's.
+    const read = await Promise.all(bodies.mock.results.map((result) => result.value));
+    bodies.mockRestore();
+    expect(read.filter((body: ArrayBuffer) => body.byteLength === 4)).toHaveLength(2);
+  });
+
   it("should answer a Range read from the cached whole body with a 206 slice", async () => {
     stubStorage();
     const body = new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7]);

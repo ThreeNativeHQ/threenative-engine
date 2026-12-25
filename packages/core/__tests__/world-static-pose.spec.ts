@@ -6,7 +6,7 @@ import {
   Quaternion,
   Vector3,
 } from "three";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { baseRingGap, footprintGap, staticLowestY } from "../src/world.js";
 
 function bruteLowest(geometry: IcosahedronGeometry, matrix: Matrix4): number {
@@ -55,5 +55,40 @@ describe("static prop pose", () => {
     expect(() => baseRingGap(disc, new Matrix4(), () => 0, { rim: 2 })).toThrow(
       "TN_STATIC_POSE_INVALID",
     );
+  });
+
+  it("baseRingGap reads a tilted crag by its sectors, with no vector for each vertex", () => {
+    const crag = new IcosahedronGeometry(6, 12);
+    const position = crag.getAttribute("position");
+    const matrix = new Matrix4().compose(
+      new Vector3(3, 7, -2),
+      new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0.4).normalize(), 0.5),
+      new Vector3(1.2, 0.8, 1.4),
+    );
+    const ground = (x: number, z: number) => Math.sin(x) + z * 0.1;
+    // The definition, sector by sector.
+    const centre = new Vector3(3, 7, -2);
+    let gap = Number.NEGATIVE_INFINITY;
+    const points = Array.from({ length: position.count }, (_, i) =>
+      new Vector3().fromBufferAttribute(position, i).applyMatrix4(matrix),
+    );
+    const span = (p: Vector3) => Math.hypot(p.x - centre.x, p.z - centre.z);
+    for (let sector = 0; sector < 16; sector++) {
+      const own = points.filter((p) => {
+        const turn = (Math.atan2(p.z - centre.z, p.x - centre.x) + Math.PI) / (2 * Math.PI);
+        return Math.min(15, Math.floor(turn * 16)) === sector;
+      });
+      const reach = Math.max(...own.map(span));
+      const [low] = own.filter((p) => span(p) >= reach * 0.75).sort((a, b) => a.y - b.y);
+      if (low) gap = Math.max(gap, low.y - ground(low.x, low.z));
+    }
+    crag.computeBoundingBox(); // three's own scan, once per geometry
+    const made = vi.spyOn(Vector3.prototype, "fromBufferAttribute");
+    const ring = baseRingGap(crag, matrix, ground);
+    const reads = made.mock.calls.length;
+    made.mockRestore();
+    expect(ring.samples).toBe(16);
+    expect(ring.gap).toBeCloseTo(gap, 9);
+    expect(reads).toBe(0);
   });
 });
