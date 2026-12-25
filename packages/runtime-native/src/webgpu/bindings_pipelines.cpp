@@ -631,6 +631,10 @@ js::JSValueHandle handleGpuDeviceCreatePipelineLayout(BindingsState* state, Bind
                                 return state->engine->newUndefined();
                             auto jsLayout = createNativeWrapper(
                                 state, "GPUPipelineLayout", pipelineLayout);
+                            // Pipelines hold their own reference, so the wrapper's can go with it.
+                            state->engine->registerRelease(jsLayout, [pipelineLayout]() {
+                                wgpuPipelineLayoutRelease(pipelineLayout);
+                            });
                             if (state->verboseLogging) std::cout << "[WebGPU] Created pipeline layout with " << layoutCount << " bind group layouts" << std::endl;
                             return jsLayout;
 }
@@ -885,6 +889,11 @@ js::JSValueHandle handleGpuDeviceCreateBindGroupLayout(BindingsState* state, Bin
                                 return state->engine->newUndefined();
                             auto jsLayout = createNativeWrapper(
                                 state, "GPUBindGroupLayout", layout);
+                            auto ownedResources = state->registries.ownedResources;
+                            const uint64_t layoutId = ownedResources->trackBindGroupLayout(layout);
+                            state->engine->registerRelease(jsLayout, [ownedResources, layoutId]() {
+                                ownedResources->releaseBindGroupLayout(layoutId);
+                            });
                             if (state->verboseLogging) std::cout << "[WebGPU] Created bind group layout with " << entryCount << " entries" << std::endl;
                             return jsLayout;
 }

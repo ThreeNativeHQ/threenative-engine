@@ -189,6 +189,23 @@ js::JSValueHandle createPipelineWrapper(
         }
         return state->engine->newUndefined();
     }
+    // Released when the game drops the wrapper. A frame that names a pipeline keeps the wrapper
+    // until it has replayed. The id is not handed out again, unlike the rollback above.
+    state->engine->registerRelease(jsPipeline, [state, pipelineId, renderPipeline]() {
+        if (renderPipeline) {
+            auto& registry = state->registries.renderPipelineRegistry;
+            const auto it = registry.find(pipelineId);
+            if (it == registry.end()) return;
+            if (it->second) wgpuRenderPipelineRelease(it->second);
+            registry.erase(it);
+        } else {
+            auto& registry = state->registries.computePipelineRegistry;
+            const auto it = registry.find(pipelineId);
+            if (it == registry.end()) return;
+            if (it->second) wgpuComputePipelineRelease(it->second);
+            registry.erase(it);
+        }
+    });
     return jsPipeline;
 }
 

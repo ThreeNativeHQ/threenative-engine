@@ -1328,6 +1328,54 @@ void runUploadCostContract() {
 }
 #endif
 
+// Pipelines and layouts a game dropped are released when their wrappers are collected. The ones it
+// still holds stay usable.
+void runPipelineReleaseContract() {
+    mystral::RuntimeConfig config;
+    config.width = 1;
+    config.height = 1;
+    config.noSdl = true;
+    const auto runtime = mystral::Runtime::create(config);
+    if (!runtime || !runtime->getWebGPUBindingsState()) {
+        expect(false, "headless runtime for the pipeline release contract");
+        return;
+    }
+    auto* state = static_cast<mystral::webgpu::BindingsState*>(runtime->getWebGPUBindingsState());
+    auto* engine = state->engine;
+    expect(engine->evalScript(R"JS((async () => {
+      const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+      const module = device.createShaderModule({code:
+        "@compute @workgroup_size(1) fn main() {}"});
+      const make = () => {
+        const bindGroupLayout = device.createBindGroupLayout({entries: []});
+        const layout = device.createPipelineLayout({bindGroupLayouts: [bindGroupLayout]});
+        return device.createComputePipeline({layout, compute: {module, entryPoint: "main"}});
+      };
+      globalThis.__tnKept = make();
+      for (let i = 0; i < 32; ++i) make();
+      globalThis.__tnPipelinesMade = true;
+    })())JS", "tn-pipeline-release.js"), "pipelines created");
+    awaitFlag(runtime.get(), engine, "__tnPipelinesMade");
+    const auto collect = [&]() {
+        for (int pass = 0; pass < 4; ++pass) {
+            engine->clearFrameHandles();
+            engine->gc();
+            runtime->pollEvents();
+        }
+    };
+    collect();
+    const size_t kept = state->registries.computePipelineRegistry.size();
+    std::cout << "[pipeline-release] pipelines held after dropping 32 of 33: " << kept << std::endl;
+    expect(kept == 1, "dropped pipelines are released: " + std::to_string(kept));
+    const size_t layouts = state->registries.ownedResources->bindGroupLayouts.size();
+    std::cout << "[pipeline-release] bind group layouts held: " << layouts << std::endl;
+    expect(layouts == 0, "dropped layouts are released: " + std::to_string(layouts));
+    expect(engine->evalScript(R"JS((() => {
+      const layout = __tnKept.getBindGroupLayout(0);
+      if (!layout) throw new Error("kept pipeline lost its layout");
+    })())JS", "tn-pipeline-kept.js"), "the pipeline still in use stays usable");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1 && (std::string(argv[1]) == "write-buffer-direct" ||
                      std::string(argv[1]) == "write-buffer-stream")) {
@@ -1347,7 +1395,12 @@ int main(int argc, char** argv) {
 #endif
     const bool disableStreamControl =
         argc > 1 && std::string(argv[1]) == "disabled-stream-control";
+    if (argc > 1 && std::string(argv[1]) == "pipeline-release") {
+        runPipelineReleaseContract();
+        return failures == 0 ? 0 : 1;
+    }
     runContract(disableStreamControl);
+    if (!disableStreamControl) runPipelineReleaseContract();
 #if defined(MYSTRAL_WEBGPU_WGPU) && TN_WEBGPU_UPLOAD_STAGING
     if (!disableStreamControl) {
         runUploadCostContract();
