@@ -1577,6 +1577,16 @@ export type {
  * @example const species = await loadAll(names, (name) => ctx.assets.model(`flora/${name}.glb`));
  */
 export { loadAll } from "./streaming.js";
+/**
+ * Send a loaded model's pictures to the graphics card now, not in the first frame that draws them.
+ * @situation the first frame after a loading screen freezes while hundreds of textures upload
+ * @situation a model loaded with three's own GLTFLoader behind a loading screen
+ * @constraint `ctx.assets.model` does this by itself while the game starts; call it for a model that came another way
+ * @constraint set `colorSpace`, `flipY` and the filters first: a later change of these sends the picture again
+ * @override leave the call out, and a picture is sent by the first draw that shows it
+ * @example const gun = await new GLTFLoader().loadAsync("/gun.glb"); void uploadTextures(ctx.renderer.raw, gun.scene);
+ */
+export { uploadTextures } from "./streamed-textures.js";
 export type { ILoadAllOptions, ILoadAllProgress } from "./streaming.js";
 export { warmUpScene } from "./warmup.js";
 export type {

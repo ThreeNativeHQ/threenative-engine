@@ -468,6 +468,15 @@ export class VirtualShadowNode extends ShadowBaseNode {
   /** Chained meshes `#probe` put on their coarsest chain level, and the geometry each was holding. */
   #coarsened: { mesh: Mesh; geometry: BufferGeometry }[] = [];
 
+  /** True while its light casts this node's shadow and is shown in `scene`, with every parent. */
+  drawsIn(scene: Object3D): boolean {
+    const { light } = this;
+    if (!light.castShadow || Reflect.get(light, "shadow")?.shadowNode !== this) return false;
+    let top: Object3D | null = light;
+    while (top?.visible && top !== scene) top = top.parent;
+    return top === scene && scene.visible;
+  }
+
   constructor(light: DirectionalLight, options: IVirtualShadowOptions = {}) {
     super(light);
     virtualShadowNodes.add(this);

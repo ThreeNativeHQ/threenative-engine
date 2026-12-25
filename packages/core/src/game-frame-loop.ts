@@ -387,11 +387,7 @@ export function startFrameLoop<TState extends object, TPhysics>(
         for (const node of startupShadows) node.startupCovered = false;
         startupShadows.clear();
         for (const node of virtualShadowNodes) {
-          const { light } = node;
-          if (!light.castShadow || Reflect.get(light, "shadow")?.shadowNode !== node) continue;
-          let top: typeof light.parent = light;
-          while (top?.visible && top !== threeScene) top = top.parent;
-          if (top !== threeScene || !threeScene.visible) continue;
+          if (!node.drawsIn(threeScene)) continue;
           startupShadows.add(node);
           node.startupCovered = startupCoverActive();
         }

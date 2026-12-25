@@ -8192,8 +8192,8 @@
 "kind": "function",
 "overrides": ["leave the call out, and a picture is sent by the first draw that shows it"],
 "package": "@threenative/core",
-"members": ["renderer: unknown", "root: Object3D"],
-"signature": "export async function uploadTextures(renderer: unknown, root: Object3D): Promise<void> { … }",
+"members": ["renderer: unknown", "root: Object3D | Texture"],
+"signature": "export async function uploadTextures(renderer: unknown, root: Object3D | Texture): Promise<void> { … }",
 "situations": [
 "the first frame after a loading screen freezes while hundreds of textures upload",
 "a model loaded with three's own GLTFLoader behind a loading screen"
