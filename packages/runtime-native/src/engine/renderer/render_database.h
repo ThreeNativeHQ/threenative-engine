@@ -536,6 +536,7 @@ class RenderDatabase {
         uint32_t skinIndexVersion = 0;
         uint32_t skinWeightVersion = 0;
         bool skinned = false;
+        uint32_t edits = 0;  // changes seen after the first build
         shadows::ShadowLodChain chain;
     };
     struct AutoShadowLods {

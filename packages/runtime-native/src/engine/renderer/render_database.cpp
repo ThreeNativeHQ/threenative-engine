@@ -509,6 +509,7 @@ const shadows::ShadowLodChain* RenderDatabase::autoShadowLodFor(
     if (entry.owner.lock() != geometry || entry.revision != rev || entry.indexVersion != idxVer ||
         entry.posVersion != posVer || entry.skinned != skinned ||
         (skinned && (entry.skinIndexVersion != skinIdxVer || entry.skinWeightVersion != skinWtVer))) {
+        entry.edits = entry.owner.lock() == geometry ? entry.edits + 1 : 0;
         entry.owner = geometry;
         entry.revision = rev;
         entry.indexVersion = idxVer;
@@ -516,8 +517,15 @@ const shadows::ShadowLodChain* RenderDatabase::autoShadowLodFor(
         entry.skinned = skinned;
         entry.skinIndexVersion = skinIdxVer;
         entry.skinWeightVersion = skinWtVer;
-        ++builds;
-        entry.chain = shadows::buildAutoShadowLodChain(*geometry, skinIndex, skinWeight);
+        // A chain simplifies the whole mesh, milliseconds of the frame. One edit after the first build is a mesh being
+        // set up; a second is one that deforms, and it casts with its full mesh from then on.
+        // ponytail: a mesh edited twice and then at rest keeps the full mesh; count still frames if a game shows it.
+        if (entry.edits > 1) {
+            entry.chain = {};
+        } else {
+            ++builds;
+            entry.chain = shadows::buildAutoShadowLodChain(*geometry, skinIndex, skinWeight);
+        }
     }
     return entry.chain.rungs.empty() ? nullptr : &entry.chain;
 }
