@@ -893,6 +893,24 @@ describe("generated template ordinary-frame runtime cost", () => {
     }
   });
 
+  it("lets go of every frozen block of the open world's city that it frees", async () => {
+    const { isStatic } = await import("@threenative/core");
+    const { CityStreamer } = await import("../templates/open-world/src/systems/streaming.js");
+    const fixture = await physicsFixture();
+    try {
+      const city = new CityStreamer(fixture.physics);
+      city.update(new Vector3(), Number.POSITIVE_INFINITY);
+      const blocks = [...city.root.children];
+      expect(blocks.length).toBeGreaterThan(0);
+      expect(blocks.every(isStatic)).toBe(true);
+      city.update(new Vector3(10_000, 0, 0), 0);
+      expect(city.root.children).toEqual([]);
+      expect(blocks.filter(isStatic)).toEqual([]);
+    } finally {
+      fixture.dispose();
+    }
+  });
+
   it("answers the shooter's navigation queries like a full scan of the town", async () => {
     const { occupancyBlocked, occupancyIndex } = await import(
       "../templates/shooter/src/entities/Enemy.js"
