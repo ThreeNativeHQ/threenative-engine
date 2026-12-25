@@ -15,6 +15,8 @@
 // collider; raised decks sit overhead so ground navigation ignores them while
 // their posts still block it. Site letters are built from boxes because
 // CanvasTexture samples black under WebGPURenderer.
+
+import { markStatic } from "@threenative/core";
 import {
   BoxGeometry,
   BufferGeometry,
@@ -594,8 +596,12 @@ function addWire(
  */
 
 export function buildTown(materials: TownMaterials): Town {
+  const town = new Group();
+  town.name = "town";
+  // Everything that stays where it is built. The sea and the boats move, so they hang from `town`.
   const group = new Group();
-  group.name = "town";
+  group.name = "town-fixed";
+  town.add(group);
   const hittable: Mesh[] = [];
   const colliders: TownCollider[] = [];
 
@@ -636,12 +642,12 @@ export function buildTown(materials: TownMaterials): Town {
   const water = new Mesh(new PlaneGeometry(220, 260), materials.water);
   water.rotation.x = -Math.PI / 2;
   water.position.set(WATER_X + 108, -1.1, -10);
-  group.add(water);
+  town.add(water);
   const shallows = new Mesh(
     gridSolid([5.5, 0.04, 260], [WATER_X + 2.75, -0.96, -10]),
     materials.shallow,
   );
-  group.add(shallows);
+  town.add(shallows);
 
   // Quay wall along the east edge, with the dock gap z −10…−2 left open.
   addSolid(
@@ -900,7 +906,7 @@ export function buildTown(materials: TownMaterials): Town {
   // The van is a solid the player can hide behind; the boat is out at sea and
   // gets no collider at all.
   for (const van of VANS) colliders.push(addVan(group, hittable, materials, van));
-  const boats = BOATS.map((boat) => addFishingBoat(group, materials, boat));
+  const boats = BOATS.map((boat) => addFishingBoat(town, materials, boat));
 
   // Player spawns T spawn centre facing north into the town.
   const spawn: TownSpawn = { x: 0, z: 32, yaw: 0 };
@@ -970,9 +976,11 @@ export function buildTown(materials: TownMaterials): Town {
   // tag them all — while a crate is still called "crate": the engine
   // merges the settled town later, and a hit still names the authored mesh.
   tagSurfaces(hittable, materials);
+  // About 8,000 meshes: without the promise the engine composes and checks each one every frame.
+  markStatic(group);
 
   return {
-    group,
+    group: town,
     updateSwell: () => {
       for (const update of boats) update();
     },
