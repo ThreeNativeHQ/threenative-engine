@@ -29,6 +29,7 @@
 #include "mystral/webgpu/checked_handle.h"
 #include "mystral/webgpu/async_image_decode.h"
 #include "bindings_presentation.h"
+#include <utility>
 #include <ctime>
 #include <iostream>
 #include <vector>
@@ -1923,38 +1924,61 @@ static js::JSValueHandle handleGpuQueueSubmit(BindingsState* state, BindingDesti
 }
 
 
+// Each limit with its WebGPU default (https://www.w3.org/TR/webgpu/#limits).
+#define TN_WGPU_LIMIT_FIELDS(X) \
+    X(maxTextureDimension1D, 8192) X(maxTextureDimension2D, 8192) X(maxTextureDimension3D, 2048) \
+    X(maxTextureArrayLayers, 256) X(maxBindGroups, 4) X(maxBindingsPerBindGroup, 1000) \
+    X(maxDynamicUniformBuffersPerPipelineLayout, 8) X(maxDynamicStorageBuffersPerPipelineLayout, 4) \
+    X(maxSampledTexturesPerShaderStage, 16) X(maxSamplersPerShaderStage, 16) X(maxStorageBuffersPerShaderStage, 8) \
+    X(maxStorageTexturesPerShaderStage, 4) X(maxUniformBuffersPerShaderStage, 12) \
+    X(maxUniformBufferBindingSize, 65536) X(maxStorageBufferBindingSize, 134217728) \
+    X(minUniformBufferOffsetAlignment, 256) X(minStorageBufferOffsetAlignment, 256) X(maxVertexBuffers, 8) \
+    X(maxBufferSize, 268435456) X(maxVertexAttributes, 16) X(maxVertexBufferArrayStride, 2048) \
+    X(maxColorAttachments, 8) X(maxColorAttachmentBytesPerSample, 32) X(maxComputeWorkgroupStorageSize, 16384) \
+    X(maxComputeInvocationsPerWorkgroup, 256) X(maxComputeWorkgroupSizeX, 256) X(maxComputeWorkgroupSizeY, 256) \
+    X(maxComputeWorkgroupSizeZ, 64) X(maxComputeWorkgroupsPerDimension, 65535)
+
+// A GPUSupportedLimits object; null is a query that failed. wgpu-native on Android leaves some limits 0 and
+// still enforces their defaults (maxColorAttachmentBytesPerSample: 32), and a game that reads 0 reads no
+// limit. The device asked for nothing above what the adapter reported, so the default is what holds.
+js::JSValueHandle limitsObject(BindingsState* state, const WGPULimits* limits) {
+    auto out = state->engine->newObject();
+    if (!limits) {
+        static bool reported = false;
+        if (!std::exchange(reported, true))
+            std::cerr << "TN_GPU_LIMITS_FAILED: the limits query failed; limits is empty" << std::endl;
+        return out;
+    }
+    std::string unreported;
+#define TN_WGPU_LIMIT(name, fallback)                                                                \
+    {                                                                                                \
+        double value = static_cast<double>(limits->name);                                            \
+        if (value == 0) {                                                                            \
+            value = fallback;                                                                        \
+            unreported += " " #name;                                                                 \
+        }                                                                                            \
+        state->engine->setProperty(out, #name, state->engine->newNumber(value));                     \
+    }
+    TN_WGPU_LIMIT_FIELDS(TN_WGPU_LIMIT)
+#undef TN_WGPU_LIMIT
+    static bool reported = false;
+    if (!unreported.empty() && !std::exchange(reported, true))
+        std::cout << "TN_GPU_LIMITS_UNREPORTED: WebGPU defaults stand in for" << unreported << std::endl;
+    return out;
+}
+
 // GPUSupportedLimits answered from the real adapter/device: the device is created with the
 // adapter's limits (context.cpp), so a hand-written subset misreports what the GPU allows and
 // hides limits (maxBufferSize, compute workgroup sizes) that games check before allocating.
-#define TN_WGPU_LIMIT_FIELDS(X) \
-    X(maxTextureDimension1D) X(maxTextureDimension2D) X(maxTextureDimension3D) X(maxTextureArrayLayers) \
-    X(maxBindGroups) X(maxBindingsPerBindGroup) X(maxDynamicUniformBuffersPerPipelineLayout) \
-    X(maxDynamicStorageBuffersPerPipelineLayout) X(maxSampledTexturesPerShaderStage) X(maxSamplersPerShaderStage) \
-    X(maxStorageBuffersPerShaderStage) X(maxStorageTexturesPerShaderStage) X(maxUniformBuffersPerShaderStage) \
-    X(maxUniformBufferBindingSize) X(maxStorageBufferBindingSize) X(minUniformBufferOffsetAlignment) \
-    X(minStorageBufferOffsetAlignment) X(maxVertexBuffers) X(maxBufferSize) X(maxVertexAttributes) \
-    X(maxVertexBufferArrayStride) X(maxColorAttachments) X(maxColorAttachmentBytesPerSample) \
-    X(maxComputeWorkgroupStorageSize) X(maxComputeInvocationsPerWorkgroup) X(maxComputeWorkgroupSizeX) \
-    X(maxComputeWorkgroupSizeY) X(maxComputeWorkgroupSizeZ) X(maxComputeWorkgroupsPerDimension)
 template <typename Handle, typename Query>
 static js::JSValueHandle realLimits(BindingsState* state, Handle handle, Query query) {
-    auto out = state->engine->newObject();
 #if defined(MYSTRAL_WEBGPU_DAWN) || defined(MYSTRAL_WEBGPU_WGPU_MODERN)
     WGPULimits limits = {};
-    if (query(handle, &limits) != WGPUStatus_Success) return out;
-#define TN_WGPU_LIMIT(name) state->engine->setProperty(out, #name, state->engine->newNumber(static_cast<double>(limits.name)));
-#elif defined(MYSTRAL_WEBGPU_WGPU)
-    WGPUSupportedLimits supported = {};
-    if (!query(handle, &supported)) return out;
-    const WGPULimits& limits = supported.limits;
-#define TN_WGPU_LIMIT(name) state->engine->setProperty(out, #name, state->engine->newNumber(static_cast<double>(limits.name)));
+    return limitsObject(state, query(handle, &limits) == WGPUStatus_Success ? &limits : nullptr);
 #else
-#define TN_WGPU_LIMIT(name)
-    (void)handle; (void)query;
+    WGPUSupportedLimits supported = {};
+    return limitsObject(state, query(handle, &supported) ? &supported.limits : nullptr);
 #endif
-    TN_WGPU_LIMIT_FIELDS(TN_WGPU_LIMIT)
-#undef TN_WGPU_LIMIT
-    return out;
 }
 
 static js::JSValueHandle handleGpuAdapterRequestDevice(BindingsState* state, BindingDestination bindingDestination, const std::vector<js::JSValueHandle>& args) {

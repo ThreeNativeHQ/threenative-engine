@@ -22,6 +22,7 @@ namespace mystral::webgpu {
 WGPUTexture getCurrentSwapchainTexture(BindingsState* state);
 bool blitPresentationTexture(BindingsState* state, WGPUTextureView sourceView,
                              WGPUTextureView surfaceView);
+js::JSValueHandle limitsObject(BindingsState* state, const WGPULimits* limits);
 }  // namespace mystral::webgpu
 
 #if defined(TN_TEST_WRAP_ENCODER_FINISH)
@@ -1417,6 +1418,33 @@ void runPipelineReleaseContract() {
     expect(owned->pipelineLayouts.empty(), "no pipeline layout is live at exit");
 }
 
+// X104: wgpu-native on Android reports 0 colour bytes per sample and enforces 32. A 0 in JS reads as no limit.
+void runUnreportedLimitsContract() {
+    mystral::RuntimeConfig config;
+    config.width = 1;
+    config.height = 1;
+    config.noSdl = true;
+    const auto runtime = mystral::Runtime::create(config);
+    if (!runtime || !runtime->getWebGPUBindingsState()) {
+        expect(false, "headless runtime for the limits contract");
+        return;
+    }
+    auto* state = static_cast<mystral::webgpu::BindingsState*>(runtime->getWebGPUBindingsState());
+    auto* engine = state->engine;
+    WGPULimits limits = {};
+    limits.maxColorAttachments = 4;  // a reported value stays
+    engine->setGlobalProperty("__tnLimits", mystral::webgpu::limitsObject(state, &limits));
+    expect(engine->evalScript(
+               "if (__tnLimits.maxColorAttachmentBytesPerSample !== 32 || __tnLimits.maxColorAttachments !== 4 ||"
+               " Object.values(__tnLimits).some((value) => !(value > 0))) throw new Error(JSON.stringify(__tnLimits))",
+               "tn-limits.js"),
+           "a limit the API leaves 0 is reported as its WebGPU default");
+    engine->setGlobalProperty("__tnLimits", mystral::webgpu::limitsObject(state, nullptr));
+    expect(engine->evalScript("if (Object.keys(__tnLimits).length !== 0) throw new Error('not empty')",
+                              "tn-limits-failed.js"),
+           "a failed query reports no limit");
+}
+
 // A recorded image copy must convert like the direct call: premultiplied alpha and BGRA order.
 void runExternalImageContract() {
     mystral::RuntimeConfig config;
@@ -1460,6 +1488,10 @@ void runExternalImageContract() {
 }
 
 int main(int argc, char** argv) {
+    if (argc > 1 && std::string(argv[1]) == "limits") {
+        runUnreportedLimitsContract();
+        return failures == 0 ? 0 : 1;
+    }
     if (argc > 1 && std::string(argv[1]) == "external-image") {
         runExternalImageContract();
         return failures == 0 ? 0 : 1;
@@ -1490,6 +1522,7 @@ int main(int argc, char** argv) {
     if (!disableStreamControl) {
         runPipelineReleaseContract();
         runExternalImageContract();
+        runUnreportedLimitsContract();
     }
 #if defined(MYSTRAL_WEBGPU_WGPU) && TN_WEBGPU_UPLOAD_STAGING
     if (!disableStreamControl) {
