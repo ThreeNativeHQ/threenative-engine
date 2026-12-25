@@ -74,6 +74,7 @@ import {
   StartupReadiness,
   revealBootSplash,
 } from "./startup-readiness.js";
+import { releaseStatics } from "./static-transform.js";
 import { Viewport } from "./viewport.js";
 import {
   type IWarmUpOptions,
@@ -1238,6 +1239,7 @@ export async function startScenes<TState extends object, TPhysics>(
     game.sceneFrame = undefined;
     game.sceneEntered = false;
     const failures = runAll([
+      () => releaseStatics(ctx.scene),
       () => {
         if (entered) game.scene?.exit(scope?.ctx ?? ctx);
       },
