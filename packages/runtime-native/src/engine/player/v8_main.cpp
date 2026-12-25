@@ -1610,7 +1610,6 @@ void V8Game::renderOverlay(const v8::FunctionCallbackInfo<v8::Value>& info) {
 
 void V8Game::pollCompilations() {
     if (!renderer_ || compilations_.empty()) return;  // boot can call before the device is initialized
-    idleRenderer();
     v8::Isolate::Scope isolateScope(isolate_);
     v8::HandleScope scope(isolate_);
     auto ctx = js_.Get(isolate_);
@@ -1626,6 +1625,7 @@ void V8Game::pollCompilations() {
         std::optional<std::string> error;
         try {
             if (!it->pipelines) {
+                idleRenderer();  // this step alone uses the renderer, the later polls ask each pipeline
                 renderer_->setOutput(it->output);
                 renderer_->setSampleCount(it->samples);
                 outputChanged_ = true;  // the next frame reapplies the game's current settings

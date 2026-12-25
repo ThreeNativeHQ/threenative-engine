@@ -1131,6 +1131,8 @@ struct Session {
     double renderJobCpuMs = -1;     // written by that job; copied above only after a wait
     std::exception_ptr renderError;  // an encode failure, rethrown on the game thread at the next handoff
     bool renderJobPosted = false;
+    uint64_t barriers = 0;           // since the last metrics line: the script reached the renderer and waited here
+    double barrierMs = 0;
     uint64_t renderFallbacks = 0;    // frames that took the inline path while the render thread was on
     /**
      * Dawn holds its device lock for the whole present, including a FIFO acquire's wait for vblank
@@ -1374,7 +1376,10 @@ int Session::initialize() {
             renderer->collectFrame();
             game.setRenderBarrier([this](bool touch) {
                 rendererTouched |= touch;
+                const auto begin = metrics ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
                 waitRenderThread(false, false);
+                barriers += touch;
+                if (metrics) barrierMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
             });
         }
     }
@@ -1802,6 +1807,8 @@ int Session::initialize() {
                 if (renderThreadCpuMs >= 0)  // the previous frame's encode and submit, now off the game thread
                     members.emplace_back("renderThreadCpuMs", json::Value::makeNumber(renderThreadCpuMs));
                 members.emplace_back("renderThreadFallbacks", json::Value::makeNumber(double(renderFallbacks)));
+                members.emplace_back("renderBarriers", json::Value::makeNumber(double(std::exchange(barriers, 0))));
+                members.emplace_back("renderBarrierMs", json::Value::makeNumber(std::exchange(barrierMs, 0.0)));
                 sample = json::Value::makeObject(std::move(members));
             }
             if (gpuThread && gpuThreadCpuMs >= 0) {
