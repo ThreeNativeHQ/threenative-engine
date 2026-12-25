@@ -155,8 +155,9 @@ export class AnimationRootMotion {
           );
         const values: number[] = [];
         let previous = 0;
-        for (let i = 0; i < rotation.values.length; i += 4) {
-          this.#rotation.fromArray(rotation.values, i);
+        const turns = rotation.values; // read once: on the owned engine each read copies the whole array
+        for (let i = 0; i < turns.length; i += 4) {
+          this.#rotation.fromArray(turns, i);
           if (Math.abs(this.#rotation.x) + Math.abs(this.#rotation.z) > 1e-5)
             throw new Error(
               `AnimationComposer: '${rotation.name}' root rotation must be yaw-only.`,

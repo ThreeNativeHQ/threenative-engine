@@ -69,14 +69,16 @@ export function canonicalAnimationClip(root: Object3D, source: AnimationClip): A
     const expected = parsed.propertyName === "quaternion" ? 4 : 3;
     if (track.ValueTypeName !== (expected === 4 ? "quaternion" : "vector"))
       throw new Error(`AnimationComposer: incompatible track type for '${track.name}'.`);
+    // Read once: on the owned engine each read copies the whole array.
+    const { times, values } = track;
     if (
       track.getValueSize() !== expected ||
-      track.times.length === 0 ||
-      track.values.length !== track.times.length * expected
+      times.length === 0 ||
+      values.length !== times.length * expected
     )
       throw new Error(`AnimationComposer: incompatible values for '${track.name}'.`);
     let last = Number.NEGATIVE_INFINITY;
-    for (const time of track.times) {
+    for (const time of times) {
       if (
         animationFinite(time, `'${track.name}' key time`) <= last ||
         time < 0 ||
@@ -87,14 +89,14 @@ export function canonicalAnimationClip(root: Object3D, source: AnimationClip): A
         );
       last = time;
     }
-    for (const value of track.values) animationFinite(value, `'${track.name}' value`);
+    for (const value of values) animationFinite(value, `'${track.name}' value`);
     if (expected === 4) {
-      for (let i = 0; i < track.values.length; i += 4) {
+      for (let i = 0; i < values.length; i += 4) {
         const norm = Math.hypot(
-          track.values[i] as number,
-          track.values[i + 1] as number,
-          track.values[i + 2] as number,
-          track.values[i + 3] as number,
+          values[i] as number,
+          values[i + 1] as number,
+          values[i + 2] as number,
+          values[i + 3] as number,
         );
         if (Math.abs(norm - 1) > 1e-5)
           throw new Error(`AnimationComposer: '${track.name}' quaternion must be normalized.`);
@@ -257,7 +259,7 @@ export function prepareAnimationLayers(
       if (
         Object.getPrototypeOf(track) === QuaternionKeyframeTrack.prototype &&
         track.getInterpolation() === InterpolateLinear &&
-        track.values.every((value, index) => value === track.values[index % 4])
+        track.values.every((value, index, values) => value === values[index % 4])
       )
         track.setInterpolation(InterpolateDiscrete);
   return { samples: preparedSamples, layers: preparedLayers, clips: all };

@@ -247,7 +247,8 @@ function subtract(track: ITrack, values: number[], reference: number[]): void {
   const size = valueSize(track);
   const offset = splineOffset(track, size);
   const [x0, y0, z0, w0] = reference as [number, number, number, number];
-  for (let j = 0; j < track.times.length; ++j) {
+  const keys = track.times.length;
+  for (let j = 0; j < keys; ++j) {
     if (track.ValueTypeName === "quaternion") {
       // r188 turns a cubic-spline key's two tangents too (three 0.188.0: src/animation/AnimationUtils.js).
       for (let at = j * size; at < (j + 1) * size; at += 4) {

@@ -1,7 +1,8 @@
 import { AnimationComposer, AnimationPlayer, BlendSpace1D, BlendSpace2D } from "@threenative/core";
-import { AnimationClip, Group, VectorKeyframeTrack } from "three";
+import { AnimationClip, Group, QuaternionKeyframeTrack, VectorKeyframeTrack } from "three";
 import { describe, expect, it } from "vitest";
 import { compositionRig } from "./fixtures/composition-rig.js";
+import { copyingTracks } from "./fixtures/copying-tracks.js";
 
 describe("one normalized phase owner", () => {
   it("holds all contributing sample phases through speed changes, interruption, loop and pause", () => {
@@ -35,6 +36,24 @@ describe("one normalized phase owner", () => {
     expect(composer.sampleTimes[0]).toBeCloseTo(0.0875);
     expect(composer.sampleTimes[1]).toBeCloseTo(0.175);
     composer.dispose();
+  });
+
+  it("reads each source track a fixed number of times, however many keys it holds", () => {
+    const reads = (keys: number): number => {
+      const r = compositionRig();
+      const times = Array.from({ length: keys }, (_, key) => key / keys);
+      const clip = new AnimationClip("turn", 1, [
+        new QuaternionKeyframeTrack(
+          "Leg.quaternion",
+          times,
+          times.flatMap(() => [0, 0, 0, 1]),
+        ),
+      ]);
+      const seen = copyingTracks(clip);
+      new AnimationComposer({ root: r.root, clips: [clip], samples: ["turn"] }).dispose();
+      return seen.reads;
+    };
+    expect(reads(200)).toBe(reads(4));
   });
 
   it("rejects zero, negative/nonfinite weights, invalid speed and action capacity", () => {
