@@ -2,10 +2,10 @@
 
 **This is the one report for the C++ bridge campaign.** It merges three sources: the implementation map of the manager (`w4W:p1`), the reviews and leads of Astra (`w4W:p2`) and the full engine survey of Opus (`w4W:p3`). Merged on 2026-12-25 from the map version of 2026-12-25 01:02 -07:00 (sha256 `6ee1bbb15755`). Audit base: `c8a7d69bd6`. Editor from here on: the manager.
 
-**Result, 2026-12-25 06:20**
+**Result, 2026-12-25 09:32**
 
-1. **Wave 1 is on develop:** `63d14cbaa5` (#1025). X028 stays out, because it has no phone timing.
-2. **Wave 2 is ready in parts.** No row is open: each one is fixed or closed with a reason. My 23 rows are on `perf/cpp-map-wave2-render`, 19 fixed and 4 closed. Not on develop yet.
+1. **Wave 1 is on develop:** `63d14cbaa5` (#1025). X028 stays out: see its row.
+2. **Wave 2 is on develop:** `63caac827c` (#1026). No row is open: each one is fixed or closed with a reason. The renderer part has 23 rows, 19 fixed and 4 closed.
 3. **Whole games, web, main-thread instructions for each drawn frame** (CachyOS laptop, runs in A B B A order):
 
 | Game | Wave 1 against #1018 alone | Wave 2 against develop |
@@ -19,7 +19,10 @@
 | Omaha web build on the desktop RTX, boat, beach, village | median of two runs each: 70.4 to 67.1 M (4.7% less), 57.0 to 56.9 M, 54.5 to 54.0 M | not measured |
 
 4. **The kit gains do not carry over to Omaha.** The open-world gain comes from one fault, X099: a kit with only the old physics package needs 70 M again. The section "Omaha beach profile" shows why Omaha gains nothing.
-5. **Not measured:** a whole-game number for wave 2 on the desktop engine, and phones.
+5. **Wave 2 on the desktop engine, Omaha** (coordinator, two runs each, develop `63d14cbaa5` against wave 2 `940ba05515`): 27.3 and 27.9 M down to 25.1 and 25.4 M for each frame in the steady part, 8.6% less. Beach and village are lower too, but host load makes the size uncertain. The boat part was higher, 45.5 and 55.0 M against 56.4 and 61.6 M, and is too short to decide. Memory shows no difference.
+6. **Not measured:** phones.
+
+The state column of table A shows the last review state of each branch before the merge. The branches are removed. All rows except X028 are on develop.
 
 ## Omaha beach profile
 
@@ -63,7 +66,7 @@ Impact and effort are judgments from the evidence in this file, not measurements
 | 4 | L1 | Asset memo hashes by word, not by byte | collectathon repeat visit 1,369 to 1,083 ms, open-world 1,580 to 1,474 ms | low | reviewed | `perf/memo-one-hash`, `b19c497b27` |
 | 5 | X097 | Merged sources of a town are read twice a frame | 0.53 ms a frame less, 11%, in 5 pairs | low | ready for integration | `perf/merged-source-checks`, `b1a3d30b64` |
 | 6 | X099 | Overlapping characters stay stuck and use physics time | Physics step 1.0 to 1.3 ms down to 0.28 to 0.6 ms, with version 6 | medium | reviewed, frame timing open | `fix/overlapping-characters`, `ac994e2b13` |
-| 7 | X028 | Phones: the frame gate waits for the GPU | No phone timing yet | low | reviewed | `perf/native-host-no-frame-gate`, `ca183f4fa3` |
+| 7 | X028 | Phones: the frame gate waits for the GPU | CLOSED without a gain: a host change in wave 2 failed its review and is reverted | low | closed | `66a0991b42`, `656108f05f`, both reverted |
 | 8 | X008 | Native: text and data URL decoding | 1 MB of text 97 to 14 ms | low | reviewed, needs a new player build | `perf/native-text-decode`, `667ef62411` |
 | 9 | X100 | RTS batches that stand still are uploaded each frame | About 0.3 ms a frame less, in 2 pairs | low | reviewed | `perf/rts-still-batches`, `9b7db405de`, on X098 |
 | 10 | X098 | RTS fog of war is blurred and uploaded each tick | 2.56 to 2.39 ms a frame, 7% | low | ready for integration | `perf/rts-fog-once`, `72dd34028d` |
@@ -75,7 +78,7 @@ Impact and effort are judgments from the evidence in this file, not measurements
 | 16 | A1 (X006) | A silent voice costs a bridge read each frame | 8.1 to 0.95 µs for 48 voices | low | reviewed, web timing open | `perf/idle-voices`, `114102b585` |
 | 17 | T1 | Profiler stopped on a page with a blocked worker | Tool fix | low | tests passing | `fix/profile-blocked-worker`, `c9e896e332` |
 | 18 | X009 | Sky decode and noise volume on the main thread at load | First call in Node: 2K sky 120 to 48 ms, noise 126 to 93 ms. No kit uses them | very low | reviewed | `perf/load-loops`, `e3c18daac4` (`02a1ea49bf` plus a test) |
-| 19 | X078 | The pipeline record hashed each shader with BigInt | In Node: 40 KB of source 1.4 to 0.26 ms. No phone timing | very low | reviewed | `perf/pipeline-record-hash`, `8215472e79` |
+| 19 | X078 | The pipeline record hashed each shader with BigInt | In Node: 40 KB of source 1.4 to 0.26 ms. No phone timing | very low | on develop, as the equal fix of another lane | `087c3912f2` (replaces `8215472e79`) |
 | 20 | X101 | The web engine finds each JavaScript object by a text key | In Node: a repeated read 0.47 to 0.74 µs down to 0.25 to 0.42 µs. The lookup was about 205 ms (7%) of a shooter load profile. No browser timing with the fix yet. M1 is in the same branch | low | reviewed | `perf/wrapper-by-number`, `becbaa27b5` |
 | 21 | X102 | The level merge read each geometry again for each material kind | Counted, small scene: 3 scene walks to 1, 61 geometry reads to 12. Load time open | low | reviewed | `perf/merge-reads-once`, `78e60c37d3` |
 | 22 | X103 | The shooter town made geometry copies that nobody used | Counted: 7,717 thrown-away geometries to 117. Load time open | low | reviewed | `perf/shooter-town-copies`, `c6f945f631` |
@@ -467,7 +470,7 @@ A counter from `Area3D` removed the walk between contacts, with tests. The walk 
 ### X008 and X028: native host
 
 - **X008** (`packages/runtime-native/src/runtime-scripts/fetch-polyfill.js`): 1 MB of text 97 to 14 ms, a data URL 224 to 14 ms on the V8 player. In Node, garbage collection for 24 MB 948 to 16 ms. Review: APPROVE, 21 tests pass.
-- **X028** (`packages/core/src/renderer.ts`): the gate asked the native host to wait for the GPU on each frame. It now runs in browsers only. Review: APPROVE on the third version. There is no phone timing yet, and the owner's phone needs the owner's permission.
+- **X028** (`packages/core/src/renderer.ts`): the gate asked the native host to wait for the GPU on each frame. It now runs in browsers only. Review: APPROVE on the third version. There is no phone timing yet, and the owner's phone needs the owner's permission. **End state: closed.** This change stays out of both waves. A second attempt in the host (`66a0991b42`, `656108f05f`) is reverted, because its wait was not correct in four cases. A correct version needs a recorder that can hand over submitted work while another encoder is open.
 
 ### P1: CPU profiles of real kits
 
