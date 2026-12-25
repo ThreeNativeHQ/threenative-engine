@@ -65,7 +65,7 @@ globalThis.tn.__booting = true;
   check(besideText === "<p>beside</p>", "?raw is the file's text");
 
   try {
-    const { scene } = globalThis.tn.loadAsset("model", "models/tri.gltf").value;
+    const { scene } = (await globalThis.tn.loadAsset("model", "models/tri.gltf")).value;
     check(scene.children[0].geometry.getAttribute("position").getX(1) === 1, "a model reads its second file");
   } catch (error) {
     if (!/TN_NATIVE_GLTF_UNAVAILABLE/.test(error.message)) throw error;
@@ -139,5 +139,59 @@ if (!loaded.stdout.includes("NO_GLTF")) {
   const second = await damage(triangle);
   assert.equal(second.status, 1, `${second.stdout}\n${second.stderr}`);
   assert.match(second.stdout + second.stderr, /TN_PACKAGE_HASH: entry 'models\/tri a\.bin' is/);
+}
+
+// Models decode off the game thread (X017): timers keep their pace while three big models load, and the
+// models are the ones that were asked for, made in the order of the calls.
+const side = 1500, count = side * side;  // 81 MB in each model
+const values = new Float32Array(count * 9);
+for (let i = 0; i < values.length; i++) values[i] = (i % 1013) / 1013;
+const heavy = (name) => Buffer.from(JSON.stringify({
+  asset: { version: "2.0" }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0, name, children: [1] }, { name: `${name}-child` }],
+  meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 1, COLOR_0: 2 } }] }],
+  accessors: [0, 1, 2].map((bufferView) => ({ bufferView, componentType: 5126, count, type: "VEC3", min: [0, 0, 0], max: [1, 1, 1] })),
+  bufferViews: [0, 1, 2].map((i) => ({ buffer: 0, byteOffset: i * count * 12, byteLength: count * 12 })),
+  buffers: [{ uri: `${name}.bin`, byteLength: values.byteLength }],
+}));
+const names = ["one", "two", "three"];
+const heavyPackage = resolve(work, "heavy.tnpk");
+await writeFile(heavyPackage, writeNativePackage(names.flatMap((name) => [
+  { name: `/models/${name}.gltf`, kind: 6, data: heavy(name), uploadSize: 0 },
+  { name: `models/${name}.bin`, kind: 1, data: Buffer.from(values.buffer), uploadSize: 0 },
+])));
+await writeFile(entry, `
+import ${JSON.stringify(resolve(native, "src/engine/player/core-host.mjs"))};
+import { createAssetLoader } from ${JSON.stringify(resolve(native, "src/engine/player/core-assets.mjs"))};
+import { PerspectiveCamera, Scene } from "three";
+const check = (value, name) => { if (!value) throw Error("MODEL_LOAD_CHECK: " + name); };
+globalThis.tn.__booting = true;
+(async () => {
+  const assets = createAssetLoader();
+  let loading = true, longest = 0, last = performance.now();
+  const beat = () => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; if (loading) setTimeout(beat); };
+  setTimeout(beat);
+  const began = performance.now();
+  const models = await Promise.all(${JSON.stringify(names)}.map((name) => assets.model("models/" + name + ".gltf")));
+  loading = false;
+  const total = performance.now() - began;
+  longest = Math.max(longest, performance.now() - last);
+  const decode = assets.modelDecode.parseMs / 3;
+  globalThis.tn.log("MODEL_LOAD:" + JSON.stringify({ total, decode, longest }));
+  check(models.map((model) => model.scene.children[0].name).join() === "one,two,three", "each call gets its own model");
+  const ids = models.flatMap((model) => [model.scene, model.scene.children[0], model.scene.children[0].children[0]].map(({ id }) => id));
+  check(ids.every((id, i) => i % 3 === 0 || i < 3 || id > ids[i % 3 + (Math.floor(i / 3) - 1) * 3]), "ids follow the order of the calls: " + ids);
+  check(longest < decode / 2, "the game thread stood still for " + longest + " ms of a " + decode + " ms decode");
+  let refused = "";
+  try { await assets.model("models/absent.gltf"); } catch (error) { refused = error.message; }
+  check(/TN_NATIVE_ASSET_MISSING/.test(refused), "a missing model is refused by name: " + refused);
+  globalThis.tn.scene = new Scene(); globalThis.tn.camera = new PerspectiveCamera(); globalThis.tn.onUpdate(() => {});
+})().catch((error) => { globalThis.tn.__startupError = String(error?.message ?? error); })
+  .finally(() => { globalThis.tn.__booting = false; });
+`);
+await bundleNativeEngine({ entry, outfile, boot: false });
+if (!loaded.stdout.includes("NO_GLTF")) {
+  const heavyRun = run(heavyPackage);
+  assert.equal(heavyRun.status, 0, `${heavyRun.stdout}\n${heavyRun.stderr}`);
+  console.log(heavyRun.stdout.match(/MODEL_LOAD:.*/)[0]);
 }
 console.log("player-web-loading: ok");

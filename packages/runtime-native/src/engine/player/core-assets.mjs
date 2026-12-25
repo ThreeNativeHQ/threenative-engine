@@ -55,12 +55,12 @@ export function createAssetLoader(options = {}) {
   // attributes directly), so the existing per-path decode path stays default on this backend.
   // core's fallback for a game without a manifest: the verbatim path, then `<sourcePath>/<path>`.
   const sourcePath = (options.sourcePath ?? "assets").replace(/^\/+|\/+$/g, "");
-  const read = (kind, path) => {
+  const read = async (kind, path) => {
     try {
-      return [globalThis.tn.loadAsset(kind, path), "manifest"];
+      return [await globalThis.tn.loadAsset(kind, path), "manifest"];
     } catch (error) {
       if (!sourcePath || !/TN_NATIVE_ASSET_MISSING/.test(String(error?.message))) throw error;
-      try { return [globalThis.tn.loadAsset(kind, `${sourcePath}/${path.replace(/^\/+/, "")}`), "source"]; }
+      try { return [await globalThis.tn.loadAsset(kind, `${sourcePath}/${path.replace(/^\/+/, "")}`), "source"]; }
       catch { throw error; }
     }
   };
@@ -81,15 +81,14 @@ export function createAssetLoader(options = {}) {
     if (!copy && cache.has(key)) return cache.get(key);
     progress.requested++;
     pending.add(path);
-    // PRD-991: core's opt-in TN_ASSET records, same shape as the web loader's. The package read and
-    // the C++ glTF decode run inside one synchronous loadAsset call, so the parse span ends there.
+    // PRD-991: core's opt-in TN_ASSET records, same shape as the web loader's. A model's
+    // package read and C++ glTF decode run on the loader thread, so the parse span ends when it settles.
     const traced = assetTraceEnabled();
     const trace = traced ? { bytes: 0, id: nextAssetTraceId(), startMs: traceClockMs(), via: "unknown",
       startup: globalThis.__TN_STARTUP_READY__ !== true } : undefined;
     const child = (stage, startMs, endMs) => traceAssetSpan({ endMs, kind, path, stage, startMs,
       ...(trace.startup ? { parent: trace.id } : {}) });
-    const result = Promise.resolve(globalThis.__tnTurn?.()).then(() => {
-      const [record, via] = read(kind, path);
+    const result = Promise.resolve(globalThis.__tnTurn?.()).then(() => read(kind, path)).then(([record, via]) => {
       if (kind === "model") {
         modelDecode.parses++;
         if (typeof record.modelDecodeMs === "number") modelDecode.parseMs += record.modelDecodeMs;

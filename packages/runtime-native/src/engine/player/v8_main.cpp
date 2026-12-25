@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -73,6 +74,9 @@
 #include "engine/assets/package.h"
 #include "engine/assets/gltf/loader.h"
 #include "engine/assets/gltf/image_decode.h"
+#include "engine/foundation/job_pool.h"
+#include "engine/renderer/gpu_resources.h"
+#include "engine/world/events/completion_queue.h"
 #include "engine/renderer/renderer.h"
 #include "engine/renderer/render_database.h"
 #include "mystral/webgpu_compat.h"
@@ -352,6 +356,21 @@ class V8Game {
 #if TN_PLAYER_NATIVE_GLTF
     static void loadGltf(const v8::FunctionCallbackInfo<v8::Value>& info);
     v8::MaybeLocal<v8::Object> shareGltf(const gltf::LoadResult& loaded);
+    /** Empty when the model reads more than `limit` bytes: then it made nothing. */
+    using ModelDecode = std::function<std::optional<gltf::LoadResult>(uint64_t limit)>;
+    /** The promise's value, from the wrapped model and its decode time. */
+    using ModelAnswer = std::function<v8::Local<v8::Value>(v8::Local<v8::Object> model, double decodeMs)>;
+    /**
+     * The promise of a model that `decode` makes on the loader thread, where no V8 call is allowed. The
+     * game thread wraps the finished objects at its next tick or frame, so a load does not stop a frame.
+     * A small model is made at once: 30 of them awaited one by one took 2.8 s of ticks, not 0.03 s.
+     */
+    v8::Local<v8::Promise> loadModel(ModelDecode decode, ModelAnswer answer);
+    // Geometry decodes at about 3 ms a megabyte (measured), so this much data is well under a frame.
+    static constexpr uint64_t kModelAtOnceBytes = 256 * 1024;
+    world::CompletionQueue models_;
+    std::atomic<bool> closing_{false};
+    std::unique_ptr<GpuThread> loader_;  // one thread, so models are made in the order the game asked for them
 #endif
     static void waitForRenderer(const v8::FunctionCallbackInfo<v8::Value>& info);
     static void setRendererState(const v8::FunctionCallbackInfo<v8::Value>& info);
@@ -446,6 +465,13 @@ class V8Game {
     /** `touch` false: the end of the frame's script, not a mid-frame renderer touch the next present must wait for. */
     void idleRenderer(bool touch = true) { if (renderBarrier_) renderBarrier_(touch); }
     std::function<void(bool)> renderBarrier_;
+    /** Decodes that finished on another thread settle their promises here, on the game thread. */
+    void settleLoads() {
+        mystral::audio::processAudioEvents();
+#if TN_PLAYER_NATIVE_GLTF
+        models_.drain();
+#endif
+    }
     void presentFrame();
     void profileFrame(bool drawn = true);
 #if TN_JS_PROFILE || TN_ANDROID_JS_PROFILE
@@ -696,7 +722,7 @@ void V8Game::loadGltf(const v8::FunctionCallbackInfo<v8::Value>& info) {
         return value->IsUint8Array() && !value.As<v8::Uint8Array>()->Buffer()->GetBackingStore()->IsShared();
     };
     if (info.Length() != 2 || !isLocalBytes(info[0]) || !info[1]->IsMap()) return refuse();
-    // Hold the backing stores through the synchronous decode, including views with a nonzero offset.
+    // Hold the backing stores through the decode, including views with a nonzero offset.
     struct Bytes {
         std::shared_ptr<v8::BackingStore> backing;
         std::span<const uint8_t> view;
@@ -716,18 +742,68 @@ void V8Game::loadGltf(const v8::FunctionCallbackInfo<v8::Value>& info) {
         v8::String::Utf8Value uri(isolate, name);
         files.emplace(std::string(*uri, uri.length()), read(value));
     }
-    gltf::LoadOptions options;
-    options.readUri = [&](const std::string& uri) -> std::span<const uint8_t> {
-        const auto found = files.find(uri);
-        return found == files.end() ? std::span<const uint8_t>{} : found->second.view;
+    info.GetReturnValue().Set(game.loadModel([bytes = read(info[0]), files = std::move(files)](uint64_t limit)
+                                                 -> std::optional<gltf::LoadResult> {
+        uint64_t size = bytes.view.size();
+        for (const auto& [uri, file] : files) size += file.view.size();
+        if (size > limit) return {};
+        gltf::LoadOptions options;
+        options.readUri = [&](const std::string& uri) -> std::span<const uint8_t> {
+            const auto found = files.find(uri);
+            return found == files.end() ? std::span<const uint8_t>{} : found->second.view;
+        };
+        return gltf::load(bytes.view, options);
+    }, [](v8::Local<v8::Object> model, double) { return model; }));
+}
+
+v8::Local<v8::Promise> V8Game::loadModel(ModelDecode decode, ModelAnswer answer) {
+    struct Load {
+        v8::Global<v8::Promise::Resolver> resolver;
+        ModelDecode decode;
+        ModelAnswer answer;
+        gltf::LoadResult result;
+        double ms = 0;
+        bool run(uint64_t limit) {
+            const auto begin = std::chrono::steady_clock::now();
+            try {
+                auto made = decode(limit);
+                if (!made) return false;
+                result = std::move(*made);
+            } catch (const std::exception& error) {
+                result.error = error.what();
+            }
+            ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
+            return true;
+        }
     };
-    try {
+    const auto settle = [this](Load& load) {
+        const auto ctx = isolate_->GetCurrentContext();
+        const auto resolver = load.resolver.Get(isolate_);
+        v8::TryCatch caught(isolate_);
         v8::Local<v8::Object> model;
-        if (game.shareGltf(gltf::load(read(info[0]).view, options)).ToLocal(&model))
-            info.GetReturnValue().Set(model);
-    } catch (const std::exception& error) {
-        isolate->ThrowException(v8::Exception::Error(v8str(isolate, error.what())));
+        if (shareGltf(load.result).ToLocal(&model)) resolver->Resolve(ctx, load.answer(model, load.ms)).Check();
+        else resolver->Reject(ctx, caught.HasCaught() ? caught.Exception()
+            : v8::Exception::Error(v8str(isolate_, "TN_NATIVE_GLTF: the extras of an object are not a JSON object"))).Check();
+    };
+    const auto resolver = v8::Promise::Resolver::New(isolate_->GetCurrentContext()).ToLocalChecked();
+    auto load = std::make_shared<Load>();
+    load->resolver.Reset(isolate_, resolver);
+    load->decode = std::move(decode);
+    load->answer = std::move(answer);
+    if (load->run(kModelAtOnceBytes)) {
+        settle(*load);
+        return resolver->GetPromise();
     }
+    if (!loader_) {
+        (void)JobPool::shared();  // started by its owner, before the loader thread can ask for it
+        loader_ = std::make_unique<GpuThread>();
+    }
+    // The loader hands its reference over: V8 handles and scene objects are released on the game thread only.
+    loader_->post([this, settle, load = std::move(load)]() mutable {
+        if (!closing_) load->run(UINT64_MAX);
+        models_.poster().post([settle, load = std::move(load)] { settle(*load); });
+    });
+    return resolver->GetPromise();
 }
 #endif
 
@@ -752,46 +828,63 @@ void V8Game::loadAsset(const v8::FunctionCallbackInfo<v8::Value>& info) {
     // hand-placed web-root files `/` plus their path there (packages/assets nativePackageEntries).
     if (!entry && !path.empty() && path[0] != '/') entry = game.assets_.find("/" + path);
     if (!entry) return refuse("TN_NATIVE_ASSET_MISSING: " + path + " in " + game.assetPath_);
-    std::span<const uint8_t> data;
-    if (!game.assets_.data(*entry, data, error)) return refuse(error.code + ": " + error.detail);
-    v8::Local<v8::Value> value;
-    double modelDecodeMs = 0;
+    const auto answer = [&game, isolate, path, size = entry->size](v8::Local<v8::Value> value) {
+        const auto ctx = isolate->GetCurrentContext();
+        auto record = v8::Object::New(isolate);
+        record->Set(ctx, v8str(isolate, "value"), value).Check();
+        record->Set(ctx, v8str(isolate, "bytes"), v8::Number::New(isolate, static_cast<double>(size))).Check();
+        record->Set(ctx, v8str(isolate, "url"), v8str(isolate, game.assetPath_ + "#" + path)).Check();
+        return record;
+    };
     if (kind == "model") {
 #if TN_PLAYER_NATIVE_GLTF
         if (entry->kind != static_cast<uint16_t>(assets::EntryKind::Scene))
             return refuse("TN_NATIVE_ASSET_KIND_MISMATCH: model requires a Scene entry: " + path);
-        // Resolve resources beside the model, including the cook's ../shared image links, inside TNPK.
-        const std::string modelName = entry->name.starts_with('/') ? entry->name.substr(1) : entry->name;
-        const auto separator = modelName.find_last_of('/');
-        const std::string directory = separator == std::string::npos ? std::string{} : modelName.substr(0, separator + 1);
-        gltf::LoadOptions options;
-        options.readUri = [&](const std::string& uri) -> std::span<const uint8_t> {
-            if (uri.empty() || uri.starts_with("//") || uri.find("://") != std::string::npos ||
-                uri.find('\\') != std::string::npos) return {};
-            const std::string joined = uri.starts_with('/') ? uri.substr(1) : directory + uri;
-            const auto relative = std::filesystem::path(std::u8string(joined.begin(), joined.end())).lexically_normal();
-            if (relative.empty() || relative.has_root_path() || *relative.begin() == "..") return {};
-            const auto utf8 = relative.generic_u8string();
-            const std::string key(utf8.begin(), utf8.end());
-            const auto* file = game.assets_.find(key);
-            if (!file) file = game.assets_.find("/" + key);
-            std::span<const uint8_t> bytes;
-            // A damaged file reads as missing here. `error` then refuses the model by the file's name.
-            if (file) game.assets_.data(*file, bytes, error);
-            return bytes;
-        };
-        v8::Local<v8::Object> model;
-        const auto decodeStart = std::chrono::steady_clock::now();
-        const auto loaded = gltf::load(data, options);
-        if (!error.code.empty()) return refuse(error.code + ": " + error.detail);
-        if (!game.shareGltf(loaded).ToLocal(&model)) return;
-        modelDecodeMs = std::chrono::duration<double, std::milli>(
-            std::chrono::steady_clock::now() - decodeStart).count();
-        value = model;
+        info.GetReturnValue().Set(game.loadModel([&package = game.assets_, entry](uint64_t limit) -> std::optional<gltf::LoadResult> {
+            uint64_t size = entry->size;
+            if (size > limit) return {};
+            // Resolve resources beside the model, including the cook's ../shared image links, inside TNPK.
+            const std::string modelName = entry->name.starts_with('/') ? entry->name.substr(1) : entry->name;
+            const auto separator = modelName.find_last_of('/');
+            const std::string directory = separator == std::string::npos ? std::string{} : modelName.substr(0, separator + 1);
+            assets::PackageError error;
+            gltf::LoadOptions options;
+            options.readUri = [&](const std::string& uri) -> std::span<const uint8_t> {
+                if (uri.empty() || uri.starts_with("//") || uri.find("://") != std::string::npos ||
+                    uri.find('\\') != std::string::npos) return {};
+                const std::string joined = uri.starts_with('/') ? uri.substr(1) : directory + uri;
+                const auto relative = std::filesystem::path(std::u8string(joined.begin(), joined.end())).lexically_normal();
+                if (relative.empty() || relative.has_root_path() || *relative.begin() == "..") return {};
+                const auto utf8 = relative.generic_u8string();
+                const std::string key(utf8.begin(), utf8.end());
+                const auto* file = package.find(key);
+                if (!file) file = package.find("/" + key);
+                std::span<const uint8_t> bytes;
+                // Past the limit every file reads as missing, so the load ends early and is dropped.
+                if (file && (size += file->size) > limit) return bytes;
+                // A damaged file reads as missing here. `error` then refuses the model by the file's name.
+                if (file) package.data(*file, bytes, error);
+                return bytes;
+            };
+            gltf::LoadResult loaded;
+            if (std::span<const uint8_t> data; package.data(*entry, data, error)) loaded = gltf::load(data, options);
+            if (size > limit) return {};
+            if (!error.code.empty()) loaded.error = error.code + ": " + error.detail;
+            return loaded;
+        }, [answer, isolate](v8::Local<v8::Object> model, double decodeMs) -> v8::Local<v8::Value> {
+            const auto record = answer(model);
+            record->Set(isolate->GetCurrentContext(), v8str(isolate, "modelDecodeMs"), v8::Number::New(isolate, decodeMs)).Check();
+            return record;
+        }));
+        return;
 #else
         return refuse("TN_NATIVE_GLTF_UNAVAILABLE: this player was built without cgltf");
 #endif
-    } else if (kind == "audio") {
+    }
+    std::span<const uint8_t> data;
+    if (!game.assets_.data(*entry, data, error)) return refuse(error.code + ": " + error.detail);
+    v8::Local<v8::Value> value;
+    if (kind == "audio") {
         // The cooked package carries audio as its encoded bytes; WebAudio's decodeAudioData decodes them.
         if (entry->kind != static_cast<uint16_t>(assets::EntryKind::Buffer))
             return refuse("TN_NATIVE_ASSET_KIND_MISMATCH: audio requires a Buffer entry: " + path);
@@ -825,13 +918,7 @@ void V8Game::loadAsset(const v8::FunctionCallbackInfo<v8::Value>& info) {
         texture->needsUpdate();
         value = game.adapter_->wrap(tn::abi::shareObject(game.context_, "Texture", texture));
     }
-    auto record = v8::Object::New(isolate);
-    record->Set(ctx, v8str(isolate, "value"), value).Check();
-    if (kind == "model")
-        record->Set(ctx, v8str(isolate, "modelDecodeMs"), v8::Number::New(isolate, modelDecodeMs)).Check();
-    record->Set(ctx, v8str(isolate, "bytes"), v8::Number::New(isolate, static_cast<double>(entry->size))).Check();
-    record->Set(ctx, v8str(isolate, "url"), v8str(isolate, game.assetPath_ + "#" + path)).Check();
-    info.GetReturnValue().Set(record);
+    info.GetReturnValue().Set(answer(value));
 }
 
 void V8Game::assetMemoRead(const v8::FunctionCallbackInfo<v8::Value>& info) {
@@ -2157,6 +2244,10 @@ V8Game::~V8Game() {
     mystral::platform::setWheelCallback({});
     if (isolate_ == nullptr)
         return;
+#if TN_PLAYER_NATIVE_GLTF
+    closing_ = true;  // models still queued are dropped, the one in decode is waited for
+    loader_.reset();
+#endif
 #if TN_JS_PROFILE || TN_ANDROID_JS_PROFILE
     if (mystral::js::g_dumpCpuProfile) mystral::js::g_dumpCpuProfile();
 #endif
@@ -2166,6 +2257,9 @@ V8Game::~V8Game() {
         // The adapter and the module-level globals die with the isolate; the engine context keeps
         // its own objects until it is released below.
         compilations_.clear();
+#if TN_PLAYER_NATIVE_GLTF
+        models_.destroy();
+#endif
         rendererReady_.Reset();
         update_.Reset();
         js_.Reset();
@@ -2320,7 +2414,7 @@ void V8Game::tick(double dt) {
     }
     deliverWindowInput(ctx);
     // Finished decodes settle and ended sources fire `onended` before the game's update reads them.
-    mystral::audio::processAudioEvents();
+    settleLoads();
     v8::TryCatch tryCatch(isolate_);
     v8::Local<v8::Value> argument = v8::Number::New(isolate_, dt);
     v8::Local<v8::Value> ignored;
@@ -2347,7 +2441,7 @@ void V8Game::presentFrame() {
     v8::TryCatch tryCatch(isolate_);
     // Decodes settle on the page's event loop, not on simulation ticks: a game held by a runner
     // (no ticks yet) still finishes loading its audio, as Midway's boot does before describe().
-    mystral::audio::processAudioEvents();
+    settleLoads();
     frameStartedAt_ = std::chrono::steady_clock::now();
     v8::Local<v8::Value> argument = v8::Number::New(isolate_, frameClockMs_);
     v8::Local<v8::Value> ignored;

@@ -129,7 +129,10 @@ bool parsePackage(std::span<const uint8_t> bytes, Package& out, PackageError& er
 }
 
 bool PackageFile::open(const std::string& path, uint32_t availableDecoders, PackageError& error) {
-    *this = PackageFile{};
+    file_.close();
+    entries_.clear();
+    loaded_.clear();
+    byName_.clear();
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     const std::streamoff size = file ? static_cast<std::streamoff>(file.tellg()) : 0;
     if (size <= 0) return fail(error, "TN_NATIVE_ASSET_PACKAGE_MISSING", path);
@@ -164,6 +167,7 @@ const PackageEntry* PackageFile::find(const std::string& name) const {
 }
 
 bool PackageFile::data(const PackageEntry& entry, std::span<const uint8_t>& out, PackageError& error) {
+    const std::lock_guard lock(mutex_);
     Loaded& loaded = loaded_[static_cast<size_t>(&entry - entries_.data())];
     if (!loaded.checked) {
         std::vector<uint8_t> bytes(static_cast<size_t>(entry.size));

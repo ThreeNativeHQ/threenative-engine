@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <fstream>
+#include <mutex>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -90,7 +91,7 @@ bool verifyPackage(const Package& package, uint32_t availableDecoders, PackageEr
  * A package on disk, for a host that loads entries one at a time. `open` reads the table alone and
  * applies its checks. An entry's bytes are read and its hash is checked at the entry's first use:
  * nothing unverified is ever handed out, and a game does not wait for entries that it does not use.
- * One thread uses it.
+ * After `open`, any thread may read entries: `data` reads one entry at a time.
  */
 class PackageFile {
 public:
@@ -105,6 +106,7 @@ private:
         std::vector<uint8_t> bytes;
         bool checked = false;
     };
+    std::mutex mutex_;  // file_ and loaded_
     std::ifstream file_;
     std::string path_;
     std::vector<PackageEntry> entries_;
