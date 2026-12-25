@@ -1,0 +1,45 @@
+# PRD-1034: The React HUD costs the same on native as on web
+
+**Status:** PARTIAL. The code of phase 1 is written. Nothing is measured yet.
+**Owner goal (2026-12-25):** "react UI on native must have same performance as on web. no lag at all, including when drawing huds and etc."
+**Test ground:** Omaha Beach (owner, 2026-12-25), a HUD whose markers follow the camera in each frame.
+**Follows:** #1018 (menus answer at once) and #1030 (the page is drawn on the graphics card, 16 to 18 pictures a second became 48 to 51).
+
+## Problem
+
+On desktop the page is a WebKitGTK view that is drawn offscreen. Each change of the HUD goes this way:
+
+```mermaid
+flowchart LR
+  A[Game state] -->|up to 8 ms wait| B[Web thread] --> C[React and WebKit] --> D[Draw 8.3 MB] --> E[Merge and compare 8.3 MB] --> F[Upload 8.3 MB] --> G[Screen]
+```
+
+A marker of 64 x 64 pixels pays for the full 1920 x 1080 picture three times. The browser pays only for the marker.
+
+## Phases
+
+### Phase 1: pay only for what changed
+
+- [x] The merge scans the picture and writes only the tiles (64 x 64) that changed, into buffers that go round. Proof: `cargo test --lib` in `native/ui-overlay`, 37 passed in 5 of 6 runs (`the_mailbox_learns_how_long_the_games_frames_take` is a wall-clock test that also fails 1 run in 6 on the baseline, at load 110), with `recycled_buffers_catch_up_with_the_pictures_they_missed` and `two_far_parts_of_a_hud_are_two_small_rectangles`.
+- [ ] The renderer uploads only those tiles. Tests are written (`render_database_test`, `gpu_resources_test`), and they are not run yet. The files pass a syntax check only.
+- [x] A state of the game wakes the web thread at once, not at its next 8 ms timer. Proof: `a_command_wakes_the_web_thread_once_until_it_is_served` passes, and it fails when `send` only queues.
+
+### Phase 2: measure native against web
+
+- [ ] `verify-ui-cadence` gets `--target web`, so one screen capture judges both platforms. Written, not run yet.
+- [ ] Baseline numbers of develop `6464aeb1fb` on the same machine: pictures a second, state to screen, `drawMs`, `copyMs`, frame time with the HUD and without it.
+- [ ] The same numbers with phase 1.
+
+### Phase 3: close what is left
+
+- [ ] Each remaining difference to web has a measured cause, and a fix or a closed lever with its number.
+- [ ] The slower first start with an empty shader cache (141 against 123 fps, #1030): the page is part of the cause, or it is not.
+
+## Acceptance criteria
+
+- [ ] AC-1: Omaha Beach, same machine and scene: native shows at least as many HUD pictures a second as web.
+- [ ] AC-2: State to screen, p95: native is not slower than web, on the same capture, in three paired runs.
+- [ ] AC-3: Omaha Beach native: the HUD adds no more to the frame time (p50 and p99) than it adds on web.
+- [ ] AC-4: Click to answer: native is not slower than web.
+- [ ] AC-5: `player-ui-rate`, `player-ui-latency`, `player-ui-overlay`, `player-ui-bridge` and `late_pipelines` pass.
+- [ ] AC-6: A visual judge that did not write the change returns NEUTRAL or IMPROVEMENT on HUD frames before and after.

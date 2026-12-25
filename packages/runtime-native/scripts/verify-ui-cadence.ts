@@ -37,21 +37,22 @@ const { values } = parseArgs({
 if (values.help) {
   console.log(`pnpm native:verify:ui --project <installed game> --runtime <host> [--artifacts <empty directory>]
 pnpm native:verify:ui --target android --project <installed game> --device <serial> [--allow-source-build]
+pnpm native:verify:ui --target web --project <installed game>   (the same page in a browser, to compare)
 pnpm native:verify:ui --executable <packaged desktop fixture>
 pnpm native:verify:ui --target android --apk <packaged fixture.apk> --device <serial>
 Android builds use the existing release signing environment. Desktop capture currently requires Linux/X11.`);
   process.exit(0);
 }
 const target = values.target;
-if (target !== "desktop" && target !== "android")
-  throw new Error("TN_UI_CADENCE_TARGET: choose desktop or android.");
-if (target === "desktop" && process.platform !== "linux")
+if (target !== "desktop" && target !== "android" && target !== "web")
+  throw new Error("TN_UI_CADENCE_TARGET: choose desktop, android or web.");
+if (target !== "android" && process.platform !== "linux")
   throw new Error(
     "TN_UI_CADENCE_HOST: desktop capture requires Linux/X11; other desktop presentation is unverified.",
   );
 if (
-  (target === "desktop" && (values.apk || values.device || values["allow-source-build"])) ||
-  (target === "android" && (values.executable || values.runtime))
+  (target !== "android" && (values.apk || values.device || values["allow-source-build"])) ||
+  (target !== "desktop" && (values.executable || values.runtime))
 )
   throw new Error(
     "TN_UI_CADENCE_INPUT: --apk, --device and --allow-source-build are Android options; --executable and --runtime are desktop options.",
@@ -122,8 +123,7 @@ if (selected) {
       "build",
       "--target",
       target,
-      "--mode",
-      "release",
+      ...(target === "web" ? [] : ["--mode", "release"]),
       ...(target === "android" ? ["--format", "apk"] : []),
       ...(values["allow-source-build"] ? ["--allow-source-build"] : []),
     ],
@@ -136,29 +136,36 @@ if (selected) {
   );
   if (built.error || built.status !== 0)
     throw new Error(`TN_UI_CADENCE_BUILD: ${built.error?.message ?? built.status}`);
-  const archives = readdirSync(join(probe, "dist-native")).filter((name) =>
-    name.endsWith(target === "android" ? ".apk" : ".tar.gz"),
-  );
-  const archiveName = archives[0];
-  if (archives.length !== 1 || archiveName === undefined)
-    throw new Error("TN_UI_CADENCE_ARCHIVE: expected one final release artifact.");
-  const archive = join(root, archiveName);
-  copyFileSync(join(probe, "dist-native", archiveName), archive);
+  let archive: string | undefined;
   let manifest: ReturnType<typeof resolveContainer> | undefined;
-  if (target === "android") entry = archive;
+  if (target === "web") entry = probe;
   else {
-    const distribution = await import(
-      pathToFileURL(
-        join(project, "node_modules/@threenative/runtime-native/scripts/desktop-distribution.mjs"),
-      ).href
+    const archives = readdirSync(join(probe, "dist-native")).filter((name) =>
+      name.endsWith(target === "android" ? ".apk" : ".tar.gz"),
     );
-    const relocated = join(root, "relocated game");
-    distribution.extractContainer(archive, relocated);
-    const container = join(relocated, distribution.locateContainerRoot(relocated));
-    manifest = distribution.resolveContainer(container);
-    if (!manifest.ui)
-      throw new Error("TN_UI_CADENCE_UI: default WebUI is absent from the final container.");
-    entry = join(container, manifest.executable);
+    const archiveName = archives[0];
+    if (archives.length !== 1 || archiveName === undefined)
+      throw new Error("TN_UI_CADENCE_ARCHIVE: expected one final release artifact.");
+    archive = join(root, archiveName);
+    copyFileSync(join(probe, "dist-native", archiveName), archive);
+    if (target === "android") entry = archive;
+    else {
+      const distribution = await import(
+        pathToFileURL(
+          join(
+            project,
+            "node_modules/@threenative/runtime-native/scripts/desktop-distribution.mjs",
+          ),
+        ).href
+      );
+      const relocated = join(root, "relocated game");
+      distribution.extractContainer(archive, relocated);
+      const container = join(relocated, distribution.locateContainerRoot(relocated));
+      manifest = distribution.resolveContainer(container);
+      if (!manifest.ui)
+        throw new Error("TN_UI_CADENCE_UI: default WebUI is absent from the final container.");
+      entry = join(container, manifest.executable);
+    }
   }
   writeFileSync(
     join(root, "build.json"),
@@ -171,7 +178,9 @@ if (selected) {
         ? createHash("sha256").update(readFileSync(runtime)).digest("hex")
         : undefined,
       archive,
-      archiveSha256: createHash("sha256").update(readFileSync(archive)).digest("hex"),
+      archiveSha256: archive
+        ? createHash("sha256").update(readFileSync(archive)).digest("hex")
+        : undefined,
       manifest,
     }),
   );
@@ -194,7 +203,7 @@ async function captureLinuxUiCadence(executable: string, root: string) {
       ...process.env,
       DISPLAY: undefined,
       TN_PLAYTEST_HOST_DISPLAY: "0",
-      TN_XVFB_SCREEN: "640x360x24",
+      TN_XVFB_SCREEN: target === "web" ? "800x600x24" : "640x360x24",
     },
   });
   const states: { sequence: number; at: number }[] = [];
@@ -218,8 +227,18 @@ async function captureLinuxUiCadence(executable: string, root: string) {
       throw new Error(`TN_UI_CADENCE_CAPTURE_EXITED: ${captureLog}`);
   };
   try {
-    host = spawn(executable, ["--windowed"], {
-      cwd: root,
+    const [command = executable, ...args] =
+      target === "web"
+        ? [
+            process.execPath,
+            "--import",
+            "tsx",
+            fileURLToPath(new URL("ui-cadence-web-host.ts", import.meta.url)),
+            executable,
+          ]
+        : [executable, "--windowed"];
+    host = spawn(command, args, {
+      cwd: target === "web" ? process.cwd() : root,
       env: { ...display.env, SDL_VIDEODRIVER: "x11", GDK_BACKEND: "x11" },
       detached: true,
       stdio: ["ignore", "pipe", "pipe"],
@@ -250,6 +269,7 @@ async function captureLinuxUiCadence(executable: string, root: string) {
         );
       await delay(20);
     }
+    const page = JSON.parse(log.match(/TN_UI_ORIGIN:(.+)/u)?.[1] ?? '{"x":0,"y":0}');
     capture = spawn(
       "ffmpeg",
       [
@@ -264,7 +284,7 @@ async function captureLinuxUiCadence(executable: string, root: string) {
         "-video_size",
         "160x24",
         "-i",
-        `${display.display}+16,16`,
+        `${display.display}+${page.x + 16},${page.y + 16}`,
         "-vf",
         "format=rgb24",
         "-fps_mode",
@@ -338,7 +358,10 @@ async function captureLinuxUiCadence(executable: string, root: string) {
   if (failure) throw failure;
   return {
     executable,
-    executableSha256: createHash("sha256").update(readFileSync(executable)).digest("hex"),
+    executableSha256:
+      target === "web"
+        ? undefined
+        : createHash("sha256").update(readFileSync(executable)).digest("hex"),
     measurement:
       "OS-visible exact React state IDs; capture delay included; 1000 ms capture warm-up",
     backend: "Linux X11 / ffmpeg 240 Hz",

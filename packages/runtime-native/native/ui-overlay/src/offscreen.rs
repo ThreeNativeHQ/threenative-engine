@@ -2364,6 +2364,20 @@ send('loaded');
         publisher.join().expect("publisher");
     }
 
+    /// The web thread sleeps in its main loop between two timer ticks. A command must end that sleep.
+    #[test]
+    fn a_command_wakes_the_web_thread_once_until_it_is_served() {
+        let shared = Arc::new(Shared::default());
+        let context = gtk::glib::MainContext::default();
+        for _ in 0..2 {
+            assert!(!context.pending());
+            shared.send(Command::Post("first".to_string()));
+            shared.send(Command::Post("second".to_string()));
+            assert!(context.iteration(false), "nothing woke the main loop");
+            assert!(!context.pending(), "one wake serves the whole queue");
+        }
+    }
+
     #[test]
     fn commands_from_the_game_arrive_in_order() {
         let shared = Shared::default();
