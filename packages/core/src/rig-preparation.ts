@@ -272,7 +272,8 @@ export function uniformYawScale(matrixWorld: {
 
 export class RigPreparation {
   readonly #binding = new Map<AnimationClip, IBindingEntry>();
-  readonly #stride = new Map<AnimationClip, IStrideEntry>();
+  // Weak: standalone players share one instance for the life of the page.
+  readonly #stride = new WeakMap<AnimationClip, IStrideEntry>();
 
   /** The cached binding count for an equivalent preparation, or `undefined` on a miss. */
   boundCount(source: Object3D, clip: AnimationClip): number | undefined {

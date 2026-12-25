@@ -1,3 +1,5 @@
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import {
   AnimationClip,
   AnimationMixer,
@@ -1044,6 +1046,20 @@ describe("AnimationPlayer stride sync on in-place clips", () => {
       measure(rig(), clip);
       expect(sample.mock.calls.length).toBe(sampled * 4);
       sample.mockRestore();
+    });
+
+    it("releases a measured clip with its players", async () => {
+      setFlagsFromString("--expose-gc");
+      const collect = runInNewContext("gc") as () => void;
+      const measured = (): WeakRef<AnimationClip> => {
+        const clip = plantedWalk();
+        expect(measure(rig(), clip)).toBeGreaterThan(0);
+        return new WeakRef(clip);
+      };
+      const clip = measured();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      collect();
+      expect(clip.deref()).toBeUndefined();
     });
   });
 
