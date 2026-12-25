@@ -1237,6 +1237,9 @@ private:
         // What the program was built from, so auxFragment() can build the same fragment again with more outputs.
         MaterialKind kind = MaterialKind::Standard;
         shader::VertexVariant variant;
+        /** A program outlives its materials, so every 256 plans it lets go of its variant's node graphs, which own the
+         *  textures they sample. The next draw brings its own equal ones, from a material that is alive. */
+        bool graphsDropped = false;
         std::string lightKinds;
         /** Built for a material lightsNode (the key's `#id,id,` tail): the ids of the lights it sums, so the frame slab
          *  writes only their ambient and hemisphere terms. */
