@@ -3019,6 +3019,11 @@ if(NOT MYSTRAL_PLATFORM STREQUAL "ios" AND NOT MYSTRAL_PLATFORM STREQUAL "androi
             -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer)
         set(TN_SANITIZER_LINK_OPTIONS -fsanitize=address,undefined -fno-sanitize=vptr)
         target_compile_options(mystral-runtime PRIVATE ${TN_SANITIZER_COMPILE_OPTIONS})
+        # A source-built libuv walks our handles, so it must be instrumented too: without this a
+        # use-after-free on its handle queues is invisible (PRD-184).
+        if(TARGET uv_a)
+            target_compile_options(uv_a PRIVATE ${TN_SANITIZER_COMPILE_OPTIONS})
+        endif()
         foreach(target IN LISTS TN_NATIVE_SANITIZER_TARGETS)
             target_compile_options(${target} PRIVATE ${TN_SANITIZER_COMPILE_OPTIONS})
             target_link_options(${target} PRIVATE ${TN_SANITIZER_LINK_OPTIONS})
