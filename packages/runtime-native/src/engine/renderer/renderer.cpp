@@ -1188,9 +1188,16 @@ void Renderer::encodeFrame(FrameJob& job) {
     passDesc.depthStencilAttachment = &depth;
     // Encode: state changes only where they change; per draw, its dynamic offsets and the draw. The
     // shadow passes first, so the main pass samples this frame's maps.
-    WGPURenderPipeline bound = nullptr;
-    const BufferStore* boundVertex[8] = {};  // by vertex buffer slot (attribute location)
-    const BufferStore* boundIndex = nullptr;
+    // What the open pass or bundle has set. WebGPU keeps buffers and groups across a pipeline change, so only a new
+    // pass, a new bundle or executed bundles start it over (`bound = {}`).
+    struct Bound {
+        WGPURenderPipeline pipeline = nullptr;
+        const BufferStore* vertex[8] = {};  // by vertex buffer slot (attribute location)
+        const BufferStore* index = nullptr;
+        GeometryCache::Resolved indices;  // what `index` resolved to
+        WGPUBindGroup view = nullptr;
+        uint32_t viewOffset = 0;
+    } bound;
     lastFrame_ = FrameStats{};
     // Which of three's Info counters a draw lands in. The normal and velocity passes are extra targets
     // of the one scene pass three counts once, so they tally nowhere.
@@ -1203,11 +1210,7 @@ void Renderer::encodeFrame(FrameJob& job) {
             wgpuRenderBundleEncoder##name(pass, __VA_ARGS__); \
         else wgpuRenderPassEncoder##name(pass, __VA_ARGS__)
         const DrawItem& item = *p.item;
-        if (p.pipeline != bound) {
-            TN_ENCODE(SetPipeline, bound = p.pipeline);
-            std::fill(std::begin(boundVertex), std::end(boundVertex), nullptr);
-            boundIndex = nullptr;
-        }
+        if (p.pipeline != bound.pipeline) TN_ENCODE(SetPipeline, bound.pipeline = p.pipeline);
         // One slot per attribute, except instanceMatrix0..3: one buffer of mat4s in one slot (see
         // shader::sharesMatrixSlot), which the pipeline reads at 16-byte steps.
         uint32_t slot = 0;
@@ -1219,10 +1222,11 @@ void Renderer::encodeFrame(FrameJob& job) {
             if (!source) throw std::runtime_error("TN_NATIVE_ATTRIBUTE_MISSING: " + a.name);
             const BufferStore& store = *source;
             const uint32_t at = slot++;
-            if (at < std::size(boundVertex) && boundVertex[at] == &store) continue;
+            if (at < std::size(bound.vertex) && bound.vertex[at] == &store) continue;
             const auto resolved = geometry_->cache.resolved(store);
             TN_ENCODE(SetVertexBuffer, at, geometry_->gpu.buffer(resolved.buffer), 0, resolved.bytes);
-            if (at < std::size(boundVertex)) boundVertex[at] = &store;
+            ++stateCommands_;
+            if (at < std::size(bound.vertex)) bound.vertex[at] = &store;
         }
         // A required group that resolved to null means the draw's storage source is gone. A cached
         // program whose providing scene was torn down may keep a null group, but an active draw must
@@ -1243,16 +1247,22 @@ void Renderer::encodeFrame(FrameJob& job) {
             const WGPUBindGroup vg = p.shadowViewSlice ? shadowViewGroup_ : viewGroup_;
             if (vg == nullptr)
                 throw std::runtime_error("TN_NATIVE_BINDING_NULL: shared view bind group");
-            TN_ENCODE(SetBindGroup, 2, vg, 1, &p.viewOffset);
+            if (bound.view != vg || bound.viewOffset != p.viewOffset) {
+                TN_ENCODE(SetBindGroup, 2, bound.view = vg, 1, &(bound.viewOffset = p.viewOffset));
+                ++stateCommands_;
+            }
         }
         if (item.indices) {
-            const auto indices = geometry_->cache.resolved(*item.indices);
+            const bool sameIndex = bound.index == item.indices;
+            if (!sameIndex) bound.indices = geometry_->cache.resolved(*item.indices);
+            const auto& indices = bound.indices;
             const bool wide = indices.scalar == Scalar::U32;
-            if (boundIndex != item.indices) {
+            if (!sameIndex) {
                 TN_ENCODE(SetIndexBuffer, geometry_->gpu.buffer(indices.buffer),
                           wide ? WGPUIndexFormat_Uint32 : WGPUIndexFormat_Uint16, 0,
                           (indices.bytes + 3) & ~uint64_t{3});
-                boundIndex = item.indices;
+                bound.index = item.indices;
+                ++stateCommands_;
             }
             const auto [first, count] = elementSpan(item, uint32_t(indices.bytes / (wide ? 4 : 2)));
             // The record's instance count is the GPU's; the tally below stays the CPU upper bound (capacity).
@@ -1417,8 +1427,7 @@ void Renderer::encodeFrame(FrameJob& job) {
         // write, so a moved caster draws from the same commands. The viewport and the page clear are pass state.
         const std::size_t index = std::size_t(&shadowPlan - shadowPasses.data());
         if (!features().stablePasses) {
-            bound = nullptr;
-            boundIndex = nullptr;
+            bound = {};
             for (const Planned& p : shadowPlan.draws) encode(shadowPass, p, Tally::Shadow);
         } else if (!shadowPlan.draws.empty()) {
             if (shadowBundles_.size() <= index) shadowBundles_.resize(index + 1);
@@ -1430,8 +1439,7 @@ void Renderer::encodeFrame(FrameJob& job) {
                 descriptor.depthStencilFormat = WGPUTextureFormat_Depth24Plus;
                 descriptor.sampleCount = 1;
                 const auto recorder = wgpuDeviceCreateRenderBundleEncoder(device_, &descriptor);
-                bound = nullptr; boundIndex = nullptr;
-                std::fill(std::begin(boundVertex), std::end(boundVertex), nullptr);
+                bound = {};
                 const auto draws = lastFrame_.shadowDraws;
                 const auto triangles = lastFrame_.shadowTriangles;
                 const auto skinned = lastFrame_.shadowSkinned;
@@ -1479,8 +1487,7 @@ void Renderer::encodeFrame(FrameJob& job) {
     // Like core's CPU measurement when timestamp queries are unavailable; never mix CPU and GPU samples.
     if (!passTimer_->available())
         for (const auto& [key, ms] : shadowCosts) virtualShadows_.at(key.first).atlas.recordCost(key.second, ms, frameDelta_);
-    bound = nullptr;
-    boundIndex = nullptr;
+    bound = {};
     // three's viewport textures copy the frame at the first draw that reads one: the main pass splits
     // there, the scene colour and depth are copied, and the rest draws in a second pass that loads them.
     const std::size_t viewportSplit = static_cast<std::size_t>(
@@ -1497,9 +1504,7 @@ void Renderer::encodeFrame(FrameJob& job) {
     // every draw. `rows` picks which: 0 both, 1 the depth draws alone (for the pass TN_PREPASS=split puts before this one),
     // 2 the shipped draws alone.
     const auto encodeRows = [&](auto into, std::size_t from, std::size_t to, int rows, Tally tally) {
-        bound = nullptr;
-        boundIndex = nullptr;
-        std::fill(std::begin(boundVertex), std::end(boundVertex), nullptr);
+        bound = {};
         if (rows != 2) {
             for (const bool wantSolid : {true, false}) {
                 for (std::size_t k = from; k < to; ++k) {
@@ -1522,15 +1527,14 @@ void Renderer::encodeFrame(FrameJob& job) {
         WGPURenderPipeline pipeline = nullptr;
         WGPUBuffer vertexBuffers[16] = {}, index = nullptr;
         uint64_t vertexOffsets[16] = {};
+        WGPUBindGroup view = nullptr;
+        uint32_t viewOffset = 0;
         // PRD-888: the solid depth-only rows, the masked ones, then every row.
         for (const int part : {0, 1, 2}) for (std::size_t r = delta ? pass.sorted : 0; r < (delta ? rows.size() : pass.sorted); ++r) {
             const MainRow& row = rows[r];
             if (part < 2 && (!row.prepass || row.prepassSolid != (part == 0))) continue;
-            if (const WGPURenderPipeline wanted = part < 2 ? row.prepass : row.pipeline; wanted != pipeline) {
+            if (const WGPURenderPipeline wanted = part < 2 ? row.prepass : row.pipeline; wanted != pipeline)
                 wgpuRenderBundleEncoderSetPipeline(bundle, pipeline = wanted);
-                std::fill(std::begin(vertexBuffers), std::end(vertexBuffers), nullptr);
-                index = nullptr;
-            }
             for (const auto& v : row.vertex) {
                 if (v.location < 16 && vertexBuffers[v.location] == v.buffer && vertexOffsets[v.location] == v.offset) continue;
                 wgpuRenderBundleEncoderSetVertexBuffer(bundle, v.location, v.buffer, v.offset, v.size);
@@ -1538,7 +1542,8 @@ void Renderer::encodeFrame(FrameJob& job) {
             }
             wgpuRenderBundleEncoderSetBindGroup(bundle, 0, row.vertexGroup, row.vertexBlock ? 1 : 0, &row.vertexOffset);
             wgpuRenderBundleEncoderSetBindGroup(bundle, 1, row.mapGroup, row.fragmentBlock ? 1 : 0, &row.fragmentOffset);
-            if (row.viewGroup) wgpuRenderBundleEncoderSetBindGroup(bundle, 2, row.viewGroup, 1, &row.viewOffset);
+            if (row.viewGroup && (view != row.viewGroup || viewOffset != row.viewOffset))
+                wgpuRenderBundleEncoderSetBindGroup(bundle, 2, view = row.viewGroup, 1, &(viewOffset = row.viewOffset));
             if (row.index) {
                 if (index != row.index) wgpuRenderBundleEncoderSetIndexBuffer(bundle, index = row.index, row.indexFormat, 0, row.indexSize);
                 wgpuRenderBundleEncoderDrawIndexedIndirect(bundle, row.indirect ? row.indirect : pass.indirect,
@@ -1766,9 +1771,7 @@ void Renderer::encodeFrame(FrameJob& job) {
                         if (held) key = block.key;
                         lastFrame_ = FrameStats{};
                         const auto bundle = wgpuDeviceCreateRenderBundleEncoder(device_, &descriptor);
-                        bound = nullptr;
-                        boundIndex = nullptr;
-                        std::fill(std::begin(boundVertex), std::end(boundVertex), nullptr);
+                        bound = {};
                         for (std::size_t i = from; i < to; ++i) {
                             Planned p = plan[rows[i]];
                             if (depthOnly) p.pipeline = p.prepass;
@@ -1860,17 +1863,13 @@ void Renderer::encodeFrame(FrameJob& job) {
         if (mainExecute_.empty()) return;
         wgpuRenderPassEncoderExecuteBundles(into, mainExecute_.size(), mainExecute_.data());
         mainExecute_.clear();
-        bound = nullptr;  // executing bundles clears the pass's state
-        boundIndex = nullptr;
-        std::fill(std::begin(boundVertex), std::end(boundVertex), nullptr);
+        bound = {};  // executing bundles clears the pass's state
     };
     // The blocks of one pass, in order: the depth-only rows of mainBlocks_[first], then its draws.
     const auto drawBlocks = [&](WGPURenderPassEncoder into, std::size_t first) {
         const double directStarted = mainOpen_ ? meterMs() : 0;
         if (mainOpen_) {
-            bound = nullptr;
-            boundIndex = nullptr;
-            std::fill(std::begin(boundVertex), std::end(boundVertex), nullptr);
+            bound = {};
         }
         for (std::size_t rows = first; rows < first + 2; ++rows)
             for (const ShadowBundle& block : mainBlocks_[rows]) {
@@ -1959,8 +1958,7 @@ void Renderer::encodeFrame(FrameJob& job) {
             const double recordStarted = meterMs();
             if (bundle) wgpuRenderBundleRelease(bundle);
             const auto recorder = wgpuDeviceCreateRenderBundleEncoder(device_, &descriptor);
-            bound = nullptr; boundIndex = nullptr;
-            std::fill(std::begin(boundVertex), std::end(boundVertex), nullptr);
+            bound = {};
             for (const Planned& p : draws) encode(recorder, p, Tally::Extra);
             WGPURenderBundleDescriptor finish{};
             bundle = wgpuRenderBundleEncoderFinish(recorder, &finish);
@@ -1976,8 +1974,7 @@ void Renderer::encodeFrame(FrameJob& job) {
         } else if (!tailBundle || rows.tailKey != tailKey) {
             const double recordStarted = meterMs();
             const auto recorder = wgpuDeviceCreateRenderBundleEncoder(device_, &descriptor);
-            bound = nullptr; boundIndex = nullptr;
-            std::fill(std::begin(boundVertex), std::end(boundVertex), nullptr);
+            bound = {};
             for (std::size_t k = rows.tail; k < draws.size(); ++k) encode(recorder, draws[k], Tally::Extra);
             WGPURenderBundleDescriptor finish{};
             if (tailBundle) wgpuRenderBundleRelease(tailBundle);
@@ -2055,6 +2052,7 @@ void Renderer::encodeFrame(FrameJob& job) {
         sheetDesc.depthStencilAttachment = &sheetDepth;
         auto sheetPass = beginTimedRenderPass(encoder, &sheetDesc, 2,
             {"translucent", inputWidth_, inputHeight_, uint32_t(job.translucentPlan.size())});
+        bound = {};
         for (const Planned& p : job.translucentPlan) encode(sheetPass, p, Tally::Extra);
         wgpuRenderPassEncoderEnd(sheetPass); wgpuRenderPassEncoderRelease(sheetPass);
     }

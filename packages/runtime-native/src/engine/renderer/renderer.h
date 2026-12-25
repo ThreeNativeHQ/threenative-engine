@@ -1068,6 +1068,8 @@ public:
     static bool cpuMeters();
     /** Whether this renderer's stages are metered: the switch above, and not a sibling (a render target's or a reflection's
      *  totals are never published, so its clock reads would be a cost with no reader). */
+    /** The vertex buffers, index buffers and view groups that draws had to set so far; one already set is not counted. */
+    uint64_t stateCommands() const { return stateCommands_; }
     bool metered() const { return cpuMetered_ && cpuMeters(); }
     double cpuStageMs(CpuStage stage) const { return cpuStageMs_[stage].load(std::memory_order_relaxed); }
     double lastGpuMs() const { return timing_->lastMs; }
@@ -1797,6 +1799,7 @@ private:
     bool cpuMetered_ = true;
     /** Adds the ms since `started` to a stage; the encode half adds its own from the render thread. */
     void addCpuStage(CpuStage stage, double started);
+    uint64_t stateCommands_ = 0;
     struct CpuStageMeter {
         std::atomic<double>& total;
         double started;

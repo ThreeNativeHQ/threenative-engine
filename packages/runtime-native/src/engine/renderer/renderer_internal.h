@@ -356,19 +356,24 @@ inline bool postTextureBinding(std::string_view name) {
 // The store a vertex attribute reads for a draw, by the attribute's name; null for a name the draw lacks.
 // Shared by the plan, which syncs it, and the encode half, which binds it.
 inline BufferStore* vertexSourceOf(const DrawItem& item, const shader::VertexAttribute& a) {
-    const bool column = a.name.rfind("instanceMatrix", 0) == 0;
-    BufferStore* source = a.name == "position"        ? item.positions
-                          : a.name == "normal"        ? item.normals
-                          : a.name == "uv"            ? item.uvs
-                          : a.name == "color"         ? item.colors
-                          : a.name == "instanceColor" ? item.instanceColors
-                          : a.name == "skinIndex" && a.type.scalar == shader::Type::Scalar::U32 ? item.skinIndices
-                          : a.name == "skinWeight"    ? item.skinWeights
-                          : column                   ? item.instanceMatrices : nullptr;
+    using From = shader::VertexSource;
+    BufferStore* source = nullptr;
+    switch (a.source) {
+        case From::Position: source = item.positions; break;
+        case From::Normal: source = item.normals; break;
+        case From::Uv: source = item.uvs; break;
+        case From::Color: source = item.colors; break;
+        case From::InstanceColor: source = item.instanceColors; break;
+        case From::SkinIndex: source = item.skinIndices; break;
+        case From::SkinWeight: source = item.skinWeights; break;
+        case From::InstanceMatrix: source = item.instanceMatrices; break;
+        case From::Named: break;
+    }
+    if (source) return source;
     // Any other name is one of the geometry's own attributes (TSL attribute(name)).
     for (const DrawItem::CustomAttribute& custom : *item.attributes)
-        if (!source && custom.name == a.name) source = custom.store;
-    return source;
+        if (custom.store && custom.name == a.name) return custom.store;
+    return nullptr;
 }
 
 // Bit i set: the vertex stage's attribute i is one of the draw's InstancedBufferAttributes.
