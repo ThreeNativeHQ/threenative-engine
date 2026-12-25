@@ -16,7 +16,7 @@
 | collectathon | 15.76 to 15.99 M, inside the noise | 15.66 to 15.43 M, inside the noise |
 | Omaha, boat | 142.9 to 143.2 M, no change | not measured |
 | Omaha, first 65 s of the beach | 122.2 to 121.5 M, no change | not measured |
-| Omaha on the desktop RTX, boat, beach, village | old 70.7, 56.7, 54.3 M; new 66.5 and 67.7, 55.6 and 58.1, 53.6 and 54.4 M (one old run, two new) | not measured |
+| Omaha web build on the desktop RTX, boat, beach, village | median of two runs each: 70.4 to 67.1 M (4.7% less), 57.0 to 56.9 M, 54.5 to 54.0 M | not measured |
 
 4. **The kit gains do not carry over to Omaha.** The open-world gain comes from one fault, X099: a kit with only the old physics package needs 70 M again. The section "Omaha beach profile" shows why Omaha gains nothing.
 5. **Not measured:** a whole-game number for wave 2 on the desktop engine, and phones.
