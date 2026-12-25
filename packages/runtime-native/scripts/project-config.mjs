@@ -98,6 +98,17 @@ export async function loadProjectDefines(project) {
   );
 }
 
+/** Whether esbuild takes `value` as it is: a dotted name or a JSON literal. */
+function isLiteral(value) {
+  if (/^[\w$]+(?:\.[\w$]+)*$/u.test(value)) return true;
+  try {
+    JSON.parse(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The same values in the form esbuild accepts, as Vite's own build applies them. esbuild takes only a
  * literal or a dotted name, so any other expression becomes a global that `head` sets before the game.
@@ -108,16 +119,14 @@ export function esbuildDefines(values) {
   const head = [];
   const env = [];
   for (const [name, value] of Object.entries(values)) {
-    const member = /^import\.meta\.env\.(\w+)$/u.exec(name)?.[1];
-    if (member !== undefined) env.push(`${member}: ${value}`);
     define[name] = value;
-    if (/^[\w$]+(?:\.[\w$]+)*$/u.test(value)) continue;
-    try {
-      JSON.parse(value);
-    } catch {
+    if (!isLiteral(value)) {
       define[name] = `globalThis.__TN_DEFINE_${head.length}__`;
       head.push(`${define[name]} = (${value});`);
     }
+    // The object reads the global too, so an expression runs once.
+    const member = /^import\.meta\.env\.(\w+)$/u.exec(name)?.[1];
+    if (member !== undefined) env.push(`${member}: ${define[name]}`);
   }
   if (define['import.meta.env'] === undefined) {
     define['import.meta.env'] = env.length === 0 ? '{}' : 'globalThis.__TN_ENV__';

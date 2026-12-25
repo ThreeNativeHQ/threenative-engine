@@ -177,6 +177,7 @@ describe("bundleNativeEngine (engine player bundle of a project)", () => {
         "import.meta.env.STAGE": '"file"',
         "import.meta.env.FLAG": "globalThis.flag",
         __BUILD__: { number: 7 },
+        "import.meta.env.COUNT": "(globalThis.count += 1)",
         __SUM__: "[1, 2].length + 1",
       } });\n`,
     );
@@ -185,8 +186,8 @@ describe("bundleNativeEngine (engine player bundle of a project)", () => {
       entry,
       `const env = import.meta.env;
       globalThis.seen = JSON.stringify([
-        [import.meta.env.HAS_VOICES, import.meta.env.STAGE, import.meta.env.FLAG],
-        [env.HAS_VOICES, env.STAGE, env.FLAG], env.OTHER ?? "none", __BUILD__, __SUM__,
+        [import.meta.env.HAS_VOICES, import.meta.env.STAGE, import.meta.env.FLAG, import.meta.env.COUNT],
+        [env.HAS_VOICES, env.STAGE, env.FLAG, env.COUNT], env.OTHER ?? "none", __BUILD__, __SUM__,
       ]);
       export default { start: async () => {} };`,
     );
@@ -199,9 +200,9 @@ describe("bundleNativeEngine (engine player bundle of a project)", () => {
       outfile,
       project: root,
     });
-    const realm: Record<string, unknown> = { flag: "on" };
+    const realm: Record<string, unknown> = { flag: "on", count: 0 };
     runInNewContext(await readFile(outfile, "utf8"), realm);
-    const env = [true, "caller", "on"];
+    const env = [true, "caller", "on", 1];
     expect(JSON.parse(String(realm.seen))).toEqual([env, env, "none", { number: 7 }, 3]);
   }, 60_000);
 
