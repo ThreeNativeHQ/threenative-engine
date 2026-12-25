@@ -5444,8 +5444,12 @@ void unifiedBasepassMrt() {
         renderer.setSampleCount(samples);
         // The final frame keeps the scene colour and adds the aux reads, so the Basic patch's colour is visible.
         renderer.setPostGraph(g::add(g::texture("scene", g::uv()), g::bloom(sources, 0, 0, 0)));
-        for (int frame = 0; frame < 3; ++frame)
+        uint64_t keys = 0;
+        for (int frame = 0; frame < 3; ++frame) {
             renderer.render(std::span<const DrawItem>(items.data(), items.size()), camera(1), LightState{}, {0.1, 0.1, 0.1, 1});
+            if (frame == 0) keys = renderer.baseAuxKeys();
+        }
+        CHECK(renderer.baseAuxKeys() == keys);  // a still frame finds its fragments without building a text key
         Arm arm;
         arm.auxPasses = renderer.lastFrame().auxPasses;
         arm.diagnostics = renderer.diagnostics();

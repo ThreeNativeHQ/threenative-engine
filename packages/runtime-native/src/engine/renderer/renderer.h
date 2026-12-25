@@ -1068,10 +1068,12 @@ public:
      *  A/B of the meters' own cost) turns them off for every renderer. On by default; the totals stand while off. */
     static void setCpuMeters(bool enabled);
     static bool cpuMeters();
-    /** Whether this renderer's stages are metered: the switch above, and not a sibling (a render target's or a reflection's
-     *  totals are never published, so its clock reads would be a cost with no reader). */
     /** The vertex buffers, index buffers and view groups that draws had to set so far; one already set is not counted. */
     uint64_t stateCommands() const { return stateCommands_; }
+    /** Text keys built to find a program's base-pass fragment: one when the frame's targets change, none per draw. */
+    uint64_t baseAuxKeys() const { return baseAuxKeys_; }
+    /** Whether this renderer's stages are metered: the switch above, and not a sibling (a render target's or a reflection's
+     *  totals are never published, so its clock reads would be a cost with no reader). */
     bool metered() const { return cpuMetered_ && cpuMeters(); }
     double cpuStageMs(CpuStage stage) const { return cpuStageMs_[stage].load(std::memory_order_relaxed); }
     double lastGpuMs() const { return timing_->lastMs; }
@@ -1258,6 +1260,13 @@ private:
         std::map<std::string, std::unique_ptr<shader::StageModule>> auxMrt;
         /** PRD-914: the base-pass fragment that keeps `color` and adds the post targets, keyed like auxMrt. */
         std::map<std::string, std::unique_ptr<shader::StageModule>> baseAux;
+        /** The last fragment baseAux gave, and what it was asked for: every draw of a frame asks for the same. */
+        struct {
+            const std::unique_ptr<shader::StageModule>* module = nullptr;
+            std::vector<std::string> slots;
+            uint8_t mask = 0;
+            bool zeroNamed = false;
+        } lastBaseAux;
         /** What its stage modules alone decide about a draw of it (FM3): resolved once, never re-scanned. */
         DrawProbes probes;
         /** PRD-888: the program's masked depth-only fragment (prepassFragment), built on first request. */
@@ -1802,6 +1811,7 @@ private:
     std::array<std::atomic<double>, kCpuStageCount> cpuStageMs_{};
     bool cpuMetered_ = true;
     uint64_t stateCommands_ = 0;
+    uint64_t baseAuxKeys_ = 0;
     /** Adds the ms since `started` to a stage; the encode half adds its own from the render thread. */
     void addCpuStage(CpuStage stage, double started);
     struct CpuStageMeter {

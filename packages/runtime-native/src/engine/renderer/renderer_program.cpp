@@ -325,14 +325,19 @@ const shader::StageModule* Renderer::auxFragment(Program& program, uint8_t mask,
 // same order, so the layout equals the program's own and the draw's bind groups are valid for it; checked, not assumed.
 const shader::StageModule* Renderer::basePassAuxFragment(Program& program, uint8_t mask,
                                                          const std::vector<std::string>& slots, bool zeroNamed) {
+    auto& last = program.lastBaseAux;
+    if (last.module && last.mask == mask && last.zeroNamed == zeroNamed && last.slots == slots) return last.module->get();
+    ++baseAuxKeys_;
     std::string slotKey = (zeroNamed ? "z" : "n") + std::to_string(mask) + "|";
     for (const auto& name : slots) slotKey += std::to_string(name.size()) + ":" + name + ";";
+    const auto hold = [&](const std::unique_ptr<shader::StageModule>& module) -> const shader::StageModule* {
+        last.module = &module, last.slots = slots, last.mask = mask, last.zeroNamed = zeroNamed;
+        return module.get();
+    };
     const auto cached = program.baseAux.find(slotKey);
-    if (cached != program.baseAux.end()) return cached->second.get();
+    if (cached != program.baseAux.end()) return hold(cached->second);
     const auto store = [&](std::unique_ptr<shader::StageModule> module) -> const shader::StageModule* {
-        const auto* result = module.get();
-        program.baseAux.emplace(slotKey, std::move(module));
-        return result;
+        return hold(program.baseAux.emplace(slotKey, std::move(module)).first->second);
     };
     const shader::VertexVariant& variant = program.variant;
     try {

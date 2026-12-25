@@ -2441,7 +2441,8 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
         // PRD-775 Phase 1: a virtual light's static pages are one batched pass driven by GPU records. Mover pages
         // keep the per-page path (their rows are shared between levels). An indirect caster's instances are the GPU's
         // own vertex stream, which the record path cannot re-index, so it keeps the whole light on the CPU path.
-        bool batchStatic = virtualMap && !compilation && vsmGpuPagesEnabled();
+        const bool gpuPages = virtualMap && vsmGpuPagesEnabled();  // read once a light: each draw below asks
+        bool batchStatic = gpuPages && !compilation;
         if (batchStatic) {
             batchStatic = std::any_of(virtualPages[i].begin(), virtualPages[i].end(),
                                       [](const shadows::AtlasPage& page) { return !page.mover; });
@@ -3565,7 +3566,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
                 compilation->push_back(pipelines_->getAsync(program.vertex, depthFragment, target));
                 // PRD-775 Phase 1: warm the batched page-record depth pipeline too, so the first granting frame
                 // after startup finds it compiled. The batched variant is kept apart from the mover/lamp cache.
-                if (virtualMap && vsmGpuPagesEnabled()) {
+                if (gpuPages) {
                     shader::VertexVariant batchedVariant = variantOf(item);
                     batchedVariant.gpuCulled = false;
                     batchedVariant.vsmBatched = true;
@@ -3602,7 +3603,7 @@ uint64_t Renderer::renderPrepared(std::span<const DrawItem> items, const CameraS
             }
             // PRD-775: warm the batched depth pipeline while an async-loaded caster renders as a mover so settling
             // onto static pages does not compile a late `vsmBatched` shader/pipeline.
-            if (virtualMap && !compilation && page && page->mover && vsmGpuPagesEnabled() && cache &&
+            if (gpuPages && !compilation && page && page->mover && cache &&
                 (!cache->vsmDepthProgram || cache->vsmDepthStamp != item.variantStamp || cache->vsmDepthKey != rowKey ||
                  !cache->vsmDepthPipeline)) {
                 shader::VertexVariant batchedVariant = variantOf(item);
