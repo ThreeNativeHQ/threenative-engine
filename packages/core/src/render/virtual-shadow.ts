@@ -112,6 +112,7 @@ import {
   VIRTUAL_SHADOW_MARKER,
   VIRTUAL_SHADOW_REFRESH_MARKER,
 } from "./virtual-shadow-markers.js";
+import { virtualShadowNodes } from "./virtual-shadow-nodes.js";
 import {
   BASE_INVALIDATION_DELAY,
   DEFAULT_EXPENSIVE_REFRESH_SHARE,
@@ -305,7 +306,7 @@ export class VirtualShadowNode extends ShadowBaseNode {
   #levels: ILevel[] = [];
   /** Core startup cover: drain all due levels without steady-state invalidation delays. */
   startupCovered = false;
-  /** Three's type flag; core's startup gate reads it so the game loop never imports this class. */
+  /** Three's type flag. */
   readonly isVirtualShadowNode = true;
 
   /** Every map is present and no requested/delayed invalidation remains. */
@@ -467,8 +468,18 @@ export class VirtualShadowNode extends ShadowBaseNode {
   /** Chained meshes `#probe` put on their coarsest chain level, and the geometry each was holding. */
   #coarsened: { mesh: Mesh; geometry: BufferGeometry }[] = [];
 
+  /** True while its light casts this node's shadow and is shown in `scene`, with every parent. */
+  drawsIn(scene: Object3D): boolean {
+    const { light } = this;
+    if (!light.castShadow || Reflect.get(light, "shadow")?.shadowNode !== this) return false;
+    let top: Object3D | null = light;
+    while (top?.visible && top !== scene) top = top.parent;
+    return top === scene && scene.visible;
+  }
+
   constructor(light: DirectionalLight, options: IVirtualShadowOptions = {}) {
     super(light);
+    virtualShadowNodes.add(this);
     const bias = options.resolutionLodBiasDirectional ?? 0;
     if (!Number.isFinite(bias)) {
       throw new RangeError(
@@ -2861,6 +2872,7 @@ export class VirtualShadowNode extends ShadowBaseNode {
   }
 
   override dispose(): void {
+    virtualShadowNodes.delete(this);
     this.light.removeEventListener("removed", this.#onLightRemoved);
     this.#regions.length = 0;
     this.#dropCasters();

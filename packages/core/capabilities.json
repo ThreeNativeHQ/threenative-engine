@@ -3352,6 +3352,7 @@
 "options.texture?: (url: string) => Promise<Texture>",
 "options.audio?: (url: string) => Promise<AudioBuffer>",
 "options.renderer?: unknown",
+"options.uploadWhile?: () => boolean",
 "options.cache?: boolean",
 "options.backgroundFill?: boolean",
 "options.streamMeshes?: boolean",
@@ -4895,7 +4896,7 @@
 "situations": [
 "keep a character's feet on the floor",
 "correct visual grounding after an animation update",
-"ground a crowd, horde or army of animated characters without a slow frame"
+"a crowd, horde or army floats, or grounding it makes the frame slow"
 ],
 "source": "node_modules/@threenative/core/src/grounding.ts",
 "summary": "Keep a rendered model's feet on a surface while preserving an auditable override.",
@@ -8181,6 +8182,28 @@
 "symbol": "updateModelLods"
 },
 {
+"aliases": [],
+"constraints": [
+"`ctx.assets.model` does this by itself while the game starts; call it for a model that came another way",
+"set `colorSpace`, `flipY` and the filters first: a later change of these sends the picture again"
+],
+"example": "const gun = await new GLTFLoader().loadAsync(\"/gun.glb\"); void uploadTextures(ctx.renderer.raw, gun.scene);",
+"importPath": "@threenative/core",
+"kind": "function",
+"overrides": ["leave the call out, and a picture is sent by the first draw that shows it"],
+"package": "@threenative/core",
+"members": ["renderer: unknown", "root: Object3D | Texture"],
+"signature": "export async function uploadTextures(renderer: unknown, root: Object3D | Texture): Promise<void> { … }",
+"situations": [
+"the first frame after a loading screen freezes while hundreds of textures upload",
+"a model loaded with three's own GLTFLoader behind a loading screen"
+],
+"source": "node_modules/@threenative/core/src/streamed-textures.ts",
+"summary": "Send a loaded model's pictures to the graphics card now, not in the first frame that draws them.",
+"supersedes": [],
+"symbol": "uploadTextures"
+},
+{
 "aliases": ["Substrate EON, Diffuse_EON, Diffuse_GGX_Rough, rough diffuse, Oren-Nayar"],
 "constraints": [
 "direct light only, indirect light stays Lambert; standard and physical materials; a lamp's `sourceRadius` in metres fades the effect to Lambert at 20 cm; a material changed after its first draw needs `needsUpdate`"
@@ -8372,6 +8395,7 @@
 "startupCovered: boolean",
 "isVirtualShadowNode: boolean",
 "settled: boolean",
+"drawsIn(scene: Object3D): boolean",
 "stats: IVirtualShadowStats",
 "levelNodes: readonly Node[]",
 "moverNodes: readonly Node[]",
@@ -8380,8 +8404,7 @@
 "untrackCaster(objectOrId: Object3D | string): boolean",
 "pinStatic(object: Object3D): void",
 "invalidateAll(): void",
-"invalidateRegion( bounds: IBoundsLike & { admission?: boolean }, admission = bounds.admission === true, ): void",
-"+4 more in node_modules/@threenative/core/dist/render/virtual-shadow.d.ts"
+"+5 more in node_modules/@threenative/core/dist/render/virtual-shadow.d.ts"
 ],
 "signature": "export class VirtualShadowNode extends ShadowBaseNode { … }",
 "situations": [

@@ -1,6 +1,15 @@
 import { AnimationComposer, AnimationPlayer, BlendSpace1D, BlendSpace2D } from "@threenative/core";
-import { AnimationClip, Group, VectorKeyframeTrack } from "three";
+import {
+  AnimationClip,
+  Bone,
+  Group,
+  InterpolateDiscrete,
+  KeyframeTrack,
+  QuaternionKeyframeTrack,
+  VectorKeyframeTrack,
+} from "three";
 import { describe, expect, it } from "vitest";
+import { canonicalAnimationClip, prepareAnimationLayers } from "../src/animation-layers.js";
 import { compositionRig } from "./fixtures/composition-rig.js";
 
 describe("one normalized phase owner", () => {
@@ -49,6 +58,31 @@ describe("one normalized phase owner", () => {
     }).toThrow(/nonnegative/);
     c.dispose();
     expect(() => c.update(1)).toThrow(/dispose/);
+  });
+
+  it("reads each track's keys a fixed number of times, however many keys it has (a read copies the array)", () => {
+    const r = compositionRig();
+    const keys = 200;
+    const times = Array.from({ length: keys }, (_, i) => i / (keys - 1));
+    const long = new AnimationClip("walk", 1, [
+      new QuaternionKeyframeTrack(
+        r.clips[0]?.tracks[0]?.name.replace(/\.[a-z]+$/u, ".quaternion") ?? "",
+        times,
+        times.flatMap(() => [0, 0, 0, 1]),
+      ),
+    ]);
+    const track = long.tracks[0] as QuaternionKeyframeTrack;
+    const values = track.values;
+    let reads = 0;
+    Object.defineProperty(track, "values", {
+      configurable: true,
+      get: () => {
+        reads += 1;
+        return values;
+      },
+    });
+    canonicalAnimationClip(r.root, long);
+    expect(reads).toBeLessThan(8);
   });
 
   it("leaves the incumbent player pose/stride trace and allocation counts unchanged", () => {
@@ -211,4 +245,45 @@ describe("validated animation blend weights", () => {
         ),
     ).toThrow(/duplicate/);
   });
+});
+
+it("reads a track's keys once to find out that they are constant", () => {
+  // As on the owned engine: `values` is an accessor there, and each read copies the whole array. One read for each
+  // key took 120 ms of a game's load.
+  const own = new WeakMap<object, unknown>();
+  let reads = 0;
+  Object.defineProperty(KeyframeTrack.prototype, "values", {
+    configurable: true,
+    get(this: object) {
+      reads += 1;
+      return own.get(this);
+    },
+    set(this: object, value: unknown) {
+      own.set(this, value);
+    },
+  });
+  try {
+    const readsFor = (keys: number) => {
+      const root = new Bone();
+      root.name = "Hips";
+      const track = new QuaternionKeyframeTrack(
+        "Hips.quaternion",
+        Array.from({ length: keys }, (_, key) => key),
+        Array.from({ length: keys }, () => [0, 0, 0, 1]).flat(),
+      );
+      reads = 0;
+      const { clips } = prepareAnimationLayers(
+        root,
+        [new AnimationClip("Idle", keys, [track])],
+        ["Idle"],
+        [],
+      );
+      const during = reads;
+      expect(clips[0]?.tracks[0]?.getInterpolation()).toBe(InterpolateDiscrete);
+      return during;
+    };
+    expect(readsFor(200)).toBe(readsFor(2));
+  } finally {
+    Reflect.deleteProperty(KeyframeTrack.prototype, "values");
+  }
 });

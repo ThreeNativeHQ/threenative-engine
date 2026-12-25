@@ -1253,6 +1253,13 @@ describe("threenative-engine-mcp", () => {
     expect(attachment?.example).toContain('attachToBone(character, "RightHand", rifle);');
   });
 
+  it("finds GroundSnap for a crowd that floats or is slow to ground", () => {
+    const first = (query: string) =>
+      searchCapabilities(query, workspaceManifest).results[0]?.symbol;
+    expect(first("ground a horde of zombies")).toBe("GroundSnap");
+    expect(first("keep an army of soldiers on the ground without a slow frame")).toBe("GroundSnap");
+  });
+
   it("surfaces GroundSnap's enabled override in detail", () => {
     const detail = capabilityDetail("GroundSnap", workspaceManifest);
     expect(detail.overrides?.join(" ")).toMatch(/enabled/u);

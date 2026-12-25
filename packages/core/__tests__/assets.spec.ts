@@ -125,6 +125,33 @@ describe("IAssetLoader", () => {
     expect(dispose).toHaveBeenCalledTimes(1);
   });
 
+  it("sends a model's pictures to the graphics card when it arrives while the game starts, and not after", async () => {
+    const initTexture = vi.fn();
+    let starting = true;
+    const model = async () => {
+      const map = new Texture();
+      map.image = { height: 1, width: 1 };
+      return { scene: new Mesh(undefined, new MeshStandardMaterial({ map })) };
+    };
+    const assets = createAssetLoader({
+      texture: async () => Object.assign(new Texture(), { image: { height: 1, width: 1 } }),
+      model,
+      renderer: { initTexture },
+      uploadWhile: () => starting,
+    });
+    const { scene } = await assets.model<{ scene: Mesh<never, MeshStandardMaterial> }>("tree.glb");
+    await vi.waitFor(() => expect(initTexture.mock.calls).toEqual([[scene.material.map]]));
+    // A texture goes too when its settings are known; without them the caller still sets the color space.
+    await assets.texture("bare.png");
+    const sand = await assets.texture("sand.png", { data: true });
+    await vi.waitFor(() => expect(initTexture.mock.calls).toEqual([[scene.material.map], [sand]]));
+    starting = false;
+    await assets.model("rock.glb");
+    await assets.texture("mud.png", { data: true });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(initTexture).toHaveBeenCalledTimes(2);
+  });
+
   it("should dispose model geometry, material, and material textures once on clear", async () => {
     const geometry = new BoxGeometry(1, 1, 1);
     const texture = new Texture();

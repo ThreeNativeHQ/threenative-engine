@@ -30,6 +30,8 @@ process.once("exit", (code) => {
 // The block: x 10..30 %, y 10..30 % of the window. The button: x 40..60 %, y 70..90 %.
 const BLOCK = { x: 0.1, y: 0.1, width: 0.2, height: 0.2 };
 const BUTTON = { x: 0.4, y: 0.7, width: 0.2, height: 0.2 };
+// Taken away by the press: the overlay keeps what the page did not repaint, so a removal must reach it too.
+const REMOVED = { x: 0.4, y: 0.1, width: 0.2, height: 0.2 };
 const entry = resolve(work, "game.ts");
 const outfile = resolve(work, "game.js");
 await writeFile(entry, `
@@ -45,11 +47,13 @@ const percent = (rect) => `left:${rect.x * 100}%;top:${rect.y * 100}%;width:${re
 await writeFile(resolve(work, "ui/index.html"), `<!doctype html><html><body style="margin:0;background:transparent">
 <div id="block" style="position:fixed;${percent(BLOCK)};background:#00ff00"></div>
 <div style="position:fixed;left:0;top:92%;width:100%;height:8%;background:linear-gradient(90deg,#ff0000,#ffff00,#0000ff)"></div>
+<div id="removed" style="position:fixed;${percent(REMOVED)};background:#ffffff"></div>
 <button id="button" style="position:fixed;${percent(BUTTON)};border:0;background:#ff00ff"></button>
 <script>
   const send = (frame) => window.webkit.messageHandlers.tnHost.postMessage(JSON.stringify(frame));
   document.getElementById("button").addEventListener("click", () => {
     document.getElementById("block").style.background = "#0000ff";
+    document.getElementById("removed").remove();
     send({ type: "tn:intent", name: "hud-click" });
   });
   setTimeout(() => send({ type: "tn:hit-regions", regions: [${JSON.stringify(BUTTON)}] }), 200);
@@ -68,7 +72,7 @@ await writeFile(scenario, JSON.stringify({
 const artifacts = resolve(work, "artifacts");
 const run = spawnSync(process.execPath, [resolve(repo, "packages/playtest/dist/runner/cli.js"), scenario,
   "--target", "desktop", "--executable", resolve(executable), "--host-arg", outfile, "--artifacts", artifacts],
-{ encoding: "utf8", maxBuffer: 1 << 28, env: { ...process.env, SDL_AUDIO_DRIVER: "dummy" } });
+{ encoding: "utf8", maxBuffer: 1 << 28, env: { ...process.env, SDL_AUDIO_DRIVER: "dummy", TN_PLAYER_METRICS: "1" } });
 writeFileSync(resolve(work, "runner.stdout.json"), run.stdout);
 writeFileSync(resolve(work, "runner.stderr.log"), run.stderr);
 let report = {};
@@ -101,6 +105,10 @@ const after = shot("after");
 assert(share(before, BLOCK, [0, 255, 0]) > 0.95, `the HUD block is not in the presented frame (green share ${share(before, BLOCK, [0, 255, 0])})`);
 assert(share(before, BUTTON, [255, 0, 255]) > 0.95, "the HUD button is not in the presented frame");
 assert(share(before, { x: 0.7, y: 0.1, width: 0.2, height: 0.2 }, [0, 0, 0]) > 0.95, "the frame outside the HUD is not the game's");
+assert(share(before, REMOVED, [255, 255, 255]) > 0.95, "the element to remove is not in the presented frame");
 assert.match(logged, /UI_RECEIVED [^\n]*"name":"hud-click"/u, `the press never reached the page's button: ${why}`);
 assert(share(after, BLOCK, [0, 0, 255]) > 0.95, `the page's reaction to the press is not in the presented frame (blue share ${share(after, BLOCK, [0, 0, 255])})`);
+assert(share(after, REMOVED, [0, 0, 0]) > 0.95, "an element that the page removed is still in the presented frame");
+// The page is still but for the press, so the press made its second picture (the runner's log may start after the first).
+assert.match(logged, /TN_UI_PICTURE:\{"uiPicture":2\}/u, `a measured run does not name the picture that the press made: ${why}`);
 console.log("PASS the web HUD is drawn over the V8 player's frame and takes a press");

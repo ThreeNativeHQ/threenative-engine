@@ -11,8 +11,8 @@ namespace tn::engine {
 struct RenderFeatures {
     /** PRD-754: the shadow passes replay recorded bundles, and each opaque draw keeps a uniform slot. */
     bool stablePasses = true;
-    /** PRD-754: with stable passes, the main, aux and velocity passes replay retained rows in state order, so
-     *  opaque draws sort by state, not by depth. Off by default (owner, 2026-10-28): it swaps exactly coplanar winners. */
+    /** PRD-754: with stable passes, the main, aux and velocity passes replay retained rows. The rows keep the depth
+     *  order of their last sort and take the current one every MainRows::kHeldFrames frames. */
     bool stableRows = false;
     /** PRD-754: a batch keeps one slot (store, colours, cache, material) and its draw key while its group lives. */
     bool batchSlotReuse = true;
@@ -25,9 +25,9 @@ struct RenderFeatures {
 
     /** The desktop, Android and iOS hosts' choices. */
     static constexpr RenderFeatures native() { return {}; }
-    /** The web host's choices (Decision 2026-11-08): depth-first opaque order, no retained rows, no cause hashes.
+    /** The web host's choices (Decision 2026-11-08): no cause hashes. Retained rows since 2026-12-24.
      *  A batch keeps its slot, so frustum culling and a moving camera rewrite no batch's buffers (PRD-754). */
-    static constexpr RenderFeatures web() { return {true, false, true, false, false}; }
+    static constexpr RenderFeatures web() { return {true, true, true, false, false}; }
 };
 
 /**

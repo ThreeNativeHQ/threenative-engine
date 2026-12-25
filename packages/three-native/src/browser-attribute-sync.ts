@@ -27,6 +27,42 @@ export const ATTRIBUTE_CLASSES = new Set([
   "InstancedBufferAttribute",
 ]);
 
+/** The part of a WeakMap a per-object cache uses. */
+export interface ISlot<V> {
+  get(owner: object): V | undefined;
+  set(owner: object, value: V): void;
+  delete(owner: object): void;
+}
+
+/**
+ * A WeakMap for a value read inside vertex loops (`getX`, `count`): the owner carries it under its own symbol,
+ * so a read is a property load and no hash. Not enumerable, and an owner's prototype never answers for it.
+ */
+export function slot<V>(): ISlot<V> {
+  const key = Symbol("tn.slot");
+  type Owner = Record<symbol, { owner: object; value: V | undefined } | undefined>;
+  return {
+    get(owner) {
+      const held = (owner as Owner)[key];
+      return held !== undefined && held.owner === owner ? held.value : undefined;
+    },
+    set(owner, value) {
+      const held = (owner as Owner)[key];
+      if (held !== undefined && held.owner === owner) held.value = value;
+      else
+        Object.defineProperty(owner, key, {
+          configurable: true,
+          value: { owner, value },
+          writable: true,
+        });
+    },
+    delete(owner) {
+      const held = (owner as Owner)[key];
+      if (held !== undefined && held.owner === owner) held.value = undefined;
+    },
+  };
+}
+
 /** What an attribute's shadow needs from the back end that owns the object. */
 export interface IAttributeSyncHost {
   readonly runtime: IBrowserRuntime;
@@ -37,10 +73,10 @@ export interface IAttributeSyncHost {
 export interface IAttributeSync {
   readonly attributeArray: IBrowserRuntime["attributeArray"];
   readonly attributeWrite: IBrowserRuntime["attributeWrite"];
-  readonly arrays: WeakMap<object, { array: TypedArray }>;
-  readonly itemSizes: WeakMap<object, number>;
+  readonly arrays: ISlot<{ array: TypedArray }>;
+  readonly itemSizes: ISlot<number>;
   /** Shape survives data uploads and transform calls; only copy/replacement changes it. */
-  readonly shapes: WeakMap<object, Map<string, unknown>>;
+  readonly shapes: ISlot<Map<string, unknown>>;
   readonly pending: Set<object>;
   /** Item ranges a mesh-level write put in an attribute's array, sent with `pending` (PRD-860). */
   readonly dirty: Map<object, { from: number; to: number }>;
@@ -203,10 +239,10 @@ export function defineAttributeSync(host: IAttributeSyncHost): IAttributeSync {
   // the game the array, so the attribute is `pending` until its array is written back before the next
   // engine call (a per-vertex setter reads no kept array and flushes nothing).
   const { attributeArray, attributeReadInto, attributeWrite } = runtime;
-  const arrays = new WeakMap<object, { array: TypedArray }>();
-  const itemSizes = new WeakMap<object, number>();
+  const arrays = slot<{ array: TypedArray }>();
+  const itemSizes = slot<number>();
   // Shape survives data uploads and transform calls; only copy/replacement changes it.
-  const shapes = new WeakMap<object, Map<string, unknown>>();
+  const shapes = slot<Map<string, unknown>>();
   const pending = new Set<object>();
   const dirty = new Map<object, { from: number; to: number }>();
   const counts = new Map<object, number>();

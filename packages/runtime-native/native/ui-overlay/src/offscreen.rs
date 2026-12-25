@@ -41,7 +41,7 @@ use std::time::{Duration, Instant};
 use gtk::prelude::*;
 use javascriptcore::ValueExt as _;
 use webkit2gtk::{
-    SettingsExt, SnapshotOptions, SnapshotRegion, URISchemeRequestExt, UserContentManagerExt,
+    SettingsExt, SnapshotOptions, SnapshotRegion, URISchemeRequestExt, URISchemeResponseExt, UserContentManagerExt,
     WebContextExt, WebView, WebViewExt,
 };
 
@@ -75,31 +75,32 @@ const IDLE_INTERVAL: Duration = Duration::from_millis(250);
 /// How often the web thread looks for work from the game. This is the ceiling on pointer latency.
 const SERVICE_INTERVAL: Duration = Duration::from_millis(8);
 
-/// The compositor capture's coverage layer: a full-viewport, near-invisible plate (alpha 1/255).
+/// The compositor capture's coverage plate: a full-viewport, near-invisible layer (alpha 1/255).
 ///
-/// WebKitGTK's compositor hands the host a buffer holding only the region it repainted when the
-/// view background is not opaque, so a frame is complete only if the whole surface was damaged. This
-/// layer is that damage: `will-change: transform` makes it a layer of its own and the `data-tn-fx`
-/// attribute moves it by 0.01 px, which repaints the surface each time `COMPOSITOR_NUDGE` runs. It
-/// overhangs the surface by 1 px: at `inset:0` the moved layer left pixel (0,0) uncovered, every
-/// second capture read as partial, and three in a row dropped the overlay to `get_snapshot` for
-/// good (about 200 ms a frame, measured on a HUD). An
-/// attribute rather than a class or a custom property, because a page that rewrites `className`
-/// drops a class and a custom property on the root does not repaint the layer. Every pixel the
-/// layer covers is non-zero, so a zero word in a buffer means the buffer is partial. It sits over
-/// everything and takes no input.
+/// WebKitGTK's compositor hands the host a buffer that holds only the region it repainted, and zero
+/// everywhere else, while GTK reports the whole surface as damaged. The plate makes the difference
+/// readable: every pixel WebKit repaints is non-zero, a cleared one too, so a zero word means "not
+/// repainted, keep the pixel from before". It overhangs the surface by 1 px so that its moved copy
+/// still covers pixel (0,0), sits over everything and takes no input.
+///
+/// It stands still. Moving it repaints the whole page on the CPU, 130 to 280 ms for a full-screen
+/// menu at 1920x1080, and it was moved for every capture: a hover showed seconds late.
+/// `COMPOSITOR_NUDGE` moves it once, when there is no picture to keep pixels from. An attribute
+/// rather than a class or a custom property, because a page that rewrites `className` drops a class
+/// and a custom property on the root repaints nothing.
 const COMPOSITOR_STYLE: &str = "html::before{content:'';position:fixed;inset:-1px;pointer-events:none;\
-background:rgba(0,0,0,.004);will-change:transform;z-index:2147483647}\
+background:rgba(0,0,0,.004);z-index:2147483647}\
 html[data-tn-fx]::before{transform:translateX(.01px)}";
 
-/// Moves the coverage layer, so the next compositor frame covers the whole surface.
+/// Moves the coverage plate, so the next compositor frame covers the whole surface.
 const COMPOSITOR_NUDGE: &str = "document.documentElement.toggleAttribute('data-tn-fx')";
 
 /// What the coverage layer leaves on a pixel nothing else touched: premultiplied BGRA, alpha 1.
 const COVERAGE_PIXEL: u32 = 0x0100_0000;
 
-/// How long a compositor capture may wait for a complete frame before it counts as missed.
-const COMPOSITOR_TIMEOUT: Duration = Duration::from_millis(250);
+/// How long a request for a complete frame may wait before it counts as missed. A full-screen page
+/// takes up to 300 ms to paint on a free core, and the first one paints while the game loads.
+const COMPOSITOR_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Consecutive missed captures after which the overlay goes back to `get_snapshot` for good.
 const COMPOSITOR_MISS_LIMIT: u32 = 3;
@@ -457,14 +458,39 @@ fn web_thread(
     // See the module comment: accelerated compositing aborts the process on an offscreen window.
     settings.set_hardware_acceleration_policy(webkit2gtk::HardwareAccelerationPolicy::Never);
 
+    // The page is the player's own program, so its sound waits for no gesture, as wry's own views do.
+    let policies = webkit2gtk::WebsitePolicies::builder()
+        .autoplay(webkit2gtk::AutoplayPolicy::Allow)
+        .build();
+
     let view = webkit2gtk::WebView::builder()
         .web_context(&context)
+        .website_policies(&policies)
         .user_content_manager(&content_manager)
         .settings(&settings)
         .build();
     // The page already forces `html, body` transparent; this is the same statement one layer down,
     // so nothing the page forgets to style arrives as an opaque plate over the world.
     view.set_background_color(&gtk::gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
+
+    // Without an audio sink the web process aborts on the first media element it loads, so such a
+    // system keeps WebKit's media switched off by leaving the view out of any on-screen window, and
+    // the page is told: `play()` rejects, as a browser's does for a film it cannot decode.
+    let media = gstreamer_has(c"autoaudiosink");
+    if !media {
+        eprintln!(
+            "TN_UI_MEDIA_UNAVAILABLE: the page's video and audio do not play: GStreamer has no autoaudiosink. \
+             Install gst-plugins-good and gst-plugins-base (Debian: gstreamer1.0-plugins-good, -base)."
+        );
+        content_manager.add_script(&webkit2gtk::UserScript::new(
+            "HTMLMediaElement.prototype.play = () => Promise.reject(new DOMException('no media backend', 'NotSupportedError'));",
+            webkit2gtk::UserContentInjectedFrames::AllFrames,
+            webkit2gtk::UserScriptInjectionTime::Start,
+            &[],
+            &[],
+        ));
+    }
+    let unseen = media.then(|| enter_window_unseen(&view));
 
     let window = gtk::OffscreenWindow::new();
     window.set_size_request(width as i32, height as i32);
@@ -480,12 +506,27 @@ fn web_thread(
         compositor,
     )));
 
-    // The compositor capture reads the view when WebKit commits a frame. `try_borrow_mut`: a frame
-    // committed while the driver is mid-service is read at the next one, the request still waits.
+    // The compositor capture reads the view when WebKit commits a frame. A frame committed while the
+    // driver is mid-service cannot be read, and its pixels do not come again: ask for a whole one.
     let damaged = Rc::clone(&driver);
+    let lost = Rc::new(std::cell::Cell::new(false));
     window.connect_damage_event(move |_, _| {
-        if let Ok(mut driver) = damaged.try_borrow_mut() {
-            driver.damaged();
+        match damaged.try_borrow_mut() {
+            Ok(mut driver) => {
+                if lost.take() {
+                    driver.previous = None;
+                }
+                driver.damaged();
+            }
+            Err(_) => {
+                lost.set(true);
+                let (damaged, lost) = (Rc::clone(&damaged), Rc::clone(&lost));
+                gtk::glib::idle_add_local_once(move || {
+                    if lost.take() {
+                        damaged.borrow_mut().previous = None;
+                    }
+                });
+            }
         }
         false
     });
@@ -522,6 +563,62 @@ fn web_thread(
     // No service or load callback can query this window after destruction. Detaching the view
     // first leaves any outstanding snapshot callback with a live view of its own.
     unsafe { window.destroy() };
+    if let Some(unseen) = unseen {
+        unsafe { unseen.destroy() };
+    }
+}
+
+/// Whether GStreamer, which WebKitGTK plays media with and has already linked, has `element`.
+fn gstreamer_has(element: &std::ffi::CStr) -> bool {
+    use std::ffi::{c_char, c_int, c_void};
+    extern "C" {
+        fn dlopen(file: *const c_char, mode: c_int) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    }
+    type Init = unsafe extern "C" fn(*mut c_int, *mut c_void, *mut c_void) -> c_int;
+    type Find = unsafe extern "C" fn(*const c_char) -> *mut c_void;
+    const RTLD_NOW: c_int = 2;
+    // SAFETY: the two symbols have these signatures in GStreamer 1.x; the factory reference that a
+    // hit returns is kept for the life of the process.
+    unsafe {
+        let library = dlopen(c"libgstreamer-1.0.so.0".as_ptr(), RTLD_NOW);
+        if library.is_null() {
+            return false;
+        }
+        let init = dlsym(library, c"gst_init_check".as_ptr());
+        let find = dlsym(library, c"gst_element_factory_find".as_ptr());
+        if init.is_null() || find.is_null() {
+            return false;
+        }
+        let init: Init = std::mem::transmute(init);
+        let find: Find = std::mem::transmute(find);
+        init(std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) != 0
+            && !find(element.as_ptr()).is_null()
+    }
+}
+
+/// WebKitGTK loads no media element of a view that is in no on-screen window, and it takes a
+/// `GtkOffscreenWindow` for none: a `<video>` or `<audio>` waits for ever and a `MediaSource` never
+/// opens. So the view first enters a window that is never shown, which WebKit counts, and leaves it
+/// without being told: the class's `hierarchy_changed` is taken away for that one removal. The
+/// returned window must outlive the view.
+fn enter_window_unseen(view: &WebView) -> gtk::Window {
+    use gtk::glib::translate::ToGlibPtr;
+    let unseen = gtk::Window::new(gtk::WindowType::Toplevel);
+    // Realized and never mapped: WebKit asks its GdkWindow where it is.
+    unseen.realize();
+    unseen.add(view);
+    let widget: *mut gtk::ffi::GtkWidget = view.upcast_ref::<gtk::Widget>().to_glib_none().0;
+    // SAFETY: a live widget's first field is its class, a `GtkWidgetClass`; only this thread runs GTK.
+    unsafe {
+        let class = (*widget.cast::<gtk::glib::gobject_ffi::GTypeInstance>())
+            .g_class
+            .cast::<gtk::ffi::GtkWidgetClass>();
+        let notice = (*class).hierarchy_changed.take();
+        unseen.remove(view);
+        (*class).hierarchy_changed = notice;
+    }
+    unseen
 }
 
 /// Answer one `threenative://` request out of the staged UI directory.
@@ -543,10 +640,34 @@ fn serve(root: &Path, request: &webkit2gtk::URISchemeRequest) {
         .is_some_and(|(file, root)| file.starts_with(root));
     match (inside, std::fs::read(&target)) {
         (true, Ok(body)) => {
+            // WebKit's media source asks for byte ranges, and takes a whole file answered to one
+            // for an error: a page's `<audio src>` then never plays.
+            let total = body.len() as u64;
+            let range = request
+                .http_headers()
+                .and_then(|headers| headers.one("Range"))
+                .and_then(|value| byte_range(&value, total));
+            let mut body = body;
+            if let Some((first, last)) = range {
+                body.truncate(last as usize + 1);
+                body.drain(..first as usize);
+            }
+            let body = gtk::glib::Bytes::from_owned(body);
             let length = body.len() as i64;
-            let stream =
-                gtk::gio::MemoryInputStream::from_bytes(&gtk::glib::Bytes::from_owned(body));
-            request.finish(&stream, length, Some(content_type(relative)));
+            let stream = gtk::gio::MemoryInputStream::from_bytes(&body);
+            let response = webkit2gtk::URISchemeResponse::new(&stream, length);
+            response.set_content_type(content_type(relative));
+            let headers = soup::MessageHeaders::new(soup::MessageHeadersType::Response);
+            headers.append("Accept-Ranges", "bytes");
+            match range {
+                Some((first, last)) => {
+                    headers.append("Content-Range", &format!("bytes {first}-{last}/{total}"));
+                    response.set_status(206, Some("Partial Content"));
+                }
+                None => response.set_status(200, Some("OK")),
+            }
+            response.set_http_headers(headers);
+            request.finish_with_response(&response);
         }
         _ => {
             let mut error = gtk::glib::Error::new(
@@ -556,6 +677,21 @@ fn serve(root: &Path, request: &webkit2gtk::URISchemeRequest) {
             request.finish_error(&mut error);
         }
     }
+}
+
+/// The first and last byte that a `Range: bytes=…` header asks of `total` bytes: one range, open at
+/// either end. Anything else is answered with the whole file.
+fn byte_range(header: &str, total: u64) -> Option<(u64, u64)> {
+    let (first, last) = header.strip_prefix("bytes=")?.split_once('-')?;
+    let end = total.checked_sub(1)?;
+    let (first, last) = if first.is_empty() {
+        (total.saturating_sub(last.parse().ok()?), end)
+    } else if last.is_empty() {
+        (first.parse().ok()?, end)
+    } else {
+        (first.parse().ok()?, last.parse::<u64>().ok()?.min(end))
+    };
+    (first <= last).then_some((first, last))
 }
 
 /// The page script that gives a `<select>` its list, because this host cannot.
@@ -578,7 +714,8 @@ fn serve(root: &Path, request: &webkit2gtk::URISchemeRequest) {
 /// it is a broken one.
 ///
 /// It reports whether the page holds the keyboard through the private `tnKeyFocus` channel, which
-/// is what lets the host forward keys to a focused control and leave every other key to the game.
+/// is what lets the host forward keys to a focused control, or to a menu that set `data-tn-keyboard`
+/// on its root element, and leave every other key to the game.
 const NATIVE_SELECT_SCRIPT: &str = r#"
 (function () {
   var host = window.tnHost
@@ -593,7 +730,8 @@ const NATIVE_SELECT_SCRIPT: &str = r#"
 
   function reportKeyFocus() {
     var active = document.activeElement;
-    var holds = !!active && (active.isContentEditable
+    var holds = document.documentElement.hasAttribute('data-tn-keyboard')
+      || !!active && (active.isContentEditable
       || active.tagName === 'INPUT' || active.tagName === 'TEXTAREA'
       || active.tagName === 'SELECT' || active.hasAttribute('data-tn-native-select'));
     var handlers = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.tnKeyFocus;
@@ -711,6 +849,9 @@ const NATIVE_SELECT_SCRIPT: &str = r#"
     }
   }, true);
 
+  // A menu asks for every key with <html data-tn-keyboard>, focused control or not.
+  new MutationObserver(reportKeyFocus).observe(document, { subtree: true, attributeFilter: ['data-tn-keyboard'] });
+  document.addEventListener('DOMContentLoaded', reportKeyFocus);
   document.addEventListener('focusin', reportKeyFocus, true);
   document.addEventListener('focusout', reportKeyFocus, true);
 })();
@@ -731,6 +872,11 @@ fn content_type(path: &str) -> &'static str {
         Some("woff2") => "font/woff2",
         Some("woff") => "font/woff",
         Some("ttf") => "font/ttf",
+        Some("mp3") => "audio/mpeg",
+        Some("ogg" | "oga" | "opus") => "audio/ogg",
+        Some("wav") => "audio/wav",
+        Some("mp4" | "m4s") => "video/mp4",
+        Some("webm") => "video/webm",
         _ => "application/octet-stream",
     }
 }
@@ -905,11 +1051,16 @@ struct Driver {
     force_draw: bool,
     /// Whether captures read the page's compositor frames rather than asking for a snapshot.
     /// Starts true unless `TN_UI_OVERLAY_CAPTURE=snapshot`, and goes false for good after
-    /// `COMPOSITOR_MISS_LIMIT` captures in a row that never produced a complete frame.
+    /// `COMPOSITOR_MISS_LIMIT` requests in a row that never produced a complete frame.
+    ///
+    /// The page drives this one: each frame it commits is merged into `previous`, a page that does
+    /// not change costs nothing, and only a driver without a `previous` asks for a whole frame.
     compositor: bool,
-    /// Compositor captures in a row that timed out, and frames dropped for being partial.
+    /// Requests in a row that timed out, and partial frames dropped for want of a `previous`.
     misses: u32,
     partial_frames: u64,
+    /// The last input or post the page has not answered with a frame yet.
+    woken_at: Option<Instant>,
     /// The surface the view is drawn into, kept between frames and replaced when the size changes.
     surface: Option<gtk::cairo::ImageSurface>,
     /// Moving average of a capture's round trip, which the pacing aims by.
@@ -948,6 +1099,7 @@ impl Driver {
             compositor,
             misses: 0,
             partial_frames: 0,
+            woken_at: None,
             surface: None,
             capture_time: Duration::ZERO,
             paced: std::env::var("TN_UI_OVERLAY_PACE").map_or(true, |value| value != "off"),
@@ -980,7 +1132,9 @@ impl Driver {
     fn loaded(&mut self) {
         self.loaded = true;
         // The first paint is worth asking for immediately: this is the frame that carries the
-        // loading screen, and the game is still compiling modules behind it.
+        // loading screen, and the game is still compiling modules behind it. A frame of the document
+        // before this one is nothing to keep pixels from.
+        self.previous = None;
         self.cadence.wake(Instant::now());
     }
 
@@ -1029,7 +1183,9 @@ impl Driver {
         }
         let waiting = this.in_flight.then_some(this.in_flight_since);
         this.report(waiting);
-        if this.loaded && !this.in_flight && this.cadence.due(Instant::now()) && this.pace_open() {
+        // The page commits its own frames to `damaged`: polling it would only repaint what it shows.
+        let wanted = !this.compositor || this.previous.is_none();
+        if this.loaded && wanted && !this.in_flight && this.cadence.due(Instant::now()) && this.pace_open() {
             this.request(driver);
         }
     }
@@ -1127,7 +1283,9 @@ impl Driver {
 
     /// A request arrived from the game: the page is about to change, so stop backing off.
     fn wake(&mut self) {
-        self.cadence.wake(Instant::now());
+        let now = Instant::now();
+        self.woken_at = Some(now);
+        self.cadence.wake(now);
     }
 
     fn resize(&mut self, width: u32, height: u32) {
@@ -1138,8 +1296,10 @@ impl Driver {
         self.window.set_size_request(width as i32, height as i32);
         self.view.set_size_request(width as i32, height as i32);
         // The page has not painted at the new size, so the next snapshot needs one forced
-        // invalidation or it reads the old-size backing store.
+        // invalidation or it reads the old-size backing store. A frame of the old size, or of a
+        // turned one with as many bytes, is nothing to keep pixels from.
         self.force_draw = true;
+        self.previous = None;
         self.wake();
     }
 
@@ -1206,22 +1366,29 @@ impl Driver {
         self.settle(read, now);
     }
 
-    /// A compositor frame was committed. Take it if a capture is waiting and the frame is whole.
+    /// The page committed a frame: merge what it repainted into the picture, and publish a change.
     fn damaged(&mut self) {
         trace_snapshot("damage", self.requests, &format!(",\"waiting\":{}", self.in_flight));
-        if !self.compositor || !self.in_flight {
+        if !self.compositor || !self.loaded {
             return;
         }
         let read_started = Instant::now();
         let Some(read) = self.read_view() else {
+            // With a picture to keep from, only a read that failed gets here, and what that frame
+            // repainted does not come again: `service` asks for a whole one.
             self.partial_frames += 1;
+            self.previous = None;
             return;
         };
+        let now = Instant::now();
+        // From the request, or from the input or post that the page answers with this frame.
+        let asked = self.in_flight.then_some(self.in_flight_since);
+        if let Some(asked) = asked.or(self.woken_at) {
+            self.last_round_trip = now.duration_since(asked);
+        }
+        self.woken_at = None;
         self.in_flight = false;
         self.misses = 0;
-        let now = Instant::now();
-        self.last_round_trip = self.in_flight_since.elapsed();
-        self.capture_time = (self.capture_time * 3 + self.last_round_trip) / 4;
         self.last_read = read_started.elapsed();
         self.settle(Some(read), now);
     }
@@ -1341,7 +1508,8 @@ impl Driver {
     fn read_view(&mut self) -> Option<(u32, u32, u32, Vec<u8>, bool)> {
         use gtk::cairo::{Context, Format, ImageSurface, Operator};
         let (width, height) = (self.view.allocated_width(), self.view.allocated_height());
-        if width <= 0 || height <= 0 {
+        // A frame of the size before a resize completes nothing.
+        if width <= 0 || height <= 0 || (width as u32, height as u32) != self.size {
             return None;
         }
         if self.surface.as_ref().map(|s| (s.width(), s.height())) != Some((width, height)) {
@@ -1412,12 +1580,13 @@ fn copy_and_compare(
     unchanged
 }
 
-/// Copy a compositor frame into `buffer`, or `None` when the frame is partial.
+/// Merge a compositor frame over `previous` into `buffer`, or `None` when the frame is partial and
+/// there is no `previous` of its size to complete it.
 ///
-/// `width` is in pixels and `row` is the stride in bytes. A frame is complete only if no pixel is
-/// zero, because the coverage layer (`COMPOSITOR_STYLE`) leaves a non-zero word on every pixel it
-/// covers. The coverage word itself is written back as transparent, so what the game blends is the
-/// page. Equality against `previous` is decided in the same pass, as `copy_and_compare` does.
+/// `width` is in pixels and `row` is the stride in bytes. A zero pixel was not repainted, because the
+/// coverage plate (`COMPOSITOR_STYLE`) leaves a non-zero word on every pixel that was: it keeps the
+/// pixel of `previous`. The coverage word itself is written back as transparent, so what the game
+/// blends is the page. Equality against `previous` is decided in the same pass, as `copy_and_compare` does.
 fn copy_composited(
     data: &[u8],
     row: usize,
@@ -1433,14 +1602,15 @@ fn copy_composited(
     while start < data.len() {
         let end = (start + row).min(data.len());
         let used = (start + width * 4).min(end);
+        let kept = previous.map(|previous| &previous[start..end]);
         let out = &mut buffer[start..end];
-        for (source, target) in data[start..used].chunks_exact(4).zip(out.chunks_exact_mut(4)) {
+        for (at, source) in (0..used - start).step_by(4).zip(data[start..used].chunks_exact(4)) {
             let word = u32::from_ne_bytes([source[0], source[1], source[2], source[3]]);
-            if word == 0 {
-                return None;
-            }
-            let word = if word == COVERAGE_PIXEL { 0 } else { word };
-            target.copy_from_slice(&word.to_ne_bytes());
+            out[at..at + 4].copy_from_slice(match word {
+                0 => &kept?[at..at + 4],
+                COVERAGE_PIXEL => &[0; 4],
+                _ => source,
+            });
         }
         if unchanged && previous.is_some_and(|previous| out != &previous[start..end]) {
             unchanged = false;
@@ -1642,9 +1812,17 @@ send('loaded');
     }
 
     #[test]
-    fn a_compositor_frame_with_an_undamaged_pixel_is_partial() {
-        let data = words(&[COVERAGE_PIXEL, 0, COVERAGE_PIXEL, COVERAGE_PIXEL]);
-        assert_eq!(copy_composited(&data, 8, 2, None, &mut Vec::new()), None);
+    fn a_partial_compositor_frame_keeps_what_it_did_not_repaint() {
+        let (old, new) = (0x80_40_20_10u32, 0xff_01_02_03u32);
+        // Repainted: pixel 1 has a new color, pixel 2 is now clear. Pixels 0 and 3 were not touched.
+        let data = words(&[0, new, COVERAGE_PIXEL, 0]);
+        assert_eq!(copy_composited(&data, 8, 2, None, &mut Vec::new()), None, "nothing to keep from");
+        assert_eq!(copy_composited(&data, 8, 2, Some(&[0; 4]), &mut Vec::new()), None, "another size");
+        let mut buffer = Vec::new();
+        assert_eq!(copy_composited(&data, 8, 2, Some(&words(&[old; 4])), &mut buffer), Some(false));
+        assert_eq!(buffer, words(&[old, new, 0, old]));
+        let still = words(&[0; 4]);
+        assert_eq!(copy_composited(&still, 8, 2, Some(&words(&[old; 4])), &mut buffer), Some(true));
     }
 
     #[test]
@@ -1991,6 +2169,12 @@ send('loaded');
         assert_eq!(content_type("assets/index.js"), "text/javascript; charset=utf-8");
         assert_eq!(content_type("index.html"), "text/html; charset=utf-8");
         assert_eq!(content_type("thing.unknown"), "application/octet-stream");
+        assert_eq!(byte_range("bytes=2-", 10), Some((2, 9)));
+        assert_eq!(byte_range("bytes=2-4", 10), Some((2, 4)));
+        assert_eq!(byte_range("bytes=2-99", 10), Some((2, 9)));
+        assert_eq!(byte_range("bytes=-3", 10), Some((7, 9)));
+        assert_eq!(byte_range("bytes=10-", 10), None);
+        assert_eq!(byte_range("items=1-2", 10), None);
     }
 
     #[test]

@@ -67,6 +67,46 @@ const allowedProductionCreators = new Map<string, string>([
     "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
   ],
   [
+    "packages/runtime-native/tests/native-engine/player-attribute-reads.mjs",
+    "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-exports.mjs",
+    "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-focus-input.mjs",
+    "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-handles.mjs",
+    "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-start-screen.mjs",
+    "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-ui-keyboard.mjs",
+    "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-ui-latency.mjs",
+    "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-warm-post-pipelines.mjs",
+    "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-web-loading.mjs",
+    "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
+  ],
+  [
+    "packages/runtime-native/tests/native-engine/player-ui-video.mjs",
+    "The film fixture works under the package's untracked build directory and removes it on a passing exit; a failure keeps its films to look at.",
+  ],
+  [
     "packages/runtime-native/tests/native-engine/player-surface-size.mjs",
     "The standalone CTest fixture registers scratch cleanup on process exit before bundling.",
   ],

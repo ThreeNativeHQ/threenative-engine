@@ -20,6 +20,15 @@
 namespace tn::engine {
 
 /**
+ * Frees a texture that its owner replaces. A release alone is not enough in a browser: the memory then waits for the
+ * page's garbage collector, which does not see graphics memory. Work that is already submitted still finishes.
+ */
+inline void destroyTexture(WGPUTexture texture) {
+    wgpuTextureDestroy(texture);
+    wgpuTextureRelease(texture);
+}
+
+/**
  * WebGPU callbacks fire during a non-blocking poll; their results land here and run only when the
  * engine drains the queue at a frame boundary (PRD-509, §12). Nothing in the engine waits on the
  * device, so the same code runs on browser WebGPU.
@@ -117,6 +126,8 @@ public:
 
     /** The queue copies the bytes before returning, so the caller's memory is free at once. */
     GpuStatus writeBuffer(Handle buffer, uint64_t offset, const void* data, uint64_t size);
+    /** Copies the same byte range from one buffer to another on the GPU, before any later write. False copies nothing. */
+    bool copyBuffer(Handle from, Handle to, uint64_t offset, uint64_t size);
     /** Bytes sent through queue writes so far; the geometry cache test bounds it. */
     uint64_t queueWriteBytes() const { return queueWriteBytes_; }
     // `borrowed`: the caller keeps `pixels` alive until the GPU thread's next wait(), so a posted write needs no copy.
