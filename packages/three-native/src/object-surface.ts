@@ -127,7 +127,8 @@ function defineGeometrySurface(
         const cached = attributeViews.get(this);
         if (cached !== undefined) return cached;
         const names = () => {
-          const listed = this.__attributeNames === "" ? [] : this.__attributeNames.split("\n");
+          const text = this.__attributeNames;
+          const listed = text === "" ? [] : text.split("\n");
           return [...new Set([...STANDARD_ATTRIBUTES, ...listed])].filter((name) =>
             listed.includes(name),
           );
