@@ -783,6 +783,38 @@ describe("rts kit ordinary-frame runtime cost", () => {
     models.dispose();
   });
 
+  it("blurs and uploads the fog only when the vision moved, not on every simulation tick", async () => {
+    const { createTerrain } = await import("../templates/rts/src/render/terrain.js");
+    const uploads: Texture[] = [];
+    const setter = vi.spyOn(Texture.prototype, "needsUpdate", "set").mockImplementation(function (
+      this: Texture,
+    ) {
+      uploads.push(this);
+    });
+    try {
+      const game = new Game();
+      const terrain = createTerrain();
+      uploads.length = 0;
+      terrain.updateFog(game);
+      expect(uploads, "the first fog").toHaveLength(1);
+      const bytes = uploads[0]?.image as { data: Uint8Array };
+      for (let tick = 0; tick < 6; tick += 1) terrain.updateFog(game);
+      expect(uploads, "the vision stood still").toHaveLength(1);
+
+      const before = bytes.data.slice();
+      const cell = game.visible.indexOf(0);
+      game.visible[cell] = 1;
+      terrain.updateFog(game);
+      expect(uploads, "one cell came into sight").toHaveLength(2);
+      expect(bytes.data).not.toEqual(before);
+      game.visible[cell] = 0;
+      terrain.updateFog(game);
+      expect(bytes.data, "and left it again").toEqual(before);
+    } finally {
+      setter.mockRestore();
+    }
+  });
+
   it("runs 600 scene frames over the seeded battlefield without a fresh vector", async () => {
     const { Play } = await import("../templates/rts/src/scenes/Play.js");
     const { INITIAL_STATE } = await import("../templates/rts/src/state.js");
