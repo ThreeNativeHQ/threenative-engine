@@ -45,6 +45,8 @@ struct Game {
     /** Before each frame is drawn: the game applies the renderer settings it changed since the last. */
     std::function<void(Renderer&, RenderDatabase&)> beforeRender;
     std::function<void(Renderer&, const std::vector<std::string>&)> frameComplete;
+    /** After each frame that drew the world: not a bake step, not an overlay alone. */
+    std::function<void(Renderer&)> worldDrawn;
     /** Each loop pass before the game publishes its view: its frame callbacks run, as a page's
      *  requestAnimationFrame fires while nothing is drawn yet (a loader that adds in slices per frame,
      *  core's describe() waiting for the scene the game enters). */
