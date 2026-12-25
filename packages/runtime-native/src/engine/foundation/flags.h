@@ -107,4 +107,13 @@ const char* once() {
     return text ? text->c_str() : nullptr;
 }
 
+#if defined(__linux__) && !defined(__ANDROID__)
+/** Adds a folder to one of the system's search paths (no engine flag), before or after the folders it holds. */
+inline void addSearchPath(const char* name, const std::string& folder, bool first) {
+    const char* held = std::getenv(name);
+    const std::string path = !held || !held[0] ? folder : first ? folder + ":" + held : std::string(held) + ":" + folder;
+    setenv(name, path.c_str(), 1);
+}
+#endif
+
 }  // namespace tn::engine::flags

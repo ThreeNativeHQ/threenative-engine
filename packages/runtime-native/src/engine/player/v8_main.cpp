@@ -2584,13 +2584,9 @@ int main(int argc, char** argv) {
     // none, in `gstreamer-1.0/` beside `game.js`. The web view's process inherits the path.
     if (const auto plugins = std::filesystem::absolute(std::filesystem::path(gamePath)).parent_path() / "gstreamer-1.0";
         std::filesystem::is_directory(plugins)) {
-        const char* set = std::getenv("GST_PLUGIN_PATH_1_0");
-        setenv("GST_PLUGIN_PATH_1_0",
-               (set && set[0] ? plugins.string() + ":" + set : plugins.string()).c_str(), 1);
+        tn::engine::flags::addSearchPath("GST_PLUGIN_PATH_1_0", plugins.string(), true);
         // The libraries a system may not have under the same name (libvpx) travel with them.
-        const char* libraries = std::getenv("LD_LIBRARY_PATH");
-        setenv("LD_LIBRARY_PATH",
-               (libraries && libraries[0] ? std::string(libraries) + ":" + plugins.string() : plugins.string()).c_str(), 1);
+        tn::engine::flags::addSearchPath("LD_LIBRARY_PATH", plugins.string(), false);
     }
 #endif
     if (!checkRequest.empty() && !checkGame)
