@@ -9,7 +9,7 @@ import {
   Material,
   defineObjectSurface,
   defineClassStatics,
-  defineReleaseNoops,
+  defineObjectDispose,
   defineTypeFlags,
 } from "../../../../three-native/src/object-surface.ts";
 import { definePropertyBinding } from "../../../../three-native/src/property-binding.ts";
@@ -411,7 +411,6 @@ for (const name of [
   };
 }
 defineTypeFlags(globalThis);
-defineReleaseNoops(globalThis);
 defineClassStatics(globalThis);
 // three gives Material, Texture and BufferGeometry a userData too: as on Wasm (browser-backend.ts), every engine
 // class with a dispose method (prd493's terrain splat writes material.userData.TN_TERRAIN_SPLAT).
@@ -420,6 +419,7 @@ for (const name of Object.getOwnPropertyNames(globalThis)) {
   if (typeof prototype?.dispose === "function" && !Object.hasOwn(prototype, "userData"))
     Object.defineProperty(prototype, "userData", userData);
 }
+defineObjectDispose(globalThis);
 const geometries = [
   BoxGeometry,
   CircleGeometry,

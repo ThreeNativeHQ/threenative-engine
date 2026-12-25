@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   Material,
+  defineObjectDispose,
   defineObjectSurface,
-  defineReleaseNoops,
   defineTypeFlags,
 } from "../src/object-surface.js";
 
@@ -184,7 +184,7 @@ describe("defineTypeFlags", () => {
   });
 });
 
-describe("defineReleaseNoops", () => {
+describe("defineObjectDispose", () => {
   it("gives lights and instanced meshes three's dispose, keeping one the back end defines", () => {
     // A scene's exit disposes its sun, as three allows; the engine frees the light with the object.
     class DirectionalLight {}
@@ -193,9 +193,24 @@ describe("defineReleaseNoops", () => {
         return "engine";
       }
     }
-    defineReleaseNoops({ DirectionalLight, InstancedMesh: Mesh });
+    defineObjectDispose({ DirectionalLight, InstancedMesh: Mesh });
     expect(new DirectionalLight() as { dispose?: () => void }).toHaveProperty("dispose");
     expect((new DirectionalLight() as { dispose: () => void }).dispose()).toBeUndefined();
     expect(new Mesh().dispose()).toBe("engine");
+  });
+
+  it("fires the dispose event, on a class that inherits it too, as three's Object3D does", () => {
+    class Object3D {
+      readonly fired: string[] = [];
+      dispatchEvent(event: { type: string }) {
+        this.fired.push(event.type);
+      }
+    }
+    class InstancedMesh extends Object3D {}
+    defineObjectDispose({ InstancedMesh, Object3D });
+    for (const object of [new InstancedMesh(), new Object3D()]) {
+      (object as Object3D & { dispose(): void }).dispose();
+      expect(object.fired).toEqual(["dispose"]);
+    }
   });
 });
