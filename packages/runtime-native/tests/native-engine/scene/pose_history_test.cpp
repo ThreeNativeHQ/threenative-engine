@@ -125,6 +125,16 @@ void blendingThreeBodiesOverTwoTicks() {
     CHECK(PoseHistory::poseOf(*b) == solvedB);
     CHECK(PoseHistory::poseOf(*c) == solvedC);
 
+    // The angles come back as the game wrote them, not as angles derived from the quaternion.
+    a->rotation.set(0, 2.5, 0);
+    history.tick(1.0);
+    history.blend(0.5);
+    CHECK(a->rotation.y != 2.5);
+    history.restore();
+    CHECK(a->rotation.x == 0 && a->rotation.y == 2.5 && a->rotation.z == 0);
+    a->quaternion.set(solvedA.quaternion[0], solvedA.quaternion[1], solvedA.quaternion[2], solvedA.quaternion[3]);
+    history.tick(1.0);
+
     // A second frame keeps working after a restore.
     history.tick(0.0);
     a->position.set(6, 0, 0);
