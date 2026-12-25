@@ -20,8 +20,8 @@ What the code shows today:
 
 - `cmake/NativeEngineCore.cmake:11-13` has options for ASan and UBSan, TSan and libFuzzer. No workflow or package script was found that runs them on `src/engine`.
 - `native:test:asan` covers host lifetime tests only. Its build uses an unbounded `--parallel`.
-- The ASan lane builds libuv from source, but `uv_a` gets no `-fsanitize` flag. A use-after-free inside libuv is thus invisible, which is the instrument that PRD-184 waits for.
-- `src/http/async_http_client.cpp`, `shutdown()`: the code calls `uv_close` with no callback and then frees the socket contexts. This is a suspected use-after-free from reading. Curl can empty the map first, so a red run must decide it.
+- The ASan lane built libuv from source, but `uv_a` got no `-fsanitize` flag, so a use-after-free inside libuv was invisible. That was the instrument that PRD-184 waits for. Fixed in `1e52e7de94`.
+- `src/http/async_http_client.cpp`, `shutdown()`: the code called `uv_close` with no callback and then freed the socket contexts. The defect was real, but only when a cancel callback started a new request during shutdown. In 168 probes of ordinary in-flight requests, curl emptied the map first. Fixed in `67bff32e92`. No test covers the close callback alone or the `openStream` guard.
 - `src/engine/assets/gltf/loader.cpp` is mostly a builder of scene objects over `cgltf`. `src/engine/assets/package.cpp` (208 lines) is pure bytes in, table out.
 
 ## Solution
@@ -89,7 +89,7 @@ flowchart LR
 3. Run the engine tests under ASan plus UBSan, then under TSan. Run each fuzz target.
 4. Fix each real defect with its own red-green test.
 
-- [ ] The HTTP shutdown path is clean under ASan with libuv instrumented. proof: `threenative-shutdown-lifetime-test`, modes `http` and `timer-watch`, 50 runs each.
+- [x] The HTTP shutdown path is clean under ASan with libuv instrumented. proof: `threenative-shutdown-lifetime-test`, modes `http` and `timer-watch`, 50 runs each. Result 2026-12-25: red before the fix (heap-use-after-free in `uv__queue_split`, freed by `AsyncHttpClient::shutdown`), then 0 of 50 failures in each mode. All 6 `native-sanitizer` tests pass, ctest exit 0.
 - [ ] Each sanitizer and fuzz finding is fixed with a test, or listed with its reason. proof: the command from AC-1, with results in the PR body.
 
 #### Phase 2: The desktop HTTP client runs in Rust
