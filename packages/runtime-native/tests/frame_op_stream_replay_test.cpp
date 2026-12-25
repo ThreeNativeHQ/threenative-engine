@@ -1376,7 +1376,53 @@ void runPipelineReleaseContract() {
     })())JS", "tn-pipeline-kept.js"), "the pipeline still in use stays usable");
 }
 
+// A recorded image copy must convert like the direct call: premultiplied alpha and BGRA order.
+void runExternalImageContract() {
+    mystral::RuntimeConfig config;
+    config.width = 1;
+    config.height = 1;
+    config.noSdl = true;
+    const auto runtime = mystral::Runtime::create(config);
+    if (!runtime || !runtime->getWebGPUBindingsState()) {
+        expect(false, "headless runtime for the external image contract");
+        return;
+    }
+    auto* state = static_cast<mystral::webgpu::BindingsState*>(runtime->getWebGPUBindingsState());
+    auto* engine = state->engine;
+    expect(engine->evalScript(R"JS((async () => {
+      const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+      const source = {width: 1, height: 1, data: new Uint8Array([200, 100, 40, 128])};
+      const make = (format) => device.createTexture({size: [1, 1], format,
+        usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC | GPUTextureUsage.RENDER_ATTACHMENT});
+      const read = async (format, premultipliedAlpha) => {
+        const texture = make(format);
+        device.queue.copyExternalImageToTexture({source}, {texture, premultipliedAlpha}, [1, 1]);
+        const buffer = device.createBuffer({size: 256, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ});
+        const encoder = device.createCommandEncoder();
+        encoder.copyTextureToBuffer({texture}, {buffer, bytesPerRow: 256}, [1, 1]);
+        device.queue.submit([encoder.finish()]);
+        await buffer.mapAsync(GPUMapMode.READ);
+        return Array.from(new Uint8Array(buffer.getMappedRange(0, 4))).join(",");
+      };
+      requestAnimationFrame(async () => {
+        globalThis.__tnImage = [await read("rgba8unorm", false), await read("rgba8unorm", true),
+                                await read("bgra8unorm", false)].join(";");
+        globalThis.__tnImageDone = true;
+      });
+    })())JS", "tn-external-image.js"), "external image setup");
+    awaitFlag(runtime.get(), engine, "__tnImageDone");
+    const std::string pixels = engine->toString(
+        engine->evalScriptWithResult("String(__tnImage)", "tn-external-image-read.js"));
+    std::cout << "[external-image] " << pixels << std::endl;
+    expect(pixels == "200,100,40,128;100,50,20,128;40,100,200,128",
+           "recorded image copies convert like the direct call: " + pixels);
+}
+
 int main(int argc, char** argv) {
+    if (argc > 1 && std::string(argv[1]) == "external-image") {
+        runExternalImageContract();
+        return failures == 0 ? 0 : 1;
+    }
     if (argc > 1 && (std::string(argv[1]) == "write-buffer-direct" ||
                      std::string(argv[1]) == "write-buffer-stream")) {
         if (argc != 3) {
@@ -1400,7 +1446,10 @@ int main(int argc, char** argv) {
         return failures == 0 ? 0 : 1;
     }
     runContract(disableStreamControl);
-    if (!disableStreamControl) runPipelineReleaseContract();
+    if (!disableStreamControl) {
+        runPipelineReleaseContract();
+        runExternalImageContract();
+    }
 #if defined(MYSTRAL_WEBGPU_WGPU) && TN_WEBGPU_UPLOAD_STAGING
     if (!disableStreamControl) {
         runUploadCostContract();

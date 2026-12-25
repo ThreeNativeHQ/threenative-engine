@@ -928,7 +928,7 @@
       u32(image.height);
       u32(ox);
       u32(oy);
-      u32(s.flipY ? 1 : 0);
+      u32((s.flipY ? 1 : 0) | (d.premultipliedAlpha ? 2 : 0));
       textureCopy(d);
       extent(z);
       u32(copy.byteLength);

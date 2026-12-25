@@ -917,7 +917,8 @@ static bool replayFrameRecords(BindingsState* state, const uint8_t* data, size_t
             }
             case TN_FRAME_OP_COPY_EXTERNAL_IMAGE_TO_TEXTURE: {
                 const uint32_t sourceWidth = r.u32(), sourceHeight = r.u32(), originX = r.u32();
-                const uint32_t originY = r.u32(), flipY = r.u32();
+                const uint32_t originY = r.u32(), flags = r.u32();
+                const bool flipY = flags & 1, premultiply = flags & 2;
                 if (!r.ok)
                     break;
                 WGPUImageCopyTexture_Compat d{};
@@ -950,6 +951,19 @@ static bool replayFrameRecords(BindingsState* state, const uint8_t* data, size_t
                     std::memcpy(cropped.data() + uint64_t(y) * z.width * 4,
                                 data + r.cursor + (uint64_t(sourceY) * sourceWidth + originX) * 4,
                                 uint64_t(z.width) * 4);
+                }
+                // The source is RGBA, as for the direct call (bindings.cpp).
+                const WGPUTextureFormat format = wgpuTextureGetFormat(d.texture);
+                const bool swapRB = format == WGPUTextureFormat_BGRA8Unorm ||
+                                    format == WGPUTextureFormat_BGRA8UnormSrgb;
+                if (premultiply || swapRB) {
+                    for (size_t i = 0; i + 3 < cropped.size(); i += 4) {
+                        if (premultiply) {
+                            const uint32_t a = cropped[i + 3];
+                            for (int c = 0; c < 3; c++) cropped[i + c] = uint8_t((cropped[i + c] * a + 127) / 255);
+                        }
+                        if (swapRB) std::swap(cropped[i], cropped[i + 2]);
+                    }
                 }
                 WGPUTextureDataLayout_Compat l{};
                 l.bytesPerRow = z.width * 4;
