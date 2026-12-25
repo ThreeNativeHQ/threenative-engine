@@ -1,6 +1,6 @@
 # C++ / JS↔Wasm optimization map
 
-Updated: 2026-12-24 22:00 -07:00. Audit base: `c8a7d69bd6`. Sole editor: the C++ bridge manager (`w4W:p1`).
+Updated: 2026-12-25 01:02 -07:00. Audit base: `c8a7d69bd6`. Sole editor: the C++ bridge manager (`w4W:p1`).
 
 **Goal:** profile and map first, then implement worthwhile quick wins, test, get an independent review, measure, repeat. Fewer JS lines or bridge calls are not acceptance. The Three.js API and the browser and native behavior stay intact.
 
@@ -24,6 +24,9 @@ Updated: 2026-12-24 22:00 -07:00. Audit base: `c8a7d69bd6`. Sole editor: the C++
 | K | Keyframe tracks: a lost clip repair, copies read for each key (X039), rig bounds (X052) | **ready for integration** | Manager, review by Astra | quick win / low | `fix/keyframe-track-copies`, `d54be65037`, `76b6f0feda`, no PR |
 | X093, X095 | The renderer keeps textures of disposed node materials, and temporal AA keeps two matrices for each object ever drawn | **ready for integration** | Manager, review by Astra | leak / low | `fix/renderer-age-sweeps`, `7b3a66b6bc`, no PR |
 | X097 | A town's merged sources are read twice in every frame | **ready for integration** | Manager, review by Astra | 0.5 ms a frame in the shooter / low | `perf/merged-source-checks`, `b1a3d30b64`, no PR |
+| X098 | RTS kit: the fog of war is blurred and uploaded in each tick, also without a change | **ready for integration** | Manager, review by Astra | 0.17 ms a frame in rts / low | `perf/rts-fog-once`, `72dd34028d`, no PR |
+| X099 | Two characters that overlap stay stuck for good and use up to 30% of the busy time | **tests passing**, review of version 5 and timing open | Manager, review by Astra | bug and speed, all physics games / medium | `fix/overlapping-characters`, `957bcec808`, no PR |
+| X100 | RTS kit: each unit and building batch is written and uploaded in each frame, also when nothing in it moved | **tests passing**, review open | Manager, review by Astra | about 0.3 ms a frame in rts / low | `perf/rts-still-batches` (on X098), `8e1e52a3ec`, no PR |
 | X070 | Impostor handoff uploads the whole buffer | **parked, rejected in review**: the engine reads dirty byte spans, and the ranges would pile up. The finding belongs to PRD-891 | Manager | | none |
 | X077 | `playtest()` walks all entities in each tick, also for players | **parked**, no gain shown | Manager | | `perf/playtest-contact-sources`, not committed |
 | X008 | Native: text and data URL decoding without one JS string for each character | **independently reviewed**, ships only with a new player build | Manager, review by Astra | high / low | `perf/native-text-decode`, `667ef62411`, no PR |
@@ -32,7 +35,7 @@ Updated: 2026-12-24 22:00 -07:00. Audit base: `c8a7d69bd6`. Sole editor: the C++
 | T1 | The profiler stopped on a page with a blocked worker | **tests passing** (tool fix) | Manager | tool / low | `fix/profile-blocked-worker`, `c9e896e332`, no PR |
 | W1 | Skip merged meshes in the C++ matrix walk | **rejected in review**: a merged mesh can be a light target or take a raycast, so its matrix would be old | Manager | replaced by K1 | none |
 | P1 | CPU profile of real kits | **done on web** for load (3 of 4 kits) and play (4 kits) | Manager | | none |
-| X | Survey of every engine subsystem and language boundary | **source survey complete**, X001 to X096 (X097 is from my own profile). Phones, heap sampling and MetaHuman play are not measured | `cpp-bridge-full-map` | discovery only | `audit/cpp-bridge-full-map` |
+| X | Survey of every engine subsystem and language boundary | **source survey complete**, X001 to X096 (X097 to X100 are from my own profiles). Phones, heap sampling and MetaHuman play are not measured | `cpp-bridge-full-map` | discovery only | `audit/cpp-bridge-full-map` |
 | O1 | Item writes (`setXYZ`, `setMatrixAt`, `setColorAt`) without one engine call each | **profiled, blocked on a native build** | Manager | high / medium | none |
 | O2 | Draw planning on the render thread | **blocked**: the Omaha owner edits the same files | Omaha lane | later / high | none |
 | O4 | `ShallowWaterField` step in C++ | **parked**: one example uses it | Manager | low / medium | none |
@@ -197,6 +200,45 @@ Source: `abi/bindings_scene.cpp` and `renderer/render_database.cpp`. The merge o
 - [ ] Native player and phone runs.
 - [ ] Integrated.
 
+## X098: RTS fog of war
+
+Source: `packages/create-threenative/templates/rts/src/render/terrain.ts`. The rules renew the vision each 0.3 s. The kit blurred and uploaded the fog in each tick, 20 times a second. It now compares the cells first.
+
+- [x] Failing test first: 7 uploads where 1 is wanted.
+- [x] Built kit, Iris Xe, 4 alternating pairs: 2.56 to 2.39 ms of CPU work for each frame, 7% less.
+- [x] 52 unit tests, and 9 of 9 scenarios on both builds. Astra checked that the fog bytes are equal.
+- [ ] Native player and phone runs.
+- [ ] Integrated.
+
+## X099: overlapping characters
+
+Source: `packages/runtime-native/native/physics/src/lib.rs` (web and native) and `packages/physics/src/simulation.ts` (only for `engine: "threejs"`). The Rapier character controller has no way out of an overlap. It repeats one zero-length hit for 20 iterations, and its platform friction cancels a step away from the other character. A move now ignores a character that it overlaps or touches, when the first millimetre does not start towards it. If a floor or a wall turns the move towards an ignored character, the move is made again with every character solid.
+
+**Measured** in the built open-world kit on the laptop, with positions read from the running page: walkers 96 and 99 spawned on one corner and did not move in 28 s. One walker stuck to the player. The physics step took 1.0 to 1.3 ms for 13 people. With version 1 of the fix it took 0.24 to 0.40 ms, and nobody was stuck.
+
+- [x] Failing tests first, in Rust and on both backends in TypeScript.
+- [x] 308 physics tests and 47 crate tests pass. Web equals native bit for bit (`physics-web-parity.node.mjs`).
+- [x] Reviews 1 to 4 by Astra: each rejected. They showed ways for a character to pass through another one or to fall from a head. Each case that Astra found in versions 1 to 4 and that became a test passes now.
+- [ ] Review of version 5 by Astra.
+- [ ] Before and after in the built kit with version 5, and the kit scenarios.
+- [ ] Native player and phone runs. A new player build is needed to ship it there.
+- [ ] Integrated.
+
+Found on the way, not changed: the kit can spawn two people on one corner, so they walk inside each other until one turns. In the `threejs` path, a read of `collisionGroups()` in a Rapier filter (one-way layers) leaks a borrow, and `world.free()` then throws.
+
+## X100: RTS batches that stand still
+
+Source: `packages/create-threenative/templates/rts/src/render/army.ts`. In the profile, `army.sync` was 23.5% of the busy time and the uploads were 15.4%. A batch now keeps the numbers that place its copies and skips a frame in which none changed.
+
+- [x] Failing test first: 48 meshes were uploaded although nothing moved.
+- [x] 53 rts unit tests, and 9 of 9 kit scenarios on the new build.
+- [x] Built kit, Iris Xe, against X098: 2.49 to 2.18 ms and 2.71 to 2.34 ms of CPU work for each frame. Three more pairs are not usable, because other jobs ran on the laptop.
+- [ ] Review by Astra.
+- [ ] Native player and phone runs.
+- [ ] Integrated.
+
+Open lead: `needsUpdate` reads the update ranges back from Wasm as JSON, 2.9% of the rts busy time before this fix. Measure again before any work on it.
+
 ## K: keyframe tracks and rig bounds
 
 The owned engine answers `track.values` and `track.times` as copies.
@@ -258,7 +300,7 @@ Not covered by the survey: phones, a heap profile of the Strata walk, and MetaHu
 - **Load profiles, 2026-12-24:** collectathon, rts and open-world on the Debian laptop, with a Wasm pair built from this exact source (stamp `4210f5d994f4`). Collectathon gave L1. In rts, 36 to 45% of the busy load time is the kit's own ground painting in JS. In open-world no JS function exceeds 3.6%.
 - **Open:** the shooter load bench timed out after 180 s, because its page runs in a worker.
 - **Play profiles, 2026-12-24**, same laptop, 60 fps. CPU work for each frame: shooter 6.21 ms, open-world 4.99, collectathon 4.36, rts 2.59.
-- **Largest items in play:** the shooter matrix walk 18.8% and the merge guard 7.0% (now K1), the open-world physics Wasm about 15%, the rts fog of war in kit JS 7.1%, `playtest()` 0.9 to 2.9% (X077).
+- **Largest items in play:** the shooter matrix walk 18.8% and the merge guard 7.0% (now K1), the open-world physics Wasm 34% (now X099), the rts fog of war in kit JS 7.1% (now X098), `playtest()` 0.9 to 2.9% (X077).
 - [x] Wasm pair built from the audit source on the laptop.
 - [ ] Load profiles: 3 of 4 done, shooter open.
 - [x] Play profiles of 4 kits.
