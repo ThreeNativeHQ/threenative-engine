@@ -72,7 +72,7 @@ await writeFile(scenario, JSON.stringify({
 const artifacts = resolve(work, "artifacts");
 const run = spawnSync(process.execPath, [resolve(repo, "packages/playtest/dist/runner/cli.js"), scenario,
   "--target", "desktop", "--executable", resolve(executable), "--host-arg", outfile, "--artifacts", artifacts],
-{ encoding: "utf8", maxBuffer: 1 << 28, env: { ...process.env, SDL_AUDIO_DRIVER: "dummy" } });
+{ encoding: "utf8", maxBuffer: 1 << 28, env: { ...process.env, SDL_AUDIO_DRIVER: "dummy", TN_PLAYER_METRICS: "1" } });
 writeFileSync(resolve(work, "runner.stdout.json"), run.stdout);
 writeFileSync(resolve(work, "runner.stderr.log"), run.stderr);
 let report = {};
@@ -109,4 +109,6 @@ assert(share(before, REMOVED, [255, 255, 255]) > 0.95, "the element to remove is
 assert.match(logged, /UI_RECEIVED [^\n]*"name":"hud-click"/u, `the press never reached the page's button: ${why}`);
 assert(share(after, BLOCK, [0, 0, 255]) > 0.95, `the page's reaction to the press is not in the presented frame (blue share ${share(after, BLOCK, [0, 0, 255])})`);
 assert(share(after, REMOVED, [0, 0, 0]) > 0.95, "an element that the page removed is still in the presented frame");
+// The page is still but for the press, so the press made its second picture (the runner's log may start after the first).
+assert.match(logged, /TN_UI_PICTURE:\{"uiPicture":2\}/u, `a measured run does not name the picture that the press made: ${why}`);
 console.log("PASS the web HUD is drawn over the V8 player's frame and takes a press");
